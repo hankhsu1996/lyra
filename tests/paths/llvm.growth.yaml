@@ -9,7 +9,7 @@
 # so this file only ever shrinks, which makes it the record of what a design's
 # size still costs on this path that it should not.
 format_items: [lir.types, mir.types]
-instance_array: [bytes]
+instance_array: [bytes, mir.statements]
 listed_operands: [lir.types, mir.types]
 loop_of_children_sized_by_index:
   - lir.classes
@@ -18,6 +18,7 @@ loop_of_children_sized_by_index:
   - mir.classes
   - mir.constants
   - mir.constructors
+  - mir.statements
 loop_of_clocked_procedures_sized_by_index:
   - lir.captures
   - lir.classes
@@ -32,6 +33,7 @@ loop_of_clocked_procedures_sized_by_index:
   - mir.closures
   - mir.constants
   - mir.constructors
+  - mir.statements
   - mir.types
 loop_sizing_by_index:
   - lir.classes
@@ -43,6 +45,7 @@ loop_sizing_by_index:
   - mir.classes
   - mir.constants
   - mir.constructors
+  - mir.statements
   - mir.types
 record_members_owning_storage: [lir.types, mir.types]
 scan_outputs:

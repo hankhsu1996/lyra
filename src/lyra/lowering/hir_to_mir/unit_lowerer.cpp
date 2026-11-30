@@ -1262,8 +1262,8 @@ auto UnitLowerer::RunNamespace() -> diag::Result<mir::CompilationUnit> {
   // A package and the compilation unit's scope are each one object of the run
   // beside the instance tree (LRM 37.10), which states of itself the
   // definition it is, the scopes it declares (LRM 37.12), and the variables it
-  // keeps, described once each has the cell its reading body names. A class
-  // lowered alone and a text of the tool's are no such object.
+  // keeps, described once each has its cell. A class lowered alone and a text
+  // of the tool's are no such object.
   std::optional<mir::ScopeDeclarations> described;
   if (hir::IsNamespaceObject(hir_->definition)) {
     const ScopeTable declared = StateScopeTable(unit_, *hir_, scope);
@@ -1271,18 +1271,11 @@ auto UnitLowerer::RunNamespace() -> diag::Result<mir::CompilationUnit> {
         .definition = DefinitionConstant(),
         .elaborated = declared.elaborated,
         .lexical = declared.lexical,
-        .data_objects = {},
-        .bodies = TakeDataObjectBodies(unit_, NamespaceBodies{}),
-        .disable_target = TakeScopeBody(unit_, NamespaceBodies{})};
-    if (auto stated = DescribeDataObjects(
-            StructuralScopeLowerer(*this, scope), declared, NamespaceBodies{},
-            *described, namespace_frame, scope.described);
-        !stated) {
-      return std::unexpected(std::move(stated.error()));
-    }
-    StateDisableTargets(
-        unit_, declared, NamespaceBodies{}, *described, namespace_frame,
-        package_scopes);
+        .data_objects = {}};
+    DescribeDataObjects(
+        StructuralScopeLowerer(*this, scope), declared, *described,
+        scope.described);
+    LocateDisableTargets(declared, *described, package_scopes);
   }
 
   // The classes this unit holds. A namespace replicates nothing, so an object

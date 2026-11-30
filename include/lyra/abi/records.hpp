@@ -31,7 +31,6 @@
 // is handed over whole.
 
 namespace lyra::runtime {
-class CancellationTarget;
 class GcObject;
 class Scope;
 class Selection;
@@ -109,19 +108,36 @@ struct ElaboratedScopeRecord {
   }
 };
 
+// Where storage a scope of the design hierarchy, a package or the compilation
+// unit's scope states lies, as a part of a constant of its unit: at `address`,
+// a variable of the program a package or the compilation unit's scope keeps,
+// or, with no address, `offset` bytes into each instance of a class of the
+// hierarchy, which its unit's layout of the class decides. The offset is
+// counted from the address the library holds the instance by, which is where
+// every class the instance's class extends begins too. A class extends at most
+// one class (LRM 8.13) and holds it at its start, so a field lies at one offset
+// in every class extending the one declaring it.
+struct StorageLocation {
+  void* address = nullptr;
+  std::size_t offset = 0;
+};
+
 // A scope one scope declares that the run builds nothing for, the declaration
 // being the whole of it (LRM 37.12), as a constant of the declaring scope's
 // class: what kind of declaration it is, the name it declares as a
 // hierarchical name writes it (LRM 23.6) -- empty for a block the source did
 // not name, which no written name can be -- the one it lies inside, if any,
-// and where it stands among the class's declarations. A unit holds each
-// distinct constant once, so the position is what keeps two declarations alike
-// in all else two records.
+// where it stands among the class's declarations, and whether it owns a
+// target a disable of it ends (LRM 9.6.2) and where that lies. A unit holds
+// each distinct constant once, so the position is what keeps two declarations
+// alike in all else two records.
 struct LexicalScopeRecord {
   const char* name = nullptr;
   const LexicalScopeRecord* enclosing = nullptr;
   std::uint32_t position = 0;
   std::uint8_t kind = 0;
+  std::uint8_t has_target = 0;
+  StorageLocation target;
 
   [[nodiscard]] auto Kind() const -> support::LexicalScopeKind {
     return static_cast<support::LexicalScopeKind>(kind);
@@ -220,15 +236,52 @@ struct TypespecMember {
   }
 };
 
+// The bodies reaching a data object whose storage is of one type -- a
+// variable's cell, a net, a `ref` port's reference -- as a constant of a unit
+// declaring one, compiled where that type is known, so a unit holds them once
+// for each such type however many data objects of it it declares. Each but the
+// first is handed the storage, which the type it was compiled for lays out;
+// each is handed what the reader gave, and last where the reader's own call was
+// made, where what fails in it is reported: one settles a selection by the
+// types alone, into the key each entry it names is kept by and the positions a
+// takeover counts before the part (LRM 7.8.4, 10.6.2), one hands the
+// serializer the value of the part a selection names, one writes that part
+// what the deserializer holds as the design's own write of it does, one forces
+// the positions of the part a selection names to what the deserializer holds
+// -- the first and how many of them, in the part's own numbering -- and one
+// releases them (LRM 38.34, 10.6.2), each answering what it came to as the
+// build reads the standard, and one hands the subscriber the trigger a wait for
+// a change of it would enrol.
+struct DataObjectOperations {
+  void (*settle)(
+      const runtime::Selection&, runtime::SelectionSettler&,
+      base::SourceLocation) = nullptr;
+  void (*read)(
+      void*, const runtime::Selection&, runtime::ValueSerializer&,
+      base::SourceLocation) = nullptr;
+  void (*write)(
+      void*, const runtime::Selection&, runtime::ValueDeserializer&,
+      base::SourceLocation) = nullptr;
+  std::int64_t (*force)(
+      void*, const runtime::Selection&, runtime::SelectionSettler&,
+      std::int64_t, std::int64_t, runtime::ValueDeserializer&,
+      base::SourceLocation) = nullptr;
+  std::int64_t (*release)(
+      void*, const runtime::Selection&, runtime::SelectionSettler&,
+      std::int64_t, std::int64_t, base::SourceLocation) = nullptr;
+  void (*subscribe)(void*, runtime::Subscriber&, base::SourceLocation) =
+      nullptr;
+};
+
 // One data object a scope of the design hierarchy, a package or the
 // compilation unit's scope declares that a reader reaching the design by name
 // finds -- a variable, a net or a named event (LRM 21.7.1.2) -- as a constant
 // of its unit, the same for every instance: its name, the named block, task
 // or function it lies in, if any, the net type it is declared with, none for
 // a variable, its type, whether it is a variable declared `const` (LRM 6.20.6),
-// and whether it is the name a `ref` port gives the variable connected to it
-// (LRM 37.15). Each enumeration is held as the number a constant record
-// writes.
+// whether it is the name a `ref` port gives the variable connected to it
+// (LRM 37.15), the bodies reaching its storage, and where that storage lies.
+// Each enumeration is held as the number a constant record writes.
 struct DataObjectRecord {
   const char* identifier = nullptr;
   const LexicalScopeRecord* enclosing = nullptr;
@@ -237,6 +290,8 @@ struct DataObjectRecord {
   std::uint8_t has_net_type = 0;
   std::uint8_t constant = 0;
   std::uint8_t reference = 0;
+  const DataObjectOperations* operations = nullptr;
+  StorageLocation location;
 
   [[nodiscard]] auto NetType() const -> std::optional<support::NetType> {
     if (has_net_type == 0) {
@@ -269,56 +324,17 @@ struct DescribedPort {
 
 // What a scope of the design hierarchy states of itself (LRM 37.10, 37.12): the
 // definition it comes from, the scopes it declares, the data objects it
-// declares, in the order it declares them, the ports connecting them, in the
-// order the declaration gives the ports (LRM 21.7.4.2), and the bodies
-// reaching any of the data objects, compiled where each one's type is known,
-// each handed the object, the data object's position among those listed, and
-// what the reader gave: one settles a selection by the types alone, into the
-// key each entry it names is kept by and the positions a takeover counts
-// before the part (LRM 7.8.4, 10.6.2), one hands the serializer the value of
-// the part a selection names, one writes that part what the deserializer holds
-// as the design's own write of it does, one forces the positions of the part a
-// selection names to what the deserializer holds -- the first and how many of
-// them, in the part's own numbering -- and one releases them (LRM 38.34,
-// 10.6.2), each answering what it came to as the build reads the
-// standard, and one hands the subscriber the trigger a wait for a change of it
-// would enrol. Each is handed last where the reader's own call was made, where
-// what fails in it is reported. One more body answers, handed the object and
-// the position of a block or a task among the scopes the run builds nothing
-// for, the target a disable of that one ends in the object (LRM 9.6.2), none
-// for one that owns none there. A class of the hierarchy states it of its
-// instances, and its bodies are entered on the instance; a package and the
-// compilation unit's scope, each one object of the run, state it once, as a
-// constant handed to the library as its storage is installed, have no ports,
-// and have bodies that take an object and leave it unread.
+// declares, in the order it declares them, and the ports connecting them, in
+// the order the declaration gives the ports (LRM 21.7.4.2). A class of the
+// hierarchy states it of its instances; a package and the compilation unit's
+// scope, each one object of the run, state it once, as a constant handed to
+// the library as its storage is installed, and have no ports.
 struct ScopeDeclarations {
   const DefinitionRecord* definition = nullptr;
   value::ConstantSpan<const ElaboratedScopeRecord*> elaborated;
   value::ConstantSpan<const LexicalScopeRecord*> lexical;
   value::ConstantSpan<const DataObjectRecord*> data_objects;
   value::ConstantSpan<const DescribedPort*> ports;
-  void (*settle)(
-      runtime::GcObject*, std::int64_t, const runtime::Selection&,
-      runtime::SelectionSettler&, base::SourceLocation) = nullptr;
-  void (*read)(
-      runtime::GcObject*, std::int64_t, const runtime::Selection&,
-      runtime::ValueSerializer&, base::SourceLocation) = nullptr;
-  void (*write)(
-      runtime::GcObject*, std::int64_t, const runtime::Selection&,
-      runtime::ValueDeserializer&, base::SourceLocation) = nullptr;
-  std::int64_t (*force)(
-      runtime::GcObject*, std::int64_t, const runtime::Selection&,
-      runtime::SelectionSettler&, std::int64_t, std::int64_t,
-      runtime::ValueDeserializer&, base::SourceLocation) = nullptr;
-  std::int64_t (*release)(
-      runtime::GcObject*, std::int64_t, const runtime::Selection&,
-      runtime::SelectionSettler&, std::int64_t, std::int64_t,
-      base::SourceLocation) = nullptr;
-  void (*subscribe)(
-      runtime::GcObject*, std::int64_t, runtime::Subscriber&,
-      base::SourceLocation) = nullptr;
-  runtime::CancellationTarget* (*disable_target)(
-      runtime::GcObject*, std::int64_t) = nullptr;
 };
 
 // What a class of the design hierarchy tells the library about its instances:
@@ -536,30 +552,31 @@ constexpr void ForEachField(
 template <typename Visit>
 constexpr void ForEachField(
     const LexicalScopeRecord& record, const Visit& visit) {
-  const auto& [name, enclosing, position, kind] = record;
+  const auto& [name, enclosing, position, kind, has_target, target] = record;
   visit(name);
   visit(enclosing);
   visit(position);
   visit(kind);
+  visit(has_target);
+  visit(target);
+}
+
+template <typename Visit>
+constexpr void ForEachField(const StorageLocation& record, const Visit& visit) {
+  const auto& [address, offset] = record;
+  visit(address);
+  visit(offset);
 }
 
 template <typename Visit>
 constexpr void ForEachField(
     const ScopeDeclarations& record, const Visit& visit) {
-  const auto& [definition, elaborated, lexical, data_objects, ports, settle, read, write, force, release, subscribe, disable_target] =
-      record;
+  const auto& [definition, elaborated, lexical, data_objects, ports] = record;
   visit(definition);
   visit(elaborated);
   visit(lexical);
   visit(data_objects);
   visit(ports);
-  visit(settle);
-  visit(read);
-  visit(write);
-  visit(force);
-  visit(release);
-  visit(subscribe);
-  visit(disable_target);
 }
 
 template <typename Visit>
@@ -594,7 +611,7 @@ constexpr void ForEachField(const TypespecMember& record, const Visit& visit) {
 template <typename Visit>
 constexpr void ForEachField(
     const DataObjectRecord& record, const Visit& visit) {
-  const auto& [identifier, enclosing, typespec, net_type, has_net_type, constant, reference] =
+  const auto& [identifier, enclosing, typespec, net_type, has_net_type, constant, reference, operations, location] =
       record;
   visit(identifier);
   visit(enclosing);
@@ -603,6 +620,20 @@ constexpr void ForEachField(
   visit(has_net_type);
   visit(constant);
   visit(reference);
+  visit(operations);
+  visit(location);
+}
+
+template <typename Visit>
+constexpr void ForEachField(
+    const DataObjectOperations& record, const Visit& visit) {
+  const auto& [settle, read, write, force, release, subscribe] = record;
+  visit(settle);
+  visit(read);
+  visit(write);
+  visit(force);
+  visit(release);
+  visit(subscribe);
 }
 
 template <typename Visit>

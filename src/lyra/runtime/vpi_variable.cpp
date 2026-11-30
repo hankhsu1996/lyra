@@ -549,31 +549,29 @@ auto ForeignCallSite() -> base::SourceLocation {
   return running->application_calls.WrittenAt();
 }
 
-// The bodies of the scope `object` lies in, through which a call reaching the
-// design's storage enters code of the design -- a read as a write does -- and
-// none where no code of the design is entered: what called into foreign code
-// is leaving, disabled or having ended the run (LRM 9.6.2, 20.2), and the
-// design runs nothing past that, as a call foreign code makes into it runs
-// nothing then (LRM 35.9). What answers from the records alone -- a name, a
-// type, a relation, a selection settled by the types -- enters none.
-auto EnteredBodies(const VariableObject& object)
-    -> VpiAnswer<const abi::ScopeDeclarations*> {
+// The storage of the data object `object` is part of, and the bodies through
+// which a call reaching it enters code of the design -- a read as a write does
+// -- and none where no code of the design is entered: what called into
+// foreign code is leaving, disabled or having ended the run (LRM 9.6.2, 20.2),
+// and the design runs nothing past that, as a call foreign code makes into it
+// runs nothing then (LRM 35.9). What answers from the records alone -- a name,
+// a type, a relation, a selection settled by the types -- enters none.
+auto Entered(const VariableObject& object) -> VpiAnswer<ReachedDataObject> {
   if (RunningDepartureIsDue(AmbientRunContext::Current().Effects())) {
     return std::unexpected<std::string>(
         "what called into foreign code has ended");
   }
-  return &ScopeDeclarationsOf(object.holder);
+  return ReachDataObject(
+      ScopeDeclarationsOf(object.holder), InstanceOf(object.holder),
+      object.row);
 }
 
 auto ReadInto(const VariableObject& object, ValueSerializer& serializer)
     -> VpiAnswer<void> {
-  const VpiAnswer<const abi::ScopeDeclarations*> entered =
-      EnteredBodies(object);
+  const VpiAnswer<ReachedDataObject> entered = Entered(object);
   if (!entered.has_value()) return std::unexpected(entered.error());
-  const abi::ScopeDeclarations& declarations = **entered;
-  declarations.read(
-      InstanceOf(object.holder), object.row, object.selection, serializer,
-      ForeignCallSite());
+  entered->operations->read(
+      entered->storage, object.selection, serializer, ForeignCallSite());
   return {};
 }
 
@@ -843,10 +841,8 @@ auto IndexObjectOf(const Selection::Step& step) -> VpiAnswer<VpiObject> {
 // alone answer.
 auto Settled(VariableObject object) -> VariableObject {
   SelectionSettler settler;
-  ScopeDeclarationsOf(object.holder)
-      .settle(
-          InstanceOf(object.holder), object.row, object.selection, settler,
-          ForeignCallSite());
+  RecordOf(object).operations->settle(
+      object.selection, settler, ForeignCallSite());
   object.selection = settler.Settled(object.selection);
   return object;
 }
@@ -2074,9 +2070,8 @@ auto WatchOfVariablePart(const VariableObject& object) -> Trigger {
   Trigger watched =
       TriggerOfDataObject(declarations, InstanceOf(object.holder), object.row);
   SelectionSettler settler;
-  declarations.settle(
-      InstanceOf(object.holder), object.row, object.selection, settler,
-      ForeignCallSite());
+  RecordOf(object).operations->settle(
+      object.selection, settler, ForeignCallSite());
   watched.part = watched.part.Join(settler.WatchedPath());
   if (!watched.part.IsInexact() && !object.packed.empty()) {
     const PackedPart bits = PackedPartOf(object);
@@ -2153,15 +2148,13 @@ auto WriteVariablePart(const VpiObject& object, const HeldValue& written)
   if (RecordOf(*variable).Constant()) {
     return std::unexpected<std::string>("the variable is declared const");
   }
-  const VpiAnswer<const abi::ScopeDeclarations*> entered =
-      EnteredBodies(*variable);
+  const VpiAnswer<ReachedDataObject> entered = Entered(*variable);
   if (!entered.has_value()) return std::unexpected(entered.error());
   VpiAnswer<HeldValue> landed = Landed(*variable, written);
   if (!landed.has_value()) return std::unexpected(landed.error());
   HandedValue handed(*landed);
-  (*entered)->write(
-      InstanceOf(variable->holder), variable->row, variable->selection, handed,
-      ForeignCallSite());
+  entered->operations->write(
+      entered->storage, variable->selection, handed, ForeignCallSite());
   return {};
 }
 
@@ -2220,8 +2213,7 @@ auto ForceVariablePart(const VpiObject& object, const HeldValue& forced)
   }
   const VpiAnswer<ForcedPositions> positions = ForcedPositionsOf(*variable);
   if (!positions.has_value()) return std::unexpected(positions.error());
-  const VpiAnswer<const abi::ScopeDeclarations*> entered =
-      EnteredBodies(*variable);
+  const VpiAnswer<ReachedDataObject> entered = Entered(*variable);
   if (!entered.has_value()) return std::unexpected(entered.error());
   // A takeover is driven a value of the whole leaf, of which it shows the
   // positions it holds.
@@ -2230,10 +2222,9 @@ auto ForceVariablePart(const VpiObject& object, const HeldValue& forced)
   HandedValue handed(*driven);
   SelectionSettler settler;
   return TakeoverOutcome(
-      (*entered)->force(
-          InstanceOf(variable->holder), variable->row, variable->selection,
-          settler, positions->first, positions->count, handed,
-          ForeignCallSite()),
+      entered->operations->force(
+          entered->storage, variable->selection, settler, positions->first,
+          positions->count, handed, ForeignCallSite()),
       "a force");
 }
 
@@ -2244,14 +2235,13 @@ auto ReleaseVariablePart(const VpiObject& object) -> VpiAnswer<HeldValue> {
   }
   const VpiAnswer<ForcedPositions> positions = ForcedPositionsOf(*variable);
   if (!positions.has_value()) return std::unexpected(positions.error());
-  const VpiAnswer<const abi::ScopeDeclarations*> entered =
-      EnteredBodies(*variable);
+  const VpiAnswer<ReachedDataObject> entered = Entered(*variable);
   if (!entered.has_value()) return std::unexpected(entered.error());
   SelectionSettler settler;
   const VpiAnswer<void> released = TakeoverOutcome(
-      (*entered)->release(
-          InstanceOf(variable->holder), variable->row, variable->selection,
-          settler, positions->first, positions->count, ForeignCallSite()),
+      entered->operations->release(
+          entered->storage, variable->selection, settler, positions->first,
+          positions->count, ForeignCallSite()),
       "a release");
   if (!released.has_value()) return std::unexpected(released.error());
   return ReadVariable(*variable);

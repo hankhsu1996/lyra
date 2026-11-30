@@ -16,7 +16,6 @@
 #include "lyra/backend/llvm/codegen_value_type.hpp"
 #include "lyra/backend/llvm/emit.hpp"
 #include "lyra/backend/llvm/llvm_fn_abi.hpp"
-#include "lyra/backend/llvm/runtime_entry.hpp"
 #include "lyra/base/translation.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/lir/class_id.hpp"
@@ -203,6 +202,9 @@ class CodeGenModule {
   // part. Laid out once per declaration: its own members after the whole of
   // what it extends.
   auto PlacedMembersOf(lir::TypeId type) -> diag::Result<const PlacedMembers*>;
+  // How far into a value of the declaration declaring it `member` lies, which
+  // a constant stating a field's offset holds.
+  auto OffsetOf(const lir::StatedMemberRef& member) -> std::uint64_t;
   // How large a value of the closure type `closure` is, from its captures as
   // they are laid out; every closure's are laid out before any body is
   // generated.

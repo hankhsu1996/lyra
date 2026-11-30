@@ -523,55 +523,25 @@ auto ApplyInstanceSelects(
     UnitLowerer& unit_lowerer, mir::Builder block, ReachedObject reached,
     std::span<const std::uint32_t> selects) -> ReachedObject;
 
-// Where the bodies reaching what a scope describes go:
-// methods of the scope's class, entered on an instance, or bodies of the
-// unit's namespace, which has no object and ignores the one it is handed, as a
-// reflective read of a static field ignores its receiver (Java's `Field.get`).
-struct ScopeClassBodies {
-  mir::ClassId id;
-  mir::TypeId self_type;
-};
-struct NamespaceBodies {};
-using DescribingBodies = std::variant<ScopeClassBodies, NamespaceBodies>;
-
-// A body reaching what a scope describes, taken where `bodies` says, its code
-// stated once what it reaches is known.
-[[nodiscard]] auto TakeScopeBody(
-    mir::CompilationUnit& unit, DescribingBodies bodies) -> mir::CallableId;
-
-// The bodies reaching the data objects a scope describes, taken where `bodies`
-// says, their code stated once the objects are known.
-[[nodiscard]] auto TakeDataObjectBodies(
-    mir::CompilationUnit& unit, DescribingBodies bodies)
-    -> mir::DataObjectBodies;
-
-// The code of the body `declarations` names for a scope's disable targets,
-// which `bodies` says the kind of: handed the object and the position of a
-// block or a task among the scopes `scopes` records the run builds nothing
-// for, it answers the address in the object of the target `declared` gives
-// that one (LRM 9.6.2), and null for one given none.
-void StateDisableTargets(
-    mir::CompilationUnit& unit, const ScopeTable& scopes,
-    DescribingBodies bodies, const mir::ScopeDeclarations& declarations,
-    const WalkFrame& scope_frame, const DeclaredScopes& declared);
+// States, on each lexical scope of `declarations` that `declared` gives a
+// target a disable of it ends (LRM 9.6.2), where that target lies: a field of
+// each instance of the scope's class, or a variable of the program a namespace
+// keeps. `scopes` holds each one's position among the lexical scopes.
+void LocateDisableTargets(
+    const ScopeTable& scopes, mir::ScopeDeclarations& declarations,
+    const DeclaredScopes& declared);
 
 // Each data object the scope `lowerer` lowers describes (LRM 21.7.1.2, 37.17),
-// as its declaration states it, stated in `declarations`, and the code of the
-// bodies reaching them `declarations` names, which `bodies` says the kind of.
-// Each switches on the position of the data object it is asked for, and in
-// the case for each reaches the object's cell as the scope's own code does:
-// one reads it and hands the value to the serializer the reader gave, another
-// builds the trigger a wait for a change of it enrols and hands it to the
-// subscriber the reader gave, and the rest settle, write, force and release a
-// part of it. Each case is compiled where the object's type is known, so a
-// reader reads no storage itself. `scopes` holds the records of the
-// procedural scopes an object lies in.
-auto DescribeDataObjects(
+// as its declaration states it, stated in `declarations` with where its
+// storage lies and the bodies of its storage's type that a reader by name
+// reaches that storage through, so a reader reads no storage itself and the
+// unit compiles nothing for one data object alone. `scopes` holds the
+// position among the lexical scopes of each procedural scope an object lies
+// in.
+void DescribeDataObjects(
     const StructuralScopeLowerer& lowerer, const ScopeTable& scopes,
-    DescribingBodies bodies, mir::ScopeDeclarations& declarations,
-    const WalkFrame& scope_frame,
-    const std::vector<hir::DescribedDataObject>& described)
-    -> diag::Result<void>;
+    mir::ScopeDeclarations& declarations,
+    const std::vector<hir::DescribedDataObject>& described);
 
 // The call starting `started`, the coroutine a call of a closure answered,
 // whose captures are the values it runs with, written into `frame`'s block:

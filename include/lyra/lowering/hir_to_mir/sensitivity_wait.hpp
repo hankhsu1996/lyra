@@ -212,12 +212,19 @@ auto BuildWaitOnStmt(
     -> std::vector<ObservedLeaf>;
 
 // The trigger a wait for a change of the whole of `watched` enrols, built in
-// `block`, which is also what a reader reaching the design by name subscribes
-// to to learn of a change where the wait would.
+// `block`, which is also what a value dump learns of a change by where the
+// wait would.
 template <typename Lowerer>
 auto BuildValueChangeTrigger(
     mir::Builder block, const WalkFrame& frame, Lowerer& lowerer,
     const hir::WatchedStorage& watched) -> diag::Result<mir::ExprId>;
+
+// The trigger a wait for a change of the whole of the variable, net or
+// reference whose place is `storage` enrols, built in `block`, which a reader
+// reaching the design by name subscribes to.
+[[nodiscard]] auto BuildStorageChangeTrigger(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    mir::Builder block, mir::ExprId storage) -> mir::ExprId;
 
 // The wait of an `@*`, and of anything else that waits as an event control
 // does, on the variables `sensitivity_list` names, where a change to any of

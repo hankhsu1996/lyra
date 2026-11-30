@@ -182,7 +182,9 @@ one more thing or a bit of a wider value, and what a file spends carrying the si
 at is a few bytes whatever the size, which the sizes are chosen to stay above. One that names them
 must leave more, and how much more is not held, because what a body is made of follows how much the
 source wrote. What holds such a design is the counts, and so a cost that grows faster than its size
-in bytes alone is not seen there. A report of a departure gives the numbers behind it, and for bytes
+in bytes alone is not seen there. The statements of the bodies a unit holds are one of them. A
+declaration the compiler describes by data and one it states code for both leave bytes, and only the
+statements tell the two apart. A report of a departure gives the numbers behind it, and for bytes
 how much a step and in which files, so a record line is read before it goes.
 
 Where a design departs from its statement today is recorded per path, in

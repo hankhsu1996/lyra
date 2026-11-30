@@ -70,6 +70,13 @@ struct ConstantIntegral {
   IntegralConstant value;
 };
 
+// How far into a value of the class that declares it `member` lies, in bytes
+// from the value's start, as a machine integer the target works out from how
+// it lays that class out.
+struct ConstantOffsetOf {
+  StatedMemberRef member;
+};
+
 // An address naming nothing.
 struct ConstantNull {};
 
@@ -104,8 +111,8 @@ struct ConstantSpan {
 // a value of, which says how it is laid out.
 struct Constant {
   std::variant<
-      ConstantInt, ConstantIntegral, ConstantNull, ConstantPointer,
-      ConstantRecord, ConstantArray, ConstantSpan>
+      ConstantInt, ConstantIntegral, ConstantOffsetOf, ConstantNull,
+      ConstantPointer, ConstantRecord, ConstantArray, ConstantSpan>
       value;
 };
 

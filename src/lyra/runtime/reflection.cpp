@@ -211,14 +211,47 @@ class TriggerSubscriber final : public Subscriber {
   Trigger trigger;
 };
 
+// Where storage at `location` lies in `instance`: at the location's address,
+// a variable of the program a package or the compilation unit's scope keeps,
+// and its offset into the object otherwise.
+auto StorageAt(const abi::StorageLocation& location, GcObject* instance)
+    -> void* {
+  return location.address != nullptr
+             ? location.address
+             : value::Offset(static_cast<void*>(instance), location.offset);
+}
+
 }  // namespace
+
+auto ReachDataObject(
+    const abi::ScopeDeclarations& declarations, GcObject* instance,
+    std::int64_t row) -> ReachedDataObject {
+  const abi::DataObjectRecord& record =
+      *declarations.data_objects.Entries()[static_cast<std::size_t>(row)];
+  return ReachedDataObject{
+      .storage = StorageAt(record.location, instance),
+      .operations = record.operations};
+}
+
+auto DisableTargetOf(
+    const abi::LexicalScopeRecord& declaration, GcObject* instance)
+    -> CancellationTarget* {
+  if (declaration.has_target == 0) {
+    return nullptr;
+  }
+  return static_cast<CancellationTarget*>(
+      StorageAt(declaration.target, instance));
+}
 
 auto TriggerOfDataObject(
     const abi::ScopeDeclarations& declarations, GcObject* instance,
     std::int64_t row) -> Trigger {
   TriggerSubscriber subscriber;
-  declarations.subscribe(
-      instance, row, subscriber, base::SourceLocation{base::kNoSourceLocation});
+  const ReachedDataObject reached =
+      ReachDataObject(declarations, instance, row);
+  reached.operations->subscribe(
+      reached.storage, subscriber,
+      base::SourceLocation{base::kNoSourceLocation});
   return subscriber.trigger;
 }
 

@@ -16,11 +16,14 @@
 #include "lyra/value/value_type.hpp"
 
 namespace lyra::abi {
+struct DataObjectOperations;
+struct LexicalScopeRecord;
 struct ScopeDeclarations;
 }  // namespace lyra::abi
 
 namespace lyra::runtime {
 
+class CancellationTarget;
 class GcObject;
 
 // The key an entry of an associative array is kept by (LRM 7.8): a value of
@@ -229,6 +232,25 @@ class Subscriber {
   auto operator=(Subscriber&&) -> Subscriber& = default;
   ~Subscriber() = default;
 };
+
+// The storage of the data object at `row` among those `declarations`
+// describes, the object `instance` holding it -- none for a namespace's, which
+// keeps it as a variable of the program -- and the bodies that alone read it,
+// compiled for the type of that storage.
+struct ReachedDataObject {
+  void* storage = nullptr;
+  const abi::DataObjectOperations* operations = nullptr;
+};
+[[nodiscard]] auto ReachDataObject(
+    const abi::ScopeDeclarations& declarations, GcObject* instance,
+    std::int64_t row) -> ReachedDataObject;
+
+// The target a disable of the block, fork, task or function `declaration`
+// describes ends in the object `instance` holding it -- none for a
+// namespace's -- or none where it owns none there (LRM 9.6.2).
+[[nodiscard]] auto DisableTargetOf(
+    const abi::LexicalScopeRecord& declaration, GcObject* instance)
+    -> CancellationTarget*;
 
 // The trigger a wait for a change of the data object at `row` among those
 // `declarations` describes would enrol, the object `instance` holding it --

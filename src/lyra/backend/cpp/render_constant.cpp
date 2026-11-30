@@ -1,7 +1,6 @@
 #include "lyra/backend/cpp/render_constant.hpp"
 
 #include <algorithm>
-#include <cstddef>
 #include <cstdint>
 #include <ranges>
 #include <span>
@@ -107,7 +106,8 @@ void AppendNamedBy(
             }
           },
           [](const mir::IntegralValue&) {}, [](const mir::MachineIntValue&) {},
-          [](const mir::NullValue&) {}, [](const mir::CStringValue&) {}},
+          [](const mir::OffsetOfValue&) {}, [](const mir::NullValue&) {},
+          [](const mir::CStringValue&) {}},
       value.value);
 }
 
@@ -198,6 +198,15 @@ void WriteValue(
                 CppMachineIntLiteral{
                     .value = v.value,
                     .signedness = held.Get<mir::MachineIntType>().signedness});
+          },
+          // `offsetof(C, f)`, which the host compiler answers from how it lays
+          // `C` out.
+          [&](const mir::OffsetOfValue& v) {
+            Write(
+                out, "offsetof(", CppClassRef(unit, v.member.owner), ", ",
+                CppFieldName(
+                    unit.GetClass(v.member.owner).named_fields, v.member.slot),
+                ")");
           },
           [&](const mir::NullValue&) {
             WriteNull(out, unit, NullAsNullAddress{});

@@ -163,12 +163,6 @@ auto DispatchNameOf(const CompilationUnit& unit, CallableId method)
   if (cls.declaring_instance == method) {
     return DeclaringInstanceName{};
   }
-  if (cls.scope_declarations.has_value()) {
-    if (const std::optional<support::LibraryCallback> callback =
-            ScopeDeclarationsCallbackOf(*cls.scope_declarations, method)) {
-      return *callback;
-    }
-  }
   const std::optional<VirtualDispatchRole>& role =
       VirtualDispatchOf(unit.callables.Get(method));
   if (!role.has_value()) {

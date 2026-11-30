@@ -24,7 +24,6 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/source_span.hpp"
-#include "lyra/hir/expr_builders.hpp"
 #include "lyra/hir/procedural_scope.hpp"
 #include "lyra/hir/scope_instantiations.hpp"
 #include "lyra/hir/structural_scope.hpp"
@@ -44,6 +43,7 @@
 #include "lyra/lowering/hir_to_mir/container_construction.hpp"
 #include "lyra/lowering/hir_to_mir/continuous_assign.hpp"
 #include "lyra/lowering/hir_to_mir/covergroup_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/data_object_operations.hpp"
 #include "lyra/lowering/hir_to_mir/declared_initial_value.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/design_root_inputs.hpp"
@@ -53,7 +53,6 @@
 #include "lyra/lowering/hir_to_mir/kept_piece.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/net_declaration.hpp"
-#include "lyra/lowering/hir_to_mir/part_bodies.hpp"
 #include "lyra/lowering/hir_to_mir/path_select.hpp"
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
@@ -63,7 +62,6 @@
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/statement/loops.hpp"
-#include "lyra/lowering/hir_to_mir/statement/procedural_continuous.hpp"
 #include "lyra/lowering/hir_to_mir/static_cell_binding.hpp"
 #include "lyra/lowering/hir_to_mir/static_cell_bring_up.hpp"
 #include "lyra/lowering/hir_to_mir/switch_stmt.hpp"
@@ -85,13 +83,11 @@
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/value_parts.hpp"
 #include "lyra/support/builtin_fn.hpp"
-#include "lyra/support/force_targets.hpp"
 #include "lyra/support/library_callback.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/movability.hpp"
 #include "lyra/support/start_kind.hpp"
 #include "lyra/support/strength_level.hpp"
-#include "lyra/support/takeover_level.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -2594,23 +2590,6 @@ auto DeclaredStructuralDataObject(const hir::StructuralDataObjectDecl& decl)
       decl.kind);
 }
 
-// What the declaration the route `named` ends at states of the data object a
-// scope describes, which is one of the scope's own.
-auto DeclaredDataObjectOf(
-    const hir::StructuralScope& scope, const hir::RoutedValueRef& named)
-    -> DeclaredDataObject {
-  return std::visit(
-      Overloaded{
-          [&](const hir::StructuralDataObjectLeaf& leaf) {
-            return DeclaredStructuralDataObject(
-                scope.structural_data_objects.Get(leaf.object));
-          },
-          [](const hir::PublishedMemberLeaf&) -> DeclaredDataObject {
-            RefuseUndescribed();
-          }},
-      scope.routes.values.Get(named.id).leaf);
-}
-
 // What the declaration of a variable a namespace keeps states of it, a data
 // object of the namespace's own scope.
 auto DeclaredNamespaceVariableOf(
@@ -2620,23 +2599,49 @@ auto DeclaredNamespaceVariableOf(
       hir.namespace_definition->variables.Get(named.variable)));
 }
 
-// What the declaration of the cell a description names states of it: one an
-// instance holds, reached by a route, or one a namespace keeps.
-auto DeclaredCellOf(
+// What the declaration of the cell a description names states of it, where
+// its storage lies and that storage's type: a field of the scope's class for
+// one an instance holds, reached by a route, or the variable of the program a
+// namespace keeps it as.
+struct DescribedCell {
+  DeclaredDataObject declared;
+  mir::StorageLocation location;
+  mir::TypeId storage;
+};
+
+auto DescribedCellOf(
     const StructuralScopeLowerer& lowerer, const hir::ValueTarget& cell)
-    -> DeclaredDataObject {
+    -> DescribedCell {
   const hir::StructuralScope& scope = lowerer.HirScope();
+  UnitLowerer& owner = lowerer.Owner();
   return std::visit(
       Overloaded{
           [&](const hir::RoutedValueRef& routed) {
-            return DeclaredDataObjectOf(scope, routed);
+            return std::visit(
+                Overloaded{
+                    [&](const hir::StructuralDataObjectLeaf& leaf) {
+                      const mir::ClassFieldTarget field =
+                          lowerer.TranslateStructuralDataObject(leaf.object);
+                      return DescribedCell{
+                          .declared = DeclaredStructuralDataObject(
+                              scope.structural_data_objects.Get(leaf.object)),
+                          .location = field,
+                          .storage = FieldTypeOf(owner, field)};
+                    },
+                    [](const hir::PublishedMemberLeaf&) -> DescribedCell {
+                      RefuseUndescribed();
+                    }},
+                scope.routes.values.Get(routed.id).leaf);
           },
           [&](const hir::NamespaceValueRef& kept) {
-            return DeclaredNamespaceVariableOf(
-                lowerer.Owner().Hir(), scope, kept);
+            return DescribedCell{
+                .declared =
+                    DeclaredNamespaceVariableOf(owner.Hir(), scope, kept),
+                .location = owner.NamespaceVariable(kept),
+                .storage = owner.NamespaceCellType(kept)};
           },
           // A scope declares no class's static property.
-          [](const hir::StaticPropertyRef&) -> DeclaredDataObject {
+          [](const hir::StaticPropertyRef&) -> DescribedCell {
             RefuseUndescribed();
           }},
       cell);
@@ -2644,107 +2649,44 @@ auto DeclaredCellOf(
 
 }  // namespace
 
-auto TakeScopeBody(mir::CompilationUnit& unit, DescribingBodies bodies)
-    -> mir::CallableId {
-  return std::visit(
-      Overloaded{
-          [&](const ScopeClassBodies& of_class) {
-            return unit.TakeClassCallable(of_class.id);
-          },
-          [&](const NamespaceBodies&) { return unit.TakeNamespaceCallable(); }},
-      bodies);
-}
-
-auto TakeDataObjectBodies(mir::CompilationUnit& unit, DescribingBodies bodies)
-    -> mir::DataObjectBodies {
-  return mir::DataObjectBodies{
-      .settle = TakeScopeBody(unit, bodies),
-      .read = TakeScopeBody(unit, bodies),
-      .write = TakeScopeBody(unit, bodies),
-      .force = TakeScopeBody(unit, bodies),
-      .release = TakeScopeBody(unit, bodies),
-      .subscribe = TakeScopeBody(unit, bodies)};
-}
-
-namespace {
-
-// The parameter a body reaching what a scope describes takes the object by,
-// declared in `bindings`: the class's own receiver, or the object's root where
-// a namespace holds the body, which has no class of its own.
-auto DeclareDescribingObject(
-    mir::CompilationUnit& unit, CallableBindings& bindings,
-    const DescribingBodies& bodies) -> mir::LocalId {
-  return std::visit(
-      Overloaded{
-          [&](const ScopeClassBodies& of_class) {
-            return bindings.Declare(ReceiverOrigin{}, of_class.self_type);
-          },
-          [&](const NamespaceBodies&) {
-            return bindings.DeclareAnonymous(
-                mir::ObjectRootPointer(unit.types));
-          }},
-      bodies);
-}
-
-}  // namespace
-
-void StateDisableTargets(
-    mir::CompilationUnit& unit, const ScopeTable& scopes,
-    DescribingBodies bodies, const mir::ScopeDeclarations& declarations,
-    const WalkFrame& scope_frame, const DeclaredScopes& declared) {
-  mir::CallableCode code = mir::CallableCode::Defined(diag::SourceSpan{});
-  CallableBindings bindings(unit, code);
-  const mir::LocalId object = DeclareDescribingObject(unit, bindings, bodies);
-  const mir::LocalId position =
-      bindings.DeclareAnonymous(unit.builtins.machine_int64);
-  const mir::TypeId target_type =
-      mir::LibraryTypeOf(unit.types, support::LibraryDecl::kCancellationTarget);
-  const mir::TypeId target_pointer = unit.types.Intern(
-      mir::Type{mir::PointerType{
-          .pointee = target_type,
-          .ownership = mir::PointerOwnership::kBorrowed}});
-  mir::Builder block(code.Body(), scope_frame.span);
-  mir::SwitchStmt chosen{
-      .discriminant = block.ReadLocal(position, unit.builtins.machine_int64),
-      .cases = {},
-      .default_body = std::nullopt};
+void LocateDisableTargets(
+    const ScopeTable& scopes, mir::ScopeDeclarations& declarations,
+    const DeclaredScopes& declared) {
   for (const hir::ProceduralScopeId scope : declared.Ids()) {
     const std::optional<StaticStorageHome>& home =
         declared.Get(scope).disable_target;
     if (!home.has_value()) continue;
-    mir::Block taken;
-    const WalkFrame frame =
-        scope_frame.WithBlock(&taken).WithBindings(&bindings);
-    mir::Builder in_case = frame.Builder();
-    in_case.AppendStmt(
-        mir::ReturnStmt{
-            .value = in_case.Add(BuildStaticStorageAddress(
-                unit, in_case, frame, *home, target_type))});
-    chosen.cases.push_back(
-        mir::SwitchCase{
-            .values = {static_cast<std::int64_t>(
-                scopes.procedural_scopes.at(scope).position)},
-            .body = block.AddScope(std::move(taken))});
+    declarations.lexical.at(scopes.procedural_scopes.at(scope).value)
+        .disable_target = std::visit(
+        Overloaded{
+            [](const InstanceFieldHome& field) -> mir::StorageLocation {
+              return field.field;
+            },
+            [](const UnitCellHome& cell) -> mir::StorageLocation {
+              return cell.variable;
+            },
+            // A class keeps in a cell of its own only the target of a block
+            // of one of its methods, which is no scope of the hierarchy or of
+            // a namespace.
+            [](const ClassCellHome&) -> mir::StorageLocation {
+              throw InternalError(
+                  "hir_to_mir: a block a scope of the hierarchy or a namespace "
+                  "declares keeps its disable target in a class's cell -- "
+                  "please report this as a bug");
+            }},
+        *home);
   }
-  block.AppendStmt(std::move(chosen));
-  block.AppendStmt(
-      mir::ReturnStmt{
-          .value = block.Add(
-              mir::Expr{.data = mir::NullLiteral{}, .type = target_pointer})});
-  code.params = {object, position};
-  code.result_type = target_pointer;
-  unit.StateCallable(declarations.disable_target, std::move(code));
 }
 
-auto DescribeDataObjects(
+void DescribeDataObjects(
     const StructuralScopeLowerer& lowerer, const ScopeTable& scopes,
-    DescribingBodies bodies, mir::ScopeDeclarations& declarations,
-    const WalkFrame& scope_frame,
-    const std::vector<hir::DescribedDataObject>& described)
-    -> diag::Result<void> {
-  mir::CompilationUnit& unit = lowerer.Owner().Unit();
+    mir::ScopeDeclarations& declarations,
+    const std::vector<hir::DescribedDataObject>& described) {
+  UnitLowerer& owner = lowerer.Owner();
+  mir::CompilationUnit& unit = owner.Unit();
   for (const hir::DescribedDataObject& object : described) {
-    const DeclaredDataObject declared = DeclaredCellOf(lowerer, object.cell);
+    const DescribedCell cell = DescribedCellOf(lowerer, object.cell);
+    const DeclaredDataObject& declared = cell.declared;
     declarations.data_objects.push_back(
         mir::DescribedDataObject{
             .identifier = std::string{declared.identifier},
@@ -2752,419 +2694,17 @@ auto DescribeDataObjects(
             .constant = object.constant,
             .reference = declared.reference,
             .typespec = TypespecConstant(
-                unit, lowerer.Owner().Hir(), declared.typespec,
-                [&](hir::TypeId type) {
-                  return lowerer.Owner().TranslateType(type);
-                }),
+                unit, owner.Hir(), declared.typespec,
+                [&](hir::TypeId type) { return owner.TranslateType(type); }),
             .ports = object.ports,
             .enclosing = declared.lexical_scope.transform(
                 [&](hir::ProceduralScopeId lexical_scope) {
-                  return scopes.procedural_scopes.at(lexical_scope).record;
-                })});
+                  return scopes.procedural_scopes.at(lexical_scope);
+                }),
+            .location = cell.location,
+            .operations =
+                DataObjectOperationsOf(owner, object.type, cell.storage)});
   }
-  // The body `id`, taking the object, the position of the data object it is
-  // asked for among those described, and what the reader gave, of `handed`,
-  // whose case for each data object `statement` appends; a data object it
-  // appends nothing for is one the body is never asked about. A body answering
-  // what a takeover came to answers it as a machine integer, `otherwise`
-  // wherever its case answers nothing.
-  const auto state = [&](mir::CallableId id, std::vector<mir::TypeId> handed,
-                         std::optional<support::TakeoverAnswer> otherwise,
-                         const auto& statement) -> diag::Result<void> {
-    mir::CallableCode code = mir::CallableCode::Defined(diag::SourceSpan{});
-    CallableBindings bindings(unit, code);
-    const mir::LocalId object = DeclareDescribingObject(unit, bindings, bodies);
-    const mir::LocalId position =
-        bindings.DeclareAnonymous(unit.builtins.machine_int64);
-    std::vector<Handed> given;
-    given.reserve(handed.size());
-    for (const mir::TypeId type : handed) {
-      given.push_back(
-          Handed{.local = bindings.DeclareAnonymous(type), .type = type});
-    }
-    // No statement of the design makes what the reader asks for, so what fails
-    // in it is reported where the reader's own call was made.
-    const mir::LocalId location =
-        bindings.DeclareAnonymous(unit.builtins.source_location);
-    std::vector<Handed> handed_with_location = given;
-    handed_with_location.push_back(
-        Handed{.local = location, .type = unit.builtins.source_location});
-    mir::Builder block(code.Body(), scope_frame.span);
-    mir::SwitchStmt chosen{
-        .discriminant = block.ReadLocal(position, unit.builtins.machine_int64),
-        .cases = {},
-        .default_body = std::nullopt};
-    chosen.cases.reserve(described.size());
-    for (std::size_t at = 0; at < described.size(); ++at) {
-      mir::Block taken;
-      const WalkFrame frame =
-          scope_frame.WithBlock(&taken).WithBindings(&bindings);
-      auto stated = statement(
-          described[at], frame, std::span<const Handed>(handed_with_location));
-      if (!stated) return std::unexpected(std::move(stated.error()));
-      chosen.cases.push_back(
-          mir::SwitchCase{
-              .values = {static_cast<std::int64_t>(at)},
-              .body = block.AddScope(std::move(taken))});
-    }
-    block.AppendStmt(std::move(chosen));
-    if (otherwise.has_value()) {
-      block.AppendStmt(
-          mir::ReturnStmt{
-              .value = mir::BuildMachineIntLiteral(
-                  unit, block, static_cast<std::int64_t>(*otherwise))});
-    }
-    code.params = {object, position};
-    for (const Handed& param : given) {
-      code.params.push_back(param.local);
-    }
-    code.params.push_back(location);
-    code.caller_location = location;
-    code.result_type = otherwise.has_value() ? unit.builtins.machine_int64
-                                             : unit.builtins.void_type;
-    unit.StateCallable(id, std::move(code));
-    return {};
-  };
-  const mir::TypeId selection_type =
-      mir::LibraryTypeOf(unit.types, support::LibraryDecl::kSelection);
-  const mir::TypeId settler_type =
-      mir::LibraryTypeOf(unit.types, support::LibraryDecl::kSelectionSettler);
-  const mir::TypeId serializer_type =
-      mir::LibraryTypeOf(unit.types, support::LibraryDecl::kValueSerializer);
-  const mir::TypeId deserializer_type =
-      mir::LibraryTypeOf(unit.types, support::LibraryDecl::kValueDeserializer);
-  const mir::TypeId machine_int = unit.builtins.machine_int64;
-  // Whether a data object is a net, which foreign code reads through what it
-  // shows (LRM 37.16) and reaches no other way here.
-  const auto is_net = [&](const hir::DescribedDataObject& object) {
-    return DeclaredCellOf(lowerer, object.cell).net_type.has_value();
-  };
-  // The place a variable's data object is, as the design's own write of it
-  // names it, built where `frame` stands.
-  const auto root_path =
-      [&](const hir::DescribedDataObject& object,
-          const WalkFrame& frame) -> diag::Result<AccessPath> {
-    auto lvalue = LowerLvalue(
-        lowerer,
-        hir::MakeValueTargetRefExpr(object.cell, object.type, scope_frame.span),
-        frame);
-    if (!lvalue) return std::unexpected(std::move(lvalue.error()));
-    return std::get<AccessPath>(std::move(lvalue->form));
-  };
-  // The call of the body `body` of a data object's type, handed `arguments`.
-  const auto call = [&](mir::Builder block, mir::CallableId body,
-                        std::vector<mir::ExprId> arguments) {
-    block.AppendStmt(
-        mir::ExprStmt{
-            .expr = block.Add(
-                mir::MakeCallExpr(
-                    mir::Direct{
-                        .target = mir::CallableTarget{.callable = body}},
-                    std::move(arguments), unit.builtins.void_type))});
-  };
-  const auto zero = [&](mir::Builder block) {
-    return mir::BuildMachineIntLiteral(unit, block, 0);
-  };
-  // What every body of a data object's type is handed besides the part: the
-  // reader's selection, from its first step, and the sink.
-  const auto handed_on = [&](mir::Builder block, const Handed& selection,
-                             const Handed& sink) {
-    return std::vector<mir::ExprId>{
-        selection.ReadIn(block), zero(block), sink.ReadIn(block)};
-  };
-  const auto settle_into = [&](const hir::DescribedDataObject& object,
-                               mir::Builder block, const Handed& selection,
-                               const Handed& settler) {
-    call(
-        block, PartBodiesOf(lowerer.Owner(), object.type).settle,
-        handed_on(block, selection, settler));
-  };
-  auto settle = state(
-      declarations.bodies.settle, {selection_type, settler_type}, std::nullopt,
-      [&](const hir::DescribedDataObject& object, const WalkFrame& frame,
-          std::span<const Handed> given) -> diag::Result<void> {
-        if (is_net(object)) return {};
-        settle_into(object, frame.Builder(), given[0], given[1]);
-        return {};
-      });
-  if (!settle) return std::unexpected(std::move(settle.error()));
-  // A net is read as what it shows, and a variable where it lies; either is
-  // handed to the reading body of its type as a reference.
-  auto read = state(
-      declarations.bodies.read, {selection_type, serializer_type}, std::nullopt,
-      [&](const hir::DescribedDataObject& object, const WalkFrame& frame,
-          std::span<const Handed> given) -> diag::Result<void> {
-        mir::Builder block = frame.Builder();
-        mir::ExprId shown{};
-        if (is_net(object)) {
-          auto value = lowerer.LowerExpr(
-              hir::MakeValueTargetRefExpr(
-                  object.cell, object.type, scope_frame.span),
-              frame);
-          if (!value) return std::unexpected(std::move(value.error()));
-          // What a net shows is a value of its own, held for the reference.
-          shown = MaterializedTemporary(frame, block.Add(*std::move(value)));
-        } else {
-          auto whole = root_path(object, frame);
-          if (!whole) return std::unexpected(std::move(whole.error()));
-          shown = PathAsPlace(unit, block, *whole);
-        }
-        const mir::ExprId borrowed = block.Add(
-            mir::Expr{
-                .data = mir::BorrowExpr{.operand = shown},
-                .type = unit.types.Intern(
-                    mir::Type{mir::ReferenceType{
-                        .referent = lowerer.Owner().TranslateType(object.type),
-                        .mutability = mir::Mutability::kReadOnly}})});
-        std::vector<mir::ExprId> arguments{borrowed};
-        for (mir::ExprId handed : handed_on(block, given[0], given[1])) {
-          arguments.push_back(handed);
-        }
-        call(
-            block, PartBodiesOf(lowerer.Owner(), object.type).read,
-            std::move(arguments));
-        return {};
-      });
-  if (!read) return std::unexpected(std::move(read.error()));
-  auto write = state(
-      declarations.bodies.write, {selection_type, deserializer_type},
-      std::nullopt,
-      [&](const hir::DescribedDataObject& object, const WalkFrame& frame,
-          std::span<const Handed> given) -> diag::Result<void> {
-        if (is_net(object)) return {};
-        mir::Builder block = frame.Builder();
-        auto whole = root_path(object, frame);
-        if (!whole) return std::unexpected(std::move(whole.error()));
-        // A `ref` port's name holds the reference it is bound to, which lends
-        // the one it holds (LRM 13.5.2).
-        std::vector<mir::ExprId> arguments{ConvertToType(
-            unit, block, PathReference(unit, block, *whole),
-            unit.types.Intern(
-                mir::Type{mir::VariableRefType{
-                    .pointee = lowerer.Owner().TranslateType(object.type),
-                    .mutability = mir::Mutability::kMutable}}))};
-        for (mir::ExprId handed : handed_on(block, given[0], given[1])) {
-          arguments.push_back(handed);
-        }
-        call(
-            block, PartBodiesOf(lowerer.Owner(), object.type).write,
-            std::move(arguments));
-        return {};
-      });
-  if (!write) return std::unexpected(std::move(write.error()));
-  // A force from foreign code is a procedural force (LRM 38.34, 10.6.2): it
-  // takes over, at the force's level, the positions of the part a selection
-  // names that the reader handed -- counted from the first of that part, in
-  // the part's own numbering -- and drives them the value handed, once; a
-  // release ends that takeover there. Each answers what it came to as the
-  // reading the unit was built under has it. Under the standard's, only a
-  // whole variable is taken, and anything less is forbidden. Under the reading
-  // that takes a part of a variable, a part lying at a fixed position is taken
-  // there, and one lying at none answers that it is not yet carried out.
-  const bool takes_parts =
-      support::TakesParts(lowerer.Owner().Hir().force_targets);
-  const auto answer = [&](mir::Builder block, support::TakeoverAnswer what) {
-    block.AppendStmt(
-        mir::ReturnStmt{
-            .value = mir::BuildMachineIntLiteral(
-                unit, block, static_cast<std::int64_t>(what))});
-  };
-  // Appends to `frame`'s block `taken` where the reading the unit was built
-  // under takes the part the selection names, handed where its positions start
-  // and how many are asked for, and an answer of why not otherwise; the
-  // selection is settled into `settler` first. A block names only its own
-  // expressions, so the positions are built in the block that takes them.
-  const auto where_taken =
-      [&](const hir::DescribedDataObject& object, const WalkFrame& frame,
-          std::span<const Handed> given,
-          const std::function<void(const WalkFrame&, const TakenPart&)>& taken)
-      -> diag::Result<void> {
-    if (is_net(object)) return {};
-    // Under the standard's reading only a whole variable holding a value is
-    // taken; under the one taking parts, any variable something of which
-    // holds one.
-    if (!takes_parts && !TakesAWrittenValue(lowerer.Owner(), object.type)) {
-      answer(frame.Builder(), support::TakeoverAnswer::kForbidden);
-      return {};
-    }
-    if (!HasWrittenPart(lowerer.Owner(), object.type)) return {};
-    const Handed& selection = given[0];
-    const Handed& settler = given[1];
-    const Handed& within = given[2];
-    const Handed& count = given[3];
-    // The whole variable's takeover, built where `at` stands.
-    const auto held_at =
-        [&](const WalkFrame& at) -> diag::Result<std::optional<TakenPart>> {
-      auto whole = root_path(object, at);
-      if (!whole) return std::unexpected(std::move(whole.error()));
-      auto held = TakeoverPart(unit, at, *whole, scope_frame.span);
-      if (!held) return std::nullopt;
-      return *held;
-    };
-    mir::Builder block = frame.Builder();
-    auto held = held_at(frame);
-    if (!held) return std::unexpected(std::move(held.error()));
-    if (!held->has_value()) return {};
-    settle_into(object, block, selection, settler);
-    // Each test is kept in a local of this block, which the nested tests
-    // read, since a block names only its own expressions.
-    const auto holds = [&](mir::ExprId test) {
-      return DeclareLocal(frame, test);
-    };
-    std::vector<mir::LocalId> tests;
-    if (takes_parts) {
-      tests.push_back(holds(block.Add(
-          mir::MakeCallExpr(
-              mir::Direct{
-                  .target = support::BuiltinFn::kSettledFixed,
-                  .receiver = settler.PlaceIn(block)},
-              {}, unit.builtins.machine_bool))));
-    } else {
-      const auto equal = [&](mir::ExprId lhs, mir::ExprId rhs) {
-        return holds(
-            mir::BuildMachineIntComparison(
-                unit, block, mir::BinaryOp::kEquality, lhs, rhs));
-      };
-      tests.push_back(equal(
-          block.Add(
-              mir::MakeCallExpr(
-                  mir::Direct{
-                      .target = support::BuiltinFn::kSelectionDepth,
-                      .receiver = selection.PlaceIn(block)},
-                  {}, machine_int)),
-          zero(block)));
-      tests.push_back(equal(within.ReadIn(block), zero(block)));
-      tests.push_back(equal(count.ReadIn(block), (*held)->count));
-    }
-    mir::Block innermost;
-    const WalkFrame at = frame.WithBlock(&innermost);
-    mir::Builder taking = at.Builder();
-    auto whole = held_at(at);
-    if (!whole) return std::unexpected(std::move(whole.error()));
-    taken(
-        at, TakenPart{
-                .holder = (*whole)->holder,
-                .first = mir::BuildMachineIntBinary(
-                    unit, taking, mir::BinaryOp::kAdd,
-                    taking.Add(
-                        mir::MakeCallExpr(
-                            mir::Direct{
-                                .target = support::BuiltinFn::kSettledPositions,
-                                .receiver = settler.PlaceIn(taking)},
-                            {}, machine_int)),
-                    within.ReadIn(taking)),
-                .count = count.ReadIn(taking)});
-    answer(taking, support::TakeoverAnswer::kTaken);
-    // The tests, innermost first, each the whole of the block the one around
-    // it takes.
-    mir::Block then = std::move(innermost);
-    for (const mir::LocalId test : std::views::reverse(tests)) {
-      mir::Block tested;
-      mir::Builder inner = frame.WithBlock(&tested).Builder();
-      inner.AppendStmt(
-          mir::IfStmt{
-              .condition = inner.ReadLocal(test, unit.builtins.machine_bool),
-              .then_scope = inner.AddScope(std::move(then)),
-              .else_scope = std::nullopt});
-      then = std::move(tested);
-    }
-    block.AppendStmt(mir::BlockStmt{.scope = block.AddScope(std::move(then))});
-    answer(
-        block, takes_parts ? support::TakeoverAnswer::kNotCarriedOut
-                           : support::TakeoverAnswer::kForbidden);
-    return {};
-  };
-  // The value driven is one of the variable's type holding the value handed
-  // where the part lies, written there by the writing body of that type into a
-  // copy of what the variable holds, as the design's own force of a part drives
-  // the whole with the part written into it; the takeover reads none of the
-  // copy's other positions.
-  auto force = state(
-      declarations.bodies.force,
-      {selection_type, settler_type, machine_int, machine_int,
-       deserializer_type},
-      support::TakeoverAnswer::kNotCarriedOut,
-      [&](const hir::DescribedDataObject& object, const WalkFrame& frame,
-          std::span<const Handed> given) -> diag::Result<void> {
-        return where_taken(
-            object, frame, given,
-            [&](const WalkFrame& at, const TakenPart& part) {
-              mir::Builder block = at.Builder();
-              const mir::TypeId held =
-                  lowerer.Owner().TranslateType(object.type);
-              const mir::LocalId driven = DeclareLocal(
-                  at, PathValue(
-                          unit, block,
-                          AccessPath{.owner = part.holder, .descent = {}}));
-              std::vector<mir::ExprId> arguments{PathReference(
-                  unit, block,
-                  AccessPath{
-                      .owner = block.LocalPlace(driven, held), .descent = {}})};
-              for (mir::ExprId handed : handed_on(block, given[0], given[4])) {
-                arguments.push_back(handed);
-              }
-              call(
-                  block, PartBodiesOf(lowerer.Owner(), object.type).write,
-                  std::move(arguments));
-              const mir::ExprId generation = block.Add(
-                  mir::MakeBeginTakeoverCallExpr(
-                      part.holder,
-                      LevelOperand(unit, block, support::TakeoverLevel::kForce),
-                      part.first, part.count, machine_int));
-              block.AppendStmt(
-                  mir::ExprStmt{
-                      .expr = block.Add(
-                          mir::MakeDriveTakeoverCallExpr(
-                              part.holder,
-                              LevelOperand(
-                                  unit, block, support::TakeoverLevel::kForce),
-                              generation, block.ReadLocal(driven, held),
-                              unit.builtins.machine_bool))});
-            });
-      });
-  if (!force) return std::unexpected(std::move(force.error()));
-  auto release = state(
-      declarations.bodies.release,
-      {selection_type, settler_type, machine_int, machine_int},
-      support::TakeoverAnswer::kNotCarriedOut,
-      [&](const hir::DescribedDataObject& object, const WalkFrame& frame,
-          std::span<const Handed> given) -> diag::Result<void> {
-        return where_taken(
-            object, frame, given,
-            [&](const WalkFrame& at, const TakenPart& part) {
-              mir::Builder block = at.Builder();
-              block.AppendStmt(
-                  mir::ExprStmt{
-                      .expr = block.Add(
-                          mir::MakeEndTakeoverCallExpr(
-                              part.holder,
-                              LevelOperand(
-                                  unit, block, support::TakeoverLevel::kForce),
-                              part.first, part.count,
-                              unit.builtins.void_type))});
-            });
-      });
-  if (!release) return std::unexpected(std::move(release.error()));
-  return state(
-      declarations.bodies.subscribe,
-      {mir::LibraryTypeOf(unit.types, support::LibraryDecl::kSubscriber)},
-      std::nullopt,
-      [&](const hir::DescribedDataObject& object, const WalkFrame& frame,
-          std::span<const Handed> given) -> diag::Result<void> {
-        mir::Builder block = frame.Builder();
-        auto trigger = BuildValueChangeTrigger(
-            block, frame, lowerer, hir::WatchedStorage{object.cell});
-        if (!trigger) return std::unexpected(std::move(trigger.error()));
-        block.AppendStmt(
-            mir::ExprStmt{
-                .expr = block.Add(
-                    mir::MakeCallExpr(
-                        mir::Direct{
-                            .target = support::BuiltinFn::kSubscribe,
-                            .receiver = given[0].PlaceIn(block)},
-                        {*trigger}, unit.builtins.void_type))});
-        return {};
-      });
 }
 
 auto BuildAssertionActionStart(
@@ -3322,13 +2862,7 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
       .definition = unit_lowerer.DefinitionConstant(),
       .elaborated = declared_scope_records_.elaborated,
       .lexical = declared_scope_records_.lexical,
-      .data_objects = {},
-      .bodies = TakeDataObjectBodies(
-          unit_lowerer.Unit(),
-          ScopeClassBodies{.id = class_id_, .self_type = self_pointer_type}),
-      .disable_target = TakeScopeBody(
-          unit_lowerer.Unit(),
-          ScopeClassBodies{.id = class_id_, .self_type = self_pointer_type})};
+      .data_objects = {}};
 
   AttachRuntimeScopeCtorPrefix(unit_lowerer.Unit(), shape);
   // What construction supplies is what distinguishes one built scope from
@@ -4605,15 +4139,11 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
   add_body(
       activate_code, activate_self_id,
       support::LibraryCallback::kScopeCreateProcesses);
-  auto described = DescribeDataObjects(
-      *this, DeclaredScopeRecords(),
-      ScopeClassBodies{.id = class_id_, .self_type = self_ptr_type},
-      *mir_class.scope_declarations, scope_frame, hir_scope.described);
-  if (!described) return std::unexpected(std::move(described.error()));
-  StateDisableTargets(
-      unit, DeclaredScopeRecords(),
-      ScopeClassBodies{.id = class_id_, .self_type = self_ptr_type},
-      *mir_class.scope_declarations, scope_frame, scopes_);
+  DescribeDataObjects(
+      *this, DeclaredScopeRecords(), *mir_class.scope_declarations,
+      hir_scope.described);
+  LocateDisableTargets(
+      DeclaredScopeRecords(), *mir_class.scope_declarations, scopes_);
 
   unit_lowerer.Unit().AddClassConstructor(class_id_, std::move(ctor_code));
 

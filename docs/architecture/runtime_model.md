@@ -230,17 +230,18 @@ Lyra was not already paying.
 design hierarchy states, beside its definition, one row per data object a reader reaching the design
 by name finds -- every static variable, a net, a named event, the static variables of a named block,
 task or function: its name, what it is declared as, whether `const`, whether it is the name a `ref`
-port gives its connection, its type as the source declares it (LRM 37.25), and the block, task or
-function it lies in; then each port, in declaration order, by name, direction and the row of the
-object it connects (LRM 21.7.4.2). Beside the rows the class has one body per operation for the
-whole class -- settle a selection, read, write, force, release, subscribe -- each handed the
-instance and a row's position and switching on it; a dump and VPI read the same rows. The bodies
-read through a net's resolution, a port's binding and a force as the design does, so the runtime is
-handed values and triggers and never told how to read storage, and one body per operation keeps a
-design's compile cost growing with the code it states rather than with what may be recorded. A
-package and `$unit` state the same rows for the variables they keep (LRM 37.10). What a dump never
-records is what the standard leaves out (LRM 21.7.2.1): an unpacked array or structure, a string, a
-handle, a dynamic container, and a parameter, which has no storage.
+port gives its connection, its type as the source declares it (LRM 37.25), the block, task or
+function it lies in, where its storage lies in an instance and the bodies reaching storage of its
+type; then each port, in declaration order, by name, direction and the row of the object it connects
+(LRM 21.7.4.2). The bodies -- settle a selection, read, write, force, release, subscribe -- are one
+set per type of storage the unit holds a data object in, each handed the storage the row locates; a
+dump and VPI read the same rows. They read through a net's resolution, a port's binding and a force
+as the design does, so the runtime is handed values and triggers and never told how to read storage,
+and a data object adds a row and no code, so a design's compile cost grows with the code it states
+rather than with what may be recorded. A package and `$unit` state the same rows for the variables
+they keep (LRM 37.10), each locating a variable of the program. What a dump never records is what
+the standard leaves out (LRM 21.7.2.1): an unpacked array or structure, a string, a handle, a
+dynamic container, and a parameter, which has no storage.
 
 **A run's own options are the defaults and the design's tasks override them.** The program reads
 `+lyra+dump=<file>`, `+lyra+dump+scope=<path>[:<levels>]` and `+lyra+dump+window=<from>:<to>` as

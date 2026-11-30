@@ -1,0 +1,26 @@
+#pragma once
+
+#include "lyra/hir/type_id.hpp"
+#include "lyra/mir/class.hpp"
+#include "lyra/mir/type_id.hpp"
+
+namespace lyra::lowering::hir_to_mir {
+
+class UnitLowerer;
+
+// The bodies through which a reader reaching the design by name reaches a data
+// object holding a value of type `value` in storage of type `storage` -- a
+// variable's cell, a net, a `ref` port's reference (LRM 37.15 to 37.17, 38.15,
+// 38.34) -- made the first time a data object of those reaches them and shared
+// by every one the unit describes, so what the unit holds for its data objects
+// follows their types and never their number. Each but the settling one is
+// handed the storage as code of no type, which it reads as `storage`, and
+// reaches it as the design does: a net through what it shows, a port through
+// what it is bound to, a takeover through the variable's own; and each hands
+// the value on to the bodies of `value`, which take the selection a step at a
+// time.
+[[nodiscard]] auto DataObjectOperationsOf(
+    UnitLowerer& owner, hir::TypeId value, mir::TypeId storage)
+    -> mir::DataObjectOperations;
+
+}  // namespace lyra::lowering::hir_to_mir

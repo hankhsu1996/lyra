@@ -1,9 +1,7 @@
 #pragma once
 
-#include <cstdint>
 #include <functional>
 #include <map>
-#include <optional>
 #include <string>
 
 #include "lyra/hir/compilation_unit.hpp"
@@ -59,16 +57,6 @@ auto DefinitionRecordConstant(
 auto ElaboratedScopeRecordConstant(
     const mir::CompilationUnit& unit, support::ElaboratedScopeKind kind,
     const std::string& name, bool implicitly_named) -> mir::ConstantId;
-
-// The record of a scope one scope declares that the run builds nothing for, as
-// a constant of `unit`: its kind, the name it declares, if any, the record of
-// the one it lies inside, if any, and where it stands among the declaring
-// class's lexical records.
-auto LexicalScopeRecordConstant(
-    const mir::CompilationUnit& unit, support::LexicalScopeKind kind,
-    const std::optional<std::string>& name,
-    std::optional<mir::ConstantId> enclosing, std::uint32_t position)
-    -> mir::ConstantId;
 
 // The address, as a value of `block`, of what the package or the compilation
 // unit's scope `unit` is states of itself, as the unit holds it, held as a

@@ -72,8 +72,8 @@ auto InstanceDeclarationKind(const hir::InstanceMemberDecl& member)
   throw InternalError("InstanceDeclarationKind: a design element of no kind");
 }
 
-// Builds the table of the scopes one scope declares, each record a constant
-// of the unit, in the order they are added.
+// Builds the table of the scopes one scope declares, in the order they are
+// added.
 class TableBuilder {
  public:
   TableBuilder(
@@ -121,14 +121,15 @@ class TableBuilder {
   void AddProceduralScope(
       const base::Registry<hir::ProceduralScopeDecl, hir::ProceduralScopeId>&
           scopes,
-      hir::ProceduralScopeId id, std::optional<mir::ConstantId> enclosing) {
+      hir::ProceduralScopeId id,
+      std::optional<mir::LexicalScopeOrdinal> enclosing) {
     const hir::ProceduralScopeDecl& decl = scopes.Get(id);
     if (const std::optional<support::LexicalScopeKind> kind =
             LexicalScopeKindOf(decl)) {
-      const LexicalScopeEntry entry =
+      const mir::LexicalScopeOrdinal position =
           AddLexical(*kind, decl.source_name, enclosing);
-      enclosing = entry.record;
-      table_.procedural_scopes.emplace(id, entry);
+      enclosing = position;
+      table_.procedural_scopes.emplace(id, position);
     }
     for (const hir::ProceduralScopeId child : decl.child_scopes) {
       AddProceduralScope(scopes, child, enclosing);
@@ -172,12 +173,17 @@ class TableBuilder {
 
   auto AddLexical(
       support::LexicalScopeKind kind, const std::optional<std::string>& name,
-      std::optional<mir::ConstantId> enclosing) -> LexicalScopeEntry {
-    const auto position = static_cast<std::uint32_t>(table_.lexical.size());
-    const mir::ConstantId record =
-        LexicalScopeRecordConstant(*unit_, kind, name, enclosing, position);
-    table_.lexical.push_back(record);
-    return {.record = record, .position = position};
+      std::optional<mir::LexicalScopeOrdinal> enclosing)
+      -> mir::LexicalScopeOrdinal {
+    const mir::LexicalScopeOrdinal position{
+        static_cast<std::uint32_t>(table_.lexical.size())};
+    table_.lexical.push_back(
+        mir::LexicalScope{
+            .kind = kind,
+            .name = name,
+            .enclosing = enclosing,
+            .disable_target = std::nullopt});
+    return position;
   }
 
   const mir::CompilationUnit* unit_;

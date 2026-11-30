@@ -638,13 +638,18 @@ auto CodeGenModule::RecordData(const lir::ConstantRecord& record)
     std::visit(
         Overloaded{
             [&](const IntegerField& integer_field) {
-              const auto* integer = std::get_if<lir::ConstantInt>(&part.value);
-              if (integer == nullptr) {
+              std::uint64_t number = 0;
+              if (const auto* integer =
+                      std::get_if<lir::ConstantInt>(&part.value)) {
+                number = static_cast<std::uint64_t>(integer->value);
+              } else if (
+                  const auto* offset =
+                      std::get_if<lir::ConstantOffsetOf>(&part.value)) {
+                number = OffsetOf(offset->member);
+              } else {
                 mismatch("an integer");
               }
-              out.Place(
-                  field.offset, Int(static_cast<std::uint64_t>(integer->value),
-                                    integer_field.size));
+              out.Place(field.offset, Int(number, integer_field.size));
             },
             [&](PointerField) { out.Place(field.offset, AddressData(part)); },
             [&](RecordField) {
@@ -665,6 +670,18 @@ auto CodeGenModule::RecordData(const lir::ConstantRecord& record)
         field.kind);
   }
   return std::move(out).Build();
+}
+
+auto CodeGenModule::OffsetOf(const lir::StatedMemberRef& member)
+    -> std::uint64_t {
+  const diag::Result<const PlacedMembers*> placed =
+      PlacedMembersOf(member.declared_by);
+  if (!placed) {
+    throw InternalError(
+        "llvm codegen: a constant states the offset of a member this backend "
+        "gives no storage -- please report this as a bug");
+  }
+  return (*placed)->offsets.at(member.slot.value);
 }
 
 // A view as the library lays its own out: where the first entry is, and how
@@ -702,6 +719,9 @@ auto CodeGenModule::ValueData(lir::TypeId type, const lir::Constant& value)
             return Int(
                 static_cast<std::uint64_t>(c.value),
                 types_.LayoutOf(type).layout.size);
+          },
+          [&](const lir::ConstantOffsetOf& c) -> llvm::Constant* {
+            return Int(OffsetOf(c.member), types_.LayoutOf(type).layout.size);
           },
           // The bytes are laid out by the value layer's own rule, so a
           // constant here and a value the library builds of the same type are
@@ -763,6 +783,9 @@ auto CodeGenModule::AddressData(const lir::Constant& address)
           },
           [&](const lir::ConstantPointer& c) { return AddressOf(c.to); },
           [&](const lir::ConstantInt&) { return no_address("an integer"); },
+          [&](const lir::ConstantOffsetOf&) {
+            return no_address("a field's offset");
+          },
           [&](const lir::ConstantIntegral&) {
             return no_address("an integral value");
           },

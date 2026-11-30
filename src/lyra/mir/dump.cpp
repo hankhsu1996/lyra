@@ -725,6 +725,9 @@ class MirDumper {
         Overloaded{
             [](const IntegralValue& v) { return FormatBits(v.planes); },
             [](const MachineIntValue& v) { return std::format("{}", v.value); },
+            [](const OffsetOfValue& v) {
+              return std::format("offset_of({})", FormatField(v.member));
+            },
             [](const NullValue&) { return std::string{"null"}; },
             [](const CStringValue& v) { return std::format("\"{}\"", v.text); },
             [this](const PointerValue& v) {
@@ -1064,6 +1067,29 @@ class MirDumper {
       }
       return text;
     };
+    const auto location = [](const StorageLocation& at) {
+      return std::visit(
+          Overloaded{
+              [](const ClassFieldTarget& field) { return FormatField(field); },
+              [](StaticVariableId variable) {
+                return std::format("StaticVariable[{}]", variable.value);
+              }},
+          at);
+    };
+    std::string lexical;
+    for (const LexicalScope& scope : declarations.lexical) {
+      if (!lexical.empty()) lexical += ", ";
+      lexical += std::format(
+          "{} kind={}", scope.name.value_or("<unnamed>"),
+          static_cast<int>(scope.kind));
+      if (scope.enclosing.has_value()) {
+        lexical +=
+            std::format(" enclosing=Lexical[{}]", scope.enclosing->value);
+      }
+      if (scope.disable_target.has_value()) {
+        lexical += " target=" + location(*scope.disable_target);
+      }
+    }
     std::string data_objects;
     for (const DescribedDataObject& object : declarations.data_objects) {
       if (!data_objects.empty()) data_objects += ", ";
@@ -1082,22 +1108,21 @@ class MirDumper {
       }
       if (object.enclosing.has_value()) {
         data_objects +=
-            std::format(" enclosing=Constant[{}]", object.enclosing->value);
+            std::format(" enclosing=Lexical[{}]", object.enclosing->value);
       }
+      data_objects += " at=" + location(object.location);
+      const DataObjectOperations& operations = object.operations;
+      data_objects += std::format(
+          " operations=Callable[{} {} {} {} {} {}]", operations.settle.value,
+          operations.read.value, operations.write.value, operations.force.value,
+          operations.release.value, operations.subscribe.value);
     }
     Line(
         std::format(
             "ScopeDeclarations: definition=Constant[{}] elaborated=[{}] "
-            "lexical=[{}] data_objects=[{}] settle=Callable[{}] "
-            "read=Callable[{}] "
-            "write=Callable[{}] force=Callable[{}] release=Callable[{}] "
-            "subscribe=Callable[{}]",
+            "lexical=[{}] data_objects=[{}]",
             declarations.definition.value, listed(declarations.elaborated),
-            listed(declarations.lexical), data_objects,
-            declarations.bodies.settle.value, declarations.bodies.read.value,
-            declarations.bodies.write.value, declarations.bodies.force.value,
-            declarations.bodies.release.value,
-            declarations.bodies.subscribe.value));
+            lexical, data_objects));
   }
 
   void DumpFieldList(

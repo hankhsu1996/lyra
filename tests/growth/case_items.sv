@@ -3,6 +3,7 @@
 // deeper (LRM 12.5, 12.5.1).
 // @each-adds: bytes,
 // @each-adds: mir.constants 1, lir.constants 1
+// @each-adds: mir.statements 7
 module Top #(parameter int N = 4);
   int s, r;
 

@@ -320,11 +320,15 @@ variable by its storage that the run makes once, at the first such question.
 per type and operation, taking the one step a selection states at its depth -- a member, an element
 through the declared range, an entry by its key, a tagged member with its tag checked -- and handing
 the rest to the bodies of the part's type, as a type's derived serialization hands each field to the
-field type's own; the class declaring the variable states one body per operation that finds it by
-its row. So the code compiled grows with the types and the data objects, never with the paths
-through them, and how each type is laid out and each select maps an index is stated once, by the
-design's own steps. A read takes each step as the design's own read does, so an element it does not
-hold reads as its type's default and is not made (LRM 7.4.6, 7.8.6); a write takes each step as a
+field type's own. A variable is entered the same way, by its storage. Each kind of storage a
+variable is held in -- its cell, a net, a `ref` port's reference -- has one body per operation for
+each type it holds, handed the storage, and the variable's row says where that storage lies -- how
+far into each instance of the scope's class, or which variable of the program a package keeps -- and
+which bodies reach it, as protobuf's reflection finds a field by its offset and the accessor of its
+type. So the code compiled grows with the types, never with the data objects or the paths through
+them, and how each type is laid out and each select maps an index is stated once, by the design's
+own steps. A read takes each step as the design's own read does, so an element it does not hold
+reads as its type's default and is not made (LRM 7.4.6, 7.8.6); a write takes each step as a
 reference to the part is taken, so it lands as the design's own write through a `ref` does (LRM
 13.5.2, 9.4.2) and an entry it names is made (LRM 7.8.7). A member of a union is never lent by
 reference (LRM 13.5.2), so a read reads the member's value and a write writes the union whole with
@@ -500,8 +504,10 @@ accepted to wait silently.
   its own reading of a type's record.** It fails the requirement that a type's layout and each
   select's mapping are stated once, by the design's own compiled steps.
 - **A body per class unrolling each data object's type into every path through it.** It fails the
-  requirement that compiled code grows with the types and the data objects: `m` members nested `k`
-  deep are `m^k` paths from `k*m` declarations.
+  requirement that compiled code grows with the types alone. `m` members nested `k` deep are `m^k`
+  paths from `k*m` declarations.
+- **A body per class finding each data object by its row.** It fails the same requirement, since
+  every data object the class describes adds a case to each such body.
 - **Ending the run where a foreign read or write fails.** It fails LRM 38.2, which gives such a
   failure an error channel; foreign code's mistake would end a simulation the design did not ask to
   end.

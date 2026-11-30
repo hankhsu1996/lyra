@@ -244,6 +244,11 @@ class LirDumper {
                   "{{{} unknown {}}}", plane(c.value.value_words),
                   plane(c.value.state_words));
             },
+            [](const ConstantOffsetOf& c) {
+              return std::format(
+                  "offset_of({}:{})", FormatType(c.member.declared_by),
+                  c.member.slot.value);
+            },
             [](const ConstantNull&) { return std::string{"null"}; },
             [](const ConstantPointer& c) { return FormatReferent(c.to); },
             [&](const ConstantRecord& c) {

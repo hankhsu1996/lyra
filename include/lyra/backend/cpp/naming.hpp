@@ -1228,10 +1228,6 @@ inline void WriteOne(TargetText& out, const DefinitionPath& definition) {
           [](const mir::ReachedInAnotherUnit& r) -> CppName {
             return ToCppName(r.name);
           },
-          [](const mir::ReachedAsLibraryCallback& r) -> CppName {
-            return VerbatimName{
-                .text = support::LibraryCallbackName(r.callback)};
-          },
           [](const mir::ReachedByPosition& r) -> CppName {
             return MintedCppName("body", r.position.value);
           }},
@@ -1274,7 +1270,6 @@ inline void WriteOne(TargetText& out, const NamespaceCallablePath& path) {
           [&](const mir::ReachedByBringUpEntry&) { qualified(); },
           [&](const mir::ReachedAsObjectEntry&) { qualified(); },
           [&](const mir::ReachedInAnotherUnit&) { qualified(); },
-          [&](const mir::ReachedAsLibraryCallback&) { qualified(); },
           [&](const mir::ReachedByPosition&) { qualified(); }},
       mir::NamespaceReachOf(unit, path.callable));
 }

@@ -90,6 +90,18 @@ inline constexpr std::string_view kNoTypeBasedAliasingFlag =
 // contract them into one fused multiply-add rounds once, which is a different
 // answer; GCC contracts by default wherever the target has the instruction.
 inline constexpr std::string_view kNoFloatContractionFlag = "-ffp-contract=off";
+// What a scope of the design hierarchy describes of its storage -- a data
+// object, the target a disable of one of its blocks ends -- is found by how far
+// into the scope's object it lies, which the design's code states as `offsetof`
+// of the class declaring it. That class is no standard-layout class, so the
+// standard leaves the macro to the implementation ([support.types.layout]/1);
+// GCC and clang both answer it for a member the class declares itself, the only
+// kind it is asked of, and warn that they do, as protobuf's generated code
+// tells them not to. The flag is told every compile rather than the warning
+// silenced around each use, because GCC takes no diagnostic pragma inside an
+// expression (GCC bug 60875).
+inline constexpr std::string_view kOffsetOfAnyClassFlag =
+    "-Wno-invalid-offsetof";
 // Whose layout a directory a link keeps its per-module compiles in has: LLVM's
 // ThinLTO cache, which Lyra's own link and a host clang's linker both write
 // under keys carrying the LLVM release, or GCC's incremental one.
@@ -142,8 +154,9 @@ inline constexpr std::array<LinkTimeForm, 5> kLinkTimeForms{{
 // quote, since the project's recipe writes it out quoted so.
 inline constexpr std::string_view kLinkTimeProbe = "int main() { return 0; }\n";
 // How every compile of the design's own code reads it.
-inline constexpr std::array<std::string_view, 3> kDesignCompileFlags{
-    kCxxStandardFlag, kNoTypeBasedAliasingFlag, kNoFloatContractionFlag};
+inline constexpr std::array<std::string_view, 4> kDesignCompileFlags{
+    kCxxStandardFlag, kNoTypeBasedAliasingFlag, kNoFloatContractionFlag,
+    kOffsetOfAnyClassFlag};
 
 // What a host compile and a host link are told to check a program with
 // `sanitizer`: the compiler's own sanitizer, which its driver links its own

@@ -427,12 +427,6 @@ auto UnitLowerer::NamespaceCallableSymbolOf(mir::CallableId id) const
             return lir::NamespaceCallableSymbol(
                 r.unit_name, lir::SymbolPart::Name(r.name));
           },
-          // Named by the callback it answers, as a class's body answering it
-          // is.
-          [&](const mir::ReachedAsLibraryCallback& r) {
-            return lir::NamespaceCallableSymbol(
-                out_.body_name, lir::SymbolPart::LibraryCallback(r.callback));
-          },
           [&](const mir::ReachedByPosition& r) {
             return lir::NamespaceCallableSymbol(
                 out_.body_name, lir::SymbolPart::Ordinal(r.position.value));
@@ -685,6 +679,12 @@ auto UnitLowerer::LowerConstant(
           },
           [](const mir::MachineIntValue& v) -> lir::Constant {
             return {lir::ConstantInt{.value = v.value}};
+          },
+          [&](const mir::OffsetOfValue& v) -> lir::Constant {
+            return {lir::ConstantOffsetOf{
+                .member = lir::StatedMemberRef{
+                    .declared_by = ClassValueType(v.member.owner),
+                    .slot = lir::MemberSlot{v.member.slot.value}}}};
           },
           [](const mir::NullValue&) -> lir::Constant {
             return {lir::ConstantNull{}};

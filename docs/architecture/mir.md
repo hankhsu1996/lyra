@@ -518,20 +518,24 @@ what the construct means.
   every body. A constant is data each body holds for its own code and its own definitions, and has
   no linkage of its own.
 - Every value settled before the program runs, as the value it is: an integral value's bits, a
-  machine integer, a null, a text, an address -- of another constant, of a class's definition, of a
-  variable of a namespace or a class, of code -- a structure of the library a part per member, an
-  array, and a view of an array. The unit holds each value once with the type it is a value of, and
-  a use names the entry, as clang states an evaluated constant as an `APValue` and rustc as a
-  `ConstValue`. A constant's identity is its value and its type together, since the type decides how
-  many bits are read, whether as signed and whether an unknown plane exists; the bits are canonical
-  before they are compared -- one word per 64 bits of the width, those above it clear -- so two
-  spellings of one value are one entry, and two tables holding the same entries are one constant
-  however many makers asked for it. Nothing in one runs, so no consumer evaluates one, and none is a
-  place: nothing writes through a constant. An enumeration's member table, where an operation was
-  written, and every table a class's definition points at are such values, and a class's definition
-  is one too, held by the class, since every unit names it by the class. The table its objects
-  dispatch through is not: the class states which body answers each behavior, and the table is laid
-  out below MIR, once for every target ([object_model.md](object_model.md) invariant 8).
+  machine integer, how far into an object a field the unit lays out lies -- named by the field, as
+  clang's `OffsetOfExpr` and rustc's `offset_of` name one, counted from the object's start, where
+  every class the object is of begins ([object_model.md](object_model.md) invariant 3), in the bytes
+  of the target's layout, which no node here states -- a null, a text, an address -- of another
+  constant, of a class's definition, of a variable of a namespace or a class, of code -- a structure
+  of the library a part per member, an array, and a view of an array. The unit holds each value once
+  with the type it is a value of, and a use names the entry, as clang states an evaluated constant
+  as an `APValue` and rustc as a `ConstValue`. A constant's identity is its value and its type
+  together, since the type decides how many bits are read, whether as signed and whether an unknown
+  plane exists; the bits are canonical before they are compared -- one word per 64 bits of the
+  width, those above it clear -- so two spellings of one value are one entry, and two tables holding
+  the same entries are one constant however many makers asked for it. Nothing in one runs, so no
+  consumer evaluates one, and none is a place: nothing writes through a constant. An enumeration's
+  member table, where an operation was written, and every table a class's definition points at are
+  such values, and a class's definition is one too, held by the class, since every unit names it by
+  the class. The table its objects dispatch through is not: the class states which body answers each
+  behavior, and the table is laid out below MIR, once for every target
+  ([object_model.md](object_model.md) invariant 8).
 
 ### Source spans, caller locations and the dump
 
