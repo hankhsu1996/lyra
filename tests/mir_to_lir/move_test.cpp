@@ -59,6 +59,48 @@ auto UnitTakingASharedPointer(bool moved) -> mir::CompilationUnit {
   return unit;
 }
 
+// A namespace unit whose one named body declares a box holding a shared
+// pointer, and then a second shared pointer starting as what the box holds,
+// moved out of it.
+auto UnitMovingOutOfABox() -> mir::CompilationUnit {
+  mir::CompilationUnit unit = NamespaceUnit();
+  mir::CallableCode code = mir::CallableCode::Defined(diag::SourceSpan{});
+  code.result_type = unit.builtins.void_type;
+  const mir::TypeId shared = unit.types.Intern(
+      mir::Type{mir::PointerType{
+          .pointee = unit.builtins.int_type,
+          .ownership = mir::PointerOwnership::kShared}});
+  const mir::TypeId box = unit.types.Intern(
+      mir::Type{mir::PointerType{
+          .pointee = shared, .ownership = mir::PointerOwnership::kUnique}});
+  const mir::LocalId source = code.locals.Add(mir::LocalDecl{.type = box});
+  const mir::LocalId taker = code.locals.Add(mir::LocalDecl{.type = shared});
+  mir::Builder body(code.Body(), diag::SourceSpan{});
+  const mir::ExprId zero = body.Add(
+      mir::Expr{
+          .data = mir::MachineIntLiteral{.value = 0},
+          .type = unit.builtins.int_type});
+  const mir::ExprId held = body.Add(
+      mir::Expr{.data = mir::NewExpr{.initializer = zero}, .type = shared});
+  body.AppendStmt(
+      mir::LocalDeclStmt{
+          .target = source,
+          .init = body.Add(
+              mir::Expr{
+                  .data = mir::NewExpr{.initializer = held}, .type = box})});
+  const mir::ExprId contents = body.Add(
+      mir::MakeDerefExpr(body.Add(mir::MakeLocalRefExpr(source, box)), shared));
+  body.AppendStmt(
+      mir::LocalDeclStmt{
+          .target = taker,
+          .init = body.Add(
+              mir::Expr{
+                  .data = mir::MoveExpr{.operand = contents},
+                  .type = shared})});
+  AddNamedBody(unit, "f", std::move(code));
+  return unit;
+}
+
 // The slot a place names when it is a slot itself, with no step into it.
 auto SlotOf(const lir::Place& place) -> std::optional<std::uint32_t> {
   const auto* slot = std::get_if<lir::Use>(&place.base);
@@ -68,18 +110,32 @@ auto SlotOf(const lir::Place& place) -> std::optional<std::uint32_t> {
   return slot->value.value;
 }
 
-// Which slots the two locals of the one named body are, and which slots that
-// body ends the value of: the source is the slot initialized from no other
-// slot, the taker the one initialized from what was read out of the source,
-// and an end is of the slot its operand was read out of.
+// The slot whose box a place opens, when it is a slot followed by one
+// dereference.
+auto BoxedIn(const lir::Place& place) -> std::optional<std::uint32_t> {
+  const auto* slot = std::get_if<lir::Use>(&place.base);
+  if (slot == nullptr || place.chain.size() != 1 ||
+      !std::holds_alternative<lir::DerefProjection>(place.chain.front())) {
+    return std::nullopt;
+  }
+  return slot->value.value;
+}
+
+// Which slots the two locals of the one named body are, which slots that body
+// ends the value of, and which give back the storage of the box they hold: the
+// source is the slot initialized from no other slot, the taker the one
+// initialized from what was read out of the source or out of its box, and an
+// end or a release is of the slot its operand was read out of.
 struct Slots {
   std::optional<std::uint32_t> source;
   std::optional<std::uint32_t> taker;
   std::set<std::uint32_t> ended;
+  std::set<std::uint32_t> released;
 };
 
 auto SlotsOf(const lir::Function& function) -> Slots {
   std::map<std::uint32_t, std::uint32_t> read_from;
+  std::set<std::uint32_t> read_out_of_a_box;
   Slots slots;
   for (const lir::BasicBlock& block : function.blocks) {
     for (const lir::Instr& instr : block.instrs) {
@@ -92,6 +148,9 @@ auto SlotsOf(const lir::Function& function) -> Slots {
       if (defined != nullptr && load != nullptr) {
         if (const std::optional<std::uint32_t> slot = SlotOf(load->place)) {
           read_from[defined->value.value] = *slot;
+        }
+        if (BoxedIn(load->place).has_value()) {
+          read_out_of_a_box.insert(defined->value.value);
         }
       }
       const auto* call = std::get_if<lir::CallInstr>(&assign->value);
@@ -109,6 +168,14 @@ auto SlotsOf(const lir::Function& function) -> Slots {
           std::holds_alternative<lir::EndValueTarget>(call->target)) {
         slots.ended.insert(read_from.at(argument->value.value));
       }
+      const auto* storage =
+          call != nullptr
+              ? std::get_if<lir::DynamicStorageTarget>(&call->target)
+              : nullptr;
+      if (of_a_slot && storage != nullptr &&
+          storage->op == lir::DynamicStorageTarget::Op::kDeallocate) {
+        slots.released.insert(read_from.at(argument->value.value));
+      }
       // A slot made from what another slot holds, used as it is or copied,
       // is the taker; one made from anything else is the source.
       const auto* stored = std::get_if<lir::Place>(&assign->destination);
@@ -119,7 +186,9 @@ auto SlotsOf(const lir::Function& function) -> Slots {
         const auto* value =
             used != nullptr ? std::get_if<lir::Use>(&used->operand) : nullptr;
         const bool from_a_slot =
-            (value != nullptr && read_from.contains(value->value.value)) ||
+            (value != nullptr &&
+             (read_from.contains(value->value.value) ||
+              read_out_of_a_box.contains(value->value.value))) ||
             (of_a_slot &&
              std::holds_alternative<lir::CopyValueTarget>(call->target));
         (from_a_slot ? slots.taker : slots.source) = slot;
@@ -164,6 +233,24 @@ TEST(MirToLirMoveTest, AMovedValueIsEndedByWhatTookItAndNotByItsSource) {
   ASSERT_TRUE(after_read.taker.has_value());
   EXPECT_EQ(
       after_read.ended, (std::set{*after_read.source, *after_read.taker}));
+}
+
+// A move out of the box a local holds hands what the box holds on together
+// with its end, as a move of the local does, so the taker ends it; the box,
+// ending, gives back its storage and ends nothing, as rustc's drop of a `Box`
+// whose contents were moved out only deallocates.
+TEST(MirToLirMoveTest, AValueMovedOutOfABoxLeavesTheBoxOnlyItsStorage) {
+  const diag::Result<lir::CompilationUnit> moved =
+      Lowered(UnitMovingOutOfABox());
+  ASSERT_TRUE(moved.has_value());
+  EXPECT_NO_THROW(lir::Verify(*moved));
+  const lir::Function* moving = NamedBody(*moved);
+  ASSERT_NE(moving, nullptr);
+  const Slots slots = SlotsOf(*moving);
+  ASSERT_TRUE(slots.source.has_value());
+  ASSERT_TRUE(slots.taker.has_value());
+  EXPECT_EQ(slots.ended, std::set{*slots.taker});
+  EXPECT_EQ(slots.released, std::set{*slots.source});
 }
 
 }  // namespace

@@ -27,26 +27,26 @@ using conformance::framework::RunChildProcess;
 // A design whose every value is twice the stack it is run on: one of each kind
 // a frame would otherwise keep or an operation make whole -- a sum, a shift, a
 // concatenation, a concatenation's cut of a variable, of an argument, of a
-// local, of a member of one and of what a fork captures, a part, an answer and
-// a member of one, a sort, a stream and its inverse, a structure's copy,
-// comparison and stream, a union's copy and comparison, a net of each kind
-// resolving two drivers, a write into a member of an element, a merge under an
-// unknown condition, a task's variable and what it completes with, a variable
-// kept across a wait and captured by what it forks, an update deferred with
-// and without a delay, one whose captures are each small and together large, a
-// parameter left to its default, overridden, and of a structure type, a value
-// named on the command line, a memory loaded from a file as text and as bytes,
-// a change waited on, a value forced and released, its sampled value, an
-// element of a net of an array forced and released, a net no net type resolves
-// forced whole and released, one a loop's step discards, and one a dump reads
-// -- each checked against what it must hold. A list of arguments longer than a
-// frame keeps is checked beside them, and so are locals each as large as a
-// frame keeps one and together many times the stack: in a function, which hands
-// one by reference and a value made of them by value, in a method, in a process
-// that is done with them before it first waits, in a branch it forks, and in a
-// process that waits on one and forks a branch reading them; beside a function
-// declaring as many as a frame keeps together and one discarding as many values
-// of that size.
+// local, of a member of one and of what a fork captures, a part, an element
+// popped from each end of a queue, an answer and a member of one, a sort, a
+// stream and its inverse, a structure's copy, comparison and stream, a union's
+// copy and comparison, a net of each kind resolving two drivers, a write into a
+// member of an element, a merge under an unknown condition, a task's variable
+// and what it completes with, a variable kept across a wait and captured by
+// what it forks, an update deferred with and without a delay, one whose
+// captures are each small and together large, a parameter left to its default,
+// overridden, and of a structure type, a value named on the command line, a
+// memory loaded from a file as text and as bytes, a change waited on, a value
+// forced and released, its sampled value, an element of a net of an array
+// forced and released, a net no net type resolves forced whole and released,
+// one a loop's step discards, and one a dump reads -- each checked against what
+// it must hold. A list of arguments longer than a frame keeps is checked beside
+// them, and so are locals each as large as a frame keeps one and together many
+// times the stack: in a function, which hands one by reference and a value made
+// of them by value, in a method, in a process that is done with them before it
+// first waits, in a branch it forks, and in a process that waits on one and
+// forks a branch reading them; beside a function declaring as many as a frame
+// keeps together and one discarding as many values of that size.
 constexpr int kManyArguments = 200;
 constexpr int kManyLocals = 600;
 constexpr int kLocalsAFrameKeeps = 16;
@@ -257,6 +257,7 @@ module Test;
   rec_t r, s;
   rec_t rs [2];
   wide_t m [2];
+  wide_t queued [$];
   logic c;
   int fd;
   int changes;
@@ -320,6 +321,13 @@ module Test;
     if (!cut_of_member(cat[8388607:16])) $fatal(1, "the cut of a member");
     a = cat[8388607:4194304];
     if (a !== b) $fatal(1, "the part");
+    queued.push_back('1);
+    queued.push_back(b);
+    a = queued.pop_back();
+    if (a !== b) $fatal(1, "the element popped from the back");
+    a = queued.pop_front();
+    if (a !== '1 || queued.size() != 0)
+      $fatal(1, "the element popped from the front");
 
     foreach (x[i]) x[i] = 262143 - i;
     x.sort();

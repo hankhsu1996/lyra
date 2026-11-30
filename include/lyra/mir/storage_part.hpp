@@ -90,6 +90,28 @@ using PlaceBase = std::variant<LocalId, ConstantId, ClosureFieldTarget>;
 auto BaseOfPlace(const TypePool& types, const Block& block, ExprId place)
     -> std::optional<PlaceBase>;
 
+// Where the whole value a local holds lies: in the local, or in the storage the
+// uniquely owning pointer it holds owns, which holds a value only for its
+// owner, as a Rust `Box`'s contents are its owner's.
+enum class HeldIn : std::uint8_t {
+  kTheLocal,
+  kItsBox,
+};
+
+// The whole value of a local, and where that value lies.
+struct WholeValue {
+  LocalId local{};
+  HeldIn held_in{};
+};
+
+// The whole value of a local the place `place` of `block` names: the value of
+// the local `place` names, or that of the local holding the box whose pointee
+// `place` names. It is what a move takes, as rustc moves out of a `Box`'s
+// contents, and the storage a local keeps its value in. Nothing for any other
+// place, which holds part of a value or one something else owns.
+auto WholeValueAt(const TypePool& types, const Block& block, ExprId place)
+    -> std::optional<WholeValue>;
+
 // Whether `data` names a constant of the unit, which lies in the read-only
 // storage the unit keeps it in, as a C++ `static const` object or a constant
 // rustc promotes to static memory does, so a borrow of it refers to it there.

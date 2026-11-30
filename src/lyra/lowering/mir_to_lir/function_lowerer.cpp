@@ -938,14 +938,12 @@ auto FunctionLowerer::OwedEndAt(const lir::Operand& value) const
   return owed->second;
 }
 
-auto FunctionLowerer::OwedEndOfLocal(const mir::Block& block, mir::ExprId place)
-    const -> std::optional<std::size_t> {
-  const std::optional<mir::LocalId> local =
-      mir::ReferencedLocal(block.exprs.Get(place).data);
-  if (!local.has_value() || !locals_[local->value].has_value()) {
+auto FunctionLowerer::OwedEndOfLocal(mir::LocalId local) const
+    -> std::optional<std::size_t> {
+  if (!locals_[local.value].has_value()) {
     return std::nullopt;
   }
-  const auto* binding = std::get_if<PlaceBinding>(&*locals_[local->value]);
+  const auto* binding = std::get_if<PlaceBinding>(&*locals_[local.value]);
   if (binding == nullptr) {
     return std::nullopt;
   }
@@ -989,6 +987,14 @@ void FunctionLowerer::PassEndAt(std::size_t index) {
     scope.unwind_node = std::nullopt;
     scope.exit_nodes.clear();
   }
+}
+
+void FunctionLowerer::OweOnlyStorageAt(std::size_t index) {
+  const lir::ValueId slot = std::get<EndSlot>(*OwedAt(index)).slot;
+  const lir::Operand box = Load(LocalPlace(slot), fn_.values.Get(slot).type);
+  PassEndAt(index);
+  scopes_[index].entry =
+      Owed{.cleanup = cleanups_.Add(ReleaseStorage{.storage = box})};
 }
 
 auto FunctionLowerer::AllocateCompletionFor(lir::TypeId payload)
@@ -3397,15 +3403,28 @@ auto FunctionLowerer::LowerExpr(const mir::Block& block, mir::ExprId id)
             // moved out of a local's slot takes the local's end with it, so
             // whatever takes the value owns it and the local, ending,
             // releases nothing, as rustc's drop elaboration leaves a place
-            // moved out of with nothing to drop. A value only lent to this
-            // body owes no end here, and what takes it copies it.
+            // moved out of with nothing to drop; a local holding the value in
+            // a box gives back only the box's storage. A value only lent to
+            // this body owes no end here, and what takes it copies it.
             auto value = LowerRead(block, m.operand);
             if (!value || !NeedsEnd(lir::OperandType(fn_, *value))) {
               return value;
             }
+            const std::optional<mir::WholeValue> moved =
+                mir::WholeValueAt(unit_->Mir().types, block, m.operand);
+            if (!moved.has_value()) {
+              return value;
+            }
             if (const std::optional<std::size_t> owed =
-                    OwedEndOfLocal(block, m.operand)) {
-              PassEndAt(*owed);
+                    OwedEndOfLocal(moved->local)) {
+              switch (moved->held_in) {
+                case mir::HeldIn::kTheLocal:
+                  PassEndAt(*owed);
+                  break;
+                case mir::HeldIn::kItsBox:
+                  OweOnlyStorageAt(*owed);
+                  break;
+              }
               OpenScope(EndValue{.value = std::get<lir::Use>(*value).value});
             }
             return value;

@@ -100,10 +100,12 @@ below LIR, at LIR-to-LLVM.
   it does, as rustc's `Drop` names a type's drop glue.
 - Who ends a value a pointer owns: a uniquely owning pointer is an owned value with no copy, moved
   wherever it is handed on -- into a slot, to a caller, to a callee -- and ended by its last holder,
-  which ends what it points at and gives the storage back. Storage of dynamic duration for a value
-  is allocated holding nothing, initialized there, given back if the initialization departs, and
-  only then owned. An object is created whole and owned from creation on, before its constructor
-  runs, so a construction that departs ends its owner as any owned value is ended.
+  which ends what it points at and gives the storage back, or gives the storage back alone where
+  what it points at was moved out, as rustc's drop of a `Box` whose contents moved only deallocates.
+  Storage of dynamic duration for a value is allocated holding nothing, initialized there, given
+  back if the initialization departs, and only then owned. An object is created whole and owned from
+  creation on, before its constructor runs, so a construction that departs ends its owner as any
+  owned value is ended.
 - The transient-value vocabulary: a computed value with a pure dataflow origin, not backed by a
   named memory location.
 - Where every computed value goes, stated on the step that computes it as Rust's MIR states an
