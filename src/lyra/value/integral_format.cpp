@@ -217,16 +217,16 @@ auto FormatCharBody(const ConstIntegralView& value) -> std::string {
   return out;
 }
 
+// LRM 21.2.1.7: the value's bytes render as ASCII characters, most significant
+// byte first, and leading zeros are never printed -- they are what a string
+// shorter than its integral leaves on the left (LRM 5.9). A zero byte after the
+// first character renders as a space, so the text keeps one column per byte
+// from there on. A byte with an x or z bit reads as zero, as a 2-state reading
+// of it does (LRM 6.11.2).
 auto FormatStringBody(const ConstIntegralView& value) -> std::string {
-  // LRM 21.2.1.7: the value's bytes render as ASCII characters, most
-  // significant byte first. A NUL (and an x/z byte, which reaches here as 0x00)
-  // renders as a space, so it stays one column rather than vanishing.
-  // TODO(hankhsu): the clause says leading zeros are never printed, so a
-  // leading NUL prints nothing.
   std::string out = BytesOf(value);
-  for (char& c : out) {
-    if (c == '\0') c = ' ';
-  }
+  out.erase(0, out.find_first_not_of('\0'));
+  std::ranges::replace(out, '\0', ' ');
   return out;
 }
 

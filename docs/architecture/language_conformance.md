@@ -2,13 +2,11 @@
 
 What source text Lyra accepts, who decides it, and how a text nobody is sure about gets ruled on.
 
-Three of the rulings below are not yet what Lyra does, and they bind it regardless. A `%s`
-conversion prints a space for every zero byte, the leading ones included, where the ruling prints
-nothing for those. An ordering method on a dynamic array builds its elements anew, so a reference
-bound to an element goes on reading what that position held before the order was applied, where the
-ruling keeps the slot. And the front end Lyra pins accepts a string or a class handle as a member of
-an untagged union, which Lyra then refuses where it lowers the type, where the rule places that
-refusal in the front end.
+Two of the rulings below are not yet what Lyra does, and they bind it regardless. An ordering method
+on a dynamic array builds its elements anew, so a reference bound to an element goes on reading what
+that position held before the order was applied, where the ruling keeps the slot. And the front end
+Lyra pins accepts a string or a class handle as a member of an untagged union, which Lyra then
+refuses where it lowers the type, where the rule places that refusal in the front end.
 
 ## The rule
 
@@ -1409,7 +1407,9 @@ Of a zero byte after the first nonzero one the clause says nothing, and a C stri
 
 Lyra prints nothing for each leading zero byte, as the clause says, and a space for every zero byte
 after the first nonzero one, so the text keeps one column per byte from its first character on and
-stops at no zero. A value whose every byte is zero prints nothing.
+stops at no zero. A value whose every byte is zero prints nothing. Of a byte holding an unknown or
+high-impedance bit 21.2.1.3 says nothing under `%s`; it reads as the zero a 2-state reading of it
+gives (6.11.2), so where it leads it prints nothing too.
 
 #### What `%p` prints for a container holding nothing, and where its spaces go
 
