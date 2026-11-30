@@ -10,8 +10,10 @@
 // slot the event happens in, and within it the update is a nonblocking update
 // like any other, so a procedure the same event wakes reads the value the
 // target held before it. The repeat form waits for that many occurrences of the
-// event first. The standard makes no process of any of this, so `wait fork`
-// does not wait for an update that has not happened yet.
+// event first; a count that is negative, or holds an unknown or high-impedance
+// bit, leaves none to wait for, so the update is made as though the statement
+// had no repeat (LRM 9.4.5). The standard makes no process of any of this, so
+// `wait fork` does not wait for an update that has not happened yet.
 //
 // The control itself is executed where the statement stands (LRM 9.4.5): a
 // change the procedure makes straight after the statement is an event for it,
@@ -25,6 +27,13 @@ module Top;
   int on_edge = 9;
   int on_event = 9;
   int after_two = 9;
+  int negative = -3;
+  logic [3:0] one_unknown = 4'b1x01;
+  logic [3:0] one_high_impedance = 4'b10z1;
+  int after_negative_count = 9;
+  int after_one_unknown_count = 9;
+  int after_one_high_impedance_count = 9;
+  int before_first_edge[3];
   int ordered = 9;
   int mem[0:1];
   int index = 0;
@@ -51,12 +60,24 @@ module Top;
     seen_at_edge = on_edge;
   end
 
+  // The first edge is at 5, so an update made by then waited for none.
+  initial begin
+    #2;
+    before_first_edge[0] = after_negative_count;
+    before_first_edge[1] = after_one_unknown_count;
+    before_first_edge[2] = after_one_high_impedance_count;
+  end
+
   initial begin
     mem[0] = 9;
     mem[1] = 9;
     on_edge <= @(posedge clk) source;
     on_event <= @(tick) source;
     after_two <= repeat (2) @(posedge clk) source;
+    after_negative_count <= repeat (negative) @(posedge clk) source;
+    after_one_unknown_count <= repeat (one_unknown) @(posedge clk) source;
+    after_one_high_impedance_count <=
+        repeat (one_high_impedance) @(posedge clk) source;
     ordered <= @(posedge clk) 1;
     ordered <= @(posedge clk) 2;
     mem[index] <= @(posedge clk) source;
@@ -92,6 +113,15 @@ module Top;
       $fatal(1, "the named-event-scheduled update stored %0d, expected 1", on_event);
     if (after_two !== 1)
       $fatal(1, "the two-edge-scheduled update stored %0d, expected 1", after_two);
+    if (before_first_edge[0] !== 1)
+      $fatal(1, "a repeat count of -3 left %0d before the first edge, expected the update 1",
+             before_first_edge[0]);
+    if (before_first_edge[1] !== 1)
+      $fatal(1, "a repeat count with one unknown bit left %0d before the first edge, expected the update 1",
+             before_first_edge[1]);
+    if (before_first_edge[2] !== 1)
+      $fatal(1, "a repeat count with one high-impedance bit left %0d before the first edge, expected the update 1",
+             before_first_edge[2]);
     if (ordered !== 2)
       $fatal(1, "two updates to one variable left %0d, expected the later 2", ordered);
     if (mem[0] !== 1)

@@ -13,7 +13,6 @@
 #include "lyra/hir/stmt.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
-#include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/block_id.hpp"
 #include "lyra/mir/builder.hpp"
@@ -86,12 +85,22 @@ auto BuildRangeLoopStmt(
     mir::BlockId body_scope, std::optional<mir::LabelId> break_label)
     -> mir::Stmt;
 
-// The same loop for a body that runs a number of times and never asks which
-// time this is (LRM 12.7.3, and the repeat event control of LRM 9.4.5).
+// How many times a repeat runs its body for the count the source writes (LRM
+// 12.7.2, and the repeat event control of LRM 9.4.5), as a machine integer:
+// none where the value holds an unknown or high-impedance bit or is negative,
+// and otherwise the number it is -- a real's the integer it rounds to (LRM
+// 6.12.1) -- or the most a machine integer holds where it is more. The count
+// is evaluated once, into a local of `frame`'s block.
+[[nodiscard]] auto BuildRepeatTripCount(
+    const mir::CompilationUnit& unit, const WalkFrame& frame, mir::ExprId count)
+    -> mir::ExprId;
+
+// A loop running `body_scope` `trip_count` times, a machine integer read once
+// before the first pass, for a body that never asks which pass this is.
 // `break_label` is as a counting loop's is.
 auto BuildRepeatLoopStmt(
-    const mir::CompilationUnit& unit, WalkFrame frame, mir::Builder block,
-    mir::ExprId count, mir::BlockId body_scope,
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    mir::ExprId trip_count, mir::BlockId body_scope,
     std::optional<mir::LabelId> break_label = std::nullopt) -> mir::Stmt;
 
 auto LowerForStmt(
