@@ -54,9 +54,11 @@ struct StaticPropertyInit {
 // expressions live in the enclosing constructor body's expression arena, so an
 // argument that reads a formal parameter reaches the same procedural var the
 // body would. The list is complete however the source arrived at it -- an
-// explicit `super.new(...)`, the arguments on an extends specifier (LRM 8.17),
-// or none where the base constructor declares no formal -- so an empty list
-// means the base takes nothing rather than that nobody computed one.
+// explicit `super.new(...)`, the arguments on an extends specifier, each
+// argument a constructor's `default` keyword took, handed on as the formal it
+// was taken as (LRM 8.17), or none where the base constructor declares no
+// formal -- so an empty list means the base takes nothing rather than that
+// nobody computed one.
 //
 // The base's part of an object belongs to the instance the base was declared
 // in (LRM 6.22), which the object records as it is created, before anything
@@ -106,11 +108,13 @@ struct InterfaceReach {
 // position among the methods the class declares.
 //
 // `constructor` is the class's `new` (LRM 8.7). Every regular class has
-// one: the user-written `function new` when the source declares it,
-// otherwise a synthesized empty constructor, matching the implicit `new`
-// the LRM provides when the source omits one. An interface class carries
-// a synthesized stub that no consumer invokes -- an interface class
-// object cannot be constructed (LRM 8.26.5).
+// one: the user-written `function new` when the source declares it, the
+// implicit one taking every argument of the constructor it extends where the
+// class extends `B(default)` and declares none (LRM 8.17), otherwise a
+// synthesized empty constructor, matching the implicit `new` the LRM provides
+// when the source omits one. An interface class carries a synthesized stub that
+// no consumer invokes -- an interface class object cannot be constructed (LRM
+// 8.26.5).
 //
 // `base_call` peers with `constructor` because forwarding to the base is a
 // class-level construction fact, not a statement inside the ctor body (LRM

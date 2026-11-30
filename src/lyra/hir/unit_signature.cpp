@@ -304,12 +304,12 @@ auto ReaderImporter(
 
 namespace {
 
-// `behavior` with the class introducing it taken into the pool `importer`
-// writes; the method's position is its class's own, the same in every unit.
-auto ImportBehavior(TypeImporter& importer, const ClassMethodTarget& behavior)
+// A method of a class, with the class taken into the pool `importer` writes;
+// the method's position is its class's own, the same in every unit.
+auto ImportMethodTarget(TypeImporter& importer, const ClassMethodTarget& method)
     -> ClassMethodTarget {
   return ClassMethodTarget{
-      .owner = importer.ImportClass(behavior.owner), .method = behavior.method};
+      .owner = importer.ImportClass(method.owner), .method = method.method};
 }
 
 }  // namespace
@@ -317,6 +317,9 @@ auto ImportBehavior(TypeImporter& importer, const ClassMethodTarget& behavior)
 auto ImportClassDeclaration(
     TypeImporter& importer, const ClassDeclaration& declared)
     -> ClassDeclaration {
+  const auto import_method = [&](const ClassMethodTarget& method) {
+    return ImportMethodTarget(importer, method);
+  };
   ClassDeclaration cls{
       .class_path = declared.class_path,
       .base = declared.base.transform(
@@ -328,9 +331,14 @@ auto ImportClassDeclaration(
           ImportStaticProperties(importer, declared.static_properties),
       .constructor = declared.constructor.transform(
           [&](const DeclaredConstructor& stated) {
-            return DeclaredConstructor{
+            DeclaredConstructor imported{
                 .interface = ImportCalleeInterface(importer, stated.interface),
-                .defaults = stated.defaults};
+                .defaults = {}};
+            for (const std::optional<ClassMethodTarget>& evaluator :
+                 stated.defaults) {
+              imported.defaults.push_back(evaluator.transform(import_method));
+            }
+            return imported;
           }),
       .methods = ImportMethods(importer, declared.methods),
       .instance_scope = declared.instance_scope,
@@ -338,14 +346,11 @@ auto ImportClassDeclaration(
   for (const ClassId iface : declared.implements) {
     cls.implements.push_back(importer.ImportClass(iface));
   }
-  const auto import_behavior = [&](const ClassMethodTarget& behavior) {
-    return ImportBehavior(importer, behavior);
-  };
   for (const ConformingBehavior& answered : declared.conforming) {
     cls.conforming.push_back(
         ConformingBehavior{
-            .interface_behavior = import_behavior(answered.interface_behavior),
-            .answered_by = answered.answered_by.transform(import_behavior)});
+            .interface_behavior = import_method(answered.interface_behavior),
+            .answered_by = answered.answered_by.transform(import_method)});
   }
   return cls;
 }
@@ -413,7 +418,7 @@ auto ImportMethods(TypeImporter& importer, const DeclaredMethods& methods)
               return OverridesVirtual{
                   .is_pure = overriding.is_pure,
                   .overridden =
-                      ImportBehavior(importer, overriding.overridden)};
+                      ImportMethodTarget(importer, overriding.overridden)};
             },
             [](const TypeAssociated& kept) -> MethodDispatch { return kept; },
             [](const NotVirtual& kept) -> MethodDispatch { return kept; },

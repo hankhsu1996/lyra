@@ -106,8 +106,11 @@ auto ClassMethodsOf(const slang::ast::ClassType& cls) -> ClassMethods {
     if (method.getParentScope() != &cls) continue;
     // Every class carries methods the front end supplies itself, for its
     // generator and its constraints (LRM 18.6, 18.8, 18.9, 18.13.3 --
-    // 18.13.5); none has a body to lower.
-    if (method.flags.has(slang::ast::MethodFlags::BuiltIn)) continue;
+    // 18.13.5); none has a body to lower. The implicit `new` it makes for a
+    // class extending `B(default)` (LRM 8.17) is the class's constructor, and
+    // its elaboration, which runs before any lowering, has already placed it
+    // among the class's members.
+    if (IsBuiltInMethod(method)) continue;
     if (method.flags.has(slang::ast::MethodFlags::Constructor)) {
       methods.constructor = &method;
       continue;
@@ -136,13 +139,18 @@ auto ClassMethodsOf(const slang::ast::ClassType& cls) -> ClassMethods {
 
   // A formal's default is evaluated in the class each time a call omits it
   // (LRM 13.5.3), whatever object or scope the call is made from, so each is a
-  // method of the class a caller asks for.
+  // method of the class a caller asks for. A formal a constructor's `default`
+  // took comes with the default of the constructor it was taken from, which
+  // that class evaluates (LRM 8.17).
   const auto take_defaults = [&](const slang::ast::SubroutineSymbol& method) {
     if (!EvaluatesItsOwnDefaults(method)) return;
-    for (const slang::ast::FormalArgumentSymbol* formal :
-         method.getArguments()) {
-      if (formal->getDefaultValue() != nullptr) {
-        methods.defaulted_formals.emplace_back(&method, formal);
+    const std::optional<DefaultExpansion> expansion =
+        DefaultExpansionOf(method);
+    const auto formals = method.getArguments();
+    for (std::size_t i = 0; i < formals.size(); ++i) {
+      if (expansion.has_value() && expansion->Takes(i)) continue;
+      if (formals[i]->getDefaultValue() != nullptr) {
+        methods.defaulted_formals.emplace_back(&method, formals[i]);
       }
     }
   };

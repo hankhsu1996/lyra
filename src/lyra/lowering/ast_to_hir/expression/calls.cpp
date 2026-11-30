@@ -1139,7 +1139,7 @@ auto LowerSubroutineCall(
   // so it is one of these exactly when the definition's is.
   if (declaring != nullptr) {
     const slang::ast::SubroutineSymbol& defining = *unit_lowerer.Defining(*sym);
-    if (defining.flags.has(slang::ast::MethodFlags::BuiltIn)) {
+    if (IsBuiltInMethod(defining)) {
       return LowerBuiltinClassMethodCall(
           lowerer, frame, call, defining, *DeclaringClassOf(defining),
           std::move(actuals).WithNoDefault(), span);

@@ -654,7 +654,10 @@ auto FindOverriddenPureInExtendedInterfaces(
 
 // LRM 8.7: a class the source declares without a `function new` still has a
 // constructor -- the implicit `new`, whose only effect is the property
-// initialization every class performs. It is modeled as a constructor with no
+// initialization every class performs. One extending `B(default)` is the
+// exception: its implicit `new` takes its base's arguments (LRM 8.17), and the
+// front end states it as a constructor of the class. This one is modeled as a
+// constructor with no
 // formals and an empty body; what construction does is composed onto that body
 // afterwards, the same way it is for a user-written constructor -- the property
 // initializers, and the arguments the base's construction is entered with.
@@ -902,6 +905,43 @@ auto UnitLowerer::MethodsOf(const slang::ast::ClassType& cls)
   const auto known = class_methods_.find(&cls);
   if (known != class_methods_.end()) return known->second;
   return class_methods_.emplace(&cls, ClassMethodsOf(cls)).first->second;
+}
+
+auto UnitLowerer::ConstructorDefaultsOf(
+    const slang::ast::ClassType& cls, diag::SourceSpan span)
+    -> diag::Result<std::vector<std::optional<hir::ClassMethodTarget>>> {
+  auto id = ResolveClass(cls, span);
+  if (!id) return std::unexpected(std::move(id.error()));
+  const ClassMethods& members = MethodsOf(*Defining(cls));
+  // A class with no constructor among its members has the implicit `new`,
+  // which takes nothing (LRM 8.7); the one a class extending `B(default)` has
+  // is among them (LRM 8.17).
+  if (members.constructor == nullptr) return {};
+  const slang::ast::SubroutineSymbol& constructor = *members.constructor;
+  const std::optional<DefaultExpansion> expansion =
+      DefaultExpansionOf(constructor);
+  std::vector<std::optional<hir::ClassMethodTarget>> taken;
+  if (expansion.has_value()) {
+    auto base_defaults = ConstructorDefaultsOf(
+        cls.getBaseClass()->getCanonicalType().as<slang::ast::ClassType>(),
+        span);
+    if (!base_defaults)
+      return std::unexpected(std::move(base_defaults.error()));
+    taken = *std::move(base_defaults);
+  }
+  std::vector<std::optional<hir::ClassMethodTarget>> defaults;
+  const std::vector<std::optional<hir::MethodId>> own =
+      members.DefaultsOf(constructor);
+  for (std::size_t i = 0; i < own.size(); ++i) {
+    if (expansion.has_value() && expansion->Takes(i)) {
+      defaults.push_back(taken[i - expansion->first]);
+      continue;
+    }
+    defaults.push_back(own[i].transform([&](hir::MethodId method) {
+      return hir::ClassMethodTarget{.owner = *id, .method = method};
+    }));
+  }
+  return defaults;
 }
 
 // A member of a class is at the position its declaration gives it, found by
@@ -1270,8 +1310,9 @@ auto UnitLowerer::InternOwnClass(
               ? std::optional{scope_publications_.at(&replicating).class_path}
               : std::nullopt,
       .conforming = {}};
-  // A class that declares no `new` has the implicit one, which takes nothing
-  // (LRM 8.7).
+  // A class with no constructor among its members has the implicit `new`,
+  // which takes nothing (LRM 8.7); the one a class extending `B(default)` has
+  // is among them (LRM 8.17).
   if (!cls.isInterface) {
     hir::DeclaredConstructor entered{
         .interface =
@@ -1283,9 +1324,10 @@ auto UnitLowerer::InternOwnClass(
     if (constructor_sym != nullptr) {
       auto declared = MakeCalleeInterface(*constructor_sym, span);
       if (!declared) return std::unexpected(std::move(declared.error()));
+      auto defaults = ConstructorDefaultsOf(cls, span);
+      if (!defaults) return std::unexpected(std::move(defaults.error()));
       entered = hir::DeclaredConstructor{
-          .interface = *std::move(declared),
-          .defaults = members.DefaultsOf(*constructor_sym)};
+          .interface = *std::move(declared), .defaults = *std::move(defaults)};
     }
     declaration.constructor = std::move(entered);
   }
@@ -1646,8 +1688,8 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
   std::optional<hir::SubroutineDecl> user_constructor;
   // The arguments the base's construction is entered with, while they are
   // still being worked out: the constructor lowering answers them where the
-  // source wrote the call, and the block below settles every other way they
-  // arrive.
+  // source wrote the call or the constructor's `default` hands on what it took
+  // (LRM 8.17), and the block below settles every other way they arrive.
   std::optional<std::vector<hir::ExprId>> base_arguments;
   if (constructor_sym != nullptr) {
     // LRM 8.7 gives a constructor the argument conventions of any other
@@ -1689,11 +1731,12 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
   // A class that extends another always enters its base's construction, so the
   // arguments that construction carries are settled here whether or not the
   // source wrote them: an explicit `super.new(...)`, the arguments on an
-  // extends specifier, or the base constructor's own default values (LRM 8.7,
-  // 8.17). The front end resolves the first two into one fully bound call and
-  // answers nothing for the third, having first established that every formal
-  // of the base constructor has a default -- so an answer of nothing is the
-  // third case.
+  // extends specifier, what a constructor's `default` took, or the base
+  // constructor's own default values (LRM 8.7, 8.17). The front end resolves
+  // the first two into one fully bound call, the constructor lowering answers
+  // the third, and the front end answers nothing for the last, having first
+  // established that every formal of the base constructor has a default -- so
+  // an answer of nothing is the last case.
   const slang::ast::Expression* base_clause = nullptr;
   if (const auto* base_type = cls.getBaseClass(); base_type != nullptr) {
     const slang::ast::Expression* written = cls.getBaseConstructorCall();

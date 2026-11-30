@@ -113,6 +113,36 @@ auto ClockingLandingName(std::string_view block, std::string_view clockvar)
 auto ClockingBlockEventName() -> std::string;
 auto ClockingDrivingVariableName(std::string_view named_after) -> std::string;
 
+// Whether `method` is a built-in method, which the front end supplies for a
+// facility of its own -- a class's generator, its constraints and the hooks
+// `randomize()` runs (LRM 18.6, 18.8, 18.9, 18.13.3 -- 18.13.5), the methods of
+// a `std` class -- so no declaration of the design stands behind it. The
+// implicit `new` of a class that extends `B(default)` and declares none is not
+// one, though the front end makes it too: the standard declares it for the
+// class, with the arguments of the constructor it extends (LRM 8.17).
+auto IsBuiltInMethod(const slang::ast::SubroutineSymbol& method) -> bool;
+
+// What the `default` keyword in a constructor's argument list expands to (LRM
+// 8.17): the `count` arguments of the constructor its class extends, which the
+// constructor takes in their order from position `first` of its own. A base
+// with no constructor takes nothing, so the expansion is empty.
+struct DefaultExpansion {
+  std::size_t first = 0;
+  std::size_t count = 0;
+
+  // Whether the constructor's formal at `position` is one the expansion took.
+  [[nodiscard]] auto Takes(std::size_t position) const -> bool {
+    return position >= first && position - first < count;
+  }
+};
+
+// The expansion of `default` in `constructor`'s argument list, or nothing where
+// it writes none. The front end puts a formal of the constructor's own in place
+// of each argument it takes, named as that argument is, and no other argument
+// may share one of those names (LRM 8.17), so the name is what finds them.
+auto DefaultExpansionOf(const slang::ast::SubroutineSymbol& constructor)
+    -> std::optional<DefaultExpansion>;
+
 // Whether whatever declares `callee` evaluates the defaults of its formals in a
 // function of its own, which a call omitting a formal calls (LRM 13.5.3). A
 // subroutine of a scope or a namespace, an import, and a method or a

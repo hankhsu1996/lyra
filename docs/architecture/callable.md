@@ -181,7 +181,10 @@ merely moved.
     `output`, `inout` or `ref` formal names a place, so its function returns a reference and the
     call treats the result as an actual it wrote. A constructor's default is evaluated on the object
     after creation and before the constructor (LRM 8.7, [object_model.md](object_model.md) invariant
-    6); a DPI-C import's default is the declaring scope's.
+    6); a DPI-C import's default is the declaring scope's. A formal a constructor's `default`
+    keyword takes from the constructor it extends comes with that constructor's default (LRM 8.17),
+    so the class whose constructor wrote it evaluates it, handed the formals before it there, which
+    the `default` took in their order; the default is written once and lowered once, by that class.
 
 13. **A subroutine an interface leaves to a module is a callback.** An `extern` task or function of
     an interface (LRM 25.7) is published as a callable with no body, beside whether it takes one

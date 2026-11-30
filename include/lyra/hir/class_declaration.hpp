@@ -8,6 +8,7 @@
 #include "lyra/base/arena.hpp"
 #include "lyra/hir/callee_interface.hpp"
 #include "lyra/hir/class_id.hpp"
+#include "lyra/hir/class_ref.hpp"
 #include "lyra/hir/declared_method.hpp"
 #include "lyra/hir/field_id.hpp"
 #include "lyra/hir/method_id.hpp"
@@ -127,11 +128,14 @@ struct ConformingBehavior {
 
 // What a construction of a class is entered with (LRM 8.7): each formal's
 // direction and type, as a method's prototype states them, and at the position
-// of each formal that has a default, the method of the class evaluating it
-// (LRM 13.5.3).
+// of each formal that has a default, the method evaluating it (LRM 13.5.3).
+// That is a method of the class that wrote the default: this class for a formal
+// of its own, and for one its `default` keyword took from the constructor it
+// extends, the class whose constructor wrote it, since the formal comes with
+// that default (LRM 8.17).
 struct DeclaredConstructor {
   CalleeInterface interface;
-  std::vector<std::optional<MethodId>> defaults;
+  std::vector<std::optional<ClassMethodTarget>> defaults;
 
   auto operator==(const DeclaredConstructor&) const -> bool = default;
 };
@@ -153,10 +157,13 @@ struct DeclaredConstructor {
 // A class states what it declares and nothing that follows from another class's
 // declaration -- no property or method of a class it extends, and no interface
 // class it is only by way of one it names -- so a referrer reads each of those
-// off the class that declares it. The one exception is what answers each
-// behavior of the interface classes a value of it is also a value of, which the
-// front end resolves along the whole lineage (LRM 8.26.2) and a referrer reads
-// rather than resolves again.
+// off the class that declares it. Two things are read along the lineage and
+// stated here, so a referrer reads them rather than works them out again: what
+// answers each behavior of the interface classes a value of it is also a value
+// of, which the front end resolves along the whole lineage (LRM 8.26.2), and
+// the method evaluating the default of each formal its constructor's `default`
+// keyword took, which belongs to whichever class up a lineage of such
+// constructors wrote it (LRM 8.17).
 struct ClassDeclaration {
   support::DefPath class_path;
   // The class this one extends, absent where it extends nothing. A referrer
