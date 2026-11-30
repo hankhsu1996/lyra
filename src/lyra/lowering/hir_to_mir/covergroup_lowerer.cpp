@@ -24,6 +24,7 @@
 #include "lyra/hir/unit_definition.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
+#include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/callee_interface.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
@@ -60,6 +61,12 @@
 #include "lyra/support/value_operation.hpp"
 
 namespace lyra::lowering::hir_to_mir {
+
+auto TakesDeclaringInstance(
+    const UnitLowerer& unit_lowerer, hir::CovergroupId covergroup) -> bool {
+  return unit_lowerer.Hir().covergroups.IsOwn(covergroup) &&
+         hir::RootsAnObject(unit_lowerer.Hir().definition);
+}
 
 namespace {
 
@@ -184,15 +191,6 @@ auto TypeMethod(
   return mir::CallableTarget{
       .callable = unit_lowerer.ClassCallableAt(
           unit_lowerer.CovergroupClassIdentity(ref), position)};
-}
-
-// Whether a class of `ref` belongs to the instance of the scope declaring its
-// covergroup (LRM 6.22): one a design element declares does, and so does each
-// type-associated body of it.
-auto TakesDeclaringInstance(
-    const UnitLowerer& unit_lowerer, hir::CovergroupId ref) -> bool {
-  return unit_lowerer.Hir().covergroups.IsOwn(ref) &&
-         hir::RootsAnObject(unit_lowerer.Hir().definition);
 }
 
 // Where an object holds the item `item` names: the class of the lineage
@@ -514,13 +512,6 @@ auto NewLibraryObject(
   mir::Builder block = e.Block();
   const std::vector<hir::TypeId> types = e.Library().ConstructorParamTypes(cls);
   std::vector<mir::ExprId> arguments;
-  // A class of this unit's, specialized on a type of an instance, is a type of
-  // that instance (LRM 6.22), which its construction is handed first.
-  if (e.Library().TakesDeclaringInstance(cls)) {
-    arguments.push_back(BuildImplicitInstanceArgument(
-        e.Body(), e.Frame(),
-        hir::DeclaringInstanceReach{hir::StructuralHops{0}}));
-  }
   for (std::size_t i = 0; i < values.size(); ++i) {
     const mir::ExprId value = block.AsValue(unit.types, values[i]);
     const mir::TypeId formal = e.Lowering().TranslateType(types.at(i));
@@ -528,13 +519,16 @@ auto NewLibraryObject(
   }
   arguments.push_back(BuildReportHandedOn(unit, e.Frame()));
   const mir::TypeId handle = HandleTo(e.Lowering(), cls);
-  return block.Add(
-      mir::MakeNewExpr(
-          block.Add(
-              mir::MakeObjectConstructionExpr(
-                  *mir::AllocatedType(unit.types, handle),
-                  std::move(arguments))),
-          handle));
+  // A class of this unit's, specialized on a type of an instance, is a type of
+  // that instance (LRM 6.22), which a new object of it records first.
+  return BuildNewObject(
+      e.Lowering(), e.Frame(), e.Lowering().ClassIdentity(cls), handle,
+      e.Library().KeepsDeclaringInstance(cls)
+          ? std::optional{BuildImplicitInstanceArgument(
+                e.Body(), e.Frame(),
+                hir::DeclaringInstanceReach{hir::StructuralHops{0}})}
+          : std::nullopt,
+      std::move(arguments));
 }
 
 // `entry` handed `closure`, a closure kept for the runtime, which runs it
@@ -721,6 +715,9 @@ class ClassWriter {
           mir::NamedCallable{
               .name = std::string{operation.name},
               .body = Own(operation.position)});
+    }
+    if (TakesDeclaringInstance(*u_, Self())) {
+      WriteDeclaringInstanceRecorder();
     }
     if (auto r = WriteConstructor(); !r) return r;
     if (auto r = WriteSample(); !r) return r;
@@ -1402,7 +1399,7 @@ class ClassWriter {
         owner_.WithBlock(&code.Body())
             .WithBindings(&bindings)
             .WithRunsAsFunctionCall(true),
-        Shape(), CallableForm::kConstructor);
+        Shape(), CallableForm::kInstanceMember);
     std::vector<mir::LocalId> params = std::move(bound.params);
     mir::Builder block = bound.frame.Builder();
     ProcessLowerer lowerer = Lowerer();
@@ -1593,8 +1590,36 @@ class ClassWriter {
     return {};
   }
 
-  // The base's part of the object constructed, with the instance its class
-  // belongs to, the object embedding it and the arguments.
+  // The recording, in a new object, of the instance the class belongs to (LRM
+  // 6.22), which also hands the class of the covergroup this one extends the
+  // instance that one belongs to, reached from this one's.
+  void WriteDeclaringInstanceRecorder() const {
+    mir::CompilationUnit& unit = Unit();
+    mir::CallableCode code = mir::CallableCode::Defined(owner_.span);
+    CallableBindings bindings(unit, code);
+    BoundImplicitParameters bound = BindImplicitParameters(
+        *u_,
+        owner_.WithBlock(&code.Body())
+            .WithBindings(&bindings)
+            .WithRunsAsFunctionCall(true),
+        Shape(), CallableForm::kRecordsDeclaringInstance);
+    if (const std::optional<hir::DeclaringInstanceReach>& reach =
+            decl_->base_declaring_instance) {
+      mir::Builder block = bound.frame.Builder();
+      const mir::ExprId instance =
+          BuildImplicitInstanceArgument(Lowerer(), bound.frame, *reach);
+      AppendDeclaringInstanceRecord(
+          *u_, block, u_->CovergroupClassIdentity(*decl_->base),
+          block.Add(MakeSelfRefExpr(bound.frame)), instance);
+    }
+    code.params = std::move(bound.params);
+    code.result_type = unit.builtins.void_type;
+    compiled_->callables.emplace(
+        u_->DeclaringInstanceRecorderOf(class_id_), std::move(code));
+  }
+
+  // The base's part of the object constructed, with the object embedding it
+  // and the arguments.
   [[nodiscard]] auto ConstructBase(
       const Writer& e,
       const std::optional<std::pair<mir::LocalId, mir::TypeId>>& embedding,
@@ -1604,9 +1629,6 @@ class ClassWriter {
     hir::CovergroupId base = *decl_->base;
     const hir::PublishedCovergroup& published = PublishedOf(*u_, base);
     std::vector<mir::ExprId> arguments;
-    if (TakesDeclaringInstance(*u_, base)) {
-      arguments = InstanceArgument(e);
-    }
     if (published.embedding.has_value()) {
       const mir::ExprId embedded =
           block.ReadLocal(embedding->first, embedding->second);
@@ -1979,9 +2001,13 @@ class ClassWriter {
     const mir::LocalId given = function.AddFormal(type);
     const auto record = [&] { return e.Block().ReadLocal(given, type); };
     if (decl_->base.has_value()) {
+      // The base's type belongs to the instance the base does, reached from
+      // this covergroup's (LRM 6.22).
       std::vector<mir::ExprId> arguments;
-      if (TakesDeclaringInstance(*u_, *decl_->base)) {
-        arguments = InstanceArgument(e);
+      if (const std::optional<hir::DeclaringInstanceReach>& reach =
+              decl_->base_declaring_instance) {
+        arguments.push_back(
+            BuildImplicitInstanceArgument(e.Body(), e.Frame(), *reach));
       }
       arguments.push_back(record());
       e.Do(BuildFunctionCall(
@@ -2307,11 +2333,10 @@ auto CovergroupOperationPrototype(
   };
   return std::visit(
       Overloaded{
-          // `new(embedding, formals...)`, after the object and its instance,
-          // and then where to report what it reads.
+          // `new(embedding, formals...)`, after the object, and then where to
+          // report what it reads.
           [&](const mir::ConstructsClass&) {
             params.push_back(object);
-            instance();
             if (own.layout.embedding.has_value()) {
               params.push_back(CovergroupPropertyType(
                   unit_lowerer, own, *own.layout.embedding));
@@ -2389,11 +2414,16 @@ auto StateCovergroupClassFromDeclaration(
         callable, roles.at(operation.position.value),
         EntryOf(unit_lowerer, instance, callable, operation.form, declaring));
   }
+  const mir::CallableId recorder = unit_lowerer.DeclaringInstanceRecorderOf(id);
+  unit.StateCallable(
+      recorder, EntryOf(
+                    unit_lowerer, instance, recorder,
+                    CallableForm::kRecordsDeclaringInstance, declaring));
   const mir::CallableId constructor = unit_lowerer.ClassConstructor(id);
   unit.StateCallable(
       constructor, EntryOf(
                        unit_lowerer, instance, constructor,
-                       CallableForm::kConstructor, declaring));
+                       CallableForm::kInstanceMember, declaring));
   return stated;
 }
 
@@ -2452,16 +2482,16 @@ auto LowerCovergroupFactory(
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   const hir::CovergroupId self = covergroup;
   const CovergroupClass own = CovergroupClassOf(unit_lowerer, self);
+  // Every body of the covergroup's text stands where the covergroup is
+  // declared, so a call in it reports there.
   SynthesizedFunction function(
-      unit_lowerer, owner, shape, CallableForm::kInstanceMember);
+      unit_lowerer, owner.WithSpan(decl.span), shape,
+      CallableForm::kInstanceMember);
   const WalkFrame& frame = function.Frame();
   mir::Builder block = function.Body();
 
   // What `new` of the covergroup is handed: the object and the arguments.
   std::vector<mir::ExprId> arguments;
-  if (TakesDeclaringInstance(unit_lowerer, self)) {
-    arguments.push_back(DeclaringInstanceOf(unit, frame));
-  }
   const mir::ExprId this_handle = block.Add(BuildThisHandle(frame));
   const mir::TypeId embedding_handle =
       HandleTo(unit_lowerer, *own.published->embedding);
@@ -2477,22 +2507,17 @@ auto LowerCovergroupFactory(
   }
   arguments.push_back(BuildReportHandedOn(unit, frame));
   const mir::TypeId made_type = CovergroupHandle(unit_lowerer, self);
-  const mir::LocalId made = function.Bindings().DeclareAnonymous(made_type);
-  block.AppendStmt(
-      mir::LocalDeclStmt{
-          .target = made,
-          .init = block.Add(
-              mir::MakeNewExpr(
-                  block.Add(
-                      mir::MakeObjectConstructionExpr(
-                          *mir::AllocatedType(unit.types, made_type),
-                          std::move(arguments))),
-                  made_type))});
+  const mir::ExprId made = BuildNewObject(
+      unit_lowerer, frame, unit_lowerer.CovergroupClassIdentity(self),
+      made_type,
+      TakesDeclaringInstance(unit_lowerer, self)
+          ? std::optional{DeclaringInstanceOf(unit, frame)}
+          : std::nullopt,
+      std::move(arguments));
 
   const mir::TypeId answered =
       CovergroupHandle(unit_lowerer, FirstOf(unit_lowerer, self));
-  return function.Finish(
-      ConvertToType(unit, block, block.ReadLocal(made, made_type), answered));
+  return function.Finish(ConvertToType(unit, block, made, answered));
 }
 
 void AddEmbeddedBlockEvents(
@@ -2790,37 +2815,40 @@ auto LowerCovergroupNewExpr(
         *std::move(actuals), result_type));
   }
   // Any other is made by its class's construction, handed the object
-  // embedding it and the arguments (LRM 19.3).
+  // embedding it and the arguments (LRM 19.3), after the object records the
+  // instance its class belongs to, where it belongs to one (LRM 6.22).
+  BlockBuilder steps(frame);
+  const WalkFrame& inner = steps.Frame();
+  mir::Builder body = steps.Body();
+  const std::optional<mir::ExprId> instance =
+      created.declaring_instance.transform(
+          [&](const hir::DeclaringInstanceReach& reach) {
+            return BuildImplicitInstanceArgument(lowerer, inner, reach);
+          });
   std::vector<mir::ExprId> arguments;
-  if (created.declaring_instance.has_value()) {
-    arguments.push_back(BuildImplicitInstanceArgument(
-        lowerer, frame, *created.declaring_instance));
-  }
   if (created.embedding.has_value()) {
     auto embedding =
-        lowerer.LowerExpr(lowerer.HirExprs().Get(*created.embedding), frame);
+        lowerer.LowerExpr(lowerer.HirExprs().Get(*created.embedding), inner);
     if (!embedding) return std::unexpected(std::move(embedding.error()));
     const mir::ExprId handle =
-        block.AsValue(unit.types, block.Add(*std::move(embedding)));
+        body.AsValue(unit.types, body.Add(*std::move(embedding)));
     const mir::TypeId embedding_handle =
         HandleTo(unit_lowerer, *published.embedding);
-    arguments.push_back(ConvertToType(unit, block, handle, embedding_handle));
+    arguments.push_back(ConvertToType(unit, body, handle, embedding_handle));
   }
   const hir::CovergroupId lineage_first =
       FirstOf(unit_lowerer, created.covergroup);
   const hir::PublishedCovergroup& first =
       PublishedOf(unit_lowerer, lineage_first);
   auto actuals =
-      BindCovergroupActuals(lowerer, frame, first.formals, created.arguments);
+      BindCovergroupActuals(lowerer, inner, first.formals, created.arguments);
   if (!actuals) return std::unexpected(std::move(actuals.error()));
   arguments.insert(arguments.end(), actuals->begin(), actuals->end());
-  arguments.push_back(BuildReportHandedOn(unit, frame));
-  return mir::MakeNewExpr(
-      block.Add(
-          mir::MakeObjectConstructionExpr(
-              *mir::AllocatedType(unit.types, result_type),
-              std::move(arguments))),
-      result_type);
+  arguments.push_back(BuildReportHandedOn(unit, inner));
+  return steps.Build(BuildNewObject(
+      unit_lowerer, inner,
+      unit_lowerer.CovergroupClassIdentity(created.covergroup), result_type,
+      instance, std::move(arguments)));
 }
 
 template <ExprLowerer Lowerer>

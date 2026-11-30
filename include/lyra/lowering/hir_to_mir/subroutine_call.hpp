@@ -12,7 +12,6 @@
 #include "lyra/hir/class_ref.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
-#include "lyra/hir/param_direction.hpp"
 #include "lyra/hir/subroutine_ref.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
@@ -196,12 +195,11 @@ auto EmitBoundActual(
 // binds it: an input as its value, a `ref` as what it names (LRM 13.5.2). The
 // same for `new` and for a constructor's call of its base's. Those the source
 // wrote come first, then each it left to a default, evaluated in order on the
-// object `object` answers a pointer to, which is asked only where there is one,
-// and handed `leading`, what the constructor takes ahead of its formals.
+// object `object` answers a pointer to, which is asked only where there is one.
 template <ExprLowerer Lowerer>
 auto EmitConstructionActuals(
     Lowerer& lowerer, const WalkFrame& frame, hir::ClassId cls,
-    std::span<const hir::ExprId> actuals, std::span<const mir::ExprId> leading,
+    std::span<const hir::ExprId> actuals,
     const std::function<mir::ExprId()>& object)
     -> diag::Result<std::vector<mir::ExprId>>;
 

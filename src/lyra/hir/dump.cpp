@@ -333,7 +333,6 @@ auto FormatMethodDispatch(const MethodDispatch& dispatch) -> std::string {
   return std::visit(
       Overloaded{
           [](const TypeAssociated&) { return std::string{" static"}; },
-          [](const OnObjectBeingBuilt&) { return std::string{" building"}; },
           [](const NotVirtual&) { return std::string{}; },
           [&](const IntroducesVirtual& introduces) {
             return " virtual" + pure(introduces.is_pure);
@@ -2178,7 +2177,10 @@ class HirDumper {
       Line(std::format("Embedding: ProceduralVar[{}]", c.embedding->value));
     }
     if (c.base.has_value()) {
-      Line(std::format("Extends: {}", FormatCovergroup(*c.base)));
+      Line(
+          std::format(
+              "Extends: {} {}", FormatCovergroup(*c.base),
+              FormatDeclaringInstance(c.base_declaring_instance)));
     }
     std::visit(
         Overloaded{

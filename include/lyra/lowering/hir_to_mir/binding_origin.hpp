@@ -25,8 +25,7 @@ struct ReceiverShareOrigin {
 
 // The instance of the structural scope that declares a class (LRM 6.22), a
 // role-tagged leading parameter of a body of the class that has no object
-// recording it -- a static method, or the constructor, which enters its base
-// before the object records anything.
+// recording it -- a static method, or the body recording it in a new object.
 struct DeclaringInstanceOrigin {
   auto operator<=>(const DeclaringInstanceOrigin&) const = default;
 };

@@ -1,7 +1,6 @@
 #pragma once
 
 #include <span>
-#include <vector>
 
 #include "lyra/base/translation.hpp"
 #include "lyra/diag/diagnostic.hpp"
@@ -12,6 +11,7 @@
 #include "lyra/lowering/hir_to_mir/static_cell_binding.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
+#include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/class_id.hpp"
 #include "lyra/mir/type_id.hpp"
 
@@ -32,8 +32,8 @@ class StructuralScopeLowerer;
 // A class declared in a structural scope is a type of that scope's instance
 // (LRM 6.22), so the object records which instance it belongs to and its bodies
 // name that scope's declarations the way a process of the scope does: the
-// lowering runs against `declaring_scope`, and construction supplies the
-// instance. A class a namespace unit declares has no such scope, because
+// lowering runs against `declaring_scope`, and the object's creation records
+// the instance. A class a namespace unit declares has no such scope, because
 // nothing replicates it.
 //
 // The lowering runs in two stages. `DeclareShape` publishes the class's
@@ -108,10 +108,22 @@ class ClassDeclLowerer {
   // Compiles into `compiled` what answers which instances an object of the
   // class is of (LRM 6.22, 8.26.2), each for the callable the class took for
   // it: the instance each interface class the declaration names reaches, from
-  // the instance the class belongs to as the class's code reaches it.
+  // the instance the class belongs to as the class's code reaches it, and the
+  // body recording in a new object the instance it belongs to.
   void DefineInstanceBodies(
       const WalkFrame& declaring_frame, mir::Class& mir_class,
       CompiledClassCode& compiled) const;
+
+  // The body handed a new object and the instance its class belongs to, run
+  // before anything else on the object: it records the instance in the object
+  // and hands the class this one extends, where that class belongs to one, the
+  // instance it belongs to, reached from this class's as where the two are
+  // written decides (LRM 6.22, 23.9). Every body run on the object, a base's
+  // constructor's arguments and a default among them, may then read it (LRM
+  // 8.7, 8.17).
+  [[nodiscard]] auto DeclaringInstanceRecorderBody(
+      const WalkFrame& declaring_frame, mir::Class& mir_class) const
+      -> mir::CallableCode;
 
   UnitLowerer* owner_;
   hir::ClassId hir_class_id_;

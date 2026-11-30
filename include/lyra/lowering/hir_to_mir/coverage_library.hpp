@@ -14,7 +14,6 @@
 #include "lyra/hir/covergroup.hpp"
 #include "lyra/hir/published_covergroup.hpp"
 #include "lyra/hir/subroutine_prototype.hpp"
-#include "lyra/hir/subroutine_ref.hpp"
 #include "lyra/hir/type_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -59,9 +58,9 @@ class CoverageLibrary {
   [[nodiscard]] auto ConstructorParamTypes(hir::ClassId cls) const
       -> std::vector<hir::TypeId>;
 
-  // Whether a construction of `cls` is handed the instance it belongs to (LRM
+  // Whether a new object of `cls` records the instance it belongs to (LRM
   // 6.22).
-  [[nodiscard]] auto TakesDeclaringInstance(hir::ClassId cls) const -> bool;
+  [[nodiscard]] auto KeepsDeclaringInstance(hir::ClassId cls) const -> bool;
 
  private:
   const hir::CompilationUnit* unit_;

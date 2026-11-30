@@ -312,10 +312,10 @@ struct DynamicArrayNewExpr {
 // `declaring_instance` is how this body reaches the instance of the scope that
 // declares the class: a class declared in a structural scope is a type of that
 // scope's instance (LRM 6.22), so the object records which instance it belongs
-// to and construction is where that is supplied. How that instance is reached
-// is known only where the construction is written, which is why it travels on
-// the expression; it is present exactly where the class takes the instance,
-// which is the class's own declaration to say.
+// to as it is created, before anything runs on it. How that instance is
+// reached is known only where the construction is written, which is why it
+// travels on the expression; it is present exactly where the class keeps the
+// instance, which is the class's own declaration to say.
 struct ClassNewExpr {
   ClassId class_id;
   std::vector<ExprId> arguments;

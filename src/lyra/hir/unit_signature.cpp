@@ -416,9 +416,6 @@ auto ImportMethods(TypeImporter& importer, const DeclaredMethods& methods)
                       ImportBehavior(importer, overriding.overridden)};
             },
             [](const TypeAssociated& kept) -> MethodDispatch { return kept; },
-            [](const OnObjectBeingBuilt& kept) -> MethodDispatch {
-              return kept;
-            },
             [](const NotVirtual& kept) -> MethodDispatch { return kept; },
             [](const IntroducesVirtual& kept) -> MethodDispatch {
               return kept;

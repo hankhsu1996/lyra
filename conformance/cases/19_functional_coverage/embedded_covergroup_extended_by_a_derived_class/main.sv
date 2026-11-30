@@ -3,7 +3,10 @@
 // `new` makes it and every reference to the name, in either class, reaches it;
 // a coverpoint it declares again stops the base's from counting, one it adds
 // counts beside the base's, and an option it sets overrides the base's. The
-// base and the derived covergroup are separate types (LRM 19.4.1).
+// base and the derived covergroup are separate types (LRM 19.4.1). A class
+// declared in a generate block may extend one the module declares, and each
+// covergroup then reads the scope its own class was written in (LRM 6.22,
+// 23.9): the base's the module's, the extension's the block's.
 module Top;
   class Base;
     int a, b;
@@ -44,10 +47,46 @@ module Top;
     endfunction
   endclass
 
+  int outer = 1;
+
+  class Reader;
+    covergroup cg;
+      po: coverpoint outer { bins one = {1}; bins two = {2}; }
+    endgroup
+
+    function new();
+      cg = new;
+    endfunction
+  endclass
+
   real inst_cov = -1, pa_cov = -1, pb_cov = -1, pc_cov = -1;
   real derived_type_cov = -1, base_type_cov = -1;
+  real po_cov = -1, pi_cov = -1, block_type_cov = -1;
   int weight = -1;
   bit first_made = 0;
+
+  for (genvar i = 0; i < 1; i++) begin : g
+    int inner = 5;
+
+    class ReaderInBlock extends Reader;
+      covergroup extends cg;
+        pi: coverpoint inner { bins five = {5}; }
+      endgroup
+
+      function new();
+        super.new();
+      endfunction
+    endclass
+
+    initial begin
+      ReaderInBlock r;
+      #1 r = new;
+      r.cg.sample();
+      po_cov = r.cg.po.get_inst_coverage();
+      pi_cov = r.cg.pi.get_inst_coverage();
+      block_type_cov = r.cg.get_coverage();
+    end
+  end
 
   initial begin
     static Derived d = new;
@@ -86,6 +125,12 @@ module Top;
     if (!near(base_type_cov, 50.0))
       $fatal(1, "the base type's coverage was %0f, expected 50", base_type_cov);
     if (!first_made) $fatal(1, "the covergroup nothing extends was not made");
+    // The base's `po` read the module's 1, one of its two bins; the block's
+    // `pi` read the block's 5.
+    if (!near(po_cov, 50.0)) $fatal(1, "po's coverage was %0f, expected 50", po_cov);
+    if (!near(pi_cov, 100.0)) $fatal(1, "pi's coverage was %0f, expected 100", pi_cov);
+    if (!near(block_type_cov, 75.0))
+      $fatal(1, "the block's type coverage was %0f, expected 75", block_type_cov);
     $display("All checks passed");
   end
 endmodule

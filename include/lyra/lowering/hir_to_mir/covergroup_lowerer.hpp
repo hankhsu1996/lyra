@@ -118,6 +118,12 @@ struct CovergroupOperation {
 // Those operations, in the order the class takes them.
 [[nodiscard]] auto CovergroupOperations() -> std::array<CovergroupOperation, 4>;
 
+// Whether a class of `covergroup` belongs to the instance of the scope
+// declaring the covergroup (LRM 6.22): one a design element declares does, and
+// so does each type-associated body of it.
+[[nodiscard]] auto TakesDeclaringInstance(
+    const UnitLowerer& unit_lowerer, hir::CovergroupId covergroup) -> bool;
+
 // What the code of `operation`, a callable of the class the covergroup
 // `covergroup` is written as, takes and answers, read off what the unit
 // published of the covergroup alone: the code is compiled only by a body whose

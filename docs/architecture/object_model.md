@@ -159,26 +159,32 @@ reference -- destroys a distinction a consumer has to read.
    the value.
 
 6. **An object is created whole, then constructed.** Creation brings the complete object into
-   existence -- every member of every class of its lineage at the value its type starts with, and
-   the object's own class as what it dispatches and casts as -- and runs no code of the program.
+   existence -- every member of every class of its lineage at the value its type starts with, the
+   object's own class as what it dispatches and casts as, and, for each class of its lineage that
+   belongs to an instance, that instance (invariant 14) -- and runs no code of the program.
    Construction is the class's constructor entered on that object, an ordinary body of the class
-   that, in order, records what the compiler keeps for the object (the instance its class belongs
-   to, a scope's place in the hierarchy), calls its base's constructor on the same object with the
-   arguments the class states for it, gives each of its own properties its start value and then its
-   initializer in declaration order, and runs what the source wrote (LRM 8.7). A class extending an
-   object root makes no base call. Because the object is of its own class from creation on, a
-   dispatch, a cast and a call to a pure method made during construction answer for that class (LRM
-   8.17 NOTE 2, 8.16, 8.21), and a property read before its initializer runs holds its type's start
-   value, one of the values LRM 8.7 leaves undefined.
+   that, in order, records what the compiler keeps for the object of its own construction (a scope's
+   place in the hierarchy), calls its base's constructor on the same object with the arguments the
+   class states for it, gives each of its own properties its start value and then its initializer in
+   declaration order, and runs what the source wrote (LRM 8.7). A class extending an object root
+   makes no base call. Because the object is of its own class from creation on, a dispatch, a cast
+   and a call to a pure method made during construction answer for that class (LRM 8.17 NOTE 2,
+   8.16, 8.21), and a property read before its initializer runs holds its type's start value, one of
+   the values LRM 8.7 leaves undefined. Which instance's class it is holds from creation too,
+   because code runs on the object before a base's constructor begins -- an argument a class hands
+   its base, which may read the object (LRM 8.7's own example does), and a default -- where Java,
+   whose class model this is, forbids it, so the instance cannot wait for the constructor of the
+   class it belongs to, as Java's enclosing instance does.
 
    A `new` evaluates the arguments the source wrote, creates the object, takes the creator's
-   reference to it, evaluates on it each argument the source left to a default, and enters the
-   constructor. A construction left partway -- its process killed, or a run-time error -- ends the
-   creator's reference and nothing else, so the object lives on while anything else refers to it
-   (LRM 8.29). An instance of the design hierarchy is created and constructed the same way; its
-   owner is unique rather than managed. The constructor is selected by the type written at the `new`
-   and is never inherited or dispatched, so it is not on the class's definition: the code that asked
-   for the object enters it, as a derived constructor enters its base's.
+   reference to it, records in it the instance each class of its lineage belongs to, where one does,
+   evaluates on it each argument the source left to a default, and enters the constructor. A
+   construction left partway -- its process killed, or a run-time error -- ends the creator's
+   reference and nothing else, so the object lives on while anything else refers to it (LRM 8.29).
+   An instance of the design hierarchy is created and constructed the same way; its owner is unique
+   rather than managed. The constructor is selected by the type written at the `new` and is never
+   inherited or dispatched, so it is not on the class's definition: the code that asked for the
+   object enters it, as a derived constructor enters its base's.
 
 7. **Override is a resolved relation, and a behavior is named by the method that introduced it.** A
    method that overrides records the behavior it overrides as a resolved reference, never a textual
@@ -249,9 +255,10 @@ reference -- destroys a distinction a consumer has to read.
 14. **A class declared inside an instance belongs to that instance.** Each instance declaring a type
     creates a unique type (LRM 6.22), and the class's methods name the declaring scope's
     declarations through the upward search (LRM 23.9), so an object records the instance its class
-    was declared in, as a borrowed member its constructor sets before anything else runs. Each class
-    of a lineage records its own, since a base's methods search outward from where the base was
-    written; the derived class's constructor reaches the base's instance by climbing a count of
+    was declared in, as a borrowed member set as the object is created, before anything runs on it
+    (invariant 6). Each class of a lineage records its own, since a base's methods search outward
+    from where the base was written: whatever creates the object hands the class it creates its
+    instance, and each class hands the class it extends that class's, reached by climbing a count of
     scopes fixed by where the two declarations are written. An interface class records nothing,
     having no storage; which instance's copy a name of it means is fixed by the declaration writing
     the name. One compiled class serves every instance, the instance an object belongs to selects

@@ -454,6 +454,14 @@ class UnitLowerer {
   [[nodiscard]] auto DeclaringInstanceFieldOf(mir::ClassId cls) const
       -> mir::FieldId;
 
+  // The body that writes that field of a new object, of the class `cls`, and
+  // hands each class the class extends the instance it belongs to, before
+  // anything else runs on the object: what creates an object of the class
+  // calls it, since every body run on the object may read the field (LRM 6.22,
+  // 8.17).
+  [[nodiscard]] auto DeclaringInstanceRecorderOf(mir::ClassId cls) const
+      -> mir::CallableId;
+
   // The fields of the class a scope publishes, in the order `signature`
   // states them: one per member, named as it was published, then one per
   // generate construct, then one per disable target. The scope declaring the
@@ -847,6 +855,7 @@ class UnitLowerer {
   std::map<hir::ScopeClassId, ScopeClassLayout> scope_layouts_;
   std::map<mir::ClassId, PublishedScope> published_scopes_;
   std::map<mir::ClassId, mir::FieldId> declaring_instance_fields_;
+  std::map<mir::ClassId, mir::CallableId> declaring_instance_recorders_;
   std::uint32_t next_synthesized_site_ = 0;
   std::uint32_t next_unnamed_class_ = 0;
   // What the declare stage settled about each class, read by every body that

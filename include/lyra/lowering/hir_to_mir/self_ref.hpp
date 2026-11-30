@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <variant>
 #include <vector>
 
@@ -10,6 +11,7 @@
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/callable_id.hpp"
+#include "lyra/mir/class_id.hpp"
 #include "lyra/mir/enclosing_hops.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
@@ -34,16 +36,14 @@ struct BoundImplicitParameters {
 
 // Binds what a body of `owner` of the given form takes ahead of its formals,
 // each under its own identity so a closure inside the body reaches it by
-// capture: the object for an instance member or a constructor, then, where the
-// class belongs to an instance, that instance for a body no object records it
-// for -- a type-associated one, or a constructor, which enters its base before
-// its object records anything (LRM 8.7). A body handed the instance reaches it
-// through that parameter; any other keeps the way `frame` reaches it. A body
-// of the constructor form handed the instance writes it first into the member
-// its object records it in, since whatever then runs on the object may read it.
-// A body taking an object that lives while referenced also holds a share of it
-// from where it begins (LRM 8.29), which its closures capture to keep the
-// object.
+// capture: the object for any body run on one, then, where the class belongs
+// to an instance, that instance for a body no object records it for -- a
+// type-associated one, or the one recording it in a new object, which writes
+// it first into the member the object records it in. A body handed the
+// instance reaches it through that parameter; any other keeps the way `frame`
+// reaches it. A body taking an object that lives while referenced also holds a
+// share of it from where it begins (LRM 8.29), which its closures capture to
+// keep the object.
 auto BindImplicitParameters(
     const UnitLowerer& unit_lowerer, const WalkFrame& frame,
     const ClassShape& owner, CallableForm form) -> BoundImplicitParameters;
@@ -117,10 +117,10 @@ auto BuildEnclosingScopeReceiver(
     const WalkFrame& frame, const mir::CompilationUnit& unit,
     mir::EnclosingHops hops) -> mir::ExprId;
 
-// The instance a construction or type-associated call hands a class that
-// belongs to one, reached from where `frame` stands -- a climb, or the end of a
-// route `lowerer` holds -- and handed over as the scope every instance is,
-// which is how the class takes it.
+// The instance a new object of a class that belongs to one records, or a
+// type-associated call hands the class, reached from where `frame` stands -- a
+// climb, or the end of a route `lowerer` holds -- and handed over as the scope
+// every instance is, which is how the class takes it.
 template <typename Lowerer>
 auto BuildImplicitInstanceArgument(
     const Lowerer& lowerer, const WalkFrame& frame,
@@ -143,6 +143,26 @@ auto BuildImplicitInstanceArgument(
                   .operand = frame.Builder().AsValue(unit.types, reached)},
           .type = unit.builtins.scope_ptr});
 }
+
+// Appends to `block` the recording, in the new object `reaches` designates -- a
+// handle or a pointer reaching an object of the class `cls` -- of `instance`,
+// the instance the class belongs to (LRM 6.22): a call of the body of the
+// class recording it, which hands each class the class extends the instance
+// that class belongs to.
+void AppendDeclaringInstanceRecord(
+    const UnitLowerer& unit_lowerer, mir::Builder block, mir::ClassId cls,
+    mir::ExprId reaches, mir::ExprId instance);
+
+// A new object of the class `cls`, held by a local of the block `frame` is
+// lowering, of the handle type `handle`, its constructor entered with
+// `arguments`. Where the class belongs to an instance (LRM 6.22), `instance`
+// is that instance, recorded in the object between its creation and its
+// constructor, so nothing runs on the object before it records the instance.
+// Answers a read of the local.
+auto BuildNewObject(
+    const UnitLowerer& unit_lowerer, const WalkFrame& frame, mir::ClassId cls,
+    mir::TypeId handle, std::optional<mir::ExprId> instance,
+    std::vector<mir::ExprId> arguments) -> mir::ExprId;
 
 // Builds a read of a structural var through the current body's `self`:
 // `(*self).field`. The result type is the var's declared MIR

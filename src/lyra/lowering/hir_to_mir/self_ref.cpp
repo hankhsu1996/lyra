@@ -1,11 +1,15 @@
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 
 #include <cstdint>
+#include <optional>
+#include <utility>
 #include <variant>
+#include <vector>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
+#include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/class.hpp"
@@ -127,9 +131,8 @@ void HoldReceiverShare(
                   .type = share_type})});
 }
 
-// Writes the instance a body run as a constructor is handed, of the type
-// `instance`, into `member`, which the object records it in, before anything
-// else, since whatever that body runs on the object may read it.
+// Writes the instance the body recording it in a new object is handed, of the
+// type `instance`, into `member`, which the object records it in.
 void RecordDeclaringInstance(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
     mir::TypeId instance, mir::FieldId member) {
@@ -168,7 +171,7 @@ auto BindImplicitParameters(
         return Takes{.object = true, .instance = false};
       case CallableForm::kTypeAssociated:
         return Takes{.object = false, .instance = true};
-      case CallableForm::kConstructor:
+      case CallableForm::kRecordsDeclaringInstance:
         return Takes{.object = true, .instance = true};
     }
     throw InternalError("BindImplicitParameters: unknown CallableForm");
@@ -276,6 +279,60 @@ auto BuildEnclosingScopeReceiver(
     nav = ObjectAs(block, link, *above.published);
   }
   return nav;
+}
+
+void AppendDeclaringInstanceRecord(
+    const UnitLowerer& unit_lowerer, mir::Builder block, mir::ClassId cls,
+    mir::ExprId reaches, mir::ExprId instance) {
+  block.AppendStmt(
+      mir::ExprStmt{
+          .expr = block.Add(
+              mir::MakeCallExpr(
+                  mir::Direct{
+                      .target =
+                          mir::CallableTarget{
+                              .callable =
+                                  unit_lowerer.DeclaringInstanceRecorderOf(
+                                      cls)},
+                      .receiver = BuildObjectDeref(
+                          unit_lowerer.Unit(), block, reaches)},
+                  {instance}, unit_lowerer.Unit().builtins.void_type))});
+}
+
+auto BuildNewObject(
+    const UnitLowerer& unit_lowerer, const WalkFrame& frame, mir::ClassId cls,
+    mir::TypeId handle, std::optional<mir::ExprId> instance,
+    std::vector<mir::ExprId> arguments) -> mir::ExprId {
+  const mir::CompilationUnit& unit = unit_lowerer.Unit();
+  mir::Builder block = frame.Builder();
+  if (!instance.has_value()) {
+    return block.ReadLocal(
+        DeclareLocal(
+            frame, block.Add(
+                       mir::MakeNewExpr(
+                           block.Add(
+                               mir::MakeObjectConstructionExpr(
+                                   *mir::AllocatedType(unit.types, handle),
+                                   std::move(arguments))),
+                           handle))),
+        handle);
+  }
+  const mir::LocalId made =
+      DeclareLocal(frame, block.Add(mir::MakeCreatedObjectExpr(handle)));
+  AppendDeclaringInstanceRecord(
+      unit_lowerer, block, cls, block.ReadLocal(made, handle), *instance);
+  block.AppendStmt(
+      mir::ExprStmt{
+          .expr = block.Add(
+              mir::MakeCallExpr(
+                  mir::Direct{
+                      .target =
+                          mir::CallableTarget{
+                              .callable = unit_lowerer.ClassConstructor(cls)},
+                      .receiver = BuildObjectDeref(
+                          unit, block, block.ReadLocal(made, handle))},
+                  std::move(arguments), unit.builtins.void_type))});
+  return block.ReadLocal(made, handle);
 }
 
 auto BuildStructuralFieldAccessExpr(

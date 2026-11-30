@@ -46,21 +46,24 @@ namespace lyra::lowering::hir_to_mir {
 
 // Which kind of callable of a class a body is, as far as what it takes ahead of
 // the formals the source wrote depends on it: an instance member runs on an
-// object (LRM 8.6), a type-associated one has none (LRM 8.10), and a
-// constructor runs on the object it is building (LRM 8.7).
+// object (LRM 8.6), a constructor among them (LRM 8.7), a type-associated one
+// has none (LRM 8.10), and the one recording in a new object the instance its
+// class belongs to (LRM 6.22) is handed the object and that instance, since
+// the object holds nothing yet to find the instance by.
 enum class CallableForm : std::uint8_t {
   kInstanceMember,
   kTypeAssociated,
-  kConstructor,
+  kRecordsDeclaringInstance,
 };
 
 // The instance of the structural scope that declares a class (LRM 6.22), as a
-// class this unit declares keeps it: the type a construction or a
-// type-associated body of the class is handed it as, and the member each object
-// records it in for the object's methods to read -- none for an interface
-// class, which has no object (LRM 8.26). It is held as the base every scope
-// extends because the class is published, and what it publishes may name no
-// class the scope keeps to itself.
+// class this unit declares keeps it: the type the body recording it in a new
+// object, and a type-associated body of the class, are handed it as, and the
+// member each object records it in, from its creation on, for every body run
+// on the object to read -- none for an interface class, which has no object
+// (LRM 8.26). It is held as the base every scope extends because the class is
+// published, and what it publishes may name no class the scope keeps to
+// itself.
 struct DeclaringInstance {
   mir::TypeId type;
   std::optional<mir::FieldId> member;

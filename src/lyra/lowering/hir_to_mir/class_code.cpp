@@ -90,14 +90,16 @@ auto ClassOperation(
   return prototype;
 }
 
-// What a construction of `cls` takes after `params`, which open with what
-// reaches the object and the instance it belongs to: the formals the source
-// declared, where to report what it reads, and, for a constructor of the
-// tool's own text, where the construction was written, last.
-auto ConstructionPrototype(
-    UnitLowerer& unit_lowerer, hir::ClassId cls,
-    std::vector<mir::TypeId> params) -> mir::CallableCode {
+}  // namespace
+
+// What a construction of `cls` takes after the object: the formals the source
+// declared, where to report what it reads, and, for a constructor of the tool's
+// own text, where the construction was written, last.
+auto ClassConstructorPrototype(UnitLowerer& unit_lowerer, hir::ClassId cls)
+    -> mir::CallableCode {
   mir::CompilationUnit& unit = unit_lowerer.Unit();
+  std::vector<mir::TypeId> params{
+      unit_lowerer.SelfPointerTo(unit_lowerer.ClassIdentity(cls))};
   for (const CalleeFormal& formal : ConstructorFormalsOf(unit_lowerer, cls)) {
     if (const std::optional<mir::TypeId> type =
             ParamTypeOf(unit, formal.type, formal.direction)) {
@@ -119,35 +121,11 @@ auto ConstructionPrototype(
   return prototype;
 }
 
-}  // namespace
-
-auto ClassConstructorPrototype(UnitLowerer& unit_lowerer, hir::ClassId cls)
-    -> mir::CallableCode {
-  return ConstructionPrototype(
-      unit_lowerer, cls,
-      {unit_lowerer.SelfPointerTo(unit_lowerer.ClassIdentity(cls)),
-       unit_lowerer.Unit().builtins.scope_ptr});
-}
-
-auto ClassBodyConstructorPrototype(
-    UnitLowerer& unit_lowerer, hir::ClassId cls,
-    std::optional<mir::TypeId> declaring_instance) -> mir::CallableCode {
-  std::vector<mir::TypeId> leading{
-      unit_lowerer.SelfPointerTo(unit_lowerer.ClassIdentity(cls))};
-  if (declaring_instance.has_value()) {
-    leading.push_back(*declaring_instance);
-  }
-  return ConstructionPrototype(unit_lowerer, cls, std::move(leading));
-}
-
 auto CallableFormOf(const hir::MethodDispatch& dispatch) -> CallableForm {
   return std::visit(
       Overloaded{
           [](const hir::TypeAssociated&) {
             return CallableForm::kTypeAssociated;
-          },
-          [](const hir::OnObjectBeingBuilt&) {
-            return CallableForm::kConstructor;
           },
           [](const hir::NotVirtual&) { return CallableForm::kInstanceMember; },
           [](const hir::IntroducesVirtual&) {
@@ -178,7 +156,7 @@ auto ClassMethodPrototype(
     case CallableForm::kTypeAssociated:
       params = {scope};
       break;
-    case CallableForm::kConstructor:
+    case CallableForm::kRecordsDeclaringInstance:
       params = {object, scope};
       break;
   }
@@ -247,6 +225,13 @@ auto ClassInterfaceReachPrototype(UnitLowerer& unit_lowerer)
 auto ClassDeclaringInstancePrototype(
     mir::TypeId self_pointer_type, mir::TypeId instance) -> mir::CallableCode {
   return ClassOperation(std::array{self_pointer_type}, instance, true);
+}
+
+auto ClassDeclaringInstanceRecorderPrototype(
+    const mir::CompilationUnit& unit, mir::TypeId self_pointer_type,
+    mir::TypeId instance) -> mir::CallableCode {
+  return ClassOperation(
+      std::array{self_pointer_type, instance}, unit.builtins.void_type, true);
 }
 
 namespace {
@@ -334,12 +319,12 @@ auto EntryOf(
   const auto read = [&](mir::LocalId param) {
     return block.ReadLocal(param, entry.locals.Get(param).type);
   };
-  // Whatever runs on an object once it is built reads the instance the
-  // construction wrote into it; a body entered by a construction is handed it
-  // after the object, and one on no object first.
+  // Whatever runs on an object reads the instance its creation recorded in it;
+  // the body recording it is handed it after the object, and one on no object
+  // first.
   const auto instance_of = [&]() -> mir::ExprId {
     switch (form) {
-      case CallableForm::kConstructor:
+      case CallableForm::kRecordsDeclaringInstance:
         return read(entry.params[1]);
       case CallableForm::kTypeAssociated:
         return read(entry.params.front());
@@ -432,7 +417,8 @@ auto StateClassFromDeclaration(UnitLowerer& unit_lowerer, hir::ClassId cls)
   }
   // What `randomize()` asks of the class (LRM 18.6), the form a waited
   // evaluation calls of each function (LRM 9.4.2), and which instances an
-  // object of it is of (LRM 6.22).
+  // object of it is of (LRM 6.22), with the body recording that in a new
+  // object.
   const auto define = [&](mir::CallableId callable, mir::CallableCode code) {
     unit.StateCallable(callable, std::move(code));
   };
@@ -452,13 +438,17 @@ auto StateClassFromDeclaration(UnitLowerer& unit_lowerer, hir::ClassId cls)
           callables.declaring_instance) {
     stated.declaring_instance = *kept;
     define(*kept, DeclaringInstanceBody(unit, id, stated, instance));
+    define_entry(
+        unit_lowerer.DeclaringInstanceRecorderOf(id),
+        CallableForm::kRecordsDeclaringInstance);
   }
   stated.interface_reaches = callables.reaches;
   for (const mir::InterfaceReach& named : callables.reaches) {
     define_entry(named.reach, CallableForm::kTypeAssociated);
   }
   if (declared.constructor.has_value()) {
-    define_entry(unit_lowerer.ClassConstructor(id), CallableForm::kConstructor);
+    define_entry(
+        unit_lowerer.ClassConstructor(id), CallableForm::kInstanceMember);
   }
   return stated;
 }

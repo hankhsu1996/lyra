@@ -36,7 +36,6 @@
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
-#include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/static_cell_binding.hpp"
 #include "lyra/lowering/hir_to_mir/static_cell_bring_up.hpp"
 #include "lyra/lowering/hir_to_mir/subroutine_call.hpp"
@@ -368,8 +367,7 @@ auto ClassDeclLowerer::DeclareShape(
   // A property (LRM 8.4) becomes the field at its position, laid out as every
   // unit declaring the class lays it out. The instance the class's objects
   // belong to (LRM 6.22) is a borrow: it is built during elaboration and
-  // outlives every object of the class, so nothing here owns it. Construction
-  // is where it arrives, which is why the constructor takes it as a parameter.
+  // outlives every object of the class, so nothing here owns it.
   ClassFields fields = unit_lowerer.ClassFieldsOf(declared);
   for (PropertyField& property : fields.properties) {
     shape.AddNamedField(std::move(property.name), property.type);
@@ -799,12 +797,17 @@ void ClassDeclLowerer::DefineInstanceBodies(
     compiled.callables.emplace(callable, std::move(code));
   };
   // What the object keeps reads the class's layout alone, which every body
-  // states the class with; only what it takes is stated here.
+  // states the class with, so only what it takes is stated here; what records
+  // it in a new object climbs from this body's instance to the base's, so its
+  // code is this body's.
   if (const std::optional<mir::CallableId> kept =
           callables.declaring_instance) {
     define(
         *kept, ClassDeclaringInstancePrototype(
                    shape.self_pointer_type, instance_type));
+    define(
+        unit_lowerer.DeclaringInstanceRecorderOf(class_id_),
+        DeclaringInstanceRecorderBody(declaring_frame, mir_class));
   }
   // The declaration took one reach for each name of an interface class of an
   // instance it writes, in the order written, and the code states the way
@@ -847,6 +850,36 @@ void ClassDeclLowerer::DefineInstanceBodies(
   }
 }
 
+auto ClassDeclLowerer::DeclaringInstanceRecorderBody(
+    const WalkFrame& declaring_frame, mir::Class& mir_class) const
+    -> mir::CallableCode {
+  UnitLowerer& unit_lowerer = *owner_;
+  mir::CompilationUnit& unit = unit_lowerer.Unit();
+  mir::CallableCode code = mir::CallableCode::Defined(diag::SourceSpan{});
+  CallableBindings bindings(unit, code);
+  ScopeChainNode link{};
+  BoundImplicitParameters bound = BindImplicitParameters(
+      unit_lowerer,
+      BodyFrame(declaring_frame, mir_class, link)
+          .WithBlock(&code.Body())
+          .WithBindings(&bindings)
+          .WithRunsAsFunctionCall(true),
+      unit_lowerer.GetClassShape(class_id_),
+      CallableForm::kRecordsDeclaringInstance);
+  if (const std::optional<hir::DeclaringInstanceReach>& reach =
+          hir_class_->base_call.declaring_instance) {
+    mir::Builder block = bound.frame.Builder();
+    const mir::ExprId instance =
+        BuildImplicitInstanceArgument(*declaring_scope_, bound.frame, *reach);
+    AppendDeclaringInstanceRecord(
+        unit_lowerer, block, unit_lowerer.ClassIdentity(*Declared().base),
+        block.Add(MakeSelfRefExpr(bound.frame)), instance);
+  }
+  code.params = std::move(bound.params);
+  code.result_type = unit.builtins.void_type;
+  return code;
+}
+
 auto ClassDeclLowerer::PopulateBodies(
     WalkFrame declaring_frame, StorageBringUp owner_bring_up)
     -> diag::Result<void> {
@@ -864,15 +897,15 @@ auto ClassDeclLowerer::PopulateBodies(
   CallableBindings ctor_bindings(unit_lowerer.Unit(), ctor_code);
   mir::Builder ctor_block(ctor_code.Body(), declaring_frame.span);
   ScopeChainNode scope_link{};
-  // The object, and then the instance it belongs to where the class belongs to
-  // one.
+  // The object it builds, which records from its creation the instance each
+  // class of its lineage belongs to.
   BoundImplicitParameters bound = BindImplicitParameters(
       unit_lowerer,
       BodyFrame(declaring_frame, mir_class, scope_link)
           .WithBlock(&ctor_block.Body())
           .WithBindings(&ctor_bindings)
           .WithRunsAsFunctionCall(true),
-      shape, CallableForm::kConstructor);
+      shape, CallableForm::kInstanceMember);
   const WalkFrame& frame = bound.frame;
   std::vector<mir::LocalId> ctor_params = std::move(bound.params);
 
@@ -905,24 +938,15 @@ auto ClassDeclLowerer::PopulateBodies(
 
   // Base construction (LRM 8.7): a derived class always constructs its base,
   // with the arguments the class states for it, as a statement of this
-  // constructor after what the object records and before any property is
-  // initialized. The object is already of the class it was created as (LRM
-  // 8.17 NOTE 2), so the base's constructor runs on it as it is.
+  // constructor before any property is initialized. The object is already of
+  // the class it was created as (LRM 8.17 NOTE 2), so the base's constructor
+  // runs on it as it is.
   if (declared.base.has_value()) {
-    std::vector<mir::ExprId> base_args;
-    // A base belonging to an instance leads its arguments with that instance,
-    // which encloses the one this class belongs to.
-    if (hir_class.base_call.declaring_instance.has_value()) {
-      base_args.push_back(EvaluatedOnce(
-          frame,
-          BuildImplicitInstanceArgument(
-              ctor_lowerer, frame, *hir_class.base_call.declaring_instance)));
-    }
     auto actuals = EmitConstructionActuals(
         ctor_lowerer, reporting, *declared.base, hir_class.base_call.arguments,
-        base_args, [&] { return ctor_block.Add(MakeSelfRefExpr(frame)); });
+        [&] { return ctor_block.Add(MakeSelfRefExpr(frame)); });
     if (!actuals) return std::unexpected(std::move(actuals.error()));
-    base_args.insert(base_args.end(), actuals->begin(), actuals->end());
+    std::vector<mir::ExprId> base_args = *std::move(actuals);
     // The base's construction is part of this one, so it reports where this
     // one does.
     base_args.push_back(ctor_block.ReadLocal(

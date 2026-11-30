@@ -1,6 +1,5 @@
 #pragma once
 
-#include <optional>
 #include <span>
 
 #include "lyra/hir/class_id.hpp"
@@ -11,6 +10,7 @@
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/class.hpp"
 #include "lyra/mir/class_id.hpp"
+#include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/support/library_callback.hpp"
 
@@ -26,24 +26,16 @@ namespace lyra::lowering::hir_to_mir {
 // What the code of each operation of the class `cls` takes and answers, read
 // off the class's declaration alone, so it is the same to every body of the
 // unit and to a unit that only reaches the class. One run on an object takes it
-// as its receiver. The construction (LRM 8.7) of a class that belongs to an
-// instance (LRM 6.22) takes the object, the instance and its formals; a method,
-// or the form a waited evaluation calls of a function (LRM 9.4.2), what its
-// prototype states after its object, or for a static one (LRM 8.10) after the
-// instance, where its class belongs to one; what `randomize()` asks of the
-// class (LRM 18.6), the object and, where constraints are stated to it, the
-// problem; the instance an interface class the class names is of (LRM 6.22),
-// the instance the class belongs to, answering the one the name reaches.
+// as its receiver. The construction (LRM 8.7) takes the object and its formals;
+// a method, or the form a waited evaluation calls of a function (LRM 9.4.2),
+// what its prototype states after its object, or for a static one (LRM 8.10)
+// after the instance, where its class belongs to one; what `randomize()` asks
+// of the class (LRM 18.6), the object and, where constraints are stated to it,
+// the problem; the instance an interface class the class names is of (LRM
+// 6.22), the instance the class belongs to, answering the one the name
+// reaches.
 [[nodiscard]] auto ClassConstructorPrototype(
     UnitLowerer& unit_lowerer, hir::ClassId cls) -> mir::CallableCode;
-// The constructor of `cls` itself, as a construction of an object of it
-// enters it -- where the operation above is what a scope's published class
-// introduces for every body realizing the scope to answer, this is the
-// class's own: the object, the instance the class belongs to where it belongs
-// to one, then what every construction takes.
-[[nodiscard]] auto ClassBodyConstructorPrototype(
-    UnitLowerer& unit_lowerer, hir::ClassId cls,
-    std::optional<mir::TypeId> declaring_instance) -> mir::CallableCode;
 [[nodiscard]] auto ClassMethodPrototype(
     UnitLowerer& unit_lowerer, hir::ClassId cls, hir::MethodId method)
     -> mir::CallableCode;
@@ -53,9 +45,13 @@ namespace lyra::lowering::hir_to_mir {
 [[nodiscard]] auto ClassInterfaceReachPrototype(UnitLowerer& unit_lowerer)
     -> mir::CallableCode;
 // What answers, of an object reached as `self_pointer_type`, the instance it
-// keeps for its class (LRM 6.22), of the type `instance`.
+// keeps for its class (LRM 6.22), of the type `instance`; and what records that
+// instance in a new object, handed the object and the instance.
 [[nodiscard]] auto ClassDeclaringInstancePrototype(
     mir::TypeId self_pointer_type, mir::TypeId instance) -> mir::CallableCode;
+[[nodiscard]] auto ClassDeclaringInstanceRecorderPrototype(
+    const mir::CompilationUnit& unit, mir::TypeId self_pointer_type,
+    mir::TypeId instance) -> mir::CallableCode;
 
 // The method a scope's published class introduces for an operation whose code
 // takes and answers what `operation` does, entered on an object reached as
@@ -64,18 +60,17 @@ namespace lyra::lowering::hir_to_mir {
     const mir::CallableCode& operation, mir::TypeId self) -> mir::CallableCode;
 
 // A method's form, as its dispatch states it: a static method (LRM 8.10)
-// belongs to the class and runs on no object, one run on an object being built
-// runs as its constructor does, and every other runs on the object it was
-// called through.
+// belongs to the class and runs on no object, and every other runs on the
+// object it was called through.
 auto CallableFormOf(const hir::MethodDispatch& dispatch) -> CallableForm;
 
 // The operation `operation_of`, a callable of a class, as the class states it:
 // taking what the operation does, it reads the instance the operation runs for
-// -- the one a body of the form `form` is handed where it is entered by a
-// construction or runs on no object (LRM 8.7, 8.10), and otherwise the one the
-// object recorded where `instance` says -- and enters the code that instance's
-// body compiled, through the method `published`, the class published of the
-// scope declaring the class, introduced for it.
+// -- the one a body of the form `form` is handed where it runs on no object
+// (LRM 8.10) or records the instance in a new object, and otherwise the one
+// the object recorded where `instance` says -- and enters the code that
+// instance's body compiled, through the method `published`, the class published
+// of the scope declaring the class, introduced for it.
 [[nodiscard]] auto EntryOf(
     UnitLowerer& unit_lowerer, const DeclaringInstance& instance,
     mir::CallableId operation_of, CallableForm form, mir::ClassId published)
