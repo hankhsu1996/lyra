@@ -3,10 +3,11 @@ description: >
   Build Lyra optimized at two revisions and keep each with its runfiles, for a
   job that counts both on its own runner. A count does not move with the
   machine's load but does move from one machine to another, so the two a job
-  compares are built and counted on the one runner it has. Only the compilers
-  come from the two revisions. The tree is left at the commit the job checked
-  out, whose counting script, cases and designs count both, so any two
-  revisions are measured by one instrument.
+  compares are built and counted on the one runner it has. The tree is left at
+  head, whose cases and designs both compilers are handed. Only `tools/bench`,
+  the counting script, is taken from the commit the job checked out, so any two
+  revisions are counted by one instrument while what it counts stays in the
+  forms head reads.
 
 inputs:
   base:
@@ -74,4 +75,4 @@ runs:
           cp -rL bazel-bin/lyra.runfiles "$kept/lyra.runfiles"
           rm -f "$kept/lyra.runfiles/MANIFEST"
         done
-        git checkout --quiet --detach "$measuring"
+        git restore --source="$measuring" --worktree -- tools/bench

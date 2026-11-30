@@ -272,16 +272,17 @@ merge to `main` is counted against its parent, so each count belongs to exactly 
 and where any measurement was marked the table goes on that pull request as a comment: the real
 designs whole, and of the corpus the cases marked, with every case below them, collapsed. A branch
 expected to move one is counted before it merges by dispatching the workflow on it, and the same
-dispatch compares any revision with another, its parent by default. Only the two compilers are built
-at the revisions compared. What measures them -- `tools/bench/run_benchmarks.py` and its stage
-table, the corpus, the list of designs and the suite they are declared from -- is the commit the
-workflow runs from, as rustc-perf's collector and the LLVM tracker's benchmark set are kept apart
-from the compiler they measure. So two old revisions are counted and split as a merge is today, and
-a branch that changes how things are measured is dispatched from itself. What a head older than that
-commit cannot do -- a case added after it, a stage whose function it predates -- is listed as not
-counted on head and goes red, as it would on a merge, though here it says only that the compiler is
-older than what measures it; and a revision older than an option the runner passes cannot be counted
-at all. The jobs take four runners at most, so a pull request's own checks never wait on them.
+dispatch compares any revision with another, its parent by default. What is counted is head's, in
+the forms head reads -- its corpus, its list of designs, and each design declared from its pin of
+the suite in the project file it reads -- since that is what the compiler is handed, and base is
+handed the same. Only what counts it, `tools/bench`, is the commit the workflow runs from, as
+rustc-perf's collector is kept apart from the compiler it measures. So two old revisions are counted
+and split by stage as a merge is today, and a branch that changes how things are counted is
+dispatched from itself. A stage whose function an old head predates is listed as not counted on head
+and goes red, as it would on a merge, though there it says only that the compiler is older than the
+table. A head whose cases or declarations are in a form the runner no longer reads, or that refuses
+an option the runner passes, cannot be counted at all. The jobs take four runners at most, so a pull
+request's own checks never wait on them.
 
 The job goes red where the change has no count of a measurement -- one the parent counted, or one
 that cannot be counted at all, such as a case whose resolution fails it -- and where one got worse
