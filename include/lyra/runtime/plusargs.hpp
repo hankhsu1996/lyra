@@ -34,29 +34,25 @@ auto TestPlusargs(RuntimeEffects& runtime, const value::String& user_string)
 
 // LRM 21.6 $value$plusargs. `user_string` is `"plusarg_prefix format_spec"`;
 // on a prefix match the remainder is converted per the format specifier and
-// completes beside a 1. Legal format specifiers: %d %o %h %x %b %s (uppercase
+// completes beside a 1, and on none the completion is a 0 beside a value of
+// the destination's type that nothing reads, since the variable is stored
+// into only on a match. Legal format specifiers: %d %o %h %x %b %s (uppercase
 // and leading 0 permitted). Real-valued conversions (%e %f %g) are not yet
 // supported; a call with one of them completes with 0.
-//
-// The destination crosses in and comes back, because the clause leaves the
-// variable a miss did not match exactly as it was, and its size is what
-// decides whether a converted value is zero-padded or truncated.
-auto ValuePlusargs(
-    RuntimeEffects& runtime, const value::String& user_string,
-    value::String out) -> value::Tuple<value::Int, value::String>;
+auto ValuePlusargs(RuntimeEffects& runtime, const value::String& user_string)
+    -> value::Tuple<value::Int, value::String>;
 
-// The integral form, writing an integral destination of any type through its
-// planes, which a miss leaves as they were.
+// The integral form, converting into `out`, whose size decides whether the
+// converted value is zero-padded or truncated.
 auto ValuePlusargsInto(
     RuntimeEffects& runtime, const value::String& user_string,
     const value::IntegralView& out) -> value::Int;
 
 template <value::IntegralValue T>
-auto ValuePlusargs(
-    RuntimeEffects& runtime, const value::String& user_string, const T& out)
+auto ValuePlusargs(RuntimeEffects& runtime, const value::String& user_string)
     -> value::Tuple<value::Int, T> {
-  // The destination is written where the answer keeps it.
-  value::Tuple<value::Int, T> answer(value::Int{}, out);
+  // The value is converted where the answer keeps it.
+  value::Tuple<value::Int, T> answer;
   answer.template Component<0>() = ValuePlusargsInto(
       runtime, user_string,
       answer.template Component<1>().AsMutableWords().MutableView());

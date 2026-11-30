@@ -7,4 +7,3 @@
 # resort: nothing notices a parked case starting to work, so an entry goes as
 # soon as its case can run on every path, refused or answered wrongly as the
 # other records say.
-21_output/value_plusargs_real_conversion: "a real destination of $value$plusargs ends the run out of memory"

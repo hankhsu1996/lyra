@@ -9,14 +9,14 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-// LRM 21.6 `$test$plusargs` / `$value$plusargs`. The value form is modelled
-// as a block expression: its steps call the runtime helper against a temp of
-// the output lvalue's shape and conditionally write the temp back to the
-// original lvalue. The test form has no output and lowers to a direct call
-// against the runtime handle. Both yield the SV `int` return. Neither reads
-// anything a process body owns, so one template serves both pass classes; the
-// value form's output argument keeps it out of a structural context, which the
-// frontend rejects there.
+// LRM 21.6 `$test$plusargs` / `$value$plusargs`. The value form is a block
+// expression: its steps ask the runtime whether a plusarg matched and for the
+// value converted at the variable's type, and store that value into the
+// variable only where one matched. The test form has no output and lowers to
+// a direct call against the runtime handle. Both yield the SV `int` return.
+// Neither reads anything a process body owns, so one template serves both pass
+// classes; the value form's output argument keeps it out of a structural
+// context, which the frontend rejects there.
 template <ExprLowerer Lowerer>
 auto LowerPlusargsSystemSubroutineCall(
     Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,

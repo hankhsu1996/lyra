@@ -170,7 +170,7 @@ The simulated program's own arguments, which is where LRM 21.6 plusargs reach a 
 // @argv: +width=3
 //
 // $value$plusargs matches a plusarg given on the simulation command line and
-// assigns the matched text to its variable (LRM 21.6.3).
+// assigns the matched text to its variable (LRM 21.6).
 ```
 
 ### `@compilation-units`
