@@ -664,8 +664,8 @@ class UnitLowerer {
     return ClassCallableAt(cls, mir::CallableOrdinal{.value = method.value});
   }
 
-  // The declaration of the DPI-C import `import` this unit takes part in, which
-  // every call of it names (LRM 35.4).
+  // The callable a call of the DPI-C import `import` names (LRM 35.4), for an
+  // import this unit takes part in.
   [[nodiscard]] auto ForeignImportCallable(hir::ForeignImportId import) const
       -> mir::CallableId {
     return foreign_imports_.Get(import);

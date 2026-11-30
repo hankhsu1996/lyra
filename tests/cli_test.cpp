@@ -5062,8 +5062,9 @@ TEST(LyraRun, ARunStoppedInDeferredWorkSaysWhichProcedureDeferredIt) {
 // Foreign code writes the process's standard output through the C library
 // (LRM 35), and the design writes it through the runtime, so what the two
 // print comes out in the order it was printed only if each hands what it holds
-// over before the other runs -- on the way into foreign code, and on the way
-// back into the design through an export.
+// over before the other runs -- on the way into foreign code, however the call
+// of an import is written, and on the way back into the design through an
+// export. Foreign code here never flushes, so both directions are held.
 TEST(LyraRun, TheDesignsOutputAndForeignOutputKeepTheirOrder) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
@@ -5071,25 +5072,54 @@ TEST(LyraRun, TheDesignsOutputAndForeignOutputKeepTheirOrder) {
   ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
 
   const auto src = *tmp_or / "test.sv";
-  std::ofstream(src) << "module Test;\n"
-                     << "  import \"DPI-C\" context function void talk();\n"
-                     << "  export \"DPI-C\" function speak;\n"
-                     << "  function void speak();\n"
-                     << "    $display(\"3 the design, called back\");\n"
-                     << "  endfunction\n"
-                     << "  initial begin\n"
-                     << "    $display(\"1 the design\");\n"
-                     << "    talk();\n"
-                     << "    $display(\"5 the design again\");\n"
-                     << "  end\n"
-                     << "endmodule\n";
+  std::ofstream(src)
+      << "module Test;\n"
+      << "  import \"DPI-C\" function void plain();\n"
+      << "  import \"DPI-C\" function int answer(int x);\n"
+      << "  import \"DPI-C\" function void hand_back(output int y);\n"
+      << "  import \"DPI-C\" task plain_task();\n"
+      << "  import \"DPI-C\" context function void talk();\n"
+      << "  export \"DPI-C\" function speak;\n"
+      << "  function void speak();\n"
+      << "    $display(\"11 the design, called back\");\n"
+      << "  endfunction\n"
+      << "  int initialized = answer(0);\n"
+      << "  int y;\n"
+      << "  initial begin\n"
+      << "    $display(\"01 the design\");\n"
+      << "    plain();\n"
+      << "    $display(\"03 the design\");\n"
+      << "    $display(\"05 the design, answered %0d\", answer(4));\n"
+      << "    hand_back(y);\n"
+      << "    $display(\"07 the design\");\n"
+      << "    plain_task();\n"
+      << "    $display(\"09 the design\");\n"
+      << "    talk();\n"
+      << "    $display(\"13 the design again\");\n"
+      << "  end\n"
+      << "endmodule\n";
   const auto foreign = *tmp_or / "foreign.c";
   std::ofstream(foreign) << "#include <stdio.h>\n"
                          << "#include \"dpi.h\"\n"
+                         << "void plain(void) {\n"
+                         << "  printf(\"02 a plain import\\n\");\n"
+                         << "}\n"
+                         << "int answer(int x) {\n"
+                         << "  printf(\"%02d an import answering\\n\", x);\n"
+                         << "  return x + 1;\n"
+                         << "}\n"
+                         << "void hand_back(int* y) {\n"
+                         << "  printf(\"06 an import handing back\\n\");\n"
+                         << "  *y = 6;\n"
+                         << "}\n"
+                         << "int plain_task(void) {\n"
+                         << "  printf(\"08 a task import\\n\");\n"
+                         << "  return 0;\n"
+                         << "}\n"
                          << "void talk(void) {\n"
-                         << "  printf(\"2 foreign code\\n\");\n"
+                         << "  printf(\"10 foreign code\\n\");\n"
                          << "  speak();\n"
-                         << "  printf(\"4 foreign code again\\n\");\n"
+                         << "  printf(\"12 foreign code again\\n\");\n"
                          << "}\n";
 
   for (const std::string_view backend : {"llvm", "cpp"}) {
@@ -5101,8 +5131,12 @@ TEST(LyraRun, TheDesignsOutputAndForeignOutputKeepTheirOrder) {
         << backend << ": " << run.stdout_text << run.stderr_text;
     EXPECT_EQ(
         run.stdout_text,
-        "1 the design\n2 foreign code\n3 the design, called back\n"
-        "4 foreign code again\n5 the design again\n")
+        "00 an import answering\n01 the design\n02 a plain import\n"
+        "03 the design\n04 an import answering\n"
+        "05 the design, answered 5\n06 an import handing back\n"
+        "07 the design\n08 a task import\n09 the design\n"
+        "10 foreign code\n11 the design, called back\n"
+        "12 foreign code again\n13 the design again\n")
         << backend << ": " << run.stdout_text;
   }
 }

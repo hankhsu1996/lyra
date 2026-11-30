@@ -209,9 +209,9 @@ template <typename Into>
     std::vector<TypeId> type_arguments, std::vector<ExprId> arguments,
     TypeId result_type) -> Expr;
 // `operand` held to `type`, which lays a value out as the operand's own type
-// does -- an enumeration and its base (LRM 6.19.3, 6.24.1), a reference and
-// one to the same referent read-only (LRM 13.5.2) -- so the value already
-// fits, and only what the program holds it to be changes.
+// does -- an enumeration and its base (LRM 6.19.3, 6.24.1), a reference or a
+// pointer and one to the same referent read-only (LRM 13.5.2, Annex H.8.7) --
+// so the value already fits, and only what the program holds it to be changes.
 [[nodiscard]] auto MakeSameRepresentationCast(
     const CompilationUnit& unit, const Block& block, ExprId operand,
     TypeId type) -> Expr;

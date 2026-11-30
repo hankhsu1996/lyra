@@ -1024,14 +1024,14 @@ auto UnitLowerer::PublishUnitDeclarations() -> diag::Result<void> {
     }
   }
 
-  // The prototype of every DPI-C import this unit takes part in (LRM 35.4),
-  // published as a bodyless callable of the unit: the DPI-C name space contains
-  // no class, so no class owns one. Every call to the import resolves against
-  // this one declaration, whichever unit wrote the source declaration.
+  // Every DPI-C import this unit takes part in (LRM 35.4), declared in the
+  // unit's namespace: the DPI-C name space contains no class, so no class owns
+  // one. Every call to the import names the one callable its declaration
+  // answers, whichever unit wrote the source declaration.
   foreign_imports_ = base::Translation<hir::ForeignImportId, mir::CallableId>{
       hir_->foreign_imports.size()};
   for (const hir::ForeignImportDecl& import : hir_->foreign_imports) {
-    foreign_imports_.Append(AddForeignImport(unit_, import));
+    foreign_imports_.Append(AddForeignImport(*this, import));
   }
 
   PublishAssignmentPatternTexts();
