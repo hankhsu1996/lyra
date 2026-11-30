@@ -846,26 +846,22 @@ auto BuildTriggeredCallExpr(
 // counted from this time step's occurrence where `occurred`, a value whether
 // the event has been triggered in this time step, says there was one, and from
 // the next otherwise (LRM 14.11, 14.16): `count` either way, except that a
-// count of none then waits for that next one. An `int`, in the block `frame`
-// writes.
+// count of none then waits for that next one. A machine integer, in the block
+// `frame` writes.
 auto BuildCyclesWaited(
     const mir::CompilationUnit& unit, const WalkFrame& frame, mir::ExprId count,
     mir::ExprId occurred) -> mir::ExprId {
   mir::Builder block = frame.Builder();
-  const mir::TypeId int_type = unit.builtins.int_type;
-  if (block.Get(count).type != int_type) {
-    count = block.Add(BuildValueConversion(unit, block, count, int_type));
-  }
-  const mir::LocalId waits = DeclareLocal(frame, count);
+  const mir::TypeId machine = unit.builtins.machine_int64;
+  const mir::LocalId waits = DeclareLocal(
+      frame, BuildToInt64Call(
+                 unit, block,
+                 ConvertToType(unit, block, count, unit.builtins.int_type)));
   // Both questions are asked here: none counted, and no occurrence yet in this
   // time step.
-  const mir::ExprId none = ReduceToCondition(
-      unit, block,
-      block.Add(
-          mir::MakeBinary(
-              unit, block.Body(), mir::BinaryOp::kEquality,
-              block.ReadLocal(waits, int_type),
-              mir::BuildIntLiteral(unit, block, 0), unit.builtins.bit1)));
+  const mir::ExprId none = mir::BuildMachineIntComparison(
+      unit, block, mir::BinaryOp::kEquality, block.ReadLocal(waits, machine),
+      mir::BuildMachineIntLiteral(unit, block, 0));
   const mir::ExprId not_yet =
       BuildConditionNot(unit, block, ReduceToCondition(unit, block, occurred));
   const std::array conditions{none, not_yet};
@@ -873,9 +869,10 @@ auto BuildCyclesWaited(
   mir::Block next;
   mir::Builder next_block = block.Into(next);
   AssignLocal(
-      unit, next_block, waits, mir::BuildIntLiteral(unit, next_block, 1));
+      unit, next_block, waits,
+      mir::BuildMachineIntLiteral(unit, next_block, 1));
   block.AppendIfThen(waits_for_next, std::move(next));
-  return block.ReadLocal(waits, int_type);
+  return block.ReadLocal(waits, machine);
 }
 
 // LRM 14.11 `##n`: the occurrences of the clocking block's event the count
@@ -917,7 +914,7 @@ auto BuildOccurrencesWaitStmt(
   if (!wait) return std::unexpected(std::move(wait.error()));
   each_block.AppendStmt(*std::move(wait));
   return BuildRepeatLoopStmt(
-      unit, frame, block, waits, block.AddScope(std::move(each)));
+      unit, frame, waits, block.AddScope(std::move(each)));
 }
 
 template auto BuildOccurrencesWaitStmt(

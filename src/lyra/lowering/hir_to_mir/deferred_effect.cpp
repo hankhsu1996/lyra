@@ -142,9 +142,11 @@ auto BuildDueSlotWaitStmt(
             auto count_or = process.LowerExpr(
                 process.HirBody().exprs.Get(r.count), outer_frame);
             if (!count_or) return std::unexpected(std::move(count_or.error()));
-            const mir::ExprId count = SnapshotValueIntoClosure(
+            const mir::ExprId trip_count = SnapshotValueIntoClosure(
                 unit_lowerer, outer_frame, carrier,
-                outer_frame.Builder().Add(*std::move(count_or)));
+                BuildRepeatTripCount(
+                    unit_lowerer.Unit(), outer_frame,
+                    outer_frame.Builder().Add(*std::move(count_or))));
             mir::Block loop_body;
             mir::Builder loop_body_builder = body.Into(loop_body);
             const WalkFrame loop_frame = carrier_frame.WithBlock(&loop_body);
@@ -153,7 +155,7 @@ auto BuildDueSlotWaitStmt(
             if (!wait_or) return std::unexpected(std::move(wait_or.error()));
             loop_body_builder.AppendStmt(*std::move(wait_or));
             return BuildRepeatLoopStmt(
-                unit_lowerer.Unit(), carrier_frame, body, count,
+                unit_lowerer.Unit(), carrier_frame, trip_count,
                 body.AddScope(std::move(loop_body)));
           },
           // LRM 14.16: the drive is landed by the scope declaring its block,
@@ -172,12 +174,9 @@ auto BuildDueSlotWaitStmt(
               if (!cycles) return std::unexpected(std::move(cycles.error()));
               count = outer.Add(*std::move(cycles));
             }
-            if (outer.Get(count).type != unit.builtins.int_type) {
-              count = outer.Add(BuildValueConversion(
-                  unit, outer, count, unit.builtins.int_type));
-            }
             const mir::ExprId cycles = SnapshotValueIntoClosure(
-                unit_lowerer, outer_frame, carrier, count);
+                unit_lowerer, outer_frame, carrier,
+                ConvertToType(unit, outer, count, unit.builtins.int_type));
             const mir::Callee callee =
                 BuildLandingCallee(process, outer_frame, carrier, d.landing);
             const mir::ExprId landed = body.Add(

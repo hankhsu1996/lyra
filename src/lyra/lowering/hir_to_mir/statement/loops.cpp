@@ -1,8 +1,10 @@
 #include "lyra/lowering/hir_to_mir/statement/loops.hpp"
 
+#include <array>
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <string>
 #include <utility>
@@ -19,18 +21,25 @@
 #include "lyra/lowering/hir_to_mir/condition.hpp"
 #include "lyra/lowering/hir_to_mir/expression/calls.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/real_literal.hpp"
+#include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/statement/blocks.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/value_operations.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/binary_op.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
+#include "lyra/mir/integral_constant.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
+#include "lyra/mir/type.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/mir/value_parts.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/value_operation.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -252,11 +261,11 @@ auto SampledCount(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
     mir::Builder block, mir::ExprId count) -> mir::ExprId {
   const mir::TypeId int_type = unit.builtins.int_type;
-  if (block.Get(count).type != int_type) {
-    count = block.Add(BuildValueConversion(unit, block, count, int_type));
-  }
   const mir::LocalId count_var = frame.bindings->DeclareAnonymous(int_type);
-  block.AppendStmt(mir::LocalDeclStmt{.target = count_var, .init = count});
+  block.AppendStmt(
+      mir::LocalDeclStmt{
+          .target = count_var,
+          .init = ConvertToType(unit, block, count, int_type)});
   return block.ReadLocal(count_var, int_type);
 }
 
@@ -344,14 +353,118 @@ auto BuildRangeLoopStmt(
       break_label);
 }
 
+auto BuildRepeatTripCount(
+    const mir::CompilationUnit& unit, const WalkFrame& frame, mir::ExprId count)
+    -> mir::ExprId {
+  mir::Builder block = frame.Builder();
+  const mir::Type& written = unit.types.Get(block.Get(count).type);
+  const mir::TypeId type =
+      written.IsIntegral() ? unit.types.Intern(mir::Type{written.Integral()})
+                           : block.Get(count).type;
+  const mir::LocalId held =
+      DeclareLocal(frame, ConvertToType(unit, block, count, type));
+  const auto value = [&] { return block.ReadLocal(held, type); };
+  const auto holds = [&](mir::BinaryOp op, mir::ExprId bound) {
+    const std::array operands{type, block.Get(bound).type};
+    return ReduceToCondition(
+        unit, block,
+        block.Add(
+            mir::MakeBinary(
+                unit, block.Body(), op, value(), bound,
+                mir::OneBitAnswerType(unit, operands))));
+  };
+  const auto trips = [&](std::int64_t number) {
+    return mir::BuildMachineIntLiteral(unit, block, number);
+  };
+
+  // A number past the most a machine integer holds is a count no run reaches
+  // the end of, so it is that most, as a saturating conversion reads it.
+  constexpr std::int64_t kMostTrips = std::numeric_limits<std::int64_t>::max();
+  std::vector<SelectedValue> arms;
+  if (!written.IsIntegral()) {
+    // LRM 6.12.1: a real count is the integer it rounds to. Neither test holds
+    // for a NaN, which converts to no trips.
+    arms.push_back(
+        {.selected = holds(
+             mir::BinaryOp::kLessThan, BuildRealLiteral(unit, block, type, 0)),
+         .value = trips(0)});
+    arms.push_back(
+        {.selected = holds(
+             mir::BinaryOp::kGreaterEqual,
+             BuildRealLiteral(unit, block, type, 0x1p63)),
+         .value = trips(kMostTrips)});
+    const mir::TypeId rounded = unit.types.Intern(
+        mir::Type{mir::IntegralType{
+            .bit_width = 64,
+            .signedness = mir::Signedness::kSigned,
+            .state_kind = mir::IntegralStateKind::kTwoState}});
+    return BuildSelectionChain(
+        block, arms,
+        BuildToInt64Call(
+            unit, block, ConvertToType(unit, block, value(), rounded)),
+        unit.builtins.machine_int64);
+  }
+
+  const mir::IntegralType& integral = unit.types.Get(type).Integral();
+  const auto count_literal = [&](std::uint64_t number) {
+    mir::IntegralConstant constant = mir::BlankIntegralConstant(integral);
+    constant.value_words.front() = number;
+    return mir::BuildIntegralLiteral(unit, block, type, constant);
+  };
+  // Each test is reached only where the ones before it left the count known,
+  // so a comparison never meets an unknown bit.
+  arms.push_back(
+      {.selected = BuildValueOperation(
+           unit, block, support::UnknownItem::kHasUnknown, value(), {},
+           unit.builtins.machine_bool),
+       .value = trips(0)});
+  const bool is_signed = integral.signedness == mir::Signedness::kSigned;
+  if (is_signed) {
+    arms.push_back(
+        {.selected = holds(mir::BinaryOp::kLessThan, count_literal(0)),
+         .value = trips(0)});
+  }
+  if (integral.bit_width > (is_signed ? 64U : 63U)) {
+    arms.push_back(
+        {.selected = holds(
+             mir::BinaryOp::kGreaterThan,
+             count_literal(static_cast<std::uint64_t>(kMostTrips))),
+         .value = trips(kMostTrips)});
+  }
+  return BuildSelectionChain(
+      block, arms, BuildToInt64Call(unit, block, value()),
+      unit.builtins.machine_int64);
+}
+
 auto BuildRepeatLoopStmt(
-    const mir::CompilationUnit& unit, WalkFrame frame, mir::Builder block,
-    mir::ExprId count, mir::BlockId body_scope,
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    mir::ExprId trip_count, mir::BlockId body_scope,
     std::optional<mir::LabelId> break_label) -> mir::Stmt {
-  const mir::LocalId position =
-      frame.bindings->DeclareAnonymous(unit.builtins.int_type);
-  return BuildCountingLoopStmt(
-      unit, frame, block, count, position, body_scope, break_label);
+  mir::Builder block = frame.Builder();
+  const mir::TypeId machine = unit.builtins.machine_int64;
+  const mir::LocalId bound = DeclareLocal(frame, trip_count);
+  const mir::LocalId pass = frame.bindings->DeclareAnonymous(machine);
+  const mir::ExprId goes_on = mir::BuildMachineIntComparison(
+      unit, block, mir::BinaryOp::kLessThan, block.ReadLocal(pass, machine),
+      block.ReadLocal(bound, machine));
+  const mir::ExprId next = mir::BuildMachineIntBinary(
+      unit, block, mir::BinaryOp::kAdd, block.ReadLocal(pass, machine),
+      mir::BuildMachineIntLiteral(unit, block, 1));
+  std::vector<mir::ForInit> init;
+  init.emplace_back(
+      mir::ForInitDecl{
+          .induction_var = pass,
+          .init = mir::BuildMachineIntLiteral(unit, block, 0)});
+  return mir::Stmt{
+      .label = std::nullopt,
+      .data = mir::ForStmt{
+          .init = std::move(init),
+          .condition = goes_on,
+          .step = {block.Add(
+              mir::MakeAssignExpr(
+                  unit.builtins, block.LocalPlace(pass, machine), next))},
+          .scope = body_scope,
+          .break_label = break_label}};
 }
 
 namespace {
@@ -438,8 +551,10 @@ auto LowerRepeatStmt(
   const mir::BlockId body_scope_id =
       wrapper_builder.AddScope(std::move(*body_or));
 
+  const mir::ExprId trip_count =
+      BuildRepeatTripCount(unit, wrapper_frame, count_id);
   wrapper_builder.AppendStmt(BuildRepeatLoopStmt(
-      unit, frame, wrapper_builder, count_id, body_scope_id, leaves.Label()));
+      unit, wrapper_frame, trip_count, body_scope_id, leaves.Label()));
 
   const mir::BlockId wrapper_scope_id =
       frame.Builder().AddScope(std::move(wrapper));
