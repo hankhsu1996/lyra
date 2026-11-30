@@ -328,12 +328,19 @@ linkage naming its symbol; it has no receiver, and a `context` import observes i
 scope, which the call establishes around the foreign call rather than binding as a receiver. Because
 the DPI-C name space is its own (LRM 35.4), a call reaches an import without naming a class or a
 unit, and each calling unit holds its own copy of the declaration's prototype. The C prototype is
-the callable's own signature -- one binding per formal, typed as the value crosses -- and is a fact
-of the program-global name, stated on its linkage.
+the callable's own signature -- one binding per formal, typed as the value crosses, an input's
+pointer read-only (Annex H.8.7) -- and is a fact of the program-global name, stated on its linkage.
+An import that may write a file (LRM 35.5.1.3) is entered through a body the unit defines in front
+of its symbol, which first hands over what the design wrote, since foreign code writes the process's
+output through the C library's stream and the design through the runtime's
+([runtime_distribution.md](runtime_distribution.md)); every call of the import calls that body, as
+cgo enters C through one wrapper per C function, so no shape a call takes can enter foreign code
+with the design's output still held. A pure import does no file operation (LRM 35.5.2), and its
+calls reach the symbol.
 
 Marshaling is ordinary MIR calls of runtime conversion entries, expanded at each call site because
 an open array's shape is the actual's (LRM 35.5.6.1): marshal each input to its carrier, call the
-symbol, marshal each output back. A carrier is a machine type for a value Table H.1 passes in a
+import, marshal each output back. A carrier is a machine type for a value Table H.1 passes in a
 register and a library type for a canonical vector or an open array's image; on the calling side it
 never outlives that one lowered statement and is never a user variable's type. A string an export
 hands back is kept by the run until the import call that let the foreign caller in returns, as the

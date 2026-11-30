@@ -318,7 +318,7 @@ auto ChunkType(
 }
 
 // The writable canonical chunk pointer of a boundary buffer, which feeds both
-// the foreign call (which writes through it) and the copy-back read.
+// the foreign call and the copy-back read.
 auto BuildBufferDataCall(
     mir::CompilationUnit& unit, mir::Builder block, mir::ExprId buffer_ref,
     const support::VectorCarrier& carrier) -> mir::ExprId {
@@ -538,13 +538,16 @@ auto BuildBoundaryInit(
 }
 
 // The argument the foreign call receives for one boundary object: a scalar's
-// address, a buffer's canonical chunk pointer, or an open array's handle.
+// address, a buffer's canonical chunk pointer, or an open array's handle, at
+// the type the formal states. An input is const-qualified (Annex H.8.7), so the
+// chunk pointer the buffer answers is handed over read-only, a qualification
+// conversion the call states.
 auto BuildBoundaryArgument(
     mir::CompilationUnit& unit, mir::Builder block,
     const support::DpiCarrier& carrier, mir::LocalId temp,
-    mir::TypeId carrier_type) -> mir::ExprId {
+    mir::TypeId carrier_type, mir::TypeId formal_type) -> mir::ExprId {
   const mir::ExprId object = block.LocalPlace(temp, carrier_type);
-  return std::visit(
+  const mir::ExprId built = std::visit(
       Overloaded{
           [&](const support::ScalarCarrier&) {
             return block.Add(
@@ -574,6 +577,9 @@ auto BuildBoundaryArgument(
                         support::LibraryDecl::kDpiOpenArrayHandle)});
           }},
       carrier);
+  if (block.Get(built).type == formal_type) return built;
+  return block.Add(
+      mir::MakeSameRepresentationCast(unit, block.Body(), built, formal_type));
 }
 
 // The SV value one boundary object holds once the call returns, the read-back
@@ -671,11 +677,11 @@ auto ForeignBoundaryReturnType(
   return import.ret_abi != support::DpiScalarAbi::kVoid;
 }
 
-// The call to the foreign symbol itself, over already-marshaled arguments. The
-// callee is the declaration of the import, `callable`, whose linkage name in
-// the DPI-C name space (LRM 35.4) reaches it by name and never through a class
-// or another unit's namespace.
-auto MakeForeignSymbolCall(
+// The call entering the import, over already-marshaled arguments. The callee,
+// `callable`, is the import's foreign symbol or the body entering it, each of
+// the unit's namespace and taking the carriers the prototype states, never
+// reached through a class or another unit's namespace.
+auto MakeImportCall(
     mir::CompilationUnit& unit, const hir::ForeignImportDecl& import,
     mir::CallableId callable, std::vector<mir::ExprId> carrier_args)
     -> mir::Expr {
@@ -692,7 +698,7 @@ auto MakeForeignSymbolCall(
 // The function import call the boundary needs no statements for: every actual
 // crosses by value and no callback has to be arranged, so the call is one
 // expression -- no boundary objects, no extent. Each actual is marshaled
-// to its ABI carrier, the foreign symbol is called over the carriers, and a
+// to its ABI carrier, the import is called over the carriers, and a
 // non-void result is marshaled back to the declared SV type. A task never
 // reaches here; its await needs a coroutine.
 template <ExprLowerer Lowerer>
@@ -719,7 +725,7 @@ auto LowerForeignImportDirect(
         ForeignHold::kForTheCall));
   }
 
-  mir::Expr foreign_call = MakeForeignSymbolCall(
+  mir::Expr foreign_call = MakeImportCall(
       unit, import, unit_lowerer.ForeignImportCallable(ref.id),
       std::move(carrier_args));
   if (!ReturnsValue(import)) {
@@ -863,8 +869,11 @@ auto PopulateForeignImportBoundary(
         hir_exprs.Get(actual).type, carrier_type);
     if (!init_or) return std::unexpected(std::move(init_or.error()));
     body.AppendStmt(mir::LocalDeclStmt{.target = temp, .init = *init_or});
-    call_args[i] =
-        BuildBoundaryArgument(unit, body, carrier, temp, carrier_type);
+    const mir::CallableCode& entered =
+        unit.callables.Get(unit_lowerer.ForeignImportCallable(ref.id)).code;
+    call_args[i] = BuildBoundaryArgument(
+        unit, body, carrier, temp, carrier_type,
+        entered.locals.Get(entered.params[i]).type);
 
     if (written_place.has_value()) {
       writebacks[i] = Writeback{
@@ -880,16 +889,7 @@ auto PopulateForeignImportBoundary(
     return std::unexpected(std::move(crossed.error()));
   }
 
-  // The foreign side writes the process's standard output through the C
-  // library, so what the design wrote reaches it before the foreign frame runs
-  // (LRM 35). A pure function performs no file operation (LRM 35.5.2), so its
-  // call has nothing to order and is left as cheap as any call.
-  if (!import.is_pure) {
-    AppendRuntimeEffectStmt(
-        unit_lowerer, body, support::BuiltinFn::kBeforeForeignCodeRuns, {});
-  }
-
-  mir::Expr foreign_call = MakeForeignSymbolCall(
+  mir::Expr foreign_call = MakeImportCall(
       unit, import, unit_lowerer.ForeignImportCallable(ref.id),
       std::move(call_args));
   const mir::TypeId call_type = foreign_call.type;
@@ -1214,12 +1214,34 @@ auto MakeForeignSignature(
 }
 
 auto AddForeignImport(
-    mir::CompilationUnit& unit, const hir::ForeignImportDecl& import)
+    UnitLowerer& unit_lowerer, const hir::ForeignImportDecl& import)
     -> mir::CallableId {
-  return unit.AddForeignCallable(
+  mir::CompilationUnit& unit = unit_lowerer.Unit();
+  const mir::CallableId symbol = unit.AddForeignCallable(
       mir::ForeignLinkage{.foreign_name = import.foreign_name},
       MakeForeignSignature(
           unit, import.params, import.ret_abi, import.is_task));
+  if (import.is_pure) return symbol;
+
+  mir::CallableCode code =
+      MakeForeignSignature(unit, import.params, import.ret_abi, import.is_task);
+  code.body.emplace();
+  mir::Builder body(code.Body(), diag::SourceSpan{});
+  AppendRuntimeEffectStmt(
+      unit_lowerer, body, support::BuiltinFn::kBeforeForeignCodeRuns, {});
+  std::vector<mir::ExprId> arguments;
+  arguments.reserve(code.params.size());
+  for (const mir::LocalId param : code.params) {
+    arguments.push_back(body.ReadLocal(param, code.locals.Get(param).type));
+  }
+  const mir::ExprId call =
+      body.Add(MakeImportCall(unit, import, symbol, std::move(arguments)));
+  if (code.result_type == unit.builtins.void_type) {
+    body.AppendStmt(mir::ExprStmt{.expr = call});
+  } else {
+    body.AppendStmt(mir::ReturnStmt{.value = call});
+  }
+  return unit.AddNamespaceCallable(std::move(code));
 }
 
 template <ExprLowerer Lowerer>

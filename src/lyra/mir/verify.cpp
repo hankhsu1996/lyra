@@ -1621,11 +1621,11 @@ auto CastReadsAsAnother(const TypePool& types, TypeId from, TypeId to) -> bool {
 }
 
 // The code of `callable` where the unit states what a call meets: a body it
-// holds, or the prototype of another unit's construction, which a construction
-// of its object enters with the call's arguments as one naming it does. None
-// where another unit holds the signature of a body it defines, and none for a
-// function the foreign program defines, which a call reaches across the
-// boundary its own way (LRM 35.5).
+// holds; the prototype of a function the foreign program defines, which the
+// unit states as the C side declares it (LRM 35.5.6); or the prototype of
+// another unit's construction, which a construction of its object enters with
+// the call's arguments as one naming it does. None where another unit holds
+// the signature of a body it defines.
 auto CodeHeld(const CompilationUnit& unit, CallableId callable)
     -> const CallableCode* {
   const CallableDecl& decl = unit.callables.Get(callable);
@@ -1640,7 +1640,7 @@ auto CodeHeld(const CompilationUnit& unit, CallableId callable)
           },
           [&](const DeclaredByNamespace&) -> const CallableCode* {
             return std::holds_alternative<DefinedByForeignCode>(FormOf(decl))
-                       ? nullptr
+                       ? &decl.code
                        : held_here();
           },
           [&](const DeclaredByClosure&) -> const CallableCode* {
@@ -2020,8 +2020,9 @@ void VerifyExprsMeetTheirTypes(
         callee = CodeHeld(unit, *constructor);
       }
     }
-    // What the call's arguments meet: the parameters of a body this unit
-    // holds, or, for code reached through an address, what its type states.
+    // What the call's arguments meet: the parameters of the code the unit
+    // states the callee with, or, for code reached through an address, what
+    // its type states.
     // Where the callee reports at its caller, the location it is handed is
     // stated by the conversion into the legalized phase, so a unit as built
     // hands every argument but that one.

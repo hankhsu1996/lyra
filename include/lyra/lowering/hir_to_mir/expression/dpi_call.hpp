@@ -2,7 +2,7 @@
 
 // DPI-C call lowering (LRM 35): the SystemVerilog / C foreign-language
 // boundary. An `import "DPI-C"` call marshals each SV actual to its C ABI
-// carrier, calls the foreign symbol, and marshals results back; an `export
+// carrier, calls the import, and marshals results back; an `export
 // "DPI-C"` synthesizes the C entry point foreign code calls to reach an SV
 // subroutine. Both sides share the carrier-marshaling vocabulary, kept here so
 // the ordinary-call dispatch stays free of the DPI ABI surface.
@@ -43,15 +43,21 @@ auto MakeForeignSignature(
     mir::CompilationUnit& unit, std::span<const hir::DpiParamAbi> params,
     support::DpiScalarAbi ret_abi, bool is_task) -> mir::CallableCode;
 
-// Declares the bodyless callable that publishes an import's foreign prototype
-// (LRM 35.4). The unit's namespace owns it, because the DPI-C name space is
-// program-global and contains no class; a backend emits it as the declaration
-// the foreign call resolves against, and the user's C supplies the definition.
+// Declares an import (LRM 35.4) and answers the callable every call of it
+// names. Its foreign symbol is a bodyless callable publishing the prototype,
+// which the unit's namespace owns because the DPI-C name space is
+// program-global and contains no class; the user's C supplies the definition.
+// An import that may write a file (LRM 35.5.1.3) is entered through a body the
+// unit defines in front of the symbol, which first hands over what the design
+// wrote, since foreign code writes the same standard output through the C
+// library. It is stated once per import, as cgo enters C through one wrapper
+// per C function, so no shape a call takes can leave it out. A pure import
+// performs no file operation (LRM 35.5.2), and its calls name the symbol.
 auto AddForeignImport(
-    mir::CompilationUnit& unit, const hir::ForeignImportDecl& import)
+    UnitLowerer& unit_lowerer, const hir::ForeignImportDecl& import)
     -> mir::CallableId;
 
-// LRM 35.4 import call: a call to the foreign symbol, wrapped in boundary
+// LRM 35.4 import call: a call of the import, wrapped in boundary
 // marshaling. The marshaling is built here, at the call, because an open-array
 // formal leaves a dimension unsized (LRM 35.5.6.1) and the actual's own static
 // type is what fixes it -- a fact only the call site holds. A boundary that
