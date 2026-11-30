@@ -932,8 +932,21 @@ class Design:
 
 
 def read_design(declared: Path) -> Design:
+    """Read what `declare_external_design` wrote, refusing a description of
+    another form, such as one an older declaration wrote, rather than running
+    whatever it would be taken for."""
     with open(declared / DESIGN_DESCRIPTION) as f:
         described = json.load(f)
+    for key in ("options", "arguments", "check"):
+        value = described[key]
+        if key == "check" and value is None:
+            continue
+        if not isinstance(value, list) or not all(
+                isinstance(item, str) for item in value):
+            raise ValueError(
+                f"{declared / DESIGN_DESCRIPTION}: '{key}' is not a list of "
+                f"strings, so it was written in a form this runner does not "
+                f"read")
     return Design(
         name=described["name"],
         declared=declared,
