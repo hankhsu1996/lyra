@@ -3612,29 +3612,32 @@ auto lyra_rt_test_plusargs(void* runtime, const void* user_string, void* out)
 }
 
 auto lyra_rt_integral_value_plusargs(
-    void* runtime, const void* user_string, const void* destination,
-    std::int64_t destination_width, bool destination_is_signed,
-    bool destination_is_four_state, const void* answer_type, void* out)
+    void* runtime, const void* user_string, const void* answer_type, void* out)
     -> void* {
-  lyra::value::WrittenWords written = lyra::value::WrittenWords::CopyOf(
-      destination,
-      lyra::runtime::NumberShape(
-          destination_width, destination_is_signed, destination_is_four_state));
+  // The answer is the match and the value converted at the destination's
+  // type, which only the answer's type states.
+  const lyra::value::TupleType& type = lyra::runtime::TupleTypeAt(answer_type);
+  const lyra::value::IntegralValueType* destination =
+      type.Components()[1].type->AsIntegral();
+  if (destination == nullptr) {
+    throw lyra::InternalError(
+        "$value$plusargs converted into a destination that is not integral "
+        "-- please report this as a bug");
+  }
+  lyra::value::WrittenWords written(destination->Shape());
   const lyra::value::Int matched = lyra::runtime::ValuePlusargsInto(
       *static_cast<RuntimeEffects*>(runtime), Read<String>(user_string),
       written.MutableView());
-  return lyra::runtime::EmplaceWithWords(
-      out, lyra::runtime::TupleTypeAt(answer_type), matched, written);
+  return lyra::runtime::EmplaceWithWords(out, type, matched, written);
 }
 
 auto lyra_rt_string_value_plusargs(
-    void* runtime, const void* user_string, const void* destination,
-    const void* answer_type, void* out) -> void* {
+    void* runtime, const void* user_string, const void* answer_type, void* out)
+    -> void* {
   return lyra::runtime::EmplaceBoth(
       out, lyra::runtime::TupleTypeAt(answer_type),
       ValuePlusargs(
-          *static_cast<RuntimeEffects*>(runtime), Read<String>(user_string),
-          Read<String>(destination)));
+          *static_cast<RuntimeEffects*>(runtime), Read<String>(user_string)));
 }
 
 auto lyra_rt_urandom(void* runtime, void* out) -> void* {

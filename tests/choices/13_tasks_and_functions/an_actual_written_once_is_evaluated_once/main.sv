@@ -7,11 +7,14 @@
 // silence covers the arguments the language itself reads and writes back: an
 // associative array traversal's index (LRM 7.9.4 to 7.9.7), the seed of a
 // distribution function or `$random` (LRM 20.14.1, 20.14.2), and the variable
-// `$value$plusargs`, `$fread` or `$readmemh` stores into (LRM 21.6, 21.3.4.4,
-// 21.4). Lyra evaluates such an expression once, as the source writes it once,
-// so the copy out lands in the element the copy in was read from. This case
-// holds Lyra to that, through a task, a function, a handle, each of the
-// language's own, and a member of a concatenation.
+// `$fread` or `$readmemh` stores into (LRM 21.3.4.4, 21.4). Lyra evaluates such
+// an expression once, as the source writes it once, so the copy out lands in
+// the element the copy in was read from. The variable `$value$plusargs` stores
+// into is written only where a plusarg matches and never read (LRM 21.6), so
+// Lyra evaluates what is inside it where it writes it: once on a match, and
+// not at all where nothing matches -- a handle naming no object is then not
+// opened either. This case holds Lyra to that, through a task, a function, a
+// handle, each of the language's own, and a member of a concatenation.
 module Top;
   typedef int ints_t [4];
   typedef bit [7:0] bytes_t [4];
@@ -39,6 +42,10 @@ module Top;
 
   int calls;
   int counts [string];
+  int unmatched_calls;
+  int unmatched;
+  Holder nobody;
+  int unmatched_through_nobody;
 
   function automatic int counted(int value);
     calls = calls + 1;
@@ -102,6 +109,11 @@ module Top;
     matched = $value$plusargs("DEST=%d", converted[counted(2)]);
     counts["the variable of $value$plusargs"] = calls;
 
+    calls = 0;
+    unmatched = $value$plusargs("ABSENT=%d", converted[counted(0)]);
+    unmatched_calls = calls;
+    unmatched_through_nobody = $value$plusargs("ABSENT=%d", nobody.field);
+
     fd = $fopen("one_byte.bin", "wb");
     $fwrite(fd, "%c", 8'hA5);
     $fclose(fd);
@@ -139,6 +151,12 @@ module Top;
     if (seeds[0] !== 1 || seeds[1] === 1 || seeds[2] === 1 || seeds[3] !== 1)
       $fatal(1, "the draws left the seeds at %p", seeds);
     if (matched === 0) $fatal(1, "DEST=%%d did not match +DEST=7");
+    if (unmatched !== 0 || unmatched_calls !== 0)
+      $fatal(1, "ABSENT=%%d returned %0d and evaluated its variable %0d times",
+             unmatched, unmatched_calls);
+    if (unmatched_through_nobody !== 0)
+      $fatal(1, "ABSENT=%%d through no object returned %0d",
+             unmatched_through_nobody);
     if (converted != ints_t'{5, 5, 7, 5})
       $fatal(1, "the plusarg left converted at %p, expected '{5, 5, 7, 5}",
              converted);

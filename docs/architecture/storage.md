@@ -97,9 +97,11 @@ actual; an unpacked array element is both. Every rule below follows from taking 
    forming did.** Binding to an absent associative entry allocates it before any read or write
    through the reference (LRM 7.8.7), which is a change of the variable at the bind. A `ref` actual
    is formed at the call's entry; an `output` or `inout` actual at its write-back, which is an
-   assignment; the target of an assignment operator or an increment once, before it is read, since
-   both the read and the write are that one access. A read of an absent entry allocates nothing (LRM
-   7.8.6). _Consequence: a lowering may not treat formation as free of effect or reorder it with an
+   assignment; a variable a call stores into only where it succeeds -- a scan's for each conversion
+   that matched (LRM 21.3.4.3), `$value$plusargs`'s on a match (LRM 21.6) -- at that store alone;
+   the target of an assignment operator or an increment once, before it is read, since both the read
+   and the write are that one access. A read of an absent entry allocates nothing (LRM 7.8.6).
+   _Consequence: a lowering may not treat formation as free of effect or reorder it with an
    observation of the container. A designation applied later -- a nonblocking assignment's -- is
    formed with no effect, because LRM 10.4.2 bars a nonblocking assignment to an element of a
    dynamically sized array, the only family whose formation allocates; one designation serves both

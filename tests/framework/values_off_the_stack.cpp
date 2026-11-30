@@ -356,7 +356,8 @@ module Test;
     if (!cut_kept) $fatal(1, "the cut of what a fork captures");
     text = $sformatf("MANY_FORMATS", MANY_ARGUMENTS);
     if (text.len() != MANY_LENGTH) $fatal(1, "the list of many arguments");
-    if ($value$plusargs("wide=%h", a)) $fatal(1, "a value named nowhere");
+    if (!$value$plusargs("wide=%h", a) || a !== 'hf)
+      $fatal(1, "the value named on the command line");
 
     $readmemh("MEMORY", m);
     if (m[0][3:0] !== 4'ha || m[1][7:4] !== 4'h5) $fatal(1, "the memory");
@@ -448,7 +449,8 @@ auto ExpectValuesKeptOffTheStack(std::span<const std::string> build_options)
   ASSERT_THAT(built, ExitedWithCode(0)) << built.stderr_text;
 
   const std::vector<std::string> run = {
-      "-c", std::format("ulimit -s 512 && exec '{}'", program.string())};
+      "-c",
+      std::format("ulimit -s 512 && exec '{}' +wide=f", program.string())};
   const auto ran = RunChildProcess(*sh_or, run);
   EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
 

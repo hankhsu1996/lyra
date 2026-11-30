@@ -1,15 +1,15 @@
 #include "lyra/lowering/hir_to_mir/expression/system/plusargs.hpp"
 
-#include <array>
 #include <expected>
-#include <optional>
 #include <span>
 #include <utility>
 
+#include "lyra/base/component_index.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/diag/diag_code.hpp"
+#include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
-#include "lyra/hir/param_direction.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/call_operands.hpp"
 #include "lyra/lowering/hir_to_mir/callee_interface.hpp"
@@ -21,14 +21,20 @@
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"  // IWYU pragma: keep
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/library_decl.hpp"
 #include "lyra/support/system_subroutine.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
 namespace {
+
+// Where `$value$plusargs`'s completion carries the converted value, after
+// whether a plusarg matched.
+constexpr base::ComponentIndex kConvertedValue{1};
 
 template <ExprLowerer Lowerer>
 auto LowerTestPlusargs(
@@ -65,9 +71,9 @@ auto LowerValuePlusargs(
   auto& unit_lowerer = lowerer.Owner();
   auto& unit = unit_lowerer.Unit();
 
-  // A match converts the plusarg's remainder into the caller's lvalue and
-  // answers 1; a miss answers 0 and hands the lvalue back as it was, which is
-  // what the clause requires of it (LRM 21.6). Both are steps of one block
+  // A match converts the plusarg's remainder, stores it in the caller's
+  // variable and answers 1; a miss answers 0 and leaves the variable
+  // unmodified, with no warning (LRM 21.6). Both are steps of one block
   // expression, so the call stands wherever the source wrote it.
   BlockBuilder steps(frame);
   mir::Builder body = steps.Body();
@@ -82,48 +88,62 @@ auto LowerValuePlusargs(
   const mir::ExprId user_id =
       ConvertToType(unit, body, raw_user_id, unit.builtins.string);
 
-  // The destination is an `inout`: a miss leaves the variable it names as it
-  // was, and its size decides whether a match is zero-padded or truncated, so
-  // its value crosses in as well as riding the completion back (LRM 13.5,
-  // 21.6).
+  // A plusarg is converted into an integral variable at its type, whose size
+  // decides whether the value is zero-padded or truncated, and into a string
+  // as text, so each has an entry.
   const hir::Expr& target_hir = hir_exprs.Get(operands[1]);
   const mir::TypeId target_type = unit_lowerer.TranslateType(target_hir.type);
-  auto place_or = LowerLvalue(lowerer, target_hir, step_frame);
-  if (!place_or) return std::unexpected(std::move(place_or.error()));
-  auto target =
-      ReadThenWrite(unit_lowerer.Unit(), step_frame, *std::move(place_or));
-  if (!target) return std::unexpected(std::move(target.error()));
+  const mir::Type& target = unit.types.Get(target_type);
+  mir::Direct callee{.target = support::BuiltinFn::kValuePlusargsString};
+  if (target.IsIntegral()) {
+    callee = mir::Direct{
+        .target = support::BuiltinFn::kValuePlusargs,
+        .type_arguments = {target_type}};
+  } else if (!target.IsDeclaredBy(support::LibraryDecl::kString)) {
+    return diag::Fail(
+        target_hir.span, diag::DiagCode::kUnsupportedSubroutineArgument,
+        "a '$value$plusargs' variable other than an integral or string "
+        "variable is not yet supported");
+  }
 
-  const CompletionLayout layout = BuildCompletionLayout(
-      {CalleeFormal{
-          .direction = hir::ParamDirection::kInOut, .type = target_type}},
-      unit.builtins.int_type);
-  const mir::TypeId payload = CompletionPayloadType(unit, layout.components);
+  const mir::TypeId payload =
+      CompletionPayloadType(unit, {unit.builtins.int_type, target_type});
   const mir::ExprId runtime_id =
       body.Add(BuildCurrentRuntimeCallExpr(unit_lowerer.Unit()));
-  // A plusarg is converted into an integral destination by its size and into
-  // a string as text, so each has an entry.
-  const support::BuiltinFn entry =
-      unit.types.Get(target_type).IsIntegral()
-          ? support::BuiltinFn::kValuePlusargs
-          : support::BuiltinFn::kValuePlusargsString;
-  const std::array writebacks{CompletionWriteback{
-      .target = std::move(target->lvalue),
-      .component = *layout.formals.front().component,
-      .type = target_type}};
-  const mir::ExprId incoming = target->incoming;
-  auto completion = BindCompletion(
-      unit_lowerer, step_frame,
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee = mir::Direct{.target = entry},
-                  .arguments = {runtime_id, user_id, incoming}},
-          .type = payload},
-      payload, writebacks);
-  if (!completion) return std::unexpected(std::move(completion.error()));
+  const mir::LocalId completion = steps.Bindings().DeclareAnonymous(payload);
+  body.AppendStmt(
+      mir::LocalDeclStmt{
+          .target = completion,
+          .init = body.Add(
+              mir::Expr{
+                  .data =
+                      mir::CallExpr{
+                          .callee = std::move(callee),
+                          .arguments = {runtime_id, user_id}},
+                  .type = payload})});
+
+  // The variable is formed where it is stored, so a miss evaluates nothing it
+  // names and allocates nothing it reaches (LRM 7.8.7).
+  mir::Block stored;
+  const WalkFrame stored_frame = step_frame.WithBlock(&stored);
+  auto place_or = LowerLvalue(lowerer, target_hir, stored_frame);
+  if (!place_or) return std::unexpected(std::move(place_or.error()));
+  auto store = AppendStores(
+      unit_lowerer, stored_frame, *place_or,
+      ProjectCompletionComponent(
+          stored_frame.Builder(), completion, payload, kConvertedValue,
+          target_type));
+  if (!store) return std::unexpected(std::move(store.error()));
+  body.AppendIfThen(
+      ReduceToCondition(
+          unit, body,
+          ProjectCompletionComponent(
+              body, completion, payload, kCompletionResult,
+              unit.builtins.int_type)),
+      std::move(stored));
+
   return steps.Build(ProjectCompletionComponent(
-      body, *completion, payload, kCompletionResult, unit.builtins.int_type));
+      body, completion, payload, kCompletionResult, unit.builtins.int_type));
 }
 
 }  // namespace

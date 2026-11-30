@@ -1,5 +1,3 @@
-// @argv: +DEST=7
-//
 // An `inout` argument is copied in when the subroutine is called and copied
 // out when it returns (LRM 13.5), so the copy out lands in the element, the
 // property or the variable the actual names. The same holds where the
@@ -7,10 +5,9 @@
 // array's traversal method reads and updates (LRM 7.9.4 to 7.9.7) and the
 // seed a distribution function or `$random` reads and advances (LRM 20.14.1,
 // 20.14.2). It holds too for a variable a system function is handed to store
-// into: the one `$value$plusargs` converts a plusarg into (LRM 21.6), the one
-// `$fread` reads bytes into (LRM 21.3.4.4), and the memory `$readmemh` loads,
-// which may be a multidimensional array indexed down to a lesser-dimensioned
-// one (LRM 21.4).
+// into and leaves partly as it was: the one `$fread` reads bytes into (LRM
+// 21.3.4.4), and the memory `$readmemh` loads, which may be a
+// multidimensional array indexed down to a lesser-dimensioned one (LRM 21.4).
 //
 // The value copied in is the actual's value at the formal's type. A member of
 // a packed structure keeps its own declared signedness and state domain when
@@ -45,11 +42,9 @@ module Top;
   int map [int];
   Holder held;
 
-  int converted [4];
   bit [7:0] bytes [4];
   bit [7:0] memories [2][0:2];
   int fd;
-  int matched;
   int bytes_read;
   int drawn;
 
@@ -76,9 +71,6 @@ module Top;
     void'(map.next(keys[3]));
     drawn = $dist_uniform(seeds[2], 0, 9);
     drawn = $random(seeds[1]);
-
-    converted = '{5, 5, 5, 5};
-    matched = $value$plusargs("DEST=%d", converted[2]);
 
     fd = $fopen("one_byte.bin", "wb");
     $fwrite(fd, "%c", 8'hA5);
@@ -113,12 +105,6 @@ module Top;
     if (seeds[0] !== 1 || seeds[3] !== 1)
       $fatal(1, "a draw advanced a seed it was not given");
 
-    if (matched === 0) $fatal(1, "DEST=%%d did not match +DEST=7");
-    if (converted[2] !== 7)
-      $fatal(1, "the plusarg left converted[2] at %0d, expected 7",
-             converted[2]);
-    if (converted[0] !== 5 || converted[1] !== 5 || converted[3] !== 5)
-      $fatal(1, "the plusarg was stored into an element it was not given");
     if (bytes_read !== 1)
       $fatal(1, "reading one byte returned %0d, expected 1", bytes_read);
     if (bytes[1] !== 8'hA5)

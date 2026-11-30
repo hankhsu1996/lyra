@@ -132,12 +132,11 @@ auto ValuePlusargsInto(
   return value::Int::FromInt(1);
 }
 
-auto ValuePlusargs(
-    RuntimeEffects& runtime, const value::String& user_string,
-    value::String out) -> value::Tuple<value::Int, value::String> {
+auto ValuePlusargs(RuntimeEffects& runtime, const value::String& user_string)
+    -> value::Tuple<value::Int, value::String> {
   using Completion = value::Tuple<value::Int, value::String>;
-  const auto missed = [&out] {
-    return Completion{value::Int::FromInt(0), out};
+  const auto missed = [] {
+    return Completion{value::Int::FromInt(0), value::String()};
   };
   const auto parsed = ParseUserString(user_string.View());
   const char letter = parsed.format_letter;

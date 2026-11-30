@@ -1702,9 +1702,9 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "integral_value_plusargs",
           .declaration = RuntimeFunction("ValuePlusargs"),
+          .takes_a_type_argument = true,
           .takes_the_runtime_handle = true,
           .takes_the_location = false,
-          .operands = {kMachine, kMachine, kNumber},
           .answer_told = AnswerTold::kAnswerType};
     case BuiltinFn::kValuePlusargsString:
       return {
