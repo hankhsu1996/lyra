@@ -42,7 +42,6 @@
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/float_width.hpp"
 #include "lyra/support/layout.hpp"
-#include "lyra/support/library_callback.hpp"
 #include "lyra/support/library_decl.hpp"
 
 namespace lyra::mir {
@@ -999,18 +998,9 @@ struct ReachedInAnotherUnit {
 struct ReachedByPosition {
   CallableOrdinal position;
 };
-// A body answering a callback of the runtime library for the namespace,
-// spelled as a class's body answering it is. Only this unit's own record of
-// what the namespace describes names it, so nothing outside the unit asks for
-// it.
-struct ReachedAsLibraryCallback {
-  support::LibraryCallback callback;
-};
-
 using NamespaceReach = std::variant<
     ReachedByLinkageName, ReachedByName, ReachedByBringUpEntry,
-    ReachedAsObjectEntry, ReachedInAnotherUnit, ReachedAsLibraryCallback,
-    ReachedByPosition>;
+    ReachedAsObjectEntry, ReachedInAnotherUnit, ReachedByPosition>;
 
 // How `id` is spelled. Every target names it from this one answer, so no two
 // arrive at different names for one body and none works out for itself which
@@ -1045,12 +1035,6 @@ using NamespaceReach = std::variant<
     }
     if (id == ns->initialize_storage) {
       return ReachedByBringUpEntry{BringUpEntry::kInitializeStorage};
-    }
-    if (ns->scope_declarations.has_value()) {
-      if (const std::optional<support::LibraryCallback> callback =
-              ScopeDeclarationsCallbackOf(*ns->scope_declarations, id)) {
-        return ReachedAsLibraryCallback{.callback = *callback};
-      }
     }
   }
   if (const RootedTree* tree = RootedTreeOf(unit)) {

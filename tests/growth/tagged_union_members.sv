@@ -3,6 +3,7 @@
 // union follows the member its tag names.
 // @each-adds: bytes,
 // @each-adds: mir.constants 3, lir.constants 3
+// @each-adds: mir.statements
 module Top #(parameter int N = 4);
   typedef union tagged { [[int m{i};| ]] string text; } u_t;
 

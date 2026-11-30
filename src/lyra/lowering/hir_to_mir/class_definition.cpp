@@ -231,17 +231,79 @@ void SetEntries(
   }
 }
 
-//   {"count", &blk, &typespec, kWire, 1, 0, 0}
+//   {&settle, &read, &write, &force, &release, &subscribe}
+//
+// The bodies reaching storage of one type, which every data object of that
+// type names, so a unit states them once.
+auto DataObjectOperationsConstant(
+    const mir::CompilationUnit& unit,
+    const mir::DataObjectOperations& operations) -> mir::ConstantId {
+  using abi::DataObjectOperations;
+  mir::LibraryRecordBuilder<DataObjectOperations> record(unit);
+  const auto code = [&]<typename Member>(
+                        mir::CallableId body,
+                        Member DataObjectOperations::* at) {
+    record.Set(
+        at, PointerTo(
+                mir::FunctionRef{.callable = body},
+                mir::LibraryRecordMemberType(unit, at)));
+  };
+  code(operations.settle, &DataObjectOperations::settle);
+  code(operations.read, &DataObjectOperations::read);
+  code(operations.write, &DataObjectOperations::write);
+  code(operations.force, &DataObjectOperations::force);
+  code(operations.release, &DataObjectOperations::release);
+  code(operations.subscribe, &DataObjectOperations::subscribe);
+  return std::move(record).Intern();
+}
+
+//   {nullptr, offsetof(Top, count)}   {&P::count, 0}
+//
+// Where `location` lies, as the record the library reads it from: a field's
+// offset in each instance of its class, with no address, or a variable of the
+// program's address, with no offset; neither where there is no location.
+auto LocationRecord(
+    const mir::CompilationUnit& unit,
+    const std::optional<mir::StorageLocation>& location) -> mir::ConstantValue {
+  using abi::StorageLocation;
+  mir::ConstantValue address = Null();
+  mir::ConstantValue offset = Number(0);
+  if (location.has_value()) {
+    std::visit(
+        Overloaded{
+            [&](const mir::ClassFieldTarget& field) {
+              offset = mir::ConstantValue{mir::OffsetOfValue{.member = field}};
+            },
+            [&](mir::StaticVariableId variable) {
+              address = PointerTo(
+                  mir::StaticVariableRef{.variable = variable},
+                  mir::LibraryRecordMemberType(
+                      unit, &StorageLocation::address));
+            }},
+        *location);
+  }
+  mir::LibraryRecordBuilder<StorageLocation> record(unit);
+  record.Set(&StorageLocation::address, std::move(address));
+  record.Set(&StorageLocation::offset, std::move(offset));
+  return std::move(record).Build();
+}
+
+//   {"count", &blk, &typespec, kWire, 1, 0, 0, &ops,
+//    {nullptr, offsetof(Top, count)}}
+//
+// `lexical` holds the record of each scope its scope builds nothing for, by
+// its position.
 auto DataObjectRecordConstant(
-    const mir::CompilationUnit& unit, const mir::DescribedDataObject& object)
-    -> mir::ConstantId {
+    const mir::CompilationUnit& unit, const mir::DescribedDataObject& object,
+    std::span<const mir::ConstantId> lexical) -> mir::ConstantId {
   using abi::DataObjectRecord;
   mir::LibraryRecordBuilder<DataObjectRecord> record(unit);
   record.Set(&DataObjectRecord::identifier, Name(object.identifier));
   record.Set(
-      &DataObjectRecord::enclosing, object.enclosing.has_value()
-                                        ? AddressOf(unit, *object.enclosing)
-                                        : Null());
+      &DataObjectRecord::enclosing,
+      object.enclosing.has_value()
+          ? AddressOf(unit, lexical[object.enclosing->value])
+          : Null());
   record.Set(&DataObjectRecord::typespec, AddressOf(unit, object.typespec));
   record.Set(
       &DataObjectRecord::net_type,
@@ -253,6 +315,36 @@ auto DataObjectRecordConstant(
       Number(object.net_type.has_value() ? 1 : 0));
   record.Set(&DataObjectRecord::constant, Number(object.constant ? 1 : 0));
   record.Set(&DataObjectRecord::reference, Number(object.reference ? 1 : 0));
+  record.Set(
+      &DataObjectRecord::operations,
+      AddressOf(unit, DataObjectOperationsConstant(unit, object.operations)));
+  record.Set(
+      &DataObjectRecord::location, LocationRecord(unit, object.location));
+  return std::move(record).Intern();
+}
+
+//   {"blk", &enclosing, 3, kBegin, 1, {nullptr, offsetof(Top, blk_target)}}
+//
+// The scope at `position` among those its scope builds nothing for, inside the
+// one whose record is `enclosing`.
+auto LexicalScopeRecordConstant(
+    const mir::CompilationUnit& unit, const mir::LexicalScope& scope,
+    std::optional<mir::ConstantId> enclosing, std::uint32_t position)
+    -> mir::ConstantId {
+  using abi::LexicalScopeRecord;
+  mir::LibraryRecordBuilder<LexicalScopeRecord> record(unit);
+  record.Set(&LexicalScopeRecord::name, Name(scope.name.value_or("")));
+  record.Set(
+      &LexicalScopeRecord::enclosing,
+      enclosing.has_value() ? AddressOf(unit, *enclosing) : Null());
+  record.Set(&LexicalScopeRecord::position, Number(position));
+  record.Set(
+      &LexicalScopeRecord::kind, Number(static_cast<std::uint8_t>(scope.kind)));
+  record.Set(
+      &LexicalScopeRecord::has_target,
+      Number(scope.disable_target.has_value() ? 1 : 0));
+  record.Set(
+      &LexicalScopeRecord::target, LocationRecord(unit, scope.disable_target));
   return std::move(record).Intern();
 }
 
@@ -300,16 +392,15 @@ auto DescribedPortRecords(
 }
 
 // What a scope states of itself, as the record the library reads it from: the
-// address of the record of its definition, a view of the addresses of the
+// address of the record of its definition, and a view of the addresses of the
 // records of the scopes it declares, of each family, of the data objects it
-// declares and of the ports connecting them, and the bodies reaching the data
-// objects, each as `entry_of` names the code the library enters for it.
+// declares and of the ports connecting them.
 auto ScopeDeclarationsRecord(
     const mir::CompilationUnit& unit,
-    const mir::ScopeDeclarations& scope_declarations, const auto& entry_of)
+    const mir::ScopeDeclarations& scope_declarations)
     -> mir::LibraryRecordBuilder<abi::ScopeDeclarations> {
   using abi::ScopeDeclarations;
-  const auto addresses_of = [&](const std::vector<mir::ConstantId>& records) {
+  const auto addresses_of = [&](std::span<const mir::ConstantId> records) {
     std::vector<mir::ConstantValue> addresses;
     addresses.reserve(records.size());
     for (const mir::ConstantId record : records) {
@@ -326,16 +417,26 @@ auto ScopeDeclarationsRecord(
       mir::ViewOf(
           unit, RecordPointerType<abi::ElaboratedScopeRecord>(unit),
           addresses_of(scope_declarations.elaborated)));
+  // A scope's enclosing one comes before it, so its record is stated first.
+  std::vector<mir::ConstantId> lexical;
+  lexical.reserve(scope_declarations.lexical.size());
+  for (const mir::LexicalScope& scope : scope_declarations.lexical) {
+    lexical.push_back(LexicalScopeRecordConstant(
+        unit, scope,
+        scope.enclosing.transform(
+            [&](mir::LexicalScopeOrdinal at) { return lexical.at(at.value); }),
+        static_cast<std::uint32_t>(lexical.size())));
+  }
   record.Set(
       &ScopeDeclarations::lexical,
       mir::ViewOf(
           unit, RecordPointerType<abi::LexicalScopeRecord>(unit),
-          addresses_of(scope_declarations.lexical)));
+          addresses_of(lexical)));
   std::vector<mir::ConstantId> data_objects;
   data_objects.reserve(scope_declarations.data_objects.size());
   for (const mir::DescribedDataObject& object :
        scope_declarations.data_objects) {
-    data_objects.push_back(DataObjectRecordConstant(unit, object));
+    data_objects.push_back(DataObjectRecordConstant(unit, object, lexical));
   }
   record.Set(
       &ScopeDeclarations::data_objects,
@@ -347,33 +448,6 @@ auto ScopeDeclarationsRecord(
       mir::ViewOf(
           unit, RecordPointerType<abi::DescribedPort>(unit),
           addresses_of(DescribedPortRecords(unit, scope_declarations))));
-  const auto entry = [&]<typename Member>(
-                         mir::CallableId body, Member ScopeDeclarations::* at) {
-    return PointerTo(entry_of(body), mir::LibraryRecordMemberType(unit, at));
-  };
-  const mir::DataObjectBodies& bodies = scope_declarations.bodies;
-  record.Set(
-      &ScopeDeclarations::settle,
-      entry(bodies.settle, &ScopeDeclarations::settle));
-  record.Set(
-      &ScopeDeclarations::read, entry(bodies.read, &ScopeDeclarations::read));
-  record.Set(
-      &ScopeDeclarations::write,
-      entry(bodies.write, &ScopeDeclarations::write));
-  record.Set(
-      &ScopeDeclarations::force,
-      entry(bodies.force, &ScopeDeclarations::force));
-  record.Set(
-      &ScopeDeclarations::release,
-      entry(bodies.release, &ScopeDeclarations::release));
-  record.Set(
-      &ScopeDeclarations::subscribe,
-      entry(bodies.subscribe, &ScopeDeclarations::subscribe));
-  record.Set(
-      &ScopeDeclarations::disable_target,
-      entry(
-          scope_declarations.disable_target,
-          &ScopeDeclarations::disable_target));
   return record;
 }
 
@@ -387,12 +461,7 @@ auto ScopeInfoAddress(
   mir::LibraryRecordBuilder<ScopeInfo> info(unit);
   info.Set(
       &ScopeInfo::scope_declarations,
-      ScopeDeclarationsRecord(
-          unit, *cls.scope_declarations,
-          [](mir::CallableId method) -> mir::ReferenceTarget {
-            return mir::DispatchEntryRef{.method = method};
-          })
-          .Build());
+      ScopeDeclarationsRecord(unit, *cls.scope_declarations).Build());
   info.Set(
       &ScopeInfo::exports,
       Table<abi::ScopeCallable>(unit, cls.exports.size(), [&](std::size_t i) {
@@ -989,17 +1058,8 @@ auto ScopeDeclarationsAddress(
   }
   const mir::ScopeDeclarations& scope_declarations =
       *brought_up->scope_declarations;
-  // A namespace has no object, so the library enters the bodies reading and
-  // subscribing to what it keeps as the code they are.
   return mir::BuildConstantAddress(
-      unit,
-      ScopeDeclarationsRecord(
-          unit, scope_declarations,
-          [](mir::CallableId body) -> mir::ReferenceTarget {
-            return mir::FunctionRef{.callable = body};
-          })
-          .Intern(),
-      block);
+      unit, ScopeDeclarationsRecord(unit, scope_declarations).Intern(), block);
 }
 
 //   {"u", kModuleArray, 0}
@@ -1014,24 +1074,6 @@ auto ElaboratedScopeRecordConstant(
   record.Set(
       &ElaboratedScopeRecord::implicitly_named,
       Number(implicitly_named ? 1 : 0));
-  return std::move(record).Intern();
-}
-
-//   {"blk", &enclosing, 3, kBegin}
-auto LexicalScopeRecordConstant(
-    const mir::CompilationUnit& unit, support::LexicalScopeKind kind,
-    const std::optional<std::string>& name,
-    std::optional<mir::ConstantId> enclosing, std::uint32_t position)
-    -> mir::ConstantId {
-  using abi::LexicalScopeRecord;
-  mir::LibraryRecordBuilder<LexicalScopeRecord> record(unit);
-  record.Set(&LexicalScopeRecord::name, Name(name.value_or("")));
-  record.Set(
-      &LexicalScopeRecord::enclosing,
-      enclosing.has_value() ? AddressOf(unit, *enclosing) : Null());
-  record.Set(&LexicalScopeRecord::position, Number(position));
-  record.Set(
-      &LexicalScopeRecord::kind, Number(static_cast<std::uint8_t>(kind)));
   return std::move(record).Intern();
 }
 
@@ -1407,16 +1449,6 @@ struct EntryPrototypes {
       case support::LibraryCallback::kClassPreRandomize:
       case support::LibraryCallback::kClassPostRandomize:
         return on_object;
-      // The scope's own record names these, each entered at its own
-      // prototype.
-      case support::LibraryCallback::kScopeSettleDataObject:
-      case support::LibraryCallback::kScopeReadDataObject:
-      case support::LibraryCallback::kScopeWriteDataObject:
-      case support::LibraryCallback::kScopeForceDataObject:
-      case support::LibraryCallback::kScopeReleaseDataObject:
-      case support::LibraryCallback::kScopeSubscribeDataObject:
-      case support::LibraryCallback::kScopeDisableTarget:
-        break;
     }
     throw InternalError(
         "hir_to_mir: a callback no class definition answers is asked for its "
@@ -1521,19 +1553,13 @@ void AddEntries(
     mir::CompilationUnit& unit, mir::ClassId id, mir::Class& cls,
     const EntryPrototypes& prototypes) {
   const mir::TypeId root = mir::ObjectRootPointer(unit.types);
-  const auto answers_a_reader_by_name = [&](mir::CallableId callable) {
-    return cls.scope_declarations.has_value() &&
-           mir::ScopeDeclarationsCallbackOf(*cls.scope_declarations, callable)
-               .has_value();
-  };
   std::vector<mir::CallableId> entered;
   for (const mir::CallableId callable : unit.CallablesOf(id).callables) {
     const mir::CallableDecl& decl = unit.callables.Get(callable);
     const bool reached_by_definition =
         mir::VirtualDispatchOf(decl).has_value() ||
         cls.CallbackAnsweredBy(callable).has_value() ||
-        cls.declaring_instance == callable ||
-        answers_a_reader_by_name(callable);
+        cls.declaring_instance == callable;
     if (reached_by_definition && mir::IsDefinedHere(decl)) {
       entered.push_back(callable);
     }

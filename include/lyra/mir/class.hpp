@@ -1,9 +1,11 @@
 #pragma once
 
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <span>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include "lyra/base/arena.hpp"
@@ -13,48 +15,33 @@
 #include "lyra/mir/class_ref.hpp"
 #include "lyra/mir/constant_id.hpp"
 #include "lyra/mir/constant_value.hpp"
+#include "lyra/mir/expr.hpp"
 #include "lyra/mir/field.hpp"
+#include "lyra/mir/lexical_scope_ordinal.hpp"
 #include "lyra/mir/static_property_id.hpp"
+#include "lyra/mir/static_variable_id.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/support/class_name.hpp"
 #include "lyra/support/data_object.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/library_callback.hpp"
+#include "lyra/support/scope_kind.hpp"
 
 namespace lyra::mir {
 
-// One data object a scope describes (LRM 21.7.1.2): what its declaration
-// states -- the identifier it is declared under, the net type it is declared
-// with, none for a variable, whether it is a variable declared `const`,
-// whether it is the name a `ref` port gives the variable connected to it, and
-// its type as the source declared it, a constant of the unit -- each port of
-// the scope connecting it, and the record of the block, task or function
-// enclosing it.
-struct DescribedDataObject {
-  std::string identifier;
-  std::optional<support::NetType> net_type;
-  bool constant = false;
-  bool reference = false;
-  ConstantId typespec;
-  std::vector<support::DescribedPort> ports;
-  std::optional<ConstantId> enclosing;
-
-  auto operator==(const DescribedDataObject&) const -> bool = default;
-};
-
-// The bodies through which a reader reaching the design by name reaches every
-// data object a scope describes, each handed the object, the position of the
-// data object among those the scope describes, and what the reader gave: one
-// settles the selection by the types alone, one hands the serializer the
-// value of the part a selection names, one writes that part what the
-// deserializer holds as the design's own write of it does, one forces
-// positions of that part to what the deserializer holds and one releases them
-// (LRM 38.34, 10.6.2), each answering what it came to, and one hands the
-// subscriber the trigger a wait for a change of it enrols. They are methods of
-// the scope's class, or bodies of a namespace's unit, each finding the data
-// object and handing it to the bodies of its type, which reach a part one step
-// at a time.
-struct DataObjectBodies {
+// The bodies through which a reader reaching the design by name reaches a data
+// object whose storage is of one type -- a variable's cell, a net, a `ref`
+// port's reference -- built once for that type in the unit and shared by every
+// data object of it: one settles a selection by the types alone, and the rest
+// are handed the storage, as code of no type that each reads as the type it
+// was built for, and what the reader gave: one hands the serializer the value
+// of the part a selection names, one writes that part what the deserializer
+// holds as the design's own write of it does, one forces positions of that
+// part to what the deserializer holds and one releases them (LRM 38.34,
+// 10.6.2), each answering what it came to, and one hands the subscriber the
+// trigger a wait for a change of it enrols. Each hands the value on to the
+// bodies of its type, which reach a part one step at a time.
+struct DataObjectOperations {
   CallableId settle;
   CallableId read;
   CallableId write;
@@ -62,57 +49,64 @@ struct DataObjectBodies {
   CallableId release;
   CallableId subscribe;
 
-  auto operator==(const DataObjectBodies&) const -> bool = default;
+  auto operator==(const DataObjectOperations&) const -> bool = default;
+};
+
+// Where storage a scope describes lies: a field of each instance of the
+// scope's class, or, for a namespace, which keeps what it describes as
+// variables of the program, one of those.
+using StorageLocation = std::variant<ClassFieldTarget, StaticVariableId>;
+
+// One data object a scope describes (LRM 21.7.1.2): what its declaration
+// states -- the identifier it is declared under, the net type it is declared
+// with, none for a variable, whether it is a variable declared `const`,
+// whether it is the name a `ref` port gives the variable connected to it, and
+// its type as the source declared it, a constant of the unit -- each port of
+// the scope connecting it, the position among the scope's lexical scopes of
+// the block, task or function enclosing it, where its storage lies and the
+// bodies reaching storage of its storage's type.
+struct DescribedDataObject {
+  std::string identifier;
+  std::optional<support::NetType> net_type;
+  bool constant = false;
+  bool reference = false;
+  ConstantId typespec;
+  std::vector<support::DescribedPort> ports;
+  std::optional<LexicalScopeOrdinal> enclosing;
+  StorageLocation location;
+  DataObjectOperations operations;
+
+  auto operator==(const DescribedDataObject&) const -> bool = default;
+};
+
+// One scope a scope of the design hierarchy declares that the run builds
+// nothing for (LRM 37.12): what kind of declaration it is, the name it
+// declares, none for a block the source did not name, the position among the
+// scope's lexical scopes of the one it lies inside, which comes before it, and
+// where the target a disable of it ends lies (LRM 9.6.2), none for one that
+// owns no target in the scope.
+struct LexicalScope {
+  support::LexicalScopeKind kind;
+  std::optional<std::string> name;
+  std::optional<LexicalScopeOrdinal> enclosing;
+  std::optional<StorageLocation> disable_target;
+
+  auto operator==(const LexicalScope&) const -> bool = default;
 };
 
 // What a scope of the design hierarchy states of itself (LRM 37.10, 37.12):
 // the record of the definition it comes from, the record of each scope it
-// declares that the run builds and of each it builds nothing for, each a
-// constant of the unit, each data object it declares, in the order it lists
-// them, the bodies reaching those, and the body answering, by the position of
-// a block or a task among the scopes it builds nothing for, the target a
-// disable of that one in the object ends (LRM 9.6.2), none for one that owns
-// no target there.
+// declares that the run builds, a constant of the unit, each scope it builds
+// nothing for, and each data object it declares, each in the order it lists
+// them.
 struct ScopeDeclarations {
   ConstantId definition;
   std::vector<ConstantId> elaborated;
-  std::vector<ConstantId> lexical;
+  std::vector<LexicalScope> lexical;
   std::vector<DescribedDataObject> data_objects;
-  DataObjectBodies bodies;
-  CallableId disable_target;
 
   auto operator==(const ScopeDeclarations&) const -> bool = default;
 };
-
-// The callback of the runtime library the body `body` answers among those
-// reaching what `declarations` describes, none where it is none of them.
-[[nodiscard]] inline auto ScopeDeclarationsCallbackOf(
-    const ScopeDeclarations& declarations, CallableId body)
-    -> std::optional<support::LibraryCallback> {
-  if (body == declarations.disable_target) {
-    return support::LibraryCallback::kScopeDisableTarget;
-  }
-  const DataObjectBodies& bodies = declarations.bodies;
-  if (body == bodies.settle) {
-    return support::LibraryCallback::kScopeSettleDataObject;
-  }
-  if (body == bodies.read) {
-    return support::LibraryCallback::kScopeReadDataObject;
-  }
-  if (body == bodies.write) {
-    return support::LibraryCallback::kScopeWriteDataObject;
-  }
-  if (body == bodies.force) {
-    return support::LibraryCallback::kScopeForceDataObject;
-  }
-  if (body == bodies.release) {
-    return support::LibraryCallback::kScopeReleaseDataObject;
-  }
-  if (body == bodies.subscribe) {
-    return support::LibraryCallback::kScopeSubscribeDataObject;
-  }
-  return std::nullopt;
-}
 
 // A class static property (LRM 8.9): a named, mutable type-associated storage
 // cell the class owns, shared by every instance.

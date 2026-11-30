@@ -67,6 +67,10 @@ void HashConstantValue(std::size_t& seed, const ConstantValue& value) {
       Overloaded{
           [&](const IntegralValue& v) { HashIntegralConstant(seed, v.planes); },
           [&](const MachineIntValue& v) { base::HashField(seed, v.value); },
+          [&](const OffsetOfValue& v) {
+            base::HashField(seed, v.member.owner.value);
+            base::HashField(seed, v.member.slot.value);
+          },
           [](const NullValue&) {},
           [&](const CStringValue& v) { base::HashField(seed, v.text); },
           [&](const PointerValue& v) {
@@ -163,7 +167,8 @@ void ForEachNameReached(
             },
             [&](const SpanValue& v) { reach(v.array); },
             [](const IntegralValue&) {}, [](const MachineIntValue&) {},
-            [](const NullValue&) {}, [](const CStringValue&) {}},
+            [](const OffsetOfValue&) {}, [](const NullValue&) {},
+            [](const CStringValue&) {}},
         at->value);
   }
 }

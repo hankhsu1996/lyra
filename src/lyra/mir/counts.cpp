@@ -123,6 +123,22 @@ auto NestingDepth(const Block& body) -> std::uint64_t {
   return deepest;
 }
 
+// How many statements `body` holds, its nested blocks' included. Walked
+// without recursion, as the blocks are.
+auto StatementsOf(const Block& body) -> std::uint64_t {
+  std::uint64_t statements = 0;
+  std::vector<const Block*> unvisited{&body};
+  while (!unvisited.empty()) {
+    const Block* block = unvisited.back();
+    unvisited.pop_back();
+    statements += block->stmts.size();
+    for (const Block& child : block->child_scopes) {
+      unvisited.push_back(&child);
+    }
+  }
+  return statements;
+}
+
 }  // namespace
 
 auto CountsOf(const CompilationUnit& unit) -> std::vector<support::Count> {
@@ -172,6 +188,12 @@ auto CountsOf(const CompilationUnit& unit) -> std::vector<support::Count> {
     coroutines +=
         IsCoroutine(unit, callables.Get(unit.BodyOf(id)).code) ? 1 : 0;
   }
+  std::uint64_t statements = 0;
+  ForEachCode(unit, [&](const CodeSource&, const CallableCode& code) {
+    if (code.body.has_value()) {
+      statements += StatementsOf(*code.body);
+    }
+  });
 
   return {
       {.kind = "classes", .held = classes.size() - in_classes.declared},
@@ -197,6 +219,7 @@ auto CountsOf(const CompilationUnit& unit) -> std::vector<support::Count> {
       {.kind = "foreign scope entries", .held = foreign_scope_entries.size()},
       {.kind = "referenced declarations",
        .held = ReferencedDeclarationsOf(unit).size()},
+      {.kind = "statements", .held = statements},
   };
 }
 

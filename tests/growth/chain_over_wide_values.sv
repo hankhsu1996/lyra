@@ -2,6 +2,7 @@
 // is made and then read by the next, so each is held off the stack, and the
 // chain the source writes flat stays flat whatever its length.
 // @each-adds: bytes
+// @each-adds: mir.statements 2
 module Top #(parameter int N = 4);
   logic [19999:0] a, s;
 

@@ -206,6 +206,23 @@ auto WholePlace(const mir::CompilationUnit& unit, mir::Builder block)
       .width = mir::BuildMachineIntLiteral(unit, block, 0)};
 }
 
+// The trigger a wait enrols on the part `part` of what `place` reports to,
+// reaching which is an event as `observation` says.
+auto ConstructTrigger(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId place,
+    mir::LocalId observation, const LeafPart& part) -> mir::ExprId {
+  return block.Add(
+      mir::Expr{
+          .data =
+              mir::CallExpr{
+                  .callee = mir::Construct{},
+                  .arguments =
+                      {place,
+                       block.ReadLocal(observation, unit.builtins.observation),
+                       part.steps, part.first, part.width}},
+          .type = unit.builtins.trigger});
+}
+
 template <typename Lowerer>
 auto LeafPartOf(
     mir::Builder block, const WalkFrame& frame,
@@ -257,16 +274,7 @@ auto BuildTriggerExpr(
       BuildWatchedPlaceExpr(block, frame, unit, lowerer, entry);
   auto watched = LeafPartOf(block, frame, unit, lowerer, entry.part);
   if (!watched) return std::unexpected(std::move(watched.error()));
-  return block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee = mir::Construct{},
-                  .arguments =
-                      {place,
-                       block.ReadLocal(observation, unit.builtins.observation),
-                       watched->steps, watched->first, watched->width}},
-          .type = unit.builtins.trigger});
+  return ConstructTrigger(unit, block, place, observation, *watched);
 }
 
 // The leaf watching for the event `event` holds to be triggered: the place the
@@ -282,17 +290,8 @@ auto BuildEventTriggerExpr(
               .receiver = block.LocalPlace(event.handle, unit.builtins.event)},
           {},
           mir::LibraryTypeOf(unit.types, support::LibraryDecl::kWatchedPlace)));
-  const LeafPart whole = WholePlace(unit, block);
-  return block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee = mir::Construct{},
-                  .arguments =
-                      {reports_to,
-                       block.ReadLocal(observation, unit.builtins.observation),
-                       whole.steps, whole.first, whole.width}},
-          .type = unit.builtins.trigger});
+  return ConstructTrigger(
+      unit, block, reports_to, observation, WholePlace(unit, block));
 }
 
 // Appends `entry(arguments)`, acting on the report, to `block`.
@@ -625,6 +624,16 @@ auto BuildValueChangeLeaves(
   return leaves;
 }
 
+auto BuildStorageChangeTrigger(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    mir::Builder block, mir::ExprId storage) -> mir::ExprId {
+  const mir::LocalId observation = DeclareObservation(
+      unit, frame, block, support::BuiltinFn::kObservationOnReaching, {});
+  const mir::ExprId place = WatchedPlaceOf(unit, block, storage);
+  return ConstructTrigger(
+      unit, block, place, observation, WholePlace(unit, block));
+}
+
 template <typename Lowerer>
 auto BuildValueChangeTrigger(
     mir::Builder block, const WalkFrame& frame, Lowerer& lowerer,
@@ -732,9 +741,6 @@ template auto ReportReads(
 template auto BuildValueChangeTrigger(
     mir::Builder, const WalkFrame&, ProcessLowerer&, const hir::WatchedStorage&)
     -> diag::Result<mir::ExprId>;
-template auto BuildValueChangeTrigger(
-    mir::Builder, const WalkFrame&, const StructuralScopeLowerer&,
-    const hir::WatchedStorage&) -> diag::Result<mir::ExprId>;
 template auto BuildTriggerArray(
     mir::Builder, const WalkFrame&, ProcessLowerer&,
     std::span<const ObservedLeaf>) -> diag::Result<mir::ExprId>;

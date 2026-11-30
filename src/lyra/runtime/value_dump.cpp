@@ -194,8 +194,10 @@ DumpWatch::~DumpWatch() = default;
 void DumpWatch::Read(DumpCapture& into) {
   CaptureSerializer serializer(into, code_);
   const Selection whole;
-  dumped_.declarations->read(
-      dumped_.instance, dumped_.position, whole, serializer,
+  const ReachedDataObject reached = ReachDataObject(
+      *dumped_.declarations, dumped_.instance, dumped_.position);
+  reached.operations->read(
+      reached.storage, whole, serializer,
       base::SourceLocation{base::kNoSourceLocation});
   FollowReferent(serializer.TakeReferent());
 }

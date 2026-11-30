@@ -10,6 +10,7 @@
 // @each-adds: mir.closures 2, lir.closures 2, mir.captures 4, lir.captures 4,
 // @each-adds: mir.constants 4, lir.constants 4,
 // @each-adds: mir.types 6, lir.types 7
+// @each-adds: mir.statements 25
 module Top #(parameter int N = 4);
   logic clk;
   logic [7:0] [[q{i}|, ]];

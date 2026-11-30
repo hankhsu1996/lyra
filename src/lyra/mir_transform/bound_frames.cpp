@@ -323,8 +323,8 @@ auto Boxed(const mir::CompilationUnit& unit, mir::ConstantValue value)
             }
           },
           [](mir::IntegralValue&) {}, [](mir::MachineIntValue&) {},
-          [](mir::NullValue&) {}, [](mir::CStringValue&) {},
-          [](mir::SpanValue&) {}},
+          [](mir::OffsetOfValue&) {}, [](mir::NullValue&) {},
+          [](mir::CStringValue&) {}, [](mir::SpanValue&) {}},
       value.value);
   return value;
 }

@@ -2123,7 +2123,8 @@ void VerifyValuesMeetTheirTypes(
 }
 
 // `value` is a value of `type`: an integral's bits canonical for it, a machine
-// integer or boolean as a number, a null where a pointer or code is held, a
+// integer or boolean as a number, a field's offset as a machine integer, of a
+// field of a class the unit lays out, a null where a pointer or code is held, a
 // text as a C string, a pointer whose own type is `type` or one a cast reads
 // as it, naming what it states, a structure of the library with a part of each
 // member's type, an array as long as its type with elements of its element
@@ -2151,6 +2152,17 @@ void VerifyConstantMeetsItsType(
           [&](const MachineIntValue&) {
             if (!held.Is<MachineIntType>() && !held.Is<MachineBoolType>()) {
               refuse("a machine integer");
+            }
+          },
+          // The target lays out only a class this unit defines.
+          [&](const OffsetOfValue& v) {
+            if (!held.Is<MachineIntType>()) {
+              refuse("the offset of a field");
+            }
+            const Class& owner = unit.GetClass(v.member.owner);
+            if (owner.defining_unit.has_value() ||
+                v.member.slot.value >= owner.fields.size()) {
+              refuse("the offset of a field no class of the unit lays out");
             }
           },
           [&](const NullValue&) {

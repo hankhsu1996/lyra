@@ -587,9 +587,7 @@ auto VpiCallbacks::AttachToDisable(
     return Attachment{OnDisable{.object = *object, .target = nullptr}};
   }
   CancellationTarget* target =
-      ScopeDeclarationsOf(scope->holder)
-          .disable_target(
-              InstanceOf(scope->holder), scope->declaration->position);
+      DisableTargetOf(*scope->declaration, InstanceOf(scope->holder));
   if (target == nullptr) {
     return VpiNotYet("a disable of a block no instance holds");
   }

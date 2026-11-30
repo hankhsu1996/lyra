@@ -132,6 +132,7 @@ class Names {
                 NameConstantValue(element);
               }
             },
+            [&](const OffsetOfValue& offset) { NameField(offset.member); },
             [](const IntegralValue&) {}, [](const MachineIntValue&) {},
             [](const NullValue&) {}, [](const CStringValue&) {},
             [](const SpanValue&) {}},

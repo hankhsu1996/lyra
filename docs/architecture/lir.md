@@ -141,6 +141,8 @@ below LIR, at LIR-to-LLVM.
   them.
 - Effect ordering within a block.
 - Low-level operations: arithmetic, comparisons, machine conversions, loads, stores, calls.
+- How far into a value of its class a member lies, which a constant may hold as a machine integer.
+  LIR names the member, and the target answers the number from how it lays the class out.
 - What an address fixed before the program runs names -- a function of this unit or of another, a
   constant of the unit, a class's definition, what ends its objects, the tables they dispatch
   through, storage no instance owns, a text -- stated one way wherever such an address stands: as an

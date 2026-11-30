@@ -119,13 +119,6 @@ struct RandomizationHooks {
       case support::LibraryCallback::kScopeResolve:
       case support::LibraryCallback::kScopeInitialize:
       case support::LibraryCallback::kScopeCreateProcesses:
-      case support::LibraryCallback::kScopeSettleDataObject:
-      case support::LibraryCallback::kScopeReadDataObject:
-      case support::LibraryCallback::kScopeWriteDataObject:
-      case support::LibraryCallback::kScopeForceDataObject:
-      case support::LibraryCallback::kScopeReleaseDataObject:
-      case support::LibraryCallback::kScopeSubscribeDataObject:
-      case support::LibraryCallback::kScopeDisableTarget:
         break;
     }
     throw InternalError(
@@ -697,6 +690,13 @@ class UnitLowerer {
     return part_bodies_;
   }
 
+  // The bodies reaching a data object a description has reached so far, by
+  // the type of its value and the type of its storage.
+  [[nodiscard]] auto DataObjectOperationsByType() -> std::map<
+      std::pair<hir::TypeId, mir::TypeId>, mir::DataObjectOperations>& {
+    return data_object_operations_;
+  }
+
   // The function answering the assignment-pattern text of one type (LRM
   // 21.2.1.6). Every such text is settled with this unit's declarations, so a
   // site that has established the type has one finds it here; a site that has
@@ -864,6 +864,8 @@ class UnitLowerer {
   base::SymbolTable<mir::ClassId, ClassShape> declarations_;
   std::unordered_map<hir::TypeId, mir::CallableId> assignment_pattern_texts_;
   std::unordered_map<hir::TypeId, PartBodies> part_bodies_;
+  std::map<std::pair<hir::TypeId, mir::TypeId>, mir::DataObjectOperations>
+      data_object_operations_;
 };
 
 }  // namespace lyra::lowering::hir_to_mir

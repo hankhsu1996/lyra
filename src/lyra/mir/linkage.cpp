@@ -46,9 +46,6 @@ auto LinkageOf(const CompilationUnit& unit, const CodeSource& at)
             [](const ReachedInAnotherUnit&) {
               return support::Linkage::kExternal;
             },
-            [](const ReachedAsLibraryCallback&) {
-              return support::Linkage::kInternal;
-            },
             [](const ReachedByPosition&) {
               return support::Linkage::kInternal;
             }},

@@ -36,6 +36,17 @@ struct MachineIntValue {
   auto operator==(const MachineIntValue&) const -> bool = default;
 };
 
+// How far into an object of its class the field `member` lies, in bytes from
+// the object's start, as a machine integer. It names the field and leaves the
+// number to the target, which lays the class out, as clang's `OffsetOfExpr`
+// and rustc's `offset_of` name a field and leave its offset to the layout.
+// `member` is a field of a class this unit defines.
+struct OffsetOfValue {
+  ClassFieldTarget member;
+
+  auto operator==(const OffsetOfValue&) const -> bool = default;
+};
+
 // A pointer naming nothing.
 struct NullValue {
   auto operator==(const NullValue&) const -> bool = default;
@@ -92,8 +103,8 @@ struct SpanValue {
 // rustc's `ConstValue` carry none; what holds one states the type.
 struct ConstantValue {
   std::variant<
-      IntegralValue, MachineIntValue, NullValue, CStringValue, PointerValue,
-      RecordValue, ArrayValue, SpanValue>
+      IntegralValue, MachineIntValue, OffsetOfValue, NullValue, CStringValue,
+      PointerValue, RecordValue, ArrayValue, SpanValue>
       value;
 
   auto operator==(const ConstantValue&) const -> bool = default;

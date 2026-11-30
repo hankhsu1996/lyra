@@ -184,6 +184,8 @@ enum class LibraryDecl : std::uint8_t {
   kGeneratePlaces,
   kTypespec,
   kTypespecMember,
+  kStorageLocation,
+  kDataObjectOperations,
   kDataObjectRecord,
   kDescribedPort,
   kSourceLocation,
@@ -1128,6 +1130,16 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
       static constexpr LibraryDeclData kTypespecMember =
           kNamedByAddress("typespec member", "lyra::abi::TypespecMember");
       return &kTypespecMember;
+    }
+    case LibraryDecl::kStorageLocation: {
+      static constexpr LibraryDeclData kStorageLocation =
+          kNamedByAddress("storage location", "lyra::abi::StorageLocation");
+      return &kStorageLocation;
+    }
+    case LibraryDecl::kDataObjectOperations: {
+      static constexpr LibraryDeclData kDataObjectOperations = kNamedByAddress(
+          "data object operations", "lyra::abi::DataObjectOperations");
+      return &kDataObjectOperations;
     }
     case LibraryDecl::kDataObjectRecord: {
       static constexpr LibraryDeclData kDataObjectRecord =
