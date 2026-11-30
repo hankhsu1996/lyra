@@ -111,9 +111,9 @@ auto SourceNameOf(const slang::ast::Symbol& home) -> std::string {
 }  // namespace
 
 UnitLowerer::UnitLowerer(
-    const LoweringFacts& facts, const slang::ast::Symbol& home,
+    LoweringFacts facts, const slang::ast::Symbol& home,
     Environment environment, hir::LoweringRef names)
-    : facts_(facts),
+    : facts_(std::move(facts)),
       home_(&home),
       scope_(&ScopeLoweredFor(home)),
       environment_(std::move(environment)),
@@ -1606,8 +1606,8 @@ auto DeclaredSubroutineBody(const slang::ast::Symbol& member)
     return nullptr;
   }
   const auto& sub = member.as<slang::ast::SubroutineSymbol>();
-  const bool provided = sub.flags.has(slang::ast::MethodFlags::DPIImport) ||
-                        sub.flags.has(slang::ast::MethodFlags::BuiltIn);
+  const bool provided =
+      sub.flags.has(slang::ast::MethodFlags::DPIImport) || IsBuiltInMethod(sub);
   return provided ? nullptr : &sub;
 }
 

@@ -470,9 +470,9 @@ class Writer {
     }
     List(declared, [&](const ClassDeclaration* of) {
       const ClassDeclaration& cls = *of;
-      const auto named = [&](const ClassMethodTarget& behavior) {
-        Class(behavior.owner);
-        Number(behavior.method.value);
+      const auto named = [&](const ClassMethodTarget& method) {
+        Class(method.owner);
+        Number(method.method.value);
       };
       OwnPath(cls.class_path);
       Optional(cls.base, [&](ClassId base) { Class(base); });
@@ -482,7 +482,9 @@ class Writer {
       statics(cls.static_properties);
       Optional(cls.constructor, [&](const DeclaredConstructor& c) {
         Interface(c.interface);
-        Defaults(c.defaults);
+        List(c.defaults, [&](const std::optional<ClassMethodTarget>& d) {
+          Optional(d, named);
+        });
       });
       Arena(cls.methods, [&](const DeclaredMethod& method) {
         Prototype(method.prototype);

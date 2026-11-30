@@ -659,7 +659,7 @@ class LoweringFacts {
       const PlacedSpecializations& placed, const StdDefinitions& std_classes,
       const std::optional<CoverageLibrary>& coverage)
       : sensitivity_analyzer_(&sensitivity_analyzer),
-        policy_(policy),
+        policy_(std::move(policy)),
         names_(&names),
         instances_(&instances),
         placed_(&placed),
@@ -752,7 +752,7 @@ class UnitLowerer {
   // unit. A namespace's body reaches outside itself through no instance,
   // and its environment holds nothing.
   UnitLowerer(
-      const LoweringFacts& facts, const slang::ast::Symbol& home,
+      LoweringFacts facts, const slang::ast::Symbol& home,
       Environment environment, hir::LoweringRef names);
 
   // The body phase reads through a reader recording into this object's own
@@ -1198,6 +1198,15 @@ class UnitLowerer {
   // places them, which every unit counts alike from the class's declaration.
   [[nodiscard]] auto MethodsOf(const slang::ast::ClassType& cls)
       -> const ClassMethods&;
+
+  // At the position of each formal of `cls`'s constructor that has a default,
+  // the method evaluating it (LRM 13.5.3): the class's own for a formal of its
+  // own, and for one its `default` keyword took, the one evaluating the formal
+  // of the constructor it extends that it was taken as, so a lineage of
+  // `default`s reaches the class that wrote the default (LRM 8.17).
+  [[nodiscard]] auto ConstructorDefaultsOf(
+      const slang::ast::ClassType& cls, diag::SourceSpan span)
+      -> diag::Result<std::vector<std::optional<hir::ClassMethodTarget>>>;
 
   // The position `member` -- a method or a constraint block of `owner` -- has
   // in the class's declaration, whichever unit declares it.

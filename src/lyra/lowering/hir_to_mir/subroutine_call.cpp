@@ -1561,11 +1561,17 @@ auto EmitConstructionActuals(
   }
   const hir::ClassDeclaration& declaration =
       unit_lowerer.Hir().classes.Declaration(cls);
+  // A default is evaluated by a method of the class that wrote it, which for a
+  // formal a `default` keyword took is a class this one extends (LRM 8.17), on
+  // the object being built. It takes the formals before the one it evaluates in
+  // the constructor that wrote it, and those are the ones just before that
+  // formal in any constructor that took it, since a `default` takes them in
+  // their order.
   auto bound = BindFormals(
       lowerer, frame, layout.formals, actuals,
       [&](std::size_t position, std::span<const mir::ExprId> earlier)
           -> diag::Result<EvaluatedDefault> {
-        const std::optional<hir::MethodId>& method =
+        const std::optional<hir::ClassMethodTarget>& method =
             declaration.constructor->defaults[position];
         if (!method.has_value()) {
           throw InternalError(
@@ -1573,17 +1579,20 @@ auto EmitConstructionActuals(
               "omits has a default the class evaluates");
         }
         const hir::SubroutinePrototype& evaluating =
-            declaration.methods.Get(*method).prototype;
-        std::vector<mir::ExprId> arguments(earlier.begin(), earlier.end());
+            unit_lowerer.Hir()
+                .classes.Declaration(method->owner)
+                .methods.Get(method->method)
+                .prototype;
+        const std::span<const mir::ExprId> taken =
+            earlier.last(evaluating.interface.params.size());
+        std::vector<mir::ExprId> arguments(taken.begin(), taken.end());
         const mir::TypeId type =
             unit_lowerer.TranslateType(evaluating.result_type);
         return EvaluatedDefault{
             .answer = BuildFunctionCall(
                 unit, frame,
                 mir::Direct{
-                    .target = unit_lowerer.TranslateMethodTarget(
-                        hir::ClassMethodTarget{
-                            .owner = cls, .method = *method}),
+                    .target = unit_lowerer.TranslateMethodTarget(*method),
                     .receiver = BuildObjectDeref(unit, block, object())},
                 std::move(arguments),
                 PassedTypeOf(

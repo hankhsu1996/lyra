@@ -27,9 +27,12 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
+#include "lyra/hir/expr_builders.hpp"
 #include "lyra/hir/foreign_import.hpp"
+#include "lyra/hir/primary.hpp"
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/subroutine.hpp"
+#include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
 #include "lyra/lowering/ast_to_hir/name_in_a_path.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
@@ -439,6 +442,30 @@ auto SubroutineVariableOf(
       *target);
 }
 
+// A reference to a formal, as the subroutine's own body would write it.
+auto ReferenceToFormal(const hir::SubroutineVariable& variable)
+    -> hir::Primary {
+  return std::visit(
+      Overloaded{
+          [](hir::ProceduralVarId var) -> hir::Primary {
+            return hir::ProceduralVarRef{.var = var};
+          },
+          [](const hir::RoutedValueRef& ref) -> hir::Primary { return ref; },
+          [](const hir::NamespaceValueRef& ref) -> hir::Primary {
+            return ref;
+          }},
+      variable);
+}
+
+// Whether a constructor's base call writes no arguments of its own: the source
+// wrote none, or wrote `super.new(default)`, which the front end states as a
+// base call with none.
+auto WritesNoBaseArguments(const slang::ast::Expression* base_call_ast)
+    -> bool {
+  return base_call_ast == nullptr ||
+         ConstructorEnteredBy(*base_call_ast) == nullptr;
+}
+
 auto LowerSubroutineDeclImpl(
     UnitLowerer& unit_lowerer, const slang::ast::SubroutineSymbol& sym,
     WalkFrame frame, const slang::ast::Expression* base_call_ast)
@@ -506,9 +533,22 @@ auto LowerSubroutineDeclImpl(
   // derived ctor's parameter. Lowering them here, before the body statements
   // (which the LRM requires super.new to precede), keeps them ahead of any
   // stateful body computation and ensures they see only the formals -- the
-  // ordering the runtime observes when it invokes the base ctor first.
+  // ordering the runtime observes when it invokes the base ctor first. A
+  // constructor writing `default` that writes no arguments for its base hands
+  // on each argument the keyword took, as itself (LRM 8.17).
   std::optional<std::vector<hir::ExprId>> base_arguments;
-  if (base_call_ast != nullptr) {
+  const std::optional<DefaultExpansion> expansion = DefaultExpansionOf(sym);
+  if (expansion.has_value() && WritesNoBaseArguments(base_call_ast)) {
+    const diag::SourceSpan span = frontend::PointSpanOf(sym.location);
+    std::vector<hir::ExprId> handed;
+    for (std::size_t k = 0; k < expansion->count; ++k) {
+      const hir::SubroutineParam& param = params[expansion->first + k];
+      handed.push_back(body.exprs.Add(
+          hir::MakeRefExpr(
+              ReferenceToFormal(param.variable), param.type, span)));
+    }
+    base_arguments = std::move(handed);
+  } else if (base_call_ast != nullptr) {
     auto lowered = AddConstructionActuals(
         lowerer, body_frame, ConstructorEnteredBy(*base_call_ast),
         BaseCallArguments(*base_call_ast), frontend::PointSpanOf(sym.location));
@@ -566,10 +606,52 @@ auto IsDefaultOf(
 
 }  // namespace
 
+auto IsBuiltInMethod(const slang::ast::SubroutineSymbol& method) -> bool {
+  return method.flags.has(slang::ast::MethodFlags::BuiltIn) &&
+         !method.flags.has(slang::ast::MethodFlags::DefaultedSuperArg);
+}
+
+auto DefaultExpansionOf(const slang::ast::SubroutineSymbol& constructor)
+    -> std::optional<DefaultExpansion> {
+  if (!constructor.flags.has(slang::ast::MethodFlags::DefaultedSuperArg)) {
+    return std::nullopt;
+  }
+  const slang::ast::ClassType* cls = DeclaringClassOf(constructor);
+  const slang::ast::Type* base = cls == nullptr ? nullptr : cls->getBaseClass();
+  if (base == nullptr) {
+    throw InternalError(
+        "DefaultExpansionOf: the front end accepts `default` in the argument "
+        "list of a constructor of a class extending another");
+  }
+  const slang::ast::SubroutineSymbol* base_constructor =
+      base->getCanonicalType().as<slang::ast::ClassType>().getConstructor();
+  // A base taking no argument gives `default` nothing to expand to.
+  if (base_constructor == nullptr || base_constructor->getArguments().empty()) {
+    return DefaultExpansion{};
+  }
+  const auto base_formals = base_constructor->getArguments();
+  const auto own = constructor.getArguments();
+  const auto named_first = std::ranges::find_if(
+      own, [&](const slang::ast::FormalArgumentSymbol* formal) {
+        return formal->name == base_formals.front()->name;
+      });
+  const DefaultExpansion expansion{
+      .first = static_cast<std::size_t>(named_first - own.begin()),
+      .count = base_formals.size()};
+  for (std::size_t i = 0; i < base_formals.size(); ++i) {
+    if (expansion.first + i >= own.size() ||
+        own[expansion.first + i]->name != base_formals[i]->name) {
+      throw InternalError(
+          "DefaultExpansionOf: the front end puts the base constructor's "
+          "arguments in the constructor's own list, in order");
+    }
+  }
+  return expansion;
+}
+
 auto EvaluatesItsOwnDefaults(const slang::ast::SubroutineSymbol& callee)
     -> bool {
-  if (callee.flags.has(slang::ast::MethodFlags::BuiltIn) ||
-      RuntimeCarriedMethodOf(callee).has_value()) {
+  if (IsBuiltInMethod(callee) || RuntimeCarriedMethodOf(callee).has_value()) {
     return false;
   }
   const slang::ast::ClassType* cls = DeclaringClassOf(callee);

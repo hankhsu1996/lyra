@@ -921,6 +921,40 @@ void VerifyDefaults(
   }
 }
 
+// Adds one line to `lines` where a constructor's evaluators are not one per
+// formal, or where one is no method of the class it names. That is the class
+// that wrote the default, which may be one this class extends (LRM 8.17), so
+// the unit holds its declaration as it holds that of every class it reads.
+void VerifyConstructorDefaults(
+    const CompilationUnit& unit, ClassId of, const DeclaredConstructor& entered,
+    std::vector<std::string>& lines) {
+  const auto what = [&] {
+    return std::format(
+        "the constructor of class '{}'",
+        support::DisplayOf(unit.classes.PathOf(of)));
+  };
+  if (entered.defaults.size() != entered.interface.params.size()) {
+    lines.push_back(
+        std::format(
+            "hir verify: {} states {} defaults for {} formals", what(),
+            entered.defaults.size(), entered.interface.params.size()));
+    return;
+  }
+  for (const std::optional<ClassMethodTarget>& evaluator : entered.defaults) {
+    if (!evaluator.has_value()) continue;
+    RequireDeclaration(unit, evaluator->owner, what, lines);
+    if (!unit.classes.HasDeclaration(evaluator->owner)) continue;
+    const std::size_t count =
+        unit.classes.Declaration(evaluator->owner).methods.size();
+    if (evaluator->method.value >= count) {
+      lines.push_back(
+          std::format(
+              "hir verify: {} names evaluator {} of a declarer of {}", what(),
+              evaluator->method.value, count));
+    }
+  }
+}
+
 // Every list of evaluators the unit holds, of each class, scope class and
 // namespace it holds the declaration of.
 void VerifyDeclaredDefaults(
@@ -941,15 +975,7 @@ void VerifyDeclaredDefaults(
           lines);
     }
     if (declared.constructor.has_value()) {
-      VerifyDefaults(
-          declared.constructor->interface, declared.constructor->defaults,
-          count,
-          [&] {
-            return std::format(
-                "the constructor of class '{}'",
-                support::DisplayOf(unit.classes.PathOf(id)));
-          },
-          lines);
+      VerifyConstructorDefaults(unit, id, *declared.constructor, lines);
     }
   }
   for (const ScopeClassId id : unit.scope_classes.Ids()) {
