@@ -58,12 +58,12 @@ struct StaticPropertyInit {
 // or none where the base constructor declares no formal -- so an empty list
 // means the base takes nothing rather than that nobody computed one.
 //
-// Entering the base is a construction of it, so it carries what any
-// construction of the base carries: the instance an object of it belongs to
-// (LRM 6.22). `declaring_instance` is how this class's own declaring scope
+// The base's part of an object belongs to the instance the base was declared
+// in (LRM 6.22), which the object records as it is created, before anything
+// runs on it. `declaring_instance` is how this class's own declaring scope
 // reaches the base's, and a name in the base's bodies is searched outward from
 // there (LRM 23.9) whichever class extends it. Present exactly where the base
-// takes that instance, which is the base's own declaration to say.
+// keeps that instance, which is the base's own declaration to say.
 //
 // `span` is where the source enters the base: the call it wrote, or the class
 // where it wrote none.

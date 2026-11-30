@@ -953,7 +953,6 @@ auto UnitLowerer::IsTypeAssociatedMethod(
     return std::visit(
         Overloaded{
             [](const hir::TypeAssociated&) { return true; },
-            [](const hir::OnObjectBeingBuilt&) { return false; },
             [](const hir::NotVirtual&) { return false; },
             [](const hir::IntroducesVirtual&) { return false; },
             [](const hir::OverridesVirtual&) { return false; }},
@@ -1429,15 +1428,12 @@ auto UnitLowerer::InternOwnClass(
     }
   }
   // A default runs where the method it belongs to does, with no say for the
-  // object in which default a call takes (LRM 8.20): on the object being built
-  // for a constructor's, which no constructor has reached yet, and on no object
-  // for a static method and for an interface class's, a constant that is
-  // the same for every class implementing it (LRM 8.26.8).
+  // object in which default a call takes (LRM 8.20): on the object for a
+  // method's, the object being built for a constructor's (LRM 8.7), and on no
+  // object for a static method and for an interface class's, a constant that
+  // is the same for every class implementing it (LRM 8.26.8).
   const auto evaluator_dispatch =
       [&](const slang::ast::SubroutineSymbol& method) -> hir::MethodDispatch {
-    if (method.flags.has(slang::ast::MethodFlags::Constructor)) {
-      return hir::OnObjectBeingBuilt{};
-    }
     if (method.flags.has(slang::ast::MethodFlags::Static) || cls.isInterface) {
       return hir::TypeAssociated{};
     }

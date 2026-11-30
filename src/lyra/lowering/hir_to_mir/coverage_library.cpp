@@ -79,7 +79,7 @@ auto CoverageLibrary::ConstructorParamTypes(hir::ClassId cls) const
   return types;
 }
 
-auto CoverageLibrary::TakesDeclaringInstance(hir::ClassId cls) const -> bool {
+auto CoverageLibrary::KeepsDeclaringInstance(hir::ClassId cls) const -> bool {
   return unit_->classes.Declaration(cls).instance_scope.has_value();
 }
 

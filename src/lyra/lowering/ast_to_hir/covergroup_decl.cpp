@@ -216,6 +216,12 @@ class DeclBuilder {
         owner_->CovergroupDeclarationOf(*base);
       }
       decl_.base = *base;
+      const slang::ast::CovergroupType& extended = *lineage[lineage.size() - 2];
+      if (BelongsToAnInstance(extended)) {
+        auto reach = owner_->ReachDeclaringInstance(extended, frame_, span_);
+        if (!reach) return std::unexpected(std::move(reach.error()));
+        decl_.base_declaring_instance = *std::move(reach);
+      }
     }
     // One extending another is sampled on the event of the first of its
     // lineage (LRM 19.4.1), which that one starts.

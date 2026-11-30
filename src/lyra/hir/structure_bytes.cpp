@@ -490,7 +490,6 @@ class Writer {
         std::visit(
             Overloaded{
                 [&](const TypeAssociated&) { Mark('t'); },
-                [&](const OnObjectBeingBuilt&) { Mark('b'); },
                 [&](const NotVirtual&) { Mark('n'); },
                 [&](const IntroducesVirtual& v) {
                   Mark('i');

@@ -715,7 +715,8 @@ A call through `super`, or through the scope of a superclass, runs the method of
 "without providing an implementation"; no clause says what calling it without dispatch does. 8.21's
 NOTE, "A method without a statement body is still a legal, callable method", reads as the other side
 and is not: its example is a virtual method declared with an empty body, which is an implementation,
-and a pure method has none. SystemVerilog's class model is Java's (8.7), and Java refuses the same
+and a pure method has none. SystemVerilog's class model is Java's
+([the-class-model-is-javas.md](../decisions/the-class-model-is-javas.md)), and Java refuses the same
 call ("a compile-time error if the compile-time declaration is abstract", JLS 15.12.3). The front
 end refuses it where every call's name is resolved, with an error that
 `-Wno-error=qualified-pure-virtual-call` and `--compat all` make a warning; a tolerant reading lends
@@ -915,6 +916,38 @@ does not.
 The front end accepts the calls, and Lyra acts on the generator of the object the handle refers to,
 which is the only generator the call can reach.
 
+#### A method called on an object before its class's constructor begins
+
+```systemverilog
+module m (input var int seed);
+  class B;
+    int got;
+    function int helper(); return seed; endfunction
+    function new(int x); got = x; endfunction
+  endclass
+  class D extends B;
+    function new(int y = helper()); super.new(helper() + y); endfunction
+  endclass
+endmodule
+```
+
+SystemVerilog's class model is Java's
+([the-class-model-is-javas.md](../decisions/the-class-model-is-javas.md)), and Java refuses both
+calls: an argument of an explicit constructor invocation, and every statement before it, may refer
+to no instance method or field of the object (JLS 8.8.7.1). SystemVerilog does not take that rule.
+8.15 and 8.17 put no limit on what `super.new`'s arguments or the `extends` specifier's are, 8.7's
+own example reads a property of the object in `super.new(d3)` and says only that its value is
+undefined there, and 8.7 gives a constructor's arguments, defaults among them, the conventions of
+any subroutine's, which 13.5.3 evaluates on the object a method is called on. A method call there is
+not named separately; nothing separates it from the property read the example makes, since a method
+reading a property is that read, and 8.17 NOTE 2 already runs methods on an object whose properties
+may not be initialized.
+
+Lyra runs both calls, on the object as it is: of its own class, each property at its type's start
+value until its initializer runs. A method of a class declared inside an instance reaches that
+instance's declarations from the moment the object is created ([object_model.md](object_model.md)
+invariant 6), so `helper()` reads `seed` in both calls.
+
 #### The default of an override called through a base class handle
 
 ```systemverilog
@@ -960,14 +993,15 @@ derived classes". 8.20 says of a virtual method that "there is only one implemen
 hierarchy, and it is always the one in the latest derived class". Neither speaks of a call that
 names a virtual method through a class.
 
-SystemVerilog's class model is Java's (8.7), and Java decides how a call finds the method it runs
-from the call's form alone (JLS 15.12.3). `super.m()` and `T.super.m()` run the named class's method
-with overriding not allowed (15.12.4.4); a call reaching the object's own member, written plainly or
-through `this`, dispatches. Lyra reads `::` the same way. Naming a superclass is the access 8.23
-grants and runs that class's method, so `c.base()` is 1; a grandparent's overridden method, which
-`super` cannot reach (8.15), is reachable this way and no other. Naming the body's own class names
-the member an unqualified name names, which 8.23 grants nothing beyond, so the call dispatches as
-that one does, and `c.own()` is 3.
+SystemVerilog's class model is Java's
+([the-class-model-is-javas.md](../decisions/the-class-model-is-javas.md)), and Java decides how a
+call finds the method it runs from the call's form alone (JLS 15.12.3). `super.m()` and
+`T.super.m()` run the named class's method with overriding not allowed (15.12.4.4); a call reaching
+the object's own member, written plainly or through `this`, dispatches. Lyra reads `::` the same
+way. Naming a superclass is the access 8.23 grants and runs that class's method, so `c.base()` is 1;
+a grandparent's overridden method, which `super` cannot reach (8.15), is reachable this way and no
+other. Naming the body's own class names the member an unqualified name names, which 8.23 grants
+nothing beyond, so the call dispatches as that one does, and `c.own()` is 3.
 
 The same holds inside an inline constraint. A class name is not a member of the randomized object's
 class, so `A::v()` there resolves from the scope holding the call (18.7) and runs on that scope's

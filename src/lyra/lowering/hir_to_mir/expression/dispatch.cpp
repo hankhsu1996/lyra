@@ -49,33 +49,29 @@ namespace {
 
 // `new` allocates an object and initializes it by its constructor, to which the
 // actuals flow; the handle owns it from there. A class declared in a structural
-// scope is a type of that scope's instance (LRM 6.22), so the object records
-// which instance it belongs to and construction is where that arrives -- ahead
-// of the source actuals, the way every construction prefix does. A default the
-// call leaves to the class is evaluated on the object, ahead of any of its
-// constructors, so such a construction creates the object apart from entering
-// its constructor.
+// scope is a type of that scope's instance (LRM 6.22), so the object records,
+// as it is created, the instance each class of its lineage belongs to, before
+// anything runs on it. A default the call leaves to the class is evaluated on
+// the object, ahead of any of its constructors. Either runs on the object
+// between its creation and its constructor, so such a construction creates the
+// object apart from entering its constructor.
 template <ExprLowerer Lowerer>
 auto LowerClassNew(
     Lowerer& lowerer, const WalkFrame& frame, const hir::ClassNewExpr& n,
     mir::TypeId result_type) -> diag::Result<mir::Expr> {
-  mir::CompilationUnit& unit = lowerer.Owner().Unit();
+  UnitLowerer& unit_lowerer = lowerer.Owner();
+  mir::CompilationUnit& unit = unit_lowerer.Unit();
   const mir::TypeId object_type = *mir::AllocatedType(unit.types, result_type);
-  if (!OmitsAny(lowerer.HirExprs(), n.arguments)) {
-    std::vector<mir::ExprId> args;
-    args.reserve(n.arguments.size() + 2);
-    if (n.declaring_instance.has_value()) {
-      args.push_back(
-          BuildImplicitInstanceArgument(lowerer, frame, *n.declaring_instance));
-    }
+  if (!n.declaring_instance.has_value() &&
+      !OmitsAny(lowerer.HirExprs(), n.arguments)) {
     auto actuals = EmitConstructionActuals(
-        lowerer, frame, n.class_id, n.arguments, {}, []() -> mir::ExprId {
+        lowerer, frame, n.class_id, n.arguments, []() -> mir::ExprId {
           throw InternalError(
               "LowerClassNew: a construction omitting nothing evaluates "
               "nothing on its object");
         });
     if (!actuals) return std::unexpected(std::move(actuals.error()));
-    args.insert(args.end(), actuals->begin(), actuals->end());
+    std::vector<mir::ExprId> args = *std::move(actuals);
     args.push_back(BuildReportHandedOn(unit, frame));
     return mir::MakeNewExpr(
         frame.Builder().Add(
@@ -86,26 +82,26 @@ auto LowerClassNew(
   BlockBuilder steps(frame);
   const WalkFrame& inner = steps.Frame();
   mir::Builder body = steps.Body();
-  std::vector<mir::ExprId> leading;
-  if (n.declaring_instance.has_value()) {
-    leading.push_back(EvaluatedOnce(
-        inner,
-        BuildImplicitInstanceArgument(lowerer, inner, *n.declaring_instance)));
-  }
   std::optional<mir::LocalId> created;
   const auto object = [&]() -> mir::ExprId {
     if (!created.has_value()) {
       created = DeclareLocal(
           inner, body.Add(mir::MakeCreatedObjectExpr(result_type)));
+      if (n.declaring_instance.has_value()) {
+        AppendDeclaringInstanceRecord(
+            unit_lowerer, body, unit_lowerer.ClassIdentity(n.class_id),
+            body.ReadLocal(*created, result_type),
+            BuildImplicitInstanceArgument(
+                lowerer, inner, *n.declaring_instance));
+      }
     }
     return BuildObjectPointer(
         unit, body, body.ReadLocal(*created, result_type));
   };
-  auto actuals = EmitConstructionActuals(
-      lowerer, inner, n.class_id, n.arguments, leading, object);
+  auto actuals =
+      EmitConstructionActuals(lowerer, inner, n.class_id, n.arguments, object);
   if (!actuals) return std::unexpected(std::move(actuals.error()));
-  std::vector<mir::ExprId> args = leading;
-  args.insert(args.end(), actuals->begin(), actuals->end());
+  std::vector<mir::ExprId> args = *std::move(actuals);
   args.push_back(BuildReportHandedOn(unit, inner));
   body.AppendStmt(
       mir::ExprStmt{
@@ -114,8 +110,8 @@ auto LowerClassNew(
                   mir::Direct{
                       .target =
                           mir::CallableTarget{
-                              .callable = lowerer.Owner().ClassConstructor(
-                                  lowerer.Owner().ClassIdentity(n.class_id))},
+                              .callable = unit_lowerer.ClassConstructor(
+                                  unit_lowerer.ClassIdentity(n.class_id))},
                       .receiver = BuildObjectDeref(unit, body, object())},
                   std::move(args), unit.builtins.void_type))});
   return steps.Build(body.ReadLocal(*created, result_type));

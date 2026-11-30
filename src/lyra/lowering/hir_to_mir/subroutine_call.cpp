@@ -1547,7 +1547,7 @@ auto EmitReportingCall(
 template <ExprLowerer Lowerer>
 auto EmitConstructionActuals(
     Lowerer& lowerer, const WalkFrame& frame, hir::ClassId cls,
-    std::span<const hir::ExprId> actuals, std::span<const mir::ExprId> leading,
+    std::span<const hir::ExprId> actuals,
     const std::function<mir::ExprId()>& object)
     -> diag::Result<std::vector<mir::ExprId>> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
@@ -1574,8 +1574,7 @@ auto EmitConstructionActuals(
         }
         const hir::SubroutinePrototype& evaluating =
             declaration.methods.Get(*method).prototype;
-        std::vector<mir::ExprId> arguments(leading.begin(), leading.end());
-        arguments.insert(arguments.end(), earlier.begin(), earlier.end());
+        std::vector<mir::ExprId> arguments(earlier.begin(), earlier.end());
         const mir::TypeId type =
             unit_lowerer.TranslateType(evaluating.result_type);
         return EvaluatedDefault{
@@ -1597,13 +1596,11 @@ auto EmitConstructionActuals(
 
 template auto EmitConstructionActuals(
     ProcessLowerer&, const WalkFrame&, hir::ClassId,
-    std::span<const hir::ExprId>, std::span<const mir::ExprId>,
-    const std::function<mir::ExprId()>&)
+    std::span<const hir::ExprId>, const std::function<mir::ExprId()>&)
     -> diag::Result<std::vector<mir::ExprId>>;
 template auto EmitConstructionActuals(
     const StructuralScopeLowerer&, const WalkFrame&, hir::ClassId,
-    std::span<const hir::ExprId>, std::span<const mir::ExprId>,
-    const std::function<mir::ExprId()>&)
+    std::span<const hir::ExprId>, const std::function<mir::ExprId()>&)
     -> diag::Result<std::vector<mir::ExprId>>;
 
 template auto EmitReportingCall(

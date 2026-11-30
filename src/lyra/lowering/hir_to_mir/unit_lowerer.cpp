@@ -604,13 +604,14 @@ auto UnitLowerer::SettlePublishedScope(
 
   // Then one virtual method per operation of each class the unit declares in
   // the scope, which each body realizing the scope answers with the code it
-  // compiled for it: the constructor of a class that has one, every method the
-  // declaration does not leave pure (LRM 8.21), what `randomize()` asks of the
-  // class (LRM 18.6), the form a waited evaluation calls of each function (LRM
-  // 9.4.2), and the instance each interface class of an instance the
-  // declaration names reaches (LRM 6.22). Which there are and what each takes
-  // are read off the declarations, so a body whose construction built none of
-  // the scope states them alike.
+  // compiled for it: the recording of the instance in a new object of a class
+  // that keeps one (LRM 6.22), the constructor of a class that has one, every
+  // method the declaration does not leave pure (LRM 8.21), what `randomize()`
+  // asks of the class (LRM 18.6), the form a waited evaluation calls of each
+  // function (LRM 9.4.2), and the instance each interface class of an instance
+  // the declaration names reaches (LRM 6.22). Which there are and what each
+  // takes are read off the declarations, so a body whose construction built
+  // none of the scope states them alike.
   std::vector<ClassCodeSlot> class_code;
   const auto introduce = [&](const support::DefPath& path,
                              mir::CallableId operation_of,
@@ -631,6 +632,12 @@ auto UnitLowerer::SettlePublishedScope(
         hir_->classes.Declaration(hir_class);
     const mir::ClassId cls = ClassIdentity(hir_class);
     const support::DefPath& path = hir_->classes.PathOf(hir_class);
+    if (KeepsDeclaringInstance(declared)) {
+      introduce(
+          path, DeclaringInstanceRecorderOf(cls), "record instance",
+          ClassDeclaringInstanceRecorderPrototype(
+              unit_, SelfPointerTo(cls), unit_.builtins.scope_ptr));
+    }
     if (declared.constructor.has_value()) {
       introduce(
           path, ClassConstructor(cls), "new",
@@ -665,8 +672,8 @@ auto UnitLowerer::SettlePublishedScope(
           ClassInterfaceReachPrototype(*this));
     }
   }
-  // A covergroup's class has four operations besides its constructor, each
-  // the code of the scope declaring it.
+  // A covergroup's class has four operations besides its constructor and the
+  // recording of its instance, each the code of the scope declaring it.
   for (const hir::CovergroupId covergroup :
        InstanceCovergroupsOf(signature.class_path)) {
     const mir::ClassId cls = CovergroupClassIdentity(covergroup);
@@ -677,6 +684,10 @@ auto UnitLowerer::SettlePublishedScope(
           path, operation_of, name,
           CovergroupOperationPrototype(*this, covergroup, operation_of));
     };
+    introduce(
+        path, DeclaringInstanceRecorderOf(cls), "record instance",
+        ClassDeclaringInstanceRecorderPrototype(
+            unit_, SelfPointerTo(cls), unit_.builtins.scope_ptr));
     operation(ClassConstructor(cls), "new");
     for (const CovergroupOperation& made : CovergroupOperations()) {
       operation(ClassCallableAt(cls, made.position), made.name);
@@ -886,14 +897,19 @@ auto UnitLowerer::PublishUnitDeclarations() -> diag::Result<void> {
   }
   // So does what a peer names of a class by its position: each method a class
   // declares, which a class extending it overrides and a call names, at the
-  // position its declaration gives it, its construction, and each operation of
-  // the class a covergroup is written as, in the order every unit counts them.
+  // position its declaration gives it, the body recording in a new object the
+  // instance the class belongs to, which whatever creates the object and a
+  // class extending it call, its construction, and each operation of the class
+  // a covergroup is written as, in the order every unit counts them.
   for (const hir::ClassId hir_id : hir_->classes.Ids()) {
     if (!hir_->classes.HasDeclaration(hir_id)) continue;
     const hir::ClassDeclaration& declared = hir_->classes.Declaration(hir_id);
     const mir::ClassId id = ClassIdentity(hir_id);
     for (std::size_t m = 0; m < declared.methods.size(); ++m) {
       unit_.TakeClassCallable(id);
+    }
+    if (KeepsDeclaringInstance(declared)) {
+      declaring_instance_recorders_.emplace(id, unit_.TakeClassCallable(id));
     }
     if (declared.constructor.has_value()) {
       unit_.TakeClassConstructor(id);
@@ -907,6 +923,9 @@ auto UnitLowerer::PublishUnitDeclarations() -> diag::Result<void> {
     const mir::ClassId id = CovergroupClassIdentity(covergroup);
     for (std::size_t i = 0; i < CovergroupOperations().size(); ++i) {
       unit_.TakeClassCallable(id);
+    }
+    if (TakesDeclaringInstance(*this, covergroup)) {
+      declaring_instance_recorders_.emplace(id, unit_.TakeClassCallable(id));
     }
     unit_.TakeClassConstructor(id);
   }
@@ -1414,8 +1433,15 @@ auto UnitLowerer::DeclarePublishedClass(hir::ClassId cls) -> void {
   const hir::ClassDeclaration& published = hir_->classes.Declaration(cls);
   const std::optional<DeclaringInstance> instance =
       StateDeclaredLayout(cls, declared);
+  // An object of it records the instance its class belongs to as it is
+  // created, by the other unit's body; what that body is handed is read off
+  // its prototype.
   if (instance.has_value() && instance->member.has_value()) {
     RecordDeclaringInstanceField(id, *instance->member);
+    unit_.StateClassCallable(
+        DeclaringInstanceRecorderOf(id), std::nullopt,
+        ClassDeclaringInstanceRecorderPrototype(
+            unit_, declared.self_pointer_type, instance->type));
   }
   for (const hir::StaticPropertyId prop : published.static_properties.Ids()) {
     const hir::DeclaredStatic& property = published.static_properties.Get(prop);
@@ -1460,12 +1486,7 @@ auto UnitLowerer::DeclarePublishedClass(hir::ClassId cls) -> void {
   // hands over is read off the prototype.
   if (const std::optional<mir::CallableId> constructor =
           unit_.CallablesOf(id).constructor) {
-    unit_.StateCallable(
-        *constructor,
-        ClassBodyConstructorPrototype(
-            *this, cls, instance.transform([](const DeclaringInstance& i) {
-              return i.type;
-            })));
+    unit_.StateCallable(*constructor, ClassConstructorPrototype(*this, cls));
   }
   unit_.DefineClass(id, std::move(declared));
 }
@@ -1604,6 +1625,20 @@ auto UnitLowerer::ScopeClassLayoutOf(hir::ScopeClassId hir_id) const
     throw InternalError(
         "UnitLowerer::ScopeClassLayoutOf: every scope class of another unit "
         "this unit reaches is declared before any body lowers");
+  }
+  return it->second;
+}
+
+auto UnitLowerer::DeclaringInstanceRecorderOf(mir::ClassId cls) const
+    -> mir::CallableId {
+  const auto it = declaring_instance_recorders_.find(cls);
+  if (it == declaring_instance_recorders_.end()) {
+    throw InternalError(
+        std::format(
+            "UnitLowerer::DeclaringInstanceRecorderOf: class {} keeps no "
+            "instance, and so took no body recording one -- please report "
+            "this as a bug",
+            cls.value));
   }
   return it->second;
 }
@@ -1778,10 +1813,6 @@ auto UnitLowerer::DispatchRoleOf(const hir::ClassMethodTarget& method) const
   return std::visit(
       Overloaded{
           [](const hir::TypeAssociated&)
-              -> std::optional<mir::VirtualDispatchRole> {
-            return std::nullopt;
-          },
-          [](const hir::OnObjectBeingBuilt&)
               -> std::optional<mir::VirtualDispatchRole> {
             return std::nullopt;
           },

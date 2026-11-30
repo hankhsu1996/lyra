@@ -27,6 +27,7 @@
 #include "lyra/hir/procedural_var.hpp"
 #include "lyra/hir/published_covergroup.hpp"
 #include "lyra/hir/timing.hpp"
+#include "lyra/hir/value_ref.hpp"
 #include "lyra/support/def_path.hpp"
 
 namespace lyra::hir {
@@ -350,7 +351,10 @@ struct CovergroupFormal {
 // A covergroup a class embeds (LRM 19.4) reads the embedding object's members
 // through `embedding`, the object it is made by. One extending another (LRM
 // 19.4.1) names `base`, takes its formals and items, and lists only the items
-// it declares, each naming the one it replaces.
+// it declares, each naming the one it replaces. The base belongs to the
+// instance of the scope declaring the class that embeds it (LRM 6.22), which
+// need not be this covergroup's: `base_declaring_instance` is how this
+// covergroup's own declaring scope reaches it, where the base belongs to one.
 struct CovergroupDecl {
   std::vector<CovergroupFormal> formals;
   std::vector<CovergroupFormal> sample_formals;
@@ -360,6 +364,7 @@ struct CovergroupDecl {
   base::Arena<Coverpoint, CoverpointId> coverpoints;
   base::Arena<Cross, CrossId> crosses;
   std::optional<CovergroupId> base;
+  std::optional<DeclaringInstanceReach> base_declaring_instance;
   ProceduralBody body;
   base::Registry<ProceduralScopeDecl, ProceduralScopeId> procedural_scopes;
   // The name of the scope declaring the covergroup, as far as its text fixes

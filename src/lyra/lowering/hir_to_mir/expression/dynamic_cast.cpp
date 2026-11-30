@@ -149,8 +149,8 @@ auto LowerHirDynamicCastExpr(
                 destination_type)));
         if (!c.destination_instance.has_value()) return read_value(body);
         // An object of the class is of this instance's type only where it
-        // belongs to this instance (LRM 6.22): the instance its construction
-        // was handed as the class's own, which the object keeps. A JVM class
+        // belongs to this instance (LRM 6.22): the instance its creation
+        // recorded as the class's own, which the object keeps. A JVM class
         // is likewise its name together with the loader that defined it. An
         // interface class holds nothing, and an object may be a value of
         // several instances' copies of one, so the library is asked whether
