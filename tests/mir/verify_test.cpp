@@ -1736,8 +1736,8 @@ TEST(MirVerifyTest, WhatHoldsAcrossABodyIsCheckedWhereEveryCheckIsAsked) {
   ExpectRefused(crowded, "bytes of values in its frame, more than");
 }
 
-// What a move takes is a whole local, which one node states, so every build
-// refuses a move of part of one.
+// What a move takes is the whole value a local holds, which the place moved
+// states by itself, so every build refuses a move of part of one.
 TEST(MirVerifyTest, EveryBuildRefusesAMoveOfPartOfALocal) {
   const CompilationUnit unit =
       UnitWithCode([](CompilationUnit& u, CallableCode& code) {
@@ -1773,6 +1773,61 @@ TEST(MirVerifyTest, EveryBuildRefusesAMoveOfPartOfALocal) {
     const std::string message = error.what();
     EXPECT_NE(message.find("a move of part of a value"), std::string::npos)
         << message;
+  }
+}
+
+// A value a local holds in a box is that local's whole value, so a move takes
+// it out of the box as it takes the local itself, and holds it to the same last
+// use: an address of the boxed value kept in a value is refused as one of the
+// local would be. What a shared or a borrowed pointer reaches is no local's
+// whole value, whoever holds the pointer, and a move of it is refused.
+TEST(MirVerifyTest, AMoveTakesAValueALocalHoldsInItsBox) {
+  const auto moving = [](PointerOwnership ownership, bool address_kept) {
+    return UnitWithCode([=](CompilationUnit& u, CallableCode& code) {
+      const TypeId type = u.builtins.int_type;
+      const TypeId owner = u.types.Intern(
+          Type{PointerType{.pointee = type, .ownership = ownership}});
+      const LocalId held = code.locals.Add(LocalDecl{.type = owner});
+      const LocalId taker = code.locals.Add(LocalDecl{.type = type});
+      Builder body(code.Body(), diag::SourceSpan{});
+      body.AppendStmt(
+          LocalDeclStmt{
+              .target = held,
+              .init = body.Add(Expr{.data = NullLiteral{}, .type = owner})});
+      // A pointer owning what it reaches is opened where it lies; one owning
+      // nothing is read first.
+      const auto pointee = [&] {
+        const ExprId named = body.Add(MakeLocalRefExpr(held, owner));
+        return body.Add(MakeDerefExpr(
+            ownership == PointerOwnership::kBorrowed ? body.Read(named) : named,
+            type));
+      };
+      if (address_kept) {
+        const TypeId pointer =
+            BorrowedPointerTo(u.types, type, Mutability::kMutable);
+        body.AppendStmt(
+            LocalDeclStmt{
+                .target = code.locals.Add(LocalDecl{.type = pointer}),
+                .init = body.Add(
+                    Expr{
+                        .data = AddressOfExpr{.operand = pointee()},
+                        .type = pointer})});
+      }
+      body.AppendStmt(
+          LocalDeclStmt{
+              .target = taker,
+              .init = body.Add(
+                  Expr{.data = MoveExpr{.operand = pointee()}, .type = type})});
+    });
+  };
+
+  EXPECT_NO_THROW(Verify(moving(PointerOwnership::kUnique, false)));
+  ExpectRefused(
+      moving(PointerOwnership::kUnique, true),
+      "stores an address of its storage in a value");
+  for (const PointerOwnership other :
+       {PointerOwnership::kShared, PointerOwnership::kBorrowed}) {
+    ExpectRefused(moving(other, false), "a move of part of a value");
   }
 }
 

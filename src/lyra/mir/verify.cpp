@@ -3164,9 +3164,9 @@ class UseCollector {
     const Block& block = *at.block;
     const ExprData& data = block.exprs.Get(id).data;
     if (const auto* move = std::get_if<MoveExpr>(&data)) {
-      if (const std::optional<LocalId> local =
-              ReferencedLocal(block.exprs.Get(move->operand).data)) {
-        ++uses[*local].moves;
+      if (const std::optional<WholeValue> moved =
+              WholeValueAt(*types_, block, move->operand)) {
+        ++uses[moved->local].moves;
         stamp.at(move->operand.value) = at.walk;
         return;
       }
@@ -3193,10 +3193,11 @@ class UseCollector {
     });
   }
 
-  // The local whose own storage the place `place` lies in: one named outright
-  // or a field of one. A place a dereference reaches lies in storage the value
-  // owns elsewhere, which a move hands on with the value.
-  static auto LocalLyingUnder(const Block& block, ExprId place)
+  // The local whose own storage the place `place` lies in: one whose whole
+  // value it names, in the local or in the box the local holds, or a field of
+  // one. A place any other dereference reaches lies in storage the value owns
+  // elsewhere, which a move hands on with the value.
+  [[nodiscard]] auto LocalLyingUnder(const Block& block, ExprId place) const
       -> std::optional<LocalId> {
     const ExprData& data = block.exprs.Get(place).data;
     if (const auto* field = std::get_if<FieldAccessExpr>(&data)) {
@@ -3208,7 +3209,11 @@ class UseCollector {
     if (const auto* element = std::get_if<IndexExpr>(&data)) {
       return LocalLyingUnder(block, element->receiver);
     }
-    return ReferencedLocal(data);
+    const std::optional<WholeValue> whole = WholeValueAt(*types_, block, place);
+    if (!whole.has_value()) {
+      return std::nullopt;
+    }
+    return whole->local;
   }
 
   // The locals the value `id` holds an address of the own storage of, kept
@@ -3460,9 +3465,9 @@ void MarkReached(const Block& block, ExprId id, std::vector<bool>& marked) {
       });
 }
 
-// A move hands a local's value on together with the local's end, so it moves
-// the whole local, run exactly once on every way the body runs that reaches
-// that end: nothing that runs on only some ways or more than once stands
+// A move hands a local's value on together with the value's end, so it moves
+// the whole value, run exactly once on every way the body runs that reaches
+// the local's end: nothing that runs on only some ways or more than once stands
 // between the move and the block declaring the local, or the body for a
 // parameter -- only blocks a run enters once whenever the one around them
 // runs, a block statement and a block expression that neither an arm of a
@@ -3471,7 +3476,8 @@ void MarkReached(const Block& block, ExprId id, std::vector<bool>& marked) {
 // move is checked apart. `entered_with` is what a block entered that way
 // inherits.
 void VerifyMovesRunOnce(
-    const Block& block, std::set<LocalId> entered_with, const auto& describe) {
+    const TypePool& types, const Block& block, std::set<LocalId> entered_with,
+    const auto& describe) {
   std::vector<bool> not_once(block.exprs.size());
   for (const ExprId id : block.exprs.Ids()) {
     if (const auto* choice =
@@ -3524,12 +3530,12 @@ void VerifyMovesRunOnce(
     if (move == nullptr || !IsPlace(block.exprs.Get(move->operand).data)) {
       continue;
     }
-    const std::optional<LocalId> local =
-        ReferencedLocal(block.exprs.Get(move->operand).data);
-    if (!local.has_value()) {
+    const std::optional<WholeValue> moved =
+        WholeValueAt(types, block, move->operand);
+    if (!moved.has_value()) {
       continue;
     }
-    if (not_once.at(id.value) || !movable.contains(*local)) {
+    if (not_once.at(id.value) || !movable.contains(moved->local)) {
       refuse("a move not run exactly once through its local's block", id);
     }
   }
@@ -3547,19 +3553,21 @@ void VerifyMovesRunOnce(
   }
   for (const BlockId id : block.child_scopes.Ids()) {
     VerifyMovesRunOnce(
-        block.child_scopes.Get(id),
+        types, block.child_scopes.Get(id),
         entered_whole.contains(id) ? movable : std::set<LocalId>{}, describe);
   }
 }
 
-// A move hands a local's value on together with the local's end, so what it
-// moves is a whole local: a part of one has no end of its own to hand on.
-void VerifyMovesTakeWholeLocals(const Block& block, const auto& describe) {
+// A move hands a local's value on together with the value's end, so what it
+// moves is the whole value a local holds: a part of one has no end of its own
+// to hand on.
+void VerifyMovesTakeWholeLocals(
+    const TypePool& types, const Block& block, const auto& describe) {
   for (const ExprId id : block.exprs.Ids()) {
     const auto* move = std::get_if<MoveExpr>(&block.exprs.Get(id).data);
     // A move of what names no place is refused where a place is asked for.
     if (move == nullptr || !IsPlace(block.exprs.Get(move->operand).data) ||
-        ReferencedLocal(block.exprs.Get(move->operand).data).has_value()) {
+        WholeValueAt(types, block, move->operand).has_value()) {
       continue;
     }
     throw InternalError(
@@ -3570,7 +3578,7 @@ void VerifyMovesTakeWholeLocals(const Block& block, const auto& describe) {
             describe(), id.value));
   }
   for (const Block& child : block.child_scopes) {
-    VerifyMovesTakeWholeLocals(child, describe);
+    VerifyMovesTakeWholeLocals(types, child, describe);
   }
 }
 
@@ -3668,8 +3676,8 @@ void VerifyAcrossTheBody(
   VerifyNoRunEvaluatesTwice(unit, *code.body, {}, describe);
   VerifyYieldsOutliveTheirBlocks(unit, *code.body, describe);
   VerifyMovesRunOnce(
-      *code.body, std::set<LocalId>(code.params.begin(), code.params.end()),
-      describe);
+      unit.types, *code.body,
+      std::set<LocalId>(code.params.begin(), code.params.end()), describe);
   UseCollector collect(unit.types, code);
   VerifyNothingFollowsAMove(collect, *code.body, 0, std::nullopt, describe);
 }
@@ -3721,7 +3729,7 @@ void VerifyEachNode(
   }
   VerifyCleanupsLeaveOnlyAtTheirEnd(*code.body, describe);
   VerifyPlacesAreRead(unit, *code.body, {}, describe);
-  VerifyMovesTakeWholeLocals(*code.body, describe);
+  VerifyMovesTakeWholeLocals(unit.types, *code.body, describe);
   if (!code.can_unwind) {
     VerifyCannotUnwind(unit, *code.body, describe);
   }
@@ -4049,8 +4057,11 @@ class HandedClosures {
       }
       return {};
     }
-    if (const std::optional<LocalId> local = ReferencedLocal(data)) {
-      const auto init = inits_.find(std::pair{&code, *local});
+    // A local's whole value, in the local or in its box, is what the local was
+    // made from.
+    if (const std::optional<WholeValue> whole =
+            WholeValueAt(unit_->types, block, id)) {
+      const auto init = inits_.find(std::pair{&code, whole->local});
       if (init != inits_.end()) {
         return Handed(code, *init->second.first, init->second.second);
       }

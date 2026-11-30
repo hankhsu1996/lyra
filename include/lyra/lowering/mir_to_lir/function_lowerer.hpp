@@ -171,6 +171,11 @@ class FunctionLowerer {
   // went to whoever holds it now, or the storage it was to give back holds
   // what it was allocated for.
   void PassEndAt(std::size_t index);
+  // The slot whose end the scope at `index` owes holds a box whose contents
+  // went to whoever holds them now, so from here on the scope owes only the
+  // box's storage back, as rustc's drop of a `Box` whose contents were moved
+  // out deallocates it and ends nothing.
+  void OweOnlyStorageAt(std::size_t index);
   // `value` as what an assignment puts where it goes, as rustc's
   // `consume_by_copy_or_move`: one this body owes an end for is moved, and any
   // other is copied, so what is put there is a value of its own.
@@ -182,11 +187,10 @@ class FunctionLowerer {
   // that end, and nothing otherwise.
   [[nodiscard]] auto OwedEndAt(const lir::Operand& value) const
       -> std::optional<std::size_t>;
-  // The scope owing the end of the value held by the local that `place`, a
-  // node of `block`, names, where the local's frame slot holds a value whose
-  // end is still owed, and nothing otherwise.
-  [[nodiscard]] auto OwedEndOfLocal(const mir::Block& block, mir::ExprId place)
-      const -> std::optional<std::size_t>;
+  // The scope owing the end of the value `local`'s frame slot holds, where
+  // that end is still owed, and nothing otherwise.
+  [[nodiscard]] auto OwedEndOfLocal(mir::LocalId local) const
+      -> std::optional<std::size_t>;
   // Whether a value of `type` is owed an end by whatever holds it: ending it
   // does something. One whose end does nothing is only its bytes, which a move
   // copies and the frame ends, so nothing holding it owes or hands on an end,

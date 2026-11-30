@@ -487,16 +487,19 @@ what the construct means.
   names the same object, a queue's holds elements of its own. A move hands the place's value on with
   its ownership, so the place owns nothing after it, keeps no object in use, and is ended with
   nothing to release; it is the last use of a whole local on every way that reaches the local's end.
-  A borrow lends without owning, and a value it holds lives for the evaluation that made it. A local
-  is owned by the block declaring it and ends on every way out of that block. What the lowering
-  makes to carry one evaluation out -- a full-expression, a condition each time it is tested, an
-  operand before a suspension -- is a step of that evaluation, and ends when the evaluation
-  completes, as a C++ full-expression's temporaries do; what is wanted afterwards is owned by where
-  it went, a variable, a callee, or a deferred effect's closure. A closure the runtime keeps past
-  the frame that made it -- a deferred effect, a started body -- refers, without owning, only to
-  storage that lives for the whole run, and the unit's verification refuses any other where a build
-  asks for every check. Every copy, transfer and end follows from these by one rule, which the
-  lowering to LIR and the C++ target both apply ([lifetime.md](lifetime.md) owns when each ends).
+  A value a local holds in a box is that local's whole value, so a move takes it out of the box, and
+  the box is then ended by giving back its storage alone, as rustc moves out of a `Box` and its drop
+  then only deallocates. A borrow lends without owning, and a value it holds lives for the
+  evaluation that made it. A local is owned by the block declaring it and ends on every way out of
+  that block. What the lowering makes to carry one evaluation out -- a full-expression, a condition
+  each time it is tested, an operand before a suspension -- is a step of that evaluation, and ends
+  when the evaluation completes, as a C++ full-expression's temporaries do; what is wanted
+  afterwards is owned by where it went, a variable, a callee, or a deferred effect's closure. A
+  closure the runtime keeps past the frame that made it -- a deferred effect, a started body --
+  refers, without owning, only to storage that lives for the whole run, and the unit's verification
+  refuses any other where a build asks for every check. Every copy, transfer and end follows from
+  these by one rule, which the lowering to LIR and the C++ target both apply
+  ([lifetime.md](lifetime.md) owns when each ends).
 
 ### Linkage and constants
 

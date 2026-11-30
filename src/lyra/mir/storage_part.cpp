@@ -78,6 +78,23 @@ auto Wider(PlaceKind a, PlaceKind b) -> PlaceKind {
   return std::max(a, b);
 }
 
+// Whether a value of `type` is a uniquely owning pointer, whose pointee nothing
+// reaches but through it.
+auto IsBox(const TypePool& types, TypeId type) -> bool {
+  const auto* pointer = types.Get(type).As<PointerType>();
+  if (pointer == nullptr) {
+    return false;
+  }
+  switch (pointer->ownership) {
+    case PointerOwnership::kUnique:
+      return true;
+    case PointerOwnership::kShared:
+    case PointerOwnership::kBorrowed:
+      return false;
+  }
+  throw InternalError("mir: a pointer owns its pointee in no known way");
+}
+
 // The kind of a part of a value of `aggregate`: a tagged union's member has no
 // address of its own, and any other part -- an untagged union's one part being
 // its storage -- is ordinary (LRM 7.3).
@@ -227,16 +244,8 @@ auto BaseOfPlace(const TypePool& types, const Block& block, ExprId place)
   }
   if (const auto* deref = std::get_if<DerefExpr>(&data)) {
     const Expr& pointer = block.exprs.Get(deref->pointer);
-    const auto* box = types.Get(pointer.type).As<PointerType>();
-    if (box == nullptr) {
+    if (!IsBox(types, pointer.type)) {
       return std::nullopt;
-    }
-    switch (box->ownership) {
-      case PointerOwnership::kUnique:
-        break;
-      case PointerOwnership::kShared:
-      case PointerOwnership::kBorrowed:
-        return std::nullopt;
     }
     // The box opened where it lies, or read out of where it lies.
     const auto* read = std::get_if<CopyExpr>(&pointer.data);
@@ -252,6 +261,24 @@ auto BaseOfPlace(const TypePool& types, const Block& block, ExprId place)
     }
   }
   return std::nullopt;
+}
+
+auto WholeValueAt(const TypePool& types, const Block& block, ExprId place)
+    -> std::optional<WholeValue> {
+  const ExprData& data = block.exprs.Get(place).data;
+  if (const std::optional<LocalId> local = ReferencedLocal(data)) {
+    return WholeValue{.local = *local, .held_in = HeldIn::kTheLocal};
+  }
+  const auto* deref = std::get_if<DerefExpr>(&data);
+  if (deref == nullptr) {
+    return std::nullopt;
+  }
+  const Expr& owner = block.exprs.Get(deref->pointer);
+  const std::optional<LocalId> local = ReferencedLocal(owner.data);
+  if (!local.has_value() || !IsBox(types, owner.type)) {
+    return std::nullopt;
+  }
+  return WholeValue{.local = *local, .held_in = HeldIn::kItsBox};
 }
 
 auto NamesAConstant(const ExprData& data) -> bool {

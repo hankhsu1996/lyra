@@ -47,10 +47,11 @@ struct StorageDead {
 struct EndVariable {
   lir::VariablePosition position;
 };
-// Storage a new-expression allocated, while what it is to hold is still being
-// initialized there: a way out gives the storage back and ends nothing, since
-// nothing whole lies in it yet, as clang's new-expression calls
-// `operator delete` when a constructor throws.
+// Storage of dynamic duration holding nothing whole, which is given back and
+// ends nothing: what a new-expression allocated, while what it is to hold is
+// still being initialized there, as clang's new-expression calls
+// `operator delete` when a constructor throws; or that of a box whose value was
+// moved out, as rustc's drop of a `Box` whose contents moved only deallocates.
 struct ReleaseStorage {
   lir::Operand storage;
 };
