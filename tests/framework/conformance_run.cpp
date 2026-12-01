@@ -18,7 +18,6 @@
 #include <vector>
 #include <yaml-cpp/yaml.h>
 
-#include "cli_fixture.hpp"
 #include "conformance/adapters/lyra/reader.hpp"
 #include "conformance/framework/case.hpp"
 #include "conformance/framework/execution.hpp"
@@ -150,11 +149,14 @@ class AgainstGeneratedHeader final : public conformance::framework::Reader {
 
 auto FindConformancePath(std::string_view name)
     -> std::optional<ConformancePath> {
-  if (name == "cpp") {
-    return ConformancePath{.name = "cpp", .selector = {}};
-  }
-  if (name == "llvm") {
-    return ConformancePath{.name = "llvm", .selector = {"--backend", "llvm"}};
+  // A path is the backend of the same name, asked for by that name, so no path
+  // is selected by whichever backend a command naming none would build on.
+  for (const std::string_view path : {"cpp", "llvm"}) {
+    if (name == path) {
+      return ConformancePath{
+          .name = std::string(path),
+          .selector = {"--backend", std::string(path)}};
+    }
   }
   return std::nullopt;
 }

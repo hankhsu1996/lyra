@@ -716,7 +716,8 @@ void RegisterCliOptions(slang::CommandLine& cmd, CliOptions& opts) {
       "<path>", slang::CommandLineFlags::FilePath);
   cmd.add(
       "--backend", opts.backend,
-      "which backend turns the design into a program", "cpp|llvm");
+      "which backend turns the design into a program; llvm when not given",
+      "cpp|llvm");
   cmd.add(
       "--dpi-link", opts.dpi_link,
       "foreign code a DPI-C import is defined in: a C or C++ source, which is "

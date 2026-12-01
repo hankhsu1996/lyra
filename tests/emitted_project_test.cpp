@@ -30,7 +30,6 @@
 #include "conformance/framework/process.hpp"
 #include "conformance/framework/process_matchers.hpp"
 #include "lyra/driver/subprocess.hpp"
-#include "lyra/ports/port.hpp"
 #include "tests/framework/cli_fixture.hpp"
 
 namespace {
@@ -546,8 +545,10 @@ TEST(LyraEmittedProject, BuildsEvenWhenThePrecompiledHeaderIsRefused) {
   const auto program = *tmp_or / "program";
   const auto build = [&](const std::filesystem::path& design) {
     return std::vector<std::string>{
-        "build",          "--top",       "Test",         "-o",
-        program.string(), "--cache-dir", store.string(), design.string()};
+        "build",          "--backend",   "cpp",
+        "--top",          "Test",        "-o",
+        program.string(), "--cache-dir", store.string(),
+        design.string()};
   };
   const auto prepared = RunChildProcess(lyra, build(src));
   ASSERT_THAT(prepared, ExitedWithCode(0)) << prepared.stderr_text;
@@ -600,6 +601,8 @@ TEST(LyraEmittedProject, TakesTheWidthItIsGiven) {
   const auto built_program = *tmp_or / "built";
   const std::vector<std::string> build = {
       "build",
+      "--backend",
+      "cpp",
       "--top",
       "Test",
       "-j",

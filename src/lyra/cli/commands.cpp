@@ -771,7 +771,7 @@ auto RecipeFor(
     case Backend::kLlvm:
       return LlvmProgramRecipe(ctx, host, runtime, scratch, actions);
   }
-  throw InternalError("the request names no backend");
+  std::unreachable();
 }
 
 // Places the design's program at `destination`: a copy of the output of the

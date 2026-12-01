@@ -735,9 +735,9 @@ cc_test(
     ],
 )
 
-# The command a reader types builds on the default backend, so each example is
-# an emitted C++ project built and run by whichever host compiler the executing
-# machine has. It is one build per shipped example, seconds each, so it gates.
+# The command a reader types names no backend, so each example is built as a
+# reader's would be and linked by whichever host compiler the executing machine
+# has. It is one build per shipped example, seconds each, so it gates.
 cc_test(
     name = "examples_tests",
     size = "medium",
@@ -755,8 +755,9 @@ cc_test(
 
 # Each design is compiled at one size and at twice that, on both backends, and
 # what each run left is held to the design's size, so the cost is two compiles
-# per design on each backend and is spread over shards. The execution backend links a program
-# with the host C++ compiler, whichever one the executing machine has.
+# per design on each backend and is spread over shards. The execution backend
+# links a program with the host C++ compiler, whichever one the executing
+# machine has.
 cc_test(
     name = "growth_tests",
     size = "medium",

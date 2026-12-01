@@ -7240,6 +7240,43 @@ TEST(LyraBuild, ARunReportsWhereItsCostWent) {
   }
 }
 
+// A build that names no backend is a build on the LLVM backend: every unit
+// leaves an object behind, and none of it is C++ text for a host compiler.
+TEST(LyraBuild, ABuildNamingNoBackendIsOnTheLlvmBackend) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const auto src = *tmp_or / "test.sv";
+  WriteTrivialSource(src);
+  const auto stats_path = *tmp_or / "stats.json";
+
+  const std::vector<std::string> args = {
+      "build",
+      "--top",
+      "Test",
+      "-o",
+      (*tmp_or / "program").string(),
+      "--cache-dir",
+      (*tmp_or / "cache").string(),
+      "--stats-file",
+      stats_path.string(),
+      src.string()};
+  const auto built = RunChildProcess(lyra, args);
+  ASSERT_THAT(built, ExitedWithCode(0))
+      << built.stdout_text << built.stderr_text;
+
+  const nlohmann::json stats = ReadJson(stats_path);
+  ASSERT_FALSE(stats.is_discarded());
+  ASSERT_FALSE(stats.at("bodies").empty());
+  for (const nlohmann::json& unit : stats.at("bodies")) {
+    EXPECT_FALSE(unit.at("artifacts").empty()) << unit.at("name");
+    for (const nlohmann::json& artifact : unit.at("artifacts")) {
+      EXPECT_EQ(artifact.at("kind"), "object") << unit.at("name");
+    }
+  }
+}
+
 // What each unit wrote, on the backend that writes source: every file named
 // for the unit, at the size it has on disk, so a unit writing more files than
 // it has classes is read off one run.
