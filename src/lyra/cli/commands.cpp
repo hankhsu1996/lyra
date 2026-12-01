@@ -105,24 +105,29 @@ auto ResolveCompiler(const CommandContext& ctx)
   return std::nullopt;
 }
 
-// What the host compiler checks what it compiles for. On the C++ backend it
-// compiles the design and the runtime, so the program's sanitizer is its own;
-// the execution backend instruments the design's code itself and links the
-// sanitizer's runtime of its own release, which the host's would not pair with.
-auto HostSanitizer(const CommandContext& ctx) -> support::Sanitizer {
-  switch (ctx.args->backend) {
+// What the host compiler checks the code it compiles for, where `backend`
+// compiles the design. On the C++ backend it compiles the design and the
+// runtime, so the sanitizer `asked` for is its own; the execution backend
+// instruments the design's code itself and links the sanitizer's runtime of its
+// own release, which the host's would not pair with.
+auto HostSanitizer(Backend backend, support::Sanitizer asked)
+    -> support::Sanitizer {
+  switch (backend) {
     case Backend::kCpp:
-      return ctx.args->sanitizer;
+      return asked;
     case Backend::kLlvm:
       return support::Sanitizer::kNone;
   }
   std::unreachable();
 }
 
-// Resolved here rather than up front because `dump` must keep working on a
-// machine with no C++ compiler installed: a missing compiler is fatal only to
-// the commands that would invoke one.
-auto ResolveHostBuild(const CommandContext& ctx)
+// What the host compiler does for a build whose design `backend` compiles. The
+// caller says which backend, since `emit cpp` has no choice of one and `build`
+// and `run` take the one the request named or the default. Resolved here
+// rather than up front because `dump` must keep working on a machine with no
+// C++ compiler installed: a missing compiler is fatal only to the commands that
+// would invoke one.
+auto ResolveHostBuild(const CommandContext& ctx, Backend backend)
     -> std::optional<driver::HostBuild> {
   auto cxx = ResolveCompiler(ctx);
   if (!cxx) {
@@ -133,7 +138,7 @@ auto ResolveHostBuild(const CommandContext& ctx)
       .pch = ctx.args->pch,
       .optimization = ctx.args->optimization,
       .link_time = ctx.args->link_time,
-      .sanitizer = HostSanitizer(ctx),
+      .sanitizer = HostSanitizer(backend, ctx.args->sanitizer),
       .compile_width = ctx.args->compile_width};
 }
 
@@ -323,7 +328,7 @@ auto RunDumpLlvm(const CommandContext& ctx) -> int {
 // the project's own build recipe, which is why a command that never builds
 // anything still has to name one.
 auto RunEmitCpp(const CommandContext& ctx) -> int {
-  auto host = ResolveHostBuild(ctx);
+  auto host = ResolveHostBuild(ctx, Backend::kCpp);
   if (!host) {
     return 1;
   }
@@ -761,11 +766,11 @@ auto LlvmProgramRecipe(
 }
 
 auto RecipeFor(
-    const CommandContext& ctx, const driver::HostBuild& host,
+    const CommandContext& ctx, Backend backend, const driver::HostBuild& host,
     const driver::RuntimeLocation& runtime,
     const std::filesystem::path& scratch, driver::ActionCache& actions)
     -> std::optional<ProgramRecipe> {
-  switch (ctx.args->backend) {
+  switch (backend) {
     case Backend::kCpp:
       return CppProgramRecipe(ctx, host, runtime, scratch, actions);
     case Backend::kLlvm:
@@ -780,12 +785,13 @@ auto PlaceProgram(
     const CommandContext& ctx, const driver::RuntimeLocation& runtime,
     const std::filesystem::path& scratch,
     const std::filesystem::path& destination) -> bool {
-  auto host = ResolveHostBuild(ctx);
+  const Backend backend = ctx.args->backend;
+  auto host = ResolveHostBuild(ctx, backend);
   if (!host) {
     return false;
   }
   driver::ActionCache actions(ctx.args->store, scratch, !ctx.args->rebuild);
-  auto recipe = RecipeFor(ctx, *host, runtime, scratch, actions);
+  auto recipe = RecipeFor(ctx, backend, *host, runtime, scratch, actions);
   if (!recipe) {
     return false;
   }
