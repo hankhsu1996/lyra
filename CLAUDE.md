@@ -154,14 +154,16 @@ The gate asks two things more: that the whole graph still builds optimized, whic
 A test asserts only what one tree answers the same on every run -- a count, a value, a text -- and
 never a duration or a peak memory, which say as much about the machine running it as about the tree.
 
-Two targets are out of it, and they are one subject: whether an emitted C++ project still builds and
-runs. `cpp_tests` asks that over the whole corpus, once per case, and `emitted_project_tests` asks
-what such a project does once built. Both carry `nightly` and are reached by `--config=nightly`;
-`--config=full` is both sets. Run them whenever the change touches what the C++ backend emits or how
-an emitted project is built -- which is not the same as editing `backend/cpp`, since the renderer is
-a function of MIR and LIR node shapes. A filtered run names only the tests it ran, so reach for
-`--config=full` whenever a result has to stand as evidence. `docs/ci/README.md` holds the whole
-strategy: which moment answers which question, and what a change selects.
+The targets out of it are one subject: whether the C++ path still builds and runs. `cpp_tests` asks
+that over the whole corpus, once per case, `cli_cpp_tests` of what a run does on that path, and
+`emitted_project_tests` and the few beside it of what such a project does once built. Each carries
+`nightly` and is reached by `--config=nightly`; `--config=full` is both sets. A case of what a run
+does on every path is written once in `tests/cli_path_test.cpp`, which `cli_llvm_tests` holds in the
+gate. Run the nightly set whenever the change touches what the C++ backend emits or how an emitted
+project is built -- which is not the same as editing `backend/cpp`, since the renderer is a function
+of MIR and LIR node shapes. A filtered run names only the tests it ran, so reach for `--config=full`
+whenever a result has to stand as evidence. `docs/ci/README.md` holds the whole strategy: which
+moment answers which question, and what a change selects.
 
 One more target is in neither set and is run only by naming it: `external_design_tests` builds and
 runs code written elsewhere for other simulators -- the designs of RTLMeter, Verilator's benchmark

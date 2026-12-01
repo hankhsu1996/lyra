@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <filesystem>
 #include <nlohmann/json.hpp>
 #include <optional>
@@ -88,6 +89,37 @@ auto CompileForeignCodeInto(const std::filesystem::path& dir)
 auto PreparePort(
     const std::filesystem::path& store, const lyra::ports::PortIdentity& port)
     -> std::optional<std::string>;
+
+// Writes `text` as the whole of `path`, making the directories it lies in.
+auto WriteFile(const std::filesystem::path& path, std::string_view text)
+    -> void;
+
+// What `path` holds, byte for byte; nothing where there is no such file.
+auto ReadWholeFile(const std::filesystem::path& path) -> std::string;
+
+// Three libraries in a chain, `soc` on `prim` on `base`, written so that each
+// thing one library could leak into another is observable: `soc` and `prim`
+// each hold a cell `fifo`, a header `who.svh` and a define `FLAVOUR`, `soc`
+// is one compilation unit that defines a macro before `prim` is read, and only
+// `prim` declares that it uses `base`. `base` and `soc`'s design each call a
+// foreign function only their own source set supplies, compiled under macros
+// of its own, and `soc` and `base` each find a cell `found_cell` by searching a
+// directory of their own. Beside `soc`'s own declaration, `reach.toml` declares
+// a root naming a cell of `base`, which `soc` never declared it uses.
+auto WriteLibraryChain(const std::filesystem::path& root) -> void;
+
+// A project at `project` whose design names a header, a function of its
+// compilation unit, foreign code, a line directive and a library at `prim`
+// outside its directory, each saying where it was written.
+auto WriteProjectNamingItsFiles(
+    const std::filesystem::path& project, const std::filesystem::path& prim)
+    -> void;
+
+// How many entries a directory holds, none where there is no directory.
+auto CountEntries(const std::filesystem::path& dir) -> std::size_t;
+
+// How many actions a store holds a result of.
+auto KeptActions(const std::filesystem::path& store) -> std::size_t;
 
 // A file a run wrote about itself, parsed. A file that is absent or is not
 // JSON answers with a discarded value, so the caller reports it as the run

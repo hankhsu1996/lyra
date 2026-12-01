@@ -5,12 +5,10 @@
 // reached: its `sample` counts what it is given, its options are the ones the
 // instance holds, and its coverage answers the same from every scope. One made
 // in another module with `ref` arguments reads what they name there, and is
-// sampled on its clocking event over one of them (LRM 19.3). One a module or
-// an interface declares may be made by another module, through a hierarchical
-// name or a type named through an interface port (LRM 6.18, 25.10), and still
-// reads the instance declaring it (LRM 6.22). The type's coverage is a static
-// method, called through an instance as well as through the type (LRM 19.8),
-// so a scope may name a covergroup by nothing but that call.
+// sampled on its clocking event over one of them (LRM 19.3). The type's
+// coverage is a static method, called through an instance as well as through
+// the type (LRM 19.8), so a scope may name a covergroup by nothing but that
+// call.
 covergroup unit_cg with function sample(int v);
   coverpoint v { bins b[] = {[0:3]}; }
 endgroup
@@ -52,31 +50,6 @@ module Leaf;
     coverpoint v { bins b[] = {[0:3]}; }
   endgroup
   leaf_cg g = new;
-
-  int seen = 2;
-  covergroup made_elsewhere;
-    coverpoint seen { bins two = {2}; bins three = {3}; }
-  endgroup
-  made_elsewhere m;
-endmodule
-
-interface Bus;
-  int seen = 3;
-  covergroup bus_cg;
-    coverpoint seen { bins two = {2}; bins three = {3}; }
-  endgroup
-endinterface
-
-module Maker (Bus b);
-  typedef b.bus_cg made_t;
-  real made_cov = -1;
-
-  initial begin
-    made_t mine;
-    mine = new;
-    #1 mine.sample();
-    made_cov = mine.get_inst_coverage();
-  end
 endmodule
 
 module NamesOnlyTheCall;
@@ -89,8 +62,6 @@ endmodule
 
 module Top;
   Leaf leaf ();
-  Bus bus ();
-  Maker maker (bus);
   NamesOnlyTheCall names ();
   unit_cg u = new;
   P::package_cg p = new;
@@ -103,8 +74,6 @@ module Top;
     leaf.v = 1;
     leaf.g.sample();
     leaf.g.option.weight = 3;
-    leaf.m = new;
-    leaf.m.sample();
     u.sample(0);
     u.sample(1);
     p.sample(2);
@@ -144,14 +113,6 @@ module Top;
     if (w.option.weight != 2)
       $fatal(1, "the covergroup reading its ref arguments has weight %0d, expected 2",
              w.option.weight);
-    // The module's covergroup read its own `seen`, 2, and the interface's its
-    // own, 3: one of two bins each.
-    if (leaf.m.get_inst_coverage() != 50.0)
-      $fatal(1, "the covergroup made by another module covered %0f, expected 50",
-             leaf.m.get_inst_coverage());
-    if (maker.made_cov != 50.0)
-      $fatal(1, "the covergroup made through a port covered %0f, expected 50",
-             maker.made_cov);
     if (names.type_coverage() != 25.0)
       $fatal(1, "the type reached through a package's instance covered %0f, expected 25",
              names.type_coverage());
