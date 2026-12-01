@@ -6,7 +6,6 @@
 
 #include "lyra/base/component_index.hpp"
 #include "lyra/base/internal_error.hpp"
-#include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
@@ -23,7 +22,7 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
-#include "lyra/mir/type.hpp"
+#include "lyra/mir/type_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/system_subroutine.hpp"
 
@@ -89,19 +88,11 @@ auto LowerValuePlusargs(
 
   // A plusarg is converted at the variable's type, which decides how the value
   // the format names is fitted to it, where the library defines that type. An
-  // unpacked array of bytes takes text, which the store converts as an
-  // assignment does (LRM 5.9).
+  // unpacked array of bytes of any kind takes text, which the store converts as
+  // an assignment does (LRM 5.9).
   const hir::Expr& target_hir = hir_exprs.Get(operands[1]);
   const mir::TypeId target_type = unit_lowerer.TranslateType(target_hir.type);
-  const mir::Type& target = unit.types.Get(target_type);
-  if (target.IsLibrarySequence()) {
-    return diag::Fail(
-        target_hir.span, diag::DiagCode::kUnsupportedSubroutineArgument,
-        "a dynamic array or a queue as the variable of '$value$plusargs' is "
-        "not yet supported");
-  }
-  const mir::TypeId converted_type =
-      target.Is<mir::UnpackedArrayType>() ? unit.builtins.string : target_type;
+  const mir::TypeId converted_type = TypeReadInto(unit, target_type);
   mir::Direct callee{
       .target = support::BuiltinFn::kValuePlusargs,
       .type_arguments = {converted_type}};

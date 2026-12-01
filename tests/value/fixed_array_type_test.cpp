@@ -411,7 +411,7 @@ TEST(LaidOutValue, HoldsACopyInStorageOfItsOwn) {
   }
 }
 
-TEST(LaidOutValue, IsBuiltFromElementsTextAndBits) {
+TEST(LaidOutValue, IsBuiltFromElementsOfItsCount) {
   const FixedArrayType type(kArrayWitnesses, ElementTypeOf<Element>(), 4);
   const std::array<Element, 4> values{
       Element::FromInt(7), Element::FromInt(8), Element::FromInt(9),
@@ -431,27 +431,6 @@ TEST(LaidOutValue, IsBuiltFromElementsTextAndBits) {
         const LaidOutValue built = ArrayFromElements(type, too_few);
       },
       SimulationError);
-
-  // LRM 5.9: the text is left-justified and the elements past its end keep
-  // the element default.
-  const LaidOutValue from_string = ArrayFromString(type, String("AB"));
-  EXPECT_EQ(NumberAt(type, from_string.Bytes(), 0), 'A');
-  EXPECT_EQ(NumberAt(type, from_string.Bytes(), 1), 'B');
-  EXPECT_TRUE(
-      static_cast<const Element*>(type.GetUnchecked(from_string.Bytes(), 2))
-          ->HasUnknown());
-  EXPECT_TRUE(
-      static_cast<const Element*>(type.GetUnchecked(from_string.Bytes(), 3))
-          ->HasUnknown());
-
-  const LogicVector<16> literal = LogicVector<16>::FromInt(0x4142);
-  const LaidOutValue from_integral =
-      ArrayFromIntegral(type, literal.AsWords().View());
-  EXPECT_TRUE(from_integral.IsBitIdentical(from_string));
-
-  // Text longer than the array loses what does not fit.
-  const LaidOutValue truncated = ArrayFromString(type, String("ABCDEF"));
-  EXPECT_EQ(NumberAt(type, truncated.Bytes(), 3), 'D');
 }
 
 TEST(LaidOutValue, AnAssignmentKeepsEveryElementWhereItLies) {

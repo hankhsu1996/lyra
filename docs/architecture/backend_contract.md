@@ -533,9 +533,14 @@ builds the text -- a container's by a loop over its elements -- and a print carr
 callable returns, so the library's formatter renders leaves only and an aggregate never reaches it.
 The C++ host compiler could walk an aggregate and the execution backend's library cannot, so a
 mechanism for either alone would be a primitive for one backend (invariant 7); stating the rendering
-where the SystemVerilog type is still in hand needs neither. A format string the program computes
-reaches no directive until it is parsed, so each operand carries every reading its type has, and an
-aggregate, which has only its text, refuses by name a directive asking for another.
+where the SystemVerilog type is still in hand needs neither. An unpacked array of bytes of any kind
+has a second reading beside its pattern, its characters (LRM 21.2.1.1, 21.2.1.7): MIR states it as
+the array's stream and one call of the library's answering the text the string conversion gives
+those bytes, as it gives a packed value holding them, so the array prints under `%s`, and with no
+format at all, through the same rule an integral does, and no formatter walks it. A format string
+the program computes reaches no directive until it is parsed, so each operand carries every reading
+its type has: an aggregate, which has only its text, refuses by name a directive asking for another,
+and an array of bytes carries its characters and its pattern and refuses the rest.
 
 The leaves the library renders are rendered by one formatter per value type, reached through one
 operand of erased type, as `std::format` reaches a `formatter<T>` through a `basic_format_arg`: a

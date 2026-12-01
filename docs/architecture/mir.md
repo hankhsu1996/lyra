@@ -1202,6 +1202,16 @@ outermost first: a dynamically sized dimension samples its count once on entry t
 jagged array needs no case of its own, an associative dimension walks by key, and the outermost loop
 carries the label a `break` in the body names (LRM 12.7.3, 12.8).
 
+Text and an unpacked array of bytes of any kind stand for each other through the array's bit stream,
+which is its characters in order (LRM 6.24.3): text assigned to one -- a string's characters, or an
+integral value's bytes, zero-filled on its left to whole bytes (LRM 6.16) -- is that run read back
+into the array, which a fixed-size array first fits to the bits it holds, its first characters kept
+and zero bits after them (LRM 5.9), and which a dynamic array or a queue takes whole (LRM 7.6); and
+the array read as text is its stream handed to the library's entry for the reading asked -- a
+string, which holds no zero character (LRM 6.16), every character for a scan (LRM 21.3.4.3), or the
+text the string conversion prints (LRM 21.2.1.7). So no conversion between text and an array of
+bytes walks the array outside the bodies its type already has.
+
 ### Writes, literals and selects
 
 A write yields nothing, as an assignment does in Rust's MIR: what an assignment yields where the

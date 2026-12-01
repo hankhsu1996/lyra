@@ -282,10 +282,10 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .takes_the_location = false,
           .operands = {kMachine, kMachine},
           .answer_told = AnswerTold::kIntegralExtent};
-    case BuiltinFn::kBitVecPaddedTo:
+    case BuiltinFn::kBitVecResized:
       return {
-          .name = "bitvec_padded_to",
-          .declaration = Method{"PaddedTo"},
+          .name = "bitvec_resized",
+          .declaration = Method{"Resized"},
           .takes_the_location = false,
           .can_unwind = false,
           .operands = {kMachine, kMachine}};
@@ -1344,6 +1344,16 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = StaticFactory{"Patterned"},
           .takes_the_location = false,
           .operands = {kNumber}};
+    case BuiltinFn::kCharactersFormatArgMake:
+      return {
+          .name = "characters_format_arg_make",
+          .declaration = StaticFactory{"Characters"},
+          .takes_the_location = false};
+    case BuiltinFn::kStringConversionText:
+      return {
+          .name = "string_conversion_text",
+          .declaration = ValueFunction("StringConversionText"),
+          .takes_the_location = false};
     case BuiltinFn::kTextPrintItemMake:
       return {
           .name = "text_print_item_make",
@@ -1415,6 +1425,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = ValueFunction("ScanString"),
           .operands = {kMachine, kMachine, kTyped},
           .answer_told = AnswerTold::kAnswerType};
+    case BuiltinFn::kStringOfCharacters:
+      return {
+          .name = "string_of_characters",
+          .declaration = StaticFactory{"OfCharacters"},
+          .takes_the_location = false};
     case BuiltinFn::kFileOpen:
       return {
           .name = "file_open",
@@ -3046,27 +3061,8 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = StaticFactory{"FromIntegral"},
           .takes_the_location = false,
           .operands = {kBits}};
-    case BuiltinFn::kFromByteArray:
-      return {
-          .name = "from_byte_array",
-          .declaration = StaticFactory{"FromByteArray"},
-          .takes_the_location = false,
-          .operands = {kTyped}};
     case BuiltinFn::kIntegralFromString:
       return IntegralEntry(IntegralOp::kFromText, ValueFunction("FromString"));
-    case BuiltinFn::kByteArrayFromString:
-      return {
-          .name = "byte_array_from_string",
-          .declaration = StaticFactory{"FromString"},
-          .takes_the_location = false,
-          .answer_told = AnswerTold::kBuiltArray};
-    case BuiltinFn::kByteArrayFromBits:
-      return {
-          .name = "byte_array_from_bits",
-          .declaration = StaticFactory{"FromIntegral"},
-          .takes_the_location = false,
-          .operands = {kBits},
-          .answer_told = AnswerTold::kBuiltArray};
     case BuiltinFn::kDynamicArrayFromArray:
       return {
           .name = "dynamic_array_from_array",

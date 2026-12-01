@@ -2,7 +2,9 @@
 // by the same conversion specifications $sscanf uses, and returns the number of
 // items it matched and assigned -- EOF when the input ends before any of them.
 // When a conversion stops on a conflicting input character, that character is
-// left unread in the stream, so the next read entry sees it (LRM 21.3.4.3).
+// left unread in the stream, so the next read entry sees it. A %s conversion
+// reads into a queue of bytes as into a string, one element per character (LRM
+// 21.3.4.3, 7.6).
 module Top;
   int fd;
 
@@ -10,6 +12,7 @@ module Top;
   int decimal;
   logic [15:0] hexadecimal;
   string word;
+  byte letters[$];
 
   int at_end;
   int untouched_by_end;
@@ -25,10 +28,11 @@ module Top;
 
   initial begin
     fd = $fopen("scan.txt", "w");
-    $fwrite(fd, "42 dead hello");
+    $fwrite(fd, "42 dead hello abc");
     $fclose(fd);
     fd = $fopen("scan.txt", "r");
-    across_codes = $fscanf(fd, "%d %h %s", decimal, hexadecimal, word);
+    across_codes =
+        $fscanf(fd, "%d %h %s %s", decimal, hexadecimal, word, letters);
     $fclose(fd);
 
     fd = $fopen("empty.txt", "w");
@@ -57,8 +61,8 @@ module Top;
   end
 
   final begin
-    if (across_codes !== 3)
-      $fatal(1, "three conversions from a file returned %0d, expected 3",
+    if (across_codes !== 4)
+      $fatal(1, "four conversions from a file returned %0d, expected 4",
              across_codes);
     if (decimal !== 42)
       $fatal(1, "the decimal value was %0d, expected 42", decimal);
@@ -66,6 +70,8 @@ module Top;
       $fatal(1, "the hexadecimal value was %h, expected dead", hexadecimal);
     if (word != "hello")
       $fatal(1, "the word was '%s', expected 'hello'", word);
+    if (letters.size() !== 3 || letters[0] !== "a" || letters[2] !== "c")
+      $fatal(1, "the queue of bytes held %p, expected a, b and c", letters);
 
     if (at_end !== -1)
       $fatal(1, "an empty file returned %0d, expected -1", at_end);

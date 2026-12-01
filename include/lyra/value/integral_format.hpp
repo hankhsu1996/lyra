@@ -13,6 +13,16 @@ namespace lyra::value {
 [[nodiscard]] auto FormatIntegral(
     const FormatSpec& spec, const ConstIntegralView& value) -> std::string;
 
+// LRM 21.2.1.7: the value's bytes render as ASCII characters, most significant
+// byte first, and leading zeros are never printed -- they are what a string
+// shorter than its integral leaves on the left (LRM 5.9). A zero byte after the
+// first character renders as a space, so the text keeps one column per byte
+// from there on. A byte with an x or z bit reads as zero, as a 2-state reading
+// of it does (LRM 6.11.2). An unpacked array of bytes reads the same way, as
+// the bytes of its stream.
+[[nodiscard]] auto FormatStringBody(const ConstIntegralView& value)
+    -> std::string;
+
 // %t (LRM 20.4.3): a count of the calling scope's time unit
 // (`spec.timeunit_power`) written in the design-wide display unit
 // (`tf.units_power`) with the `$timeformat` precision, suffix and field width.

@@ -217,19 +217,6 @@ auto FormatCharBody(const ConstIntegralView& value) -> std::string {
   return out;
 }
 
-// LRM 21.2.1.7: the value's bytes render as ASCII characters, most significant
-// byte first, and leading zeros are never printed -- they are what a string
-// shorter than its integral leaves on the left (LRM 5.9). A zero byte after the
-// first character renders as a space, so the text keeps one column per byte
-// from there on. A byte with an x or z bit reads as zero, as a 2-state reading
-// of it does (LRM 6.11.2).
-auto FormatStringBody(const ConstIntegralView& value) -> std::string {
-  std::string out = BytesOf(value);
-  out.erase(0, out.find_first_not_of('\0'));
-  std::ranges::replace(out, '\0', ' ');
-  return out;
-}
-
 // LRM 21.2.1.3: a decimal number with unknown or high-impedance bits is
 // written as one letter; one with none is what `write_number` writes.
 template <typename WriteNumber>
@@ -366,6 +353,13 @@ auto AutoWidthFor(FormatKind kind, const ConstIntegralView& value)
 }
 
 }  // namespace
+
+auto FormatStringBody(const ConstIntegralView& value) -> std::string {
+  std::string out = BytesOf(value);
+  out.erase(0, out.find_first_not_of('\0'));
+  std::ranges::replace(out, '\0', ' ');
+  return out;
+}
 
 auto FormatIntegralTime(
     const FormatSpec& spec, const ConstIntegralView& value,

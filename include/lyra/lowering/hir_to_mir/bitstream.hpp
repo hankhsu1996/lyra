@@ -85,6 +85,15 @@ void InsertIntoRun(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId stream_id,
     std::uint64_t block_bits) -> mir::ExprId;
 
+// The run of bits `run` read back as a value of `dst_type`, whose type fixes
+// how many bits it takes, `shape`: the run's first bits, zero bits following
+// them where the run is shorter -- a stream left-aligned in a target that wide
+// (LRM 11.4.14), or text left-justified in an array of bytes holding that many
+// (LRM 5.9).
+[[nodiscard]] auto BuildFromRunLeftAligned(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId run,
+    mir::StreamShape shape, mir::TypeId dst_type) -> mir::ExprId;
+
 // How many bits the run of bits `run` holds, as a machine count.
 [[nodiscard]] auto BuildRunLength(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId run)

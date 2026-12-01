@@ -643,11 +643,12 @@ byte-array one.
 Storing is the language's conversion from the value's kind to the variable's type, and for most
 pairs one exists: a number or a real into an integral variable or a real one (6.12.1), text into an
 integral variable, right-justified, as 21.6's own example stores `%s` into a `logic [8*32:1]`, and
-into an unpacked array of bytes, left-justified (5.9). Where no string remains, 21.6 stores "either
-a zero or an empty string value", which every variable has, whatever the format. For the rest no
-rule supplies a conversion: a real converts to no string and text to no real, and the language casts
-an integral value to a string only at a width (6.16), which a number read from text does not have,
-so its characters would be whatever width a tool chose. Lyra takes the stricter reading. Which
+into an unpacked array of bytes of any kind, left-justified (5.9), a dynamic array or a queue taking
+as many elements as the text has characters (7.6). Where no string remains, 21.6 stores "either a
+zero or an empty string value", which every variable has, whatever the format. For the rest no rule
+supplies a conversion: a real converts to no string and text to no real, and the language casts an
+integral value to a string only at a width (6.16), which a number read from text does not have, so
+its characters would be whatever width a tool chose. Lyra takes the stricter reading. Which
 conversion a call makes is the format's, which the program may compute, so such a pair is refused
 when a plusarg matches it, as an error where the call is written. A user string naming no
 conversion, or one 21.6 does not list ("the following are the only valid format strings"), is
@@ -851,6 +852,23 @@ outside wherever `i` is. A caller who wants the refusal asks for it by name, `-W
 `-Werror=range-oob` and `-Werror=range-width-oob`.
 
 ### Allowed, with a meaning the standard does not settle
+
+#### Text a `%s` conversion reads into an unpacked array of bytes of fixed size
+
+```systemverilog
+byte word [0:1];
+void'($sscanf("abcd", "%s", word));    // '{"a", "b"}
+```
+
+21.3.4.3 lets `%s` "read into a variable of integral, unpacked array of byte, or string data types",
+and says "If an argument is too small to hold the converted input, then, in general, the LSBs are
+transferred", which for an integral variable is what assigning the text does, right-justified (5.9).
+Of an unpacked array of bytes the clause does not say which end its least significant bits are, and
+5.9 left-justifies text in one, as 21.3.3 does for the variable `$swrite` writes, assigned "using
+the string literal assignment to variable rules". Lyra stores the text as an assignment of it would:
+its first character at the left bound, a shorter text leaving zero elements after it and a longer
+one losing its last characters. A dynamic array or a queue takes one element per character, which no
+reading disputes.
 
 #### `$inferred_disable` in a property declared in another scope
 
@@ -1462,6 +1480,8 @@ statement is, stopping at the first match.
 bit [8*4:1] s = "ab";              // 32'h0000_6162
 $display("[%s]", s);               // [ab]
 $display("[%s]", 16'h4100);        // [A ], the zero byte after a character
+byte b[0:3] = "ab";                // '{"a", "b", 0, 0}
+$display("[%s]", b);               // [ab  ]
 ```
 
 21.2.1.7 reads the argument as a sequence of 8-bit codes, "right-justified so that the rightmost bit
@@ -1474,6 +1494,14 @@ after the first nonzero one, so the text keeps one column per byte from its firs
 stops at no zero. A value whose every byte is zero prints nothing. Of a byte holding an unknown or
 high-impedance bit 21.2.1.3 says nothing under `%s`; it reads as the zero a 2-state reading of it
 gives (6.11.2), so where it leads it prints nothing too.
+
+An unpacked array of bytes of any kind reads under `%s`, and with no format at all (21.2.1.1), as
+its elements' codes "from left bound to right bound" (21.2.1.7), and of a zero element the clause
+says nothing either. Lyra prints it as a packed value holding the same codes prints, so the zero
+elements a shorter string literal leaves at its right print as spaces, and the text holds no NUL.
+The same array read as a string -- the format string of `$sformat` (21.3.3) -- holds none either, a
+string holding no zero character (6.16), while `$sscanf` reads every code of one as a character,
+which 21.3.4.3 reads as white space where it is a NUL.
 
 #### What `%p` prints for a container holding nothing, and where its spaces go
 

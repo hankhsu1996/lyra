@@ -114,6 +114,31 @@ auto ApplyFieldWidth(std::string body, const FormatSpec& spec) -> std::string {
   return std::string(pad, padding.fill) + std::move(body);
 }
 
+auto StringConversionText(const BitVec& run) -> String {
+  return String{FormatStringBody(run.View())};
+}
+
+auto FormatArg::Characters(const String& text, const String& pattern)
+    -> FormatArg {
+  FormatArg arg{
+      &text,
+      [](const FormatSpec& spec, const FormatArg& self,
+         const FormatContext& ctx) -> std::string {
+        // LRM 21.2.1.1 gives an unpacked array of bytes the string conversion
+        // and LRM 21.2.1.6 the assignment pattern, which `Format` answers
+        // before reaching here, and no clause gives it another.
+        if (spec.kind != FormatKind::kString) {
+          throw SimulationError(
+              "an unpacked array of bytes is printed only by the string or "
+              "the assignment pattern conversion");
+        }
+        return Formatter<String>::Format(
+            spec, *static_cast<const String*>(self.ptr), ctx);
+      }};
+  arg.pattern = &pattern;
+  return arg;
+}
+
 auto Format(const FormatSpec& spec, FormatArg arg, const FormatContext& ctx)
     -> std::string {
   // LRM 21.2.1.6 renders a value by facts its type declares, which the

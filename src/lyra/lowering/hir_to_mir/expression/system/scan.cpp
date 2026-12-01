@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -64,47 +65,46 @@ auto ScanCompletionComponents(
   return components;
 }
 
-// LRM 21.3.4.3 permits string, integral, or unpacked-array-of-byte as
-// the `$sscanf` source; the latter two are lifted to string here so the
-// parser only has to handle one shape.
+// LRM 21.3.4.3 permits string, integral, or an unpacked array of byte of any
+// kind as the `$sscanf` source; the latter two are lifted to string here so the
+// parser only has to handle one shape. An array reads as every character it
+// holds, a zero byte among them, whose meaning the scan decides.
 auto LiftStringSource(
     const UnitLowerer& unit_lowerer, WalkFrame frame, mir::TypeId source_type,
     mir::ExprId source_id) -> mir::ExprId {
-  const mir::Type& source = unit_lowerer.Unit().types.Get(source_type);
+  const mir::CompilationUnit& unit = unit_lowerer.Unit();
+  const mir::Type& source = unit.types.Get(source_type);
   if (source.IsDeclaredBy(support::LibraryDecl::kString)) return source_id;
-
-  if (source.Is<mir::UnpackedArrayType>()) {
-    const auto& ua = unit_lowerer.Unit()
-                         .types.Get(source_type)
-                         .Get<mir::UnpackedArrayType>();
-    const auto& elem = unit_lowerer.Unit().types.Get(ua.element_type);
-    if (!elem.IsIntegral() || elem.Integral().bit_width != 8U) {
-      throw InternalError(
-          "LiftStringSource: an unpacked-array $sscanf source reached "
-          "lowering whose element is not 8-bit integral");
-    }
-  } else if (!source.IsIntegral()) {
+  mir::Builder block = frame.Builder();
+  if (IsArrayOfBytes(unit, source_type)) {
+    return block.Add(
+        mir::MakeBuiltinCall(
+            unit, block.Body(), support::BuiltinFn::kStringOfCharacters,
+            std::nullopt, {CharactersOf(unit, block, source_id)},
+            unit.builtins.string));
+  }
+  if (!source.IsIntegral()) {
     throw InternalError(
         "LiftStringSource: a $sscanf source reached lowering that is not "
         "string, integral, or an unpacked array of byte");
   }
-
-  return frame.Builder().Add(BuildValueConversion(
-      unit_lowerer.Unit(), frame.Builder(), source_id,
-      unit_lowerer.Unit().builtins.string));
+  return block.Add(
+      BuildValueConversion(unit, block, source_id, unit.builtins.string));
 }
 
-// LRM 21.3.4.3 permits string or integral as the format argument; the
-// integral form is lifted to string.
+// LRM 21.3.4.3 permits string or integral as the format argument, and the
+// front end admits an unpacked array of bytes too, which reads as the format
+// string $sformat takes from one does (LRM 21.3.3); each form but a string is
+// lifted to string.
 auto LiftStringFormat(
     const UnitLowerer& unit_lowerer, WalkFrame frame, mir::TypeId format_type,
     mir::ExprId format_id) -> mir::ExprId {
   const auto& t = unit_lowerer.Unit().types.Get(format_type);
   if (t.IsDeclaredBy(support::LibraryDecl::kString)) return format_id;
-  if (!t.IsIntegral()) {
+  if (!t.IsIntegral() && !IsArrayOfBytes(unit_lowerer.Unit(), format_type)) {
     throw InternalError(
-        "LiftStringFormat: a scan format reached lowering that is not string "
-        "or integral");
+        "LiftStringFormat: a scan format reached lowering that is not string, "
+        "integral, or an unpacked array of byte");
   }
   return frame.Builder().Add(BuildValueConversion(
       unit_lowerer.Unit(), frame.Builder(), format_id,
@@ -136,10 +136,11 @@ auto ValidateTargetType(
   const auto& target = unit.types.Get(mir_type);
   if (target.IsDeclaredBy(support::LibraryDecl::kString)) return {};
   if (target.IsIntegral()) return {};
+  if (IsArrayOfBytes(unit, mir_type)) return {};
   return diag::Fail(
       span, diag::DiagCode::kUnsupportedSubroutineArgument,
-      "a '{}' output argument other than an integral or string variable is "
-      "not yet supported",
+      "a '{}' output argument other than an integral variable, a string "
+      "variable or an unpacked array of bytes is not yet supported",
       source_kind == support::ScanSourceKind::kFile ? "$fscanf" : "$sscanf");
 }
 
@@ -165,14 +166,20 @@ auto LowerScanSystemSubroutineCall(
   const mir::TypeId bit_t = unit.builtins.bit1;
   const bool is_file = info.source == support::ScanSourceKind::kFile;
 
+  // Each conversion parses into the type its output is read at, and the store
+  // converts that to the output's own: an unpacked array of bytes takes the
+  // text a %s reads, as an assignment of it would (LRM 5.9).
+  std::vector<mir::TypeId> output_types;
   std::vector<mir::TypeId> target_types;
+  output_types.reserve(operands.size() - 2);
   target_types.reserve(operands.size() - 2);
   for (std::size_t i = 2; i < operands.size(); ++i) {
     const auto& hir_arg = hir_proc.exprs.Get(operands[i]);
     const mir::TypeId mir_type = unit_lowerer.TranslateType(hir_arg.type);
     auto valid_or = ValidateTargetType(unit, mir_type, info.source, span);
     if (!valid_or) return std::unexpected(std::move(valid_or.error()));
-    target_types.push_back(mir_type);
+    output_types.push_back(mir_type);
+    target_types.push_back(TypeReadInto(unit, mir_type));
   }
 
   // LRM 21.3.4.3 returns a matched-conversion count and writes the parsed
@@ -330,9 +337,12 @@ auto LowerScanSystemSubroutineCall(
     auto lvalue_or =
         LowerLvalue(process, hir_proc.exprs.Get(operands[k + 2]), then_frame);
     if (!lvalue_or) return std::unexpected(std::move(lvalue_or.error()));
-    const mir::ExprId parsed_id = ProjectCompletionComponent(
-        then_frame.Builder(), completion, payload_type, ScanParsedValue(k),
-        target_types[k]);
+    const mir::ExprId parsed_id = ConvertToType(
+        unit, then_frame.Builder(),
+        ProjectCompletionComponent(
+            then_frame.Builder(), completion, payload_type, ScanParsedValue(k),
+            target_types[k]),
+        output_types[k]);
     auto stored =
         AppendStores(process.Owner(), then_frame, *lvalue_or, parsed_id);
     if (!stored) return std::unexpected(std::move(stored.error()));

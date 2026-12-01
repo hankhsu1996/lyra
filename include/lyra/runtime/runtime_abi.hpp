@@ -1539,10 +1539,6 @@ void lyra_rt_assert(bool holds, const char* message, const void* location);
 auto lyra_rt_string_from_bits(
     const void* bits, std::int64_t bits_width, bool bits_are_four_state,
     void* out) -> void*;
-// LRM 21.3.4.3: an unpacked array of byte read as text, in element order. The
-// array crosses as its elements with its type beside them.
-auto lyra_rt_string_from_byte_array(
-    const void* bytes, const void* bytes_type, void* out) -> void*;
 // The C string a `string` crosses the DPI-C boundary as (LRM 35.5.6). It points
 // into the SV value, which outlives the call, so the foreign side may read it
 // for the call's duration.
@@ -1591,6 +1587,9 @@ auto lyra_rt_string_scan_string(
     const void* input, const void* format, const void* prototypes,
     const void* prototypes_type, const void* location, const void* answer_type,
     void* out) -> void*;
+// The text `$sscanf` reads an unpacked array of bytes as: the characters of the
+// array's stream `run`, a zero byte included.
+auto lyra_rt_string_of_characters(const void* run, void* out) -> void*;
 
 auto lyra_rt_string_add(const void* lhs, const void* rhs, void* out) -> void*;
 auto lyra_rt_string_concat(void* parts, std::uint64_t parts_count, void* out)
@@ -1811,11 +1810,6 @@ auto lyra_rt_laidout_from_elements(
     -> void*;
 auto lyra_rt_laidout_size(const void* array, const void* array_type, void* out)
     -> void*;
-// LRM 5.9: a string literal's bytes assigned to an unpacked array of bytes,
-// left-justified; `answer_type` is the array's own.
-auto lyra_rt_byte_array_from_bits(
-    const void* bits, std::int64_t bits_width, bool bits_are_four_state,
-    const void* answer_type, void* out) -> void*;
 
 // Nets and their drivers (LRM 6.5, 6.6). A net is storage of its own, like a
 // cell: one `net_initialize` entry per resolution fixes, once, the
@@ -2108,11 +2102,6 @@ void lyra_rt_memory_words_put_keyed(
     void* words, std::int64_t key, const void* word, const void* word_type);
 void lyra_rt_memory_words_commit(void* words, const void* location);
 
-// LRM 21.3.3 / 5.9: text conformed to an unpacked array of bytes,
-// left-justified; `answer_type` is the array's own.
-auto lyra_rt_byte_array_from_string(
-    const void* text, const void* answer_type, void* out) -> void*;
-
 // LRM 20.6.2 `$bits` over the domains whose value is a bit stream: how many
 // bits the value currently holds, which for an aggregate is its parts' streams
 // laid end to end.
@@ -2296,7 +2285,7 @@ auto lyra_rt_bitvec_extract_bits(
 auto lyra_rt_bitvec_load(
     const void* run, std::int64_t at, std::int64_t out_width,
     bool out_is_four_state, void* out) -> void*;
-auto lyra_rt_bitvec_padded_to(
+auto lyra_rt_bitvec_resized(
     const void* run, std::int64_t length, void* out) noexcept -> void*;
 
 // LRM 11.4.14.4 `with [...]`: the stream of `count` elements of an array from
@@ -2347,6 +2336,12 @@ auto lyra_rt_patterned_format_arg_make(
 // An operand that reads only as that text, there being no other conversion the
 // language defines for what it stands for.
 auto lyra_rt_rendered_format_arg_make(const void* pattern, void* out) -> void*;
+// An operand of characters, an unpacked array of bytes: the text the string
+// conversion gives it beside the text LRM 21.2.1.6 renders it as.
+auto lyra_rt_characters_format_arg_make(
+    const void* text, const void* pattern, void* out) -> void*;
+// LRM 21.2.1.7: the text the string conversion gives the bytes a run holds.
+auto lyra_rt_string_conversion_text(const void* run, void* out) -> void*;
 auto lyra_rt_unmanagedref_format_arg_make(const void* value, void* out)
     -> void*;
 auto lyra_rt_managedref_format_arg_make(const void* value, void* out) -> void*;

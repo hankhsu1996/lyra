@@ -1,12 +1,10 @@
 #pragma once
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>
 #include <span>
-#include <string_view>
 #include <utility>
 
 #include "lyra/base/internal_error.hpp"
@@ -19,8 +17,6 @@
 #include "lyra/value/value_witnesses_of.hpp"
 
 namespace lyra::value {
-
-class String;
 
 // The C++ class of a fixed-size unpacked array type (LRM 7.4.2): `N` elements
 // of the C++ type `T`, one after another, which is all an array is, and every
@@ -75,23 +71,6 @@ class UnpackedArray {
     for (std::size_t i = 0; i < N; ++i) {
       items_[i] = unit[i % unit.size()];
     }
-  }
-
-  // LRM 5.9 / 21.3.3: a string value assigned to an unpacked array of bytes is
-  // left-justified -- the first character lands at the array's left bound and
-  // runs toward the right bound, an element past the end of the text keeps the
-  // element type's default, and text beyond the array's last element is
-  // dropped. The clause admits this form for an array of bytes alone, so the
-  // element is integral.
-  [[nodiscard]] static auto FromString(const String& text) -> UnpackedArray;
-
-  // LRM 5.9: a string literal assigned to an unpacked array of bytes, under the
-  // same left justification. A literal is a packed bit-vector constant, not a
-  // string value, so its bytes arrive whole -- a NUL among them is a byte like
-  // any other, where building a string value would have removed it (LRM 6.16).
-  template <IntegralValue Bits>
-  [[nodiscard]] static auto FromIntegral(const Bits& bits) -> UnpackedArray {
-    return OfBytes(BytesOf(bits.AsWords().View()));
   }
 
   // An array whose element at ordinal `i` is a copy of what `element_at(i)`
@@ -255,18 +234,6 @@ class UnpackedArray {
   template <typename Fill>
   explicit UnpackedArray(WrittenBy<Fill> written) : UnpackedArray() {
     (*written.fill)(*this);
-  }
-
-  // Left-justifies a byte sequence: the first byte lands at the array's left
-  // bound and runs toward the right, an element past the end of the sequence
-  // keeps the element type's default, and bytes beyond the last element are
-  // dropped.
-  [[nodiscard]] static auto OfBytes(std::string_view bytes) -> UnpackedArray {
-    return Built([&](UnpackedArray& out) {
-      for (std::size_t i = 0; i < std::min(N, bytes.size()); ++i) {
-        out.items_[i] = T::FromInt(static_cast<unsigned char>(bytes[i]));
-      }
-    });
   }
 
   std::array<T, N> items_{};

@@ -13,6 +13,7 @@
 
 namespace lyra::value {
 
+class BitVec;
 class String;
 class UnmanagedRef;
 class ObjectRef;
@@ -168,6 +169,14 @@ struct FormatArg {
   // -- the same shape a handle already takes, whose one defined conversion is
   // the assignment pattern too.
   [[nodiscard]] static auto Rendered(const String& pattern) -> FormatArg;
+
+  // An operand of characters, an unpacked array of bytes, which reads as `text`
+  // under the string conversion (LRM 21.2.1.7) and as the text its type
+  // renders it as under the assignment pattern (LRM 21.2.1.6), every other
+  // conversion being one the language leaves undefined for it and this
+  // refuses.
+  [[nodiscard]] static auto Characters(
+      const String& text, const String& pattern) -> FormatArg;
 };
 
 // Build a FormatArg that borrows `value`, which must outlive every use of the
@@ -216,6 +225,12 @@ FormatArg::FormatArg(const RealValue<Host>& value)
 [[nodiscard]] auto Format(
     const FormatSpec& spec, FormatArg arg, const FormatContext& ctx)
     -> std::string;
+
+// LRM 21.2.1.7: the text the string conversion gives the bytes `run` holds, the
+// first most significant, as it gives a packed value holding them -- which is
+// how an unpacked array of bytes prints, its stream being its characters in
+// order.
+[[nodiscard]] auto StringConversionText(const BitVec& run) -> String;
 
 // An integral operand's text under `spec`, by code compiled once for every
 // integral type. `time_format` is read by `%t` alone.

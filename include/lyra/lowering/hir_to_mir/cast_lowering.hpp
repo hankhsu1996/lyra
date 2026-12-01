@@ -12,10 +12,11 @@ namespace lyra::lowering::hir_to_mir {
 // `CallExpr` to the matching runtime entry: an integral-to-integral or a
 // cross-precision real reshape is a conversion into the destination type; the
 // real-integral bridge reads the source out as a machine integer and lands it
-// in the destination type; an integral value's bytes and an unpacked byte
-// array lift to a string; an array is taken into an array of another type
-// element by element (LRM 7.6), each queue in it keeping what its own bound
-// admits (LRM 7.10.5); an operand whose representation already is the
+// in the destination type; an integral value's bytes and an unpacked array of
+// bytes lift to a string, and text lowers into an unpacked array of bytes, each
+// through the bits it makes (LRM 5.9); an array is taken into an array of
+// another type element by element (LRM 7.6), each queue in it keeping what its
+// own bound admits (LRM 7.10.5); an operand whose representation already is the
 // destination's is returned unchanged. The (source, destination) type pair
 // fully drives the choice; this helper is the one place that makes it, and a
 // pair the language defines no conversion for is an internal error.
@@ -75,6 +76,29 @@ namespace lyra::lowering::hir_to_mir {
 [[nodiscard]] auto OperandAtHandleType(
     const mir::CompilationUnit& unit, mir::Builder block,
     mir::ExprId operand_id, mir::TypeId compared_with) -> mir::ExprId;
+
+// Whether `type` is an unpacked array of bytes, of any kind but associative,
+// which stands for text wherever the language reads or writes one (LRM 5.9,
+// 21.2.1.7, 21.3.3, 21.3.4.3, 21.6): its elements eight two-state bits, signed
+// or not, which is every type equivalent to `byte` or `byte unsigned` (LRM
+// 6.22.2) and no enumeration. The front end admits text only for elements
+// written `byte`, and decides that wherever it checks; a format string the
+// program computes it cannot check, and reads every equivalent type alike.
+[[nodiscard]] auto IsArrayOfBytes(
+    const mir::CompilationUnit& unit, mir::TypeId type) -> bool;
+
+// The type text read into a variable of `variable` is converted at: a string
+// for an unpacked array of bytes, whose store then converts it as an
+// assignment does (LRM 5.9), and the variable's own type otherwise.
+[[nodiscard]] auto TypeReadInto(
+    const mir::CompilationUnit& unit, mir::TypeId variable) -> mir::TypeId;
+
+// The characters text `text` holds -- a string, or an unpacked array of bytes
+// of any kind -- as the run of bits its stream is, the first character most
+// significant (LRM 6.24.3).
+[[nodiscard]] auto CharactersOf(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId text)
+    -> mir::ExprId;
 
 // Reads a simulation value out as the widest machine integer -- the scalar a
 // runtime signature takes where it wants a count, an index, or a bit pattern

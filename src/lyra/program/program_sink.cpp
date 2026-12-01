@@ -709,7 +709,6 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_string_value_cell_load", &lyra_rt_string_value_cell_load);
   add("lyra_rt_assert", &lyra_rt_assert);
   add("lyra_rt_string_from_bits", &lyra_rt_string_from_bits);
-  add("lyra_rt_string_from_byte_array", &lyra_rt_string_from_byte_array);
   add("lyra_rt_string_count_bits", &lyra_rt_string_count_bits);
   add("lyra_rt_string_cstr", &lyra_rt_string_cstr);
   add("lyra_rt_string_len", &lyra_rt_string_len);
@@ -731,6 +730,7 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_string_bintoa", &lyra_rt_string_bintoa);
   add("lyra_rt_string_realtoa", &lyra_rt_string_realtoa);
   add("lyra_rt_string_scan_string", &lyra_rt_string_scan_string);
+  add("lyra_rt_string_of_characters", &lyra_rt_string_of_characters);
   add("lyra_rt_string_add", &lyra_rt_string_add);
   add("lyra_rt_replicate_string", &lyra_rt_replicate_string);
   add("lyra_rt_string_concat", &lyra_rt_string_concat);
@@ -753,6 +753,9 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_string_format_arg_make", &lyra_rt_string_format_arg_make);
   add("lyra_rt_patterned_format_arg_make", &lyra_rt_patterned_format_arg_make);
   add("lyra_rt_rendered_format_arg_make", &lyra_rt_rendered_format_arg_make);
+  add("lyra_rt_characters_format_arg_make",
+      &lyra_rt_characters_format_arg_make);
+  add("lyra_rt_string_conversion_text", &lyra_rt_string_conversion_text);
   add("lyra_rt_unmanagedref_format_arg_make",
       &lyra_rt_unmanagedref_format_arg_make);
   add("lyra_rt_managedref_format_arg_make",
@@ -1062,7 +1065,6 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_queue_unlink", &lyra_rt_queue_unlink);
   add("lyra_rt_queue_apply_order", &lyra_rt_queue_apply_order);
   add("lyra_rt_laidout_from_elements", &lyra_rt_laidout_from_elements);
-  add("lyra_rt_byte_array_from_string", &lyra_rt_byte_array_from_string);
   add("lyra_rt_assoc_construct", &lyra_rt_assoc_construct);
   add("lyra_rt_assoc_find", &lyra_rt_assoc_find);
   add("lyra_rt_assoc_prepare", &lyra_rt_assoc_prepare);
@@ -1205,7 +1207,6 @@ void BindValueEntries(const auto& add) {
       &lyra_rt_managedref_attach_whole_driver);
   add("lyra_rt_managedref_driver_get", &lyra_rt_managedref_driver_get);
   add("lyra_rt_managedref_driver_set", &lyra_rt_managedref_driver_set);
-  add("lyra_rt_byte_array_from_bits", &lyra_rt_byte_array_from_bits);
 }
 
 // The whole-value operations of each domain a structure's own functions apply
@@ -1281,7 +1282,7 @@ void BindMemberOperationEntries(const auto& add) {
   add("lyra_rt_bitvec_len", &lyra_rt_bitvec_len);
   add("lyra_rt_bitvec_extract_bits", &lyra_rt_bitvec_extract_bits);
   add("lyra_rt_bitvec_load", &lyra_rt_bitvec_load);
-  add("lyra_rt_bitvec_padded_to", &lyra_rt_bitvec_padded_to);
+  add("lyra_rt_bitvec_resized", &lyra_rt_bitvec_resized);
 }
 
 // What a declaration's storage publishes: building one member's storage where
