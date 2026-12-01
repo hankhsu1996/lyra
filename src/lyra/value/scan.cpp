@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <optional>
 #include <span>
 #include <string>
@@ -10,8 +11,11 @@
 #include <variant>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/overloaded.hpp"
 #include "lyra/base/simulation_error.hpp"
+#include "lyra/value/integral.hpp"
 #include "lyra/value/integral_words.hpp"
+#include "lyra/value/real.hpp"
 #include "lyra/value/string.hpp"
 
 namespace lyra::value {
@@ -63,23 +67,12 @@ void SkipSourceWhitespace(ScanInput& src) {
   return *slot;
 }
 
-// Per-spec parser convention: each returns `nullopt` on LRM-defined input
-// failure. The dispatcher builds the final value from the parsed result
-// plus the target's type metadata.
-
-struct DecimalResult {
-  enum class Form : std::uint8_t { kInt, kFillX, kFillZ };
-  Form form;
-  std::int64_t int_value = 0;
-};
-
 // LRM 21.3.4.3 Table 21-7 `%d`. Either a sign-prefixed decimal digit run
-// (with `_` separators) or a single x/X/z/Z/? that fills the entire dest.
-// `max_width == 0` means no limit; non-zero caps the digit / `_` chars
-// consumed (C-scanf convention: the sign does not count toward the width).
+// (with `_` separators) or a single x/X/z/Z/? standing for every bit.
+// `max_width == 0` means no limit; non-zero caps the characters taken, the
+// sign among them, as C's scanf counts a field (C17 7.21.6.2).
 [[nodiscard]] auto ReadDecimal(ScanInput& src, std::size_t max_width)
-    -> std::optional<DecimalResult> {
-  SkipSourceWhitespace(src);
+    -> std::optional<ScanField> {
   int ch = src.Peek();
   if (ch == kNoByte) return std::nullopt;
 
@@ -89,12 +82,12 @@ struct DecimalResult {
   if (ch == 'x' || ch == 'X') {
     if (!can_consume()) return std::nullopt;
     src.Consume();
-    return DecimalResult{.form = DecimalResult::Form::kFillX};
+    return FilledField(FourStateBit::kUnknown);
   }
   if (ch == 'z' || ch == 'Z' || ch == '?') {
     if (!can_consume()) return std::nullopt;
     src.Consume();
-    return DecimalResult{.form = DecimalResult::Form::kFillZ};
+    return FilledField(FourStateBit::kHighImpedance);
   }
 
   bool negative = false;
@@ -103,6 +96,7 @@ struct DecimalResult {
     negative = (ch == '-');
     had_sign = true;
     src.Consume();
+    ++consumed;
     ch = src.Peek();
   }
 
@@ -113,20 +107,24 @@ struct DecimalResult {
     return std::nullopt;
   }
 
-  std::int64_t acc = 0;
-  bool consumed_digit = false;
+  std::string run;
+  std::size_t digits = 0;
   while (ch != kNoByte && can_consume() && (IsDecDigit(ch) || ch == '_')) {
-    if (ch != '_') {
-      acc = (acc * 10) + (ch - '0');
-      consumed_digit = true;
-    }
+    run.push_back(static_cast<char>(ch));
+    digits += ch == '_' ? 0U : 1U;
     src.Consume();
     ++consumed;
     ch = src.Peek();
   }
-  if (!consumed_digit) return std::nullopt;
-  if (negative) acc = -acc;
-  return DecimalResult{.form = DecimalResult::Form::kInt, .int_value = acc};
+  // A width the sign used up leaves no digit, which is no number.
+  if (digits == 0) return std::nullopt;
+  WrittenWords number(
+      IntegralShape{
+          .width = DecimalWidth(digits),
+          .signedness = Signedness::kSigned,
+          .domain = StateDomain::kTwoState});
+  FromDecimalDigits(number.MutableView(), run, negative);
+  return number;
 }
 
 // LRM 21.3.4.3 Table 21-7 `%b`, `%o`, `%h` / `%x`: the run of characters that
@@ -134,10 +132,9 @@ struct DecimalResult {
 // `_` that separates digits. A run holding no digit at all is no value.
 [[nodiscard]] auto ReadDigits(
     ScanInput& src, std::size_t max_width, DigitRadix radix)
-    -> std::optional<std::string> {
-  SkipSourceWhitespace(src);
+    -> std::optional<ScanField> {
   std::string run;
-  bool consumed_digit = false;
+  std::size_t digits = 0;
   while (max_width == 0 || run.size() < max_width) {
     const int ch = src.Peek();
     if (ch == kNoByte) {
@@ -148,12 +145,18 @@ struct DecimalResult {
     if (!is_digit && c != '_') {
       break;
     }
-    consumed_digit = consumed_digit || is_digit;
+    digits += is_digit ? 1U : 0U;
     run.push_back(c);
     src.Consume();
   }
-  if (!consumed_digit) return std::nullopt;
-  return run;
+  if (digits == 0) return std::nullopt;
+  WrittenWords number(
+      IntegralShape{
+          .width = BitsPerDigit(radix) * digits,
+          .signedness = Signedness::kUnsigned,
+          .domain = StateDomain::kFourState});
+  FromDigits(number.MutableView(), radix, run);
+  return number;
 }
 
 // Standard scanf `%s`: skip leading whitespace, then read non-whitespace
@@ -191,31 +194,6 @@ struct DecimalResult {
   const int ch = src.Consume();
   if (ch == kNoByte) return std::nullopt;
   return static_cast<unsigned char>(ch & 0xFF);
-}
-
-// A parsed value written into the target, at the target's own width and
-// state domain.
-void WriteDecimal(const DecimalResult& parsed, const IntegralView& dest) {
-  switch (parsed.form) {
-    case DecimalResult::Form::kInt:
-      FromInt(dest, parsed.int_value);
-      return;
-    case DecimalResult::Form::kFillX:
-      FillScalar(dest, FourStateBit::kUnknown);
-      return;
-    case DecimalResult::Form::kFillZ:
-      FillScalar(dest, FourStateBit::kHighImpedance);
-      return;
-  }
-  std::unreachable();
-}
-
-// A scanned run of digits written into the target: a shorter run leaves the
-// positions above it 0, a longer one loses its leading digits, and a two-state
-// target holds an x or z digit as 0.
-void WriteDigits(
-    std::string_view run, DigitRadix radix, const IntegralView& dest) {
-  FromDigits(dest, radix, run);
 }
 
 void WriteChar(unsigned char ch, const IntegralView& dest) {
@@ -311,56 +289,33 @@ void WriteChar(unsigned char ch, const IntegralView& dest) {
           "assign than output arguments");
     }
 
+    // White space leading a field is ignored for every conversion but %c
+    // (LRM 21.3.4.3).
+    const auto read_number = [&](NumberBase base) {
+      SkipSourceWhitespace(src);
+      std::optional<ScanField> parsed = ReadNumberField(src, base, max_width);
+      if (parsed.has_value() && !suppress) {
+        StoreField(
+            *parsed, RequireIntegralTarget(
+                         targets[target_ix], std::string_view(&spec, 1)));
+      }
+      return parsed.has_value();
+    };
     bool ok = false;
     switch (spec) {
-      case 'd': {
-        if (auto parsed = ReadDecimal(src, max_width); parsed.has_value()) {
-          ok = true;
-          if (!suppress) {
-            WriteDecimal(
-                *parsed, RequireIntegralTarget(targets[target_ix], "d"));
-          }
-        }
+      case 'd':
+        ok = read_number(NumberBase::kDecimal);
         break;
-      }
       case 'h':
-      case 'x': {
-        if (auto parsed = ReadDigits(src, max_width, DigitRadix::kHex);
-            parsed.has_value()) {
-          ok = true;
-          if (!suppress) {
-            WriteDigits(
-                *parsed, DigitRadix::kHex,
-                RequireIntegralTarget(
-                    targets[target_ix], spec == 'x' ? "x" : "h"));
-          }
-        }
+      case 'x':
+        ok = read_number(NumberBase::kHexadecimal);
         break;
-      }
-      case 'b': {
-        if (auto parsed = ReadDigits(src, max_width, DigitRadix::kBinary);
-            parsed.has_value()) {
-          ok = true;
-          if (!suppress) {
-            WriteDigits(
-                *parsed, DigitRadix::kBinary,
-                RequireIntegralTarget(targets[target_ix], "b"));
-          }
-        }
+      case 'b':
+        ok = read_number(NumberBase::kBinary);
         break;
-      }
-      case 'o': {
-        if (auto parsed = ReadDigits(src, max_width, DigitRadix::kOctal);
-            parsed.has_value()) {
-          ok = true;
-          if (!suppress) {
-            WriteDigits(
-                *parsed, DigitRadix::kOctal,
-                RequireIntegralTarget(targets[target_ix], "o"));
-          }
-        }
+      case 'o':
+        ok = read_number(NumberBase::kOctal);
         break;
-      }
       case 's': {
         if (auto parsed = ReadString(src, max_width); parsed.has_value()) {
           ok = true;
@@ -403,6 +358,87 @@ void WriteChar(unsigned char ch, const IntegralView& dest) {
 }
 
 }  // namespace
+
+auto ReadNumberField(ScanInput& input, NumberBase base, std::size_t max_width)
+    -> std::optional<ScanField> {
+  switch (base) {
+    case NumberBase::kBinary:
+      return ReadDigits(input, max_width, DigitRadix::kBinary);
+    case NumberBase::kOctal:
+      return ReadDigits(input, max_width, DigitRadix::kOctal);
+    case NumberBase::kDecimal:
+      return ReadDecimal(input, max_width);
+    case NumberBase::kHexadecimal:
+      return ReadDigits(input, max_width, DigitRadix::kHex);
+  }
+  std::unreachable();
+}
+
+// LRM 21.3.4.3 Table 21-7 `%e`, `%f`, `%g`: an optional sign, a run of decimal
+// digits holding at most one decimal point, then an optional exponent of `e`
+// or `E`, an optional sign and a run of decimal digits. As C's scanf reads a
+// floating-point field (C17 7.21.6.2), what it took is taken, and a field that
+// stops short of a number -- a sign or point with no digit, an exponent with
+// none -- is no value.
+auto ReadRealField(ScanInput& src, std::size_t max_width)
+    -> std::optional<ScanField> {
+  std::string run;
+  const auto can_take = [&] {
+    return max_width == 0 || run.size() < max_width;
+  };
+  const auto take_if = [&](auto accepts) {
+    const int ch = src.Peek();
+    if (ch == kNoByte || !can_take() || !accepts(ch)) return false;
+    run.push_back(static_cast<char>(ch));
+    src.Consume();
+    return true;
+  };
+  const auto is_sign = [](int ch) { return ch == '+' || ch == '-'; };
+  const auto take_digits = [&] {
+    std::size_t taken = 0;
+    while (take_if(IsDecDigit)) ++taken;
+    return taken;
+  };
+  take_if(is_sign);
+  std::size_t mantissa = take_digits();
+  if (take_if([](int ch) { return ch == '.'; })) {
+    mantissa += take_digits();
+  }
+  if (mantissa == 0) return std::nullopt;
+  if (take_if([](int ch) { return ch == 'e' || ch == 'E'; })) {
+    take_if(is_sign);
+    if (take_digits() == 0) return std::nullopt;
+  }
+  // The run is a floating-point number in the C locale's form, which `strtod`
+  // reads to the nearest double: one past what a double holds is an
+  // infinity, as LRM 21.3.4.3 transfers for a real too small for the value,
+  // and one nearer zero than any double is the double nearest it.
+  const double number = std::strtod(run.c_str(), nullptr);
+  return Real{number};
+}
+
+auto FilledField(FourStateBit bit) -> ScanField {
+  // One signed bit, which a variable of any width takes as its every bit.
+  WrittenWords filled(
+      IntegralShape{
+          .width = 1,
+          .signedness = Signedness::kSigned,
+          .domain = StateDomain::kFourState});
+  FillScalar(filled.MutableView(), bit);
+  return filled;
+}
+
+void StoreField(const ScanField& field, const IntegralView& out) {
+  std::visit(
+      Overloaded{
+          [&](const WrittenWords& number) { Convert(out, number.View()); },
+          [&](const Real& real) { real.RoundInto(out); },
+          [&](const String& text) {
+            FromBytes(out, std::span<const char>(text.View()));
+          },
+      },
+      field);
+}
 
 auto StringScanInput::Peek() -> int {
   if (next_ >= text_.size()) {

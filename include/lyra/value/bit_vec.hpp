@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -53,25 +54,12 @@ class BitVec {
       text.remove_prefix(1);
     }
     if (text.empty() || text.front() == '_') return std::nullopt;
+    if (!std::ranges::all_of(
+            text, [](char c) { return c == '_' || (c >= '0' && c <= '9'); })) {
+      return std::nullopt;
+    }
     BitVec bits(width);
-    const IntegralView view = bits.MutableView();
-    for (const char c : text) {
-      if (c == '_') continue;
-      if (c < '0' || c > '9') return std::nullopt;
-      // The number so far times ten, plus the digit, a half word at a time so
-      // no product overflows.
-      auto carry = static_cast<std::uint64_t>(c - '0');
-      for (std::uint64_t& word : view.value) {
-        const std::uint64_t low = ((word & 0xFFFFFFFFU) * 10U) + carry;
-        const std::uint64_t high = ((word >> 32U) * 10U) + (low >> 32U);
-        word = (high << 32U) | (low & 0xFFFFFFFFU);
-        carry = high >> 32U;
-      }
-    }
-    ClearAboveWidth(view.value, view.width);
-    if (negative) {
-      detail::SubWords(kEmptyPlane, view.value, view.value, view.width);
-    }
+    FromDecimalDigits(bits.MutableView(), text, negative);
     return bits;
   }
 

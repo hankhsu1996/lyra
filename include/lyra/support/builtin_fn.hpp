@@ -886,16 +886,14 @@ enum class BuiltinFn : std::uint16_t {
   kDeserializeText,
   // LRM 21.6 command-line plusargs. Free functions on `lyra::runtime` that
   // take the runtime handle plus SV `string` operands; the value form
-  // completes with the converted value at the destination's type beside the
-  // answer, and reads nothing of the destination, which the call stores into
-  // only on a match. A destination is an integral or a string, and converting
-  // a plusarg into each is a different request, so each is its own entry and
-  // which one a call means is settled here rather than by reading the
-  // destination's type; the integral one is generic over that type. All answer
-  // an SV `int` (1 on prefix match, 0 otherwise).
+  // completes with the converted value beside the answer, and reads nothing of
+  // the destination, which the call stores into only on a match. Which
+  // conversion it makes is the format the run reads, so the value form is one
+  // entry generic over the type it converts to: the destination's, or `string`
+  // for an unpacked array of bytes, which the store converts (LRM 5.9). Both
+  // answer an SV `int` (1 on prefix match, 0 otherwise).
   kTestPlusargs,
   kValuePlusargs,
-  kValuePlusargsString,
   // LRM 20.17.1 $system. Running a command and asking after the processor are
   // different requests, so each is its own entry rather than one whose meaning
   // depends on how many arguments it was given. The commanded form takes the

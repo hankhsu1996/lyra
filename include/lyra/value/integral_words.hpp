@@ -2043,6 +2043,40 @@ constexpr void FromDigits(
   ClearAboveWidth(out.unknown, out.width);
 }
 
+// How many bits hold any number written in `characters` decimal digits, its
+// sign included: four a digit, since ten is below 2^4, and one for the sign.
+[[nodiscard]] constexpr auto DecimalWidth(std::size_t characters)
+    -> std::uint64_t {
+  return (4U * static_cast<std::uint64_t>(characters)) + 1U;
+}
+
+// A word of decimal digits read as the number it is, modulo 2^width, and
+// negated in two's complement where `negative` -- a longer number loses its
+// leading bits, a shorter one leaves the positions above it 0. `_` separates
+// digits, and every other character is one, which whoever took the word from
+// text has already asked.
+constexpr void FromDecimalDigits(
+    IntegralView out, std::string_view digits, bool negative) {
+  detail::Fill(out.value, 0U);
+  detail::Fill(out.unknown, 0U);
+  for (const char c : digits) {
+    if (c == '_') {
+      continue;
+    }
+    auto carry = static_cast<std::uint64_t>(c - '0');
+    for (std::uint64_t& word : out.value) {
+      const unsigned __int128 scaled =
+          (static_cast<unsigned __int128>(word) * 10U) + carry;
+      word = static_cast<std::uint64_t>(scaled);
+      carry = static_cast<std::uint64_t>(scaled >> 64U);
+    }
+  }
+  if (negative) {
+    detail::SubWords(kEmptyPlane, out.value, out.value, out.width);
+  }
+  ClearAboveWidth(out.value, out.width);
+}
+
 // The byte `index` positions up from a value's least significant end, a
 // position past the width reading 0; none where one of its bits holds x or z.
 [[nodiscard]] constexpr auto ByteAt(

@@ -622,6 +622,38 @@ The front end accepts it with no diagnostic, and checks an alias's widths only w
 a vector. Lyra refuses it where it reads the front end's representation, before anything is lowered.
 Alias nets of one type, or members of them that are vectors.
 
+#### `$value$plusargs` storing a value into a variable that value does not convert to
+
+```systemverilog
+string name;
+real rate;
+initial begin
+  void'($value$plusargs("RATE=%f", name));
+  void'($value$plusargs("NAME=%s", rate));
+  void'($value$plusargs("NAME=%q", rate));
+end
+```
+
+21.6: the remainder of the matching plusarg "is converted to the type specified in the user_string,
+and the resulting value is stored in the variable provided". The conversion names a number (`%d`,
+`%o`, `%h`, `%x`, `%b`), a real number (`%e`, `%f`, `%g`) or the text itself (`%s`), and the clause
+names no type of variable, which the front end takes to be any integral, string, floating-point or
+byte-array one.
+
+Storing is the language's conversion from the value's kind to the variable's type, and for most
+pairs one exists: a number or a real into an integral variable or a real one (6.12.1), text into an
+integral variable, right-justified, as 21.6's own example stores `%s` into a `logic [8*32:1]`, and
+into an unpacked array of bytes, left-justified (5.9). Where no string remains, 21.6 stores "either
+a zero or an empty string value", which every variable has, whatever the format. For the rest no
+rule supplies a conversion: a real converts to no string and text to no real, and the language casts
+an integral value to a string only at a width (6.16), which a number read from text does not have,
+so its characters would be whatever width a tool chose. Lyra takes the stricter reading. Which
+conversion a call makes is the format's, which the program may compute, so such a pair is refused
+when a plusarg matches it, as an error where the call is written. A user string naming no
+conversion, or one 21.6 does not list ("the following are the only valid format strings"), is
+forbidden, and is refused the same way. Store into a variable of a type the format converts to, and
+convert from there.
+
 ### Not settled by the standard, so refused
 
 #### One module described twice

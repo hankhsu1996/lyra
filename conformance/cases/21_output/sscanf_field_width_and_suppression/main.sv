@@ -1,7 +1,8 @@
 // A conversion specification is a %, an optional assignment suppression
 // character *, an optional maximum field width, and a conversion code. An
 // input field extends to the next character the code cannot take or until the
-// maximum field width is exhausted, whichever comes first. A suppressed
+// maximum field width is exhausted, whichever comes first, a sign being one of
+// its characters. A suppressed
 // conversion consumes its field and assigns nothing, so it does not count
 // toward the number returned (LRM 21.3.4.3).
 module Top;
@@ -13,6 +14,7 @@ module Top;
 
   int truncated;
   int truncated_count;
+  int signed_truncated;
 
   int before_suppressed;
   int after_suppressed;
@@ -26,6 +28,7 @@ module Top;
     width_count = $sscanf("123 abc 1111 hello world", "%3d %3h %4b %5s",
                           decimal, hexadecimal, binary, word);
     truncated_count = $sscanf("12345", "%3d", truncated);
+    truncated_count += $sscanf("-123", "%2d", signed_truncated);
     suppressed_count = $sscanf("10 20 30", "%d %*d %d", before_suppressed,
                                after_suppressed);
     mixed_count = $sscanf("999 88 7", "%3d %*d %d", wide_before_suppressed,
@@ -45,9 +48,11 @@ module Top;
     if (word != "hello")
       $fatal(1, "%%5s was '%s', expected 'hello'", word);
 
-    if (truncated_count !== 1)
-      $fatal(1, "a width-capped conversion returned %0d, expected 1",
+    if (truncated_count !== 2)
+      $fatal(1, "two width-capped conversions returned %0d, expected 2",
              truncated_count);
+    if (signed_truncated !== -1)
+      $fatal(1, "%%2d of -123 was %0d, expected -1", signed_truncated);
     if (truncated !== 123)
       $fatal(1, "%%3d of 12345 was %0d, expected 123", truncated);
 

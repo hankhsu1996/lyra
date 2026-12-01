@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -10,6 +11,8 @@
 
 #include "lyra/base/source_location.hpp"
 #include "lyra/value/integral.hpp"
+#include "lyra/value/integral_words.hpp"
+#include "lyra/value/real.hpp"
 #include "lyra/value/string.hpp"
 #include "lyra/value/tuple.hpp"
 
@@ -18,6 +21,12 @@ namespace lyra::value {
 // LRM 21.3.4.3 output destination for a single parsed value: an integral one
 // written in place at the width its view states, or a string.
 using ScanTarget = std::variant<IntegralView, String*>;
+
+// What one conversion reads from its field (LRM 21.3.4.3 Table 21-7, 21.6): a
+// number, as many bits wide as its digits need and signed where its digits are
+// decimal, so it reaches a variable of another width as a number of that sign
+// does; a real number; or text.
+using ScanField = std::variant<WrittenWords, Real, String>;
 
 // LRM 21.3.4.3(a): a null character counts as white space -- and so separates
 // input fields -- under `$sscanf` alone. Every other scan source delimits on
@@ -68,6 +77,34 @@ class StringScanInput final : public ScanInput {
   std::string_view text_;
   std::size_t next_ = 0;
 };
+
+// The base a number of Table 21-7 is written in (LRM 21.3.4.3).
+enum class NumberBase : std::uint8_t {
+  kBinary,
+  kOctal,
+  kDecimal,
+  kHexadecimal
+};
+
+// The field a conversion reads from where `input` stands, taking at most
+// `max_width` characters where that is not 0 (LRM 21.3.4.3 Table 21-7): a
+// number of the characters its base takes, or a floating-point number. None
+// where the input holds no such field.
+[[nodiscard]] auto ReadNumberField(
+    ScanInput& input, NumberBase base, std::size_t max_width)
+    -> std::optional<ScanField>;
+[[nodiscard]] auto ReadRealField(ScanInput& input, std::size_t max_width)
+    -> std::optional<ScanField>;
+
+// A number every bit of which is `bit`, which fills whatever it is stored into:
+// `%d` reading a lone x or z (LRM 21.3.4.3), and the 'bx LRM 21.6 stores for a
+// field holding a character its conversion does not take.
+[[nodiscard]] auto FilledField(FourStateBit bit) -> ScanField;
+
+// A field stored in an integral value, converted as the language converts its
+// kind to one: a number kept to the value's width (LRM 6.24.1), a real rounded
+// to the nearest integer (LRM 6.12.1), text right-justified (LRM 5.9).
+void StoreField(const ScanField& field, const IntegralView& out);
 
 namespace detail {
 

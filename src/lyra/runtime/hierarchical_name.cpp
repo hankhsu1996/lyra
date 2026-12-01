@@ -104,7 +104,8 @@ class NameReader {
       const char* const end = std::to_address(digits.end());
       const auto [stopped, error] = std::from_chars(begin, end, number);
       if (error == std::errc::result_out_of_range) {
-        index = value::BitVec::OfDecimal(digits, (digits.size() * 4) + 1);
+        index = value::BitVec::OfDecimal(
+            digits, value::DecimalWidth(digits.size()));
       } else if (error == std::errc{} && stopped == end) {
         index = number;
       }
