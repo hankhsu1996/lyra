@@ -1,10 +1,7 @@
 # Storage
 
 Parts of this contract are not yet carried out. The rules below bind every layer regardless, and a
-layer that cannot meet one refuses rather than approximating it, with one exception that answers
-wrongly instead: an ordering method on a dynamic array builds a new generation of its elements
-rather than writing into the slots already there (invariant 7), so a reference bound to an element
-before the call goes on reading the generation it was bound into.
+layer that cannot meet one refuses rather than approximating it.
 
 ## Purpose
 
@@ -131,11 +128,13 @@ actual; an unpacked array element is both. Every rule below follows from taking 
 
 7. **An ordering method rewrites what an array's slots hold and reorders a queue's elements.**
    `sort`, `rsort`, `reverse` and `shuffle` on a fixed-size or dynamic array write values into the
-   slots already there, outdate no reference, and leave a bound reference reading what its slot now
-   holds; on a queue they reorder its elements, and a bound reference follows its element. LRM
-   7.12.2 does not say which of the two an array's reordering is, and LRM 13.5.2 names no ordering
-   method among what outdates a reference; this reading makes an ordering method do what a whole
-   assignment of the array already does, move values and not entities (LRM 7.6).
+   slots already there, outdate no reference to one of them, and leave a bound reference reading
+   what its slot now holds; on a queue they reorder its elements, and a bound reference follows its
+   element. LRM 7.12.2 does not say which of the two an array's reordering is, and LRM 13.5.2 names
+   no ordering method among what outdates a reference; this reading follows invariant 6, where only
+   a container that removes an element from its middle gives its elements identities of their own.
+   Each slot takes its new value as an assignment of its element, so a reference into an element
+   that is itself a dynamic array or a queue is outdated, as LRM 13.5.2 says of an assignment.
    [`language_conformance.md`](language_conformance.md) holds the ruling.
 
 8. **A whole-aggregate assignment writes into the existing components of a fixed-size aggregate,
