@@ -2,7 +2,6 @@
 
 #include <optional>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "lyra/base/overloaded.hpp"
@@ -100,7 +99,8 @@ auto TypeImporter::Import(const PublishedCovergroup& published)
       .coverpoints = std::move(coverpoints),
       .cross_count = published.cross_count,
       .base = published.base.transform(
-          [&](CovergroupId base) { return ImportCovergroup(base); })};
+          [&](CovergroupId base) { return ImportCovergroup(base); }),
+      .instance_scope = published.instance_scope};
 }
 
 auto TypeImporter::Import(const Type& type) -> Type {

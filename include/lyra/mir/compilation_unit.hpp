@@ -42,6 +42,7 @@
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/float_width.hpp"
 #include "lyra/support/layout.hpp"
+#include "lyra/support/library_callback.hpp"
 #include "lyra/support/library_decl.hpp"
 
 namespace lyra::mir {
@@ -960,13 +961,11 @@ struct CompilationUnit {
 // the two bring-up entries it is; being the entry that makes an object of the
 // body this unit is compiled to, or a block of one of its block bodies; the
 // unit and identifier another unit's namespace publishes it under, for one
-// this unit only declares; the callback of the runtime library it answers,
-// reading or subscribing to the data objects the namespace describes, as a
-// class's body answering it is named; or, where nothing names it, where it
-// stands among the namespace's callables.
+// this unit only declares; or, where nothing names it, where it stands among
+// the namespace's callables.
 //
-// The position is the general case and the six before it are the special
-// ones. A namespace holds what the source declared and what the compiler
+// The position is the general case and the others are the special ones. A
+// namespace holds what the source declared and what the compiler
 // synthesized alike, in one list of bodies and one pool of cells; the position
 // is what every entry of either has, and an identifier is a relation over that
 // position, stated only where the source wrote one. So an entry answering to
@@ -992,9 +991,10 @@ struct ReachedInAnotherUnit {
   std::string_view unit_name;
   std::string_view name;
 };
-// A body nothing names, spelled from where it stands among the namespace's
-// callables. A target mints the spelling into a range no source name reaches;
-// nothing outside this unit can ask for it, which is why a position suffices.
+// A body nothing names, spelled from where it stands among the callables of the
+// namespace or the class declaring it. A target mints the spelling into a range
+// no source name reaches; nothing outside this unit can ask for it, which is
+// why a position suffices.
 struct ReachedByPosition {
   CallableOrdinal position;
 };
@@ -1049,6 +1049,65 @@ using NamespaceReach = std::variant<
   if (const std::optional<std::string_view> name =
           NameOf(unit.named_callables, id)) {
     return ReachedByName{*name};
+  }
+  return ReachedByPosition{owner->ordinal};
+}
+
+// What spells one body a class declares: being the entry of a method, which
+// every unit names by the method it enters; the callback of the runtime library
+// it answers; being the body that records, in an object being created, the
+// instance the class belongs to; the identifier the class answers for it (LRM
+// 8.3); or, where nothing names it, where it stands among the class's
+// callables. Each but the position is what the body is, so every unit reaching
+// the class spells it alike. The position is only where this unit holds it,
+// which another unit has no reason to count alike, so no body of a class
+// another unit defines is spelled by one, as an Itanium symbol is composed from
+// what it names and never from where a compiler kept it.
+struct ReachedAsMethodEntry {
+  CallableId method;
+};
+struct ReachedByCallback {
+  support::LibraryCallback callback;
+};
+struct ReachedAsDeclaringInstanceRecorder {};
+using ClassBodyReach = std::variant<
+    ReachedAsMethodEntry, ReachedByCallback, ReachedAsDeclaringInstanceRecorder,
+    ReachedByName, ReachedByPosition>;
+
+// How `id`, a body some class declares, is spelled. Every target names it from
+// this one answer, so no two arrive at different names for one body.
+[[nodiscard]] inline auto ClassBodyReachOf(
+    const CompilationUnit& unit, CallableId id) -> ClassBodyReach {
+  const auto* owner = std::get_if<DeclaredByClass>(&unit.OwnerOf(id));
+  if (owner == nullptr) {
+    throw InternalError(
+        std::format(
+            "mir: callable {} is spelled as a body of a class, which no class "
+            "declares -- please report this as a bug",
+            id.value));
+  }
+  const Class& cls = unit.GetClass(owner->cls);
+  for (const MethodEntry& entry : cls.entries) {
+    if (entry.entry == id) {
+      return ReachedAsMethodEntry{.method = entry.method};
+    }
+  }
+  if (const std::optional<support::LibraryCallback> callback =
+          cls.CallbackAnsweredBy(id)) {
+    return ReachedByCallback{.callback = *callback};
+  }
+  if (cls.declaring_instance_recorder == id) {
+    return ReachedAsDeclaringInstanceRecorder{};
+  }
+  if (const std::optional<std::string_view> name =
+          NameOf(cls.named_callables, id)) {
+    return ReachedByName{*name};
+  }
+  if (cls.defining_unit.has_value()) {
+    throw InternalError(
+        "mir: a body of a class another unit defines is spelled by where this "
+        "unit holds it, which that unit need not count alike -- please report "
+        "this as a bug");
   }
   return ReachedByPosition{owner->ordinal};
 }

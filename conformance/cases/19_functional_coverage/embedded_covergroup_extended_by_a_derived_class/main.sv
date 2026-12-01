@@ -4,9 +4,56 @@
 // a coverpoint it declares again stops the base's from counting, one it adds
 // counts beside the base's, and an option it sets overrides the base's. The
 // base and the derived covergroup are separate types (LRM 19.4.1). A class
-// declared in a generate block may extend one the module declares, and each
+// declared in a generate block may extend one the module declares, and so may
+// a class another module declares, naming it through a type parameter (LRM
+// 6.20.3), and a class of a third module may extend that one in turn; each
 // covergroup then reads the scope its own class was written in (LRM 6.22,
-// 23.9): the base's the module's, the extension's the block's.
+// 23.9): the base's the module's, and an extension's the block or the module
+// declaring its class.
+module ExtendsAgain #(type T = int);
+  int there = 4;
+
+  class ReaderFarther extends T;
+    covergroup extends cg;
+      pf: coverpoint there { bins four = {4}; }
+    endgroup
+
+    function new();
+      super.new();
+    endfunction
+  endclass
+
+  function automatic void sample_one(output real pe, output real pf);
+    ReaderFarther r = new;
+    r.cg.sample();
+    pe = r.cg.pe.get_inst_coverage();
+    pf = r.cg.pf.get_inst_coverage();
+  endfunction
+endmodule
+
+module ExtendsReader #(type T = int);
+  int here = 7;
+
+  class ReaderElsewhere extends T;
+    covergroup extends cg;
+      pe: coverpoint here { bins seven = {7}; }
+    endgroup
+
+    function new();
+      super.new();
+    endfunction
+  endclass
+
+  ExtendsAgain #(.T(ReaderElsewhere)) farther ();
+
+  function automatic void sample_one(output real po, output real pe);
+    ReaderElsewhere r = new;
+    r.cg.sample();
+    po = r.cg.po.get_inst_coverage();
+    pe = r.cg.pe.get_inst_coverage();
+  endfunction
+endmodule
+
 module Top;
   class Base;
     int a, b;
@@ -62,8 +109,14 @@ module Top;
   real inst_cov = -1, pa_cov = -1, pb_cov = -1, pc_cov = -1;
   real derived_type_cov = -1, base_type_cov = -1;
   real po_cov = -1, pi_cov = -1, block_type_cov = -1;
+  real po_elsewhere_cov = -1, pe_cov = -1, pe_farther_cov = -1, pf_cov = -1;
   int weight = -1;
   bit first_made = 0;
+
+  ExtendsReader #(.T(Reader)) elsewhere ();
+
+  initial #1 elsewhere.sample_one(po_elsewhere_cov, pe_cov);
+  initial #1 elsewhere.farther.sample_one(pe_farther_cov, pf_cov);
 
   for (genvar i = 0; i < 1; i++) begin : g
     int inner = 5;
@@ -131,6 +184,16 @@ module Top;
     if (!near(pi_cov, 100.0)) $fatal(1, "pi's coverage was %0f, expected 100", pi_cov);
     if (!near(block_type_cov, 75.0))
       $fatal(1, "the block's type coverage was %0f, expected 75", block_type_cov);
+    // In the other module's object, the base's `po` read this module's 1 and
+    // the extension's `pe` read that module's 7.
+    if (!near(po_elsewhere_cov, 50.0))
+      $fatal(1, "po elsewhere's coverage was %0f, expected 50", po_elsewhere_cov);
+    if (!near(pe_cov, 100.0)) $fatal(1, "pe's coverage was %0f, expected 100", pe_cov);
+    // In the third module's object, the middle extension's `pe` still read the
+    // middle module's 7 and its own `pf` read its module's 4.
+    if (!near(pe_farther_cov, 100.0))
+      $fatal(1, "pe farther's coverage was %0f, expected 100", pe_farther_cov);
+    if (!near(pf_cov, 100.0)) $fatal(1, "pf's coverage was %0f, expected 100", pf_cov);
     $display("All checks passed");
   end
 endmodule

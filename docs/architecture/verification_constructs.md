@@ -139,9 +139,9 @@ needs what SystemVerilog cannot say -- a property naming another variable's stor
 process owns, code added to another declaration's blocks -- so it is written where it can be, by one
 lowering of the declaration, and each use (`new`, a built-in method, an option) is lowered where it
 stands to the class's construction or a call. A unit naming a covergroup of another unit reads what
-that unit published of it -- its formals, its items with their value types, the class embedding it
-and the covergroup it extends -- and lays the class out by the same function the declaring unit lays
-its own out with, from that same published form.
+that unit published of it -- its formals, its items with their value types, the class embedding it,
+the covergroup it extends and the instance it belongs to -- and lays the class out by the same
+function the declaring unit lays its own out with, from that same published form.
 
 **Bin membership is data built at `new`, and matching is a library operation over it.** A bin's
 values are handed to the coverpoint's library object one range list element at a time; a `with`

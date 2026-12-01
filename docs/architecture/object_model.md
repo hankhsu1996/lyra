@@ -264,7 +264,8 @@ reference -- destroys a distinction a consumer has to read.
     the name. One compiled class serves every instance, the instance an object belongs to selects
     whose code runs (invariant 15), and a cast toward such a class or interface also asks whether
     the object belongs to the instance the cast names. A class or interface class another instance
-    declares is named only through an interface port bound to that instance (LRM 6.18, 25.10), so a
+    declares is named there through a type parameter the instantiating scope binds to it (LRM
+    6.20.3) or through an interface port bound to that instance (LRM 6.18, 25.10); through a port, a
     reference to it -- as a base, an implemented interface, a constructed or a cast-to type --
     starts at the port the source wrote, ahead of any hierarchical name that passes through one of
     that instance's classes: a route starting there reads alike in instances whose ports are bound

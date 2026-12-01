@@ -431,9 +431,10 @@ auto StateClassFromDeclaration(UnitLowerer& unit_lowerer, hir::ClassId cls)
           callables.declaring_instance) {
     stated.declaring_instance = *kept;
     define(*kept, DeclaringInstanceBody(unit, id, stated, instance));
-    define_entry(
-        unit_lowerer.DeclaringInstanceRecorderOf(id),
-        CallableForm::kRecordsDeclaringInstance);
+    const mir::CallableId recorder =
+        unit_lowerer.DeclaringInstanceRecorderOf(id);
+    stated.declaring_instance_recorder = recorder;
+    define_entry(recorder, CallableForm::kRecordsDeclaringInstance);
   }
   stated.interface_reaches = callables.reaches;
   for (const mir::InterfaceReach& named : callables.reaches) {

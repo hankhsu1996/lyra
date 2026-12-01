@@ -731,21 +731,11 @@ auto UnitLowerer::PublishedClassOf(const support::DefPath& scope) const
           support::DisplayOf(scope)));
 }
 
-auto UnitLowerer::InstanceScopeOf(hir::CovergroupId covergroup) const
-    -> std::optional<support::DefPath> {
-  const hir::PublishedCovergroup& published =
-      hir_->covergroups.Published(covergroup);
-  if (published.embedding.has_value()) {
-    return hir_->classes.Declaration(*published.embedding).instance_scope;
-  }
-  return support::DeclaringScopeClassOf(published.path);
-}
-
 auto UnitLowerer::InstanceCovergroupsOf(const support::DefPath& scope) const
     -> std::vector<hir::CovergroupId> {
   std::vector<hir::CovergroupId> covergroups;
   for (const hir::CovergroupId covergroup : hir_->covergroups.OwnIds()) {
-    if (InstanceScopeOf(covergroup) == scope) {
+    if (hir_->covergroups.Published(covergroup).instance_scope == scope) {
       covergroups.push_back(covergroup);
     }
   }
@@ -895,12 +885,12 @@ auto UnitLowerer::PublishUnitDeclarations() -> diag::Result<void> {
   for (std::size_t i = 0; i < hir_->covergroups.size(); ++i) {
     covergroup_identities_.Append(unit_.DeclareClass());
   }
-  // So does what a peer names of a class by its position: each method a class
-  // declares, which a class extending it overrides and a call names, at the
-  // position its declaration gives it, the body recording in a new object the
-  // instance the class belongs to, which whatever creates the object and a
-  // class extending it call, its construction, and each operation of the class
-  // a covergroup is written as, in the order every unit counts them.
+  // So does what a peer names of a class: each method a class declares, which
+  // a class extending it overrides and a call names, and each operation of the
+  // class a covergroup is written as, at the position every unit counts it at;
+  // the body recording in a new object the instance the class belongs to,
+  // which whatever creates the object and a class extending it call; and its
+  // construction.
   for (const hir::ClassId hir_id : hir_->classes.Ids()) {
     if (!hir_->classes.HasDeclaration(hir_id)) continue;
     const hir::ClassDeclaration& declared = hir_->classes.Declaration(hir_id);
@@ -1431,10 +1421,12 @@ auto UnitLowerer::DeclarePublishedClass(hir::ClassId cls) -> void {
   // its prototype.
   if (instance.has_value() && instance->member.has_value()) {
     RecordDeclaringInstanceField(id, *instance->member);
+    const mir::CallableId recorder = DeclaringInstanceRecorderOf(id);
     unit_.StateClassCallable(
-        DeclaringInstanceRecorderOf(id), std::nullopt,
+        recorder, std::nullopt,
         ClassDeclaringInstanceRecorderPrototype(
             unit_, declared.self_pointer_type, instance->type));
+    declared.declaring_instance_recorder = recorder;
   }
   for (const hir::StaticPropertyId prop : published.static_properties.Ids()) {
     const hir::DeclaredStatic& property = published.static_properties.Get(prop);

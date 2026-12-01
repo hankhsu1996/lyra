@@ -450,47 +450,37 @@ inline void WriteOne(TargetText& out, NamespaceMemberScope scope) {
 }
 
 // The name of a function a class owns -- a method, a process, a lifecycle
-// body, or the entry of a method. An entry is named as the method it enters, a
-// body answering a library callback as the callback, a named body keeps its
-// name, and an unnamed one is `sv_body_<n>`, `n` where it stands among the
-// class's callables, as the execution backend names each. The declaration, the
-// definition and every call take it from here.
+// body, or the entry of a method -- spelled from what MIR says spells it: an
+// entry as the method it enters, a body answering a library callback as the
+// callback, the body recording the instance its class belongs to as
+// `sv_record_declaring_instance`, a named body by its name, and any other as
+// `sv_body_<n>`, `n` where it stands among the class's callables. The
+// declaration, the definition and every call take it from here.
 //
 // It spells only a body a class declares, because a function of a namespace can
 // also be reached by a foreign linkage name or as a fixed entry, which this
 // does not spell.
 [[nodiscard]] inline auto CppClassCallableName(
     const mir::CompilationUnit& unit, mir::CallableId body) -> CppName {
-  const auto* owner = std::get_if<mir::DeclaredByClass>(&unit.OwnerOf(body));
-  if (owner == nullptr) {
-    throw InternalError(
-        "backend::cpp: a callable is named as a body of a class, which no "
-        "class declares -- please report this as a bug");
-  }
-  const mir::Class& cls = unit.GetClass(owner->cls);
-  for (const mir::MethodEntry& entry : cls.entries) {
-    if (entry.entry == body) {
-      return CppDispatchEntryName(unit, entry.method);
-    }
-  }
-  if (const std::optional<support::LibraryCallback> callback =
-          cls.CallbackAnsweredBy(body)) {
-    return VerbatimName{.text = support::LibraryCallbackName(*callback)};
-  }
-  const std::optional<std::string_view> name =
-      mir::NameOf(cls.named_callables, body);
-  if (name.has_value()) {
-    return ToCppName(*name);
-  }
-  // Where it stands among its class's callables means something only inside
-  // the unit that took it, so nothing names an unnamed body of a class another
-  // unit defines.
-  if (cls.defining_unit.has_value()) {
-    throw InternalError(
-        "backend::cpp: an unnamed body of a class another unit defines is "
-        "named -- please report this as a bug");
-  }
-  return MintedCppName("body", owner->ordinal.value);
+  return std::visit(
+      Overloaded{
+          [&](const mir::ReachedAsMethodEntry& reach) -> CppName {
+            return CppDispatchEntryName(unit, reach.method);
+          },
+          [](const mir::ReachedByCallback& reach) -> CppName {
+            return VerbatimName{
+                .text = support::LibraryCallbackName(reach.callback)};
+          },
+          [](mir::ReachedAsDeclaringInstanceRecorder) -> CppName {
+            return MintedWord{.word = "record_declaring_instance"};
+          },
+          [](const mir::ReachedByName& reach) -> CppName {
+            return ToCppName(reach.name);
+          },
+          [](const mir::ReachedByPosition& reach) -> CppName {
+            return MintedCppName("body", reach.position.value);
+          }},
+      mir::ClassBodyReachOf(unit, body));
 }
 
 // The table a class lays the bodies of its behaviors out in, `sv_table`, a
@@ -1206,8 +1196,7 @@ inline void WriteOne(TargetText& out, const DefinitionPath& definition) {
 }
 
 // The name of a function in a unit's namespace, chosen by how other code
-// reaches it: its DPI-C linkage name, its source name, its fixed entry word,
-// the library callback it answers, as a class's body answering it is named, or
+// reaches it: its DPI-C linkage name, its source name, its fixed entry word, or
 // `sv_body_<n>` if nothing outside the unit reaches it.
 [[nodiscard]] inline auto CppNamespaceCallableName(
     const mir::CompilationUnit& unit, mir::CallableId body) -> CppName {

@@ -918,7 +918,13 @@ auto UnitLowerer::PublishedCovergroupOf(
       .embedding = std::nullopt,
       .coverpoints = {},
       .cross_count = 0,
-      .base = std::nullopt};
+      .base = std::nullopt,
+      .instance_scope =
+          BelongsToAnInstance(covergroup)
+              ? std::optional{scope_publications_
+                                  .at(&ReplicatingScope(covergroup))
+                                  .class_path}
+              : std::nullopt};
   for (const slang::ast::FormalArgumentSymbol* declared : FormalsOf(first)) {
     auto lowered = formal(*declared);
     if (!lowered) return std::unexpected(std::move(lowered.error()));

@@ -967,6 +967,12 @@ class MirDumper {
           std::format(
               "DeclaringInstance: Callable[{}]", s.declaring_instance->value));
     }
+    if (s.declaring_instance_recorder.has_value()) {
+      Line(
+          std::format(
+              "DeclaringInstanceRecorder: Callable[{}]",
+              s.declaring_instance_recorder->value));
+    }
     if (s.scope_declarations.has_value()) {
       DumpScopeDeclarations(*s.scope_declarations);
     }

@@ -64,14 +64,19 @@ builds, so nothing that outlives one lowering may shift when an unrelated entity
 
    A program-wide symbol is that last step, taken in one place: a category saying which kind of
    declaration it names, then parts that each carry their own extent and say whether they are an
-   identifier the source wrote or a position counted where the source wrote none. A SystemVerilog
-   identifier admits every printable character (LRM 5.6.1), so no character is free to separate
-   parts and no word is free to mean something the source did not write; with self-delimiting parts
-   a declaration the source named never composes the symbol of one it did not, and the unit emitting
-   a declaration and every unit reaching it compose the same string from the names each already
-   holds, with no table between them. A type enters a symbol as what it is -- its kind, what fixes
-   it and the types it is made of -- and a declaration it names enters as that declaration's own
-   symbol, so every unit naming one type composes one part for it.
+   identifier the source wrote, the role of a body the compiler made in a class -- the callback of
+   the runtime library it answers, or answering or recording the instance the class belongs to -- or
+   a position counted where neither names it. A position is counted by one unit, which another has
+   no reason to count alike, so no body of another unit's class is spelled by one: each that a unit
+   calls has a role or a name, as an Itanium symbol names a base-object constructor by its kind
+   (`C2`) and never by where a compiler kept it. A SystemVerilog identifier admits every printable
+   character (LRM 5.6.1), so no character is free to separate parts and no word is free to mean
+   something the source did not write; with self-delimiting parts a declaration the source named
+   never composes the symbol of one it did not, and the unit emitting a declaration and every unit
+   reaching it compose the same string from the names each already holds, with no table between
+   them. A type enters a symbol as what it is -- its kind, what fixes it and the types it is made of
+   -- and a declaration it names enters as that declaration's own symbol, so every unit naming one
+   type composes one part for it.
 
 5. Side tables exist only as caches of directly owned state. A cache never becomes the authoritative
    source.

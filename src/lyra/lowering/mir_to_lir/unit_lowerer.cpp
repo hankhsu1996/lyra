@@ -476,35 +476,34 @@ auto DispatchNamePart(const mir::DispatchName& name) -> lir::SymbolPart {
 }  // namespace
 
 auto UnitLowerer::ClassBodySymbolOf(mir::CallableId id) const -> std::string {
-  const auto* owner = std::get_if<mir::DeclaredByClass>(&mir_->OwnerOf(id));
-  if (owner == nullptr) {
-    throw InternalError(
-        std::format(
-            "mir_to_lir: callable {} is named as a body of a class, which no "
-            "class declares -- please report this as a bug",
-            id.value));
-  }
-  const mir::ClassId declaring = owner->cls;
+  const mir::ClassBodyReach reach = mir::ClassBodyReachOf(*mir_, id);
+  const mir::ClassId declaring = mir::DeclaringClassOf(*mir_, id);
   const mir::Class& cls = mir_->GetClass(declaring);
-  // An entry is named by the method it enters, which a class of another unit
-  // whose table holds it names it by.
-  for (const mir::MethodEntry& entry : cls.entries) {
-    if (entry.entry == id) {
-      return lir::MethodEntrySymbol(
-          ClassQualifier(cls), ClassPart(declaring),
-          DispatchNamePart(mir::DispatchNameOf(*mir_, entry.method)));
-    }
-  }
-  // A body the library calls is named by the callback it answers, which a
-  // derived class of another unit calls it by.
-  const std::optional<support::LibraryCallback> callback =
-      cls.CallbackAnsweredBy(id);
-  return lir::ClassCallableSymbol(
-      ClassQualifier(cls), ClassPart(declaring),
-      callback.has_value()
-          ? lir::SymbolPart::LibraryCallback(*callback)
-          : lir::SymbolPartOf(
-                mir::NameOf(cls.named_callables, id), owner->ordinal.value));
+  const auto callable = [&](lir::SymbolPart part) {
+    return lir::ClassCallableSymbol(
+        ClassQualifier(cls), ClassPart(declaring), std::move(part));
+  };
+  return std::visit(
+      Overloaded{
+          [&](const mir::ReachedAsMethodEntry& entry) {
+            return lir::MethodEntrySymbol(
+                ClassQualifier(cls), ClassPart(declaring),
+                DispatchNamePart(mir::DispatchNameOf(*mir_, entry.method)));
+          },
+          [&](const mir::ReachedByCallback& answered) {
+            return callable(
+                lir::SymbolPart::LibraryCallback(answered.callback));
+          },
+          [&](mir::ReachedAsDeclaringInstanceRecorder) {
+            return callable(lir::SymbolPart::DeclaringInstanceRecorder());
+          },
+          [&](const mir::ReachedByName& named) {
+            return callable(lir::SymbolPart::Name(named.name));
+          },
+          [&](const mir::ReachedByPosition& placed) {
+            return callable(lir::SymbolPart::Ordinal(placed.position.value));
+          }},
+      reach);
 }
 
 auto UnitLowerer::EntryBody(mir::CallableId method, lir::TypeId prototype)
