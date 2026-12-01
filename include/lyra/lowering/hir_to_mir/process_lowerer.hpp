@@ -33,7 +33,6 @@
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
-#include "lyra/mir/builder.hpp"
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/local.hpp"
@@ -82,7 +81,7 @@ using ProceduralVarBinding =
 // code the class compiles, which holds it until it lands.
 struct ReportingForm {
   mir::CallableId callable;
-  CompiledClassCode* compiled;
+  CompiledClassCode* compiled = nullptr;
 };
 
 // Lowers one procedural body -- a process, a method, a subroutine, a
@@ -511,10 +510,11 @@ class ProcessLowerer {
 
   // What the form of a function a waited evaluation runs does first with the
   // report it is handed: for an implicit list being collected (LRM 9.2.2.2.1)
-  // it states what its text reads and writes and what the functions it calls
-  // do, and returns the defaults its result and outputs start at; for a waited
-  // evaluation (LRM 9.4.2) it states the cells its text reads, and its body
-  // then states what it reaches through a handle as it reaches it.
+  // it states what its text reads, what it writes and the static variables it
+  // declares, and what the functions it calls do, and returns the defaults its
+  // result and outputs start at; for a waited evaluation (LRM 9.4.2) it states
+  // the cells its text reads, and its body then states what it reaches through
+  // a handle as it reaches it.
   auto BuildRecordingPrologue(
       const WalkFrame& frame, const hir::Reads& reads, mir::LocalId report)
       -> diag::Result<void>;

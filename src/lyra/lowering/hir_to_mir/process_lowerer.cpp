@@ -781,13 +781,13 @@ auto ProcessLowerer::BuildRecordingPrologue(
   mir::Builder block = frame.Builder();
 
   // An implicit list is collected without running anything (LRM 9.2.2.2.1):
-  // the function states what its text reads and writes, has each function it
-  // calls do the same, one level deeper, and hands back the defaults its
-  // result and outputs start at. Past the depth bound the functions are ones a
-  // shallower level of the same cycle already stated. A result passed back by
-  // reference starts at nothing, there being no reference to nothing, so a body
-  // passing one has no such form: it names a place, which a list reads where
-  // the call binds it.
+  // the function states what its text reads, what it writes and the static
+  // variables it declares, has each function the list follows do the same, one
+  // level deeper, and hands back the defaults its result and outputs start at.
+  // Past the depth bound the functions are ones a shallower level of the same
+  // cycle already stated. A result passed back by reference starts at nothing,
+  // there being no reference to nothing, so a body passing one has no such
+  // form: it names a place, which a list reads where the call binds it.
   if (!reads.unreportable.has_value() && result_passing_ == Passing::kByValue) {
     mir::Block entered;
     mir::Builder entered_builder = block.Into(entered);

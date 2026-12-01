@@ -471,16 +471,16 @@ auto ReportReads(
     mir::LocalId report) -> diag::Result<void> {
   auto cells = ReportCells(lowerer, frame, report, reads.cells);
   if (!cells) return std::unexpected(std::move(cells.error()));
-  for (const hir::SensitivityEntry& write : reads.writes) {
-    auto written = ReportedCellOf(lowerer, frame, write);
-    if (!written) return std::unexpected(std::move(written.error()));
-    // A write is taken out of what the list reads (LRM 9.2.2.2.1), so one
-    // named by a larger part than the one it reaches is left out: it would
-    // take out what the procedure did not write.
-    if (!written->part.exact) continue;
+  for (const hir::SensitivityEntry& entry : reads.excluded) {
+    auto excluded = ReportedCellOf(lowerer, frame, entry);
+    if (!excluded) return std::unexpected(std::move(excluded.error()));
+    // What is excluded is taken out of what the list reads (LRM 9.2.2.2.1),
+    // so an entry naming a larger part than the one it reaches is not stated:
+    // it would take out more than the list excludes.
+    if (!excluded->part.exact) continue;
     ReportCell(
         lowerer.Owner().Unit(), frame.Builder(), report,
-        support::BuiltinFn::kReadReportAddWrite, *written);
+        support::BuiltinFn::kReadReportExclude, *excluded);
   }
   for (const hir::ExprId call : reads.calls) {
     auto made = EmitReportingCall(lowerer, frame, call, report);

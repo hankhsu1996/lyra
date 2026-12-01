@@ -934,8 +934,8 @@ class HirDumper {
 
   static auto FormatReads(const Reads& reads) -> std::string {
     std::string out = std::format(
-        "reads={} writes={} calls=[", FormatSensitivityList(reads.cells),
-        FormatSensitivityList(reads.writes));
+        "reads={} excluded={} calls=[", FormatSensitivityList(reads.cells),
+        FormatSensitivityList(reads.excluded));
     for (std::size_t i = 0; i < reads.calls.size(); ++i) {
       if (i != 0) out += ", ";
       out += std::format("Expr[{}]", reads.calls[i].value);

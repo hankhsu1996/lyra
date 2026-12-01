@@ -73,15 +73,30 @@ struct NodeAccesses {
   std::vector<AccessedPart> writes;
 };
 
+// Every variable `function` declares that a call of it does not bring into
+// being -- a static one, in its own scope or a block inside it, a static
+// formal among them -- each whole, whether or not its text names it. An
+// implicit list excludes each (LRM 9.2.2.2.1 a); a wait on what a call of the
+// function answers is told none of them, and watches what its text reads.
+[[nodiscard]] auto StaticsDeclaredIn(
+    const slang::ast::SubroutineSymbol& function) -> std::vector<AccessedPart>;
+
+// The same for an `always_comb` / `always_latch` procedure: every static
+// variable a block of its body declares, which its implicit list excludes
+// however a name reaches it, a function the procedure calls included.
+[[nodiscard]] auto StaticsDeclaredIn(
+    const slang::ast::ProceduralBlockSymbol& procedure)
+    -> std::vector<AccessedPart>;
+
 // Reports the state an `slang::ast::Expression`, a `slang::ast::Statement`, a
 // subroutine's body, or a procedure's own text reads -- and, for the last two,
 // writes -- from outside itself: what exists before the node runs, which is
 // everything declared outside it and every static variable declared inside
 // (LRM 6.21). What the node brings into being itself -- an automatic it
 // declares, a subroutine's formals and result, an array method's iterator, a
-// pattern's binding -- holds nothing until the node runs and nothing outside it
-// can write, so an access to one is no access to state. Every caller asks this
-// one question; none of them wants the node's own variables.
+// pattern's binding -- holds, while the node runs, only what the node or the
+// call entering it put there, so an access to one is no access to state. Every
+// caller asks this one question; none of them wants the node's own variables.
 //
 // A read counts wherever the text has it (LRM 9.2.2.2.1, 9.4.2.2). A condition
 // a parameter or a generate index happens to settle rules none out, so every
@@ -110,6 +125,12 @@ class SensitivityAnalyzer {
       const slang::ast::Symbol& containing_symbol)
       -> const std::vector<AccessedPart>&;
 
+  // What `expr` reads and writes, a method or a call it makes passing a place
+  // to be written included.
+  [[nodiscard]] auto AnalyzeAccesses(
+      const slang::ast::Expression& expr,
+      const slang::ast::Symbol& containing_symbol) -> const NodeAccesses&;
+
   // What resumes the statement an `@*` governs: what it reads (LRM 9.4.2.2),
   // less the variables it uses only to control its `for` loops.
   //
@@ -131,8 +152,9 @@ class SensitivityAnalyzer {
       const slang::ast::SubroutineSymbol& subroutine) -> const NodeAccesses&;
 
   // What an `always_comb` / `always_latch` procedure's own text reads and
-  // writes (LRM 9.2.2.2.1, 9.2.2.3), entering no function it calls, with
-  // everything it declares left out, static variables too (9.2.2.2.1 a).
+  // writes (LRM 9.2.2.2.1, 9.2.2.3), entering no function it calls. A static
+  // variable it declares is read like any other here and excluded beside what
+  // every function it calls reads (9.2.2.2.1 a).
   [[nodiscard]] auto AnalyzeProcedureText(
       const slang::ast::ProceduralBlockSymbol& proc) -> const NodeAccesses&;
 
@@ -153,7 +175,7 @@ class SensitivityAnalyzer {
  private:
   std::unique_ptr<slang::analysis::AnalysisManager> manager_;
   std::unique_ptr<slang::analysis::AnalysisContext> context_;
-  std::unordered_map<const slang::ast::Expression*, std::vector<AccessedPart>>
+  std::unordered_map<const slang::ast::Expression*, NodeAccesses>
       expression_cache_;
   std::unordered_map<const slang::ast::Statement*, std::vector<AccessedPart>>
       statement_cache_;

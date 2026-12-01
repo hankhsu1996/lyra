@@ -60,7 +60,7 @@ namespace {
 // What a report of a body's reads names.
 void ReachReads(const Reads& reads, const auto& reach) {
   ReachSensitivity(reads.cells, reach);
-  ReachSensitivity(reads.writes, reach);
+  ReachSensitivity(reads.excluded, reach);
   for (const ExprId call : reads.calls) {
     reach(call, OperandSlot::kReport);
   }

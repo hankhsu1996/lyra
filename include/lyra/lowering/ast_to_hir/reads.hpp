@@ -2,9 +2,11 @@
 
 // The cells an evaluation reads that its text fixes (LRM 9.4.2, 9.2.2.2.1): the
 // storage elaboration sealed that a waited expression reads, and what a body
-// it runs reads and writes outside it. What any of them reaches through a
-// handle is the evaluation's to state as it reaches it, and needs nothing
-// stated here.
+// it runs reads and writes outside it and, for a function, the static
+// variables it declares. What any of them reaches through a handle is the
+// evaluation's to state as it reaches it, and needs nothing stated here. Every
+// read set a body states is built here, from one statement of what its code
+// reads, writes, declares and calls, so no kind of code states part of it.
 
 #include <cstddef>
 #include <vector>
@@ -31,12 +33,22 @@ auto CellsOfWaitedExpression(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::Expression& expr)
     -> diag::Result<std::vector<hir::SensitivityEntry>>;
 
-// The cells a call of `function` reads and writes, and the calls an implicit
-// list follows out of it. `frame` is the frame the body lowered in, after it
-// lowered.
+// The cells a call of `function` reads, what an implicit list excludes of
+// them -- what it writes and every static variable it declares -- and the
+// calls the list follows out of it. `frame` is the frame the body lowered in,
+// after it lowered.
 auto ReadsOfFunctionBody(
     ProcessLowerer& proc, WalkFrame frame,
     const slang::ast::SubroutineSymbol& function) -> hir::Reads;
+
+// What a call of the function evaluating `expr` for another construct reads,
+// which it states as any function does (LRM 9.4.2, 9.2.2.2.1): the cells its
+// text reads and the calls an implicit list follows out of it, which a list
+// asks where `expr` is the default of an omitted input (LRM 13.5.3), and what
+// it writes, which that list excludes. `frame` is the evaluating function's.
+auto ReadsOfEvaluator(
+    ProcessLowerer& proc, WalkFrame frame, const slang::ast::Expression& expr)
+    -> hir::Reads;
 
 // The cells constructing an object of `cls` reads (LRM 9.4.2): its property
 // initializers, the body of `constructor`, which is null for the implicit
@@ -61,7 +73,7 @@ auto ListFollowsDefaultOf(
 
 // The implicit list of an `always_comb` / `always_latch` (LRM 9.2.2.2.1): what
 // its own text reads and writes, and each function call it makes, which states
-// what that function reads and writes once, ahead of the first run.
+// what that function reads, writes and declares once, ahead of the first run.
 auto ReadsOfProcedure(
     ProcessLowerer& proc, WalkFrame frame,
     const slang::ast::ProceduralBlockSymbol& procedure)

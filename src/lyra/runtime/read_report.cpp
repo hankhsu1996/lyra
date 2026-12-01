@@ -93,11 +93,11 @@ void ReadReport::AddExpiry(
   held_.push_back(std::move(referent));
 }
 
-void ReadReport::AddWrite(
+void ReadReport::Exclude(
     WatchedPlace place, std::span<const std::int64_t> steps,
     std::int64_t lsb_bit_offset, std::int64_t bit_width) {
-  writes_.push_back(
-      Written{
+  excluded_.push_back(
+      Excluded{
           .place = place.ReportedTo(),
           .part = place.PathOf(steps),
           .bits = PositionsInPart(lsb_bit_offset, bit_width)});
@@ -122,38 +122,38 @@ void ReadReport::SettleAsImplicitList() {
     std::vector<Interval> intervals{
         {read.reads.lsb, read.reads.lsb + read.reads.width}};
     bool taken_whole = false;
-    for (const Written& write : writes_) {
-      // An inexact path says only that the write was somewhere in a part, so
+    for (const Excluded& entry : excluded_) {
+      // An inexact path says only that the entry lies somewhere in a part, so
       // it takes out nothing.
-      if (write.place != read.observable || write.part.IsInexact()) {
+      if (entry.place != read.observable || entry.part.IsInexact()) {
         continue;
       }
       const std::size_t read_depth = read.part.Steps().size();
-      const std::size_t write_depth = write.part.Steps().size();
-      const bool write_whole = write.bits.width == 0;
-      // The positions of the read's part the write covers.
+      const std::size_t entry_depth = entry.part.Steps().size();
+      const bool entry_whole = entry.bits.width == 0;
+      // The positions of the read's part the entry covers.
       std::uint64_t first = 0;
       std::uint64_t end = 0;
-      if (write.part.IsPrefixOf(read.part)) {
-        // The write is of the read's part or of one holding it: all of that
-        // part, or the positions it names, which one level up are the element
-        // the read's part lies in.
+      if (entry.part.IsPrefixOf(read.part)) {
+        // The entry is the read's part or one holding it: all of that part, or
+        // the positions it names, which one level up are the element the
+        // read's part lies in.
         const bool holds_read =
-            write_depth < read_depth &&
-            write.bits.lsb <= read.part.Steps()[write_depth] &&
-            read.part.Steps()[write_depth] - write.bits.lsb < write.bits.width;
-        if (write_whole || holds_read) {
+            entry_depth < read_depth &&
+            entry.bits.lsb <= read.part.Steps()[entry_depth] &&
+            read.part.Steps()[entry_depth] - entry.bits.lsb < entry.bits.width;
+        if (entry_whole || holds_read) {
           taken_whole = true;
           break;
         }
-        if (write_depth != read_depth) continue;
-        first = write.bits.lsb;
-        end = write.bits.lsb + write.bits.width;
+        if (entry_depth != read_depth) continue;
+        first = entry.bits.lsb;
+        end = entry.bits.lsb + entry.bits.width;
       } else if (
-          write_whole && write_depth == read_depth + 1 &&
-          read.part.IsPrefixOf(write.part)) {
-        // The write is of one element of the array the read names some of.
-        first = write.part.Steps()[read_depth];
+          entry_whole && entry_depth == read_depth + 1 &&
+          read.part.IsPrefixOf(entry.part)) {
+        // The entry is one element of the array the read names some of.
+        first = entry.part.Steps()[read_depth];
         end = first + 1;
       } else {
         continue;
@@ -221,7 +221,7 @@ void ReadReport::SettleAsImplicitList() {
     }
   }
   reached_ = std::move(left);
-  writes_.clear();
+  excluded_.clear();
 }
 
 auto ReadReport::TakeReached() -> ReachedPlaces {
@@ -235,9 +235,6 @@ auto ReadReport::TakeReached() -> ReachedPlaces {
   std::ranges::sort(reached.expiries);
   const auto repeated_expiries = std::ranges::unique(reached.expiries);
   reached.expiries.erase(repeated_expiries.begin(), repeated_expiries.end());
-  // A wait watches what was written as well (LRM 9.4.2 leaves nothing out),
-  // so the writes only an implicit list reads are dropped with the rest.
-  writes_.clear();
   return reached;
 }
 

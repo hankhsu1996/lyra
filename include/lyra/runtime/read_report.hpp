@@ -41,9 +41,10 @@ struct ReachedPlaces {
 //
 // The implicit list of an `always_comb` or `always_latch` is collected into one
 // too, once, before the procedure first runs (LRM 9.2.2.2.1), and is told what
-// is written as well as what is read. Nothing runs to collect it: each
-// function called states what its text reads and writes and has the functions
-// it calls do the same, and the list leaves out what is written.
+// it excludes as well as what is read. Nothing runs to collect it: each
+// function called states what its text reads, what it writes and the static
+// variables it declares, and has the functions it calls do the same; the list
+// excludes the last two.
 class ReadReport {
  public:
   // A report nothing has been stated into yet.
@@ -78,20 +79,21 @@ class ReadReport {
   void AddExpiry(
       IntrusiveList<WaitMembership>& expiry, std::shared_ptr<void> referent);
 
-  // A place the evaluation writes: which part of it and which bits of that
-  // part, as a read names them. Only an implicit list reads these, and it
-  // leaves them out.
-  void AddWrite(
+  // A place an implicit list excludes (LRM 9.2.2.2.1): one a body writes, or a
+  // static variable it declares, whole. Which part of it and which bits of
+  // that part, as a read names them. Only a body collecting into an implicit
+  // list states these.
+  void Exclude(
       WatchedPlace place, std::span<const std::int64_t> steps,
       std::int64_t lsb_bit_offset, std::int64_t bit_width);
 
   // Makes what was reported a procedure's implicit list (LRM 9.2.2.2.1), once
-  // everything is reported: what was written is taken out of what was read,
-  // and each part of a place is listed once. A write of the whole of a part
-  // takes every read of that part and of anything in it; a write of some bits
+  // everything is reported: what is excluded is taken out of what was read,
+  // and each part of a place is listed once. Excluding the whole of a part
+  // takes every read of that part and of anything in it; excluding some bits
   // of a part takes those bits out of a read naming bits of it, and leaves a
   // read of the whole part alone, since what is left of a whole is not known
-  // here -- a wake more, never one fewer. A write of part of what was read
+  // here -- a wake more, never one fewer. Excluding part of what was read
   // leaves that read alone the same way.
   void SettleAsImplicitList();
 
@@ -129,8 +131,8 @@ class ReadReport {
   }
 
  private:
-  // Bits of a part of a place the evaluation writes, which no wait watches.
-  struct Written {
+  // Bits of a part of a place an implicit list excludes, which no wait watches.
+  struct Excluded {
     Observable* place = nullptr;
     PartPath part;
     value::BitPositions bits;
@@ -141,7 +143,7 @@ class ReadReport {
   std::vector<Trigger> reached_;
   std::vector<IntrusiveList<WaitMembership>*> expiries_;
   std::vector<std::shared_ptr<void>> held_;
-  std::vector<Written> writes_;
+  std::vector<Excluded> excluded_;
   std::int64_t depth_ = 0;
   // Whether an evaluation is what reports here, which needs the value of the
   // function it calls and so runs it.

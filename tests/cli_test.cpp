@@ -3743,11 +3743,12 @@ TEST(LyraRun, ADesignErrorEndsTheRunThroughItsFinalProcedures) {
 // and the design computes what it computes with them checked, since an
 // assertion validates a behavior of the design rather than producing one
 // (LRM 16.2). What an assertion's action declares leaves with it, wherever the
-// assertion is written, so a dump of the design records none of it, and a name
-// elsewhere reaching it -- in the unit or from another -- is refused for
-// reading what exists only while checked. A `disable` or an assertion control
-// task naming what was left out reaches nothing of the design, and does
-// nothing.
+// assertion is written, so a dump of the design records none of it, an
+// `always_comb` calling the function that holds it has nothing of it to leave
+// out of its list, and a name elsewhere reaching it -- in the unit or from
+// another -- is refused for reading what exists only while checked. A `disable`
+// or an assertion control task naming what was left out reaches nothing of the
+// design, and does nothing.
 TEST(LyraRun, ABuildLeavingAssertionsOutComputesWhatTheDesignComputes) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
@@ -3761,6 +3762,13 @@ TEST(LyraRun, ABuildLeavingAssertionsOutComputesWhatTheDesignComputes) {
       << "    a_in_package: assert (0) else begin : fact\n"
       << "      static int in_package;\n"
       << "      in_package = in_package + 1;\n"
+      << "    end\n"
+      << "    return 0;\n"
+      << "  endfunction\n"
+      << "  function automatic int g();\n"
+      << "    a_in_listed: assert (0) else begin : noted\n"
+      << "      static int in_listed;\n"
+      << "      in_listed = in_listed + 1;\n"
       << "    end\n"
       << "    return 0;\n"
       << "  endfunction\n"
@@ -3788,6 +3796,8 @@ TEST(LyraRun, ABuildLeavingAssertionsOutComputesWhatTheDesignComputes) {
       << "    u();\n"
       << "    void'(P::f());\n"
       << "  end\n"
+      << "  int from_package;\n"
+      << "  always_comb from_package = P::g() + ticks;\n"
       << "  initial repeat (4) #5 clk = ~clk;\n"
       << "  always_ff @(posedge clk) ticks <= ticks + 1;\n"
       << "  a_concurrent: assert property (@(posedge clk) ticks < 0)\n"
@@ -3841,6 +3851,7 @@ TEST(LyraRun, ABuildLeavingAssertionsOutComputesWhatTheDesignComputes) {
   EXPECT_FALSE(dump.contains("seen")) << dump;
   EXPECT_FALSE(dump.contains("in_immediate")) << dump;
   EXPECT_FALSE(dump.contains("in_task")) << dump;
+  EXPECT_FALSE(dump.contains("in_listed")) << dump;
   EXPECT_EQ(run.stdout_text.find("was checked"), std::string::npos)
       << run.stdout_text;
   EXPECT_EQ(run.stderr_text.find("was checked"), std::string::npos)

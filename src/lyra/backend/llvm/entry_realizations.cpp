@@ -1209,7 +1209,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kReadReportForImplicitList:
     case support::BuiltinFn::kReadReportAdd:
     case support::BuiltinFn::kReadReportAddObject:
-    case support::BuiltinFn::kReadReportAddWrite:
+    case support::BuiltinFn::kReadReportExclude:
     case support::BuiltinFn::kReadReportSettleAsImplicitList:
     case support::BuiltinFn::kReadReportEnter:
     case support::BuiltinFn::kReadReportLeave:

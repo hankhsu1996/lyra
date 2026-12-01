@@ -328,6 +328,19 @@ Rules:
         Scope: src/lyra/runtime/, include/lyra/runtime/, src/lyra/value/,
         include/lyra/value/.
 
+  A033  A read set a body states for a wait or an implicit list (LRM 9.4.2,
+        9.2.2.2.1) is built in one place, from one statement of what the
+        body's code reads, writes, declares and calls. A read set put together
+        elsewhere states some of that and silently drops the rest -- a list
+        that follows none of a default's calls, or excludes no function's own
+        variables -- so nothing outside that place builds one with braces,
+        names its `excluded` field where one is built (the compiler refuses a
+        designated build that omits a field, so every build names it), or adds
+        to what it excludes. An empty one, for a body no wait or list asks, is
+        the default value and is not built.
+        Scope: src/lyra/, include/lyra/, except
+        src/lyra/lowering/ast_to_hir/reads.cpp.
+
 When a rule fires, the printed message includes a fixed reminder that the
 fix is to change the ownership boundary, NOT to rename the function.
 
@@ -1745,6 +1758,30 @@ def check_a032(repo_root: Path) -> list[str]:
     return errors
 
 
+# Rule A033
+A033_HOME = "src/lyra/lowering/ast_to_hir/reads.cpp"
+A033_PATTERN = re.compile(
+    r"(?<!->\s)(?<!->)(?<!::)(?<!struct\s)(?<!class\s)"
+    r"\b(hir::)?Reads\s*(\w+\s*)?(=\s*)?\{"
+    r"|(\.|->)excluded\s*(=[^=]|\[|\.(push_back|emplace_back|emplace|insert"
+    r"|assign|append_range|insert_range|clear|resize|swap)\b)"
+    r"|\bback_inserter\(\s*[\w.>*-]*excluded\b")
+
+
+def check_a033(repo_root: Path) -> list[str]:
+    errors = []
+    for path, rel in iter_lyra_files(repo_root):
+        if str(rel) == A033_HOME:
+            continue
+        for lineno, line in enumerate(path.read_text().splitlines(), 1):
+            if A033_PATTERN.search(strip_comment(line)):
+                errors.append(
+                    f"  {rel}:{lineno}: A033 puts a read set together outside "
+                    f"{A033_HOME}; state what the body's code reads, writes, "
+                    f"declares and calls there, so the set is built whole")
+    return errors
+
+
 # Self-tests
 def run_self_tests() -> bool:
     def expect(cond, msg):
@@ -2399,6 +2436,31 @@ def run_self_tests() -> bool:
         a032_reads("const auto& array = ArrayTypeAt(type);") == [],
         "A032 reaching a fixed-size array through its own description is "
         "no choice by kind")
+
+    # A033
+    for built in (
+            "  hir::Reads reads{.cells = {}, .excluded = {},",
+            "  return hir::Reads{",
+            "  hir::Reads reads = {.cells = c, .excluded = e,",
+            "  return Reads{.cells = c,",
+            "  return {.cells = c, .excluded = {}, .calls = {},",
+            "      .excluded = {},",
+            "  reads->excluded.push_back(entry);",
+            "  reads.excluded[0] = entry;",
+            "  reads.excluded.assign(first, last);",
+            "  reads.excluded.append_range(more);",
+            "  std::ranges::move(x, std::back_inserter(reads->excluded));"):
+        ok &= expect(A033_PATTERN.search(built), f"A033 builds: {built}")
+    for kept in (
+            "  hir::Reads reads;",
+            "  for (const auto& e : reads.excluded) {",
+            "  if (reads.excluded == other) {",
+            "auto ReadsOfProcedure(Lowerer& lowerer) -> hir::Reads {",
+            "auto Reach(const Reads& reads) ->Reads{",
+            "  return hir::UnreportableReads{",
+            "struct Reads {",
+            "  auto excluded = ReportedCellOf(lowerer, frame, entry);"):
+        ok &= expect(not A033_PATTERN.search(kept), f"A033 keeps: {kept}")
     return ok
 
 
@@ -2437,6 +2499,7 @@ CHECKS = [
     ("A030 declaration found by name below AST-to-HIR", check_a030),
     ("A031 backend chooses a type's operations", check_a031),
     ("A032 library reads a composed type", check_a032),
+    ("A033 read set put together outside its home", check_a033),
 ]
 
 
