@@ -15,7 +15,6 @@
 #include <format>
 #include <fstream>
 #include <gtest/gtest.h>
-#include <iterator>
 #include <map>
 #include <memory>
 #include <nlohmann/json.hpp>
@@ -41,6 +40,7 @@ using conformance::framework::RunChildProcess;
 using lyra::test::HoldToRecord;
 using lyra::test::LoadByName;
 using lyra::test::ReadJson;
+using lyra::test::ReadWholeFile;
 
 namespace {
 
@@ -71,11 +71,6 @@ struct IncrementalCase {
   // How this case is recorded as departing from that, for every backend.
   std::map<Backend, std::set<std::string>> recorded;
 };
-
-auto ReadWholeFile(const std::filesystem::path& path) -> std::string {
-  std::ifstream in(path, std::ios::binary);
-  return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-}
 
 auto Run(
     const std::filesystem::path& lyra, const std::vector<std::string>& command)

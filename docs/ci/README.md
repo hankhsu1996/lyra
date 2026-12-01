@@ -6,10 +6,13 @@ Build and test by asking for the whole graph -- `bazel build //...`, `bazel test
 than naming targets, so a new target is covered the moment it exists and no list has to be kept in
 step with the `BUILD` files.
 
-One split cuts across that, and what it draws is a subject rather than a price: whether an emitted
-C++ project still builds and runs. `cpp_tests` asks it over the whole corpus, once per case, and
-`emitted_project_tests` asks what a project does once built. No per-PR budget holds either, so both
-carry `nightly`, `.bazelrc` makes the default set their complement, and `host-cxx-nightly.yml` takes
+One split cuts across that, and what it draws is a subject rather than a price: the merge gate asks
+what the path Lyra ships does, and whether the C++ path still builds and runs is asked nightly.
+`cpp_tests` asks that of the whole corpus, once per case, `cli_cpp_tests` of what a run does on that
+path, `emitted_project_tests` of what a project does once built, and `prepared_header_test`,
+`runtime_surface_test` and `values_off_the_stack_cpp_tests` of the header a project is compiled
+after, the surface its units compile against and the stack its program takes. All of them carry
+`nightly`, `.bazelrc` makes the default set their complement, and `host-cxx-nightly.yml` takes
 `--config=nightly`. `--config=full` is both sides. So a developer running the tests locally runs
 what the gate runs without naming anything, and the expensive ones are asked for rather than
 avoided.
@@ -41,11 +44,20 @@ So they are not in the gate, and the reason is their subject rather than their p
 the headers and still links the runtime the first one compiled, that a build whose prepared header
 is refused still produces a program -- is the same question `cpp_tests` asks, so they are answered
 on the same schedule, as `emitted_project_tests`. A change that could break any of it already owes
-that schedule before it commits. What remains in `cli_tests` is the command line itself, each case a
-few builds of a small design, mostly on the backend that compiles no C++; the target is cut into
-shards that run remotely, so it costs its slowest shard rather than the sum of its cases. It has
-more cases than shards, so a shard holds several, and a case building a dozen designs takes minutes,
-so each shard is held to a large test's time.
+that schedule before it commits.
+
+The same holds of what a run does on each path. A case of the command line that holds of every path
+-- what a run reports and where, what it writes and keeps -- is written once, in
+`tests/cli_path_test.cpp`, and held on each path by a target of its own: `cli_llvm_tests` in the
+gate, and `cli_cpp_tests` nightly, where each build of the case compiles an emitted project into an
+empty store. What remains in `cli_tests` is the command line itself, whatever the path, each case a
+few builds of a small design on the backend Lyra ships. Each target in the gate is cut into shards
+that run remotely, so it costs its slowest shard rather than the sum of its cases.
+
+What draws the line is a host compiler handed what the C++ backend wrote. A target that reads that
+text without compiling it -- whether two compiles of a design write one text, what the text grows by
+as a design grows, which units an edit makes again -- asks the compiler about itself, in process or
+in seconds, and stays in the gate.
 
 The two sides of `nightly` are complements, so every test target is covered once and none twice.
 That is the property to preserve: a new target joins whichever side its tag puts it on, and neither
@@ -121,11 +133,12 @@ On top of the default set, what a change touches selects what else to run:
   and reading the file catches most of that class in seconds.
 - **The foreign boundary** -- the cases carrying foreign sources, which `llvm_tests` already runs.
 - **What an emitted project is or how it is built** -- the shipped recipe, what the project is given
-  of the runtime, how a prepared header is named -- `--config=nightly`, which carries
-  `emitted_project_tests` beside the corpus. This is the same selection as the line above it, seen
+  of the runtime, how a prepared header is named, what the shipped runtime headers oblige a unit to
+  emit -- `--config=nightly`, which carries `emitted_project_tests`, `prepared_header_test` and
+  `runtime_surface_test` beside the corpus. This is the same selection as the line above it, seen
   from the build rather than from the text.
-- **The command line, the prelude PCH, or what the shipped runtime headers oblige a unit to emit**
-  -- `cli_tests`, `prepared_header_test` and `runtime_surface_test`, already in the gate.
+- **The command line** -- `cli_tests` and `cli_llvm_tests`, already in the gate, and `cli_cpp_tests`
+  under `--config=nightly` where the change reaches what a run does on the C++ path.
 - **A shipped example, its declaration, or the command its README gives** -- `examples_tests`,
   already in the gate.
 - **What a repeated construct or a wide type leaves behind when compiled** -- `growth_tests`,
@@ -464,24 +477,26 @@ analyzed and its error would otherwise read as one more finding.
 passing is a regression, and a red nightly is the thing to act on that day. Its actions run on the
 runner, under the clang installed there, and they keep their results in the shared cache where the
 key is set, so a night compiles what changed rather than the whole of Lyra and LLVM on four cores.
-No scheduled job compiles the corpus's emitted text under GCC; what the gate holds of that is that a
+No scheduled job compiles the corpus's emitted text under GCC; what this job holds of that is that a
 unit GCC compiles finds in the library every name it calls, which `runtime_surface_test` reads off
 the objects.
 
 `asan-nightly.yml` runs the merge gate's own set under the address sanitizer -- the gate's set and
 not the `nightly` complement, because the compiler it is watching is exercised there rather than in
-the program the host-compiling group builds. It **gates its own run**, for the reason the host C++
-one does: a sanitizer report carries a stack trace and names a defect. What makes it worth a nightly
-at all is that the class it catches is invisible to every other job: a read of memory that is gone
-usually reads what was there, so a green ordinary run is consistent with the code being wrong. Under
-the sanitizer such a read is reported on every execution that makes it; what the job still cannot
-see is an execution the corpus does not reach. Under it the corpus builds every program it runs with
-`--sanitize address`, so the job watches what the compiler builds as well as the compiler: about
-half of the lifetime defects so far were in generated code or in the runtime a program drives. The
-compiler's own IR pools are not in that class, since they never move what they hold
-([`lowering_organization.md`](../architecture/lowering_organization.md), Pool Selection). It runs on
-the Lyra the pinned clang builds, under remote execution where the key is set; GCC builds Lyra only
-for its warnings
+the program the host-compiling group builds. The C++ backend's render is among it, since
+`repeatable_emission_test` writes every corpus case's text in process; how the driver builds an
+emitted project is not, since every target asking that is on the other side. It **gates its own
+run**, for the reason the host C++ one does: a sanitizer report carries a stack trace and names a
+defect. What makes it worth a nightly at all is that the class it catches is invisible to every
+other job: a read of memory that is gone usually reads what was there, so a green ordinary run is
+consistent with the code being wrong. Under the sanitizer such a read is reported on every execution
+that makes it; what the job still cannot see is an execution the corpus does not reach. Under it the
+corpus builds every program it runs with `--sanitize address`, so the job watches what the compiler
+builds as well as the compiler: about half of the lifetime defects so far were in generated code or
+in the runtime a program drives. The compiler's own IR pools are not in that class, since they never
+move what they hold ([`lowering_organization.md`](../architecture/lowering_organization.md), Pool
+Selection). It runs on the Lyra the pinned clang builds, under remote execution where the key is
+set; GCC builds Lyra only for its warnings
 ([the-pinned-clang-builds-the-lyra-that-is-run](../decisions/the-pinned-clang-builds-the-lyra-that-is-run.md)).
 
 Three things about it follow from what is instrumented. A program the corpus builds is checked

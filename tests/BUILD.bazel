@@ -735,26 +735,60 @@ cc_test(
 # Each case runs a few small builds and none shares anything with another, so
 # the target is split into shards and its wait is its slowest shard rather than
 # the sum of every case. There are more cases than shards, so a shard holds
-# several, and a case building a dozen designs takes minutes; a shard's time is
-# therefore a large test's.
+# several.
 cc_test(
     name = "cli_tests",
-    size = "large",
+    size = "medium",
     srcs = ["cli_test.cpp"],
     copts = LYRA_COPTS,
-    data = [
-        "coalesced_comb_updates/main.sv",
-        "//:lyra",
-    ],
+    data = ["//:lyra"],
     shard_count = 50,
     deps = [
         ":framework",
         "//:driver",
         "//:ports",
         "@googletest//:gtest_main",
-        "@libfst",
         "@nlohmann_json//:json",
     ],
+)
+
+# What holds of a run on every path, one target per path. On the path Lyra
+# ships a case is a few small builds, so it gates; on the C++ path each build
+# compiles an emitted project with the host compiler into an empty store,
+# which is the question the nightly asks.
+CLI_PATH_DATA = [
+    "coalesced_comb_updates/main.sv",
+    "//:lyra",
+]
+
+CLI_PATH_DEPS = [
+    ":framework",
+    "@googletest//:gtest_main",
+    "@libfst",
+    "@nlohmann_json//:json",
+]
+
+cc_test(
+    name = "cli_llvm_tests",
+    size = "medium",
+    srcs = ["cli_path_test.cpp"],
+    copts = LYRA_COPTS,
+    data = CLI_PATH_DATA,
+    env = {"LYRA_PATH_UNDER_TEST": "llvm"},
+    shard_count = 16,
+    deps = CLI_PATH_DEPS,
+)
+
+cc_test(
+    name = "cli_cpp_tests",
+    size = "large",
+    srcs = ["cli_path_test.cpp"],
+    copts = LYRA_COPTS,
+    data = CLI_PATH_DATA,
+    env = {"LYRA_PATH_UNDER_TEST": "cpp"},
+    shard_count = 50,
+    tags = ["nightly"],
+    deps = CLI_PATH_DEPS,
 )
 
 # The command a reader types names no backend, so each example is built as a
@@ -909,9 +943,9 @@ cc_test(
 )
 
 # A program keeps a value larger than its stack off that stack, one target per
-# backend so the two long builds run side by side. The C++ backend's half is
-# handed the clang of the release Lyra links, because how much stack its
-# program takes is partly that compiler's.
+# backend. The C++ backend's half builds an emitted project, so it is asked
+# nightly, and is handed the clang of the release Lyra links, because how much
+# stack its program takes is partly that compiler's.
 cc_test(
     name = "values_off_the_stack_llvm_tests",
     size = "medium",
@@ -936,7 +970,10 @@ cc_test(
         "@llvm//tools:clang++",
     ],
     env = {"CLANGXX": "$(rlocationpath @llvm//tools:clang++)"},
-    tags = ["cost"],
+    tags = [
+        "cost",
+        "nightly",
+    ],
     deps = [
         ":framework",
         "@googletest//:gtest_main",
@@ -1006,6 +1043,8 @@ cc_test(
     ],
 )
 
+# The prepared header and the surface an emitted unit compiles against are the
+# C++ path's alone, so both are asked nightly.
 cc_test(
     name = "prepared_header_test",
     srcs = ["prepared_header_test.cpp"],
@@ -1019,6 +1058,7 @@ cc_test(
         "@llvm//tools:clang++",
     ],
     env = {"CLANGXX": "$(rlocationpath @llvm//tools:clang++)"},
+    tags = ["nightly"],
     deps = [
         ":framework",
         "//:driver",
@@ -1047,6 +1087,7 @@ cc_test(
         "LLVM_NM": "$(rlocationpath @llvm//tools:llvm-nm)",
         "LLVM_OBJDUMP": "$(rlocationpath @llvm//tools:llvm-objdump)",
     },
+    tags = ["nightly"],
     deps = [
         ":framework",
         "//:driver",
@@ -1153,7 +1194,7 @@ cc_test(
     ],
     copts = LYRA_COPTS,
     data = CONFORMANCE_DATA,
-    shard_count = 16,
+    shard_count = 32,
     deps = [
         ":framework",
         "//:compiler",

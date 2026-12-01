@@ -1,15 +1,18 @@
 #include "tests/framework/cli_fixture.hpp"
 
+#include <cstddef>
 #include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <iterator>
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -159,6 +162,194 @@ printf '#! SV_LIBRARIES\n  # the one declaring no soname\n\n  libplain\n' \
   > plain/libraries
 )sh",
       std::vector<std::string>{dir.string()});
+}
+
+auto ReadWholeFile(const std::filesystem::path& path) -> std::string {
+  std::ifstream in(path, std::ios::binary);
+  return std::string{
+      std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+auto WriteFile(const std::filesystem::path& path, std::string_view text)
+    -> void {
+  std::filesystem::create_directories(path.parent_path());
+  std::ofstream(path) << text;
+}
+
+auto WriteLibraryChain(const std::filesystem::path& root) -> void {
+  WriteFile(
+      root / "base" / "lyra.toml",
+      "[library]\nname = \"base\"\nfiles = [\"base_cell.sv\"]\n"
+      "dpi = [\"base_answer.c\"]\n"
+      "dpi_defines = [\"TENS=4\"]\n"
+      "dpi_incdir = [\"c_include\"]\n"
+      "defines = [\"FLAVOUR=7\"]\n"
+      "searchdir = [\"found\"]\nsearchext = [\".sv\"]\n");
+  WriteFile(
+      root / "base" / "base_cell.sv",
+      "module base_cell;\n"
+      "  import \"DPI-C\" function int base_answer();\n"
+      "  found_cell f ();\n"
+      "  initial $display(\"base cell %0d\", base_answer());\n"
+      "endmodule\n");
+  WriteFile(
+      root / "base" / "found" / "found_cell.sv",
+      "module found_cell;\n"
+      "  initial $display(\"base found flavour %0d\", `FLAVOUR);\n"
+      "endmodule\n");
+  // The foreign code is read under the macros and include directories its own
+  // library states for it, and under neither the macros its SystemVerilog is
+  // read with nor another library's; it finds the header of the TF routines
+  // as foreign code written for older tools expects to.
+  WriteFile(
+      root / "base" / "base_answer.c",
+      "#include <veriuser.h>\n"
+      "#include \"units.h\"\n"
+      "#if defined(FLAVOUR) || defined(DESIGN_ONES)\n"
+      "#error \"another set's macro reached the library's foreign code\"\n"
+      "#endif\n"
+      "int base_answer(void) { return TENS * 10 + UNITS; }\n");
+  WriteFile(root / "base" / "c_include" / "units.h", "#define UNITS 2\n");
+
+  WriteFile(
+      root / "prim" / "lyra.toml",
+      "[library]\n"
+      "name = \"prim\"\n"
+      "files = [\"fifo.sv\", \"prim_user.sv\"]\n"
+      "incdir = [\"inc\"]\n"
+      "export_incdir = [\"include\"]\n"
+      "defines = [\"FLAVOUR=1\"]\n"
+      "\n[dependencies]\nbase = { path = \"../base\" }\n");
+  WriteFile(root / "prim" / "inc" / "who.svh", "`define WHO \"prim\"\n");
+  WriteFile(
+      root / "prim" / "include" / "prim_macros.svh",
+      "`define PRIM_GREETING \"from prim\"\n");
+  WriteFile(
+      root / "prim" / "fifo.sv",
+      "`include \"who.svh\"\n"
+      "module fifo;\n"
+      "  initial $display(\"prim fifo: who %s flavour %0d soc macro %0d\",\n"
+      "                   `WHO, `FLAVOUR,\n"
+      "`ifdef SOC_MACRO\n"
+      "                   1\n"
+      "`else\n"
+      "                   0\n"
+      "`endif\n"
+      "  );\n"
+      "endmodule\n");
+  WriteFile(
+      root / "prim" / "prim_user.sv",
+      "module prim_user;\n  fifo f ();\n  base_cell b ();\nendmodule\n");
+
+  WriteFile(
+      root / "soc" / "lyra.toml",
+      "[library]\n"
+      "name = \"soc\"\n"
+      "files = [\"top.sv\", \"fifo.sv\"]\n"
+      "incdir = [\"inc\"]\n"
+      "defines = [\"FLAVOUR=2\"]\n"
+      "searchdir = [\"found\"]\nsearchext = [\".sv\"]\n"
+      "\n[design]\ntop = [\"Top\"]\n"
+      "dpi = [\"design_answer.cc\"]\n"
+      "dpi_defines = [\"DESIGN_ONES=5\"]\n"
+      "\n[dependencies]\nprim = { path = \"../prim\" }\n"
+      "\n[compile]\nsingle_unit = true\n");
+  WriteFile(
+      root / "soc" / "design_answer.cc",
+      "#if defined(TENS) || defined(FLAVOUR)\n"
+      "#error \"another set's macro reached the design's foreign code\"\n"
+      "#endif\n"
+      "extern \"C\" int design_answer() { return DESIGN_ONES; }\n");
+  WriteFile(root / "soc" / "inc" / "who.svh", "`define WHO \"soc\"\n");
+  WriteFile(
+      root / "soc" / "top.sv",
+      "`define SOC_MACRO\n"
+      "`include \"prim_macros.svh\"\n"
+      "module Top;\n"
+      "  import \"DPI-C\" function int design_answer();\n"
+      "  prim_user u ();\n"
+      "  fifo f ();\n"
+      "  found_cell c ();\n"
+      "  initial $display(\"top: %s\", `PRIM_GREETING);\n"
+      "  initial $display(\"design answer %0d\", design_answer());\n"
+      "endmodule\n");
+  WriteFile(
+      root / "soc" / "found" / "found_cell.sv",
+      "module found_cell;\n"
+      "  initial $display(\"soc found flavour %0d\", `FLAVOUR);\n"
+      "endmodule\n");
+  WriteFile(
+      root / "soc" / "fifo.sv",
+      "module fifo;\n  initial $display(\"soc fifo\");\nendmodule\n");
+
+  // The same library with a root that names a cell of `base`, which `soc`
+  // never declared it uses.
+  WriteFile(
+      root / "soc" / "reach.toml",
+      "[library]\n"
+      "name = \"soc\"\n"
+      "files = [\"reach.sv\"]\n"
+      "\n[design]\ntop = [\"Reach\"]\n"
+      "\n[dependencies]\nprim = { path = \"../prim\" }\n");
+  WriteFile(
+      root / "soc" / "reach.sv",
+      "module Reach;\n  prim_user u ();\n  base_cell b ();\nendmodule\n");
+}
+
+auto WriteProjectNamingItsFiles(
+    const std::filesystem::path& project, const std::filesystem::path& prim)
+    -> void {
+  WriteFile(
+      prim / "lyra.toml",
+      "[library]\nname = \"prim\"\nfiles = [\"rtl/stage.sv\"]\n");
+  WriteFile(
+      prim / "rtl" / "stage.sv",
+      "module stage;\n  initial $info(\"stage\");\nendmodule\n");
+  WriteFile(
+      project / "lyra.toml",
+      "[library]\nname = \"app\"\nfiles = [\"rtl/top.sv\"]\n"
+      "incdir = [\"include\"]\ndpi = [\"c/model.c\"]\n"
+      "\n[design]\ntop = [\"Top\"]\n"
+      "\n[dependencies]\nprim = { path = \"../prim\" }\n");
+  WriteFile(
+      project / "include" / "where.svh",
+      "localparam string HEADER = `__FILE__;\n");
+  WriteFile(
+      project / "c" / "model.c",
+      "#include <stdio.h>\n"
+      "void model(void) {\n"
+      "  printf(\"%s\\n\", __FILE__);\n"
+      "  fflush(stdout);\n"
+      "}\n");
+  WriteFile(
+      project / "rtl" / "top.sv",
+      "function automatic int twice(int x);\n"
+      "  return 2 * x;\n"
+      "endfunction\n"
+      "module Top;\n"
+      "`include \"where.svh\"\n"
+      "  import \"DPI-C\" function void model();\n"
+      "  stage s ();\n"
+      "  initial begin\n"
+      "    $display(\"%s %s %0d\", `__FILE__, HEADER, twice(2));\n"
+      "    model();\n"
+      "    $info(\"top\");\n"
+      "`line 40 \"gen.sv\" 0\n"
+      "    $info(\"generated\");\n"
+      "  end\n"
+      "endmodule\n");
+}
+
+auto CountEntries(const std::filesystem::path& dir) -> std::size_t {
+  std::error_code ec;
+  const std::filesystem::directory_iterator entries(dir, ec);
+  return ec ? 0
+            : static_cast<std::size_t>(std::ranges::distance(
+                  entries, std::filesystem::directory_iterator{}));
+}
+
+auto KeptActions(const std::filesystem::path& store) -> std::size_t {
+  return CountEntries(store / "ac");
 }
 
 auto ReadJson(const std::filesystem::path& path) -> nlohmann::json {
