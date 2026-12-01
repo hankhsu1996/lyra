@@ -32,11 +32,10 @@ things did, so a check can be built on it.
 
 ## Ask what you are measuring before you measure
 
-A program Lyra produces has two halves compiled separately: the design's own translation unit, and
-the runtime library it links. The runtime ships optimized whatever built the compiler, so without
-`--lto` it is never the variable; with it, it is optimized again at the level `-O` names. The
-design's unit is compiled unoptimized unless `-O` says otherwise, because iterating pays that
-compile on every edit.
+A program Lyra produces has two halves compiled separately: the design's own code, and the runtime
+library it links. The runtime ships optimized whatever built the compiler, so without `--lto` it is
+never the variable; with it, it is optimized again at the level `-O` names. The design's code is
+compiled unoptimized unless `-O` says otherwise, because iterating pays that compile on every edit.
 
 **A profile of the default build is a profile of unoptimized code**, and its cost distribution is
 not the optimized one -- inlining collapses whole layers, and the functions that dominate without it

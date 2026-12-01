@@ -51,14 +51,13 @@ The two sides of `nightly` are complements, so every test target is covered once
 That is the property to preserve: a new target joins whichever side its tag puts it on, and neither
 list is maintained by hand.
 
-One target on the gate's side builds an emitted C++ project and runs it: `examples_tests`, which
-runs every directory under `examples/` the way its README tells a reader to, from that directory,
-with a command that names nothing. That command builds on the default backend, so a change that
-leaves the renderer's output uncompilable goes red at merge time and not the next morning, and an
-example whose `lyra.toml` the compiler refuses, or whose documented command no longer works, goes
-red with it. It is one build per shipped example, seconds each, which is why it is not on the other
-side. An example there has to end in a failure when what it checks is wrong: the test reads how the
-run ended and nothing it printed.
+One target on the gate's side runs what a reader is handed. `examples_tests` runs every directory
+under `examples/` the way its README tells a reader to, from that directory, with a command that
+names nothing, so it builds on whichever backend a reader's command would. An example whose
+`lyra.toml` the compiler refuses, or whose documented command no longer works, goes red at merge
+time. It is one build per shipped example, seconds each, which is why it is not on the other side.
+An example there has to end in a failure when what it checks is wrong: the test reads how the run
+ended and nothing it printed.
 
 ## How the corpus divides into targets
 

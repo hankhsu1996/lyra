@@ -28,6 +28,7 @@ body:
     id: backend
     attributes:
       label: Backend
+      description: The `--backend` the command named. A command naming none builds on llvm.
       options:
         - llvm
         - cpp

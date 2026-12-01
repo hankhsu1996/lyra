@@ -47,7 +47,7 @@ enum class CommandKind : std::uint8_t {
 enum class Backend : std::uint8_t { kCpp, kLlvm };
 
 struct ParsedArgs {
-  Backend backend = Backend::kCpp;
+  Backend backend = Backend::kLlvm;
   support::AssertionPolicy assertions = support::AssertionPolicy::kCheck;
   support::CombinationalUpdatesByLibrary combinational_updates{};
   driver::SourceFormatting formatting = driver::SourceFormatting::kOff;

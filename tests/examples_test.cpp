@@ -6,9 +6,6 @@
 //
 // How the run ended is the whole verdict and nothing it printed is read, so an
 // example that checks something has to end in a failure when the check does.
-//
-// The command a reader types builds on the default backend, so each run here
-// builds an emitted C++ project and runs the program it makes.
 
 #include <cstddef>
 #include <filesystem>
