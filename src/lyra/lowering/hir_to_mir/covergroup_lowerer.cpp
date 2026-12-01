@@ -64,8 +64,9 @@ namespace lyra::lowering::hir_to_mir {
 
 auto TakesDeclaringInstance(
     const UnitLowerer& unit_lowerer, hir::CovergroupId covergroup) -> bool {
-  return unit_lowerer.Hir().covergroups.IsOwn(covergroup) &&
-         hir::RootsAnObject(unit_lowerer.Hir().definition);
+  return unit_lowerer.Hir()
+      .covergroups.Published(covergroup)
+      .instance_scope.has_value();
 }
 
 namespace {
@@ -614,24 +615,50 @@ auto CovergroupPropertyType(
 
 namespace {
 
+// The fields of an object of the class `cls` is written as: each property
+// where the layout every unit computes places it, then the instance the class
+// belongs to (LRM 6.22) where it belongs to one.
+auto CovergroupFieldsOf(UnitLowerer& unit_lowerer, const CovergroupClass& cls)
+    -> ClassFields {
+  ClassFields fields{
+      .properties = {},
+      .declaring_instance =
+          TakesDeclaringInstance(unit_lowerer, cls.covergroup)
+              ? std::optional{unit_lowerer.Unit().builtins.scope_ptr}
+              : std::nullopt};
+  for (std::size_t i = 0; i < cls.layout.properties.size(); ++i) {
+    fields.properties.push_back(
+        PropertyField{
+            .name = cls.layout.properties[i].name,
+            .type = CovergroupPropertyType(
+                unit_lowerer, cls, static_cast<std::uint32_t>(i))});
+  }
+  return fields;
+}
+
 // What every unit states of the class `cls` is written as from what its unit
-// published alone: what it extends, and each property where the layout every
-// unit computes places it.
-void StateCovergroupLayout(
-    UnitLowerer& unit_lowerer, const CovergroupClass& cls, mir::Class& stated) {
+// published alone: what it extends and the fields of an object of it,
+// answering the member that records the instance the class belongs to where
+// it belongs to one.
+auto StateCovergroupLayout(
+    UnitLowerer& unit_lowerer, const CovergroupClass& cls, mir::Class& stated)
+    -> std::optional<DeclaringInstance> {
   stated.base = cls.published->base.has_value()
                     ? mir::ClassRef{unit_lowerer.CovergroupClassIdentity(
                           *cls.published->base)}
                     : mir::ClassRef{mir::ClassObjectRootRef{}};
-  for (std::size_t i = 0; i < cls.layout.properties.size(); ++i) {
+  ClassFields fields = CovergroupFieldsOf(unit_lowerer, cls);
+  for (PropertyField& property : fields.properties) {
     stated.named_fields.push_back(
         mir::NamedField{
-            .name = cls.layout.properties[i].name,
-            .slot = stated.fields.Add(
-                mir::FieldDecl{
-                    .type = CovergroupPropertyType(
-                        unit_lowerer, cls, static_cast<std::uint32_t>(i))})});
+            .name = std::move(property.name),
+            .slot = stated.fields.Add(mir::FieldDecl{.type = property.type})});
   }
+  return fields.declaring_instance.transform([&](mir::TypeId type) {
+    return DeclaringInstance{
+        .type = type,
+        .member = stated.fields.Add(mir::FieldDecl{.type = type})};
+  });
 }
 
 }  // namespace
@@ -645,7 +672,8 @@ auto PublishedCovergroupClass(
   const mir::ClassId id = unit_lowerer.CovergroupClassIdentity(published);
   mir::Class declared =
       unit_lowerer.IncompleteClass(id, key.unit_name, key.path);
-  StateCovergroupLayout(unit_lowerer, cls, declared);
+  const std::optional<DeclaringInstance> instance =
+      StateCovergroupLayout(unit_lowerer, cls, declared);
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   const auto define = [&](mir::CallableOrdinal position, std::string_view name,
                           std::optional<mir::VirtualDispatchRole> role) {
@@ -672,6 +700,18 @@ auto PublishedCovergroupClass(
   // Then the two methods of the class itself, which dispatch on nothing.
   define(kTypeRecord, kCovergroupTypeRecord, std::nullopt);
   define(kDeclareType, kCovergroupDeclareType, std::nullopt);
+  // Then the body recording the instance the class belongs to in a new object,
+  // which whatever creates one here and the recording of this unit's extension
+  // call.
+  if (instance.has_value()) {
+    const mir::CallableId recorder =
+        unit_lowerer.DeclaringInstanceRecorderOf(id);
+    unit.StateClassCallable(
+        recorder, std::nullopt,
+        ClassDeclaringInstanceRecorderPrototype(
+            unit, declared.self_pointer_type, instance->type));
+    declared.declaring_instance_recorder = recorder;
+  }
   // How its objects are built is the other unit's; what a construction of one
   // as the base of this unit's covergroup hands over is read off the prototype.
   const mir::CallableId constructor = unit_lowerer.ClassConstructor(id);
@@ -2140,21 +2180,17 @@ void CovergroupLowerer::DeclareShape(
       .contained = {},
       .is_final = false,
       .is_interface = false};
-  // The properties sit where the layout every unit computes places them, so
-  // a property's position is its index in the layout.
-  for (std::size_t i = 0; i < own.layout.properties.size(); ++i) {
-    const auto index = static_cast<std::uint32_t>(i);
-    shape.AddNamedField(
-        own.layout.properties[i].name,
-        CovergroupPropertyType(unit_lowerer, own, index));
+  // Each field sits where every unit naming the class places it, so a
+  // property's position is its index in the layout, and a class extending this
+  // one lays out its own after them.
+  ClassFields fields = CovergroupFieldsOf(unit_lowerer, own);
+  for (PropertyField& property : fields.properties) {
+    shape.AddNamedField(std::move(property.name), property.type);
   }
-  // The instance the class belongs to (LRM 6.22), after every property,
-  // since nothing outside the unit reads it.
-  if (TakesDeclaringInstance(unit_lowerer, self)) {
-    const mir::TypeId instance_type = unit.builtins.scope_ptr;
-    shape.declaring_instance = DeclaringInstance{
-        .type = instance_type, .member = shape.AddField(instance_type)};
-  }
+  shape.declaring_instance =
+      fields.declaring_instance.transform([&](mir::TypeId type) {
+        return DeclaringInstance{.type = type, .member = shape.AddField(type)};
+      });
   // `sample` and the record of the object's type take part in dispatch; the
   // other two dispatch on nothing. The class states it once, whichever body
   // settles its shape first.
@@ -2386,17 +2422,19 @@ auto StateCovergroupClassFromDeclaration(
   const CovergroupClass own = CovergroupClassOf(unit_lowerer, covergroup);
   const hir::PublishedCovergroup& published = *own.published;
   const mir::ClassId id = unit_lowerer.CovergroupClassIdentity(covergroup);
-  const mir::ClassId declaring =
-      unit_lowerer.PublishedClassOf(*unit_lowerer.InstanceScopeOf(covergroup));
   mir::Class stated{};
   stated.identity = published.path;
   stated.self_pointer_type = unit_lowerer.SelfPointerTo(id);
-  StateCovergroupLayout(unit_lowerer, own, stated);
-  // Then the instance the class belongs to (LRM 6.22).
-  const mir::TypeId instance_type = unit_lowerer.Unit().builtins.scope_ptr;
-  const DeclaringInstance instance{
-      .type = instance_type,
-      .member = stated.fields.Add(mir::FieldDecl{.type = instance_type})};
+  const std::optional<DeclaringInstance> declaring_instance =
+      StateCovergroupLayout(unit_lowerer, own, stated);
+  if (!declaring_instance.has_value()) {
+    throw InternalError(
+        "StateCovergroupClassFromDeclaration: a covergroup stated in the body "
+        "of a scope belongs to no instance -- please report this as a bug");
+  }
+  const DeclaringInstance& instance = *declaring_instance;
+  const mir::ClassId declaring =
+      unit_lowerer.PublishedClassOf(*published.instance_scope);
   // `sample` and the record of the object's type take part in dispatch along
   // the lineage (LRM 19.4.1); the two methods of the class itself do not.
   const std::array<std::optional<mir::VirtualDispatchRole>, 4> roles{
@@ -2419,6 +2457,7 @@ auto StateCovergroupClassFromDeclaration(
       recorder, EntryOf(
                     unit_lowerer, instance, recorder,
                     CallableForm::kRecordsDeclaringInstance, declaring));
+  stated.declaring_instance_recorder = recorder;
   const mir::CallableId constructor = unit_lowerer.ClassConstructor(id);
   unit.StateCallable(
       constructor, EntryOf(

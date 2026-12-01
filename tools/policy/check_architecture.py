@@ -1489,6 +1489,8 @@ HIR_TEXT_FIELDS = {
         SPELLING,
     ("published_covergroup.hpp", "PublishedCovergroup", "path"):
         FOUND_IN_SCOPES,
+    ("published_covergroup.hpp", "PublishedCovergroup", "instance_scope"):
+        FOUND_IN_SCOPES,
     ("published_member.hpp", "PublishedMember", "name"): SPELLING,
     ("published_member.hpp", "PublishedMember", "holder"): SPELLING,
     ("published_modport.hpp", "PublishedModportPort", "name"): SPELLING,
@@ -1577,7 +1579,7 @@ A030_SCOPE = (
 # in HIR-to-MIR alone.
 A030_HIR_TO_MIR_LOOKUP_PATTERN = re.compile(
     r"\b(DefinitionOf|PublishedClassOf|InstanceClassesOf|"
-    r"InstanceCovergroupsOf|InstanceScopeOf)\s*\(")
+    r"InstanceCovergroupsOf)\s*\(")
 A030_HIR_TO_MIR_SCOPE = (
     "src/lyra/lowering/hir_to_mir", "include/lyra/lowering/hir_to_mir")
 HIR_TO_MIR = "src/lyra/lowering/hir_to_mir/"
@@ -1598,20 +1600,15 @@ HIR_LOOKUPS_BELOW = {
     (HIR_TO_MIR + "class_code.cpp", "PublishedClassOf"): FOUND_IN_SCOPES,
     (HIR_TO_MIR + "covergroup_lowerer.cpp", "PublishedClassOf"):
         FOUND_IN_SCOPES,
-    (HIR_TO_MIR + "covergroup_lowerer.cpp", "InstanceScopeOf"):
-        FOUND_IN_SCOPES,
     (HIR_TO_MIR + "unit_lowerer.cpp", "PublishedClassOf"): FOUND_IN_SCOPES,
     (HIR_TO_MIR + "unit_lowerer.cpp", "InstanceClassesOf"): FOUND_IN_SCOPES,
     (HIR_TO_MIR + "unit_lowerer.cpp", "InstanceCovergroupsOf"):
         FOUND_IN_SCOPES,
-    (HIR_TO_MIR + "unit_lowerer.cpp", "InstanceScopeOf"): FOUND_IN_SCOPES,
     (HIR_TO_MIR_HEADER + "unit_lowerer.hpp", "PublishedClassOf"):
         FOUND_IN_SCOPES,
     (HIR_TO_MIR_HEADER + "unit_lowerer.hpp", "InstanceClassesOf"):
         FOUND_IN_SCOPES,
     (HIR_TO_MIR_HEADER + "unit_lowerer.hpp", "InstanceCovergroupsOf"):
-        FOUND_IN_SCOPES,
-    (HIR_TO_MIR_HEADER + "unit_lowerer.hpp", "InstanceScopeOf"):
         FOUND_IN_SCOPES,
 }
 

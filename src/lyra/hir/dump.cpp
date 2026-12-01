@@ -29,6 +29,7 @@
 #include "lyra/hir/procedural_scope.hpp"
 #include "lyra/hir/procedural_var.hpp"
 #include "lyra/hir/process.hpp"
+#include "lyra/hir/published_covergroup.hpp"
 #include "lyra/hir/published_scope_ref.hpp"
 #include "lyra/hir/scope_construction.hpp"
 #include "lyra/hir/signature_reads.hpp"
@@ -2159,6 +2160,13 @@ class HirDumper {
     const StructuralScope* outer = std::exchange(own_scope_, &declaring);
     Line(std::format("[{}] covergroup \"{}\"", id.value, name));
     Indent();
+    const PublishedCovergroup& published = unit_->covergroups.Published(id);
+    if (published.instance_scope.has_value()) {
+      Line(
+          std::format(
+              "Belongs to: the instance of {}",
+              support::DisplayOf(*published.instance_scope)));
+    }
     const auto vars = [](const std::vector<CovergroupFormal>& listed) {
       std::string text;
       for (const CovergroupFormal& formal : listed) {

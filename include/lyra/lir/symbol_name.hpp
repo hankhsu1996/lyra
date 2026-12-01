@@ -49,9 +49,9 @@ enum class SymbolCategory : std::uint8_t {
 
 // One component of a symbol: a name the source wrote, an ordinal the compiler
 // counted, a callback of the runtime library a class answers, the body
-// answering the instance a class belongs to, a type spelled by its structure,
-// or the steps of the path that tells a declaration from the others of its
-// unit.
+// answering the instance a class belongs to or the one recording it in a new
+// object, a type spelled by its structure, or the steps of the path that tells
+// a declaration from the others of its unit.
 // Each self-delimits and says which kind it is, so a sequence of them composes
 // to one string no other sequence composes to: a block and a class carrying one
 // label are different parts, and a method the source named after a library
@@ -61,6 +61,7 @@ struct SymbolPart {
   static auto Ordinal(std::uint32_t value) -> SymbolPart;
   static auto LibraryCallback(support::LibraryCallback function) -> SymbolPart;
   static auto DeclaringInstance() -> SymbolPart;
+  static auto DeclaringInstanceRecorder() -> SymbolPart;
 
   std::string encoded;
 };
@@ -106,10 +107,12 @@ auto SymbolName(
 // The symbols of what belongs to a class. A class's own part is unique only
 // inside its unit while the whole program links into one name space, so the
 // unit qualifies it; a member's name is unique only inside its class, so the
-// class qualifies that. Every part is a name where the source declared one and
-// a position where it did not -- a scope of the design hierarchy is a class the
-// lowering built, and a body the lowering synthesized is reached by no call
-// site that could spell it.
+// class qualifies that. Every part is a name where the source declared one, the
+// role of a body the lowering synthesized that another unit calls -- the
+// library callback it answers, answering or recording the instance its class
+// belongs to -- and a position otherwise: a scope of the design hierarchy is a
+// class the lowering built, and any other synthesized body is reached by no
+// call site outside its unit.
 auto ConstructorSymbol(std::string_view unit_name, SymbolPart cls)
     -> std::string;
 auto ClassDefinitionSymbol(std::string_view unit_name, SymbolPart cls)

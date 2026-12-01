@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cstdint>
 #include <map>
 #include <optional>
 #include <span>
@@ -86,7 +85,7 @@ struct DescribedDataObject {
 // where the target a disable of it ends lies (LRM 9.6.2), none for one that
 // owns no target in the scope.
 struct LexicalScope {
-  support::LexicalScopeKind kind;
+  support::LexicalScopeKind kind{};
   std::optional<std::string> name;
   std::optional<LexicalScopeOrdinal> enclosing;
   std::optional<StorageLocation> disable_target;
@@ -267,8 +266,10 @@ struct Class {
   // The names this class answers and which body each reaches (LRM 8.3, one
   // name space over a class's members). A method the source declared is here
   // because its symbol is spelled from that name, the one a call site outside
-  // this unit spells where this is the class it names; a body the compiler
-  // synthesized is not, because nothing spells one.
+  // this unit spells where this is the class it names. A body the compiler
+  // synthesized is here only where its kind gives it a name every unit spells
+  // alike, as a covergroup's operations have; one another unit calls for a
+  // role of its own is spelled by the role.
   std::vector<NamedCallable> named_callables;
   // The bodies of this class the runtime library calls on its objects (LRM
   // 18.6, and the phases a scope is driven through), each under the callback
@@ -276,9 +277,15 @@ struct Class {
   // part in dispatch; the library finds it through the class's definition.
   std::map<support::LibraryCallback, CallableId> library_callbacks;
   // The body answering, of an object, the instance the class belongs to (LRM
-  // 6.22), as the object keeps it; none where the class belongs to none, and
-  // for an interface class, which keeps nothing.
+  // 6.22), as the object keeps it; none where the class belongs to none, for
+  // an interface class, which keeps nothing, and for a class another unit
+  // defines, whose definition that unit emits.
   std::optional<CallableId> declaring_instance;
+  // The body recording that instance in an object being created, which
+  // whatever creates the object and every class extending this one call, from
+  // any unit; none where the class belongs to none, and for an interface
+  // class, which has no object to record it in.
+  std::optional<CallableId> declaring_instance_recorder;
   // One for each name of an interface class of an instance the class's own
   // declaration writes, in the order written; what the class it extends names
   // is that class's.

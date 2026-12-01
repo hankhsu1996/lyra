@@ -542,6 +542,9 @@ class Writer {
       });
       Number(covergroup.cross_count);
       Optional(covergroup.base, [&](CovergroupId id) { Covergroup(id); });
+      Optional(covergroup.instance_scope, [&](const support::DefPath& scope) {
+        OwnPath(scope);
+      });
     });
   }
 

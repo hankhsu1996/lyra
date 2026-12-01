@@ -402,13 +402,6 @@ class UnitLowerer {
   [[nodiscard]] auto PublishedClassOf(const support::DefPath& scope) const
       -> mir::ClassId;
 
-  // The scope whose instance the class the covergroup `covergroup` of this
-  // unit is written as belongs to (LRM 6.22, 19.3): that of the class
-  // embedding it (LRM 19.4), or else the scope declaring it; nothing where the
-  // class embedding it belongs to no instance.
-  [[nodiscard]] auto InstanceScopeOf(hir::CovergroupId covergroup) const
-      -> std::optional<support::DefPath>;
-
   // The virtual method the class `published` introduces for the operation
   // `operation`, a callable of a class its scopes declare.
   [[nodiscard]] auto ClassCodeSlotOf(

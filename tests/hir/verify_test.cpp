@@ -501,7 +501,8 @@ auto CovergroupReading(
       .embedding = embedding,
       .coverpoints = {},
       .cross_count = 0,
-      .base = std::nullopt};
+      .base = std::nullopt,
+      .instance_scope = std::nullopt};
   for (const ClassId cls : counting) {
     published.coverpoints.push_back(
         PublishedCoverpoint{.value_type = TypeId{0}, .library_class = cls});
@@ -868,7 +869,8 @@ TEST(HirVerifyTest, ACoverageItemIsNamedThroughACovergroupTheUnitHolds) {
                           .value_type = u.builtins.int_type,
                           .library_class = counting}},
                       .cross_count = 0,
-                      .base = std::nullopt});
+                      .base = std::nullopt,
+                      .instance_scope = std::nullopt});
         }
         return id;
       };
@@ -937,7 +939,8 @@ TEST(HirVerifyTest, AnItemReplacesOneOfACovergroupItExtends) {
           .coverpoints = {PublishedCoverpoint{
               .value_type = u.builtins.int_type, .library_class = counting}},
           .cross_count = 0,
-          .base = base};
+          .base = base,
+          .instance_scope = std::nullopt};
     };
     const CovergroupId h = u.covergroups.Import(
         CovergroupKey{.unit_name = "P", .path = ClassPath("h")});
