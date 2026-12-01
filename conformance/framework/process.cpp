@@ -64,9 +64,9 @@ void ReapKilledChild(pid_t pid) {
   }
 }
 
-// How long a child past its time limit has to end once asked, before it is
-// killed. It is enough for a program to write a few lines, and it bounds the
-// limit whatever the child does.
+// How long a child asked to end has to do so, before it is killed. It is
+// enough for a program to write a few lines, and it bounds the wait whatever
+// the child does.
 constexpr std::chrono::seconds kKillDelay{5};
 
 // How long before the test's own end a child still running is out of time: the
@@ -129,11 +129,10 @@ auto ComputePollTimeoutMs(
   return std::min(remaining_ms, 100);
 }
 
-}  // namespace
-
-auto RunChildProcess(
+auto RunChild(
     const std::filesystem::path& exe, std::span<const std::string> args,
     std::optional<std::chrono::seconds> timeout,
+    std::optional<std::string_view> cue,
     const std::optional<std::filesystem::path>& working_directory)
     -> ProcessOutcome {
   // Every end is closed on exec, so a child started at the same moment from
@@ -207,17 +206,18 @@ auto RunChildProcess(
   ProcessOutcome outcome;
   int status = 0;
   bool child_reaped = false;
-  // The caller's limit and the test's own end are kept apart, because only
-  // running past the first says anything about the child. A child past either
-  // is asked to end, then killed if it has not once the delay is over, as
-  // `timeout -k` and Bazel's own test runner do.
+  // What the caller ends the child on -- its time, or its cue -- and the
+  // test's own end are kept apart, because only the first says anything about
+  // the child. A child that reaches either is asked to end, then killed if it
+  // has not once the delay is over, as `timeout -k` and Bazel's own test
+  // runner do.
   std::optional<std::chrono::steady_clock::time_point> own_deadline;
   if (timeout) {
     own_deadline = std::chrono::steady_clock::now() + *timeout;
   }
   std::optional<std::chrono::steady_clock::time_point> deadline =
       Earlier(own_deadline, TestDeadline());
-  std::optional<ProcessEnd> ended_for_time;
+  std::optional<ProcessEnd> asked_to_end;
 
   std::array<struct pollfd, 2> fds{};
   fds[0] = {.fd = stdout_pipe[0], .events = POLLIN, .revents = 0};
@@ -269,12 +269,20 @@ auto RunChildProcess(
     }
 
     const auto now = std::chrono::steady_clock::now();
-    if (deadline && now >= *deadline) {
-      if (!ended_for_time) {
+    // A child that wrote its cue and then ended by itself was not ended by its
+    // caller, so the cue counts only while the child runs.
+    const bool cue_written = !asked_to_end && !child_reaped && cue &&
+                             outcome.stderr_text.contains(*cue);
+    if (cue_written || (deadline && now >= *deadline)) {
+      if (!asked_to_end) {
         kill(-pid, SIGTERM);
-        ended_for_time = own_deadline && now >= *own_deadline
-                             ? ProcessEnd{TimedOut{}}
-                             : ProcessEnd{TestTimedOut{}};
+        if (cue_written) {
+          asked_to_end = StoppedOnCue{};
+        } else if (own_deadline && now >= *own_deadline) {
+          asked_to_end = TimedOut{};
+        } else {
+          asked_to_end = TestTimedOut{};
+        }
         deadline = now + kKillDelay;
       } else {
         kill(-pid, SIGKILL);
@@ -287,8 +295,26 @@ auto RunChildProcess(
     }
   }
 
-  outcome.end = ended_for_time ? *ended_for_time : DecodeWaitStatus(status);
+  outcome.end = asked_to_end ? *asked_to_end : DecodeWaitStatus(status);
   return outcome;
+}
+
+}  // namespace
+
+auto RunChildProcess(
+    const std::filesystem::path& exe, std::span<const std::string> args,
+    std::optional<std::chrono::seconds> timeout,
+    const std::optional<std::filesystem::path>& working_directory)
+    -> ProcessOutcome {
+  return RunChild(exe, args, timeout, std::nullopt, working_directory);
+}
+
+auto RunChildProcessUntilItWrites(
+    const std::filesystem::path& exe, std::span<const std::string> args,
+    std::string_view cue,
+    const std::optional<std::filesystem::path>& working_directory)
+    -> ProcessOutcome {
+  return RunChild(exe, args, std::nullopt, cue, working_directory);
 }
 
 auto RunShellScript(
@@ -405,6 +431,9 @@ auto Describe(const ProcessEnd& end) -> std::string {
             return std::format("ended by signal {}", signalled.signal);
           },
           [](const TimedOut&) { return std::string{"ran out of its time"}; },
+          [](const StoppedOnCue&) {
+            return std::string{"was ended once it wrote what was awaited"};
+          },
           [](const TestTimedOut&) {
             return std::string{"was ended because its test ran out of time"};
           },

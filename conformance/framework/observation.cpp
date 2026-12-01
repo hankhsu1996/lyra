@@ -97,6 +97,11 @@ auto EndOf(
           [](const TimedOut&) -> RunEnd {
             return StoppedAtALimit{"its time limit"};
           },
+          // A case's run waits on no text of its own, so one ended on a cue was
+          // ended by the harness, not by anything the case did.
+          [](const StoppedOnCue&) -> RunEnd {
+            return HarnessFailed{"the harness ended the run on a cue"};
+          },
           [](const TestTimedOut&) -> RunEnd {
             return StoppedAtALimit{"its time limit"};
           }},

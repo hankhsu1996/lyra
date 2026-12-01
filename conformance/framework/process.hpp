@@ -30,17 +30,20 @@ struct Signalled {
 // was ended for it.
 struct TimedOut {};
 
+// The child wrote what its caller was waiting for, and was then ended for it.
+struct StoppedOnCue {};
+
 // The child was still running when the test running it was about to run out of
 // time, and was ended so the test could report it. It says nothing of the
 // child, only that the test had no time left to wait.
 struct TestTimedOut {};
 
 // How a child ended. An exit code exists only where the child exited, so a
-// child a signal or the time limit ended can never read as one that succeeded.
-// Nothing having been run comes first, so a value nobody filled in is not a
-// success either.
-using ProcessEnd =
-    std::variant<CouldNotRun, Exited, Signalled, TimedOut, TestTimedOut>;
+// child a signal, a time limit or its caller ended can never read as one that
+// succeeded. Nothing having been run comes first, so a value nobody filled in
+// is not a success either.
+using ProcessEnd = std::variant<
+    CouldNotRun, Exited, Signalled, TimedOut, StoppedOnCue, TestTimedOut>;
 
 struct ProcessOutcome {
   ProcessEnd end;
@@ -105,9 +108,9 @@ auto MakeScratchDir() -> std::expected<std::filesystem::path, std::string>;
 // A child is out of time shortly before the test running it would be ended for
 // its own time: the child is ended first, so the test reports which child it
 // was and what it wrote rather than only that the test's time passed. A caller
-// gives a `timeout` of its own only where a stop is what the test is about, or
-// so that one stuck case does not hold up the others run beside it. Outside a
-// test runner that states a limit, a child given no `timeout` has none.
+// gives a `timeout` of its own only so that one child that never ends does not
+// hold up what is run after it or beside it. Outside a test runner that states
+// a limit, a child given no `timeout` has none.
 //
 // A child out of time is asked to end and killed if it has not shortly after,
 // and is reported by whose time ran out whatever it does once asked, an exit
@@ -117,6 +120,19 @@ auto MakeScratchDir() -> std::expected<std::filesystem::path, std::string>;
 auto RunChildProcess(
     const std::filesystem::path& exe, std::span<const std::string> args,
     std::optional<std::chrono::seconds> timeout = std::nullopt,
+    const std::optional<std::filesystem::path>& working_directory =
+        std::nullopt) -> ProcessOutcome;
+
+// Runs `exe` as `RunChildProcess` does, and ends it the same way once its
+// standard error holds `cue`, as `expect` waits on what a child writes before
+// signalling it. A test stopping a run from outside stops it where the run
+// says it has got to, which no time limit can promise on a busy machine. The
+// cue is read from standard error so that writing it hands over nothing the
+// child holds of its standard output. A child that never writes the cue is
+// ended where its test would otherwise run out of time.
+auto RunChildProcessUntilItWrites(
+    const std::filesystem::path& exe, std::span<const std::string> args,
+    std::string_view cue,
     const std::optional<std::filesystem::path>& working_directory =
         std::nullopt) -> ProcessOutcome;
 

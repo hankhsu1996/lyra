@@ -6,11 +6,13 @@
 
 #include <chrono>
 #include <cstdlib>
+#include <filesystem>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <optional>
 #include <string>
 #include <variant>
+#include <vector>
 
 #include "conformance/framework/process_matchers.hpp"
 
@@ -18,9 +20,12 @@ namespace {
 
 using conformance::framework::Describe;
 using conformance::framework::ExitedWithCode;
+using conformance::framework::FindOnPath;
 using conformance::framework::MakeScratchDir;
+using conformance::framework::RunChildProcessUntilItWrites;
 using conformance::framework::RunShellScript;
 using conformance::framework::Signalled;
+using conformance::framework::StoppedOnCue;
 using conformance::framework::TestTimedOut;
 using conformance::framework::TimedOut;
 using conformance::framework::TimeLeft;
@@ -46,6 +51,33 @@ TEST(ChildProcess, RunningOutOfTimeIsNoExit) {
       RunShellScript("trap 'exit 0' TERM; sleep 30 & wait", {}, 1s);
   EXPECT_TRUE(std::holds_alternative<TimedOut>(ran.end)) << Describe(ran.end);
   EXPECT_THAT(ran, Not(ExitedWithCode(0)));
+}
+
+// A child waited on for a text is ended once it has written all of it, however
+// its writes split it, and one that then exits 0 still did not end by itself.
+TEST(ChildProcess, AChildIsEndedOnceItWritesWhatIsAwaited) {
+  const std::optional<std::filesystem::path> sh = FindOnPath("sh");
+  ASSERT_TRUE(sh.has_value());
+  const std::vector<std::string> args = {
+      "-c",
+      "trap 'exit 0' TERM; printf rea >&2; sleep 0.2; echo dy >&2; "
+      "sleep 30 & wait"};
+  const auto ran = RunChildProcessUntilItWrites(*sh, args, "ready");
+  EXPECT_TRUE(std::holds_alternative<StoppedOnCue>(ran.end))
+      << Describe(ran.end);
+  EXPECT_THAT(ran, Not(ExitedWithCode(0)));
+  EXPECT_EQ(ran.stderr_text, "ready\n");
+}
+
+// What a child writes once it has ended by itself -- here, through what it left
+// running -- ends nothing, so the child is judged by its own end.
+TEST(ChildProcess, ACueWrittenAfterTheChildEndedEndsNothing) {
+  const std::optional<std::filesystem::path> sh = FindOnPath("sh");
+  ASSERT_TRUE(sh.has_value());
+  const std::vector<std::string> args = {
+      "-c", "(sleep 2; echo ready >&2) & exit 3"};
+  const auto ran = RunChildProcessUntilItWrites(*sh, args, "ready");
+  EXPECT_THAT(ran, ExitedWithCode(3)) << Describe(ran.end);
 }
 
 // A child given no time of its own is ended before the runner would end the
