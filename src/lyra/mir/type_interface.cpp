@@ -197,177 +197,234 @@ void AddImplItems(
   operations.insert(operations.end(), impl->items.begin(), impl->items.end());
 }
 
-// A type an operation takes or answers, named relative to the type `self` it
-// is an operation of, as clang's builtin prototypes name theirs by a code its
-// context decodes.
-enum class SignatureType : std::uint8_t {
-  // The type itself, and an array's element.
+// A type an operation's signature names outright: the type the operation is
+// an operation of, the one type a family is taken at, or a type of the
+// language or the library named alone.
+enum class SignatureBase : std::uint8_t {
   kSelf,
-  kElement,
-  // The type a family is taken at.
-  kAt,
+  kTypeArgument,
   kPosition,
-  // What names an element: a position for an array whose elements a position
-  // names, and an associative array's index (LRM 7.8); and where an
-  // associative array's index lies, to read it.
-  kIndex,
-  kIndexPointer,
-  kMachine,
-  kCount,
-  kBool,
+  kMachineInt,
+  // The `int` type (LRM 6.11).
+  kInt,
+  kMachineBool,
   kBit,
-  // One bit, holding x where the type does (LRM 11.4.4), and the `integer`
-  // type (LRM 6.11).
-  kTruth,
+  // The `integer` type (LRM 6.11).
   kInteger,
   kNothing,
-  kRun,
-  // What `==` answers at the type (LRM 11.4.5).
-  kEqualityAnswer,
-  // The packed vector of the type's fixed stream width (LRM 6.24.3).
-  kFixedStream,
+  // A run of bits whose width the running program decides.
+  kBitRun,
   kBitCountControl,
-  // The packed vector of every position of the type, and the library's view of
-  // positions a net resolved (LRM 6.7.1).
-  kPositions,
-  kPositionsRead,
-  // The value written over, answered by reference.
-  kSelfReference,
-  // An element reached by a machine index, to read it or to write it.
-  kElementReference,
-  kElementReferenceMut,
-  // Where an element a position names lies, to read it or to write it, and
-  // where a write through a position lands.
-  kElementPointer,
-  kElementPointerMut,
-  kFoundElement,
-  // A queue of the element declaring no bound (LRM 7.10.1).
-  kUnboundedQueue,
-  // A dynamic array of the element.
-  kDynamicArray,
   kChangedRange,
   kSortOrder,
-  // What the closure a family is taken at answers: an LRM 7.12 method's key,
-  // the value its `with` clause gives an entry.
-  kKeyAnswer,
-  // A queue of the index the program sees of the type's entries (LRM 7.12.1),
-  // and an array of the type's own kind and shape holding what that closure
-  // answers (LRM 7.12.5).
-  kLocatedIndices,
-  kMapped,
+  // The library's view of positions a net resolved (LRM 6.7.1).
+  kPositionsRead,
   // The words a memory task moves (LRM 21.4, 21.5), and a DPI-C open array's
   // image (LRM 35.5.6.1).
   kMemoryWords,
   kDpiOpenArray,
-  // The problem of a call of `randomize()` (LRM 18.6), and a variable of this
-  // type named by a reference (LRM 13.5.2), through which a part of it is
-  // named in turn and later written.
+  // The problem of a call of `randomize()` (LRM 18.6).
   kConstraintProblem,
-  kVariableReferenceToSelf,
 };
 
-// Whether `type` is the type a family is taken at.
-constexpr auto NamesTheTypeArgument(SignatureType type) -> bool {
-  switch (type) {
-    case SignatureType::kAt:
+// Whether `base` is the type a family is taken at.
+constexpr auto IsTheTypeArgument(SignatureBase base) -> bool {
+  switch (base) {
+    case SignatureBase::kTypeArgument:
       return true;
-    case SignatureType::kSelf:
-    case SignatureType::kElement:
-    case SignatureType::kPosition:
-    case SignatureType::kIndex:
-    case SignatureType::kIndexPointer:
-    case SignatureType::kMachine:
-    case SignatureType::kCount:
-    case SignatureType::kBool:
-    case SignatureType::kBit:
-    case SignatureType::kTruth:
-    case SignatureType::kInteger:
-    case SignatureType::kNothing:
-    case SignatureType::kRun:
-    case SignatureType::kEqualityAnswer:
-    case SignatureType::kFixedStream:
-    case SignatureType::kBitCountControl:
-    case SignatureType::kPositions:
-    case SignatureType::kPositionsRead:
-    case SignatureType::kSelfReference:
-    case SignatureType::kElementReference:
-    case SignatureType::kElementReferenceMut:
-    case SignatureType::kElementPointer:
-    case SignatureType::kElementPointerMut:
-    case SignatureType::kFoundElement:
-    case SignatureType::kUnboundedQueue:
-    case SignatureType::kDynamicArray:
-    case SignatureType::kChangedRange:
-    case SignatureType::kSortOrder:
-    case SignatureType::kKeyAnswer:
-    case SignatureType::kLocatedIndices:
-    case SignatureType::kMapped:
-    case SignatureType::kMemoryWords:
-    case SignatureType::kDpiOpenArray:
-    case SignatureType::kConstraintProblem:
-    case SignatureType::kVariableReferenceToSelf:
+    case SignatureBase::kSelf:
+    case SignatureBase::kPosition:
+    case SignatureBase::kMachineInt:
+    case SignatureBase::kInt:
+    case SignatureBase::kMachineBool:
+    case SignatureBase::kBit:
+    case SignatureBase::kInteger:
+    case SignatureBase::kNothing:
+    case SignatureBase::kBitRun:
+    case SignatureBase::kBitCountControl:
+    case SignatureBase::kChangedRange:
+    case SignatureBase::kSortOrder:
+    case SignatureBase::kPositionsRead:
+    case SignatureBase::kMemoryWords:
+    case SignatureBase::kDpiOpenArray:
+    case SignatureBase::kConstraintProblem:
       return false;
   }
-  throw InternalError("mir: unknown signature type");
+  throw InternalError("mir: unknown signature base");
 }
 
-// How an operation takes one parameter: by a reference it only reads, by one
-// it writes through, or as the value itself, as a Rust function takes `&T`,
-// `&mut T` or `T`.
-enum class ParamPassing : std::uint8_t {
-  kReadOnlyReference,
-  kMutableReference,
-  kValue,
+// A type made of the type before it in a signature: one that type has, or one
+// built over it.
+enum class SignatureStep : std::uint8_t {
+  // Its element, and what names one of its elements (LRM 7.8).
+  kElement,
+  kIndex,
+  // The index the program sees an entry of it by (LRM 7.12.1, 7.12.4).
+  kSeenIndex,
+  // What a closure of it answers.
+  kOutput,
+  // What `==` answers at it (LRM 11.4.5), the packed vector of its fixed
+  // stream (LRM 6.24.3) and of every position it has, and one bit holding x
+  // where it does (LRM 11.4.4).
+  kEqualityAnswer,
+  kFixedStream,
+  kPositions,
+  kTruth,
+  kRef,
+  kRefMut,
+  kPtr,
+  kPtrMut,
+  // Where a write of it lands, and whether the write made it there.
+  kFound,
+  // A queue of it declaring no bound (LRM 7.10.1), and a dynamic array of it.
+  kUnboundedQueue,
+  kDynamicArray,
+  // The array the operation belongs to, rebound to hold it (LRM 7.12.5).
+  kRebound,
+  // A reference to a variable of it (LRM 13.5.2).
+  kVariableRef,
 };
 
-// One parameter of an operation: its type, and how it is taken.
-struct SignatureParam {
-  SignatureType type;
-  ParamPassing passing;
+// A type an operation takes or answers, as a builtin's prototype in clang
+// names one: a type named outright and the steps that build on it, read where
+// the operation is declared at a type.
+struct SignatureType {
+  SignatureBase base;
+  std::array<SignatureStep, 3> steps;
+  std::size_t step_count;
+
+  [[nodiscard]] constexpr auto Steps() const -> std::span<const SignatureStep> {
+    return std::span(steps).first(step_count);
+  }
+  [[nodiscard]] constexpr auto Then(SignatureStep step) const -> SignatureType {
+    SignatureType built = *this;
+    built.steps.at(built.step_count++) = step;
+    return built;
+  }
 };
 
-constexpr auto In(SignatureType type) -> SignatureParam {
-  return SignatureParam{
-      .type = type, .passing = ParamPassing::kReadOnlyReference};
+constexpr auto Named(SignatureBase base) -> SignatureType {
+  return SignatureType{.base = base, .steps = {}, .step_count = 0};
 }
-constexpr auto InOut(SignatureType type) -> SignatureParam {
-  return SignatureParam{
-      .type = type, .passing = ParamPassing::kMutableReference};
+
+constexpr SignatureType kSelf = Named(SignatureBase::kSelf);
+constexpr SignatureType kPosition = Named(SignatureBase::kPosition);
+constexpr SignatureType kMachineInt = Named(SignatureBase::kMachineInt);
+constexpr SignatureType kInt = Named(SignatureBase::kInt);
+constexpr SignatureType kMachineBool = Named(SignatureBase::kMachineBool);
+constexpr SignatureType kBit = Named(SignatureBase::kBit);
+constexpr SignatureType kInteger = Named(SignatureBase::kInteger);
+constexpr SignatureType kNothing = Named(SignatureBase::kNothing);
+constexpr SignatureType kBitRun = Named(SignatureBase::kBitRun);
+constexpr SignatureType kBitCountControl =
+    Named(SignatureBase::kBitCountControl);
+constexpr SignatureType kChangedRange = Named(SignatureBase::kChangedRange);
+constexpr SignatureType kSortOrder = Named(SignatureBase::kSortOrder);
+constexpr SignatureType kPositionsRead = Named(SignatureBase::kPositionsRead);
+constexpr SignatureType kMemoryWords = Named(SignatureBase::kMemoryWords);
+constexpr SignatureType kDpiOpenArray = Named(SignatureBase::kDpiOpenArray);
+constexpr SignatureType kConstraintProblem =
+    Named(SignatureBase::kConstraintProblem);
+
+constexpr auto Element(SignatureType of) -> SignatureType {
+  return of.Then(SignatureStep::kElement);
 }
-constexpr auto ByValue(SignatureType type) -> SignatureParam {
-  return SignatureParam{.type = type, .passing = ParamPassing::kValue};
+constexpr auto Index(SignatureType of) -> SignatureType {
+  return of.Then(SignatureStep::kIndex);
 }
+constexpr auto SeenIndex(SignatureType of) -> SignatureType {
+  return of.Then(SignatureStep::kSeenIndex);
+}
+constexpr auto Output(SignatureType of) -> SignatureType {
+  return of.Then(SignatureStep::kOutput);
+}
+constexpr auto EqualityAnswer(SignatureType of) -> SignatureType {
+  return of.Then(SignatureStep::kEqualityAnswer);
+}
+constexpr auto FixedStream(SignatureType of) -> SignatureType {
+  return of.Then(SignatureStep::kFixedStream);
+}
+constexpr auto Positions(SignatureType of) -> SignatureType {
+  return of.Then(SignatureStep::kPositions);
+}
+constexpr auto Truth(SignatureType of) -> SignatureType {
+  return of.Then(SignatureStep::kTruth);
+}
+constexpr auto Ref(SignatureType to) -> SignatureType {
+  return to.Then(SignatureStep::kRef);
+}
+constexpr auto RefMut(SignatureType to) -> SignatureType {
+  return to.Then(SignatureStep::kRefMut);
+}
+constexpr auto Ptr(SignatureType to) -> SignatureType {
+  return to.Then(SignatureStep::kPtr);
+}
+constexpr auto PtrMut(SignatureType to) -> SignatureType {
+  return to.Then(SignatureStep::kPtrMut);
+}
+constexpr auto Found(SignatureType of) -> SignatureType {
+  return of.Then(SignatureStep::kFound);
+}
+constexpr auto UnboundedQueue(SignatureType of) -> SignatureType {
+  return of.Then(SignatureStep::kUnboundedQueue);
+}
+constexpr auto DynamicArray(SignatureType of) -> SignatureType {
+  return of.Then(SignatureStep::kDynamicArray);
+}
+constexpr auto Rebound(SignatureType to) -> SignatureType {
+  return to.Then(SignatureStep::kRebound);
+}
+constexpr auto VariableRef(SignatureType to) -> SignatureType {
+  return to.Then(SignatureStep::kVariableRef);
+}
+
+// The element of the array an operation belongs to, as Rust's `impl<T> [T]`
+// names it once for every method.
+constexpr SignatureType kT = Element(kSelf);
+// The type a family is taken at, named as each family's role names it, as a
+// Rust method names its own generic parameter: the closure a `with` clause
+// gives (LRM 7.12), and another type an operation takes or answers -- the
+// array whose elements it takes (LRM 7.6), the fixed-size array a window is
+// read as (LRM 7.4.6), another integral operand (LRM 11.4).
+constexpr SignatureType kF = Named(SignatureBase::kTypeArgument);
+constexpr SignatureType kA = Named(SignatureBase::kTypeArgument);
 
 // What an operation takes and answers, the same at every type that has it, as
 // one trait method's signature is every implementation's.
 struct Signature {
-  SignatureType result;
-  std::array<SignatureParam, 4> params;
+  std::array<SignatureType, 4> params;
   std::size_t param_count;
+  SignatureType result;
 
   [[nodiscard]] constexpr auto Params() const
-      -> std::span<const SignatureParam> {
+      -> std::span<const SignatureType> {
     return std::span(params).first(param_count);
+  }
+  [[nodiscard]] constexpr auto Returns(SignatureType answer) const
+      -> Signature {
+    Signature answering = *this;
+    answering.result = answer;
+    return answering;
   }
   // Whether the operation is a family taken at a type argument, as a generic
   // method of rustc's inherent impl is: whether it names the type it is taken
   // at.
   [[nodiscard]] constexpr auto TakenAtAType() const -> bool {
-    return NamesTheTypeArgument(result) ||
-           std::ranges::any_of(Params(), [](const SignatureParam& param) {
-             return NamesTheTypeArgument(param.type);
+    return IsTheTypeArgument(result.base) ||
+           std::ranges::any_of(Params(), [](const SignatureType& param) {
+             return IsTheTypeArgument(param.base);
            });
   }
 };
 
-constexpr auto Takes(
-    SignatureType result, std::same_as<SignatureParam> auto... params)
-    -> Signature {
+// The signature taking `params` and answering nothing, as a Rust function
+// written with no `->` answers `()`.
+constexpr auto Fn(std::same_as<SignatureType> auto... params) -> Signature {
   static_assert(sizeof...(params) <= 4);
   return Signature{
-      .result = result,
       .params = {params...},
-      .param_count = sizeof...(params)};
+      .param_count = sizeof...(params),
+      .result = kNothing};
 }
 
 // An operation an array is called by -- one of its own methods or an item of a
@@ -381,186 +438,182 @@ struct OperationDeclaration {
 // kinds have it.
 constexpr auto kOperationDeclarations = [] {
   using support::BuiltinFn;
-  using enum SignatureType;
   const auto operation = [](BuiltinFn name, Signature signature) {
     return OperationDeclaration{.name = name, .signature = signature};
   };
   return std::to_array<OperationDeclaration>({
       // LRM 7.5.1 `new[N]` and `new[N](src)`.
-      operation(BuiltinFn::kDynamicArrayNew, Takes(kSelf, In(kMachine))),
+      operation(
+          BuiltinFn::kDynamicArrayNew, Fn(Ref(kMachineInt)).Returns(kSelf)),
       operation(
           BuiltinFn::kDynamicArrayNewCopy,
-          Takes(kSelf, In(kMachine), In(kSelf))),
-      operation(BuiltinFn::kDelete, Takes(kNothing, InOut(kSelf))),
-      operation(BuiltinFn::kReverse, Takes(kNothing, InOut(kSelf))),
-      operation(BuiltinFn::kSize, Takes(kCount, In(kSelf))),
+          Fn(Ref(kMachineInt), Ref(kSelf)).Returns(kSelf)),
+      operation(BuiltinFn::kDelete, Fn(RefMut(kSelf))),
+      operation(BuiltinFn::kReverse, Fn(RefMut(kSelf))),
+      operation(BuiltinFn::kSize, Fn(Ref(kSelf)).Returns(kInt)),
       // LRM 7.9.3: 1 where an entry the index names exists, and 0 otherwise.
-      operation(BuiltinFn::kExists, Takes(kCount, In(kSelf), In(kIndex))),
+      operation(
+          BuiltinFn::kExists, Fn(Ref(kSelf), Ref(Index(kSelf))).Returns(kInt)),
       // LRM 7.9.4 -- 7.9.7: where the least, the greatest, the next greater
       // and the next lesser index the array holds lies, or none.
-      operation(BuiltinFn::kAssocFirst, Takes(kIndexPointer, In(kSelf))),
-      operation(BuiltinFn::kAssocLast, Takes(kIndexPointer, In(kSelf))),
       operation(
-          BuiltinFn::kAssocNext, Takes(kIndexPointer, In(kSelf), In(kIndex))),
+          BuiltinFn::kAssocFirst, Fn(Ref(kSelf)).Returns(Ptr(Index(kSelf)))),
       operation(
-          BuiltinFn::kAssocPrev, Takes(kIndexPointer, In(kSelf), In(kIndex))),
+          BuiltinFn::kAssocLast, Fn(Ref(kSelf)).Returns(Ptr(Index(kSelf)))),
+      operation(
+          BuiltinFn::kAssocNext,
+          Fn(Ref(kSelf), Ref(Index(kSelf))).Returns(Ptr(Index(kSelf)))),
+      operation(
+          BuiltinFn::kAssocPrev,
+          Fn(Ref(kSelf), Ref(Index(kSelf))).Returns(Ptr(Index(kSelf)))),
       // LRM 7.9.11: where the value a `default:` clause gave the array lies,
       // none where no clause gave one, and that value set.
       operation(
-          BuiltinFn::kAssocStatedDefault, Takes(kElementPointer, In(kSelf))),
-      operation(
-          BuiltinFn::kAssocSetStatedDefault,
-          Takes(kNothing, InOut(kSelf), In(kElement))),
+          BuiltinFn::kAssocStatedDefault, Fn(Ref(kSelf)).Returns(Ptr(kT))),
+      operation(BuiltinFn::kAssocSetStatedDefault, Fn(RefMut(kSelf), Ref(kT))),
       // LRM 7.6: an array taking the elements of another array.
-      operation(BuiltinFn::kDynamicArrayFromArray, Takes(kSelf, In(kAt))),
-      operation(BuiltinFn::kQueueFromArray, Takes(kSelf, In(kAt))),
-      operation(BuiltinFn::kUnpackedArrayFromArray, Takes(kSelf, In(kAt))),
+      operation(BuiltinFn::kDynamicArrayFromArray, Fn(Ref(kA)).Returns(kSelf)),
+      operation(BuiltinFn::kQueueFromArray, Fn(Ref(kA)).Returns(kSelf)),
+      operation(BuiltinFn::kUnpackedArrayFromArray, Fn(Ref(kA)).Returns(kSelf)),
       // LRM 7.10.2.
+      operation(BuiltinFn::kDeleteIndex, Fn(RefMut(kSelf), Ref(kPosition))),
       operation(
-          BuiltinFn::kDeleteIndex,
-          Takes(kNothing, InOut(kSelf), In(kPosition))),
-      operation(
-          BuiltinFn::kAssocDeleteIndex,
-          Takes(kNothing, InOut(kSelf), In(kIndex))),
-      operation(
-          BuiltinFn::kInsert,
-          Takes(kNothing, InOut(kSelf), In(kPosition), In(kElement))),
-      operation(
-          BuiltinFn::kPushBack, Takes(kNothing, InOut(kSelf), In(kElement))),
-      operation(
-          BuiltinFn::kPushFront, Takes(kNothing, InOut(kSelf), In(kElement))),
-      operation(BuiltinFn::kPopBack, Takes(kElement, InOut(kSelf))),
-      operation(BuiltinFn::kPopFront, Takes(kElement, InOut(kSelf))),
+          BuiltinFn::kAssocDeleteIndex, Fn(RefMut(kSelf), Ref(Index(kSelf)))),
+      operation(BuiltinFn::kInsert, Fn(RefMut(kSelf), Ref(kPosition), Ref(kT))),
+      operation(BuiltinFn::kPushBack, Fn(RefMut(kSelf), Ref(kT))),
+      operation(BuiltinFn::kPushFront, Fn(RefMut(kSelf), Ref(kT))),
+      operation(BuiltinFn::kPopBack, Fn(RefMut(kSelf)).Returns(kT)),
+      operation(BuiltinFn::kPopFront, Fn(RefMut(kSelf)).Returns(kT)),
       // LRM 7.10.5: the queue held to its bound.
-      operation(BuiltinFn::kQueueHoldToBound, Takes(kNothing, InOut(kSelf))),
+      operation(BuiltinFn::kQueueHoldToBound, Fn(RefMut(kSelf))),
       // LRM 7.4.5, 7.10.1: where the element a position names lies, to read
       // it or to write it, and where the position names none; and the same of
       // an associative array's index (LRM 7.8.6, 7.8.7).
       operation(
-          BuiltinFn::kElement,
-          Takes(kElementPointer, In(kSelf), In(kPosition))),
+          BuiltinFn::kElement, Fn(Ref(kSelf), Ref(kPosition)).Returns(Ptr(kT))),
       operation(
           BuiltinFn::kElementMut,
-          Takes(kElementPointerMut, InOut(kSelf), In(kPosition))),
+          Fn(RefMut(kSelf), Ref(kPosition)).Returns(PtrMut(kT))),
       operation(
           BuiltinFn::kAssocElement,
-          Takes(kElementPointer, In(kSelf), In(kIndex))),
+          Fn(Ref(kSelf), Ref(Index(kSelf))).Returns(Ptr(kT))),
       operation(
           BuiltinFn::kAssocElementMut,
-          Takes(kElementPointerMut, InOut(kSelf), In(kIndex))),
+          Fn(RefMut(kSelf), Ref(Index(kSelf))).Returns(PtrMut(kT))),
       operation(
           BuiltinFn::kQueueElementMut,
-          Takes(kElementPointerMut, InOut(kSelf), In(kPosition))),
+          Fn(RefMut(kSelf), Ref(kPosition)).Returns(PtrMut(kT))),
       // Storage for one element of a queue, holding no value.
       operation(
-          BuiltinFn::kQueueAllocate, Takes(kElementPointerMut, InOut(kSelf))),
+          BuiltinFn::kQueueAllocate, Fn(RefMut(kSelf)).Returns(PtrMut(kT))),
       // LRM 7.10.1: a queue's slice is a queue declaring no bound, and its
       // write answers the positions it changed, as an array's run write does.
       operation(
-          BuiltinFn::kQueueSlice,
-          Takes(kUnboundedQueue, In(kSelf), In(kPosition), In(kPosition))),
+          BuiltinFn::kQueueSlice, Fn(Ref(kSelf), Ref(kPosition), Ref(kPosition))
+                                      .Returns(UnboundedQueue(kT))),
       operation(
           BuiltinFn::kAssignQueueSlice,
-          Takes(
-              kChangedRange, InOut(kSelf), In(kPosition), In(kPosition),
-              In(kUnboundedQueue))),
+          Fn(RefMut(kSelf), Ref(kPosition), Ref(kPosition),
+             Ref(UnboundedQueue(kT)))
+              .Returns(kChangedRange)),
       // LRM 7.4.6: a run of elements read and written as a fixed-size array.
-      operation(BuiltinFn::kElementSlice, Takes(kAt, In(kSelf), In(kPosition))),
+      operation(
+          BuiltinFn::kElementSlice, Fn(Ref(kSelf), Ref(kPosition)).Returns(kA)),
       operation(
           BuiltinFn::kAssignElementSlice,
-          Takes(kChangedRange, InOut(kSelf), In(kPosition), In(kAt))),
+          Fn(RefMut(kSelf), Ref(kPosition), Ref(kA)).Returns(kChangedRange)),
       // LRM 11.4.14.4: a window of the elements as a run of bits, and the
       // array with the window's elements replaced.
       operation(
           BuiltinFn::kWindowToBitVec,
-          Takes(kRun, In(kSelf), In(kPosition), In(kMachine))),
+          Fn(Ref(kSelf), Ref(kPosition), Ref(kMachineInt)).Returns(kBitRun)),
       operation(
-          BuiltinFn::kWithWindow, Takes(
-                                      kSelf, In(kSelf), In(kPosition),
-                                      In(kMachine), In(kDynamicArray))),
+          BuiltinFn::kWithWindow, Fn(Ref(kSelf), Ref(kPosition),
+                                     Ref(kMachineInt), Ref(DynamicArray(kT)))
+                                      .Returns(kSelf)),
       // LRM 7.12.2: the elements put in the order a sort built.
-      operation(
-          BuiltinFn::kApplyOrder,
-          Takes(kNothing, InOut(kSelf), In(kSortOrder))),
+      operation(BuiltinFn::kApplyOrder, Fn(RefMut(kSelf), Ref(kSortOrder))),
       // LRM 7.12.2: the array sorted by its elements, or by the keys the
       // closure of a `with` clause answers, which it calls as it compares.
-      operation(BuiltinFn::kSort, Takes(kNothing, InOut(kSelf))),
-      operation(BuiltinFn::kRsort, Takes(kNothing, InOut(kSelf))),
-      operation(
-          BuiltinFn::kSortWith, Takes(kNothing, InOut(kSelf), InOut(kAt))),
-      operation(
-          BuiltinFn::kRsortWith, Takes(kNothing, InOut(kSelf), InOut(kAt))),
+      operation(BuiltinFn::kSort, Fn(RefMut(kSelf))),
+      operation(BuiltinFn::kRsort, Fn(RefMut(kSelf))),
+      operation(BuiltinFn::kSortWith, Fn(RefMut(kSelf), RefMut(kF))),
+      operation(BuiltinFn::kRsortWith, Fn(RefMut(kSelf), RefMut(kF))),
       // LRM 7.12.3: the elements folded, at the element type, or the keys
       // the closure answers, at the type it answers them at.
-      operation(BuiltinFn::kSum, Takes(kElement, In(kSelf))),
-      operation(BuiltinFn::kProduct, Takes(kElement, In(kSelf))),
-      operation(BuiltinFn::kAnd, Takes(kElement, In(kSelf))),
-      operation(BuiltinFn::kOr, Takes(kElement, In(kSelf))),
-      operation(BuiltinFn::kXor, Takes(kElement, In(kSelf))),
-      operation(BuiltinFn::kSumWith, Takes(kKeyAnswer, In(kSelf), InOut(kAt))),
+      operation(BuiltinFn::kSum, Fn(Ref(kSelf)).Returns(kT)),
+      operation(BuiltinFn::kProduct, Fn(Ref(kSelf)).Returns(kT)),
+      operation(BuiltinFn::kAnd, Fn(Ref(kSelf)).Returns(kT)),
+      operation(BuiltinFn::kOr, Fn(Ref(kSelf)).Returns(kT)),
+      operation(BuiltinFn::kXor, Fn(Ref(kSelf)).Returns(kT)),
       operation(
-          BuiltinFn::kProductWith, Takes(kKeyAnswer, In(kSelf), InOut(kAt))),
-      operation(BuiltinFn::kAndWith, Takes(kKeyAnswer, In(kSelf), InOut(kAt))),
-      operation(BuiltinFn::kOrWith, Takes(kKeyAnswer, In(kSelf), InOut(kAt))),
-      operation(BuiltinFn::kXorWith, Takes(kKeyAnswer, In(kSelf), InOut(kAt))),
+          BuiltinFn::kSumWith, Fn(Ref(kSelf), RefMut(kF)).Returns(Output(kF))),
+      operation(
+          BuiltinFn::kProductWith,
+          Fn(Ref(kSelf), RefMut(kF)).Returns(Output(kF))),
+      operation(
+          BuiltinFn::kAndWith, Fn(Ref(kSelf), RefMut(kF)).Returns(Output(kF))),
+      operation(
+          BuiltinFn::kOrWith, Fn(Ref(kSelf), RefMut(kF)).Returns(Output(kF))),
+      operation(
+          BuiltinFn::kXorWith, Fn(Ref(kSelf), RefMut(kF)).Returns(Output(kF))),
       // LRM 7.12.1: the elements whose key the closure answers as holding,
       // or their indices -- every one, the first and the last -- the element
       // whose key is least or greatest, and one element or index for each
       // distinct key, each a queue.
       operation(
-          BuiltinFn::kFind, Takes(kUnboundedQueue, In(kSelf), InOut(kAt))),
+          BuiltinFn::kFind,
+          Fn(Ref(kSelf), RefMut(kF)).Returns(UnboundedQueue(kT))),
       operation(
-          BuiltinFn::kFindIndex, Takes(kLocatedIndices, In(kSelf), InOut(kAt))),
+          BuiltinFn::kFindIndex,
+          Fn(Ref(kSelf), RefMut(kF)).Returns(UnboundedQueue(SeenIndex(kSelf)))),
       operation(
-          BuiltinFn::kFindFirst, Takes(kUnboundedQueue, In(kSelf), InOut(kAt))),
+          BuiltinFn::kFindFirst,
+          Fn(Ref(kSelf), RefMut(kF)).Returns(UnboundedQueue(kT))),
       operation(
           BuiltinFn::kFindFirstIndex,
-          Takes(kLocatedIndices, In(kSelf), InOut(kAt))),
+          Fn(Ref(kSelf), RefMut(kF)).Returns(UnboundedQueue(SeenIndex(kSelf)))),
       operation(
-          BuiltinFn::kFindLast, Takes(kUnboundedQueue, In(kSelf), InOut(kAt))),
+          BuiltinFn::kFindLast,
+          Fn(Ref(kSelf), RefMut(kF)).Returns(UnboundedQueue(kT))),
       operation(
           BuiltinFn::kFindLastIndex,
-          Takes(kLocatedIndices, In(kSelf), InOut(kAt))),
-      operation(BuiltinFn::kMin, Takes(kUnboundedQueue, In(kSelf))),
-      operation(BuiltinFn::kMax, Takes(kUnboundedQueue, In(kSelf))),
+          Fn(Ref(kSelf), RefMut(kF)).Returns(UnboundedQueue(SeenIndex(kSelf)))),
+      operation(BuiltinFn::kMin, Fn(Ref(kSelf)).Returns(UnboundedQueue(kT))),
+      operation(BuiltinFn::kMax, Fn(Ref(kSelf)).Returns(UnboundedQueue(kT))),
       operation(
-          BuiltinFn::kMinWith, Takes(kUnboundedQueue, In(kSelf), InOut(kAt))),
+          BuiltinFn::kMinWith,
+          Fn(Ref(kSelf), RefMut(kF)).Returns(UnboundedQueue(kT))),
       operation(
-          BuiltinFn::kMaxWith, Takes(kUnboundedQueue, In(kSelf), InOut(kAt))),
-      operation(BuiltinFn::kUnique, Takes(kUnboundedQueue, In(kSelf))),
-      operation(BuiltinFn::kUniqueIndex, Takes(kLocatedIndices, In(kSelf))),
+          BuiltinFn::kMaxWith,
+          Fn(Ref(kSelf), RefMut(kF)).Returns(UnboundedQueue(kT))),
+      operation(BuiltinFn::kUnique, Fn(Ref(kSelf)).Returns(UnboundedQueue(kT))),
+      operation(
+          BuiltinFn::kUniqueIndex,
+          Fn(Ref(kSelf)).Returns(UnboundedQueue(SeenIndex(kSelf)))),
       operation(
           BuiltinFn::kUniqueWith,
-          Takes(kUnboundedQueue, In(kSelf), InOut(kAt))),
+          Fn(Ref(kSelf), RefMut(kF)).Returns(UnboundedQueue(kT))),
       operation(
           BuiltinFn::kUniqueIndexWith,
-          Takes(kLocatedIndices, In(kSelf), InOut(kAt))),
+          Fn(Ref(kSelf), RefMut(kF)).Returns(UnboundedQueue(SeenIndex(kSelf)))),
       // LRM 7.12.5: an array of the receiver's kind and shape holding the key
       // the closure answers for each entry.
-      operation(BuiltinFn::kMap, Takes(kMapped, In(kSelf), InOut(kAt))),
+      operation(
+          BuiltinFn::kMap,
+          Fn(Ref(kSelf), RefMut(kF)).Returns(Rebound(Output(kF)))),
       // LRM 21.4, 21.5: a memory loaded from the words a task read, and its
       // words handed to a dump.
-      operation(
-          BuiltinFn::kLoadWords,
-          Takes(kNothing, InOut(kSelf), InOut(kMemoryWords))),
-      operation(
-          BuiltinFn::kStoreWords,
-          Takes(kNothing, In(kSelf), InOut(kMemoryWords))),
+      operation(BuiltinFn::kLoadWords, Fn(RefMut(kSelf), RefMut(kMemoryWords))),
+      operation(BuiltinFn::kStoreWords, Fn(Ref(kSelf), RefMut(kMemoryWords))),
       // LRM 35.5.6.1: a DPI-C open array's image filled from the array, and
       // the array read back out of it.
-      operation(
-          BuiltinFn::kToImage,
-          Takes(kNothing, In(kSelf), InOut(kDpiOpenArray))),
-      operation(
-          BuiltinFn::kFromImage,
-          Takes(kNothing, InOut(kSelf), In(kDpiOpenArray))),
+      operation(BuiltinFn::kToImage, Fn(Ref(kSelf), RefMut(kDpiOpenArray))),
+      operation(BuiltinFn::kFromImage, Fn(RefMut(kSelf), Ref(kDpiOpenArray))),
       // LRM 18.4: the array a reference names, walked for a call of
       // `randomize()` whose problem it is handed.
       operation(
-          BuiltinFn::kWalkRandom,
-          Takes(
-              kNothing, ByValue(kVariableReferenceToSelf),
-              ByValue(kConstraintProblem))),
+          BuiltinFn::kWalkRandom, Fn(VariableRef(kSelf), kConstraintProblem)),
   });
 }();
 
@@ -597,6 +650,31 @@ auto OperationSignatureOf(support::BuiltinFn name) -> const Signature& {
       "as a bug");
 }
 
+// The type an integral operator answers at (LRM 11.4), its first operand's and
+// the call's being the type the operator is an operation of.
+auto IntegralAnswerOf(support::IntegralAnswer answer) -> SignatureType {
+  switch (answer) {
+    case support::IntegralAnswer::kOfFirstOperand:
+    case support::IntegralAnswer::kOfTheCall:
+      return kSelf;
+    case support::IntegralAnswer::kOneBit:
+      return Truth(kSelf);
+    case support::IntegralAnswer::kTwoStateBit:
+      return kBit;
+    case support::IntegralAnswer::kInt:
+      return kInt;
+    case support::IntegralAnswer::kInteger:
+      return kInteger;
+    case support::IntegralAnswer::kPosition:
+      return kPosition;
+    case support::IntegralAnswer::kMachineBool:
+      return kMachineBool;
+    case support::IntegralAnswer::kMachineInt:
+      return kMachineInt;
+  }
+  throw InternalError("mir: unknown integral answer");
+}
+
 // An integral operator's, as the language states it (LRM 11.4): each integral
 // value it reads by a reference it only reads and each machine value by value,
 // and its answer. An operator answering at a type no operand settles -- a
@@ -608,27 +686,26 @@ auto OperationSignatureOf(support::BuiltinFn name) -> const Signature& {
 // what a foreign call or a net leaves behind is no operation a type answers,
 // and asking for its signature is its asker's defect.
 auto IntegralSignatureOf(support::IntegralOp op) -> Signature {
-  using enum SignatureType;
   const support::IntegralOperation& operation =
       support::IntegralOperationOf(op);
-  Signature signature{.result = kNothing, .params = {}, .param_count = 0};
+  Signature signature = Fn();
   bool first_integral = !support::AnswersAtTheTypeOfTheCall(operation.answer);
   for (const support::IntegralOperandKind kind : operation.operands.Kinds()) {
-    SignatureParam param = ByValue(kNothing);
+    SignatureType param = kNothing;
     switch (kind) {
       case support::IntegralOperandKind::kBits:
       case support::IntegralOperandKind::kNumber:
-        param = In(first_integral ? kSelf : kAt);
+        param = Ref(first_integral ? kSelf : kA);
         first_integral = false;
         break;
       case support::IntegralOperandKind::kSameType:
-        param = In(kSelf);
+        param = Ref(kSelf);
         break;
       case support::IntegralOperandKind::kMachineInt:
-        param = ByValue(kMachine);
+        param = kMachineInt;
         break;
       case support::IntegralOperandKind::kMachineBool:
-        param = ByValue(kBool);
+        param = kMachineBool;
         break;
       case support::IntegralOperandKind::kSvLogic:
       case support::IntegralOperandKind::kText:
@@ -644,36 +721,7 @@ auto IntegralSignatureOf(support::IntegralOp op) -> Signature {
     }
     signature.params.at(signature.param_count++) = param;
   }
-  switch (operation.answer) {
-    case support::IntegralAnswer::kOfFirstOperand:
-      signature.result = kSelf;
-      break;
-    case support::IntegralAnswer::kOneBit:
-      signature.result = kTruth;
-      break;
-    case support::IntegralAnswer::kTwoStateBit:
-      signature.result = kBit;
-      break;
-    case support::IntegralAnswer::kInt:
-      signature.result = kCount;
-      break;
-    case support::IntegralAnswer::kInteger:
-      signature.result = kInteger;
-      break;
-    case support::IntegralAnswer::kPosition:
-      signature.result = kPosition;
-      break;
-    case support::IntegralAnswer::kOfTheCall:
-      signature.result = kSelf;
-      break;
-    case support::IntegralAnswer::kMachineBool:
-      signature.result = kBool;
-      break;
-    case support::IntegralAnswer::kMachineInt:
-      signature.result = kMachine;
-      break;
-  }
-  return signature;
+  return signature.Returns(IntegralAnswerOf(operation.answer));
 }
 
 // What the operation `answers` of the type `a` takes and answers. Each trait's
@@ -682,7 +730,6 @@ auto IntegralSignatureOf(support::IntegralOp op) -> Signature {
 auto SignatureOf(
     const CompilationUnit& unit, TypeId a, support::ValueOperation answers)
     -> Signature {
-  using enum SignatureType;
   return std::visit(
       Overloaded{
           // A step of a value's life is an operation of a run-time-sized
@@ -699,7 +746,7 @@ auto SignatureOf(
               // A copy answers the value it builds, as Rust's `Clone::clone`
               // does.
               case support::ValueStep::kCopy:
-                return Takes(kSelf, In(kSelf));
+                return Fn(Ref(kSelf)).Returns(kSelf);
               case support::ValueStep::kRelocate:
                 throw InternalError(
                     "mir: a relocation is asked of a type as an operation, "
@@ -707,9 +754,9 @@ auto SignatureOf(
               // An assignment answers the value written over, as a class's
               // copy assignment does.
               case support::ValueStep::kAssign:
-                return Takes(kSelfReference, InOut(kSelf), In(kSelf));
+                return Fn(RefMut(kSelf), Ref(kSelf)).Returns(RefMut(kSelf));
               case support::ValueStep::kEnd:
-                return Takes(kNothing, InOut(kSelf));
+                return Fn(RefMut(kSelf));
             }
             throw InternalError("mir: unknown value step");
           },
@@ -719,9 +766,10 @@ auto SignatureOf(
             switch (item) {
               case support::EqualityItem::kEqual:
               case support::EqualityItem::kNotEqual:
-                return Takes(kEqualityAnswer, In(kSelf), In(kSelf));
+                return Fn(Ref(kSelf), Ref(kSelf))
+                    .Returns(EqualityAnswer(kSelf));
               case support::EqualityItem::kCaseEqual:
-                return Takes(kBit, In(kSelf), In(kSelf));
+                return Fn(Ref(kSelf), Ref(kSelf)).Returns(kBit);
             }
             throw InternalError("mir: unknown equality item");
           },
@@ -731,7 +779,8 @@ auto SignatureOf(
                     [](support::ChangeTestItem item) -> Signature {
                       switch (item) {
                         case support::ChangeTestItem::kBitIdentical:
-                          return Takes(kBool, In(kSelf), In(kSelf));
+                          return Fn(Ref(kSelf), Ref(kSelf))
+                              .Returns(kMachineBool);
                       }
                       throw InternalError("mir: unknown change-test item");
                     },
@@ -740,9 +789,9 @@ auto SignatureOf(
                     [](support::UnknownItem item) -> Signature {
                       switch (item) {
                         case support::UnknownItem::kHasUnknown:
-                          return Takes(kBool, In(kSelf));
+                          return Fn(Ref(kSelf)).Returns(kMachineBool);
                         case support::UnknownItem::kMergeConditional:
-                          return Takes(kSelf, In(kSelf), In(kSelf));
+                          return Fn(Ref(kSelf), Ref(kSelf)).Returns(kSelf);
                       }
                       throw InternalError("mir: unknown unknown-bit item");
                     },
@@ -752,17 +801,18 @@ auto SignatureOf(
                     [](support::StreamItem item) -> Signature {
                       switch (item) {
                         case support::StreamItem::kBitstreamWidth:
-                          return Takes(kCount, In(kSelf));
+                          return Fn(Ref(kSelf)).Returns(kInt);
                         case support::StreamItem::kCountBits:
-                          return Takes(kCount, In(kSelf), In(kBitCountControl));
+                          return Fn(Ref(kSelf), Ref(kBitCountControl))
+                              .Returns(kInt);
                         case support::StreamItem::kToBitstream:
-                          return Takes(kFixedStream, In(kSelf));
+                          return Fn(Ref(kSelf)).Returns(FixedStream(kSelf));
                         case support::StreamItem::kFromBitstream:
-                          return Takes(kSelf, In(kFixedStream));
+                          return Fn(Ref(FixedStream(kSelf))).Returns(kSelf);
                         case support::StreamItem::kToBitVec:
-                          return Takes(kRun, In(kSelf));
+                          return Fn(Ref(kSelf)).Returns(kBitRun);
                         case support::StreamItem::kFromBitVec:
-                          return Takes(kSelf, In(kRun));
+                          return Fn(Ref(kBitRun)).Returns(kSelf);
                       }
                       throw InternalError("mir: unknown stream item");
                     },
@@ -777,19 +827,19 @@ auto SignatureOf(
                     [](support::PositionsItem item) -> Signature {
                       switch (item) {
                         case support::PositionsItem::kTakePositions:
-                          return Takes(
-                              kSelf, In(kSelf), In(kSelf), In(kMachine),
-                              In(kMachine));
+                          return Fn(Ref(kSelf), Ref(kSelf), Ref(kMachineInt),
+                                    Ref(kMachineInt))
+                              .Returns(kSelf);
                         case support::PositionsItem::kPositionCount:
-                          return Takes(kMachine);
+                          return Fn().Returns(kMachineInt);
                         case support::PositionsItem::kToPositions:
-                          return Takes(kPositions, In(kSelf));
+                          return Fn(Ref(kSelf)).Returns(Positions(kSelf));
                         case support::PositionsItem::kFromPositions:
-                          return Takes(kSelf, In(kPositions));
+                          return Fn(Ref(Positions(kSelf))).Returns(kSelf);
                         case support::PositionsItem::kWritePositions:
-                          return Takes(
-                              kBool, InOut(kSelf), ByValue(kPositionsRead),
-                              ByValue(kMachine), ByValue(kMachine));
+                          return Fn(RefMut(kSelf), kPositionsRead, kMachineInt,
+                                    kMachineInt)
+                              .Returns(kMachineBool);
                       }
                       throw InternalError("mir: unknown positions item");
                     },
@@ -799,20 +849,22 @@ auto SignatureOf(
                     [](support::ElementAccessItem item) -> Signature {
                       switch (item) {
                         case support::ElementAccessItem::kGetUnchecked:
-                          return Takes(
-                              kElementReference, In(kSelf), In(kMachine));
+                          return Fn(Ref(kSelf), Ref(kMachineInt))
+                              .Returns(Ref(kT));
                         case support::ElementAccessItem::kGetUncheckedMut:
-                          return Takes(
-                              kElementReferenceMut, InOut(kSelf), In(kMachine));
+                          return Fn(RefMut(kSelf), Ref(kMachineInt))
+                              .Returns(RefMut(kT));
                         case support::ElementAccessItem::kElementPlace:
-                          return Takes(kFoundElement, InOut(kSelf), In(kIndex));
+                          return Fn(RefMut(kSelf), Ref(Index(kSelf)))
+                              .Returns(Found(kT));
                       }
                       throw InternalError("mir: unknown element-access item");
                     },
                     [](support::ResizeItem item) -> Signature {
                       switch (item) {
                         case support::ResizeItem::kResized:
-                          return Takes(kSelf, In(kSelf), In(kMachine));
+                          return Fn(Ref(kSelf), Ref(kMachineInt))
+                              .Returns(kSelf);
                       }
                       throw InternalError("mir: unknown resize item");
                     },
@@ -820,7 +872,7 @@ auto SignatureOf(
                     [](support::DefaultItem item) -> Signature {
                       switch (item) {
                         case support::DefaultItem::kDeclaredDefault:
-                          return Takes(kSelf);
+                          return Fn().Returns(kSelf);
                       }
                       throw InternalError("mir: unknown default item");
                     }},
@@ -842,126 +894,119 @@ auto SignatureOf(
       answers);
 }
 
-// The type `type` names in a signature of an operation of `self`, taken at
+// The type `base` names in a signature of an operation of `self`, taken at
 // `at` where it is a family.
-auto TypeNamed(
+auto BaseNamed(
     const CompilationUnit& unit, TypeId self, std::optional<TypeId> at,
-    SignatureType type) -> TypeId {
+    SignatureBase base) -> TypeId {
   const TypePool& types = unit.types;
-  const auto element = [&] {
-    return types.Get(self).ContainerElementType().value();
-  };
-  const auto reference_to = [&](TypeId referent, Mutability mutability) {
-    return types.Intern(
-        Type{ReferenceType{.referent = referent, .mutability = mutability}});
-  };
-  const auto type_argument = [&] {
-    if (!at.has_value()) {
-      throw InternalError(
-          "mir: a family's signature is read at no type argument -- please "
-          "report this as a bug");
-    }
-    return *at;
-  };
-  switch (type) {
-    case SignatureType::kSelf:
+  switch (base) {
+    case SignatureBase::kSelf:
       return self;
-    case SignatureType::kElement:
-      return element();
-    case SignatureType::kAt:
-      return type_argument();
-    case SignatureType::kPosition:
+    case SignatureBase::kTypeArgument:
+      if (!at.has_value()) {
+        throw InternalError(
+            "mir: a family's signature is read at no type argument -- please "
+            "report this as a bug");
+      }
+      return *at;
+    case SignatureBase::kPosition:
       return PositionType(types);
-    case SignatureType::kIndex:
-      return ElementIndexType(types, self);
-    case SignatureType::kIndexPointer:
-      return BorrowedPointerTo(
-          types, types.Get(self).IndexType().value(), Mutability::kReadOnly);
-    case SignatureType::kMachine:
+    case SignatureBase::kMachineInt:
       return unit.builtins.machine_int64;
-    case SignatureType::kCount:
+    case SignatureBase::kInt:
       return unit.builtins.int_type;
-    case SignatureType::kBool:
+    case SignatureBase::kMachineBool:
       return unit.builtins.machine_bool;
-    case SignatureType::kBit:
+    case SignatureBase::kBit:
       return unit.builtins.bit1;
-    case SignatureType::kTruth:
-      return PackedVectorOf(types, 1, types.Get(self).Integral().state_kind);
-    case SignatureType::kInteger:
+    case SignatureBase::kInteger:
       return unit.builtins.integer;
-    case SignatureType::kNothing:
+    case SignatureBase::kNothing:
       return unit.builtins.void_type;
-    case SignatureType::kRun:
+    case SignatureBase::kBitRun:
       return unit.builtins.bit_vec;
-    case SignatureType::kEqualityAnswer:
-      return EqualityAnswerType(unit, self);
-    case SignatureType::kFixedStream: {
-      const StreamShape shape = FixedStreamShapeOf(unit, self).value();
-      return PackedVectorOf(types, shape.width, shape.state_kind);
-    }
-    case SignatureType::kBitCountControl:
+    case SignatureBase::kBitCountControl:
       return BitCountControlType(types);
-    case SignatureType::kPositions:
-      return PositionsTypeOf(unit, self);
-    case SignatureType::kPositionsRead:
-      return LibraryTypeOf(types, support::LibraryDecl::kPositionsRead);
-    case SignatureType::kSelfReference:
-      return reference_to(self, Mutability::kMutable);
-    case SignatureType::kElementReference:
-      return reference_to(element(), Mutability::kReadOnly);
-    case SignatureType::kElementReferenceMut:
-      return reference_to(element(), Mutability::kMutable);
-    case SignatureType::kElementPointer:
-      return BorrowedPointerTo(types, element(), Mutability::kReadOnly);
-    case SignatureType::kElementPointerMut:
-      return BorrowedPointerTo(types, element(), Mutability::kMutable);
-    case SignatureType::kFoundElement:
-      return FoundElementType(unit, element());
-    case SignatureType::kUnboundedQueue:
-      return UnboundedQueueOf(types, element());
-    case SignatureType::kDynamicArray:
-      return DynamicArrayOf(types, element());
-    case SignatureType::kChangedRange:
+    case SignatureBase::kChangedRange:
       return ChangedRangeType(types);
-    case SignatureType::kSortOrder:
+    case SignatureBase::kSortOrder:
       return SortOrderType(types);
-    case SignatureType::kKeyAnswer:
-      return ClosureAnswerType(unit, type_argument());
-    case SignatureType::kLocatedIndices:
-      return UnboundedQueueOf(types, SeenIndexType(unit, self));
-    case SignatureType::kMapped:
-      return WithElementType(
-          types, self, ClosureAnswerType(unit, type_argument()));
-    case SignatureType::kMemoryWords:
+    case SignatureBase::kPositionsRead:
+      return LibraryTypeOf(types, support::LibraryDecl::kPositionsRead);
+    case SignatureBase::kMemoryWords:
       return LibraryTypeOf(types, support::LibraryDecl::kMemoryWords);
-    case SignatureType::kDpiOpenArray:
+    case SignatureBase::kDpiOpenArray:
       return LibraryTypeOf(types, support::LibraryDecl::kDpiOpenArray);
-    case SignatureType::kConstraintProblem:
+    case SignatureBase::kConstraintProblem:
       return unit.builtins.constraint_problem;
-    case SignatureType::kVariableReferenceToSelf:
-      return types.Intern(
-          Type{VariableRefType{
-              .pointee = self, .mutability = Mutability::kMutable}});
   }
-  throw InternalError("mir: unknown signature type");
+  throw InternalError("mir: unknown signature base");
 }
 
-// The type a parameter of `type` taken as `passing` is.
-auto ParamTypeOf(const TypePool& types, TypeId type, ParamPassing passing)
+// The type `step` makes of `type` in a signature of an operation of `self`.
+auto StepTaken(
+    const CompilationUnit& unit, TypeId self, TypeId type, SignatureStep step)
     -> TypeId {
+  const TypePool& types = unit.types;
   const auto reference = [&](Mutability mutability) {
     return types.Intern(
         Type{ReferenceType{.referent = type, .mutability = mutability}});
   };
-  switch (passing) {
-    case ParamPassing::kReadOnlyReference:
+  switch (step) {
+    case SignatureStep::kElement:
+      return types.Get(type).ContainerElementType().value();
+    case SignatureStep::kIndex:
+      return ElementIndexType(types, type);
+    case SignatureStep::kSeenIndex:
+      return SeenIndexType(unit, type);
+    case SignatureStep::kOutput:
+      return ClosureAnswerType(unit, type);
+    case SignatureStep::kEqualityAnswer:
+      return EqualityAnswerType(unit, type);
+    case SignatureStep::kFixedStream: {
+      const StreamShape shape = FixedStreamShapeOf(unit, type).value();
+      return PackedVectorOf(types, shape.width, shape.state_kind);
+    }
+    case SignatureStep::kPositions:
+      return PositionsTypeOf(unit, type);
+    case SignatureStep::kTruth:
+      return PackedVectorOf(types, 1, types.Get(type).Integral().state_kind);
+    case SignatureStep::kRef:
       return reference(Mutability::kReadOnly);
-    case ParamPassing::kMutableReference:
+    case SignatureStep::kRefMut:
       return reference(Mutability::kMutable);
-    case ParamPassing::kValue:
-      return type;
+    case SignatureStep::kPtr:
+      return BorrowedPointerTo(types, type, Mutability::kReadOnly);
+    case SignatureStep::kPtrMut:
+      return BorrowedPointerTo(types, type, Mutability::kMutable);
+    case SignatureStep::kFound:
+      return FoundElementType(unit, type);
+    case SignatureStep::kUnboundedQueue:
+      return UnboundedQueueOf(types, type);
+    case SignatureStep::kDynamicArray:
+      return DynamicArrayOf(types, type);
+    case SignatureStep::kRebound:
+      return WithElementType(types, self, type);
+    case SignatureStep::kVariableRef:
+      return types.Intern(
+          Type{VariableRefType{
+              .pointee = type, .mutability = Mutability::kMutable}});
   }
-  throw InternalError("mir: unknown parameter passing");
+  throw InternalError("mir: unknown signature step");
+}
+
+// The type `type` names in a signature of an operation of `self`, taken at
+// `at` where it is a family: the type it names outright, and each step taken
+// on it in turn.
+auto TypeNamed(
+    const CompilationUnit& unit, TypeId self, std::optional<TypeId> at,
+    const SignatureType& type) -> TypeId {
+  TypeId named = BaseNamed(unit, self, at, type.base);
+  for (const SignatureStep step : type.Steps()) {
+    named = StepTaken(unit, self, named, step);
+  }
+  return named;
 }
 
 // The declaration of the operation `answers` of `a`, taken at `at`: each
@@ -973,9 +1018,8 @@ auto Declared(
     support::ValueOperation answers, const Signature& signature)
     -> CallableCode {
   CallableCode code;
-  for (const SignatureParam& param : signature.Params()) {
-    code.params.push_back(code.AddLocal(ParamTypeOf(
-        unit.types, TypeNamed(unit, a, at, param.type), param.passing)));
+  for (const SignatureType& param : signature.Params()) {
+    code.params.push_back(code.AddLocal(TypeNamed(unit, a, at, param)));
   }
   if (support::ReachesAReceiver(answers) && !code.params.empty()) {
     code.receiver = code.params.front();
