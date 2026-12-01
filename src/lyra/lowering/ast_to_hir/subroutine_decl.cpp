@@ -604,6 +604,17 @@ auto IsDefaultOf(
   return formal.getDefaultValue() == &actual;
 }
 
+// The formals the defaults of `subroutine` name: the front end binds a default
+// among the formals of the declaration that wrote it, which for a method
+// defined outside its class is the prototype in the class (LRM 8.24).
+auto FormalsNamedByDefaults(const slang::ast::SubroutineSymbol& subroutine)
+    -> std::span<const slang::ast::FormalArgumentSymbol* const> {
+  const slang::ast::MethodPrototypeSymbol* prototype =
+      subroutine.getPrototype();
+  return prototype != nullptr ? prototype->getArguments()
+                              : subroutine.getArguments();
+}
+
 }  // namespace
 
 auto IsBuiltInMethod(const slang::ast::SubroutineSymbol& method) -> bool {
@@ -673,14 +684,6 @@ auto OmitsArgument(const slang::ast::CallExpression& call, std::size_t position)
   const auto formals = callee.getArguments();
   if (position >= formals.size()) return false;
   return IsDefaultOf(*formals[position], *call.arguments()[position]);
-}
-
-auto FormalsNamedByDefaults(const slang::ast::SubroutineSymbol& subroutine)
-    -> std::span<const slang::ast::FormalArgumentSymbol* const> {
-  const slang::ast::MethodPrototypeSymbol* prototype =
-      subroutine.getPrototype();
-  return prototype != nullptr ? prototype->getArguments()
-                              : subroutine.getArguments();
 }
 
 auto EvaluatorParametersOf(
@@ -780,10 +783,11 @@ auto LowerEvaluatorDecl(
   auto value = lowerer.LowerExpr(evaluated, body_frame);
   if (!value) return std::unexpected(std::move(value.error()));
   // A wait on the value asks the evaluator what it reads (LRM 9.4.2), and so
-  // does an implicit list where the value is an omitted input's default (LRM
-  // 13.5.3, 9.2.2.2.1); an expression a scope evaluates reads that scope's own
-  // storage.
-  hir::Reads reads = ReadsOfEvaluator(lowerer, body_frame, evaluated);
+  // does an implicit list where the value is the default of a formal the call
+  // it follows omits (LRM 13.5.3, 9.2.2.2.1); an expression a scope evaluates
+  // reads that scope's own storage.
+  hir::Reads reads =
+      ReadsOfEvaluator(lowerer, body_frame, evaluated, result_direction);
   const hir::StmtId root_stmt = body.stmts.Add(
       hir::Stmt{
           .label = std::nullopt,

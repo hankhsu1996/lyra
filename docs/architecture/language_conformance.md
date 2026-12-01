@@ -998,6 +998,40 @@ override's body with it, so `h.f()` is 1. A default is part of what the caller p
 method the call names is known where it is written, while the override that runs is known only from
 the object; C++ decides the same way for the same reason. Through `d`, both readings give 2.
 
+#### A default of a call an implicit list follows no function through
+
+```systemverilog
+module M;
+  int v = 1;
+  function automatic int plus_v(int p); return p + v; endfunction
+  class C;
+    function int f(int a, int b = plus_v(a)); return b; endfunction
+  endclass
+  C c = new;
+  int x;
+  always_comb x = c.f(1);   // does a write of v run it again?
+endmodule
+```
+
+9.2.2.2.1 lists what is read "within the block or within any function called within the block", and
+says a method call on a class object adds nothing "except for any contributions from argument
+expressions passed to these method calls". 13.5.3 evaluates a default "in the scope containing the
+subroutine declaration" and has the compiler "insert their corresponding values". Neither says
+whether an inserted default is an argument expression passed, so whether `v` is in the list is not
+settled. The same question stands for a task's default, which is called within no function, a
+constructor's, and a default reached by an `@*` or a continuous assignment, whose lists are the
+identifiers that appear in the statement (9.4.2.2) and the operands of the right-hand expression
+(10.3.2). And 16.5.1 calls a function in a sampled expression "on the sampled values of its
+arguments", which leaves open whether an inserted default is read at its sampled value.
+
+Lyra reads a default as part of the subroutine whose declaration holds it, so it reaches a list only
+where the list follows that subroutine, and none of these runs again; a sampled value of the call
+reads it at its current value, as the callee reads what its body reads. A default of a method called
+on an object is evaluated on that object, which a list built once before the first run does not
+follow, and the clause reads none of that method's code; reading the caller's text in its place
+would compile the callee's default in every unit calling it. A wait evaluates the call and hears
+what the default reads either way.
+
 #### A virtual method named through a class scope
 
 ```systemverilog

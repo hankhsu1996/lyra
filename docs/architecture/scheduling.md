@@ -151,16 +151,25 @@ watches any state, since what it waits on is the function's value (LRM 9.4.3). R
   before every read, it carries nothing in, so leaving it out changes how often the statement runs
   and never what it computes, and two statements looping over one shared variable settle instead of
   waking each other for ever. A control variable the statement names outside its loops stays.
+- **A default is the callee's code, not the call's text.** An argument a call leaves to its default
+  is evaluated where the subroutine is declared (LRM 13.5.3, [callable.md](callable.md) invariant
+  12), so an `@*` and a continuous assignment, which read only the text they hold (LRM 9.4.2.2,
+  10.3.2), read no default, and a wait hears one through the evaluation that reaches it.
 - **A called function reports what it reads where the call reaches it.** Ahead of the procedure's
   first run, each call it makes is handed the report parameter a wait hands (below), told to run
   nothing: the function states what its text reads, what it writes and every static variable it
-  declares, and makes each call the list follows, with every argument defaulted. An omitted input is
-  the default its formal declares, part of what the call reads (LRM 13.5.3), so the function that
-  evaluates the default is asked the same way, and states what its text writes and the calls it
-  makes. A call on a class object or through a virtual interface adds only its arguments (LRM
-  9.2.2.2.1): the clause analyzes such a call as no function, so its body neither adds to the list
-  nor leaves out what it declares. The list follows no handle, so it is collected once at time zero,
-  each place listed once, and no unit reads another's body (`north_star.md` invariants 4 and 5).
+  declares, and makes each call the list follows, with every formal bound to what it starts as. Each
+  default the call leaves is part of what the call reads and writes, so the function evaluating it
+  is asked the same way, whatever its formal's direction: it states what its text reads, the place
+  an `output`, `inout` or `ref` default names, read or written as the call does, and the calls it
+  makes. A DPI-C import is a function the list follows: its foreign body states nothing, and its
+  defaults are its declaring scope's (LRM 35.5.4). A call on a class object or through a virtual
+  interface adds only the arguments its caller wrote (LRM 9.2.2.2.1): the clause analyzes such a
+  call as no function, so its body adds nothing and nothing it declares is left out, and its
+  defaults, which the object evaluates, add nothing, as a task's and a construction's do not, a
+  reading the standard does not settle ([language_conformance.md](language_conformance.md)). The
+  list follows no handle, so it is collected once at time zero, each place listed once, and no unit
+  reads another's body (`north_star.md` invariants 4 and 5).
 
 ### Who evaluates
 

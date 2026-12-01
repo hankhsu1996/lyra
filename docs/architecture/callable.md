@@ -173,7 +173,8 @@ merely moved.
     subroutine with a defaulted formal also declares, per such formal, a function evaluating the
     default, and states beside the formal which of its callables that is. A call omitting an
     argument states only that the default applies; it lowers nothing of the expression, so a change
-    to a default rebuilds the callee's unit and no caller. The call evaluates the arguments the
+    to a default rebuilds the callee's unit and no caller, and what the default reads is stated by
+    that function, never by a reading of the caller's text. The call evaluates the arguments the
     source wrote left to right, takes its object once into a share of its own, then evaluates each
     default left to right on that object -- the default of the method the call names, whichever body
     the object's class runs -- each handed the earlier formals by reference to what the call binds

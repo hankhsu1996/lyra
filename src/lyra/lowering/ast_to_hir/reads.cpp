@@ -47,17 +47,20 @@ auto IsRuntimeLibraryMethod(const slang::ast::SubroutineSymbol& method)
 // Whether an implicit list follows `call` into the function it calls (LRM
 // 9.2.2.2.1): one the clause analyzes as a normal function -- a function of a
 // design element or a package, one named hierarchically, a static method named
-// through its class. A method called on an object, a static one included, adds
-// nothing but its arguments, which are the caller's text, and the clause
-// analyzes nothing of its body, so nothing it declares is excluded either; a
-// task adds nothing at all; foreign code and a method of a class the runtime
-// library defines (LRM 9.7 `process`) read nothing a list can hold; and a
-// construction is a reference to a class object.
+// through its class, a DPI-C import, whose body is foreign code that reads
+// nothing a list can hold and whose defaults are the declaring scope's (LRM
+// 35.5.4). The list asks the function each default the call leaves to it, as
+// it asks its body. A method called on an object, a static one included, adds
+// nothing but the arguments its caller wrote: the clause analyzes nothing of
+// its body, so nothing it declares is excluded either, and its defaults, which
+// the object's class evaluates, add nothing; a task adds nothing at all; a
+// method of a class the runtime library defines (LRM 9.7 `process`) reads
+// nothing a list can hold; and a construction is a reference to a class
+// object.
 auto IsListed(
     const slang::ast::CallExpression& call,
     const slang::ast::SubroutineSymbol& callee) -> bool {
   return callee.subroutineKind == slang::ast::SubroutineKind::Function &&
-         !callee.flags.has(slang::ast::MethodFlags::DPIImport) &&
          !callee.flags.has(slang::ast::MethodFlags::Constructor) &&
          !IsRuntimeLibraryMethod(callee) && !IsMadeOnAnObject(call, callee);
 }
@@ -79,9 +82,11 @@ class ListedCalls : public slang::ast::ASTVisitor<
       if (IsListed(call, **callee)) Add(call);
     }
     call.visitExprsNoArgs(*this);
+    // A default the call leaves is the callee's code, and the function
+    // evaluating it states the calls it makes.
     const auto args = call.arguments();
     for (std::size_t i = 0; i < args.size(); ++i) {
-      if (!ListFollowsDefaultOf(call, i)) args[i]->visit(*this);
+      if (!OmitsArgument(call, i)) args[i]->visit(*this);
     }
   }
 
@@ -189,15 +194,6 @@ auto RefusedWhenAsked(diag::Diagnostic diagnostic, diag::SourceSpan body)
 
 }  // namespace
 
-auto ListFollowsDefaultOf(
-    const slang::ast::CallExpression& call, std::size_t position) -> bool {
-  if (!OmitsArgument(call, position)) return false;
-  const slang::ast::SubroutineSymbol& callee =
-      *std::get<const slang::ast::SubroutineSymbol*>(call.subroutine);
-  return IsListed(call, callee) && callee.getArguments()[position]->direction ==
-                                       slang::ast::ArgumentDirection::In;
-}
-
 template <typename Lowerer>
 auto CellsOfWaitedExpression(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::Expression& expr)
@@ -239,14 +235,14 @@ auto ReadsOfFunctionBody(
 }
 
 auto ReadsOfEvaluator(
-    ProcessLowerer& proc, WalkFrame frame, const slang::ast::Expression& expr)
-    -> hir::Reads {
+    ProcessLowerer& proc, WalkFrame frame, const slang::ast::Expression& expr,
+    hir::ParamDirection result_direction) -> hir::Reads {
   // An expression declares nothing of its own.
   auto reads = ReadsOf(
       proc, frame,
       CodeRead{
-          .accesses = proc.Owner().Sensitivity().AnalyzeAccesses(
-              expr, proc.ContainingSymbol()),
+          .accesses = proc.Owner().Sensitivity().AnalyzeActualAccesses(
+              expr, proc.ContainingSymbol(), result_direction),
           .declared = {},
           .calls_in = &expr});
   if (!reads) {
