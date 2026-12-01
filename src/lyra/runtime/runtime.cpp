@@ -786,19 +786,11 @@ auto Runtime::DrainRegions(
       ReportUnsettledSlot(passes);
       return false;
     }
-    if (passes.count > kMaxRegionPassesPerSlot - kNotedRegionPasses) {
-      // What a pass runs is what its region holds as the pass begins, and a
-      // procedure is noted from there because its run may be the one that ends
-      // it.
-      current_slot_[*region].activations.ForEach(
-          [&passes](const QueuePlace& queued) {
-            const ExecutionContext& context = queued.activation->Context();
-            passes.ran.push_back(context.procedure);
-            passes.ran_per_change_combinational_logic |=
-                RunsPerChangeCombinationalLogic(context);
-          });
-    }
+    noting_ = passes.count > kMaxRegionPassesPerSlot - kNotedRegionPasses
+                  ? &passes
+                  : nullptr;
     RunRegion(*region);
+    noting_ = nullptr;
   }
   return true;
 }
@@ -808,8 +800,10 @@ void Runtime::RunRegion(support::Region region) {
   if constexpr (kKeepsStatistics) {
     TheKeptWork().PassBegins(region);
   }
-  // LRM 9.3.2: work arriving while this pass runs belongs to the next pass, so
-  // what the region holds moves out of it and new arrivals accumulate behind.
+  const std::uint64_t pass = ++passes_begun_;
+  // What the region holds moves out of it as the pass begins, and what the pass
+  // places there accumulates behind: deferred effects and timers placed now
+  // are the next pass's, and executions are taken from there as below.
   draining_.activations.Append(queue.activations);
   draining_.timers.Append(queue.timers);
   draining_.effects.Append(queue.effects);
@@ -851,8 +845,26 @@ void Runtime::RunRegion(support::Region region) {
     }
     EndEventExecution();
   }
-  while (QueuePlace* queued = draining_.activations.PopFront()) {
+  // LRM 4.5: a region is run until it is empty, so an execution placed in it
+  // while the pass runs runs in the pass too, behind what the pass began with,
+  // and a chain of processes each waking the next settles in one pass however
+  // long it is. One placed there again after it ran in this pass waits for the
+  // next, in the order it was placed.
+  IntrusiveList<QueuePlace> ran_already;
+  while (true) {
+    if (draining_.activations.Empty()) {
+      draining_.activations.Append(queue.activations);
+    }
+    QueuePlace* const queued = draining_.activations.PopFront();
+    if (queued == nullptr) {
+      break;
+    }
     Activation* activation = queued->activation;
+    if (activation->ran_in_pass == pass) {
+      activation->Queue(ran_already);
+      continue;
+    }
+    activation->ran_in_pass = pass;
     if constexpr (kKeepsStatistics) {
       KeptWork& kept = TheKeptWork();
       RegionWork& work = kept.WorkOf(region);
@@ -861,10 +873,24 @@ void Runtime::RunRegion(support::Region region) {
         ++work.activations_run_again;
       }
     }
-    ConsumeWait(activation);
+    if (noting_ != nullptr) {
+      // A procedure is noted as it runs, since its run may be the one that
+      // keeps the slot going.
+      const ExecutionContext& context = activation->Context();
+      noting_->ran.push_back(context.procedure);
+      noting_->ran_per_change_combinational_logic |=
+          RunsPerChangeCombinationalLogic(context);
+    }
+    // One woken here was taken off its wait as it was woken; one placed here
+    // while still parked on its wait -- at a delay, or later in the slot -- is
+    // taken off it now.
+    if (activation->awaiter != nullptr) {
+      ConsumeWait(activation);
+    }
     RunProcess(activation);
     EndEventExecution();
   }
+  queue.activations.Append(ran_already);
   // What was kept for the end of this pass runs once everything the pass held
   // has, in the order it was kept, before anything the pass placed in the slot.
   while (!pass_end_effects_.Empty()) {

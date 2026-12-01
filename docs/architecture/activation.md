@@ -325,17 +325,18 @@ membership  = one record: "this target can reach this owner"
 leave       = prev->next = next; next->prev = prev     // the node alone, never the target
 ```
 
-Moving a region's whole set of activations to another queue -- taking its snapshot out before
-draining it, so work the drain produces waits for the next pass -- relinks one list onto another,
-and a bulk termination can wake activations as it goes even where a later step releases one of them,
-since a queued activation leaves its queue with its frame.
+Moving a region's whole set of activations to another queue -- taking them out as a pass begins, and
+again whenever the pass has run all it took while more were placed there -- relinks one list onto
+another, and a bulk termination can wake activations as it goes even where a later step releases one
+of them, since a queued activation leaves its queue with its frame.
 
 A reaction is an activation that is no frame: a process whose body runs to its end each time it is
 triggered, held by the run with the object its parts run on and the wait its setup builds. It runs a
 static process, which has no lineage parent; it ends once its body returns, and its
 scheduler-visible core -- disposition, wait, queue place -- is the same as a frame's; only the
-resume entry differs, calling a part rather than resuming a frame. Its process identity is answered
-by a process object made the first time the language asks for one.
+resume entry differs, calling a part rather than resuming a frame, and stopping the reaction at its
+wait once the part returns, since no part stops. Its process identity is answered by a process
+object made the first time the language asks for one.
 
 The C++ backend realizes a frame's activation as a coroutine frame. Its activation token is a
 non-templated member of the coroutine promise (the scheduler holds a pointer to it); its completion

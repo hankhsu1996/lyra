@@ -313,8 +313,11 @@ struct Unwound {
 // was left by unwinding, what left it, received there as a frame's promise
 // receives what leaves the body it drives.
 [[nodiscard]] auto CatchUnwind(
-    abi::ReactionPart part, void* receiver, void* wait)
+    abi::ReactionSetup part, void* receiver, void* wait)
     -> std::expected<bool, Unwound>;
+[[nodiscard]] auto CatchUnwind(
+    abi::ReactionPass part, void* receiver, void* wait)
+    -> std::expected<void, Unwound>;
 
 // Makes a raised error the ending it is (LRM 20.10): reports it, ends the run,
 // and records that what is running ended it. A design's error is the fatal

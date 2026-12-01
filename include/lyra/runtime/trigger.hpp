@@ -176,13 +176,18 @@ class Change {
   // change is told, so a write that moved nothing is no change.
   [[nodiscard]] auto Unmoved() const -> bool;
 
+  // Whether the change reached nothing, so that even a wait reading the whole
+  // of what it is a change of is known to be unaffected. A change is told only
+  // where what it reached moved, so one that reached anything may have moved
+  // every part a whole read reads; this is asked once for a change, however
+  // many waits read the whole.
+  [[nodiscard]] auto ReachesNothing() const -> bool;
+
   // Whether the bits, or the elements, at `reads` are known to be as they
-  // were, no run reading the whole of it as a leaf's does. `true`
-  // means a wait reading only those need not be asked; `false` only that it
-  // may have been affected, which is all a change known only to have happened
-  // can say.
-  [[nodiscard]] auto KnownUnchanged(std::optional<PositionRun> reads) const
-      -> bool;
+  // were. `true` means a wait reading only those need not be asked; `false`
+  // only that it may have been affected, which is all a change known only to
+  // have happened can say.
+  [[nodiscard]] auto KnownUnchanged(PositionRun reads) const -> bool;
 
   // What became of the part `step` names inside the part this change is of
   // (LRM 7.2, 7.4): nothing where it is known to be as it was, and otherwise

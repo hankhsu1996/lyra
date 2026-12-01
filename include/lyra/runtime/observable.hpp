@@ -148,6 +148,8 @@ class Observable {
 
   template <class Tell>
   void TellAround(const PartPath& at, const Change& change, Tell tell);
+  template <class Tell>
+  void TellInside(Node& holding, const Change& change, Tell tell);
 
   [[nodiscard]] auto Accumulate(const PartPath& at, CopyOriginal copy) -> bool;
 

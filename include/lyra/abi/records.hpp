@@ -496,20 +496,23 @@ struct ProcessDefinition {
   }
 };
 
-// A part of a process that stops only at the head of its loop, entered on the
-// object the process belongs to and on the wait the run keeps for it, both
-// erased, since one run serves the processes of every class. A pass answers
-// whether the wait has still to end; a setup answers what its form says.
-using ReactionPart = bool (*)(void* receiver, void* wait);
+// The parts of a process that stops only at the head of its loop, each entered
+// on the object the process belongs to and on the wait the run keeps for it,
+// both erased, since one run serves the processes of every class. Neither
+// stops: the run stops the process at its wait once a part returns. The setup
+// answers whether the body reaches its loop, which it does unless it returns
+// before it.
+using ReactionSetup = bool (*)(void* receiver, void* wait);
+using ReactionPass = void (*)(void* receiver, void* wait);
 
 // How a static process whose body runs to its end each time it is triggered
 // is compiled: the setup that builds the wait it stops at, the pass that runs
-// the loop's statements once (each a part), and the form saying how the run
-// calls them. A body that never stops is its setup alone, and states no pass.
-// The form is held as the number a constant record writes.
+// the loop's statements once, and the form saying how the run calls them. A
+// body that never stops is its setup alone, and states no pass. The form is
+// held as the number a constant record writes.
 struct ReactionDefinition {
-  ReactionPart setup = nullptr;
-  ReactionPart pass = nullptr;
+  ReactionSetup setup = nullptr;
+  ReactionPass pass = nullptr;
   std::uint8_t form = 0;
 
   [[nodiscard]] auto Form() const -> support::ReactionForm {

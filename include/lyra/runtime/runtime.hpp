@@ -333,13 +333,15 @@ class Runtime final : public RuntimeEffects {
   }
 
   // How many times one slot may re-enter its regions before the design is
-  // declared unable to settle. A design that keeps scheduling work at the
-  // current time never advances, so this bound is what turns a run that would
-  // not end into one that reports why.
+  // declared unable to settle. A pass runs its region until nothing is left in
+  // it but what already ran in the pass, so only processes that wake each other
+  // again, or themselves, move a slot from one pass to the next. A design that
+  // keeps doing that at the current time never advances, so this bound is what
+  // turns a run that would not end into one that reports why.
   static constexpr std::size_t kMaxRegionPassesPerSlot = 10000;
   // How many of a slot's last passes before that bound say which procedures
-  // they ran. A slot that settles never reaches them, so only a run about to be
-  // stopped pays for what its report needs.
+  // they ran, each as it runs. A slot that settles never reaches them, so only
+  // a run about to be stopped pays for what its report needs.
   static constexpr std::size_t kNotedRegionPasses = 10;
   // How many procedures the report of an unsettled slot names one by one.
   static constexpr std::size_t kMaxNamedProcedures = 8;
@@ -497,10 +499,16 @@ class Runtime final : public RuntimeEffects {
   // signal a callback traps to the run at its next safe point (LRM 38.36.3).
   SignalWatcher* signals_ = nullptr;
   // What a region pass is working through, held apart from the region it came
-  // out of, which meanwhile collects the next pass's work (LRM 9.3.2).
+  // out of, which meanwhile collects what the pass places there.
   RegionQueue draining_{effect_storage_};
   // What runs once the region pass running now has run all it held.
   DeferredEffects pass_end_effects_{effect_storage_};
+  // How many region passes the run has begun, which names the pass an
+  // activation last ran in.
+  std::uint64_t passes_begun_ = 0;
+  // The passes of the slot running now, while they are among its last before
+  // the bound on them, which note each procedure as it runs; none otherwise.
+  SlotPasses* noting_ = nullptr;
   // Every assertion control the design registered (LRM 20.11).
   AssertionControls assertion_controls_;
   BoundMembers bound_members_;

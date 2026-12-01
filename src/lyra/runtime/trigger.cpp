@@ -188,18 +188,6 @@ auto Change::Unmoved() const -> bool {
 
 namespace {
 
-// The positions `reads` shares with `reached`, no run reading every position,
-// and none where they share none.
-auto Shared(PositionRun reached, std::optional<PositionRun> reads)
-    -> std::optional<PositionRun> {
-  const PositionRun kept =
-      reads.has_value() ? Within(reached, *reads) : reached;
-  if (kept.count == 0) {
-    return std::nullopt;
-  }
-  return kept;
-}
-
 // What became of a part between `was` and `now`, the part one step names
 // before and after: none where neither holds one, every wait on it asked where
 // one of them does not, and otherwise what the two values say.
@@ -216,14 +204,21 @@ auto ChangeOfPart(value::ValuePart was, value::ValuePart now)
 
 }  // namespace
 
-auto Change::KnownUnchanged(std::optional<PositionRun> reads) const -> bool {
-  // A change of a value or of a run of elements reads the parts it is asked
-  // of; one read whole is moved, since it is told only where it moved.
+auto Change::ReachesNothing() const -> bool {
+  return std::visit(
+      Overloaded{
+          [](const Unknown&) { return false; },
+          [](const ElementRun& run) { return run.reached.count == 0; },
+          [](const BitWords& bits) { return bits.reached.count == 0; },
+          [](const ReplacedValue&) { return false; },
+      },
+      shape_);
+}
+
+auto Change::KnownUnchanged(PositionRun reads) const -> bool {
+  // A change of a value reads the parts it is asked of.
   const auto every_part_unmoved = [&] {
-    if (!reads.has_value()) {
-      return false;
-    }
-    for (std::int64_t step = reads->first; step < EndOf(*reads); ++step) {
+    for (std::int64_t step = reads.first; step < EndOf(reads); ++step) {
       if (Inside(static_cast<std::uint32_t>(step)).has_value()) {
         return false;
       }
@@ -234,19 +229,18 @@ auto Change::KnownUnchanged(std::optional<PositionRun> reads) const -> bool {
       Overloaded{
           [](const Unknown&) { return false; },
           [&](const ElementRun& run) {
-            return !Shared(run.reached, reads).has_value();
+            return Within(run.reached, reads).count == 0;
           },
           [&](const BitWords& bits) {
-            const std::optional<PositionRun> shared =
-                Shared(bits.reached, reads);
-            if (!shared.has_value()) {
+            const PositionRun shared = Within(bits.reached, reads);
+            if (shared.count == 0) {
               return true;
             }
             // A change is told only where what it reached moved, so a read of
             // all of it is moved.
-            const bool reads_all = shared->first == bits.reached.first &&
-                                   shared->count == bits.reached.count;
-            return !reads_all && bits.Unmoved(*shared);
+            const bool reads_all = shared.first == bits.reached.first &&
+                                   shared.count == bits.reached.count;
+            return !reads_all && bits.Unmoved(shared);
           },
           [&](const ReplacedValue&) { return every_part_unmoved(); },
       },

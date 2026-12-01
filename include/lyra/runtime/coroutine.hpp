@@ -1,6 +1,7 @@
 #pragma once
 
 #include <coroutine>
+#include <cstdint>
 #include <exception>
 #include <utility>
 #include <variant>
@@ -42,6 +43,13 @@ struct Activation {
   // list it sits in. It is in at most one at a time and is put in one at
   // nearly every stop, so the place is part of the activation.
   QueuePlace queued;
+
+  // The pass of a region it last ran in, counted over the whole run. A region
+  // runs until nothing is left in it (LRM 4.5), and one placed there again
+  // after it ran in that pass waits for the next, so processes that keep
+  // waking each other still move the slot from pass to pass, where the bound
+  // on a slot's passes stops them.
+  std::uint64_t ran_in_pass = 0;
 
   // Defined in this struct's own source file, as is every member of it that is
   // not parameterized: what a member of the shipped surface compiles to is the

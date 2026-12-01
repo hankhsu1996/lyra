@@ -2344,6 +2344,43 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
       << both.stderr_text;
 }
 
+// A chain of continuous assignments, each reading the one before it, settles
+// in the time slot its first operand changes in, however long it is: the
+// Active region runs until nothing is left in it (LRM 4.5), and a process
+// woken while it runs is part of that execution of the region. The bound a
+// run puts on the passes of one slot is what stops processes that wake each
+// other for ever, so the chain here is longer than any such bound, and only a
+// process running again in one execution of the region may count against it.
+TEST(LyraRun, AChainOfContinuousAssignmentsSettlesInOneTimeSlot) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const auto src = *tmp_or / "test.sv";
+  WriteFile(
+      src,
+      "module Test;\n"
+      "  localparam int N = 30000;\n"
+      "  int w[0:N];\n"
+      "  for (genvar i = 1; i <= N; i++) begin : link\n"
+      "    assign w[i] = w[i-1] + 1;\n"
+      "  end\n"
+      "  initial begin\n"
+      "    #1 w[0] = 5;\n"
+      "    #0 if (w[N] !== 5 + N) $fatal(1, \"w[N] was %0d\", w[N]);\n"
+      "    $display(\"settled at %0t\", $time);\n"
+      "  end\n"
+      "endmodule\n");
+
+  const auto ran = RunChildProcess(
+      lyra, std::vector<std::string>{
+                "run", "--backend", backend, "--cache-dir",
+                (*tmp_or / "cache").string(), "--top", "Test", src.string()});
+  ASSERT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+  EXPECT_TRUE(ran.stdout_text.contains("settled at 1")) << ran.stdout_text;
+}
+
 // The event control of a nonblocking assignment is executed by the statement
 // (LRM 9.4.5), so a run-time error evaluating it -- reaching a member through
 // a null object handle (LRM 8.4) -- is that statement's: the procedure stops
