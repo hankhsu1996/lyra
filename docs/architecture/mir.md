@@ -221,14 +221,18 @@ what the construct means.
   kind's own inherent impl, each of a fixed signature or a family taken at a type argument, as
   rustc's trait impls and inherent impl for a generic type name their items, and for each the
   declaration -- what it takes and answers, with no body -- stated where it is asked, as rustc's
-  `fn_sig` states an item's signature apart from its body. Every call of an operation of the type
-  names one of them and hands it what its declaration takes, and each body is built from that
-  declaration. A body that walks an array's elements counts a machine index below that array's own
-  count and reaches each element by it with no check, to read or to write, as Rust's core reaches a
-  slice's by `get_unchecked`; a position the program computed or is handed is checked against the
-  count before it reaches one, by the element step or by the body itself (LRM 7.4.5). A type whose
-  value's life is its own -- a dynamic array, a queue, an associative array -- states in its
-  interface the record its value is laid out as and its four operations on a whole value: its
+  `fn_sig` states an item's signature apart from its body. Each type a declaration names is written
+  as it is built -- from the type the operation belongs to, the one type a family is taken at, or a
+  type named alone, by steps such as its element, a reference to it or a queue of what a closure
+  answers -- and becomes that type where the declaration is asked, as rustc instantiates an item's
+  signature at its arguments and clang decodes a builtin's prototype. Every call of an operation of
+  the type names one of them and hands it what its declaration takes, and each body is built from
+  that declaration. A body that walks an array's elements counts a machine index below that array's
+  own count and reaches each element by it with no check, to read or to write, as Rust's core
+  reaches a slice's by `get_unchecked`; a position the program computed or is handed is checked
+  against the count before it reaches one, by the element step or by the body itself (LRM 7.4.5). A
+  type whose value's life is its own -- a dynamic array, a queue, an associative array -- states in
+  its interface the record its value is laid out as and its four operations on a whole value: its
   default and a copy of a value, each answering the value it builds, as Rust's `Default::default`
   and `Clone::clone` do, writing a copy over a value, and ending one. A move is none of them: it
   hands a value on with its ownership whatever the type, and writing a moved value over another is
