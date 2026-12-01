@@ -86,24 +86,25 @@ belongs to whichever layer already held what the property was computed from.
 9. **What a write names is one place, or a join of them, and only HIR-to-MIR knows the difference.**
    In that lowering a write's target is an lvalue: one place, a join of lvalues, a select of a join,
    or a stream target (IEEE 1800-2023 A.8.5). A join is recursive, as the grammar is, and its kind
-   says how a value is cut among its members and how what they hold is joined: packed -- a
-   concatenation, or an assignment pattern of an integral type, the members sharing one vector's
+   says how a value is cut among its operands and how what they hold is joined: packed -- a
+   concatenation, or an assignment pattern of an integral type, the operands sharing one vector's
    bits, the first most significant (LRM 11.4.12) -- or unpacked -- an assignment pattern of a
-   structure or a fixed-size array, member `i` taking member or element `i`. A stream target cuts
-   only: it holds no value to read back, and its members are what LRM 11.4.14.3 and 11.4.14.4 let a
+   structure or a fixed-size array, operand `i` taking member or element `i`. A stream target cuts
+   only: it holds no value to read back, and its operands are what LRM 11.4.14.3 and 11.4.14.4 let a
    stream unpack into. A select of a join, which arises only where a modport's name stands for a
-   concatenation (LRM 25.5.4), gives each member the whole value at the same bits counted from where
-   the member begins. Every kind of write -- blocking, nonblocking, continuous, an output actual, a
-   takeover -- asks the lvalue for its shares, each a place and the value it takes, in order, and
-   makes its own kind of write to each; none asks which form the source wrote, and the value is held
-   once before it is cut. Every place is located before the first is written (LRM 10.4.2 fixes it
-   for a nonblocking assignment, and locating first makes the blocking form name the same places),
-   and a write that reads first -- an assignment operator, an increment, an `inout` actual -- reads
-   what the members hold together, each member's index evaluated once (LRM 11.4.1). MIR receives a
-   local holding the value, reads of its parts and writes to one place each; a write to one place
-   stays the store it was. _Requirement: whatever a write names, each destination receives its share
-   of one value by that same kind of write, with the value evaluated once and every destination
-   located once, and two backends cannot cut it two ways because neither cuts it._
+   concatenation (LRM 25.5.4), gives each operand the whole value at the same bits counted from
+   where the operand begins. Every kind of write -- blocking, nonblocking, continuous, an output
+   actual, a takeover -- asks the lvalue for its shares, each a place and the value it takes, in
+   order, and makes its own kind of write to each; none asks which form the source wrote, and the
+   value is held once before it is cut. Every place is located before the first is written (LRM
+   10.4.2 fixes it for a nonblocking assignment, and locating first makes the blocking form name the
+   same places), and a write that reads first -- an assignment operator, an increment, an `inout`
+   actual -- reads what the operands hold together, each operand's index evaluated once (LRM
+   11.4.1). MIR receives a local holding the value, reads of its parts and writes to one place each;
+   a write to one place stays the store it was. _Requirement: whatever a write names, each
+   destination receives its share of one value by that same kind of write, with the value evaluated
+   once and every destination located once, and two backends cannot cut it two ways because neither
+   cuts it._
 10. **An array method that asks something of each entry is a loop at its call.** The locator,
     reduction and `map` families (LRM 7.12.1, 7.12.3, 7.12.5) are a loop over the receiver's entries
     in their natural order, with the `with` clause evaluated at each as ordinary code of the body
@@ -213,10 +214,10 @@ behave differently, the MIR is wrong, and the lowering is what produced it.
 A join, as the lowering states it, is Rust's destructuring assignment (`rustc_ast_lowering` rewrites
 `(a, b) = t` to `{ let (l1, l2) = t; a = l1; b = l2; }`) widened by the one form Rust, Python and Go
 refuse: an assignment operator on it, which LRM 11.4.12 makes meaningful by calling a concatenation
-a packed vector of bits. In `{i, a[i]} = v` the second member is the element `i` named when the
-statement was reached. A stream target's members are filled from the most significant end, and a
-`with` range on one is evaluated just before that member is unpacked, so it may read a member
-unpacked ahead of it (LRM 11.4.14.4); a dynamically sized member takes what the members after it
+a packed vector of bits. In `{i, a[i]} = v` the second operand is the element `i` named when the
+statement was reached. A stream target's operands are filled from the most significant end, and a
+`with` range on one is evaluated just before that operand is unpacked, so it may read an operand
+unpacked ahead of it (LRM 11.4.14.4); a dynamically sized operand takes what the operands after it
 leave. A select of a join is a node of the lowering rather than a view in the library, because a
 view generic over how many places a use joins is generic over the use, which only the compiler can
 spell out.

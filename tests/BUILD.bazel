@@ -635,6 +635,16 @@ cc_test(
 )
 
 cc_test(
+    name = "runtime_position_run_test",
+    srcs = ["runtime/position_run_test.cpp"],
+    copts = LYRA_COPTS,
+    deps = [
+        "//:runtime",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "runtime_constraint_sampler_test",
     srcs = ["runtime/constraint_sampler_test.cpp"],
     copts = LYRA_COPTS,

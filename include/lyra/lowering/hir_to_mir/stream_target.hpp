@@ -2,10 +2,10 @@
 
 // A streaming concatenation as the target of a write (LRM 11.4.14.3,
 // 11.4.14.4): the stream the source makes, re-ordered as the operator says,
-// cut among the members in the order the source wrote them. A variable is
+// cut among the operands in the order the source wrote them. A variable is
 // given as many bits as its type fixes; an array a `with` ranges, the elements
-// the range names when its turn comes; and the first member whose width the
-// running program decides, what the members after it leave room for.
+// the range names when its turn comes; and the first operand whose width the
+// running program decides, what the operands after it leave room for.
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/source_span.hpp"
@@ -25,7 +25,7 @@ template <ExprLowerer L>
     -> diag::Result<StreamTarget>;
 
 // The bits `value` makes as a stream, re-ordered as `stream` says and cut
-// among its members, each share handed to `sink` before the next member is
+// among its operands, each share handed to `sink` before the next operand is
 // cut.
 [[nodiscard]] auto DistributeStreamTarget(
     UnitLowerer& unit_lowerer, const WalkFrame& frame,

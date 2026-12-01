@@ -9,9 +9,9 @@
 #include "lyra/base/time.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/observation.hpp"
+#include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/region.hpp"
 #include "lyra/runtime/trigger.hpp"
-#include "lyra/value/integral_words.hpp"
 
 namespace lyra::runtime {
 
@@ -100,11 +100,11 @@ struct WaitMembership : IntrusiveListNode<WaitMembership> {
   // is then enrolled there.
   const ErasedReference* through = nullptr;
 
-  // Which bits the wait reads of the part of the place it is enrolled on. It
-  // bounds what a change to that part could do to the wait, so a change
-  // confined outside it needs no further question asked; a width of zero is
-  // "the whole of it", which bounds nothing.
-  value::BitPositions reads;
+  // Which positions the wait reads of the storage it is enrolled on. It bounds
+  // what a change to that storage could do to the wait, so a change confined
+  // outside it needs no further question asked; none is the whole of it, which
+  // bounds nothing.
+  std::optional<PositionRun> reads;
 
   // What decides whether reaching this membership is an event for the wait
   // (LRM 9.4.2): reaching it is a candidacy, and this decides. It holds nothing

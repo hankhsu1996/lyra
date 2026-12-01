@@ -90,7 +90,7 @@ template <class HeldAs, class AlreadyShown, class Overwrite>
 void ShowDriverValue(
     RuntimeEffects& runtime, Observable& net, const HeldAs& shown,
     AlreadyShown already_shown, Overwrite overwrite) {
-  if (!net.HasMembers()) {
+  if (!net.HasEnrolled()) {
     overwrite();
     return;
   }
@@ -1804,7 +1804,7 @@ class UnresolvedNet : public Net {
         if (Overridden()) {
           return Contributing<T>{.contribution = &DriverValue()};
         }
-        return Showing<T>{.shown = &held_, .watched = this->HasMembers()};
+        return Showing<T>{.shown = &held_, .watched = this->HasEnrolled()};
       case NetDecision::kShowsSource:
         throw InternalError(
             "UnresolvedNet: a driver whose net shows the object it carries is "
@@ -1860,7 +1860,7 @@ class UnresolvedNet : public Net {
     std::visit(
         Overloaded{
             [&](const Contributing<T>&) {
-              if (!reached.IsWhole() || !change.KnownUnchanged({})) {
+              if (!reached.IsWhole() || !change.KnownUnchanged(std::nullopt)) {
                 Reresolve(runtime);
               }
             },

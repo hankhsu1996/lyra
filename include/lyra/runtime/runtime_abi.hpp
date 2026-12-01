@@ -79,10 +79,10 @@
 // generated module (JIT-compiled, AOT-linked, or interpreted).
 extern "C" {
 
-// One part of an integral value that bits a write is handed lie in: where it
-// starts within the part before it -- the value itself for the first --
-// stated as a position, and how many bits it has.
-struct LyraBitsPart {
+// One run of bits of an integral value, in which the bits a write is handed
+// lie: where it starts within the run before it -- the value itself for the
+// first -- stated as a position, and how many bits it has.
+struct LyraBitRun {
   const void* start;
   std::int64_t width;
 };
@@ -401,6 +401,9 @@ auto lyra_rt_randomize_object_listed(
 auto lyra_rt_randomize_scope(void* runtime, const void* location, void* out)
     -> void*;
 void lyra_rt_randomize_list(const void* problem, const void* reference);
+void lyra_rt_randomize_list_bits(
+    const void* problem, std::int64_t chosen_first, std::int64_t chosen_count,
+    const void* reference);
 void lyra_rt_randomize_constrain(const void* problem);
 auto lyra_rt_randomize_finish(const void* problem, void* out) -> void*;
 void lyra_rt_constraint_members(
@@ -798,14 +801,14 @@ void lyra_rt_timer_arm(
 // which part of the place it watches, as the steps that reach the part (an
 // element's ordinal, a member's index; none for the whole place), and which
 // positions of that part it reads -- bits of a packed value, elements of an
-// array -- as a `(lsb_bit_offset, bit_width)` pair, a width of zero being the
+// array -- as a `(first, count)` pair, a count of zero being the
 // whole of it and what a named event's leaf carries. The steps and the pair
 // cross as machine integers, like every runtime scalar. The leaf is built in
 // storage the caller gives.
 auto lyra_rt_trigger_make(
     void* place, const void* observation, void* steps,
-    std::uint64_t steps_count, std::int64_t lsb_bit_offset,
-    std::int64_t bit_width, void* out) -> void*;
+    std::uint64_t steps_count, std::int64_t first, std::int64_t count,
+    void* out) -> void*;
 
 // What decides whether reaching a wait is an event for it (LRM 9.4.2). Two
 // halves, and one entry per combination the language makes of them, so the
@@ -896,11 +899,11 @@ auto lyra_rt_read_report_empty(void* out) -> void*;
 auto lyra_rt_read_report_for_implicit_list(void* out) -> void*;
 void lyra_rt_read_report_add(
     void* report, void* place, void* steps, std::uint64_t steps_count,
-    std::int64_t lsb_bit_offset, std::int64_t bit_width) noexcept;
+    std::int64_t first, std::int64_t count) noexcept;
 void lyra_rt_read_report_add_object(void* report, void* object);
 void lyra_rt_read_report_exclude(
     void* report, void* place, void* steps, std::uint64_t steps_count,
-    std::int64_t lsb_bit_offset, std::int64_t bit_width) noexcept;
+    std::int64_t first, std::int64_t count) noexcept;
 void lyra_rt_read_report_settle_as_implicit_list(void* report);
 auto lyra_rt_read_report_enter(void* report) noexcept -> std::int64_t;
 void lyra_rt_read_report_leave(void* report) noexcept;
@@ -1150,24 +1153,24 @@ void lyra_rt_loop_blocks_add(void* blocks, std::int64_t index, void* block);
 auto lyra_rt_loop_blocks_at(const void* blocks, std::int64_t index) -> void*;
 
 // Reads bits of an integral value where it lies (LRM 11.5.1): the
-// `bits_width` bits at the position `start` names within the last of the parts
-// `outer_parts` spans, outermost first, of the value `whole_width` bits wide at
-// `whole`, into `bits`. A position no part reaches reads x, or 0 in a
+// `bits_width` bits at the position `start` names within the last of the runs
+// `outer_runs` spans, outermost first, of the value `whole_width` bits wide at
+// `whole`, into `bits`. A position no run reaches reads x, or 0 in a
 // two-state answer, and a start naming no position reads none.
 void lyra_rt_extract_bits(
     const void* whole, std::int64_t whole_width, bool whole_is_four_state,
-    void* outer_parts, std::uint64_t outer_parts_count, const void* start,
+    void* outer_runs, std::uint64_t outer_runs_count, const void* start,
     void* bits, std::int64_t bits_width, bool bits_are_four_state);
 
 // Writes bits into an integral value where it lies (LRM 11.5.1): the
 // `bits_width` bits at `bits`, at the position `start` names within the last
-// of the parts `outer_parts` spans, outermost first, of the value `whole_width`
+// of the runs `outer_runs` spans, outermost first, of the value `whole_width`
 // bits wide at `whole`. Every other bit of the value is left as it stands; a
-// part reaches nothing outside the part it is taken in, and a start naming no
+// run reaches nothing outside the run it is taken in, and a start naming no
 // position writes nothing.
 void lyra_rt_insert_bits(
     void* whole, std::int64_t whole_width, bool whole_is_four_state,
-    void* outer_parts, std::uint64_t outer_parts_count, const void* start,
+    void* outer_runs, std::uint64_t outer_runs_count, const void* start,
     const void* bits, std::int64_t bits_width, bool bits_are_four_state);
 
 // The sequence of handles a declaration standing for several objects builds,
@@ -2822,8 +2825,8 @@ auto lyra_rt_bit8_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void*;
 auto lyra_rt_bit8_land(const void* designation) noexcept -> void*;
 void lyra_rt_bit8_insert_designated_bits(
-    const void* designation, std::int64_t width, void* outer_parts,
-    std::uint64_t outer_parts_count, const void* start, const void* bits,
+    const void* designation, std::int64_t width, void* outer_runs,
+    std::uint64_t outer_runs_count, const void* start, const void* bits,
     std::int64_t bits_width, bool bits_are_four_state);
 void lyra_rt_bit8_resolved_net_construct(std::int64_t width, void* storage);
 void lyra_rt_bit8_resolved_net_destroy(void* storage);
@@ -2894,8 +2897,8 @@ auto lyra_rt_bit16_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void*;
 auto lyra_rt_bit16_land(const void* designation) noexcept -> void*;
 void lyra_rt_bit16_insert_designated_bits(
-    const void* designation, std::int64_t width, void* outer_parts,
-    std::uint64_t outer_parts_count, const void* start, const void* bits,
+    const void* designation, std::int64_t width, void* outer_runs,
+    std::uint64_t outer_runs_count, const void* start, const void* bits,
     std::int64_t bits_width, bool bits_are_four_state);
 void lyra_rt_bit16_resolved_net_construct(std::int64_t width, void* storage);
 void lyra_rt_bit16_resolved_net_destroy(void* storage);
@@ -2966,8 +2969,8 @@ auto lyra_rt_bit32_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void*;
 auto lyra_rt_bit32_land(const void* designation) noexcept -> void*;
 void lyra_rt_bit32_insert_designated_bits(
-    const void* designation, std::int64_t width, void* outer_parts,
-    std::uint64_t outer_parts_count, const void* start, const void* bits,
+    const void* designation, std::int64_t width, void* outer_runs,
+    std::uint64_t outer_runs_count, const void* start, const void* bits,
     std::int64_t bits_width, bool bits_are_four_state);
 void lyra_rt_bit32_resolved_net_construct(std::int64_t width, void* storage);
 void lyra_rt_bit32_resolved_net_destroy(void* storage);
@@ -3038,8 +3041,8 @@ auto lyra_rt_bit64_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void*;
 auto lyra_rt_bit64_land(const void* designation) noexcept -> void*;
 void lyra_rt_bit64_insert_designated_bits(
-    const void* designation, std::int64_t width, void* outer_parts,
-    std::uint64_t outer_parts_count, const void* start, const void* bits,
+    const void* designation, std::int64_t width, void* outer_runs,
+    std::uint64_t outer_runs_count, const void* start, const void* bits,
     std::int64_t bits_width, bool bits_are_four_state);
 void lyra_rt_bit64_resolved_net_construct(std::int64_t width, void* storage);
 void lyra_rt_bit64_resolved_net_destroy(void* storage);
@@ -3110,8 +3113,8 @@ auto lyra_rt_logic8_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void*;
 auto lyra_rt_logic8_land(const void* designation) noexcept -> void*;
 void lyra_rt_logic8_insert_designated_bits(
-    const void* designation, std::int64_t width, void* outer_parts,
-    std::uint64_t outer_parts_count, const void* start, const void* bits,
+    const void* designation, std::int64_t width, void* outer_runs,
+    std::uint64_t outer_runs_count, const void* start, const void* bits,
     std::int64_t bits_width, bool bits_are_four_state);
 void lyra_rt_logic8_resolved_net_construct(std::int64_t width, void* storage);
 void lyra_rt_logic8_resolved_net_destroy(void* storage);
@@ -3183,8 +3186,8 @@ auto lyra_rt_logic16_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void*;
 auto lyra_rt_logic16_land(const void* designation) noexcept -> void*;
 void lyra_rt_logic16_insert_designated_bits(
-    const void* designation, std::int64_t width, void* outer_parts,
-    std::uint64_t outer_parts_count, const void* start, const void* bits,
+    const void* designation, std::int64_t width, void* outer_runs,
+    std::uint64_t outer_runs_count, const void* start, const void* bits,
     std::int64_t bits_width, bool bits_are_four_state);
 void lyra_rt_logic16_resolved_net_construct(std::int64_t width, void* storage);
 void lyra_rt_logic16_resolved_net_destroy(void* storage);
@@ -3256,8 +3259,8 @@ auto lyra_rt_logic32_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void*;
 auto lyra_rt_logic32_land(const void* designation) noexcept -> void*;
 void lyra_rt_logic32_insert_designated_bits(
-    const void* designation, std::int64_t width, void* outer_parts,
-    std::uint64_t outer_parts_count, const void* start, const void* bits,
+    const void* designation, std::int64_t width, void* outer_runs,
+    std::uint64_t outer_runs_count, const void* start, const void* bits,
     std::int64_t bits_width, bool bits_are_four_state);
 void lyra_rt_logic32_resolved_net_construct(std::int64_t width, void* storage);
 void lyra_rt_logic32_resolved_net_destroy(void* storage);
@@ -3329,8 +3332,8 @@ auto lyra_rt_logic64_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void*;
 auto lyra_rt_logic64_land(const void* designation) noexcept -> void*;
 void lyra_rt_logic64_insert_designated_bits(
-    const void* designation, std::int64_t width, void* outer_parts,
-    std::uint64_t outer_parts_count, const void* start, const void* bits,
+    const void* designation, std::int64_t width, void* outer_runs,
+    std::uint64_t outer_runs_count, const void* start, const void* bits,
     std::int64_t bits_width, bool bits_are_four_state);
 void lyra_rt_logic64_resolved_net_construct(std::int64_t width, void* storage);
 void lyra_rt_logic64_resolved_net_destroy(void* storage);
@@ -3428,8 +3431,8 @@ auto lyra_rt_bit_wide_sampled_history_at(
 auto lyra_rt_bit_wide_land(const void* designation, std::int64_t width) noexcept
     -> void*;
 void lyra_rt_bit_wide_insert_designated_bits(
-    const void* designation, std::int64_t width, void* outer_parts,
-    std::uint64_t outer_parts_count, const void* start, const void* bits,
+    const void* designation, std::int64_t width, void* outer_runs,
+    std::uint64_t outer_runs_count, const void* start, const void* bits,
     std::int64_t bits_width, bool bits_are_four_state);
 void lyra_rt_bit_wide_resolved_net_construct(std::int64_t width, void* storage);
 void lyra_rt_bit_wide_resolved_net_destroy(void* storage);
@@ -3507,8 +3510,8 @@ auto lyra_rt_logic_wide_sampled_history_at(
 auto lyra_rt_logic_wide_land(
     const void* designation, std::int64_t width) noexcept -> void*;
 void lyra_rt_logic_wide_insert_designated_bits(
-    const void* designation, std::int64_t width, void* outer_parts,
-    std::uint64_t outer_parts_count, const void* start, const void* bits,
+    const void* designation, std::int64_t width, void* outer_runs,
+    std::uint64_t outer_runs_count, const void* start, const void* bits,
     std::int64_t bits_width, bool bits_are_four_state);
 void lyra_rt_logic_wide_resolved_net_construct(
     std::int64_t width, void* storage);

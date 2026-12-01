@@ -55,7 +55,11 @@ struct DeclaredPart {
 struct DeclaringWalk {
   support::RandomQualifier declared;
 };
-struct ListingWalk {};
+// A listing walk chooses the whole of each value it reaches, or, where the
+// call names bits of an integral variable, only those bits of it.
+struct ListingWalk {
+  std::optional<value::BitPositions> chosen_bits;
+};
 struct NestingWalk {};
 struct UniqueWalk {
   std::int64_t set;
@@ -140,14 +144,19 @@ class ConstraintProblem final : public GcObject {
   // A variable the call lists, chosen whatever its declaration says (LRM
   // 18.11, 18.12), as an integral part of one, of the enumeration `members`
   // declares where it is one: an element of the array `within` answers where
-  // it is one of an array whose size the program chooses. And such an array,
-  // listed, answered as which array it is.
+  // it is one of an array whose size the program chooses. Only `chosen_bits` of
+  // it are chosen where the call names bits of it, the rest held as they are.
+  // And such an array, listed, answered as which array it is.
   void List(
       const ErasedReference& lent, const void* value,
       const value::ValueType& type, const value::Enumeration* members,
-      std::optional<std::int64_t> within);
+      std::optional<std::int64_t> within,
+      std::optional<value::BitPositions> chosen_bits);
   [[nodiscard]] auto ListArray(
       const ErasedReference& whole, ArrayResizer resize) -> std::int64_t;
+  // Once every variable is listed, each bit of a listed variable the call
+  // did not choose holds what it holds now (LRM 18.3: as two-state).
+  void HoldWhatIsNotChosen();
 
   // The storage `lent` names, holding `value` now, of the integral type
   // `type`, declared random as `declared` says with its mode `enabled`;
@@ -321,6 +330,10 @@ class ConstraintProblem final : public GcObject {
     // The array whose size this variable is, which is resized rather than
     // written; none for a variable that is storage.
     std::optional<std::size_t> size_of;
+    // Which of its bits the call chooses, least significant first, where the
+    // call names only some of them; none where it chooses every bit. A bit not
+    // chosen holds what it holds now and is not written.
+    std::optional<std::vector<bool>> chosen = std::nullopt;
   };
   struct RandomArray {
     ErasedReference whole;

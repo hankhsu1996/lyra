@@ -1,7 +1,6 @@
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
 
 #include <array>
-#include <cstdint>
 #include <expected>
 #include <optional>
 #include <span>
@@ -171,46 +170,44 @@ auto BuildWatchedPlaceExpr(
   return WatchedPlaceOf(unit, block, place);
 }
 
-// Which part of a place a leaf watches, as a wait's trigger and a report take
-// it (LRM 9.4.2 / 9.4.2.2 / 9.4.3, 9.2.2.2.1): the steps from the place to the
-// part, and which bits of the part where it is a packed value or which
-// elements where it is an array. A
-// read of the whole of the part is a width of zero, which is also what a named
-// event and an object carry, having no bits at all.
-struct LeafPart {
-  // One array of machine integers, empty for the whole place.
+// The part a leaf watches, as a wait's trigger and a report are handed it (LRM
+// 9.4.2, 9.4.3, 9.2.2.2.1): one array of machine integers, the steps from the
+// place to the part, empty for the whole place; then the first of the bits of
+// the part where it is a packed value, or of its elements where it is an
+// array, and how many. A count of zero reads the whole of the part, which is
+// also what a named event and an object carry, having no bits at all.
+struct PartOperands {
   mir::ExprId steps;
   mir::ExprId first;
-  mir::ExprId width;
-  // Whether that is the part itself, and not a larger part that holds it.
-  bool exact = true;
+  mir::ExprId count;
 };
 
-// `steps` as the one array a leaf or a report is handed.
-auto StepArray(
+auto OperandsOf(
     const mir::CompilationUnit& unit, mir::Builder block,
-    std::vector<mir::ExprId> steps) -> mir::ExprId {
+    const WatchedPart& part) -> PartOperands {
   const mir::TypeId array = mir::MachineArrayOf(
-      unit.types, unit.builtins.machine_int64, steps.size());
-  return block.Add(
+      unit.types, unit.builtins.machine_int64, part.steps.size());
+  const mir::ExprId steps = block.Add(
       mir::Expr{
-          .data = mir::CompositeExpr{.parts = std::move(steps)},
-          .type = array});
-}
-
-auto WholePlace(const mir::CompilationUnit& unit, mir::Builder block)
-    -> LeafPart {
-  return LeafPart{
-      .steps = StepArray(unit, block, {}),
-      .first = mir::BuildMachineIntLiteral(unit, block, 0),
-      .width = mir::BuildMachineIntLiteral(unit, block, 0)};
+          .data = mir::CompositeExpr{.parts = part.steps}, .type = array});
+  if (!part.run.has_value()) {
+    return PartOperands{
+        .steps = steps,
+        .first = mir::BuildMachineCount(unit, block, 0),
+        .count = mir::BuildMachineCount(unit, block, 0)};
+  }
+  return PartOperands{
+      .steps = steps,
+      .first = BuildToInt64Call(unit, block, part.run->first),
+      .count = mir::BuildMachineCount(unit, block, part.run->count)};
 }
 
 // The trigger a wait enrols on the part `part` of what `place` reports to,
 // reaching which is an event as `observation` says.
 auto ConstructTrigger(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId place,
-    mir::LocalId observation, const LeafPart& part) -> mir::ExprId {
+    mir::LocalId observation, const WatchedPart& part) -> mir::ExprId {
+  const PartOperands operands = OperandsOf(unit, block, part);
   return block.Add(
       mir::Expr{
           .data =
@@ -219,44 +216,27 @@ auto ConstructTrigger(
                   .arguments =
                       {place,
                        block.ReadLocal(observation, unit.builtins.observation),
-                       part.steps, part.first, part.width}},
+                       operands.steps, operands.first, operands.count}},
           .type = unit.builtins.trigger});
 }
 
+// The part `part` names, with its select lowered.
 template <typename Lowerer>
-auto LeafPartOf(
+auto LowerWatchedPart(
     mir::Builder block, const WalkFrame& frame,
     const mir::CompilationUnit& unit, Lowerer& lowerer,
-    const hir::WatchedPart& part) -> diag::Result<LeafPart> {
-  const auto count = [&](std::uint64_t value) {
-    return mir::BuildMachineCount(unit, block, value);
-  };
+    const hir::WatchedPart& part) -> diag::Result<WatchedPart> {
   return std::visit(
       Overloaded{
-          [&](const hir::WatchedWhole&) -> diag::Result<LeafPart> {
-            return WholePlace(unit, block);
+          [&](const hir::WatchedWhole&) -> diag::Result<WatchedPart> {
+            return WatchedPart{};
           },
-          [&](const hir::WatchedSelect& select) -> diag::Result<LeafPart> {
+          [&](const hir::WatchedSelect& select) -> diag::Result<WatchedPart> {
             const hir::Expr& prefix = lowerer.HirExprs().Get(select.prefix);
             const WalkFrame block_frame = frame.WithBlock(&block.Body());
             auto places = PlacesNamed(lowerer, prefix, block_frame);
             if (!places) return std::unexpected(std::move(places.error()));
-            NamedPart named =
-                PartNamedBy(unit, block, places->at(select.place.value));
-            const mir::ExprId steps =
-                StepArray(unit, block, std::move(named.steps));
-            if (!named.positions.has_value()) {
-              return LeafPart{
-                  .steps = steps,
-                  .first = count(0),
-                  .width = count(0),
-                  .exact = named.exact};
-            }
-            return LeafPart{
-                .steps = steps,
-                .first = BuildToInt64Call(unit, block, named.positions->first),
-                .width = count(named.positions->width),
-                .exact = named.exact};
+            return WatchedPartOf(unit, block, places->at(select.place.value));
           },
       },
       part);
@@ -272,7 +252,7 @@ auto BuildTriggerExpr(
     -> diag::Result<mir::ExprId> {
   const mir::ExprId place =
       BuildWatchedPlaceExpr(block, frame, unit, lowerer, entry);
-  auto watched = LeafPartOf(block, frame, unit, lowerer, entry.part);
+  auto watched = LowerWatchedPart(block, frame, unit, lowerer, entry.part);
   if (!watched) return std::unexpected(std::move(watched.error()));
   return ConstructTrigger(unit, block, place, observation, *watched);
 }
@@ -290,8 +270,7 @@ auto BuildEventTriggerExpr(
               .receiver = block.LocalPlace(event.handle, unit.builtins.event)},
           {},
           mir::LibraryTypeOf(unit.types, support::LibraryDecl::kWatchedPlace)));
-  return ConstructTrigger(
-      unit, block, reports_to, observation, WholePlace(unit, block));
+  return ConstructTrigger(unit, block, reports_to, observation, WatchedPart{});
 }
 
 // Appends `entry(arguments)`, acting on the report, to `block`.
@@ -309,7 +288,7 @@ void ActOnReport(
 // reported, and which part of it.
 struct ReportedCell {
   mir::ExprId place;
-  LeafPart part;
+  WatchedPart part;
 };
 
 template <typename Lowerer>
@@ -320,7 +299,7 @@ auto ReportedCellOf(
   mir::Builder block = frame.Builder();
   const mir::ExprId place =
       BuildWatchedPlaceExpr(block, frame, unit, lowerer, cell);
-  auto part = LeafPartOf(block, frame, unit, lowerer, cell.part);
+  auto part = LowerWatchedPart(block, frame, unit, lowerer, cell.part);
   if (!part) return std::unexpected(std::move(part.error()));
   return ReportedCell{.place = place, .part = *part};
 }
@@ -329,9 +308,10 @@ auto ReportedCellOf(
 void ReportCell(
     const mir::CompilationUnit& unit, mir::Builder block, mir::LocalId report,
     support::BuiltinFn entry, const ReportedCell& cell) {
+  const PartOperands part = OperandsOf(unit, block, cell.part);
   ActOnReport(
       unit, block, report, entry,
-      {cell.place, cell.part.steps, cell.part.first, cell.part.width});
+      {cell.place, part.steps, part.first, part.count});
 }
 
 // `value` as the evaluation `frame` is lowering goes on to read through it,
@@ -444,10 +424,10 @@ auto ReportedPlace(
             unit.types, held,
             unit.types.Get(at.Get(held).type).Get<mir::PointerType>().pointee);
         const mir::ExprId watched = WatchedPlaceOf(unit, at, storage);
-        const LeafPart whole = WholePlace(unit, at);
+        const PartOperands whole = OperandsOf(unit, at, WatchedPart{});
         ActOnReport(
             unit, at, report, support::BuiltinFn::kReadReportAdd,
-            {watched, whole.steps, whole.first, whole.width});
+            {watched, whole.steps, whole.first, whole.count});
       });
 }
 
@@ -477,7 +457,7 @@ auto ReportReads(
     // What is excluded is taken out of what the list reads (LRM 9.2.2.2.1),
     // so an entry naming a larger part than the one it reaches is not stated:
     // it would take out more than the list excludes.
-    if (!excluded->part.exact) continue;
+    if (excluded->part.inexact) continue;
     ReportCell(
         lowerer.Owner().Unit(), frame.Builder(), report,
         support::BuiltinFn::kReadReportExclude, *excluded);
@@ -630,8 +610,7 @@ auto BuildStorageChangeTrigger(
   const mir::LocalId observation = DeclareObservation(
       unit, frame, block, support::BuiltinFn::kObservationOnReaching, {});
   const mir::ExprId place = WatchedPlaceOf(unit, block, storage);
-  return ConstructTrigger(
-      unit, block, place, observation, WholePlace(unit, block));
+  return ConstructTrigger(unit, block, place, observation, WatchedPart{});
 }
 
 template <typename Lowerer>

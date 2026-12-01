@@ -857,7 +857,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     case LibraryDecl::kTrigger: {
       static constexpr LibraryDeclData kTrigger = kBuiltBy(
           kPayload(
-              "trigger", "trigger", kWordsNeedingEnd(80),
+              "trigger", "trigger", kWordsNeedingEnd(88),
               "lyra::runtime::Trigger"),
           LibraryConstructor{.entry = BuiltinFn::kTriggerMake});
       return &kTrigger;

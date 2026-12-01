@@ -89,7 +89,7 @@ class RuntimeEffects {
   // run at the occurrence as an execution woken there does (LRM 38.36.1).
   void RunCallbacksAtTheOccurrence(VpiCallbacks& callbacks);
 
-  // Something has happened where the waits enrolled on `members` watch -- a
+  // Something has happened where the waits enrolled on `enrolled` watch -- a
   // cell took a new value, a named event was triggered, a process terminated.
   // `change` bounds which bits the occurrence could have reached, and bounds
   // nothing where it has no bits to speak of. A membership whose bits it shows
@@ -103,7 +103,7 @@ class RuntimeEffects {
   // run at the occurrence runs once every membership has been asked, so no
   // code of the design runs while the list is walked.
   void WakeParkedOn(
-      IntrusiveList<WaitMembership>& members, const Change& change);
+      IntrusiveList<WaitMembership>& enrolled, const Change& change);
 
   // The same for a write to the part of `place` at `written`, `change` being
   // what the write did to that part: the waits on the part, on each part
@@ -119,22 +119,22 @@ class RuntimeEffects {
   void WakeParkedOn(
       Observable& place, const PartPath& written, const Change& change);
 
-  // Asks each wait on `members`, the waits on one part of a place a write
+  // Asks each wait on `enrolled`, the waits on one part of a place a write
   // reached, whether `change` was an event for it, and runs nothing woken.
   // `accumulated` says whether the open interval accumulated the write,
   // which a per-interval observer is then told of only by the interval's net
   // change when it ends.
   void TellChange(
-      IntrusiveList<WaitMembership>& members, const Change& change,
+      IntrusiveList<WaitMembership>& enrolled, const Change& change,
       bool accumulated);
 
-  // Tells the waits on `members` the net change an interval left
+  // Tells the waits on `enrolled` the net change an interval left
   // there. Each write of it told every other wait as it landed, so only a
   // per-interval observer is told. The procedure making the execution is not
   // parked on its own wait while the interval is open, since it is running,
   // and a change it makes while running is no event for it (LRM 9.4.2).
   void TellIntervalChange(
-      IntrusiveList<WaitMembership>& members, const Change& change);
+      IntrusiveList<WaitMembership>& enrolled, const Change& change);
 
   // `accumulator` keeps the originals of the parts of its place the open
   // interval modified, and their net change is told when the interval ends.

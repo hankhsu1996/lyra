@@ -49,13 +49,28 @@ namespace {
 // a reference to the part.
 enum class StepUse : std::uint8_t { kRead, kWrite, kDesignate, kLend };
 
-// Only an element and a component may be passed by reference (LRM 13.5.2), so
-// a step to anything else taken on a reference is a producer that lent what the
-// language does not.
+// Only what has storage identity may be passed by reference -- a variable, a
+// property, a member of an unpacked structure, an element of an unpacked
+// array (LRM 13.5.2) -- so a step to anything else taken on a reference is a
+// producer that lent what the language does not, and a source text doing so is
+// refused before this layer.
 [[noreturn]] void RefuseReference() {
   throw InternalError(
-      "access path: only an element and a component may be passed by "
-      "reference (LRM 13.5.2), and this lent target steps into neither");
+      "access path: a reference names storage with an identity of its own "
+      "(LRM 13.5.2), and this lent path reaches a part that has none");
+}
+
+// A path lent is one whose part has storage identity: its steps all reach
+// storage, and none of them a member of a union, whose members share one
+// storage (LRM 7.3).
+void RequireIdentity(const AccessPath& path) {
+  const bool through_a_union = std::ranges::any_of(
+      path.descent.ToStorage(), [](const DescentStep& step) {
+        return std::holds_alternative<StepToTaggedMember>(step.to);
+      });
+  if (!path.descent.WithinValue().empty() || through_a_union) {
+    RefuseReference();
+  }
 }
 
 // The call that takes one step on a receiver: the entry, what its callee
@@ -81,11 +96,11 @@ struct ReferenceStep {
 struct MemberView {};
 
 // A step read by an operation of the type of what it is taken on, answering
-// the part as a value of its own: a run of an array's elements, which the
-// array type's own body reads, handed the positions that bound the run, each
+// the part as a value of its own: a window of an array's elements, which the
+// array type's own body reads, handed the positions that bound the window, each
 // by reference (LRM 7.4.6, 7.10.1). A type the operation is taken at -- a
-// fixed run's, whose count it fixes -- is named on the callee.
-struct RunRead {
+// fixed window's, whose count it fixes -- is named on the callee.
+struct WindowRead {
   support::BuiltinFn answers;
   std::vector<mir::TypeId> type_arguments;
   std::vector<mir::ExprId> positions;
@@ -102,7 +117,7 @@ struct SliceStep {
 // the operation the type of what it is taken on has for it, or as a view of a
 // union's storage.
 using StepTaken = std::variant<
-    mir::ComponentFieldTarget, SliceStep, ReferenceStep, StepCall, RunRead,
+    mir::ComponentFieldTarget, SliceStep, ReferenceStep, StepCall, WindowRead,
     MemberView>;
 
 // An element is reached by a read form and a write form, each answering a
@@ -172,15 +187,6 @@ auto ComponentStep(StepUse use, base::ComponentIndex position) -> StepTaken {
   throw InternalError("access path: unknown step use");
 }
 
-// A union's member is not among what may be passed by reference (LRM 13.5.2),
-// so nothing lends it, and a source text passing one by reference is refused
-// before this layer.
-[[noreturn]] void RefuseLentMember() {
-  throw InternalError(
-      "access path: a union's member is refused where the source passes one "
-      "by reference, and this descent lends one");
-}
-
 // A member of an untagged union is a view of the union's storage, so it is
 // read as a value, and a write landing on it or below it is a write of the
 // storage's positions, which the store builds.
@@ -195,7 +201,7 @@ auto UnionMemberStep(StepUse use) -> StepTaken {
           "the union's storage, which the store builds, and this descent takes "
           "a step into the member for a write");
     case StepUse::kLend:
-      RefuseLentMember();
+      RefuseReference();
   }
   throw InternalError("access path: unknown step use");
 }
@@ -213,28 +219,28 @@ auto TaggedMemberStep(StepUse use, base::ComponentIndex position) -> StepTaken {
           .part = mir::CallPart{position},
           .arguments = {}};
     case StepUse::kLend:
-      RefuseLentMember();
+      RefuseReference();
   }
   throw InternalError("access path: unknown step use");
 }
 
-// A run of elements is several elements rather than one storage (LRM 7.4.6,
-// 7.10.1), so it is read by an operation of the array's type answering the run
-// as a value of its own, and written by the array's own run write, which the
-// store builds rather than a step. An array's run starts at a position and
-// takes as many elements as its type holds, which is a type named on the
-// callee; a queue's runs between two positions the running program can move,
-// and is read as a queue declaring no bound.
-auto RunStepTaken(StepUse use, RunRead read) -> StepTaken {
+// A window of elements is several elements rather than one storage (LRM 7.4.6,
+// 7.10.1), so it is read by an operation of the array's type answering the
+// window as a value of its own, and written by the array's own window write,
+// which the store builds rather than a step. An array's window starts at a
+// position and takes as many elements as its type holds, which is a type named
+// on the callee; a queue's lies between two positions the running program can
+// move, and is read as a queue declaring no bound.
+auto WindowStepTaken(StepUse use, WindowRead read) -> StepTaken {
   switch (use) {
     case StepUse::kRead:
       return read;
     case StepUse::kWrite:
     case StepUse::kDesignate:
       throw InternalError(
-          "access path: a run of elements is written by its array's own run "
-          "write, which the store builds, and this descent takes a step into "
-          "one for a write");
+          "access path: a window of elements is written by its array's own "
+          "window write, which the store builds, and this descent takes a "
+          "step into one for a write");
     case StepUse::kLend:
       RefuseReference();
   }
@@ -263,7 +269,7 @@ auto BitsStepTaken(StepUse use, mir::ExprId start) -> StepTaken {
 
 // A step to bits is at the type the bits are read at, which no
 // operand states; a step to a component or a member names it by position, the
-// part having a type of its own; a run of elements is as many as its type
+// part having a type of its own; a window of elements is as many as its type
 // holds.
 auto StepTakenFor(const DescentStep& step, StepUse use) -> StepTaken {
   return std::visit(
@@ -271,12 +277,12 @@ auto StepTakenFor(const DescentStep& step, StepUse use) -> StepTaken {
           [&](const StepToBits& bits) {
             return BitsStepTaken(use, bits.start);
           },
-          [&](const StepToElementRun& run) -> StepTaken {
-            return RunStepTaken(
-                use, RunRead{
+          [&](const StepToWindow& window) -> StepTaken {
+            return WindowStepTaken(
+                use, WindowRead{
                          .answers = support::BuiltinFn::kElementSlice,
                          .type_arguments = {step.part_type},
-                         .positions = {run.start}});
+                         .positions = {window.start}});
           },
           [&](const StepToElement& element) {
             return ElementStepTaken(
@@ -295,12 +301,12 @@ auto StepTakenFor(const DescentStep& step, StepUse use) -> StepTaken {
           [&](const StepToCharacter& character) {
             return CharacterStepTaken(use, character.position);
           },
-          [&](const StepToQueueRun& run) -> StepTaken {
-            return RunStepTaken(
-                use, RunRead{
+          [&](const StepToQueueWindow& window) -> StepTaken {
+            return WindowStepTaken(
+                use, WindowRead{
                          .answers = support::BuiltinFn::kQueueSlice,
                          .type_arguments = {},
-                         .positions = {run.lowest, run.highest}});
+                         .positions = {window.lowest, window.highest}});
           },
           [&](const StepToComponent& component) {
             return ComponentStep(use, component.position);
@@ -312,40 +318,13 @@ auto StepTakenFor(const DescentStep& step, StepUse use) -> StepTaken {
       step.to);
 }
 
-// Whether a step reaches a part a write in progress designates within itself:
-// an element, a component, or a tagged union's member, each one place a write
-// lands on. Bits and several elements in a row are no one place, a character
-// lies inside the string's own value, and an untagged union's member is a view
-// of the union's storage, which is what a write through it changes.
-auto DesignatedWithinAWrite(const DescentStep& step) -> bool {
-  return std::visit(
-      Overloaded{
-          [](const StepToElement&) { return true; },
-          [](const StepToAssocElement&) { return true; },
-          [](const StepToComponent&) { return true; },
-          [](const StepToUnionMember&) { return false; },
-          [](const StepToTaggedMember&) { return true; },
-          [](const StepToBits&) { return false; },
-          [](const StepToElementRun&) { return false; },
-          [](const StepToQueueRun&) { return false; },
-          [](const StepToCharacter&) { return false; }},
-      step.to);
-}
-
-// How many of `path`'s first steps satisfy `holds`.
-template <typename Holds>
-auto LeadingSteps(const AccessPath& path, const Holds& holds) -> std::size_t {
-  return static_cast<std::size_t>(
-      std::ranges::find_if_not(path.descent, holds) - path.descent.begin());
-}
-
 // How many of `path`'s steps a write takes within itself: where the owner is
 // a capability wrapper, or a part a write already open designates, the write
-// designates each part it can land on, so it knows what forming each one did
-// and keeps no more than the part it lands on, for as long as each step
-// reaches such a part. Any step left is taken on what the write lands on, or
-// on the last designation by an operation of the value's own. A write onto
-// anything else takes none within itself.
+// designates each storage the steps to storage reach, each one place it can
+// land on, so it knows what forming each one did and keeps no more than the
+// part it lands on. Any step within the value that storage holds is taken on
+// what the write lands on, or on the last designation by an operation of the
+// value's own. A write onto anything else takes none within itself.
 auto StepsTakenWithinTheWrite(
     const mir::CompilationUnit& unit, const mir::Block& block,
     const AccessPath& path) -> std::size_t {
@@ -357,7 +336,7 @@ auto StepsTakenWithinTheWrite(
   if (!owner_ty.IsCapabilityWrapper() && !owner_ty.Is<mir::DesignationType>()) {
     return 0;
   }
-  return LeadingSteps(path, DesignatedWithinAWrite);
+  return path.descent.ToStorage().size();
 }
 
 // The call `call` takes on `receiver`, answering `type`.
@@ -518,17 +497,18 @@ auto PositionOfStep(
                     unit, block, element.position,
                     static_cast<std::int64_t>(array->count))};
           },
-          [&](const StepToElementRun& run) -> Moved {
+          [&](const StepToWindow& window) -> Moved {
             const auto* array =
                 unit.types.Get(within).As<mir::UnpackedArrayType>();
             if (array == nullptr) {
               return std::unexpected(UnnumberedPart::kOfDynamicValue);
             }
-            RequireSettled(unit, block, run.start);
+            RequireSettled(unit, block, window.start);
             return StepPosition{
                 .offset = parts_of(
-                    run.start, mir::PositionCountOf(unit, array->element_type)),
-                .names_a_part = known(run.start)};
+                    window.start,
+                    mir::PositionCountOf(unit, array->element_type)),
+                .names_a_part = known(window.start)};
           },
           [&](const StepToComponent& component) -> Moved {
             return StepPosition{
@@ -553,7 +533,7 @@ auto PositionOfStep(
           [](const StepToCharacter&) -> Moved {
             return std::unexpected(UnnumberedPart::kOfDynamicValue);
           },
-          [](const StepToQueueRun&) -> Moved {
+          [](const StepToQueueWindow&) -> Moved {
             return std::unexpected(UnnumberedPart::kOfDynamicValue);
           }},
       step.to);
@@ -561,25 +541,28 @@ auto PositionOfStep(
 
 namespace {
 
-// Where in `path` its first step to a part of the kind `Step` names is, if it
-// takes one.
+// Whether the first step `path` takes within the value its storage holds is to
+// a part of the kind `Step`; such a step decides how a write lands on what the
+// path names.
 template <class Step>
-auto FirstStepTo(const AccessPath& path) -> std::optional<std::size_t> {
-  for (std::size_t at = 0; at < path.descent.size(); ++at) {
-    if (std::holds_alternative<Step>(path.descent[at].to)) {
-      return at;
-    }
+auto FirstStepWithinIs(const AccessPath& path) -> bool {
+  const std::span<const DescentStep> within = path.descent.WithinValue();
+  return !within.empty() && std::holds_alternative<Step>(within.front().to);
+}
+
+// `steps` taken from `owner`.
+auto PathFrom(PathOwner owner, std::span<const DescentStep> steps)
+    -> AccessPath {
+  AccessPath path{.owner = std::move(owner), .descent = {}};
+  for (const DescentStep& step : steps) {
+    path.descent.Append(step);
   }
-  return std::nullopt;
+  return path;
 }
 
 // The path `path` names before its step `steps`, with the same owner.
 auto PrefixOf(const AccessPath& path, std::size_t steps) -> AccessPath {
-  return AccessPath{
-      .owner = path.owner,
-      .descent = {
-          path.descent.begin(),
-          path.descent.begin() + static_cast<std::ptrdiff_t>(steps)}};
+  return PathFrom(path.owner, path.descent.Steps().first(steps));
 }
 
 }  // namespace
@@ -625,12 +608,12 @@ auto MemberRead(
   return BuildFromPositions(unit, block, held, member);
 }
 
-// A run of elements read as a value of `run` (LRM 7.4.6, 7.10.1): the
-// array type's own body, handed the array and the positions bounding the run,
-// each by reference.
-auto RunReadExpr(
-    const mir::CompilationUnit& unit, mir::Builder block, RunRead read,
-    mir::ExprId receiver, mir::TypeId run) -> mir::Expr {
+// A window of elements read as a value of `window_type` (LRM 7.4.6, 7.10.1):
+// the array type's own body, handed the array and the positions bounding the
+// window, each by reference.
+auto WindowReadExpr(
+    const mir::CompilationUnit& unit, mir::Builder block, WindowRead read,
+    mir::ExprId receiver, mir::TypeId window_type) -> mir::Expr {
   std::vector<mir::ExprId> positions;
   positions.reserve(read.positions.size());
   for (const mir::ExprId position : read.positions) {
@@ -652,7 +635,7 @@ auto RunReadExpr(
                               .arguments = std::move(read.type_arguments)},
                       .receiver = mir::Borrow(unit, block, receiver)},
               .arguments = std::move(positions)},
-      .type = run};
+      .type = window_type};
 }
 
 // One step taken on `receiver` for `use`, answering `type`.
@@ -672,8 +655,8 @@ auto StepExpr(
             return ReferencedPart(
                 unit, block, std::move(reference), receiver, type);
           },
-          [&](RunRead read) {
-            return RunReadExpr(unit, block, std::move(read), receiver, type);
+          [&](WindowRead read) {
+            return WindowReadExpr(unit, block, std::move(read), receiver, type);
           },
           [&](StepCall call) {
             return mir::MakeBuiltinCall(
@@ -818,8 +801,46 @@ auto ValueSelectedWithin(
 
 }  // namespace
 
+namespace {
+
+// Whether a step reaches storage a value of the part's type is laid out in: an
+// element, an entry of an associative array, a component, or a tagged union's
+// member, each one place a write lands on (LRM 7.2, 7.3.2, 7.4); which of them
+// a reference may name is the separate question of storage identity. Bits and
+// a window of elements are no one place, a character lies inside the string's
+// own value, and an untagged union's member is a view of the union's storage.
+auto ReachesStorage(const DescentStep& step) -> bool {
+  return std::visit(
+      Overloaded{
+          [](const StepToElement&) { return true; },
+          [](const StepToAssocElement&) { return true; },
+          [](const StepToComponent&) { return true; },
+          [](const StepToUnionMember&) { return false; },
+          [](const StepToTaggedMember&) { return true; },
+          [](const StepToBits&) { return false; },
+          [](const StepToWindow&) { return false; },
+          [](const StepToQueueWindow&) { return false; },
+          [](const StepToCharacter&) { return false; }},
+      step.to);
+}
+
+}  // namespace
+
+Descent::Descent(std::initializer_list<DescentStep> steps) {
+  for (const DescentStep& step : steps) {
+    Append(step);
+  }
+}
+
+void Descent::Append(DescentStep step) {
+  if (storage_steps_ == steps_.size() && ReachesStorage(step)) {
+    ++storage_steps_;
+  }
+  steps_.push_back(std::move(step));
+}
+
 auto DescendInto(AccessPath base, DescentStep step) -> AccessPath {
-  base.descent.push_back(std::move(step));
+  base.descent.Append(std::move(step));
   return base;
 }
 
@@ -959,10 +980,10 @@ auto ReachedForWrite(
   return reached;
 }
 
-// What the operation writing the trailing bits or run of elements of a path is
-// taken on: the place the value they are part of lies in, or, where a write in
-// progress designated that value, its designation, so the write hears what the
-// operation moved.
+// What the operation writing the trailing bits or window of elements of a path
+// is taken on: the place the value they are part of lies in, or, where a write
+// in progress designated that value, its designation, so the write hears what
+// the operation moved.
 auto WriteOperandOf(
     const mir::CompilationUnit& unit, mir::Builder block,
     const AccessPath& path, std::size_t steps) -> mir::ExprId {
@@ -1160,13 +1181,13 @@ auto ElementLeaseFor(const DescentStep& step, const mir::Type& container)
           [](const StepToBits&) -> std::optional<ElementLease> {
             return std::nullopt;
           },
-          [](const StepToElementRun&) -> std::optional<ElementLease> {
+          [](const StepToWindow&) -> std::optional<ElementLease> {
             return std::nullopt;
           },
           [](const StepToCharacter&) -> std::optional<ElementLease> {
             return std::nullopt;
           },
-          [](const StepToQueueRun&) -> std::optional<ElementLease> {
+          [](const StepToQueueWindow&) -> std::optional<ElementLease> {
             return std::nullopt;
           },
           [](const StepToComponent&) -> std::optional<ElementLease> {
@@ -1211,16 +1232,22 @@ auto LentStep(
 auto PathReference(
     const mir::CompilationUnit& unit, mir::Builder block,
     const AccessPath& path) -> mir::ExprId {
+  RequireIdentity(path);
   mir::ExprId reference = OwnerReference(unit, block, path.owner);
-  for (const DescentStep& step : path.descent) {
+  for (const DescentStep& step : path.descent.ToStorage()) {
     reference = LentStep(unit, block, step, reference);
   }
   return reference;
 }
 
+auto StorageOf(const AccessPath& path) -> AccessPath {
+  return PathFrom(path.owner, path.descent.ToStorage());
+}
+
 auto PathBoundReference(
     const mir::CompilationUnit& unit, mir::Builder block,
     const AccessPath& path, const HoldLease& hold) -> mir::ExprId {
+  RequireIdentity(path);
   const mir::TypeId leased =
       mir::LibraryTypeOf(unit.types, support::LibraryDecl::kLeasedReference);
   const mir::ExprId owned = OwnerReference(unit, block, path.owner);
@@ -1237,7 +1264,7 @@ auto PathBoundReference(
                 property.type);
           }},
       path.owner);
-  for (const DescentStep& step : path.descent) {
+  for (const DescentStep& step : path.descent.ToStorage()) {
     const mir::Type& container =
         unit.types.Get(unit.types.Get(block.Get(reference).type)
                            .Get<mir::VariableRefType>()
@@ -1323,9 +1350,8 @@ auto ValueAsDeclared(
   if (path.descent.empty()) {
     return PathValue(unit, block, path);
   }
-  AccessPath into = path;
-  DescentStep last = std::move(into.descent.back());
-  into.descent.pop_back();
+  const AccessPath into = PrefixOf(path, path.descent.size() - 1);
+  DescentStep last = path.descent.back();
   const mir::TypeId declared = last.part_type;
   last.part_type = PartSelectNaturalType(
       unit, ValueSelectedWithin(unit, block.Body(), path), declared);
@@ -1463,11 +1489,8 @@ auto Settled(
     const mir::CompilationUnit& unit, const WalkFrame& frame, AccessPath path)
     -> AccessPath {
   path.owner = SettledOwner(unit, frame, path.owner);
-  for (DescentStep& step : path.descent) {
-    ForEachOperand(step, [&](mir::ExprId& operand) {
-      operand = EvaluatedOnce(frame, operand);
-    });
-  }
+  path.descent.ForEachOperand(
+      [&](mir::ExprId& operand) { operand = EvaluatedOnce(frame, operand); });
   return path;
 }
 
@@ -1483,12 +1506,18 @@ void SettleForTagChecks(
   if (last_checked == 0) {
     return;
   }
-  target.owner = SettledOwner(unit, frame, target.owner);
-  for (std::size_t settled = 0; settled + 1 < last_checked; ++settled) {
-    ForEachOperand(target.descent[settled], [&](mir::ExprId& operand) {
-      operand = EvaluatedOnce(frame, operand);
-    });
+  AccessPath settled{
+      .owner = SettledOwner(unit, frame, target.owner), .descent = {}};
+  for (std::size_t taken = 0; taken < target.descent.size(); ++taken) {
+    DescentStep step = target.descent[taken];
+    if (taken + 1 < last_checked) {
+      ForEachOperand(step, [&](mir::ExprId& operand) {
+        operand = EvaluatedOnce(frame, operand);
+      });
+    }
+    settled.descent.Append(std::move(step));
   }
+  target = std::move(settled);
 }
 
 auto SettledForRead(
@@ -1524,16 +1553,14 @@ auto NamedIn(
                 .type = property.type};
           }},
       path.owner);
-  for (DescentStep& step : path.descent) {
-    ForEachOperand(step, [&](mir::ExprId& operand) {
-      operand = NamedAgain(unit, from, to, operand);
-    });
-  }
+  path.descent.ForEachOperand([&](mir::ExprId& operand) {
+    operand = NamedAgain(unit, from, to, operand);
+  });
   return path;
 }
 
 auto ReachesUnionMember(const AccessPath& path) -> bool {
-  return FirstStepTo<StepToUnionMember>(path).has_value();
+  return FirstStepWithinIs<StepToUnionMember>(path);
 }
 
 auto ReadThenWrite(
@@ -1554,16 +1581,14 @@ auto ReadModifyWrite(
   // (LRM 11.9).
   AppendTagChecks(unit, block, settled, CheckedAccess::kRead);
   // The access is begun by reaching the part as a write does, which makes an
-  // entry it names (LRM 7.8.7), through every step a write designates within
-  // itself. A write that opens is held by a local of the evaluation, whose end
-  // is where it reports.
-  const std::size_t designated = LeadingSteps(settled, DesignatedWithinAWrite);
+  // entry it names (LRM 7.8.7), through every step to storage,
+  // each of which a write designates within itself. A write that opens is held
+  // by a local of the evaluation, whose end is where it reports.
   const auto held_by_a_local = [&](mir::ExprId opened) {
     return MaterializedTemporary(frame, opened);
   };
   const mir::ExprId reached = ReachedForWrite(
-      unit, block, PrefixOf(settled, designated), WriteEnd::kDesignated,
-      held_by_a_local);
+      unit, block, StorageOf(settled), WriteEnd::kDesignated, held_by_a_local);
   // What was reached is held as well: a designation by a local, since a
   // backend may judge at its end whether the write landed, so it outlives the
   // store through it; a place by whatever reaching it computed.
@@ -1575,13 +1600,7 @@ auto ReadModifyWrite(
   // read where it lies, the entry now there, and nothing is landed on for it.
   const mir::ExprId incoming = ValueAsDeclared(unit, block, settled);
   return ReadThenWritten{
-      .place =
-          AccessPath{
-              .owner = held,
-              .descent = std::vector<DescentStep>(
-                  settled.descent.begin() +
-                      static_cast<std::ptrdiff_t>(designated),
-                  settled.descent.end())},
+      .place = PathFrom(held, settled.descent.WithinValue()),
       .incoming = incoming};
 }
 
@@ -1598,9 +1617,14 @@ auto PositionsWithinNet(
   return *named;
 }
 
-auto PositionsNamedBy(
+namespace {
+
+// The positions `steps` name within a value of type `within`, numbered part
+// by part as `PositionsNamedBy` says.
+auto PositionsAlong(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
-    const AccessPath& path) -> std::expected<PositionsOfPart, UnnumberedPart> {
+    mir::TypeId within, std::span<const DescentStep> steps)
+    -> std::expected<PositionsOfPart, UnnumberedPart> {
   mir::Builder block = frame.Builder();
   // Each number is held once and read wherever it is used, since a computing
   // node is evaluated at every place that reaches it.
@@ -1615,14 +1639,13 @@ auto PositionsNamedBy(
     return mir::BuildMachineIntBinary(
         unit, block, mir::BinaryOp::kAdd, lhs, rhs);
   };
-  mir::TypeId within = OwnerValueType(unit, block.Body(), path.owner);
   mir::ExprId first = mir::BuildMachineCount(unit, block, 0);
   // The positions the part reached so far may land in: those inside every part
   // a step reaches, which a select's position may leave (LRM 7.4.6, 11.5.1).
   mir::ExprId low = first;
   mir::ExprId high = positions_of(within);
   std::vector<mir::ExprId> conditions;
-  for (const DescentStep& step : path.descent) {
+  for (const DescentStep& step : steps) {
     const std::expected<StepPosition, UnnumberedPart> moved =
         PositionOfStep(unit, block, within, step);
     if (!moved) return std::unexpected(moved.error());
@@ -1651,6 +1674,24 @@ auto PositionsNamedBy(
           mir::BuildMachineIntConditional(unit, block, reaches, low, none),
       .reached_count =
           mir::BuildMachineIntConditional(unit, block, reaches, width, none)};
+}
+
+}  // namespace
+
+auto PositionsNamedBy(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    const AccessPath& path) -> std::expected<PositionsOfPart, UnnumberedPart> {
+  return PositionsAlong(
+      unit, frame, OwnerValueType(unit, frame.Builder().Body(), path.owner),
+      path.descent.Steps());
+}
+
+auto PositionsWithinStorage(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    const AccessPath& path) -> std::expected<PositionsOfPart, UnnumberedPart> {
+  return PositionsAlong(
+      unit, frame, PathValueType(unit, frame.Builder().Body(), StorageOf(path)),
+      path.descent.WithinValue());
 }
 
 auto WatchedStepOf(
@@ -1688,7 +1729,7 @@ auto WatchedStepOf(
           },
           [&](const StepToTaggedMember& member) -> std::optional<SelectedPart> {
             return SelectedPart{
-                .kind = support::PartStep::kUnionMember,
+                .kind = support::PartStep::kTaggedMember,
                 .number = mir::BuildMachineIntLiteral(
                     unit, block, member.position.value)};
           },
@@ -1700,10 +1741,10 @@ auto WatchedStepOf(
           [](const StepToBits&) -> std::optional<SelectedPart> {
             return std::nullopt;
           },
-          [](const StepToElementRun&) -> std::optional<SelectedPart> {
+          [](const StepToWindow&) -> std::optional<SelectedPart> {
             return std::nullopt;
           },
-          [](const StepToQueueRun&) -> std::optional<SelectedPart> {
+          [](const StepToQueueWindow&) -> std::optional<SelectedPart> {
             return std::nullopt;
           }},
       step.to);
@@ -1713,28 +1754,38 @@ auto WatchedStepOf(
   return selected->number;
 }
 
-auto PartNamedBy(
+auto WatchedPartOf(
     const mir::CompilationUnit& unit, mir::Builder block,
-    const AccessPath& path) -> NamedPart {
-  NamedPart named;
-  auto step = path.descent.begin();
-  for (; step != path.descent.end(); ++step) {
-    const std::optional<mir::ExprId> number = WatchedStepOf(unit, block, *step);
+    const AccessPath& path) -> WatchedPart {
+  WatchedPart named;
+  // Each step to storage by its number, where a wait's path names it; one no
+  // such path names leaves the part the larger one the steps before it reach.
+  for (const DescentStep& step : path.descent.ToStorage()) {
+    const std::optional<mir::ExprId> number = WatchedStepOf(unit, block, step);
     if (!number.has_value()) {
-      break;
+      named.inexact = true;
+      return named;
     }
     named.steps.push_back(*number);
   }
-  if (step == path.descent.end()) {
+  std::span<const DescentStep> within = path.descent.WithinValue();
+  // A character lies within the string's value, and a wait's path still
+  // names it by its number.
+  if (!within.empty() &&
+      std::holds_alternative<StepToCharacter>(within.front().to)) {
+    named.steps.push_back(*WatchedStepOf(unit, block, within.front()));
+    within = within.subspan(1);
+  }
+  if (within.empty()) {
     return named;
   }
-  // A run of elements ending the path is those elements of the array the steps
-  // reach (LRM 7.4.6).
-  if (const auto* run = std::get_if<StepToElementRun>(&step->to);
-      run != nullptr && std::next(step) == path.descent.end()) {
-    named.positions = PathPositions{
-        .first = run->start,
-        .width = unit.types.Get(step->part_type)
+  // A window ending the path is those elements of the array the steps reach
+  // (LRM 7.4.6).
+  if (const auto* window = std::get_if<StepToWindow>(&within.front().to);
+      window != nullptr && within.size() == 1) {
+    named.run = PositionRun{
+        .first = window->start,
+        .count = unit.types.Get(within.front().part_type)
                      .Get<mir::UnpackedArrayType>()
                      .Size()};
     return named;
@@ -1742,45 +1793,47 @@ auto PartNamedBy(
   // What is left names bits of the packed value reached, each step from the
   // start of the one before it, or goes on in a way no name follows.
   mir::ExprId first = BuildConstantPosition(unit, block, 0);
-  for (; step != path.descent.end(); ++step) {
-    const auto* bits = std::get_if<StepToBits>(&step->to);
+  for (const DescentStep& step : within) {
+    const auto* bits = std::get_if<StepToBits>(&step.to);
     if (bits == nullptr) {
-      named.exact = false;
+      named.inexact = true;
       return named;
     }
     first = BuildPositionSum(unit, block, first, bits->start);
   }
   const mir::TypeId part = PathValueType(unit, block.Body(), path);
-  named.positions = PathPositions{
-      .first = first, .width = unit.types.Get(part).Integral().bit_width};
+  named.run = PositionRun{
+      .first = first, .count = unit.types.Get(part).Integral().bit_width};
   return named;
 }
 
 namespace {
 
-// A write through the character at `at`: the string's `putc`, the write
-// indexing a string is defined as (LRM Table 6-9, 6.16.2), putting `value`, or
-// where the write names bits of the character (LRM 11.5.1), the character the
-// string holds with those bits replaced. That reads the path before the write
-// lands, which is why such a path evaluates nothing of its own.
+// A write through the character the path's first step within its storage's
+// value reaches: the string's `putc`, the write indexing a string is defined
+// as (LRM Table 6-9, 6.16.2), putting `value`, or where the write names bits of
+// the character (LRM 11.5.1), the character the string holds with those bits
+// replaced. That reads the path before the write lands, which is why such a
+// path evaluates nothing of its own.
 auto PutCharacterExpr(
     const mir::CompilationUnit& unit, mir::Builder block,
-    const AccessPath& path, std::size_t at, mir::ExprId value) -> mir::Expr {
-  const AccessPath string = PrefixOf(path, at);
-  const auto& character = std::get<StepToCharacter>(path.descent[at].to);
+    const AccessPath& path, mir::ExprId value) -> mir::Expr {
+  const AccessPath string = StorageOf(path);
+  const std::span<const DescentStep> within = path.descent.WithinValue();
+  const auto& character = std::get<StepToCharacter>(within.front().to);
   mir::ExprId put = value;
   // A character is a `byte`, so what follows it in a write names its bits,
   // once.
-  if (at + 1 < path.descent.size()) {
-    const auto* bits = std::get_if<StepToBits>(&path.descent[at + 1].to);
-    if (bits == nullptr || at + 2 < path.descent.size()) {
+  if (within.size() > 1) {
+    const auto* bits = std::get_if<StepToBits>(&within[1].to);
+    if (bits == nullptr || within.size() > 2) {
       throw InternalError(
           "access path: a character is a byte, so a write names its bits "
           "once or not at all, and this descent takes another step");
     }
     const mir::ExprId held = block.AsValue(
         unit.types,
-        PlaceForRead(unit, block, DescendInto(string, path.descent[at])));
+        PlaceForRead(unit, block, DescendInto(string, within.front())));
     put = block.Add(
         mir::MakeBuiltinCall(
             unit, block.Body(), support::BuiltinFn::kWithSlice, std::nullopt,
@@ -1792,13 +1845,13 @@ auto PutCharacterExpr(
       {character.position, put}, unit.builtins.void_type);
 }
 
-// LRM 7.6, 7.10.1: `value` written over a run of the array `written` reaches:
-// the array type's own run write, `answers` at `type_arguments`, handed the
-// array, the positions bounding the run and the value, each by reference,
-// answering the positions of the elements it changed; or, on the array's
-// designation within a write in progress, the designation's own write of a
-// run, stated at the value's type, which tells the write that answer.
-auto AssignRunExpr(
+// LRM 7.6, 7.10.1: `value` written over a window of the array `written`
+// reaches: the array type's own window write, `answers` at `type_arguments`,
+// handed the array, the positions bounding the window and the value, each by
+// reference, answering the positions of the elements it changed; or, on the
+// array's designation within a write in progress, the designation's own write
+// of a window, stated at the value's type, which tells the write that answer.
+auto WindowWriteExpr(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId written,
     support::BuiltinFn answers, std::vector<mir::TypeId> type_arguments,
     const std::vector<mir::ExprId>& positions, mir::ExprId value) -> mir::Expr {
@@ -1841,12 +1894,12 @@ auto AssignRunExpr(
       .type = changed};
 }
 
-// A write of `value` into the run of elements `path` ends in: the container's
-// own run write, the run being several elements rather than one storage (LRM
-// 7.4.6, 7.6) -- an array's from where it starts, as many as the value holds,
-// a queue's between the two positions it clamps (LRM 7.10.1). Absent where the
-// path ends in no run.
-auto AssignSliceExpr(
+// A write of `value` into the window of elements `path` ends in: the
+// container's own window write, the window being several elements rather than
+// one storage (LRM 7.4.6, 7.6) -- an array's from where it starts, as many as
+// the value holds, a queue's between the two positions it clamps (LRM 7.10.1).
+// Absent where the path ends in no window.
+auto AssignWindowExpr(
     const mir::CompilationUnit& unit, mir::Builder block,
     const AccessPath& path, mir::ExprId value) -> std::optional<mir::Expr> {
   if (path.descent.empty()) {
@@ -1858,15 +1911,15 @@ auto AssignSliceExpr(
   using Write = std::optional<mir::Expr>;
   return std::visit(
       Overloaded{
-          [&](const StepToElementRun& run) -> Write {
-            return AssignRunExpr(
+          [&](const StepToWindow& window) -> Write {
+            return WindowWriteExpr(
                 unit, block, written(), support::BuiltinFn::kAssignElementSlice,
-                {block.Get(value).type}, {run.start}, value);
+                {block.Get(value).type}, {window.start}, value);
           },
-          [&](const StepToQueueRun& run) -> Write {
-            return AssignRunExpr(
+          [&](const StepToQueueWindow& window) -> Write {
+            return WindowWriteExpr(
                 unit, block, written(), support::BuiltinFn::kAssignQueueSlice,
-                {}, {run.lowest, run.highest}, value);
+                {}, {window.lowest, window.highest}, value);
           },
           [](const StepToBits&) -> Write { return std::nullopt; },
           [](const StepToElement&) -> Write { return std::nullopt; },
@@ -1878,32 +1931,18 @@ auto AssignSliceExpr(
       path.descent.back().to);
 }
 
-// Where the bits `path` ends in start among its steps, if it ends in bits:
-// the first of the steps to bits after the last step to anything else.
-auto TrailingBitsAt(const AccessPath& path) -> std::optional<std::size_t> {
-  std::size_t at = path.descent.size();
-  while (at > 0 &&
-         std::holds_alternative<StepToBits>(path.descent[at - 1].to)) {
-    --at;
-  }
-  if (at == path.descent.size()) {
-    return std::nullopt;
-  }
-  return at;
-}
-
-// A write of `value` into the bits `path` ends in, from the step `at`: each
-// a slice of what is before it -- the place the value lies in, or a write in
-// progress designating it, of which the bits are a step as an element
+// A write of `value` into the bits `path` names within its storage's value:
+// each a slice of what is before it -- the place that storage is, or a write
+// in progress designating it, of which the bits are a step as an element
 // designated within the write is, so the write hears which of them move --
 // and an assignment to the last (LRM 11.5.1), as a part-select on the left of
 // an assignment is one place.
 auto StoreBitsExpr(
     const mir::CompilationUnit& unit, mir::Builder block,
-    const AccessPath& path, std::size_t at, mir::ExprId value) -> mir::Expr {
-  mir::ExprId place = WriteOperandOf(unit, block, path, at);
-  for (std::size_t i = at; i < path.descent.size(); ++i) {
-    const DescentStep& step = path.descent[i];
+    const AccessPath& path, mir::ExprId value) -> mir::Expr {
+  mir::ExprId place = ReachedForWrite(
+      unit, block, StorageOf(path), WriteEnd::kDesignated, std::identity{});
+  for (const DescentStep& step : path.descent.WithinValue()) {
     place = block.Add(
         mir::MakeSliceExpr(
             place, std::get<StepToBits>(step.to).start, step.part_type));
@@ -1911,13 +1950,13 @@ auto StoreBitsExpr(
   return mir::MakeAssignExpr(unit.builtins, place, value);
 }
 
-// Where among a union's storage a write landing below the member `path` steps
-// into at `at` reaches: the first position, as a machine integer, the part it
-// lands on, and the step from which what is left selects within that part --
-// bits of it, or a run of its elements.
+// Where among a union's storage a write landing below the member `steps` begin
+// with reaches: the first position, as a machine integer, the part it lands
+// on, and the step from which what is left selects within that part -- bits of
+// it, or a window of its elements.
 struct StorageReached {
   mir::ExprId first{};
-  mir::TypeId part{};
+  mir::TypeId part_type{};
   std::size_t bits_from = 0;
 };
 
@@ -1931,15 +1970,15 @@ struct StorageReached {
 // as the position needs it.
 auto StorageReachedBelow(
     const mir::CompilationUnit& unit, mir::Builder block,
-    const AccessPath& path, std::size_t at, std::uint64_t nowhere)
+    std::span<const DescentStep> steps, std::uint64_t nowhere)
     -> StorageReached {
-  mir::TypeId within = path.descent[at].part_type;
+  mir::TypeId within = steps.front().part_type;
   mir::ExprId first = mir::BuildMachineIntLiteral(unit, block, 0);
-  std::size_t step = at + 1;
-  for (; step < path.descent.size(); ++step) {
-    const DescentStep& taken = path.descent[step];
+  std::size_t step = 1;
+  for (; step < steps.size(); ++step) {
+    const DescentStep& taken = steps[step];
     if (std::holds_alternative<StepToBits>(taken.to) ||
-        std::holds_alternative<StepToElementRun>(taken.to)) {
+        std::holds_alternative<StepToWindow>(taken.to)) {
       break;
     }
     const std::expected<StepPosition, UnnumberedPart> moved =
@@ -1964,29 +2003,31 @@ auto StorageReachedBelow(
           mir::BuildMachineCount(unit, block, nowhere));
     }
   }
-  return StorageReached{.first = first, .part = within, .bits_from = step};
+  return StorageReached{.first = first, .part_type = within, .bits_from = step};
 }
 
-// A write of `value` landing on the member of an untagged union `path` steps
-// into at `at`, or below it: the member is a view of the union's storage, so
+// A write of `value` landing on the member of an untagged union `path` first
+// steps into within its storage's value, or below it: the member is a view of
+// the union's storage, so
 // the write replaces the storage's positions the part it lands on takes, a
-// slice of the storage, and a write of bits of that part, or of a run of its
-// elements, is a slice of that slice (LRM 7.3, 11.5.1). A run
+// slice of the storage, and a write of bits of that part, or of a window of its
+// elements, is a slice of that slice (LRM 7.3, 11.5.1). A window
 // lying partly outside its array then writes the elements it names that are
-// there, as a run of an array lying anywhere does, and one at an unknown
+// there, as a window of an array lying anywhere does, and one at an unknown
 // index writes none. What a write in progress hears is the union's change.
 auto StoreIntoUnionStorage(
     const mir::CompilationUnit& unit, mir::Builder block,
-    const AccessPath& path, std::size_t at, mir::ExprId value) -> mir::Expr {
+    const AccessPath& path, mir::ExprId value) -> mir::Expr {
   const mir::ExprId storage = UnionStorage(
       unit, block,
       ReachedForWrite(
-          unit, block, PrefixOf(path, at), WriteEnd::kLanded, std::identity{}));
+          unit, block, StorageOf(path), WriteEnd::kLanded, std::identity{}));
   const mir::TypeId storage_type = block.Get(storage).type;
+  const std::span<const DescentStep> within = path.descent.WithinValue();
   const StorageReached reached = StorageReachedBelow(
-      unit, block, path, at, mir::PositionCountOf(unit, storage_type));
+      unit, block, within, mir::PositionCountOf(unit, storage_type));
   const mir::TypeId part_bits =
-      StorageBitsFor(unit, storage_type, reached.part);
+      StorageBitsFor(unit, storage_type, reached.part_type);
   const mir::ExprId start = block.Add(
       mir::MakeBuiltinCall(
           unit, block.Body(), support::BuiltinFn::kIntegralFromInt,
@@ -1994,19 +2035,18 @@ auto StoreIntoUnionStorage(
   mir::ExprId place = block.Add(mir::MakeSliceExpr(storage, start, part_bits));
   mir::TypeId landed_bits = part_bits;
   bool lands_on_bits = false;
-  for (std::size_t i = reached.bits_from; i < path.descent.size(); ++i) {
-    const DescentStep& step = path.descent[i];
-    // A run of elements stands at its first element's positions, each element
-    // taking as many as its type has.
-    const auto* run = std::get_if<StepToElementRun>(&step.to);
+  for (const DescentStep& step : within.subspan(reached.bits_from)) {
+    // A window of elements stands at its first element's positions, each
+    // element taking as many as its type has.
+    const auto* window = std::get_if<StepToWindow>(&step.to);
     const mir::TypeId position = mir::PositionType(unit.types);
     const mir::ExprId start =
-        run == nullptr
+        window == nullptr
             ? std::get<StepToBits>(step.to).start
             : block.Add(
                   mir::MakeBinary(
                       unit, block.Body(), mir::BinaryOp::kMul,
-                      ConvertToType(unit, block, run->start, position),
+                      ConvertToType(unit, block, window->start, position),
                       BuildConstantPosition(
                           unit, block,
                           static_cast<std::int64_t>(mir::PositionCountOf(
@@ -2014,11 +2054,11 @@ auto StoreIntoUnionStorage(
                                          .ContainerElementType()))),
                       position));
     const mir::TypeId bits =
-        run == nullptr ? step.part_type
-                       : StorageBitsFor(unit, storage_type, step.part_type);
+        window == nullptr ? step.part_type
+                          : StorageBitsFor(unit, storage_type, step.part_type);
     place = block.Add(mir::MakeSliceExpr(place, start, bits));
     landed_bits = bits;
-    lands_on_bits = run == nullptr;
+    lands_on_bits = window == nullptr;
   }
   const mir::ExprId written =
       lands_on_bits ? value : BuildToPositions(unit, block, value, landed_bits);
@@ -2028,8 +2068,8 @@ auto StoreIntoUnionStorage(
 }  // namespace
 
 auto WritesBitsOfACharacter(const AccessPath& path) -> bool {
-  const std::optional<std::size_t> at = FirstStepTo<StepToCharacter>(path);
-  return at.has_value() && *at + 1 < path.descent.size();
+  return FirstStepWithinIs<StepToCharacter>(path) &&
+         path.descent.WithinValue().size() > 1;
 }
 
 auto BuildStoreExpr(
@@ -2061,20 +2101,20 @@ auto BuildStoreExpr(
                 .arguments = {rhs_id}},
         .type = unit.builtins.void_type};
   }
-  if (const std::optional<std::size_t> at =
-          FirstStepTo<StepToUnionMember>(path)) {
-    return StoreIntoUnionStorage(unit, block, path, *at, rhs_id);
+  // A write within the value storage holds lands as the first step into that
+  // value decides.
+  if (FirstStepWithinIs<StepToUnionMember>(path)) {
+    return StoreIntoUnionStorage(unit, block, path, rhs_id);
   }
-  if (const std::optional<std::size_t> at =
-          FirstStepTo<StepToCharacter>(path)) {
-    return PutCharacterExpr(unit, block, path, *at, rhs_id);
+  if (FirstStepWithinIs<StepToCharacter>(path)) {
+    return PutCharacterExpr(unit, block, path, rhs_id);
   }
   if (std::optional<mir::Expr> slice =
-          AssignSliceExpr(unit, block, path, rhs_id)) {
+          AssignWindowExpr(unit, block, path, rhs_id)) {
     return *std::move(slice);
   }
-  if (const std::optional<std::size_t> at = TrailingBitsAt(path)) {
-    return StoreBitsExpr(unit, block, path, *at, rhs_id);
+  if (FirstStepWithinIs<StepToBits>(path)) {
+    return StoreBitsExpr(unit, block, path, rhs_id);
   }
   return mir::MakeAssignExpr(
       unit.builtins,

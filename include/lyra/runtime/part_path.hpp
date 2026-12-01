@@ -86,4 +86,31 @@ class PartPath {
   bool inexact_ = false;
 };
 
+// Adjacent positions of a value in its own numbering -- bits of a packed value
+// from its least significant one, elements of an array from its first --
+// counted from `first`, which a select's position may put partly or wholly
+// outside what they are taken within (LRM 7.4.5, 11.5.1).
+struct PositionRun {
+  std::int64_t first = 0;
+  std::int64_t count = 0;
+};
+
+// The position one past the last of `run`, or the last position there is where
+// the run reaches past it.
+[[nodiscard]] auto EndOf(PositionRun run) -> std::int64_t;
+
+// The part of `run` that lies within `within` (LRM 7.4.5, 11.5.1): none where
+// the two do not meet, which is then at the edge of `within` nearest `run`.
+[[nodiscard]] auto Within(PositionRun run, PositionRun within) -> PositionRun;
+
+// A part of a variable as the library names it: the path to the storage the
+// part's value is laid out in, and the run of positions within that value it
+// is, none where it is the whole of it. A wait watches one and an implicit
+// list leaves one out; a reference names the first half alone, since only a
+// part with storage identity is lent (LRM 13.5.2).
+struct VariablePart {
+  PartPath path;
+  std::optional<PositionRun> run;
+};
+
 }  // namespace lyra::runtime

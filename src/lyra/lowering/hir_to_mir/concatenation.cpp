@@ -26,12 +26,12 @@ namespace lyra::lowering::hir_to_mir {
 
 auto JoinedBitsType(
     const mir::CompilationUnit& unit, const mir::Block& block,
-    std::span<const mir::ExprId> parts) -> mir::TypeId {
+    std::span<const mir::ExprId> operands) -> mir::TypeId {
   std::uint64_t width = 0;
   mir::IntegralStateKind state_kind = mir::IntegralStateKind::kTwoState;
-  for (const mir::ExprId part : parts) {
+  for (const mir::ExprId operand : operands) {
     const mir::IntegralType integral =
-        unit.types.Get(block.exprs.Get(part).type).Integral();
+        unit.types.Get(block.exprs.Get(operand).type).Integral();
     width += integral.bit_width;
     if (integral.state_kind == mir::IntegralStateKind::kFourState) {
       state_kind = mir::IntegralStateKind::kFourState;
@@ -42,19 +42,19 @@ auto JoinedBitsType(
 
 auto BuildBitsJoin(
     const mir::CompilationUnit& unit, mir::Builder block, mir::LocalId joined,
-    std::span<const mir::ExprId> parts) -> mir::ExprId {
-  const mir::TypeId type = JoinedBitsType(unit, block.Body(), parts);
+    std::span<const mir::ExprId> operands) -> mir::ExprId {
+  const mir::TypeId type = JoinedBitsType(unit, block.Body(), operands);
   block.AppendStmt(
       mir::LocalDeclStmt{
           .target = joined,
           .init = mir::BuildIntegralLiteral(
               unit, block, type, mir::IntegralConstant{})});
-  // Each part is written in the order the source lists it, below the one
+  // Each operand is written in the order the source lists it, below the one
   // before it, so the last takes the least significant bits.
   std::uint64_t above = unit.types.Get(type).Integral().bit_width;
-  for (const mir::ExprId part : parts) {
-    const mir::TypeId part_type = block.Get(part).type;
-    above -= unit.types.Get(part_type).Integral().bit_width;
+  for (const mir::ExprId operand : operands) {
+    const mir::TypeId operand_type = block.Get(operand).type;
+    above -= unit.types.Get(operand_type).Integral().bit_width;
     block.AppendStmt(
         mir::ExprStmt{
             .expr = block.Add(BuildStoreExpr(
@@ -67,40 +67,40 @@ auto BuildBitsJoin(
                                 .start = BuildConstantPosition(
                                     unit, block,
                                     static_cast<std::int64_t>(above))},
-                        .part_type = part_type}}},
-                part))});
+                        .part_type = operand_type}}},
+                operand))});
   }
   return block.ReadLocal(joined, type);
 }
 
 auto BuildBitsJoin(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
-    std::span<const mir::ExprId> parts) -> mir::ExprId {
+    std::span<const mir::ExprId> operands) -> mir::ExprId {
   mir::Builder block = frame.Builder();
   return BuildBitsJoin(
       unit, block,
       frame.bindings->DeclareAnonymous(
-          JoinedBitsType(unit, block.Body(), parts)),
-      parts);
+          JoinedBitsType(unit, block.Body(), operands)),
+      operands);
 }
 
 auto BuildStringJoin(
     const mir::CompilationUnit& unit, mir::Builder block,
-    std::span<const mir::ExprId> parts) -> mir::ExprId {
-  if (parts.empty()) {
-    throw InternalError("BuildStringJoin: a join has at least one part");
+    std::span<const mir::ExprId> operands) -> mir::ExprId {
+  if (operands.empty()) {
+    throw InternalError("BuildStringJoin: a join has at least one operand");
   }
-  if (parts.size() == 1) {
-    return parts.front();
+  if (operands.size() == 1) {
+    return operands.front();
   }
   const mir::TypeId string = unit.builtins.string;
   const mir::ExprId listed = block.Add(
       mir::Expr{
           .data =
               mir::CompositeExpr{
-                  .parts =
-                      std::vector<mir::ExprId>(parts.begin(), parts.end())},
-          .type = mir::MachineArrayOf(unit.types, string, parts.size())});
+                  .parts = std::vector<mir::ExprId>(
+                      operands.begin(), operands.end())},
+          .type = mir::MachineArrayOf(unit.types, string, operands.size())});
   return block.Add(
       mir::MakeBuiltinCall(
           unit, block.Body(), support::BuiltinFn::kConcatStrings, std::nullopt,

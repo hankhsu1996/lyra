@@ -130,10 +130,10 @@ void BoundMembers::Move(
         current_runtime().EndInterval();
       }
       const PartPath watched =
-          enrolled.path.StripPrefix(membership.through->part);
+          enrolled.path.StripPrefix(membership.through->path);
       membership.Unlink();
       if (to != nullptr) {
-        to->Enrol(names.part.Join(watched), membership);
+        to->Enrol(names.path.Join(watched), membership);
       }
     }
   }
@@ -141,7 +141,7 @@ void BoundMembers::Move(
     reference.holder = names.holder;
     reference.storage = names.storage;
     reference.whole = names.whole;
-    reference.part = names.part;
+    reference.path = names.path;
   };
   for (ErasedReference* each : followers.naming) {
     name(*each);
@@ -167,7 +167,7 @@ void BoundMembers::Force(
   const ErasedReference& driver = *state.driver;
   Trigger source(WatchedPlace{driver.ReportsTo()}, Observation{}, {}, 0, 0);
   source.through = &driver;
-  source.part = driver.part;
+  source.part.path = driver.path;
   state.follower = std::make_unique<SourceFollower>(source, follow(driver));
 }
 

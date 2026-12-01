@@ -38,8 +38,10 @@
 #include "lyra/lowering/hir_to_mir/endpoint.hpp"
 #include "lyra/lowering/hir_to_mir/expression/calls.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
+#include "lyra/lowering/hir_to_mir/packed_projection.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
+#include "lyra/lowering/hir_to_mir/select_position.hpp"
 #include "lyra/lowering/hir_to_mir/statement/foreach.hpp"
 #include "lyra/lowering/hir_to_mir/statement/loops.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
@@ -225,9 +227,12 @@ auto IsSigned(const ConstraintWriter& w, hir::ExprId id) -> bool {
          mir::Signedness::kSigned;
 }
 
-// Whether the HIR type `type` holds its parts as storage of their own, so a
-// part of a value of it is a variable of its own rather than bits of one.
-auto HoldsSeparateParts(const ConstraintWriter& w, hir::TypeId type) -> bool {
+// Whether a part of a value of the HIR type `type` may be a random variable of
+// its own: an element of an unpacked array of any kind, or a member of an
+// unpacked structure (LRM 18.4). Those are storage of their own; a union's
+// member is never random, its union not being one (LRM 18.4), and bits of an
+// integral value are that value's.
+auto PartsMayBeRandom(const ConstraintWriter& w, hir::TypeId type) -> bool {
   const hir::Type& held = w.Lowerer().Owner().Hir().types.Get(type);
   return held.Is<hir::UnpackedArrayType>() ||
          held.Is<hir::DynamicArrayType>() || held.Is<hir::QueueType>() ||
@@ -285,12 +290,12 @@ auto NamesVariable(const ConstraintWriter& w, hir::ExprId id) -> bool {
           [](const hir::ValueRangeExpr&) { return false; },
           [](const hir::InsideExpr&) { return false; },
           [&](const hir::ElementSelectExpr& e) {
-            return HoldsSeparateParts(w, HirExpr(w, e.base_value).type) &&
+            return PartsMayBeRandom(w, HirExpr(w, e.base_value).type) &&
                    NamesVariable(w, e.base_value);
           },
           [](const hir::RangeSelectExpr&) { return false; },
           [&](const hir::MemberAccessExpr& e) {
-            return HoldsSeparateParts(w, HirExpr(w, e.base_value).type) &&
+            return PartsMayBeRandom(w, HirExpr(w, e.base_value).type) &&
                    NamesVariable(w, e.base_value);
           },
           [](const hir::ClassPropertyAccessExpr&) { return true; },
@@ -316,6 +321,90 @@ auto NamesVariable(const ConstraintWriter& w, hir::ExprId id) -> bool {
           [](const hir::ConstraintModeSetExpr&) { return false; },
           [](const hir::ConstraintModeGetExpr&) { return false; }},
       expr.data);
+}
+
+// Whether anything under the expression is a variable of the problem, which
+// is what makes it more than a value to evaluate where the constraint is.
+auto MentionsVariable(const ConstraintWriter& w, hir::ExprId id) -> bool;
+
+// Whether reaching the part `id` selects reads a variable of the problem
+// anywhere but at the value its selects begin from: in a position, or in what
+// that value is computed by. A part of a value no random variable lies in is
+// then still one the constraint decides, and cannot be read as it is now.
+auto SelectReadsAVariable(const ConstraintWriter& w, hir::ExprId id) -> bool {
+  const auto base_reads = [&](hir::ExprId base) {
+    return SelectReadsAVariable(w, base);
+  };
+  const auto computed = [&] { return MentionsVariable(w, id); };
+  return std::visit(
+      Overloaded{
+          [](const hir::PrimaryExpr&) { return false; },
+          [&](const hir::ElementSelectExpr& e) {
+            return MentionsVariable(w, e.index) || base_reads(e.base_value);
+          },
+          [&](const hir::RangeSelectExpr& e) {
+            const bool bounds_read = std::visit(
+                Overloaded{
+                    [&](const hir::RangeConstantBounds& b) {
+                      return MentionsVariable(w, b.left_bound) ||
+                             MentionsVariable(w, b.right_bound);
+                    },
+                    [&](const hir::RangeIndexedUpBounds& b) {
+                      return MentionsVariable(w, b.base_index) ||
+                             MentionsVariable(w, b.width);
+                    },
+                    [&](const hir::RangeIndexedDownBounds& b) {
+                      return MentionsVariable(w, b.base_index) ||
+                             MentionsVariable(w, b.width);
+                    }},
+                e.bounds);
+            return bounds_read || base_reads(e.base_value);
+          },
+          [&](const hir::MemberAccessExpr& e) {
+            return base_reads(e.base_value);
+          },
+          // A property is reached on the object its handle names, which is
+          // where the selects begin.
+          [&](const hir::ClassPropertyAccessExpr& e) {
+            return base_reads(e.base_value);
+          },
+          [&](const hir::UnaryExpr&) { return computed(); },
+          [&](const hir::BinaryExpr&) { return computed(); },
+          [&](const hir::ConditionalExpr&) { return computed(); },
+          [&](const hir::AssignExpr&) { return computed(); },
+          [&](const hir::IncDecExpr&) { return computed(); },
+          [&](const hir::CallExpr&) { return computed(); },
+          [&](const hir::CalleeDefaultExpr&) { return computed(); },
+          [&](const hir::ConversionExpr&) { return computed(); },
+          [&](const hir::ConstantExpr&) { return computed(); },
+          [&](const hir::ValueRangeExpr&) { return computed(); },
+          [&](const hir::InsideExpr&) { return computed(); },
+          [&](const hir::InterfaceMemberAccessExpr&) { return computed(); },
+          [&](const hir::InterfaceInstanceAccessExpr&) { return computed(); },
+          [&](const hir::ConcatExpr&) { return computed(); },
+          [&](const hir::StreamingConcatExpr&) { return computed(); },
+          [&](const hir::ReplicationExpr&) { return computed(); },
+          [&](const hir::AssignmentPatternExpr&) { return computed(); },
+          [&](const hir::AssignmentPatternReplicationExpr&) {
+            return computed();
+          },
+          [&](const hir::DynamicArrayNewExpr&) { return computed(); },
+          [&](const hir::ClassNewExpr&) { return computed(); },
+          [&](const hir::AssociativeAssignmentPatternExpr&) {
+            return computed();
+          },
+          [&](const hir::AssignmentPatternKeyedExpr&) { return computed(); },
+          [&](const hir::TaggedUnionExpr&) { return computed(); },
+          [&](const hir::DynamicCastExpr&) { return computed(); },
+          [&](const hir::CovergroupNewExpr&) { return computed(); },
+          [&](const hir::CovergroupMethodCallExpr&) { return computed(); },
+          [&](const hir::CovergroupOptionExpr&) { return computed(); },
+          [&](const hir::RandomizeExpr&) { return computed(); },
+          [&](const hir::RandModeSetExpr&) { return computed(); },
+          [&](const hir::RandModeGetExpr&) { return computed(); },
+          [&](const hir::ConstraintModeSetExpr&) { return computed(); },
+          [&](const hir::ConstraintModeGetExpr&) { return computed(); }},
+      HirExpr(w, id).data);
 }
 
 // The array `id` asks the size of, where it is `size()` of an array that is a
@@ -377,10 +466,6 @@ auto ReducedArray(const ConstraintWriter& w, hir::ExprId id)
   }
   throw InternalError("ReducedArray: unknown array method");
 }
-
-// Whether anything under the expression is a variable of the problem, which
-// is what makes it more than a value to evaluate where the constraint is.
-auto MentionsVariable(const ConstraintWriter& w, hir::ExprId id) -> bool;
 
 // The expressions directly under `id` a variable of the problem may stand in:
 // the operands of an operator, a select's subject and index, and the
@@ -590,7 +675,6 @@ auto CountOf(const ConstraintWriter& w, const NamedReference& named)
           w.Unit().builtins.int_type)));
 }
 
-// A reference to the storage `id` names.
 // The storage `at` names, of `value_type`, bound to a reference as a `ref`
 // formal of that type takes one (LRM 13.5.2).
 auto ReferenceBound(
@@ -607,6 +691,7 @@ auto ReferenceBound(
       .local = reference, .reference_type = reference_type, .type = value_type};
 }
 
+// A reference to the storage `id` names.
 auto NameVariable(const ConstraintWriter& w, hir::ExprId id)
     -> diag::Result<NamedReference> {
   const hir::Expr& expr = HirExpr(w, id);
@@ -644,15 +729,15 @@ auto NameModeVariables(const ConstraintWriter& w, hir::ExprId id)
   };
   // The variable the class declares that a part lies in is reached by the
   // steps that name storage of the property's own.
-  const auto declared_of = [](AccessPath at) {
-    at.descent.erase(
-        std::ranges::find_if(
-            at.descent,
-            [](const DescentStep& step) {
-              return !std::holds_alternative<StepToComponent>(step.to);
-            }),
-        at.descent.end());
-    return at;
+  const auto declared_of = [](const AccessPath& at) {
+    AccessPath declared{.owner = at.owner, .descent = {}};
+    for (const DescentStep& step : at.descent) {
+      if (!std::holds_alternative<StepToComponent>(step.to)) {
+        break;
+      }
+      declared.descent.Append(step);
+    }
+    return declared;
   };
   // The position of each element the steps past the variable's own name, at
   // any depth, which is all a mode is kept by; nothing where a step past an
@@ -660,7 +745,7 @@ auto NameModeVariables(const ConstraintWriter& w, hir::ExprId id)
   const auto positions_of =
       [&](const AccessPath& at) -> std::optional<mir::ExprId> {
     const std::span<const DescentStep> past =
-        std::span(at.descent).subspan(declared_of(at).descent.size());
+        at.descent.Steps().subspan(declared_of(at).descent.size());
     if (!std::ranges::all_of(past, [](const DescentStep& step) {
           return std::holds_alternative<StepToElement>(step.to);
         })) {
@@ -684,7 +769,9 @@ auto NameModeVariables(const ConstraintWriter& w, hir::ExprId id)
                         hir::TypeId type) -> void {
     const auto at = [&] {
       AccessPath named = NamedIn(unit, settled, block);
-      named.descent.insert(named.descent.end(), more.begin(), more.end());
+      for (const DescentStep& step : more) {
+        named.descent.Append(step);
+      }
       return named;
     };
     const hir::Type& held = unit_lowerer.Hir().types.Get(type);
@@ -777,45 +864,35 @@ auto PartTerm(
       BuiltinFn::kConstraintResize, {shifted, w.Machine(width), w.Bool(false)});
 }
 
-// How a packed dimension numbers its elements: its range and how wide one is.
-struct PackedDimension {
-  std::int64_t left;
-  std::int64_t right;
-  std::int64_t element_width;
-};
-
-auto DimensionOfSelected(const ConstraintWriter& w, hir::ExprId base)
-    -> PackedDimension {
-  const hir::Expr& expr = HirExpr(w, base);
-  const hir::Type& type = w.Lowerer().Owner().Hir().types.Get(expr.type);
-  if (const auto* array = type.As<hir::PackedArrayType>()) {
-    const auto element = static_cast<std::int64_t>(
-        w.Unit()
-            .types.Get(w.Lowerer().Owner().TranslateType(array->element_type))
-            .Integral()
-            .bit_width);
-    return {
-        .left = array->dim.left,
-        .right = array->dim.right,
-        .element_width = element};
+// The position, as a term, the index term `index` names under `map`, moved by
+// `shift` positions: the mapping a select's receiver states for every lowering
+// of a select, applied in the solver's arithmetic, as `WrapIndexAsPosition`
+// applies it in MIR's.
+auto PositionUnder(
+    const ConstraintWriter& w, const PositionMap& map, mir::ExprId index,
+    std::int64_t shift) -> mir::ExprId {
+  mir::ExprId position = index;
+  if (map.reversed) {
+    position = w.Term(
+        BuiltinFn::kConstraintSubtract, {NumberTerm(w, map.origin), position});
+  } else if (map.origin != 0) {
+    position = w.Term(
+        BuiltinFn::kConstraintSubtract, {position, NumberTerm(w, map.origin)});
   }
-  return {.left = WidthOf(w, base) - 1, .right = 0, .element_width = 1};
+  if (map.step != 1) {
+    position = w.Term(
+        BuiltinFn::kConstraintMultiply, {position, NumberTerm(w, map.step)});
+  }
+  if (shift != 0) {
+    position =
+        w.Term(BuiltinFn::kConstraintAdd, {position, NumberTerm(w, shift)});
+  }
+  return position;
 }
 
-// The position, in bits from the least significant end, of the index `index`
-// of a dimension: a descending range counts up from its right bound, an
-// ascending one down to it.
-auto IndexPosition(
-    const ConstraintWriter& w, const PackedDimension& dim, mir::ExprId index)
-    -> mir::ExprId {
-  const mir::ExprId right = NumberTerm(w, dim.right);
-  const mir::ExprId offset =
-      dim.left >= dim.right
-          ? w.Term(BuiltinFn::kConstraintSubtract, {index, right})
-          : w.Term(BuiltinFn::kConstraintSubtract, {right, index});
-  return w.Term(
-      BuiltinFn::kConstraintMultiply,
-      {offset, NumberTerm(w, dim.element_width)});
+// The receiver a select of `base` numbers its parts by.
+auto MapOfSelected(const ConstraintWriter& w, hir::ExprId base) -> PositionMap {
+  return PositionMapOf(w.Lowerer().Owner(), HirExpr(w, base).type);
 }
 
 auto SelectTerm(
@@ -823,40 +900,13 @@ auto SelectTerm(
     -> diag::Result<mir::ExprId> {
   auto whole = Term(w, sel.base_value);
   if (!whole) return whole;
-  const PackedDimension dim = DimensionOfSelected(w, sel.base_value);
-  const bool descending = dim.left >= dim.right;
-  // The index of the selected part's least significant element.
-  auto least = std::visit(
-      Overloaded{
-          [&](const hir::RangeConstantBounds& b) -> diag::Result<mir::ExprId> {
-            return PositionTerm(w, b.right_bound);
-          },
-          [&](const hir::RangeIndexedUpBounds& b) -> diag::Result<mir::ExprId> {
-            auto base = PositionTerm(w, b.base_index);
-            if (!base || descending) return base;
-            auto width = PositionTerm(w, b.width);
-            if (!width) return width;
-            return w.Term(
-                BuiltinFn::kConstraintSubtract,
-                {w.Term(BuiltinFn::kConstraintAdd, {*base, *width}),
-                 NumberTerm(w, 1)});
-          },
-          [&](const hir::RangeIndexedDownBounds& b)
-              -> diag::Result<mir::ExprId> {
-            auto base = PositionTerm(w, b.base_index);
-            if (!base || !descending) return base;
-            auto width = PositionTerm(w, b.width);
-            if (!width) return width;
-            return w.Term(
-                BuiltinFn::kConstraintAdd,
-                {w.Term(BuiltinFn::kConstraintSubtract, {*base, *width}),
-                 NumberTerm(w, 1)});
-          }},
-      sel.bounds);
-  if (!least) return least;
-  const mir::ExprId position = IndexPosition(w, dim, *least);
-  const std::int64_t width = WidthOf(w, id);
-  return PartTerm(w, *whole, position, width);
+  const PositionMap map = MapOfSelected(w, sel.base_value);
+  const SliceStart<hir::ExprId> start =
+      SliceStartOf(sel.bounds, map, SliceCount(w.Unit(), MirTypeOf(w, id)));
+  auto index = PositionTerm(w, start.index);
+  if (!index) return index;
+  return PartTerm(
+      w, *whole, PositionUnder(w, map, *index, start.shift), WidthOf(w, id));
 }
 
 auto UnaryTerm(const ConstraintWriter& w, const hir::UnaryExpr& e)
@@ -1150,6 +1200,21 @@ auto Term(const ConstraintWriter& w, hir::ExprId id)
     return ConstantTerm(w, id);
   }
   const hir::Expr& expr = HirExpr(w, id);
+  // A select of a value that is no integral value, where the select names no
+  // variable of the problem, is of a part no random variable lies in -- within
+  // a union (LRM 18.4), a character of a string -- which the constraint reads
+  // as it is now, where nothing it reaches it by is the problem's to decide. A
+  // select of an integral value is bits of the term for that value.
+  const auto held_part = [&](hir::ExprId base) { return !IsIntegral(w, base); };
+  const auto held_value = [&]() -> diag::Result<mir::ExprId> {
+    if (SelectReadsAVariable(w, id)) {
+      return Unsupported(
+          expr.span,
+          "reaching a part of a value no random variable lies in at a "
+          "position a variable of the problem decides");
+    }
+    return ConstantTerm(w, id);
+  };
   return std::visit(
       Overloaded{
           [&](const hir::UnaryExpr& e) { return UnaryTerm(w, e); },
@@ -1203,16 +1268,24 @@ auto Term(const ConstraintWriter& w, hir::ExprId id)
             return *joined;
           },
           [&](const hir::ElementSelectExpr& e) -> diag::Result<mir::ExprId> {
+            if (held_part(e.base_value)) {
+              return held_value();
+            }
             auto whole = Term(w, e.base_value);
             if (!whole) return whole;
             auto index = PositionTerm(w, e.index);
             if (!index) return index;
-            const mir::ExprId position =
-                IndexPosition(w, DimensionOfSelected(w, e.base_value), *index);
-            const std::int64_t width = WidthOf(w, id);
-            return PartTerm(w, *whole, position, width);
+            return PartTerm(
+                w, *whole,
+                PositionUnder(w, MapOfSelected(w, e.base_value), *index, 0),
+                WidthOf(w, id));
           },
-          [&](const hir::RangeSelectExpr& e) { return SelectTerm(w, id, e); },
+          [&](const hir::RangeSelectExpr& e) -> diag::Result<mir::ExprId> {
+            if (held_part(e.base_value)) {
+              return held_value();
+            }
+            return SelectTerm(w, id, e);
+          },
           // LRM 18.5.11: a function is called before the constraints its
           // answer enters are solved, and the answer is a value they read;
           // the variables it is handed are chosen first, so the call reads
@@ -1224,36 +1297,28 @@ auto Term(const ConstraintWriter& w, hir::ExprId id)
             return ConstantTerm(w, id);
           },
           [&](const hir::MemberAccessExpr& e) -> diag::Result<mir::ExprId> {
-            const hir::Type& type = w.Lowerer().Owner().Hir().types.Get(
-                HirExpr(w, e.base_value).type);
-            // A union's members overlap at its least significant bits (LRM
-            // 7.3.1); a tagged one's are reached through a check of its tag
-            // (LRM 11.9), which no constraint carries out yet. A structure's
-            // members lie most significant first, so a member sits above every
-            // member declared after it.
-            std::int64_t offset = 0;
-            if (const auto* united = type.As<hir::PackedUnionType>()) {
-              if (united->tagged) {
-                return Unsupported(expr.span, "a member of a tagged union");
-              }
-            } else {
-              const auto& packed = type.Get<hir::PackedStructType>();
-              for (std::size_t i = e.field_index.value + 1;
-                   i < packed.fields.size(); ++i) {
-                offset += static_cast<std::int64_t>(
-                    w.Unit()
-                        .types
-                        .Get(w.Lowerer().Owner().TranslateType(
-                            packed.fields[i].type))
-                        .Integral()
-                        .bit_width);
-              }
+            if (held_part(e.base_value)) {
+              return held_value();
+            }
+            // A member lies where the packed aggregate's projection puts it
+            // (LRM 7.2.1, 7.3.1). A tagged union's member is reached through a
+            // check of its tag where the tag has bits (LRM 11.9), which no
+            // constraint carries out yet.
+            const PackedProjection projection = ProjectPackedAggregate(
+                w.Lowerer().Owner(), w.Lowerer().Owner().Hir().types.Get(
+                                         HirExpr(w, e.base_value).type));
+            if (projection.tag_bits != 0) {
+              return Unsupported(expr.span, "a member of a tagged union");
             }
             auto whole = Term(w, e.base_value);
             if (!whole) return whole;
-            const mir::ExprId position = NumberTerm(w, offset);
-            const std::int64_t width = WidthOf(w, id);
-            return PartTerm(w, *whole, position, width);
+            return PartTerm(
+                w, *whole,
+                NumberTerm(
+                    w,
+                    static_cast<std::int64_t>(
+                        projection.members.at(e.field_index.value).bit_offset)),
+                WidthOf(w, id));
           },
           // A name, a constant and a property are either a variable of the
           // problem or a value the constraint reads, which are answered above.
@@ -1788,17 +1853,43 @@ auto ListVariables(
           "randomizing a listed variable that is not integral, or an array of "
           "integral values, is not yet supported");
     }
-    auto named = NameVariable(w, variable);
-    if (!named) return std::unexpected(std::move(named.error()));
-    if (const std::optional<mir::ExprId> members = ChosenMembers(
-            w.Lowerer().Owner(), w.Block(), HirExpr(w, variable).type)) {
+    auto path = w.Lowerer().LowerLhsExpr(HirExpr(w, variable), w.Frame());
+    if (!path) return std::unexpected(std::move(path.error()));
+    // A variable is named by the storage of its own the select reaches, and a
+    // select of bits of it, which the front end accepts as an extension,
+    // chooses only those bits of that storage.
+    const AccessPath settled = Settled(w.Unit(), w.Frame(), *std::move(path));
+    const AccessPath storage = StorageOf(settled);
+    const NamedReference named = ReferenceBound(
+        w, storage, PathValueType(w.Unit(), w.Block().Body(), storage));
+    BuiltinFn listed = BuiltinFn::kRandomizeList;
+    std::vector<mir::ExprId> chosen_bits;
+    const std::optional<mir::ExprId> members = ChosenMembers(
+        w.Lowerer().Owner(), w.Block(), HirExpr(w, variable).type);
+    if (!settled.descent.WithinValue().empty()) {
+      // A select naming bits that lie at no position -- an index with an
+      // unknown bit, or past the vector (LRM 11.5.1) -- names none, and the
+      // call chooses none of them.
+      const std::expected<PositionsOfPart, UnnumberedPart> bits =
+          PositionsWithinStorage(w.Unit(), w.Frame(), settled);
+      if (!bits.has_value() || members.has_value()) {
+        return diag::Fail(
+            HirExpr(w, variable).span,
+            diag::DiagCode::kUnsupportedExpressionForm,
+            "randomizing a listed part of a variable other than its bits, or "
+            "bits of an enumerated type, is not yet supported");
+      }
+      listed = BuiltinFn::kRandomizeListBits;
+      chosen_bits = {bits->reached_first, bits->reached_count};
+    }
+    if (members.has_value()) {
       w.Effect(
           BuiltinFn::kConstraintMembers,
-          {named->Reference(w.Block()), *members});
+          {named.Reference(w.Block()), *members});
     }
     AppendRandomWalk(
-        w.Unit(), w.Block(), [&] { return w.Problem(); },
-        BuiltinFn::kRandomizeList, {}, *named);
+        w.Unit(), w.Block(), [&] { return w.Problem(); }, listed,
+        std::move(chosen_bits), named);
   }
   return {};
 }

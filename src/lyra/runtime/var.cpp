@@ -1,10 +1,7 @@
 #include "lyra/runtime/var.hpp"
 
-#include <algorithm>
 #include <bit>
-#include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -86,7 +83,7 @@ auto WatchedPlace::PathOf(std::span<const std::int64_t> steps) const
     -> PartPath {
   const PartPath within{steps};
   if (const ErasedReference* member = Member()) {
-    return member->part.Join(within);
+    return member->path.Join(within);
   }
   return within;
 }
@@ -105,7 +102,7 @@ void ErasedReference::AfterModify(
           [](std::monostate) {},
           [&](VariableCell* variable) {
             current_runtime().WakeParkedOn(
-                *variable, part.Join(within), change, accumulated);
+                *variable, path.Join(within), change, accumulated);
           },
           [](GcObject* object) { object->PublishChange(); },
           // What a net shows moves as the net resolves, and the net tells its
@@ -119,7 +116,7 @@ auto ErasedReference::WatchedInside() const -> bool {
       Overloaded{
           [](std::monostate) { return false; },
           [&](VariableCell* variable) {
-            return NamesItsPart() && variable->WatchedInside(part);
+            return NamesItsPart() && variable->WatchedInside(path);
           },
           [](GcObject*) { return false; }, [](HeldByNet) { return false; }},
       holder);
@@ -162,20 +159,16 @@ void ErasedReference::AdmitStep() const {
   }
 }
 
-// A start past the array holds none of its elements, and an end the sum would
-// overflow lies past the array too.
 auto PositionsASliceWrites(
     std::optional<std::int64_t> start, std::int64_t count, std::int64_t size)
     -> std::ranges::iota_view<std::int64_t, std::int64_t> {
-  if (!start.has_value() || count <= 0 || *start >= size) {
+  if (!start.has_value()) {
     return {};
   }
-  const std::int64_t first = std::max<std::int64_t>(*start, 0);
-  const std::int64_t end =
-      *start > std::numeric_limits<std::int64_t>::max() - count
-          ? size
-          : std::min(*start + count, size);
-  return {first, std::max(first, end)};
+  const PositionRun written = Within(
+      PositionRun{.first = *start, .count = count},
+      PositionRun{.first = 0, .count = size});
+  return {written.first, EndOf(written)};
 }
 
 void ExchangeLaidOut(const value::ValueType& type, void* live, void* kept) {
@@ -188,7 +181,7 @@ auto WrittenPart::BeforeModifyBits(
     const PartPath& within, value::IntegralView live,
     value::BitPositions bits) const -> bool {
   return place != nullptr &&
-         place->BeforeModifyBits(at.Join(within), live, bits);
+         place->BeforeModifyBits(path.Join(within), live, bits);
 }
 
 // Only a variable keeps an original: a class object's properties are never
@@ -199,7 +192,7 @@ auto WrittenPartThrough(const ErasedReference& lent) -> WrittenPart {
   if (variable == nullptr || !lent.NamesItsPart()) {
     return {};
   }
-  return {.place = *variable, .at = lent.part};
+  return {.place = *variable, .path = lent.path};
 }
 
 auto StepFormedAt(value::Formation formed, const PartPath& step) -> StepFormed {
@@ -211,9 +204,9 @@ auto StepFormedAt(value::Formation formed, const PartPath& step) -> StepFormed {
     case value::Formation::kMade:
       return ElementMade{
           .element = step.IsInexact()
-                         ? value::BitPositions{}
-                         : value::BitPositions{
-                               .lsb = step.Steps().front(), .width = 1}};
+                         ? std::nullopt
+                         : std::optional<PositionRun>(PositionRun{
+                               .first = step.Steps().front(), .count = 1})};
   }
   throw InternalError("StepFormedAt: unknown formation");
 }
@@ -227,7 +220,7 @@ auto ErasedReference::Part(
             return {
                 .holder = holder,
                 .storage = storage,
-                .part = part.Join(within)};
+                .path = path.Join(within)};
           },
           [&](const ElementNowhere&) -> ErasedReference {
             return {.holder = std::monostate{}, .storage = storage};
@@ -239,7 +232,7 @@ auto ErasedReference::Part(
             return {
                 .holder = holder,
                 .storage = storage,
-                .part = part.Join(within)};
+                .path = path.Join(within)};
           }},
       formed);
 }

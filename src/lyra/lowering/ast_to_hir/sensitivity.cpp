@@ -629,7 +629,7 @@ auto StaticsDeclaredIn(const slang::ast::ProceduralBlockSymbol& procedure)
 
 auto PartAddressingOf(const slang::ast::Type& type) -> PartAddressing {
   const slang::ast::Type& canonical = type.getCanonicalType();
-  if (canonical.isIntegral() && !canonical.isEnum()) {
+  if (canonical.isIntegral()) {
     return PartAddressing::kBits;
   }
   if (canonical.kind == slang::ast::SymbolKind::FixedSizeUnpackedArrayType ||

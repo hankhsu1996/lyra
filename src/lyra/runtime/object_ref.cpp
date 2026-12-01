@@ -104,7 +104,7 @@ auto GcObject::Modes() -> RandomizationModes& {
 }
 
 auto GcObject::Watched() const -> bool {
-  return watchers_ != nullptr && watchers_->properties.HasMembers();
+  return watchers_ != nullptr && watchers_->properties.HasEnrolled();
 }
 
 void GcObject::PublishChange() {

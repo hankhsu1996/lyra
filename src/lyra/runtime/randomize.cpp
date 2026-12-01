@@ -118,6 +118,9 @@ auto RandomizeScope(RuntimeEffects& runtime, base::SourceLocation at)
 
 void RandomizeConstrain(const value::ObjectRef& problem) {
   ConstraintProblem& p = ProblemOf(problem);
+  // What the call lists is every variable it names, so what it chooses of
+  // each is settled here.
+  p.HoldWhatIsNotChosen();
   GcObject* object = ObjectRootOf(p.Object());
   if (object == nullptr) {
     return;
@@ -250,7 +253,17 @@ void RandomWalkDeclare(
 }
 void RandomWalkList(
     const value::ObjectRef& problem, const ErasedReference& whole) {
-  BeginWalk(problem, whole, ListingWalk{});
+  BeginWalk(problem, whole, ListingWalk{.chosen_bits = std::nullopt});
+}
+void RandomWalkListBits(
+    const value::ObjectRef& problem, std::int64_t first, std::int64_t width,
+    const ErasedReference& whole) {
+  BeginWalk(
+      problem, whole,
+      ListingWalk{
+          .chosen_bits = value::BitPositions{
+              .lsb = static_cast<std::uint64_t>(first),
+              .width = static_cast<std::uint64_t>(width)}});
 }
 void RandomWalkNested(
     const value::ObjectRef& problem, const ErasedReference& whole) {
@@ -350,14 +363,16 @@ void RandomWalkLeaf(
                 lent, storage, *type, declaring.declared, chosen, cycle,
                 part.members, part.within);
           },
-          [&](const ListingWalk&) {
+          [&](const ListingWalk& listing) {
             if (integral == nullptr) {
               const base::SourceLocationScope bound(p.WrittenAt());
               throw SimulationError(
                   "randomizing a listed variable of this type is not yet "
                   "supported");
             }
-            p.List(lent, storage, *type, part.members, part.within);
+            p.List(
+                lent, storage, *type, part.members, part.within,
+                listing.chosen_bits);
           },
           [&](const NestingWalk&) {
             if (!part.enabled || !modes.RandEnabled(part.path)) {

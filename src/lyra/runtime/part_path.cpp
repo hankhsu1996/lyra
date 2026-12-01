@@ -7,6 +7,7 @@
 #include <span>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/saturating_add.hpp"
 
 namespace lyra::runtime {
 
@@ -92,6 +93,18 @@ auto PartPath::StripPrefix(const PartPath& prefix) const -> PartPath {
 auto PartPath::operator==(const PartPath& other) const -> bool {
   return inexact_ == other.inexact_ &&
          std::ranges::equal(Steps(), other.Steps());
+}
+
+auto EndOf(PositionRun run) -> std::int64_t {
+  return base::SaturatingAdd(run.first, run.count);
+}
+
+auto Within(PositionRun run, PositionRun within) -> PositionRun {
+  const std::int64_t end = EndOf(within);
+  const std::int64_t low =
+      std::clamp(std::max(run.first, within.first), within.first, end);
+  const std::int64_t high = std::clamp(std::min(EndOf(run), end), low, end);
+  return {.first = low, .count = high - low};
 }
 
 }  // namespace lyra::runtime

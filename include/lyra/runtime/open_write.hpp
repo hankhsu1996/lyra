@@ -21,7 +21,7 @@ class OpenWrite;
 // it, are handed one; each step answers with the next.
 struct ErasedDesignation {
   OpenWrite* write;
-  void* part;
+  void* at;
 };
 
 // A write in progress into the storage a capability wrapper stands for (LRM
@@ -59,7 +59,7 @@ class OpenWrite {
   // The whole of the wrapper's contents, designated within this write.
   [[nodiscard]] auto Whole() -> ErasedDesignation {
     return ErasedDesignation{
-        .write = this, .part = bracket_of_->storage(bracket_.data())};
+        .write = this, .at = bracket_of_->storage(bracket_.data())};
   }
 
   // A step formed the part it reaches as `formed` says.
@@ -177,7 +177,7 @@ class OpenWrite {
   // Room for the largest bracket any wrapper opens: the wrapper, a reference
   // to its storage, what the write has learned, and a copy of the storage for
   // an overridden write to land in.
-  static constexpr std::size_t kBracketCapacity = 256;
+  static constexpr std::size_t kBracketCapacity = 264;
   // Room for what a write keeps of the largest part it lands on, beside where
   // the part lies.
   static constexpr std::size_t kLandingCapacity = 176;
@@ -275,7 +275,7 @@ class OpenWrite {
 
   // What the landing room holds, asked of the part one write landed on. Ending
   // it tells the bracket what the landing found.
-  struct ResolveBitRange {
+  struct LandingOf {
     void (*end)(void* room, const BracketOf& bracket_of, void* bracket);
   };
 
@@ -287,7 +287,7 @@ class OpenWrite {
   }
 
   template <typename Part>
-  static constexpr ResolveBitRange kLandingOf{
+  static constexpr LandingOf kLandingOf{
       .end = [](void* room, const BracketOf& bracket_of, void* bracket) {
         auto* landing = Landing<PartLanding<Part>>(room);
         if (const std::optional<Change> change =
@@ -297,7 +297,7 @@ class OpenWrite {
         std::destroy_at(landing);
       }};
 
-  static constexpr ResolveBitRange kLaidOutLandingOf{
+  static constexpr LandingOf kLaidOutLandingOf{
       .end = [](void* room, const BracketOf& bracket_of, void* bracket) {
         auto* landing = Landing<LaidOutLanding>(room);
         if (const std::optional<Change> change = Change::Between(
@@ -308,7 +308,7 @@ class OpenWrite {
       }};
 
   template <value::HeldAsWords Wide>
-  static constexpr ResolveBitRange kWideLandingOf{
+  static constexpr LandingOf kWideLandingOf{
       .end = [](void* room, const BracketOf& bracket_of, void* bracket) {
         auto* landing = Landing<WideLanding<Wide>>(room);
         if (const std::optional<Change> change =
@@ -321,7 +321,7 @@ class OpenWrite {
   alignas(void*) std::array<std::byte, kBracketCapacity> bracket_{};
   alignas(void*) std::array<std::byte, kLandingCapacity> landing_{};
   const BracketOf* bracket_of_;
-  const ResolveBitRange* landing_of_ = nullptr;
+  const LandingOf* landing_of_ = nullptr;
 };
 
 }  // namespace lyra::runtime

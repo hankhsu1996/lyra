@@ -23,6 +23,7 @@
 #include "lyra/backend/llvm/llvm_fn_abi.hpp"
 #include "lyra/backend/llvm/runtime_entry.hpp"
 #include "lyra/backend/llvm/target_lowering.hpp"
+#include "lyra/backend/llvm/type_realization.hpp"
 #include "lyra/base/component_index.hpp"
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
@@ -1912,10 +1913,10 @@ auto CodeGenFunction::LowerBitsParts(std::span<const lir::Projection> slices)
   return lowered;
 }
 
-auto CodeGenFunction::OuterBitsParts(std::span<const BitsPartRef> parts)
+auto CodeGenFunction::OuterBitRuns(std::span<const BitsPartRef> parts)
     -> llvm::Value* {
   llvm::Type* const count = builder_.getInt64Ty();
-  llvm::StructType* const crossing = module_->Types().BitsPartType();
+  llvm::StructType* const crossing = module_->Types().BitRunType();
   auto* const all = llvm::ArrayType::get(crossing, parts.size());
   llvm::Value* const storage = FrameStorage(all);
   for (std::size_t i = 0; i < parts.size(); ++i) {
@@ -1957,7 +1958,7 @@ auto CodeGenFunction::LoadBits(
   const LlvmFnAbi abi = AtMachineTypes(
       *module_, entry.abi, ReturnDirect{.type = module_->Types().Void()});
   const std::array<llvm::Value*, 4> operands{
-      *at, OuterBitsParts(std::span(*parts).first(parts->size() - 1)),
+      *at, OuterBitRuns(std::span(*parts).first(parts->size() - 1)),
       parts->back().start.value, out};
   auto args = module_->BuildCallArgs(builder_, abi, operands);
   if (!args) {
@@ -2001,8 +2002,7 @@ auto CodeGenFunction::StoreBits(const lir::StoreInstr& store)
     const LlvmFnAbi abi = AtMachineTypes(
         *module_, entry->abi, ReturnDirect{.type = module_->Types().Void()});
     const std::array<llvm::Value*, 4> operands{
-        *designation,
-        OuterBitsParts(std::span(*parts).first(parts->size() - 1)),
+        *designation, OuterBitRuns(std::span(*parts).first(parts->size() - 1)),
         parts->back().start.value, *written};
     auto args = module_->BuildCallArgs(builder_, abi, operands);
     if (!args) {
@@ -2031,7 +2031,7 @@ auto CodeGenFunction::StoreBits(const lir::StoreInstr& store)
   const LlvmFnAbi abi = AtMachineTypes(
       *module_, entry.abi, ReturnDirect{.type = module_->Types().Void()});
   const std::array<llvm::Value*, 4> operands{
-      at, OuterBitsParts(std::span(*parts).first(parts->size() - 1)),
+      at, OuterBitRuns(std::span(*parts).first(parts->size() - 1)),
       parts->back().start.value, *written};
   auto args = module_->BuildCallArgs(builder_, abi, operands);
   if (!args) {

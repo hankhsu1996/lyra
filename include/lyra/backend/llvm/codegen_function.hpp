@@ -374,9 +374,10 @@ class CodeGenFunction {
   // starts lowered.
   auto LowerBitsParts(std::span<const lir::Projection> slices)
       -> diag::Result<std::vector<BitsPartRef>>;
-  // The parts some bits lie in, outermost first, as an entry writing the bits
-  // takes them: a span over where each starts and how many bits it has.
-  auto OuterBitsParts(std::span<const BitsPartRef> parts) -> llvm::Value*;
+  // The parts some bits lie in, outermost first, as the runs an entry writing
+  // the bits takes them as: a span over where each starts and how many bits it
+  // has.
+  auto OuterBitRuns(std::span<const BitsPartRef> parts) -> llvm::Value*;
   auto LowerAddrOf(
       const lir::AddrOfInstr& addr, lir::TypeId result_type, llvm::Value* out)
       -> diag::Result<llvm::Value*>;

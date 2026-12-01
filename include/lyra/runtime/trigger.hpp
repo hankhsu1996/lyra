@@ -47,23 +47,24 @@ class WatchedPlace {
   std::uintptr_t word_ = 0;
 };
 
-// The positions of a part a leaf or a report is told of, from its first
-// position and how many there are, none meaning the whole part. A select over
-// a name a view joins several declarations under names the same positions in
-// each, so in the less significant ones it may begin below the part, as a
-// write of it does and lands only on what lies within (LRM 11.5.1): only the
-// positions at or above the part's first are named. One lying wholly below the
-// part keeps a first position past every one it has, so nothing written there
-// reaches it.
-[[nodiscard]] auto PositionsInPart(std::int64_t first, std::int64_t count)
-    -> value::BitPositions;
+// The run of positions a leaf or a report is told of within the storage its
+// path reaches, from its first position and how many there are, a count of
+// zero meaning the whole of that storage. A select over a name a view joins
+// several declarations under names the same positions in each, so in the less
+// significant ones it may begin below the storage, as a write of it does and
+// lands only on what lies within (LRM 11.5.1): only the positions at or above
+// the first are named, and a run lying wholly below names none, so nothing
+// written there reaches it.
+[[nodiscard]] auto RunInPart(std::int64_t first, std::int64_t count)
+    -> std::optional<PositionRun>;
 
-// One leaf of a wait: a place it watches, which part of the place, which
-// positions of that part it reads -- bits where the part is a packed value,
-// elements where it is an array read as a slice (LRM 7.4.5) -- and what
-// decides whether what happens there is an event. A width of zero reads the
-// whole of the part, which is what a part with no bits to address produces -- a
-// named event among them, since the event itself carries no bits.
+// One leaf of a wait: a place it watches, which part of the place -- the
+// positions it reads within the storage its path reaches being bits where that
+// is a packed value, elements where it is an array read as a slice (LRM 7.4.5)
+// -- and what decides whether what happens there is an event. A part with no
+// run reads the whole of its storage, which is what a part with no bits to
+// address has -- a named event among them, since the event itself carries no
+// bits.
 //
 // Several leaves in one wait are an event list `@(a or posedge b[3])` or one
 // expression over several variables `@({clk_a, clk_b})`; the wait resumes when
@@ -79,12 +80,9 @@ struct Trigger {
   // The member the place was reached through, which is only ever compared.
   const ErasedReference* through = nullptr;
   // Which part of the place it watches, the whole of it where the path is
-  // empty.
-  PartPath part;
+  // empty and there is no run.
+  VariablePart part;
   Observation observation;
-  // Which bits of that part it reads where the part is a packed value, which
-  // elements where it is an array.
-  value::BitPositions reads;
 
   Trigger();
   Trigger(const Trigger&);
@@ -97,8 +95,8 @@ struct Trigger {
   // ordinal, a member's index.
   Trigger(
       WatchedPlace place, Observation observation,
-      std::span<const std::int64_t> steps, std::int64_t lsb_bit_offset,
-      std::int64_t bit_width);
+      std::span<const std::int64_t> steps, std::int64_t first,
+      std::int64_t count);
 };
 
 // What a write that changed a part of an observable did to that part, as far
@@ -152,8 +150,10 @@ class Change {
   // A change of the elements `reached` of an array, by their ordinals (LRM
   // 7.6 has a slice assigned as one), which says nothing of what became of any
   // one of them: a wait on other elements is passed over, and one on any of
-  // these is asked. Of no elements in particular where the run is empty.
-  [[nodiscard]] static auto Elements(value::BitPositions reached) -> Change;
+  // these is asked. Where there is no run, which elements changed is not
+  // known, so it is a change known only to have happened.
+  [[nodiscard]] static auto Elements(std::optional<PositionRun> reached)
+      -> Change;
 
   // The bits of `storage` at `reached`, kept as they stand before a write that
   // reaches them. The words kept are the storage's own words those bits lie
@@ -177,11 +177,12 @@ class Change {
   [[nodiscard]] auto Unmoved() const -> bool;
 
   // Whether the bits, or the elements, at `reads` are known to be as they
-  // were, a width of zero reading the whole of it as a leaf's does. `true`
+  // were, no run reading the whole of it as a leaf's does. `true`
   // means a wait reading only those need not be asked; `false` only that it
   // may have been affected, which is all a change known only to have happened
   // can say.
-  [[nodiscard]] auto KnownUnchanged(value::BitPositions reads) const -> bool;
+  [[nodiscard]] auto KnownUnchanged(std::optional<PositionRun> reads) const
+      -> bool;
 
   // What became of the part `step` names inside the part this change is of
   // (LRM 7.2, 7.4): nothing where it is known to be as it was, and otherwise
@@ -191,9 +192,9 @@ class Change {
  private:
   // Nothing known but that the part may have changed.
   struct Unknown {};
-  // A run of elements reached, a width of zero naming none in particular.
+  // A window of elements reached.
   struct ElementRun {
-    value::BitPositions reached;
+    PositionRun reached;
   };
   // The storage's words the bits reached lie in, `count` of each plane from
   // `first_word` on, as four runs one after another: the value plane and the
@@ -210,9 +211,9 @@ class Change {
     [[nodiscard]] auto WordsOf(std::size_t run) const
         -> std::span<const std::uint64_t>;
     // Whether the bits at `at` read the same before and after.
-    [[nodiscard]] auto Unmoved(value::BitPositions at) const -> bool;
+    [[nodiscard]] auto Unmoved(PositionRun at) const -> bool;
 
-    value::BitPositions reached;
+    PositionRun reached;
     std::size_t first_word = 0;
     std::size_t count = 0;
     base::FixedArray<std::uint64_t, 4> words;

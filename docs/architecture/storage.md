@@ -247,12 +247,17 @@ actual; an unpacked array element is both. Every rule below follows from taking 
 
 - **MIR** carries access as place expressions, each stating the kind of storage it names -- one with
   an identity a reference may hold, or one with none -- so invariants 1 and 2 are settled where the
-  node is built ([`mir.md`](mir.md) invariant 16). A write into a capability wrapper is opened on
-  the wrapper, and each step into a part is taken within it, so the write hears what forming each
-  part did (invariants 5 and 13). A reference is built over the whole the source names and each step
-  into a part is taken on the reference; the binding takes the lease [`lifetime.md`](lifetime.md)
-  describes. Reading what a wrapper holds and replacing the whole of it are calls on the wrapper;
-  naming the storage is a dereference.
+  node is built ([`mir.md`](mir.md) invariant 16). The lowering into it names a part as the steps to
+  the storage its value is laid out in, by its own type -- an element, a member of an unpacked
+  structure, a member of a tagged union -- and then the steps within the value that storage holds,
+  which half each step is in being decided as it is taken, as clang's lvalue is an address and a bit
+  range within what it addresses. A write designates over the first half; a reference is formed over
+  it only where the part also has identity (invariant 1), which a tagged union's member does not. A
+  write into a capability wrapper is opened on the wrapper, and each step into a part is taken
+  within it, so the write hears what forming each part did (invariants 5 and 13). A reference is
+  built over the whole the source names and each step into a part is taken on the reference; the
+  binding takes the lease [`lifetime.md`](lifetime.md) describes. Reading what a wrapper holds and
+  replacing the whole of it are calls on the wrapper; naming the storage is a dereference.
 - **LIR** carries the place vocabulary and the operation that turns a place into a value. The phase
   boundary of invariant 4 lands there: the place is the access path and is consumed where it is
   written, and the value address-of yields is the retained identity. An element and a component are
@@ -265,7 +270,10 @@ actual; an unpacked array element is both. Every rule below follows from taking 
   goes on existing, that one says what keeps it and which regime ends it, and why an object a
   reference points into does not move.
 - **[`scheduling.md`](scheduling.md)** takes over at the wait: how an event control compares its
-  expression, and when a woken process runs.
+  expression, and when a woken process runs. The runtime names the part a wait watches by the path
+  of steps from the variable to it and a run of positions within the value that path reaches, and
+  the part a write lands in by its path, the change the write tells saying which positions it
+  reached.
 - **[`language_conformance.md`](language_conformance.md)** holds the rulings where the standard
   leaves a reading open: what an ordering method does to an array's slots, and the identity of an
   associative entry made again under a removed key.
@@ -382,9 +390,9 @@ q.sort();               // q = '{1, 2, 3}; s reads 3, the element it was bound t
 **Current implementation.** LIR spells the access path as a place -- a base operand plus a
 projection chain -- and address-of is the operation of invariant 4 that yields the retained
 identity. A reference is a library object on both backends, holding what holds the storage, the
-address, and whether it names the whole. A write in progress is a library object the writer opens on
-what it writes into -- a variable's cell, a reference, a net's driver -- ends with its
-full-expression or the evaluation whose local holds it, and asks for the address each step
-designates. A queue element's storage comes from the run's recycler for storage of its size and
-alignment, an associative array's entries are each allocated on their own, and a dynamic array's
-generation is one block; each keeps the count of the leases on it.
+address, the steps from the whole to the part it names, and whether it names the whole. A write in
+progress is a library object the writer opens on what it writes into -- a variable's cell, a
+reference, a net's driver -- ends with its full-expression or the evaluation whose local holds it,
+and asks for the address each step designates. A queue element's storage comes from the run's
+recycler for storage of its size and alignment, an associative array's entries are each allocated on
+their own, and a dynamic array's generation is one block; each keeps the count of the leases on it.

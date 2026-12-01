@@ -65,6 +65,9 @@ void RandomWalkDeclare(
     support::RandomQualifier declared);
 void RandomWalkList(
     const value::ObjectRef& problem, const ErasedReference& whole);
+void RandomWalkListBits(
+    const value::ObjectRef& problem, std::int64_t first, std::int64_t width,
+    const ErasedReference& whole);
 void RandomWalkNested(
     const value::ObjectRef& problem, const ErasedReference& whole);
 void RandomWalkUnique(
@@ -144,6 +147,14 @@ template <value::LyraValue T>
 void RandomizeList(
     const value::ObjectRef& problem, const VariableRef<T>& variable) {
   RandomWalkList(problem, variable.Erased());
+}
+// The `width` bits of the integral variable `variable` names from bit `first`
+// up, which the call lists, the variable's other bits held as they are.
+template <value::LyraValue T>
+void RandomizeListBits(
+    const value::ObjectRef& problem, std::int64_t first, std::int64_t width,
+    const VariableRef<T>& variable) {
+  RandomWalkListBits(problem, first, width, variable.Erased());
 }
 template <value::LyraValue T>
 void RandomizeNested(

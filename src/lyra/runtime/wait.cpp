@@ -12,7 +12,6 @@
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/runtime_process.hpp"
 #include "lyra/runtime/trigger.hpp"
-#include "lyra/value/integral_words.hpp"
 
 namespace lyra::runtime {
 
@@ -25,9 +24,9 @@ void EnrolOnPlace(
   }
   membership.observer = observer;
   membership.through = watched.through;
-  membership.reads = watched.reads;
+  membership.reads = watched.part.run;
   membership.observation = watched.observation;
-  watched.observable->Enrol(watched.part, membership);
+  watched.observable->Enrol(watched.part.path, membership);
 }
 
 Awaiter::Awaiter(std::size_t places) : memberships_(places) {

@@ -156,89 +156,9 @@ auto QueueSliceStep(
   if (!queue_bounds) return std::unexpected(std::move(queue_bounds.error()));
   return DescentStep{
       .to =
-          StepToQueueRun{
+          StepToQueueWindow{
               .lowest = queue_bounds->lo, .highest = queue_bounds->hi},
       .part_type = result_type};
-}
-
-// How many positions a slice of a value that numbers its parts covers, which
-// the select's own result type states: its bits, or its elements.
-auto SliceCount(const mir::CompilationUnit& unit, mir::TypeId result_type)
-    -> std::uint64_t {
-  const mir::Type& result = unit.types.Get(result_type);
-  return result.IsIntegral() ? result.Integral().bit_width
-                             : result.Get<mir::UnpackedArrayType>().Size();
-}
-
-// Where a slice of `count` positions starts: the index its lowest position is
-// named by, and how far below that index's own position the slice starts.
-//
-// For a constant range the index is the bound the declaration's direction puts
-// at the slice's lowest position -- the right bound of a packed value, whose
-// numbering starts at its least significant bit, and the left bound of an
-// unpacked one, whose numbering starts at its left (the front end has already
-// held the range to the declaration's direction). An indexed select counts `w`
-// from its base; where positions grow opposite to the way the select counts,
-// the slice starts `w - 1` steps below the base.
-//
-// A coordinate is what the source wrote: an expression where a body wrote the
-// select, a number where a signature carries it.
-template <typename Coordinate>
-struct SliceStart {
-  Coordinate index;
-  std::int64_t shift = 0;
-};
-
-template <typename Coordinate>
-auto ConstantRangeStart(
-    const PositionMap& map, Coordinate left, Coordinate right)
-    -> SliceStart<Coordinate> {
-  return {.index = map.from_right ? right : left, .shift = 0};
-}
-
-template <typename Coordinate>
-auto IndexedRangeStart(
-    const PositionMap& map, std::uint64_t count, Coordinate base, bool up)
-    -> SliceStart<Coordinate> {
-  // Back over every position the slice covers beyond the base's own step.
-  const std::int64_t below = map.step - static_cast<std::int64_t>(count);
-  return {.index = base, .shift = map.reversed == up ? below : 0};
-}
-
-auto SliceStartOf(
-    const hir::RangeBounds& bounds, const PositionMap& map, std::uint64_t count)
-    -> SliceStart<hir::ExprId> {
-  return std::visit(
-      Overloaded{
-          [&](const hir::RangeConstantBounds& c) {
-            return ConstantRangeStart(map, c.left_bound, c.right_bound);
-          },
-          [&](const hir::RangeIndexedUpBounds& c) {
-            return IndexedRangeStart(map, count, c.base_index, true);
-          },
-          [&](const hir::RangeIndexedDownBounds& c) {
-            return IndexedRangeStart(map, count, c.base_index, false);
-          },
-      },
-      bounds);
-}
-
-auto SliceStartOf(
-    const hir::PublishedRange& range, const PositionMap& map,
-    std::uint64_t count) -> SliceStart<std::int32_t> {
-  return std::visit(
-      Overloaded{
-          [&](const hir::PublishedConstantRange& c) {
-            return ConstantRangeStart(map, c.left, c.right);
-          },
-          [&](const hir::PublishedIndexedUpRange& c) {
-            return IndexedRangeStart(map, count, c.base, true);
-          },
-          [&](const hir::PublishedIndexedDownRange& c) {
-            return IndexedRangeStart(map, count, c.base, false);
-          },
-      },
-      range);
 }
 
 // The step a slice of `result_type` takes from the index `index_id` its start
@@ -253,7 +173,7 @@ auto SliceStepAt(
     return BitsStep(position, result_type);
   }
   return DescentStep{
-      .to = StepToElementRun{.start = position}, .part_type = result_type};
+      .to = StepToWindow{.start = position}, .part_type = result_type};
 }
 
 // The step `receiver[hi:lo]`, `receiver[base+:w]` and `receiver[base-:w]` take

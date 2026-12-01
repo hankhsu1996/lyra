@@ -10,13 +10,9 @@
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Type.h>
 
-#include "lyra/backend/llvm/type_realization.hpp"
-#include "lyra/lir/type.hpp"
 #include "lyra/lir/type_id.hpp"
-#include "lyra/support/declared_member_storage.hpp"
 #include "lyra/support/layout.hpp"
 #include "lyra/support/runtime_object.hpp"
-#include "lyra/support/value_domain.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/layout.hpp"
 
@@ -141,10 +137,11 @@ class CodeGenTypes {
   auto Span() const -> llvm::StructType* {
     return span_ty_;
   }
-  // One part of an integral value that bits a write is handed lie in, as it
-  // crosses the runtime boundary: where it starts, and how many bits it has.
-  auto BitsPartType() const -> llvm::StructType* {
-    return bits_part_ty_;
+  // One run of bits of an integral value, in which the bits a write is handed
+  // lie, as it crosses the runtime boundary: where it starts, and how many bits
+  // it has.
+  auto BitRunType() const -> llvm::StructType* {
+    return bit_run_ty_;
   }
   auto Void() const -> llvm::Type*;
 
@@ -162,7 +159,7 @@ class CodeGenTypes {
   const lir::CompilationUnit* unit_;
   llvm::PointerType* ptr_ty_;
   llvm::StructType* span_ty_;
-  llvm::StructType* bits_part_ty_;
+  llvm::StructType* bit_run_ty_;
   CodeGenModule* module_;
   std::unordered_map<lir::TypeId, llvm::Type*> cache_;
   std::unordered_map<lir::TypeId, ProductLayout> products_;

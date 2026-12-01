@@ -1344,12 +1344,15 @@ enum class BuiltinFn : std::uint16_t {
   // A call of `randomize()` (LRM 18.6, 18.7, 18.11, 18.12), as the steps its
   // caller runs: begin on the object -- choosing what its declarations and
   // modes choose, or only what the call lists -- or on the running thread for
-  // `std::randomize()`; list each variable the call names; let the object state
-  // its own; add what the call writes with it; and finish, answering 1 or 0.
+  // `std::randomize()`; list each variable the call names, whole or, where the
+  // call names bits of one, only those bits of it, handed where they start and
+  // how many there are; let the object state its own; add what the call writes
+  // with it; and finish, answering 1 or 0.
   kRandomizeObject,
   kRandomizeObjectListed,
   kRandomizeScope,
   kRandomizeList,
+  kRandomizeListBits,
   kRandomizeConstrain,
   kRandomizeFinish,
   // What a class states to the call's problem in the functions the class

@@ -891,9 +891,9 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
       return NamedByResult{.realized = {}};
 
     // The factories. Each builds a value out of operands that are the material
-    // of one -- a machine integer, a list of the parts of a join -- so none of
-    // them carries the representation the entry is realized for, and only what
-    // the call answers with does.
+    // of one -- a machine integer, the strings a concatenation joins -- so none
+    // of them carries the representation the entry is realized for, and only
+    // what the call answers with does.
     case support::BuiltinFn::kConcatStrings:
       return NamedByResult{.realized = kForStrings};
     case support::BuiltinFn::kFromBits:
@@ -1348,6 +1348,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kRandomizeObjectListed:
     case support::BuiltinFn::kRandomizeScope:
     case support::BuiltinFn::kRandomizeList:
+    case support::BuiltinFn::kRandomizeListBits:
     case support::BuiltinFn::kRandomizeConstrain:
     case support::BuiltinFn::kRandomizeFinish:
     case support::BuiltinFn::kConstraintMembers:

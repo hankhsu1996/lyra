@@ -226,7 +226,7 @@ auto IsTheDesignsOwn(
 // The list is what makes that a decision rather than a drift: an entry is added
 // only with the reason it has to be read where it is used.
 constexpr std::array<std::string_view, 10> kFoldedByTheWritePath = {
-    "lyra::runtime::Observable::HasMembers() const",
+    "lyra::runtime::Observable::HasEnrolled() const",
     // Asked by every watched store and every watched write as it opens,
     // before it modifies anything, whether a net-change observer watches the
     // place and so the modification may keep an original. In a design built

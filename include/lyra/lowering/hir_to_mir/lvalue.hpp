@@ -26,13 +26,13 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-// The members share the bits of one packed vector, the first member most
+// The operands share the bits of one packed vector, the first operand most
 // significant, each as many as it is wide (LRM 11.4.12).
 //
 //   {a, b[3:0], {c, d}} = v;
 struct PackedJoin {};
 
-// Member `i` takes element `i` of an array or member `i` of a structure (LRM
+// Operand `i` takes element `i` of an array or member `i` of a structure (LRM
 // 10.9).
 //
 //   pair_t'{a, b} = v;
@@ -43,15 +43,15 @@ using JoinKind = std::variant<PackedJoin, UnpackedJoin>;
 struct Lvalue;
 
 struct LvalueJoin {
-  std::vector<Lvalue> members;
+  std::vector<Lvalue> operands;
   JoinKind kind;
 };
 
 // Bits of a packed join, from `start` in the numbering of the vector its
-// members make together (LRM 11.5.1). A select over one place is a step of the
-// place, and over a join it stays a select: each member is written the whole
-// value at `start` counted from where the member begins, of which its own slice
-// write keeps the bits it has, so `start` may be a position the program
+// operands make together (LRM 11.5.1). A select over one place is a step of the
+// place, and over a join it stays a select: each operand is written the whole
+// value at `start` counted from where the operand begins, of which its own
+// slice write keeps the bits it has, so `start` may be a position the program
 // computes. Only a name a modport joins declarations under is a join a select
 // can be written over (LRM 25.5.4).
 //
@@ -65,7 +65,7 @@ struct LvalueSlice {
 // LRM 11.4.14.4: an array of `type` in a stream target, of `element`s, of
 // which only the elements a `with` range names are filled. The range is
 // evaluated when the array's turn comes, so that it reads what the stream
-// unpacked into the members before it; `window` evaluates it then, as a select
+// unpacked into the operands before it; `window` evaluates it then, as a select
 // of the array where it is located.
 //
 //   {>> {len, payload with [0 +: len]}} = v;
@@ -78,21 +78,21 @@ struct WindowedPlace {
       window;
 };
 
-struct StreamTargetMember;
+struct StreamTargetOperand;
 
 // The value is read as a stream of bits, the order of its `block_bits`-wide
-// blocks is reversed, and the members are filled in order from its most
+// blocks is reversed, and the operands are filled in order from its most
 // significant end (LRM 11.4.14.3). A `block_bits` of zero re-orders nothing.
 //
 //   {<< 8 {a, b}} = v;
 struct StreamTarget {
   std::uint64_t block_bits = 0;
-  std::vector<StreamTargetMember> members;
+  std::vector<StreamTargetOperand> operands;
 };
 
 // `type` is the type of the value the lvalue holds: the place's own, what the
-// join's members make together, or the selected bits'; a stream target holds no
-// value, its members' bits being cut from the stream, and has none.
+// join's operands make together, or the selected bits'; a stream target holds
+// no value, its operands' bits being cut from the stream, and has none.
 // `source_type` is that type as the source declared it, which is what a drive
 // compares the type of its source with.
 struct Lvalue {
@@ -108,7 +108,7 @@ struct StreamVariable {
   Lvalue target;
 };
 
-struct StreamTargetMember {
+struct StreamTargetOperand {
   std::variant<StreamVariable, WindowedPlace, StreamTarget> form;
   diag::SourceSpan span;
 };
@@ -145,7 +145,7 @@ void ForEachPlace(const Lvalue& lvalue, Visit visit);
 // Each place a stream target is made of, in the order the source wrote them.
 template <typename Visit>
 void ForEachPlace(StreamTarget& stream, Visit visit) {
-  for (StreamTargetMember& member : stream.members) {
+  for (StreamTargetOperand& operand : stream.operands) {
     std::visit(
         Overloaded{
             [&](StreamVariable& variable) {
@@ -153,13 +153,13 @@ void ForEachPlace(StreamTarget& stream, Visit visit) {
             },
             [&](WindowedPlace& windowed) { visit(windowed.array); },
             [&](StreamTarget& nested) { ForEachPlace(nested, visit); }},
-        member.form);
+        operand.form);
   }
 }
 
 template <typename Visit>
 void ForEachPlace(const StreamTarget& stream, Visit visit) {
-  for (const StreamTargetMember& member : stream.members) {
+  for (const StreamTargetOperand& operand : stream.operands) {
     std::visit(
         Overloaded{
             [&](const StreamVariable& variable) {
@@ -167,7 +167,7 @@ void ForEachPlace(const StreamTarget& stream, Visit visit) {
             },
             [&](const WindowedPlace& windowed) { visit(windowed.array); },
             [&](const StreamTarget& nested) { ForEachPlace(nested, visit); }},
-        member.form);
+        operand.form);
   }
 }
 
@@ -179,13 +179,13 @@ void ForEachPlace(Lvalue& lvalue, Visit visit) {
       Overloaded{
           [&](AccessPath& place) { visit(place); },
           [&](LvalueJoin& join) {
-            for (Lvalue& member : join.members) {
-              ForEachPlace(member, visit);
+            for (Lvalue& operand : join.operands) {
+              ForEachPlace(operand, visit);
             }
           },
           [&](LvalueSlice& slice) {
-            for (Lvalue& member : slice.join.members) {
-              ForEachPlace(member, visit);
+            for (Lvalue& operand : slice.join.operands) {
+              ForEachPlace(operand, visit);
             }
           },
           [&](StreamTarget& stream) { ForEachPlace(stream, visit); }},
@@ -198,29 +198,29 @@ void ForEachPlace(const Lvalue& lvalue, Visit visit) {
       Overloaded{
           [&](const AccessPath& place) { visit(place); },
           [&](const LvalueJoin& join) {
-            for (const Lvalue& member : join.members) {
-              ForEachPlace(member, visit);
+            for (const Lvalue& operand : join.operands) {
+              ForEachPlace(operand, visit);
             }
           },
           [&](const LvalueSlice& slice) {
-            for (const Lvalue& member : slice.join.members) {
-              ForEachPlace(member, visit);
+            for (const Lvalue& operand : slice.join.operands) {
+              ForEachPlace(operand, visit);
             }
           },
           [&](const StreamTarget& stream) { ForEachPlace(stream, visit); }},
       lvalue.form);
 }
 
-// Each place `slice` reaches, in the order of its join's members: the member
-// at the select's start counted from where the member begins, as many bits as
+// Each place `slice` reaches, in the order of its join's operands: the operand
+// at the select's start counted from where the operand begins, as many bits as
 // `type`, which some of them lie outside.
 [[nodiscard]] auto SelectedParts(
     const mir::CompilationUnit& unit, mir::Builder block,
     const LvalueSlice& slice, mir::TypeId type) -> std::vector<AccessPath>;
 
 // Each place a write of `lvalue` lands on, most significant first: a select of
-// a join lands on the members at the bits it reaches, where the places
-// `lvalue` is made of are the members whole.
+// a join lands on the operands at the bits it reaches, where the places
+// `lvalue` is made of are the operands whole.
 [[nodiscard]] auto PlacesWritten(
     const mir::CompilationUnit& unit, mir::Builder block, const Lvalue& lvalue)
     -> std::vector<AccessPath>;
@@ -247,9 +247,9 @@ auto PlacesNamed(L& lowerer, const hir::Expr& expr, WalkFrame frame)
 // Writes `value` to `lvalue` where `frame` stands: one store per place, each
 // of its share, appended to the frame's block as the share is cut. Every place
 // of a join, of a select of one or of a stream target is located before the
-// first is written, so a member whose index another member's store would change
-// names what it named when the write began; a `with` range in a stream target
-// is evaluated at its turn, after the members before it are written
+// first is written, so an operand whose index another operand's store would
+// change names what it named when the write began; a `with` range in a stream
+// target is evaluated at its turn, after the operands before it are written
 // (LRM 11.4.14.4).
 [[nodiscard]] auto AppendStores(
     UnitLowerer& unit_lowerer, const WalkFrame& frame, const Lvalue& lvalue,

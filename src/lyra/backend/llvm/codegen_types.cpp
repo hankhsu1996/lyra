@@ -14,6 +14,7 @@
 #include "lyra/backend/llvm/codegen_module.hpp"
 #include "lyra/backend/llvm/constant_record.hpp"
 #include "lyra/backend/llvm/llvm_fn_abi.hpp"
+#include "lyra/backend/llvm/type_realization.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/lir/compilation_unit.hpp"
@@ -36,7 +37,7 @@ CodeGenTypes::CodeGenTypes(CodeGenModule& module)
       span_ty_(
           llvm::StructType::get(
               *ctx_, {ptr_ty_, llvm::Type::getInt64Ty(*ctx_)})),
-      bits_part_ty_(
+      bit_run_ty_(
           llvm::StructType::get(
               *ctx_, {ptr_ty_, llvm::Type::getInt64Ty(*ctx_)})),
       module_(&module) {

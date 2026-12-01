@@ -141,7 +141,7 @@ auto BuildEventOccurred(
 // value of the block the expression was lowered into: an edge is a transition
 // of the least significant bit, which is that bit as a `logic` whatever type
 // the expression has, and any other event is a change anywhere in the value.
-auto BuildWatchedPart(
+auto BuildWatchedValue(
     const mir::CompilationUnit& unit, mir::Builder block,
     support::EventEdge edge, mir::ExprId value) -> mir::ExprId {
   switch (edge) {
@@ -154,7 +154,7 @@ auto BuildWatchedPart(
           LeastSignificantBitType(unit, block.Get(value).type);
       if (!bit_type.has_value()) {
         throw InternalError(
-            "BuildWatchedPart: an edge is watched on a value that is not "
+            "BuildWatchedValue: an edge is watched on a value that is not "
             "integral, which the front end refuses -- please report this as a "
             "bug");
       }
@@ -164,7 +164,7 @@ auto BuildWatchedPart(
               unit.types, 1, mir::IntegralStateKind::kFourState));
     }
   }
-  throw InternalError("BuildWatchedPart: unknown event edge");
+  throw InternalError("BuildWatchedValue: unknown event edge");
 }
 
 // The value `lower_value` builds in the frame it is handed, evaluated as the
@@ -248,7 +248,7 @@ auto ReadingOfValueChange(
         lowerer.LowerExpr(lowerer.HirExprs().Get(change.signal), at);
     if (!value_or) return std::unexpected(std::move(value_or.error()));
     mir::Builder at_block = at.Builder();
-    return BuildWatchedPart(
+    return BuildWatchedValue(
         unit, at_block, change.edge, at_block.Add(*std::move(value_or)));
   };
   diag::Result<mir::ExprId> now = [&]() -> diag::Result<mir::ExprId> {
