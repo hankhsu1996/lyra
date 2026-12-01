@@ -770,31 +770,6 @@ auto PopulateForeignImportBoundary(
   std::vector<std::optional<Writeback>> writebacks(operands.size());
   std::vector<mir::ExprId> call_args(operands.size());
   HeldActuals held(unit, operands.size(), OmitsAny(hir_exprs, operands));
-  // What a default's function takes of what the call bound before it: every
-  // formal but an open array, whose shape only the call has (LRM 35.6.1.1).
-  const auto evaluator_arguments = [&](std::size_t i) {
-    std::vector<mir::ExprId> arguments;
-    const std::span<const mir::ExprId> before = held.Before(i);
-    for (std::size_t j = 0; j < before.size(); ++j) {
-      if (!std::holds_alternative<support::OpenArrayCarrier>(
-              import.params[j].carrier)) {
-        arguments.push_back(before[j]);
-      }
-    }
-    return arguments;
-  };
-  // The default the call left formal `i` to, as the scope declaring the import
-  // evaluates it.
-  const auto omitted_default =
-      [&](std::size_t i) -> diag::Result<EvaluatedDefault> {
-    if (!ref.declaring_scope.has_value()) {
-      throw InternalError(
-          "PopulateForeignImportBoundary: a call leaving a formal to its "
-          "default names the scope evaluating it");
-    }
-    return EvaluateImportDefault(
-        lowerer, cframe, *ref.declaring_scope, i, evaluator_arguments(i));
-  };
   const auto cross = [&](std::size_t i) -> diag::Result<void> {
     const hir::ExprId actual = operands[i];
     const hir::DpiParamAbi& param = import.params[i];
@@ -811,7 +786,7 @@ auto PopulateForeignImportBoundary(
       const hir::Expr& actual_hir = hir_exprs.Get(actual);
       diag::Result<Lvalue> place_or = [&]() -> diag::Result<Lvalue> {
         if (!omitted) return LowerLvalue(lowerer, actual_hir, cframe);
-        auto answered = omitted_default(i);
+        auto answered = EvaluateImportDefault(lowerer, cframe, ref, i, held);
         if (!answered) return std::unexpected(std::move(answered.error()));
         return PlaceAnswered(
             cframe, answered->answer, answered->type, actual_hir);
@@ -836,7 +811,7 @@ auto PopulateForeignImportBoundary(
         seed_sv = held.HoldValue(cframe, i, seed_sv);
       }
     } else if (omitted) {
-      auto answered = omitted_default(i);
+      auto answered = EvaluateImportDefault(lowerer, cframe, ref, i, held);
       if (!answered) return std::unexpected(std::move(answered.error()));
       crossing_type = answered->type;
       seed_sv = held.HoldValue(cframe, i, answered->answer);

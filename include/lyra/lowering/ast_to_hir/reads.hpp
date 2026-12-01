@@ -8,16 +8,15 @@
 // read set a body states is built here, from one statement of what its code
 // reads, writes, declares and calls, so no kind of code states part of it.
 
-#include <cstddef>
 #include <vector>
 
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/hir/param_direction.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 
 namespace slang::ast {
-class CallExpression;
 class ClassType;
 class Expression;
 class ProceduralBlockSymbol;
@@ -43,12 +42,16 @@ auto ReadsOfFunctionBody(
 
 // What a call of the function evaluating `expr` for another construct reads,
 // which it states as any function does (LRM 9.4.2, 9.2.2.2.1): the cells its
-// text reads and the calls an implicit list follows out of it, which a list
-// asks where `expr` is the default of an omitted input (LRM 13.5.3), and what
-// it writes, which that list excludes. `frame` is the evaluating function's.
+// text reads and the calls an implicit list follows out of it, and what it
+// writes, which that list excludes. `expr` stands as the actual of a formal of
+// `result_direction`, so a place it names is read for a `const ref`, written
+// for an `output`, and read and written for an `inout` or a `ref`, as the call
+// does (LRM 13.5). A wait asks it wherever it evaluates the value, and a list
+// wherever the call it follows leaves a formal to its default (LRM 13.5.3).
+// `frame` is the evaluating function's.
 auto ReadsOfEvaluator(
-    ProcessLowerer& proc, WalkFrame frame, const slang::ast::Expression& expr)
-    -> hir::Reads;
+    ProcessLowerer& proc, WalkFrame frame, const slang::ast::Expression& expr,
+    hir::ParamDirection result_direction) -> hir::Reads;
 
 // The cells constructing an object of `cls` reads (LRM 9.4.2): its property
 // initializers, the body of `constructor`, which is null for the implicit
@@ -60,16 +63,6 @@ auto ReadsOfConstruction(
     ProcessLowerer& proc, WalkFrame frame, const slang::ast::ClassType& cls,
     const slang::ast::SubroutineSymbol* constructor,
     const slang::ast::Expression* base_clause) -> hir::Reads;
-
-// Whether what the default at `position` of `call` reads reaches an implicit
-// list through the callee (LRM 9.2.2.2.1, 13.5.3): the list follows the
-// function the call names, and the argument is an `input`, whose default a
-// function evaluates that states its reads as any function does. A default of
-// any other formal names a place the call binds, and one of a call the list
-// does not follow has no function the list asks, so the list reads each as it
-// reads what the call wrote.
-auto ListFollowsDefaultOf(
-    const slang::ast::CallExpression& call, std::size_t position) -> bool;
 
 // The implicit list of an `always_comb` / `always_latch` (LRM 9.2.2.2.1): what
 // its own text reads and writes, and each function call it makes, which states

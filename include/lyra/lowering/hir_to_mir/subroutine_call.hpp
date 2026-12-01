@@ -108,15 +108,15 @@ struct EvaluatedDefault {
   mir::TypeId type;
 };
 
-// What the function evaluating the default of an import's formal at `position`
-// answers, called on `scope`, the scope declaring the import, with `earlier`,
-// what the call binds each formal before it that the function takes (LRM
-// 13.5.3, 35.5.4).
+// What the function evaluating the default of the formal at `position` of the
+// import `ref` names answers, called on the scope declaring the import (LRM
+// 13.5.3, 35.5.4), with what `held` holds of each formal before it but an open
+// array, whose shape only the call has (LRM 35.6.1.1).
 template <ExprLowerer Lowerer>
 auto EvaluateImportDefault(
-    Lowerer& lowerer, const WalkFrame& frame,
-    const hir::ImportDeclaringScope& scope, std::size_t position,
-    std::span<const mir::ExprId> earlier) -> diag::Result<EvaluatedDefault>;
+    Lowerer& lowerer, const WalkFrame& frame, const hir::ForeignImportRef& ref,
+    std::size_t position, const HeldActuals& held)
+    -> diag::Result<EvaluatedDefault>;
 
 // A call of the method `callee` names where no source expression stands for
 // it: on the object the handle `receiver` holds, or on none for a
@@ -172,10 +172,11 @@ auto LowerSubroutineCallStmtForm(
 // states what it reads, writes and declares into the report `report` holds a
 // pointer to rather than running (LRM 9.2.2.2.1), appending it to the block
 // `frame` is writing. What the function reads is fixed by its text, so every
-// argument the call writes is handed as its type's default -- a `ref` one as
-// storage holding it -- an omitted input is evaluated by the function its
-// default declares, asked with the same report (LRM 13.5.3), and what the
-// function would write back is dropped.
+// formal is handed its type's default -- a `ref` one as storage holding it --
+// each argument the call omits is asked of the function its default declares,
+// with the same report and whatever its formal's direction (LRM 13.5.3), and
+// what the function would write back is dropped. A DPI-C import's foreign body
+// is not entered; only its defaults state anything.
 template <ExprLowerer Lowerer>
 auto EmitReportingCall(
     Lowerer& lowerer, const WalkFrame& frame, hir::ExprId call,

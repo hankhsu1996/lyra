@@ -29,8 +29,10 @@
 #include <slang/ast/symbols/VariableSymbols.h>
 #include <slang/ast/types/Type.h>
 
+#include "lyra/base/internal_error.hpp"
+#include "lyra/hir/param_direction.hpp"
 #include "lyra/lowering/ast_to_hir/expression/query_reads_its_operand.hpp"
-#include "lyra/lowering/ast_to_hir/reads.hpp"
+#include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 
@@ -67,15 +69,17 @@ auto IsThroughHandle(const slang::ast::MemberAccessExpression& access) -> bool {
 
 // Every name in a node's text, in the order the text has them, each marked
 // read or written as LRM 9.2.2.2.1 and 9.4.2.2 count it: an assignment's
-// target, an `++` / `--` operand, an output argument is written; a
-// by-reference argument is both; what selects inside any name, a procedural
-// `force` target, and everything else is read. A timing control's own
-// expressions count for neither (LRM 9.2.2.2.1 c), and neither does what runs
-// apart from the statement: a concurrent assertion, a deferred assertion's
-// action, and the reads of an immediate assertion's action. Every name counts
-// wherever the text has it, so a branch that a value the body is built with
-// never takes still counts, and so does a select that value puts past its
-// value's end.
+// target, an `++` / `--` operand, an output argument is written; an `inout`
+// and a by-reference argument are both; what selects inside any name, a
+// procedural `force` target, and everything else is read. An argument a call
+// leaves to its default is the callee's code, evaluated where the callee is
+// declared (LRM 13.5.3), so it is no text of the node's and counts for
+// neither, and nor does a timing control's own expression (LRM 9.2.2.2.1 c)
+// or what runs apart from the statement: a concurrent assertion, a deferred
+// assertion's action, and the reads of an immediate assertion's action. Every
+// name counts wherever the text has it, so a branch that a value the body is
+// built with never takes still counts, and so does a select that value puts
+// past its value's end.
 class NameCollector : public slang::ast::ASTVisitor<
                           NameCollector, slang::ast::VisitFlags::AllGood> {
  public:
@@ -101,8 +105,7 @@ class NameCollector : public slang::ast::ASTVisitor<
     const bool written = writing_ && !through_a_handle;
     const slang::ast::Expression* prefix =
         PrefixAsWritten(path, *eval_context_);
-    if (prefix != nullptr && (written || !in_action_) &&
-        !NamesFormalOfOmittingCallee(path.rootSymbol())) {
+    if (prefix != nullptr && (written || !in_action_)) {
       names_->push_back(
           NameInText{
               .symbol = path.rootSymbol(),
@@ -176,18 +179,34 @@ class NameCollector : public slang::ast::ASTVisitor<
         std::get<const slang::ast::SubroutineSymbol*>(call.subroutine);
     const auto formals = callee->getArguments();
     for (std::size_t i = 0; i < args.size(); ++i) {
-      if (ListFollowsDefaultOf(call, i)) continue;
-      const auto* outer_callee = std::exchange(
-          omitting_callee_, OmitsArgument(call, i) ? callee : omitting_callee_);
-      const auto& formal = *formals[i];
-      if (formal.direction == slang::ast::ArgumentDirection::Ref &&
-          !formal.flags.has(slang::ast::VariableFlags::Const)) {
-        ReadAndWrite(*args[i]);
-      } else {
-        args[i]->visit(*this);
-      }
-      omitting_callee_ = outer_callee;
+      if (OmitsArgument(call, i)) continue;
+      const slang::ast::Expression* written = ArgLValue(*args[i]);
+      BindActual(
+          written != nullptr ? *written : *args[i],
+          ParamDirectionOf(*formals[i]));
     }
+  }
+
+  // What a call does to `actual`, the place or the value it binds to a formal
+  // of `direction` (LRM 13.5): reads what an input or a `const ref` is handed,
+  // writes the place an `output` names, and reads and writes the one an
+  // `inout` copies in and back or a `ref` lends.
+  void BindActual(
+      const slang::ast::Expression& actual, hir::ParamDirection direction) {
+    switch (direction) {
+      case hir::ParamDirection::kInput:
+      case hir::ParamDirection::kConstRef:
+        actual.visit(*this);
+        return;
+      case hir::ParamDirection::kOutput:
+        Write(actual);
+        return;
+      case hir::ParamDirection::kInOut:
+      case hir::ParamDirection::kRef:
+        ReadAndWrite(actual);
+        return;
+    }
+    throw InternalError("NameCollector::BindActual: unknown ParamDirection");
   }
 
   // A procedural force names the variable it overrides without driving it.
@@ -309,20 +328,10 @@ class NameCollector : public slang::ast::ASTVisitor<
     return path.rootSymbol() == nullptr ? nullptr : prefix;
   }
 
-  // A default names a formal before it to read what the call binds that formal,
-  // which this walk read where the call states it.
-  [[nodiscard]] auto NamesFormalOfOmittingCallee(
-      const slang::ast::Symbol* symbol) const -> bool {
-    return omitting_callee_ != nullptr && symbol != nullptr &&
-           std::ranges::contains(
-               FormalsNamedByDefaults(*omitting_callee_), symbol);
-  }
-
   slang::ast::EvalContext* eval_context_;
   std::vector<NameInText>* names_;
   bool writing_ = false;
   bool in_action_ = false;
-  const slang::ast::SubroutineSymbol* omitting_callee_ = nullptr;
 };
 
 // What a node brings into being itself: the scopes it opens, whose
@@ -482,21 +491,32 @@ auto AccessesOf(std::span<const NameInText> names, bool written)
   return out;
 }
 
-// What `node` reads and writes of the state there before it runs, given what
-// it declares, settled against the scope around `containing_symbol`.
-template <typename Node>
-auto AccessesOfNode(
-    const slang::ast::Symbol& containing_symbol, const Node& node,
-    const NodeDeclarations& declarations) -> NodeAccesses {
+// What the names `collect` hands a collector read and write of the state there
+// before the node they are in runs, given what that node declares, settled
+// against the scope around `containing_symbol`.
+template <typename Collect>
+auto AccessesCollected(
+    const slang::ast::Symbol& containing_symbol,
+    const NodeDeclarations& declarations, Collect collect) -> NodeAccesses {
   slang::ast::EvalContext eval_context(containing_symbol);
   std::vector<NameInText> names;
   NameCollector collector(eval_context, names);
-  node.visit(collector);
+  collect(collector);
   std::erase_if(names, [&](const NameInText& name) {
     return !IsStateOutside(*name.symbol, declarations);
   });
   return NodeAccesses{
       .reads = AccessesOf(names, false), .writes = AccessesOf(names, true)};
+}
+
+// What `node` reads and writes of the state there before it runs.
+template <typename Node>
+auto AccessesOfNode(
+    const slang::ast::Symbol& containing_symbol, const Node& node,
+    const NodeDeclarations& declarations) -> NodeAccesses {
+  return AccessesCollected(
+      containing_symbol, declarations,
+      [&](NameCollector& collector) { node.visit(collector); });
 }
 
 // The variables a statement uses only to control its `for` loops: each is
@@ -650,6 +670,23 @@ auto SensitivityAnalyzer::AnalyzeAccesses(
   }
   auto [inserted_it, _] = expression_cache_.emplace(
       &expr, AccessesOfNode(containing_symbol, expr, DeclarationsOf(expr)));
+  return inserted_it->second;
+}
+
+auto SensitivityAnalyzer::AnalyzeActualAccesses(
+    const slang::ast::Expression& actual,
+    const slang::ast::Symbol& containing_symbol, hir::ParamDirection direction)
+    -> const NodeAccesses& {
+  const auto key = std::pair{&actual, direction};
+  if (const auto it = actual_cache_.find(key); it != actual_cache_.end()) {
+    return it->second;
+  }
+  auto [inserted_it, _] = actual_cache_.emplace(
+      key, AccessesCollected(
+               containing_symbol, DeclarationsOf(actual),
+               [&](NameCollector& collector) {
+                 collector.BindActual(actual, direction);
+               }));
   return inserted_it->second;
 }
 

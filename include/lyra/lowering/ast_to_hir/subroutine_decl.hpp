@@ -171,12 +171,6 @@ auto TracksCaller(const slang::ast::SubroutineSymbol& callee) -> bool;
 auto OmitsArgument(const slang::ast::CallExpression& call, std::size_t position)
     -> bool;
 
-// The formals the defaults of `subroutine` name: the front end binds a default
-// among the formals of the declaration that wrote it, which for a method
-// defined outside its class is the prototype in the class (LRM 8.24).
-auto FormalsNamedByDefaults(const slang::ast::SubroutineSymbol& subroutine)
-    -> std::span<const slang::ast::FormalArgumentSymbol* const>;
-
 // The formals before `formal` that the function evaluating its default takes,
 // which a call has bound by the time it reaches `formal`, as the default names
 // them. The front end binds a formal's default in the subroutine's own scope,

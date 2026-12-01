@@ -6,7 +6,8 @@
 // the statement like any other. The list is every identifier that appears in
 // the statement, so one that appears under a condition a constant never
 // satisfies is in it too, and so does one handed to a subroutine call -- by
-// `ref` as well -- and one a system function reads the current size of.
+// `ref` or as an `inout` as well -- and one a system function reads the
+// current size of.
 module Top;
   int a;
   int b;
@@ -50,7 +51,15 @@ module Top;
     to = from;
   endfunction
 
+  int by_inout = 0;
+  int by_inout_copy;
+
+  function automatic void copy_in_and_back(inout int io, output int to);
+    to = io;
+  endfunction
+
   always @* copy_through(by_ref, by_ref_copy);
+  always @* copy_in_and_back(by_inout, by_inout_copy);
   always @* sized_count = $size(sized);
 
   initial begin
@@ -67,6 +76,7 @@ module Top;
     under_never = 5;
     #1;
     by_ref = 6;
+    by_inout = 8;
     sized = new[3];
     #1;
   end
@@ -86,6 +96,9 @@ module Top;
              never_runs);
     if (by_ref_copy !== 6)
       $fatal(1, "a variable handed by 'ref' left the copy at %0d, expected 6", by_ref_copy);
+    if (by_inout_copy !== 8)
+      $fatal(1, "a variable handed as an 'inout' left the copy at %0d, expected 8",
+             by_inout_copy);
     if (sized_count !== 3)
       $fatal(1, "the size of a dynamic array was %0d, expected 3", sized_count);
     $display("All checks passed");

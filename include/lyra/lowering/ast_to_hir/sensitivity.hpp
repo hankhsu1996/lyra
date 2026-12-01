@@ -1,10 +1,14 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <unordered_map>
+#include <utility>
 #include <variant>
 #include <vector>
+
+#include "lyra/hir/param_direction.hpp"
 
 namespace slang::analysis {
 class AnalysisContext;
@@ -131,6 +135,15 @@ class SensitivityAnalyzer {
       const slang::ast::Expression& expr,
       const slang::ast::Symbol& containing_symbol) -> const NodeAccesses&;
 
+  // What a call does to `actual` where it binds it to a formal of `direction`
+  // (LRM 13.5): reads what an input or a `const ref` is handed, writes the
+  // place an `output` names, and reads and writes the one an `inout` or a `ref`
+  // names.
+  [[nodiscard]] auto AnalyzeActualAccesses(
+      const slang::ast::Expression& actual,
+      const slang::ast::Symbol& containing_symbol,
+      hir::ParamDirection direction) -> const NodeAccesses&;
+
   // What resumes the statement an `@*` governs: what it reads (LRM 9.4.2.2),
   // less the variables it uses only to control its `for` loops.
   //
@@ -177,6 +190,10 @@ class SensitivityAnalyzer {
   std::unique_ptr<slang::analysis::AnalysisContext> context_;
   std::unordered_map<const slang::ast::Expression*, NodeAccesses>
       expression_cache_;
+  std::map<
+      std::pair<const slang::ast::Expression*, hir::ParamDirection>,
+      NodeAccesses>
+      actual_cache_;
   std::unordered_map<const slang::ast::Statement*, std::vector<AccessedPart>>
       statement_cache_;
   std::unordered_map<const slang::ast::SubroutineSymbol*, NodeAccesses>
