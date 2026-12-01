@@ -1564,6 +1564,46 @@ auto EmplaceWithWords(
   return out;
 }
 
+// A matched plusarg's converted field laid out at `at` as a value of
+// `destination`, the type `$value$plusargs` converts it to, or that type's zero
+// or empty string where nothing was converted -- no plusarg matched, or none
+// had a string remaining (LRM 21.6). The type is one the library defines -- an
+// integral value, a real, a string -- since a variable of any other type takes
+// text, which the store converts.
+void EmplacePlusargValue(
+    void* at, const value::ValueType& destination,
+    const value::ScanField* converted) {
+  if (const value::IntegralValueType* integral = destination.AsIntegral()) {
+    value::WrittenWords written(integral->Shape());
+    if (converted != nullptr) {
+      value::StoreField(*converted, written.MutableView());
+    }
+    written.StoreTo(at);
+    return;
+  }
+  if (value::SameType(destination, value::LibraryTypeOf<value::String>())) {
+    Held(
+        converted != nullptr ? PlusargFieldAsText(*converted) : value::String())
+        .RelocateInto(at);
+    return;
+  }
+  const auto real = [&] {
+    return converted != nullptr ? PlusargFieldAsReal(*converted)
+                                : value::Real{0.0};
+  };
+  if (value::SameType(destination, value::LibraryTypeOf<value::Real>())) {
+    Held(real()).RelocateInto(at);
+    return;
+  }
+  if (value::SameType(destination, value::LibraryTypeOf<value::ShortReal>())) {
+    Held(value::Convert<value::ShortReal>(real())).RelocateInto(at);
+    return;
+  }
+  throw InternalError(
+      "$value$plusargs converted to a type the library does not define -- "
+      "please report this as a bug");
+}
+
 // A completion the runtime already assembled as a pair, laid out component by
 // component. Which two values they are is the entry's own business -- the
 // value drawn and the seed it advanced (LRM 20.14.2), a byte count and the text
@@ -3611,33 +3651,23 @@ auto lyra_rt_test_plusargs(void* runtime, const void* user_string, void* out)
           *static_cast<RuntimeEffects*>(runtime), Read<String>(user_string)));
 }
 
-auto lyra_rt_integral_value_plusargs(
-    void* runtime, const void* user_string, const void* answer_type, void* out)
-    -> void* {
-  // The answer is the match and the value converted at the destination's
-  // type, which only the answer's type states.
+auto lyra_rt_value_plusargs(
+    void* runtime, const void* user_string, const void* location,
+    const void* answer_type, void* out) -> void* {
+  // The answer is the match and the value converted at the type only the
+  // answer's type states.
+  const lyra::base::SourceLocationScope bound(SourceLocationAt(location));
   const lyra::value::TupleType& type = lyra::runtime::TupleTypeAt(answer_type);
-  const lyra::value::IntegralValueType* destination =
-      type.Components()[1].type->AsIntegral();
-  if (destination == nullptr) {
-    throw lyra::InternalError(
-        "$value$plusargs converted into a destination that is not integral "
-        "-- please report this as a bug");
-  }
-  lyra::value::WrittenWords written(destination->Shape());
-  const lyra::value::Int matched = lyra::runtime::ValuePlusargsInto(
-      *static_cast<RuntimeEffects*>(runtime), Read<String>(user_string),
-      written.MutableView());
-  return lyra::runtime::EmplaceWithWords(out, type, matched, written);
-}
-
-auto lyra_rt_string_value_plusargs(
-    void* runtime, const void* user_string, const void* answer_type, void* out)
-    -> void* {
-  return lyra::runtime::EmplaceBoth(
-      out, lyra::runtime::TupleTypeAt(answer_type),
-      ValuePlusargs(
-          *static_cast<RuntimeEffects*>(runtime), Read<String>(user_string)));
+  const std::optional<lyra::runtime::MatchedPlusarg> match =
+      lyra::runtime::MatchValuePlusarg(
+          *static_cast<RuntimeEffects*>(runtime), Read<String>(user_string));
+  lyra::runtime::Held(lyra::value::Int::FromBool(match.has_value()))
+      .RelocateInto(type.ComponentAt(out, 0));
+  lyra::runtime::EmplacePlusargValue(
+      type.ComponentAt(out, 1), *type.Components()[1].type,
+      match.has_value() && match->converted.has_value() ? &*match->converted
+                                                        : nullptr);
+  return out;
 }
 
 auto lyra_rt_urandom(void* runtime, void* out) -> void* {

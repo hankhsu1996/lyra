@@ -300,8 +300,7 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_value_deserializer_bits", &lyra_rt_value_deserializer_bits);
   add("lyra_rt_value_deserializer_real", &lyra_rt_value_deserializer_real);
   add("lyra_rt_value_deserializer_text", &lyra_rt_value_deserializer_text);
-  add("lyra_rt_integral_value_plusargs", &lyra_rt_integral_value_plusargs);
-  add("lyra_rt_string_value_plusargs", &lyra_rt_string_value_plusargs);
+  add("lyra_rt_value_plusargs", &lyra_rt_value_plusargs);
   add("lyra_rt_urandom", &lyra_rt_urandom);
   add("lyra_rt_urandom_seeded", &lyra_rt_urandom_seeded);
   add("lyra_rt_urandom_range", &lyra_rt_urandom_range);

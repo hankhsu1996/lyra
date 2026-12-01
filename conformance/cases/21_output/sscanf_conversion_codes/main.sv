@@ -5,7 +5,8 @@
 // and %d takes either an optionally signed run of decimal digits or a single
 // unknown digit standing for the whole destination. %c matches one character
 // and yields its 8-bit ASCII value, and %s matches a run of nonwhitespace
-// characters (LRM 21.3.4.3).
+// characters (LRM 21.3.4.3). An output holds a number of any length the
+// language supports, and one too small keeps its least significant bits.
 module Top;
   bit [3:0] binary_known;
   logic [3:0] binary_unknown;
@@ -14,6 +15,9 @@ module Top;
   int decimal;
   int negative_decimal;
   int separated_decimal;
+  logic [127:0] wide_decimal;
+  logic [127:0] wide_negative_decimal;
+  byte narrow_decimal;
   logic [7:0] decimal_all_x;
   logic [7:0] decimal_all_z;
   int hexadecimal;
@@ -34,6 +38,10 @@ module Top;
     matched_total += $sscanf("42", "%d", decimal);
     matched_total += $sscanf("-17", "%d", negative_decimal);
     matched_total += $sscanf("1_234_567", "%d", separated_decimal);
+    matched_total += $sscanf("18446744073709551617", "%d", wide_decimal);
+    matched_total +=
+        $sscanf("-18446744073709551617", "%d", wide_negative_decimal);
+    matched_total += $sscanf("300", "%d", narrow_decimal);
     matched_total += $sscanf("x", "%d", decimal_all_x);
     matched_total += $sscanf("z", "%d", decimal_all_z);
     matched_total += $sscanf("dead", "%h", hexadecimal);
@@ -45,8 +53,9 @@ module Top;
   end
 
   final begin
-    if (matched_total !== 15)
-      $fatal(1, "fifteen conversions matched %0d times in all, expected 15",
+    if (matched_total !== 18)
+      $fatal(1,
+             "eighteen conversions matched %0d times in all, expected 18",
              matched_total);
 
     if (binary_known !== 4'b1010)
@@ -66,6 +75,14 @@ module Top;
     if (separated_decimal !== 1234567)
       $fatal(1, "%%d of 1_234_567 was %0d, expected 1234567",
              separated_decimal);
+    if (wide_decimal !== 128'h0000_0000_0000_0001_0000_0000_0000_0001)
+      $fatal(1, "%%d of 2**64 + 1 was %h, expected 2**64 + 1", wide_decimal);
+    if (wide_negative_decimal !==
+        128'hffff_ffff_ffff_fffe_ffff_ffff_ffff_ffff)
+      $fatal(1, "%%d of -(2**64 + 1) was %h, expected its two's complement",
+             wide_negative_decimal);
+    if (narrow_decimal !== 8'd44)
+      $fatal(1, "%%d of 300 into a byte was %0d, expected 44", narrow_decimal);
     if (decimal_all_x !== 8'bxxxxxxxx)
       $fatal(1, "%%d of x was %b, expected every bit unknown", decimal_all_x);
     if (decimal_all_z !== 8'bzzzzzzzz)

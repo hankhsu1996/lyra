@@ -1700,18 +1700,10 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .takes_the_location = false};
     case BuiltinFn::kValuePlusargs:
       return {
-          .name = "integral_value_plusargs",
+          .name = "value_plusargs",
           .declaration = RuntimeFunction("ValuePlusargs"),
           .takes_a_type_argument = true,
           .takes_the_runtime_handle = true,
-          .takes_the_location = false,
-          .answer_told = AnswerTold::kAnswerType};
-    case BuiltinFn::kValuePlusargsString:
-      return {
-          .name = "string_value_plusargs",
-          .declaration = RuntimeFunction("ValuePlusargs"),
-          .takes_the_runtime_handle = true,
-          .takes_the_location = false,
           .answer_told = AnswerTold::kAnswerType};
     case BuiltinFn::kRunHostCommand:
       return {

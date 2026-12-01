@@ -658,6 +658,19 @@ cc_test(
 )
 
 cc_test(
+    name = "runtime_plusargs_test",
+    srcs = ["runtime/plusargs_test.cpp"],
+    copts = LYRA_COPTS,
+    deps = [
+        ":written_at",
+        "//:base",
+        "//:runtime",
+        "//:value",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "runtime_file_table_test",
     srcs = ["runtime/file_table_test.cpp"],
     copts = LYRA_COPTS,

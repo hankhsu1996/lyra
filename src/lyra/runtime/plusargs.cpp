@@ -1,7 +1,7 @@
 #include "lyra/runtime/plusargs.hpp"
 
+#include <cctype>
 #include <cstddef>
-#include <cstdint>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -9,80 +9,113 @@
 #include <string_view>
 #include <vector>
 
+#include "lyra/base/overloaded.hpp"
+#include "lyra/base/simulation_error.hpp"
 #include "lyra/runtime/command_line.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/integral_words.hpp"
+#include "lyra/value/real.hpp"
+#include "lyra/value/scan.hpp"
 #include "lyra/value/string.hpp"
 
 namespace lyra::runtime {
 
 namespace {
 
-// LRM 21.6 user_string carries "plusarg_prefix format_spec". The prefix is
-// everything up to the first `%`; the letter after `%` (with an optional
-// leading `0`) is the conversion specifier.
+// LRM 21.6: the user string is "plusarg_string format_string". The plusarg
+// string runs to the first `%` that is not half of a `%%`, which stands for one
+// percent sign as it does in a $display format (LRM 21.2.1); the letter after
+// that `%`, past an optional leading `0`, names the conversion.
 struct ParsedUserString {
-  std::string_view prefix;
-  char format_letter;
+  std::string prefix;
+  std::optional<char> letter;
 };
 
 auto ParseUserString(std::string_view user) -> ParsedUserString {
-  const auto pct = user.find('%');
-  if (pct == std::string_view::npos) {
-    return {.prefix = user, .format_letter = '\0'};
-  }
-  std::size_t letter_pos = pct + 1;
-  if (letter_pos < user.size() && user[letter_pos] == '0') {
-    ++letter_pos;
-  }
-  const char letter = letter_pos < user.size() ? user[letter_pos] : '\0';
-  return {.prefix = user.substr(0, pct), .format_letter = letter};
-}
-
-auto BaseForFormat(char letter) -> std::optional<int> {
-  switch (letter) {
-    case 'd':
-    case 'D':
-      return 10;
-    case 'o':
-    case 'O':
-      return 8;
-    case 'h':
-    case 'H':
-    case 'x':
-    case 'X':
-      return 16;
-    case 'b':
-    case 'B':
-      return 2;
-    default:
-      return std::nullopt;
-  }
-}
-
-auto ConvertIntegralRemainder(std::string_view remainder, int base)
-    -> std::int64_t {
-  // LRM 21.6: an empty remainder stores zero rather than being a parse error.
-  // Illegal characters mid-parse stop the scan and the accumulated value
-  // stands; LRM 21.6's `'bx` outcome for "illegal characters for the specified
-  // conversion" needs the target's shape and is not yet modeled here.
-  std::int64_t value = 0;
-  for (const char c : remainder) {
-    int digit = 0;
-    if (c >= '0' && c <= '9') {
-      digit = c - '0';
-    } else if (c >= 'a' && c <= 'z') {
-      digit = (c - 'a') + 10;
-    } else if (c >= 'A' && c <= 'Z') {
-      digit = (c - 'A') + 10;
-    } else {
-      return value;
+  ParsedUserString parsed;
+  std::size_t at = 0;
+  while (at < user.size()) {
+    if (user[at] != '%') {
+      parsed.prefix.push_back(user[at]);
+      ++at;
+      continue;
     }
-    if (digit >= base) return value;
-    value = (value * base) + digit;
+    if (at + 1 < user.size() && user[at + 1] == '%') {
+      parsed.prefix.push_back('%');
+      at += 2;
+      continue;
+    }
+    std::size_t letter_at = at + 1;
+    if (letter_at < user.size() && user[letter_at] == '0') {
+      ++letter_at;
+    }
+    if (letter_at < user.size()) {
+      parsed.letter = user[letter_at];
+    }
+    return parsed;
   }
-  return value;
+  return parsed;
+}
+
+// A remainder `read` takes to its last character, or the value 'bx where one
+// is illegal for its conversion (LRM 21.6).
+template <typename Read>
+auto ReadWhole(std::string_view remainder, const Read& read)
+    -> value::ScanField {
+  value::StringScanInput input(remainder);
+  std::optional<value::ScanField> field = read(input);
+  if (!field.has_value() || input.Peek() != value::ScanInput::kNoByte) {
+    return value::FilledField(value::FourStateBit::kUnknown);
+  }
+  return *std::move(field);
+}
+
+// The remainder of a matching plusarg read by the conversion `letter` names,
+// in either case, or nothing where no string remains: LRM 21.6 stores a zero
+// or an empty string there whatever the format, which is no field of
+// characters a conversion rejects, and so not 'bx.
+auto ReadRemainder(std::string_view remainder, char letter)
+    -> std::optional<value::ScanField> {
+  const auto read = [&](auto convert) -> std::optional<value::ScanField> {
+    if (remainder.empty()) return std::nullopt;
+    return convert();
+  };
+  const auto number = [&](value::NumberBase base) {
+    return read([&] {
+      return ReadWhole(remainder, [&](value::ScanInput& input) {
+        return value::ReadNumberField(input, base, 0);
+      });
+    });
+  };
+  const auto conversion =
+      static_cast<char>(std::tolower(static_cast<unsigned char>(letter)));
+  switch (conversion) {
+    case 's':
+      return read([&] {
+        return value::ScanField{value::String(std::string(remainder))};
+      });
+    case 'd':
+      return number(value::NumberBase::kDecimal);
+    case 'o':
+      return number(value::NumberBase::kOctal);
+    case 'h':
+    case 'x':
+      return number(value::NumberBase::kHexadecimal);
+    case 'b':
+      return number(value::NumberBase::kBinary);
+    case 'e':
+    case 'f':
+    case 'g':
+      return read([&] {
+        return ReadWhole(remainder, [](value::ScanInput& input) {
+          return value::ReadRealField(input, 0);
+        });
+      });
+    default:
+      throw SimulationError(
+          "'%{}' is not a format '$value$plusargs' converts by", letter);
+  }
 }
 
 }  // namespace
@@ -118,33 +151,58 @@ auto TestPlusargs(RuntimeEffects& runtime, const value::String& user_string)
   return value::Int::FromBool(match.has_value());
 }
 
-auto ValuePlusargsInto(
-    RuntimeEffects& runtime, const value::String& user_string,
-    const value::IntegralView& out) -> value::Int {
-  const auto parsed = ParseUserString(user_string.View());
-  const auto base = BaseForFormat(parsed.format_letter);
-  // %s / %e / %f / %g on an integral target converts nothing.
-  if (!base.has_value()) return value::Int::FromInt(0);
-  const auto match =
-      MatchPlusargPrefix(runtime.CommandLine().Plusargs(), parsed.prefix);
-  if (!match.has_value()) return value::Int::FromInt(0);
-  value::FromInt(out, ConvertIntegralRemainder(*match, *base));
-  return value::Int::FromInt(1);
+auto MatchValuePlusarg(
+    std::span<const std::string> plusargs, std::string_view user_string)
+    -> std::optional<MatchedPlusarg> {
+  const ParsedUserString parsed = ParseUserString(user_string);
+  const auto match = MatchPlusargPrefix(plusargs, parsed.prefix);
+  if (!match.has_value()) return std::nullopt;
+  if (!parsed.letter.has_value()) {
+    throw SimulationError(
+        "the first argument of '$value$plusargs' names no format to convert "
+        "the plusarg by");
+  }
+  return MatchedPlusarg{.converted = ReadRemainder(*match, *parsed.letter)};
 }
 
-auto ValuePlusargs(RuntimeEffects& runtime, const value::String& user_string)
-    -> value::Tuple<value::Int, value::String> {
-  using Completion = value::Tuple<value::Int, value::String>;
-  const auto missed = [] {
-    return Completion{value::Int::FromInt(0), value::String()};
-  };
-  const auto parsed = ParseUserString(user_string.View());
-  const char letter = parsed.format_letter;
-  if (letter != 's' && letter != 'S') return missed();
-  const auto match =
-      MatchPlusargPrefix(runtime.CommandLine().Plusargs(), parsed.prefix);
-  if (!match.has_value()) return missed();
-  return Completion{value::Int::FromInt(1), value::String(std::string(*match))};
+auto MatchValuePlusarg(
+    RuntimeEffects& runtime, const value::String& user_string)
+    -> std::optional<MatchedPlusarg> {
+  return MatchValuePlusarg(
+      runtime.CommandLine().Plusargs(), user_string.View());
+}
+
+auto PlusargFieldAsReal(const value::ScanField& field) -> value::Real {
+  return std::visit(
+      Overloaded{
+          [](const value::WrittenWords& number) {
+            return value::Real::ConvertFromIntegral(number.View());
+          },
+          [](const value::Real& real) { return real; },
+          [](const value::String&) -> value::Real {
+            throw SimulationError(
+                "text read by '$value$plusargs' does not convert to a real "
+                "number");
+          },
+      },
+      field);
+}
+
+auto PlusargFieldAsText(const value::ScanField& field) -> value::String {
+  return std::visit(
+      Overloaded{
+          [](const value::WrittenWords&) -> value::String {
+            throw SimulationError(
+                "a number read by '$value$plusargs' does not convert to text");
+          },
+          [](const value::Real&) -> value::String {
+            throw SimulationError(
+                "a real number read by '$value$plusargs' does not convert to "
+                "text");
+          },
+          [](const value::String& text) { return text; },
+      },
+      field);
 }
 
 }  // namespace lyra::runtime

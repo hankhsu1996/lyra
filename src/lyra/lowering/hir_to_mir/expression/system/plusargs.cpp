@@ -25,7 +25,6 @@
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/support/builtin_fn.hpp"
-#include "lyra/support/library_decl.hpp"
 #include "lyra/support/system_subroutine.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -88,26 +87,27 @@ auto LowerValuePlusargs(
   const mir::ExprId user_id =
       ConvertToType(unit, body, raw_user_id, unit.builtins.string);
 
-  // A plusarg is converted into an integral variable at its type, whose size
-  // decides whether the value is zero-padded or truncated, and into a string
-  // as text, so each has an entry.
+  // A plusarg is converted at the variable's type, which decides how the value
+  // the format names is fitted to it, where the library defines that type. An
+  // unpacked array of bytes takes text, which the store converts as an
+  // assignment does (LRM 5.9).
   const hir::Expr& target_hir = hir_exprs.Get(operands[1]);
   const mir::TypeId target_type = unit_lowerer.TranslateType(target_hir.type);
   const mir::Type& target = unit.types.Get(target_type);
-  mir::Direct callee{.target = support::BuiltinFn::kValuePlusargsString};
-  if (target.IsIntegral()) {
-    callee = mir::Direct{
-        .target = support::BuiltinFn::kValuePlusargs,
-        .type_arguments = {target_type}};
-  } else if (!target.IsDeclaredBy(support::LibraryDecl::kString)) {
+  if (target.IsLibrarySequence()) {
     return diag::Fail(
         target_hir.span, diag::DiagCode::kUnsupportedSubroutineArgument,
-        "a '$value$plusargs' variable other than an integral or string "
-        "variable is not yet supported");
+        "a dynamic array or a queue as the variable of '$value$plusargs' is "
+        "not yet supported");
   }
+  const mir::TypeId converted_type =
+      target.Is<mir::UnpackedArrayType>() ? unit.builtins.string : target_type;
+  mir::Direct callee{
+      .target = support::BuiltinFn::kValuePlusargs,
+      .type_arguments = {converted_type}};
 
   const mir::TypeId payload =
-      CompletionPayloadType(unit, {unit.builtins.int_type, target_type});
+      CompletionPayloadType(unit, {unit.builtins.int_type, converted_type});
   const mir::ExprId runtime_id =
       body.Add(BuildCurrentRuntimeCallExpr(unit_lowerer.Unit()));
   const mir::LocalId completion = steps.Bindings().DeclareAnonymous(payload);
@@ -128,10 +128,14 @@ auto LowerValuePlusargs(
   const WalkFrame stored_frame = step_frame.WithBlock(&stored);
   auto place_or = LowerLvalue(lowerer, target_hir, stored_frame);
   if (!place_or) return std::unexpected(std::move(place_or.error()));
+  mir::Builder stored_body = stored_frame.Builder();
   auto store = AppendStores(
       unit_lowerer, stored_frame, *place_or,
-      ProjectCompletionComponent(
-          stored_frame.Builder(), completion, payload, kConvertedValue,
+      ConvertToType(
+          unit, stored_body,
+          ProjectCompletionComponent(
+              stored_body, completion, payload, kConvertedValue,
+              converted_type),
           target_type));
   if (!store) return std::unexpected(std::move(store.error()));
   body.AppendIfThen(

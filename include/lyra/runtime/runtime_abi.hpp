@@ -1070,15 +1070,12 @@ auto lyra_rt_test_plusargs(void* runtime, const void* user_string, void* out)
 
 // The value a plusarg carries, converted as the user string's format specifier
 // asks (LRM 21.6). It completes with whether one matched and the converted
-// value at the destination's type, which `answer_type` states and which decides
-// how a match is fitted; the caller stores the value only where one matched.
-// An integral destination and a string each have an entry.
-auto lyra_rt_integral_value_plusargs(
-    void* runtime, const void* user_string, const void* answer_type, void* out)
-    -> void*;
-auto lyra_rt_string_value_plusargs(
-    void* runtime, const void* user_string, const void* answer_type, void* out)
-    -> void*;
+// value at the type `answer_type` states, which decides how a match is fitted;
+// the caller stores the value only where one matched. A pair of format and type
+// the language gives no conversion is refused at `location`.
+auto lyra_rt_value_plusargs(
+    void* runtime, const void* user_string, const void* location,
+    const void* answer_type, void* out) -> void*;
 
 // Draws from the calling process's generator (LRM 18.13.1 -- 18.13.2). The
 // generator is the running process's, read from the runtime, so none crosses

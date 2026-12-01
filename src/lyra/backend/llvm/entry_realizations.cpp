@@ -1167,7 +1167,6 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kFileFlushAll:
     case support::BuiltinFn::kTestPlusargs:
     case support::BuiltinFn::kValuePlusargs:
-    case support::BuiltinFn::kValuePlusargsString:
     case support::BuiltinFn::kDumpFile:
     case support::BuiltinFn::kDumpVarsLevels:
     case support::BuiltinFn::kDumpVarsOf:
