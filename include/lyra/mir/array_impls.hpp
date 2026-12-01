@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <span>
 
+#include "lyra/base/concatenated.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/language_trait.hpp"
 
@@ -16,81 +17,112 @@ namespace lyra::mir {
 // those -- and a language trait what a construct asks of an array handed to it
 // as an operand. A method the library's traits require of a type is an item of
 // that trait, never one of these.
-//
-// A fixed-size array's methods (LRM 7.4): a run of its elements read and
-// written, a window of them as bits and the array with it replaced, its
-// elements reversed and put in an order (LRM 7.4.6, 7.12, 11.4.14.4), and the
-// array taking another's elements (LRM 7.6).
-inline constexpr std::array kFixedArrayMethods{
-    support::BuiltinFn::kElementSlice,
-    support::BuiltinFn::kAssignElementSlice,
-    support::BuiltinFn::kWindowToBitVec,
-    support::BuiltinFn::kWithWindow,
-    support::BuiltinFn::kReverse,
-    support::BuiltinFn::kApplyOrder,
-    support::BuiltinFn::kUnpackedArrayFromArray,
+
+// The LRM 7.12 methods every kind of unpacked array has: the reductions
+// (LRM 7.12.3), the locators (LRM 7.12.1) and `map` (LRM 7.12.5), each without
+// a `with` clause where the language allows one to be left out and with one,
+// the form with one taken at the type of the clause's closure.
+inline constexpr std::array kArrayMethodsOfEveryKind{
+    support::BuiltinFn::kSum,         support::BuiltinFn::kProduct,
+    support::BuiltinFn::kAnd,         support::BuiltinFn::kOr,
+    support::BuiltinFn::kXor,         support::BuiltinFn::kSumWith,
+    support::BuiltinFn::kProductWith, support::BuiltinFn::kAndWith,
+    support::BuiltinFn::kOrWith,      support::BuiltinFn::kXorWith,
+    support::BuiltinFn::kFind,        support::BuiltinFn::kFindIndex,
+    support::BuiltinFn::kFindFirst,   support::BuiltinFn::kFindFirstIndex,
+    support::BuiltinFn::kFindLast,    support::BuiltinFn::kFindLastIndex,
+    support::BuiltinFn::kMin,         support::BuiltinFn::kMax,
+    support::BuiltinFn::kMinWith,     support::BuiltinFn::kMaxWith,
+    support::BuiltinFn::kUnique,      support::BuiltinFn::kUniqueIndex,
+    support::BuiltinFn::kUniqueWith,  support::BuiltinFn::kUniqueIndexWith,
+    support::BuiltinFn::kMap,
 };
+
+// The LRM 7.12.2 orderings every kind but an associative array has: its
+// elements reversed, sorted and reverse sorted with and without a `with`
+// clause, and put in the order a sort built.
+inline constexpr std::array kOrderingMethods{
+    support::BuiltinFn::kReverse,   support::BuiltinFn::kSort,
+    support::BuiltinFn::kRsort,     support::BuiltinFn::kSortWith,
+    support::BuiltinFn::kRsortWith, support::BuiltinFn::kApplyOrder,
+};
+
+// A fixed-size array's methods (LRM 7.4): a run of its elements read and
+// written, a window of them as bits and the array with it replaced (LRM
+// 7.4.6, 11.4.14.4), and the array taking another's elements (LRM 7.6), then
+// its orderings and the methods of every kind.
+inline constexpr auto kFixedArrayMethods = Concatenated(
+    std::array{
+        support::BuiltinFn::kElementSlice,
+        support::BuiltinFn::kAssignElementSlice,
+        support::BuiltinFn::kWindowToBitVec,
+        support::BuiltinFn::kWithWindow,
+        support::BuiltinFn::kUnpackedArrayFromArray,
+    },
+    kOrderingMethods, kArrayMethodsOfEveryKind);
 
 // A dynamic array's (LRM 7.5).
-inline constexpr std::array kDynamicArrayMethods{
-    support::BuiltinFn::kDynamicArrayNew,
-    support::BuiltinFn::kDynamicArrayNewCopy,
-    support::BuiltinFn::kElement,
-    support::BuiltinFn::kElementMut,
-    support::BuiltinFn::kDelete,
-    support::BuiltinFn::kSize,
-    support::BuiltinFn::kDynamicArrayFromArray,
-    support::BuiltinFn::kElementSlice,
-    support::BuiltinFn::kAssignElementSlice,
-    support::BuiltinFn::kWindowToBitVec,
-    support::BuiltinFn::kWithWindow,
-    support::BuiltinFn::kReverse,
-    support::BuiltinFn::kApplyOrder,
-    support::BuiltinFn::kSortOrder,
-};
+inline constexpr auto kDynamicArrayMethods = Concatenated(
+    std::array{
+        support::BuiltinFn::kDynamicArrayNew,
+        support::BuiltinFn::kDynamicArrayNewCopy,
+        support::BuiltinFn::kElement,
+        support::BuiltinFn::kElementMut,
+        support::BuiltinFn::kDelete,
+        support::BuiltinFn::kSize,
+        support::BuiltinFn::kDynamicArrayFromArray,
+        support::BuiltinFn::kElementSlice,
+        support::BuiltinFn::kAssignElementSlice,
+        support::BuiltinFn::kWindowToBitVec,
+        support::BuiltinFn::kWithWindow,
+    },
+    kOrderingMethods, kArrayMethodsOfEveryKind);
 
 // A queue's (LRM 7.10).
-inline constexpr std::array kQueueMethods{
-    support::BuiltinFn::kSize,
-    support::BuiltinFn::kElement,
-    support::BuiltinFn::kQueueElementMut,
-    support::BuiltinFn::kDelete,
-    support::BuiltinFn::kDeleteIndex,
-    support::BuiltinFn::kInsert,
-    support::BuiltinFn::kPushBack,
-    support::BuiltinFn::kPushFront,
-    support::BuiltinFn::kPopBack,
-    support::BuiltinFn::kPopFront,
-    support::BuiltinFn::kQueueSlice,
-    support::BuiltinFn::kAssignQueueSlice,
-    support::BuiltinFn::kQueueAllocate,
-    support::BuiltinFn::kQueueHoldToBound,
-    support::BuiltinFn::kQueueFromArray,
-    support::BuiltinFn::kWindowToBitVec,
-    support::BuiltinFn::kWithWindow,
-    support::BuiltinFn::kReverse,
-    support::BuiltinFn::kApplyOrder,
-};
+inline constexpr auto kQueueMethods = Concatenated(
+    std::array{
+        support::BuiltinFn::kSize,
+        support::BuiltinFn::kElement,
+        support::BuiltinFn::kQueueElementMut,
+        support::BuiltinFn::kDelete,
+        support::BuiltinFn::kDeleteIndex,
+        support::BuiltinFn::kInsert,
+        support::BuiltinFn::kPushBack,
+        support::BuiltinFn::kPushFront,
+        support::BuiltinFn::kPopBack,
+        support::BuiltinFn::kPopFront,
+        support::BuiltinFn::kQueueSlice,
+        support::BuiltinFn::kAssignQueueSlice,
+        support::BuiltinFn::kQueueAllocate,
+        support::BuiltinFn::kQueueHoldToBound,
+        support::BuiltinFn::kQueueFromArray,
+        support::BuiltinFn::kWindowToBitVec,
+        support::BuiltinFn::kWithWindow,
+    },
+    kOrderingMethods, kArrayMethodsOfEveryKind);
 
 // An associative array's (LRM 7.8, 7.9): an element an index names, to read
 // it and to write it, how many entries it holds, whether an index names one,
 // removing one or every entry, where the first, last, next and previous index
 // lies (LRM 7.9.4 -- 7.9.7), and the value an absent index reads, as a
-// `default:` clause gives it (LRM 7.9.11).
-inline constexpr std::array kAssociativeArrayMethods{
-    support::BuiltinFn::kSize,
-    support::BuiltinFn::kExists,
-    support::BuiltinFn::kAssocElement,
-    support::BuiltinFn::kAssocElementMut,
-    support::BuiltinFn::kDelete,
-    support::BuiltinFn::kAssocDeleteIndex,
-    support::BuiltinFn::kAssocFirst,
-    support::BuiltinFn::kAssocLast,
-    support::BuiltinFn::kAssocNext,
-    support::BuiltinFn::kAssocPrev,
-    support::BuiltinFn::kAssocStatedDefault,
-    support::BuiltinFn::kAssocSetStatedDefault,
-};
+// `default:` clause gives it (LRM 7.9.11), then the methods of every kind; it
+// has no ordering (LRM 7.12.2).
+inline constexpr auto kAssociativeArrayMethods = Concatenated(
+    std::array{
+        support::BuiltinFn::kSize,
+        support::BuiltinFn::kExists,
+        support::BuiltinFn::kAssocElement,
+        support::BuiltinFn::kAssocElementMut,
+        support::BuiltinFn::kDelete,
+        support::BuiltinFn::kAssocDeleteIndex,
+        support::BuiltinFn::kAssocFirst,
+        support::BuiltinFn::kAssocLast,
+        support::BuiltinFn::kAssocNext,
+        support::BuiltinFn::kAssocPrev,
+        support::BuiltinFn::kAssocStatedDefault,
+        support::BuiltinFn::kAssocSetStatedDefault,
+    },
+    kArrayMethodsOfEveryKind);
 
 // The language traits an array whose elements a position names implements:
 // it is a memory a memory task loads and dumps (LRM 21.4, 21.5), an actual a

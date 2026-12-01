@@ -96,8 +96,7 @@ auto BuildMatchAnywhereIn(
       steps.Frame(),
       ConvertToType(unit, body, mir::BuildBit1Literal(unit, body, false), bit));
   auto walked = BuildEntryLoopStmt(
-      unit_lowerer.Unit(), steps.Frame(), array, WalkOrder::kFromFirst,
-      std::nullopt,
+      unit_lowerer.Unit(), steps.Frame(), array, std::nullopt,
       [&](const WalkFrame& at,
           const VisitedEntry& entry) -> diag::Result<void> {
         mir::Builder b = at.Builder();

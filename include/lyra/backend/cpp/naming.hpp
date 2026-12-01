@@ -873,6 +873,23 @@ inline void WriteOne(TargetText& out, const RecordQualifiedName& ref) {
   return MintedCppName("closure", id.value);
 }
 
+// A closure's type as every text names it, `::Unit::sv_closure_<n>`: a
+// function the unit's types are given is declared outside every namespace, and
+// one taken at a closure names the closure's type there.
+struct ClosureQualifiedName {
+  std::string_view unit_name;
+  mir::ClosureId id;
+};
+
+[[nodiscard]] inline auto CppClosureQualifiedName(
+    std::string_view unit_name, mir::ClosureId id) -> ClosureQualifiedName {
+  return ClosureQualifiedName{.unit_name = unit_name, .id = id};
+}
+
+inline void WriteOne(TargetText& out, const ClosureQualifiedName& ref) {
+  Write(out, CppUnitScope(ref.unit_name), "::", CppClosureName(ref.id));
+}
+
 // The name of a closure capture, `sv_capture_<n>`. A capture is a member of
 // the closure's type, reached from its body through the closure itself, and
 // the body's parameters and locals carry source names, so it gets a name no

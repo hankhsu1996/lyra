@@ -57,8 +57,8 @@ auto QueueOf(const TypePool& types, TypeId element, support::QueueBound bound)
 auto AssociativeArrayOf(const TypePool& types, TypeId index, TypeId element)
     -> TypeId;
 
-// `container`, a container the library declares, holding elements of
-// `element`: everything else it is named with -- a queue's bound, an
+// `container`, an array of any kind, holding elements of `element`: everything
+// else it is named with -- a fixed-size array's count, a queue's bound, an
 // associative array's index type -- kept.
 auto WithElementType(const TypePool& types, TypeId container, TypeId element)
     -> TypeId;

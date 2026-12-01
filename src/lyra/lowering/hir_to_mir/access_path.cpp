@@ -318,6 +318,24 @@ auto StepTakenFor(const DescentStep& step, StepUse use) -> StepTaken {
       step.to);
 }
 
+// Whether a reference a call binds may take `step`, one of the steps to
+// storage (LRM 13.5.2): an element, an entry and a component may be passed by
+// reference, and a tagged union's member is not among what may.
+auto LentByAReference(const DescentStep& step) -> bool {
+  return std::visit(
+      Overloaded{
+          [](const StepToElement&) { return true; },
+          [](const StepToAssocElement&) { return true; },
+          [](const StepToComponent&) { return true; },
+          [](const StepToTaggedMember&) { return false; },
+          [](const StepToUnionMember&) { return false; },
+          [](const StepToBits&) { return false; },
+          [](const StepToWindow&) { return false; },
+          [](const StepToQueueWindow&) { return false; },
+          [](const StepToCharacter&) { return false; }},
+      step.to);
+}
+
 // How many of `path`'s steps a write takes within itself: where the owner is
 // a capability wrapper, or a part a write already open designates, the write
 // designates each storage the steps to storage reach, each one place it can
@@ -1561,6 +1579,16 @@ auto NamedIn(
 
 auto ReachesUnionMember(const AccessPath& path) -> bool {
   return FirstStepWithinIs<StepToUnionMember>(path);
+}
+
+auto LendableSteps(const AccessPath& path) -> std::size_t {
+  const std::span<const DescentStep> storage = path.descent.ToStorage();
+  return static_cast<std::size_t>(
+      std::ranges::find_if_not(storage, LentByAReference) - storage.begin());
+}
+
+auto ChangedInPlace(const AccessPath& path) -> bool {
+  return path.descent.WithinValue().empty();
 }
 
 auto ReadThenWrite(

@@ -17,7 +17,8 @@
 // evaluated (LRM 7.12), so a wait whose own expression introduces one -- an
 // event control or a level wait -- is woken by the array it ranges over, and a
 // sampled value function over such an expression samples the array (LRM
-// 16.5.1).
+// 16.5.1). Such a wait is woken by a variable its `with` clause reads as much as
+// by the array, one a function the clause calls reads included.
 module Top;
   int a;
   int arr[3];
@@ -29,6 +30,12 @@ module Top;
   int nested_out;
   time event_woke = 0;
   time level_woke = 0;
+  time clause_woke = 0;
+  int factor = 1;
+
+  function automatic int scaled(int v);
+    return v * factor;
+  endfunction
   bit clk;
   int changed_ticks;
   int qualified_wakes;
@@ -79,6 +86,7 @@ module Top;
     fork
       begin @(arr.sum() with (item)); event_woke = $time; end
       begin wait ((arr.sum() with (item)) == 6); level_woke = $time; end
+      begin wait ((arr.sum() with (scaled(item))) == 60); clause_woke = $time; end
     join_none
   end
 
@@ -88,6 +96,7 @@ module Top;
     a = 2;
     #1;
     outer.inner.s = 5;
+    factor = 10;
   end
 
   final begin
@@ -111,6 +120,9 @@ module Top;
     if (level_woke !== 1)
       $fatal(1, "a level wait over an iterator ended at %0t, expected 1",
              level_woke);
+    if (clause_woke !== 2)
+      $fatal(1, "a level wait over a clause calling a reader ended at %0t, expected 2",
+             clause_woke);
     if (changed_ticks !== 1)
       $fatal(1, "$changed over an iterator held on %0d ticks, expected 1",
              changed_ticks);

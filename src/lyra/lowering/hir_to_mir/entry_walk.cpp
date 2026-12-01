@@ -24,26 +24,17 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-namespace {
-
-// The local holding the index of the entry being visited: one the visit reads
-// by `origin` where it is given, and one only the loop reads otherwise.
-auto IndexLocal(
-    const WalkFrame& frame, std::optional<BindingOriginId> origin,
-    mir::TypeId type) -> mir::LocalId {
-  return origin.has_value() ? frame.bindings->Declare(*origin, type)
-                            : frame.bindings->DeclareAnonymous(type);
+auto RenumbersPositions(const std::optional<hir::UnpackedRange>& declared)
+    -> bool {
+  return declared.has_value() &&
+         (declared->left != 0 || declared->left > declared->right);
 }
 
-// The index of the entry at `position` in an array numbered by `declared`:
-// the one its declaration gives it for a fixed-size array, which numbers its
-// entries from its left bound (LRM 7.4.5, 7.12.4), and the position itself for
-// one sized while the program runs, which numbers them from 0 (LRM 7.5, 7.10).
 auto IndexAtPosition(
     const mir::CompilationUnit& unit, mir::Builder block,
     const std::optional<hir::UnpackedRange>& declared, mir::ExprId position)
     -> mir::ExprId {
-  if (!declared.has_value()) {
+  if (!RenumbersPositions(declared)) {
     return position;
   }
   return block.Add(
@@ -55,11 +46,21 @@ auto IndexAtPosition(
           unit.builtins.int_type));
 }
 
-// The loop over an array that numbers its elements: a count of positions, run
-// from the first or from the last.
+namespace {
+
+// The local holding the index of the entry being visited: one the visit reads
+// by `origin` where it is given, and one only the loop reads otherwise.
+auto IndexLocal(
+    const WalkFrame& frame, std::optional<BindingOriginId> origin,
+    mir::TypeId type) -> mir::LocalId {
+  return origin.has_value() ? frame.bindings->Declare(*origin, type)
+                            : frame.bindings->DeclareAnonymous(type);
+}
+
+// The loop over an array that numbers its elements: a count of positions.
 auto BuildPositionLoopStmt(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
-    const WalkedArray& array, mir::TypeId element_type, WalkOrder order,
+    const WalkedArray& array, mir::TypeId element_type,
     std::optional<BindingOriginId> index_origin, const EntryVisit& visit)
     -> diag::Result<mir::Stmt> {
   mir::Builder block = frame.Builder();
@@ -91,8 +92,8 @@ auto BuildPositionLoopStmt(
   if (!ran) return std::unexpected(std::move(ran.error()));
 
   const mir::BlockId body_scope = block.AddScope(std::move(body));
-  return BuildPositionWalkStmt(
-      unit, frame, block, count, position, order, body_scope, walk.Label());
+  return BuildCountingLoopStmt(
+      unit, frame, block, count, position, body_scope, walk.Label());
 }
 
 // The loop over an associative array of `element` indexed by `key_type`, by
@@ -100,8 +101,8 @@ auto BuildPositionLoopStmt(
 auto BuildKeyedLoopStmt(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
     const WalkedArray& array, mir::TypeId key_type, mir::TypeId element,
-    WalkOrder order, std::optional<BindingOriginId> index_origin,
-    const EntryVisit& visit) -> diag::Result<mir::Stmt> {
+    std::optional<BindingOriginId> index_origin, const EntryVisit& visit)
+    -> diag::Result<mir::Stmt> {
   mir::Builder block = frame.Builder();
 
   const mir::LocalId key = IndexLocal(frame, index_origin, key_type);
@@ -136,8 +137,7 @@ auto BuildKeyedLoopStmt(
         .owner = in.Builder().LocalPlace(key, key_type), .descent = {}};
   };
   return BuildKeyLoopStmt(
-      unit, frame, array_value, key_place, key_type, order, body_scope,
-      walk.Label());
+      unit, frame, array_value, key_place, key_type, body_scope, walk.Label());
 }
 
 }  // namespace
@@ -208,9 +208,8 @@ auto EntryCount(
 
 auto BuildEntryLoopStmt(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
-    const WalkedArray& array, WalkOrder order,
-    std::optional<BindingOriginId> index_origin, const EntryVisit& visit)
-    -> diag::Result<mir::Stmt> {
+    const WalkedArray& array, std::optional<BindingOriginId> index_origin,
+    const EntryVisit& visit) -> diag::Result<mir::Stmt> {
   const mir::Type& type = unit.types.Get(array.type);
   const std::optional<mir::TypeId> element = type.ContainerElementType();
   if (!element.has_value()) {
@@ -220,10 +219,10 @@ auto BuildEntryLoopStmt(
   }
   if (const std::optional<mir::TypeId> key_type = type.IndexType()) {
     return BuildKeyedLoopStmt(
-        unit, frame, array, *key_type, *element, order, index_origin, visit);
+        unit, frame, array, *key_type, *element, index_origin, visit);
   }
   return BuildPositionLoopStmt(
-      unit, frame, array, *element, order, index_origin, visit);
+      unit, frame, array, *element, index_origin, visit);
 }
 
 }  // namespace lyra::lowering::hir_to_mir

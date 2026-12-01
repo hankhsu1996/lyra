@@ -386,6 +386,11 @@ class FunctionLowerer {
   // declares the entry to a call site that writes it out.
   auto LowerCallOperands(const mir::Block& block, const mir::CallExpr& call)
       -> diag::Result<std::vector<lir::Operand>>;
+  // Whether the body `callee` names takes the object a call enters it on by
+  // the object's address, which its receiver binding being a borrowed pointer
+  // says; one owning what it points at takes the object over instead.
+  [[nodiscard]] auto TakesItsReceiverByAddress(const mir::Callee& callee) const
+      -> bool;
   auto LowerPlace(const mir::Block& block, mir::ExprId id)
       -> diag::Result<lir::Place>;
   // The storage a reference names, or why the referent has none. Whether a

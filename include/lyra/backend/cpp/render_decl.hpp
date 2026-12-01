@@ -92,6 +92,15 @@ struct UnitClasses {
 auto RenderUnitClasses(
     const mir::CompilationUnit& unit, UnitRenderReport& report) -> UnitClasses;
 
+// The unit's closures: each type declared ahead of the functions the unit's
+// types are given, which a function taken at a closure names; each type
+// defined; and each body.
+struct UnitClosures {
+  TargetText forwards;
+  TargetText declarations;
+  TargetText definitions;
+};
+
 // Every closure of the unit as a type of its own: its captures as members and
 // its one body. A body that borrows its closure, as Rust's `Fn` and `FnMut`
 // take `&self` and `&mut self`, is the call operator, run against the closure
@@ -101,11 +110,6 @@ auto RenderUnitClasses(
 // closure it reads its captures through. The types are declared ahead of every
 // body that builds one, and the bodies after every class, since a body may use
 // any of them.
-struct UnitClosures {
-  TargetText declarations;
-  TargetText definitions;
-};
-
 auto RenderUnitClosures(
     const mir::CompilationUnit& unit, UnitRenderReport& report) -> UnitClosures;
 

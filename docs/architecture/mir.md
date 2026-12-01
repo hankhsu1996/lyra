@@ -351,28 +351,28 @@ what the construct means.
   arguments. The arguments are then exactly the operands the source wrote, plus what the entry's
   declaration says it takes beyond them.
 - What a runtime effect is: an ordinary direct call of a runtime library entry. The entries are one
-  closed set every layer names alike, the receiver's type supplying the type-side context, so one of
-  LRM 7.12's array methods is one entry whichever container it is called on. Every property of an
-  entry -- what the library calls it and how a call reaches it, whether it acts on an object and as
-  which class, whether it updates that object, what it answers and what it is told of the type it
-  answers at, how it reads each operand, whether it takes the run's handle, the report of what the
-  evaluation reached, or where it was called, whether it returns and whether it can be unwound out
-  of, whether it answers a wait -- is one row of the entry's declaration, so a consumer reads the
-  property it needs and none lists the entries that have it. The run's handle is an ordinary
-  operand, the answer of a call of the library's entry for the running run, since the run is reached
-  ambiently and never through a receiver or a parameter of the body
-  ([runtime_model.md](runtime_model.md)). An effect whose source form omits an optional argument is
-  handed that argument's default by the lowering, so the argument list is always complete, and a
-  form that differs by more than a default is an entry of its own; an entry answering through
-  destinations the call names completes with the values it settled, and the call site writes each
-  where the source named it. A construction states which of four things it is, and no consumer
-  recovers that from the result type, the operand count or an operand's type: a value that is its
-  own parts is the value-build primitive; an operation a library performs -- sizing a container at
-  run time (`new[N]` and `new[N](src)` are two entries, LRM 7.5.1), reshaping a value into another
-  representation -- names its entry; a value re-typed with its bits unchanged is a cast; and a
-  library type's one way of coming into existence, a container built from an element list among
-  them, is a construction. An operation the front end answers outright -- LRM 7.12.4's `item.index`,
-  LRM 6.19.5's `first` -- is no entry, since no layer could hold a call of it.
+  closed set every layer names alike, the receiver's type supplying the type-side context, so each
+  form of one of LRM 7.12's array methods, with a `with` clause and without, is one entry whichever
+  container it is called on. Every property of an entry -- what the library calls it and how a call
+  reaches it, whether it acts on an object and as which class, whether it updates that object, what
+  it answers and what it is told of the type it answers at, how it reads each operand, whether it
+  takes the run's handle, the report of what the evaluation reached, or where it was called, whether
+  it returns and whether it can be unwound out of, whether it answers a wait -- is one row of the
+  entry's declaration, so a consumer reads the property it needs and none lists the entries that
+  have it. The run's handle is an ordinary operand, the answer of a call of the library's entry for
+  the running run, since the run is reached ambiently and never through a receiver or a parameter of
+  the body ([runtime_model.md](runtime_model.md)). An effect whose source form omits an optional
+  argument is handed that argument's default by the lowering, so the argument list is always
+  complete, and a form that differs by more than a default is an entry of its own; an entry
+  answering through destinations the call names completes with the values it settled, and the call
+  site writes each where the source named it. A construction states which of four things it is, and
+  no consumer recovers that from the result type, the operand count or an operand's type: a value
+  that is its own parts is the value-build primitive; an operation a library performs -- sizing a
+  container at run time (`new[N]` and `new[N](src)` are two entries, LRM 7.5.1), reshaping a value
+  into another representation -- names its entry; a value re-typed with its bits unchanged is a
+  cast; and a library type's one way of coming into existence, a container built from an element
+  list among them, is a construction. An operation the front end answers outright -- LRM 7.12.4's
+  `item.index`, LRM 6.19.5's `first` -- is no entry, since no layer could hold a call of it.
 - Action shapes for constructs that bind behavior to schedule events (always blocks, continuous
   assignments, deferred assertions, concurrent assertions). A value-change wait, a trigger, a
   sampled read and a takeover are calls on runtime types, never nodes

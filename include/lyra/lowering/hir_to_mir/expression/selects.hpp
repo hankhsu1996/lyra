@@ -258,21 +258,34 @@ auto EvaluateSelectedBase(
 
 // The object a method changes (LRM 6.16, 7.5.3, 7.9, 7.10.2, 7.12.2): the place
 // the change lands in, and the place it is written back to once the method has
-// run, where there is one. A method is called on whatever an expression yields
-// (LRM 7.12, Syntax 7-5): where the object names storage the change lands
-// there, and where it is a value -- what a call returns, a cast, a part of
-// either -- in a temporary holding it, which nothing reads afterwards. An
-// object in a member of an untagged union, which is a view of the union's
-// storage, is changed in a copy read out of it and then written back, since the
-// method reads what it changes (LRM 7.3).
+// run, where there is one.
 struct ChangedObject {
   AccessPath changed;
   std::optional<AccessPath> written_back;
 };
+
+// Where the object a method changes lies. A method is called on whatever an
+// expression yields (LRM 7.12, Syntax 7-5): where the object names storage it
+// lies there, and where it is a value -- what a call returns, a cast, a part
+// of either -- in a temporary holding it, which nothing reads afterwards.
 template <ExprLowerer Lowerer>
-auto LowerChangedObject(
+auto LowerChangedPath(
     Lowerer& lowerer, const WalkFrame& frame, const hir::Expr& object)
-    -> diag::Result<ChangedObject>;
+    -> diag::Result<AccessPath>;
+
+// The object a method changes that lies at `object`: changed where it lies,
+// and where that is a view of storage -- a member of an untagged union, a run
+// of elements (LRM 7.3, 7.4.6) -- in a copy read out of it and written back
+// there once the method has run, since the method reads what it changes.
+[[nodiscard]] auto ChangedAt(
+    const mir::CompilationUnit& unit, const WalkFrame& frame, AccessPath object)
+    -> ChangedObject;
+
+// The object a method changes that lies at `object`, changed in a copy read
+// out of it and written back there once the method has run.
+[[nodiscard]] auto CopiedChangedObject(
+    const mir::CompilationUnit& unit, const WalkFrame& frame, AccessPath object)
+    -> ChangedObject;
 
 // The storage of `member` of the object `object` points at, as a place a wait
 // is told of where one is under way: `object` is whichever instance a virtual

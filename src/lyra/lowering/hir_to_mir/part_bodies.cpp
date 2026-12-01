@@ -526,7 +526,7 @@ auto PartBodyBuilder::Read() -> mir::CallableCode {
           mir::Block listed;
           const WalkFrame listing = at.WithBlock(&listed);
           auto keys = BuildEntryLoopStmt(
-              unit, listing, array, WalkOrder::kFromFirst, std::nullopt,
+              unit, listing, array, std::nullopt,
               [&](const WalkFrame& entry_at,
                   const VisitedEntry& entry) -> diag::Result<void> {
                 mir::Builder visiting = entry_at.Builder();

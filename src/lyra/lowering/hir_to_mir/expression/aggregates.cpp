@@ -121,7 +121,7 @@ auto BuildUnpackedConcatSteps(
     const WalkedArray array = WalkedArrayOf(
         owner.Unit(), steps.Frame(), value, DeclaredRangeOf(owner, part.type));
     auto walked = BuildEntryLoopStmt(
-        owner.Unit(), steps.Frame(), array, WalkOrder::kFromFirst, std::nullopt,
+        owner.Unit(), steps.Frame(), array, std::nullopt,
         [&](const WalkFrame& at,
             const VisitedEntry& entry) -> diag::Result<void> {
           AppendPushBack(

@@ -507,10 +507,20 @@ struct SettledPath {
 
 // Whether `path` reaches its part through a member of an untagged union, which
 // is a view of the union's storage rather than storage of its own (LRM 7.3):
-// the part is read as a value, and changed only by a write of the storage's
-// positions, so an operation changing it in place changes a value read out of
-// it, which is then written back.
+// a write below it lands on the storage's positions, found by arithmetic on
+// the operands of the steps after the member.
 [[nodiscard]] auto ReachesUnionMember(const AccessPath& path) -> bool;
+
+// How many of `path`'s steps, from its owner, a reference a call binds may
+// take: its steps to storage before the first into a member of a tagged union,
+// which LRM 13.5.2 does not list among what may be passed by reference.
+[[nodiscard]] auto LendableSteps(const AccessPath& path) -> std::size_t;
+
+// Whether an operation may change the part `path` names where it lies: it
+// takes no step within the value its storage holds -- a window of elements, a
+// member of an untagged union -- each a view a write of positions changes
+// (LRM 7.3, 7.4.6).
+[[nodiscard]] auto ChangedInPlace(const AccessPath& path) -> bool;
 
 // The storage of the untagged union `receiver` is, or names: the one component
 // of the union (LRM 7.3).

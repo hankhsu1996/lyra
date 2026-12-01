@@ -8,6 +8,7 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/lowering/hir_to_mir/array_method_bodies.hpp"
 #include "lyra/lowering/hir_to_mir/bitstream.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/condition.hpp"
@@ -29,7 +30,6 @@
 #include "lyra/mir/type_interface.hpp"
 #include "lyra/mir/value_parts.hpp"
 #include "lyra/support/builtin_fn.hpp"
-#include "lyra/support/language_trait.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/value_operation.hpp"
 #include "lyra/support/value_step.hpp"
@@ -71,20 +71,21 @@ auto IndexKindOf(const mir::CompilationUnit& unit, mir::TypeId index)
 // whose order the language fixes, their order. Where an index names an entry
 // is found by the core for such an index, and by these bodies, comparing each
 // entry's index by the index type's equality, for any other (LRM 7.8.5).
-class AssociativeBodies : public OperationBodies {
+class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
   friend class OperationBodies;
+  friend class ArrayMethodBodies<AssociativeBodies>;
+  friend struct AssociativeOperationBodies;
 
  public:
   AssociativeBodies(
       const mir::CompilationUnit& unit, mir::TypeId array, mir::TypeId element,
       mir::TypeId index)
-      : OperationBodies(
+      : ArrayMethodBodies(
             unit, array, {element},
             [array](support::ValueOperation answers) -> mir::DirectTarget {
               return mir::TypeOperationTarget{
                   .type = array, .answers = answers};
             }),
-        element_(element),
         index_(index),
         kind_(IndexKindOf(unit, index)) {
   }
@@ -173,7 +174,7 @@ class AssociativeBodies : public OperationBodies {
               NoBoundFreeBody();
             },
             [&](support::BuiltinFn fn) -> mir::CallableCode {
-              return OperationNamed(fn);
+              return OperationBodyOf(fn).build(*this, source);
             }},
         source.answers);
   }
@@ -182,30 +183,15 @@ class AssociativeBodies : public OperationBodies {
   // implements, and how its body is built.
   struct OperationBody {
     support::BuiltinFn name;
-    mir::CallableCode (*build)(AssociativeBodies& bodies);
+    mir::CallableCode (*build)(
+        AssociativeBodies& bodies, const mir::TypeOperationSource& source);
   };
-  // The array's own methods' rows, its language traits' rows, and the two
-  // together, which name exactly the operations MIR declares the array is
-  // called by.
-  static const std::array<OperationBody, mir::kAssociativeArrayMethods.size()>
-      kMethodBodies;
-  static const std::array<
-      OperationBody, support::kMemoryWordsRequirements.size()>
-      kLanguageTraitBodies;
-  static const std::array<
-      OperationBody, mir::kAssociativeArrayOperations.size()>
-      kOperationBodies;
 
  private:
-  // The body of the operation `fn` the array is called by (LRM 7.9).
-  auto OperationNamed(support::BuiltinFn fn) -> mir::CallableCode {
-    for (const OperationBody& row : kOperationBodies) {
-      if (row.name == fn) {
-        return row.build(*this);
-      }
-    }
-    NoBodyBuilt();
-  }
+  // The row of this kind's table building the operation `name`, which this
+  // kind's interface declares.
+  [[nodiscard]] auto OperationBodyOf(support::BuiltinFn name) const
+      -> const OperationBody&;
 
   auto Step(support::ValueStep step) -> mir::CallableCode {
     switch (step) {
@@ -241,7 +227,7 @@ class AssociativeBodies : public OperationBodies {
   }
   [[nodiscard]] auto ElementPointer(mir::Mutability mutability) const
       -> mir::TypeId {
-    return mir::BorrowedPointerTo(Unit().types, element_, mutability);
+    return mir::BorrowedPointerTo(Unit().types, ElementType(), mutability);
   }
   [[nodiscard]] auto IndexPointer(mir::Mutability mutability) const
       -> mir::TypeId {
@@ -280,7 +266,7 @@ class AssociativeBodies : public OperationBodies {
       -> mir::ExprId {
     return block.Deref(
         Unit().types, CastTo(block, entry, ElementPointer(mutability)),
-        element_);
+        ElementType());
   }
   auto IndexOf(mir::Builder block, mir::ExprId array, mir::ExprId entry)
       -> mir::ExprId {
@@ -409,6 +395,120 @@ class AssociativeBodies : public OperationBodies {
             .scope = scope});
   }
 
+  // How an LRM 7.12 method's body walks this array's entries: by index, in
+  // the array's order from either end, until `until`, where there is one, is
+  // raised or as many entries are visited as the array held when the walk
+  // began, the next index asked of the one held, so nothing reached through an
+  // entry outlives a call of the clause, and entries a clause adds do not
+  // lengthen the walk.
+  template <typename Each>
+  void WalkEntries(
+      mir::CallableCode& code, mir::Builder block, mir::LocalId array,
+      WalkFrom from, std::optional<mir::LocalId> until, Each each) {
+    const mir::TypeId pointer = IndexPointer(mir::Mutability::kReadOnly);
+    const auto [edge, step] = [&] {
+      switch (from) {
+        case WalkFrom::kFirst:
+          return std::pair{
+              support::BuiltinFn::kAssocFirst, support::BuiltinFn::kAssocNext};
+        case WalkFrom::kLast:
+          return std::pair{
+              support::BuiltinFn::kAssocLast, support::BuiltinFn::kAssocPrev};
+      }
+      throw InternalError("hir_to_mir: unknown walk start");
+    }();
+    const auto read = [&](mir::Builder at) { return Read(at, array); };
+    const mir::LocalId count =
+        DeclaredCount(code, block, CountOf(block, read(block)));
+    const mir::LocalId index = DeclaredAtDefault(code, block, index_);
+    const mir::LocalId found = Declared(
+        code, block, pointer, Own(block, edge, read(block), {}, pointer));
+    const mir::TypeId machine = Unit().builtins.machine_int64;
+    const mir::LocalId visited = code.AddLocal(machine);
+    mir::Block body;
+    mir::Builder body_builder = block.Into(body);
+    AssignLocal(
+        Unit(), body_builder, index,
+        body_builder.AsValue(
+            Unit().types,
+            body_builder.Deref(
+                Unit().types, body_builder.ReadLocal(found, pointer), index_)));
+    each(body_builder, EntryAt(code, array, index));
+    const mir::BlockId scope = block.AddScope(std::move(body));
+    const std::array within{
+        IsSome(block, block.ReadLocal(found, pointer)),
+        mir::BuildMachineIntComparison(
+            Unit(), block, mir::BinaryOp::kLessThan, CountNow(block, visited),
+            CountNow(block, count))};
+    std::vector<mir::ForInit> init;
+    init.emplace_back(
+        mir::ForInitDecl{
+            .induction_var = visited, .init = CountLiteral(block, 0)});
+    block.AppendStmt(
+        mir::ForStmt{
+            .init = std::move(init),
+            .condition = GoesOn(block, AllHold(Unit(), block, within), until),
+            .step =
+                {block.Add(
+                     mir::MakeAssignExpr(
+                         Unit().builtins, block.LocalPlace(found, pointer),
+                         Own(block, step, read(block),
+                             {block.LocalPlace(index, index_)}, pointer))),
+                 block.Add(
+                     mir::MakeAssignExpr(
+                         Unit().builtins, block.LocalPlace(visited, machine),
+                         mir::BuildMachineIntBinary(
+                             Unit(), block, mir::BinaryOp::kAdd,
+                             CountNow(block, visited),
+                             CountLiteral(block, 1))))},
+            .scope = scope});
+  }
+
+  // The element at an entry's index, where it lies: the value an index naming
+  // no entry reads, where a clause took the entry away (LRM 7.8.6).
+  auto EntryElement(mir::Builder at, const HeldEntry& entry) -> mir::ExprId {
+    return at.Deref(
+        Unit().types,
+        Own(at, support::BuiltinFn::kAssocElement, ArrayOfEntry(at, entry),
+            {at.LocalPlace(entry.index, entry.index_type)},
+            ElementPointer(mir::Mutability::kReadOnly)),
+        ElementType());
+  }
+
+  // LRM 7.12.5 `map`: an associative array of the same index type holding
+  // each entry's key at the entry's index, an entry made at each.
+  auto Mapped(const mir::TypeOperationSource& source) -> mir::CallableCode {
+    return Defined(
+        Declaration(source), [&](mir::CallableCode& code, mir::Builder block,
+                                 const std::vector<mir::LocalId>& p) {
+          const std::optional<KeyClosure> key = KeyClosureOf(source, p);
+          const mir::TypeId result = code.result_type;
+          const mir::TypeId mapped_element =
+              Unit().types.Get(result).ContainerElementType().value();
+          AssociativeBodies into(Unit(), result, mapped_element, index_);
+          const mir::LocalId mapped = DeclaredAtDefault(code, block, result);
+          Walk(
+              code, block, p[0], WalkFrom::kFirst, std::nullopt,
+              [&](mir::Builder body, const HeldEntry& entry) {
+                const mir::LocalId held = Declared(
+                    code, body, mapped_element,
+                    ConvertToType(
+                        Unit(), body, KeyOf(body, key, entry), mapped_element));
+                into.Committed(
+                    code, body,
+                    [&](mir::Builder at) {
+                      return at.LocalPlace(mapped, result);
+                    },
+                    [&](mir::Builder at) { return IndexOfEntry(at, entry); },
+                    [&](mir::Builder at) {
+                      return at.ReadLocal(held, mapped_element);
+                    });
+              });
+          block.AppendStmt(
+              mir::ReturnStmt{.value = AnsweredLocal(block, mapped, result)});
+        });
+  }
+
   // Where the value an index naming no entry reads lies (LRM 7.8.6, 7.9.11):
   // the one a `default:` clause gave the array, or the element type's default.
   auto Absent(mir::CallableCode& code, mir::Builder block, mir::ExprId array)
@@ -464,7 +564,7 @@ class AssociativeBodies : public OperationBodies {
         block.Add(
             mir::MakeBuiltinCall(
                 Unit(), block.Body(), support::BuiltinFn::kElementDefault,
-                std::nullopt, std::nullopt, {element_}, {}, pointer)),
+                std::nullopt, std::nullopt, {ElementType()}, {}, pointer)),
         block.ReadLocal(stated, pointer), pointer);
   }
 
@@ -508,7 +608,8 @@ class AssociativeBodies : public OperationBodies {
                    }));
     Statement(
         block,
-        BuiltAt(block, block.ReadLocal(entry, address), element_, element));
+        BuiltAt(
+            block, block.ReadLocal(entry, address), ElementType(), element));
     CoreStatement(
         block, support::BuiltinFn::kAssociativeArrayCommit, array(block),
         {block.ReadLocal(entry, address)});
@@ -535,7 +636,7 @@ class AssociativeBodies : public OperationBodies {
             std::nullopt, {WholeType()},
             {mir::BuildMachineIntLiteral(
                  Unit(), block, static_cast<std::int64_t>(kind_)),
-             record(index_), record(element_)},
+             record(index_), record(ElementType())},
             WholeType()));
   }
 
@@ -560,7 +661,8 @@ class AssociativeBodies : public OperationBodies {
           mir::Builder given_builder = block.Into(given);
           SetDefaultTo(given_builder, into, [&](mir::Builder at) {
             return at.Deref(
-                Unit().types, at.ReadLocal(stated, stated_pointer), element_);
+                Unit().types, at.ReadLocal(stated, stated_pointer),
+                ElementType());
           });
           block.AppendIfThen(
               IsSome(block, block.ReadLocal(stated, stated_pointer)),
@@ -646,7 +748,7 @@ class AssociativeBodies : public OperationBodies {
         block, support::BuiltinFn::kAssociativeArrayPrepareDefault,
         array(block), {});
     const mir::ExprId built = BuiltAt(
-        block, storage, element_,
+        block, storage, ElementType(),
         [&](mir::Builder at) { return at.AsValue(Unit().types, value(at)); });
     CoreStatement(
         block, support::BuiltinFn::kAssociativeArraySetDefault, array(block),
@@ -749,7 +851,7 @@ class AssociativeBodies : public OperationBodies {
     return block.Add(
         mir::Expr{
             .data = mir::CompositeExpr{.parts = {element, made}},
-            .type = mir::FoundElementType(Unit(), element_)});
+            .type = mir::FoundElementType(Unit(), ElementType())});
   }
 
   // LRM 7.8.6, 7.8.7: where a write through the index lands: the element of
@@ -798,7 +900,7 @@ class AssociativeBodies : public OperationBodies {
                     Unit().types,
                     at.Deref(
                         Unit().types, at.ReadLocal(absent, absent_pointer),
-                        element_));
+                        ElementType()));
               });
           block.AppendStmt(
               mir::ReturnStmt{
@@ -821,7 +923,7 @@ class AssociativeBodies : public OperationBodies {
           TellWords(block, p[1], support::BuiltinFn::kMemoryWordsReadKeyed, {});
           const mir::TypeId machine = Unit().builtins.machine_int64;
           const mir::TypeId found_type =
-              mir::FoundElementType(Unit(), element_);
+              mir::FoundElementType(Unit(), ElementType());
           const mir::TypeId pointer = ElementPointer(mir::Mutability::kMutable);
           ForEachIndex(
               code, block,
@@ -851,16 +953,16 @@ class AssociativeBodies : public OperationBodies {
                             .position = base::ComponentIndex{0}},
                         pointer)));
                 Statement(
-                    body,
-                    body.Add(BuildStoreExpr(
-                        Unit(), body,
-                        AccessPath{
-                            .owner =
-                                body.Deref(Unit().types, element, element_),
-                            .descent = {}},
-                        ElementAt(
-                            body, support::BuiltinFn::kMemoryWordsWord,
-                            Words(body, p[1]), CountNow(body, k), element_))));
+                    body, body.Add(BuildStoreExpr(
+                              Unit(), body,
+                              AccessPath{
+                                  .owner = body.Deref(
+                                      Unit().types, element, ElementType()),
+                                  .descent = {}},
+                              ElementAt(
+                                  body, support::BuiltinFn::kMemoryWordsWord,
+                                  Words(body, p[1]), CountNow(body, k),
+                                  ElementType()))));
               });
           block.AppendStmt(mir::ReturnStmt{.value = std::nullopt});
         });
@@ -904,7 +1006,7 @@ class AssociativeBodies : public OperationBodies {
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
           const mir::TypeId found_type =
-              mir::FoundElementType(Unit(), element_);
+              mir::FoundElementType(Unit(), ElementType());
           const mir::TypeId pointer = ElementPointer(mir::Mutability::kMutable);
           const mir::LocalId found = Declared(
               code, block, found_type,
@@ -926,7 +1028,7 @@ class AssociativeBodies : public OperationBodies {
                           mir::MakeBuiltinCall(
                               Unit(), block.Body(),
                               support::BuiltinFn::kDiscardedWrite, std::nullopt,
-                              std::nullopt, {element_}, {}, pointer)),
+                              std::nullopt, {ElementType()}, {}, pointer)),
                       element(block), pointer)});
         });
   }
@@ -1069,7 +1171,9 @@ class AssociativeBodies : public OperationBodies {
             const std::vector<mir::LocalId>& p) {
           SetDefaultTo(
               block, [&](mir::Builder at) { return Written(at, p[0]); },
-              [&](mir::Builder at) { return Referent(at, p[1], element_); });
+              [&](mir::Builder at) {
+                return Referent(at, p[1], ElementType());
+              });
         });
   }
 
@@ -1154,7 +1258,7 @@ class AssociativeBodies : public OperationBodies {
                 code, block, p,
                 [&](mir::Builder pair, mir::ExprId lhs, mir::ExprId rhs) {
                   return ReduceToCondition(
-                      Unit(), pair, PartEqual(pair, lhs, rhs, element_));
+                      Unit(), pair, PartEqual(pair, lhs, rhs, ElementType()));
                 },
                 [&](mir::Builder at, bool holds) {
                   return KnownBit(at, answer, holds);
@@ -1165,13 +1269,13 @@ class AssociativeBodies : public OperationBodies {
         Declaration(support::EqualityItem::kEqual),
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
-          const mir::LocalId unknown = Declared(
-              code, block, boolean, BuildMachineBool(Unit(), block, false));
+          const mir::LocalId unknown = DeclaredFlag(code, block);
           EveryPairHolds(
               code, block, p,
               [&](mir::Builder pair, mir::ExprId lhs, mir::ExprId rhs) {
                 const mir::LocalId equal = Declared(
-                    code, pair, answer, PartEqual(pair, lhs, rhs, element_));
+                    code, pair, answer,
+                    PartEqual(pair, lhs, rhs, ElementType()));
                 Statement(
                     pair,
                     pair.Add(
@@ -1239,7 +1343,7 @@ class AssociativeBodies : public OperationBodies {
             const std::vector<mir::LocalId>& p) {
           const auto absent = [&](mir::Builder at, mir::LocalId array) {
             return at.Deref(
-                Unit().types, Absent(code, at, Read(at, array)), element_);
+                Unit().types, Absent(code, at, Read(at, array)), ElementType());
           };
           ReturnWhere(
               block,
@@ -1327,7 +1431,7 @@ class AssociativeBodies : public OperationBodies {
         Declaration(support::StreamItem::kBitstreamWidth),
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
-          if (!StreamsItsElements(element_)) {
+          if (!StreamsItsElements(ElementType())) {
             RefuseTheStream(block, mir::BuildIntLiteral(Unit(), block, 0));
             return;
           }
@@ -1349,7 +1453,7 @@ class AssociativeBodies : public OperationBodies {
         Declaration(support::StreamItem::kCountBits),
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
-          if (!StreamsItsElements(element_)) {
+          if (!StreamsItsElements(ElementType())) {
             RefuseTheStream(block, mir::BuildIntLiteral(Unit(), block, 0));
             return;
           }
@@ -1376,7 +1480,7 @@ class AssociativeBodies : public OperationBodies {
         Declaration(support::StreamItem::kToBitVec),
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
-          if (!StreamsItsElements(element_)) {
+          if (!StreamsItsElements(ElementType())) {
             RefuseTheStream(
                 block, BuildRunOfZeros(
                            Unit(), block,
@@ -1432,81 +1536,115 @@ class AssociativeBodies : public OperationBodies {
         });
   }
 
-  mir::TypeId element_;
   mir::TypeId index_;
   value::IndexKind kind_;
 };
 
-constexpr std::array<
-    AssociativeBodies::OperationBody, mir::kAssociativeArrayMethods.size()>
-    AssociativeBodies::kMethodBodies{{
-        {.name = support::BuiltinFn::kSize,
-         .build = [](AssociativeBodies& b) { return b.Size(); }},
-        {.name = support::BuiltinFn::kExists,
-         .build = [](AssociativeBodies& b) { return b.Exists(); }},
-        {.name = support::BuiltinFn::kAssocElement,
-         .build = [](AssociativeBodies& b) { return b.ElementRead(); }},
-        {.name = support::BuiltinFn::kAssocElementMut,
-         .build = [](AssociativeBodies& b) { return b.ElementWrite(); }},
-        {.name = support::BuiltinFn::kDelete,
-         .build = [](AssociativeBodies& b) { return b.Delete(); }},
-        {.name = support::BuiltinFn::kAssocDeleteIndex,
-         .build = [](AssociativeBodies& b) { return b.DeleteIndex(); }},
-        {.name = support::BuiltinFn::kAssocFirst,
-         .build =
-             [](AssociativeBodies& b) {
-               return b.Edge(
-                   support::BuiltinFn::kAssocFirst,
-                   support::BuiltinFn::kAssociativeArrayFirst);
-             }},
-        {.name = support::BuiltinFn::kAssocLast,
-         .build =
-             [](AssociativeBodies& b) {
-               return b.Edge(
-                   support::BuiltinFn::kAssocLast,
-                   support::BuiltinFn::kAssociativeArrayLast);
-             }},
-        {.name = support::BuiltinFn::kAssocNext,
-         .build =
-             [](AssociativeBodies& b) {
-               return b.Neighbour(
-                   support::BuiltinFn::kAssocNext,
-                   support::BuiltinFn::kAssociativeArrayAfter,
-                   support::BuiltinFn::kAssociativeArrayNext);
-             }},
-        {.name = support::BuiltinFn::kAssocPrev,
-         .build =
-             [](AssociativeBodies& b) {
-               return b.Neighbour(
-                   support::BuiltinFn::kAssocPrev,
-                   support::BuiltinFn::kAssociativeArrayBefore,
-                   support::BuiltinFn::kAssociativeArrayPrevious);
-             }},
-        {.name = support::BuiltinFn::kAssocStatedDefault,
-         .build = [](AssociativeBodies& b) { return b.StatedDefault(); }},
-        {.name = support::BuiltinFn::kAssocSetStatedDefault,
-         .build = [](AssociativeBodies& b) { return b.SetStatedDefault(); }},
-    }};
+// The bodies an associative array is called by, each row naming the operation
+// it builds: its own methods, the LRM 7.12 methods every kind of array has,
+// and the items of its language traits.
+struct AssociativeOperationBodies {
+  using OperationBody = AssociativeBodies::OperationBody;
 
-// A memory's (LRM 21.4.1).
-constexpr std::array<
-    AssociativeBodies::OperationBody, support::kMemoryWordsRequirements.size()>
-    AssociativeBodies::kLanguageTraitBodies{{
-        {.name = support::BuiltinFn::kLoadWords,
-         .build = [](AssociativeBodies& b) { return b.LoadWords(); }},
-        {.name = support::BuiltinFn::kStoreWords,
-         .build = [](AssociativeBodies& b) { return b.StoreWords(); }},
-    }};
+  // Its own methods.
+  static constexpr auto kOwnMethodBodies = std::to_array<OperationBody>({
+      {.name = support::BuiltinFn::kSize,
+       .build = [](AssociativeBodies& b,
+                   const mir::TypeOperationSource&) { return b.Size(); }},
+      {.name = support::BuiltinFn::kExists,
+       .build = [](AssociativeBodies& b,
+                   const mir::TypeOperationSource&) { return b.Exists(); }},
+      {.name = support::BuiltinFn::kAssocElement,
+       .build =
+           [](AssociativeBodies& b, const mir::TypeOperationSource&) {
+             return b.ElementRead();
+           }},
+      {.name = support::BuiltinFn::kAssocElementMut,
+       .build =
+           [](AssociativeBodies& b, const mir::TypeOperationSource&) {
+             return b.ElementWrite();
+           }},
+      {.name = support::BuiltinFn::kDelete,
+       .build = [](AssociativeBodies& b,
+                   const mir::TypeOperationSource&) { return b.Delete(); }},
+      {.name = support::BuiltinFn::kAssocDeleteIndex,
+       .build =
+           [](AssociativeBodies& b, const mir::TypeOperationSource&) {
+             return b.DeleteIndex();
+           }},
+      {.name = support::BuiltinFn::kAssocFirst,
+       .build =
+           [](AssociativeBodies& b, const mir::TypeOperationSource&) {
+             return b.Edge(
+                 support::BuiltinFn::kAssocFirst,
+                 support::BuiltinFn::kAssociativeArrayFirst);
+           }},
+      {.name = support::BuiltinFn::kAssocLast,
+       .build =
+           [](AssociativeBodies& b, const mir::TypeOperationSource&) {
+             return b.Edge(
+                 support::BuiltinFn::kAssocLast,
+                 support::BuiltinFn::kAssociativeArrayLast);
+           }},
+      {.name = support::BuiltinFn::kAssocNext,
+       .build =
+           [](AssociativeBodies& b, const mir::TypeOperationSource&) {
+             return b.Neighbour(
+                 support::BuiltinFn::kAssocNext,
+                 support::BuiltinFn::kAssociativeArrayAfter,
+                 support::BuiltinFn::kAssociativeArrayNext);
+           }},
+      {.name = support::BuiltinFn::kAssocPrev,
+       .build =
+           [](AssociativeBodies& b, const mir::TypeOperationSource&) {
+             return b.Neighbour(
+                 support::BuiltinFn::kAssocPrev,
+                 support::BuiltinFn::kAssociativeArrayBefore,
+                 support::BuiltinFn::kAssociativeArrayPrevious);
+           }},
+      {.name = support::BuiltinFn::kAssocStatedDefault,
+       .build =
+           [](AssociativeBodies& b, const mir::TypeOperationSource&) {
+             return b.StatedDefault();
+           }},
+      {.name = support::BuiltinFn::kAssocSetStatedDefault,
+       .build =
+           [](AssociativeBodies& b, const mir::TypeOperationSource&) {
+             return b.SetStatedDefault();
+           }},
+  });
 
-constexpr std::array<
-    AssociativeBodies::OperationBody, mir::kAssociativeArrayOperations.size()>
-    AssociativeBodies::kOperationBodies =
-        Concatenated(kMethodBodies, kLanguageTraitBodies);
+  // A memory's (LRM 21.4.1).
+  static constexpr auto kLanguageTraitBodies = std::to_array<OperationBody>({
+      {.name = support::BuiltinFn::kLoadWords,
+       .build = [](AssociativeBodies& b,
+                   const mir::TypeOperationSource&) { return b.LoadWords(); }},
+      {.name = support::BuiltinFn::kStoreWords,
+       .build = [](AssociativeBodies& b,
+                   const mir::TypeOperationSource&) { return b.StoreWords(); }},
+  });
+
+  static constexpr auto kOperationBodies = Concatenated(
+      kOwnMethodBodies, AssociativeBodies::ArrayMethodRows(),
+      kLanguageTraitBodies);
+};
 
 // The table builds exactly the operations MIR declares an associative array is
 // called by.
 static_assert(mir::NamesTheSameOperations(
-    mir::kAssociativeArrayOperations, AssociativeBodies::kOperationBodies));
+    mir::kAssociativeArrayOperations,
+    AssociativeOperationBodies::kOperationBodies));
+
+auto AssociativeBodies::OperationBodyOf(support::BuiltinFn name) const
+    -> const OperationBody& {
+  for (const OperationBody& row :
+       AssociativeOperationBodies::kOperationBodies) {
+    if (row.name == name) {
+      return row;
+    }
+  }
+  NoBodyBuilt();
+}
 
 }  // namespace
 

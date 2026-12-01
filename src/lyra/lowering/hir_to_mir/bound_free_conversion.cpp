@@ -17,7 +17,6 @@
 #include "lyra/lowering/hir_to_mir/equivalence_identity.hpp"
 #include "lyra/lowering/hir_to_mir/queue_building.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
-#include "lyra/lowering/hir_to_mir/statement/loops.hpp"
 #include "lyra/lowering/hir_to_mir/value_operations.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
@@ -102,7 +101,7 @@ auto ConversionBody(
           : block.Add(BuildDefaultValueExpr(unit, block, to)));
 
   auto loop = BuildEntryLoopStmt(
-      unit, frame, walked, WalkOrder::kFromFirst, std::nullopt,
+      unit, frame, walked, std::nullopt,
       [&](const WalkFrame& at,
           const VisitedEntry& entry) -> diag::Result<void> {
         mir::Builder b = at.Builder();

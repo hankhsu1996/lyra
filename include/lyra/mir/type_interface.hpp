@@ -143,8 +143,25 @@ struct PassedOperands {
     const CompilationUnit& unit, TypeId type, support::ValueOperation answers)
     -> std::optional<TypeOperationKind>;
 
-// The type a sort's order is answered at, a dynamic array of longint
-// positions (LRM 7.12.2).
+// What a call of a closure of the type `closure` answers.
+[[nodiscard]] auto ClosureAnswerType(
+    const CompilationUnit& unit, TypeId closure) -> TypeId;
+
+// What names an element of an array of the type `array` to its operations: a
+// position for an array whose elements a position names, and an associative
+// array's index (LRM 7.8).
+[[nodiscard]] auto ElementIndexType(const TypePool& types, TypeId array)
+    -> TypeId;
+
+// The type an LRM 7.12 method hands the program an entry's index at -- a `with`
+// clause's index (LRM 7.12.4) and what an index locator collects (LRM 7.12.1):
+// `int` for an array whose elements a position names, and an associative
+// array's index.
+[[nodiscard]] auto SeenIndexType(const CompilationUnit& unit, TypeId array)
+    -> TypeId;
+
+// The type of the order a sort builds, a dynamic array of longint positions
+// (LRM 7.12.2).
 [[nodiscard]] auto SortOrderType(const TypePool& types) -> TypeId;
 
 // The type a queue's slice is read as: a queue of `element` declaring no

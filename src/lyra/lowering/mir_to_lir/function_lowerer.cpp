@@ -2403,6 +2403,39 @@ auto FunctionLowerer::LowerEachExpr(
   return operands;
 }
 
+auto FunctionLowerer::TakesItsReceiverByAddress(const mir::Callee& callee) const
+    -> bool {
+  const mir::CompilationUnit& mir_unit = unit_->Mir();
+  const auto of_callable = [&](mir::CallableId callable) {
+    const mir::CallableCode& code = mir_unit.callables.Get(callable).code;
+    if (!code.receiver.has_value()) {
+      return false;
+    }
+    const auto* pointer =
+        mir_unit.types.Get(code.locals.Get(*code.receiver).type)
+            .As<mir::PointerType>();
+    return pointer != nullptr &&
+           pointer->ownership == mir::PointerOwnership::kBorrowed;
+  };
+  return std::visit(
+      Overloaded{
+          [&](const mir::Direct& d) {
+            return std::visit(
+                Overloaded{
+                    [&](const mir::CallableTarget& t) {
+                      return of_callable(t.callable);
+                    },
+                    [](const support::BuiltinFn&) { return false; },
+                    [](const mir::TypeOperationTarget&) { return false; },
+                    [](const mir::ExternalBringUpTarget&) { return false; }},
+                d.target);
+          },
+          [](const mir::Indirect&) { return false; },
+          [](const mir::Construct&) { return false; },
+          [](const mir::Virtual&) { return false; }},
+      callee);
+}
+
 auto FunctionLowerer::LowerCallOperands(
     const mir::Block& block, const mir::CallExpr& call)
     -> diag::Result<std::vector<lir::Operand>> {
@@ -2417,15 +2450,32 @@ auto FunctionLowerer::LowerCallOperands(
     return {};
   };
   // MIR names the object a call is entered on where it lies, or as a value it
-  // read. An entry takes an object holding a value by that value, so one named
-  // where it lies is read there, and storage with no value to read is handed on
-  // by its address.
+  // read. A body whose receiver binding is a borrowed pointer -- an instance
+  // method's `self`, a closure's, whose captures lie in it -- is handed the
+  // object's address; an entry takes an object holding a value by that value,
+  // so one named where it lies is read there, and storage with no value to
+  // read is handed on by its address.
   if (const std::optional<mir::ExprId> receiver =
           mir::CalleeReceiver(call.callee)) {
-    auto lowered =
-        mir::IsReadablePlace(unit_->Mir().types, block.exprs.Get(*receiver))
-            ? LowerRead(block, *receiver)
-            : LowerArgument(block, *receiver);
+    const auto by_address = [&]() -> diag::Result<lir::Operand> {
+      auto place = LowerPlace(block, *receiver);
+      if (!place) {
+        return std::unexpected(std::move(place.error()));
+      }
+      return AddressOf(
+          *std::move(place),
+          unit_->TranslateType(block.exprs.Get(*receiver).type));
+    };
+    auto lowered = [&]() -> diag::Result<lir::Operand> {
+      if (TakesItsReceiverByAddress(call.callee)) {
+        return by_address();
+      }
+      if (mir::IsReadablePlace(
+              unit_->Mir().types, block.exprs.Get(*receiver))) {
+        return LowerRead(block, *receiver);
+      }
+      return LowerArgument(block, *receiver);
+    }();
     if (!lowered) {
       return std::unexpected(std::move(lowered.error()));
     }
