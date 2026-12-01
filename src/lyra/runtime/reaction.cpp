@@ -20,23 +20,24 @@ Reaction::Reaction(
     : definition_(&definition),
       object_(object),
       context_(context),
-      process_(NotAskedFor{.seeded = generator}) {
+      process_(NotAskedFor{.seeded = generator}),
+      state_(std::get<NotAskedFor>(process_).seeded, nullptr, nullptr) {
 }
 
 Reaction::~Reaction() = default;
 
 auto Reaction::CarryOn(RuntimeEffects& effects) -> bool {
-  if (current_run_ != nullptr) {
+  if (running_) {
     throw InternalError(
         "Reaction::CarryOn: a reaction runs again while it runs -- please "
         "report this as a bug");
   }
-  CurrentRun run(Generator());
-  current_run_ = &run;
+  state_.generator = &Generator();
+  running_ = true;
   bool left = false;
   {
     const RunnerGuard running(effects, *this);
-    const std::expected<bool, Unwound> returned = CallParts();
+    const std::expected<bool, Unwound> returned = CallParts(effects);
     if (!returned.has_value()) {
       Land(effects, returned.error());
       left = true;
@@ -44,7 +45,8 @@ auto Reaction::CarryOn(RuntimeEffects& effects) -> bool {
       End(effects, false);
     }
   }
-  current_run_ = nullptr;
+  running_ = false;
+  made_in_run_.reset();
   return left;
 }
 
@@ -58,12 +60,12 @@ auto Reaction::ProcessIfMade() -> RuntimeProcess* {
 }
 
 auto Reaction::State() -> RunningState& {
-  if (current_run_ == nullptr) {
+  if (!running_) {
     throw InternalError(
         "Reaction::State: a reaction holds what is in force only while a part "
         "of it runs -- please report this as a bug");
   }
-  return current_run_->state;
+  return state_;
 }
 
 auto Reaction::Leaf() -> Activation* {
@@ -98,9 +100,9 @@ auto Reaction::MakeProcess() -> std::shared_ptr<RuntimeProcess> {
   // From here on what it draws comes from the generator its process holds,
   // including the rest of a run that is going on now, which holds the process
   // to its end.
-  if (current_run_ != nullptr) {
-    current_run_->state.generator = &made->Generator();
-    current_run_->made_process = made;
+  if (running_) {
+    state_.generator = &made->Generator();
+    made_in_run_ = made;
   }
   return made;
 }
@@ -118,39 +120,46 @@ auto Reaction::Process() -> RuntimeProcess* {
   return made;
 }
 
-auto Reaction::CallParts() -> std::expected<bool, Unwound> {
-  bool must_stop = false;
+auto Reaction::CallParts(RuntimeEffects& effects)
+    -> std::expected<bool, Unwound> {
   if (!set_up_) {
     set_up_ = true;
-    const std::expected<bool, Unwound> answer =
+    const std::expected<bool, Unwound> reaches_loop =
         CatchUnwind(definition_->setup, object_, &wait_);
-    if (!answer.has_value()) {
-      return std::unexpected(answer.error());
+    if (!reaches_loop.has_value()) {
+      return std::unexpected(reaches_loop.error());
+    }
+    // A body that returns before its loop runs no pass.
+    if (!*reaches_loop) {
+      return true;
     }
     switch (definition_->Form()) {
       case support::ReactionForm::kRunsOnce:
         return true;
       case support::ReactionForm::kRunThenStop:
-        // A setup answering that no pass follows is a body that returned
-        // before its loop.
-        if (!*answer) {
-          return true;
-        }
         break;
       case support::ReactionForm::kStopThenRun:
-        must_stop = *answer;
+        if (StopsAtItsWait(effects)) {
+          return false;
+        }
         break;
     }
   }
-  while (!must_stop) {
-    const std::expected<bool, Unwound> answer =
+  while (true) {
+    const std::expected<void, Unwound> ran =
         CatchUnwind(definition_->pass, object_, &wait_);
-    if (!answer.has_value()) {
-      return std::unexpected(answer.error());
+    if (!ran.has_value()) {
+      return std::unexpected(ran.error());
     }
-    must_stop = *answer;
+    if (StopsAtItsWait(effects)) {
+      return false;
+    }
   }
-  return false;
+}
+
+auto Reaction::StopsAtItsWait(RuntimeEffects& effects) -> bool {
+  Awaiter& awaiter = wait_.Awaited();
+  return RuntimeProcess::Arrange(effects, this, awaiter, awaiter.Begin());
 }
 
 void Reaction::End(RuntimeEffects& effects, bool killed) {
@@ -184,15 +193,15 @@ auto Reaction::HasLiveForeignCall() const -> bool {
 }
 
 auto Reaction::HeldState() const -> const RunningState* {
-  return current_run_ != nullptr ? &current_run_->state : nullptr;
+  return running_ ? &state_ : nullptr;
 }
 
 auto Reaction::Activity() const -> ProcessExecutionState {
   if (!set_up_) {
     return ProcessExecutionState::kCreated;
   }
-  return current_run_ != nullptr ? ProcessExecutionState::kRunning
-                                 : ProcessExecutionState::kWaiting;
+  return running_ ? ProcessExecutionState::kRunning
+                  : ProcessExecutionState::kWaiting;
 }
 
 }  // namespace lyra::runtime

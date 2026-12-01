@@ -134,7 +134,6 @@ auto RuntimeProcess::Parent() const -> RuntimeProcess* {
 auto RuntimeProcess::Arrange(
     RuntimeEffects& services, Activation* leaf, Awaiter& awaiter,
     const Resumption& resumption) -> bool {
-  const RegionSet& regions = leaf->Context().regions;
   return std::visit(
       Overloaded{
           [](const WithoutStopping&) { return false; },
@@ -144,7 +143,8 @@ auto RuntimeProcess::Arrange(
           },
           [&](const LaterInThisTimeStep& later) {
             leaf->ParkOn(awaiter);
-            services.Schedule(services.Now(), regions[later.region], leaf);
+            services.Schedule(
+                services.Now(), leaf->Context().regions[later.region], leaf);
             return true;
           },
           [&](const InRegion& in) {
@@ -158,7 +158,7 @@ auto RuntimeProcess::Arrange(
               return false;
             }
             leaf->ParkOn(awaiter);
-            services.Schedule(at.when, regions.active, leaf);
+            services.Schedule(at.when, leaf->Context().regions.active, leaf);
             return true;
           }},
       resumption);

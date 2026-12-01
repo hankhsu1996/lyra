@@ -104,13 +104,19 @@ auto StartWhenDue(RuntimeEffects& effects, Coroutine<void> action) {
   };
 }
 
+// Kept apart from the one call that can reach it, which every write asks, so
+// that the call pays nothing for building the error it almost never raises.
+[[noreturn]] [[gnu::cold]] [[gnu::noinline]] void NoRuntimeAttached() {
+  throw InternalError(
+      "current_runtime(): called on a thread with no attached Runtime");
+}
+
 }  // namespace
 
 auto current_runtime() -> RuntimeEffects& {
   RuntimeEffects* handle = CurrentRuntimeSlot();
-  if (handle == nullptr) {
-    throw InternalError(
-        "current_runtime(): called on a thread with no attached Runtime");
+  if (handle == nullptr) [[unlikely]] {
+    NoRuntimeAttached();
   }
   return *handle;
 }
@@ -174,7 +180,9 @@ void RuntimeEffects::Wake(Activation* activation) {
   const ExecutionContext& context = activation->Context();
   switch (context.wake) {
     case WakePlacement::kActiveRegion:
-      Schedule(Now(), context.regions.active, activation);
+      // An occurrence is now, so what it wakes lands in the slot running now.
+      activation->Queue(
+          AsRuntime(*this).current_slot_[context.regions.active].activations);
       return;
     case WakePlacement::kAtTheOccurrence:
       AsRuntime(*this).woken_at_the_occurrence_.emplace_back(activation);
@@ -422,7 +430,14 @@ void RuntimeEffects::AssertControlOfLoop(
 // order too, from the place the first of them was reached.
 void RuntimeEffects::RunWokenAtTheOccurrence() {
   Runtime& rt = AsRuntime(*this);
-  if (rt.occurrences_being_told_ != 0) return;
+  if (rt.occurrences_being_told_ != 0 || rt.woken_at_the_occurrence_.empty()) {
+    return;
+  }
+  RunEachWokenAtTheOccurrence();
+}
+
+void RuntimeEffects::RunEachWokenAtTheOccurrence() {
+  Runtime& rt = AsRuntime(*this);
   while (!rt.woken_at_the_occurrence_.empty()) {
     std::vector<std::variant<Activation*, VpiCallbacks*>> woken;
     woken.swap(rt.woken_at_the_occurrence_);
@@ -473,9 +488,11 @@ class TellingAnOccurrence {
 void RuntimeEffects::TellChange(
     IntrusiveList<WaitMembership>& enrolled, const Change& change,
     bool accumulated) {
-  const TellingAnOccurrence telling(AsRuntime(*this).occurrences_being_told_);
+  const bool reaches_nothing = change.ReachesNothing();
   enrolled.ForEach([&](WaitMembership& membership) {
-    const bool unaffected = change.KnownUnchanged(membership.reads);
+    const bool unaffected = membership.reads.has_value()
+                                ? change.KnownUnchanged(*membership.reads)
+                                : reaches_nothing;
     if constexpr (kKeepsStatistics) {
       TheKeptWork().Reached(unaffected);
     }
@@ -517,7 +534,10 @@ void RuntimeEffects::WakeParkedOn(
     ++TheKeptWork().counts.changes_told;
   }
   const bool accumulated = false;
-  TellChange(enrolled, change, accumulated);
+  {
+    const TellingAnOccurrence telling(AsRuntime(*this).occurrences_being_told_);
+    TellChange(enrolled, change, accumulated);
+  }
   RunWokenAtTheOccurrence();
 }
 
@@ -542,8 +562,11 @@ void RuntimeEffects::WakeParkedOn(
 
 void RuntimeEffects::TellIntervalChange(
     IntrusiveList<WaitMembership>& enrolled, const Change& change) {
+  const bool reaches_nothing = change.ReachesNothing();
   enrolled.ForEach([&](WaitMembership& membership) {
-    const bool unaffected = change.KnownUnchanged(membership.reads);
+    const bool unaffected = membership.reads.has_value()
+                                ? change.KnownUnchanged(*membership.reads)
+                                : reaches_nothing;
     if constexpr (kKeepsStatistics) {
       TheKeptWork().Reached(unaffected);
     }

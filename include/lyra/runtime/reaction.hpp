@@ -86,18 +86,6 @@ class Reaction final : public Activation, public ProcessExecution {
   };
   struct Ended {};
 
-  // One run of it as it goes on: what is in force while its parts run, and its
-  // process where the run made it, held to the run's end as the process it
-  // began with is, since the run's own ending may drop every other hold on it.
-  struct CurrentRun {
-    explicit CurrentRun(DrawRng& generator)
-        : state(generator, nullptr, nullptr) {
-    }
-
-    RunningState state;
-    std::shared_ptr<RuntimeProcess> made_process;
-  };
-
   // Calls the part due now, and the passes it calls for, to the stop the last
   // one parks at, as what runs.
   auto CarryOn(RuntimeEffects& effects) -> bool override;
@@ -106,10 +94,16 @@ class Reaction final : public Activation, public ProcessExecution {
   // `srandom()` seeds once made (LRM 18.13.3).
   [[nodiscard]] auto Generator() -> DrawRng&;
 
-  // Calls the setup where it has not run, then passes until one parks,
-  // answering whether the body returned -- it runs once, or returned before
-  // its loop -- or what left it.
-  auto CallParts() -> std::expected<bool, Unwound>;
+  // Calls the setup where it has not run, then a pass and the stop after it
+  // until the stop gives up control, answering whether the body returned -- it
+  // runs once, or returned before its loop -- or what left it.
+  auto CallParts(RuntimeEffects& effects) -> std::expected<bool, Unwound>;
+
+  // Stops at its wait, as its body's loop stops at the head: the part that
+  // ran returns first, so no part ever stops, and the run is what enters the
+  // next one. Answers whether control is given up, which it is not where what
+  // the wait waits for has already happened.
+  auto StopsAtItsWait(RuntimeEffects& effects) -> bool;
 
   // The reaction ran its last statement: its process, where made, settles that
   // way (LRM 9.7), and nothing resumes it again.
@@ -124,8 +118,17 @@ class Reaction final : public Activation, public ProcessExecution {
   Wait wait_;
   ExecutionContext context_;
   std::variant<NotAskedFor, Made, Ended> process_;
+  // What is in force while a part of it runs. A run leaves it as it found it --
+  // every target entered is left, every foreign call returns, an evaluation
+  // ends before the part does -- so one serves every run, and is in force only
+  // while one goes on.
+  RunningState state_;
+  // Its process where a run made it, held to the run's end as the process the
+  // run began with is, since the run's own ending may drop every other hold on
+  // it.
+  std::shared_ptr<RuntimeProcess> made_in_run_;
   // None between runs, since a part never stops.
-  CurrentRun* current_run_ = nullptr;
+  bool running_ = false;
   bool set_up_ = false;
 };
 

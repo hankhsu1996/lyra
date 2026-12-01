@@ -123,7 +123,8 @@ class RuntimeEffects {
   // reached, whether `change` was an event for it, and runs nothing woken.
   // `accumulated` says whether the open interval accumulated the write,
   // which a per-interval observer is then told of only by the interval's net
-  // change when it ends.
+  // change when it ends. Asked only inside the extent of telling an
+  // occurrence, which the caller holds for every part it tells.
   void TellChange(
       IntrusiveList<WaitMembership>& enrolled, const Change& change,
       bool accumulated);
@@ -408,8 +409,10 @@ class RuntimeEffects {
   void StartDetached(
       Coroutine<void> coroutine, const ExecutionContext& context);
   // Runs what occurrences woke to run at them, once no occurrence is still
-  // being told to the waits it reaches.
+  // being told to the waits it reaches. Asked after every occurrence told, and
+  // nearly always finding nothing, so the run itself is a call of its own.
   void RunWokenAtTheOccurrence();
+  void RunEachWokenAtTheOccurrence();
 };
 
 // Reports a run-time error that left a body or a time-zero phase, and asks the

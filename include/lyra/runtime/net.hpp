@@ -1860,7 +1860,7 @@ class UnresolvedNet : public Net {
     std::visit(
         Overloaded{
             [&](const Contributing<T>&) {
-              if (!reached.IsWhole() || !change.KnownUnchanged(std::nullopt)) {
+              if (!reached.IsWhole() || !change.ReachesNothing()) {
                 Reresolve(runtime);
               }
             },

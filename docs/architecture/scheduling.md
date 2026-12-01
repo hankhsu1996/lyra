@@ -30,13 +30,14 @@ state -- procedural locals, the implicit program counter -- lives in the corouti
 engine does not introspect. A body that stops only at the head of its loop is not compiled as one:
 it is a setup and a pass, plain bodies the run calls on the object they belong to, and it runs as a
 reaction -- an activation that is no frame, holding the wait between passes, and the thing the
-scheduler queues. A body that never stops is its setup alone. The engine runs either through the
-activation's own entry -- a frame resumed, a reaction's part called -- and tells them apart nowhere.
-Such a process is still one (Annex P): its object, which `process::self()` returns and process
-control acts on, is made the first time the language asks for it, and its generator is drawn as it
-is created (LRM 18.14.1). The runtime holds one thing as running at a time -- a thread of frames, a
-reaction, or code on no thread. The code running reads what is in force from it, and a stop parks
-it.
+scheduler queues. Neither part stops: the loop's stop is no statement of the pass, and the run stops
+the reaction at the wait its setup built once a part returns, as the loop would have at its head. A
+body that never stops is its setup alone. The engine runs either through the activation's own entry
+-- a frame resumed, a reaction's part called -- and tells them apart nowhere. Such a process is
+still one (Annex P): its object, which `process::self()` returns and process control acts on, is
+made the first time the language asks for it, and its generator is drawn as it is created (LRM
+18.14.1). The runtime holds one thing as running at a time -- a thread of frames, a reaction, or
+code on no thread. The code running reads what is in force from it, and a stop parks it.
 
 Every wait is part of that state too. A body stops in exactly one way, at a wait it holds, through
 the one entry every timing control shares; the only other way it gives up control is a foreign task
@@ -520,6 +521,14 @@ of those holds anything, run Pre-Postponed, whose callbacks may write and so sta
 Running a region produces work that lands back in the slot -- an NBA commit wakes a process into
 Active, a resumed process submits an NBA -- so the step repeats until nothing between those bounds
 is left.
+
+A pass runs its region until it is empty, as LRM 4.5's `execute_region` does: an execution placed in
+it while the pass runs runs in the pass, behind what the pass began with, so a chain of continuous
+assignments each waking the next settles in one pass however long it is. An execution placed there
+again after it ran in the pass waits for the next pass, in the order it was placed, and deferred
+effects and timers placed meanwhile are the next pass's too. So only processes that wake each other
+again, or themselves, move a slot from one pass to the next, and the bound on a slot's passes is
+what stops a design whose time never advances.
 
 ```mermaid
 flowchart TB

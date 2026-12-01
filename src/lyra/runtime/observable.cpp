@@ -75,19 +75,24 @@ void Observable::TellAround(
     }
     node = &child->second;
   }
-  const auto tell_from = [&](const auto& self, Node& there,
-                             const Change& what) -> void {
-    tell(there.enrolled, what);
-    if (there.children == nullptr) {
-      return;
-    }
-    for (auto& [step, inside] : there.children->by_step) {
-      if (const std::optional<Change> deeper = what.Inside(step)) {
-        self(self, inside, *deeper);
+  tell(node->enrolled, change);
+  if (node->children != nullptr) {
+    TellInside(*node, change, tell);
+  }
+}
+
+// Tells the waits on each part inside `holding`, which a part watched below
+// it makes, `change` being what happened to `holding`.
+template <class Tell>
+void Observable::TellInside(Node& holding, const Change& change, Tell tell) {
+  for (auto& [step, inside] : holding.children->by_step) {
+    if (const std::optional<Change> deeper = change.Inside(step)) {
+      tell(inside.enrolled, *deeper);
+      if (inside.children != nullptr) {
+        TellInside(inside, *deeper, tell);
       }
     }
-  };
-  tell_from(tell_from, *node, change);
+  }
 }
 
 auto Observable::WatchedInside(const PartPath& at) const -> bool {
@@ -108,13 +113,17 @@ auto Observable::WatchedInside(const PartPath& at) const -> bool {
 void Observable::TellChange(
     RuntimeEffects& effects, const PartPath& written, const Change& change,
     bool accumulated) {
-  const Change somewhere_inside = Change::Whole();
-  const Change& told = written.IsInexact() ? somewhere_inside : change;
-  TellAround(
-      written, told,
-      [&](IntrusiveList<WaitMembership>& enrolled, const Change& there) {
-        effects.TellChange(enrolled, there, accumulated);
-      });
+  const auto tell = [&](IntrusiveList<WaitMembership>& enrolled,
+                        const Change& there) {
+    effects.TellChange(enrolled, there, accumulated);
+  };
+  // A path that ends inexactly says only that the write landed somewhere
+  // inside the part it names.
+  if (written.IsInexact()) {
+    TellAround(written, Change::Whole(), tell);
+    return;
+  }
+  TellAround(written, change, tell);
 }
 
 void Observable::TellIntervalChange(
