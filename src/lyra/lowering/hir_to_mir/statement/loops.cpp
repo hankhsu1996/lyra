@@ -10,7 +10,6 @@
 #include <utility>
 #include <vector>
 
-#include "lyra/base/internal_error.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/stmt.hpp"
@@ -302,31 +301,6 @@ auto BuildCountingLoopStmt(
       break_label);
 }
 
-auto BuildPositionWalkStmt(
-    const mir::CompilationUnit& unit, WalkFrame frame, mir::Builder block,
-    mir::ExprId count, mir::LocalId position, WalkOrder order,
-    mir::BlockId body_scope, std::optional<mir::LabelId> break_label)
-    -> mir::Stmt {
-  switch (order) {
-    case WalkOrder::kFromFirst:
-      return BuildCountingLoopStmt(
-          unit, frame, block, count, position, body_scope, break_label);
-    case WalkOrder::kFromLast: {
-      const mir::ExprId lhs = SampledCount(unit, frame, block, count);
-      const mir::ExprId rhs = mir::BuildIntLiteral(unit, block, 1);
-      const mir::ExprId last = block.Add(
-          mir::MakeBinary(
-              unit, block.Body(), mir::BinaryOp::kSub, lhs, rhs,
-              unit.builtins.int_type));
-      return BuildDeclaredIndexLoopStmt(
-          unit, block, position, last, mir::BinaryOp::kGreaterEqual,
-          mir::BuildIntLiteral(unit, block, 0), mir::BinaryOp::kSub, body_scope,
-          break_label);
-    }
-  }
-  throw InternalError("BuildPositionWalkStmt: unknown WalkOrder");
-}
-
 auto BuildCountingLoopStmt(
     const mir::CompilationUnit& unit, WalkFrame frame, mir::Builder block,
     mir::ExprId count, const AccessPath& position, mir::BlockId body_scope,
@@ -467,36 +441,11 @@ auto BuildRepeatLoopStmt(
           .break_label = break_label}};
 }
 
-namespace {
-
-// The pair of traversal methods a loop over an associative array's keys calls:
-// the one that finds where it starts, and the one that moves it on.
-struct KeyTraversal {
-  support::BuiltinFn start;
-  support::BuiltinFn advance;
-};
-
-auto KeyTraversalOf(WalkOrder order) -> KeyTraversal {
-  switch (order) {
-    case WalkOrder::kFromFirst:
-      return {
-          .start = support::BuiltinFn::kAssocFirst,
-          .advance = support::BuiltinFn::kAssocNext};
-    case WalkOrder::kFromLast:
-      return {
-          .start = support::BuiltinFn::kAssocLast,
-          .advance = support::BuiltinFn::kAssocPrev};
-  }
-  throw InternalError("KeyTraversalOf: unknown WalkOrder");
-}
-
-}  // namespace
-
 auto BuildKeyLoopStmt(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
     const std::function<mir::ExprId(const WalkFrame&)>& array,
     const std::function<AccessPath(const WalkFrame&)>& key,
-    mir::TypeId key_type, WalkOrder order, mir::BlockId body_scope,
+    mir::TypeId key_type, mir::BlockId body_scope,
     std::optional<mir::LabelId> break_label) -> mir::Stmt {
   mir::Builder block = frame.Builder();
   const mir::TypeId int_type = unit.builtins.int_type;
@@ -508,9 +457,8 @@ auto BuildKeyLoopStmt(
     return block.Add(BuildAssociativeTraversal(
         unit, steps, method, held, key(steps.Frame()), key_type, int_type));
   };
-  const KeyTraversal methods = KeyTraversalOf(order);
-  const mir::ExprId first = traversal(methods.start);
-  const mir::ExprId next = traversal(methods.advance);
+  const mir::ExprId first = traversal(support::BuiltinFn::kAssocFirst);
+  const mir::ExprId next = traversal(support::BuiltinFn::kAssocNext);
   const mir::ExprId advance = block.Add(
       mir::MakeAssignExpr(
           unit.builtins, block.LocalPlace(more, int_type), next));

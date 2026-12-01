@@ -98,6 +98,24 @@ constexpr auto AssociativeArrayCoreEntry(
       .can_unwind = false};
 }
 
+// Whether an LRM 7.12 method changes the array it is called on, as an ordering
+// method does (LRM 7.12.2).
+enum class ChangesTheArray : std::uint8_t { kNo, kYes };
+
+// An LRM 7.12 method of an array's type, named `identifier`, in either form,
+// the one a `with` clause is written for handed the clause's closure too. A
+// clause is code of the program, and what a method answers is built by
+// operations that report where they were called -- a queue it appends to -- so
+// it is handed where it was called and hands that on.
+constexpr auto ArrayMethodEntry(
+    std::string_view name, std::string_view identifier, ChangesTheArray changes)
+    -> RuntimeEntry {
+  return {
+      .name = name,
+      .declaration = Method{identifier},
+      .mutates_receiver = changes == ChangesTheArray::kYes};
+}
+
 }  // namespace
 
 auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
@@ -325,12 +343,70 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = Method{"Reverse"},
           .takes_the_location = false,
           .mutates_receiver = true};
-    case BuiltinFn::kSortOrder:
-      return {
-          .name = "sort_order",
-          .declaration = StaticFactory{"SortOrder"},
-          .takes_the_location = false,
-          .answer_told = AnswerTold::kBuiltArray};
+    case BuiltinFn::kSort:
+      return ArrayMethodEntry("sort", "Sort", ChangesTheArray::kYes);
+    case BuiltinFn::kRsort:
+      return ArrayMethodEntry("rsort", "Rsort", ChangesTheArray::kYes);
+    case BuiltinFn::kSortWith:
+      return ArrayMethodEntry("sort_with", "SortWith", ChangesTheArray::kYes);
+    case BuiltinFn::kRsortWith:
+      return ArrayMethodEntry("rsort_with", "RsortWith", ChangesTheArray::kYes);
+    case BuiltinFn::kSum:
+      return ArrayMethodEntry("sum", "Sum", ChangesTheArray::kNo);
+    case BuiltinFn::kProduct:
+      return ArrayMethodEntry("product", "Product", ChangesTheArray::kNo);
+    case BuiltinFn::kAnd:
+      return ArrayMethodEntry("and", "And", ChangesTheArray::kNo);
+    case BuiltinFn::kOr:
+      return ArrayMethodEntry("or", "Or", ChangesTheArray::kNo);
+    case BuiltinFn::kXor:
+      return ArrayMethodEntry("xor", "Xor", ChangesTheArray::kNo);
+    case BuiltinFn::kSumWith:
+      return ArrayMethodEntry("sum_with", "SumWith", ChangesTheArray::kNo);
+    case BuiltinFn::kProductWith:
+      return ArrayMethodEntry(
+          "product_with", "ProductWith", ChangesTheArray::kNo);
+    case BuiltinFn::kAndWith:
+      return ArrayMethodEntry("and_with", "AndWith", ChangesTheArray::kNo);
+    case BuiltinFn::kOrWith:
+      return ArrayMethodEntry("or_with", "OrWith", ChangesTheArray::kNo);
+    case BuiltinFn::kXorWith:
+      return ArrayMethodEntry("xor_with", "XorWith", ChangesTheArray::kNo);
+    case BuiltinFn::kFind:
+      return ArrayMethodEntry("find", "Find", ChangesTheArray::kNo);
+    case BuiltinFn::kFindIndex:
+      return ArrayMethodEntry("find_index", "FindIndex", ChangesTheArray::kNo);
+    case BuiltinFn::kFindFirst:
+      return ArrayMethodEntry("find_first", "FindFirst", ChangesTheArray::kNo);
+    case BuiltinFn::kFindFirstIndex:
+      return ArrayMethodEntry(
+          "find_first_index", "FindFirstIndex", ChangesTheArray::kNo);
+    case BuiltinFn::kFindLast:
+      return ArrayMethodEntry("find_last", "FindLast", ChangesTheArray::kNo);
+    case BuiltinFn::kFindLastIndex:
+      return ArrayMethodEntry(
+          "find_last_index", "FindLastIndex", ChangesTheArray::kNo);
+    case BuiltinFn::kMin:
+      return ArrayMethodEntry("min", "Min", ChangesTheArray::kNo);
+    case BuiltinFn::kMax:
+      return ArrayMethodEntry("max", "Max", ChangesTheArray::kNo);
+    case BuiltinFn::kMinWith:
+      return ArrayMethodEntry("min_with", "MinWith", ChangesTheArray::kNo);
+    case BuiltinFn::kMaxWith:
+      return ArrayMethodEntry("max_with", "MaxWith", ChangesTheArray::kNo);
+    case BuiltinFn::kUnique:
+      return ArrayMethodEntry("unique", "Unique", ChangesTheArray::kNo);
+    case BuiltinFn::kUniqueIndex:
+      return ArrayMethodEntry(
+          "unique_index", "UniqueIndex", ChangesTheArray::kNo);
+    case BuiltinFn::kUniqueWith:
+      return ArrayMethodEntry(
+          "unique_with", "UniqueWith", ChangesTheArray::kNo);
+    case BuiltinFn::kUniqueIndexWith:
+      return ArrayMethodEntry(
+          "unique_index_with", "UniqueIndexWith", ChangesTheArray::kNo);
+    case BuiltinFn::kMap:
+      return ArrayMethodEntry("map", "Map", ChangesTheArray::kNo);
     case BuiltinFn::kApplyOrder:
       return {
           .name = "apply_order",

@@ -1,15 +1,15 @@
 #include "lyra/lowering/hir_to_mir/expression/array_iterator_method.hpp"
 
-#include <array>
-#include <cstdint>
+#include <cstddef>
 #include <expected>
-#include <functional>
 #include <optional>
+#include <span>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
-#include "lyra/hir/binary_op.hpp"
+#include "lyra/hir/expr.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/with_clause_id.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
@@ -18,29 +18,22 @@
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
-#include "lyra/lowering/hir_to_mir/condition.hpp"
 #include "lyra/lowering/hir_to_mir/container_bodies.hpp"
-#include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/entry_walk.hpp"
-#include "lyra/lowering/hir_to_mir/expression/calls.hpp"
-#include "lyra/lowering/hir_to_mir/expression/operators.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
-#include "lyra/lowering/hir_to_mir/queue_building.hpp"
+#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
-#include "lyra/lowering/hir_to_mir/statement/loops.hpp"
+#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/value_operations.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/stmt.hpp"
-#include "lyra/mir/storage_part.hpp"
 #include "lyra/mir/type.hpp"
-#include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_interface.hpp"
-#include "lyra/mir/value_parts.hpp"
 #include "lyra/support/builtin_fn.hpp"
-#include "lyra/support/library_decl.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -57,527 +50,266 @@ auto ArrayOperand(const hir::CallExpr& c) -> hir::ExprId {
   return *c.arguments.front();
 }
 
-// The identity the variable holding an entry's index carries, which is the
-// clause's `item.index` where the call writes a clause (LRM 7.12.4) and none
-// where nothing can name it.
-auto IndexOrigin(const hir::ArrayIteratorMethodRef& ref)
-    -> std::optional<BindingOriginId> {
-  return ref.with_clause.transform(
-      [](const hir::WithClause& clause) -> BindingOriginId {
-        return IteratorOrigin{
-            .clause = clause.id, .role = hir::IterationBindingRole::kIndex};
-      });
-}
-
-// The type of one element of `array`.
-auto ElementTypeOf(const mir::CompilationUnit& unit, const WalkedArray& array)
-    -> mir::TypeId {
-  const std::optional<mir::TypeId> element =
-      unit.types.Get(array.type).ContainerElementType();
-  if (!element.has_value()) {
-    throw InternalError(
-        "LowerArrayIteratorMethod: an array method acts on no unpacked array");
+// The operation of the array's type a call of `method` names: the form taking
+// the key a `with` clause gives each entry where the call writes one. A
+// locator and `map` require the clause (LRM 7.12.1, 7.12.5), so each has that
+// form alone.
+auto OperationOf(const hir::ArrayIteratorMethodRef& ref) -> support::BuiltinFn {
+  using hir::ArrayIteratorMethod;
+  using support::BuiltinFn;
+  const bool keyed = ref.with_clause.has_value();
+  const auto either = [&](BuiltinFn plain, BuiltinFn with) {
+    return keyed ? with : plain;
+  };
+  const auto clause_required = [&](BuiltinFn with) {
+    if (!keyed) {
+      throw InternalError(
+          "LowerArrayIteratorMethod: a method whose `with` clause is required "
+          "reached lowering without one");
+    }
+    return with;
+  };
+  switch (ref.method) {
+    case ArrayIteratorMethod::kSort:
+      return either(BuiltinFn::kSort, BuiltinFn::kSortWith);
+    case ArrayIteratorMethod::kRsort:
+      return either(BuiltinFn::kRsort, BuiltinFn::kRsortWith);
+    case ArrayIteratorMethod::kSum:
+      return either(BuiltinFn::kSum, BuiltinFn::kSumWith);
+    case ArrayIteratorMethod::kProduct:
+      return either(BuiltinFn::kProduct, BuiltinFn::kProductWith);
+    case ArrayIteratorMethod::kAnd:
+      return either(BuiltinFn::kAnd, BuiltinFn::kAndWith);
+    case ArrayIteratorMethod::kOr:
+      return either(BuiltinFn::kOr, BuiltinFn::kOrWith);
+    case ArrayIteratorMethod::kXor:
+      return either(BuiltinFn::kXor, BuiltinFn::kXorWith);
+    case ArrayIteratorMethod::kFind:
+      return clause_required(BuiltinFn::kFind);
+    case ArrayIteratorMethod::kFindIndex:
+      return clause_required(BuiltinFn::kFindIndex);
+    case ArrayIteratorMethod::kFindFirst:
+      return clause_required(BuiltinFn::kFindFirst);
+    case ArrayIteratorMethod::kFindFirstIndex:
+      return clause_required(BuiltinFn::kFindFirstIndex);
+    case ArrayIteratorMethod::kFindLast:
+      return clause_required(BuiltinFn::kFindLast);
+    case ArrayIteratorMethod::kFindLastIndex:
+      return clause_required(BuiltinFn::kFindLastIndex);
+    case ArrayIteratorMethod::kMin:
+      return either(BuiltinFn::kMin, BuiltinFn::kMinWith);
+    case ArrayIteratorMethod::kMax:
+      return either(BuiltinFn::kMax, BuiltinFn::kMaxWith);
+    case ArrayIteratorMethod::kUnique:
+      return either(BuiltinFn::kUnique, BuiltinFn::kUniqueWith);
+    case ArrayIteratorMethod::kUniqueIndex:
+      return either(BuiltinFn::kUniqueIndex, BuiltinFn::kUniqueIndexWith);
+    case ArrayIteratorMethod::kMap:
+      return clause_required(BuiltinFn::kMap);
   }
-  return *element;
+  throw InternalError("LowerArrayIteratorMethod: unknown array method");
 }
 
-// The type of the key the method evaluates at each entry: what the clause's
-// expression is, or the element's where the call writes none.
-template <ExprLowerer Lowerer>
-auto KeyType(
-    Lowerer& lowerer, const hir::ArrayIteratorMethodRef& ref,
-    const WalkedArray& array) -> mir::TypeId {
-  if (ref.with_clause.has_value()) {
-    return lowerer.Owner().TranslateType(
-        lowerer.HirExprs().Get(ref.with_clause->expr).type);
+// Whether the method answers the indices of the entries it collects (LRM
+// 7.12.1), which an array whose declaration numbers its entries otherwise
+// than its positions renumbers.
+auto AnswersIndices(hir::ArrayIteratorMethod method) -> bool {
+  switch (method) {
+    case hir::ArrayIteratorMethod::kFindIndex:
+    case hir::ArrayIteratorMethod::kFindFirstIndex:
+    case hir::ArrayIteratorMethod::kFindLastIndex:
+    case hir::ArrayIteratorMethod::kUniqueIndex:
+      return true;
+    case hir::ArrayIteratorMethod::kSort:
+    case hir::ArrayIteratorMethod::kRsort:
+    case hir::ArrayIteratorMethod::kSum:
+    case hir::ArrayIteratorMethod::kProduct:
+    case hir::ArrayIteratorMethod::kAnd:
+    case hir::ArrayIteratorMethod::kOr:
+    case hir::ArrayIteratorMethod::kXor:
+    case hir::ArrayIteratorMethod::kFind:
+    case hir::ArrayIteratorMethod::kFindFirst:
+    case hir::ArrayIteratorMethod::kFindLast:
+    case hir::ArrayIteratorMethod::kMin:
+    case hir::ArrayIteratorMethod::kMax:
+    case hir::ArrayIteratorMethod::kUnique:
+    case hir::ArrayIteratorMethod::kMap:
+      return false;
   }
-  return ElementTypeOf(lowerer.Owner().Unit(), array);
+  throw InternalError("LowerArrayIteratorMethod: unknown array method");
 }
 
-// One entry as the method sees it: the entry's element held in a variable,
-// which is the clause's iterator where the call writes a clause, and the key --
-// what the clause answers for the entry, or the element itself where the call
-// writes none (LRM 7.12.1, 7.12.4).
-struct EntryKey {
-  mir::LocalId item;
-  mir::TypeId item_type;
-  mir::ExprId key;
+// What a key closure is handed of an entry: a read-only reference to the
+// element, and the entry's index as the array's type names it -- a position,
+// or an associative array's index.
+struct KeyParameters {
+  mir::LocalId element;
+  mir::TypeId element_type;
+  mir::LocalId index;
+  mir::TypeId index_type;
 };
 
+auto AddKeyParameters(
+    const mir::CompilationUnit& unit, ClosureBuilder& closure,
+    mir::TypeId array_type) -> KeyParameters {
+  const mir::TypeId element =
+      unit.types.Get(array_type).ContainerElementType().value();
+  const mir::TypeId index = mir::ElementIndexType(unit.types, array_type);
+  return KeyParameters{
+      .element = closure.AddParam(ReferenceTo(unit, element)),
+      .element_type = element,
+      .index = closure.AddParam(index),
+      .index_type = index};
+}
+
+// The index a clause sees of the entry at `parameters.index` of an array of
+// `array_type`, at the type the program sees an index at: an associative
+// array's index as it is, and otherwise the position numbered as the array's
+// declaration numbers it (LRM 7.12.4).
+auto SeenIndex(
+    const mir::CompilationUnit& unit, mir::Builder body,
+    const KeyParameters& parameters, mir::TypeId array_type,
+    const std::optional<hir::UnpackedRange>& declared) -> mir::ExprId {
+  return IndexAtPosition(
+      unit, body, declared,
+      ConvertToType(
+          unit, body, body.ReadLocal(parameters.index, parameters.index_type),
+          mir::SeenIndexType(unit, array_type)));
+}
+
+// The closure a `with` clause is (LRM 7.12): handed an entry's element and
+// where it is, it binds the clause's element and index names to them and
+// answers what the clause's expression does. What the clause reads is
+// reported to whatever evaluation reports what the call reads.
 template <ExprLowerer Lowerer>
-auto EvaluateKey(
-    Lowerer& lowerer, const hir::ArrayIteratorMethodRef& ref,
-    const WalkFrame& at, const VisitedEntry& entry) -> diag::Result<EntryKey> {
-  mir::Builder block = at.Builder();
-  const mir::TypeId item_type = block.Get(entry.element).type;
-  if (!ref.with_clause.has_value()) {
-    const mir::LocalId item = at.bindings->DeclareAnonymous(item_type);
-    block.AppendStmt(mir::LocalDeclStmt{.target = item, .init = entry.element});
-    return EntryKey{
-        .item = item,
-        .item_type = item_type,
-        .key = block.ReadLocal(item, item_type)};
-  }
-  const hir::WithClause& clause = *ref.with_clause;
-  const mir::LocalId item = at.bindings->DeclareNamed(
+auto LowerKeyClosure(
+    Lowerer& lowerer, const WalkFrame& frame, const hir::WithClause& clause,
+    mir::TypeId array_type, const std::optional<hir::UnpackedRange>& declared)
+    -> diag::Result<mir::Expr> {
+  UnitLowerer& owner = lowerer.Owner();
+  mir::CompilationUnit& unit = owner.Unit();
+  ClosureBuilder closure(unit, frame, support::ClosureKind::kFnMut);
+  const KeyParameters parameters = AddKeyParameters(unit, closure, array_type);
+  const WalkFrame inner =
+      ClosureFrameReportingTo(owner, frame, closure, frame.reports_reached_to);
+  mir::Builder body = inner.Builder();
+  const mir::LocalId element = inner.bindings->DeclareNamed(
       IteratorOrigin{
           .clause = clause.id, .role = hir::IterationBindingRole::kElement},
-      clause.element_name, item_type);
-  block.AppendStmt(mir::LocalDeclStmt{.target = item, .init = entry.element});
-  auto key = lowerer.LowerExpr(lowerer.HirExprs().Get(clause.expr), at);
+      clause.element_name, parameters.element_type);
+  body.AppendStmt(
+      mir::LocalDeclStmt{
+          .target = element,
+          .init = body.AsValue(
+              unit.types, body.Deref(
+                              unit.types,
+                              body.ReadLocal(
+                                  parameters.element,
+                                  ReferenceTo(unit, parameters.element_type)),
+                              parameters.element_type))});
+  const mir::LocalId index = inner.bindings->Declare(
+      IteratorOrigin{
+          .clause = clause.id, .role = hir::IterationBindingRole::kIndex},
+      mir::SeenIndexType(unit, array_type));
+  body.AppendStmt(
+      mir::LocalDeclStmt{
+          .target = index,
+          .init = SeenIndex(unit, body, parameters, array_type, declared)});
+  auto key = lowerer.LowerExpr(lowerer.HirExprs().Get(clause.expr), inner);
   if (!key) return std::unexpected(std::move(key.error()));
-  return EntryKey{.item = item, .item_type = item_type, .key = block.Add(*key)};
+  return closure.Build(body.Add(*std::move(key)));
 }
 
-// What a method does with one entry's key, appended to the block the frame
-// names.
-using KeyUse = std::function<diag::Result<void>(
-    const WalkFrame& at, const VisitedEntry& entry, const EntryKey& key)>;
-
-// Appends to the steps the loop that evaluates the call's key at every entry
-// of `array`, from the end `order` names, and hands each to `use`.
-template <ExprLowerer Lowerer>
-auto AppendKeyLoop(
-    Lowerer& lowerer, const hir::ArrayIteratorMethodRef& ref,
-    BlockBuilder& steps, const WalkedArray& array, WalkOrder order,
-    const KeyUse& use) -> diag::Result<void> {
-  auto walked = BuildEntryLoopStmt(
-      lowerer.Owner().Unit(), steps.Frame(), array, order, IndexOrigin(ref),
-      [&](const WalkFrame& at,
-          const VisitedEntry& entry) -> diag::Result<void> {
-        auto key = EvaluateKey(lowerer, ref, at, entry);
-        if (!key) return std::unexpected(std::move(key.error()));
-        return use(at, entry, *key);
-      });
-  if (!walked) return std::unexpected(std::move(walked.error()));
-  steps.Body().AppendStmt(*std::move(walked));
-  return {};
-}
-
-// A local of `type` starting out as that type's default.
-auto DeclareDefault(
-    const mir::CompilationUnit& unit, const WalkFrame& frame, mir::TypeId type)
-    -> mir::LocalId {
+// `positions`, a queue of `int` positions of an array whose declaration
+// numbers its entries from `declared`'s left bound (LRM 7.4.5, 7.12.4), as
+// the indices that declaration gives them: the queue's own `map`, at a closure
+// renumbering each.
+auto Renumbered(
+    UnitLowerer& owner, const WalkFrame& frame, mir::ExprId positions,
+    const hir::UnpackedRange& declared) -> mir::ExprId {
+  mir::CompilationUnit& unit = owner.Unit();
   mir::Builder block = frame.Builder();
-  return DeclareLocal(
-      frame, block.Add(BuildDefaultValueExpr(unit, block, type)));
+  const mir::TypeId queue = block.Get(positions).type;
+  ClosureBuilder closure(unit, frame, support::ClosureKind::kFnMut);
+  const KeyParameters parameters = AddKeyParameters(unit, closure, queue);
+  mir::Builder body = closure.Body();
+  const mir::ExprId held = body.AsValue(
+      unit.types,
+      body.Deref(
+          unit.types,
+          body.ReadLocal(
+              parameters.element, ReferenceTo(unit, parameters.element_type)),
+          parameters.element_type));
+  const mir::ExprId renumbered =
+      IndexAtPosition(unit, body, std::optional(declared), held);
+  mir::Expr made_closure = closure.Build(renumbered);
+  const mir::TypeId closure_type = made_closure.type;
+  const mir::LocalId made =
+      DeclareLocal(frame, block.Add(std::move(made_closure)));
+  const mir::LocalId kept = DeclareLocal(frame, positions);
+  return block.Add(*ContainerOperationCall(
+      unit, block, support::BuiltinFn::kMap, block.LocalPlace(kept, queue),
+      {block.LocalPlace(made, closure_type)}, queue, {closure_type}));
 }
 
-// A machine boolean flag starting out false.
-auto DeclareFlag(const mir::CompilationUnit& unit, const WalkFrame& frame)
-    -> mir::LocalId {
-  return DeclareLocal(frame, BuildMachineBool(unit, frame.Builder(), false));
-}
-
-// What a method collects of an entry it keeps: the element, or its index.
-enum class CollectedPart : std::uint8_t { kElement, kIndex };
-
-auto CollectedOf(
-    mir::Builder block, const EntryKey& key, const VisitedEntry& entry,
-    CollectedPart collected) -> mir::ExprId {
-  switch (collected) {
-    case CollectedPart::kElement:
-      return block.ReadLocal(key.item, key.item_type);
-    case CollectedPart::kIndex:
-      return block.ReadLocal(entry.place.index, entry.place.index_type);
+// Whether the program can let go of storage on the way to `expr` while a call
+// runs: an element of an array sized while the program runs, which a removal,
+// a resize or an assignment ends (LRM 13.5.2), or a property of an object,
+// whose last handle the program may drop (LRM 8.29), or a part of either.
+template <ExprLowerer Lowerer>
+auto LiesWhereTheProgramCanLetGo(Lowerer& lowerer, const hir::Expr& expr)
+    -> bool {
+  const auto base_lies = [&](hir::ExprId base) {
+    return LiesWhereTheProgramCanLetGo(lowerer, lowerer.HirExprs().Get(base));
+  };
+  if (const auto* element = std::get_if<hir::ElementSelectExpr>(&expr.data)) {
+    const hir::Type& array = lowerer.Owner().Hir().types.Get(
+        lowerer.HirExprs().Get(element->base_value).type);
+    return array.template As<hir::DynamicArrayType>() != nullptr ||
+           array.template As<hir::QueueType>() != nullptr ||
+           array.template As<hir::AssociativeArrayType>() != nullptr ||
+           base_lies(element->base_value);
   }
-  throw InternalError("LowerArrayIteratorMethod: unknown collected part");
-}
-
-// The array the call acts on, lowered where it lies in the frame's block and
-// settled for the loop that walks it.
-template <ExprLowerer Lowerer>
-auto WalkedOperand(
-    Lowerer& lowerer, const hir::CallExpr& c, const WalkFrame& frame)
-    -> diag::Result<WalkedArray> {
-  mir::Builder block = frame.Builder();
-  const hir::Expr& operand = lowerer.HirExprs().Get(ArrayOperand(c));
-  auto object = lowerer.LowerAsPlace(operand, frame);
-  if (!object) return std::unexpected(std::move(object.error()));
-  const mir::ExprId array = block.Add(*object);
-  const std::optional<hir::UnpackedRange> declared =
-      DeclaredRangeOf(lowerer.Owner(), operand.type);
-  return WalkedArrayOf(lowerer.Owner().Unit(), frame, array, declared);
-}
-
-// LRM 7.12.3: the keys folded by `op`, the first seeding the fold, at the type
-// the call answers in. The clause states no answer for an array with no
-// entries, which answers that type's default.
-template <ExprLowerer Lowerer>
-auto LowerReduction(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& c,
-    const hir::ArrayIteratorMethodRef& ref, hir::BinaryOp op,
-    mir::TypeId result_type) -> diag::Result<mir::Expr> {
-  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
-  const mir::TypeId boolean = unit.builtins.machine_bool;
-  BlockBuilder steps(frame);
-  auto array = WalkedOperand(lowerer, c, steps.Frame());
-  if (!array) return std::unexpected(std::move(array.error()));
-  const mir::LocalId folded = DeclareDefault(unit, steps.Frame(), result_type);
-  const mir::LocalId seeded = DeclareFlag(unit, steps.Frame());
-  auto walked = AppendKeyLoop(
-      lowerer, ref, steps, *array, WalkOrder::kFromFirst,
-      [&](const WalkFrame& at, const VisitedEntry&,
-          const EntryKey& key) -> diag::Result<void> {
-        mir::Builder b = at.Builder();
-        const mir::LocalId held =
-            DeclareLocal(at, ConvertToType(unit, b, key.key, result_type));
-        const mir::ExprId lhs = b.ReadLocal(folded, result_type);
-        const mir::ExprId rhs = b.ReadLocal(held, result_type);
-        const mir::ExprId combined =
-            b.Add(BuildMirBinaryExpr(unit, b, op, lhs, rhs, result_type));
-        AssignLocal(
-            unit, b, folded,
-            b.Add(
-                mir::Expr{
-                    .data =
-                        mir::ConditionalExpr{
-                            .condition = b.ReadLocal(seeded, boolean),
-                            .then_value = combined,
-                            .else_value = b.ReadLocal(held, result_type)},
-                    .type = result_type}));
-        AssignLocal(unit, b, seeded, BuildMachineBool(unit, b, true));
-        return {};
-      });
-  if (!walked) return std::unexpected(std::move(walked.error()));
-  return steps.Build(steps.Body().ReadLocal(folded, result_type));
-}
-
-// Which entries a locator collects (LRM 7.12.1): every one whose key holds,
-// the first, or the last.
-enum class LocatedEntries : std::uint8_t { kEvery, kFirst, kLast };
-
-// Where a locator's walk starts, and whether it ends at the first entry it
-// collects: the last entry whose key holds is the first one a walk from the
-// last entry meets.
-struct LocatorWalk {
-  WalkOrder order;
-  bool ends_at_first_found;
-};
-
-auto LocatorWalkOf(LocatedEntries located) -> LocatorWalk {
-  switch (located) {
-    case LocatedEntries::kEvery:
-      return {.order = WalkOrder::kFromFirst, .ends_at_first_found = false};
-    case LocatedEntries::kFirst:
-      return {.order = WalkOrder::kFromFirst, .ends_at_first_found = true};
-    case LocatedEntries::kLast:
-      return {.order = WalkOrder::kFromLast, .ends_at_first_found = true};
+  if (const auto* range = std::get_if<hir::RangeSelectExpr>(&expr.data)) {
+    return base_lies(range->base_value);
   }
-  throw InternalError("LowerArrayIteratorMethod: unknown locator");
-}
-
-// LRM 7.12.1 `find` and its forms: a queue of what is collected of each entry
-// whose key holds as a condition, in order. An unknown key selects nothing.
-template <ExprLowerer Lowerer>
-auto LowerLocator(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& c,
-    const hir::ArrayIteratorMethodRef& ref, LocatedEntries located,
-    CollectedPart collected, mir::TypeId result_type)
-    -> diag::Result<mir::Expr> {
-  UnitLowerer& unit_lowerer = lowerer.Owner();
-  const mir::CompilationUnit& unit = unit_lowerer.Unit();
-  const LocatorWalk walk = LocatorWalkOf(located);
-  BlockBuilder steps(frame);
-  auto array = WalkedOperand(lowerer, c, steps.Frame());
-  if (!array) return std::unexpected(std::move(array.error()));
-  const mir::LocalId found = DeclareDefault(unit, steps.Frame(), result_type);
-  auto walked = AppendKeyLoop(
-      lowerer, ref, steps, *array, walk.order,
-      [&](const WalkFrame& at, const VisitedEntry& entry,
-          const EntryKey& key) -> diag::Result<void> {
-        mir::Builder b = at.Builder();
-        const mir::ExprId holds = ReduceToCondition(unit, b, key.key);
-        mir::Block taken;
-        mir::Builder taken_builder = b.Into(taken);
-        AppendPushBack(
-            unit_lowerer.Unit(), taken_builder, found, result_type,
-            CollectedOf(taken_builder, key, entry, collected));
-        if (walk.ends_at_first_found) {
-          taken_builder.AppendStmt(
-              mir::BreakStmt{.target = at.break_leaves->Name()});
-        }
-        b.AppendIfThen(holds, std::move(taken));
-        return {};
-      });
-  if (!walked) return std::unexpected(std::move(walked.error()));
-  return steps.Build(steps.Body().ReadLocal(found, result_type));
-}
-
-// LRM 7.12.1 `min` / `max`: a queue of the element whose key comes first by
-// `comparison` -- `<` for `min`, `>` for `max` -- the first of several, and
-// empty for an array with no entries. A key carrying x or z compares unknown,
-// which reads as not first. The best entry so far is kept, and the answer made
-// once the walk is done.
-template <ExprLowerer Lowerer>
-auto LowerMinMax(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& c,
-    const hir::ArrayIteratorMethodRef& ref, hir::BinaryOp comparison,
-    mir::TypeId result_type) -> diag::Result<mir::Expr> {
-  UnitLowerer& unit_lowerer = lowerer.Owner();
-  const mir::CompilationUnit& unit = unit_lowerer.Unit();
-  const mir::TypeId boolean = unit.builtins.machine_bool;
-  BlockBuilder steps(frame);
-  mir::Builder body = steps.Body();
-  auto array = WalkedOperand(lowerer, c, steps.Frame());
-  if (!array) return std::unexpected(std::move(array.error()));
-  const mir::TypeId key_type = KeyType(lowerer, ref, *array);
-  const mir::TypeId item_type = ElementTypeOf(unit, *array);
-  const mir::LocalId found = DeclareDefault(unit, steps.Frame(), result_type);
-  const mir::LocalId seen = DeclareFlag(unit, steps.Frame());
-  const mir::LocalId best = DeclareDefault(unit, steps.Frame(), key_type);
-  const mir::LocalId best_item = DeclareDefault(unit, steps.Frame(), item_type);
-  auto walked = AppendKeyLoop(
-      lowerer, ref, steps, *array, WalkOrder::kFromFirst,
-      [&](const WalkFrame& at, const VisitedEntry&,
-          const EntryKey& key) -> diag::Result<void> {
-        mir::Builder b = at.Builder();
-        const mir::LocalId held =
-            DeclareLocal(at, ConvertToType(unit, b, key.key, key_type));
-        const std::array compared{key_type, key_type};
-        const mir::ExprId lhs = b.ReadLocal(held, key_type);
-        const mir::ExprId rhs = b.ReadLocal(best, key_type);
-        const mir::TypeId answer_type = mir::OneBitAnswerType(unit, compared);
-        const mir::ExprId comes_first = ReduceToCondition(
-            unit, b,
-            b.Add(BuildMirBinaryExpr(
-                unit, b, comparison, lhs, rhs, answer_type)));
-        const std::array better{
-            BuildConditionNot(unit, b, b.ReadLocal(seen, boolean)),
-            comes_first};
-        mir::Block taken;
-        mir::Builder taken_builder = b.Into(taken);
-        AssignLocal(
-            unit, taken_builder, best, taken_builder.ReadLocal(held, key_type));
-        AssignLocal(
-            unit, taken_builder, best_item,
-            ConvertToType(
-                unit, taken_builder,
-                taken_builder.ReadLocal(key.item, key.item_type), item_type));
-        AssignLocal(
-            unit, taken_builder, seen,
-            BuildMachineBool(unit, taken_builder, true));
-        const mir::ExprId condition = AnyHolds(unit, b, better);
-        b.AppendIfThen(condition, std::move(taken));
-        return {};
-      });
-  if (!walked) return std::unexpected(std::move(walked.error()));
-  mir::Block answered;
-  mir::Builder answered_builder = body.Into(answered);
-  AppendPushBack(
-      unit_lowerer.Unit(), answered_builder, found, result_type,
-      answered_builder.ReadLocal(best_item, item_type));
-  const mir::ExprId any_seen = body.ReadLocal(seen, boolean);
-  body.AppendIfThen(any_seen, std::move(answered));
-  return steps.Build(body.ReadLocal(found, result_type));
-}
-
-// LRM 7.12.1 `unique` and its index form: what is collected of the first entry
-// of each distinct key, in the order first seen. Keys are one value where
-// their bits are, unknown bits included (LRM 11.4.5 `===`).
-template <ExprLowerer Lowerer>
-auto LowerUnique(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& c,
-    const hir::ArrayIteratorMethodRef& ref, CollectedPart collected,
-    mir::TypeId result_type) -> diag::Result<mir::Expr> {
-  UnitLowerer& unit_lowerer = lowerer.Owner();
-  mir::CompilationUnit& unit = unit_lowerer.Unit();
-  const mir::TypeId boolean = unit.builtins.machine_bool;
-  BlockBuilder steps(frame);
-  auto array = WalkedOperand(lowerer, c, steps.Frame());
-  if (!array) return std::unexpected(std::move(array.error()));
-  const mir::LocalId found = DeclareDefault(unit, steps.Frame(), result_type);
-  const mir::TypeId key_type = KeyType(lowerer, ref, *array);
-  const mir::TypeId keys_type =
-      mir::QueueOf(unit.types, key_type, support::UnboundedQueue{});
-  const mir::LocalId seen_keys = DeclareDefault(unit, steps.Frame(), keys_type);
-  auto walked = AppendKeyLoop(
-      lowerer, ref, steps, *array, WalkOrder::kFromFirst,
-      [&](const WalkFrame& at, const VisitedEntry& entry,
-          const EntryKey& key) -> diag::Result<void> {
-        mir::Builder b = at.Builder();
-        const mir::LocalId held =
-            DeclareLocal(at, ConvertToType(unit, b, key.key, key_type));
-        const mir::LocalId repeated = DeclareFlag(unit, at);
-        const WalkedArray seen = WalkedArrayOf(
-            unit_lowerer.Unit(), at, b.LocalPlace(seen_keys, keys_type),
-            std::nullopt);
-        auto searched = BuildEntryLoopStmt(
-            unit_lowerer.Unit(), at, seen, WalkOrder::kFromFirst, std::nullopt,
-            [&](const WalkFrame& in,
-                const VisitedEntry& earlier) -> diag::Result<void> {
-              mir::Builder ib = in.Builder();
-              mir::Block same;
-              mir::Builder same_builder = ib.Into(same);
-              AssignLocal(
-                  unit, same_builder, repeated,
-                  BuildMachineBool(unit, same_builder, true));
-              same_builder.AppendStmt(
-                  mir::BreakStmt{.target = in.break_leaves->Name()});
-              const mir::ExprId identical = BuildBitIdentity(
-                  unit, ib, ib.ReadLocal(held, key_type), earlier.element);
-              ib.AppendIfThen(identical, std::move(same));
-              return {};
-            });
-        if (!searched) return std::unexpected(std::move(searched.error()));
-        b.AppendStmt(*std::move(searched));
-        mir::Block first;
-        mir::Builder first_builder = b.Into(first);
-        AppendPushBack(
-            unit_lowerer.Unit(), first_builder, seen_keys, keys_type,
-            first_builder.ReadLocal(held, key_type));
-        AppendPushBack(
-            unit_lowerer.Unit(), first_builder, found, result_type,
-            CollectedOf(first_builder, key, entry, collected));
-        const mir::ExprId unseen =
-            BuildConditionNot(unit, b, b.ReadLocal(repeated, boolean));
-        b.AppendIfThen(unseen, std::move(first));
-        return {};
-      });
-  if (!walked) return std::unexpected(std::move(walked.error()));
-  return steps.Build(steps.Body().ReadLocal(found, result_type));
-}
-
-// LRM 7.12.5 `map`: an array of the receiver's own kind and range holding each
-// entry's key in the entry's place -- a keyed array under each entry's index,
-// every other at the entry's own position.
-template <ExprLowerer Lowerer>
-auto LowerMap(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& c,
-    const hir::ArrayIteratorMethodRef& ref, mir::TypeId result_type)
-    -> diag::Result<mir::Expr> {
-  UnitLowerer& unit_lowerer = lowerer.Owner();
-  mir::CompilationUnit& unit = unit_lowerer.Unit();
-  BlockBuilder steps(frame);
-  mir::Builder body = steps.Body();
-  auto array = WalkedOperand(lowerer, c, steps.Frame());
-  if (!array) return std::unexpected(std::move(array.error()));
-  const mir::Type& answer = unit.types.Get(result_type);
-  const std::optional<mir::TypeId> mapped_element =
-      answer.ContainerElementType();
-  if (!mapped_element.has_value()) {
-    throw InternalError(
-        "LowerArrayIteratorMethod: a map answers with something other than an "
-        "unpacked array");
+  if (const auto* member = std::get_if<hir::MemberAccessExpr>(&expr.data)) {
+    return base_lies(member->base_value);
   }
-  const bool sized_while_running =
-      answer.IsDeclaredBy(support::LibraryDecl::kDynamicArray);
-  const bool grows = answer.IsDeclaredBy(support::LibraryDecl::kQueue);
-  // A dynamic array is made as many elements long as the receiver, which the
-  // loop then fills by position; every other kind starts empty, or at its
-  // fixed size.
-  const mir::LocalId mapped =
-      sized_while_running
-          ? DeclareLocal(
-                steps.Frame(),
-                body.Add(BuildDynamicArrayNew(
-                    unit, body, result_type,
-                    BuildToInt64Call(
-                        unit, body, EntryCount(unit, body, *array)))))
-          : DeclareDefault(unit, steps.Frame(), result_type);
-  auto walked = AppendKeyLoop(
-      lowerer, ref, steps, *array, WalkOrder::kFromFirst,
-      [&](const WalkFrame& at, const VisitedEntry& entry,
-          const EntryKey& key) -> diag::Result<void> {
-        mir::Builder b = at.Builder();
-        const mir::ExprId value =
-            ConvertToType(unit, b, key.key, *mapped_element);
-        if (grows) {
-          AppendPushBack(unit_lowerer.Unit(), b, mapped, result_type, value);
-          return {};
-        }
-        const mir::ExprId owner = b.LocalPlace(mapped, result_type);
-        const DescentStep step =
-            StepToVisited(unit, b, entry.place, *mapped_element);
-        const AccessPath into =
-            DescendInto(AccessPath{.owner = owner, .descent = {}}, step);
-        b.AppendStmt(
-            mir::ExprStmt{.expr = b.Add(BuildStoreExpr(unit, b, into, value))});
-        return {};
-      });
-  if (!walked) return std::unexpected(std::move(walked.error()));
-  return steps.Build(body.ReadLocal(mapped, result_type));
+  return std::holds_alternative<hir::ClassPropertyAccessExpr>(expr.data);
 }
 
-// LRM 7.12.2 `sort` / `rsort`: the positions of the keys in the order
-// `comparison` -- `<` for `sort` and `>` for `rsort` -- puts them, which a
-// dynamic array of positions answers by its own body for the keys' type, then
-// the array's elements put in that order by its type's own body. The keys are
-// the ones the loop gathered in order where the call writes a clause, and the
-// elements themselves where it writes none. The array is the object the method
-// changes (LRM 7.12), sorted where that change lands, and written back from
-// there where the change lands in a copy read out of a view (LRM 7.3.2).
-template <ExprLowerer Lowerer>
-auto LowerSort(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& c,
-    const hir::ArrayIteratorMethodRef& ref, hir::BinaryOp comparison)
-    -> diag::Result<mir::Expr> {
-  UnitLowerer& unit_lowerer = lowerer.Owner();
-  mir::CompilationUnit& unit = unit_lowerer.Unit();
-  BlockBuilder steps(frame);
-  mir::Builder body = steps.Body();
-  const hir::Expr& operand = lowerer.HirExprs().Get(ArrayOperand(c));
-  auto target = LowerChangedObject(lowerer, steps.Frame(), operand);
-  if (!target) return std::unexpected(std::move(target.error()));
-  const std::optional<AccessPath> written_back =
-      std::move(target->written_back);
-  const WalkedArray array = WalkedArrayAt(
-      unit_lowerer.Unit(), steps.Frame(), std::move(target->changed),
-      DeclaredRangeOf(unit_lowerer, operand.type));
-
-  const mir::TypeId key_type = KeyType(lowerer, ref, array);
-  auto compared = [&]() -> diag::Result<AccessPath> {
-    if (!ref.with_clause.has_value()) {
-      return NamedIn(unit, array.path, body);
-    }
-    const mir::TypeId keys_type =
-        mir::QueueOf(unit.types, key_type, support::UnboundedQueue{});
-    const mir::LocalId keys = DeclareDefault(unit, steps.Frame(), keys_type);
-    auto walked = AppendKeyLoop(
-        lowerer, ref, steps, array, WalkOrder::kFromFirst,
-        [&](const WalkFrame& at, const VisitedEntry&,
-            const EntryKey& key) -> diag::Result<void> {
-          AppendPushBack(
-              unit_lowerer.Unit(), at.Builder(), keys, keys_type, key.key);
-          return {};
-        });
-    if (!walked) return std::unexpected(std::move(walked.error()));
-    return AccessPath{.owner = body.LocalPlace(keys, keys_type), .descent = {}};
-  }();
-  if (!compared) return std::unexpected(std::move(compared.error()));
-
-  const mir::ExprId sorted = [&] {
-    const mir::ExprId keys = PathPlace(unit, body, *compared);
-    const mir::TypeId order_type = mir::SortOrderType(unit.types);
-    const mir::ExprId positions = body.Add(
-        mir::Expr{
-            .data =
-                mir::CallExpr{
-                    .callee =
-                        mir::Direct{
-                            .target =
-                                mir::TypeOperationTarget{
-                                    .type = order_type,
-                                    .answers = support::BuiltinFn::kSortOrder,
-                                    .arguments = {body.Get(keys).type}}},
-                    .arguments =
-                        {mir::Borrow(unit, body, keys),
-                         BuildMachineBool(
-                             unit, body,
-                             comparison == hir::BinaryOp::kGreaterThan)}},
-            .type = order_type});
-    return body.Add(BuildBuiltinMethodCall(
-        unit_lowerer.Unit(), body, support::BuiltinFn::kApplyOrder,
-        PathPlace(unit, body, NamedIn(unit, array.path, body)), {positions},
-        unit.builtins.void_type));
-  }();
-  if (!written_back.has_value()) {
-    return steps.Build(sorted);
+// The object an ordering changes at `path`, kept until the call returns (LRM
+// 13.5.2): as many of its steps as a reference may take bound as one, held in
+// a local of the frame's block with each lease it takes, and the object
+// changed through that binding where it lies -- or, where steps no reference
+// takes remain after it, in a copy written back through it once the call has
+// run, so nothing beyond the binding is reached while the clause runs.
+auto KeptForTheCall(
+    const mir::CompilationUnit& unit, const WalkFrame& frame, AccessPath path)
+    -> ChangedObject {
+  const std::size_t lent = LendableSteps(path);
+  const std::span<const DescentStep> steps = path.descent.Steps();
+  AccessPath prefix{.owner = path.owner, .descent = {}};
+  for (const DescentStep& step : steps.first(lent)) {
+    prefix.descent.Append(step);
   }
-  body.AppendStmt(mir::ExprStmt{.expr = sorted});
-  return steps.Build(body.Add(BuildStoreExpr(
-      unit, body, *written_back,
-      PathValue(unit, body, NamedIn(unit, array.path, body)))));
+  AccessPath bound{
+      .owner = MaterializedTemporary(
+          frame, PathBoundReference(
+                     unit, frame.Builder(), prefix,
+                     [&](mir::ExprId leased) {
+                       return MaterializedTemporary(frame, leased);
+                     })),
+      .descent = {}};
+  for (const DescentStep& step : steps.subspan(lent)) {
+    bound.descent.Append(step);
+  }
+  if (bound.descent.empty()) {
+    return ChangedObject{
+        .changed = std::move(bound), .written_back = std::nullopt};
+  }
+  return CopiedChangedObject(unit, frame, std::move(bound));
 }
 
 }  // namespace
@@ -587,67 +319,74 @@ auto LowerArrayIteratorMethod(
     Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
     const hir::ArrayIteratorMethodRef& ref, mir::TypeId result_type)
     -> diag::Result<mir::Expr> {
-  using hir::ArrayIteratorMethod;
-  switch (ref.method) {
-    case ArrayIteratorMethod::kSort:
-      return LowerSort(lowerer, frame, c, ref, hir::BinaryOp::kLessThan);
-    case ArrayIteratorMethod::kRsort:
-      return LowerSort(lowerer, frame, c, ref, hir::BinaryOp::kGreaterThan);
-    case ArrayIteratorMethod::kSum:
-      return LowerReduction(
-          lowerer, frame, c, ref, hir::BinaryOp::kAdd, result_type);
-    case ArrayIteratorMethod::kProduct:
-      return LowerReduction(
-          lowerer, frame, c, ref, hir::BinaryOp::kMul, result_type);
-    case ArrayIteratorMethod::kAnd:
-      return LowerReduction(
-          lowerer, frame, c, ref, hir::BinaryOp::kBitwiseAnd, result_type);
-    case ArrayIteratorMethod::kOr:
-      return LowerReduction(
-          lowerer, frame, c, ref, hir::BinaryOp::kBitwiseOr, result_type);
-    case ArrayIteratorMethod::kXor:
-      return LowerReduction(
-          lowerer, frame, c, ref, hir::BinaryOp::kBitwiseXor, result_type);
-    case ArrayIteratorMethod::kFind:
-      return LowerLocator(
-          lowerer, frame, c, ref, LocatedEntries::kEvery,
-          CollectedPart::kElement, result_type);
-    case ArrayIteratorMethod::kFindIndex:
-      return LowerLocator(
-          lowerer, frame, c, ref, LocatedEntries::kEvery, CollectedPart::kIndex,
-          result_type);
-    case ArrayIteratorMethod::kFindFirst:
-      return LowerLocator(
-          lowerer, frame, c, ref, LocatedEntries::kFirst,
-          CollectedPart::kElement, result_type);
-    case ArrayIteratorMethod::kFindFirstIndex:
-      return LowerLocator(
-          lowerer, frame, c, ref, LocatedEntries::kFirst, CollectedPart::kIndex,
-          result_type);
-    case ArrayIteratorMethod::kFindLast:
-      return LowerLocator(
-          lowerer, frame, c, ref, LocatedEntries::kLast,
-          CollectedPart::kElement, result_type);
-    case ArrayIteratorMethod::kFindLastIndex:
-      return LowerLocator(
-          lowerer, frame, c, ref, LocatedEntries::kLast, CollectedPart::kIndex,
-          result_type);
-    case ArrayIteratorMethod::kMin:
-      return LowerMinMax(
-          lowerer, frame, c, ref, hir::BinaryOp::kLessThan, result_type);
-    case ArrayIteratorMethod::kMax:
-      return LowerMinMax(
-          lowerer, frame, c, ref, hir::BinaryOp::kGreaterThan, result_type);
-    case ArrayIteratorMethod::kUnique:
-      return LowerUnique(
-          lowerer, frame, c, ref, CollectedPart::kElement, result_type);
-    case ArrayIteratorMethod::kUniqueIndex:
-      return LowerUnique(
-          lowerer, frame, c, ref, CollectedPart::kIndex, result_type);
-    case ArrayIteratorMethod::kMap:
-      return LowerMap(lowerer, frame, c, ref, result_type);
+  UnitLowerer& owner = lowerer.Owner();
+  mir::CompilationUnit& unit = owner.Unit();
+  const hir::Expr& operand = lowerer.HirExprs().Get(ArrayOperand(c));
+  BlockBuilder steps(frame);
+  mir::Builder body = steps.Body();
+
+  // The array where it lies, or held as the value a computation yields for
+  // the call. An ordering changes a view of storage in a copy written back once
+  // it has run (LRM 7.3, 7.4.6). A `with` clause runs the program's code while
+  // the method reads the array, so one lying where the program can let go of
+  // it is kept for the call: an ordering, which changes it, binds as much of
+  // the way to it as a `ref` argument may be bound, leasing what lies there --
+  // a write forms what it reaches (LRM 7.8.7) -- and a method that reads it
+  // reads a copy, since a read forms nothing (LRM 7.8.6).
+  const support::BuiltinFn operation = OperationOf(ref);
+  const bool changes_it = support::RuntimeEntryOf(operation).mutates_receiver;
+  // A member a tag guards is storage writing another member ends (LRM
+  // 7.3.2), which the program can do while the clause runs as well.
+  const bool kept_for_the_call =
+      ref.with_clause.has_value() &&
+      (LiesWhereTheProgramCanLetGo(lowerer, operand) ||
+       IsTagCheckedRead(lowerer, steps.Frame(), operand));
+  std::optional<ChangedObject> changed;
+  mir::ExprId receiver{};
+  if (changes_it) {
+    auto path = LowerChangedPath(lowerer, steps.Frame(), operand);
+    if (!path) return std::unexpected(std::move(path.error()));
+    changed = kept_for_the_call
+                  ? KeptForTheCall(unit, steps.Frame(), *std::move(path))
+                  : ChangedAt(unit, steps.Frame(), *std::move(path));
+    receiver = PathPlace(unit, body, changed->changed);
+  } else if (kept_for_the_call) {
+    auto value = lowerer.LowerExpr(operand, steps.Frame());
+    if (!value) return std::unexpected(std::move(value.error()));
+    receiver =
+        MaterializedTemporary(steps.Frame(), body.Add(*std::move(value)));
+  } else {
+    auto object = lowerer.LowerAsPlace(operand, steps.Frame());
+    if (!object) return std::unexpected(std::move(object.error()));
+    receiver = body.Add(*std::move(object));
   }
-  throw InternalError("LowerArrayIteratorMethod: unknown array method");
+  const mir::TypeId array_type = body.Get(receiver).type;
+  const std::optional<hir::UnpackedRange> declared =
+      DeclaredRangeOf(owner, operand.type);
+
+  std::vector<mir::TypeId> arguments;
+  std::vector<mir::ExprId> operands;
+  if (ref.with_clause.has_value()) {
+    auto closure = LowerKeyClosure(
+        lowerer, steps.Frame(), *ref.with_clause, array_type, declared);
+    if (!closure) return std::unexpected(std::move(closure.error()));
+    const mir::TypeId closure_type = closure->type;
+    const mir::LocalId held =
+        DeclareLocal(steps.Frame(), body.Add(*std::move(closure)));
+    arguments.push_back(closure_type);
+    operands.push_back(body.LocalPlace(held, closure_type));
+  }
+  mir::ExprId answered = body.Add(*ContainerOperationCall(
+      unit, body, operation, receiver, operands, result_type, arguments));
+  if (AnswersIndices(ref.method) && RenumbersPositions(declared)) {
+    answered = Renumbered(owner, steps.Frame(), answered, *declared);
+  }
+  if (changed.has_value() && changed->written_back.has_value()) {
+    body.AppendStmt(mir::ExprStmt{.expr = answered});
+    return steps.Build(body.Add(BuildStoreExpr(
+        unit, body, *changed->written_back, body.Read(receiver))));
+  }
+  return steps.Build(answered);
 }
 
 template auto LowerArrayIteratorMethod(

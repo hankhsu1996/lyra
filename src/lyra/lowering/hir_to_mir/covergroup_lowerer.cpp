@@ -39,7 +39,6 @@
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
-#include "lyra/lowering/hir_to_mir/statement/loops.hpp"
 #include "lyra/lowering/hir_to_mir/statement/timing.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/subroutine_call.hpp"
@@ -471,8 +470,7 @@ class Writer {
         unit_lowerer_->Unit(), frame_, Block().AsValue(Unit().types, array),
         std::nullopt);
     auto loop = BuildEntryLoopStmt(
-        unit_lowerer_->Unit(), frame_, walked, WalkOrder::kFromFirst,
-        std::nullopt,
+        unit_lowerer_->Unit(), frame_, walked, std::nullopt,
         [&](const WalkFrame& at,
             const VisitedEntry& entry) -> diag::Result<void> {
           const Writer inside = At(at);

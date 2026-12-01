@@ -773,7 +773,35 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kElementSlice:
     case support::BuiltinFn::kAssignElementSlice:
     case support::BuiltinFn::kApplyOrder:
-    case support::BuiltinFn::kSortOrder:
+    case support::BuiltinFn::kSort:
+    case support::BuiltinFn::kRsort:
+    case support::BuiltinFn::kSortWith:
+    case support::BuiltinFn::kRsortWith:
+    case support::BuiltinFn::kSum:
+    case support::BuiltinFn::kProduct:
+    case support::BuiltinFn::kAnd:
+    case support::BuiltinFn::kOr:
+    case support::BuiltinFn::kXor:
+    case support::BuiltinFn::kSumWith:
+    case support::BuiltinFn::kProductWith:
+    case support::BuiltinFn::kAndWith:
+    case support::BuiltinFn::kOrWith:
+    case support::BuiltinFn::kXorWith:
+    case support::BuiltinFn::kFind:
+    case support::BuiltinFn::kFindIndex:
+    case support::BuiltinFn::kFindFirst:
+    case support::BuiltinFn::kFindFirstIndex:
+    case support::BuiltinFn::kFindLast:
+    case support::BuiltinFn::kFindLastIndex:
+    case support::BuiltinFn::kMin:
+    case support::BuiltinFn::kMax:
+    case support::BuiltinFn::kMinWith:
+    case support::BuiltinFn::kMaxWith:
+    case support::BuiltinFn::kUnique:
+    case support::BuiltinFn::kUniqueIndex:
+    case support::BuiltinFn::kUniqueWith:
+    case support::BuiltinFn::kUniqueIndexWith:
+    case support::BuiltinFn::kMap:
     case support::BuiltinFn::kLoadWords:
     case support::BuiltinFn::kStoreWords:
     case support::BuiltinFn::kToImage:

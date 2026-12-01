@@ -46,33 +46,19 @@ auto BuildCountingLoopStmt(
     mir::ExprId count, const AccessPath& position, mir::BlockId body_scope,
     std::optional<mir::LabelId> break_label) -> mir::Stmt;
 
-// Which end of a container a loop over its entries starts from.
-enum class WalkOrder : std::uint8_t { kFromFirst, kFromLast };
-
-// The loop over the positions below `count`, from 0 up or from the last down
-// to 0 as `order` says -- a search for the last entry that satisfies something
-// walks from the last, so it stops at the first one it meets. `break_label` is
-// as a counting loop's is.
-auto BuildPositionWalkStmt(
-    const mir::CompilationUnit& unit, WalkFrame frame, mir::Builder block,
-    mir::ExprId count, mir::LocalId position, WalkOrder order,
-    mir::BlockId body_scope, std::optional<mir::LabelId> break_label)
-    -> mir::Stmt;
-
 // The loop over an associative array's keys (LRM 7.9.4 -- 7.9.7): a `for`
-// whose counter holds what `first` and then `next` answer -- `last` and then
-// `prev` for a loop from the last key -- each leaving the key it visited where
-// `key` names. An array holding no entry answers 0 to the first of the pair,
-// so the body never runs, and a `continue` lands on the step, which is what
-// advances the key (LRM 12.8). Each traversal is a sequence of steps of its
-// own, and `array` and `key` are asked for in the frame of each, since a node
-// belongs to the block it is added to. `break_label` is as a counting loop's
-// is.
+// whose counter holds what `first` and then `next` answer, each leaving the
+// key it visited where `key` names. An array holding no entry answers 0 to
+// `first`, so the body never runs, and a `continue` lands on the step, which is
+// what advances the key (LRM 12.8). Each traversal is a sequence of steps of
+// its own, and `array` and `key` are asked for in the frame of each, since a
+// node belongs to the block it is added to. `break_label` is as a counting
+// loop's is.
 auto BuildKeyLoopStmt(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
     const std::function<mir::ExprId(const WalkFrame&)>& array,
     const std::function<AccessPath(const WalkFrame&)>& key,
-    mir::TypeId key_type, WalkOrder order, mir::BlockId body_scope,
+    mir::TypeId key_type, mir::BlockId body_scope,
     std::optional<mir::LabelId> break_label) -> mir::Stmt;
 
 // A loop over a declared range (LRM 7.4): the variable `index` reaches takes

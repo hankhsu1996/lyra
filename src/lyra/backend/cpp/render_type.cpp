@@ -365,7 +365,7 @@ void WriteOne(TargetText& out, const CppType& spelling) {
             Write(out, "lyra::runtime::ObjectWrite<", type(w.object), ">");
           },
           [&](const mir::ClosureType& c) {
-            Write(out, CppClosureName(c.closure_id));
+            Write(out, CppClosureQualifiedName(unit.name, c.closure_id));
           },
           // A closure of no known type is held only through a box or a borrow,
           // each of which is spelled whole above.

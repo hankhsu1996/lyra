@@ -12,6 +12,7 @@
 # a file carries the size it was compiled at stay under one byte a step, or one
 # bit a step where the size is a width, which is what the bytes a run leaves
 # beyond the smaller run are held under.
+array_method_calls: 64
 array_pattern_elements: 512
 call_arguments: 256
 case_items: 256

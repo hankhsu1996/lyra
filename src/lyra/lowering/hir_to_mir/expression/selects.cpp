@@ -427,28 +427,34 @@ auto EvaluateSelectedBase(
 }
 
 template <ExprLowerer Lowerer>
-auto LowerChangedObject(
+auto LowerChangedPath(
     Lowerer& lowerer, const WalkFrame& frame, const hir::Expr& object)
-    -> diag::Result<ChangedObject> {
+    -> diag::Result<AccessPath> {
   if (StorageFoundBy(lowerer, object) == StorageFound::kNone) {
     auto value = lowerer.LowerExpr(object, frame);
     if (!value) return std::unexpected(std::move(value.error()));
-    return ChangedObject{
-        .changed =
-            AccessPath{
-                .owner = MaterializedTemporary(
-                    frame, frame.Builder().Add(*std::move(value))),
-                .descent = {}},
-        .written_back = std::nullopt};
+    return AccessPath{
+        .owner = MaterializedTemporary(
+            frame, frame.Builder().Add(*std::move(value))),
+        .descent = {}};
   }
-  auto named = lowerer.LowerLhsExpr(object, frame);
-  if (!named) return std::unexpected(std::move(named.error()));
-  if (!ReachesUnionMember(*named)) {
+  return lowerer.LowerLhsExpr(object, frame);
+}
+
+auto ChangedAt(
+    const mir::CompilationUnit& unit, const WalkFrame& frame, AccessPath object)
+    -> ChangedObject {
+  if (ChangedInPlace(object)) {
     return ChangedObject{
-        .changed = *std::move(named), .written_back = std::nullopt};
+        .changed = std::move(object), .written_back = std::nullopt};
   }
-  ReadThenWritten read =
-      ReadThenWrite(lowerer.Owner().Unit(), frame, *std::move(named));
+  return CopiedChangedObject(unit, frame, std::move(object));
+}
+
+auto CopiedChangedObject(
+    const mir::CompilationUnit& unit, const WalkFrame& frame, AccessPath object)
+    -> ChangedObject {
+  ReadThenWritten read = ReadThenWrite(unit, frame, std::move(object));
   return ChangedObject{
       .changed =
           AccessPath{
@@ -1284,12 +1290,12 @@ template auto EvaluateSelectedBase(
 template auto EvaluateSelectedBase(
     const StructuralScopeLowerer&, const WalkFrame&, const hir::Expr&)
     -> diag::Result<SelectedBase>;
-template auto LowerChangedObject(
+template auto LowerChangedPath(
     ProcessLowerer&, const WalkFrame&, const hir::Expr&)
-    -> diag::Result<ChangedObject>;
-template auto LowerChangedObject(
+    -> diag::Result<AccessPath>;
+template auto LowerChangedPath(
     const StructuralScopeLowerer&, const WalkFrame&, const hir::Expr&)
-    -> diag::Result<ChangedObject>;
+    -> diag::Result<AccessPath>;
 template auto IsTagCheckedRead(
     ProcessLowerer&, const WalkFrame&, const hir::Expr&) -> bool;
 template auto IsTagCheckedRead(

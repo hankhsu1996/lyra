@@ -247,6 +247,14 @@ enum class SignatureType : std::uint8_t {
   kDynamicArray,
   kChangedRange,
   kSortOrder,
+  // What the closure a family is taken at answers: an LRM 7.12 method's key,
+  // the value its `with` clause gives an entry.
+  kKeyAnswer,
+  // A queue of the index the program sees of the type's entries (LRM 7.12.1),
+  // and an array of the type's own kind and shape holding what that closure
+  // answers (LRM 7.12.5).
+  kLocatedIndices,
+  kMapped,
   // The words a memory task moves (LRM 21.4, 21.5), and a DPI-C open array's
   // image (LRM 35.5.6.1).
   kMemoryWords,
@@ -291,6 +299,9 @@ constexpr auto NamesTheTypeArgument(SignatureType type) -> bool {
     case SignatureType::kDynamicArray:
     case SignatureType::kChangedRange:
     case SignatureType::kSortOrder:
+    case SignatureType::kKeyAnswer:
+    case SignatureType::kLocatedIndices:
+    case SignatureType::kMapped:
     case SignatureType::kMemoryWords:
     case SignatureType::kDpiOpenArray:
     case SignatureType::kConstraintProblem:
@@ -467,14 +478,66 @@ constexpr auto kOperationDeclarations = [] {
           BuiltinFn::kWithWindow, Takes(
                                       kSelf, In(kSelf), In(kPosition),
                                       In(kMachine), In(kDynamicArray))),
-      // LRM 7.12: the elements put in the order a sort answered.
+      // LRM 7.12.2: the elements put in the order a sort built.
       operation(
           BuiltinFn::kApplyOrder,
           Takes(kNothing, InOut(kSelf), In(kSortOrder))),
-      // LRM 7.12.2: the positions of an array's keys in the order a sort
-      // puts them, ascending or descending as the flag says, a dynamic array
-      // of positions being the type it is a method of.
-      operation(BuiltinFn::kSortOrder, Takes(kSelf, In(kAt), ByValue(kBool))),
+      // LRM 7.12.2: the array sorted by its elements, or by the keys the
+      // closure of a `with` clause answers, which it calls as it compares.
+      operation(BuiltinFn::kSort, Takes(kNothing, InOut(kSelf))),
+      operation(BuiltinFn::kRsort, Takes(kNothing, InOut(kSelf))),
+      operation(
+          BuiltinFn::kSortWith, Takes(kNothing, InOut(kSelf), InOut(kAt))),
+      operation(
+          BuiltinFn::kRsortWith, Takes(kNothing, InOut(kSelf), InOut(kAt))),
+      // LRM 7.12.3: the elements folded, at the element type, or the keys
+      // the closure answers, at the type it answers them at.
+      operation(BuiltinFn::kSum, Takes(kElement, In(kSelf))),
+      operation(BuiltinFn::kProduct, Takes(kElement, In(kSelf))),
+      operation(BuiltinFn::kAnd, Takes(kElement, In(kSelf))),
+      operation(BuiltinFn::kOr, Takes(kElement, In(kSelf))),
+      operation(BuiltinFn::kXor, Takes(kElement, In(kSelf))),
+      operation(BuiltinFn::kSumWith, Takes(kKeyAnswer, In(kSelf), InOut(kAt))),
+      operation(
+          BuiltinFn::kProductWith, Takes(kKeyAnswer, In(kSelf), InOut(kAt))),
+      operation(BuiltinFn::kAndWith, Takes(kKeyAnswer, In(kSelf), InOut(kAt))),
+      operation(BuiltinFn::kOrWith, Takes(kKeyAnswer, In(kSelf), InOut(kAt))),
+      operation(BuiltinFn::kXorWith, Takes(kKeyAnswer, In(kSelf), InOut(kAt))),
+      // LRM 7.12.1: the elements whose key the closure answers as holding,
+      // or their indices -- every one, the first and the last -- the element
+      // whose key is least or greatest, and one element or index for each
+      // distinct key, each a queue.
+      operation(
+          BuiltinFn::kFind, Takes(kUnboundedQueue, In(kSelf), InOut(kAt))),
+      operation(
+          BuiltinFn::kFindIndex, Takes(kLocatedIndices, In(kSelf), InOut(kAt))),
+      operation(
+          BuiltinFn::kFindFirst, Takes(kUnboundedQueue, In(kSelf), InOut(kAt))),
+      operation(
+          BuiltinFn::kFindFirstIndex,
+          Takes(kLocatedIndices, In(kSelf), InOut(kAt))),
+      operation(
+          BuiltinFn::kFindLast, Takes(kUnboundedQueue, In(kSelf), InOut(kAt))),
+      operation(
+          BuiltinFn::kFindLastIndex,
+          Takes(kLocatedIndices, In(kSelf), InOut(kAt))),
+      operation(BuiltinFn::kMin, Takes(kUnboundedQueue, In(kSelf))),
+      operation(BuiltinFn::kMax, Takes(kUnboundedQueue, In(kSelf))),
+      operation(
+          BuiltinFn::kMinWith, Takes(kUnboundedQueue, In(kSelf), InOut(kAt))),
+      operation(
+          BuiltinFn::kMaxWith, Takes(kUnboundedQueue, In(kSelf), InOut(kAt))),
+      operation(BuiltinFn::kUnique, Takes(kUnboundedQueue, In(kSelf))),
+      operation(BuiltinFn::kUniqueIndex, Takes(kLocatedIndices, In(kSelf))),
+      operation(
+          BuiltinFn::kUniqueWith,
+          Takes(kUnboundedQueue, In(kSelf), InOut(kAt))),
+      operation(
+          BuiltinFn::kUniqueIndexWith,
+          Takes(kLocatedIndices, In(kSelf), InOut(kAt))),
+      // LRM 7.12.5: an array of the receiver's kind and shape holding the key
+      // the closure answers for each entry.
+      operation(BuiltinFn::kMap, Takes(kMapped, In(kSelf), InOut(kAt))),
       // LRM 21.4, 21.5: a memory loaded from the words a task read, and its
       // words handed to a dump.
       operation(
@@ -792,22 +855,25 @@ auto TypeNamed(
     return types.Intern(
         Type{ReferenceType{.referent = referent, .mutability = mutability}});
   };
+  const auto type_argument = [&] {
+    if (!at.has_value()) {
+      throw InternalError(
+          "mir: a family's signature is read at no type argument -- please "
+          "report this as a bug");
+    }
+    return *at;
+  };
   switch (type) {
     case SignatureType::kSelf:
       return self;
     case SignatureType::kElement:
       return element();
     case SignatureType::kAt:
-      if (!at.has_value()) {
-        throw InternalError(
-            "mir: a family's signature is read at no type argument -- please "
-            "report this as a bug");
-      }
-      return *at;
+      return type_argument();
     case SignatureType::kPosition:
       return PositionType(types);
     case SignatureType::kIndex:
-      return types.Get(self).IndexType().value_or(PositionType(types));
+      return ElementIndexType(types, self);
     case SignatureType::kIndexPointer:
       return BorrowedPointerTo(
           types, types.Get(self).IndexType().value(), Mutability::kReadOnly);
@@ -859,6 +925,13 @@ auto TypeNamed(
       return ChangedRangeType(types);
     case SignatureType::kSortOrder:
       return SortOrderType(types);
+    case SignatureType::kKeyAnswer:
+      return ClosureAnswerType(unit, type_argument());
+    case SignatureType::kLocatedIndices:
+      return UnboundedQueueOf(types, SeenIndexType(unit, self));
+    case SignatureType::kMapped:
+      return WithElementType(
+          types, self, ClosureAnswerType(unit, type_argument()));
     case SignatureType::kMemoryWords:
       return LibraryTypeOf(types, support::LibraryDecl::kMemoryWords);
     case SignatureType::kDpiOpenArray:
@@ -1356,6 +1429,24 @@ auto TypeOperationKindOf(
           [&](support::ValueStep) -> Kind { return declared(false); },
           [&](support::IntegralOp) -> Kind { return declared(false); }},
       answers);
+}
+
+auto ClosureAnswerType(const CompilationUnit& unit, TypeId closure) -> TypeId {
+  const auto* type = unit.types.Get(closure).As<ClosureType>();
+  if (type == nullptr) {
+    throw InternalError(
+        "mir: what a closure answers is asked of a type that is no closure -- "
+        "please report this as a bug");
+  }
+  return unit.callables.Get(unit.BodyOf(type->closure_id)).code.result_type;
+}
+
+auto ElementIndexType(const TypePool& types, TypeId array) -> TypeId {
+  return types.Get(array).IndexType().value_or(PositionType(types));
+}
+
+auto SeenIndexType(const CompilationUnit& unit, TypeId array) -> TypeId {
+  return unit.types.Get(array).IndexType().value_or(unit.builtins.int_type);
 }
 
 auto SortOrderType(const TypePool& types) -> TypeId {

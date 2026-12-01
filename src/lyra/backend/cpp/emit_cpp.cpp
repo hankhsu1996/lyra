@@ -425,7 +425,11 @@ auto RenderUnitFiles(
   WriteForwardDeclarations(code, named, unit);
   // The functions MIR builds for the unit's types are declared ahead of every
   // body that may call them, and defined after them, outside every namespace,
-  // where the struct holding a type's implementation is.
+  // where the struct holding a type's implementation is. One taken at a
+  // closure names the closure's type, declared ahead of it.
+  TargetText closure_forwards;
+  AppendSectionInUnnamedNamespace(closure_forwards, closures.forwards);
+  AppendSectionInNamespace(code.text, unit_namespace, closure_forwards);
   code.text += containers.declarations.View();
   OpenNamespace(code.text, unit_namespace);
   code.text += realized.View();

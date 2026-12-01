@@ -146,15 +146,50 @@ enum class BuiltinFn : std::uint16_t {
   kDeleteIndex,
   // LRM 7.12.2 reverse: the array's elements in the opposite order.
   kReverse,
-  // An array whose elements a position names is sorted by its keys instead:
-  // the positions its keys come from once in ascending order, or descending,
-  // which a dynamic array of positions answers by a body of its own for the
-  // keys' type, comparing them by that type's own operators -- integral, real
-  // or string, the only types the relational operators order (LRM 11.4.4,
-  // 6.16) -- and the array's elements put in an order of positions where they
-  // lie, which the array type's own body does.
-  kSortOrder,
+  // LRM 7.12.2 `sort` / `rsort`: the array's elements in ascending or
+  // descending order of their keys -- the elements themselves, or what a
+  // `with` clause answers for each, its closure the type the form with a clause
+  // is taken at -- compared by the key type's own operators, integral, real or
+  // string, the only types the relational operators order (LRM 11.4.4, 6.16);
+  // and the elements put in an order of positions where they lie, which both
+  // forms end in.
+  kSort,
+  kRsort,
+  kSortWith,
+  kRsortWith,
   kApplyOrder,
+  // LRM 7.12.3: the array's keys folded by `+`, `*`, `&`, `|` or `^`, the keys
+  // being the elements themselves, or what a `with` clause answers for each.
+  kSum,
+  kProduct,
+  kAnd,
+  kOr,
+  kXor,
+  kSumWith,
+  kProductWith,
+  kAndWith,
+  kOrWith,
+  kXorWith,
+  // LRM 7.12.1: the elements, or the indices, whose `with` clause holds --
+  // every one, the first or the last; the element whose key is least or
+  // greatest; and one element, or index, for each distinct key.
+  kFind,
+  kFindIndex,
+  kFindFirst,
+  kFindFirstIndex,
+  kFindLast,
+  kFindLastIndex,
+  kMin,
+  kMax,
+  kMinWith,
+  kMaxWith,
+  kUnique,
+  kUniqueIndex,
+  kUniqueWith,
+  kUniqueIndexWith,
+  // LRM 7.12.5: an array of the receiver's kind and range holding what a
+  // `with` clause answers for each entry.
+  kMap,
   // LRM 7.10 queue insertion / removal.
   kInsert,
   kPopFront,

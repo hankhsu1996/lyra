@@ -1,5 +1,6 @@
 #include "lyra/lowering/hir_to_mir/expression/calls.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <expected>
 #include <format>
@@ -54,6 +55,7 @@
 #include "lyra/lowering/hir_to_mir/subroutine_call.hpp"
 #include "lyra/lowering/hir_to_mir/value_operations.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
+#include "lyra/mir/array_impls.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
@@ -503,10 +505,21 @@ auto LowerBuiltinMethodCall(
   if (b.receiver.has_value()) {
     const hir::Expr& object = hir_exprs.Get(*b.receiver);
     if (entry.mutates_receiver) {
-      auto changed = LowerChangedObject(lowerer, frame, object);
-      if (!changed) return std::unexpected(std::move(changed.error()));
-      receiver = PathPlace(unit, block, changed->changed);
-      written_back = std::move(changed->written_back);
+      auto path = LowerChangedPath(lowerer, frame, object);
+      if (!path) return std::unexpected(std::move(path.error()));
+      // A view of storage keeps the count its selection fixes (LRM 7.3, 7.4.6,
+      // 7.10.1), so of the methods changing an array only an ordering, which
+      // keeps it, changes one.
+      if (!ChangedInPlace(*path) &&
+          !std::ranges::contains(mir::kOrderingMethods, b.method)) {
+        return diag::Fail(
+            diag::DiagCode::kUnsupportedExpressionForm,
+            "a method changing how many elements a slice of an array holds is "
+            "not yet supported");
+      }
+      ChangedObject changed = ChangedAt(unit, frame, *std::move(path));
+      receiver = PathPlace(unit, block, changed.changed);
+      written_back = std::move(changed.written_back);
     } else if (IsTagCheckedRead(lowerer, frame, object)) {
       // An object reached through a member a tag guards is entered where it
       // lies among the steps that check the tag (LRM 11.9), after every
@@ -534,14 +547,13 @@ auto LowerBuiltinMethodCall(
   if (!written_back.has_value()) {
     return call;
   }
-  // What an untagged union may hold changes only through a method answering
-  // nothing -- an array's ordering methods (LRM 7.3, 7.12.2) -- so the write
-  // back is all the call stands for.
+  // A view of storage changes only through an ordering, which answers nothing
+  // (LRM 7.12.2), so the write back is all the call stands for.
   const mir::Type& answered = unit.types.Get(result_type);
   if (!answered.Is<mir::VoidType>()) {
     throw InternalError(
-        "LowerBuiltinMethodCall: a method changing a member of an untagged "
-        "union answers a value");
+        "LowerBuiltinMethodCall: a method changing a view of storage answers a "
+        "value");
   }
   block.AppendStmt(mir::ExprStmt{.expr = block.Add(std::move(call))});
   return BuildStoreExpr(unit, block, *written_back, block.Read(*receiver));

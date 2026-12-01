@@ -63,6 +63,7 @@ MAPPERS = [
     "ClassDefinitionFileOf",
     "CppRecordName",
     "CppRecordQualifiedName",
+    "CppClosureQualifiedName",
     "CppClassCallableName",
     "CppFieldName",
     "CppBringUpEntryName",

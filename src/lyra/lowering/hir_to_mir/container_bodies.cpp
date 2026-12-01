@@ -17,6 +17,7 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/hir/binary_op.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
+#include "lyra/lowering/hir_to_mir/array_method_bodies.hpp"
 #include "lyra/lowering/hir_to_mir/bitstream.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
@@ -54,18 +55,6 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-namespace {
-
-auto ElementCount(
-    const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId type,
-    mir::ExprId array) -> mir::ExprId;
-
-// The element at the machine index `index` of the array `array` lies in, an
-// array of elements of `element`, reached at `mutability`, as Rust's
-// `<[T]>::get_unchecked` and `get_unchecked_mut` reach one: the index counts
-// below that array's own count, so nothing about it is checked. A
-// run-time-sized array's element lies where its type's own body says, and a
-// fixed-size array's where its type's layout places it.
 auto UncheckedElement(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId array,
     mir::ExprId index, mir::TypeId element, mir::Mutability mutability)
@@ -96,6 +85,8 @@ auto UncheckedElement(
                 .type = reference});
   return block.Add(mir::MakeDerefExpr(reached, element));
 }
+
+namespace {
 
 // What an array of each kind is to the bodies built over it. A fixed-size
 // array (LRM 7.4) holds as many elements as its type says, where it lies. A
@@ -183,14 +174,18 @@ auto MadeInQueueStorage(
 // holds -- its type's count, or its core's -- as Rust's arrays, vectors and
 // deques compare as the slices of their elements. Where kinds differ, each
 // body says what it does for each kind.
-class ArrayBodies : public OperationBodies {
-  // Answers each trait's items with this type's own bodies.
+class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
+  // Answers each trait's items with this type's own bodies, walks its entries
+  // for the LRM 7.12 methods, and builds each operation its kind's table of
+  // bodies names.
   friend class OperationBodies;
+  friend class ArrayMethodBodies<ArrayBodies>;
+  friend struct ArrayOperationBodies;
 
  public:
   ArrayBodies(
       const mir::CompilationUnit& unit, mir::TypeId array, mir::TypeId element)
-      : OperationBodies(
+      : ArrayMethodBodies(
             unit, array, {element},
             [array](support::ValueOperation answers) -> mir::DirectTarget {
               return mir::TypeOperationTarget{
@@ -345,9 +340,8 @@ class ArrayBodies : public OperationBodies {
                   "a fixed-size array is assigned an array holding another "
                   "number of elements")
                   .TakeText());
-          const mir::LocalId built = Declared(
-              code, block, destination,
-              block.Add(BuildDefaultValueExpr(Unit(), block, destination)));
+          const mir::LocalId built =
+              DeclaredAtDefault(code, block, destination);
           ForEachIndex(
               code, block, CountLiteral(block, count),
               [&](mir::Builder body, mir::LocalId index) {
@@ -374,9 +368,7 @@ class ArrayBodies : public OperationBodies {
         Declaration(support::BuiltinFn::kElementSlice, run),
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
-          const mir::LocalId built = Declared(
-              code, block, run,
-              block.Add(BuildDefaultValueExpr(Unit(), block, run)));
+          const mir::LocalId built = DeclaredAtDefault(code, block, run);
           ForEachIndex(
               code, block, CountLiteral(block, count),
               [&](mir::Builder body, mir::LocalId index) {
@@ -541,9 +533,7 @@ class ArrayBodies : public OperationBodies {
   auto Decimal(mir::CallableCode& code, mir::Builder block, mir::LocalId local)
       -> mir::ExprId {
     const mir::TypeId text = Unit().builtins.string;
-    const mir::LocalId written = Declared(
-        code, block, text,
-        block.Add(BuildDefaultValueExpr(Unit(), block, text)));
+    const mir::LocalId written = DeclaredAtDefault(code, block, text);
     Statement(
         block,
         block.Add(
@@ -965,11 +955,11 @@ class ArrayBodies : public OperationBodies {
 
   // LRM 7.12.2: the elements of an array of this type put in an order, the
   // one at each position becoming the one that was at the position a dynamic
-  // array of positions, a sort's answer, holds there. A fixed-size or dynamic
-  // array keeps its positions and takes the values into them from a copy of
-  // itself, so every value is read before any is written and a reference to
-  // an element reads what its position now holds; a queue's core reorders
-  // where its elements lie, so none moves.
+  // array of positions, the order a sort built, holds there. A fixed-size or
+  // dynamic array keeps its positions and takes the values into them from a
+  // copy of itself, so every value is read before any is written and a
+  // reference to an element reads what its position now holds; a queue's core
+  // reorders where its elements lie, so none moves.
   auto ApplyOrder() -> mir::CallableCode {
     const mir::TypeId position_type = mir::PositionType(Unit().types);
     const mir::TypeId order = mir::SortOrderType(Unit().types);
@@ -1030,184 +1020,330 @@ class ArrayBodies : public OperationBodies {
         });
   }
 
-  // LRM 7.12.2 `sort` / `rsort`: a dynamic array of this type, of positions,
-  // holding the position of each key of an array of `keys` once they are in
-  // ascending order, or descending where the flag says, equal keys and keys
-  // whose comparison is unknown keeping their order. It is a merge over the
-  // positions, runs of one key merged pairwise until one run is left: a merge
-  // reads only within the two runs it merges whatever the comparison answers,
-  // which over 4-state keys is no strict weak order, and it costs n log n
-  // comparisons of the key type's own `<` or `>` (LRM 11.4.4).
-  auto SortOrder(mir::TypeId keys) -> mir::CallableCode {
-    const mir::TypeId machine = Unit().builtins.machine_int64;
-    const mir::TypeId boolean = Unit().builtins.machine_bool;
-    const mir::TypeId key =
-        Unit().types.Get(keys).ContainerElementType().value();
+  // How an LRM 7.12 method's body walks this array's entries: each position
+  // below the count the walk starts with, from either end until `until`, where
+  // there is one, is raised. The position is the index a clause is handed,
+  // which a declared range renumbers at the call.
+  template <typename Each>
+  void WalkEntries(
+      mir::CallableCode& code, mir::Builder block, mir::LocalId array,
+      WalkFrom from, std::optional<mir::LocalId> until, Each each) {
+    const mir::LocalId count = DeclaredCount(
+        code, block,
+        ElementCount(Unit(), block, WholeType(), Read(block, array)));
+    const auto visit = [&](mir::Builder body, mir::LocalId at) {
+      each(body, HoldEntry(code, body, array, PositionOf(body, at)));
+    };
+    switch (from) {
+      case WalkFrom::kFirst:
+        LoopUntil(
+            code, block, CountLiteral(block, 0), 1, until,
+            [&](mir::Builder at_block, mir::LocalId at) {
+              return mir::BuildMachineIntComparison(
+                  Unit(), at_block, mir::BinaryOp::kLessThan,
+                  CountNow(at_block, at), CountNow(at_block, count));
+            },
+            visit);
+        return;
+      case WalkFrom::kLast:
+        LoopUntil(
+            code, block,
+            mir::BuildMachineIntBinary(
+                Unit(), block, mir::BinaryOp::kSub, CountNow(block, count),
+                CountLiteral(block, 1)),
+            -1, until,
+            [&](mir::Builder at_block, mir::LocalId at) {
+              return mir::BuildMachineIntComparison(
+                  Unit(), at_block, mir::BinaryOp::kGreaterEqual,
+                  CountNow(at_block, at), CountLiteral(at_block, 0));
+            },
+            visit);
+        return;
+    }
+    throw InternalError("hir_to_mir: unknown walk start");
+  }
+
+  // The element at an entry's position, where it lies, read by the checked
+  // step: the element default where a clause took the position away (LRM
+  // 7.4.5).
+  auto EntryElement(mir::Builder at, const HeldEntry& entry) -> mir::ExprId {
+    return Element(at, ArrayOfEntry(at, entry), IndexOfEntry(at, entry));
+  }
+
+  // LRM 7.12.5 `map`: an array of this kind and count holding each entry's
+  // key in the entry's place -- written at its position, or appended to a
+  // queue in order.
+  auto Mapped(const mir::TypeOperationSource& source) -> mir::CallableCode {
     return Defined(
-        Declaration(support::BuiltinFn::kSortOrder, keys),
-        [&](mir::CallableCode& code, mir::Builder block,
-            const std::vector<mir::LocalId>& p) {
-          const auto keys_of = [&](mir::Builder at) {
-            return Referent(at, p[0], keys);
-          };
+        Declaration(source), [&](mir::CallableCode& code, mir::Builder block,
+                                 const std::vector<mir::LocalId>& p) {
+          const std::optional<KeyClosure> key = KeyClosureOf(source, p);
+          const mir::TypeId result = code.result_type;
+          const mir::TypeId mapped_element =
+              Unit().types.Get(result).ContainerElementType().value();
+          const mir::LocalId mapped = std::visit(
+              Overloaded{
+                  [&](const FixedSizeKind&) {
+                    return DeclaredAtDefault(code, block, result);
+                  },
+                  [&](const DynamicArrayKind&) {
+                    return Declared(
+                        code, block, result,
+                        block.Add(BuildDynamicArrayNew(
+                            Unit(), block, result,
+                            ElementCount(
+                                Unit(), block, WholeType(),
+                                Read(block, p[0])))));
+                  },
+                  [&](const QueueKind&) {
+                    return DeclaredAtDefault(code, block, result);
+                  }},
+              kind_);
+          Walk(
+              code, block, p[0], WalkFrom::kFirst, std::nullopt,
+              [&](mir::Builder body, const HeldEntry& entry) {
+                const mir::ExprId value = ConvertToType(
+                    Unit(), body, KeyOf(body, key, entry), mapped_element);
+                const auto written_at_its_place = [&] {
+                  Statement(
+                      body,
+                      body.Add(BuildStoreExpr(
+                          Unit(), body,
+                          AccessPath{
+                              .owner = UncheckedElement(
+                                  Unit(), body, body.LocalPlace(mapped, result),
+                                  BuildToInt64Call(
+                                      Unit(), body, IndexOfEntry(body, entry)),
+                                  mapped_element, mir::Mutability::kMutable),
+                              .descent = {}},
+                          value)));
+                };
+                std::visit(
+                    Overloaded{
+                        [&](const FixedSizeKind&) { written_at_its_place(); },
+                        [&](const DynamicArrayKind&) {
+                          written_at_its_place();
+                        },
+                        [&](const QueueKind&) {
+                          AppendPushBack(Unit(), body, mapped, result, value);
+                        }},
+                    kind_);
+              });
+          block.AppendStmt(
+              mir::ReturnStmt{.value = AnsweredLocal(block, mapped, result)});
+        });
+  }
+
+  // LRM 7.12.2 `sort` / `rsort`, with or without a `with` clause: the
+  // array's elements put in order of their keys by `comparison` -- `<` for
+  // `sort`, `>` for `rsort` -- by an order of their positions merged by their
+  // keys, then applied where the elements lie. A key is read at each
+  // comparison by the checked step, the element itself or what the clause's
+  // closure answers for it. The order is applied only where the array still
+  // holds as many elements as it was ordered over, since a clause may change
+  // the array it sorts (LRM 7.12), which then keeps what the clause left.
+  auto Sorted(const mir::TypeOperationSource& source, hir::BinaryOp comparison)
+      -> mir::CallableCode {
+    return Defined(
+        Declaration(source), [&](mir::CallableCode& code, mir::Builder block,
+                                 const std::vector<mir::LocalId>& p) {
+          const std::optional<KeyClosure> key = KeyClosureOf(source, p);
+          const mir::TypeId key_type = KeyTypeOf(key);
+          const mir::TypeId order_type = mir::SortOrderType(Unit().types);
           const mir::LocalId count = DeclaredCount(
-              code, block, ElementCount(Unit(), block, keys, keys_of(block)));
-          const mir::LocalId shape =
-              Declared(code, block, WholeType(), Empty(block));
-          const auto each_position = [&]() {
-            return Declared(
-                code, block, WholeType(),
-                Built(
-                    code, block, LocalArray(shape), CountNow(block, count),
-                    [&](mir::Builder body, mir::LocalId index) {
-                      return CountAsIntegral(
-                          body, CountNow(body, index), ElementType());
-                    }));
-          };
-          const mir::LocalId order = each_position();
-          const mir::LocalId merged = each_position();
-          const auto in = [&](mir::Builder at, mir::LocalId array) {
-            return at.LocalPlace(array, WholeType());
-          };
-          // The key at the position `order` holds at the machine index the
-          // local `index` holds.
-          const auto key_at = [&](mir::Builder at, mir::LocalId index) {
-            const mir::ExprId position = at.Add(
-                mir::MakeIntegralConversion(
-                    Unit(), at.Body(),
-                    at.AsValue(
-                        Unit().types, GetUnchecked(at, in(at, order), index)),
-                    mir::PositionType(Unit().types)));
-            return at.AsValue(
-                Unit().types, at.Add(StepForRead(
-                                  Unit(), at,
-                                  DescentStep{
-                                      .to = StepToElement{.position = position},
-                                      .part_type = key},
-                                  keys_of(at))));
-          };
-          // Whether the key at `right` comes before the key at `left`, by
-          // `<` for `sort` and `>` for `rsort`; an unknown answer does not.
-          const auto comes_first = [&](mir::Builder at, mir::LocalId right,
-                                       mir::LocalId left) {
-            const std::array compared{key, key};
-            const mir::TypeId answer = mir::OneBitAnswerType(Unit(), compared);
-            const auto by = [&](mir::Builder b, hir::BinaryOp comparison) {
-              return ReduceToCondition(
-                  Unit(), b,
-                  b.Add(BuildMirBinaryExpr(
-                      Unit(), b, comparison, key_at(b, right), key_at(b, left),
-                      answer)));
+              code, block,
+              ElementCount(Unit(), block, WholeType(), Written(block, p[0])));
+          // Whether the key at `right` comes before the key at `left`; an
+          // unknown answer does not.
+          const auto comes_first = [&](mir::Builder at, mir::ExprId right,
+                                       mir::ExprId left) {
+            // A key the clause's closure answers is held in a local before the
+            // two are compared, the right one's first, so the order the clause
+            // is called in is the body's own rather than a backend's order of
+            // an operation's operands; an element is read where it lies.
+            const auto key_at = [&](mir::ExprId position) {
+              const mir::ExprId read =
+                  KeyOf(at, key, HoldEntry(code, at, p[0], position));
+              if (!key.has_value()) {
+                return read;
+              }
+              return at.ReadLocal(Declared(code, at, key_type, read), key_type);
             };
-            return Chosen(
-                at, at.ReadLocal(p[1], boolean),
-                by(at, hir::BinaryOp::kGreaterThan),
-                by(at, hir::BinaryOp::kLessThan), boolean);
+            const mir::ExprId right_key = key_at(right);
+            const mir::ExprId left_key = key_at(left);
+            return ReduceToCondition(
+                Unit(), at,
+                at.Add(BuildMirBinaryExpr(
+                    Unit(), at, comparison, right_key, left_key,
+                    mir::OneBitAnswerType(
+                        Unit(), std::array{key_type, key_type}))));
           };
-          const auto plus = [&](mir::Builder at, mir::ExprId a, mir::ExprId b) {
-            return mir::BuildMachineIntBinary(
-                Unit(), at, mir::BinaryOp::kAdd, a, b);
-          };
-          const auto at_most = [&](mir::Builder at, mir::ExprId a,
-                                   mir::LocalId bound) {
-            const mir::LocalId held = DeclaredCount(code, at, a);
-            return Chosen(
-                at,
-                mir::BuildMachineIntComparison(
-                    Unit(), at, mir::BinaryOp::kLessThan, CountNow(at, held),
-                    CountNow(at, bound)),
-                CountNow(at, held), CountNow(at, bound), machine);
-          };
-          // A loop of `at` from `from` while `below(at)` holds, stepped by
-          // `next(at)`, whose body `each(body)` states.
-          const auto loop = [&](mir::Builder at, mir::LocalId counter,
-                                mir::ExprId from, auto below, auto next,
-                                auto each) {
-            mir::Block body;
-            mir::Builder body_builder = at.Into(body);
-            each(body_builder);
-            const mir::BlockId scope = at.AddScope(std::move(body));
-            std::vector<mir::ForInit> init;
-            init.emplace_back(
-                mir::ForInitDecl{.induction_var = counter, .init = from});
-            at.AppendStmt(
-                mir::ForStmt{
-                    .init = std::move(init),
-                    .condition = below(at),
-                    .step = {at.Add(
-                        mir::MakeAssignExpr(
-                            Unit().builtins, at.LocalPlace(counter, machine),
-                            next(at)))},
-                    .scope = scope});
-          };
-          const mir::LocalId width = code.AddLocal(machine);
+          ArrayBodies positions(
+              Unit(), order_type,
+              Unit().types.Get(order_type).ContainerElementType().value());
+          const mir::LocalId order =
+              positions.OrderOf(code, block, count, comes_first);
+          mir::Block applied;
+          mir::Builder applied_builder = block.Into(applied);
+          Statement(
+              applied_builder,
+              Own(applied_builder, support::BuiltinFn::kApplyOrder,
+                  Written(applied_builder, p[0]),
+                  {applied_builder.LocalPlace(order, order_type)},
+                  Unit().builtins.void_type));
+          block.AppendIfThen(
+              mir::BuildMachineIntComparison(
+                  Unit(), block, mir::BinaryOp::kEquality,
+                  ElementCount(
+                      Unit(), block, WholeType(), Written(block, p[0])),
+                  CountNow(block, count)),
+              std::move(applied));
+          block.AppendStmt(mir::ReturnStmt{.value = std::nullopt});
+        });
+  }
+
+  // The positions below `count`, a local of `code` holding a machine count,
+  // as a dynamic array of this type, of positions, once they are in the order
+  // `positions_compared(at, right, left)` puts them, each argument a position,
+  // equal keys and keys whose comparison is unknown keeping their order; built
+  // after what `block` holds, in a local. It is a merge over the positions,
+  // runs of one key merged pairwise until one run is left: a merge reads only
+  // within the two runs it merges whatever the comparison answers, which over
+  // 4-state keys is no strict weak order, and it costs n log n comparisons
+  // (LRM 7.12.2, 11.4.4).
+  template <typename ComesFirst>
+  auto OrderOf(
+      mir::CallableCode& code, mir::Builder block, mir::LocalId count,
+      ComesFirst positions_compared) -> mir::LocalId {
+    const mir::TypeId machine = Unit().builtins.machine_int64;
+    const mir::LocalId shape = Declared(code, block, WholeType(), Empty(block));
+    const auto each_position = [&]() {
+      return Declared(
+          code, block, WholeType(),
+          Built(
+              code, block, LocalArray(shape), CountNow(block, count),
+              [&](mir::Builder body, mir::LocalId index) {
+                return CountAsIntegral(
+                    body, CountNow(body, index), ElementType());
+              }));
+    };
+    const mir::LocalId order = each_position();
+    const mir::LocalId merged = each_position();
+    const auto in = [&](mir::Builder at, mir::LocalId array) {
+      return at.LocalPlace(array, WholeType());
+    };
+    // The position `order` holds at the machine index the local `index`
+    // holds.
+    const auto position_at = [&](mir::Builder at, mir::LocalId index) {
+      return at.Add(
+          mir::MakeIntegralConversion(
+              Unit(), at.Body(),
+              at.AsValue(Unit().types, GetUnchecked(at, in(at, order), index)),
+              mir::PositionType(Unit().types)));
+    };
+    const auto comes_first = [&](mir::Builder at, mir::LocalId right,
+                                 mir::LocalId left) {
+      return positions_compared(
+          at, position_at(at, right), position_at(at, left));
+    };
+    const auto plus = [&](mir::Builder at, mir::ExprId a, mir::ExprId b) {
+      return mir::BuildMachineIntBinary(Unit(), at, mir::BinaryOp::kAdd, a, b);
+    };
+    const auto at_most = [&](mir::Builder at, mir::ExprId a,
+                             mir::LocalId bound) {
+      const mir::LocalId held = DeclaredCount(code, at, a);
+      return Chosen(
+          at,
+          mir::BuildMachineIntComparison(
+              Unit(), at, mir::BinaryOp::kLessThan, CountNow(at, held),
+              CountNow(at, bound)),
+          CountNow(at, held), CountNow(at, bound), machine);
+    };
+    // A loop of `at` from `from` while `below(at)` holds, stepped by
+    // `next(at)`, whose body `each(body)` states.
+    const auto loop = [&](mir::Builder at, mir::LocalId counter,
+                          mir::ExprId from, auto below, auto next, auto each) {
+      mir::Block body;
+      mir::Builder body_builder = at.Into(body);
+      each(body_builder);
+      const mir::BlockId scope = at.AddScope(std::move(body));
+      std::vector<mir::ForInit> init;
+      init.emplace_back(
+          mir::ForInitDecl{.induction_var = counter, .init = from});
+      at.AppendStmt(
+          mir::ForStmt{
+              .init = std::move(init),
+              .condition = below(at),
+              .step = {at.Add(
+                  mir::MakeAssignExpr(
+                      Unit().builtins, at.LocalPlace(counter, machine),
+                      next(at)))},
+              .scope = scope});
+    };
+    const mir::LocalId width = code.AddLocal(machine);
+    loop(
+        block, width, mir::BuildMachineIntLiteral(Unit(), block, 1),
+        [&](mir::Builder at) {
+          return mir::BuildMachineIntComparison(
+              Unit(), at, mir::BinaryOp::kLessThan, CountNow(at, width),
+              CountNow(at, count));
+        },
+        [&](mir::Builder at) {
+          return plus(at, CountNow(at, width), CountNow(at, width));
+        },
+        [&](mir::Builder pass) {
+          const mir::LocalId low = code.AddLocal(machine);
           loop(
-              block, width, mir::BuildMachineIntLiteral(Unit(), block, 1),
+              pass, low, mir::BuildMachineIntLiteral(Unit(), pass, 0),
               [&](mir::Builder at) {
                 return mir::BuildMachineIntComparison(
-                    Unit(), at, mir::BinaryOp::kLessThan, CountNow(at, width),
+                    Unit(), at, mir::BinaryOp::kLessThan, CountNow(at, low),
                     CountNow(at, count));
               },
               [&](mir::Builder at) {
-                return plus(at, CountNow(at, width), CountNow(at, width));
+                return plus(
+                    at, CountNow(at, low),
+                    plus(at, CountNow(at, width), CountNow(at, width)));
               },
-              [&](mir::Builder pass) {
-                const mir::LocalId low = code.AddLocal(machine);
-                loop(
-                    pass, low, mir::BuildMachineIntLiteral(Unit(), pass, 0),
-                    [&](mir::Builder at) {
-                      return mir::BuildMachineIntComparison(
-                          Unit(), at, mir::BinaryOp::kLessThan,
-                          CountNow(at, low), CountNow(at, count));
-                    },
-                    [&](mir::Builder at) {
-                      return plus(
-                          at, CountNow(at, low),
-                          plus(at, CountNow(at, width), CountNow(at, width)));
-                    },
-                    [&](mir::Builder runs) {
-                      const mir::LocalId middle = DeclaredCount(
-                          code, runs,
-                          at_most(
-                              runs,
-                              plus(
-                                  runs, CountNow(runs, low),
-                                  CountNow(runs, width)),
-                              count));
-                      const mir::LocalId high = DeclaredCount(
-                          code, runs,
-                          at_most(
-                              runs,
-                              plus(
-                                  runs, CountNow(runs, middle),
-                                  CountNow(runs, width)),
-                              count));
-                      const mir::LocalId left =
-                          DeclaredCount(code, runs, CountNow(runs, low));
-                      const mir::LocalId right =
-                          DeclaredCount(code, runs, CountNow(runs, middle));
-                      ForEachIndexBetween(
-                          code, runs, CountNow(runs, low), CountNow(runs, high),
-                          [&](mir::Builder body, mir::LocalId placed) {
-                            MergeOne(
-                                code, body, order, merged, placed, left, right,
-                                middle, high, comes_first);
-                          });
-                    });
-                // The pass's runs, merged, are the order the next pass reads.
-                ForEachIndex(
-                    code, pass, CountNow(pass, count),
-                    [&](mir::Builder body, mir::LocalId index) {
-                      StoredUnchecked(
-                          body, in(body, order), index,
-                          body.AsValue(
-                              Unit().types,
-                              GetUnchecked(body, in(body, merged), index)));
+              [&](mir::Builder runs) {
+                const mir::LocalId middle = DeclaredCount(
+                    code, runs,
+                    at_most(
+                        runs,
+                        plus(runs, CountNow(runs, low), CountNow(runs, width)),
+                        count));
+                const mir::LocalId high = DeclaredCount(
+                    code, runs,
+                    at_most(
+                        runs,
+                        plus(
+                            runs, CountNow(runs, middle),
+                            CountNow(runs, width)),
+                        count));
+                const mir::LocalId left =
+                    DeclaredCount(code, runs, CountNow(runs, low));
+                const mir::LocalId right =
+                    DeclaredCount(code, runs, CountNow(runs, middle));
+                ForEachIndexBetween(
+                    code, runs, CountNow(runs, low), CountNow(runs, high),
+                    [&](mir::Builder body, mir::LocalId placed) {
+                      MergeOne(
+                          code, body, order, merged, placed, left, right,
+                          middle, high, comes_first);
                     });
               });
-          block.AppendStmt(
-              mir::ReturnStmt{.value = TakenOutOf(block, order, WholeType())});
+          // The pass's runs, merged, are the order the next pass reads.
+          ForEachIndex(
+              code, pass, CountNow(pass, count),
+              [&](mir::Builder body, mir::LocalId index) {
+                StoredUnchecked(
+                    body, in(body, order), index,
+                    body.AsValue(
+                        Unit().types,
+                        GetUnchecked(body, in(body, merged), index)));
+              });
         });
+    return order;
   }
 
   // One step of a merge: the position at `placed` of `merged` taken from the
@@ -1230,8 +1366,7 @@ class ArrayBodies : public OperationBodies {
     // The right run gives the next position where it has one and the left
     // has none, or where both have one and its key comes first; each test
     // reads a run only where it has a position left.
-    const mir::LocalId from_right =
-        Declared(code, body, boolean, BuildMachineBool(Unit(), body, false));
+    const mir::LocalId from_right = DeclaredFlag(code, body);
     mir::Block right_has;
     mir::Builder right_has_builder = body.Into(right_has);
     right_has_builder.AppendStmt(
@@ -1665,10 +1800,6 @@ class ArrayBodies : public OperationBodies {
   }
 
  private:
-  [[nodiscard]] auto ElementType() const -> mir::TypeId {
-    return Members().front();
-  }
-
   // How many elements an array of this type holds, where its type fixes it,
   // which only a fixed-size array's own operations ask (LRM 7.4).
   [[nodiscard]] auto FixedCount() const -> std::uint64_t {
@@ -1687,9 +1818,7 @@ class ArrayBodies : public OperationBodies {
   template <typename Each>
   auto Assembled(mir::CallableCode& code, mir::Builder block, Each each)
       -> mir::ExprId {
-    const mir::LocalId built = Declared(
-        code, block, WholeType(),
-        block.Add(BuildDefaultValueExpr(Unit(), block, WholeType())));
+    const mir::LocalId built = DeclaredAtDefault(code, block, WholeType());
     ForEachIndex(
         code, block, CountLiteral(block, FixedCount()),
         [&](mir::Builder body, mir::LocalId index) {
@@ -1864,9 +1993,8 @@ class ArrayBodies : public OperationBodies {
         support::PositionsItem::kToPositions,
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
-          const mir::LocalId positions = Declared(
-              code, block, positions_type,
-              block.Add(BuildDefaultValueExpr(Unit(), block, positions_type)));
+          const mir::LocalId positions =
+              DeclaredAtDefault(code, block, positions_type);
           ForEachIndex(
               code, block, CountLiteral(block, FixedCount()),
               [&](mir::Builder body, mir::LocalId index) {
@@ -2538,16 +2666,6 @@ class ArrayBodies : public OperationBodies {
             Unit(), block, mir::BinaryOp::kGreaterThan,
             block.ReadLocal(count, machine), block.ReadLocal(kept, machine)),
         std::move(over));
-  }
-
-  // What the local `local` of `type` holds, moved out as its last use, as
-  // Rust's `return made;` moves: the local's end goes with the value.
-  static auto TakenOutOf(
-      mir::Builder block, mir::LocalId local, mir::TypeId type) -> mir::ExprId {
-    return block.Add(
-        mir::Expr{
-            .data = mir::MoveExpr{.operand = block.LocalPlace(local, type)},
-            .type = type});
   }
 
   // `made`, an array of this type, held to its bound where it is a queue,
@@ -4133,8 +4251,7 @@ class ArrayBodies : public OperationBodies {
         Declaration(support::EqualityItem::kEqual),
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
-          const mir::LocalId unknown = Declared(
-              code, block, boolean, BuildMachineBool(Unit(), block, false));
+          const mir::LocalId unknown = DeclaredFlag(code, block);
           const mir::LocalId run_unequal = code.AddLocal(boolean);
           ComparedInRuns(
               code, block, p,
@@ -4266,12 +4383,10 @@ class ArrayBodies : public OperationBodies {
   }
 
   ArrayKind kind_;
-
-  friend struct ArrayOperationBodies;
 };
 
 // Each kind's impls: the body of every operation MIR declares the kind is
-// called by, its own methods first and then the items of its language traits.
+// called by.
 struct ArrayOperationBodies {
   using OperationBody = ArrayBodies::OperationBody;
 
@@ -4287,16 +4402,39 @@ struct ArrayOperationBodies {
       .build = [](ArrayBodies& b, const mir::TypeOperationSource&) {
         return b.WithWindow();
       }};
-  static constexpr OperationBody kReverseBody{
-      .name = support::BuiltinFn::kReverse,
-      .build = [](ArrayBodies& b, const mir::TypeOperationSource&) {
-        return b.Reverse();
-      }};
-  static constexpr OperationBody kApplyOrderBody{
-      .name = support::BuiltinFn::kApplyOrder,
-      .build = [](ArrayBodies& b, const mir::TypeOperationSource&) {
-        return b.ApplyOrder();
-      }};
+
+  // The LRM 7.12.2 orderings, in the order MIR lists them.
+  static constexpr auto kOrderingBodies = std::to_array<OperationBody>({
+      {.name = support::BuiltinFn::kReverse,
+       .build = [](ArrayBodies& b,
+                   const mir::TypeOperationSource&) { return b.Reverse(); }},
+      {.name = support::BuiltinFn::kSort,
+       .build =
+           [](ArrayBodies& b, const mir::TypeOperationSource& s) {
+             return b.Sorted(s, hir::BinaryOp::kLessThan);
+           }},
+      {.name = support::BuiltinFn::kRsort,
+       .build =
+           [](ArrayBodies& b, const mir::TypeOperationSource& s) {
+             return b.Sorted(s, hir::BinaryOp::kGreaterThan);
+           }},
+      {.name = support::BuiltinFn::kSortWith,
+       .build =
+           [](ArrayBodies& b, const mir::TypeOperationSource& s) {
+             return b.Sorted(s, hir::BinaryOp::kLessThan);
+           }},
+      {.name = support::BuiltinFn::kRsortWith,
+       .build =
+           [](ArrayBodies& b, const mir::TypeOperationSource& s) {
+             return b.Sorted(s, hir::BinaryOp::kGreaterThan);
+           }},
+      {.name = support::BuiltinFn::kApplyOrder,
+       .build = [](ArrayBodies& b,
+                   const mir::TypeOperationSource&) { return b.ApplyOrder(); }},
+  });
+
+  // The LRM 7.12 methods every kind of array has.
+  static constexpr auto kArrayMethodBodies = ArrayBodies::ArrayMethodRows();
   static constexpr OperationBody kElementSliceBody{
       .name = support::BuiltinFn::kElementSlice,
       .build = [](ArrayBodies& b, const mir::TypeOperationSource& s) {
@@ -4346,13 +4484,11 @@ struct ArrayOperationBodies {
   });
 
   // A fixed-size array's own methods (LRM 7.4).
-  static constexpr auto kFixedArrayMethodBodies = std::to_array<OperationBody>({
+  static constexpr auto kFixedArrayOwnBodies = std::to_array<OperationBody>({
       kElementSliceBody,
       kAssignElementSliceBody,
       kWindowToBitVecBody,
       kWithWindowBody,
-      kReverseBody,
-      kApplyOrderBody,
       {.name = support::BuiltinFn::kUnpackedArrayFromArray,
        .build =
            [](ArrayBodies& b, const mir::TypeOperationSource& s) {
@@ -4361,44 +4497,34 @@ struct ArrayOperationBodies {
   });
 
   // A dynamic array's own methods (LRM 7.5).
-  static constexpr auto kDynamicArrayMethodBodies =
-      std::to_array<OperationBody>({
-          {.name = support::BuiltinFn::kDynamicArrayNew,
-           .build = [](ArrayBodies& b,
-                       const mir::TypeOperationSource&) { return b.New(); }},
-          {.name = support::BuiltinFn::kDynamicArrayNewCopy,
-           .build =
-               [](ArrayBodies& b, const mir::TypeOperationSource&) {
-                 return b.NewCopy();
-               }},
-          kElementBody,
-          {.name = support::BuiltinFn::kElementMut,
-           .build =
-               [](ArrayBodies& b, const mir::TypeOperationSource& s) {
-                 return b.ElementWrite(s.answers);
-               }},
-          kDeleteBody,
-          kSizeBody,
-          {.name = support::BuiltinFn::kDynamicArrayFromArray,
-           .build =
-               [](ArrayBodies& b, const mir::TypeOperationSource& s) {
-                 return b.FromArray(s.answers, s.arguments.at(0));
-               }},
-          kElementSliceBody,
-          kAssignElementSliceBody,
-          kWindowToBitVecBody,
-          kWithWindowBody,
-          kReverseBody,
-          kApplyOrderBody,
-          {.name = support::BuiltinFn::kSortOrder,
-           .build =
-               [](ArrayBodies& b, const mir::TypeOperationSource& s) {
-                 return b.SortOrder(s.arguments.at(0));
-               }},
-      });
+  static constexpr auto kDynamicArrayOwnBodies = std::to_array<OperationBody>({
+      {.name = support::BuiltinFn::kDynamicArrayNew,
+       .build = [](ArrayBodies& b,
+                   const mir::TypeOperationSource&) { return b.New(); }},
+      {.name = support::BuiltinFn::kDynamicArrayNewCopy,
+       .build = [](ArrayBodies& b,
+                   const mir::TypeOperationSource&) { return b.NewCopy(); }},
+      kElementBody,
+      {.name = support::BuiltinFn::kElementMut,
+       .build =
+           [](ArrayBodies& b, const mir::TypeOperationSource& s) {
+             return b.ElementWrite(s.answers);
+           }},
+      kDeleteBody,
+      kSizeBody,
+      {.name = support::BuiltinFn::kDynamicArrayFromArray,
+       .build =
+           [](ArrayBodies& b, const mir::TypeOperationSource& s) {
+             return b.FromArray(s.answers, s.arguments.at(0));
+           }},
+      kElementSliceBody,
+      kAssignElementSliceBody,
+      kWindowToBitVecBody,
+      kWithWindowBody,
+  });
 
   // A queue's own methods (LRM 7.10).
-  static constexpr auto kQueueMethodBodies = std::to_array<OperationBody>({
+  static constexpr auto kQueueOwnBodies = std::to_array<OperationBody>({
       kSizeBody,
       kElementBody,
       {.name = support::BuiltinFn::kQueueElementMut,
@@ -4460,16 +4586,19 @@ struct ArrayOperationBodies {
            }},
       kWindowToBitVecBody,
       kWithWindowBody,
-      kReverseBody,
-      kApplyOrderBody,
   });
 
-  static constexpr auto kFixedArrayBodies =
-      Concatenated(kFixedArrayMethodBodies, kPositionedArrayTraitBodies);
-  static constexpr auto kDynamicArrayBodies =
-      Concatenated(kDynamicArrayMethodBodies, kPositionedArrayTraitBodies);
-  static constexpr auto kQueueBodies =
-      Concatenated(kQueueMethodBodies, kPositionedArrayTraitBodies);
+  // Each kind's own methods, its orderings, the methods every kind has, then
+  // its language traits' items, in the order MIR lists them.
+  static constexpr auto kFixedArrayBodies = Concatenated(
+      kFixedArrayOwnBodies, kOrderingBodies, kArrayMethodBodies,
+      kPositionedArrayTraitBodies);
+  static constexpr auto kDynamicArrayBodies = Concatenated(
+      kDynamicArrayOwnBodies, kOrderingBodies, kArrayMethodBodies,
+      kPositionedArrayTraitBodies);
+  static constexpr auto kQueueBodies = Concatenated(
+      kQueueOwnBodies, kOrderingBodies, kArrayMethodBodies,
+      kPositionedArrayTraitBodies);
 };
 
 // Each kind's table builds exactly the operations MIR declares the kind is
@@ -4506,9 +4635,8 @@ auto ArrayBodies::OperationBodyOf(support::BuiltinFn name) const
   NoBodyBuilt();
 }
 
-// How many elements the array `array` lies in holds, an array of `type` of any
-// kind, as a machine count: its type's count for a fixed-size one, and what
-// its core holds for a run-time-sized one.
+}  // namespace
+
 auto ElementCount(
     const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId type,
     mir::ExprId array) -> mir::ExprId {
@@ -4541,8 +4669,6 @@ auto ElementCount(
           }},
       KindOf(unit, type));
 }
-
-}  // namespace
 
 auto BuildDynamicArrayNew(
     const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId type,
@@ -4731,11 +4857,13 @@ auto BuildContainerFromList(
 auto ContainerOperationCall(
     const mir::CompilationUnit& unit, mir::Builder block,
     support::ValueOperation method, mir::ExprId receiver,
-    const std::vector<mir::ExprId>& operands, mir::TypeId result_type)
+    const std::vector<mir::ExprId>& operands, mir::TypeId result_type,
+    const std::vector<mir::TypeId>& type_arguments)
     -> std::optional<mir::Expr> {
   const mir::TypeId type = block.Get(receiver).type;
   const std::optional<mir::CallableCode> declared = mir::OperationDeclarationOf(
-      unit, mir::TypeOperationSource{.type = type, .answers = method});
+      unit, mir::TypeOperationSource{
+                .type = type, .answers = method, .arguments = type_arguments});
   if (!declared.has_value() || !declared->receiver.has_value()) {
     return std::nullopt;
   }
@@ -4748,7 +4876,9 @@ auto ContainerOperationCall(
                   mir::Direct{
                       .target =
                           mir::TypeOperationTarget{
-                              .type = type, .answers = method},
+                              .type = type,
+                              .answers = method,
+                              .arguments = type_arguments},
                       .receiver = passed.receiver},
               .arguments = std::move(passed.arguments)},
       .type = result_type};

@@ -36,7 +36,6 @@
 #include "lyra/mir/record_decl.hpp"
 #include "lyra/mir/record_id.hpp"
 #include "lyra/mir/type_builders.hpp"
-#include "lyra/mir/type_interface.hpp"
 #include "lyra/support/callable_bounds.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/library_decl.hpp"
@@ -925,6 +924,7 @@ auto RenderUnitClosures(
           "RenderUnitClosures: a closure's body reads its captures through the "
           "closure, yet states no receiver -- please report this as a bug");
     }
+    Write(text.forwards, "struct ", name, ";\n");
     const ReceiverSpelling receiver = ReceiverOf(unit, code);
     // The function's name and what follows it, the same in the declaration
     // and the definition. The library calls a body borrowing its closure, as

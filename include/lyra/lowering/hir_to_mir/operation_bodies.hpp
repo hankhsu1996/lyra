@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "lyra/base/component_index.hpp"
+#include "lyra/base/concatenated.hpp"
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
@@ -47,18 +48,6 @@
 #include "lyra/support/value_step.hpp"
 
 namespace lyra::lowering::hir_to_mir {
-
-// The rows of `first` followed by those of `second`, which a kind's table of
-// bodies is built of: its own methods' rows, then its language traits'.
-template <typename Row, std::size_t M, std::size_t N>
-consteval auto Concatenated(
-    const std::array<Row, M>& first, const std::array<Row, N>& second)
-    -> std::array<Row, M + N> {
-  std::array<Row, M + N> rows{};
-  std::ranges::copy(first, rows.begin());
-  std::ranges::copy(second, rows.begin() + M);
-  return rows;
-}
 
 // A call of the body `target` names, which answers `answers` of `type`, handing
 // it each value as the operation's declaration takes it: borrowed where it
@@ -533,6 +522,36 @@ class OperationBodies {
     return mir::BuildMachineCount(Unit(), block, count);
   }
 
+  // A local of `code` holding a value of `type` starting as that type's
+  // default, declared after what `block` holds.
+  auto DeclaredAtDefault(
+      mir::CallableCode& code, mir::Builder block, mir::TypeId type)
+      -> mir::LocalId {
+    return Declared(
+        code, block, type,
+        block.Add(BuildDefaultValueExpr(Unit(), block, type)));
+  }
+
+  // Such a local holding a machine boolean, starting false; whether it is
+  // raised now; and raising it.
+  auto DeclaredFlag(mir::CallableCode& code, mir::Builder block)
+      -> mir::LocalId {
+    return Declared(
+        code, block, Unit().builtins.machine_bool,
+        BuildMachineBool(Unit(), block, false));
+  }
+  auto FlagNow(mir::Builder block, mir::LocalId flag) -> mir::ExprId {
+    return block.ReadLocal(flag, Unit().builtins.machine_bool);
+  }
+  void Raise(mir::Builder block, mir::LocalId flag) {
+    Statement(
+        block, block.Add(
+                   mir::MakeAssignExpr(
+                       Unit().builtins,
+                       block.LocalPlace(flag, Unit().builtins.machine_bool),
+                       BuildMachineBool(Unit(), block, true))));
+  }
+
   // A loop over the machine indexes below the machine count `count`, read
   // once ahead of the loop, after what `block` holds, whose body
   // `each(body, index)` states, `index` the local holding each in turn. It
@@ -558,28 +577,42 @@ class OperationBodies {
   void StepThrough(
       mir::CallableCode& code, mir::Builder block, mir::ExprId from,
       mir::ExprId below, std::int64_t stride, Each each) {
-    const mir::TypeId machine = Unit().builtins.machine_int64;
     const mir::LocalId limit = DeclaredCount(code, block, below);
+    CountingLoop(
+        code, block, from, stride,
+        [&](mir::Builder at_block, mir::LocalId at) {
+          return mir::BuildMachineIntComparison(
+              Unit(), at_block, mir::BinaryOp::kLessThan,
+              CountNow(at_block, at), CountNow(at_block, limit));
+        },
+        each);
+  }
+  // A loop counting a machine integer from `from` by `stride`, after what
+  // `block` holds, while `holds(block, at)` does, whose body `each(body, at)`
+  // states, `at` the local holding each value in turn.
+  template <typename Holds, typename Each>
+  void CountingLoop(
+      mir::CallableCode& code, mir::Builder block, mir::ExprId from,
+      std::int64_t stride, Holds holds, Each each) {
+    const mir::TypeId machine = Unit().builtins.machine_int64;
     const mir::LocalId at = code.AddLocal(machine);
     mir::Block body;
     mir::Builder body_builder = block.Into(body);
     each(body_builder, at);
     const mir::BlockId scope = block.AddScope(std::move(body));
-    const mir::ExprId within = mir::BuildMachineIntComparison(
-        Unit(), block, mir::BinaryOp::kLessThan, block.ReadLocal(at, machine),
-        block.ReadLocal(limit, machine));
-    const mir::ExprId next = mir::BuildMachineIntBinary(
-        Unit(), block, mir::BinaryOp::kAdd, block.ReadLocal(at, machine),
-        mir::BuildMachineIntLiteral(Unit(), block, stride));
     std::vector<mir::ForInit> init;
     init.emplace_back(mir::ForInitDecl{.induction_var = at, .init = from});
     block.AppendStmt(
         mir::ForStmt{
             .init = std::move(init),
-            .condition = within,
+            .condition = holds(block, at),
             .step = {block.Add(
                 mir::MakeAssignExpr(
-                    Unit().builtins, block.LocalPlace(at, machine), next))},
+                    Unit().builtins, block.LocalPlace(at, machine),
+                    mir::BuildMachineIntBinary(
+                        Unit(), block, mir::BinaryOp::kAdd,
+                        block.ReadLocal(at, machine),
+                        mir::BuildMachineIntLiteral(Unit(), block, stride))))},
             .scope = scope});
   }
 
@@ -617,6 +650,16 @@ class OperationBodies {
       mir::CallableCode& code, mir::Builder block, mir::TypeId type,
       mir::ExprId value) -> mir::ExprId {
     return block.ReadLocal(Declared(code, block, type, value), type);
+  }
+
+  // What the local `local` of `type` holds, moved out as its last use, as
+  // Rust's `return made;` moves: the local's end goes with the value.
+  static auto TakenOutOf(
+      mir::Builder block, mir::LocalId local, mir::TypeId type) -> mir::ExprId {
+    return block.Add(
+        mir::Expr{
+            .data = mir::MoveExpr{.operand = block.LocalPlace(local, type)},
+            .type = type});
   }
 
   // LRM 11.4.5 `==` of two values of `part`, a member or an element, at this

@@ -29,16 +29,19 @@ namespace lyra::lowering::hir_to_mir {
     -> mir::CallableCode;
 
 // The call of `method` on `receiver` as the container's own operation, where
-// MIR declares the method an operation of the receiver's type -- of a
-// fixed-size array's, a dynamic array's or a queue's interface: the body is
-// handed the receiver and each operand by reference, the receiver one it may
-// write through where the method changes it, among them where an element of a
-// run-time-sized array lies, to read it or to write it. Nothing for a receiver
-// whose type declares no such operation.
+// MIR declares the method an operation of the receiver's type, an array of
+// any kind: the body is handed the receiver and each operand by reference, the
+// receiver one it may write through where the method changes it, among them
+// where an element of a run-time-sized array lies, to read it or to write it.
+// A method taken at a
+// type -- an LRM 7.12 method's form with a `with` clause, at the clause's
+// closure -- names it in `type_arguments`. Nothing for a receiver whose type
+// declares no such operation.
 [[nodiscard]] auto ContainerOperationCall(
     const mir::CompilationUnit& unit, mir::Builder block,
     support::ValueOperation method, mir::ExprId receiver,
-    const std::vector<mir::ExprId>& operands, mir::TypeId result_type)
+    const std::vector<mir::ExprId>& operands, mir::TypeId result_type,
+    const std::vector<mir::TypeId>& type_arguments = {})
     -> std::optional<mir::Expr>;
 
 // A run-time-sized container of `type` holding `count` replications of
@@ -67,6 +70,24 @@ namespace lyra::lowering::hir_to_mir {
 [[nodiscard]] auto RandomWalkStep(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId part,
     mir::ExprId problem, mir::TypeId type) -> mir::Expr;
+
+// How many elements the array of `type` lying at `array` holds, an array whose
+// elements a position names, as a machine count: its type's count for a
+// fixed-size array, and what its core holds for a run-time-sized one.
+[[nodiscard]] auto ElementCount(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId type,
+    mir::ExprId array) -> mir::ExprId;
+
+// The element at the machine index `index` of the array `array` lies in, an
+// array of elements of `element`, reached at `mutability`, as Rust's
+// `<[T]>::get_unchecked` and `get_unchecked_mut` reach one: the index counts
+// below that array's own count, so nothing about it is checked. A
+// run-time-sized array's element lies where its type's own body says, and a
+// fixed-size array's where its type's layout places it.
+[[nodiscard]] auto UncheckedElement(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId array,
+    mir::ExprId index, mir::TypeId element, mir::Mutability mutability)
+    -> mir::ExprId;
 
 // The record of `type` the library is handed where it is told what a value
 // is.

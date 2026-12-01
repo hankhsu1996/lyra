@@ -31,7 +31,6 @@
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
-#include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/support/builtin_fn.hpp"
@@ -302,8 +301,7 @@ auto BuildLevelLoopStmt(
             };
             return BuildKeyLoopStmt(
                 process.Owner().Unit(), frame, iterated, index_path,
-                level.index_type, WalkOrder::kFromFirst, body_scope,
-                break_label);
+                level.index_type, body_scope, break_label);
           }},
       level.indices);
 }

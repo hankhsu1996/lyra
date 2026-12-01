@@ -99,6 +99,11 @@ auto AssociativeArrayOf(const TypePool& types, TypeId index, TypeId element)
 
 auto WithElementType(const TypePool& types, TypeId container, TypeId element)
     -> TypeId {
+  if (const auto* fixed = types.Get(container).As<UnpackedArrayType>()) {
+    return types.Intern(
+        Type{
+            UnpackedArrayType{.element_type = element, .count = fixed->count}});
+  }
   LibraryType rewritten = types.Get(container).Get<LibraryType>();
   const std::optional<std::size_t> position =
       support::ParamOf(rewritten.decl, support::LibraryParam::kElement);

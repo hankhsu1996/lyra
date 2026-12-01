@@ -1,7 +1,7 @@
 # Lowering Boundaries
 
-Lyra does not yet carry out the `shuffle` array method (LRM 7.12.2), which invariant 10 places
-beside `reverse` as a body of the array's type; the invariant binds regardless.
+Lyra does not yet carry out the `shuffle` array method (LRM 7.12.2), which invariant 10 makes an
+operation of the array's type, as it makes the other orderings; the invariant binds regardless.
 
 ## Purpose
 
@@ -32,8 +32,8 @@ belongs to whichever layer already held what the property was computed from.
   canonical textual form (HIR dump, MIR dump, etc.). Dumps are debug surfaces, not compilation
   paths.
 - What HIR-to-MIR makes of the SystemVerilog constructs no generic language has as a node of its
-  own: a write naming several places, an array method that asks something of each entry, and an
-  operand that looks as if it needed a number before the program runs.
+  own: a write naming several places, an array method's `with` clause, and an operand that looks as
+  if it needed a number before the program runs.
 
 ## Does Not Own
 
@@ -105,23 +105,45 @@ belongs to whichever layer already held what the property was computed from.
    destination receives its share of one value by that same kind of write, with the value evaluated
    once and every destination located once, and two backends cannot cut it two ways because neither
    cuts it._
-10. **An array method that asks something of each entry is a loop at its call.** The locator,
-    reduction and `map` families (LRM 7.12.1, 7.12.3, 7.12.5) are a loop over the receiver's entries
-    in their natural order, with the `with` clause evaluated at each as ordinary code of the body
-    the call is in, the element and the index variables of that loop; the index is the entry's own
-    -- the key, the position, or the index a fixed-size array's declaration gives it (LRM 7.12.4). A
-    sort gathers each entry's key the same way, orders the keys by a body stated once for the key
-    type with that type's own relational operator, ascending or descending, as a stable merge over
-    positions, which reads only within the runs it merges even where a 4-state comparison answers
-    neither way, and the array's type then applies that order by a body of its own (LRM 7.12.2).
-    What a method answers is the call's type, starting at that type's default -- a reduction's first
-    entry replaces it, so an empty receiver answers the default (LRM 7.12.3 states none). `reverse`
-    and `shuffle` ask nothing of an entry, so neither is a loop at its call: each is a permutation
-    the array's type performs by a body of its own, which a queue answers by reordering its elements
-    where they lie. _Requirement: the clause is an expression of the program at a type the program
-    chose, which only the compiler, at the call, can compile; Rust's generic `Iterator::sum` and
-    Verilator's templated `r_sum` are the same code instantiated at the use, and a library compiled
-    before the program instantiates nothing._
+10. **An array method is an operation of the array's type, and its `with` clause is the key the call
+    hands it.** Each LRM 7.12 method -- the locators, the reductions, `map`, the orderings -- is one
+    operation of every kind of array that has it, its body built for the type as the type's other
+    operations are, and a call names it on the array where it lies or on the value an expression
+    yields, held for the call. A call writing no clause names the type's one body, whose key for
+    each entry is the element itself; a call writing one makes the clause a closure handed the
+    element and where the entry is -- the position, or an associative array's index -- binding the
+    clause's element and index names, and names the operation's form taken at that closure's type,
+    as Rust's `max_by_key` and `sort_by_key` and C++'s `ranges::sort` with a projection take the key
+    function as a type argument. The index the clause sees and an index locator answers is the
+    entry's own -- the key, the position, or the index a fixed-size array's declaration gives it
+    (LRM 7.12.4); the declared range is no part of the array's type, so the closure numbers the
+    clause's index from the position, and an index locator's positions are renumbered at the call by
+    the answered queue's own `map`. An ordering changes a slice or a member of an untagged union,
+    each a view of storage rather than storage of its own, in a copy written back once it has run
+    (LRM 7.3, 7.4.6). A clause runs the program's code while the method reads the array, so where
+    the program can let go of the storage the array lies in -- an element of an array sized while
+    the program runs, a member of a tagged union, a property of an object, a part of any -- a call
+    with a clause keeps it for the call: an ordering binds as much of the way to it as a `ref`
+    argument may be bound, leasing what lies there (LRM 13.5.2), and changes what lies past that
+    binding in a copy written back through it; a method that reads it reads a copy, since a lease
+    forms the element it reaches and a read forms nothing (LRM 7.8.6). A body holds an entry as its
+    index, reads its element by the checked step at each use, hands the clause's closure the
+    element, which the closure copies before it runs, and moves on from the index it holds, visiting
+    at most the entries the array held when the walk began. A clause that changes the array then
+    leaves the answer unpredictable (LRM 7.12) and reads no storage that has ended, and every walk
+    ends; a locator selecting one entry walks from that end and stops at the first it meets, as
+    Rust's `position` and `rposition` do. A sort compares the keys of two entries as it merges, by
+    the key type's own relational operator, ascending or descending, as a stable merge over
+    positions that reads only within the runs it merges even where a 4-state comparison answers
+    neither way, and the array's type then applies that order by a body of its own (LRM 7.12.2); the
+    form with no clause therefore reads the elements where they lie. What a method answers is its
+    operation's type, a reduction's starting at that type's default -- the first entry replaces it,
+    so an empty receiver answers the default (LRM 7.12.3 states none). Every method is handed where
+    it was called, since a clause is code of the program and an answer it builds can report.
+    _Requirement: the clause is an expression of the program at a type the program chose, which only
+    the compiler can compile; Rust's generic `Iterator::sum` and `slice::sort_by_key` are the same
+    code instantiated at each type and key function, and a library compiled before the program
+    instantiates nothing._
 11. **An operand is lowered as the expression it is, and a number a lowering needs before the
     program runs is read from a type.** A replication's multiplier and an assignment pattern's count
     are operands handed to the repeat whatever their value; the language classifies them by whether
@@ -188,6 +210,10 @@ Purpose -- one-way, local, total -- or which invariant above does it break.
   the program chose**, fails invariant 10: the library was compiled before the program and cannot
   name the type, so every key crosses erased and every fold, comparison and test is asked of a type
   record at run time.
+- **An array method written out at its call**, a walk of the receiver's entries with the clause
+  evaluated inside it, fails invariant 10: every call pays the walk again however many name one
+  method of one type, and a walk reading the receiver through a place at several points has no place
+  to read where the receiver is a value an expression yields.
 - **A value-producing array method that derives its answer's type from the receiver** fails
   invariant 10: an index locator on an associative array answers a queue of the key type, a `map`
   answers the type its clause chose, and an empty reduction must still answer a value of the call's
