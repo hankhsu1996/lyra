@@ -125,8 +125,11 @@ The list is what the text reads, each read as the longest static prefix of what 
 11.5.3, 9.2.2.2.1), less what the node itself brings into being -- an automatic it declares, a
 formal, an array method's iterator, a pattern's binding -- none of which holds anything from outside
 it (LRM 6.21). A static a wait's expression or an `@*` statement declares exists from time zero and
-stays; an `always_comb` or `always_latch` leaves out every variable its block declares, statics
-included (LRM 9.2.2.2.1). Read from the text:
+stays; an `always_comb` or `always_latch` leaves out every variable its block or a function it calls
+declares, statics included, whichever text reads one (LRM 9.2.2.2.1): the block and each function it
+calls state the statics they declare beside what they read, and the list takes the one out of the
+other once all is stated. A wait calling the same function watches that function's statics as it
+watches any state, since what it waits on is the function's value (LRM 9.4.3). Read from the text:
 
 - **No path is ruled out by a value.** A branch a parameter or a generate index never takes is read
   all the same, since the clause lists what is read within the block. The requirement is that one
@@ -150,9 +153,13 @@ included (LRM 9.2.2.2.1). Read from the text:
   waking each other for ever. A control variable the statement names outside its loops stays.
 - **A called function reports what it reads where the call reaches it.** Ahead of the procedure's
   first run, each call it makes is handed the report parameter a wait hands (below), told to run
-  nothing: the function states what its text reads and writes and makes each call the list follows,
-  with every argument defaulted. A call on a class object or through a virtual interface adds only
-  its arguments (LRM 9.2.2.2.1). The list follows no handle, so it is collected once at time zero,
+  nothing: the function states what its text reads, what it writes and every static variable it
+  declares, and makes each call the list follows, with every argument defaulted. An omitted input is
+  the default its formal declares, part of what the call reads (LRM 13.5.3), so the function that
+  evaluates the default is asked the same way, and states what its text writes and the calls it
+  makes. A call on a class object or through a virtual interface adds only its arguments (LRM
+  9.2.2.2.1): the clause analyzes such a call as no function, so its body neither adds to the list
+  nor leaves out what it declares. The list follows no handle, so it is collected once at time zero,
   each place listed once, and no unit reads another's body (`north_star.md` invariants 4 and 5).
 
 ### Who evaluates

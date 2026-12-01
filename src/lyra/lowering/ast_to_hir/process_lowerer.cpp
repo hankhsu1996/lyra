@@ -70,8 +70,8 @@ auto ProcessLowerer::Run(
 
   // LRM 9.2.2.2.1 / 9.2.2.3: an always_comb / always_latch wakes on what its
   // whole procedure reads, including what any function it calls reads, less
-  // what either writes. What it watches is stated in the body, so it is stated
-  // while the body is still open.
+  // what either writes or declares. What it watches is stated in the body, so
+  // it is stated while the body is still open.
   auto kind = KindOf(proc, frame);
   if (!kind) return std::unexpected(std::move(kind.error()));
   body.root_scope = parent_frame.SealScope(std::move(root));

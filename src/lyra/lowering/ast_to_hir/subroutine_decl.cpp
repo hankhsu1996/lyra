@@ -779,15 +779,11 @@ auto LowerEvaluatorDecl(
   }
   auto value = lowerer.LowerExpr(evaluated, body_frame);
   if (!value) return std::unexpected(std::move(value.error()));
-  // A wait on the value asks the evaluator what it reads (LRM 9.4.2), and an
-  // expression a scope evaluates reads that scope's own storage.
-  auto cells = CellsOfWaitedExpression(lowerer, body_frame, evaluated);
-  if (!cells) return std::unexpected(std::move(cells.error()));
-  hir::Reads reads{
-      .cells = *std::move(cells),
-      .writes = {},
-      .calls = {},
-      .unreportable = std::nullopt};
+  // A wait on the value asks the evaluator what it reads (LRM 9.4.2), and so
+  // does an implicit list where the value is an omitted input's default (LRM
+  // 13.5.3, 9.2.2.2.1); an expression a scope evaluates reads that scope's own
+  // storage.
+  hir::Reads reads = ReadsOfEvaluator(lowerer, body_frame, evaluated);
   const hir::StmtId root_stmt = body.stmts.Add(
       hir::Stmt{
           .label = std::nullopt,

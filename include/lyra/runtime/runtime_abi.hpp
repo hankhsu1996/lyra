@@ -884,22 +884,21 @@ auto lyra_rt_park_at(void* runtime, void* wait) -> bool;
 
 // What an evaluation states the places it reached in: an empty report, and one
 // an implicit list is collected into; a place read and the bits of it read; an
-// object a property is read on; a place written; each place with the part of
-// it meant, as a leaf names one;
-// settling it as a procedure's implicit list once all is reported; the bracket
-// a function collecting into the list takes, which answers one or zero for
-// whether it goes on; one or zero for whether a function handed it runs; the
-// bracket an evaluation takes around itself; and the report of the evaluation
-// in progress, which an exported function foreign code calls is handed. A body
-// reading something no wait can watch yet refuses the report, and the design
-// fails there.
+// object a property is read on; a place an implicit list excludes; each place
+// with the part of it meant, as a leaf names one; settling it as a procedure's
+// implicit list once all is reported; the bracket a function collecting into
+// the list takes, which answers one or zero for whether it goes on; one or zero
+// for whether a function handed it runs; the bracket an evaluation takes around
+// itself; and the report of the evaluation in progress, which an exported
+// function foreign code calls is handed. A body reading something no wait can
+// watch yet refuses the report, and the design fails there.
 auto lyra_rt_read_report_empty(void* out) -> void*;
 auto lyra_rt_read_report_for_implicit_list(void* out) -> void*;
 void lyra_rt_read_report_add(
     void* report, void* place, void* steps, std::uint64_t steps_count,
     std::int64_t lsb_bit_offset, std::int64_t bit_width) noexcept;
 void lyra_rt_read_report_add_object(void* report, void* object);
-void lyra_rt_read_report_add_write(
+void lyra_rt_read_report_exclude(
     void* report, void* place, void* steps, std::uint64_t steps_count,
     std::int64_t lsb_bit_offset, std::int64_t bit_width) noexcept;
 void lyra_rt_read_report_settle_as_implicit_list(void* report);

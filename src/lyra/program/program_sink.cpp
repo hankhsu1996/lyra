@@ -222,7 +222,7 @@ void BindEngineEntries(const auto& add) {
       &lyra_rt_read_report_for_implicit_list);
   add("lyra_rt_read_report_add", &lyra_rt_read_report_add);
   add("lyra_rt_read_report_add_object", &lyra_rt_read_report_add_object);
-  add("lyra_rt_read_report_add_write", &lyra_rt_read_report_add_write);
+  add("lyra_rt_read_report_exclude", &lyra_rt_read_report_exclude);
   add("lyra_rt_read_report_settle_as_implicit_list",
       &lyra_rt_read_report_settle_as_implicit_list);
   add("lyra_rt_read_report_enter", &lyra_rt_read_report_enter);

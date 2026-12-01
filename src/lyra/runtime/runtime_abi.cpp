@@ -3221,10 +3221,10 @@ void lyra_rt_read_report_add_object(void* report, void* object) {
   static_cast<ReadReport*>(report)->AddObject(static_cast<GcObject*>(object));
 }
 
-void lyra_rt_read_report_add_write(
+void lyra_rt_read_report_exclude(
     void* report, void* place, void* steps, std::uint64_t steps_count,
     std::int64_t lsb_bit_offset, std::int64_t bit_width) noexcept {
-  static_cast<ReadReport*>(report)->AddWrite(
+  static_cast<ReadReport*>(report)->Exclude(
       WatchedPlace::FromWord(place),
       SpanAt<const std::int64_t>(steps, steps_count), lsb_bit_offset,
       bit_width);

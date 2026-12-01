@@ -32,6 +32,7 @@
 #include "lyra/lowering/ast_to_hir/expression/query_reads_its_operand.hpp"
 #include "lyra/lowering/ast_to_hir/reads.hpp"
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
+#include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -377,6 +378,22 @@ auto DeclarationsOf(const Node& node) -> NodeDeclarations {
   return declarations;
 }
 
+// What a subroutine brings into being: what its body declares, and its own
+// scope, which holds its formals and its result.
+auto DeclarationsOfSubroutine(const slang::ast::SubroutineSymbol& subroutine)
+    -> NodeDeclarations {
+  NodeDeclarations declarations = DeclarationsOf(subroutine.getBody());
+  declarations.scopes.push_back(&subroutine);
+  return declarations;
+}
+
+// Whether `variable`, declared inside a node, lives from time zero (LRM 6.21):
+// static storage the source declared, never one the front end made.
+auto IsDeclaredStatic(const slang::ast::VariableSymbol& variable) -> bool {
+  return HasStaticStorage(variable) &&
+         !variable.flags.has(slang::ast::VariableFlags::CompilerGenerated);
+}
+
 // Whether the node brings `symbol` into being: a temporary it introduces, or a
 // declaration of a scope it opens.
 auto IsDeclaredInside(
@@ -394,18 +411,15 @@ auto IsDeclaredInside(
 // before the node runs. What is declared outside is; so is a static variable
 // the source declares inside, which lives from time zero (LRM 6.21). An
 // automatic one and a function's result come into being as the node is
-// entered, a formal is left out with every variable a called function
-// declares (LRM 9.2.2.2.1 a), and a temporary holds only what the node puts in
-// it.
+// entered, a formal holds what each call binds to it, and a temporary holds
+// only what the node puts in it.
 auto IsStateOutside(
     const slang::ast::Symbol& symbol, const NodeDeclarations& declarations)
     -> bool {
   if (std::ranges::contains(declarations.temporaries, &symbol)) return false;
   if (!IsDeclaredInside(symbol, declarations)) return true;
   if (symbol.kind != slang::ast::SymbolKind::Variable) return false;
-  const auto& variable = symbol.as<slang::ast::VariableSymbol>();
-  return variable.lifetime == slang::ast::VariableLifetime::Static &&
-         !variable.flags.has(slang::ast::VariableFlags::CompilerGenerated);
+  return IsDeclaredStatic(symbol.as<slang::ast::VariableSymbol>());
 }
 
 // What `name` states of its declaration: all of it where its prefix is the
@@ -564,6 +578,35 @@ class LoopControlCollector
 
 }  // namespace
 
+namespace {
+
+// Every static variable a scope `declarations` names declares, each whole.
+auto StaticsIn(const NodeDeclarations& declarations)
+    -> std::vector<AccessedPart> {
+  std::vector<AccessedPart> statics;
+  for (const slang::ast::Scope* scope : declarations.scopes) {
+    for (const auto& variable :
+         scope->membersOfType<slang::ast::VariableSymbol>()) {
+      if (!IsDeclaredStatic(variable)) continue;
+      statics.push_back(
+          {.symbol = &variable, .part = WholePart{}, .reached_by = {}});
+    }
+  }
+  return statics;
+}
+
+}  // namespace
+
+auto StaticsDeclaredIn(const slang::ast::SubroutineSymbol& function)
+    -> std::vector<AccessedPart> {
+  return StaticsIn(DeclarationsOfSubroutine(function));
+}
+
+auto StaticsDeclaredIn(const slang::ast::ProceduralBlockSymbol& procedure)
+    -> std::vector<AccessedPart> {
+  return StaticsIn(DeclarationsOf(procedure.getBody()));
+}
+
 auto PartAddressingOf(const slang::ast::Type& type) -> PartAddressing {
   const slang::ast::Type& canonical = type.getCanonicalType();
   if (canonical.isIntegral() && !canonical.isEnum()) {
@@ -595,13 +638,18 @@ auto SensitivityAnalyzer::AnalyzeReads(
     const slang::ast::Expression& expr,
     const slang::ast::Symbol& containing_symbol)
     -> const std::vector<AccessedPart>& {
+  return AnalyzeAccesses(expr, containing_symbol).reads;
+}
+
+auto SensitivityAnalyzer::AnalyzeAccesses(
+    const slang::ast::Expression& expr,
+    const slang::ast::Symbol& containing_symbol) -> const NodeAccesses& {
   if (const auto it = expression_cache_.find(&expr);
       it != expression_cache_.end()) {
     return it->second;
   }
   auto [inserted_it, _] = expression_cache_.emplace(
-      &expr,
-      AccessesOfNode(containing_symbol, expr, DeclarationsOf(expr)).reads);
+      &expr, AccessesOfNode(containing_symbol, expr, DeclarationsOf(expr)));
   return inserted_it->second;
 }
 
@@ -632,11 +680,10 @@ auto SensitivityAnalyzer::AnalyzeAccesses(
       it != subroutine_cache_.end()) {
     return it->second;
   }
-  const slang::ast::Statement& body = subroutine.getBody();
-  NodeDeclarations declarations = DeclarationsOf(body);
-  declarations.scopes.push_back(&subroutine);
   auto [inserted_it, _] = subroutine_cache_.emplace(
-      &subroutine, AccessesOfNode(subroutine, body, declarations));
+      &subroutine, AccessesOfNode(
+                       subroutine, subroutine.getBody(),
+                       DeclarationsOfSubroutine(subroutine)));
   return inserted_it->second;
 }
 
@@ -647,17 +694,8 @@ auto SensitivityAnalyzer::AnalyzeProcedureText(
     return it->second;
   }
   const slang::ast::Statement& body = proc.getBody();
-  const NodeDeclarations declarations = DeclarationsOf(body);
-  NodeAccesses accesses = AccessesOfNode(proc, body, declarations);
-  // The list leaves out every variable the procedure declares, static ones
-  // too, where a wait inside it reads a static one as state (LRM 9.2.2.2.1 a).
-  const auto declared = [&](const AccessedPart& access) {
-    return IsDeclaredInside(*access.symbol, declarations);
-  };
-  std::erase_if(accesses.reads, declared);
-  std::erase_if(accesses.writes, declared);
-  auto [inserted_it, _] =
-      procedure_text_cache_.emplace(&proc, std::move(accesses));
+  auto [inserted_it, _] = procedure_text_cache_.emplace(
+      &proc, AccessesOfNode(proc, body, DeclarationsOf(body)));
   return inserted_it->second;
 }
 

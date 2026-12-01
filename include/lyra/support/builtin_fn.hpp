@@ -1027,10 +1027,10 @@ enum class BuiltinFn : std::uint16_t {
   // report, or one no evaluation makes, a procedure's implicit list, whose
   // calls state what they read and never run; a place it reads and the bits it
   // reads there; an object a property is read on, which the wait watches
-  // without keeping it; a place written and its bits; settling what was
-  // reported as a procedure's implicit list (LRM 9.2.2.2.1), which keeps
-  // what was read less
-  // what was written; the bracket a function takes around collecting into the
+  // without keeping it; a place the list excludes and its bits -- one the body
+  // writes, or a static it declares; settling what was reported as a
+  // procedure's implicit list (LRM 9.2.2.2.1), which keeps what was read less
+  // what it excludes; the bracket a function takes around collecting into the
   // list, which answers whether to go on at all; whether a function handed a
   // report runs -- one an evaluation handed it does; and the extent of the
   // evaluation itself, while which an exported function foreign code calls
@@ -1041,7 +1041,7 @@ enum class BuiltinFn : std::uint16_t {
   kReadReportForImplicitList,
   kReadReportAdd,
   kReadReportAddObject,
-  kReadReportAddWrite,
+  kReadReportExclude,
   kReadReportSettleAsImplicitList,
   kReadReportEnter,
   kReadReportLeave,

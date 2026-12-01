@@ -249,8 +249,8 @@ auto BuildContinuousWaitStmt(
     -> diag::Result<mir::Stmt>;
 
 // The wait on an implicit list, collected once into a report ahead of the
-// procedure's first run (LRM 9.2.2.2.1): everything `reads` names and writes
-// is recorded, each call reporting what its function reads and writes without
+// procedure's first run (LRM 9.2.2.2.1): everything `reads` names is recorded,
+// each call reporting what its function reads, writes and declares without
 // running, the report is settled as the list, and the wait is built on it.
 // Every statement lands in the block `frame` is writing; the answer is the
 // local holding the wait.

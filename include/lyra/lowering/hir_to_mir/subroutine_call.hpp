@@ -169,11 +169,13 @@ auto LowerSubroutineCallStmtForm(
     mir::TypeId result_type) -> std::optional<diag::Result<mir::Stmt>>;
 
 // Makes the call `call` names, of a function an implicit list follows, so it
-// states what it reads and writes into the report `report` holds a pointer to
-// rather than running (LRM 9.2.2.2.1), appending it to the block `frame` is
-// writing. What the function reads is fixed by its text, so every argument is
-// handed as its type's default -- a `ref` one as storage holding it -- and
-// what the function would write back is dropped.
+// states what it reads, writes and declares into the report `report` holds a
+// pointer to rather than running (LRM 9.2.2.2.1), appending it to the block
+// `frame` is writing. What the function reads is fixed by its text, so every
+// argument the call writes is handed as its type's default -- a `ref` one as
+// storage holding it -- an omitted input is evaluated by the function its
+// default declares, asked with the same report (LRM 13.5.3), and what the
+// function would write back is dropped.
 template <ExprLowerer Lowerer>
 auto EmitReportingCall(
     Lowerer& lowerer, const WalkFrame& frame, hir::ExprId call,

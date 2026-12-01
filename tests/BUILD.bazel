@@ -1117,7 +1117,7 @@ cc_test(
     ],
     copts = LYRA_COPTS,
     data = CONFORMANCE_DATA,
-    shard_count = 8,
+    shard_count = 16,
     deps = [
         ":framework",
         "//:compiler",

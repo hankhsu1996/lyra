@@ -1975,10 +1975,10 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = Method{"AddObject"},
           .acts_on_object_as = LibraryDecl::kObjectRoot,
           .takes_the_location = false};
-    case BuiltinFn::kReadReportAddWrite:
+    case BuiltinFn::kReadReportExclude:
       return {
-          .name = "read_report_add_write",
-          .declaration = Method{"AddWrite"},
+          .name = "read_report_exclude",
+          .declaration = Method{"Exclude"},
           .takes_the_location = false,
           .can_unwind = false};
     case BuiltinFn::kReadReportSettleAsImplicitList:

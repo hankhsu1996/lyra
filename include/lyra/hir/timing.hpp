@@ -70,25 +70,26 @@ struct UnreportableReads {
   auto operator==(const UnreportableReads&) const -> bool = default;
 };
 
-// The cells a body's text reads and writes, which are the same however it
-// runs, and so are stated where it is entered.
+// The cells a body's text reads, which are the same however it runs, and so
+// are stated where it is entered.
 //
 // A waited evaluation is handed these from every function and construction it
 // runs, beside what the body reaches through a handle, which it states as it
 // reaches it (LRM 9.4.2). An `always_comb` / `always_latch` collects its
 // implicit list from them once, before it first runs (LRM 9.2.2.2.1): it
-// follows `calls` without running any body, and leaves out `writes` (exception
-// b). `calls` are the calls of functions the clause analyzes as functions --
-// never one made on a class object, which adds nothing to the list but its
-// arguments, nor one through a virtual interface.
+// follows `calls` without running any body, and takes out `excluded` -- what
+// the body writes (exception b) and every static variable it declares
+// (exception a). `calls` are the calls of functions the clause analyzes as
+// functions -- never one made on a class object, which adds nothing to the
+// list but its arguments, nor one through a virtual interface.
 //
-// `unreportable` says why the cells cannot be stated, where the body reads
-// something no wait can watch yet. A body is compiled whether or not a wait
-// reaches it, so that is not an error of the body's; it is raised where a wait
-// asks.
+// `unreportable` says why the set cannot be stated, where the body reads,
+// writes, declares or calls something no wait can watch yet. A body is
+// compiled whether or not a wait reaches it, so that is not an error of the
+// body's; it is raised where a wait asks.
 struct Reads {
   std::vector<SensitivityEntry> cells;
-  std::vector<SensitivityEntry> writes;
+  std::vector<SensitivityEntry> excluded;
   std::vector<ExprId> calls;
   std::optional<UnreportableReads> unreportable;
 
