@@ -2,11 +2,9 @@
 
 What source text Lyra accepts, who decides it, and how a text nobody is sure about gets ruled on.
 
-Two of the rulings below are not yet what Lyra does, and they bind it regardless. An ordering method
-on a dynamic array builds its elements anew, so a reference bound to an element goes on reading what
-that position held before the order was applied, where the ruling keeps the slot. And the front end
-Lyra pins accepts a string or a class handle as a member of an untagged union, which Lyra then
-refuses where it lowers the type, where the rule places that refusal in the front end.
+One of the rulings below is not yet what Lyra does, and it binds Lyra regardless. The front end Lyra
+pins accepts a string or a class handle as a member of an untagged union, which Lyra then refuses
+where it lowers the type, while the rule places that refusal in the front end.
 
 ## The rule
 
@@ -1542,9 +1540,12 @@ initial t(a[0]);
 method among the operations that outdate a reference to an element. Whether `x` follows the element
 it was bound to or stays at position 0 the standard does not say.
 
-Lyra keeps the slot: on a fixed-size or dynamic array an ordering method rewrites the values its
-positions hold, as a whole assignment does (7.6), and `x` reads 1. A queue removes single elements
-and keeps each one's identity (7.10.3), so on a queue the reference follows its element.
+Lyra keeps the slot, so `x` reads 1. A fixed-size or dynamic array removes no single element, so an
+index names one slot for the array's life, and an ordering method rewrites the values its positions
+hold. Each position takes its new value as an assignment of that element, so where the element is
+itself a dynamic array or a queue, a reference into it is outdated, as 13.5.2 says of an assignment.
+A queue removes single elements and keeps each one's identity (7.10.3), so on a queue the reference
+follows its element.
 
 #### An associative entry written again after it was removed while a reference holds it
 

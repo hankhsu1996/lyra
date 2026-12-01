@@ -965,10 +965,11 @@ class ArrayBodies : public OperationBodies {
 
   // LRM 7.12.2: the elements of an array of this type put in an order, the
   // one at each position becoming the one that was at the position a dynamic
-  // array of positions, a sort's answer, holds there. Every element is read
-  // before any is written: a dynamic array builds a new generation of them,
-  // and a fixed-size one reads them out of a copy of itself. A queue's core
-  // reorders where its elements lie, so none moves.
+  // array of positions, a sort's answer, holds there. A fixed-size or dynamic
+  // array keeps its positions and takes the values into them from a copy of
+  // itself, so every value is read before any is written and a reference to
+  // an element reads what its position now holds; a queue's core reorders
+  // where its elements lie, so none moves.
   auto ApplyOrder() -> mir::CallableCode {
     const mir::TypeId position_type = mir::PositionType(Unit().types);
     const mir::TypeId order = mir::SortOrderType(Unit().types);
@@ -1003,24 +1004,13 @@ class ArrayBodies : public OperationBodies {
                     {mir::Borrow(Unit(), block, Referent(block, p[1], order))},
                     Unit().builtins.void_type));
           };
-          const auto regenerated = [&](const DynamicArrayKind&) {
-            Regenerate(
-                code, block, ParameterArray(p[0], mir::Mutability::kMutable),
-                ElementCount(Unit(), block, WholeType(), Written(block, p[0])),
-                [&](mir::Builder body, mir::LocalId index) {
-                  return body.AsValue(
-                      Unit().types, Element(
-                                        body, Written(body, p[0]),
-                                        from(body, PositionOf(body, index))));
-                });
-          };
-          const auto permuted = [&](const FixedSizeKind& fixed) {
+          const auto permuted = [&] {
             const mir::LocalId held = Declared(
                 code, block, WholeType(),
                 block.AsValue(Unit().types, Written(block, p[0])));
             ForEachIndex(
                 code, block,
-                CountLiteral(block, static_cast<std::uint64_t>(fixed.size)),
+                ElementCount(Unit(), block, WholeType(), Written(block, p[0])),
                 [&](mir::Builder body, mir::LocalId index) {
                   StoredUnchecked(
                       body, Written(body, p[0]), index,
@@ -1031,7 +1021,11 @@ class ArrayBodies : public OperationBodies {
                               from(body, PositionOf(body, index)))));
                 });
           };
-          std::visit(Overloaded{permuted, regenerated, reordered}, kind_);
+          std::visit(
+              Overloaded{
+                  [&](const FixedSizeKind&) { permuted(); },
+                  [&](const DynamicArrayKind&) { permuted(); }, reordered},
+              kind_);
           block.AppendStmt(mir::ReturnStmt{.value = std::nullopt});
         });
   }
