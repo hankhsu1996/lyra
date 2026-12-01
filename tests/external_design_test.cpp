@@ -63,6 +63,7 @@ using conformance::framework::MakeScratchDir;
 using conformance::framework::ProcessOutcome;
 using conformance::framework::RunShellScript;
 using conformance::framework::Signalled;
+using conformance::framework::StoppedOnCue;
 using conformance::framework::TestTimedOut;
 using conformance::framework::TimedOut;
 using lyra::test::DesignCase;
@@ -147,6 +148,7 @@ auto EndOf(
             return stopped();
           },
           [&](const CouldNotRun&) { return stopped(); },
+          [&](const StoppedOnCue&) { return stopped(); },
           [&](const Signalled&) { return stopped(); },
           [&](const TimedOut&) { return late(); },
           [&](const TestTimedOut&) { return late(); }},

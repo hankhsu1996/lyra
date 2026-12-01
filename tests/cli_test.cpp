@@ -13,7 +13,6 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -47,9 +46,10 @@ using conformance::framework::Describe;
 using conformance::framework::ExitedWithCode;
 using conformance::framework::MakeScratchDir;
 using conformance::framework::RunChildProcess;
+using conformance::framework::RunChildProcessUntilItWrites;
 using conformance::framework::RunShellScript;
 using conformance::framework::RunUnderAddressLimit;
-using conformance::framework::TimedOut;
+using conformance::framework::StoppedOnCue;
 using lyra::test::ReadJson;
 using lyra::test::ResolveDeclaredInput;
 using lyra::test::ResolveLyra;
@@ -4867,8 +4867,8 @@ TEST(LyraRun, AnInoutPortConnectedToANetOfAnotherWidthIsNotYetSupported) {
 // that reader is owed when they do is where the run was, and everything the
 // design had written before it -- to standard output, which a harness reads
 // through a pipe, and to the files it opened. The program is ended the way a
-// harness ends a child it has given up on, so what it says is what such a
-// harness reports.
+// harness ends a child it has given up on, once it says on its error stream
+// where it has got to, so what it says is what such a harness reports.
 TEST(LyraRun, ARunStoppedFromOutsideSaysWhichProcedureWasRunning) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
@@ -4887,6 +4887,7 @@ TEST(LyraRun, ARunStoppedFromOutsideSaysWhichProcedureWasRunning) {
       << "    $fdisplay(trace, \"traced at %0t\", $time);\n"
       << "    $fdisplay(channel, \"channelled at %0t\", $time);\n"
       << "    $display(\"reached time %0t\", $time);\n"
+      << "    $fdisplay(32'h8000_0002, \"ready at %0t\", $time);\n"
       << "    forever begin\n"
       << "      if (gate) #1;\n"
       << "      toggled = ~toggled;\n"
@@ -4904,8 +4905,8 @@ TEST(LyraRun, ARunStoppedFromOutsideSaysWhichProcedureWasRunning) {
         << backend << ": " << built.stderr_text;
 
     const auto run =
-        RunChildProcess(program, {}, std::chrono::seconds{2}, *tmp_or);
-    EXPECT_TRUE(std::holds_alternative<TimedOut>(run.end))
+        RunChildProcessUntilItWrites(program, {}, "ready at 7\n", *tmp_or);
+    EXPECT_TRUE(std::holds_alternative<StoppedOnCue>(run.end))
         << backend << ": " << Describe(run.end) << "\n"
         << run.stderr_text;
     EXPECT_NE(run.stderr_text.find("interrupted at time 7"), std::string::npos)
@@ -4923,7 +4924,10 @@ TEST(LyraRun, ARunStoppedFromOutsideSaysWhichProcedureWasRunning) {
 }
 
 // What libfst's reader finds every thing of the FST file `path` holding at
-// `time`, none where it cannot read the file.
+// `time`, none where it cannot read the file. A thing the file holds no value
+// of at that time -- no block its writer finished covers it -- is said as
+// such, with where the file ends, so a test expecting a value says what the
+// file held.
 auto FstValuesAt(const std::filesystem::path& path, std::uint64_t time)
     -> std::vector<std::string> {
   fstReaderContext* reader = fstReaderOpen(path.c_str());
@@ -4934,8 +4938,13 @@ auto FstValuesAt(const std::filesystem::path& path, std::uint64_t time)
   const fstHandle count = fstReaderGetMaxHandle(reader);
   for (fstHandle handle = 1; handle <= count; ++handle) {
     std::array<char, 128> spelled{};
-    values.emplace_back(fstReaderGetValueFromHandleAtTime(
-        reader, time, handle, spelled.data()));
+    const char* value =
+        fstReaderGetValueFromHandleAtTime(reader, time, handle, spelled.data());
+    values.emplace_back(
+        value != nullptr ? std::string(value)
+                         : std::format(
+                               "no value at {}, the file ending at {}", time,
+                               fstReaderGetEndTime(reader)));
   }
   fstReaderClose(reader);
   return values;
@@ -4969,6 +4978,7 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
       << "    repeat (6) #1 count = count + 1;\n"
       << "    #1;\n"
       << "    if ($test$plusargs(\"recurse\")) reached = deeper(0);\n"
+      << "    $fdisplay(32'h8000_0002, \"ready at %0t\", $time);\n"
       << "    forever begin\n"
       << "      if (gate) #1;\n"
       << "      count = count + 1;\n"
@@ -4999,8 +5009,8 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
         << backend << ": " << built.stderr_text;
 
     const auto stopped =
-        RunChildProcess(program, {}, std::chrono::seconds{2}, *tmp_or);
-    EXPECT_TRUE(std::holds_alternative<TimedOut>(stopped.end))
+        RunChildProcessUntilItWrites(program, {}, "ready at 7\n", *tmp_or);
+    EXPECT_TRUE(std::holds_alternative<StoppedOnCue>(stopped.end))
         << backend << ": " << Describe(stopped.end) << "\n"
         << stopped.stderr_text;
     expect_finished(std::format("{}, stopped: ", backend));
@@ -5016,18 +5026,18 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
     // A dump the run's own options ask for is finished the same way, here in
     // a format that is whole only once its writer has closed it.
     const auto fst = *tmp_or / "trace.fst";
-    const auto stopped_fst = RunChildProcess(
+    const auto stopped_fst = RunChildProcessUntilItWrites(
         program,
         std::vector<std::string>{
             "+lyra+dump+force", "+lyra+dump=" + fst.string()},
-        std::chrono::seconds{2}, *tmp_or);
-    EXPECT_TRUE(std::holds_alternative<TimedOut>(stopped_fst.end))
+        "ready at 7\n", *tmp_or);
+    EXPECT_TRUE(std::holds_alternative<StoppedOnCue>(stopped_fst.end))
         << backend << ": " << Describe(stopped_fst.end) << "\n"
         << stopped_fst.stderr_text;
     EXPECT_THAT(
         FstValuesAt(fst, 6),
         testing::Contains("00000000000000000000000000000110"))
-        << backend;
+        << backend << ": " << stopped_fst.stderr_text;
   }
 }
 
@@ -5043,6 +5053,7 @@ TEST(LyraRun, ARunStoppedInDeferredWorkSaysWhichProcedureDeferredIt) {
   std::ofstream(src) << "module Test;\n"
                      << "  bit gate, toggled;\n"
                      << "  function automatic int spin();\n"
+                     << "    $fdisplay(32'h8000_0002, \"spinning\");\n"
                      << "    while (!gate) toggled = ~toggled;\n"
                      << "    return 0;\n"
                      << "  endfunction\n"
@@ -5059,12 +5070,12 @@ TEST(LyraRun, ARunStoppedInDeferredWorkSaysWhichProcedureDeferredIt) {
         << backend << ": " << built.stderr_text;
 
     const auto run =
-        RunChildProcess(program, {}, std::chrono::seconds{2}, *tmp_or);
-    EXPECT_TRUE(std::holds_alternative<TimedOut>(run.end))
+        RunChildProcessUntilItWrites(program, {}, "spinning\n", *tmp_or);
+    EXPECT_TRUE(std::holds_alternative<StoppedOnCue>(run.end))
         << backend << ": " << Describe(run.end) << "\n"
         << run.stderr_text;
     EXPECT_NE(
-        run.stderr_text.find("test.sv:7:3: note: this process was running"),
+        run.stderr_text.find("test.sv:8:3: note: this process was running"),
         std::string::npos)
         << backend << ": " << run.stderr_text;
   }
@@ -6656,8 +6667,10 @@ struct EndedBuild {
 
 // Starts a build under `root` whose host compiler never finishes, sends the
 // build `signal` once that compiler has started, and reports what is left. The
-// shell says `tool-left-running` where the compiler outlived the build by five
-// seconds, and ends it either way.
+// shell says `build-ended-before-its-tool` where the build ended without
+// starting the compiler, so nothing it left says anything about an ending, and
+// `tool-left-running` where the compiler outlived the build by five seconds,
+// which it then ends.
 auto EndABuildAtItsTool(
     const std::filesystem::path& lyra, const std::filesystem::path& root,
     std::string_view signal) -> EndedBuild {
@@ -6674,8 +6687,8 @@ auto EndABuildAtItsTool(
       "TMPDIR='{0}' '{1}' build --rebuild --backend llvm --cxx '{2}' "
       "--cache-dir '{3}' --top Test -o '{4}' '{5}' &\n"
       "build=$!\n"
-      "n=0\n"
-      "while [ ! -s '{6}' ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done\n"
+      "while [ ! -s '{6}' ] && kill -0 $build 2>/dev/null; do sleep 0.1; done\n"
+      "[ -s '{6}' ] || echo build-ended-before-its-tool\n"
       "kill -{7} $build\n"
       "wait $build\n"
       "status=$?\n"
@@ -6713,6 +6726,10 @@ TEST(LyraBuild, ABuildThatIsEndedLeavesNothingItStarted) {
   for (const std::string_view signal : {"TERM", "HUP"}) {
     SCOPED_TRACE(signal);
     const auto ended = EndABuildAtItsTool(lyra, *tmp_or / signal, signal);
+    EXPECT_EQ(
+        ended.outcome.stdout_text.find("build-ended-before-its-tool"),
+        std::string::npos)
+        << ended.outcome.stderr_text;
     EXPECT_THAT(ended.outcome, ExitedWithCode(Ne(0)))
         << ended.outcome.stderr_text;
     EXPECT_EQ(ended.left_in_temporary, 0U);
@@ -6723,6 +6740,10 @@ TEST(LyraBuild, ABuildThatIsEndedLeavesNothingItStarted) {
 
   const auto root = *tmp_or / "KILL";
   const auto killed = EndABuildAtItsTool(lyra, root, "KILL");
+  EXPECT_EQ(
+      killed.outcome.stdout_text.find("build-ended-before-its-tool"),
+      std::string::npos)
+      << killed.outcome.stderr_text;
   EXPECT_EQ(killed.left_in_temporary, 1U)
       << "a build killed outright is expected to leave the directory it built "
          "in, which is what the next build is then seen to remove";
