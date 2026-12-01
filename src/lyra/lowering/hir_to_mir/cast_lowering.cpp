@@ -9,7 +9,9 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/source_span.hpp"
+#include "lyra/lowering/hir_to_mir/bitstream.hpp"
 #include "lyra/lowering/hir_to_mir/equivalence_identity.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/expr.hpp"
@@ -19,6 +21,7 @@
 #include "lyra/mir/storage_part.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
+#include "lyra/mir/value_parts.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/value_operation.hpp"
@@ -40,31 +43,6 @@ auto MakeRealConversionCall(
                   mir::Direct{.target = entry, .type_arguments = {dst_type}},
               .arguments = {operand_id}},
       .type = dst_type};
-}
-
-// A string built from an integral value's bytes or from a byte array.
-auto MakeStringFromFactory(
-    const mir::CompilationUnit& unit, mir::ExprId src_id, support::BuiltinFn id)
-    -> mir::Expr {
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee = mir::Direct{.target = id}, .arguments = {src_id}},
-      .type = unit.builtins.string};
-}
-
-// Whether `array` is what a string literal may be assigned to (LRM 5.9): an
-// array whose elements are `byte`, eight bits, signed and two-state (LRM 6.11).
-auto IsArrayOfBytes(
-    const mir::CompilationUnit& unit, const mir::UnpackedArrayType& array)
-    -> bool {
-  const mir::Type& element = unit.types.Get(array.element_type);
-  return element.IsIntegral() &&
-         element.Integral() ==
-             mir::IntegralType{
-                 .bit_width = 8,
-                 .signedness = mir::Signedness::kSigned,
-                 .state_kind = mir::IntegralStateKind::kTwoState};
 }
 
 // The language defines no conversion between the two types, so the front end
@@ -128,10 +106,11 @@ auto ToString(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId operand,
     mir::TypeId destination) -> mir::Expr {
   const mir::Type& source = unit.types.Get(block.Get(operand).type);
-  // LRM 21.3.4.3: an unpacked array of bytes read as a string.
-  if (source.Is<mir::UnpackedArrayType>()) {
-    return MakeStringFromFactory(
-        unit, operand, support::BuiltinFn::kFromByteArray);
+  // An unpacked array of bytes read as the string its characters make, which
+  // holds no zero character (LRM 21.3.3, 6.16).
+  if (IsArrayOfBytes(unit, block.Get(operand).type)) {
+    return block.Get(BuildFromBitVec(
+        unit, block, CharactersOf(unit, block, operand), destination));
   }
   // LRM 6.16: a bit pattern read as a string. A constant's bytes are fixed
   // before the program runs, so its string is stated as the string it is.
@@ -146,8 +125,13 @@ auto ToString(
                       mir::MakeStringLiteral(destination, *std::move(text)))}},
           .type = destination};
     }
-    return MakeStringFromFactory(
-        unit, operand, support::BuiltinFn::kStringFromBits);
+    return mir::Expr{
+        .data =
+            mir::CallExpr{
+                .callee =
+                    mir::Direct{.target = support::BuiltinFn::kStringFromBits},
+                .arguments = {operand}},
+        .type = destination};
   }
   RefuseConversion("a string");
 }
@@ -167,17 +151,45 @@ auto ToWildcardIndex(
   RefuseConversion("a wildcard index");
 }
 
-// LRM 5.9: text left-justified from an array of bytes' left bound, an element
-// past its end left at the element type's default. `entry` is the one taking
-// the form the text arrives in.
-auto MakeBytesFromTextCall(
-    mir::ExprId operand, mir::TypeId destination, support::BuiltinFn entry)
-    -> mir::Expr {
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee = mir::Direct{.target = entry}, .arguments = {operand}},
-      .type = destination};
+// The bits text `operand` spells, as a run of bits, the first character most
+// significant: a string's characters, or an integral value's bytes, which a
+// string literal is (LRM 5.9), a value whose width is no whole number of bytes
+// read as though zero-filled on its left to one (LRM 6.16).
+auto RunOfText(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId operand)
+    -> mir::ExprId {
+  const mir::Type& source = unit.types.Get(block.Get(operand).type);
+  if (source.IsDeclaredBy(support::LibraryDecl::kString)) {
+    return CharactersOf(unit, block, operand);
+  }
+  if (!source.IsIntegral()) {
+    RefuseConversion("an unpacked array of bytes");
+  }
+  const mir::IntegralType& bits = source.Integral();
+  const mir::TypeId whole_bytes = mir::PackedVectorOf(
+      unit.types, (bits.bit_width + 7) / 8 * 8, bits.state_kind);
+  const mir::ExprId as_written = AtType(
+      unit, block, operand,
+      mir::PackedVectorOf(unit.types, bits.bit_width, bits.state_kind));
+  return BuildRunOf(unit, block, AtType(unit, block, as_written, whole_bytes));
+}
+
+// LRM 5.9, 7.6: text assigned to an unpacked array of bytes, its first
+// character at the array's left bound. A fixed-size array keeps its count, the
+// text's run cut to the bits it holds or followed by zero bits, the element
+// default; a dynamic array or a queue holds an element per character, a
+// bounded queue then keeping what its bound admits (LRM 7.10.5).
+auto ArrayOfBytesHolding(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId operand,
+    mir::TypeId destination) -> mir::Expr {
+  const mir::ExprId run = RunOfText(unit, block, operand);
+  const std::optional<mir::StreamShape> fixed =
+      mir::FixedStreamShapeOf(unit, destination);
+  if (!fixed.has_value()) {
+    return block.Get(BuildFromBitVec(unit, block, run, destination));
+  }
+  return block.Get(
+      BuildFromRunLeftAligned(unit, block, run, *fixed, destination));
 }
 
 // Whether `type` is an unpacked array of any of the four kinds.
@@ -325,35 +337,27 @@ auto ToFixedSizeArray(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId operand,
     mir::TypeId destination) -> mir::Expr {
   const mir::Type& source = unit.types.Get(block.Get(operand).type);
-  const auto& array = unit.types.Get(destination).Get<mir::UnpackedArrayType>();
   if (IsUnpackedArrayKind(source)) {
     return ToArrayOfAnotherType(unit, block, operand, destination);
   }
-  if (IsArrayOfBytes(unit, array)) {
-    if (source.IsDeclaredBy(support::LibraryDecl::kString)) {
-      return MakeBytesFromTextCall(
-          operand, destination, support::BuiltinFn::kByteArrayFromString);
-    }
-    // A string literal is a packed constant, and its bytes arrive whole: a
-    // NUL among them is a byte like any other, where a string value would
-    // have dropped it (LRM 6.16).
-    if (source.IsIntegral()) {
-      return MakeBytesFromTextCall(
-          operand, destination, support::BuiltinFn::kByteArrayFromBits);
-    }
+  if (IsArrayOfBytes(unit, destination)) {
+    return ArrayOfBytesHolding(unit, block, operand, destination);
   }
   RefuseConversion("a fixed-size unpacked array");
 }
 
-// A dynamic array, a queue or an associative array is assigned only another
-// array (LRM 7.6, 7.9.9).
+// A dynamic array, a queue or an associative array is assigned another array
+// (LRM 7.6, 7.9.9), and a dynamic array or a queue of bytes text (LRM 5.9).
 auto ToContainer(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId operand,
     mir::TypeId destination) -> mir::Expr {
-  if (!IsUnpackedArrayKind(unit.types.Get(block.Get(operand).type))) {
-    RefuseConversion("an array");
+  if (IsUnpackedArrayKind(unit.types.Get(block.Get(operand).type))) {
+    return ToArrayOfAnotherType(unit, block, operand, destination);
   }
-  return ToArrayOfAnotherType(unit, block, operand, destination);
+  if (IsArrayOfBytes(unit, destination)) {
+    return ArrayOfBytesHolding(unit, block, operand, destination);
+  }
+  RefuseConversion("an array");
 }
 
 // LRM 8.14: an object of a subclass is also an object of its base class, so a
@@ -371,6 +375,36 @@ auto ToClassHandle(
 }
 
 }  // namespace
+
+auto IsArrayOfBytes(const mir::CompilationUnit& unit, mir::TypeId type)
+    -> bool {
+  const mir::Type& array = unit.types.Get(type);
+  if (!array.Is<mir::UnpackedArrayType>() && !array.IsLibrarySequence()) {
+    return false;
+  }
+  const auto* element =
+      unit.types.Get(*array.ContainerElementType()).As<mir::IntegralType>();
+  return element != nullptr && element->bit_width == 8 &&
+         element->state_kind == mir::IntegralStateKind::kTwoState;
+}
+
+auto TypeReadInto(const mir::CompilationUnit& unit, mir::TypeId variable)
+    -> mir::TypeId {
+  return IsArrayOfBytes(unit, variable) ? unit.builtins.string : variable;
+}
+
+auto CharactersOf(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId text)
+    -> mir::ExprId {
+  diag::Result<mir::ExprId> stream =
+      BuildToBitstream(unit, block, text, block.Span());
+  if (!stream) {
+    throw InternalError(
+        "CharactersOf: text has a stream of bits whatever its kind -- please "
+        "report this as a bug");
+  }
+  return BuildRunOf(unit, block, *stream);
+}
 
 auto BuildToInt64Call(
     const mir::CompilationUnit& unit, mir::Builder block,

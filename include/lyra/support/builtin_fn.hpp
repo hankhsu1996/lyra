@@ -112,8 +112,10 @@ enum class BuiltinFn : std::uint16_t {
   // width is known first in one pass; its blocks reversed (LRM 11.4.14.2); how
   // many bits it holds, as a machine count; the run of `count` bits `at`
   // positions from its most significant end; the bits there as a value of the
-  // integral type the call is made at; and the run widened to a width by zero
-  // bits on its right, which left-aligns it in a target that wide.
+  // integral type the call is made at; and the run's first bits up to a width,
+  // zero bits following it where it is shorter, which left-aligns it in a
+  // target that wide (LRM 11.4.14) and left-justifies text in an array of
+  // bytes holding that many (LRM 5.9).
   kBitVecOf,
   kBitVecExtend,
   kBitVecAppend,
@@ -122,7 +124,7 @@ enum class BuiltinFn : std::uint16_t {
   kBitVecLen,
   kBitVecExtractBits,
   kBitVecLoad,
-  kBitVecPaddedTo,
+  kBitVecResized,
   // LRM 11.4.14.4 `with [...]`: the stream of `count` elements of an array
   // from a position, an element outside the array streaming as the element
   // default; and the array with those elements taking the values of another,
@@ -744,6 +746,15 @@ enum class BuiltinFn : std::uint16_t {
   // own, so which of the two operations a construction is never depends on how
   // many operands it was handed.
   kPatternedFormatArgMake,
+  // An operand of such a format string that is characters, an unpacked array
+  // of bytes: the text the string conversion gives it (LRM 21.2.1.7) beside
+  // the text its type renders it as (LRM 21.2.1.6), the clause defining no
+  // other conversion for it.
+  kCharactersFormatArgMake,
+  // LRM 21.2.1.7: the text the string conversion gives the bytes a run of bits
+  // holds, as it gives a packed value holding them, which is how an unpacked
+  // array of bytes of any kind prints, its stream being its characters.
+  kStringConversionText,
   // A print item writing the text it is handed as it is (LRM 21.2.1). A
   // factory rather than a constructor, an item being built over a value and
   // its specification the other way, so which of the two an item is never
@@ -780,8 +791,12 @@ enum class BuiltinFn : std::uint16_t {
   kTimeFormat,
   kSetTimeFormat,
   kResetTimeFormat,
-  // LRM 21.3.4.3 `$sscanf`, a value-layer parse of a string.
+  // LRM 21.3.4.3 `$sscanf`, a value-layer parse of a string; and the text it
+  // reads an unpacked array of bytes of any kind as, the characters of the
+  // array's stream, a zero byte included, which the scan decides the
+  // meaning of.
   kScanString,
+  kStringOfCharacters,
   // LRM 21.3 file-IO subsystem methods on the `files` broker. Each is a
   // FileTable instance method whose receiver is `runtime.Files()`; the
   // descriptor / FD operands are SV-typed packed values, so the lowered
@@ -1603,21 +1618,12 @@ enum class BuiltinFn : std::uint16_t {
   // and every ordinal a method takes, reaches the part it names through this.
   // It answers with the position type.
   kToPosition,
-  // A string out of an integral value's bytes (LRM 6.16) and out of an unpacked
-  // array of byte (LRM 21.3.4.3).
+  // A string out of an integral value's bytes (LRM 6.16).
   kStringFromBits,
-  kFromByteArray,
   // The opposite direction, under the LRM 5.9 string-literal assignment rules:
   // an integral destination takes the text right-justified, and is as wide as
   // the type the call answers with.
   kIntegralFromString,
-  // An unpacked array of byte out of text and out of an integral value's bytes,
-  // each left-justified from the array's first element (LRM 5.9). A string
-  // literal is an integral constant, so an assignment of one arrives as bits,
-  // whole: a NUL among them is a byte like any other. How many elements the
-  // array has is the type the call answers with.
-  kByteArrayFromString,
-  kByteArrayFromBits,
   // LRM 7.6: an unpacked array taking another array's elements, one entry per
   // destination kind, the source of any of the three kinds -- a queue among
   // them, which is how a queue takes another of a different bound. Each takes

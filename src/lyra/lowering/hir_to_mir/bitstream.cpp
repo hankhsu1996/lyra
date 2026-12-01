@@ -54,14 +54,14 @@ auto RunOfBits(
           {block.AsValue(unit.types, bits)}, unit.builtins.bit_vec));
 }
 
-// The run `run` widened to `width` bits, a machine count, by zero bits on its
-// right.
-auto PaddedTo(
+// The run `run`'s first `width` bits, a machine count, zero bits following
+// them where it is shorter.
+auto RunResized(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId run,
     mir::ExprId width) -> mir::ExprId {
   return block.Add(
       mir::MakeBuiltinCall(
-          unit, block.Body(), support::BuiltinFn::kBitVecPaddedTo, run, {width},
+          unit, block.Body(), support::BuiltinFn::kBitVecResized, run, {width},
           unit.builtins.bit_vec));
 }
 
@@ -204,7 +204,7 @@ void AppendToRun(
 auto BuildRunOfZeros(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId width)
     -> mir::ExprId {
-  return PaddedTo(unit, block, BuildEmptyRun(unit, block), width);
+  return RunResized(unit, block, BuildEmptyRun(unit, block), width);
 }
 
 void InsertIntoRun(
@@ -246,6 +246,16 @@ auto BuildReorderedStream(
       mir::MakeBuiltinCall(
           unit, block.Body(), entry, stream_id,
           {mir::BuildMachineCount(unit, block, block_bits)}, stream_type));
+}
+
+auto BuildFromRunLeftAligned(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId run,
+    mir::StreamShape shape, mir::TypeId dst_type) -> mir::ExprId {
+  return FromFixedRun(
+      unit, block,
+      RunResized(
+          unit, block, run, mir::BuildMachineCount(unit, block, shape.width)),
+      shape, dst_type);
 }
 
 auto BuildRunLength(
@@ -357,12 +367,7 @@ auto BuildFromStreamAssigned(
             "a streaming concatenation holds more bits than the variable it "
             "is assigned to")
             .TakeText());
-    return FromFixedRun(
-        unit, block,
-        PaddedTo(
-            unit, block, run,
-            mir::BuildMachineCount(unit, block, fixed->width)),
-        *fixed, dst_type);
+    return BuildFromRunLeftAligned(unit, block, run, *fixed, dst_type);
   }
   // The fewest elements as wide as the stream: a stream no wider than the
   // destination's empty width is widened to it, and a wider one to that width,
@@ -406,7 +411,7 @@ auto BuildFromStreamAssigned(
   const mir::ExprId width = mir::BuildMachineIntConditional(
       unit, block, within_empty, empty_width, wider_width);
   return BuildFromBitVec(
-      unit, block, PaddedTo(unit, block, run, width), dst_type);
+      unit, block, RunResized(unit, block, run, width), dst_type);
 }
 
 auto BuildFromBitstreamCast(

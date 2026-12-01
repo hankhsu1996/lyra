@@ -9,7 +9,9 @@
 // their base may hold, an x digit among them. The plusarg string is the part of
 // the first argument before its format, written as a $display format string is,
 // so %% in it stands for one percent sign (LRM 21.2.1). Where no string
-// remains, the variable takes a zero or an empty string, whatever the format.
+// remains, the variable takes a zero or an empty string, whatever the format,
+// which leaves an unpacked array of bytes all zeros if its size is fixed and
+// empty if not (LRM 5.9, 7.6).
 // A real number past what a real holds is an infinity, and one nearer zero than
 // any real is the real nearest it.
 module Top;
@@ -28,6 +30,8 @@ module Top;
   string empty_text;
   real empty_real;
   int empty_number;
+  byte empty_fixed_bytes[0:1];
+  byte empty_dynamic_bytes[];
   real tiny;
   real huge;
 
@@ -38,6 +42,8 @@ module Top;
     empty_text = "kept";
     empty_real = 1.0;
     empty_number = 5;
+    empty_fixed_bytes = '{1, 2};
+    empty_dynamic_bytes = '{1, 2};
     matched += $value$plusargs("BAD=%d", illegal_decimal);
     matched += $value$plusargs("BAD=%d", two_state_illegal);
     matched += $value$plusargs("BADRATE=%d", illegal_for_decimal);
@@ -52,13 +58,15 @@ module Top;
     matched += $value$plusargs("EMPTY=%d", empty_text);
     matched += $value$plusargs("EMPTY=%s", empty_real);
     matched += $value$plusargs("EMPTY=%f", empty_number);
+    matched += $value$plusargs("EMPTY=%s", empty_fixed_bytes);
+    matched += $value$plusargs("EMPTY=%d", empty_dynamic_bytes);
     matched += $value$plusargs("TINY=%e", tiny);
     matched += $value$plusargs("HUGE=%e", huge);
   end
 
   final begin
-    if (matched !== 16)
-      $fatal(1, "sixteen calls matched %0d times, expected 16", matched);
+    if (matched !== 18)
+      $fatal(1, "eighteen calls matched %0d times, expected 18", matched);
     if (illegal_decimal !== 32'bx)
       $fatal(1, "illegal_decimal was %b, expected every bit unknown",
              illegal_decimal);
@@ -88,6 +96,11 @@ module Top;
       $fatal(1, "empty_real was %f, expected 0", empty_real);
     if (empty_number !== 0)
       $fatal(1, "empty_number was %0d, expected 0", empty_number);
+    if (empty_fixed_bytes[0] !== 0 || empty_fixed_bytes[1] !== 0)
+      $fatal(1, "empty_fixed_bytes were %p, expected zeros", empty_fixed_bytes);
+    if (empty_dynamic_bytes.size() !== 0)
+      $fatal(1, "empty_dynamic_bytes held %0d elements, expected none",
+             empty_dynamic_bytes.size());
     if (tiny != 0.0) $fatal(1, "tiny was %g, expected 0", tiny);
     if (huge != huge * 2.0 || huge <= 0.0)
       $fatal(1, "huge was %g, expected an infinity", huge);

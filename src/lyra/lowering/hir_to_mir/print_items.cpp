@@ -39,7 +39,6 @@
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/support/builtin_fn.hpp"
-#include "lyra/support/library_decl.hpp"
 #include "lyra/value/format.hpp"
 #include "lyra/value/format_parse.hpp"
 
@@ -50,6 +49,16 @@ namespace {
 // What an empty argument contributes to the text (LRM 21.2.1).
 auto EmptyArgumentItem() -> RuntimePrintItem {
   return RuntimePrintLiteral{.text = " "};
+}
+
+// The text the unpacked array of bytes `array` prints as under %s, which is
+// what a packed value holding its characters prints as (LRM 21.2.1.7).
+auto BuildStringConversionText(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId array)
+    -> mir::Expr {
+  return mir::MakeBuiltinCall(
+      unit, block.Body(), support::BuiltinFn::kStringConversionText,
+      std::nullopt, {CharactersOf(unit, block, array)}, unit.builtins.string);
 }
 
 // A format specification as the machine integers it is built from, in the
@@ -126,7 +135,6 @@ auto BuildPrintValueItem(
   mir::Expr lowered = *std::move(lowered_or);
 
   const mir::Type& value_type = lowerer.Owner().Unit().types.Get(lowered.type);
-  const bool is_string = value_type.IsDeclaredBy(support::LibraryDecl::kString);
   const bool is_integral = value_type.IsIntegral();
   const bool is_handle = value_type.Is<mir::UnmanagedRefType>() ||
                          value_type.Is<mir::ManagedRefType>();
@@ -143,14 +151,15 @@ auto BuildPrintValueItem(
   }
 
   // %s formats by operand type (LRM 21.2.1.7): a String and a packed value
-  // each format directly, without building a string value. Only an unpacked
-  // byte array is not directly formattable, so it lifts to a string value
-  // here.
-  if (spec.kind == value::FormatKind::kString && !is_string && !is_integral) {
-    const mir::ExprId inner = block.Add(std::move(lowered));
-    lowered = BuildValueConversion(
-        lowerer.Owner().Unit(), block, inner,
-        lowerer.Owner().Unit().builtins.string);
+  // each format directly, without building a string value. An unpacked array
+  // of bytes reads as the text its characters print as, as a packed value
+  // holding them does, under %s and with no format specification alike (LRM
+  // 21.2.1.1); its assignment pattern is its type's.
+  if (IsArrayOfBytes(lowerer.Owner().Unit(), lowered.type) &&
+      spec.kind != value::FormatKind::kAssignmentPattern) {
+    lowered = BuildStringConversionText(
+        lowerer.Owner().Unit(), block, block.Add(std::move(lowered)));
+    spec = FormatSpec(value::FormatKind::kString, spec.modifiers);
   }
 
   // A constant has one text under a conversion that reads nothing but its
@@ -192,9 +201,9 @@ auto BuildPrintValueItem(
 // One operand of a format string the program computes (LRM 21.3.3). Such a
 // string reaches no directive until it is parsed, so each operand carries the
 // readings its type has: an enumeration carries its value beside its declared
-// name, a radix conversion of it printing the one and `%p` the other, while an
-// aggregate carries only the text, the clause defining no other conversion for
-// it.
+// name, a radix conversion of it printing the one and `%p` the other, an
+// unpacked array of bytes its characters beside its text, and any other
+// aggregate only the text, the clause defining no other conversion for it.
 //
 // Each operand is named once and every use of it refers to that name, so an
 // operand used twice is evaluated once -- which is what an operand whose
@@ -238,6 +247,23 @@ auto BuildRuntimeFormatOperand(
                 lowerer.Owner(), frame, read_value(), source.type)});
     return block.ReadLocal(text, unit.builtins.string);
   };
+
+  // An unpacked array of bytes reads as the text its characters print as under
+  // %s, and as its pattern under %p (LRM 21.2.1.6, 21.2.1.7).
+  if (IsArrayOfBytes(unit, value_type)) {
+    const mir::LocalId characters =
+        frame.bindings->DeclareAnonymous(unit.builtins.string);
+    block.AppendStmt(
+        mir::LocalDeclStmt{
+            .target = characters,
+            .init = block.Add(
+                BuildStringConversionText(unit, block, read_value()))});
+    return make_arg(
+        mir::Direct{.target = support::BuiltinFn::kCharactersFormatArgMake},
+        {mir::Borrow(
+             unit, block, block.ReadLocal(characters, unit.builtins.string)),
+         mir::Borrow(unit, block, bind_text())});
+  }
 
   switch (PatternReadingOf(lowerer.Owner().Hir(), source.type)) {
     case PatternReading::kTheValueAnswers:
@@ -487,10 +513,9 @@ namespace {
 
 // The call yielding the formatted text where the parse of the format string
 // and the binding of its directives happen at simulation time (LRM 21.3.3).
-// The format string lowers to an SV `string` -- an integral or
-// unpacked-byte-array one converts, the same way a `%s` operand does -- and
-// each argument after it becomes a bare type-erased operand, since no
-// directive is known yet to bind it to a conversion.
+// The format string lowers to an SV `string`, and each argument after it
+// becomes a bare type-erased operand, since no directive is known yet to bind
+// it to a conversion.
 template <ExprLowerer Lowerer>
 auto BuildRuntimeFormatCallExpr(
     Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
@@ -515,9 +540,9 @@ auto BuildRuntimeFormatCallExpr(
   const WalkFrame& step_frame = steps.Frame();
   mir::Builder body = steps.Body();
 
-  // An integral or unpacked-byte-array format string carries its text as bytes
-  // (LRM 21.3.3), so it reaches the parse as a string value through the same
-  // conversion any other bits-to-text operand takes.
+  // An integral format string, or one an unpacked array of bytes holds,
+  // carries its text as bytes (LRM 21.3.3), and reaches the parse as the string
+  // value those bytes convert to, which holds no zero byte (LRM 6.16).
   auto format_or = LowerFormatOperand(lowerer, step_frame, args[arg_offset]);
   if (!format_or) return std::unexpected(std::move(format_or.error()));
   const mir::ExprId lowered_format = body.Add(*std::move(format_or));

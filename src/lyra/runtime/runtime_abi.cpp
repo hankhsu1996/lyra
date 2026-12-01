@@ -414,7 +414,7 @@ auto TailRefSampledGet(void* reference, base::SourceLocation at) -> const
 }
 
 // The integral type an entry is told where it builds or reads values of one
-// -- a word of a memory, an element of a byte array.
+// -- a word of a memory, an element of an open array.
 auto IntegralTypeAt(const void* type) -> const value::IntegralValueType& {
   return *static_cast<const value::IntegralValueType*>(type);
 }
@@ -4762,11 +4762,6 @@ auto lyra_rt_string_from_bits(
   return Emplace(out, String::FromIntegral(words.View()));
 }
 
-auto lyra_rt_string_from_byte_array(
-    const void* bytes, const void* bytes_type, void* out) -> void* {
-  return Emplace(out, lyra::value::ByteStringOf(ArrayAt(bytes, bytes_type)));
-}
-
 auto lyra_rt_string_cstr(const void* value) -> const char* {
   return Read<String>(value).CStr();
 }
@@ -4897,6 +4892,10 @@ auto lyra_rt_string_scan_string(
       out, lyra::runtime::TupleTypeAt(answer_type), source,
       Read<String>(format), prototypes,
       lyra::runtime::TupleTypeAt(prototypes_type), SourceLocationAt(location));
+}
+
+auto lyra_rt_string_of_characters(const void* run, void* out) -> void* {
+  return Emplace(out, String::OfCharacters(Read<BitVec>(run)));
 }
 
 auto lyra_rt_string_add(const void* lhs, const void* rhs, void* out) -> void* {
@@ -5549,21 +5548,6 @@ auto lyra_rt_laidout_from_elements(
   return out;
 }
 
-auto lyra_rt_byte_array_from_string(
-    const void* text, const void* answer_type, void* out) -> void* {
-  return Emplace(
-      out, ArrayFromString(ArrayTypeAt(answer_type), Read<String>(text)));
-}
-
-auto lyra_rt_byte_array_from_bits(
-    const void* bits, std::int64_t bits_width, bool bits_are_four_state,
-    const void* answer_type, void* out) -> void* {
-  const lyra::value::LoadedWords words =
-      BitsAt(bits, bits_width, bits_are_four_state);
-  return Emplace(
-      out, ArrayFromIntegral(ArrayTypeAt(answer_type), words.View()));
-}
-
 auto lyra_rt_string_count_bits(
     const void* value, const void* control_bits, const void* location,
     void* out) -> void* {
@@ -5934,9 +5918,9 @@ auto lyra_rt_bitvec_load(
   bits.StoreTo(out);
   return out;
 }
-auto lyra_rt_bitvec_padded_to(
+auto lyra_rt_bitvec_resized(
     const void* run, std::int64_t length, void* out) noexcept -> void* {
-  return Emplace(out, Read<BitVec>(run).PaddedTo(length));
+  return Emplace(out, Read<BitVec>(run).Resized(length));
 }
 
 auto lyra_rt_laidout_size(const void* array, const void* array_type, void* out)
@@ -6459,6 +6443,16 @@ auto lyra_rt_patterned_format_arg_make(
 
 auto lyra_rt_rendered_format_arg_make(const void* pattern, void* out) -> void* {
   return Emplace(out, FormatArg::Rendered(Read<String>(pattern)));
+}
+
+auto lyra_rt_characters_format_arg_make(
+    const void* text, const void* pattern, void* out) -> void* {
+  return Emplace(
+      out, FormatArg::Characters(Read<String>(text), Read<String>(pattern)));
+}
+
+auto lyra_rt_string_conversion_text(const void* run, void* out) -> void* {
+  return Emplace(out, lyra::value::StringConversionText(Read<BitVec>(run)));
 }
 
 auto lyra_rt_unmanagedref_format_arg_make(const void* value, void* out)

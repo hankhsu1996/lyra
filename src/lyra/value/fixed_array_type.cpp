@@ -4,18 +4,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <string>
-#include <utility>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/value/element_type.hpp"
 #include "lyra/value/formation.hpp"
-#include "lyra/value/integral.hpp"
-#include "lyra/value/integral_value_type.hpp"
-#include "lyra/value/integral_words.hpp"
 #include "lyra/value/layout.hpp"
 #include "lyra/value/position.hpp"
-#include "lyra/value/string.hpp"
 #include "lyra/value/value_type.hpp"
 
 namespace lyra::value {
@@ -117,23 +111,6 @@ constinit const StepWitnessTable lyra_rt_fixed_array_step_witness_table{
           .at = array.GetUnchecked(value, step),
           .type = &array.ElementType().Type()};
     }};
-}
-
-auto ByteStringOf(const FixedArrayView& array) -> String {
-  const IntegralValueType* byte_type = array.ElementType().Type().AsIntegral();
-  if (byte_type == nullptr) {
-    throw InternalError(
-        "ByteStringOf: a byte array holds integral elements -- please report "
-        "this as a bug");
-  }
-  const std::size_t count = array.Count();
-  std::string text;
-  text.reserve(count);
-  for (std::size_t i = 0; i < count; ++i) {
-    const LoadedWords element = byte_type->Load(array.GetUnchecked(i));
-    text.push_back(static_cast<char>(ToInt64(element.View()) & 0xFF));
-  }
-  return String{std::move(text)};
 }
 
 }  // namespace lyra::value

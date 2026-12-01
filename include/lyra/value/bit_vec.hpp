@@ -141,14 +141,17 @@ class BitVec {
     Extract(out, View(), StartOf(at, out.width));
   }
 
-  // LRM 11.4.14: the run widened to `width` by zero bits on its right, which
-  // left-aligns it in a target that wide. `width` is never narrower.
-  [[nodiscard]] auto PaddedTo(std::int64_t width) const -> BitVec {
-    BitVec padded(static_cast<std::uint64_t>(width));
+  // The run's first `width` bits, zero bits following it where it is shorter,
+  // as `std::vector::resize` keeps a vector's first elements: what left-aligns
+  // a stream in a target that wide (LRM 11.4.14), and what left-justifies text
+  // in an array of bytes that holds that many (LRM 5.9).
+  [[nodiscard]] auto Resized(std::int64_t width) const -> BitVec {
+    const auto kept = std::min(static_cast<std::uint64_t>(width), width_);
+    BitVec resized(static_cast<std::uint64_t>(width));
     Insert(
-        padded.MutableView(), View(),
-        width - static_cast<std::int64_t>(width_));
-    return padded;
+        resized.MutableView(), Of(View(), 0, kept).View(),
+        width - static_cast<std::int64_t>(kept));
+    return resized;
   }
 
   [[nodiscard]] auto operator==(const BitVec& other) const -> FourStateBit {

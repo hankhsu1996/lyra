@@ -12,8 +12,6 @@
 
 namespace lyra::value {
 
-class String;
-
 // The type of a fixed-size unpacked array (LRM 7.4.2) as code compiled before
 // any design existed is handed it: the numbers and the table every type
 // states, then how many elements, and their type, which is what reaching an
@@ -143,10 +141,5 @@ struct FixedArrayView {
     return type->GetUnchecked(bytes, index);
   }
 };
-
-// LRM 21.3.4.3: an array of bytes read as a contiguous character sequence in
-// element order, the low byte of each element becoming one character and
-// embedded NULs included -- what a scan takes as its input text.
-[[nodiscard]] auto ByteStringOf(const FixedArrayView& array) -> String;
 
 }  // namespace lyra::value

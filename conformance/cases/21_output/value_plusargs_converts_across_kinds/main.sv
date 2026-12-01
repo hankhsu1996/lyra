@@ -8,9 +8,10 @@
 // integer, half away from zero, and an integer assigned to a real becomes that
 // number (LRM 6.12.1); text stored in an integral variable is right-justified,
 // truncated or zero-filled on the left, and text stored in an unpacked array of
-// bytes is left-justified, the elements past its end taking their default (LRM
-// 5.9, 6.16). The format may be computed, so a run decides which conversion it
-// makes.
+// bytes is left-justified: a fixed-size one keeps its count, the elements past
+// the text's end taking their default, and a dynamic array or a queue holds as
+// many elements as the text has characters (LRM 5.9, 6.16, 7.6). The format may
+// be computed, so a run decides which conversion it makes.
 module Top;
   int matched;
   logic [31:0] packed_text;
@@ -22,6 +23,9 @@ module Top;
   int rounded_down;
   logic [7:0] from_real;
   byte bytes[0:3];
+  byte unsigned unsigned_bytes[0:2];
+  byte dynamic_bytes[];
+  byte queued_bytes[$];
   string format;
   string computed_text;
   real computed_rate;
@@ -39,6 +43,10 @@ module Top;
     matched += $value$plusargs("DOWN=%e", rounded_down);
     matched += $value$plusargs("RATE=%g", from_real);
     matched += $value$plusargs("TEXT=%s", bytes);
+    matched += $value$plusargs("TEXT=%s", unsigned_bytes);
+    dynamic_bytes = '{7, 7, 7, 7, 7};
+    matched += $value$plusargs("TEXT=%s", dynamic_bytes);
+    matched += $value$plusargs("WORD=%s", queued_bytes);
     format = "NUM=%s";
     matched += $value$plusargs(format, computed_text);
     format = "RATE=%f";
@@ -48,8 +56,8 @@ module Top;
   end
 
   final begin
-    if (matched !== 12)
-      $fatal(1, "twelve calls matched %0d times, expected 12", matched);
+    if (matched !== 15)
+      $fatal(1, "fifteen calls matched %0d times, expected 15", matched);
     if (packed_text !== "abcd")
       $fatal(1, "packed_text was %s, expected abcd", packed_text);
     if (narrow_text !== "cd")
@@ -70,6 +78,17 @@ module Top;
         bytes[3] !== 0)
       $fatal(1, "bytes were %p, expected the characters h and i then zeros",
              bytes);
+    if (unsigned_bytes[0] !== 8'h68 || unsigned_bytes[1] !== 8'h69 ||
+        unsigned_bytes[2] !== 0)
+      $fatal(1, "unsigned_bytes were %p, expected h, i then a zero",
+             unsigned_bytes);
+    if (dynamic_bytes.size() !== 2 || dynamic_bytes[0] !== "h" ||
+        dynamic_bytes[1] !== "i")
+      $fatal(1, "dynamic_bytes were %p, expected exactly h and i",
+             dynamic_bytes);
+    if (queued_bytes.size() !== 4 || queued_bytes[0] !== "a" ||
+        queued_bytes[3] !== "d")
+      $fatal(1, "queued_bytes were %p, expected a, b, c and d", queued_bytes);
     if (computed_text != "12")
       $fatal(1, "computed_text was %s, expected 12", computed_text);
     if (computed_rate != 2.5)

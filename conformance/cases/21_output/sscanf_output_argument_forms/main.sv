@@ -3,7 +3,10 @@
 // writes one -- an element of a fixed or a dynamic array, a part-select of a
 // packed value, a member of a structure, or a concatenation of variables,
 // whose members take the bits of the result, the first member most significant
-// (LRM 21.3.4.3, 11.4.12).
+// (LRM 21.3.4.3, 11.4.12). A %s conversion also reads into an unpacked array of
+// bytes of any kind: one exactly as long as the text holds its characters from
+// the left, and a dynamic array or a queue as many elements as the text has
+// characters (LRM 5.9, 7.6).
 module Top;
   typedef struct packed {
     int a;
@@ -23,6 +26,11 @@ module Top;
   logic [3:0] joined_high, joined_low;
   int into_concatenation;
 
+  byte unsigned unsigned_word[0:1];
+  byte dynamic_word[];
+  byte queued_word[$];
+  int into_byte_arrays;
+
   initial begin
     dynamic_elements = new[2];
     packed_value = 16'h0000;
@@ -35,6 +43,9 @@ module Top;
     joined_high = 4'h0;
     joined_low = 4'h0;
     into_concatenation = $sscanf("c6", "%h", {joined_high, joined_low});
+    dynamic_word = '{1, 2, 3, 4, 5};
+    into_byte_arrays = $sscanf("cd efg hij", "%s %s %s", unsigned_word,
+                               dynamic_word, queued_word);
   end
 
   final begin
@@ -71,6 +82,19 @@ module Top;
     if (joined_high !== 4'hc || joined_low !== 4'h6)
       $fatal(1, "the concatenation's members were %h and %h, expected c and 6",
              joined_high, joined_low);
+
+    if (into_byte_arrays !== 3)
+      $fatal(1, "reading text into three byte arrays returned %0d, expected 3",
+             into_byte_arrays);
+    if (unsigned_word[0] !== 8'h63 || unsigned_word[1] !== 8'h64)
+      $fatal(1, "the array of unsigned bytes held %p, expected c and d",
+             unsigned_word);
+    if (dynamic_word.size() !== 3 || dynamic_word[0] !== "e" ||
+        dynamic_word[2] !== "g")
+      $fatal(1, "the dynamic array held %p, expected e, f and g", dynamic_word);
+    if (queued_word.size() !== 3 || queued_word[0] !== "h" ||
+        queued_word[2] !== "j")
+      $fatal(1, "the queue held %p, expected h, i and j", queued_word);
     $display("All checks passed");
   end
 endmodule

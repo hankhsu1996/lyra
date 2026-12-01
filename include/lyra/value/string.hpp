@@ -19,7 +19,6 @@
 #include "lyra/value/integral_words.hpp"
 #include "lyra/value/position.hpp"
 #include "lyra/value/real.hpp"
-#include "lyra/value/unpacked_array.hpp"
 
 namespace lyra::value {
 
@@ -46,21 +45,13 @@ class String {
   explicit String(std::string_view s) : impl_(s) {
   }
 
-  // LRM 21.3.4.3: $sscanf accepts an unpacked array of byte as input,
-  // viewed as a contiguous character sequence in element order. The low
-  // byte of each element becomes one byte of the result, embedded NULs
-  // included -- the scan itself decides what a NUL means there.
-  template <IntegralValue Element, std::size_t N, typename Impl>
-  [[nodiscard]] static auto FromByteArray(
-      const UnpackedArray<Element, N, Impl>& bytes) -> String {
-    std::string out;
-    out.reserve(bytes.Count());
-    for (std::size_t i = 0; i < bytes.Count(); ++i) {
-      const auto byte =
-          static_cast<unsigned char>(bytes.GetUnchecked(i).ToInt64() & 0xFF);
-      out.push_back(static_cast<char>(byte));
-    }
-    return String{std::move(out)};
+  // LRM 21.3.4.3: $sscanf reads an unpacked array of byte as the characters
+  // its elements hold, in order, which `run` holds as the array's stream. A
+  // zero byte among them is a character like any other -- the scan itself
+  // decides what a NUL means there -- so this text is the scan's, and is never
+  // a string value the program holds (LRM 6.16).
+  [[nodiscard]] static auto OfCharacters(const BitVec& run) -> String {
+    return String{BytesOf(run.View())};
   }
 
   // LRM 6.16: a string value holds no NUL, so building one from bits strips
@@ -429,13 +420,5 @@ static_assert(CaseEqualComparable<String>);
 static_assert(Ordered<String>);
 static_assert(Lengthable<String>);
 static_assert(BitstreamSizable<String>);
-
-// Defined here rather than alongside the rest of `UnpackedArray` because it is
-// the one member that reads a `String`, whose definition depends on the array.
-template <typename T, std::size_t N, typename Impl>
-auto UnpackedArray<T, N, Impl>::FromString(const String& text)
-    -> UnpackedArray<T, N, Impl> {
-  return OfBytes(text.View());
-}
 
 }  // namespace lyra::value

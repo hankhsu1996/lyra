@@ -1,4 +1,4 @@
-// @reports: warning count=10
+// @reports: warning count=11
 //
 // A queue declared with a right bound shall hold no element whose index is
 // greater than that bound, so after any write that would leave it longer the
@@ -6,7 +6,8 @@
 // The bound belongs to the variable rather than to the value written, so it
 // applies alike to a declaration initializer, a push, an unpacked array
 // concatenation, a whole-queue assignment, an assignment from a fixed-size or a
-// dynamic array, and the queue a locator method answers, whose order is
+// dynamic array, text assigned to a queue of bytes, which takes one element per
+// character (LRM 5.9), and the queue a locator method answers, whose order is
 // unspecified so that which of its elements stay is too, and it still applies
 // to every later write (LRM 7.6, 7.10.5, 7.12.1, 10.10). A slice of a bounded
 // queue is a queue (LRM 7.10.1) and no variable, so it carries no bound into a
@@ -32,6 +33,7 @@ module Top;
   int cleared [$] = '{1, 2, 3};
   int pair [$:1] = '{1, 2};
   int joined_slice [$];
+  byte from_text [$:1];
 
   initial begin
     grown.push_back(8'd10);
@@ -53,6 +55,7 @@ module Top;
 
     cleared = {};
     joined_slice = {pair[0:1], 3, 4};
+    from_text = "hey";
   end
 
   final begin
@@ -141,6 +144,8 @@ module Top;
     if (joined_slice[1] !== 2 || joined_slice[3] !== 4)
       $fatal(1, "joined_slice held %0d .. %0d, expected 2 .. 4",
              joined_slice[1], joined_slice[3]);
+    if (from_text.size() !== 2 || from_text[0] !== "h" || from_text[1] !== "e")
+      $fatal(1, "from_text held %p, expected h and e", from_text);
     room[$+1] = 5;
     full[$+1] = 9;
     if (room.size() !== 2 || room[1] !== 5)

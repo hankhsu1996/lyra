@@ -891,10 +891,9 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
       return NamedByResult{.realized = {}};
 
     // The factories. Each builds a value out of operands that are the material
-    // of one -- a machine integer, a byte array, a list of the parts of a join
-    // -- so none of them carries the representation the entry is realized for,
-    // and only what the call answers with does.
-    case support::BuiltinFn::kFromByteArray:
+    // of one -- a machine integer, a list of the parts of a join -- so none of
+    // them carries the representation the entry is realized for, and only what
+    // the call answers with does.
     case support::BuiltinFn::kConcatStrings:
       return NamedByResult{.realized = kForStrings};
     case support::BuiltinFn::kFromBits:
@@ -1134,6 +1133,8 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kFormatRuntime:
     case support::BuiltinFn::kRenderedFormatArgMake:
     case support::BuiltinFn::kPatternedFormatArgMake:
+    case support::BuiltinFn::kCharactersFormatArgMake:
+    case support::BuiltinFn::kStringConversionText:
     case support::BuiltinFn::kTextPrintItemMake:
     case support::BuiltinFn::kWrite:
     case support::BuiltinFn::kWriteln:
@@ -1456,7 +1457,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kBitVecLen:
     case support::BuiltinFn::kBitVecExtractBits:
     case support::BuiltinFn::kBitVecLoad:
-    case support::BuiltinFn::kBitVecPaddedTo:
+    case support::BuiltinFn::kBitVecResized:
     // The DPI-C boundary marshaling (LRM 35.5.6, Annex H.7.7, H.10). Each of
     // these is one library function and not a family: what a canonical buffer,
     // an `svLogic` scalar and an open-array image hold is fixed by the C ABI,
@@ -1495,11 +1496,10 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kMemoryWordsCommit:
     // An operation whose own name says the one kind of value it is over or
     // builds: a string repeated or built out of bits (LRM 11.4.12.1, 6.16), and
-    // an unpacked array of byte built out of text or of bits (LRM 5.9).
+    // the characters `$sscanf` reads out of a run of bits (LRM 21.3.4.3).
     case support::BuiltinFn::kReplicateString:
     case support::BuiltinFn::kStringFromBits:
-    case support::BuiltinFn::kByteArrayFromString:
-    case support::BuiltinFn::kByteArrayFromBits:
+    case support::BuiltinFn::kStringOfCharacters:
       return NamedAlone{};
 
     // A value of any type made of a value crossing with its type, a reference

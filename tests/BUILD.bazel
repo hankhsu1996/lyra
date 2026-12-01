@@ -134,6 +134,18 @@ cc_test(
 )
 
 cc_test(
+    name = "value_characters_test",
+    srcs = ["value/characters_test.cpp"],
+    copts = LYRA_COPTS,
+    deps = [
+        ":written_at",
+        "//:base",
+        "//:value",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "value_time_format_test",
     srcs = ["value/time_format_test.cpp"],
     copts = LYRA_COPTS,
