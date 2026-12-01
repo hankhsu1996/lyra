@@ -30,26 +30,25 @@
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/value_parts.hpp"
 #include "lyra/support/builtin_fn.hpp"
-#include "lyra/support/library_decl.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
 namespace {
 
-// What a member's bits are handed to once they are cut: an lvalue, given them
-// read back at its type, or a stream nested in the target that re-orders its
-// bits, which cuts them among its own members in turn.
+// What an operand's bits are handed to once they are cut: an lvalue, given
+// them read back at its type, or a stream nested in the target that re-orders
+// its bits, which cuts them among its own operands in turn.
 struct Recipient {
   std::variant<const StreamVariable*, const StreamTarget*> form;
   diag::SourceSpan span;
 };
 
-// The segment of the stream one member takes, as a segment of an Erlang bit
+// The segment of the stream one operand takes, as a segment of an Erlang bit
 // pattern is (LRM 11.4.14.3, 11.4.14.4): as many bits as its type fixes; the
 // elements a `with` names on `array`, which the range says when its turn comes
 // and which are written where they are cut; or, where its width is the running
-// program's, the rest -- its empty width, and for the first such member also
-// as many whole elements as the members after it leave room for.
+// program's, the rest -- its empty width, and for the first such operand also
+// as many whole elements as the operands after it leave room for.
 struct FixedSegment {
   mir::StreamShape shape;
   Recipient recipient;
@@ -64,7 +63,7 @@ struct RestSegment {
 };
 using Segment = std::variant<FixedSegment, WindowSegment, RestSegment>;
 
-// The bits a member is given where every member whose width the running
+// The bits an operand is given where every operand whose width the running
 // program decides is empty, which is all that each of those after the first
 // is given (LRM 11.4.14.4).
 auto EmptyWidth(const Segment& segment) -> std::uint64_t {
@@ -77,23 +76,23 @@ auto EmptyWidth(const Segment& segment) -> std::uint64_t {
 }
 
 auto SegmentOf(
-    const mir::CompilationUnit& unit, const StreamTargetMember& member)
+    const mir::CompilationUnit& unit, const StreamTargetOperand& operand)
     -> Segment;
 
-// The segments of the stream, one for each member of `stream`, in the order
+// The segments of the stream, one for each operand of `stream`, in the order
 // the source wrote them. A stream nested in it that re-orders nothing is its
-// members laid in its place, as a nested concatenation is (LRM 11.4.14.2,
+// operands laid in its place, as a nested concatenation is (LRM 11.4.14.2,
 // 11.4.14.3).
 void AppendSegments(
     const mir::CompilationUnit& unit, const StreamTarget& stream,
     std::vector<Segment>& segments) {
-  for (const StreamTargetMember& member : stream.members) {
-    const auto* nested = std::get_if<StreamTarget>(&member.form);
+  for (const StreamTargetOperand& operand : stream.operands) {
+    const auto* nested = std::get_if<StreamTarget>(&operand.form);
     if (nested != nullptr && nested->block_bits == 0) {
       AppendSegments(unit, *nested, segments);
       continue;
     }
-    segments.push_back(SegmentOf(unit, member));
+    segments.push_back(SegmentOf(unit, operand));
   }
 }
 
@@ -104,9 +103,9 @@ auto SegmentsOf(const mir::CompilationUnit& unit, const StreamTarget& stream)
   return segments;
 }
 
-// A stream nested in a stream target is given what its own members are given
+// A stream nested in a stream target is given what its own operands are given
 // together (LRM 11.4.14.3): as many bits as they fix, where every one does,
-// and otherwise their empty widths and the steps their first member whose
+// and otherwise their empty widths and the steps their first operand whose
 // width the program decides is given elements in.
 auto NestedSegmentOf(
     const mir::CompilationUnit& unit, const StreamTarget& stream,
@@ -147,12 +146,12 @@ auto NestedSegmentOf(
 }
 
 auto SegmentOf(
-    const mir::CompilationUnit& unit, const StreamTargetMember& member)
+    const mir::CompilationUnit& unit, const StreamTargetOperand& operand)
     -> Segment {
   return std::visit(
       Overloaded{
           [&](const StreamVariable& variable) -> Segment {
-            const Recipient recipient{.form = &variable, .span = member.span};
+            const Recipient recipient{.form = &variable, .span = operand.span};
             if (const std::optional<mir::StreamShape> fixed =
                     mir::FixedStreamShapeOf(unit, variable.target.type)) {
               return FixedSegment{.shape = *fixed, .recipient = recipient};
@@ -169,9 +168,9 @@ auto SegmentOf(
           },
           [&](const StreamTarget& nested) -> Segment {
             return NestedSegmentOf(
-                unit, nested, Recipient{.form = &nested, .span = member.span});
+                unit, nested, Recipient{.form = &nested, .span = operand.span});
           }},
-      member.form);
+      operand.form);
 }
 
 auto Deliver(
@@ -202,10 +201,10 @@ auto Deliver(
       recipient.form);
 }
 
-// Where every member's type fixes its width, each is given its bits of the
-// integral stream `source`, re-ordered once and then cut among the members
+// Where every operand's type fixes its width, each is given its bits of the
+// integral stream `source`, re-ordered once and then cut among the operands
 // from the most significant end. Where the stream carries more bits than the
-// members need, the surplus is at its least significant end and is dropped,
+// operands need, the surplus is at its least significant end and is dropped,
 // which is why the usable bits are taken before the re-ordering rather than
 // after.
 auto DistributeFixedStream(
@@ -214,31 +213,31 @@ auto DistributeFixedStream(
     mir::ExprId source, const ShareSink& sink) -> diag::Result<void> {
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder block = frame.Builder();
-  std::uint64_t members_width = 0;
+  std::uint64_t operands_width = 0;
   for (const FixedSegment& segment : segments) {
-    members_width += segment.shape.width;
+    operands_width += segment.shape.width;
   }
   const mir::IntegralType stream =
       unit.types.Get(block.Get(source).type).Integral();
-  if (stream.bit_width < members_width) {
+  if (stream.bit_width < operands_width) {
     throw InternalError(
         "lvalue: the front end refuses a source with fewer bits than a "
         "streaming target needs (LRM 11.4.14.3) -- please report this as a "
         "bug");
   }
-  // How wide each member's share is, and never its state domain: the bits come
-  // from the source, so the stream's domain is the source's, and a member's
-  // own is applied where its share is read back at its type.
+  // How wide each operand's share is, and never its state domain: the bits
+  // come from the source, so the stream's domain is the source's, and an
+  // operand's own is applied where its share is read back at its type.
   const mir::TypeId stream_type =
-      mir::PackedVectorOf(unit.types, members_width, stream.state_kind);
+      mir::PackedVectorOf(unit.types, operands_width, stream.state_kind);
   const mir::ExprId held = EvaluatedOnce(
       frame, BuildReorderedStream(
                  unit, block,
                  block.Add(BuildPackedBitsRead(
                      unit_lowerer.Unit(), block, source,
-                     stream.bit_width - members_width, stream_type)),
+                     stream.bit_width - operands_width, stream_type)),
                  block_bits));
-  std::uint64_t offset = members_width;
+  std::uint64_t offset = operands_width;
   for (const FixedSegment& segment : segments) {
     offset -= segment.shape.width;
     const mir::ExprId bits = block.Add(BuildPackedBitsRead(
@@ -251,10 +250,10 @@ auto DistributeFixedStream(
   return {};
 }
 
-// Where some member's bits are the running program's (LRM 11.4.14.4), the
-// stream is a run of bits, and each member is given its bits in turn from a
-// position that moves as it goes, its share handed on before the next member
-// is cut, so a `with` range reads what the members before it were given.
+// Where some operand's bits are the running program's (LRM 11.4.14.4), the
+// stream is a run of bits, and each operand is given its bits in turn from a
+// position that moves as it goes, its share handed on before the next operand
+// is cut, so a `with` range reads what the operands before it were given.
 auto DistributeRun(
     UnitLowerer& unit_lowerer, const WalkFrame& frame,
     std::span<const Segment> segments, std::uint64_t block_bits,
@@ -292,11 +291,11 @@ auto DistributeRun(
     return mul(steps, width);
   };
 
-  // LRM 11.4.14.4: the bits the members are given where every one whose width
+  // LRM 11.4.14.4: the bits the operands are given where every one whose width
   // the program decides is empty, and past those the bits the stream holds in
-  // whole elements of every `with` range and of the first other such member,
+  // whole elements of every `with` range and of the first other such operand,
   // each a multiple of their greatest common divisor -- the ranges drawing
-  // their elements from them and that member given what is left, every later
+  // their elements from them and that operand given what is left, every later
   // one left empty. What is past that is the surplus, at the least significant
   // end.
   std::uint64_t empty = 0;
@@ -318,7 +317,7 @@ auto DistributeRun(
             }},
         segments[i]);
   }
-  // What the members after each are given where they are empty.
+  // What the operands after each are given where they are empty.
   std::vector<std::uint64_t> after(segments.size(), 0);
   for (std::size_t i = segments.size(); i-- > 1;) {
     after[i - 1] = after[i] + EmptyWidth(segments[i]);
@@ -386,7 +385,7 @@ auto DistributeRun(
                              elements));
               const mir::ExprId whole = PathValue(unit, block, windowed.array);
               // An array whose elements a position names answers its window
-              // by its type's own body, handed each operand by reference.
+              // by its type's own body, handed each argument by reference.
               const mir::ExprId filled =
                   EvaluatedOnce(
                       frame,
@@ -416,8 +415,8 @@ auto DistributeRun(
               return {};
             },
             [&](const RestSegment& r) -> diag::Result<void> {
-              // Every such member is given its empty width, which the room
-              // left after the members behind it has to hold. The first is
+              // Every such operand is given its empty width, which the room
+              // left after the operands behind it has to hold. The first is
               // also given, where that room holds its first element, that
               // element and as many whole steps as fit after it.
               const mir::ExprId left = sub(usable, at_now());
@@ -458,37 +457,37 @@ auto DistributeRun(
   return {};
 }
 
-// One member of a stream target: a variable, a name a view joins declarations
+// One operand of a stream target: a variable, a name a view joins declarations
 // under or a select of one, an array a `with` ranges, whose range is asked when
 // its turn comes, a stream nested in it, or a concatenation. The front end
 // holds the rest -- a pattern, a `with` on anything but one unpacked array --
 // out of a stream target (LRM 11.4.14.3, 11.4.14.4).
 template <ExprLowerer L>
-auto LowerStreamMember(
+auto LowerStreamOperand(
     L& lowerer, const hir::StreamOperand& operand, WalkFrame frame)
-    -> diag::Result<StreamTargetMember> {
+    -> diag::Result<StreamTargetOperand> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   const hir::Expr& expr = lowerer.HirExprs().Get(operand.value);
   // A concatenation is its operands in the order written, which a stream
   // unpacks as it does a stream of them with no blocks of its own to reorder
   // (LRM 11.4.14.3).
-  const auto joined_of = [&](std::vector<StreamTargetMember> members) {
+  const auto joined_of = [&](std::vector<StreamTargetOperand> operands) {
     StreamTarget joined;
-    joined.members = std::move(members);
-    return StreamTargetMember{.form = std::move(joined), .span = expr.span};
+    joined.operands = std::move(operands);
+    return StreamTargetOperand{.form = std::move(joined), .span = expr.span};
   };
   if (const auto* concat = std::get_if<hir::ConcatExpr>(&expr.data);
       concat != nullptr && !operand.with.has_value()) {
-    std::vector<StreamTargetMember> members;
-    members.reserve(concat->operands.size());
+    std::vector<StreamTargetOperand> joined;
+    joined.reserve(concat->operands.size());
     for (const hir::ExprId id : concat->operands) {
-      auto member = LowerStreamMember(
+      auto lowered = LowerStreamOperand(
           lowerer, hir::StreamOperand{.value = id, .with = std::nullopt},
           frame);
-      if (!member) return std::unexpected(std::move(member.error()));
-      members.push_back(*std::move(member));
+      if (!lowered) return std::unexpected(std::move(lowered.error()));
+      joined.push_back(*std::move(lowered));
     }
-    return joined_of(std::move(members));
+    return joined_of(std::move(joined));
   }
   const auto* nested = std::get_if<hir::StreamingConcatExpr>(&expr.data);
   if (std::holds_alternative<hir::AssignmentPatternExpr>(expr.data) ||
@@ -500,12 +499,12 @@ auto LowerStreamMember(
   if (nested != nullptr) {
     auto lowered = LowerStreamTarget(lowerer, *nested, frame);
     if (!lowered) return std::unexpected(std::move(lowered.error()));
-    return StreamTargetMember{.form = *std::move(lowered), .span = expr.span};
+    return StreamTargetOperand{.form = *std::move(lowered), .span = expr.span};
   }
   if (!operand.with.has_value()) {
     auto target = LowerLvalue(lowerer, expr, frame);
     if (!target) return std::unexpected(std::move(target.error()));
-    return StreamTargetMember{
+    return StreamTargetOperand{
         .form = StreamVariable{.target = *std::move(target)},
         .span = expr.span};
   }
@@ -516,7 +515,7 @@ auto LowerStreamMember(
   const hir::StreamRange range = *operand.with;
   const bool queue =
       unit_lowerer.Hir().types.Get(array_type).Is<hir::QueueType>();
-  return StreamTargetMember{
+  return StreamTargetOperand{
       .form =
           WindowedPlace{
               .array = *std::move(place),
@@ -543,12 +542,12 @@ template <ExprLowerer L>
 auto LowerStreamTarget(
     L& lowerer, const hir::StreamingConcatExpr& stream, WalkFrame frame)
     -> diag::Result<StreamTarget> {
-  StreamTarget target{.block_bits = stream.block_bits, .members = {}};
-  target.members.reserve(stream.operands.size());
+  StreamTarget target{.block_bits = stream.block_bits, .operands = {}};
+  target.operands.reserve(stream.operands.size());
   for (const hir::StreamOperand& operand : stream.operands) {
-    auto member = LowerStreamMember(lowerer, operand, frame);
-    if (!member) return std::unexpected(std::move(member.error()));
-    target.members.push_back(*std::move(member));
+    auto lowered = LowerStreamOperand(lowerer, operand, frame);
+    if (!lowered) return std::unexpected(std::move(lowered.error()));
+    target.operands.push_back(*std::move(lowered));
   }
   return target;
 }

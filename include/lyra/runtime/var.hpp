@@ -245,7 +245,7 @@ template <typename Container, typename Key>
 // changed -- the one at `element`, or none in particular where it has no
 // position.
 struct ElementMade {
-  value::BitPositions element;
+  std::optional<PositionRun> element;
 
   [[nodiscard]] auto ChangeMade() const -> Change {
     return Change::Elements(element);
@@ -327,7 +327,7 @@ class VariableCell : public Observable {
   // overrides lands aside, and the variable tells what changed once it is
   // handed what the write left (LRM 10.6), so the write has nothing to tell.
   [[nodiscard]] auto Watched() const -> bool {
-    return HasMembers() && !OverridesWrites();
+    return HasEnrolled() && !OverridesWrites();
   }
   // Where a wait on the variable enrols: here, where every write to it is
   // told (LRM 9.4.2).
@@ -667,7 +667,7 @@ class Cell : public VariableCell {
   // holds.
   template <class AlreadyHeld, class Overwrite>
   void StoreBy(AlreadyHeld already_held, Overwrite overwrite) {
-    if (!this->HasMembers()) {
+    if (!this->HasEnrolled()) {
       overwrite();
       return;
     }
@@ -1067,14 +1067,14 @@ struct ErasedReference {
   ErasedReference* member = nullptr;
   // Which part of what holds it the storage is: the path the reference was
   // formed by, from the whole.
-  PartPath part{};
+  PartPath path{};
 
   // Whether the reference says which part of what holds it it names: the
   // whole, or a part by the path it was formed by. One formed by no path,
   // naming storage an object holds or storage nothing is told about, says
   // neither, so a write through it keeps nothing.
   [[nodiscard]] auto NamesItsPart() const -> bool {
-    return whole || !part.IsWhole();
+    return whole || !path.IsWhole();
   }
 
   // Written here rather than in the library's own source because every write
@@ -1097,7 +1097,7 @@ struct ErasedReference {
       return (*object)->Watched();
     }
     const HeldByNet* net = std::get_if<HeldByNet>(&holder);
-    return net != nullptr && net->net->HasMembers();
+    return net != nullptr && net->net->HasEnrolled();
   }
 
   // The rest are defined in the library's own source: none depends on the type
@@ -1155,7 +1155,7 @@ struct ErasedReference {
 // interval keeps an original of.
 struct WrittenPart {
   Observable* place = nullptr;
-  PartPath at{};
+  PartPath path{};
 
   // Whether a per-interval observer watches the place, the one place a
   // modification may keep an original of. Asked by every watched write as it
@@ -1168,7 +1168,7 @@ struct WrittenPart {
   // names, which a write landing on several parts of it keeps each of, so that
   // each wait is told whether its own changed.
   [[nodiscard]] auto WatchedInside(const PartPath& within) const -> bool {
-    return place != nullptr && place->WatchedInside(at.Join(within));
+    return place != nullptr && place->WatchedInside(path.Join(within));
   }
 
   // Announces that the part `within` of what the write names, which `copy`
@@ -1177,7 +1177,7 @@ struct WrittenPart {
   template <class Copy>
   [[nodiscard]] auto BeforeModify(const PartPath& within, Copy copy) const
       -> bool {
-    return place != nullptr && place->BeforeModify(at.Join(within), copy);
+    return place != nullptr && place->BeforeModify(path.Join(within), copy);
   }
 
   // The same of the bits `bits` of the integral value the part `within` is,
@@ -1882,9 +1882,7 @@ class WriteBracket {
       return;
     }
     outcome_ = Outcome::kChanged;
-    moved_ = {
-        .lsb = static_cast<std::uint64_t>(begin),
-        .width = static_cast<std::uint64_t>(end - begin)};
+    moved_ = PositionRun{.first = begin, .count = end - begin};
   }
 
   // The write went on to a part of the one it had reached, by `step`.
@@ -1972,9 +1970,10 @@ class WriteBracket {
   Outcome outcome_ = Outcome::kUndecided;
   // The part of the storage the steps taken so far reached.
   PartPath reached_;
-  // The elements of that part a step or a slice write changed before the write
-  // landed anything -- the one a step made, or the run a slice moved.
-  value::BitPositions moved_{};
+  // The elements of that part a step or a window's write changed before the
+  // write landed anything -- the one a step made, or the window one moved --
+  // none where no element in particular was.
+  std::optional<PositionRun> moved_;
   // A copy of the storage for an overridden write to land in, where the sink
   // keeps none, held as a frame keeps a value aside, since the write lies in
   // the frame of whatever writes.
@@ -2049,7 +2048,7 @@ class Designation {
         *write_, component};
   }
 
-  // A member of a union lies where every other member does (LRM 7.3), so the
+  // A member of a tagged union lies where every other does (LRM 7.3.2), so the
   // path a write of it reports stops at the union, which every member reads,
   // and the union is what an interval keeps the original of, while the write
   // itself keeps only what it lands on below it.
@@ -2060,7 +2059,7 @@ class Designation {
       write_->BeforeModifyPart(*part_);
       write_->Stepped(
           PartPath::Written(
-              support::PartStep::kUnionMember, static_cast<std::int64_t>(I)));
+              support::PartStep::kTaggedMember, static_cast<std::int64_t>(I)));
     }
     return Designation<Sink, std::remove_reference_t<decltype(member)>>{
         *write_, member};

@@ -13,6 +13,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
+#include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/takeover.hpp"
 #include "lyra/support/strength_level.hpp"
@@ -89,28 +90,6 @@ Net::~Net() = default;
 ConnectableNet::ConnectableNet(NetName& name, DrivenNet& driven)
     : Net(driven), name_(&name), driven_(&driven) {
 }
-
-namespace {
-
-// Some adjacent positions, counted from `first`, which a select's position may
-// put partly or wholly outside what they are taken within.
-struct PositionRun {
-  std::int64_t first = 0;
-  std::int64_t count = 0;
-};
-
-// The part of `run` that lies within `within` (LRM 7.4.5, 11.5.1): none where
-// the two do not meet, which is then at the edge of `within` nearest `run`.
-auto Within(PositionRun run, PositionRun within) -> PositionRun {
-  const std::int64_t end = within.first + within.count;
-  const std::int64_t low =
-      std::clamp(std::max(run.first, within.first), within.first, end);
-  const std::int64_t high =
-      std::clamp(std::min(run.first + run.count, end), low, end);
-  return {.first = low, .count = high - low};
-}
-
-}  // namespace
 
 auto ConnectableNet::AttachDriverSlot(
     std::int64_t strength, std::int64_t first, std::int64_t width,

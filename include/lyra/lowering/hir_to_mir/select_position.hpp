@@ -3,12 +3,14 @@
 #include <cstdint>
 #include <optional>
 
+#include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/published_target.hpp"
+#include "lyra/hir/range_bounds.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr_id.hpp"
-#include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -40,6 +42,56 @@ struct PositionMap {
 
 [[nodiscard]] auto PositionMapOf(
     const UnitLowerer& unit_lowerer, hir::TypeId receiver) -> PositionMap;
+
+// How many positions a slice of a value that numbers its parts covers, which
+// the select's own result type states: its bits, or its elements.
+[[nodiscard]] auto SliceCount(
+    const mir::CompilationUnit& unit, mir::TypeId result_type) -> std::uint64_t;
+
+// Where a slice of `count` positions starts: the index its lowest position is
+// named by, and how far below that index's own position the slice starts.
+//
+// For a constant range the index is the bound the declaration's direction puts
+// at the slice's lowest position -- the right bound of a packed value, whose
+// numbering starts at its least significant bit, and the left bound of an
+// unpacked one, whose numbering starts at its left (the front end has already
+// held the range to the declaration's direction). An indexed select counts `w`
+// from its base; where positions grow opposite to the way the select counts,
+// the slice starts `w - 1` steps below the base.
+//
+// A coordinate is what the source wrote: an expression where a body wrote the
+// select, a number where a signature carries it. Each lowering that turns a
+// select into arithmetic applies this in its own arithmetic, as clang's
+// constant evaluator and its code generation each apply one record layout.
+template <typename Coordinate>
+struct SliceStart {
+  Coordinate index;
+  std::int64_t shift = 0;
+};
+
+template <typename Coordinate>
+auto ConstantRangeStart(
+    const PositionMap& map, Coordinate left, Coordinate right)
+    -> SliceStart<Coordinate> {
+  return {.index = map.from_right ? right : left, .shift = 0};
+}
+
+template <typename Coordinate>
+auto IndexedRangeStart(
+    const PositionMap& map, std::uint64_t count, Coordinate base, bool up)
+    -> SliceStart<Coordinate> {
+  // Back over every position the slice covers beyond the base's own step.
+  const std::int64_t below = map.step - static_cast<std::int64_t>(count);
+  return {.index = base, .shift = map.reversed == up ? below : 0};
+}
+
+[[nodiscard]] auto SliceStartOf(
+    const hir::RangeBounds& bounds, const PositionMap& map, std::uint64_t count)
+    -> SliceStart<hir::ExprId>;
+
+[[nodiscard]] auto SliceStartOf(
+    const hir::PublishedRange& range, const PositionMap& map,
+    std::uint64_t count) -> SliceStart<std::int32_t>;
 
 // The position `index` names under `map`, moved by `shift` positions. The index
 // is brought to the position type and moved there, where no shift a declaration

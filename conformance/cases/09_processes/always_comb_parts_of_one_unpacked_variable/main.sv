@@ -9,10 +9,12 @@
 // part is not run again by a write to a sibling part, and that holds whether
 // the part is an element, a member, an element of an inner dimension, bits of
 // one element, a member of an element, or a part read inside a function the
-// block calls. A slice is one assignment to the elements it names (LRM 7.6),
-// so an element it leaves as it was is no update of that element. Each
-// procedure below counts its runs, and the count moves only
-// when something on its own list changed. An unpacked union is one storage
+// block calls. An enumeration's value is integral (LRM 6.19), so a bit of it
+// extends a static prefix as a bit of any vector does: a procedure giving one
+// bit a value still reads another. A slice is one assignment to the elements
+// it names (LRM 7.6), so an element it leaves as it was is no update of that
+// element. Each procedure below counts its runs, and the count moves only when
+// something on its own list changed. An unpacked union is one storage
 // (LRM 7.3), so a write to a member runs a reader of the whole, unless it
 // leaves the member as it was; how its members lie in that storage the
 // standard does not require, so what a reader of another member sees is left
@@ -87,6 +89,19 @@ module Top;
     word[1][3] |= in1[0];
     word_out1 = word[1][3];
     word_runs1 = word_runs1 + 1;
+  end
+
+  typedef enum logic [1:0] {
+    kNone,
+    kLow,
+    kHigh,
+    kBoth
+  } flags_t;
+  flags_t flags = kNone;
+  logic flags_out = 1'b0;
+  always_comb begin
+    flags[0] = 1'b0;
+    flags_out = flags[1];
   end
 
   pair_t pairs [2];
@@ -311,8 +326,10 @@ module Top;
     stage1_before = stage_runs1;
     stage2_before = stage_runs2;
     held_before = held_runs;
-    // Only what the second procedure of each pair reads changes.
+    // Only what the second procedure of each pair reads changes, and the bit
+    // of `flags` its procedure reads.
     in1 = 4'hc;
+    flags[1] = 1'b1;
     held[5] = 4'h8;
     held[7] = 4'h9;
     #1;
@@ -456,6 +473,9 @@ module Top;
     if (word_runs0 !== word_before)
       $fatal(1, "a write to another bit of the element ran it %0d more times",
              word_runs0 - word_before);
+    if (flags_out !== 1'b1)
+      $fatal(1, "a bit of an enumeration left its reader at %b, expected 1",
+             flags_out);
     if (pairs_out0 !== 4'h5 || pairs_out1 !== 4'hc)
       $fatal(1, "members of two elements were %h and %h, expected 5 and c",
              pairs_out0, pairs_out1);

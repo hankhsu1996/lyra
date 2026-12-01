@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <tuple>
@@ -19,7 +20,6 @@
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/trigger.hpp"
-#include "lyra/value/integral_words.hpp"
 
 namespace lyra::runtime {
 
@@ -35,18 +35,24 @@ constexpr std::int64_t kReportDepthBound = 64;
 // call of a function a loop makes, is watched once. Every place an evaluation
 // reaches is watched only for being reached, so nothing else tells two apart.
 auto LeafKey(const Trigger& trigger) {
+  const std::optional<PositionRun>& run = trigger.part.run;
   return std::tuple{
-      trigger.observable, trigger.through, trigger.part.IsInexact(),
-      trigger.reads.lsb, trigger.reads.width};
+      trigger.observable,
+      trigger.through,
+      trigger.part.path.IsInexact(),
+      run.has_value(),
+      run.has_value() ? run->first : 0,
+      run.has_value() ? run->count : 0};
 }
 
 auto LeafBefore(const Trigger& a, const Trigger& b) -> bool {
   if (LeafKey(a) != LeafKey(b)) return LeafKey(a) < LeafKey(b);
-  return std::ranges::lexicographical_compare(a.part.Steps(), b.part.Steps());
+  return std::ranges::lexicographical_compare(
+      a.part.path.Steps(), b.part.path.Steps());
 }
 
 auto SameLeaf(const Trigger& a, const Trigger& b) -> bool {
-  return LeafKey(a) == LeafKey(b) && a.part == b.part;
+  return LeafKey(a) == LeafKey(b) && a.part.path == b.part.path;
 }
 
 }  // namespace
@@ -72,10 +78,9 @@ ReadReport::~ReadReport() = default;
 // wakes on any change to what it lists, a per-interval observer on the net
 // change an interval leaves of it.
 void ReadReport::Add(
-    WatchedPlace place, std::span<const std::int64_t> steps,
-    std::int64_t lsb_bit_offset, std::int64_t bit_width) {
-  reached_.emplace_back(
-      place, Observation::OnReaching(), steps, lsb_bit_offset, bit_width);
+    WatchedPlace place, std::span<const std::int64_t> steps, std::int64_t first,
+    std::int64_t count) {
+  reached_.emplace_back(place, Observation::OnReaching(), steps, first, count);
 }
 
 void ReadReport::AddObject(GcObject* object) {
@@ -94,13 +99,13 @@ void ReadReport::AddExpiry(
 }
 
 void ReadReport::Exclude(
-    WatchedPlace place, std::span<const std::int64_t> steps,
-    std::int64_t lsb_bit_offset, std::int64_t bit_width) {
+    WatchedPlace place, std::span<const std::int64_t> steps, std::int64_t first,
+    std::int64_t count) {
   excluded_.push_back(
       Excluded{
           .place = place.ReportedTo(),
-          .part = place.PathOf(steps),
-          .bits = PositionsInPart(lsb_bit_offset, bit_width)});
+          .part = VariablePart{
+              .path = place.PathOf(steps), .run = RunInPart(first, count)}});
 }
 
 void ReadReport::SettleAsImplicitList() {
@@ -113,52 +118,60 @@ void ReadReport::SettleAsImplicitList() {
   struct Watched {
     Observable* place = nullptr;
     const ErasedReference* through = nullptr;
-    PartPath part;
+    PartPath path;
     bool whole = false;
     std::vector<Interval> intervals;
   };
   std::vector<Watched> watched;
   for (const Trigger& read : reached_) {
-    std::vector<Interval> intervals{
-        {read.reads.lsb, read.reads.lsb + read.reads.width}};
+    const PartPath& read_path = read.part.path;
+    const std::optional<PositionRun>& read_run = read.part.run;
+    std::vector<Interval> intervals;
+    if (read_run.has_value()) {
+      intervals.emplace_back(read_run->first, EndOf(*read_run));
+    }
     bool taken_whole = false;
     for (const Excluded& entry : excluded_) {
+      const PartPath& entry_path = entry.part.path;
+      const std::optional<PositionRun>& entry_run = entry.part.run;
       // An inexact path says only that the entry lies somewhere in a part, so
       // it takes out nothing.
-      if (entry.place != read.observable || entry.part.IsInexact()) {
+      if (entry.place != read.observable || entry_path.IsInexact()) {
         continue;
       }
-      const std::size_t read_depth = read.part.Steps().size();
-      const std::size_t entry_depth = entry.part.Steps().size();
-      const bool entry_whole = entry.bits.width == 0;
+      const std::size_t read_depth = read_path.Steps().size();
+      const std::size_t entry_depth = entry_path.Steps().size();
       // The positions of the read's part the entry covers.
       std::uint64_t first = 0;
       std::uint64_t end = 0;
-      if (entry.part.IsPrefixOf(read.part)) {
+      if (entry_path.IsPrefixOf(read_path)) {
         // The entry is the read's part or one holding it: all of that part, or
         // the positions it names, which one level up are the element the
         // read's part lies in.
         const bool holds_read =
-            entry_depth < read_depth &&
-            entry.bits.lsb <= read.part.Steps()[entry_depth] &&
-            read.part.Steps()[entry_depth] - entry.bits.lsb < entry.bits.width;
-        if (entry_whole || holds_read) {
+            entry_depth < read_depth && entry_run.has_value() &&
+            static_cast<std::uint64_t>(entry_run->first) <=
+                read_path.Steps()[entry_depth] &&
+            read_path.Steps()[entry_depth] -
+                    static_cast<std::uint64_t>(entry_run->first) <
+                static_cast<std::uint64_t>(entry_run->count);
+        if (!entry_run.has_value() || holds_read) {
           taken_whole = true;
           break;
         }
         if (entry_depth != read_depth) continue;
-        first = entry.bits.lsb;
-        end = entry.bits.lsb + entry.bits.width;
+        first = static_cast<std::uint64_t>(entry_run->first);
+        end = static_cast<std::uint64_t>(EndOf(*entry_run));
       } else if (
-          entry_whole && entry_depth == read_depth + 1 &&
-          read.part.IsPrefixOf(entry.part)) {
+          !entry_run.has_value() && entry_depth == read_depth + 1 &&
+          read_path.IsPrefixOf(entry_path)) {
         // The entry is one element of the array the read names some of.
-        first = entry.part.Steps()[read_depth];
+        first = entry_path.Steps()[read_depth];
         end = first + 1;
       } else {
         continue;
       }
-      if (read.reads.width == 0) continue;
+      if (!read_run.has_value()) continue;
       std::vector<Interval> kept;
       for (const auto& [lo, hi] : intervals) {
         if (end <= lo || hi <= first) {
@@ -173,18 +186,18 @@ void ReadReport::SettleAsImplicitList() {
     if (taken_whole) continue;
     auto at = std::ranges::find_if(watched, [&](const Watched& listed) {
       return listed.place == read.observable &&
-             listed.through == read.through && listed.part == read.part;
+             listed.through == read.through && listed.path == read_path;
     });
     if (at == watched.end()) {
       at = watched.insert(
           watched.end(), Watched{
                              .place = read.observable,
                              .through = read.through,
-                             .part = read.part,
+                             .path = read_path,
                              .whole = false,
                              .intervals = {}});
     }
-    if (read.reads.width == 0) {
+    if (!read_run.has_value()) {
       at->whole = true;
     } else {
       at->intervals.insert(
@@ -193,18 +206,17 @@ void ReadReport::SettleAsImplicitList() {
   }
 
   std::vector<Trigger> left;
-  const auto leaf = [&](const Watched& place, value::BitPositions reads) {
+  const auto leaf = [&](const Watched& place, std::optional<PositionRun> run) {
     Trigger trigger;
     trigger.observable = place.place;
     trigger.through = place.through;
-    trigger.part = place.part;
+    trigger.part = VariablePart{.path = place.path, .run = run};
     trigger.observation = Observation::OnReaching();
-    trigger.reads = reads;
     left.push_back(std::move(trigger));
   };
   for (Watched& place : watched) {
     if (place.whole) {
-      leaf(place, {});
+      leaf(place, std::nullopt);
       continue;
     }
     std::ranges::sort(place.intervals);
@@ -217,7 +229,10 @@ void ReadReport::SettleAsImplicitList() {
       }
     }
     for (const auto& [lo, hi] : merged) {
-      leaf(place, {.lsb = lo, .width = hi - lo});
+      leaf(
+          place, PositionRun{
+                     .first = static_cast<std::int64_t>(lo),
+                     .count = static_cast<std::int64_t>(hi - lo)});
     }
   }
   reached_ = std::move(left);

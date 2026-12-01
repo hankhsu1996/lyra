@@ -14,6 +14,8 @@
 #include <utility>
 #include <vector>
 
+#include "lyra/base/saturating_add.hpp"
+
 namespace lyra::value {
 
 // What every operation on an integral value does, stated once over its words.
@@ -1619,7 +1621,7 @@ constexpr void Extract(
   const std::int64_t from =
       std::max({start, std::int64_t{0}, static_cast<std::int64_t>(within.lsb)});
   const std::int64_t to = std::min(
-      {start + static_cast<std::int64_t>(src_width),
+      {base::SaturatingAdd(start, static_cast<std::int64_t>(src_width)),
        static_cast<std::int64_t>(dst_width),
        static_cast<std::int64_t>(within.lsb + within.width)});
   if (from >= to) {

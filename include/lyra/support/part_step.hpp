@@ -7,12 +7,13 @@ namespace lyra::support {
 
 // What one step of the way into a part of a variable selects: an element of
 // an array by its position (LRM 7.4), a member of a structure (LRM 7.2), a
-// member of a union, tagged or not (LRM 7.3), a character of a string (LRM
-// 6.16), or an entry of an associative array (LRM 7.8).
+// member of a tagged union (LRM 7.3.2), a character of a string (LRM 6.16), or
+// an entry of an associative array (LRM 7.8). A member of an untagged union is
+// no step of the way, being a view of the union's one storage (LRM 7.3).
 enum class PartStep : std::uint8_t {
   kElement,
   kComponent,
-  kUnionMember,
+  kTaggedMember,
   kCharacter,
   kAssocElement,
 };
@@ -24,8 +25,9 @@ enum class PartStep : std::uint8_t {
 // the part a write reports it changed.
 //
 // The two differ only where a write of the part changes more than the part.
-// Every member of a union is one storage (LRM 7.3), so a write of a member
-// changes the union, while a wait on a member watches that member; a write of
+// Every member of a tagged union lies in one storage (LRM 7.3.2), so a write of
+// a member changes the union, while a wait on a member watches that member; a
+// write of
 // a character is a write of the string. An entry of an associative array has
 // no position (LRM 7.8), so neither path names it. A part's written path is so
 // a prefix of its own watched path, and a write, which wakes the waits on what
@@ -44,7 +46,7 @@ struct StepFollowing {
     case PartStep::kElement:
     case PartStep::kComponent:
       return {.watched = true, .written = true};
-    case PartStep::kUnionMember:
+    case PartStep::kTaggedMember:
     case PartStep::kCharacter:
       return {.watched = true, .written = false};
     case PartStep::kAssocElement:

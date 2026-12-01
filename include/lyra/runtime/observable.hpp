@@ -48,8 +48,8 @@ class Observable {
   // Written here, and not in the library's own source, because every store
   // asks it and the library's own writes fold it. The price is that a unit
   // writing a cell of a type its design shaped carries a copy of it.
-  [[nodiscard]] auto HasMembers() const noexcept -> bool {
-    return !root_.members.Empty() || root_.children != nullptr;
+  [[nodiscard]] auto HasEnrolled() const noexcept -> bool {
+    return !root_.enrolled.Empty() || root_.children != nullptr;
   }
 
   // Whether a wait has been enrolled at a part inside the part at `at`, or at
@@ -135,7 +135,7 @@ class Observable {
   // rather than all of it, so a write replacing it keeps what it held for that
   // wait.
   struct Node {
-    IntrusiveList<WaitMembership> members;
+    IntrusiveList<WaitMembership> enrolled;
     std::unique_ptr<Children> children;
     bool positions_read = false;
   };
@@ -143,7 +143,7 @@ class Observable {
   // The memberships at the part `path` leads to, the node made if no wait has
   // needed it yet, noted from then on as one some of whose positions a wait
   // reads where `reads_positions` says so.
-  [[nodiscard]] auto MembersAt(const PartPath& path, bool reads_positions)
+  [[nodiscard]] auto EnrolledAt(const PartPath& path, bool reads_positions)
       -> IntrusiveList<WaitMembership>&;
 
   template <class Tell>

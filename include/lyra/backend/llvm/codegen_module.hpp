@@ -16,6 +16,7 @@
 #include "lyra/backend/llvm/codegen_value_type.hpp"
 #include "lyra/backend/llvm/emit.hpp"
 #include "lyra/backend/llvm/llvm_fn_abi.hpp"
+#include "lyra/backend/llvm/type_realization.hpp"
 #include "lyra/base/translation.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/lir/class_id.hpp"

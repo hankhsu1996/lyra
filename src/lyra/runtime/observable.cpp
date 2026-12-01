@@ -32,8 +32,8 @@ struct Observable::Children {
 namespace {
 
 // The one element or member `step` reaches, as a change names positions.
-auto Only(std::uint32_t step) -> value::BitPositions {
-  return {.lsb = step, .width = 1};
+auto Only(std::uint32_t step) -> PositionRun {
+  return {.first = step, .count = 1};
 }
 
 }  // namespace
@@ -41,7 +41,7 @@ auto Only(std::uint32_t step) -> value::BitPositions {
 Observable::Observable() = default;
 Observable::~Observable() = default;
 
-auto Observable::MembersAt(const PartPath& path, bool reads_positions)
+auto Observable::EnrolledAt(const PartPath& path, bool reads_positions)
     -> IntrusiveList<WaitMembership>& {
   Node* node = &root_;
   for (const std::uint32_t step : path.Steps()) {
@@ -51,7 +51,7 @@ auto Observable::MembersAt(const PartPath& path, bool reads_positions)
     node = &node->children->by_step[step];
   }
   node->positions_read = node->positions_read || reads_positions;
-  return node->members;
+  return node->enrolled;
 }
 
 // Tells the waits on the part at `at`, on each part holding it, and on each
@@ -65,7 +65,7 @@ void Observable::TellAround(
     const PartPath& at, const Change& change, Tell tell) {
   Node* node = &root_;
   for (const std::uint32_t step : at.Steps()) {
-    tell(node->members, Change::Elements(Only(step)));
+    tell(node->enrolled, Change::Elements(Only(step)));
     if (node->children == nullptr) {
       return;
     }
@@ -77,7 +77,7 @@ void Observable::TellAround(
   }
   const auto tell_from = [&](const auto& self, Node& there,
                              const Change& what) -> void {
-    tell(there.members, what);
+    tell(there.enrolled, what);
     if (there.children == nullptr) {
       return;
     }
@@ -112,8 +112,8 @@ void Observable::TellChange(
   const Change& told = written.IsInexact() ? somewhere_inside : change;
   TellAround(
       written, told,
-      [&](IntrusiveList<WaitMembership>& members, const Change& there) {
-        effects.TellChange(members, there, accumulated);
+      [&](IntrusiveList<WaitMembership>& enrolled, const Change& there) {
+        effects.TellChange(enrolled, there, accumulated);
       });
 }
 
@@ -121,13 +121,13 @@ void Observable::TellIntervalChange(
     RuntimeEffects& effects, const PartPath& at, const Change& change) {
   TellAround(
       at, change,
-      [&](IntrusiveList<WaitMembership>& members, const Change& there) {
-        effects.TellIntervalChange(members, there);
+      [&](IntrusiveList<WaitMembership>& enrolled, const Change& there) {
+        effects.TellIntervalChange(enrolled, there);
       });
 }
 
 void Observable::Enrol(const PartPath& path, WaitMembership& membership) {
-  MembersAt(path, membership.reads.width != 0).PushBack(membership);
+  EnrolledAt(path, membership.reads.has_value()).PushBack(membership);
   if (std::holds_alternative<PerIntervalAwaiter*>(membership.observer) &&
       accumulator_ == nullptr) {
     accumulator_ = std::make_unique<IntervalAccumulator>();
@@ -252,8 +252,8 @@ auto Observable::BeforeModifyBits(
 auto Observable::EveryEnrolled() -> std::vector<Enrolled> {
   std::vector<Enrolled> enrolled;
   const auto collect = [&](const PartPath& path,
-                           IntrusiveList<WaitMembership>& members) {
-    members.ForEach([&](WaitMembership& membership) {
+                           IntrusiveList<WaitMembership>& waits) {
+    waits.ForEach([&](WaitMembership& membership) {
       enrolled.push_back({.path = path, .membership = &membership});
     });
   };
@@ -264,12 +264,12 @@ auto Observable::EveryEnrolled() -> std::vector<Enrolled> {
     }
     for (auto& [step, node] : children->by_step) {
       const PartPath path = parent.Join(PartPath::Child(step));
-      collect(path, node.members);
+      collect(path, node.enrolled);
       self(self, path, node.children.get());
     }
   };
   const PartPath whole;
-  collect(whole, root_.members);
+  collect(whole, root_.enrolled);
   collect_under(collect_under, whole, root_.children.get());
   return enrolled;
 }

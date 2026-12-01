@@ -105,10 +105,13 @@ auto BitsOf(const void* value, const value::ValueType& type)
 }
 
 // Forward: writes `bits`, the least significant first, into the storage
-// `lent` names, of the integral type `type`, as an assignment is written.
+// `lent` names, of the integral type `type`, as an assignment is written; only
+// the bits `chosen` names where it names some, every other bit, an unknown one
+// included, keeping what it holds.
 void WriteBits(
     const ErasedReference& lent, const value::ValueType& type,
-    const std::vector<bool>& bits);
+    const std::vector<bool>& bits,
+    const std::optional<std::vector<bool>>& chosen = std::nullopt);
 
 // Storage for one value of a type the problem knows only at run time, ended
 // when it goes.
@@ -144,19 +147,35 @@ class Scratch {
 
 void WriteBits(
     const ErasedReference& lent, const value::ValueType& type,
-    const std::vector<bool>& bits) {
+    const std::vector<bool>& bits,
+    const std::optional<std::vector<bool>>& chosen) {
   const std::uint64_t width = WidthOf(type);
   std::vector<std::uint64_t> words(WordsFor(width), 0);
+  std::vector<std::uint64_t> unknown(WordsFor(width), 0);
+  const value::ValueOperations operations = IntegralOperationsOf(type);
+  if (chosen.has_value()) {
+    operations.functions->write_to_stream(
+        operations, lent.storage,
+        value::IntegralView{.value = words, .unknown = unknown, .width = width},
+        0);
+  }
   for (std::uint64_t i = 0; i < width; ++i) {
+    if (chosen.has_value() && !(*chosen)[i]) {
+      continue;
+    }
+    const std::uint64_t bit = std::uint64_t{1} << (i % 64);
+    unknown[i / 64] &= ~bit;
     if (bits[i]) {
-      words[i / 64] |= std::uint64_t{1} << (i % 64);
+      words[i / 64] |= bit;
+    } else {
+      words[i / 64] &= ~bit;
     }
   }
   Scratch value(type);
-  const value::ValueOperations operations = IntegralOperationsOf(type);
   operations.functions->read_from_stream(
       operations,
-      value::ConstIntegralView{.value = words, .unknown = {}, .width = width},
+      value::ConstIntegralView{
+          .value = words, .unknown = unknown, .width = width},
       0, width, value.Address());
   value.MarkBuilt();
   WriteLaidOutThrough(lent, type, value.Address());
@@ -269,27 +288,68 @@ auto ConstraintProblem::AddVariable(
           .random = random,
           .cycle = random ? cycle : nullptr,
           .members = std::move(named),
-          .size_of = std::nullopt});
+          .size_of = std::nullopt,
+          .chosen = std::nullopt});
   return term;
 }
 
 void ConstraintProblem::List(
     const ErasedReference& lent, const void* value,
     const value::ValueType& type, const value::Enumeration* members,
-    std::optional<std::int64_t> within) {
+    std::optional<std::int64_t> within,
+    std::optional<value::BitPositions> chosen_bits) {
   if (!listed_.has_value()) {
     throw InternalError(
         "ConstraintProblem: a variable is listed for a call that lists none -- "
         "please report this as a bug");
   }
   listed_->insert(lent.storage);
-  if (variable_at_.contains(lent.storage)) {
+  // What a listing chooses of the variable is added to what earlier listings
+  // of the same storage chose: every bit where it names the whole, and the
+  // bits it names otherwise.
+  const auto choose = [&](Variable& variable) {
+    if (!chosen_bits.has_value()) {
+      variable.chosen = std::nullopt;
+      return;
+    }
+    if (!variable.chosen.has_value()) {
+      return;
+    }
+    for (std::uint64_t at = chosen_bits->lsb;
+         at < chosen_bits->lsb + chosen_bits->width &&
+         at < variable.chosen->size();
+         ++at) {
+      (*variable.chosen)[at] = true;
+    }
+  };
+  if (const auto it = variable_at_.find(lent.storage);
+      it != variable_at_.end()) {
+    choose(variables_[it->second]);
     return;
   }
   const std::size_t index = variables_.size();
   AddVariable(lent, value, type, true, nullptr, members);
+  if (chosen_bits.has_value()) {
+    variables_[index].chosen = std::vector<bool>(WidthOf(type), false);
+  }
+  choose(variables_[index]);
   if (within.has_value()) {
     arrays_.at(static_cast<std::size_t>(*within)).elements.push_back(index);
+  }
+}
+
+void ConstraintProblem::HoldWhatIsNotChosen() {
+  for (const Variable& variable : variables_) {
+    if (!variable.chosen.has_value()) {
+      continue;
+    }
+    const std::vector<bool> now = BitsOf(variable.lent.storage, *variable.type);
+    const CircuitBits& bits = Bits(variable.term);
+    for (std::size_t at = 0; at < bits.size(); ++at) {
+      if (!(*variable.chosen)[at]) {
+        hard_.push_back(now[at] ? bits[at] : bits[at].Negated());
+      }
+    }
   }
 }
 
@@ -591,7 +651,7 @@ auto ConstraintProblem::SettleFirst() -> bool {
          before = BitsOf(variable.lent.storage, *variable.type)] {
           WriteBits(lent, *type, before);
         });
-    WriteBits(variable.lent, *variable.type, bits);
+    WriteBits(variable.lent, *variable.type, bits, variable.chosen);
     settled_.insert(variable.lent.storage);
   }
   wanted_.clear();
@@ -1324,7 +1384,7 @@ void ConstraintProblem::Commit() {
     for (std::size_t i = 0; i < bits.size(); ++i) {
       bits[i] = answer_[variable.inputs[i]];
     }
-    WriteBits(variable.lent, *variable.type, bits);
+    WriteBits(variable.lent, *variable.type, bits, variable.chosen);
   }
   for (const auto& [cycle, value] : cycled_) {
     cycle->Take(value, CallGenerator());

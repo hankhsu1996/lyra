@@ -29,11 +29,13 @@ class ValueSymbol;
 namespace lyra::lowering::ast_to_hir {
 
 // How a part of a value of some type can be stated to a wait or taken out of
-// one: as bits of a packed vector, in the numbering every layer shares; as the
-// select the source wrote, where the value is an unpacked array of fixed size
-// or an unpacked structure, whose elements and members lie one after another;
-// or not at all, the value being read and written whole -- an enumeration, a
-// string, a real, a container sized while the program runs.
+// one: as bits of an integral value, an enumeration's among them (LRM 6.19), in
+// the numbering every layer shares; as the select the source wrote, where the
+// value is an unpacked array of fixed size or an unpacked structure, whose
+// elements and members lie one after another; or not at all, the value being
+// read and written whole -- a real, which has no parts; an unpacked union,
+// whose members are one storage (LRM 7.3); and a string and a container sized
+// while the program runs, no select of which the front end counts as static.
 enum class PartAddressing : std::uint8_t { kBits, kSelects, kWholeOnly };
 
 [[nodiscard]] auto PartAddressingOf(const slang::ast::Type& type)

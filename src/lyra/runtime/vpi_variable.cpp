@@ -2072,10 +2072,12 @@ auto WatchOfVariablePart(const VariableObject& object) -> Trigger {
   SelectionSettler settler;
   RecordOf(object).operations->settle(
       object.selection, settler, ForeignCallSite());
-  watched.part = watched.part.Join(settler.WatchedPath());
-  if (!watched.part.IsInexact() && !object.packed.empty()) {
+  watched.part.path = watched.part.path.Join(settler.WatchedPath());
+  if (!watched.part.path.IsInexact() && !object.packed.empty()) {
     const PackedPart bits = PackedPartOf(object);
-    watched.reads = {.lsb = bits.lsb, .width = bits.width};
+    watched.part.run = PositionRun{
+        .first = static_cast<std::int64_t>(bits.lsb),
+        .count = static_cast<std::int64_t>(bits.width)};
   }
   return watched;
 }

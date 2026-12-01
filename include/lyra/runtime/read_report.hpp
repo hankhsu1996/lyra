@@ -10,7 +10,6 @@
 #include "lyra/runtime/object_ref.hpp"
 #include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/trigger.hpp"
-#include "lyra/value/integral_words.hpp"
 
 namespace lyra::runtime {
 
@@ -66,7 +65,7 @@ class ReadReport {
   // member of the instance a virtual interface holds is stated whole.
   void Add(
       WatchedPlace place, std::span<const std::int64_t> steps,
-      std::int64_t lsb_bit_offset, std::int64_t bit_width);
+      std::int64_t first, std::int64_t count);
 
   // An object a property is read on, which one event source covers whole (LRM
   // 9.4.2). One nothing owns yet is being constructed by this evaluation,
@@ -85,7 +84,7 @@ class ReadReport {
   // list states these.
   void Exclude(
       WatchedPlace place, std::span<const std::int64_t> steps,
-      std::int64_t lsb_bit_offset, std::int64_t bit_width);
+      std::int64_t first, std::int64_t count);
 
   // Makes what was reported a procedure's implicit list (LRM 9.2.2.2.1), once
   // everything is reported: what is excluded is taken out of what was read,
@@ -131,11 +130,10 @@ class ReadReport {
   }
 
  private:
-  // Bits of a part of a place an implicit list excludes, which no wait watches.
+  // A part of a place an implicit list excludes, which no wait watches.
   struct Excluded {
     Observable* place = nullptr;
-    PartPath part;
-    value::BitPositions bits;
+    VariablePart part;
   };
 
   explicit ReadReport(bool an_evaluation_reports);

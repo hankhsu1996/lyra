@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <variant>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
@@ -15,7 +16,6 @@
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/integral_constant.hpp"
-#include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
@@ -198,6 +198,49 @@ auto BuildSpanEnd(
   return Arithmetic(
       unit, block, up ? mir::BinaryOp::kAdd : mir::BinaryOp::kSub, from,
       extent);
+}
+
+auto SliceCount(const mir::CompilationUnit& unit, mir::TypeId result_type)
+    -> std::uint64_t {
+  const mir::Type& result = unit.types.Get(result_type);
+  return result.IsIntegral() ? result.Integral().bit_width
+                             : result.Get<mir::UnpackedArrayType>().Size();
+}
+
+auto SliceStartOf(
+    const hir::RangeBounds& bounds, const PositionMap& map, std::uint64_t count)
+    -> SliceStart<hir::ExprId> {
+  return std::visit(
+      Overloaded{
+          [&](const hir::RangeConstantBounds& c) {
+            return ConstantRangeStart(map, c.left_bound, c.right_bound);
+          },
+          [&](const hir::RangeIndexedUpBounds& c) {
+            return IndexedRangeStart(map, count, c.base_index, true);
+          },
+          [&](const hir::RangeIndexedDownBounds& c) {
+            return IndexedRangeStart(map, count, c.base_index, false);
+          },
+      },
+      bounds);
+}
+
+auto SliceStartOf(
+    const hir::PublishedRange& range, const PositionMap& map,
+    std::uint64_t count) -> SliceStart<std::int32_t> {
+  return std::visit(
+      Overloaded{
+          [&](const hir::PublishedConstantRange& c) {
+            return ConstantRangeStart(map, c.left, c.right);
+          },
+          [&](const hir::PublishedIndexedUpRange& c) {
+            return IndexedRangeStart(map, count, c.base, true);
+          },
+          [&](const hir::PublishedIndexedDownRange& c) {
+            return IndexedRangeStart(map, count, c.base, false);
+          },
+      },
+      range);
 }
 
 }  // namespace lyra::lowering::hir_to_mir

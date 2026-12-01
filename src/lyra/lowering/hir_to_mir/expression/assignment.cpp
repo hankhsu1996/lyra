@@ -73,12 +73,10 @@ auto FreezeTarget(
     ClosureBuilder& closure, const AccessPath& target) -> AccessPath {
   AccessPath frozen = target;
   frozen.owner = FrozenOwner(unit_lowerer, outer_frame, closure, target.owner);
-  for (DescentStep& step : frozen.descent) {
-    ForEachOperand(step, [&](mir::ExprId& coordinate) {
-      coordinate = SnapshotValueIntoClosure(
-          unit_lowerer, outer_frame, closure, coordinate);
-    });
-  }
+  frozen.descent.ForEachOperand([&](mir::ExprId& coordinate) {
+    coordinate = SnapshotValueIntoClosure(
+        unit_lowerer, outer_frame, closure, coordinate);
+  });
   return frozen;
 }
 

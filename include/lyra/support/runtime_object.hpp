@@ -74,7 +74,7 @@ constexpr auto StatedStorageOf(LibraryObject object) -> ObjectLayout {
           .layout = {.size = 16, .align = 8}, .needs_end = true};
     case LibraryObject::kOpenWrite:
       return ObjectLayout{
-          .layout = {.size = 448, .align = 8}, .needs_end = true};
+          .layout = {.size = 456, .align = 8}, .needs_end = true};
     case LibraryObject::kDesignation:
       return ObjectLayout{
           .layout = {.size = 16, .align = 8}, .needs_end = false};

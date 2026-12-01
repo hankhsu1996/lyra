@@ -2516,6 +2516,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "randomize_list",
           .declaration = RuntimeFunction("RandomizeList"),
           .takes_the_location = false};
+    case BuiltinFn::kRandomizeListBits:
+      return {
+          .name = "randomize_list_bits",
+          .declaration = RuntimeFunction("RandomizeListBits"),
+          .takes_the_location = false};
     case BuiltinFn::kConstraintMembers:
       return {
           .name = "constraint_members",

@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <optional>
 #include <span>
 #include <utility>
@@ -25,28 +24,29 @@ Trigger::Trigger(Trigger&&) noexcept = default;
 auto Trigger::operator=(Trigger&&) noexcept -> Trigger& = default;
 Trigger::~Trigger() = default;
 
-auto PositionsInPart(std::int64_t first, std::int64_t count)
-    -> value::BitPositions {
-  if (first < 0 && first + count > 0) {
-    return {.lsb = 0, .width = static_cast<std::uint64_t>(first + count)};
+auto RunInPart(std::int64_t first, std::int64_t count)
+    -> std::optional<PositionRun> {
+  if (count == 0) {
+    return std::nullopt;
   }
-  return {
-      .lsb = static_cast<std::uint64_t>(first),
-      .width = static_cast<std::uint64_t>(count)};
+  if (first < 0) {
+    return PositionRun{
+        .first = 0, .count = std::max<std::int64_t>(first + count, 0)};
+  }
+  return PositionRun{.first = first, .count = count};
 }
 
 Trigger::Trigger(
     WatchedPlace place, Observation observation,
-    std::span<const std::int64_t> steps, std::int64_t lsb_bit_offset,
-    std::int64_t bit_width)
+    std::span<const std::int64_t> steps, std::int64_t first, std::int64_t count)
     : observable(place.ReportedTo()),
       through(place.Member()),
-      part(place.PathOf(steps)),
+      part{.path = place.PathOf(steps), .run = std::nullopt},
       observation(std::move(observation)) {
   // A path that stops short of the part watches all of what it reaches, since
   // the positions given are the part's and not that.
-  if (!part.IsInexact()) {
-    reads = PositionsInPart(lsb_bit_offset, bit_width);
+  if (!part.path.IsInexact()) {
+    part.run = RunInPart(first, count);
   }
 }
 
@@ -68,8 +68,11 @@ auto Change::Replacing(
   return Change(ReplacedValue{.type = &type, .before = before, .after = after});
 }
 
-auto Change::Elements(value::BitPositions reached) -> Change {
-  return Change(ElementRun{.reached = reached});
+auto Change::Elements(std::optional<PositionRun> reached) -> Change {
+  if (!reached.has_value()) {
+    return Whole();
+  }
+  return Change(ElementRun{.reached = *reached});
 }
 
 auto Change::BitWords::WordsOf(std::size_t run) -> std::span<std::uint64_t> {
@@ -94,6 +97,13 @@ void KeepWords(
   std::ranges::copy(words, kept.begin());
 }
 
+// The bits `bits` names, as a run of their positions.
+auto RunOf(value::BitPositions bits) -> PositionRun {
+  return PositionRun{
+      .first = static_cast<std::int64_t>(bits.lsb),
+      .count = static_cast<std::int64_t>(bits.width)};
+}
+
 }  // namespace
 
 auto Change::Reaching(
@@ -103,7 +113,7 @@ auto Change::Reaching(
   const std::size_t count =
       value::WordCountForBits(reached.lsb + reached.width) - first_word;
   BitWords bits{
-      .reached = reached,
+      .reached = RunOf(reached),
       .first_word = first_word,
       .count = count,
       .words = base::FixedArray<std::uint64_t, 4>(4 * count)};
@@ -126,7 +136,7 @@ auto Change::ReachingInWord(
     std::uint64_t value, std::uint64_t unknown, value::BitPositions reached)
     -> Change {
   BitWords bits{
-      .reached = reached,
+      .reached = RunOf(reached),
       .first_word = 0,
       .count = 1,
       .words = base::FixedArray<std::uint64_t, 4>(4)};
@@ -141,13 +151,14 @@ void Change::SetAfterInWord(std::uint64_t value, std::uint64_t unknown) {
   bits.words[BitWords::kAfterUnknown] = unknown;
 }
 
-auto Change::BitWords::Unmoved(value::BitPositions at) const -> bool {
+auto Change::BitWords::Unmoved(PositionRun at) const -> bool {
   const std::span<const std::uint64_t> before_value = WordsOf(kBeforeValue);
   const std::span<const std::uint64_t> before_unknown = WordsOf(kBeforeUnknown);
   const std::span<const std::uint64_t> after_value = WordsOf(kAfterValue);
   const std::span<const std::uint64_t> after_unknown = WordsOf(kAfterUnknown);
-  const std::uint64_t from = at.lsb - (std::uint64_t{first_word} * 64U);
-  const std::uint64_t to = from + at.width;
+  const std::uint64_t from =
+      static_cast<std::uint64_t>(at.first) - (std::uint64_t{first_word} * 64U);
+  const std::uint64_t to = from + static_cast<std::uint64_t>(at.count);
   for (std::uint64_t position = from; position < to;) {
     const auto word = static_cast<std::size_t>(position / 64U);
     const std::uint64_t offset = position % 64U;
@@ -177,20 +188,16 @@ auto Change::Unmoved() const -> bool {
 
 namespace {
 
-// The positions `reads` shares with `reached`, a width of zero reading every
-// position, and none where they share none.
-auto Shared(value::BitPositions reached, value::BitPositions reads)
-    -> std::optional<value::BitPositions> {
-  const std::uint64_t reached_end = reached.lsb + reached.width;
-  const std::uint64_t read_end = reads.width == 0
-                                     ? std::numeric_limits<std::uint64_t>::max()
-                                     : reads.lsb + reads.width;
-  const std::uint64_t from = std::max(reads.lsb, reached.lsb);
-  const std::uint64_t to = std::min(read_end, reached_end);
-  if (from >= to) {
+// The positions `reads` shares with `reached`, no run reading every position,
+// and none where they share none.
+auto Shared(PositionRun reached, std::optional<PositionRun> reads)
+    -> std::optional<PositionRun> {
+  const PositionRun kept =
+      reads.has_value() ? Within(reached, *reads) : reached;
+  if (kept.count == 0) {
     return std::nullopt;
   }
-  return value::BitPositions{.lsb = from, .width = to - from};
+  return kept;
 }
 
 // What became of a part between `was` and `now`, the part one step names
@@ -209,15 +216,14 @@ auto ChangeOfPart(value::ValuePart was, value::ValuePart now)
 
 }  // namespace
 
-auto Change::KnownUnchanged(value::BitPositions reads) const -> bool {
+auto Change::KnownUnchanged(std::optional<PositionRun> reads) const -> bool {
   // A change of a value or of a run of elements reads the parts it is asked
   // of; one read whole is moved, since it is told only where it moved.
   const auto every_part_unmoved = [&] {
-    if (reads.width == 0) {
+    if (!reads.has_value()) {
       return false;
     }
-    for (std::uint64_t step = reads.lsb; step < reads.lsb + reads.width;
-         ++step) {
+    for (std::int64_t step = reads->first; step < EndOf(*reads); ++step) {
       if (Inside(static_cast<std::uint32_t>(step)).has_value()) {
         return false;
       }
@@ -228,19 +234,18 @@ auto Change::KnownUnchanged(value::BitPositions reads) const -> bool {
       Overloaded{
           [](const Unknown&) { return false; },
           [&](const ElementRun& run) {
-            return run.reached.width != 0 &&
-                   !Shared(run.reached, reads).has_value();
+            return !Shared(run.reached, reads).has_value();
           },
           [&](const BitWords& bits) {
-            const std::optional<value::BitPositions> shared =
+            const std::optional<PositionRun> shared =
                 Shared(bits.reached, reads);
             if (!shared.has_value()) {
               return true;
             }
             // A change is told only where what it reached moved, so a read of
             // all of it is moved.
-            const bool reads_all = shared->lsb == bits.reached.lsb &&
-                                   shared->width == bits.reached.width;
+            const bool reads_all = shared->first == bits.reached.first &&
+                                   shared->count == bits.reached.count;
             return !reads_all && bits.Unmoved(*shared);
           },
           [&](const ReplacedValue&) { return every_part_unmoved(); },
@@ -249,7 +254,7 @@ auto Change::KnownUnchanged(value::BitPositions reads) const -> bool {
 }
 
 auto Change::Inside(std::uint32_t step) const -> std::optional<Change> {
-  const value::BitPositions only{.lsb = step, .width = 1};
+  const PositionRun only{.first = step, .count = 1};
   const auto by_reach = [&]() -> std::optional<Change> {
     if (KnownUnchanged(only)) {
       return std::nullopt;

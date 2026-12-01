@@ -471,10 +471,10 @@ class TellingAnOccurrence {
 }  // namespace
 
 void RuntimeEffects::TellChange(
-    IntrusiveList<WaitMembership>& members, const Change& change,
+    IntrusiveList<WaitMembership>& enrolled, const Change& change,
     bool accumulated) {
   const TellingAnOccurrence telling(AsRuntime(*this).occurrences_being_told_);
-  members.ForEach([&](WaitMembership& membership) {
+  enrolled.ForEach([&](WaitMembership& membership) {
     const bool unaffected = change.KnownUnchanged(membership.reads);
     if constexpr (kKeepsStatistics) {
       TheKeptWork().Reached(unaffected);
@@ -512,12 +512,12 @@ void RuntimeEffects::TellChange(
 // An occurrence that is no write of a place -- an event triggered, an object's
 // property written, an object expiring -- no interval accumulated.
 void RuntimeEffects::WakeParkedOn(
-    IntrusiveList<WaitMembership>& members, const Change& change) {
+    IntrusiveList<WaitMembership>& enrolled, const Change& change) {
   if constexpr (kKeepsStatistics) {
     ++TheKeptWork().counts.changes_told;
   }
   const bool accumulated = false;
-  TellChange(members, change, accumulated);
+  TellChange(enrolled, change, accumulated);
   RunWokenAtTheOccurrence();
 }
 
@@ -541,8 +541,8 @@ void RuntimeEffects::WakeParkedOn(
 }
 
 void RuntimeEffects::TellIntervalChange(
-    IntrusiveList<WaitMembership>& members, const Change& change) {
-  members.ForEach([&](WaitMembership& membership) {
+    IntrusiveList<WaitMembership>& enrolled, const Change& change) {
+  enrolled.ForEach([&](WaitMembership& membership) {
     const bool unaffected = change.KnownUnchanged(membership.reads);
     if constexpr (kKeepsStatistics) {
       TheKeptWork().Reached(unaffected);

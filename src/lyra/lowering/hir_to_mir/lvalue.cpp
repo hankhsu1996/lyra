@@ -42,8 +42,8 @@ auto Distribute(
     mir::ExprId value, const ShareSink& sink) -> diag::Result<void>;
 
 // The bits of `value`, held once as a vector of the join's type, that each
-// member takes, the first member the most significant ones (LRM 11.4.12), each
-// brought to its member's type.
+// operand takes, the first operand the most significant ones (LRM 11.4.12),
+// each brought to its operand's type.
 auto DistributePacked(
     UnitLowerer& unit_lowerer, const WalkFrame& frame, const Lvalue& lvalue,
     const LvalueJoin& join, mir::ExprId value, const ShareSink& sink)
@@ -55,21 +55,21 @@ auto DistributePacked(
       frame, ConvertToType(
                  unit, block, block.AsValue(unit.types, value), lvalue.type));
   std::uint64_t offset = whole.bit_width;
-  for (const Lvalue& member : join.members) {
-    const mir::Type& member_type = unit.types.Get(member.type);
-    if (!member_type.IsIntegral()) {
+  for (const Lvalue& operand : join.operands) {
+    const mir::Type& operand_type = unit.types.Get(operand.type);
+    if (!operand_type.IsIntegral()) {
       throw InternalError(
-          "lvalue: a member of a concatenation is not an integral type, which "
-          "the front end refuses (LRM 11.4.12)");
+          "lvalue: an operand of a concatenation is not an integral type, "
+          "which the front end refuses (LRM 11.4.12)");
     }
-    const std::uint64_t width = member_type.Integral().bit_width;
+    const std::uint64_t width = operand_type.Integral().bit_width;
     offset -= width;
     const mir::ExprId bits = block.Add(BuildPackedBitsRead(
         unit_lowerer.Unit(), block, held, offset,
         mir::PackedVectorOf(unit.types, width, whole.state_kind)));
     auto taken = Distribute(
-        unit_lowerer, frame, member,
-        ConvertToType(unit, block, bits, member.type), sink);
+        unit_lowerer, frame, operand,
+        ConvertToType(unit, block, bits, operand.type), sink);
     if (!taken) return taken;
   }
   return {};
@@ -108,12 +108,13 @@ auto DistributeUnpacked(
     -> diag::Result<void> {
   const mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder block = frame.Builder();
-  // Each member is taken where it lies in what is distributed; a value that
-  // lies nowhere is held in a local first, as a place is needed to step into.
+  // Each operand's share is taken where it lies in what is distributed; a
+  // value that lies nowhere is held in a local first, as a place is needed to
+  // step into.
   const mir::ExprId held = mir::IsReadablePlace(unit.types, block.Get(value))
                                ? value
                                : MaterializedTemporary(frame, value);
-  for (std::size_t i = 0; i < join.members.size(); ++i) {
+  for (std::size_t i = 0; i < join.operands.size(); ++i) {
     const std::optional<DescentStep> step =
         PatternMemberStep(unit, block, lvalue.type, i);
     if (!step.has_value()) {
@@ -123,8 +124,9 @@ auto DistributeUnpacked(
           "an assignment pattern of this type is not yet supported as the "
           "target of a write");
     }
-    const mir::ExprId member = block.Add(StepRead(unit, block, *step, held));
-    auto taken = Distribute(unit_lowerer, frame, join.members[i], member, sink);
+    const mir::ExprId component = block.Add(StepRead(unit, block, *step, held));
+    auto taken =
+        Distribute(unit_lowerer, frame, join.operands[i], component, sink);
     if (!taken) return taken;
   }
   return {};
@@ -248,16 +250,16 @@ template <ExprLowerer L>
 auto LowerLvalue(L& lowerer, const hir::Expr& expr, WalkFrame frame)
     -> diag::Result<Lvalue> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
-  const auto lower_join = [&](std::span<const hir::ExprId> members,
+  const auto lower_join = [&](std::span<const hir::ExprId> operands,
                               JoinKind kind,
                               mir::TypeId type) -> diag::Result<Lvalue> {
-    LvalueJoin join{.members = {}, .kind = kind};
-    join.members.reserve(members.size());
-    for (const hir::ExprId member : members) {
+    LvalueJoin join{.operands = {}, .kind = kind};
+    join.operands.reserve(operands.size());
+    for (const hir::ExprId operand : operands) {
       auto lowered =
-          LowerLvalue(lowerer, lowerer.HirExprs().Get(member), frame);
+          LowerLvalue(lowerer, lowerer.HirExprs().Get(operand), frame);
       if (!lowered) return std::unexpected(std::move(lowered.error()));
-      join.members.push_back(*std::move(lowered));
+      join.operands.push_back(*std::move(lowered));
     }
     return Lvalue{
         .form = std::move(join),
@@ -293,10 +295,10 @@ auto LowerLvalue(L& lowerer, const hir::Expr& expr, WalkFrame frame)
       view.has_value() && IsViewJoin(unit_lowerer, *view)) {
     auto parts = LowerViewNameParts(lowerer, frame, *view);
     if (!parts) return std::unexpected(std::move(parts.error()));
-    LvalueJoin join{.members = {}, .kind = PackedJoin{}};
-    join.members.reserve(parts->size());
+    LvalueJoin join{.operands = {}, .kind = PackedJoin{}};
+    join.operands.reserve(parts->size());
     for (ViewPart& part : *parts) {
-      join.members.push_back(
+      join.operands.push_back(
           Lvalue{
               .form = std::move(part.place),
               .type = unit_lowerer.TranslateType(part.type),
@@ -361,17 +363,17 @@ auto SelectedParts(
     const LvalueSlice& slice, mir::TypeId type) -> std::vector<AccessPath> {
   const std::uint64_t width = unit.types.Get(type).Integral().bit_width;
   std::uint64_t below = 0;
-  for (const Lvalue& member : slice.join.members) {
-    below += unit.types.Get(member.type).Integral().bit_width;
+  for (const Lvalue& operand : slice.join.operands) {
+    below += unit.types.Get(operand.type).Integral().bit_width;
   }
   std::vector<AccessPath> parts;
-  parts.reserve(slice.join.members.size());
-  for (const Lvalue& member : slice.join.members) {
-    const mir::IntegralType member_type =
-        unit.types.Get(member.type).Integral();
-    below -= member_type.bit_width;
+  parts.reserve(slice.join.operands.size());
+  for (const Lvalue& operand : slice.join.operands) {
+    const mir::IntegralType operand_type =
+        unit.types.Get(operand.type).Integral();
+    below -= operand_type.bit_width;
     parts.push_back(DescendInto(
-        std::get<AccessPath>(member.form),
+        std::get<AccessPath>(operand.form),
         DescentStep{
             .to =
                 StepToBits{
@@ -380,7 +382,7 @@ auto SelectedParts(
                         BuildConstantPosition(
                             unit, block, -static_cast<std::int64_t>(below)))},
             .part_type = mir::PackedVectorOf(
-                unit.types, width, member_type.state_kind)}));
+                unit.types, width, operand_type.state_kind)}));
   }
   return parts;
 }
@@ -393,9 +395,9 @@ auto PlacesWritten(
           [](const AccessPath& place) { return std::vector{place}; },
           [&](const LvalueJoin& join) {
             std::vector<AccessPath> places;
-            for (const Lvalue& member : join.members) {
+            for (const Lvalue& operand : join.operands) {
               std::ranges::move(
-                  PlacesWritten(unit, block, member),
+                  PlacesWritten(unit, block, operand),
                   std::back_inserter(places));
             }
             return places;
@@ -440,8 +442,8 @@ auto AppendStores(
     return Distribute(unit_lowerer, frame, lvalue, value, store);
   }
   // What several places take is held in a local of its own before any place
-  // is located, so a member written first changes nothing a later one is taken
-  // from, even where the value was read out of a member's own storage (LRM
+  // is located, so a place written first changes nothing a later one is taken
+  // from, even where the value was read out of a place's own storage (LRM
   // 10.9, 11.4.12).
   const mir::ExprId held = MaterializedTemporary(frame, value);
   Lvalue located = lvalue;
@@ -455,29 +457,29 @@ namespace {
 
 // Every place of `lvalue` taken by `read_place`, which takes it for the write
 // and reads what it holds going in, and the value they hold together: one
-// place's, or, for a join, its members' joined by kind and, for a select of a
+// place's, or, for a join, its operands' joined by kind and, for a select of a
 // join, selected from that.
 template <typename ReadPlace>
 auto ReadEachPlace(
     const mir::CompilationUnit& unit, const WalkFrame& frame, Lvalue lvalue,
     const ReadPlace& read_place) -> diag::Result<LvalueReadThenWritten> {
   mir::Builder block = frame.Builder();
-  const auto read_members = [&](std::vector<Lvalue>& members)
+  const auto read_operands = [&](std::vector<Lvalue>& operands)
       -> diag::Result<std::vector<mir::ExprId>> {
     std::vector<mir::ExprId> incoming;
-    incoming.reserve(members.size());
-    for (Lvalue& member : members) {
-      auto settled = ReadEachPlace(unit, frame, std::move(member), read_place);
+    incoming.reserve(operands.size());
+    for (Lvalue& operand : operands) {
+      auto settled = ReadEachPlace(unit, frame, std::move(operand), read_place);
       if (!settled) return std::unexpected(std::move(settled.error()));
-      member = std::move(settled->lvalue);
+      operand = std::move(settled->lvalue);
       incoming.push_back(settled->incoming);
     }
     return incoming;
   };
-  // What the members of a join hold together is the value the join stands
-  // for: their bits end to end, or the aggregate they are the members of.
+  // What the operands of a join hold together is the value the join stands
+  // for: their bits end to end, or the aggregate they make up.
   const auto read_join = [&](LvalueJoin& join) -> diag::Result<mir::ExprId> {
-    auto read = read_members(join.members);
+    auto read = read_operands(join.operands);
     if (!read) return std::unexpected(std::move(read.error()));
     std::vector<mir::ExprId> incoming = *std::move(read);
     return std::visit(
@@ -512,7 +514,7 @@ auto ReadEachPlace(
             return read_join(join);
           },
           [&](LvalueSlice& slice) -> diag::Result<mir::ExprId> {
-            auto read = read_members(slice.join.members);
+            auto read = read_operands(slice.join.operands);
             if (!read) return std::unexpected(std::move(read.error()));
             return block.Add(StepRead(
                 unit, block,
