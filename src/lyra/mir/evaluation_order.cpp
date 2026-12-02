@@ -184,7 +184,6 @@ auto EvaluationOrder::EffectsOf(const Block& block, ExprId id)
             [](const CompositeExpr&) {},
             [](const TaggedUnionExpr&) {},
             [](const ClosureExpr&) {},
-            [](const VectorGetExpr&) {},
             [](const DerefExpr&) {},
             [](const DiscriminantExpr&) {},
             [](const FieldAccessExpr&) {},

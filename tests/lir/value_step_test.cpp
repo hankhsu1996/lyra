@@ -51,7 +51,7 @@ struct Types {
         Type{PointerType{
             .pointee = pointee,
             .ownership = PointerOwnership::kUnique,
-            .mutability = Mutability::kMutable}});
+            .mutability = support::Mutability::kMutable}});
   }
 
   [[nodiscard]] auto Step(TypeId type, support::ValueStep step) const

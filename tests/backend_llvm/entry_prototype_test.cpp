@@ -9,6 +9,7 @@
 #include <iterator>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -27,6 +28,7 @@
 #include "lyra/runtime/object_layout.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/declared_member_storage.hpp"
+#include "lyra/support/library_decl.hpp"
 #include "lyra/support/value_domain.hpp"
 
 namespace lyra::backend::llvm_backend {
@@ -95,9 +97,9 @@ auto IsFourStateFlag(const Spelled& p) -> bool {
 
 // What each parameter of one prototype hands the entry. The header names what
 // an entry is told of an operand after the operand: a width is `width` alone,
-// `_width` after an earlier parameter's name, after `out` for the answer's or
-// after `bits` for the type some bits were written at, or `_width` ahead of
-// the flags told of the same operand.
+// `_width` after an earlier parameter's name, after `out` for the answer's,
+// after `bits` for the type some bits were written at, or `_width` ahead of the
+// flags told of the same operand.
 auto ParametersOf(std::span<const Spelled> spelled) -> std::vector<Parameter> {
   constexpr std::string_view kWidth = "_width";
   const auto names_a_width = [&](std::size_t at) {
@@ -591,31 +593,33 @@ auto DeclaredRealizations() -> Realizations {
     holder(op, support::AnswerTold::kNothing);
   }
   // The entry building a member's storage, for each kind of storage that holds
-  // values over each domain the library lays that storage out for.
-  using StorageOver =
-      auto (*)(support::ValueDomain)->support::DeclaredMemberStorage;
-  for (const StorageOver over : std::initializer_list<StorageOver>{
-           [](support::ValueDomain domain) -> support::DeclaredMemberStorage {
-             return support::ObservableCellMember{.domain = domain};
-           },
-           [](support::ValueDomain domain) -> support::DeclaredMemberStorage {
-             return support::ResolvedNetMember{.domain = domain};
-           },
-           [](support::ValueDomain domain) -> support::DeclaredMemberStorage {
-             return support::UnresolvedNetMember{.domain = domain};
-           },
-           [](support::ValueDomain domain) -> support::DeclaredMemberStorage {
-             return support::SampledHistoryMember{.domain = domain};
-           },
-           [](support::ValueDomain domain) -> support::DeclaredMemberStorage {
-             return support::ValueCellMember{.domain = domain};
-           }}) {
-    for (const support::ValueDomain domain : domains) {
-      const support::DeclaredMemberStorage storage = over(domain);
+  // values over each domain the library lays that storage out for: what an
+  // owner keeps for each declaration stating such storage, and a value cell.
+  // Every such declaration is laid out over some domain, so one the runtime
+  // builds no class for is refused here rather than read as realized nowhere.
+  std::set<support::LibraryDecl> kept_storage;
+  std::set<support::LibraryDecl> laid_out;
+  support::ForEachLibraryDecl([&](support::LibraryDecl decl) {
+    if (support::IsStorageOverValues(decl)) {
+      kept_storage.insert(decl);
+    }
+  });
+  for (const support::ValueDomain domain : domains) {
+    std::vector<support::DeclaredMemberStorage> storages{
+        support::ValueCellMember{.domain = domain}};
+    for (const support::LibraryDecl decl : kept_storage) {
+      storages.emplace_back(
+          support::LibraryStorageMember{.decl = decl, .domain = domain});
+    }
+    for (const support::DeclaredMemberStorage& storage : storages) {
       try {
         runtime::LayoutOf(storage, runtime::LayoutOf(domain));
       } catch (const InternalError&) {
         continue;
+      }
+      if (const auto* kept =
+              std::get_if<support::LibraryStorageMember>(&storage)) {
+        laid_out.insert(kept->decl);
       }
       const std::string symbol = RuntimeSymbol(storage, RuntimeOp::kConstruct);
       state(
@@ -626,6 +630,8 @@ auto DeclaredRealizations() -> Realizations {
       all.functions.push_back(symbol);
     }
   }
+  EXPECT_EQ(laid_out, kept_storage)
+      << "a declaration stating storage over values is laid out over no domain";
   // An operator's entry takes each operand as the value it is, and is named by
   // the representation of the first. No table says which domains realize an
   // operator, so each is stated for every domain and held to wherever the
@@ -722,7 +728,7 @@ TEST(EntryPrototypeTest, AnUnstatedRealizationIsRefused) {
       InternalError);
   EXPECT_THROW(
       RuntimeSymbol(
-          support::ValueDomain::kString, WrapperKind::kResolvedNet,
+          support::ValueDomain::kString, support::LibraryDecl::kResolvedNet,
           support::BuiltinFn::kGet),
       InternalError);
   EXPECT_THROW(
@@ -730,6 +736,31 @@ TEST(EntryPrototypeTest, AnUnstatedRealizationIsRefused) {
       InternalError);
   EXPECT_NO_THROW(
       RuntimeSymbol(support::ValueDomain::kLaidOut, support::BuiltinFn::kSize));
+}
+
+// An operation the library realizes through a type it declares is one that
+// type's declaration defines, so what a lowering asks of a declaration and what
+// a call on it reaches here are one answer.
+TEST(EntryPrototypeTest, EveryRealizationThroughATypeIsOfAnOperationItDefines) {
+  std::string undefined;
+  for (const support::BuiltinFn fn :
+       Every<support::BuiltinFn>([](support::BuiltinFn fn) {
+         return support::RuntimeEntryOf(fn).name;
+       })) {
+    const EntryNaming naming = EntryNamingOf(fn);
+    const auto* named = std::get_if<NamedByWrapper>(&naming);
+    if (named == nullptr) {
+      continue;
+    }
+    for (const ThroughWrapper& one : named->realized) {
+      if (!support::FindAccess(one.wrapper, fn).has_value()) {
+        undefined += std::format(
+            "  {} through {}\n", support::RuntimeEntryOf(fn).name,
+            support::DeclarationOf(one.wrapper).name);
+      }
+    }
+  }
+  EXPECT_TRUE(undefined.empty()) << undefined;
 }
 
 // The comparison refuses a declaration that leaves out a reading the prototype

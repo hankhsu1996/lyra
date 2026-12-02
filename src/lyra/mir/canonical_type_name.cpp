@@ -73,7 +73,6 @@ void Write(const CompilationUnit& unit, TypeId type, std::string& out) {
             number(t.count);
             of(t.element_type);
           },
-          [&](const ErasedValueType&) { kind('R'); },
           [&](const MachineCStringType&) { kind('c'); },
           [&](const MachineBoolType&) { kind('b'); },
           [&](const MachineIntType& t) {
@@ -138,6 +137,9 @@ void Write(const CompilationUnit& unit, TypeId type, std::string& out) {
                                   number(most.count);
                                 }},
                             bound);
+                      },
+                      [&](support::Mutability mutability) {
+                        number(std::to_underlying(mutability));
                       }},
                   arg);
             }
@@ -145,16 +147,6 @@ void Write(const CompilationUnit& unit, TypeId type, std::string& out) {
           [&](const CoroutineType& t) {
             kind('T');
             of(t.payload);
-          },
-          [&](const VariableRefType& t) {
-            kind('V');
-            number(std::to_underlying(t.mutability));
-            of(t.pointee);
-          },
-          [&](const ReferenceWrapperType& t) {
-            kind('W');
-            number(std::to_underlying(t.mutability));
-            of(t.pointee);
           },
           [&](const PointerType& t) {
             kind('P');
@@ -175,37 +167,9 @@ void Write(const CompilationUnit& unit, TypeId type, std::string& out) {
             kind('C');
             of(t.pointee);
           },
-          [&](const VectorType& t) {
-            kind('Z');
-            of(t.element);
-          },
           [&](const TupleType& t) {
             kind('U');
             all(t.elements);
-          },
-          [&](const ObservableType& t) {
-            kind('o');
-            of(t.value);
-          },
-          [&](const ResolvedType& t) {
-            kind('n');
-            of(t.value);
-          },
-          [&](const DriverType& t) {
-            kind('j');
-            of(t.value);
-          },
-          [&](const OpenWriteType& t) {
-            kind('p');
-            of(t.value);
-          },
-          [&](const DesignationType& t) {
-            kind('q');
-            of(t.value);
-          },
-          [&](const ObjectWriteType& t) {
-            kind('w');
-            of(t.object);
           },
           // A record is the declaration it names: the unit defining it and
           // where in that unit it is declared.
@@ -228,11 +192,6 @@ void Write(const CompilationUnit& unit, TypeId type, std::string& out) {
             number(std::to_underlying(t.kind));
             all(t.params);
             of(t.result);
-          },
-          // A net no net type resolves is its value type's (LRM 6.6.7).
-          [&](const UnresolvedType& t) {
-            kind('X');
-            of(t.value);
           }});
 }
 

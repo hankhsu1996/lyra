@@ -131,7 +131,7 @@ auto OwnPointerType(const TypePool& types, const PointerValue& value)
       Type{PointerType{
           .pointee = value.type,
           .ownership = PointerOwnership::kBorrowed,
-          .mutability = Mutability::kReadOnly}});
+          .mutability = support::Mutability::kReadOnly}});
 }
 
 void ForEachNameReached(

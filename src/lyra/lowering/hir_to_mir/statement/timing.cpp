@@ -667,7 +667,7 @@ auto BuildProcessDecidedEventWaitStmt(
       mir::Type{mir::PointerType{
           .pointee = unit.builtins.observation,
           .ownership = mir::PointerOwnership::kBorrowed,
-          .mutability = mir::Mutability::kReadOnly}});
+          .mutability = support::Mutability::kReadOnly}});
   const mir::ExprId observations_id = LocalsAsArray(
       unit, waiting_builder, observation_ptr, observations,
       [&](mir::LocalId observation) {

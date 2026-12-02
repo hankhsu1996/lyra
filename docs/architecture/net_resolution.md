@@ -125,7 +125,11 @@ topology assembled as the design is built, never a list the net's unit gathers.
    and no other. The net owns the contribution storage and says where each contribution lies; the
    driver names its contribution by a stable identity, never by a borrowed pointer into that
    storage. Serves compiling per unit: a driver authored in another unit attaches to a net whose
-   storage it never compiled against.
+   storage it never compiled against. That identity is the driver's, and the driver is its source's,
+   so it lies where the source keeps the driver, and the net keeps for its drivers their
+   contributions and nothing else: what a net costs for its drivers follows how many it has, and one
+   nothing drives keeps nothing for them. A driver's type fixes how wide its value is, so no driver
+   keeps that width.
 3. What a net shows follows every contribution change, but a change is published only when the value
    shown changes (LRM 4.3: an update event is a change in state). A contribution that moves without
    changing the value shown wakes no observer.
@@ -220,10 +224,11 @@ topology assembled as the design is built, never a list the net's unit gathers.
   resolution function -- is decided there, and this model resolves whatever topology it is handed.
   It also implements Table 23-1 per port connection and warns where the table says to; this model
   reads the table's answer for the nets a join covers (invariant 9) rather than restating it.
-- `mir.md` owns the capability-type family. A net's resolved value is a capability type sibling to
-  the plain observable cell (readable and observable, but not directly writable); a driver is a
-  capability handle sibling to a reference. Beginning and ending a takeover are calls on the
-  target's capability, as attaching a driver is, and MIR states no node for either.
+- `mir.md` owns the capability types, each a type the library declares. A net is one sibling to the
+  plain observable cell (readable and observable, but not directly writable), whose declaration
+  names the driver a net of it is given; a driver is a handle sibling to a reference, whose type
+  fixes the value it gives. Beginning and ending a takeover are calls on the target's capability, as
+  attaching a driver is, and MIR states no node for either.
 - `scheduling.md` owns the wakeup that fires when a net's resolved value changes, and the
   evaluate-then-await loop a takeover's evaluation runs.
 

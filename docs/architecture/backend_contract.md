@@ -1,10 +1,5 @@
 # Backend Contract
 
-One rule below is not yet what the compiler does. Attaching a driver to part of a net states, on its
-callee, the type the driver gives its positions at, and still hands the count of those positions as
-an operand, though that type fixes it (Notes, on a type a callee is generic over). The rules below
-bind every layer regardless.
-
 ## Purpose
 
 Define the mechanical-translation contract a backend must satisfy when consuming per-unit MIR.
@@ -152,7 +147,7 @@ ways.
    to one target type only where a value of either is held and operated on alike, and whatever tells
    them apart MIR states in its nodes rather than in the value: an enumeration and its base type,
    whose names MIR asks of a member table it states at the use; handles of two classes, whose class
-   a dispatch or a cast states; a reference and a reference wrapper, whose rebinding is a node of
+   a dispatch or a cast states; a reference and a reference wrapper, whose rebinding is a call of
    its own. Whatever a target builds once for the one type is then right for both.
 
    A target also needs types for what MIR states as **structure** rather than as a value -- an
@@ -163,16 +158,17 @@ ways.
    wants -- the site knows -- so each is named outright, and giving them a selector to be looked up
    by would be a lookup with no question in it.
 
-4. **Place access is one dispatch per MIR type variant, exhaustive over capability wrappers.** MIR
-   states that the storage a wrapper represents is reached by dereferencing the wrapper's place
-   ([`mir.md`](mir.md) invariant 14); it does not state what that costs in a target. Each backend
-   supplies it from the place's type through a single dispatch, sibling to type mapping, answering
-   one question: how the storage behind a place of that type is named as an lvalue. Two things
-   compose onto that answer -- a by-reference binding, and the place a write lands on -- and they
-   are the same step, which is why there is one entry rather than one per consumer. Value emission
-   asks that dispatch and never inspects the wrapper kind itself. Reading a wrapper's own value,
-   rebinding it, and taking its address name the bare place and reach no protocol, so they have no
-   entry here.
+4. **Place access is one dispatch per MIR type variant, and for a type the library declares it reads
+   what the declaration says a dereference reaches.** MIR states that the storage a wrapper
+   represents is reached by dereferencing the wrapper's place ([`mir.md`](mir.md) invariant 14); it
+   does not state what that costs in a target. Each backend supplies it from the place's type
+   through a single dispatch, sibling to type mapping, answering one question: how the storage
+   behind a place of that type is named as an lvalue. Two things compose onto that answer -- a
+   by-reference binding, and the place a write lands on -- and they are the same step, which is why
+   there is one entry rather than one per consumer. Value emission asks that dispatch and never
+   inspects which declaration a wrapper is. Reading a wrapper's own value and taking its address
+   name the bare place and reach no protocol, so they have no entry here, and neither has rebinding
+   it, a call handed the wrapper itself.
 
    Replacing the whole of what a wrapper holds, and reading it, reach no entry here either, for the
    opposite reason: each acts on the wrapper rather than naming its storage, so each is a call in
@@ -413,7 +409,7 @@ Reading what a capability wrapper holds, and replacing the whole of it, are both
 states them as calls: each acts on the wrapper rather than naming its storage. Render composes them
 the way it composes every other call, so each method's spelling comes from the one place every
 runtime entry's spelling comes from, and no access entry writes a second copy of it. Neither render
-knows the wrapper's name or which wrapper kind it is.
+knows the wrapper's name or which declaration it is.
 
 Writing part of what it holds descends through it: the wrapper is opened for the write by a call,
 then one call per level, each naming the entry the lowering settled and taking the level above it as
@@ -426,8 +422,9 @@ Naming that storage as an lvalue is not a call: it names storage rather than ope
 is the one question the place-access dispatch answers. Two things ask it and both compose onto the
 same answer -- a by-reference binding, and the place a write lands on.
 
-Rebinding a wrapper renders as an ordinary assignment to the bare place, reaching no protocol and no
-call, because MIR states rebinding and writing-through as different nodes.
+Rebinding a wrapper is a call handed the wrapper itself, rendered as every call is; it names the
+wrapper rather than what the wrapper holds, so it reaches no place-access protocol, and MIR states
+it and writing-through as different calls.
 
 A wrapper-typed member's construction follows the same shape. Construction state arrives as ordinary
 MIR primitives in the constructor body (a `CallExpr` to an initialize method on the wrapper, with

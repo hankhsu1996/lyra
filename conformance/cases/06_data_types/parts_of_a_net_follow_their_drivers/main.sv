@@ -116,6 +116,12 @@ module Top;
   assign past_bits.c = 4'h0;
   wire nibbles_t partly_past;
   assign partly_past.a[5:2] = 4'b1011;
+  // Bits partly below what they select within: the bits inside take the
+  // upper bits of what the driver gives.
+  wire nibbles_t partly_below;
+  assign partly_below.c[1:-2] = 4'b1011;
+  wire [7:0] below;
+  assign below[1:-2] = 4'b1011;
 
   // Every bit has one driver, so a write moves only its own slice, and one
   // that changes nothing is no event.
@@ -228,6 +234,11 @@ module Top;
     if (partly_past.a !== 4'b11zz || partly_past.c !== 4'bzzzz)
       $fatal(1, "bits partly past a member gave %b %b, expected 11zz zzzz",
              partly_past.a, partly_past.c);
+    if (partly_below.c !== 4'bzz10 || partly_below.a !== 4'bzzzz)
+      $fatal(1, "bits partly below a member gave %b %b, expected zz10 zzzz",
+             partly_below.c, partly_below.a);
+    if (below !== 8'bzzzzzz10)
+      $fatal(1, "bits partly below a net gave %b, expected zzzzzz10", below);
     $display("All checks passed");
   end
 endmodule

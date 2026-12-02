@@ -1159,11 +1159,11 @@ auto PlaceContents(
     const mir::CompilationUnit& unit, const WalkFrame& frame, mir::Expr place,
     bool keeps_sampled_value) -> mir::Expr {
   const mir::Type& type = unit.types.Get(place.type);
-  if (!type.IsCapabilityWrapper()) return place;
-  // What the wrapper holds is the type of the storage it names, which for a
-  // reference to a value of any type is no type a value has, as `*r` of
-  // Rust's `&mut dyn Any` is `dyn Any` (LRM 15.4.9).
-  const mir::TypeId held = type.WrappedValueType();
+  if (type.DereferenceReaches() != support::DereferenceReaches::kStorage) {
+    return place;
+  }
+  // What the wrapper holds is the value the storage it names holds.
+  const mir::TypeId held = type.ValueType();
   const mir::ExprId cell_id = frame.Builder().Add(std::move(place));
   // The sampled value of an expression is the expression over the sampled
   // values of the variables it reads (LRM 16.5.1), so the whole of what

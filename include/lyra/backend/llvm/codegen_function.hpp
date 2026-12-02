@@ -16,7 +16,6 @@
 #include "lyra/backend/llvm/codegen_types.hpp"
 #include "lyra/backend/llvm/codegen_value_type.hpp"
 #include "lyra/backend/llvm/llvm_fn_abi.hpp"
-#include "lyra/backend/llvm/runtime_entry.hpp"
 #include "lyra/base/component_index.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/lir/function.hpp"
@@ -24,6 +23,7 @@
 #include "lyra/lir/type.hpp"
 #include "lyra/lir/type_id.hpp"
 #include "lyra/support/integral_operation.hpp"
+#include "lyra/support/library_decl.hpp"
 #include "lyra/support/runtime_object.hpp"
 #include "lyra/support/value_domain.hpp"
 
@@ -340,8 +340,6 @@ class CodeGenFunction {
   void SetDiscriminant(
       const TaggedUnionFields& layout, llvm::Value* out,
       base::ComponentIndex member);
-  auto LowerVectorGet(const lir::VectorGetInstr& get)
-      -> diag::Result<llvm::Value*>;
   auto LowerDiscriminant(
       const lir::DiscriminantInstr& read, lir::TypeId result_type)
       -> diag::Result<llvm::Value*>;
@@ -502,8 +500,8 @@ class CodeGenFunction {
   // The contents of the wrapper at `wrapper`, as the storage a read of them
   // answers with.
   auto ContentsOf(
-      support::ValueDomain domain, WrapperKind kind, llvm::Value* wrapper)
-      -> llvm::Value*;
+      support::ValueDomain domain, support::LibraryDecl declared,
+      llvm::Value* wrapper) -> llvm::Value*;
   // The handle of the value the value cell at `cell` holds, which is not the
   // cell's own address for every domain.
   auto ValueCellContents(support::ValueDomain domain, llvm::Value* cell)

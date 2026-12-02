@@ -8,6 +8,7 @@
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/library_decl.hpp"
 
 namespace lyra::mir {
 
@@ -18,14 +19,11 @@ namespace {
 // running method's own object, or a write in progress into it.
 auto ObjectOperandOf(const TypePool& types, const CallExpr& call, TypeId result)
     -> std::optional<ObjectOperand> {
-  std::optional<support::ObjectView> view;
-  if (const std::optional<support::BuiltinFn> entry = DirectBuiltinFn(call)) {
-    view = support::RuntimeEntryOf(*entry).acts_on_object_as;
-  } else if (
-      std::holds_alternative<Construct>(call.callee) &&
-      types.Get(result).Is<ObjectWriteType>()) {
-    view = support::TheClassReached{};
-  }
+  const std::optional<support::ObjectView> view =
+      CalleeBuiltinFn(types, call, result)
+          .and_then([](support::BuiltinFn entry) {
+            return support::RuntimeEntryOf(entry).acts_on_object_as;
+          });
   if (!view.has_value()) {
     return std::nullopt;
   }
@@ -33,6 +31,22 @@ auto ObjectOperandOf(const TypePool& types, const CallExpr& call, TypeId result)
 }
 
 }  // namespace
+
+auto CalleeBuiltinFn(const TypePool& types, const CallExpr& call, TypeId result)
+    -> std::optional<support::BuiltinFn> {
+  if (!std::holds_alternative<Construct>(call.callee)) {
+    return DirectBuiltinFn(call);
+  }
+  const auto* built = types.Get(result).As<LibraryType>();
+  if (built == nullptr) {
+    return std::nullopt;
+  }
+  return support::DeclarationOf(built->decl)
+      .constructor.transform(
+          [](const support::LibraryConstructor& constructor) {
+            return constructor.entry;
+          });
+}
 
 auto HandleReached(const TypePool& types, const Block& block, const Expr& expr)
     -> std::optional<ObjectOperand> {

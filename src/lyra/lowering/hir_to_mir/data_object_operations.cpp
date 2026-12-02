@@ -61,7 +61,7 @@ class OperationsBuilder {
       : owner_(&owner),
         value_(value),
         storage_(storage),
-        is_net_(owner.Unit().types.Get(storage).IsNet()) {
+        driven_(owner.Unit().types.Get(storage).Driving().has_value()) {
   }
 
   auto Settle() -> mir::CallableCode;
@@ -116,7 +116,8 @@ class OperationsBuilder {
   UnitLowerer* owner_;
   hir::TypeId value_;
   mir::TypeId storage_;
-  bool is_net_;
+  // Whether the storage is a net's, which only its drivers give a value.
+  bool driven_;
 };
 
 auto OperationsBuilder::Body(
@@ -130,12 +131,12 @@ auto OperationsBuilder::Body(
       mir::Type{mir::PointerType{
           .pointee = unit.builtins.void_type,
           .ownership = mir::PointerOwnership::kBorrowed,
-          .mutability = mir::Mutability::kMutable}});
+          .mutability = support::Mutability::kMutable}});
   const mir::TypeId typed = unit.types.Intern(
       mir::Type{mir::PointerType{
           .pointee = storage_,
           .ownership = mir::PointerOwnership::kBorrowed,
-          .mutability = mir::Mutability::kMutable}});
+          .mutability = support::Mutability::kMutable}});
   std::optional<mir::LocalId> storage;
   if (takes_storage) {
     storage = bindings.DeclareAnonymous(untyped);
@@ -213,7 +214,7 @@ auto OperationsBuilder::Settle() -> mir::CallableCode {
       std::nullopt,
       [&](const WalkFrame& frame, const std::optional<HeldStorage>&,
           std::span<const Handed> given) {
-        if (is_net_) return;
+        if (driven_) return;
         CallPartBody(
             frame.Builder(), PartBodiesOf(*owner_, value_).settle, std::nullopt,
             given[0], given[1]);
@@ -245,7 +246,7 @@ auto OperationsBuilder::Read() -> mir::CallableCode {
                 .type = unit.types.Intern(
                     mir::Type{mir::ReferenceType{
                         .referent = value,
-                        .mutability = mir::Mutability::kReadOnly}})});
+                        .mutability = support::Mutability::kReadOnly}})});
         CallPartBody(
             block, PartBodiesOf(*owner_, value_).read, borrowed, given[0],
             given[1]);
@@ -264,7 +265,7 @@ auto OperationsBuilder::Write() -> mir::CallableCode {
       std::nullopt,
       [&](const WalkFrame& frame, const std::optional<HeldStorage>& storage,
           std::span<const Handed> given) {
-        if (is_net_) return;
+        if (driven_) return;
         mir::CompilationUnit& unit = Unit();
         mir::Builder block = frame.Builder();
         const mir::ExprId reference = ConvertToType(
@@ -274,10 +275,9 @@ auto OperationsBuilder::Write() -> mir::CallableCode {
                 AccessPath{
                     .owner = storage->PlaceIn(unit.types, block),
                     .descent = {}}),
-            unit.types.Intern(
-                mir::Type{mir::VariableRefType{
-                    .pointee = ValueType(),
-                    .mutability = mir::Mutability::kMutable}}));
+            mir::VariableReferenceTo(
+                unit.types, support::LibraryDecl::kVariableReference,
+                ValueType(), support::Mutability::kMutable));
         CallPartBody(
             block, PartBodiesOf(*owner_, value_).write, reference, given[0],
             given[1]);
@@ -297,7 +297,7 @@ void OperationsBuilder::WhereTaken(
     const WalkFrame& frame, const HeldStorage& storage,
     std::span<const Handed> given,
     const std::function<void(const WalkFrame&, const TakenPart&)>& taken) {
-  if (is_net_) return;
+  if (driven_) return;
   mir::CompilationUnit& unit = Unit();
   const bool takes_parts = support::TakesParts(owner_->Hir().force_targets);
   // Under the standard's reading only a whole variable holding a value is

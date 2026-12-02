@@ -380,11 +380,13 @@ class FunctionLowerer {
   // it: an element a write makes by being written is made here, where a read
   // would find none.
   auto AddressOf(lir::Place place, lir::TypeId type) -> lir::Operand;
-  // Every operand a call carries, in the order the boundary takes them. The
-  // object the call dispatches on leads, because that boundary takes what an
-  // operation acts on as its first parameter, whichever way the library
-  // declares the entry to a call site that writes it out.
-  auto LowerCallOperands(const mir::Block& block, const mir::CallExpr& call)
+  // Every operand a call answering a value of `result` carries, in the order
+  // the boundary takes them. The object the call dispatches on leads, because
+  // that boundary takes what an operation acts on as its first parameter,
+  // whichever way the library declares the entry to a call site that writes it
+  // out.
+  auto LowerCallOperands(
+      const mir::Block& block, const mir::CallExpr& call, mir::TypeId result)
       -> diag::Result<std::vector<lir::Operand>>;
   // Whether the body `callee` names takes the object a call enters it on by
   // the object's address, which its receiver binding being a borrowed pointer
@@ -568,11 +570,6 @@ class FunctionLowerer {
   auto LowerPropertyReference(
       const mir::Block& block, const mir::CallExpr& call, mir::TypeId type)
       -> diag::Result<lir::Operand>;
-  // A write opened on the object its one argument reaches (LRM 8.4, 9.4.2),
-  // made where it goes, since a write never moves.
-  auto LowerObjectWriteOpeningInto(
-      const mir::Block& block, const mir::CallExpr& call,
-      const lir::Destination& destination) -> diag::Result<void>;
   // The address of the object `reaches` reaches, as the library takes an
   // object -- `&*reaches` seen as the part every object starts with -- whether
   // it is a class handle, a pointer, or a write in progress into the object.

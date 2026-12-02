@@ -407,11 +407,6 @@ class LirDumper {
                   "tagged_union({}: {})", built.member.value,
                   FormatOperand(built.value));
             },
-            [&](const VectorGetInstr& get) -> std::string {
-              return std::format(
-                  "vector_get {}, {}", FormatOperand(get.vector),
-                  FormatOperand(get.index));
-            },
             [&](const DiscriminantInstr& read) -> std::string {
               return std::format("discriminant {}", FormatPlace(read.place));
             },

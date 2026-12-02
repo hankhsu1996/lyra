@@ -119,7 +119,7 @@ auto LowerAssociativeEdgeQuery(
   const mir::TypeId index_type =
       unit.types.Get(body.Get(array).type).IndexType().value();
   const mir::TypeId edge_type = mir::BorrowedPointerTo(
-      unit.types, index_type, mir::Mutability::kReadOnly);
+      unit.types, index_type, support::Mutability::kReadOnly);
   const mir::LocalId edge = steps.Bindings().DeclareAnonymous(edge_type);
   body.AppendStmt(
       mir::LocalDeclStmt{
@@ -686,7 +686,7 @@ auto BuildAssociativeTraversal(
         ConvertToType(unit, body, body.ReadLocal(held, key_type), index_type));
   }
   const mir::TypeId visited_type = mir::BorrowedPointerTo(
-      unit.types, index_type, mir::Mutability::kReadOnly);
+      unit.types, index_type, support::Mutability::kReadOnly);
   const mir::LocalId visited = steps.Bindings().DeclareAnonymous(visited_type);
   body.AppendStmt(
       mir::LocalDeclStmt{

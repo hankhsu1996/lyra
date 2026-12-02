@@ -25,8 +25,8 @@ MIR's vocabulary is what those languages share:
 
 - Expressions and statements.
 - Function and method calls, including coroutines and closures.
-- A type system covering value types, object types, and composing wrappers (pointer, reference,
-  vector).
+- A type system covering value types, object types, composing wrappers (pointer, reference), and the
+  library's types.
 - Object-oriented features: classes with members, member access through an explicit receiver
   expression.
 - Structured control flow: `if`, switch, loop, sequence, return; a region whose body can be left
@@ -86,10 +86,10 @@ what the construct means.
   storage, and every value that crosses a foreign-call boundary is one of these.
 - The type system: value types (integral, enumeration, real, fixed-size unpacked array, ...); one
   object type, naming a class by the identity the unit's class registry gives it, whichever unit
-  defines it ([object_model.md](object_model.md) invariant 2); three composing wrappers, pointer,
-  reference and vector, a pointer stating its ownership -- unique, shared or borrowed, the last two
-  written `Shared<T>` and `Borrowed<T>` in these docs -- and a reference, as in Rust and C++, being
-  bound once to a referent that exists elsewhere and never null, so holding one says only that the
+  defines it ([object_model.md](object_model.md) invariant 2); two composing wrappers, pointer and
+  reference, a pointer stating its ownership -- unique, shared or borrowed, the last two written
+  `Shared<T>` and `Borrowed<T>` in these docs -- and a reference, as in Rust and C++, being bound
+  once to a referent that exists elsewhere and never null, so holding one says only that the
   referent is read where it lies rather than copied; and five categories: the **tuple**, the
   structural product (positional; two with the same components are one type; the tuple of no
   components is the type of a value carrying no information, as Rust's `()` is); the **record**, a
@@ -121,25 +121,36 @@ what the construct means.
   apart or lay out its values, or a rule of the language reads its parts; every other type is the
   library's: a string, a value of any type, the containers whose size changes as the program runs --
   a dynamic array, a queue, an associative array -- a run of bits, a wildcard index, a weak
-  reference, what a print or a wait is built from, the storage a scope, a timer or an assertion
-  keeps, the facilities the runtime holds, the structures a unit states constants of, and the
-  classes of the runtime's. Whatever MIR asks of one -- whether a variable may be declared to hold
-  one (LRM 6.2), which of its arguments is a container's element type, its index type or a queue's
-  bound, whether a temporary may stand in for it, whether it is storage reached only where it lies,
-  how large a frame holding one is, the entry that builds what a declared variable of it starts as
-  (taking no operands, called at the type it builds) and the constructor a construction of one
-  reaches, the type of the values it holds where it is storage holding them -- it reads off that
-  declaration, which states it once for every layer, and MIR holds no per-type answer of its own. An
-  argument is read by the role its parameter plays, never by its position, and the verification
-  refuses a type named with arguments its declaration does not take. A structure of the library
-  whose members MIR reaches -- a dynamic array's core, a queue's core and the recycler its elements'
-  storage comes from, an associative array's core, a structure a unit states constants of -- stays
-  the library's. MIR names each member by its position, as it names a record's, and reads the
-  member's type and place off that declaration, which lays it out, as rustc projects a field of an
-  `Adt` another crate defines. A rule the language gives containers -- iterating by key or by
-  position, leasing an element a call binds, what a queue's bound admits -- is MIR's to state, and
-  it reads the element type, the index type and the bound as the arguments the declaration names
-  them; a rule naming one container asks whether a type is declared by that declaration.
+  reference, what a print or a wait is built from, the handles a declaration standing for several
+  objects covers (LRM 23.3.2), the storage a scope, a timer or an assertion keeps, the storage of
+  the design's own variables and nets and the drivers of a net, a reference to a variable's storage,
+  a write in progress and the parts designated within it, the facilities the runtime holds, the
+  structures a unit states constants of, and the classes of the runtime's. Whatever MIR asks of one
+  -- whether a variable may be declared to hold one (LRM 6.2), which of its arguments is a
+  container's element type, its index type or a queue's bound, whether a temporary may stand in for
+  it, whether it is storage reached only where it lies, how large a frame holding one is, the entry
+  that builds what a declared variable of it starts as (taking no operands, called at the type it
+  builds) and the constructor a construction of one reaches, the type of the values it holds where
+  it is storage holding them, which operations it defines and whether each reads or writes the
+  storage it is or reaches or rebinds it, what a dereference of it reaches -- the storage it stands
+  for, the place a write lands, the object a write is into, or nothing -- whether it borrows what it
+  reaches, and which driver a net of it is given -- it reads off that declaration, which states it
+  once for every layer, and MIR holds no per-type answer of its own. The verification holds a
+  writing operation to what rustc's borrow check holds a mutable use to: made on a reference, that
+  reference may write (a `const ref` formal may not, LRM 13.5.2); made on storage itself, the place
+  it lies in may be written; a part a reference lends may be written no more than the lender may;
+  and rebinding a reference held as a member writes the object its handle owns, neither what it
+  refers to nor where the handle lies, so one that may not write through is rebound too. An argument
+  is read by the role its parameter plays, never by its position, and the verification refuses a
+  type named with arguments its declaration does not take. A structure of the library whose members
+  MIR reaches -- a dynamic array's core, a queue's core and the recycler its elements' storage comes
+  from, an associative array's core, a structure a unit states constants of -- stays the library's.
+  MIR names each member by its position, as it names a record's, and reads the member's type and
+  place off that declaration, which lays it out, as rustc projects a field of an `Adt` another crate
+  defines. A rule the language gives containers -- iterating by key or by position, leasing an
+  element a call binds, what a queue's bound admits -- is MIR's to state, and it reads the element
+  type, the index type and the bound as the arguments the declaration names them; a rule naming one
+  container asks whether a type is declared by that declaration.
 
 ### Records, packed aggregates and enumerations
 
@@ -318,18 +329,21 @@ what the construct means.
   there (LRM 8.4), so it is a call like any other that can fail, handed its location. A unit is
   built with the dereference of the handle and a rewrite of the stage opens it, or, where opening it
   is all a call does, with the opening itself, so no target dereferences a handle itself.
-- Capability wrappers: types that represent a storage place instead of being a value -- an
-  observable cell; a reference to a cell, which reads and writes through the cell's protocol and is
-  either bound once as it is created (a `ref` formal, as C++'s `T&`) or held as a member, bound
-  after its object is built and again by a force (a port, as `std::reference_wrapper`); a net's
-  resolved value; and a net driver's contribution. A capability wrapper composes over the value type
-  it represents, and the wrapper and that storage are distinct places (invariant 14). The capability
-  the wrapper carries -- notifying waiters on change, aliasing another place, resolving
-  contributions -- is a fact of the type alone; naming the wrapper type states it, and nothing
-  beside the type restates it. A write in progress into what a wrapper or an object holds is no
-  wrapper and names no place: it is an object the writer holds, which tells what it was opened on
-  that it was written when it ends, and the place designated within it borrows that write, its
-  dereference being where the write lands.
+- Capability wrappers: types of the library's that represent a storage place instead of being a
+  value -- an observable cell; a reference to a cell, which reads and writes through the cell's
+  protocol and is either bound once as it is created (a `ref` formal, as C++'s `T&`) or held as a
+  member, bound after its object is built and again by a force (a port, as
+  `std::reference_wrapper`); a net, resolving what its drivers give or holding what its one driver
+  gives; and a net's driver, naming the contribution it gives. Each is a type the library declares,
+  named with the value type it represents, and the wrapper and that storage are distinct places
+  (invariant 14). The capability the wrapper carries -- notifying waiters on change, aliasing
+  another place, resolving contributions -- is a fact of its declaration alone, stated there as the
+  operations it defines, what its dereference reaches and how a net of it is driven, as rustc reads
+  a `Box` off its definition; naming the type states it, and nothing beside the type restates it. A
+  write in progress into what a wrapper or an object holds names no place: it is an object of the
+  library's the writer holds, named with what it reports to -- a reference that may write the
+  storage, or the one driver of a net -- which it tells that it was written when it ends, and the
+  place designated within it borrows that write, its dereference being where the write lands.
 
 ### Callables, calls and runtime effects
 
@@ -419,12 +433,11 @@ what the construct means.
   tag a tagged union holds, the run of bits of a packed value on the place holding it, the
   dereference, the address-of that turns a place of ordinary storage into a borrowed pointer to it,
   the entry of a machine aggregate at a position the program computes, which is a step of the place
-  holding the aggregate as rustc's `ProjectionElem::Index` is, the element of a sequence the
-  declaration of several objects holds, by position, the read of a place, the move out of one,
-  value-build primitives for the literals that spell an aggregate, the borrow, the new-expression,
-  and the two waits: awaiting an execution, which yields what it completed with, and stopping where
-  a parking call says to, which yields nothing -- each standing only at the top of a statement,
-  since SV suspends only there (LRM 13.4).
+  holding the aggregate as rustc's `ProjectionElem::Index` is, the read of a place, the move out of
+  one, value-build primitives for the literals that spell an aggregate, the borrow, the
+  new-expression, and the two waits: awaiting an execution, which yields what it completed with, and
+  stopping where a parking call says to, which yields nothing -- each standing only at the top of a
+  statement, since SV suspends only there (LRM 13.4).
   - The **block expression** is a sequence of statements and the value it ends with, which is how an
     evaluation of several steps stands where only an expression may. It is sequencing alone: it is
     not a callable boundary, so its steps belong to the enclosing body and capture nothing; it has
@@ -654,11 +667,11 @@ discipline in general).
    own. A child -- a module instance or a generate scope -- is a member whose type is a borrowed
    pointer to the child's object type, the handle every route projects through; who owns the child
    is [hierarchy_and_generate.md](hierarchy_and_generate.md) invariant 4's. An array of children is
-   a member whose type is a vector of that borrowed pointer; a multidimensional array nests the
-   vector wrapper. No member carries a classification flag beside its type; the type is the
-   classification. _Programming-language consequence: the type system carries every fact about a
-   member; no parallel discriminator exists, and no name has to be invented for a declaration the
-   source did not write._
+   a member whose type is the library's sequence of that borrowed pointer (LRM 23.3.2); a
+   multidimensional array nests the sequence. No member carries a classification flag beside its
+   type; the type is the classification. _Programming-language consequence: the type system carries
+   every fact about a member; no parallel discriminator exists, and no name has to be invented for a
+   declaration the source did not write._
 8. A class has one identity in a unit: the registry entry naming it, whichever unit defines it and
    however the name reaching it was written ([object_model.md](object_model.md) invariants 2 and
    17). Whether this unit defines the class or declares another unit's is a fact of the entry, never
@@ -668,12 +681,12 @@ discipline in general).
    data the class hands the run, which no MIR consumer classifies a member by. _Programming-language
    consequence: a class reference is one kind, as a Rust `DefId` names a local or an extern item
    alike; which crate defines it is a property of the item._
-9. Instance multiplicity is the vector wrapper, a property of the member's type, which carries no
-   length -- the constructor decides how many elements stand there -- and which element a reference
-   names is an index operand of the projection over the one member, a constant the route carries. It
-   is orthogonal to which unit defines the held object's class. The same wrapper composes over any
-   object type and to any depth. _Programming-language consequence: cardinality and kind compose
-   through generic type wrappers._
+9. Instance multiplicity is the library's sequence type, a property of the member's type, which
+   carries no length -- the constructor decides how many elements stand there -- and which element a
+   reference names is the position argument of the sequence's element read on the one member, a
+   constant the route carries. It is orthogonal to which unit defines the held object's class. The
+   same type composes over any object type and to any depth. _Programming-language consequence:
+   cardinality and kind compose through a generic library type, as Rust's `Vec<T>` does._
 
 ### Explicit semantics and the receiver
 
@@ -729,7 +742,7 @@ discipline in general).
 
 14. A capability wrapper's place and the storage it represents are distinct places, told apart by
     structure alone. A bare wrapper place denotes the wrapper: reading it yields the wrapper as a
-    value, storing into it rebinds the wrapper, taking its address yields the wrapper's address. A
+    value, a call rebinding it acts on it, taking its address yields the wrapper's address. A
     dereference of that place denotes the storage the wrapper represents: a descent rooted at it
     reaches part of that storage, and passing it as a by-reference argument lends that storage to
     the callee. Naming storage that way is place formation, not an operation, so it is never a call;
@@ -750,9 +763,10 @@ discipline in general).
     _Programming-language consequence: this is the distinction every generic language draws between
     `p` and `*p`, applied to every type that represents storage, together with the one every
     language draws between naming a thing and asking it to do something. Rebinding a wrapper and
-    writing through it are different programs -- one a store into a place, the other a call -- so
-    they are different MIR, and no consumer needs to know which lowering built either to tell them
-    apart._
+    writing through it are different programs -- one writes the wrapper, as `r = s` writes `r`, the
+    other what it reaches, as `*r = v` does -- so they are different calls, the wrapper's
+    declaration says which each is, and no consumer needs to know which lowering built either to
+    tell them apart._
 
 15. No run of a body evaluates a node that computes twice. Every consumer evaluates a node at each
     place that reaches it, which is what serves the requirement that an operand the source wrote
@@ -1129,10 +1143,10 @@ share many concepts, but C++ is not MIR's semantics and more than one backend ma
 
 A module instance, a generate scope, and an instance array differ only in one member's type:
 `borrowed-ptr(object of a class its unit defines)`,
-`borrowed-ptr(object of a class this unit defines)`, and `vector(borrowed-ptr(...))` respectively. A
-two-dimensional array is `vector(vector(borrowed-ptr(...)))`. Because the classification lives
-entirely in the type, a consumer that recurses on the type -- a vector layer recurses on its
-element, a pointer to an object reaches the object -- handles every combination, including arrays of
+`borrowed-ptr(object of a class this unit defines)`, and `sequence(borrowed-ptr(...))` respectively.
+A two-dimensional array is `sequence(sequence(borrowed-ptr(...)))`. Because the classification lives
+entirely in the type, a consumer that recurses on the type -- a sequence layer recurses on what it
+holds, a pointer to an object reaches the object -- handles every combination, including arrays of
 any dimensionality, with no per-form branch. A consumer that switches on whether a member "is an
 instance" or "is a generate scope" or "is an array" is reconstructing what the type already states.
 The member holding what a loop generate built holds the base every block extends, each block
@@ -1256,12 +1270,12 @@ values that already exist is not this, and no peer spells a concatenation as a n
 ### Capability wrappers
 
 A capability wrapper illustrates the boundary between MIR's vocabulary and a backend's storage
-realization. A backend may wrap observable storage in a target-side library type; MIR has no "cell
-access" node and needs none. The signal's MIR type is the wrapper, so the field access reaching the
-signal is the wrapper's place, and a dereference of it is the storage a callee may be lent and a
-descent may reach into. Reading what the wrapper holds is not that dereference: a read asks the
-wrapper for what it shows, so it is an operation on the wrapper and states itself as a call
-answering a reference, whose dereference the read node then reads.
+realization. Observable storage is a type the library declares, which each backend realizes as its
+own target-side class; MIR has no "cell access" node and needs none. The signal's MIR type is the
+wrapper, so the field access reaching the signal is the wrapper's place, and a dereference of it is
+the storage a callee may be lent and a descent may reach into. Reading what the wrapper holds is not
+that dereference: a read asks the wrapper for what it shows, so it is an operation on the wrapper
+and states itself as a call answering a reference, whose dereference the read node then reads.
 
 A write is not a way of naming that storage but an operation on the wrapper -- it replaces what the
 storage holds and publishes the change to whatever the wrapper relates to -- so it is an ordinary

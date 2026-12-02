@@ -110,13 +110,12 @@ auto CallableBindings::EnsureCarrier(BindingOriginId origin) -> BodyBindingRef {
   if (CapturesByReference(policy_.ViewFor(origin))) {
     source = BuildReferenceArg(*unit_, *capture_site_, read, parent_type);
     field_type = capture_site_->Get(source).type;
-  } else if (
-      const auto* cell =
-          unit_->types.Get(parent_type).As<mir::ObservableType>()) {
+  } else if (const mir::Type& cell = unit_->types.Get(parent_type);
+             cell.IsDeclaredBy(support::LibraryDecl::kCell)) {
     // A snapshot is a copy of what the variable holds, taken where the closure
     // is built, and belongs to the closure alone; no other process reaches it,
     // so it is the value rather than a cell that reports its writes.
-    field_type = cell->value;
+    field_type = cell.ValueType();
     source = capture_site_->Read(capture_site_->Add(
         capture_site_->WrapperContents(unit_->types, read, field_type)));
   } else {
@@ -144,7 +143,7 @@ auto CallableBindings::ReceiverThroughShare() -> BodyBindingRef {
       mir::Type{mir::PointerType{
           .pointee = object,
           .ownership = mir::PointerOwnership::kBorrowed,
-          .mutability = mir::Mutability::kMutable}});
+          .mutability = support::Mutability::kMutable}});
   mir::Builder entry(code_->Body(), code_->span);
   const mir::ExprId handle = entry.Add(MakeBindingPlace(share, entry));
   const mir::ExprId object_place = entry.Deref(unit_->types, handle, object);

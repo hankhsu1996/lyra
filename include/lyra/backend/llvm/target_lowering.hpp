@@ -100,11 +100,12 @@ using OperatorForm = std::variant<
 enum class PlaceAccess : std::uint8_t { kRead, kWrite };
 
 // A place naming a capability wrapper's contents, which have no address of
-// their own, so an access goes through the wrapper: which wrapper it is, the
-// domain that picks its library entries, and the place naming it.
+// their own, so an access goes through the wrapper: the domain that picks its
+// library entries, the declaration of the wrapper it is, and the place naming
+// it.
 struct WrapperPlace {
   support::ValueDomain domain{};
-  WrapperKind kind{};
+  support::LibraryDecl declared{};
   lir::Place wrapper;
 };
 

@@ -1184,13 +1184,14 @@ void lyra_rt_insert_bits(
 // sequence is held by address for the rest of the run, which is what lets a
 // dimension of a multidimensional declaration be an ordinary handle in the
 // dimension above it. A declaration counts its objects out as it builds them,
-// so a sequence starts from the handles already in hand and is extended once
-// per object after that; what the owner keeps is the last answer, and until it
-// does nothing else names the sequence being extended.
+// so the sequence it holds starts from none and has one handle appended per
+// object; the owner keeps it once it is complete, and until then nothing else
+// names it. A port bound to instances already built is handed a sequence made
+// at once from their handles.
 auto lyra_rt_sequence_make(void* handles, std::uint64_t handles_count) -> void*;
-auto lyra_rt_sequence_extend(void* sequence, void* element) -> void*;
-auto lyra_rt_sequence_element(const void* sequence, std::int64_t index)
-    -> void*;
+auto lyra_rt_sequence_empty() -> void*;
+void lyra_rt_sequence_push(void* sequence, void* element);
+auto lyra_rt_sequence_at(const void* sequence, std::int64_t index) -> void*;
 
 // Where a program starts, answering its exit status: the arguments it was
 // started with, the entry its design root's unit builds its object through --
@@ -1839,13 +1840,16 @@ auto lyra_rt_laidout_size(const void* array, const void* array_type, void* out)
 // strength its source drives at, whatever type the net holds: a driver names
 // positions, which carry no type, so one entry attaches it to any net that
 // resolves them. `attach_whole_driver` issues the one driver of a net of a
-// nettype with no resolution function. The handle either answers with is the
-// net's to own, so a source may hold it for as long as the net lives.
-// `driver_set` gives that driver's whole value -- for a driver of positions,
-// the positions it drives as one integral value -- after which the net shows
-// what its drivers then determine and wakes its subscribers only on a real
-// change. The one driver of a net with no resolution function is also read back
-// by `driver_get`, and written in part through `driver_open_for_write`.
+// nettype with no resolution function. Either builds the driver in the
+// storage its source holds it in, and the net keeps for it only its
+// contribution.
+// `resolved_net_driver_set` gives a driver of positions the positions it
+// drives as one integral value, and `unresolved_net_driver_set` the one
+// driver of a net with no resolution function its whole value, after which the
+// net shows what its drivers then determine and wakes its subscribers only on
+// a real change. That one driver is also read back by
+// `unresolved_net_driver_get`, and written in part through
+// `unresolved_net_driver_open_for_write`.
 //
 // `net_join` states that some positions of one net and as many positions of
 // another are one physical net, whose contributions resolve together (LRM
@@ -1873,9 +1877,9 @@ void lyra_rt_net_join(
     std::int64_t here_reached_count, std::int64_t there_reached_first,
     std::int64_t there_reached_count, const void* location);
 auto lyra_rt_attach_driver(
-    void* net, std::int64_t strength, std::int64_t first, std::int64_t count,
+    void* net, std::int64_t strength, std::int64_t first,
     std::int64_t reached_first, std::int64_t reached_count,
-    const void* location) -> void*;
+    const void* location, void* out) -> void*;
 void lyra_rt_laidout_net_initialize_tri_state(
     void* net, std::int64_t fill, std::int64_t strength);
 void lyra_rt_laidout_net_initialize_wired_and(
@@ -1910,10 +1914,10 @@ void lyra_rt_laidout_unresolved_net_end_takeover(
 void lyra_rt_laidout_unresolved_net_arm_sampling(void* net);
 auto lyra_rt_laidout_unresolved_net_sampled_get(void* net, const void* location)
     -> const void*;
-auto lyra_rt_laidout_attach_whole_driver(void* net, const void* location)
-    -> void*;
-auto lyra_rt_laidout_driver_get(void* driver) -> const void*;
-void lyra_rt_laidout_driver_set(void* driver, const void* value);
+auto lyra_rt_laidout_attach_whole_driver(
+    void* net, const void* location, void* out) -> void*;
+auto lyra_rt_laidout_unresolved_net_driver_get(void* driver) -> const void*;
+void lyra_rt_laidout_unresolved_net_driver_set(void* driver, const void* value);
 void lyra_rt_string_unresolved_net_initialize(void* net, const void* prototype);
 auto lyra_rt_string_unresolved_net_begin_takeover(
     void* net, std::int64_t level, std::int64_t first, std::int64_t count,
@@ -1927,10 +1931,10 @@ void lyra_rt_string_unresolved_net_end_takeover(
 void lyra_rt_string_unresolved_net_arm_sampling(void* net);
 auto lyra_rt_string_unresolved_net_sampled_get(void* net, const void* location)
     -> const void*;
-auto lyra_rt_string_attach_whole_driver(void* net, const void* location)
-    -> void*;
-auto lyra_rt_string_driver_get(void* driver) -> const void*;
-void lyra_rt_string_driver_set(void* driver, const void* value);
+auto lyra_rt_string_attach_whole_driver(
+    void* net, const void* location, void* out) -> void*;
+auto lyra_rt_string_unresolved_net_driver_get(void* driver) -> const void*;
+void lyra_rt_string_unresolved_net_driver_set(void* driver, const void* value);
 void lyra_rt_real_unresolved_net_initialize(void* net, const void* prototype);
 auto lyra_rt_real_unresolved_net_begin_takeover(
     void* net, std::int64_t level, std::int64_t first, std::int64_t count,
@@ -1944,9 +1948,10 @@ void lyra_rt_real_unresolved_net_end_takeover(
 void lyra_rt_real_unresolved_net_arm_sampling(void* net);
 auto lyra_rt_real_unresolved_net_sampled_get(void* net, const void* location)
     -> const void*;
-auto lyra_rt_real_attach_whole_driver(void* net, const void* location) -> void*;
-auto lyra_rt_real_driver_get(void* driver) -> const void*;
-void lyra_rt_real_driver_set(void* driver, const void* value);
+auto lyra_rt_real_attach_whole_driver(
+    void* net, const void* location, void* out) -> void*;
+auto lyra_rt_real_unresolved_net_driver_get(void* driver) -> const void*;
+void lyra_rt_real_unresolved_net_driver_set(void* driver, const void* value);
 void lyra_rt_shortreal_unresolved_net_initialize(
     void* net, const void* prototype);
 auto lyra_rt_shortreal_unresolved_net_begin_takeover(
@@ -1961,10 +1966,11 @@ void lyra_rt_shortreal_unresolved_net_end_takeover(
 void lyra_rt_shortreal_unresolved_net_arm_sampling(void* net);
 auto lyra_rt_shortreal_unresolved_net_sampled_get(
     void* net, const void* location) -> const void*;
-auto lyra_rt_shortreal_attach_whole_driver(void* net, const void* location)
-    -> void*;
-auto lyra_rt_shortreal_driver_get(void* driver) -> const void*;
-void lyra_rt_shortreal_driver_set(void* driver, const void* value);
+auto lyra_rt_shortreal_attach_whole_driver(
+    void* net, const void* location, void* out) -> void*;
+auto lyra_rt_shortreal_unresolved_net_driver_get(void* driver) -> const void*;
+void lyra_rt_shortreal_unresolved_net_driver_set(
+    void* driver, const void* value);
 void lyra_rt_managedref_unresolved_net_initialize(
     void* net, const void* prototype);
 auto lyra_rt_managedref_unresolved_net_begin_takeover(
@@ -1979,10 +1985,11 @@ void lyra_rt_managedref_unresolved_net_end_takeover(
 void lyra_rt_managedref_unresolved_net_arm_sampling(void* net);
 auto lyra_rt_managedref_unresolved_net_sampled_get(
     void* net, const void* location) -> const void*;
-auto lyra_rt_managedref_attach_whole_driver(void* net, const void* location)
-    -> void*;
-auto lyra_rt_managedref_driver_get(void* driver) -> const void*;
-void lyra_rt_managedref_driver_set(void* driver, const void* value);
+auto lyra_rt_managedref_attach_whole_driver(
+    void* net, const void* location, void* out) -> void*;
+auto lyra_rt_managedref_unresolved_net_driver_get(void* driver) -> const void*;
+void lyra_rt_managedref_unresolved_net_driver_set(
+    void* driver, const void* value);
 
 // Fresh storage from the run's recycler `recycler`, whose free list is empty;
 // the storage `storage` points at, which holds no value, as C++'s reserved
@@ -2437,11 +2444,16 @@ auto lyra_rt_unmanagedref_ref_open_for_write(void* reference, void* out)
 auto lyra_rt_managedref_ref_open_for_write(void* reference, void* out) -> void*;
 auto lyra_rt_laidout_ref_open_for_write(
     void* reference, const void* value_type, void* out) -> void*;
-auto lyra_rt_laidout_driver_open_for_write(void* driver, void* out) -> void*;
-auto lyra_rt_string_driver_open_for_write(void* driver, void* out) -> void*;
-auto lyra_rt_real_driver_open_for_write(void* driver, void* out) -> void*;
-auto lyra_rt_shortreal_driver_open_for_write(void* driver, void* out) -> void*;
-auto lyra_rt_managedref_driver_open_for_write(void* driver, void* out) -> void*;
+auto lyra_rt_laidout_unresolved_net_driver_open_for_write(
+    void* driver, void* out) -> void*;
+auto lyra_rt_string_unresolved_net_driver_open_for_write(
+    void* driver, void* out) -> void*;
+auto lyra_rt_real_unresolved_net_driver_open_for_write(void* driver, void* out)
+    -> void*;
+auto lyra_rt_shortreal_unresolved_net_driver_open_for_write(
+    void* driver, void* out) -> void*;
+auto lyra_rt_managedref_unresolved_net_driver_open_for_write(
+    void* driver, void* out) -> void*;
 // A net told, as the design is built, that what its driver of the whole of it
 // gives is the whole of a variable's cell, of another net, or of what an input
 // port's reference names, of the net's own type, and asked at that driver's
@@ -2606,7 +2618,7 @@ auto lyra_rt_managedref_land(const void* designation) noexcept -> void*;
 void lyra_rt_string_assign(void* storage, const void* value);
 void lyra_rt_bitvec_assign(void* storage, const void* value);
 void lyra_rt_managedref_assign(void* storage, const void* value);
-void lyra_rt_reference_assign(void* storage, const void* value);
+void lyra_rt_ref_assign(void* storage, const void* value);
 void lyra_rt_any_reference_assign(void* storage, const void* value);
 void lyra_rt_weak_reference_assign(void* storage, const void* value);
 // A wait is never copied, so the one written is a value the body built and
@@ -2660,7 +2672,7 @@ auto lyra_rt_dpi_logic_buffer_copy(const void* value, void* out) -> void*;
 auto lyra_rt_dpi_open_array_copy(const void* value, void* out) -> void*;
 auto lyra_rt_channel_cancellation_copy(const void* value, void* out) -> void*;
 auto lyra_rt_no_thread_context_copy(const void* value, void* out) -> void*;
-auto lyra_rt_reference_copy(const void* value, void* out) -> void*;
+auto lyra_rt_ref_copy(const void* value, void* out) -> void*;
 auto lyra_rt_any_reference_copy(const void* value, void* out) -> void*;
 auto lyra_rt_weak_reference_copy(const void* value, void* out) -> void*;
 auto lyra_rt_string_relocate(void* value, void* out) -> void*;
@@ -2680,7 +2692,7 @@ auto lyra_rt_dpi_logic_buffer_relocate(void* value, void* out) -> void*;
 auto lyra_rt_dpi_open_array_relocate(void* value, void* out) -> void*;
 auto lyra_rt_channel_cancellation_relocate(void* value, void* out) -> void*;
 auto lyra_rt_no_thread_context_relocate(void* value, void* out) -> void*;
-auto lyra_rt_reference_relocate(void* value, void* out) -> void*;
+auto lyra_rt_ref_relocate(void* value, void* out) -> void*;
 auto lyra_rt_any_reference_relocate(void* value, void* out) -> void*;
 auto lyra_rt_weak_reference_relocate(void* value, void* out) -> void*;
 
@@ -2689,11 +2701,14 @@ auto lyra_rt_weak_reference_relocate(void* value, void* out) -> void*;
 // value domain, `lyra_rt_<kind>_construct` / `_destroy` for storage of a kind
 // naming no domain. A value held inline is built by copying the value in, so
 // it has no entry here; a counted hold on a cell and a channel's cancellation
-// view end through their own entries, and a borrowed handle and a reference
-// have nothing to end.
+// view end through their own entries, and a borrowed handle, a reference and a
+// driver have nothing to end. A driver is copied as its bytes, so it is built
+// here unattached and has no other entry of the kind.
 void lyra_rt_borrowed_handle_construct(void* storage);
-void lyra_rt_reference_construct(void* storage);
+void lyra_rt_ref_construct(void* storage);
 void lyra_rt_any_reference_construct(void* storage);
+void lyra_rt_resolved_net_driver_construct(void* storage);
+void lyra_rt_unresolved_net_driver_construct(void* storage);
 void lyra_rt_weak_reference_construct(void* storage);
 void lyra_rt_string_cell_construct(void* storage);
 void lyra_rt_bitvec_cell_construct(void* storage);
@@ -2857,7 +2872,7 @@ void lyra_rt_bit8_resolved_net_end_takeover(
 void lyra_rt_bit8_resolved_net_arm_sampling(void* net);
 auto lyra_rt_bit8_resolved_net_sampled_get(void* net, const void* location)
     -> const void*;
-void lyra_rt_bit8_driver_set(void* driver, const void* value);
+void lyra_rt_bit8_resolved_net_driver_set(void* driver, const void* value);
 
 void lyra_rt_bit16_cell_construct(void* storage);
 void lyra_rt_bit16_cell_destroy(void* storage);
@@ -2929,7 +2944,7 @@ void lyra_rt_bit16_resolved_net_end_takeover(
 void lyra_rt_bit16_resolved_net_arm_sampling(void* net);
 auto lyra_rt_bit16_resolved_net_sampled_get(void* net, const void* location)
     -> const void*;
-void lyra_rt_bit16_driver_set(void* driver, const void* value);
+void lyra_rt_bit16_resolved_net_driver_set(void* driver, const void* value);
 
 void lyra_rt_bit32_cell_construct(void* storage);
 void lyra_rt_bit32_cell_destroy(void* storage);
@@ -3001,7 +3016,7 @@ void lyra_rt_bit32_resolved_net_end_takeover(
 void lyra_rt_bit32_resolved_net_arm_sampling(void* net);
 auto lyra_rt_bit32_resolved_net_sampled_get(void* net, const void* location)
     -> const void*;
-void lyra_rt_bit32_driver_set(void* driver, const void* value);
+void lyra_rt_bit32_resolved_net_driver_set(void* driver, const void* value);
 
 void lyra_rt_bit64_cell_construct(void* storage);
 void lyra_rt_bit64_cell_destroy(void* storage);
@@ -3073,7 +3088,7 @@ void lyra_rt_bit64_resolved_net_end_takeover(
 void lyra_rt_bit64_resolved_net_arm_sampling(void* net);
 auto lyra_rt_bit64_resolved_net_sampled_get(void* net, const void* location)
     -> const void*;
-void lyra_rt_bit64_driver_set(void* driver, const void* value);
+void lyra_rt_bit64_resolved_net_driver_set(void* driver, const void* value);
 
 void lyra_rt_logic8_cell_construct(void* storage);
 void lyra_rt_logic8_cell_destroy(void* storage);
@@ -3145,7 +3160,7 @@ void lyra_rt_logic8_resolved_net_end_takeover(
 void lyra_rt_logic8_resolved_net_arm_sampling(void* net);
 auto lyra_rt_logic8_resolved_net_sampled_get(void* net, const void* location)
     -> const void*;
-void lyra_rt_logic8_driver_set(void* driver, const void* value);
+void lyra_rt_logic8_resolved_net_driver_set(void* driver, const void* value);
 
 void lyra_rt_logic16_cell_construct(void* storage);
 void lyra_rt_logic16_cell_destroy(void* storage);
@@ -3218,7 +3233,7 @@ void lyra_rt_logic16_resolved_net_end_takeover(
 void lyra_rt_logic16_resolved_net_arm_sampling(void* net);
 auto lyra_rt_logic16_resolved_net_sampled_get(void* net, const void* location)
     -> const void*;
-void lyra_rt_logic16_driver_set(void* driver, const void* value);
+void lyra_rt_logic16_resolved_net_driver_set(void* driver, const void* value);
 
 void lyra_rt_logic32_cell_construct(void* storage);
 void lyra_rt_logic32_cell_destroy(void* storage);
@@ -3291,7 +3306,7 @@ void lyra_rt_logic32_resolved_net_end_takeover(
 void lyra_rt_logic32_resolved_net_arm_sampling(void* net);
 auto lyra_rt_logic32_resolved_net_sampled_get(void* net, const void* location)
     -> const void*;
-void lyra_rt_logic32_driver_set(void* driver, const void* value);
+void lyra_rt_logic32_resolved_net_driver_set(void* driver, const void* value);
 
 void lyra_rt_logic64_cell_construct(void* storage);
 void lyra_rt_logic64_cell_destroy(void* storage);
@@ -3364,7 +3379,7 @@ void lyra_rt_logic64_resolved_net_end_takeover(
 void lyra_rt_logic64_resolved_net_arm_sampling(void* net);
 auto lyra_rt_logic64_resolved_net_sampled_get(void* net, const void* location)
     -> const void*;
-void lyra_rt_logic64_driver_set(void* driver, const void* value);
+void lyra_rt_logic64_resolved_net_driver_set(void* driver, const void* value);
 
 // The holders over an integral value wider than a word, which is the words of
 // its planes: `bit_wide` where it has a value plane alone and `logic_wide`
@@ -3380,7 +3395,9 @@ void lyra_rt_logic64_driver_set(void* driver, const void* value);
 // something else -- a cell, a component of a structure, an element of a
 // container -- so an access through one that copies or compares the value is
 // told how wide it is, after the reference or the designation. A change such
-// an access reports names bit positions of that width.
+// an access reports names bit positions of that width. A driver holds nothing
+// of its value either, naming only which contribution of a net it gives, so a
+// value given through one is told how wide it is, after the driver.
 //
 // What a cell, a net and a value cell hold is read where the words lie, through
 // the address each keeps at an offset the library states, so none has an entry
@@ -3463,7 +3480,8 @@ void lyra_rt_bit_wide_resolved_net_end_takeover(
 void lyra_rt_bit_wide_resolved_net_arm_sampling(void* net);
 auto lyra_rt_bit_wide_resolved_net_sampled_get(void* net, const void* location)
     -> const void*;
-void lyra_rt_bit_wide_driver_set(void* driver, const void* value);
+void lyra_rt_bit_wide_resolved_net_driver_set(
+    void* driver, std::int64_t width, const void* value);
 
 void lyra_rt_logic_wide_cell_construct(std::int64_t width, void* storage);
 void lyra_rt_logic_wide_cell_destroy(void* storage);
@@ -3543,5 +3561,6 @@ void lyra_rt_logic_wide_resolved_net_end_takeover(
 void lyra_rt_logic_wide_resolved_net_arm_sampling(void* net);
 auto lyra_rt_logic_wide_resolved_net_sampled_get(
     void* net, const void* location) -> const void*;
-void lyra_rt_logic_wide_driver_set(void* driver, const void* value);
+void lyra_rt_logic_wide_resolved_net_driver_set(
+    void* driver, std::int64_t width, const void* value);
 }

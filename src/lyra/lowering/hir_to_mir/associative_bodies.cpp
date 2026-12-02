@@ -190,7 +190,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
  private:
   // The row of this kind's table building the operation `name`, which this
   // kind's interface declares.
-  [[nodiscard]] auto OperationBodyOf(support::BuiltinFn name) const
+  [[nodiscard]] static auto OperationBodyOf(support::BuiltinFn name)
       -> const OperationBody&;
 
   auto Step(support::ValueStep step) -> mir::CallableCode {
@@ -218,18 +218,19 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
 
   // An address owning nothing, to read or to write, of storage holding no
   // known type, and where an element and an index lie.
-  [[nodiscard]] auto Address(mir::Mutability mutability) const -> mir::TypeId {
+  [[nodiscard]] auto Address(support::Mutability mutability) const
+      -> mir::TypeId {
     return Unit().types.Intern(
         mir::Type{mir::PointerType{
             .pointee = Unit().types.Intern(mir::Type{mir::VoidType{}}),
             .ownership = mir::PointerOwnership::kBorrowed,
             .mutability = mutability}});
   }
-  [[nodiscard]] auto ElementPointer(mir::Mutability mutability) const
+  [[nodiscard]] auto ElementPointer(support::Mutability mutability) const
       -> mir::TypeId {
     return mir::BorrowedPointerTo(Unit().types, ElementType(), mutability);
   }
-  [[nodiscard]] auto IndexPointer(mir::Mutability mutability) const
+  [[nodiscard]] auto IndexPointer(support::Mutability mutability) const
       -> mir::TypeId {
     return mir::BorrowedPointerTo(Unit().types, index_, mutability);
   }
@@ -248,7 +249,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
       std::vector<mir::ExprId> arguments) -> mir::ExprId {
     return Core(
         block, fn, array, std::move(arguments),
-        Address(mir::Mutability::kMutable));
+        Address(support::Mutability::kMutable));
   }
   void CoreStatement(
       mir::Builder block, support::BuiltinFn fn, mir::ExprId array,
@@ -262,7 +263,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
   // The element and the index of the entry whose element lies at the address
   // `entry`, as places.
   auto ElementOf(
-      mir::Builder block, mir::ExprId entry, mir::Mutability mutability)
+      mir::Builder block, mir::ExprId entry, support::Mutability mutability)
       -> mir::ExprId {
     return block.Deref(
         Unit().types, CastTo(block, entry, ElementPointer(mutability)),
@@ -277,14 +278,14 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
             CoreAddress(
                 block, support::BuiltinFn::kAssociativeArrayIndexOf, array,
                 {entry}),
-            IndexPointer(mir::Mutability::kReadOnly)),
+            IndexPointer(support::Mutability::kReadOnly)),
         index_);
   }
   // Where the index the place `index` names lies, as the core reads it.
   auto AddressOfIndex(mir::Builder block, mir::ExprId index) -> mir::ExprId {
     return block.Add(
         mir::MakeAddressOfExpr(
-            index, IndexPointer(mir::Mutability::kReadOnly)));
+            index, IndexPointer(support::Mutability::kReadOnly)));
   }
 
   // Whether the index the place `index` names names an entry at all: one
@@ -322,7 +323,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
   auto Found(
       mir::CallableCode& code, mir::Builder block, ArrayAt array, IndexAt index)
       -> mir::LocalId {
-    const mir::TypeId address = Address(mir::Mutability::kMutable);
+    const mir::TypeId address = Address(support::Mutability::kMutable);
     if (kind_ != value::IndexKind::kOther) {
       return Declared(
           code, block, address,
@@ -369,7 +370,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
   template <typename ArrayAt, typename Each>
   void ForEachEntry(
       mir::CallableCode& code, mir::Builder block, ArrayAt array, Each each) {
-    const mir::TypeId address = Address(mir::Mutability::kMutable);
+    const mir::TypeId address = Address(support::Mutability::kMutable);
     const mir::LocalId entry = code.AddLocal(address);
     mir::Block body;
     mir::Builder body_builder = block.Into(body);
@@ -405,7 +406,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
   void WalkEntries(
       mir::CallableCode& code, mir::Builder block, mir::LocalId array,
       WalkFrom from, std::optional<mir::LocalId> until, Each each) {
-    const mir::TypeId pointer = IndexPointer(mir::Mutability::kReadOnly);
+    const mir::TypeId pointer = IndexPointer(support::Mutability::kReadOnly);
     const auto [edge, step] = [&] {
       switch (from) {
         case WalkFrom::kFirst:
@@ -471,7 +472,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
         Unit().types,
         Own(at, support::BuiltinFn::kAssocElement, ArrayOfEntry(at, entry),
             {at.LocalPlace(entry.index, entry.index_type)},
-            ElementPointer(mir::Mutability::kReadOnly)),
+            ElementPointer(support::Mutability::kReadOnly)),
         ElementType());
   }
 
@@ -521,7 +522,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
   auto Unwritten(
       mir::CallableCode& code, mir::Builder block, mir::ExprId array,
       support::BuiltinFn report) -> mir::ExprId {
-    const mir::TypeId pointer = ElementPointer(mir::Mutability::kReadOnly);
+    const mir::TypeId pointer = ElementPointer(support::Mutability::kReadOnly);
     const mir::LocalId stated = StatedDefaultOf(code, block, array);
     mir::Block said;
     mir::Builder said_builder = block.Into(said);
@@ -541,7 +542,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
       mir::CallableCode& code, mir::Builder block, mir::ExprId array)
       -> mir::LocalId {
     return Declared(
-        code, block, ElementPointer(mir::Mutability::kReadOnly),
+        code, block, ElementPointer(support::Mutability::kReadOnly),
         StatedDefaultAt(block, array));
   }
   // Where the `default:` value the array the place `array` names was given
@@ -551,14 +552,14 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
         block,
         Core(
             block, support::BuiltinFn::kAssociativeArrayStatedDefault, array,
-            {}, Address(mir::Mutability::kReadOnly)),
-        ElementPointer(mir::Mutability::kReadOnly));
+            {}, Address(support::Mutability::kReadOnly)),
+        ElementPointer(support::Mutability::kReadOnly));
   }
 
   // Where the `default:` value the local `stated` holds lies, or the element
   // default where it holds no address.
   auto DefaultOf(mir::Builder block, mir::LocalId stated) -> mir::ExprId {
-    const mir::TypeId pointer = ElementPointer(mir::Mutability::kReadOnly);
+    const mir::TypeId pointer = ElementPointer(support::Mutability::kReadOnly);
     return Chosen(
         block, IsNull(block, block.ReadLocal(stated, pointer)),
         block.Add(
@@ -573,8 +574,8 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
   auto BuiltAt(
       mir::Builder block, mir::ExprId storage, mir::TypeId type, Value value)
       -> mir::ExprId {
-    const mir::TypeId pointer =
-        mir::BorrowedPointerTo(Unit().types, type, mir::Mutability::kMutable);
+    const mir::TypeId pointer = mir::BorrowedPointerTo(
+        Unit().types, type, support::Mutability::kMutable);
     return block.Add(
         mir::MakePlacementNewExpr(
             value(block),
@@ -591,7 +592,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
   auto Committed(
       mir::CallableCode& code, mir::Builder block, ArrayAt array, IndexAt index,
       ElementValue element) -> mir::LocalId {
-    const mir::TypeId address = Address(mir::Mutability::kMutable);
+    const mir::TypeId address = Address(support::Mutability::kMutable);
     const mir::LocalId entry = Declared(
         code, block, address,
         CoreAddress(
@@ -655,7 +656,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
           };
           const auto from = [&](mir::Builder at) { return Read(at, p[0]); };
           const mir::TypeId stated_pointer =
-              ElementPointer(mir::Mutability::kReadOnly);
+              ElementPointer(support::Mutability::kReadOnly);
           const mir::LocalId stated = StatedDefaultOf(code, block, from(block));
           mir::Block given;
           mir::Builder given_builder = block.Into(given);
@@ -669,7 +670,8 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
               std::move(given));
           ForEachEntry(
               code, block, from, [&](mir::Builder body, mir::LocalId entry) {
-                const mir::TypeId address = Address(mir::Mutability::kMutable);
+                const mir::TypeId address =
+                    Address(support::Mutability::kMutable);
                 Committed(
                     code, body, into,
                     [&](mir::Builder at) {
@@ -680,7 +682,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
                       return at.AsValue(
                           Unit().types, ElementOf(
                                             at, at.ReadLocal(entry, address),
-                                            mir::Mutability::kReadOnly));
+                                            support::Mutability::kReadOnly));
                     });
               });
           block.AppendStmt(
@@ -719,7 +721,8 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
                       .type = Unit().types.Intern(
                           mir::Type{mir::ReferenceType{
                               .referent = WholeType(),
-                              .mutability = mir::Mutability::kMutable}})})});
+                              .mutability =
+                                  support::Mutability::kMutable}})})});
           block.AppendStmt(
               mir::ReturnStmt{
                   .value = block.ReadLocal(p[0], code.locals.Get(p[0]).type)});
@@ -743,7 +746,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
   // names set to a copy of what `value(block)` names (LRM 7.9.11).
   template <typename ArrayAt, typename ValueAt>
   void SetDefaultTo(mir::Builder block, ArrayAt array, ValueAt value) {
-    const mir::TypeId address = Address(mir::Mutability::kMutable);
+    const mir::TypeId address = Address(support::Mutability::kMutable);
     const mir::ExprId storage = CoreAddress(
         block, support::BuiltinFn::kAssociativeArrayPrepareDefault,
         array(block), {});
@@ -789,7 +792,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
                       IsNull(
                           block,
                           block.ReadLocal(
-                              found, Address(mir::Mutability::kMutable))),
+                              found, Address(support::Mutability::kMutable))),
                       mir::BuildIntLiteral(Unit(), block, 0),
                       mir::BuildIntLiteral(Unit(), block, 1),
                       Unit().builtins.int_type)});
@@ -820,13 +823,13 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
           const mir::TypeId pointer =
-              ElementPointer(mir::Mutability::kReadOnly);
+              ElementPointer(support::Mutability::kReadOnly);
           ReturnWhereNamesNone(block, p[1], [&](mir::Builder at) {
             return Unwritten(
                 code, at, Read(at, p[0]),
                 support::BuiltinFn::kAssociativeArrayReadAtAnInvalidIndex);
           });
-          const mir::TypeId address = Address(mir::Mutability::kMutable);
+          const mir::TypeId address = Address(support::Mutability::kMutable);
           const mir::LocalId found = Found(
               code, block, [&](mir::Builder at) { return Read(at, p[0]); },
               [&](mir::Builder at) { return IndexAt(at, p[1]); });
@@ -863,8 +866,9 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
         Declaration(support::ElementAccessItem::kElementPlace),
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
-          const mir::TypeId pointer = ElementPointer(mir::Mutability::kMutable);
-          const mir::TypeId address = Address(mir::Mutability::kMutable);
+          const mir::TypeId pointer =
+              ElementPointer(support::Mutability::kMutable);
+          const mir::TypeId address = Address(support::Mutability::kMutable);
           ReturnWhereNamesNone(block, p[1], [&](mir::Builder at) {
             Statement(
                 at, at.Add(
@@ -889,7 +893,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
                     BuildMachineBool(Unit(), at, false));
               });
           const mir::TypeId absent_pointer =
-              ElementPointer(mir::Mutability::kReadOnly);
+              ElementPointer(support::Mutability::kReadOnly);
           const mir::LocalId absent = Declared(
               code, block, absent_pointer, Absent(code, block, array(block)));
           const mir::LocalId made = Committed(
@@ -924,7 +928,8 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
           const mir::TypeId machine = Unit().builtins.machine_int64;
           const mir::TypeId found_type =
               mir::FoundElementType(Unit(), ElementType());
-          const mir::TypeId pointer = ElementPointer(mir::Mutability::kMutable);
+          const mir::TypeId pointer =
+              ElementPointer(support::Mutability::kMutable);
           ForEachIndex(
               code, block,
               AskWords(
@@ -975,7 +980,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
         Declaration(support::BuiltinFn::kStoreWords),
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
-          const mir::TypeId address = Address(mir::Mutability::kMutable);
+          const mir::TypeId address = Address(support::Mutability::kMutable);
           const auto array = [&](mir::Builder at) { return Read(at, p[0]); };
           ForEachEntry(
               code, block, array, [&](mir::Builder body, mir::LocalId entry) {
@@ -991,7 +996,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
                      body.AsValue(
                          Unit().types, ElementOf(
                                            body, body.ReadLocal(entry, address),
-                                           mir::Mutability::kReadOnly))});
+                                           support::Mutability::kReadOnly))});
               });
           TellWords(block, p[1], support::BuiltinFn::kMemoryWordsCommit, {});
           block.AppendStmt(mir::ReturnStmt{.value = std::nullopt});
@@ -1007,7 +1012,8 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
             const std::vector<mir::LocalId>& p) {
           const mir::TypeId found_type =
               mir::FoundElementType(Unit(), ElementType());
-          const mir::TypeId pointer = ElementPointer(mir::Mutability::kMutable);
+          const mir::TypeId pointer =
+              ElementPointer(support::Mutability::kMutable);
           const mir::LocalId found = Declared(
               code, block, found_type,
               Own(block, support::ElementAccessItem::kElementPlace,
@@ -1050,7 +1056,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
         Declaration(support::BuiltinFn::kAssocDeleteIndex),
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
-          const mir::TypeId address = Address(mir::Mutability::kMutable);
+          const mir::TypeId address = Address(support::Mutability::kMutable);
           const std::optional<mir::ExprId> names =
               Names(block, IndexAt(block, p[1]));
           mir::Block named;
@@ -1087,7 +1093,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
                                  mir::CallableCode& code, mir::Builder block,
                                  const std::vector<mir::LocalId>& p) {
           const mir::LocalId entry = Declared(
-              code, block, Address(mir::Mutability::kMutable),
+              code, block, Address(support::Mutability::kMutable),
               CoreAddress(block, edge, Read(block, p[0]), {}));
           block.AppendStmt(
               mir::ReturnStmt{.value = IndexAnswered(block, p[0], entry)});
@@ -1106,7 +1112,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
         Declaration(method), [&, by_order, by_entry](
                                  mir::CallableCode& code, mir::Builder block,
                                  const std::vector<mir::LocalId>& p) {
-          const mir::TypeId address = Address(mir::Mutability::kMutable);
+          const mir::TypeId address = Address(support::Mutability::kMutable);
           const auto array = [&](mir::Builder at) { return Read(at, p[0]); };
           if (kind_ != value::IndexKind::kOther) {
             const mir::LocalId entry = Declared(
@@ -1124,7 +1130,8 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
           ReturnWhere(
               block, IsNull(block, block.ReadLocal(found, address)),
               [&](mir::Builder at) {
-                return NoAddress(at, IndexPointer(mir::Mutability::kReadOnly));
+                return NoAddress(
+                    at, IndexPointer(support::Mutability::kReadOnly));
               });
           const mir::LocalId entry = Declared(
               code, block, address,
@@ -1141,8 +1148,8 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
   // refers to.
   auto IndexAnswered(mir::Builder block, mir::LocalId array, mir::LocalId entry)
       -> mir::ExprId {
-    const mir::TypeId address = Address(mir::Mutability::kMutable);
-    const mir::TypeId pointer = IndexPointer(mir::Mutability::kReadOnly);
+    const mir::TypeId address = Address(support::Mutability::kMutable);
+    const mir::TypeId pointer = IndexPointer(support::Mutability::kReadOnly);
     return Chosen(
         block, IsNull(block, block.ReadLocal(entry, address)),
         NoAddress(block, pointer),
@@ -1195,7 +1202,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
   void EveryPairHolds(
       mir::CallableCode& code, mir::Builder block,
       const std::vector<mir::LocalId>& p, Pair pair, Answer answer) {
-    const mir::TypeId address = Address(mir::Mutability::kMutable);
+    const mir::TypeId address = Address(support::Mutability::kMutable);
     ReturnWhere(
         block,
         mir::BuildMachineIntComparison(
@@ -1223,10 +1230,10 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
                       body,
                       ElementOf(
                           body, body.ReadLocal(entry, address),
-                          mir::Mutability::kReadOnly),
+                          support::Mutability::kReadOnly),
                       ElementOf(
                           body, body.ReadLocal(other, address),
-                          mir::Mutability::kReadOnly))),
+                          support::Mutability::kReadOnly))),
               [&](mir::Builder at) { return answer(at, false); });
         });
     block.AppendStmt(mir::ReturnStmt{.value = answer(block, true)});
@@ -1384,8 +1391,8 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
                         ElementOf(
                             body,
                             body.ReadLocal(
-                                entry, Address(mir::Mutability::kMutable)),
-                            mir::Mutability::kReadOnly),
+                                entry, Address(support::Mutability::kMutable)),
+                            support::Mutability::kReadOnly),
                         {}, boolean),
                     [&](mir::Builder at) {
                       return BuildMachineBool(Unit(), at, true);
@@ -1409,8 +1416,9 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
         code, block, [&](mir::Builder at) { return Read(at, array); },
         [&](mir::Builder body, mir::LocalId entry) {
           const mir::ExprId element = ElementOf(
-              body, body.ReadLocal(entry, Address(mir::Mutability::kMutable)),
-              mir::Mutability::kReadOnly);
+              body,
+              body.ReadLocal(entry, Address(support::Mutability::kMutable)),
+              support::Mutability::kReadOnly);
           Statement(
               body, body.Add(
                         mir::MakeAssignExpr(
@@ -1505,8 +1513,8 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
                     ElementOf(
                         body,
                         body.ReadLocal(
-                            entry, Address(mir::Mutability::kMutable)),
-                        mir::Mutability::kReadOnly),
+                            entry, Address(support::Mutability::kMutable)),
+                        support::Mutability::kReadOnly),
                     {});
                 if (!element) {
                   throw InternalError(
@@ -1635,7 +1643,7 @@ static_assert(mir::NamesTheSameOperations(
     mir::kAssociativeArrayOperations,
     AssociativeOperationBodies::kOperationBodies));
 
-auto AssociativeBodies::OperationBodyOf(support::BuiltinFn name) const
+auto AssociativeBodies::OperationBodyOf(support::BuiltinFn name)
     -> const OperationBody& {
   for (const OperationBody& row :
        AssociativeOperationBodies::kOperationBodies) {

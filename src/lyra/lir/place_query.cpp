@@ -145,7 +145,6 @@ auto MakesValue(const Rvalue& value) -> bool {
           [](const ProductInstr&) { return true; },
           [](const ClosureInstr&) { return true; },
           [](const TaggedUnionInstr&) { return true; },
-          [](const VectorGetInstr&) { return true; },
           [](const DiscriminantInstr&) { return true; },
           [](const BinaryInstr&) { return true; },
           [](const UnaryInstr&) { return true; },

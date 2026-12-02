@@ -85,14 +85,15 @@ class Names {
 
  private:
   // A value held: a value of a record, or an object owned, which has to be
-  // complete to move or end; a handle or a borrowed pointer names nothing.
+  // complete to move or end, and each of what a declaration standing for
+  // several objects holds; a handle or a borrowed pointer names nothing.
   void NameHeld(TypeId type) {
     const Type& t = unit_->types.Get(type);
     if (const auto* pointer = t.As<PointerType>();
         pointer != nullptr && pointer->ownership == PointerOwnership::kUnique) {
       NameHeld(pointer->pointee);
-    } else if (const auto* vector = t.As<VectorType>()) {
-      NameHeld(vector->element);
+    } else if (t.IsDeclaredBy(support::LibraryDecl::kSequence)) {
+      NameHeld(SequenceElementType(unit_->types, type));
     } else {
       NameValue(type);
     }

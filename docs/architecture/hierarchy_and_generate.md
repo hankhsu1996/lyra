@@ -106,11 +106,11 @@ names a scope of the running design.
    the set of compiled units (see [`compilation_unit_model.md`](compilation_unit_model.md)): the two
    coincide only when nothing is instantiated and must not be collapsed into one set.
 9. Instance multiplicity and generate are orthogonal axes. An array of instances (`c[3]`) is a
-   cardinality property of one member's type -- a vector of borrowed handles to the children the
-   tree owns (see [`mir.md`](mir.md)) -- not a generate construct, and the type carries no length,
-   which the constructor decides. A generate builds child scopes as constructor-time logic; an array
-   replicates one child member. Either may appear without the other, and a generate scope may itself
-   contain instance arrays. Neither axis subsumes the other.
+   cardinality property of one member's type -- the library's sequence of borrowed handles to the
+   children the tree owns (see [`mir.md`](mir.md)) -- not a generate construct, and the type carries
+   no length, which the constructor decides. A generate builds child scopes as constructor-time
+   logic; an array replicates one child member. Either may appear without the other, and a generate
+   scope may itself contain instance arrays. Neither axis subsumes the other.
 10. Scope identity is structural and complete at construction. A child's identity at one hierarchy
     edge is the pair `(parent, segment)`, where the segment is the record of the declaration of the
     parent's class the child fills, plus any per-dimension elaborated indices. The child receives

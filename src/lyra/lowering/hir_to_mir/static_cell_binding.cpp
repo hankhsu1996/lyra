@@ -112,10 +112,9 @@ auto BindBodyCells(
 
 auto SampledHistoryTypeOf(const UnitLowerer& unit_lowerer, hir::TypeId value)
     -> mir::TypeId {
-  return unit_lowerer.Unit().types.Intern(
-      mir::Type{mir::LibraryType{
-          .decl = support::LibraryDecl::kSampledHistory,
-          .args = {unit_lowerer.TranslateType(value)}}});
+  return mir::LibraryTypeOf(
+      unit_lowerer.Unit().types, support::LibraryDecl::kSampledHistory,
+      unit_lowerer.TranslateType(value));
 }
 
 auto InstanceFieldOf(const StaticCellBinding& binding)

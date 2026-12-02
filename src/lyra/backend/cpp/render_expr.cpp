@@ -811,12 +811,6 @@ void RenderExpr(
             Write(
                 view, out, "co_await ", SuspensionCppType(), "{", w.park, "}");
           },
-          [&](const mir::VectorGetExpr& g) {
-            Write(
-                view, out,
-                Operand{.expr = g.vector, .at_least = Precedence::kPostfix},
-                "[", g.index, "]");
-          },
       },
       expr.data);
 }

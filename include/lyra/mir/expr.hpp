@@ -566,17 +566,6 @@ struct WaitExpr {
   ExprId park;
 };
 
-// Projects one element out of a sequence value by position. The position is an
-// operand rather than part of the node because a sequence is homogeneous:
-// which element is named cannot change the element's type, so nothing about
-// the projection has to be known at compile time. It extracts the element from
-// the sequence value; a sequence of storage is reached through the indirection
-// its elements already carry, not by addressing into the sequence itself.
-struct VectorGetExpr {
-  ExprId vector;
-  ExprId index;
-};
-
 // The definition every object of one class carries, which the unit defining
 // the class emits as a constant. Only a class some unit declares has one, and
 // whichever unit defines it, it is reached the same way. `Expr::type` is the
@@ -719,7 +708,7 @@ using ExprData = std::variant<
     ConditionalExpr, BlockExpr, AssignExpr, CallExpr, NewExpr, DerefExpr,
     AddressOfExpr, BorrowExpr, MoveExpr, CopyExpr, DiscriminantExpr,
     FieldAccessExpr, SliceExpr, IndexExpr, ClosureExpr, CompositeExpr,
-    TaggedUnionExpr, AwaitExpr, WaitExpr, VectorGetExpr>;
+    TaggedUnionExpr, AwaitExpr, WaitExpr>;
 
 // `span` is the piece of source the node was lowered from, or no place where
 // it was lowered from none, as the front end gave it; only the front end opens
@@ -1068,16 +1057,15 @@ struct CompilationUnit;
       .type = void_type};
 }
 
-// Attaches a driver of `count` of a net's positions from `first`, contributing
-// at `strength` to their resolution, and yields the driver handle (the result
+// Attaches a driver of a net's positions from `first`, contributing at
+// `strength` to their resolution, and yields the driver handle (the result
 // type is the driver type). The driver gives them as one integral value of
-// `part`: the part of the net they are where it is integral, and its positions
-// otherwise; of them it drives those within the `reached_count` from
-// `reached_first`, the run the net has of the part.
+// `part`, whose width says how many: the part of the net they are where it is
+// integral, and its positions otherwise; of them it drives those within the
+// `reached_count` from `reached_first`, the run the net has of the part.
 [[nodiscard]] inline auto MakeNetAttachDriverCallExpr(
-    ExprId net, ExprId strength, ExprId first, ExprId count,
-    ExprId reached_first, ExprId reached_count, TypeId part, TypeId driver_type)
-    -> Expr {
+    ExprId net, ExprId strength, ExprId first, ExprId reached_first,
+    ExprId reached_count, TypeId part, TypeId driver_type) -> Expr {
   return Expr{
       .data =
           CallExpr{
@@ -1086,8 +1074,7 @@ struct CompilationUnit;
                       .target = support::BuiltinFn::kAttachDriver,
                       .receiver = net,
                       .type_arguments = {part}},
-              .arguments =
-                  {strength, first, count, reached_first, reached_count}},
+              .arguments = {strength, first, reached_first, reached_count}},
       .type = driver_type};
 }
 

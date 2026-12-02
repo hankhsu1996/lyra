@@ -238,15 +238,15 @@ auto UnitLowerer::NeedsStepFunction(
 
 auto UnitLowerer::BuildStepFunction(lir::TypeId type, support::ValueStep step)
     -> lir::Function {
-  const auto pointer = [&](lir::Mutability mutability) {
+  const auto pointer = [&](support::Mutability mutability) {
     return out_.types.Intern(
         lir::Type{lir::PointerType{
             .pointee = type,
             .ownership = lir::PointerOwnership::kBorrowed,
             .mutability = mutability}});
   };
-  const lir::TypeId read = pointer(lir::Mutability::kReadOnly);
-  const lir::TypeId written = pointer(lir::Mutability::kMutable);
+  const lir::TypeId read = pointer(support::Mutability::kReadOnly);
+  const lir::TypeId written = pointer(support::Mutability::kMutable);
   const lir::TypeId void_type = out_.types.Intern(lir::Type{lir::VoidType{}});
   // A copy and a move take where the value lies and answer the value they
   // build, as rustc's clone shim answers `Self`; a write over a value takes
@@ -517,7 +517,7 @@ void UnitLowerer::StateClassSteps() {
           lir::Type{lir::PointerType{
               .pointee = pointee,
               .ownership = lir::PointerOwnership::kBorrowed,
-              .mutability = lir::Mutability::kMutable}});
+              .mutability = support::Mutability::kMutable}});
     };
     const lir::TypeId object = pointer_to(type);
     const auto stated = [&](std::string name, lir::Function fn) {

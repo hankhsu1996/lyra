@@ -11,6 +11,7 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/support/mutability.hpp"
 #include "lyra/support/value_operation.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -86,7 +87,7 @@ namespace lyra::lowering::hir_to_mir {
 // fixed-size array's where its type's layout places it.
 [[nodiscard]] auto UncheckedElement(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId array,
-    mir::ExprId index, mir::TypeId element, mir::Mutability mutability)
+    mir::ExprId index, mir::TypeId element, support::Mutability mutability)
     -> mir::ExprId;
 
 // The record of `type` the library is handed where it is told what a value

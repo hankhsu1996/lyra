@@ -13,10 +13,10 @@ namespace lyra::runtime {
 
 class RuntimeEffects;
 
-// A place where something happens that activations wait for: a variable cell or
-// a net taking a new value (LRM 4.3 calls that an update event), a named event
-// being triggered (LRM 15.5.1). The waits enrolled here are the whole of what
-// such an occurrence is reported to -- nothing else reads one -- so an
+// A place where something happens that activations wait for: an observable cell
+// or a net taking a new value (LRM 4.3 calls that an update event), a named
+// event being triggered (LRM 15.5.1). The waits enrolled here are the whole of
+// what such an occurrence is reported to -- nothing else reads one -- so an
 // occurrence where none is enrolled has nothing to report, and may skip the
 // work of describing itself. A wait stays enrolled for as long as the frame
 // holding it does, parked there or not, so an occurrence where one is enrolled

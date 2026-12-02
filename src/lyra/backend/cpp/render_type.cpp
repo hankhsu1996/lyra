@@ -134,13 +134,13 @@ auto RealCppType(const mir::RealType& r) -> std::string_view {
 
 void WriteOne(TargetText& out, const CppConstQualifier& qualifier) {
   switch (qualifier.of) {
-    case mir::Mutability::kReadOnly:
+    case support::Mutability::kReadOnly:
       out += " const";
       return;
-    case mir::Mutability::kMutable:
+    case support::Mutability::kMutable:
       return;
   }
-  throw InternalError("backend::cpp: unknown Mutability");
+  throw InternalError("backend::cpp: unknown mutability");
 }
 
 void WriteLibraryClass(
@@ -149,20 +149,42 @@ void WriteLibraryClass(
   const support::LibraryDeclData& declaration =
       support::DeclarationOf(type.decl);
   out += declaration.cpp_spelling;
-  if (!declaration.cpp_spelling_takes_args) {
-    return;
+  // Whether a reference may be written through qualifies the reference object
+  // rather than naming another class; one its binding writes after its object
+  // is built is never a const object, whatever it may write through.
+  const std::optional<support::Mutability> qualified =
+      support::ParamOf(type.decl, support::LibraryParam::kMutability)
+                  .has_value() &&
+              !type.Defines(support::BuiltinFn::kBindMember)
+          ? std::optional{type.MutabilityArg()}
+          : std::nullopt;
+  if (declaration.cpp_spelling_takes_args) {
+    std::vector<const mir::LibraryType::Arg*> written;
+    for (const mir::LibraryType::Arg& arg : type.args) {
+      if (!std::holds_alternative<support::Mutability>(arg)) {
+        written.push_back(&arg);
+      }
+    }
+    out += "<";
+    WriteSeparated(out, written, ", ", [&](const mir::LibraryType::Arg* arg) {
+      std::visit(
+          Overloaded{
+              [&](mir::TypeId t) { Write(out, CppType(unit, t)); },
+              [&](const support::QueueBound& bound) {
+                WriteNumber(out, support::LibraryBoundOf(bound), 10);
+              },
+              [](support::Mutability) {
+                throw InternalError(
+                    "backend::cpp: a mutability is written as a template "
+                    "argument -- please report this as a bug");
+              }},
+          *arg);
+    });
+    out += ">";
   }
-  out += "<";
-  WriteSeparated(out, type.args, ", ", [&](const mir::LibraryType::Arg& arg) {
-    std::visit(
-        Overloaded{
-            [&](mir::TypeId t) { Write(out, CppType(unit, t)); },
-            [&](const support::QueueBound& bound) {
-              WriteNumber(out, support::LibraryBoundOf(bound), 10);
-            }},
-        arg);
-  });
-  out += ">";
+  if (qualified.has_value()) {
+    Write(out, CppConstQualifier{*qualified});
+  }
 }
 
 void WriteOne(TargetText& out, const CppType& spelling) {
@@ -181,13 +203,6 @@ void WriteOne(TargetText& out, const CppType& spelling) {
           // An enum holds a value of its base type; its member names do not
           // change how the value is stored.
           [&](const mir::EnumType& e) { WriteIntegralCppType(out, e.base); },
-          // A value of no known type is held only through a reference, which
-          // is spelled whole where it is.
-          [&](const mir::ErasedValueType&) {
-            throw InternalError(
-                "backend::cpp: a value of no known type is named apart from "
-                "the reference holding it -- please report this as a bug");
-          },
           [&](const mir::MachineCStringType&) { out += "const char*"; },
           [&](const mir::MachineBoolType&) { out += "bool"; },
           [&](const mir::MachineIntType& m) { out += MachineIntCppType(m); },
@@ -252,25 +267,6 @@ void WriteOne(TargetText& out, const CppType& spelling) {
           [&](const mir::CoroutineType& c) {
             Write(out, "lyra::runtime::Coroutine<", type(c.payload), ">");
           },
-          [&](const mir::VariableRefType& r) {
-            // A reference to a value of no known type is where that value is
-            // received and what carries it on, as Rust's `&mut dyn Any` is a
-            // pointer and its metadata.
-            if (unit.types.Get(r.pointee).Is<mir::ErasedValueType>()) {
-              out += "lyra::runtime::AnyReference";
-              return;
-            }
-            Write(
-                out, "lyra::runtime::VariableRef<", type(r.pointee), ">",
-                CppConstQualifier{r.mutability});
-          },
-          // The runtime's reference is re-seatable, so it holds a reference
-          // bound after its object is built as well. Binding writes the
-          // wrapper itself, so it is never a const object whatever it may
-          // write through.
-          [&](const mir::ReferenceWrapperType& r) {
-            Write(out, "lyra::runtime::VariableRef<", type(r.pointee), ">");
-          },
           [&](const mir::VoidType&) { out += "void"; },
           // Whether the holder may write through it qualifies the pointee,
           // whoever owns it.
@@ -334,35 +330,9 @@ void WriteOne(TargetText& out, const CppType& spelling) {
           [&](const mir::UnmanagedRefType&) {
             out += "lyra::value::UnmanagedRef";
           },
-          [&](const mir::VectorType& v) {
-            Write(out, "std::vector<", type(v.element), ">");
-          },
           // A tuple is its components, so it is the library's product of them.
           [&](const mir::TupleType& t) {
             Write(out, CppTupleComponents{.unit = &unit, .of = t.elements});
-          },
-          [&](const mir::ObservableType& o) {
-            Write(out, "lyra::runtime::Var<", type(o.value), ">");
-          },
-          [&](const mir::ResolvedType& r) {
-            Write(out, "lyra::runtime::ResolvedNet<", type(r.value), ">");
-          },
-          [&](const mir::UnresolvedType& r) {
-            Write(out, "lyra::runtime::UnresolvedNet<", type(r.value), ">");
-          },
-          [&](const mir::DriverType& d) {
-            Write(out, "lyra::runtime::Driver<", type(d.value), ">");
-          },
-          // A write, and a place designated within it, are spelled only where
-          // their type is deduced from what answers them -- a local's
-          // initializer, a block expression's value. The library's types for
-          // them follow what the write was opened on, which these types do
-          // not say, so each is spelled as that deduction.
-          [&](const mir::OpenWriteType&) { out += "auto"; },
-          [&](const mir::DesignationType&) { out += "auto"; },
-          // Named where it is opened, by constructing it on the object.
-          [&](const mir::ObjectWriteType& w) {
-            Write(out, "lyra::runtime::ObjectWrite<", type(w.object), ">");
           },
           [&](const mir::ClosureType& c) {
             Write(out, CppClosureQualifiedName(unit.name, c.closure_id));
@@ -446,25 +416,31 @@ auto DerefSpellingAsCpp(const mir::CompilationUnit& unit, mir::TypeId type_id)
           [&](const mir::ReferenceType&) -> DerefSpelling {
             return DerefImplicit{};
           },
-          // A `ref` is dereferenced like a pointer, which reaches the cell it
-          // is bound to (LRM 23.3.3.2).
-          [&](const mir::VariableRefType&) -> DerefSpelling {
-            return DerefByOperator{};
-          },
-          [&](const mir::ReferenceWrapperType&) -> DerefSpelling {
-            return DerefByOperator{};
-          },
-          // A place designated within a write is dereferenced like a pointer,
-          // which reaches it, where the write lands. The write itself names no
-          // place.
-          [&](const mir::DesignationType&) -> DerefSpelling {
-            return DerefByOperator{};
-          },
-          [&](const mir::OpenWriteType&) { return reaches_nothing(); },
-          // A write in progress into an object is dereferenced to the object,
-          // as a guard is to what it guards.
-          [&](const mir::ObjectWriteType&) -> DerefSpelling {
-            return DerefByOperator{};
+          // A type the library declares is dereferenced as its declaration
+          // says. A `ref` is dereferenced like a pointer, which reaches the
+          // cell it is bound to (LRM 23.3.3.2); a place designated within a
+          // write likewise reaches where the write lands, and a write in
+          // progress into an object the object, as a guard does what it
+          // guards. Storage the design keeps and a driver are read through
+          // their own accesses, so no dereference reaches through one, and a
+          // write in progress itself names no place.
+          [&](const mir::LibraryType& t) -> DerefSpelling {
+            const std::optional<support::DereferenceReaches> reaches =
+                support::DeclarationOf(t.decl).dereference;
+            if (!reaches.has_value()) {
+              return reaches_nothing();
+            }
+            switch (*reaches) {
+              case support::DereferenceReaches::kStorage:
+                if (!support::DeclarationOf(t.decl).borrows) {
+                  return reaches_nothing();
+                }
+                return DerefByOperator{};
+              case support::DereferenceReaches::kLanding:
+              case support::DereferenceReaches::kWrittenObject:
+                return DerefByOperator{};
+            }
+            throw InternalError("backend::cpp: unknown dereference");
           },
           [](const mir::ManagedRefType&) -> DerefSpelling {
             throw InternalError(
@@ -479,7 +455,6 @@ auto DerefSpellingAsCpp(const mir::CompilationUnit& unit, mir::TypeId type_id)
           [&](const mir::IntegralType&) { return reaches_nothing(); },
           [&](const mir::EnumType&) { return reaches_nothing(); },
           [&](const mir::UnpackedArrayType&) { return reaches_nothing(); },
-          [&](const mir::ErasedValueType&) { return reaches_nothing(); },
           [&](const mir::MachineCStringType&) { return reaches_nothing(); },
           [&](const mir::MachineBoolType&) { return reaches_nothing(); },
           [&](const mir::MachineIntType&) { return reaches_nothing(); },
@@ -490,14 +465,8 @@ auto DerefSpellingAsCpp(const mir::CompilationUnit& unit, mir::TypeId type_id)
           [&](const mir::RealType&) { return reaches_nothing(); },
           [&](const mir::VoidType&) { return reaches_nothing(); },
           [&](const mir::ObjectType&) { return reaches_nothing(); },
-          [&](const mir::LibraryType&) { return reaches_nothing(); },
           [&](const mir::CoroutineType&) { return reaches_nothing(); },
-          [&](const mir::VectorType&) { return reaches_nothing(); },
           [&](const mir::TupleType&) { return reaches_nothing(); },
-          [&](const mir::ObservableType&) { return reaches_nothing(); },
-          [&](const mir::ResolvedType&) { return reaches_nothing(); },
-          [&](const mir::UnresolvedType&) { return reaches_nothing(); },
-          [&](const mir::DriverType&) { return reaches_nothing(); },
           [&](const mir::RecordType&) { return reaches_nothing(); },
           [&](const mir::ClosureType&) { return reaches_nothing(); },
           [&](const mir::ErasedCallableType&) { return reaches_nothing(); },
@@ -534,19 +503,11 @@ auto ReceiverSpellingAsCpp(
                 return ReceiverFromThis{
                     .object = r.mutability, .bound_from = "*this"};
               },
-              [&](const mir::VariableRefType&) { return holds_no_object(); },
-              [&](const mir::ReferenceWrapperType&) {
-                return holds_no_object();
-              },
-              [&](const mir::DesignationType&) { return holds_no_object(); },
-              [&](const mir::OpenWriteType&) { return holds_no_object(); },
-              [&](const mir::ObjectWriteType&) { return holds_no_object(); },
               [&](const mir::ManagedRefType&) { return holds_no_object(); },
               [&](const mir::UnmanagedRefType&) { return holds_no_object(); },
               [&](const mir::IntegralType&) { return holds_no_object(); },
               [&](const mir::EnumType&) { return holds_no_object(); },
               [&](const mir::UnpackedArrayType&) { return holds_no_object(); },
-              [&](const mir::ErasedValueType&) { return holds_no_object(); },
               [&](const mir::MachineCStringType&) { return holds_no_object(); },
               [&](const mir::MachineBoolType&) { return holds_no_object(); },
               [&](const mir::MachineIntType&) { return holds_no_object(); },
@@ -561,12 +522,7 @@ auto ReceiverSpellingAsCpp(
               [&](const mir::ObjectType&) { return holds_no_object(); },
               [&](const mir::LibraryType&) { return holds_no_object(); },
               [&](const mir::CoroutineType&) { return holds_no_object(); },
-              [&](const mir::VectorType&) { return holds_no_object(); },
               [&](const mir::TupleType&) { return holds_no_object(); },
-              [&](const mir::ObservableType&) { return holds_no_object(); },
-              [&](const mir::ResolvedType&) { return holds_no_object(); },
-              [&](const mir::UnresolvedType&) { return holds_no_object(); },
-              [&](const mir::DriverType&) { return holds_no_object(); },
               [&](const mir::RecordType&) { return holds_no_object(); },
               [&](const mir::ClosureType&) { return holds_no_object(); },
               [&](const mir::ErasedCallableType&) { return holds_no_object(); },
@@ -645,13 +601,6 @@ void WriteOne(TargetText& out, const CppConstructorName& constructor) {
                 "backend::cpp: a reference is bound to what already exists, so "
                 "none is constructed");
           },
-          // A sequence is built by the library function that takes its
-          // elements, since the container type takes no element list.
-          [&](const mir::VectorType& v) {
-            Write(
-                out, "lyra::runtime::MakeSequence<", CppType(unit, v.element),
-                ">");
-          },
           [&](const mir::IntegralType& t) { by_naming_itself(t); },
           [&](const mir::EnumType& t) { by_naming_itself(t); },
           [&](const mir::MachineCStringType& t) { by_naming_itself(t); },
@@ -664,26 +613,12 @@ void WriteOne(TargetText& out, const CppConstructorName& constructor) {
           [&](const mir::UnmanagedRefType& t) { by_naming_itself(t); },
           [&](const mir::RealType& t) { by_naming_itself(t); },
           [&](const mir::UnpackedArrayType& t) { by_naming_itself(t); },
-          [](const mir::ErasedValueType&) {
-            throw InternalError(
-                "backend::cpp: a value of no known type is held only through a "
-                "reference, so none is constructed");
-          },
           [&](const mir::ObjectType& t) { by_naming_itself(t); },
           [&](const mir::RecordType& t) { by_naming_itself(t); },
           [&](const mir::LibraryType& t) { by_naming_itself(t); },
           [&](const mir::CoroutineType& t) { by_naming_itself(t); },
-          [&](const mir::VariableRefType& t) { by_naming_itself(t); },
-          [&](const mir::ReferenceWrapperType& t) { by_naming_itself(t); },
           [&](const mir::VoidType& t) { by_naming_itself(t); },
           [&](const mir::TupleType& t) { by_naming_itself(t); },
-          [&](const mir::ObservableType& t) { by_naming_itself(t); },
-          [&](const mir::ResolvedType& t) { by_naming_itself(t); },
-          [&](const mir::UnresolvedType& t) { by_naming_itself(t); },
-          [&](const mir::DriverType& t) { by_naming_itself(t); },
-          [&](const mir::OpenWriteType& t) { by_naming_itself(t); },
-          [&](const mir::DesignationType& t) { by_naming_itself(t); },
-          [&](const mir::ObjectWriteType& t) { by_naming_itself(t); },
           [&](const mir::ClosureType& t) { by_naming_itself(t); },
           [](const mir::ErasedCallableType&) {
             throw InternalError(

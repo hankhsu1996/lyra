@@ -482,7 +482,8 @@ auto PartBodyBuilder::Read() -> mir::CallableCode {
   const mir::TypeId value_type = owner_->TranslateType(type_);
   const mir::TypeId reference = unit.types.Intern(
       mir::Type{mir::ReferenceType{
-          .referent = value_type, .mutability = mir::Mutability::kReadOnly}});
+          .referent = value_type,
+          .mutability = support::Mutability::kReadOnly}});
   return Body(
       reference, support::LibraryDecl::kValueSerializer, true,
       [&](const WalkFrame& frame, const std::optional<Handed>& part,
@@ -576,7 +577,8 @@ auto PartBodyBuilder::Read() -> mir::CallableCode {
                         .type = unit.types.Intern(
                             mir::Type{mir::ReferenceType{
                                 .referent = part_value,
-                                .mutability = mir::Mutability::kReadOnly}})});
+                                .mutability =
+                                    support::Mutability::kReadOnly}})});
                 CallPartBody(
                     block, PartBodiesOf(*owner_, part_type).read, borrowed,
                     params);
@@ -594,9 +596,9 @@ auto PartBodyBuilder::Read() -> mir::CallableCode {
 auto PartBodyBuilder::Write() -> mir::CallableCode {
   mir::CompilationUnit& unit = Unit();
   const mir::TypeId value_type = owner_->TranslateType(type_);
-  const mir::TypeId reference = unit.types.Intern(
-      mir::Type{mir::VariableRefType{
-          .pointee = value_type, .mutability = mir::Mutability::kMutable}});
+  const mir::TypeId reference = mir::VariableReferenceTo(
+      unit.types, support::LibraryDecl::kVariableReference, value_type,
+      support::Mutability::kMutable);
   return Body(
       reference, support::LibraryDecl::kValueDeserializer, true,
       [&](const WalkFrame& frame, const std::optional<Handed>& part,

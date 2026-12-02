@@ -44,8 +44,6 @@ enum class Signedness : std::uint8_t { kSigned, kUnsigned };
 
 enum class PointerOwnership : std::uint8_t { kUnique, kShared, kBorrowed };
 
-enum class Mutability : std::uint8_t { kMutable, kReadOnly };
-
 // An integral value's type: how many bits it has, whether they are read as
 // signed, and how many values a bit can take (LRM 6.11).
 struct IntegralType {
@@ -64,14 +62,6 @@ struct UnpackedArrayType {
   std::uint64_t size;
 
   auto operator==(const UnpackedArrayType&) const -> bool = default;
-};
-
-// A reference to a value of a type known only where the program runs: where a
-// value of its identity is received and what carries it on, held as an object
-// of the library's own, as a reference to an unsized value is a pointer and
-// its metadata in rustc's layout.
-struct AnyReferenceType {
-  auto operator==(const AnyReferenceType&) const -> bool = default;
 };
 
 // A borrowed, NUL-terminated machine string (C `const char*`): raw character
@@ -194,17 +184,10 @@ struct CoroutineType {
   auto operator==(const CoroutineType&) const -> bool = default;
 };
 
-struct VariableRefType {
-  TypeId pointee;
-  Mutability mutability;
-
-  auto operator==(const VariableRefType&) const -> bool = default;
-};
-
 struct PointerType {
   TypeId pointee;
   PointerOwnership ownership;
-  Mutability mutability;
+  support::Mutability mutability;
 
   auto operator==(const PointerType&) const -> bool = default;
 };
@@ -221,12 +204,6 @@ struct UnmanagedRefType {
   TypeId pointee;
 
   auto operator==(const UnmanagedRefType&) const -> bool = default;
-};
-
-struct VectorType {
-  TypeId element;
-
-  auto operator==(const VectorType&) const -> bool = default;
 };
 
 // A heterogeneous fixed product that is its components and nothing more, each
@@ -250,69 +227,6 @@ struct RecordType {
   RecordId declaration;
 
   auto operator==(const RecordType&) const -> bool = default;
-};
-
-// A net of a net type, which resolves its drivers' contributions position by
-// position (LRM 6.6, 6.6.7). The fold it resolves under is installed at
-// construction, so it is the net's state rather than its type.
-struct ResolvedType {
-  TypeId value;
-
-  auto operator==(const ResolvedType&) const -> bool = default;
-};
-
-// An unresolved net: a net of a nettype with no resolution function, which its
-// one driver gives whole (LRM 6.6.7).
-struct UnresolvedType {
-  TypeId value;
-
-  auto operator==(const UnresolvedType&) const -> bool = default;
-};
-
-// The drive capability for a net: a handle to one of a net's contributions.
-struct DriverType {
-  TypeId value;
-
-  auto operator==(const DriverType&) const -> bool = default;
-};
-
-struct ObservableType {
-  TypeId value;
-
-  auto operator==(const ObservableType&) const -> bool = default;
-};
-
-// A write in progress into the storage a capability wrapper stands for, whose
-// contents are values of `value` (LRM 11.5.1). It is an object the writer holds
-// and owes the end of, and it names no place itself: the whole of those
-// contents is designated within it. Ending it -- with the full-expression or
-// the evaluation whose local holds it, or on any way out of it -- is the end
-// of the write, when the wrapper learns once what the write did (LRM 4.3).
-struct OpenWriteType {
-  TypeId value;
-
-  auto operator==(const OpenWriteType&) const -> bool = default;
-};
-
-// A place holding a value of `value`, designated within a write in progress --
-// the whole of what the write was opened on, or a part of it: the write and
-// where the place lies. It borrows the write and lives at least as long as
-// anything written through it; a further step is taken on it, and landing it
-// is where the write lands. Bits of its value are stored through its
-// dereference, which names nothing else, so the write itself hears which bits
-// move.
-struct DesignationType {
-  TypeId value;
-
-  auto operator==(const DesignationType&) const -> bool = default;
-};
-
-// A write in progress into the properties of an object (LRM 8.4), which the
-// writer holds for as long as it writes there and which tells the object it
-// was written as it ends. It is one object whatever the object's class, since
-// each access through it states its own member's class.
-struct ObjectWriteType {
-  auto operator==(const ObjectWriteType&) const -> bool = default;
 };
 
 // The declaration of member-bearing storage a type names: a class, whichever
@@ -355,14 +269,11 @@ using Holding = std::variant<
 class Type {
  private:
   using Data = std::variant<
-      IntegralType, UnpackedArrayType, AnyReferenceType, MachineCStringType,
-      MachineBoolType, MachineIntType, MachineFloatType, MachineArrayType,
-      MachineSpanType, MachineFunctionType, RealType, VoidType, ObjectType,
-      ClosureType, ErasedCallableType, LibraryType, CoroutineType,
-      VariableRefType, PointerType, ManagedRefType, UnmanagedRefType,
-      VectorType, TupleType, RecordType, ResolvedType, UnresolvedType,
-      DriverType, ObservableType, OpenWriteType, DesignationType,
-      ObjectWriteType>;
+      IntegralType, UnpackedArrayType, MachineCStringType, MachineBoolType,
+      MachineIntType, MachineFloatType, MachineArrayType, MachineSpanType,
+      MachineFunctionType, RealType, VoidType, ObjectType, ClosureType,
+      ErasedCallableType, LibraryType, CoroutineType, PointerType,
+      ManagedRefType, UnmanagedRefType, TupleType, RecordType>;
 
  public:
   explicit Type(Data data) : data_(std::move(data)) {
@@ -393,10 +304,21 @@ class Type {
   // dereference of it invalid.
   [[nodiscard]] auto DerefTarget() const -> std::optional<TypeId>;
 
-  // True for a net's storage, of either kind (LRM 6.6, 6.6.7).
-  [[nodiscard]] auto IsNet() const -> bool {
-    return Is<ResolvedType>() || Is<UnresolvedType>();
-  }
+  // Whether a value of this type refers to storage it does not own, as the
+  // declaration of a reference the library declares states, so that it may not
+  // outlive that storage.
+  [[nodiscard]] auto Borrows() const -> bool;
+
+  // What a dereference through a value of this type reaches, as the
+  // declaration of a type the library declares states, and nothing for a type
+  // no declaration states one of.
+  [[nodiscard]] auto DereferenceReaches() const
+      -> std::optional<support::DereferenceReaches>;
+
+  // The type of the value the storage this type stands for holds, as its
+  // declaration's value parameter names it, and nothing for a type naming
+  // none.
+  [[nodiscard]] auto FindValueType() const -> std::optional<TypeId>;
 
   // A type whose storage object has no first-class value in LIR: operations on
   // it consume its address. A storage cell (an observable variable, a net)
@@ -438,9 +360,9 @@ class Type {
   // The type of the elements this one holds a sequence of, or nothing where it
   // holds none: the unpacked array (LRM 7.4), the dynamic array (7.5), the
   // associative array (7.8) and the queue (7.10). Narrower than holding values:
-  // a machine array and a vector hold a sequence of them and are still not
-  // containers, being shapes a lowering builds rather than types a declaration
-  // named.
+  // a machine array and a machine span hold a sequence of them and are still
+  // not containers, being shapes a lowering builds rather than types a
+  // declaration named.
   [[nodiscard]] auto ContainerElementType() const -> std::optional<TypeId>;
 
   // True for a queue (LRM 7.10), the one such container holding to a bound.

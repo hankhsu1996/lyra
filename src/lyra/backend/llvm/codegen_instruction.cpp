@@ -190,9 +190,6 @@ auto CodeGenFunction::LowerRvalue(
           [&](const lir::ArrayInstr& array) -> Lowered {
             return LowerArray(array, destination);
           },
-          [&](const lir::VectorGetInstr& get) -> Lowered {
-            return LowerVectorGet(get);
-          },
           [&](const lir::DiscriminantInstr& read) -> Lowered {
             return LowerDiscriminant(read, result_type);
           },
@@ -245,7 +242,7 @@ auto CodeGenFunction::LoadPlace(
     if (!address) {
       return std::unexpected(std::move(address.error()));
     }
-    return ContentsOf(through.domain, through.kind, *address);
+    return ContentsOf(through.domain, through.declared, *address);
   }
   auto address = ResolvePlaceAddress(place, PlaceAccess::kRead);
   if (!address) {
@@ -297,41 +294,27 @@ auto CodeGenFunction::HeldContentsAt(
       contents);
 }
 
-// A cell is read where the library states its value lies, at an offset or
-// through the address it keeps, and a net through the address it keeps of
-// what it shows, since that is its own value or another object's. Only one
-// keeping an object of the library's own hands its contents out through its
-// own access.
+// Storage the design keeps is read where the library states its value lies:
+// a cell's at an offset or through the address it keeps, and a net's through
+// the address it keeps of what it shows, since that is its own value or
+// another object's. This is the read the library's own accessor makes, which
+// a C++ compiler inlines from the header defining it. A handle on storage
+// somebody else keeps -- a reference, a driver -- and a cell keeping an object
+// of the library's own hand their contents out through their own access.
 auto CodeGenFunction::ContentsOf(
-    support::ValueDomain domain, WrapperKind kind, llvm::Value* wrapper)
-    -> llvm::Value* {
-  switch (kind) {
-    case WrapperKind::kCell:
-      if (const std::optional<llvm::Value*> held = HeldAt(
-              wrapper, support::ObservableCellMember{.domain = domain})) {
-        return *held;
-      }
-      break;
-    case WrapperKind::kResolvedNet:
-      if (const std::optional<llvm::Value*> held =
-              HeldAt(wrapper, support::ResolvedNetMember{.domain = domain})) {
-        return *held;
-      }
-      break;
-    case WrapperKind::kUnresolvedNet:
-      if (const std::optional<llvm::Value*> held =
-              HeldAt(wrapper, support::UnresolvedNetMember{.domain = domain})) {
-        return *held;
-      }
-      break;
-    case WrapperKind::kDriver:
-    case WrapperKind::kRef:
-      break;
+    support::ValueDomain domain, support::LibraryDecl declared,
+    llvm::Value* wrapper) -> llvm::Value* {
+  if (support::IsAddressOnly(declared)) {
+    if (const std::optional<llvm::Value*> held = HeldAt(
+            wrapper, support::LibraryStorageMember{
+                         .decl = declared, .domain = domain})) {
+      return *held;
+    }
   }
   const std::array<llvm::Value*, 1> args{wrapper};
   llvm::Type* const result = module_->Types().Ptr();
   return CallEntry(
-      RuntimeSymbol(domain, kind, support::BuiltinFn::kGet), result,
+      RuntimeSymbol(domain, declared, support::BuiltinFn::kGet), result,
       Addresses(1), args);
 }
 
@@ -520,7 +503,7 @@ auto CodeGenFunction::ResolvePlaceAddress(
   const auto dereferenced =
       [&](lir::TypeId reached, llvm::Value* holder,
           const auto& value) -> diag::Result<llvm::Value*> {
-    const std::optional<std::pair<WrapperKind, lir::TypeId>> wrapper =
+    const std::optional<std::pair<support::LibraryDecl, lir::TypeId>> wrapper =
         WrapperOf(module_->Unit().types.Get(reached));
     if (!wrapper.has_value()) {
       return OpenedReferent(value(), reached);
@@ -817,9 +800,9 @@ auto CodeGenFunction::AccessGranted(lir::TypeId address_type) const
     return PlaceAccess::kWrite;
   }
   switch (pointer->mutability) {
-    case lir::Mutability::kReadOnly:
+    case support::Mutability::kReadOnly:
       return PlaceAccess::kRead;
-    case lir::Mutability::kMutable:
+    case support::Mutability::kMutable:
       return PlaceAccess::kWrite;
   }
   throw InternalError("llvm codegen: unknown mutability");
@@ -850,11 +833,13 @@ auto CodeGenFunction::LowerAddrOf(
     storage = ValueCellContents(*held, storage);
   }
   const lir::TypePool& types = module_->Unit().types;
-  if (!types.Get(result_type).Is<lir::VariableRefType>()) {
+  if (!types.Get(result_type)
+           .IsDeclaredBy(support::LibraryDecl::kVariableReference)) {
     return storage;
   }
-  if (const auto* cell = types.Get(reached_type).As<lir::ObservableType>()) {
-    auto domain = DomainOf(cell->value);
+  if (const lir::Type& reached = types.Get(reached_type);
+      reached.IsDeclaredBy(support::LibraryDecl::kCell)) {
+    auto domain = DomainOf(*reached.FindValueType());
     if (!domain) {
       return std::unexpected(std::move(domain.error()));
     }
@@ -1988,14 +1973,16 @@ auto CodeGenFunction::StoreBits(const lir::StoreInstr& store)
   // on the designation, which hears which bits moved: every part but the one
   // written crosses in the span, and the one written as where the bits start.
   const lir::TypeId base_type = OperandType(place.base);
-  if (const auto* designated =
-          module_->Unit().types.Get(base_type).As<lir::DesignationType>()) {
+  if (const lir::Type& designated = module_->Unit().types.Get(base_type);
+      designated.DereferenceReaches() ==
+      support::DereferenceReaches::kLanding) {
     auto designation = LowerOperand(place.base);
     if (!designation) {
       return std::unexpected(std::move(designation.error()));
     }
     auto entry = lowering_.DesignatedBitsCallOf(
-        base_type, designated->value, parts->back().start.type, written_type);
+        base_type, *designated.FindValueType(), parts->back().start.type,
+        written_type);
     if (!entry) {
       return std::unexpected(std::move(entry.error()));
     }
@@ -2310,28 +2297,6 @@ auto CodeGenFunction::SelectorArgs(
     }
   }
   return {};
-}
-
-// A sequence of handles belongs to no value domain, so which object a position
-// names is answered by the entry that knows the sequence rather than by a
-// value's own element read.
-auto CodeGenFunction::LowerVectorGet(const lir::VectorGetInstr& get)
-    -> diag::Result<llvm::Value*> {
-  auto vector = LowerOperand(get.vector);
-  if (!vector) {
-    return std::unexpected(std::move(vector.error()));
-  }
-  auto index = LowerOperand(get.index);
-  if (!index) {
-    return std::unexpected(std::move(index.error()));
-  }
-  const std::array<llvm::Value*, 2> args{*vector, *index};
-  llvm::Type* const result = module_->Types().Ptr();
-  return CallEntry(
-      RuntimeSymbol(RuntimeOp::kSequenceElement), result,
-      {CallArranger::Direct(module_->Types().Ptr()),
-       CallArranger::Direct(module_->Types().Map(OperandType(get.index)))},
-      args);
 }
 
 auto CodeGenFunction::LowerTaggedUnion(

@@ -101,17 +101,6 @@ struct UnpackedArrayType {
   auto operator==(const UnpackedArrayType&) const -> bool = default;
 };
 
-// A value of a type known only where the program runs, which is reached only
-// through a reference: Rust's `dyn Any` behind a `&mut`. A reference to one
-// stands for a variable of a known type, made from a reference to it, and only
-// a value of that type's identity is written through it, as the library's
-// value of any type carries one (LRM 15.4.5, 13.5.2). It has no value of its
-// own to read or hold, as an erased callable has none apart from a box or a
-// borrow.
-struct ErasedValueType {
-  auto operator==(const ErasedValueType&) const -> bool = default;
-};
-
 // A borrowed, NUL-terminated machine string (the generic-language `*const
 // c_char`, C `const char*`), distinct from the owning string the library
 // declares, which is a simulation value. It names raw character storage the
@@ -304,45 +293,6 @@ struct ErasedCallableType {
   auto operator==(const ErasedCallableType&) const -> bool = default;
 };
 
-// The write capability a reference or borrow grants its holder (the
-// generic-language `&T` vs `&mut T`, a method's `const` vs non-const receiver).
-// Mutability lives on references and borrows, never as a qualifier on an
-// ordinary value type; a place's or binding's mutability is a separate axis
-// carried where that place or binding lives.
-enum class Mutability : std::uint8_t {
-  kMutable,
-  kReadOnly,
-};
-
-// A reference value aliasing a storage cell of `pointee` type (LRM 13.5.2
-// pass-by-reference; a fork branch / `$sscanf` / with-clause body sharing
-// enclosing storage). It is read and written like an observable cell: a read
-// asks it for the cell's contents and a write publishes through the cell, so it
-// wakes what waits on the cell (LRM 4.3). A read-only `mutability` marks a
-// `const ref` formal (LRM 13.5.2). A library wrapper, like ObservableType;
-// constructing one from a cell is an explicit MIR operation, not a
-// backend-synthesized wrap.
-struct VariableRefType {
-  TypeId pointee;
-  Mutability mutability;
-
-  auto operator==(const VariableRefType&) const -> bool = default;
-};
-
-// A reference held as a member and bound after the object holding it is built
-// (C++ `std::reference_wrapper`), where a `VariableRefType` is bound once, as
-// it is created. Reading, writing and waiting through one reach what it names
-// as through a `VariableRefType`; only a binding makes one name other storage,
-// never an assignment. A port is such a member: its connection binds it while
-// the design's references are resolved (LRM 23.3.3), and a connection may name
-// a port of an instance resolved later.
-struct ReferenceWrapperType {
-  TypeId pointee;
-  Mutability mutability;
-
-  auto operator==(const ReferenceWrapperType&) const -> bool = default;
-};
-
 enum class PointerOwnership {
   kUnique,
   kShared,
@@ -360,7 +310,7 @@ struct PointerType {
   PointerOwnership ownership;
   // A pointer reaches storage the holder may write unless the declaration that
   // built it says otherwise, so read-only is the case that has to be stated.
-  Mutability mutability = Mutability::kMutable;
+  support::Mutability mutability = support::Mutability::kMutable;
 
   auto operator==(const PointerType&) const -> bool = default;
 };
@@ -374,7 +324,7 @@ struct PointerType {
 // lies rather than copied in to be asked about.
 struct ReferenceType {
   TypeId referent;
-  Mutability mutability;
+  support::Mutability mutability;
 
   auto operator==(const ReferenceType&) const -> bool = default;
 };
@@ -410,26 +360,11 @@ struct UnmanagedRefType {
   auto operator==(const UnmanagedRefType&) const -> bool = default;
 };
 
-// A homogeneous sequence: one element type, laid down as many times as the
-// declaration standing for several objects covers (LRM 23.3.2). A member
-// holding one receives it complete, so how many objects stand behind a
-// declaration is settled before anything can name them. Unlike
-// `MachineArrayType`, which is the plain data an element list is, this is a
-// library type whose representation the target owns -- so one comes into
-// existence through its own constructor, and the entries that compose it are
-// the library's.
-struct VectorType {
-  TypeId element;
-
-  auto operator==(const VectorType&) const -> bool = default;
-};
-
 // A heterogeneous fixed product identified by its components (the Rust / Python
-// tuple, C++ `std::tuple`), where `VectorType` is the homogeneous one and a
-// structure's `RecordType` the one identified by its declaration. A lowering
-// composes one for itself -- the `(key, value)` pair an associative literal is
-// a sequence of, a call's completion -- so two with the same components are one
-// type.
+// tuple, C++ `std::tuple`), where a structure's `RecordType` is the one
+// identified by its declaration. A lowering composes one for itself -- the
+// `(key, value)` pair an associative literal is a sequence of, a call's
+// completion -- so two with the same components are one type.
 //
 // The tuple of no components has exactly one value, so it is the type of a
 // value carrying no information, as Rust's `()` is. SystemVerilog reaches it
@@ -440,98 +375,6 @@ struct TupleType {
   std::vector<TypeId> elements;
 
   auto operator==(const TupleType&) const -> bool = default;
-};
-
-// Observable storage wrapper around a value type. Declares that a member's
-// storage is a module-scope cell whose write fires the LRM 9.4.2 update event,
-// so subscribers wake on a change. The lowering wraps the storage of a variable
-// (LRM 6.5), a class handle's and an unmanaged reference's included; a pointer,
-// a child instance and a reference to storage elsewhere are not wrapped. The
-// C++ backend renders the wrapper as `lyra::runtime::Var<T>` where T is the
-// inner value type; the C++ template requires `T` to satisfy
-// `lyra::value::LyraValue`, so a value type that forgot to implement the
-// contract fails at template instantiation.
-struct ObservableType {
-  TypeId value;
-
-  auto operator==(const ObservableType&) const -> bool = default;
-};
-
-// A net's resolved storage: an observable value produced by resolving the
-// contributions of the net's drivers position by position (LRM 6.5, 6.6,
-// 6.6.7). Readable and observable like an `ObservableType` cell, but never
-// written directly -- a value reaches it through a driver, or through a
-// procedural continuous assignment that overrides what the drivers resolve to
-// (LRM 10.6.2). The fold those contributions resolve under (LRM 6.6) is
-// installed at construction, so it is the net's state rather than its type.
-// Its value is integral, or an unpacked aggregate every bit of which is a bit
-// of an integral value of either state (LRM 6.7.1, 6.11.2).
-struct ResolvedType {
-  TypeId value;
-
-  auto operator==(const ResolvedType&) const -> bool = default;
-};
-
-// A net of a nettype with no resolution function (LRM 6.6.7): its one driver
-// decides it whole, where nothing drives it it shows its type's default, and a
-// second driver is the design's error. A net of a type no net type folds -- a
-// real, a string, a class handle, or an aggregate holding one -- is one,
-// which only an input port written with no port kind declares
-// (LRM 23.2.2.3). Read, observed and driven as a resolved net is.
-struct UnresolvedType {
-  TypeId value;
-
-  auto operator==(const UnresolvedType&) const -> bool = default;
-};
-
-// The drive capability for a net: a handle to one of a net's contributions. A
-// driver updates only its own contribution and never the resolved value, which
-// is the net's alone to arrive at.
-struct DriverType {
-  TypeId value;
-
-  auto operator==(const DriverType&) const -> bool = default;
-};
-
-// A write in progress into what a capability wrapper stands for (LRM 11.5.1),
-// whose contents hold a value of type `value`. It is an object the writer
-// holds, not an address, and it ends with the full-expression that opened it,
-// or with the evaluation whose local holds it, which is when the wrapper
-// learns once whether the write changed it (LRM 4.3).
-// It names no place itself: the whole of those contents is designated within
-// it, and the steps into parts start there.
-struct OpenWriteType {
-  TypeId value;
-
-  auto operator==(const OpenWriteType&) const -> bool = default;
-};
-
-// A place designated within a write in progress, holding a value of type
-// `value`: the whole of what the write was opened on, or a part of it that is
-// storage of its own, reached by a step taken within the write. It borrows the
-// write rather than holding it, and lives at least as long as anything written
-// through it, since a backend may judge at its end what the write landed on. A
-// step to an element reports what forming it did to the variable -- an element
-// made by being written, or an index naming none (LRM 7.8.7, 7.10.1, 7.4.5) --
-// and dereferencing it is where the write lands, so that part's value before
-// the write is what its value after is compared with.
-struct DesignationType {
-  TypeId value;
-
-  auto operator==(const DesignationType&) const -> bool = default;
-};
-
-// A write in progress into the properties of an object (LRM 8.4), opened on
-// the object alone, which answers the object as `object`, the class its
-// properties are reached through. It is an object the writer holds and it ends
-// with the full-expression that opened it, or with the evaluation whose local
-// holds it, which is when it tells the object it was written (LRM 9.4.2); the
-// expression waiting on the object decides whether that was an event, so
-// nothing from before the write is kept.
-struct ObjectWriteType {
-  TypeId object;
-
-  auto operator==(const ObjectWriteType&) const -> bool = default;
 };
 
 // A type one MIR compilation unit names, and the vocabulary for asking what it
@@ -546,14 +389,11 @@ struct ObjectWriteType {
 class Type {
  private:
   using Data = std::variant<
-      IntegralType, EnumType, UnpackedArrayType, ErasedValueType,
-      MachineCStringType, MachineBoolType, MachineIntType, MachineFloatType,
-      MachineArrayType, MachineSpanType, MachineFunctionType, RealType,
-      VoidType, ObjectType, LibraryType, CoroutineType, VariableRefType,
-      ReferenceWrapperType, PointerType, ReferenceType, ManagedRefType,
-      UnmanagedRefType, VectorType, TupleType, ObservableType, ResolvedType,
-      UnresolvedType, DriverType, OpenWriteType, DesignationType,
-      ObjectWriteType, RecordType, ClosureType, ErasedCallableType>;
+      IntegralType, EnumType, UnpackedArrayType, MachineCStringType,
+      MachineBoolType, MachineIntType, MachineFloatType, MachineArrayType,
+      MachineSpanType, MachineFunctionType, RealType, VoidType, ObjectType,
+      LibraryType, CoroutineType, PointerType, ReferenceType, ManagedRefType,
+      UnmanagedRefType, TupleType, RecordType, ClosureType, ErasedCallableType>;
 
  public:
   explicit Type(Data data) : data_(std::move(data)) {
@@ -579,21 +419,30 @@ class Type {
   [[nodiscard]] auto RuntimeClassOf() const
       -> std::optional<support::LibraryDecl>;
 
-  // True for a wrapper that grants an access capability over a value it holds
-  // rather than being that value: the observable cell, a procedural reference,
-  // a net, a net driver's handle.
-  [[nodiscard]] auto IsCapabilityWrapper() const -> bool;
+  // Whether a call may make a value of this type the receiver of `entry`, as
+  // the declaration of a type the library declares states.
+  [[nodiscard]] auto Defines(support::BuiltinFn entry) const -> bool;
 
-  // True for a net's storage, of either kind: one resolving its drivers or an
-  // unresolved one (LRM 6.6, 6.6.7).
-  [[nodiscard]] auto IsNet() const -> bool {
-    return Is<ResolvedType>() || Is<UnresolvedType>();
-  }
+  // What a drive of the storage of this type acquires, where it is a net's,
+  // which takes a value only through a driver (LRM 6.5); nothing for storage
+  // written any other way.
+  [[nodiscard]] auto Driving() const -> std::optional<support::NetDriving>;
 
-  // True for a reference to storage elsewhere, whether bound as it is created
-  // or held and bound later: what is read, written or waited on through either
-  // is what it names.
-  [[nodiscard]] auto IsVariableRef() const -> bool;
+  // Whether a value of this type refers to storage it does not own, as the
+  // declaration of a reference the library declares states, so that it may not
+  // outlive that storage.
+  [[nodiscard]] auto Borrows() const -> bool;
+
+  // What a dereference through a value of this type reaches, as its
+  // declaration states, and nothing for a type no declaration states one of.
+  [[nodiscard]] auto DereferenceReaches() const
+      -> std::optional<support::DereferenceReaches>;
+
+  // The type of the value the storage this type stands for holds, as its
+  // declaration's value parameter names it: nothing for a type naming none,
+  // and a caller's error for the second where it names none.
+  [[nodiscard]] auto FindValueType() const -> std::optional<TypeId>;
+  [[nodiscard]] auto ValueType() const -> TypeId;
 
   // True for storage that has no value to read and is only ever reached
   // through where it lies: an observable cell, a net's resolved cell, an
@@ -629,15 +478,13 @@ class Type {
   // rather than writing the whole they are part of.
   [[nodiscard]] auto BitsAreWrittenInPlace() const -> bool;
 
-  // The value a capability wrapper wraps; throws where there is none.
-  [[nodiscard]] auto WrappedValueType() const -> TypeId;
-
   // The type of the elements this one holds a sequence of, or nothing where it
   // holds none: the unpacked array (LRM 7.4), the dynamic array (7.5), the
   // associative array (7.8) and the queue (7.10). Narrower than holding
-  // values: a machine array and a vector hold a sequence of them and are still
-  // not containers, being shapes a lowering builds rather than types a
-  // declaration named.
+  // values: a machine array and a machine span hold a sequence of them and are
+  // still not containers, being shapes a lowering builds rather than types a
+  // declaration named, and the library's sequence of the objects one
+  // declaration stands for is no data type (LRM 6.2).
   [[nodiscard]] auto ContainerElementType() const -> std::optional<TypeId>;
 
   // True for a container the library declares, whose declaration names its
@@ -645,10 +492,11 @@ class Type {
   // the fixed-size unpacked array, which MIR lays out.
   [[nodiscard]] auto IsLibraryContainer() const -> bool;
 
-  // True for such a container whose elements are reached by position, a
-  // dynamic array or a queue (LRM 7.5, 7.10), as opposed to an associative
-  // array, whose elements are reached by an index of a type of its own.
-  [[nodiscard]] auto IsLibrarySequence() const -> bool;
+  // True for a run-time-sized array, a dynamic array or a queue (LRM 7.5,
+  // 7.10): such a container whose elements are reached by position, as opposed
+  // to an associative array, whose elements are reached by an index of a type
+  // of its own.
+  [[nodiscard]] auto IsRunTimeSizedArray() const -> bool;
 
   // The type an associative array is indexed by (LRM 7.8), and nothing for a
   // type whose elements are reached by position.

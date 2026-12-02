@@ -949,7 +949,7 @@ auto StepTaken(
     const CompilationUnit& unit, TypeId self, TypeId type, SignatureStep step)
     -> TypeId {
   const TypePool& types = unit.types;
-  const auto reference = [&](Mutability mutability) {
+  const auto reference = [&](support::Mutability mutability) {
     return types.Intern(
         Type{ReferenceType{.referent = type, .mutability = mutability}});
   };
@@ -973,13 +973,13 @@ auto StepTaken(
     case SignatureStep::kTruth:
       return PackedVectorOf(types, 1, types.Get(type).Integral().state_kind);
     case SignatureStep::kRef:
-      return reference(Mutability::kReadOnly);
+      return reference(support::Mutability::kReadOnly);
     case SignatureStep::kRefMut:
-      return reference(Mutability::kMutable);
+      return reference(support::Mutability::kMutable);
     case SignatureStep::kPtr:
-      return BorrowedPointerTo(types, type, Mutability::kReadOnly);
+      return BorrowedPointerTo(types, type, support::Mutability::kReadOnly);
     case SignatureStep::kPtrMut:
-      return BorrowedPointerTo(types, type, Mutability::kMutable);
+      return BorrowedPointerTo(types, type, support::Mutability::kMutable);
     case SignatureStep::kFound:
       return FoundElementType(unit, type);
     case SignatureStep::kUnboundedQueue:
@@ -989,9 +989,9 @@ auto StepTaken(
     case SignatureStep::kRebound:
       return WithElementType(types, self, type);
     case SignatureStep::kVariableRef:
-      return types.Intern(
-          Type{VariableRefType{
-              .pointee = type, .mutability = Mutability::kMutable}});
+      return VariableReferenceTo(
+          types, support::LibraryDecl::kVariableReference, type,
+          support::Mutability::kMutable);
   }
   throw InternalError("mir: unknown signature step");
 }
@@ -1184,10 +1184,10 @@ auto PassedAs(
     return block.AsValue(unit.types, value);
   }
   switch (reference->mutability) {
-    case Mutability::kMutable:
+    case support::Mutability::kMutable:
       return block.Add(
           Expr{.data = BorrowExpr{.operand = value}, .type = taken});
-    case Mutability::kReadOnly:
+    case support::Mutability::kReadOnly:
       return Borrow(unit, block, value);
   }
   throw InternalError("mir: unknown mutability");
@@ -1242,7 +1242,8 @@ auto FoundElementType(const CompilationUnit& unit, TypeId element) -> TypeId {
   return unit.types.Intern(
       Type{TupleType{
           .elements = {
-              BorrowedPointerTo(unit.types, element, Mutability::kMutable),
+              BorrowedPointerTo(
+                  unit.types, element, support::Mutability::kMutable),
               unit.builtins.machine_bool}}});
 }
 

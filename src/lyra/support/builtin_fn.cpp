@@ -2264,10 +2264,25 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "block_table",
           .declaration = RuntimeFunction("BlockTable"),
           .takes_the_location = false};
-    case BuiltinFn::kExtendSequence:
+    case BuiltinFn::kSequenceMake:
       return {
-          .name = "sequence_extend",
-          .declaration = RuntimeFunction("ExtendSequence"),
+          .name = "sequence_make",
+          .declaration = Constructor{},
+          .takes_the_location = false};
+    case BuiltinFn::kSequenceEmpty:
+      return {
+          .name = "sequence_empty",
+          .declaration = StaticFactory{"Empty"},
+          .takes_the_location = false};
+    case BuiltinFn::kSequencePush:
+      return {
+          .name = "sequence_push",
+          .declaration = Method{"Push"},
+          .takes_the_location = false};
+    case BuiltinFn::kSequenceAt:
+      return {
+          .name = "sequence_at",
+          .declaration = Method{"At"},
           .takes_the_location = false};
     case BuiltinFn::kObjectOf:
       return {
@@ -2371,7 +2386,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
     case BuiltinFn::kOpenObjectWrite:
       return {
           .name = "open_object_write",
-          .declaration = RuntimeFunction("ErasedObjectWrite"),
+          .declaration = Constructor{},
           .acts_on_object_as = TheClassReached{},
           .takes_the_location = false};
     case BuiltinFn::kWrittenObject:
@@ -3442,6 +3457,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "weak_reference_default",
           .declaration = ValueFunction("DefaultOf"),
           .takes_a_type_argument = true,
+          .takes_the_location = false};
+    case BuiltinFn::kAnyReferenceDefault:
+      return {
+          .name = "any_reference_default",
+          .declaration = Constructor{},
           .takes_the_location = false};
     case BuiltinFn::kStringFromText:
       return {

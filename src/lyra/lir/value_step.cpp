@@ -32,10 +32,12 @@ auto LibraryNeedsEnd(const support::RuntimeObject& object) -> bool {
 }
 
 // How `step` of a value the library holds as `object` is carried out: by the
-// library's own entry, but an end that does nothing, which is trivial.
+// library's own entry, but an end that does nothing, and every step of an
+// object copied as its bytes, which are trivial.
 auto StepOfLibraryObject(
     const support::RuntimeObject& object, support::ValueStep step) -> StepKind {
-  if (step == support::ValueStep::kEnd && !LibraryNeedsEnd(object)) {
+  if (support::IsTriviallyCopyable(object) ||
+      (step == support::ValueStep::kEnd && !LibraryNeedsEnd(object))) {
     return TrivialStep{};
   }
   return LibraryStep{.object = object};

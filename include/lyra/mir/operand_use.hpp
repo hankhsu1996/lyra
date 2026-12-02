@@ -152,11 +152,7 @@ void ForEachOperand(Data& data, const auto& reach) {
           },
           [&](AsConstAs<Data, TaggedUnionExpr>& e) { value(e.value); },
           [&](AsConstAs<Data, AwaitExpr>& e) { value(e.execution); },
-          [&](AsConstAs<Data, WaitExpr>& e) { value(e.park); },
-          [&](AsConstAs<Data, VectorGetExpr>& e) {
-            value(e.vector);
-            value(e.index);
-          }},
+          [&](AsConstAs<Data, WaitExpr>& e) { value(e.park); }},
       data);
 }
 

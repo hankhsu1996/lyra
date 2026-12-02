@@ -104,7 +104,7 @@ TEST(MirConstantValueTest, ATableIsWhatItHolds) {
       Type{PointerType{
           .pointee = record,
           .ownership = PointerOwnership::kBorrowed,
-          .mutability = Mutability::kReadOnly}});
+          .mutability = support::Mutability::kReadOnly}});
   const auto table_of = [&](std::uint32_t entries) {
     ArrayValue array;
     for (std::uint32_t i = 0; i < entries; ++i) {

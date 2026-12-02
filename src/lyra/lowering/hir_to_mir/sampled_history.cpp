@@ -29,7 +29,6 @@
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/support/callable_bounds.hpp"
-#include "lyra/support/library_decl.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -116,12 +115,10 @@ auto PriorTickRead(
   if (!back_or) return std::unexpected(std::move(back_or.error()));
   const mir::ExprId back =
       BuildToInt64Call(unit, block, block.Add(*std::move(back_or)));
-  const mir::TypeId value = unit.types.Get(block.Get(cell).type)
-                                .Get<mir::LibraryType>()
-                                .TypeArg(support::LibraryParam::kType);
+  const mir::TypeId value = unit.types.Get(block.Get(cell).type).ValueType();
   const mir::TypeId reference = unit.types.Intern(
       mir::Type{mir::ReferenceType{
-          .referent = value, .mutability = mir::Mutability::kReadOnly}});
+          .referent = value, .mutability = support::Mutability::kReadOnly}});
   return mir::MakeDerefExpr(
       block.Add(mir::MakeSampledHistoryAtCallExpr(cell, back, reference)),
       value);

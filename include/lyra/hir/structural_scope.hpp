@@ -394,8 +394,8 @@ struct InterfacePortDecl {
 };
 
 // How the child port is reached, by endpoint capability. A port whose member
-// has a cell of its own is realized as a reactive edge over it (a variable cell
-// written / read, a net cell driven / read), so it holds a value reference
+// has a cell of its own is realized as a reactive edge over it (an observable
+// cell written / read, a net cell driven / read), so it holds a value reference
 // (`cell`) whose target capability (net versus variable) the reference itself
 // carries. A port whose member owns no cell is bound to storage this scope
 // names, so it holds only the route to the child's reference member -- no

@@ -87,7 +87,7 @@ struct StepCall {
 // `*Index::index(&a, i)` and `*IndexMut::index_mut(&mut a, i)` are.
 struct ReferenceStep {
   StepCall call;
-  mir::Mutability mutability;
+  support::Mutability mutability;
 };
 
 // A member of an untagged union, which is no storage of its own but a view of
@@ -133,11 +133,11 @@ auto ElementStepTaken(
     case StepUse::kRead:
       return ReferenceStep{
           .call = StepCall{.entry = read, .arguments = {operand}},
-          .mutability = mir::Mutability::kReadOnly};
+          .mutability = support::Mutability::kReadOnly};
     case StepUse::kWrite:
       return ReferenceStep{
           .call = StepCall{.entry = write, .arguments = {operand}},
-          .mutability = mir::Mutability::kMutable};
+          .mutability = support::Mutability::kMutable};
     case StepUse::kDesignate:
       return StepCall{.entry = designate, .arguments = {operand}};
     case StepUse::kLend:
@@ -334,27 +334,6 @@ auto LentByAReference(const DescentStep& step) -> bool {
           [](const StepToQueueWindow&) { return false; },
           [](const StepToCharacter&) { return false; }},
       step.to);
-}
-
-// How many of `path`'s steps a write takes within itself: where the owner is
-// a capability wrapper, or a part a write already open designates, the write
-// designates each storage the steps to storage reach, each one place it can
-// land on, so it knows what forming each one did and keeps no more than the
-// part it lands on. Any step within the value that storage holds is taken on
-// what the write lands on, or on the last designation by an operation of the
-// value's own. A write onto anything else takes none within itself.
-auto StepsTakenWithinTheWrite(
-    const mir::CompilationUnit& unit, const mir::Block& block,
-    const AccessPath& path) -> std::size_t {
-  const auto* owner = std::get_if<mir::ExprId>(&path.owner);
-  if (owner == nullptr) {
-    return 0;
-  }
-  const mir::Type& owner_ty = unit.types.Get(block.exprs.Get(*owner).type);
-  if (!owner_ty.IsCapabilityWrapper() && !owner_ty.Is<mir::DesignationType>()) {
-    return 0;
-  }
-  return path.descent.ToStorage().size();
 }
 
 // The call `call` takes on `receiver`, answering `type`.
@@ -699,7 +678,7 @@ auto TakeStep(
 // actual (LRM 13.5.2). A producer hands this the driver in the cell's place;
 // arriving with the cell means it did not.
 void RefuseNetCell(const mir::Type& place_ty) {
-  if (place_ty.IsNet()) {
+  if (place_ty.Driving().has_value()) {
     throw InternalError(
         "access path: a net's cell takes no value a write may put there; the "
         "destination is one of its drivers");
@@ -715,7 +694,7 @@ auto StoredWrapper(
       Overloaded{
           [&](mir::ExprId place) -> std::optional<mir::ExprId> {
             const mir::Type& type = unit.types.Get(block.exprs.Get(place).type);
-            if (!type.IsCapabilityWrapper() || type.IsNet()) {
+            if (!type.Defines(support::BuiltinFn::kSet)) {
               return std::nullopt;
             }
             return place;
@@ -793,8 +772,7 @@ auto NamedAgain(
           [&](const mir::CompositeExpr&) { return computes(); },
           [&](const mir::TaggedUnionExpr&) { return computes(); },
           [&](const mir::AwaitExpr&) { return computes(); },
-          [&](const mir::WaitExpr&) { return computes(); },
-          [&](const mir::VectorGetExpr&) { return computes(); }},
+          [&](const mir::WaitExpr&) { return computes(); }},
       node.data);
   return to.Add(mir::Expr{.data = std::move(data), .type = node.type});
 }
@@ -881,12 +859,9 @@ auto OwnerValueType(
       Overloaded{
           [&](mir::ExprId place) {
             const mir::TypeId owner_type = block.exprs.Get(place).type;
-            const mir::Type& owner_ty = unit.types.Get(owner_type);
-            if (const auto* designated = owner_ty.As<mir::DesignationType>()) {
-              return designated->value;
-            }
-            return owner_ty.IsCapabilityWrapper() ? owner_ty.WrappedValueType()
-                                                  : owner_type;
+            return unit.types.Get(owner_type)
+                .FindValueType()
+                .value_or(owner_type);
           },
           [](const ObjectProperty& property) { return property.type; }},
       owner);
@@ -919,23 +894,28 @@ auto ReachedForWrite(
     const AccessPath& path, WriteEnd end, const Hold& hold) -> mir::ExprId {
   auto step = path.descent.begin();
   const auto from_place = [&](mir::ExprId owner) -> mir::ExprId {
-    const mir::Type& owner_ty = unit.types.Get(block.Get(owner).type);
-    const auto designated = [&](mir::TypeId part) {
-      return unit.types.Intern(mir::Type{mir::DesignationType{.value = part}});
-    };
+    const mir::TypeId owner_type = block.Get(owner).type;
+    const mir::Type& owner_ty = unit.types.Get(owner_type);
+    RefuseNetCell(owner_ty);
+    // What every part designated within the write is named with: what the
+    // write reports to.
+    mir::TypeId sink;
     mir::TypeId value;
     mir::ExprId designation;
-    if (const auto* within = owner_ty.As<mir::DesignationType>()) {
+    if (owner_ty.DereferenceReaches() ==
+        support::DereferenceReaches::kLanding) {
       // A part a write already open designates: the path goes on within that
       // write.
-      value = within->value;
+      sink = owner_ty.Get<mir::LibraryType>().TypeArg(
+          support::LibraryParam::kSink);
+      value = owner_ty.ValueType();
       designation = owner;
-    } else if (owner_ty.IsCapabilityWrapper()) {
-      RefuseNetCell(owner_ty);
+    } else if (owner_ty.Defines(support::BuiltinFn::kOpenForWrite)) {
       // The write is opened on the wrapper, the whole of what the wrapper
       // holds is designated within it, and the steps the write takes within
       // itself designate their parts there before it lands.
-      value = owner_ty.WrappedValueType();
+      sink = mir::WriteSinkOf(unit.types, owner_type);
+      value = owner_ty.ValueType();
       const mir::ExprId write = hold(block.Add(
           mir::Expr{
               .data =
@@ -945,8 +925,7 @@ auto ReachedForWrite(
                               .target = support::BuiltinFn::kOpenForWrite,
                               .receiver = owner},
                       .arguments = {}},
-              .type = unit.types.Intern(
-                  mir::Type{mir::OpenWriteType{.value = value}})}));
+              .type = mir::OpenWriteTo(unit.types, sink)}));
       designation = block.Add(
           mir::Expr{
               .data =
@@ -956,18 +935,23 @@ auto ReachedForWrite(
                               .target = support::BuiltinFn::kDesignateWhole,
                               .receiver = write},
                       .arguments = {}},
-              .type = designated(value)});
+              .type = mir::DesignationWithin(unit.types, sink, value)});
     } else {
       return owner;
     }
-    const auto within = path.descent.begin() +
-                        static_cast<std::ptrdiff_t>(
-                            StepsTakenWithinTheWrite(unit, block.Body(), path));
+    // The write designates each storage the steps to storage reach, each one
+    // place it can land on, so it knows what forming each one did and keeps no
+    // more than the part it lands on. Any step within the value that storage
+    // holds is taken on what the write lands on, or on the last designation
+    // by an operation of the value's own.
+    const auto within =
+        path.descent.begin() +
+        static_cast<std::ptrdiff_t>(path.descent.ToStorage().size());
     for (; step != within; ++step) {
       value = step->part_type;
       designation = TakeStep(
           unit, block, *step, StepUse::kDesignate, designation,
-          designated(value));
+          mir::DesignationWithin(unit.types, sink, value));
     }
     if (step == path.descent.end()) {
       switch (end) {
@@ -1020,14 +1004,22 @@ auto PlaceForRead(
       Overloaded{
           [&](mir::ExprId place) {
             const mir::Type& owner_ty = unit.types.Get(block.Get(place).type);
-            if (const auto* within = owner_ty.As<mir::DesignationType>()) {
-              return block.Add(mir::MakeDerefExpr(place, within->value));
-            }
-            if (!owner_ty.IsCapabilityWrapper()) {
+            const std::optional<support::DereferenceReaches> reaches =
+                owner_ty.DereferenceReaches();
+            if (!reaches.has_value()) {
               return place;
             }
-            return block.Add(block.WrapperContents(
-                unit.types, place, owner_ty.WrappedValueType()));
+            switch (*reaches) {
+              case support::DereferenceReaches::kLanding:
+                return block.Add(
+                    mir::MakeDerefExpr(place, owner_ty.ValueType()));
+              case support::DereferenceReaches::kStorage:
+                return block.Add(block.WrapperContents(
+                    unit.types, place, owner_ty.ValueType()));
+              case support::DereferenceReaches::kWrittenObject:
+                return place;
+            }
+            throw InternalError("access path: unknown dereference");
           },
           [&](const ObjectProperty& owner) {
             return block.Add(PropertyStorage(
@@ -1220,18 +1212,27 @@ auto ElementLeaseFor(const DescentStep& step, const mir::Type& container)
       step.to);
 }
 
-// The reference to `pointee` the leased reference `leased` carries.
+// The reference to `pointee` the leased reference `leased` carries, which may
+// write it where `mutability` says.
 auto CarriedReference(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId leased,
-    mir::TypeId pointee) -> mir::ExprId {
+    mir::TypeId pointee, support::Mutability mutability) -> mir::ExprId {
   return block.Add(
       mir::MakeBuiltinCall(
           unit, block.Body(), support::BuiltinFn::kLeasedReference, leased,
           std::nullopt, {pointee}, {},
-          unit.types.Intern(
-              mir::Type{mir::VariableRefType{
-                  .pointee = pointee,
-                  .mutability = mir::Mutability::kMutable}})));
+          mir::VariableReferenceTo(
+              unit.types, support::LibraryDecl::kVariableReference, pointee,
+              mutability)));
+}
+
+// Whether `reference`, a reference to storage, may write what it reaches.
+auto MutabilityOf(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId reference)
+    -> support::Mutability {
+  return unit.types.Get(block.Get(reference).type)
+      .Get<mir::LibraryType>()
+      .MutabilityArg();
 }
 
 }  // namespace
@@ -1241,10 +1242,9 @@ auto LentStep(
     const DescentStep& step, mir::ExprId reference) -> mir::ExprId {
   return TakeStep(
       unit, block, step, StepUse::kLend, reference,
-      unit.types.Intern(
-          mir::Type{mir::VariableRefType{
-              .pointee = step.part_type,
-              .mutability = mir::Mutability::kMutable}}));
+      mir::VariableReferenceTo(
+          unit.types, support::LibraryDecl::kVariableReference, step.part_type,
+          MutabilityOf(unit, block, reference)));
 }
 
 auto PathReference(
@@ -1272,6 +1272,8 @@ auto PathBoundReference(
   mir::ExprId reference = std::visit(
       Overloaded{
           [&](mir::ExprId) { return owned; },
+          // A handle grants every property of the object it reaches to be
+          // written (LRM 8.4), so a reference to one may write it.
           [&](const ObjectProperty& property) {
             return CarriedReference(
                 unit, block,
@@ -1279,14 +1281,12 @@ auto PathBoundReference(
                     mir::MakeBuiltinCall(
                         unit, block.Body(), support::BuiltinFn::kLeaseObject,
                         std::nullopt, {owned}, leased))),
-                property.type);
+                property.type, support::Mutability::kMutable);
           }},
       path.owner);
   for (const DescentStep& step : path.descent.ToStorage()) {
     const mir::Type& container =
-        unit.types.Get(unit.types.Get(block.Get(reference).type)
-                           .Get<mir::VariableRefType>()
-                           .pointee);
+        unit.types.Get(unit.types.Get(block.Get(reference).type).ValueType());
     if (const std::optional<ElementLease> lease =
             ElementLeaseFor(step, container)) {
       reference = CarriedReference(
@@ -1295,7 +1295,7 @@ auto PathBoundReference(
               mir::MakeBuiltinCall(
                   unit, block.Body(), lease->entry, reference,
                   {lease->coordinate}, leased))),
-          step.part_type);
+          step.part_type, MutabilityOf(unit, block, reference));
     } else {
       reference = LentStep(unit, block, step, reference);
     }
@@ -1437,7 +1437,8 @@ auto SettledPlace(
             // is settled and the wrapper stays where it is; a pointer or a
             // handle is a value, and holding it in a local names the same
             // object.
-            if (unit.types.Get(reached_through).IsCapabilityWrapper()) {
+            if (unit.types.Get(reached_through).DereferenceReaches() ==
+                support::DereferenceReaches::kStorage) {
               return block.Add(
                   mir::MakeDerefExpr(
                       SettledPlace(unit, frame, deref.pointer), node.type));
@@ -1481,8 +1482,7 @@ auto SettledPlace(
           [&](const mir::CompositeExpr&) { return computed(); },
           [&](const mir::TaggedUnionExpr&) { return computed(); },
           [&](const mir::AwaitExpr&) { return computed(); },
-          [&](const mir::WaitExpr&) { return computed(); },
-          [&](const mir::VectorGetExpr&) { return computed(); }},
+          [&](const mir::WaitExpr&) { return computed(); }},
       node.data);
 }
 
@@ -1621,7 +1621,8 @@ auto ReadModifyWrite(
   // backend may judge at its end whether the write landed, so it outlives the
   // store through it; a place by whatever reaching it computed.
   const mir::ExprId held =
-      unit.types.Get(block.Get(reached).type).Is<mir::DesignationType>()
+      unit.types.Get(block.Get(reached).type).DereferenceReaches() ==
+              support::DereferenceReaches::kLanding
           ? MaterializedTemporary(frame, reached)
           : SettledPlace(unit, frame, reached);
   // Nothing of the design runs within the access, so what the part holds is
@@ -1895,7 +1896,8 @@ auto WindowWriteExpr(
   arguments.push_back(mir::Borrow(unit, block, value));
   const mir::TypeId changed = mir::ChangedRangeType(unit.types);
   const mir::TypeId reached = block.Get(written).type;
-  if (unit.types.Get(reached).Is<mir::DesignationType>()) {
+  if (unit.types.Get(reached).DereferenceReaches() ==
+      support::DereferenceReaches::kLanding) {
     return mir::MakeBuiltinCall(
         unit, block.Body(), support::BuiltinFn::kAssignDesignatedRun, written,
         std::nullopt, {block.Get(value).type}, std::move(arguments), changed);
@@ -1906,7 +1908,7 @@ auto WindowWriteExpr(
           .type = unit.types.Intern(
               mir::Type{mir::ReferenceType{
                   .referent = reached,
-                  .mutability = mir::Mutability::kMutable}})});
+                  .mutability = support::Mutability::kMutable}})});
   return mir::Expr{
       .data =
           mir::CallExpr{

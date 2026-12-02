@@ -52,8 +52,8 @@ namespace lyra::lowering::hir_to_mir {
 
 // Builds the construction call for a sequence: the values it holds, in order.
 // A sequence is built from its values alone and repeats nothing, so the element
-// list is the constructor's one argument, and a sequence holding nothing is
-// that list with no elements rather than a second form of the call.
+// list is the constructor's one argument. A sequence composed one element at
+// a time starts from its type's default instead.
 [[nodiscard]] auto BuildSequenceConstructionCall(
     const mir::CompilationUnit& unit, mir::Builder block,
     mir::TypeId sequence_type, std::vector<mir::ExprId> elements) -> mir::Expr;

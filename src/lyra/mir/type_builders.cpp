@@ -4,7 +4,6 @@
 #include <cstdint>
 #include <optional>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
@@ -12,6 +11,7 @@
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/integral_fwd.hpp"
@@ -116,8 +116,69 @@ auto WithElementType(const TypePool& types, TypeId container, TypeId element)
   return types.Intern(Type{std::move(rewritten)});
 }
 
+auto SequenceOf(const TypePool& types, TypeId element, std::size_t dimensions)
+    -> TypeId {
+  for (std::size_t i = 0; i < dimensions; ++i) {
+    element = types.Intern(
+        Type{LibraryType{
+            .decl = support::LibraryDecl::kSequence, .args = {element}}});
+  }
+  return element;
+}
+
+auto SequenceElementType(const TypePool& types, TypeId sequence) -> TypeId {
+  const auto* library = types.Get(sequence).As<LibraryType>();
+  if (library == nullptr || library->decl != support::LibraryDecl::kSequence) {
+    throw InternalError(
+        "mir: what a sequence holds is asked of what is no sequence -- please "
+        "report this as a bug");
+  }
+  return library->TypeArg(support::LibraryParam::kType);
+}
+
 auto LibraryTypeOf(const TypePool& types, support::LibraryDecl decl) -> TypeId {
   return types.Intern(Type{LibraryType{.decl = decl, .args = {}}});
+}
+
+auto LibraryTypeOf(
+    const TypePool& types, support::LibraryDecl decl, TypeId value) -> TypeId {
+  return types.Intern(Type{LibraryType{.decl = decl, .args = {value}}});
+}
+
+auto VariableReferenceTo(
+    const TypePool& types, support::LibraryDecl decl, TypeId value,
+    support::Mutability mutability) -> TypeId {
+  return types.Intern(
+      Type{LibraryType{.decl = decl, .args = {value, mutability}}});
+}
+
+auto WriteSinkOf(const TypePool& types, TypeId storage) -> TypeId {
+  const Type& standing = types.Get(storage);
+  if (!standing.Defines(support::BuiltinFn::kOpenForWrite)) {
+    throw InternalError(
+        "mir: what a write reports to is asked of what no write is opened on "
+        "-- please report this as a bug");
+  }
+  if (support::IsStorageOverValues(standing.Get<LibraryType>().decl) ||
+      standing.Borrows()) {
+    return VariableReferenceTo(
+        types, support::LibraryDecl::kVariableReference, standing.ValueType(),
+        support::Mutability::kMutable);
+  }
+  return storage;
+}
+
+auto OpenWriteTo(const TypePool& types, TypeId sink) -> TypeId {
+  return types.Intern(
+      Type{LibraryType{
+          .decl = support::LibraryDecl::kOpenWrite, .args = {sink}}});
+}
+
+auto DesignationWithin(const TypePool& types, TypeId sink, TypeId part)
+    -> TypeId {
+  return types.Intern(
+      Type{LibraryType{
+          .decl = support::LibraryDecl::kDesignation, .args = {sink, part}}});
 }
 
 auto ErasedFunction(const TypePool& types) -> TypeId {
@@ -142,7 +203,8 @@ auto ErasedPointer(const TypePool& types) -> TypeId {
 }
 
 auto BorrowedPointerTo(
-    const TypePool& types, TypeId pointee, Mutability mutability) -> TypeId {
+    const TypePool& types, TypeId pointee, support::Mutability mutability)
+    -> TypeId {
   return types.Intern(
       Type{PointerType{
           .pointee = pointee,
@@ -175,7 +237,7 @@ auto ClassDefinitionPointer(const TypePool& types) -> TypeId {
           .pointee =
               LibraryTypeOf(types, support::LibraryDecl::kObjectDefinition),
           .ownership = PointerOwnership::kBorrowed,
-          .mutability = Mutability::kReadOnly}});
+          .mutability = support::Mutability::kReadOnly}});
 }
 
 auto FunctionTypeOf(const TypePool& types, const CallableCode& code) -> TypeId {
@@ -209,14 +271,14 @@ auto ConstructionTablePointer(const TypePool& types) -> TypeId {
           .pointee =
               LibraryTypeOf(types, support::LibraryDecl::kConstructionTable),
           .ownership = PointerOwnership::kBorrowed,
-          .mutability = Mutability::kReadOnly}});
+          .mutability = support::Mutability::kReadOnly}});
 }
 
 auto ObservableCellOf(const TypePool& types, TypeId value_type) -> TypeId {
   if (!IsDataType(types, value_type)) {
     return value_type;
   }
-  return types.Intern(Type{ObservableType{.value = value_type}});
+  return LibraryTypeOf(types, support::LibraryDecl::kCell, value_type);
 }
 
 }  // namespace lyra::mir

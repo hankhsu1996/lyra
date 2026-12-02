@@ -69,7 +69,8 @@ auto AnswersMutableReferenceIntoReceiver(const CallExpr& call) -> bool {
 auto BindsReference(const TypePool& types, const CallExpr& call, TypeId type)
     -> bool {
   return std::holds_alternative<Construct>(call.callee) &&
-         !call.arguments.empty() && types.Get(type).Is<VariableRefType>();
+         !call.arguments.empty() &&
+         types.Get(type).IsDeclaredBy(support::LibraryDecl::kVariableReference);
 }
 
 namespace {
@@ -124,16 +125,16 @@ auto KindDesignated(
   if (!within.has_value()) {
     return PlaceKind::kOrdinary;
   }
-  const auto* designated =
-      unit.types.Get(block.exprs.Get(*within).type).As<DesignationType>();
-  if (designated == nullptr) {
+  const Type& designated = unit.types.Get(block.exprs.Get(*within).type);
+  if (designated.DereferenceReaches() !=
+      support::DereferenceReaches::kLanding) {
     throw InternalError(
         "mir: a step within a write is taken on no designation -- please "
         "report this as a bug");
   }
   return Wider(
       KindDesignated(unit, block, *within),
-      KindOfAPart(unit, designated->value));
+      KindOfAPart(unit, designated.ValueType()));
 }
 
 // What `deref` opens part of: the receiver of the call it dereferences, where
@@ -195,7 +196,7 @@ auto KindOfPlace(const CompilationUnit& unit, const Block& block, ExprId place)
   if (const auto* deref = std::get_if<DerefExpr>(&data)) {
     const mir::Type& pointer =
         unit.types.Get(block.exprs.Get(deref->pointer).type);
-    if (pointer.Is<DesignationType>()) {
+    if (pointer.DereferenceReaches() == support::DereferenceReaches::kLanding) {
       return KindDesignated(unit, block, deref->pointer);
     }
     const std::optional<ExprId> whole = WholeAnsweredInto(block, *deref);
@@ -220,7 +221,7 @@ auto Borrow(const CompilationUnit& unit, Builder block, ExprId operand)
           .type = unit.types.Intern(
               Type{ReferenceType{
                   .referent = block.Get(object).type,
-                  .mutability = Mutability::kReadOnly}})});
+                  .mutability = support::Mutability::kReadOnly}})});
 }
 
 auto BaseOfPlace(const TypePool& types, const Block& block, ExprId place)

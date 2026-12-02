@@ -14,10 +14,9 @@ auto MemberStorageName(const DeclaredMemberStorage& storage)
   using Name = std::string_view;
   return std::visit(
       Overloaded{
-          [](const ObservableCellMember&) -> Name { return "cell"; },
-          [](const ResolvedNetMember&) -> Name { return "resolved_net"; },
-          [](const UnresolvedNetMember&) -> Name { return "unresolved_net"; },
-          [](const SampledHistoryMember&) -> Name { return "sampled_history"; },
+          [](const LibraryStorageMember& m) -> Name {
+            return OwnObjectEntries(m.decl);
+          },
           [](const ValueCellMember&) -> Name { return "value_cell"; },
           [](const InlineValueMember&) -> Name { return "inline_value"; },
           [](const InlineBytesMember&) -> Name { return "inline_bytes"; },

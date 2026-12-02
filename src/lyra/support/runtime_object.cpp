@@ -36,21 +36,20 @@ auto LibraryObjectName(LibraryObject object) -> std::string_view {
       return "execution";
     case LibraryObject::kSharedPointer:
       return "shared_pointer";
-    case LibraryObject::kOpenWrite:
-      return "open_write";
-    case LibraryObject::kDesignation:
-      return "designation";
-    case LibraryObject::kObjectWrite:
-      return "object_write";
-    case LibraryObject::kReference:
-      return "reference";
-    case LibraryObject::kAnyReference:
-      return "any_reference";
   }
   throw InternalError("runtime object: unknown library object");
 }
 
 }  // namespace
+
+auto IsTriviallyCopyable(const RuntimeObject& object) -> bool {
+  const auto* decl = std::get_if<LibraryDecl>(&object);
+  if (decl == nullptr) {
+    return false;
+  }
+  const auto* own = std::get_if<OwnObject>(&DeclarationOf(*decl).holding);
+  return own != nullptr && own->trivially_copyable;
+}
 
 auto RuntimeObjectName(const RuntimeObject& object) -> std::string_view {
   using Name = std::string_view;

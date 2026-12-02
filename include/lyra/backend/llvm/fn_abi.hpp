@@ -217,21 +217,14 @@ auto ArrangeLibraryStep(
 auto ValuesHeldByMember(const lir::CompilationUnit& unit, lir::TypeId type)
     -> std::optional<lir::TypeId>;
 
-// Which capability wrapper a type is, and the value that wrapper represents;
-// nothing for a type that represents no storage. Classifying a wrapper in one
-// place is what keeps an access reached through a place and an operation
-// reached through an operand from disagreeing about what a wrapper is.
+// The declaration of the capability wrapper a type is, and the value that
+// wrapper represents; nothing for a type that represents no storage. A wrapper
+// is what reading or replacing what storage holds goes through, which its
+// declaration lists among its accesses. Classifying a wrapper in one place is
+// what keeps an access reached through a place and an operation reached
+// through an operand from disagreeing about what a wrapper is.
 auto WrapperOf(const lir::Type& type)
-    -> std::optional<std::pair<WrapperKind, lir::TypeId>>;
-
-// The values a storage holds, where they are all of one representation;
-// nothing for a type that is not such storage. A capability wrapper holds the
-// value it represents, a history holds what each tick of one clocking event
-// settled for one expression, and a place designated within a write reaches
-// the value it designates -- one representation each way, which is what lets
-// an entry reaching the storage be named once per representation rather than
-// per call.
-auto ValuesHeldBy(const lir::Type& type) -> std::optional<lir::TypeId>;
+    -> std::optional<std::pair<support::LibraryDecl, lir::TypeId>>;
 
 // The value domain a value of `type` is realized in, which names the entries
 // acting on it; a type realized in no domain is one this backend does not

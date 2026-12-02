@@ -63,8 +63,41 @@ auto AssociativeArrayOf(const TypePool& types, TypeId index, TypeId element)
 auto WithElementType(const TypePool& types, TypeId container, TypeId element)
     -> TypeId;
 
-// The type the library declares by `decl`, which takes no arguments.
+// What a declaration standing for several objects covers with `dimensions` of
+// its dimensions open (LRM 23.3.2): `element` held in a sequence once per open
+// dimension, a multidimensional declaration being a sequence of sequences, and
+// `element` itself where none is open; and the one type `sequence` holds.
+auto SequenceOf(const TypePool& types, TypeId element, std::size_t dimensions)
+    -> TypeId;
+auto SequenceElementType(const TypePool& types, TypeId sequence) -> TypeId;
+
+// The type the library declares by `decl`, one taking no arguments, and one
+// taking only `value` -- what stands for storage holding it, keeps its samples
+// or writes the properties of an object of that class, as a variable's cell, a
+// net of either kind, the driver of each, a history of samples and a write
+// into an object do (LRM 6.5, 6.6, 6.6.7, 16.9.3, 8.4).
 auto LibraryTypeOf(const TypePool& types, support::LibraryDecl decl) -> TypeId;
+auto LibraryTypeOf(
+    const TypePool& types, support::LibraryDecl decl, TypeId value) -> TypeId;
+
+// A reference the library declares by `decl` to storage holding `value`, bound
+// as it is created or held as a member and bound after, which may be written
+// through where `mutability` says (LRM 13.5.2, 23.3.3).
+auto VariableReferenceTo(
+    const TypePool& types, support::LibraryDecl decl, TypeId value,
+    support::Mutability mutability) -> TypeId;
+
+// What a write opened on `storage` reports to (LRM 11.5.1): storage an owner
+// keeps over values, and a reference to such storage however it is held, is
+// written through a reference that may write it; the one driver of a net
+// through that driver itself.
+auto WriteSinkOf(const TypePool& types, TypeId storage) -> TypeId;
+
+// A write in progress reporting to `sink`, and a place designated within one,
+// holding a value of `part`.
+auto OpenWriteTo(const TypePool& types, TypeId sink) -> TypeId;
+auto DesignationWithin(const TypePool& types, TypeId sink, TypeId part)
+    -> TypeId;
 
 // A code address with its prototype erased: no parameters and no result, which
 // names an address and says nothing about calling it. This is the type a table
@@ -88,7 +121,8 @@ auto ErasedPointer(const TypePool& types) -> TypeId;
 // An address of `pointee` owning nothing, through which it is read, or also
 // written where `mutability` says, as Rust's `&T` and `&mut T` are.
 auto BorrowedPointerTo(
-    const TypePool& types, TypeId pointee, Mutability mutability) -> TypeId;
+    const TypePool& types, TypeId pointee, support::Mutability mutability)
+    -> TypeId;
 
 // A box of `value`: a pointer uniquely owning storage of dynamic duration
 // holding one, as Rust's `Box` is.

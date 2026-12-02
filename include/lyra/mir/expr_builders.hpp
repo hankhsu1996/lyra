@@ -145,7 +145,7 @@ template <typename Into>
                  Type{PointerType{
                      .pointee = type,
                      .ownership = PointerOwnership::kBorrowed,
-                     .mutability = Mutability::kReadOnly}})));
+                     .mutability = support::Mutability::kReadOnly}})));
 }
 
 // The unit's constant for `position`, as the value of the library's location

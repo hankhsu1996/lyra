@@ -64,7 +64,7 @@ void WriteLibraryClass(
 // read-only and nothing otherwise. It is written after the type, so it
 // qualifies that type whatever the type is, a pointer included.
 struct CppConstQualifier {
-  mir::Mutability of;
+  support::Mutability of;
 };
 
 void WriteOne(TargetText& out, const CppConstQualifier& qualifier);
@@ -410,7 +410,7 @@ void WriteArrowAccess(
 // cannot be, so it is a static function taking the box as its first
 // parameter. Any other type holds no object and is refused.
 struct ReceiverFromThis {
-  mir::Mutability object;
+  support::Mutability object;
   std::string_view bound_from;
 };
 

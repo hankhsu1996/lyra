@@ -122,10 +122,10 @@ class Builder {
       -> Expr {
     return MakeDerefExpr(
         Add(MakeCellGetCallExpr(
-            wrapper,
-            types.Intern(
-                Type{ReferenceType{
-                    .referent = value, .mutability = Mutability::kReadOnly}}))),
+            wrapper, types.Intern(
+                         Type{ReferenceType{
+                             .referent = value,
+                             .mutability = support::Mutability::kReadOnly}}))),
         value);
   }
 
@@ -136,10 +136,10 @@ class Builder {
       const TypePool& types, ExprId wrapper, TypeId value) -> Expr {
     return MakeDerefExpr(
         Add(MakeCellSampledGetCallExpr(
-            wrapper,
-            types.Intern(
-                Type{ReferenceType{
-                    .referent = value, .mutability = Mutability::kReadOnly}}))),
+            wrapper, types.Intern(
+                         Type{ReferenceType{
+                             .referent = value,
+                             .mutability = support::Mutability::kReadOnly}}))),
         value);
   }
 

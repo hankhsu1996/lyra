@@ -1018,7 +1018,7 @@ auto BuildAttemptClosure(
       mir::Type{mir::PointerType{
           .pointee = attempt_type,
           .ownership = mir::PointerOwnership::kBorrowed,
-          .mutability = mir::Mutability::kMutable}});
+          .mutability = support::Mutability::kMutable}});
 
   ClosureBuilder closure(unit, frame, support::ClosureKind::kFn);
   const mir::LocalId event = closure.AddParam(word_type);

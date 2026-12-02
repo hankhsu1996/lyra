@@ -155,12 +155,6 @@ auto LaidOut(const CompilationUnit& unit, TypeId type, const auto& part)
             }
             return value::ProductLayoutOf(parts).whole;
           },
-          [](const ErasedValueType&) -> support::Layout {
-            throw InternalError(
-                "mir: a value of a type known only where the program runs is "
-                "laid out only behind a reference -- please report this as a "
-                "bug");
-          },
           [](const ManagedRefType&) {
             return StatedLayoutOf(support::ValueDomain::kManagedRef);
           },
@@ -205,38 +199,9 @@ auto LaidOut(const CompilationUnit& unit, TypeId type, const auto& part)
             throw InternalError("mir: unknown pointer ownership");
           },
           [&](const ReferenceType& t) { return handle(t); },
-          // A variable's reference is the library's object naming where its
-          // referent lies and whatever is told of a write through it.
-          [&](const VariableRefType& t) {
-            return StatedLayoutOf(
-                unit.types.Get(t.pointee).Is<ErasedValueType>()
-                    ? support::LibraryObject::kAnyReference
-                    : support::LibraryObject::kReference);
-          },
-          [](const ReferenceWrapperType&) {
-            return StatedLayoutOf(support::LibraryObject::kReference);
-          },
-          [&](const VectorType& t) { return handle(t); },
           [&](const CoroutineType& t) { return handle(t); },
-          [&](const DriverType& t) { return handle(t); },
           [&](const ObjectType& t) { return handle(t); },
-          [](const LibraryType& t) { return LayoutOfLibraryType(t.decl); },
-          [&](const ObservableType& t) { return handle(t); },
-          [&](const ResolvedType& t) { return handle(t); },
-          [&](const UnresolvedType& t) { return handle(t); },
-          // A write in progress and a place designated within one are the
-          // library's objects the writer holds for as long as the write lasts.
-          [](const OpenWriteType&) {
-            return StatedLayoutOf(support::LibraryObject::kOpenWrite);
-          },
-          [](const DesignationType&) {
-            return StatedLayoutOf(support::LibraryObject::kDesignation);
-          },
-          // A write into an object's properties is the library's object the
-          // writer holds while it writes there.
-          [](const ObjectWriteType&) {
-            return StatedLayoutOf(support::LibraryObject::kObjectWrite);
-          }});
+          [](const LibraryType& t) { return LayoutOfLibraryType(t.decl); }});
 }
 
 // Calls `discard` with each expression `data` evaluates and discards the value
@@ -289,10 +254,10 @@ auto FrameBytesOf(const CompilationUnit& unit, TypeId type) -> std::size_t {
   const Type& held = unit.types.Get(type);
   // A variable's cell keeps its value inline where the one rule every holder
   // reads lays it there, which is what holding the cell apart spares the frame.
-  if (const auto* cell = held.As<ObservableType>()) {
-    return value::LiesInline(LayoutOf(unit, cell->value))
-               ? FrameBytesOf(unit, cell->value)
-               : 0;
+  if (held.IsDeclaredBy(support::LibraryDecl::kCell)) {
+    const TypeId value = held.ValueType();
+    return value::LiesInline(LayoutOf(unit, value)) ? FrameBytesOf(unit, value)
+                                                    : 0;
   }
   if (!held.IsIntegral() && !held.IsAggregateOrLibraryValue()) {
     return 0;

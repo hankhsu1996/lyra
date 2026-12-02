@@ -116,8 +116,6 @@ below LIR, at LIR-to-LLVM.
 - Where a callable's answer goes: its return place, storage of the answer's type that every way out
   makes the answer in before returning, as Rust's MIR writes `_0`, whose value the caller then owns.
   Whether that storage is the caller's or the frame's is the target's convention for answering.
-- Which element of a sequence of handles is taken out of it by value, at the position the program
-  computes. A part of any other value is reached as a step of the place the value is held in.
 - Logical storage topology: which local, member, element, or referent a place names, and the logical
   identity of every class member and callable a node refers to. A member step names the class that
   declares the member and the slot that class gave it; the type the place arrived at is checked
@@ -497,34 +495,33 @@ relocation of the union, as a product's parts are each made where they lie -- a 
 member first, zeroing the storage and writing the tag -- rustc's `SetDiscriminant`, which its clone
 of a coroutine states ahead of the fields it clones -- and the member is then made through a
 component step. A value that lies in no storage is held in a local before a part of it is reached,
-so no layer extracts a part of a value or rebuilds a value around one; the one element taken by
-value is an element of a sequence of handles. Bits of a packed value are not parts of that kind
-either: the integral's own operations read them out of a value and write them into one. Bits of a
-packed value lying at a place are written where they lie, by a store to a place ending in a slice
-step for each part the bits are reached through, outermost first, each saying where the part starts
-within the one before it and the type that fixes how many bits it has; the value stored is the bits.
-Bits lie at no address of their own, so a load and a store name such a place and no address-of does.
-A part reaches nothing outside the part it is taken in, and a start that names no position writes
-nothing; both are outcomes of the insertion the store is realized by, never control flow or a test
-stated here. A step's direction is the access's: reading a missing element reads the default, and
-writing one allocates or discards it by the container's own rule, which whatever realizes the step
-applies -- arithmetic within a fixed-size array's layout, or, for a dynamic array, a queue or an
-associative array, the body the unit states for the container's type, which the library's steps
-within a write reach through the type's record. A write in progress is not a place but a value: the
-write itself, which the writer owns and ends and which names no place, and each place designated
-within it -- the whole of what it was opened on, and each part reached from there -- which borrows
-the write. Each step MIR takes within a write is one call on a designation answering with the next,
-and what the step does to the write -- an element step tells it what forming the element did -- is
-the library's, as it is in the C++ rendering of the same MIR. Where the write lands is a call on a
-designation, stated before anything is written there, that answers with the part's address; the part
-is then storage like any other. A run of elements written within a write is a call on the
-container's designation. Bits written within one are a store through the dereference of the
-designation of the value they lie in, naming the same parts and bits a store at a place names; the
-write keeps what those bits held and hears which of them moved. That is how the variable learns
-whether the write changed it (LRM 4.3). Which library entry realizes a step, and whether it is an
-instruction or a call at all, is a realization question answered below LIR; it never decides which
-node the step is expressed as. A mutating method on a receiver -- a container's `delete`, a queue's
-`push` -- changes the storage the receiver names in place.
+so no layer extracts a part of a value or rebuilds a value around one. Bits of a packed value are
+not parts of that kind either: the integral's own operations read them out of a value and write them
+into one. Bits of a packed value lying at a place are written where they lie, by a store to a place
+ending in a slice step for each part the bits are reached through, outermost first, each saying
+where the part starts within the one before it and the type that fixes how many bits it has; the
+value stored is the bits. Bits lie at no address of their own, so a load and a store name such a
+place and no address-of does. A part reaches nothing outside the part it is taken in, and a start
+that names no position writes nothing; both are outcomes of the insertion the store is realized by,
+never control flow or a test stated here. A step's direction is the access's: reading a missing
+element reads the default, and writing one allocates or discards it by the container's own rule,
+which whatever realizes the step applies -- arithmetic within a fixed-size array's layout, or, for a
+dynamic array, a queue or an associative array, the body the unit states for the container's type,
+which the library's steps within a write reach through the type's record. A write in progress is not
+a place but a value: the write itself, which the writer owns and ends and which names no place, and
+each place designated within it -- the whole of what it was opened on, and each part reached from
+there -- which borrows the write. Each step MIR takes within a write is one call on a designation
+answering with the next, and what the step does to the write -- an element step tells it what
+forming the element did -- is the library's, as it is in the C++ rendering of the same MIR. Where
+the write lands is a call on a designation, stated before anything is written there, that answers
+with the part's address; the part is then storage like any other. A run of elements written within a
+write is a call on the container's designation. Bits written within one are a store through the
+dereference of the designation of the value they lie in, naming the same parts and bits a store at a
+place names; the write keeps what those bits held and hears which of them moved. That is how the
+variable learns whether the write changed it (LRM 4.3). Which library entry realizes a step, and
+whether it is an instruction or a call at all, is a realization question answered below LIR; it
+never decides which node the step is expressed as. A mutating method on a receiver -- a container's
+`delete`, a queue's `push` -- changes the storage the receiver names in place.
 
 ### How a value lies below LIR
 

@@ -65,42 +65,18 @@ auto BuiltArrayTypeArgs(const lir::TypePool& types, lir::TypeId built)
 }  // namespace
 
 auto WrapperOf(const lir::Type& type)
-    -> std::optional<std::pair<WrapperKind, lir::TypeId>> {
-  if (const auto* observable = type.As<lir::ObservableType>()) {
-    return std::pair{WrapperKind::kCell, observable->value};
+    -> std::optional<std::pair<support::LibraryDecl, lir::TypeId>> {
+  // A reference is a wrapper rather than a way of reaching one: its storage
+  // may be subscribable or not, and only the operation performed through it
+  // can tell which (LRM 13.5.2), so it is classified where it stands, before
+  // anything strips it to look at what it points at.
+  const auto* library = type.As<lir::LibraryType>();
+  if (library == nullptr || !(library->Defines(support::BuiltinFn::kGet) ||
+                              library->Defines(support::BuiltinFn::kSet))) {
+    return std::nullopt;
   }
-  if (const auto* net = type.As<lir::ResolvedType>()) {
-    return std::pair{WrapperKind::kResolvedNet, net->value};
-  }
-  if (const auto* net = type.As<lir::UnresolvedType>()) {
-    return std::pair{WrapperKind::kUnresolvedNet, net->value};
-  }
-  if (const auto* driver = type.As<lir::DriverType>()) {
-    return std::pair{WrapperKind::kDriver, driver->value};
-  }
-  // A reference is a wrapper rather than a way of reaching one: it is an
-  // address whose storage may be subscribable or not, and only the operation
-  // performed through it can tell which (LRM 13.5.2). So it is classified
-  // where it stands, before anything strips it to look at what it points at.
-  if (const auto* reference = type.As<lir::VariableRefType>()) {
-    return std::pair{WrapperKind::kRef, reference->pointee};
-  }
-  return std::nullopt;
-}
-
-auto ValuesHeldBy(const lir::Type& type) -> std::optional<lir::TypeId> {
-  if (const std::optional<std::pair<WrapperKind, lir::TypeId>> wrapper =
-          WrapperOf(type)) {
-    return wrapper->second;
-  }
-  // A type the library declares holds the values its declaration says.
-  if (const auto* library = type.As<lir::LibraryType>()) {
-    return library->FindValuesHeld();
-  }
-  if (const auto* designation = type.As<lir::DesignationType>()) {
-    return designation->value;
-  }
-  return std::nullopt;
+  return std::pair{
+      library->decl, library->TypeArg(support::LibraryParam::kValue)};
 }
 
 void RequireReadAs(
@@ -447,7 +423,7 @@ auto ValuesHeldByMember(const lir::CompilationUnit& unit, lir::TypeId type)
   if (unit.types.Get(type).IsHeldInStorage()) {
     return type;
   }
-  return ValuesHeldBy(unit.types.Get(type));
+  return unit.types.Get(type).FindValueType();
 }
 
 auto ArrangeMemberBuild(

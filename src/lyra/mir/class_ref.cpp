@@ -35,8 +35,9 @@ auto ObjectReachedThrough(const TypePool& types, TypeId reaches) -> TypeId {
   if (const auto* pointer = type.As<PointerType>()) {
     return pointer->pointee;
   }
-  if (const auto* write = type.As<ObjectWriteType>()) {
-    return write->object;
+  if (type.DereferenceReaches() ==
+      support::DereferenceReaches::kWrittenObject) {
+    return type.ValueType();
   }
   throw InternalError(
       "mir: an object is reached through a class handle, a reference or a "
@@ -68,7 +69,6 @@ auto ClassOfObject(const TypePool& types, TypeId object) -> ClassId {
           [&](const IntegralType&) { return not_an_object(); },
           [&](const EnumType&) { return not_an_object(); },
           [&](const UnpackedArrayType&) { return not_an_object(); },
-          [&](const ErasedValueType&) { return not_an_object(); },
           [&](const MachineCStringType&) { return not_an_object(); },
           [&](const MachineBoolType&) { return not_an_object(); },
           [&](const MachineIntType&) { return not_an_object(); },
@@ -79,21 +79,11 @@ auto ClassOfObject(const TypePool& types, TypeId object) -> ClassId {
           [&](const RealType&) { return not_an_object(); },
           [&](const VoidType&) { return not_an_object(); },
           [&](const CoroutineType&) { return not_an_object(); },
-          [&](const VariableRefType&) { return not_an_object(); },
-          [&](const ReferenceWrapperType&) { return not_an_object(); },
           [&](const PointerType&) { return not_an_object(); },
           [&](const ReferenceType&) { return not_an_object(); },
           [&](const ManagedRefType&) { return not_an_object(); },
           [&](const UnmanagedRefType&) { return not_an_object(); },
-          [&](const VectorType&) { return not_an_object(); },
           [&](const TupleType&) { return not_an_object(); },
-          [&](const ObservableType&) { return not_an_object(); },
-          [&](const ResolvedType&) { return not_an_object(); },
-          [&](const UnresolvedType&) { return not_an_object(); },
-          [&](const DriverType&) { return not_an_object(); },
-          [&](const OpenWriteType&) { return not_an_object(); },
-          [&](const DesignationType&) { return not_an_object(); },
-          [&](const ObjectWriteType&) { return not_an_object(); },
           [&](const RecordType&) { return not_an_object(); },
           [&](const ClosureType&) { return not_an_object(); },
           [&](const ErasedCallableType&) { return not_an_object(); }});

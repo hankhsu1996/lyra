@@ -264,7 +264,6 @@ void SpellType(const CompilationUnit& unit, TypeId type, std::string& out) {
             number(t.size);
             of(t.element_type);
           },
-          [&](const AnyReferenceType&) { kind('R'); },
           [&](const MachineCStringType&) { kind('c'); },
           [&](const MachineBoolType&) { kind('b'); },
           [&](const MachineIntType& t) {
@@ -317,7 +316,7 @@ void SpellType(const CompilationUnit& unit, TypeId type, std::string& out) {
           },
           // A type the library declares is its declaration and its arguments,
           // a queue's bound written as its count, or as `-` where it has
-          // none.
+          // none, and a reference's mutability as its number.
           [&](const LibraryType& t) {
             kind('l');
             number(std::to_underlying(t.decl));
@@ -336,6 +335,9 @@ void SpellType(const CompilationUnit& unit, TypeId type, std::string& out) {
                                   number(most.count);
                                 }},
                             bound);
+                      },
+                      [&](support::Mutability mutability) {
+                        number(std::to_underlying(mutability));
                       }},
                   arg);
             }
@@ -343,11 +345,6 @@ void SpellType(const CompilationUnit& unit, TypeId type, std::string& out) {
           [&](const CoroutineType& t) {
             kind('T');
             of(t.payload);
-          },
-          [&](const VariableRefType& t) {
-            kind('V');
-            number(std::to_underlying(t.mutability));
-            of(t.pointee);
           },
           [&](const PointerType& t) {
             kind('P');
@@ -362,10 +359,6 @@ void SpellType(const CompilationUnit& unit, TypeId type, std::string& out) {
           [&](const UnmanagedRefType& t) {
             kind('C');
             of(t.pointee);
-          },
-          [&](const VectorType& t) {
-            kind('Z');
-            of(t.element);
           },
           [&](const TupleType& t) {
             kind('U');
@@ -382,32 +375,7 @@ void SpellType(const CompilationUnit& unit, TypeId type, std::string& out) {
                     : std::string_view{unit.name});
             out += SymbolPartOf(record.path).encoded;
             out += ';';
-          },
-          [&](const ResolvedType& t) {
-            kind('n');
-            of(t.value);
-          },
-          [&](const UnresolvedType& t) {
-            kind('g');
-            of(t.value);
-          },
-          [&](const DriverType& t) {
-            kind('j');
-            of(t.value);
-          },
-          [&](const ObservableType& t) {
-            kind('o');
-            of(t.value);
-          },
-          [&](const OpenWriteType& t) {
-            kind('p');
-            of(t.value);
-          },
-          [&](const DesignationType& t) {
-            kind('q');
-            of(t.value);
-          },
-          [&](const ObjectWriteType&) { kind('w'); }});
+          }});
 }
 
 }  // namespace

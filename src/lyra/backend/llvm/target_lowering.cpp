@@ -25,7 +25,6 @@
 #include "lyra/runtime/object_layout.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/library_decl.hpp"
-#include "lyra/support/runtime_object.hpp"
 #include "lyra/support/value_domain.hpp"
 
 namespace lyra::backend::llvm_backend {
@@ -97,10 +96,10 @@ auto TargetLowering::StorageReached(lir::TypeId operand) const
     -> const lir::Type& {
   const lir::TypePool& types = unit_->types;
   const lir::Type& carried = types.Get(operand);
-  // A reference is a handle naming storage someone else owns, so it reaches
-  // that storage by being what it is rather than by pointing at it: what it
-  // states is the values the storage holds, which is not the storage.
-  if (carried.Is<lir::VariableRefType>()) {
+  // A wrapper handed as itself -- a reference, a driver -- reaches its storage
+  // by being what it is rather than by pointing at it: what a reference states
+  // is the values the storage holds, which is not the storage.
+  if (WrapperOf(carried).has_value()) {
     return carried;
   }
   const std::optional<lir::TypeId> pointee = carried.Pointee();
@@ -108,7 +107,8 @@ auto TargetLowering::StorageReached(lir::TypeId operand) const
 }
 
 auto TargetLowering::ValuesBehind(lir::TypeId operand) const -> lir::TypeId {
-  const std::optional<lir::TypeId> held = ValuesHeldBy(StorageReached(operand));
+  const std::optional<lir::TypeId> held =
+      StorageReached(operand).FindValueType();
   if (!held.has_value()) {
     throw InternalError(
         "llvm codegen: an entry named by the representation of what a storage "
@@ -445,7 +445,7 @@ auto TargetLowering::WrapperPlaceOf(const lir::Place& place) const
       !std::holds_alternative<lir::DerefProjection>(place.chain.back())) {
     return std::nullopt;
   }
-  const std::optional<std::pair<WrapperKind, lir::TypeId>> reached =
+  const std::optional<std::pair<support::LibraryDecl, lir::TypeId>> reached =
       WrapperOf(unit_->types.Get(
           lir::PlaceTypeBefore(
               *unit_, *fn_, place, std::ssize(place.chain) - 1)));
@@ -458,7 +458,7 @@ auto TargetLowering::WrapperPlaceOf(const lir::Place& place) const
   }
   return WrapperPlace{
       .domain = *domain,
-      .kind = reached->first,
+      .declared = reached->first,
       .wrapper = lir::Place{
           .base = place.base,
           .chain = {place.chain.begin(), std::prev(place.chain.end())}}};
@@ -539,22 +539,23 @@ auto TargetLowering::EntryOf(
           // through it, and a wrapper classifies the same way whether it
           // arrives as an operand or as a place.
           [&](const NamedByWrapper&) -> Named {
-            const std::optional<std::pair<WrapperKind, lir::TypeId>> wrapper =
-                WrapperOf(StorageReached(OperandType(call.args.at(0))));
+            const std::optional<std::pair<support::LibraryDecl, lir::TypeId>>
+                wrapper =
+                    WrapperOf(StorageReached(OperandType(call.args.at(0))));
             if (!wrapper.has_value()) {
               throw InternalError(
                   "llvm codegen: an operation on a wrapper needs one to act "
                   "on");
             }
-            const auto& [kind, held] = *wrapper;
+            const auto& [declared, held] = *wrapper;
             auto domain = RealizedDomainOf(*unit_, held);
             if (!domain) {
               return std::unexpected(std::move(domain.error()));
             }
             return LibraryEntry{
-                .symbol = RuntimeSymbol(*domain, kind, target.fn),
+                .symbol = RuntimeSymbol(*domain, declared, target.fn),
                 .realization = Realization{
-                    .told = ToldOf(*domain, kind, target.fn), .of = held}};
+                    .told = ToldOf(*domain, declared, target.fn), .of = held}};
           },
           [&](const NamedByStorageDomain&) -> Named {
             return over(ValuesBehind(OperandType(call.args.at(0))));
@@ -640,13 +641,6 @@ auto TargetLowering::ConstructionOf(
                 support::ValueDomain::kLaidOut, result,
                 RuntimeOp::kFromElements);
           },
-          // A sequence outlives the body that built it -- the owner keeps
-          // its address, and a dimension above it keeps that address as an
-          // ordinary element -- so the runtime takes the handles rather than
-          // the element list standing as the value.
-          [&](const lir::VectorType&) -> Built {
-            return entry(RuntimeOp::kSequenceMake);
-          },
           // A type the library declares is built by the constructor its
           // declaration names, where it names one; the rest come into
           // existence some other way, so a construction naming one would have
@@ -674,19 +668,18 @@ auto TargetLowering::ConstructionOf(
                     "storage it takes over, which no entry builds -- please "
                     "report this as a bug");
               case lir::PointerOwnership::kShared: {
-                const auto* cell =
-                    types.Get(p.pointee).As<lir::ObservableType>();
-                if (cell == nullptr) {
+                const lir::Type& cell = types.Get(p.pointee);
+                if (!cell.IsDeclaredBy(support::LibraryDecl::kCell)) {
                   throw InternalError(
                       "llvm codegen: a counted hold is made over a variable's "
                       "cell -- please report this as a bug");
                 }
-                auto domain = RealizedDomainOf(*unit_, cell->value);
+                const lir::TypeId value = *cell.FindValueType();
+                auto domain = RealizedDomainOf(*unit_, value);
                 if (!domain) {
                   return std::unexpected(std::move(domain.error()));
                 }
-                return entry_over(
-                    *domain, cell->value, RuntimeOp::kSharedCellMake);
+                return entry_over(*domain, value, RuntimeOp::kSharedCellMake);
               }
               case lir::PointerOwnership::kBorrowed:
                 return no_construct();
@@ -697,16 +690,6 @@ auto TargetLowering::ConstructionOf(
           // object once its construction has run.
           [&](const lir::ManagedRefType&) -> Built {
             return entry(RuntimeOp::kObjectAdopt);
-          },
-          // A reference to a value of any type is built referring to nothing,
-          // which receives nothing (LRM 15.4.9).
-          [&](const lir::AnyReferenceType&) -> Built {
-            return Construction{
-                .symbol = RuntimeSymbol(
-                    support::LibraryObject::kAnyReference, RuntimeOp::kDefault),
-                .operands = OperandReadingsOf(RuntimeOp::kDefault),
-                .realization = std::nullopt,
-                .answer_told = AnswerToldOf(RuntimeOp::kDefault)};
           },
 
           // Nothing below has a construction entry on this backend. Each says
@@ -752,29 +735,7 @@ auto TargetLowering::ConstructionOf(
           // A node of the object tree. What brings one into existence is the
           // construction of the unique owner whose pointee it is, so the node
           // type itself never names an entry.
-          [&](const lir::ObjectType&) -> Built { return no_construct(); },
-
-          // A reference is bound to storage that already exists, naming it
-          // rather than bringing it about, so nothing constructs one.
-          [&](const lir::VariableRefType&) -> Built { return no_construct(); },
-
-          // Storage an owner holds, which comes into existence with the owner
-          // and is reached by address.
-          [&](const lir::ObservableType&) -> Built { return no_construct(); },
-          [&](const lir::ResolvedType&) -> Built { return no_construct(); },
-          [&](const lir::UnresolvedType&) -> Built { return no_construct(); },
-          [&](const lir::DriverType&) -> Built { return no_construct(); },
-          // A write is opened by the wrapper it writes through, which is an
-          // operation on the wrapper rather than a value anything builds, and
-          // a part designated within it is built by the step that reaches it.
-          [&](const lir::OpenWriteType&) -> Built { return no_construct(); },
-          [&](const lir::DesignationType&) -> Built { return no_construct(); },
-          // A write into an object's properties is opened on the object,
-          // which is an operation on the object rather than a value anything
-          // builds.
-          [&](const lir::ObjectWriteType&) -> Built {
-            return no_construct();
-          }});
+          [&](const lir::ObjectType&) -> Built { return no_construct(); }});
 }
 
 auto TargetLowering::ConstructorEntryOf(

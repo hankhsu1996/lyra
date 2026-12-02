@@ -244,20 +244,6 @@ auto MakeExternalUnitPointer(
           mir::PointerType{.pointee = object_type, .ownership = ownership}});
 }
 
-// A type wrapped once per dimension still to be fixed: what a declaration
-// standing for several objects covers where `depth` of its dimensions are
-// open. At depth zero it is the type itself, which is why one object needs no
-// case of its own.
-auto SequenceOver(
-    UnitLowerer& unit_lowerer, mir::TypeId type, std::size_t depth)
-    -> mir::TypeId {
-  for (std::size_t i = 0; i < depth; ++i) {
-    type = unit_lowerer.Unit().types.Intern(
-        mir::Type{mir::VectorType{.element = type}});
-  }
-  return type;
-}
-
 // The position a select names, as the machine integer a sequence is indexed by.
 auto BuildSequenceIndex(
     UnitLowerer& unit_lowerer, mir::Builder block, std::uint32_t position)
@@ -270,27 +256,19 @@ auto BuildSequenceIndex(
           .type = unit_lowerer.Unit().builtins.machine_int64});
 }
 
-// Appends `element` to the sequence the local `sequence` holds, as a statement
-// of `block`.
+// Appends `element` to the sequence the local `sequence` holds, in place, as a
+// statement of `block`.
 void AppendToSequence(
     const mir::CompilationUnit& unit, mir::Builder block, mir::LocalId sequence,
     mir::TypeId sequence_type, mir::ExprId element) {
-  const mir::ExprId grown = block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee =
-                      mir::Direct{
-                          .target = support::BuiltinFn::kExtendSequence},
-                  .arguments =
-                      {block.ReadLocal(sequence, sequence_type), element}},
-          .type = sequence_type});
   block.AppendStmt(
       mir::ExprStmt{
           .expr = block.Add(
-              mir::MakeAssignExpr(
-                  unit.builtins, block.LocalPlace(sequence, sequence_type),
-                  grown))});
+              mir::MakeCallExpr(
+                  mir::Direct{
+                      .target = support::BuiltinFn::kSequencePush,
+                      .receiver = block.LocalPlace(sequence, sequence_type)},
+                  {element}, unit.builtins.void_type))});
 }
 
 // The machine integer each of `indices`, values the design computes, names,
@@ -698,8 +676,8 @@ auto BuildInstanceMemberValue(
 
   const mir::CompilationUnit& unit = unit_lowerer.Unit();
   const std::uint64_t count = member.array_dims[coords.size()].ElementCount();
-  const mir::TypeId sequence_type = SequenceOver(
-      unit_lowerer, held, member.array_dims.size() - coords.size());
+  const mir::TypeId sequence_type = mir::SequenceOf(
+      unit.types, held, member.array_dims.size() - coords.size());
 
   BlockBuilder steps(frame);
   mir::Builder body = steps.Body();
@@ -708,8 +686,7 @@ auto BuildInstanceMemberValue(
   body.AppendStmt(
       mir::LocalDeclStmt{
           .target = sequence,
-          .init = body.Add(
-              BuildSequenceConstructionCall(unit, body, sequence_type, {}))});
+          .init = body.Add(BuildDefaultValueExpr(unit, body, sequence_type))});
 
   const mir::LocalId position =
       steps.Bindings().DeclareAnonymous(unit.builtins.int_type);
@@ -759,7 +736,7 @@ auto EmitInstanceMemberConstruction(
     const mir::TypeId member_type = FieldTypeOf(unit_lowerer, field);
     mir::TypeId held = member_type;
     for (std::size_t d = 0; d < im.array_dims.size(); ++d) {
-      held = unit_lowerer.Unit().types.Get(held).Get<mir::VectorType>().element;
+      held = mir::SequenceElementType(unit_lowerer.Unit().types, held);
     }
     std::vector<mir::LocalId> coords;
     auto value_or = BuildInstanceMemberValue(lowerer, frame, id, held, coords);
@@ -1342,7 +1319,7 @@ auto ComposeBoundObjects(
     return ObjectAs(block, handles[next++], held);
   }
   const mir::TypeId element =
-      unit_lowerer.Unit().types.Get(held).Get<mir::VectorType>().element;
+      mir::SequenceElementType(unit_lowerer.Unit().types, held);
   const std::uint64_t count = ranges.front().ElementCount();
   std::vector<mir::ExprId> elements;
   elements.reserve(count);
@@ -1427,8 +1404,8 @@ auto JoinedSideOf(
     // A net no net type resolves holds its value whole rather than as positions
     // a resolution folds, so a connection or an alias reaching one is not yet
     // carried out (LRM 6.6.7).
-    if (unit.types.Get(resolve_frame.Builder().Get(OwnerPlace(part)).type)
-            .Is<mir::UnresolvedType>()) {
+    if (!unit.types.Get(resolve_frame.Builder().Get(OwnerPlace(part)).type)
+             .Defines(support::BuiltinFn::kNetJoin)) {
       return diag::Fail(
           resolve_frame.Builder().Span(),
           diag::DiagCode::kUnsupportedPortConnectionForm,
@@ -2736,19 +2713,15 @@ auto BuildAssertionActionStart(
 auto ApplyInstanceSelects(
     UnitLowerer& unit_lowerer, mir::Builder block, ReachedObject reached,
     std::span<const std::uint32_t> selects) -> ReachedObject {
+  const mir::TypePool& types = unit_lowerer.Unit().types;
   for (const std::uint32_t select : selects) {
-    reached.type = unit_lowerer.Unit()
-                       .types.Get(reached.type)
-                       .Get<mir::VectorType>()
-                       .element;
+    reached.type = mir::SequenceElementType(types, reached.type);
     reached.expr = block.Add(
-        mir::Expr{
-            .data =
-                mir::VectorGetExpr{
-                    .vector =
-                        block.AsValue(unit_lowerer.Unit().types, reached.expr),
-                    .index = BuildSequenceIndex(unit_lowerer, block, select)},
-            .type = reached.type});
+        mir::MakeCallExpr(
+            mir::Direct{
+                .target = support::BuiltinFn::kSequenceAt,
+                .receiver = reached.expr},
+            {BuildSequenceIndex(unit_lowerer, block, select)}, reached.type));
   }
   return reached;
 }
@@ -3333,11 +3306,12 @@ void ConstructBaseFirst(
 }
 
 // Whether a declared object of this type is an owned child (a pointer, a
-// vector, an object) or a cross-instance reference slot. Its declaration shape
-// alone fixes such a field, so it takes no value and is no signal a name
-// answers for.
+// sequence of them, an object) or a cross-instance reference slot. Its
+// declaration shape alone fixes such a field, so it takes no value and is no
+// signal a name answers for.
 auto IsOwnedChildOrReferenceSlot(const mir::Type& type) -> bool {
-  return type.Is<mir::PointerType>() || type.Is<mir::VectorType>() ||
+  return type.Is<mir::PointerType>() ||
+         type.IsDeclaredBy(support::LibraryDecl::kSequence) ||
          type.Is<mir::ObjectType>();
 }
 
@@ -3660,16 +3634,20 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
     if (net != nullptr) {
       const mir::ExprId net_target = ctor_block.Add(
           mir::MakeFieldAccessExpr(self_object(), cell, mir_field_type));
-      const NetData data = [&] -> NetData {
-        if (!unit_lowerer.Unit()
-                 .types.Get(mir_field_type)
-                 .Is<mir::UnresolvedType>()) {
-          return ResolvedNetData{};
-        }
-        return UnresolvedNetData{
-            .prototype = ctor_block.Add(
-                BuildDefaultValueFromHir(unit_lowerer, ctor_block, d.type))};
-      }();
+      // A net resolving positions is installed with what its net type states,
+      // and one its one driver gives whole with the value it shows where
+      // nothing drives it, its type's default (LRM 6.6.7).
+      const NetData data = std::visit(
+          Overloaded{
+              [](const support::DrivenByPositions&) -> NetData {
+                return ResolvedNetData{};
+              },
+              [&](const support::DrivenWhole&) -> NetData {
+                return UnresolvedNetData{
+                    .prototype = ctor_block.Add(BuildDefaultValueFromHir(
+                        unit_lowerer, ctor_block, d.type))};
+              }},
+          unit_lowerer.Unit().types.Get(mir_field_type).Driving().value());
       ctor_block.AppendStmt(
           mir::Stmt{
               .label = std::nullopt,

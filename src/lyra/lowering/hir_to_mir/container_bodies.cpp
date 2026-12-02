@@ -57,13 +57,13 @@ namespace lyra::lowering::hir_to_mir {
 
 auto UncheckedElement(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId array,
-    mir::ExprId index, mir::TypeId element, mir::Mutability mutability)
+    mir::ExprId index, mir::TypeId element, support::Mutability mutability)
     -> mir::ExprId {
   const support::ElementAccessItem item = [&] {
     switch (mutability) {
-      case mir::Mutability::kReadOnly:
+      case support::Mutability::kReadOnly:
         return support::ElementAccessItem::kGetUnchecked;
-      case mir::Mutability::kMutable:
+      case support::Mutability::kMutable:
         return support::ElementAccessItem::kGetUncheckedMut;
     }
     throw InternalError("hir_to_mir: unknown mutability");
@@ -261,10 +261,10 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                         switch (item) {
                           case support::ElementAccessItem::kGetUnchecked:
                             return GetUncheckedBody(
-                                item, mir::Mutability::kReadOnly);
+                                item, support::Mutability::kReadOnly);
                           case support::ElementAccessItem::kGetUncheckedMut:
                             return GetUncheckedBody(
-                                item, mir::Mutability::kMutable);
+                                item, support::Mutability::kMutable);
                           case support::ElementAccessItem::kElementPlace:
                             return ElementPlace();
                         }
@@ -557,7 +557,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
   };
   auto WindowOf(
       mir::CallableCode& code, mir::Builder block, mir::LocalId queue,
-      mir::Mutability taken_as, mir::LocalId lowest, mir::LocalId highest)
+      support::Mutability taken_as, mir::LocalId lowest, mir::LocalId highest)
       -> QueueWindow {
     const mir::TypeId position_type = mir::PositionType(Unit().types);
     const auto bound = [&](mir::LocalId reference) {
@@ -621,7 +621,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
           const QueueWindow window = WindowOf(
-              code, block, p[0], mir::Mutability::kReadOnly, p[1], p[2]);
+              code, block, p[0], support::Mutability::kReadOnly, p[1], p[2]);
           const mir::LocalId made = QueueFilled(
               code, block, slice,
               BuildToInt64Call(
@@ -657,7 +657,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
           const QueueWindow window = WindowOf(
-              code, block, p[0], mir::Mutability::kMutable, p[1], p[2]);
+              code, block, p[0], support::Mutability::kMutable, p[1], p[2]);
           const mir::TypeId machine = Unit().builtins.machine_int64;
           const mir::LocalId named = Declared(
               code, block, machine,
@@ -1114,7 +1114,8 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                                   Unit(), body, body.LocalPlace(mapped, result),
                                   BuildToInt64Call(
                                       Unit(), body, IndexOfEntry(body, entry)),
-                                  mapped_element, mir::Mutability::kMutable),
+                                  mapped_element,
+                                  support::Mutability::kMutable),
                               .descent = {}},
                           value)));
                 };
@@ -1428,7 +1429,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
               {k, dimension}, Unit().builtins.machine_int64);
         };
   }
-  auto ImageOrdinal(mir::LocalId image, mir::Mutability mutability) {
+  auto ImageOrdinal(mir::LocalId image, support::Mutability mutability) {
     return [this, image, mutability](
                mir::Builder at, mir::ExprId k, mir::ExprId dimension) {
       return AskImage(
@@ -1458,7 +1459,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                   Unit().builtins.machine_int64),
               [&](mir::Builder body, mir::LocalId k) {
                 const auto [leaf, leaf_type] = WordAt(
-                    body, Written(body, p[0]), k, mir::Mutability::kMutable,
+                    body, Written(body, p[0]), k, support::Mutability::kMutable,
                     WordOrdinal(p[1]));
                 Statement(
                     body,
@@ -1490,7 +1491,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                   Unit().builtins.machine_int64),
               [&](mir::Builder body, mir::LocalId k) {
                 const auto [leaf, leaf_type] = WordAt(
-                    body, Read(body, p[0]), k, mir::Mutability::kReadOnly,
+                    body, Read(body, p[0]), k, support::Mutability::kReadOnly,
                     WordOrdinal(p[1]));
                 TellWords(
                     body, p[1], support::BuiltinFn::kMemoryWordsPut,
@@ -1535,7 +1536,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
   template <typename Position>
   auto WordAt(
       mir::Builder block, mir::ExprId array, mir::LocalId k,
-      mir::Mutability mutability, Position position) -> ReachedWord {
+      support::Mutability mutability, Position position) -> ReachedWord {
     mir::ExprId place = array;
     mir::TypeId type = WholeType();
     for (std::int64_t dimension = 0; !Unit().types.Get(type).IsIntegral();
@@ -1561,7 +1562,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         Declaration(support::BuiltinFn::kToImage),
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
-          const mir::Mutability filled = mir::Mutability::kMutable;
+          const support::Mutability filled = support::Mutability::kMutable;
           ForEachIndex(
               code, block,
               AskImage(
@@ -1570,7 +1571,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                   Unit().builtins.machine_int64),
               [&](mir::Builder body, mir::LocalId k) {
                 const auto [element, element_type] = WordAt(
-                    body, Read(body, p[0]), k, mir::Mutability::kReadOnly,
+                    body, Read(body, p[0]), k, support::Mutability::kReadOnly,
                     ImageOrdinal(p[1], filled));
                 Statement(
                     body, AskImage(
@@ -1588,7 +1589,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         Declaration(support::BuiltinFn::kFromImage),
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
-          const mir::Mutability read = mir::Mutability::kReadOnly;
+          const support::Mutability read = support::Mutability::kReadOnly;
           const mir::LocalId words = DeclaredCount(
               code, block,
               AskImage(
@@ -1601,7 +1602,8 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
           // the image's words over those each element spans.
           const auto sized = [&] {
             Regenerate(
-                code, block, ParameterArray(p[0], mir::Mutability::kMutable),
+                code, block,
+                ParameterArray(p[0], support::Mutability::kMutable),
                 mir::BuildMachineIntBinary(
                     Unit(), block, mir::BinaryOp::kDiv, CountNow(block, words),
                     CountLiteral(block, WordsPerElement())),
@@ -1620,7 +1622,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
               code, block, CountNow(block, words),
               [&](mir::Builder body, mir::LocalId k) {
                 const auto [element, element_type] = WordAt(
-                    body, Written(body, p[0]), k, mir::Mutability::kMutable,
+                    body, Written(body, p[0]), k, support::Mutability::kMutable,
                     ImageOrdinal(p[1], read));
                 Statement(
                     body, body.Add(BuildStoreExpr(
@@ -1650,7 +1652,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
 
   // A call of the entry `fn` on the image the parameter `image` refers to.
   auto AskImage(
-      mir::Builder block, mir::LocalId image, mir::Mutability mutability,
+      mir::Builder block, mir::LocalId image, support::Mutability mutability,
       support::BuiltinFn fn, std::vector<mir::ExprId> arguments,
       mir::TypeId result) -> mir::ExprId {
     return Core(
@@ -1659,7 +1661,8 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
   }
   // The image the parameter `image` refers to at `mutability`: written while
   // it is filled, and only read after.
-  auto Image(mir::Builder block, mir::LocalId image, mir::Mutability mutability)
+  auto Image(
+      mir::Builder block, mir::LocalId image, support::Mutability mutability)
       -> mir::ExprId {
     return Referent(
         block, image,
@@ -1681,10 +1684,9 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
           const mir::TypeId problem_type = Unit().builtins.constraint_problem;
-          const mir::TypeId reference_type = Unit().types.Intern(
-              mir::Type{mir::VariableRefType{
-                  .pointee = WholeType(),
-                  .mutability = mir::Mutability::kMutable}});
+          const mir::TypeId reference_type = mir::VariableReferenceTo(
+              Unit().types, support::LibraryDecl::kVariableReference,
+              WholeType(), support::Mutability::kMutable);
           const auto problem = [&](mir::Builder at) {
             return at.ReadLocal(p[1], problem_type);
           };
@@ -2275,14 +2277,14 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
   // for each use in a block: what a parameter refers to, at a mutability, or a
   // local of the body.
   using PlaceAt = std::function<mir::ExprId(mir::Builder)>;
-  auto ParameterArray(mir::LocalId parameter, mir::Mutability mutability)
+  auto ParameterArray(mir::LocalId parameter, support::Mutability mutability)
       -> PlaceAt {
     return [this, parameter, mutability](mir::Builder at) {
       return Array(at, parameter, mutability);
     };
   }
   auto ParameterQueue(mir::LocalId parameter) -> PlaceAt {
-    return ParameterArray(parameter, mir::Mutability::kMutable);
+    return ParameterArray(parameter, support::Mutability::kMutable);
   }
   auto LocalArray(mir::LocalId local) -> PlaceAt {
     return [this, local](mir::Builder at) {
@@ -2354,7 +2356,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
   }
   [[nodiscard]] auto ElementStoragePointer() const -> mir::TypeId {
     return mir::BorrowedPointerTo(
-        Unit().types, ElementStorageType(), mir::Mutability::kMutable);
+        Unit().types, ElementStorageType(), support::Mutability::kMutable);
   }
   auto AsMachine(mir::Builder block, mir::ExprId value) -> mir::ExprId {
     return CastTo(block, value, Unit().builtins.machine_int64);
@@ -2400,7 +2402,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
   }
   [[nodiscard]] auto Link() const -> mir::TypeId {
     return mir::BorrowedPointerTo(
-        Unit().types, Address(), mir::Mutability::kMutable);
+        Unit().types, Address(), support::Mutability::kMutable);
   }
 
   // Storage for an element, kept in a local of the body, holding no value and
@@ -2591,7 +2593,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                   body,
                   GetUncheckedPointer(
                       body, queue, CountNow(body, index),
-                      mir::Mutability::kMutable),
+                      support::Mutability::kMutable),
                   ElementStoragePointer()));
           Release(body, queue, storage);
         });
@@ -2647,7 +2649,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                       mir::BuildMachineIntBinary(
                           Unit(), body, mir::BinaryOp::kAdd,
                           body.ReadLocal(kept, machine), CountNow(body, index)),
-                      mir::Mutability::kMutable),
+                      support::Mutability::kMutable),
                   ElementStoragePointer()));
           Release(body, queue, storage);
         });
@@ -2723,9 +2725,9 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
   // Where an element lies, as an address owning nothing, to write through,
   // and at `mutability`.
   [[nodiscard]] auto ElementPointer() const -> mir::TypeId {
-    return ElementPointerAt(mir::Mutability::kMutable);
+    return ElementPointerAt(support::Mutability::kMutable);
   }
-  [[nodiscard]] auto ElementPointerAt(mir::Mutability mutability) const
+  [[nodiscard]] auto ElementPointerAt(support::Mutability mutability) const
       -> mir::TypeId {
     return mir::BorrowedPointerTo(Unit().types, ElementType(), mutability);
   }
@@ -2757,14 +2759,14 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
       -> mir::ExprId {
     return UncheckedElement(
         Unit(), block, array, CountNow(block, index), ElementType(),
-        mir::Mutability::kReadOnly);
+        support::Mutability::kReadOnly);
   }
   auto GetUncheckedMut(
       mir::Builder block, mir::ExprId array, mir::LocalId index)
       -> mir::ExprId {
     return UncheckedElement(
         Unit(), block, array, CountNow(block, index), ElementType(),
-        mir::Mutability::kMutable);
+        support::Mutability::kMutable);
   }
   // A write of `value` to the element at the machine index `index` of the
   // array `array` lies in, which names one the array holds.
@@ -2854,7 +2856,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                             mir::Direct{.target = support::BuiltinFn::kPtrRead},
                             {GetUncheckedPointer(
                                 body, array, CountNow(body, index),
-                                mir::Mutability::kMutable)},
+                                support::Mutability::kMutable)},
                             ElementType())));
         });
     block.AppendIfThen(block.ReadLocal(ends, boolean), std::move(ended));
@@ -2973,7 +2975,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
           CopyElementsInto(
-              code, block, ParameterArray(p[0], mir::Mutability::kMutable),
+              code, block, ParameterArray(p[0], support::Mutability::kMutable),
               p[1]);
           block.AppendStmt(
               mir::ReturnStmt{
@@ -3006,7 +3008,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
             [&](const DynamicArrayKind&) {
               LetGoOfGeneration(
                   code, block,
-                  ParameterArray(array, mir::Mutability::kMutable));
+                  ParameterArray(array, support::Mutability::kMutable));
             },
             [&](const QueueKind&) {
               ReleaseEach(code, block, ParameterQueue(array));
@@ -3078,8 +3080,8 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
       mir::CallableCode& code, mir::Builder block, mir::LocalId from,
       mir::ExprId count) -> mir::ExprId {
     return Built(
-        code, block, ParameterArray(from, mir::Mutability::kReadOnly), count,
-        [&](mir::Builder body, mir::LocalId index) {
+        code, block, ParameterArray(from, support::Mutability::kReadOnly),
+        count, [&](mir::Builder body, mir::LocalId index) {
           const mir::ExprId kept = mir::BuildMachineIntComparison(
               Unit(), body, mir::BinaryOp::kLessThan, CountNow(body, index),
               ElementCount(Unit(), body, WholeType(), Read(body, from)));
@@ -3119,7 +3121,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
   // array the first refers to, by reference at `mutability`, the index naming
   // one, as Rust's `<[T]>::get_unchecked` answers it.
   auto GetUncheckedBody(
-      support::ElementAccessItem item, mir::Mutability mutability)
+      support::ElementAccessItem item, support::Mutability mutability)
       -> mir::CallableCode {
     return Defined(
         Declaration(item), [&, mutability](
@@ -3170,7 +3172,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
             .type = Unit().types.Intern(
                 mir::Type{mir::ReferenceType{
                     .referent = WholeType(),
-                    .mutability = mir::Mutability::kMutable}})});
+                    .mutability = support::Mutability::kMutable}})});
   }
 
   // The size a `new[]` was given, as a machine count, which the design is told
@@ -3179,7 +3181,8 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
     const mir::TypeId int_type = Unit().builtins.machine_int64;
     const mir::TypeId reference = Unit().types.Intern(
         mir::Type{mir::ReferenceType{
-            .referent = int_type, .mutability = mir::Mutability::kReadOnly}});
+            .referent = int_type,
+            .mutability = support::Mutability::kReadOnly}});
     const auto read = [&] {
       return block.AsValue(
           Unit().types,
@@ -3471,7 +3474,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
               mir::ReturnStmt{
                   .value = Built(
                       code, at,
-                      ParameterArray(p[0], mir::Mutability::kReadOnly),
+                      ParameterArray(p[0], support::Mutability::kReadOnly),
                       ElementCount(Unit(), at, WholeType(), Read(at, p[0])),
                       merged)});
           block.AppendStmt(
@@ -3527,7 +3530,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                   [&](const DynamicArrayKind&) {
                     Regenerate(
                         code, block,
-                        ParameterArray(p[0], mir::Mutability::kMutable),
+                        ParameterArray(p[0], support::Mutability::kMutable),
                         CountLiteral(block, 0),
                         [&](mir::Builder body, mir::LocalId) {
                           return body.Add(BuildDefaultValueExpr(
@@ -3694,7 +3697,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
   template <typename ArrayAt>
   auto GetUncheckedPointer(
       mir::Builder block, ArrayAt array, mir::ExprId index,
-      mir::Mutability mutability) -> mir::ExprId {
+      support::Mutability mutability) -> mir::ExprId {
     const mir::TypeId pointer = ElementPointerAt(mutability);
     return std::visit(
         Overloaded{
@@ -3744,7 +3747,8 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
   // and where `absent` says otherwise.
   auto Reached(
       mir::Builder block, mir::LocalId array, mir::LocalId at,
-      mir::Mutability mutability, support::BuiltinFn absent) -> mir::ExprId {
+      support::Mutability mutability, support::BuiltinFn absent)
+      -> mir::ExprId {
     const mir::TypeId position_type = mir::PositionType(Unit().types);
     const mir::TypeId pointer = ElementPointerAt(mutability);
     return block.Add(
@@ -3776,7 +3780,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
           block.AppendStmt(
               mir::ReturnStmt{
                   .value = Reached(
-                      block, p[0], at, mir::Mutability::kReadOnly,
+                      block, p[0], at, support::Mutability::kReadOnly,
                       support::BuiltinFn::kElementDefault)});
         });
   }
@@ -3810,9 +3814,9 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
           const mir::LocalId at = HandedPosition(code, block, p[1]);
           const auto lying = [&](mir::Builder in) {
             return GetUncheckedPointer(
-                in, ParameterArray(p[0], mir::Mutability::kMutable),
+                in, ParameterArray(p[0], support::Mutability::kMutable),
                 BuildToInt64Call(Unit(), in, in.ReadLocal(at, position_type)),
-                mir::Mutability::kMutable);
+                support::Mutability::kMutable);
           };
           const auto names = [&](mir::Builder in, mir::BinaryOp op) {
             return NamesAPosition(
@@ -3906,7 +3910,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
             block.AppendStmt(
                 mir::ReturnStmt{
                     .value = Reached(
-                        block, p[0], at, mir::Mutability::kMutable,
+                        block, p[0], at, support::Mutability::kMutable,
                         support::BuiltinFn::kDiscardedWrite)});
           });
     };
@@ -4798,7 +4802,7 @@ auto BuildContainerFromList(
                       AccessPath{
                           .owner = UncheckedElement(
                               unit, at, at.LocalPlace(built, type), landing,
-                              element, mir::Mutability::kMutable),
+                              element, support::Mutability::kMutable),
                           .descent = {}},
                       item))});
         },
@@ -4808,8 +4812,8 @@ auto BuildContainerFromList(
   // storage its core hands out; a list longer than its bound leaves it
   // holding what the bound admits, said once (LRM 7.10.5).
   const auto queue = [&](const QueueKind&) {
-    const mir::TypeId element_pointer =
-        mir::BorrowedPointerTo(unit.types, element, mir::Mutability::kMutable);
+    const mir::TypeId element_pointer = mir::BorrowedPointerTo(
+        unit.types, element, support::Mutability::kMutable);
     return FilledFromList(
         unit, frame, type, items, count,
         [&](BlockBuilder& steps, mir::Builder body, mir::ExprId total) {
@@ -4931,7 +4935,7 @@ auto TypeRecordOf(
           mir::BorrowedPointerTo(
               unit.types,
               mir::LibraryTypeOf(unit.types, support::LibraryDecl::kValueType),
-              mir::Mutability::kReadOnly)));
+              support::Mutability::kReadOnly)));
 }
 
 }  // namespace lyra::lowering::hir_to_mir

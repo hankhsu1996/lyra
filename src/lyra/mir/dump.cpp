@@ -354,9 +354,6 @@ class MirDumper {
                   "UnpackedArray(elem=Type[{}], count={})",
                   u.element_type.value, u.count);
             },
-            [](const ErasedValueType&) -> std::string {
-              return "ErasedValueType";
-            },
             [](const MachineCStringType&) -> std::string {
               return "MachineCStringType";
             },
@@ -413,6 +410,11 @@ class MirDumper {
                                     return std::format("max={}", most.count);
                                   }},
                               bound);
+                        },
+                        [](support::Mutability mutability) -> std::string {
+                          return mutability == support::Mutability::kReadOnly
+                                     ? "readonly"
+                                     : "mutable";
                         }},
                     arg);
               }
@@ -442,27 +444,17 @@ class MirDumper {
                   "ErasedCallable({}({}) -> Type[{}])",
                   support::ClosureKindName(e.kind), params, e.result.value);
             },
-            [](const VariableRefType& r) -> std::string {
-              return std::format(
-                  "VariableRef({}pointee=Type[{}])",
-                  r.mutability == Mutability::kReadOnly ? "readonly, " : "",
-                  r.pointee.value);
-            },
-            [](const ReferenceWrapperType& r) -> std::string {
-              return std::format(
-                  "ReferenceWrapper({}pointee=Type[{}])",
-                  r.mutability == Mutability::kReadOnly ? "readonly, " : "",
-                  r.pointee.value);
-            },
             [](const ReferenceType& r) -> std::string {
               return std::format(
                   "Reference({}referent=Type[{}])",
-                  r.mutability == Mutability::kReadOnly ? "readonly, " : "",
+                  r.mutability == support::Mutability::kReadOnly ? "readonly, "
+                                                                 : "",
                   r.referent.value);
             },
             [](const PointerType& p) -> std::string {
               const std::string_view ro =
-                  p.mutability == Mutability::kReadOnly ? ", readonly" : "";
+                  p.mutability == support::Mutability::kReadOnly ? ", readonly"
+                                                                 : "";
               switch (p.ownership) {
                 case PointerOwnership::kUnique:
                   return std::format(
@@ -487,34 +479,9 @@ class MirDumper {
               return std::format(
                   "UnmanagedRef(pointee=Type[{}])", m.pointee.value);
             },
-            [](const VectorType& v) -> std::string {
-              return std::format("Vector(elem=Type[{}])", v.element.value);
-            },
             [](const TupleType& t) -> std::string {
               return std::format(
                   "Tuple(elems=[{}])", FormatTypeList(t.elements));
-            },
-            [](const ObservableType& o) -> std::string {
-              return std::format("Observable(value=Type[{}])", o.value.value);
-            },
-            [](const ResolvedType& r) -> std::string {
-              return std::format("Resolved(value=Type[{}])", r.value.value);
-            },
-            [](const UnresolvedType& r) -> std::string {
-              return std::format("Unresolved(value=Type[{}])", r.value.value);
-            },
-            [](const DriverType& d) -> std::string {
-              return std::format("Driver(value=Type[{}])", d.value.value);
-            },
-            [](const OpenWriteType& w) -> std::string {
-              return std::format("OpenWrite(value=Type[{}])", w.value.value);
-            },
-            [](const DesignationType& d) -> std::string {
-              return std::format("Designation(value=Type[{}])", d.value.value);
-            },
-            [](const ObjectWriteType& w) -> std::string {
-              return std::format(
-                  "ObjectWrite(object=Type[{}])", w.object.value);
             },
         });
   }
@@ -882,11 +849,6 @@ class MirDumper {
             },
             [](const WaitExpr& w) -> std::string {
               return std::format("WaitExpr park=Expr[{}]", w.park.value);
-            },
-            [](const VectorGetExpr& g) -> std::string {
-              return std::format(
-                  "VectorGetExpr vector=Expr[{}] index=Expr[{}]",
-                  g.vector.value, g.index.value);
             },
         },
         e.data);

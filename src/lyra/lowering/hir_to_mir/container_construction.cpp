@@ -126,8 +126,7 @@ auto BuildSequenceConstructionCall(
     mir::TypeId sequence_type, std::vector<mir::ExprId> elements) -> mir::Expr {
   const mir::TypePool& types = unit.types;
   const mir::TypeId list_type = mir::MachineArrayOf(
-      types, types.Get(sequence_type).Get<mir::VectorType>().element,
-      elements.size());
+      types, mir::SequenceElementType(types, sequence_type), elements.size());
   const mir::ExprId list_id = block.Add(
       mir::Expr{
           .data = mir::CompositeExpr{.parts = std::move(elements)},
@@ -168,7 +167,7 @@ auto BuildAssociativeConstruction(
   // since LRM 10.8 leaves a default correspondence out. A later entry of an
   // equal index writes over an earlier one, as writing the array would.
   const mir::TypeId element_pointer = mir::BorrowedPointerTo(
-      unit.types, element_type, mir::Mutability::kMutable);
+      unit.types, element_type, support::Mutability::kMutable);
   for (const auto& [key_id, value_id] : entries) {
     const mir::ExprId element =
         block.Add(ContainerOperationCall(

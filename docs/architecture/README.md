@@ -139,7 +139,7 @@ If you are looking for a concept, this table points to the canonical doc.
 | HIR shape (statements, expressions, primaries)                                                                                           | `hir.md`                        |
 | Type pools and interning; procedural scope tree; HIR equality                                                                            | `hir.md`                        |
 | MIR shape (objects, members, callables)                                                                                                  | `mir.md`                        |
-| Member and type model; object types; borrowed handle; vector wrapper                                                                     | `mir.md`                        |
+| Member and type model; object types; borrowed handle; sequence of handles                                                                | `mir.md`                        |
 | Integral type as width, signedness and state domain; a select or an index as a position                                                  | `mir.md`                        |
 | Call forms; runtime entries; construction forms                                                                                          | `mir.md`                        |
 | MIR phases and rewrites; verification                                                                                                    | `mir.md`                        |

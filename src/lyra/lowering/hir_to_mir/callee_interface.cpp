@@ -11,9 +11,7 @@
 
 #include "lyra/base/component_index.hpp"
 #include "lyra/base/internal_error.hpp"
-#include "lyra/hir/class_decl.hpp"
 #include "lyra/hir/class_declaration.hpp"
-#include "lyra/hir/class_ref.hpp"
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/procedural_var.hpp"
 #include "lyra/hir/subroutine.hpp"
@@ -25,6 +23,7 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/mir/type_builders.hpp"
 #include "lyra/support/library_decl.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -77,17 +76,21 @@ auto PassedTypeOf(
     // whatever its type, rather than to something holding one, as Rust's
     // `&mut dyn Any` and `Box<dyn Any>` hold one unsized type two ways.
     case Passing::kByReference:
-    case Passing::kByReadOnlyReference:
-      return unit.types.Intern(
-          mir::Type{mir::VariableRefType{
-              .pointee =
-                  unit.types.Get(value_type)
-                          .IsDeclaredBy(support::LibraryDecl::kAny)
-                      ? unit.types.Intern(mir::Type{mir::ErasedValueType{}})
-                      : value_type,
-              .mutability = passing == Passing::kByReadOnlyReference
-                                ? mir::Mutability::kReadOnly
-                                : mir::Mutability::kMutable}});
+    case Passing::kByReadOnlyReference: {
+      const support::Mutability mutability =
+          passing == Passing::kByReadOnlyReference
+              ? support::Mutability::kReadOnly
+              : support::Mutability::kMutable;
+      if (unit.types.Get(value_type).IsDeclaredBy(support::LibraryDecl::kAny)) {
+        return unit.types.Intern(
+            mir::Type{mir::LibraryType{
+                .decl = support::LibraryDecl::kAnyReference,
+                .args = {mutability}}});
+      }
+      return mir::VariableReferenceTo(
+          unit.types, support::LibraryDecl::kVariableReference, value_type,
+          mutability);
+    }
   }
   throw InternalError("PassedTypeOf: unknown passing");
 }
@@ -139,7 +142,7 @@ auto ConstraintProblemParamTypeOf(
       return unit.types.Intern(
           mir::Type{mir::ReferenceType{
               .referent = unit.builtins.constraint_problem,
-              .mutability = mir::Mutability::kReadOnly}});
+              .mutability = support::Mutability::kReadOnly}});
   }
   throw InternalError("ConstraintProblemParamTypeOf: unknown subroutine kind");
 }

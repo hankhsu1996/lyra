@@ -160,6 +160,10 @@ enum class LibraryDecl : std::uint8_t {
   // LRM 27.4 the blocks one loop generate built, each under the value its
   // index stood at, which a name reaching one asks it for (LRM 23.6).
   kLoopBlocks,
+  // LRM 23.3.2 the handles a declaration standing for several objects covers,
+  // in the order its coordinates count them: one type, laid down as many times
+  // as the declaration covers, which a select reads by position.
+  kSequence,
 
   // What every object of one class carries, the parts a class's definition is
   // made of, what a constructor of the design hierarchy is handed and how
@@ -227,6 +231,36 @@ enum class LibraryDecl : std::uint8_t {
   // parts through this (LRM 6.7.1, 6.6.7).
   kPositionsRead,
 
+  // The capability wrappers over storage of the design, each named with the
+  // value that storage holds and reached through the accesses its declaration
+  // lists. A variable's tells whatever waits on it of a write (LRM 6.5,
+  // 9.4.2); a net's shows what its drivers' contributions resolve to position
+  // by position (LRM 6.6) or, of a nettype with no resolution function, what
+  // its one driver gives whole (LRM 6.6.7); and the driver of each gives its
+  // own contribution and never the net's value (LRM 6.5).
+  kCell,
+  kResolvedNet,
+  kUnresolvedNet,
+  kResolvedNetDriver,
+  kUnresolvedNetDriver,
+  // A reference to storage of the design, read and written through the
+  // accesses that storage has: bound once as it is created, as a `ref` formal
+  // is (LRM 13.5.2), or held as a member and bound after its object is built,
+  // as a port is (LRM 23.3.3), as C++'s `std::reference_wrapper` is beside its
+  // `T&`. A reference to a variable of a type known only where the program runs
+  // (LRM 15.4.9) names no value type.
+  kVariableReference,
+  kReferenceWrapper,
+  kAnyReference,
+  // A write in progress into what one of those stands for (LRM 11.5.1), named
+  // with what it reports to; a place designated within one, named with that
+  // and with the value of the part designated; and a write in progress into
+  // the properties of an object (LRM 8.4), named with the class they are
+  // reached through.
+  kOpenWrite,
+  kDesignation,
+  kObjectWrite,
+
   // The classes of the runtime's whose objects generated code reaches but
   // never lays out: the scope an instance of the design hierarchy is (LRM
   // 23.3), the root every object the program makes starts with, the part an
@@ -246,12 +280,18 @@ enum class LibraryDecl : std::uint8_t {
 // say what a rule of the language reads its argument as: the type of the
 // elements it holds a sequence of, the type an associative array is indexed
 // by (LRM 7.8), and how many elements a queue may hold (LRM 7.10), which is a
-// value rather than a type.
+// value rather than a type. Storage of the design, what stands for it and a
+// history of its samples say the value it holds, a write into an object the
+// class it writes, a write in progress what it reports to, and a reference
+// whether it may be written through, which is a value too.
 enum class LibraryParam : std::uint8_t {
   kType,
   kElement,
   kIndex,
   kBound,
+  kValue,
+  kSink,
+  kMutability,
 };
 
 // How many elements a queue may hold (LRM 7.10): no bound, or at most a
@@ -300,9 +340,12 @@ struct LaidOutByType {
   ObjectLayout storage;
   std::span<const TraitImplementation> implements = {};
 };
+// One copied, moved and written over as its bytes, as C++ copies a trivially
+// copyable object, has no entry doing any of those.
 struct OwnObject {
   std::string_view entries;
   std::optional<ObjectLayout> by_value;
+  bool trivially_copyable = false;
 };
 struct StorageElsewhere {};
 using LibraryHolding =
@@ -312,19 +355,18 @@ using LibraryHolding =
 // built for one call, or one the run keeps. A value of the design is a member
 // as every value is, in the slot its role asks for. An object of the
 // declaration's own is a member as that object, built and ended by its own
-// entries. A table outliving every object is a member that points at it. A
-// history is a member as storage over the values it holds -- what each tick of
-// one clocking event settled (LRM 16.9.3) -- whose type is the argument of the
-// parameter it names.
+// entries. A table outliving every object is a member that points at it.
+// Storage the owner keeps over values -- a variable's (LRM 6.5), a net's (LRM
+// 6.6), what each tick of one clocking event settled (LRM 16.9.3) -- is a
+// member as that storage, laid out for the domain of the values it holds,
+// whose type is its value argument.
 struct NoMember {};
 struct ValueMember {};
 struct OwnObjectMember {};
 struct BorrowedMember {};
-struct HistoryMember {
-  LibraryParam values;
-};
+struct StorageMember {};
 using LibraryMember = std::variant<
-    NoMember, ValueMember, OwnObjectMember, BorrowedMember, HistoryMember>;
+    NoMember, ValueMember, OwnObjectMember, BorrowedMember, StorageMember>;
 
 // The constructor a construction of one reaches, and, for one built over a
 // value it is handed a reference to, the constructor it reaches instead where
@@ -359,6 +401,50 @@ struct RuntimeClass {
   ObjectLifetime lifetime;
 };
 
+// What a dereference through one reaches, as rustc's `Deref::Target` names
+// what a dereference through a type implementing `Deref` reaches: the storage
+// it stands for, read where it keeps that storage; the part a write in
+// progress lands on, which a write through it writes; or the object a write
+// into its properties writes.
+enum class DereferenceReaches : std::uint8_t {
+  kStorage,
+  kLanding,
+  kWrittenObject
+};
+
+// What a drive of a net acquires (LRM 6.5): a driver of some of its positions,
+// at the strength its source drives at, for a net resolving them (LRM 6.6,
+// 28.11); or the one driver of the whole of a net of a nettype with no
+// resolution function, which has no strength levels (LRM 6.6.7, 28.12).
+struct DrivenByPositions {
+  LibraryDecl driver;
+};
+struct DrivenWhole {
+  LibraryDecl driver;
+};
+using NetDriving = std::variant<DrivenByPositions, DrivenWhole>;
+
+// What a call made on one of a declaration's own does with it: reads the
+// storage it is or reaches, writes that storage too, or rebinds it -- as a
+// C++ member function is `const` or not, a Rust method takes `&self` or
+// `&mut self`, and `*r = v` writes what `r` refers to while `r = s` writes
+// `r`. Only a reference held as a member is rebound. A call writing the
+// storage a reference reaches asks that the reference may write, and one
+// writing storage itself that the place it lies in may be written; rebinding
+// writes neither, so a reference that may not write through is rebound too.
+enum class ReceiverUse : std::uint8_t {
+  kReadsStorage,
+  kWritesStorage,
+  kRebinds,
+};
+
+// An entry a call may name with one of a declaration's own as its receiver,
+// and what the call does with that receiver.
+struct LibraryAccess {
+  BuiltinFn entry;
+  ReceiverUse use;
+};
+
 // Everything any layer asks of a type the library declares, stated once, as
 // rustc's `AdtDefData` is what an `AdtDef` names.
 //
@@ -370,10 +456,10 @@ struct RuntimeClass {
 // The ABI part says how a target holds and spells one: how a holder holds it,
 // the storage it takes where it is held by value, which the runtime checks
 // against every class a backend builds there, and the name the entries over an
-// object of its own carry; what a member holding one is, and of a history the
-// values it holds; the C++ type a holder names it by and the C spelling a
-// DPI-C prototype names it by; the class of the runtime's it is, where it is
-// an object of one; and how it keeps deferred effects, where it is a keeper.
+// object of its own carry; what a member holding one is; the C++ type a holder
+// names it by and the C spelling a DPI-C prototype names it by; the class of
+// the runtime's it is, where it is an object of one; and how it keeps deferred
+// effects, where it is a keeper.
 struct LibraryDeclData {
   // What a reader is told the type is, in a dump or a message.
   std::string_view name;
@@ -389,6 +475,15 @@ struct LibraryDeclData {
   std::optional<BuiltinFn> default_value;
   // What a construction of one reaches, where something constructs one.
   std::optional<LibraryConstructor> constructor;
+  // Of what stands for storage: the accesses a call may make with one as its
+  // receiver, as a class's methods are what a call on one of its objects may
+  // name; how a dereference through one reaches that storage; whether one
+  // refers to storage it does not own, so that it may not outlive it; and,
+  // of a net, what a drive of it acquires.
+  std::span<const LibraryAccess> accesses;
+  std::optional<DereferenceReaches> dereference;
+  bool borrows;
+  std::optional<NetDriving> driving;
 
   LibraryHolding holding;
   LibraryMember member;
@@ -404,6 +499,9 @@ struct LibraryDeclData {
   std::optional<std::string_view> c_spelling;
   std::optional<RuntimeClass> runtime_class;
   std::optional<KeeperEntries> keeper;
+  // Whether one was told the type of the value it holds where it was built,
+  // so an entry over it laid out by that type is told nothing of it again.
+  bool value_type_told_where_built;
 };
 
 // The declaration of `decl`, and nothing for a value of the enumeration
@@ -432,6 +530,63 @@ constexpr void ForEachLibraryDecl(const Visit& visit) {
        ++position) {
     visit(static_cast<LibraryDecl>(position));
   }
+}
+
+// The access `decl` lists for `entry`, and nothing where it lists none.
+constexpr auto FindAccess(LibraryDecl decl, BuiltinFn entry)
+    -> std::optional<LibraryAccess> {
+  for (const LibraryAccess& access : DeclarationOf(decl).accesses) {
+    if (access.entry == entry) {
+      return access;
+    }
+  }
+  return std::nullopt;
+}
+
+// Whether some declaration lists `entry` as rebinding one of its own, which
+// makes a call of it a binding whatever it is made on.
+constexpr auto IsRebinding(BuiltinFn entry) -> bool {
+  bool rebinding = false;
+  ForEachLibraryDecl([&](LibraryDecl decl) {
+    const std::optional<LibraryAccess> access = FindAccess(decl, entry);
+    if (!access.has_value()) {
+      return;
+    }
+    switch (access->use) {
+      case ReceiverUse::kRebinds:
+        rebinding = true;
+        return;
+      case ReceiverUse::kReadsStorage:
+      case ReceiverUse::kWritesStorage:
+        return;
+    }
+  });
+  return rebinding;
+}
+
+// The accesses of `shared` followed by those of `own`, so a declaration whose
+// accesses are another's and more states the shared ones once.
+template <std::size_t SharedCount, std::size_t OwnCount>
+constexpr auto JoinedAccesses(
+    const std::array<LibraryAccess, SharedCount>& shared,
+    const std::array<LibraryAccess, OwnCount>& own)
+    -> std::array<LibraryAccess, SharedCount + OwnCount> {
+  std::array<LibraryAccess, SharedCount + OwnCount> joined{};
+  std::size_t at = 0;
+  for (const LibraryAccess& access : shared) {
+    joined.at(at++) = access;
+  }
+  for (const LibraryAccess& access : own) {
+    joined.at(at++) = access;
+  }
+  return joined;
+}
+
+// Whether an owner keeps one as storage over values -- a variable's, a net's,
+// a history's -- laid out for the domain of the values it holds rather than as
+// one class.
+constexpr auto IsStorageOverValues(LibraryDecl decl) -> bool {
+  return std::holds_alternative<StorageMember>(DeclarationOf(decl).member);
 }
 
 // The storage a holder gives an object of the library's by value -- a value
@@ -496,6 +651,124 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
       LibraryParam::kElement, LibraryParam::kBound};
   static constexpr std::array<LibraryParam, 2> kElementsByIndex{
       LibraryParam::kIndex, LibraryParam::kElement};
+  static constexpr std::array<LibraryParam, 1> kOneValue{LibraryParam::kValue};
+  static constexpr std::array<LibraryParam, 2> kRefersToAValue{
+      LibraryParam::kValue, LibraryParam::kMutability};
+  static constexpr std::array<LibraryParam, 1> kRefersToAnyValue{
+      LibraryParam::kMutability};
+  static constexpr std::array<LibraryParam, 1> kReportsToASink{
+      LibraryParam::kSink};
+  static constexpr std::array<LibraryParam, 2> kDesignatesAPart{
+      LibraryParam::kSink, LibraryParam::kValue};
+
+  // A call that only reads the storage the one it is made on is or reaches,
+  // one that writes it as well, and one that rebinds the one it is made on.
+  static constexpr auto kReads = [](BuiltinFn entry) -> LibraryAccess {
+    return {.entry = entry, .use = ReceiverUse::kReadsStorage};
+  };
+  static constexpr auto kWrites = [](BuiltinFn entry) -> LibraryAccess {
+    return {.entry = entry, .use = ReceiverUse::kWritesStorage};
+  };
+  static constexpr auto kRebinds = [](BuiltinFn entry) -> LibraryAccess {
+    return {.entry = entry, .use = ReceiverUse::kRebinds};
+  };
+
+  // What reading, sampling and waiting on storage the design keeps are, and
+  // putting it under a procedural continuous assignment (LRM 10.6): the
+  // accesses a variable's storage, a net's and a reference to either share.
+  static constexpr auto kStorageAccesses = std::to_array<LibraryAccess>({
+      kReads(BuiltinFn::kGet),
+      kReads(BuiltinFn::kSampledGet),
+      kReads(BuiltinFn::kArmSampling),
+      kReads(BuiltinFn::kReportsTo),
+      kWrites(BuiltinFn::kBeginTakeover),
+      kWrites(BuiltinFn::kDriveTakeover),
+      kWrites(BuiltinFn::kEndTakeover),
+  });
+  // A variable's storage is installed and written, whole or through a write
+  // opened on it.
+  static constexpr auto kCellAccesses = JoinedAccesses(
+      kStorageAccesses, std::to_array<LibraryAccess>({
+                            kWrites(BuiltinFn::kInitialize),
+                            kWrites(BuiltinFn::kSet),
+                            kWrites(BuiltinFn::kOpenForWrite),
+                        }));
+  // A net is never written: it is installed with what its net type states,
+  // driven, told what its one driver carries, and joined to another (LRM 6.5,
+  // 6.6, 23.3.3.7).
+  static constexpr auto kNetAccesses = JoinedAccesses(
+      kStorageAccesses, std::to_array<LibraryAccess>({
+                            kWrites(BuiltinFn::kDriveFromVariable),
+                            kWrites(BuiltinFn::kDriveFromNet),
+                            kWrites(BuiltinFn::kDriveFromReference),
+                            kWrites(BuiltinFn::kShowSource),
+                        }));
+  static constexpr auto kResolvedNetAccesses = JoinedAccesses(
+      kNetAccesses, std::to_array<LibraryAccess>({
+                        kWrites(BuiltinFn::kNetInitializeTriState),
+                        kWrites(BuiltinFn::kNetInitializeWiredAnd),
+                        kWrites(BuiltinFn::kNetInitializeWiredOr),
+                        kWrites(BuiltinFn::kNetInitializeRetaining),
+                        kWrites(BuiltinFn::kAttachDriver),
+                        kWrites(BuiltinFn::kNetJoin),
+                    }));
+  static constexpr auto kUnresolvedNetAccesses = JoinedAccesses(
+      kNetAccesses, std::to_array<LibraryAccess>({
+                        kWrites(BuiltinFn::kUnresolvedNetInitialize),
+                        kWrites(BuiltinFn::kAttachWholeDriver),
+                    }));
+  // A driver of some positions gives them whole each time (LRM 10.3.2); the
+  // one driver of a whole net keeps its value, which a write may change in
+  // part.
+  static constexpr auto kResolvedNetDriverAccesses =
+      std::to_array<LibraryAccess>({kWrites(BuiltinFn::kSet)});
+  static constexpr auto kUnresolvedNetDriverAccesses =
+      std::to_array<LibraryAccess>({
+          kReads(BuiltinFn::kGet),
+          kWrites(BuiltinFn::kSet),
+          kWrites(BuiltinFn::kOpenForWrite),
+      });
+  // A reference reaches what the storage it names has, lends a part of it
+  // (LRM 13.5.2) and is told a continuous assignment drives it (LRM 10.3); one
+  // held as a member is bound as well (LRM 23.3.3). A part it lends is lent
+  // by a reference that may write it no more than the one lending it may.
+  static constexpr auto kReferenceAccesses = JoinedAccesses(
+      kStorageAccesses, std::to_array<LibraryAccess>({
+                            kWrites(BuiltinFn::kSet),
+                            kWrites(BuiltinFn::kOpenForWrite),
+                            kWrites(BuiltinFn::kDrivesContinuously),
+                            kReads(BuiltinFn::kReferElement),
+                            kReads(BuiltinFn::kDynamicArrayReferElement),
+                            kReads(BuiltinFn::kQueueReferElement),
+                            kReads(BuiltinFn::kAssocReferElement),
+                            kReads(BuiltinFn::kReferComponent),
+                            kReads(BuiltinFn::kReferElementLeased),
+                            kReads(BuiltinFn::kQueueReferElementLeased),
+                            kReads(BuiltinFn::kAssocReferElementLeased),
+                        }));
+  static constexpr auto kReferenceWrapperAccesses = JoinedAccesses(
+      kReferenceAccesses, std::to_array<LibraryAccess>({
+                              kRebinds(BuiltinFn::kBindMember),
+                              kRebinds(BuiltinFn::kBindAlias),
+                              kRebinds(BuiltinFn::kBindReference),
+                          }));
+  static constexpr auto kAnyReferenceAccesses =
+      std::to_array<LibraryAccess>({kWrites(BuiltinFn::kReceiveAny)});
+  // A write designates the whole it was opened on, and steps from what it
+  // designates into a part that is storage of its own (LRM 11.5.1).
+  static constexpr auto kOpenWriteAccesses =
+      std::to_array<LibraryAccess>({kWrites(BuiltinFn::kDesignateWhole)});
+  static constexpr auto kDesignationAccesses = std::to_array<LibraryAccess>({
+      kWrites(BuiltinFn::kDesignateElement),
+      kWrites(BuiltinFn::kDynamicArrayDesignateElement),
+      kWrites(BuiltinFn::kQueueDesignateElement),
+      kWrites(BuiltinFn::kAssocDesignateElement),
+      kWrites(BuiltinFn::kDesignateComponent),
+      kWrites(BuiltinFn::kDesignateMember),
+      kWrites(BuiltinFn::kAssignDesignatedRun),
+  });
+  static constexpr auto kObjectWriteAccesses =
+      std::to_array<LibraryAccess>({kWrites(BuiltinFn::kWrittenObject)});
 
   // A payload an entry builds for the one call that reads it, held by value in
   // the frame that makes it and ended there, which no member holds.
@@ -510,13 +783,18 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .movability = Movability::kMovable,
         .default_value = std::nullopt,
         .constructor = std::nullopt,
+        .accesses = {},
+        .dereference = std::nullopt,
+        .borrows = false,
+        .driving = std::nullopt,
         .holding = OwnObject{.entries = entries, .by_value = storage},
         .member = member,
         .cpp_spelling = cpp,
         .cpp_spelling_takes_args = false,
         .c_spelling = std::nullopt,
         .runtime_class = std::nullopt,
-        .keeper = std::nullopt};
+        .keeper = std::nullopt,
+        .value_type_told_where_built = false};
   };
 
   // Something named by where it lies -- a table the run keeps, a structure a
@@ -532,13 +810,18 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .movability = Movability::kMovable,
         .default_value = std::nullopt,
         .constructor = std::nullopt,
+        .accesses = {},
+        .dereference = std::nullopt,
+        .borrows = false,
+        .driving = std::nullopt,
         .holding = StorageElsewhere{},
         .member = member,
         .cpp_spelling = cpp,
         .cpp_spelling_takes_args = false,
         .c_spelling = std::nullopt,
         .runtime_class = std::nullopt,
-        .keeper = std::nullopt};
+        .keeper = std::nullopt,
+        .value_type_told_where_built = false};
   };
 
   // Storage an owner or the run keeps, reached only where it lies and never
@@ -553,10 +836,10 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
 
   // An object of its own an object holds as a member, which the library
   // builds and ends there through entries carrying `entries`, and which no
-  // holder holds by value.
+  // holder holds by value: that object, or storage over the values it holds.
   static constexpr auto kKeptObject =
-      [](std::string_view name, std::string_view entries,
-         std::string_view cpp) -> LibraryDeclData {
+      [](std::string_view name, std::string_view entries, std::string_view cpp,
+         LibraryMember member = OwnObjectMember{}) -> LibraryDeclData {
     return LibraryDeclData{
         .name = name,
         .params = {},
@@ -564,13 +847,18 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .movability = Movability::kImmovable,
         .default_value = std::nullopt,
         .constructor = std::nullopt,
+        .accesses = {},
+        .dereference = std::nullopt,
+        .borrows = false,
+        .driving = std::nullopt,
         .holding = OwnObject{.entries = entries, .by_value = std::nullopt},
-        .member = OwnObjectMember{},
+        .member = member,
         .cpp_spelling = cpp,
         .cpp_spelling_takes_args = false,
         .c_spelling = std::nullopt,
         .runtime_class = std::nullopt,
-        .keeper = std::nullopt};
+        .keeper = std::nullopt,
+        .value_type_told_where_built = false};
   };
 
   // A facility the runtime holds for the whole run, reached as a live
@@ -659,13 +947,18 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .movability = Movability::kCopyable,
         .default_value = BuiltinFn::kDeclaredDefault,
         .constructor = std::nullopt,
+        .accesses = {},
+        .dereference = std::nullopt,
+        .borrows = false,
+        .driving = std::nullopt,
         .holding = LaidOutByType{.storage = storage, .implements = traits},
         .member = ValueMember{},
         .cpp_spelling = cpp,
         .cpp_spelling_takes_args = false,
         .c_spelling = std::nullopt,
         .runtime_class = std::nullopt,
-        .keeper = std::nullopt};
+        .keeper = std::nullopt,
+        .value_type_told_where_built = false};
   };
 
   // A value of the design the library holds as an object of its value domain:
@@ -682,13 +975,51 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .movability = Movability::kCopyable,
         .default_value = default_value,
         .constructor = std::nullopt,
+        .accesses = {},
+        .dereference = std::nullopt,
+        .borrows = false,
+        .driving = std::nullopt,
         .holding = DomainObject{.domain = domain, .storage = storage},
         .member = ValueMember{},
         .cpp_spelling = cpp,
         .cpp_spelling_takes_args = !params.empty(),
         .c_spelling = std::nullopt,
         .runtime_class = std::nullopt,
-        .keeper = std::nullopt};
+        .keeper = std::nullopt,
+        .value_type_told_where_built = false};
+  };
+
+  // Storage the design keeps for a variable or a net, which an owner holds as
+  // a member and the library builds there told the type of the value it
+  // holds, and which is reached only where it lies, its contents read where
+  // it keeps them.
+  static constexpr auto kStorageOfTheDesign =
+      [](std::string_view name, std::string_view entries, std::string_view cpp,
+         std::span<const LibraryAccess> accesses) -> LibraryDeclData {
+    LibraryDeclData declaration =
+        kKeptObject(name, entries, cpp, StorageMember{});
+    declaration.params = kOneValue;
+    declaration.accesses = accesses;
+    declaration.dereference = DereferenceReaches::kStorage;
+    declaration.cpp_spelling_takes_args = true;
+    declaration.value_type_told_where_built = true;
+    return declaration;
+  };
+
+  // A handle on storage somebody else keeps, or on a write in progress, held
+  // by value in `storage`, which its entries carrying `entries` build and end
+  // and which an owner holds as a member where `member` says.
+  static constexpr auto kHandle =
+      [](std::string_view name, std::string_view entries, ObjectLayout storage,
+         std::string_view cpp, std::span<const LibraryParam> params,
+         std::span<const LibraryAccess> accesses,
+         LibraryMember member) -> LibraryDeclData {
+    LibraryDeclData declaration = kPayload(name, entries, storage, cpp, member);
+    declaration.params = params;
+    declaration.movability = Movability::kImmovable;
+    declaration.accesses = accesses;
+    declaration.cpp_spelling_takes_args = !params.empty();
+    return declaration;
   };
 
   // A chunk a canonical buffer's pointer addresses, spelled as the C side
@@ -781,6 +1112,10 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           .default_value = std::nullopt,
           .constructor =
               LibraryConstructor{.entry = BuiltinFn::kWildcardIndexMake},
+          .accesses = {},
+          .dereference = std::nullopt,
+          .borrows = false,
+          .driving = std::nullopt,
           .holding =
               DomainObject{
                   .domain = ValueDomain::kWildcardIndex,
@@ -790,7 +1125,8 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           .cpp_spelling_takes_args = false,
           .c_spelling = std::nullopt,
           .runtime_class = std::nullopt,
-          .keeper = std::nullopt};
+          .keeper = std::nullopt,
+          .value_type_told_where_built = false};
       return &kWildcardIndex;
     }
     // A weak reference is a hold of the library's rather than a value of the
@@ -999,10 +1335,10 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     }
     case LibraryDecl::kSampledHistory: {
       static constexpr LibraryDeclData kSampledHistory = [] {
-        LibraryDeclData declaration = kKeptStorage(
-            "sampled value history", "lyra::runtime::SampledHistory",
-            HistoryMember{.values = LibraryParam::kType});
-        declaration.params = kOneType;
+        LibraryDeclData declaration = kKeptObject(
+            "sampled value history", "sampled_history",
+            "lyra::runtime::SampledHistory", StorageMember{});
+        declaration.params = kOneValue;
         declaration.cpp_spelling_takes_args = true;
         return declaration;
       }();
@@ -1041,6 +1377,23 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
       static constexpr LibraryDeclData kLoopBlocks = kKeptObject(
           "loop generate blocks", "loop_blocks", "lyra::runtime::LoopBlocks");
       return &kLoopBlocks;
+    }
+    // The library's type over the one type it holds, as Rust's `Vec<T>` is.
+    // It is built once where its owner is built and kept for the whole run, so
+    // a member holding one points at it, and composing one starts from the
+    // sequence of nothing.
+    case LibraryDecl::kSequence: {
+      static constexpr LibraryDeclData kSequence = [] {
+        LibraryDeclData declaration = kBuiltBy(
+            kNamedByAddress(
+                "sequence", "lyra::runtime::Sequence", BorrowedMember{}),
+            LibraryConstructor{.entry = BuiltinFn::kSequenceMake});
+        declaration.params = kOneType;
+        declaration.default_value = BuiltinFn::kSequenceEmpty;
+        declaration.cpp_spelling_takes_args = true;
+        return declaration;
+      }();
+      return &kSequence;
     }
 
     // A class's definition is one per class for the whole run and every
@@ -1231,6 +1584,149 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
       return &kPositionsRead;
     }
 
+    // A variable's storage and a net's are kept by the scope declaring them;
+    // a net resolving positions is driven by a driver of some of them, at a
+    // strength (LRM 6.6, 28.11), and one of a nettype with no resolution
+    // function by its one driver of the whole (LRM 6.6.7).
+    case LibraryDecl::kCell: {
+      static constexpr LibraryDeclData kCell = kStorageOfTheDesign(
+          "observable cell", "cell", "lyra::runtime::Var", kCellAccesses);
+      return &kCell;
+    }
+    case LibraryDecl::kResolvedNet: {
+      static constexpr LibraryDeclData kResolvedNet = [] {
+        LibraryDeclData declaration = kStorageOfTheDesign(
+            "resolved net", "resolved_net", "lyra::runtime::ResolvedNet",
+            kResolvedNetAccesses);
+        declaration.driving =
+            DrivenByPositions{.driver = LibraryDecl::kResolvedNetDriver};
+        return declaration;
+      }();
+      return &kResolvedNet;
+    }
+    case LibraryDecl::kUnresolvedNet: {
+      static constexpr LibraryDeclData kUnresolvedNet = [] {
+        LibraryDeclData declaration = kStorageOfTheDesign(
+            "unresolved net", "unresolved_net", "lyra::runtime::UnresolvedNet",
+            kUnresolvedNetAccesses);
+        declaration.driving =
+            DrivenWhole{.driver = LibraryDecl::kUnresolvedNetDriver};
+        return declaration;
+      }();
+      return &kUnresolvedNet;
+    }
+    // A driver is its source's: the net it gives through and which of that
+    // net's contributions it gives, and, of some positions, how many of the
+    // lowest of the value it gives fall below the net (LRM 6.5, 10.3.2). It is
+    // a handle copied as its bytes, and was told its value's type where it was
+    // attached.
+    case LibraryDecl::kResolvedNetDriver: {
+      static constexpr LibraryDeclData kResolvedNetDriver = [] {
+        LibraryDeclData declaration = kHandle(
+            "resolved net driver", "resolved_net_driver",
+            kWordsNeedingNoEnd(16), "lyra::runtime::ResolvedNetDriver",
+            kOneValue, kResolvedNetDriverAccesses, OwnObjectMember{});
+        std::get<OwnObject>(declaration.holding).trivially_copyable = true;
+        declaration.value_type_told_where_built = true;
+        return declaration;
+      }();
+      return &kResolvedNetDriver;
+    }
+    case LibraryDecl::kUnresolvedNetDriver: {
+      static constexpr LibraryDeclData kUnresolvedNetDriver = [] {
+        LibraryDeclData declaration = kHandle(
+            "unresolved net driver", "unresolved_net_driver",
+            kWordsNeedingNoEnd(8), "lyra::runtime::UnresolvedNetDriver",
+            kOneValue, kUnresolvedNetDriverAccesses, OwnObjectMember{});
+        std::get<OwnObject>(declaration.holding).trivially_copyable = true;
+        declaration.dereference = DereferenceReaches::kStorage;
+        declaration.value_type_told_where_built = true;
+        return declaration;
+      }();
+      return &kUnresolvedNetDriver;
+    }
+    // A reference names storage somebody else keeps, so it may not outlive
+    // it; one bound once is copied as freely as a C++ reference is passed,
+    // and one bound later is a member its binding writes. Each reaches its
+    // storage's contents where they lie, and is told nothing of their type,
+    // which the storage knows.
+    case LibraryDecl::kVariableReference: {
+      static constexpr LibraryDeclData kVariableReference = [] {
+        LibraryDeclData declaration = kHandle(
+            "variable reference", "ref", kWordsNeedingNoEnd(72),
+            "lyra::runtime::VariableRef", kRefersToAValue, kReferenceAccesses,
+            OwnObjectMember{});
+        declaration.movability = Movability::kCopyable;
+        declaration.dereference = DereferenceReaches::kStorage;
+        declaration.borrows = true;
+        return declaration;
+      }();
+      return &kVariableReference;
+    }
+    case LibraryDecl::kReferenceWrapper: {
+      static constexpr LibraryDeclData kReferenceWrapper = [] {
+        LibraryDeclData declaration = kHandle(
+            "reference wrapper", "ref", kWordsNeedingNoEnd(72),
+            "lyra::runtime::VariableRef", kRefersToAValue,
+            kReferenceWrapperAccesses, OwnObjectMember{});
+        declaration.dereference = DereferenceReaches::kStorage;
+        declaration.borrows = true;
+        return declaration;
+      }();
+      return &kReferenceWrapper;
+    }
+    case LibraryDecl::kAnyReference: {
+      static constexpr LibraryDeclData kAnyReference = [] {
+        LibraryDeclData declaration = kHandle(
+            "reference to a value of any type", "any_reference",
+            kWordsNeedingNoEnd(40), "lyra::runtime::AnyReference",
+            kRefersToAnyValue, kAnyReferenceAccesses, OwnObjectMember{});
+        declaration.movability = Movability::kCopyable;
+        declaration.borrows = true;
+        declaration.cpp_spelling_takes_args = false;
+        declaration.constructor =
+            LibraryConstructor{.entry = BuiltinFn::kAnyReferenceDefault};
+        return declaration;
+      }();
+      return &kAnyReference;
+    }
+    // A write in progress is held by its writer until the full-expression
+    // that opened it ends, which is when it tells its sink what it did, so
+    // its end does work; a place designated within it borrows it, and a
+    // dereference of that place is where the write lands. A write into an
+    // object's properties answers the object it writes.
+    case LibraryDecl::kOpenWrite: {
+      static constexpr LibraryDeclData kOpenWrite = kHandle(
+          "open write", "open_write", kWordsNeedingEnd(456),
+          "lyra::runtime::ScopedMutation", kReportsToASink, kOpenWriteAccesses,
+          NoMember{});
+      return &kOpenWrite;
+    }
+    case LibraryDecl::kDesignation: {
+      static constexpr LibraryDeclData kDesignation = [] {
+        LibraryDeclData declaration = kHandle(
+            "designation", "designation", kWordsNeedingNoEnd(16),
+            "lyra::runtime::Designation", kDesignatesAPart,
+            kDesignationAccesses, NoMember{});
+        declaration.dereference = DereferenceReaches::kLanding;
+        return declaration;
+      }();
+      return &kDesignation;
+    }
+    case LibraryDecl::kObjectWrite: {
+      static constexpr LibraryDeclData kObjectWrite = [] {
+        LibraryDeclData declaration = kHandle(
+            "object write", "object_write", kWordsNeedingEnd(16),
+            "lyra::runtime::ObjectWrite", kOneValue, kObjectWriteAccesses,
+            NoMember{});
+        declaration.constructor =
+            LibraryConstructor{.entry = BuiltinFn::kOpenObjectWrite};
+        declaration.dereference = DereferenceReaches::kWrittenObject;
+        return declaration;
+      }();
+      return &kObjectWrite;
+    }
+
     case LibraryDecl::kScope: {
       static constexpr LibraryDeclData kScope = kObjectOfClass(
           "scope", RuntimeClass{.lifetime = ObjectLifetime::kTheRun},
@@ -1277,8 +1773,9 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
 // Whether what a member holding one is suits how a holder holds one: the value
 // it is only where it is a value of a domain; its own object only where it
 // states one, and every object of its own no holder keeps by value is held as
-// a member, or nothing would hold it; and a handle or a history only over
-// storage kept elsewhere. A declaration stating another pair fails to compile.
+// a member, or nothing would hold it; a handle only over storage kept
+// elsewhere; and storage over values only as an object of its own no holder
+// keeps by value. A declaration stating another pair fails to compile.
 consteval auto EveryMemberSuitsItsHolding() -> bool {
   bool suits = true;
   ForEachLibraryDecl([&](LibraryDecl decl) {
@@ -1300,7 +1797,9 @@ consteval auto EveryMemberSuitsItsHolding() -> bool {
                          },
                          [&](const OwnObjectMember&) { return own != nullptr; },
                          [&](const BorrowedMember&) { return elsewhere; },
-                         [&](const HistoryMember&) { return elsewhere; }},
+                         [&](const StorageMember&) {
+                           return own != nullptr && !own->by_value.has_value();
+                         }},
                      declaration.member);
   });
   return suits;
