@@ -24,8 +24,8 @@ issue or a pull request an agent opened on its own, with no person behind it, is
 
 ## Licence
 
-Lyra is MIT licensed. A contribution is made under the same licence, with no separate agreement to
-sign.
+Lyra is licensed under the Apache License v2.0 with LLVM Exceptions. A contribution is made under
+the same licence, as its section 5 says, with no separate agreement to sign.
 
 ## Development Setup
 

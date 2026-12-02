@@ -16,12 +16,12 @@ places a report it makes for the design.
 
 ## The notices an artifact carries
 
-Whatever Lyra hands someone holds work of others and Lyra's own, under licenses asking whoever
-passes a copy on to pass its notices with it, so each artifact carries the notices of what it holds.
-What an artifact holds differs from one to the next -- the runtime holds a solver and a waveform
-writer, the `lyra` binary holds LLVM and the front end, a program holds its design's libraries -- so
-the notices are worked out per artifact, in three steps, each stated once, as Bazel's
-`rules_license` and Chromium's credits do.
+Whatever Lyra hands someone holds work of others and Lyra's own, much of it under licenses asking
+whoever passes a copy on to pass its notices with it, so each artifact carries the notices of what
+it holds. What an artifact holds differs from one to the next -- the runtime holds a solver and a
+waveform writer, the `lyra` binary holds LLVM and the front end, a program holds its design's
+libraries -- so the notices are worked out per artifact, in three steps, each stated once, as
+Bazel's `rules_license` and Chromium's credits do.
 
 - **What an artifact is made of is found, never listed.** The build follows, from the artifact's own
   targets, every edge that puts code or files into it -- what it compiles, links, ships beside

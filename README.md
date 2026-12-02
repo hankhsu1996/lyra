@@ -2,7 +2,7 @@
 
 [![Build and Test](https://github.com/hankhsu1996/lyra/actions/workflows/bazel-build.yml/badge.svg?branch=main&event=push)](https://github.com/hankhsu1996/lyra/actions/workflows/bazel-build.yml)
 [![Conformance](https://img.shields.io/badge/conformance-nightly-informational)](https://hankhsu1996.github.io/lyra/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: Apache 2.0 WITH LLVM-exception](https://img.shields.io/badge/License-Apache_2.0_WITH_LLVM--exception-blue.svg)](LICENSE)
 
 Lyra is a SystemVerilog compiler and simulator. It builds a design into a native program and runs
 it. It's built on [slang](https://github.com/MikePopoloski/slang) and [LLVM](https://llvm.org/).
@@ -125,4 +125,7 @@ smallest program that shows it.
 the documentation. [docs/](docs/) holds the architecture and the record of why each part is built as
 it is, starting from the [compiler overview](docs/architecture/compiler_overview.md).
 
-Lyra is licensed under the [MIT License](LICENSE).
+Lyra is licensed under the [Apache License v2.0 with LLVM Exceptions](LICENSE). Under the exception,
+a program Lyra builds can be passed on without the conditions Lyra's licence otherwise sets on
+passing on the runtime inside it. The other work a program holds has notices of its own, and the
+program prints every notice, Lyra's among them, when run with `+lyra+licenses`.
