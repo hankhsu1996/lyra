@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <memory>
 #include <optional>
@@ -11,23 +12,29 @@
 
 #include "lyra/abi/records.hpp"
 #include "lyra/runtime/cancellation.hpp"
-#include "lyra/runtime/coroutine.hpp"
 #include "lyra/runtime/rng.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime_process.hpp"
+#include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/wait.hpp"
 
 namespace lyra::runtime {
 
 class RuntimeEffects;
 
-// A static process whose body runs to its end each time it is triggered, as
-// the run holds it (LRM 4.9.1, Annex P): no frame and no thread of its own, but
-// the object its parts run on, the wait its setup builds, what it runs in, and
-// the generator it was seeded with as it was created (LRM 18.14.1). The engine
-// runs it as it runs any activation; its first run calls the setup and each
-// run after it a pass, which is a plain call returning before the run does.
-// While one runs, the reaction is what runs.
+// A reaction: a static process whose body stops only at the head of its loop
+// (LRM 4.9.1, Annex P), each evaluation of which runs the loop's body from its
+// start. It needs a lasting identity and an evaluation the scheduler can
+// queue, and no continuation, since it always carries on from the start of its
+// body; so it is no activation, and nothing of it is a frame. It holds what
+// never changes once its setup has run -- the code of its parts, the object
+// they run on, its region set, and the wait its setup builds, which stands for
+// its whole life and tells this process directly -- its generator (LRM
+// 18.14.1), and one disposition: blocked on that wait, runnable, executing,
+// stopped from outside, or terminated. Its first evaluation calls the setup,
+// and the first pass too where its loop runs before it stops; each one after
+// it calls a pass, a plain call returning before the evaluation does; the
+// evaluation is what stops it at its wait again.
 //
 // What the language may ask of it as a process -- `process::self()`, the
 // parent of a process it forks, the pass its deferred reports belong to,
@@ -35,7 +42,7 @@ class RuntimeEffects;
 // is made the first time it is asked for. Making it creates nothing the
 // language can see: it only gives an existing process its object, which from
 // then on holds its generator, and which process control acts on through it.
-class Reaction final : public Activation, public ProcessExecution {
+class Reaction final : public Schedulable, public ProcessExecution {
  public:
   Reaction(
       const abi::ReactionDefinition& definition, void* object,
@@ -48,14 +55,47 @@ class Reaction final : public Activation, public ProcessExecution {
 
   [[nodiscard]] auto Context() const noexcept
       -> const ExecutionContext& override;
-  [[nodiscard]] auto ProcessIfMade() -> RuntimeProcess* override;
 
-  // Asked only while a part of it runs, which holds what is in force for that
-  // run.
+  // Taken off its queue, it is evaluated: its pending deferred reports are
+  // withdrawn first where its wait is a flush point and it has a process to
+  // keep them (LRM 12.4.2.1, 16.4.2), since every evaluation after the first
+  // resumes it from that wait.
+  auto RunQueued(RuntimeEffects& effects) -> bool override;
+
+  // An occurrence reached `membership`, one of its wait's. Blocked, it is
+  // woken where the occurrence is an event for that wait (LRM 9.4.2), and
+  // placed as its context places what is woken. Otherwise nothing is placed --
+  // one already runnable reads the change as it runs, and one stopped from
+  // outside listens for nothing (LRM 9.7) -- and the wait is told, which is
+  // what decides what the evaluation's own changes call for.
+  void Reached(RuntimeEffects& effects, const WaitMembership& membership) {
+    switch (disposition_) {
+      case Disposition::kBlocked:
+        if (membership.observation.Fires()) {
+          Wake(effects);
+        }
+        return;
+      case Disposition::kRunnable:
+      case Disposition::kExecuting:
+      case Disposition::kSuspendedBlocked:
+      case Disposition::kSuspendedRunnable:
+        reached_since_wait_began_ = true;
+        wait_.Awaited().ReachedWhileNotWaiting();
+        return;
+      case Disposition::kTerminal:
+        return;
+    }
+  }
+
+  // Asked only while it executes, which holds what is in force for the run.
   [[nodiscard]] auto State() -> RunningState& override;
+  // It never stops: its evaluation is what stops it.
   [[nodiscard]] auto Leaf() -> Activation* override;
+  [[nodiscard]] auto ProcessIfMade() -> RuntimeProcess* override;
   // Its process, made now where it has none, and kept by the run.
   [[nodiscard]] auto Process() -> RuntimeProcess* override;
+  // The wait its setup builds tells this process.
+  [[nodiscard]] auto ToldDirectly() -> Reaction* override;
   void SetCombinationalUpdates(support::CombinationalUpdates updates) override {
     context_.combinational_updates = updates;
   }
@@ -64,16 +104,37 @@ class Reaction final : public Activation, public ProcessExecution {
   // procedure of a program is one of the program's roots (LRM 24.3).
   [[nodiscard]] auto MakeProcess() -> std::shared_ptr<RuntimeProcess>;
 
-  // Nothing of it runs or is resumed again, and the wait it held ends.
+  // Nothing of it runs again, and the wait it held ends.
   void ReleaseExecution() override;
+  // Blocked, its wait is told it stops listening; runnable, it leaves its
+  // queue.
+  void StopFromOutside() override;
+  // Stopped runnable, or owed a departure, it is queued; stopped blocked, its
+  // wait is asked afresh (LRM 9.7).
+  void StartAgain(RuntimeEffects& effects, bool departure_due) override;
+  void TakeOffWhatRunsIt() noexcept override;
   // An imported task's call is the foreign call that may stop, and only a body
   // that can stop makes one.
   [[nodiscard]] auto HasLiveForeignCall() const -> bool override;
-  // Nothing of a pass outlives it, so only a run holds any.
+  // Nothing of a pass outlives it, so only an evaluation holds any.
   [[nodiscard]] auto HeldState() const -> const RunningState* override;
   [[nodiscard]] auto Activity() const -> ProcessExecutionState override;
 
  private:
+  // How it takes part in execution, the one authoritative state of it. Its
+  // wait, its queue place and its being in force agree with it: only a blocked
+  // one is woken, only a runnable one sits in a queue, only an executing one is
+  // what runs. Stopped from outside, it keeps which of the first two it was,
+  // since starting it again restores that (LRM 9.7).
+  enum class Disposition : std::uint8_t {
+    kBlocked,
+    kRunnable,
+    kExecuting,
+    kSuspendedBlocked,
+    kSuspendedRunnable,
+    kTerminal,
+  };
+
   // Its process, as far as the language has asked for it: not yet, the
   // reaction holding the generator it was seeded with; made, the process
   // holding it from then on; or ended with the reaction, after which nothing
@@ -86,27 +147,31 @@ class Reaction final : public Activation, public ProcessExecution {
   };
   struct Ended {};
 
-  // Calls the part due now, and the passes it calls for, to the stop the last
-  // one parks at, as what runs.
-  auto CarryOn(RuntimeEffects& effects) -> bool override;
+  // Made runnable and placed as its context places what is woken: an event on
+  // its wait, its own update calling for another evaluation, or being started
+  // again (LRM 4.9.1, 9.7).
+  void Wake(RuntimeEffects& effects);
 
-  // The generator its randomization calls draw from, which its process's
-  // `srandom()` seeds once made (LRM 18.13.3).
-  [[nodiscard]] auto Generator() -> DrawRng&;
+  // Calls the setup where it has not run, and then the first pass where the
+  // loop runs before it stops; a pass alone otherwise. Answers whether the
+  // body returned -- it runs once, or returned before its loop -- or what left
+  // it.
+  auto Evaluate() -> std::expected<bool, Unwound>;
 
-  // Calls the setup where it has not run, then a pass and the stop after it
-  // until the stop gives up control, answering whether the body returned -- it
-  // runs once, or returned before its loop -- or what left it.
-  auto CallParts(RuntimeEffects& effects) -> std::expected<bool, Unwound>;
+  // Stops at its wait once its evaluation is over, as its body's loop stops
+  // at the head: blocked there, or queued again where its wait says its own
+  // update calls for another evaluation (LRM 4.9.1).
+  void StopAtItsWait(RuntimeEffects& effects);
 
-  // Stops at its wait, as its body's loop stops at the head: the part that
-  // ran returns first, so no part ever stops, and the run is what enters the
-  // next one. Answers whether control is given up, which it is not where what
-  // the wait waits for has already happened.
-  auto StopsAtItsWait(RuntimeEffects& effects) -> bool;
+  // Stopped from outside as it stands now, blocked or runnable, keeping which.
+  void StopAsItStands();
 
-  // The reaction ran its last statement: its process, where made, settles that
-  // way (LRM 9.7), and nothing resumes it again.
+  // Carries on as its wait answered: at once, at an occurrence, or later in
+  // this time step, the only answers a wait on storage gives.
+  void CarryOnAs(RuntimeEffects& effects, const Resumption& resumption);
+
+  // Its body ran its last statement: its process, where made, settles that
+  // way (LRM 9.7), and nothing runs it again.
   void End(RuntimeEffects& effects, bool killed);
 
   // Left from inside a part, as a body is left (LRM 9.6.2, 9.7): it ends there,
@@ -118,18 +183,26 @@ class Reaction final : public Activation, public ProcessExecution {
   Wait wait_;
   ExecutionContext context_;
   std::variant<NotAskedFor, Made, Ended> process_;
-  // What is in force while a part of it runs. A run leaves it as it found it --
-  // every target entered is left, every foreign call returns, an evaluation
-  // ends before the part does -- so one serves every run, and is in force only
-  // while one goes on.
-  RunningState state_;
-  // Its process where a run made it, held to the run's end as the process the
-  // run began with is, since the run's own ending may drop every other hold on
-  // it.
+  // What is in force while it executes. An evaluation leaves it as it found it
+  // -- every target entered is left, every foreign call returns, an
+  // evaluation of a waited expression ends before the part does -- so one
+  // serves every evaluation, and is in force only while one goes on.
+  RunningState running_;
+  // Its process where an evaluation made it, held to the evaluation's end as
+  // one made before is, since the evaluation's own ending may drop every other
+  // hold on it.
   std::shared_ptr<RuntimeProcess> made_in_run_;
-  // None between runs, since a part never stops.
-  bool running_ = false;
+  // Queued to start, as every static process is (LRM Annex P).
+  Disposition disposition_ = Disposition::kRunnable;
   bool set_up_ = false;
+  // Fixed once the setup has built the wait. Whether resuming from it is a
+  // report flush point (LRM 12.4.2.1, 16.4.2).
+  bool resumes_at_flush_point_ = false;
+  // Whether an occurrence reached its wait since the wait last began, which
+  // this sees itself, being told directly, so a stop knows whether the wait
+  // has anything to say as it begins. Nothing has measured a baseline before
+  // the first stop.
+  bool reached_since_wait_began_ = true;
 };
 
 // Every reaction of the run, each in storage that never moves, made a page at

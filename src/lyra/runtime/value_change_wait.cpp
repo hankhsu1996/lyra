@@ -5,11 +5,13 @@
 #include <utility>
 #include <vector>
 
+#include "lyra/base/internal_error.hpp"
 #include "lyra/runtime/object_ref.hpp"
 #include "lyra/runtime/observable.hpp"
 #include "lyra/runtime/observation.hpp"
 #include "lyra/runtime/read_report.hpp"
 #include "lyra/runtime/region.hpp"
+#include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/runtime_process.hpp"
 #include "lyra/runtime/trigger.hpp"
@@ -19,32 +21,44 @@ namespace lyra::runtime {
 
 namespace {
 
+// What an occurrence on `standing`, a wait `waiting` builds to stand for its
+// whole life, tells: the reaction where it is told directly, and otherwise the
+// wait, which wakes the frame parked on it.
+auto ObserverOf(Awaiter& standing, Runner& waiting) -> Observer {
+  if (Reaction* reaction = waiting.ToldDirectly()) {
+    return reaction;
+  }
+  return &standing;
+}
+
 // A wait on storage that stays the same for as long as the body holding it
 // runs: an event control a change decides (LRM 9.4.2), `@*` among them (LRM
 // 9.4.2.2). It enrols on each place once, where it is built, and a stop says
-// only that an activation is parked here now.
+// only that the execution waits here now.
 class StandingAwaiter final : public Awaiter {
  public:
-  explicit StandingAwaiter(std::span<const Trigger> triggers)
+  StandingAwaiter(Runner& waiting, std::span<const Trigger> triggers)
       : Awaiter(triggers.size()) {
+    const Observer told = ObserverOf(*this, waiting);
     for (const Trigger& trigger : triggers) {
-      Watch(trigger);
+      Watch(told, trigger);
     }
   }
 
-  explicit StandingAwaiter(std::span<const Trigger* const> triggers)
+  StandingAwaiter(Runner& waiting, std::span<const Trigger* const> triggers)
       : Awaiter(triggers.size()) {
+    const Observer told = ObserverOf(*this, waiting);
     for (const Trigger* trigger : triggers) {
-      Watch(*trigger);
+      Watch(told, *trigger);
     }
   }
 
   // What a change is measured from is what the expression was worth where the
-  // wait begins (LRM 9.4.2). Each occurrence that reaches the wait while one is
-  // parked moves that baseline as it is asked, so it is already current unless
-  // something reached the wait while none was.
+  // wait begins (LRM 9.4.2). Each occurrence that reaches the wait while the
+  // execution waits here moves that baseline as it is asked, so it is already
+  // current unless something reached the wait while it did not.
   auto Begin() -> Resumption override {
-    if (reached_while_unparked_) {
+    if (reached_while_not_waiting_) {
       Arm();
     }
     return OnAnOccurrence{};
@@ -65,13 +79,13 @@ class StandingAwaiter final : public Awaiter {
   }
 
  private:
-  void Watch(const Trigger& trigger) {
-    EnrolOnLeaf(trigger);
-    observations_.push_back(trigger.observation);
+  void ReachedWhileNotWaiting() override {
+    reached_while_not_waiting_ = true;
   }
 
-  void ReachedWhileUnparked() override {
-    reached_while_unparked_ = true;
+  void Watch(Observer told, const Trigger& trigger) {
+    EnrolOnLeafAs(told, WritesTold::kEach, trigger);
+    observations_.push_back(trigger.observation);
   }
 
   // Each observation measures from what its expression is worth now.
@@ -79,13 +93,13 @@ class StandingAwaiter final : public Awaiter {
     for (const Observation& observation : observations_) {
       observation.Arm();
     }
-    reached_while_unparked_ = false;
+    reached_while_not_waiting_ = false;
   }
 
   std::vector<Observation> observations_;
   // Nothing has measured a baseline before the first stop, which is the same
   // as something having moved since the last one.
-  bool reached_while_unparked_ = true;
+  bool reached_while_not_waiting_ = true;
 };
 
 // The sensitivity of a continuous process -- a continuous assignment, or a
@@ -93,30 +107,30 @@ class StandingAwaiter final : public Awaiter {
 // expression. Its new value is an update of its own, and an update schedules an
 // evaluation of every process sensitive to what it changed (LRM 4.5), this one
 // included where its expression reads its own target. The process writes while
-// it runs, so the change reaches this wait while nothing is parked here; it is
-// kept, and the stop that follows schedules the evaluation it calls for. Only a
-// change the process makes itself is one that follows its reading: one made
-// while it waits in a queue to run comes before the evaluation that run makes,
-// and that evaluation reads it. Where the process keeps changing what it reads,
-// the time slot keeps going round its regions, and its bound on that is what
-// ends the run.
+// it runs, so the change reaches this wait while the process does not wait
+// here; it is kept, and the stop that follows schedules the evaluation it calls
+// for. Only a change the process makes itself is one that follows its reading:
+// one made while it waits in a queue to run comes before the evaluation that
+// run makes, and that evaluation reads it. Where the process keeps changing
+// what it reads, the time slot keeps going round its regions, and its bound on
+// that is what ends the run.
 class ContinuousAwaiter final : public Awaiter {
  public:
   // `waiting` is the execution that waits on it, which builds it before its
   // first evaluation.
-  ContinuousAwaiter(
-      const Activation* waiting, std::span<const Trigger> triggers)
-      : Awaiter(triggers.size()), waiting_(waiting) {
+  ContinuousAwaiter(Runner& waiting, std::span<const Trigger> triggers)
+      : Awaiter(triggers.size()), waiting_(&waiting) {
+    const Observer told = ObserverOf(*this, waiting);
     for (const Trigger& trigger : triggers) {
-      EnrolOnLeaf(trigger);
+      EnrolOnLeafAs(told, WritesTold::kEach, trigger);
     }
   }
 
-  ContinuousAwaiter(
-      const Activation* waiting, std::span<const Trigger* const> triggers)
-      : Awaiter(triggers.size()), waiting_(waiting) {
+  ContinuousAwaiter(Runner& waiting, std::span<const Trigger* const> triggers)
+      : Awaiter(triggers.size()), waiting_(&waiting) {
+    const Observer told = ObserverOf(*this, waiting);
     for (const Trigger* trigger : triggers) {
-      EnrolOnLeaf(*trigger);
+      EnrolOnLeafAs(told, WritesTold::kEach, *trigger);
     }
   }
 
@@ -136,13 +150,13 @@ class ContinuousAwaiter final : public Awaiter {
   }
 
  private:
-  void ReachedWhileUnparked() override {
-    if (current_runtime().RunningActivation() == waiting_) {
+  void ReachedWhileNotWaiting() override {
+    if (current_runtime().RunningExecution() == waiting_) {
       changed_while_running_ = true;
     }
   }
 
-  const Activation* waiting_;
+  const Runner* waiting_;
   bool changed_while_running_ = false;
 };
 
@@ -246,19 +260,35 @@ auto Collected(std::span<ReadReport* const> reports) -> ReachedPlaces {
   return collected;
 }
 
+// The execution building a wait that stands for its whole life, which is what
+// waits on it.
+auto WaitingExecution() -> Runner& {
+  Runner* const running = current_runtime().RunningExecution();
+  if (running == nullptr) {
+    throw InternalError(
+        "WaitingExecution: a wait is built only by what runs, and nothing "
+        "runs -- please report this as a bug");
+  }
+  return *running;
+}
+
 }  // namespace
 
-PerChangeAwaiter::PerChangeAwaiter(std::span<const Trigger> triggers)
+PerChangeAwaiter::PerChangeAwaiter(
+    Runner& waiting, std::span<const Trigger> triggers)
     : ImplicitListAwaiter(triggers.size()) {
+  const Observer told = ObserverOf(*this, waiting);
   for (const Trigger& trigger : triggers) {
-    EnrolOnLeaf(trigger);
+    EnrolOnLeafAs(told, WritesTold::kEach, trigger);
   }
 }
 
-PerIntervalAwaiter::PerIntervalAwaiter(std::span<const Trigger> triggers)
+PerIntervalAwaiter::PerIntervalAwaiter(
+    Runner& waiting, std::span<const Trigger> triggers)
     : ImplicitListAwaiter(triggers.size()) {
+  const Observer told = ObserverOf(*this, waiting);
   for (const Trigger& trigger : triggers) {
-    EnrolOnLeafAs(this, trigger);
+    EnrolOnLeafAs(told, WritesTold::kNetChangePerInterval, trigger);
   }
 }
 
@@ -272,11 +302,11 @@ void PerIntervalAwaiter::Suspending() {
 }
 
 auto WaitOn(std::span<const Trigger> triggers) -> Wait {
-  return MakeWait<StandingAwaiter>(triggers);
+  return MakeWait<StandingAwaiter>(WaitingExecution(), triggers);
 }
 
 auto WaitOn(std::span<const Trigger* const> triggers) -> Wait {
-  return MakeWait<StandingAwaiter>(triggers);
+  return MakeWait<StandingAwaiter>(WaitingExecution(), triggers);
 }
 
 // Each wait is made where the procedure begins, before it first runs, by the
@@ -285,23 +315,22 @@ auto WaitOn(std::span<const Trigger* const> triggers) -> Wait {
 auto WaitPerChangeOnImplicitList(const ReadReport* report) -> Wait {
   current_runtime().SetRunningCombinationalUpdates(
       support::CombinationalUpdates::kPerChange);
-  return MakeWait<PerChangeAwaiter>(report->ImplicitList());
+  return MakeWait<PerChangeAwaiter>(WaitingExecution(), report->ImplicitList());
 }
 
 auto WaitPerIntervalOnImplicitList(const ReadReport* report) -> Wait {
   current_runtime().SetRunningCombinationalUpdates(
       support::CombinationalUpdates::kPerInterval);
-  return MakeWait<PerIntervalAwaiter>(report->ImplicitList());
+  return MakeWait<PerIntervalAwaiter>(
+      WaitingExecution(), report->ImplicitList());
 }
 
 auto WaitContinuouslyOn(std::span<const Trigger> triggers) -> Wait {
-  return MakeWait<ContinuousAwaiter>(
-      current_runtime().RunningActivation(), triggers);
+  return MakeWait<ContinuousAwaiter>(WaitingExecution(), triggers);
 }
 
 auto WaitContinuouslyOn(std::span<const Trigger* const> triggers) -> Wait {
-  return MakeWait<ContinuousAwaiter>(
-      current_runtime().RunningActivation(), triggers);
+  return MakeWait<ContinuousAwaiter>(WaitingExecution(), triggers);
 }
 
 auto WaitRecollecting(

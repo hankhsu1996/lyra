@@ -130,7 +130,8 @@ struct CapturedTarget {
 // run can disable a target they are inside.
 class EnclosingTargets {
  public:
-  // `owner` is the process inside them, or null for code on no thread.
+  // `owner` is the process inside them, or null for a reaction's run and code
+  // on no thread.
   explicit EnclosingTargets(RuntimeProcess* owner) : owner_(owner) {
   }
   EnclosingTargets(const EnclosingTargets&) = delete;

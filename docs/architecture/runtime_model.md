@@ -145,7 +145,7 @@ What a process started is reached from it, for `wait fork` and `disable fork` (L
 and no index by scope stands beside that; `%m` reads the scope tree, never a process.
 
 **What is running is the ambient execution identity, and there is no ambient scope.** The run holds
-one thing as running at a time -- a thread of frames, a reaction, or code on no thread
+one thing as running at a time -- a thread of frames, a reaction's evaluation, or code on no thread
 ([scheduling.md](scheduling.md)) -- and a body that has an instantiated position reaches it through
 its receiver. What the standard attributes to the executing process is attributed to it: a pending
 violation report of a `unique`, `unique0` or `priority` check is scheduled on a queue of the

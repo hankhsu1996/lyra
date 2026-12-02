@@ -66,24 +66,29 @@ class RuntimeEffects {
   // LRM 18.6: how the run's `randomize()` calls draw.
   auto Randomize() -> RandomizeSettings&;
 
-  // LRM 4.4: place `activation` in `region` of the time slot at `when`, to be
-  // resumed when that region runs. Naming the placement is the whole of what a
+  // LRM 4.4: place `scheduled` in `region` of the time slot at `when`, to be
+  // run when that region runs. Naming the placement is the whole of what a
   // suspending construct tells the engine; nothing here says what it waits for.
-  void Schedule(SimTime when, support::Region region, Activation* activation);
+  void Schedule(SimTime when, support::Region region, Schedulable* scheduled);
   // The same for a timer, which fires when that region runs.
   void Schedule(SimTime when, support::Region region, Timer& timer);
 
-  // The wait that parked `activation` is satisfied, so it is placed where its
-  // context says a wake places it: runnable in the current slot, in the
-  // Active region of its thread's region set -- Reactive for a program's
-  // (LRM 4.5, 24.3.1) -- or run at the occurrence itself, once the waits it
-  // reached have all been asked and before whatever made it occur goes on
-  // (LRM 19.3). Ending the wait belongs to
-  // the same step: nothing it was parked on -- the sibling observables of an
-  // `@(a or b)`, the event it waited for -- may fire it a second time, and a
-  // suspend in the woken-but-not-yet-resumed window then saves a runnable
-  // disposition rather than a blocked one.
+  // The wait that parked `activation` is satisfied, so it is placed as a woken
+  // execution is. Ending the wait belongs to the same step: nothing it was
+  // parked on -- the sibling observables of an `@(a or b)`, the event it
+  // waited for -- may fire it a second time, and a suspend in the
+  // woken-but-not-yet-resumed window then saves a runnable disposition rather
+  // than a blocked one.
   void Wake(Activation* activation);
+
+  // `woken` is placed where `context`, what it runs in, says a wake places
+  // it: runnable in the current slot, in the Active region of its region set
+  // -- Reactive for a program's (LRM 4.5, 24.3.1) -- or run at the occurrence
+  // itself, once the waits it reached have all been asked and before whatever
+  // made it occur goes on, where Lyra takes a clocking block's samples (LRM
+  // 14.13) and as a covergroup is sampled (LRM 19.3). The context is passed,
+  // rather than asked of `woken`, so that placing makes no virtual call.
+  void PlaceWoken(Schedulable& woken, const ExecutionContext& context);
 
   // `callbacks` holds callbacks of foreign code an occurrence made due, which
   // run at the occurrence as an execution woken there does (LRM 38.36.1).
@@ -99,7 +104,7 @@ class RuntimeEffects {
   // wait for a state by whether that state holds, and every other wait by
   // having been reached at all, its process deciding once it runs (LRM 4.5,
   // 9.2.2.2.1, 9.4.2, 15.5.1). Waking only queues and leaves every membership
-  // where it is, so each activation is woken as it is found; what is woken to
+  // where it is, so each execution is woken as it is found; what is woken to
   // run at the occurrence runs once every membership has been asked, so no
   // code of the design runs while the list is walked.
   void WakeParkedOn(
@@ -353,21 +358,21 @@ class RuntimeEffects {
   // and such a body always runs as frames.
   [[nodiscard]] auto RunningThread() -> CoroutineThread&;
 
-  // Parks what is running -- a thread's innermost frame, or a reaction -- at
-  // `awaiter`, answering whether it must give up control.
+  // Parks what is running -- a thread's innermost frame -- at `awaiter`,
+  // answering whether it must give up control.
   auto ParkRunning(Awaiter& awaiter) -> bool;
 
-  // What is running, as the scheduler holds it; none where code runs on no
-  // thread.
-  [[nodiscard]] auto RunningActivation() const -> const Activation*;
+  // What is running: a thread of frames, a reaction's evaluation, or code on
+  // no thread; none where nothing is.
+  [[nodiscard]] auto RunningExecution() const -> Runner*;
 
   // What is running: the generator a randomization system call draws from (LRM
   // 18.13, 18.14) and the scope chain a DPI-C foreign call reports through (LRM
-  // 35.5.3). A thread installs its own, a reaction one for each run, and so
-  // does code that runs on no thread:
-  // a static initialization, and a deferred body that evaluates what the
-  // source wrote, which enters the context it took where it was made. A call
-  // reaching this with neither running is a defect of the tool.
+  // 35.5.3). A thread installs its own, a reaction one in force for each
+  // evaluation, and so does code that runs on no thread: a static
+  // initialization, and a deferred body that evaluates what the source wrote,
+  // which enters the context it took where it was made. A call reaching this
+  // with neither running is a defect of the tool.
   [[nodiscard]] auto Running() -> RunningState&;
   // Nullable form of `Running()`, for a query that can arrive from foreign code
   // while nothing of the design is executing -- `svGetScope` outside an
@@ -413,6 +418,11 @@ class RuntimeEffects {
   // nearly always finding nothing, so the run itself is a call of its own.
   void RunWokenAtTheOccurrence();
   void RunEachWokenAtTheOccurrence();
+  // Holds `woken` to run at the occurrence that woke it. Few executions are
+  // placed so, so it is kept apart from the placement every wake makes, which
+  // then pays nothing for it.
+  [[gnu::cold]] [[gnu::noinline]] void RunExecutionAtTheOccurrence(
+      Schedulable& woken);
 };
 
 // Reports a run-time error that left a body or a time-zero phase, and asks the

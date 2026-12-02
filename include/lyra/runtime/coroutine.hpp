@@ -1,13 +1,12 @@
 #pragma once
 
 #include <coroutine>
-#include <cstdint>
 #include <exception>
 #include <utility>
 #include <variant>
 
 #include "lyra/runtime/cancellation.hpp"
-#include "lyra/runtime/intrusive_list.hpp"
+#include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/wait.hpp"
 #include "lyra/value/small_box.hpp"
 
@@ -16,41 +15,16 @@ namespace lyra::runtime {
 class CoroutineThread;
 class RuntimeEffects;
 class RuntimeProcess;
-struct Activation;
 struct ExecutionContext;
 
-// An activation's place in a queue the scheduler drains, as a node of that
-// queue's list.
-struct QueuePlace : IntrusiveListNode<QueuePlace> {
-  // Null on the sentinel a list embeds to close its ring.
-  Activation* activation = nullptr;
-};
-
-// One execution as the scheduler sees it -- a process body, a task body, a
-// fork branch, a reaction: the wait it is parked on, the queue it sits in, and
-// how it runs once taken off that queue. The engine and everything an
-// execution waits on hold an `Activation*` and run it through it, never asking
-// which kind it is: a frame is resumed where it stopped, and a reaction, which
-// is no frame, runs its body to its end each time it is triggered.
-struct Activation {
-  // The awaiter this activation is stopped at, while it is blocked and only
-  // then. What holds the wait owns it; this only names it. Stopping the
-  // process from outside keeps it, and starting it again waits for the same
-  // thing afresh through it (LRM 9.7).
-  Awaiter* awaiter = nullptr;
-
-  // This activation's place in the scheduler queue, delay slot or end-of-run
-  // list it sits in. It is in at most one at a time and is put in one at
-  // nearly every stop, so the place is part of the activation.
-  QueuePlace queued;
-
-  // The pass of a region it last ran in, counted over the whole run. A region
-  // runs until nothing is left in it (LRM 4.5), and one placed there again
-  // after it ran in that pass waits for the next, so processes that keep
-  // waking each other still move the slot from pass to pass, where the bound
-  // on a slot's passes stops them.
-  std::uint64_t ran_in_pass = 0;
-
+// One execution that can stop anywhere in its body: the activation of a
+// coroutine frame -- a process body, a task body, a fork branch -- which the
+// frame's promise holds whatever value the frame completes with, so what it
+// compiles to is the library's alone. The scheduler sees it as the wait it is
+// parked on and the queue it sits in, and resumes it where it stopped once
+// taken off that queue; everything it waits on holds an `Activation*` and
+// wakes it through it.
+struct Activation final : Schedulable {
   // Defined in this struct's own source file, as is every member of it that is
   // not parameterized: what a member of the shipped surface compiles to is the
   // library's to decide once, and a definition written in a header is decided
@@ -62,35 +36,23 @@ struct Activation {
   auto operator=(const Activation&) -> Activation& = delete;
   Activation(Activation&&) = delete;
   auto operator=(Activation&&) -> Activation& = delete;
-  virtual ~Activation();
+  ~Activation() override;
 
-  // Runs this execution from where it stands, once the engine has taken it off
-  // the queue it sat in, answering whether it was left -- ended by a departure
-  // or an error rather than stopping or running out its body. The process it
-  // runs as is held until this returns, because its own ending wakes what may
-  // drop every other hold on that process, as the last initial procedure of a
-  // program does by ending the program (LRM 24.3).
+  // A frame's is its thread's.
+  [[nodiscard]] auto Context() const -> const ExecutionContext& override;
+
+  // Taken off its queue: off the wait it may still be parked on -- one placed
+  // at a delay, or later in the slot, is -- and run.
+  auto RunQueued(RuntimeEffects& effects) -> bool override;
+
+  // Resumes this frame where it stopped, through the thread it runs in -- the
+  // innermost frame where a task the thread enabled is suspended -- answering
+  // whether it was left: ended by a departure or an error rather than stopping
+  // or running out its body. Where that ends its process, the process and its
+  // lineage are released. The process is held until this returns, because its
+  // own ending wakes what may drop every other hold on it, as the last initial
+  // procedure of a program does by ending the program (LRM 24.3).
   auto Run(RuntimeEffects& effects) -> bool;
-
-  // The same, for an execution woken inside the occurrence it waited for, or
-  // started where it is reached, which nothing outside it names: what left it
-  // is an error it met, already reported, which ended the run, and it was met
-  // where what made the occurrence stands, so that leaves the same way. An
-  // occurrence the scheduler itself carries out, with nothing running, stops
-  // nothing more.
-  void RunAtTheOccurrence(RuntimeEffects& effects);
-
-  // What this execution runs in: its region set, its procedure, what created
-  // its thread.
-  [[nodiscard]] virtual auto Context() const -> const ExecutionContext& = 0;
-
-  // The process whose thread this execution runs in, where that has an object:
-  // a frame's always does, and a reaction's only once the language has asked
-  // for it.
-  [[nodiscard]] virtual auto ProcessIfMade() -> RuntimeProcess* = 0;
-
-  // Puts this activation in `queue`, to run when the queue does.
-  void Queue(IntrusiveList<QueuePlace>& queue) noexcept;
 
   // Parks this activation on `stopped_at`: it names that awaiter, and the
   // awaiter names it as what an occurrence there wakes.
@@ -102,29 +64,6 @@ struct Activation {
   // resume it.
   void Withdraw() noexcept;
 
- private:
-  // The run as this kind of execution makes it, from where it stands. The
-  // process it has as the run begins is already held for the whole of it; one
-  // the run makes is the run's to hold.
-  virtual auto CarryOn(RuntimeEffects& effects) -> bool = 0;
-};
-
-// The activation of a coroutine frame -- a process body, a task body, a fork
-// branch -- which the frame's promise holds whatever value the frame completes
-// with, so what it compiles to is the library's alone. It is resumed where it
-// stopped.
-struct FrameActivation final : Activation {
-  FrameActivation();
-  FrameActivation(const FrameActivation&) = delete;
-  auto operator=(const FrameActivation&) -> FrameActivation& = delete;
-  FrameActivation(FrameActivation&&) = delete;
-  auto operator=(FrameActivation&&) -> FrameActivation& = delete;
-  ~FrameActivation() override;
-
-  // A frame's is its thread's.
-  [[nodiscard]] auto Context() const -> const ExecutionContext& override;
-  [[nodiscard]] auto ProcessIfMade() -> RuntimeProcess* override;
-
   // What runs once this frame completes: the frame awaiting it (a task
   // returning to its caller), or nothing, so a process body suspends at its end
   // and the engine sees `done()`.
@@ -133,6 +72,16 @@ struct FrameActivation final : Activation {
 
   [[nodiscard]] auto Thread() const -> CoroutineThread&;
 
+  // The awaiter this activation is stopped at, while it is blocked and only
+  // then. What holds the wait owns it; this only names it. Stopping the
+  // process from outside keeps it, and starting it again waits for the same
+  // thing afresh through it (LRM 9.7).
+  Awaiter* awaiter = nullptr;
+  // Whether it next resumes from a wait whose resumption is a report flush
+  // point, which withdraws its process's pending reports as it resumes and
+  // not before: one woken and then ended without resuming never reaches it
+  // (LRM 12.4.2.1, 16.4.2).
+  bool resumes_at_flush_point = false;
   // The thread this frame runs in: its own process's for a process body or a
   // fork branch, its caller's for a called task (LRM 9.5).
   CoroutineThread* thread = nullptr;
@@ -144,25 +93,19 @@ struct FrameActivation final : Activation {
   // The frame awaiting this one's completion, resumed in its place (a task
   // returning to its caller); none for a process body, which ends its process.
   std::coroutine_handle<> continuation;
-
- private:
-  // A frame is resumed through the thread it runs in -- the innermost frame
-  // where a task the thread enabled is suspended -- and where that ends its
-  // process, the process and its lineage are released.
-  auto CarryOn(RuntimeEffects& effects) -> bool override;
 };
 
 // A nested activation -- a called task -- takes over its process's thread and
 // gives it back when it completes (LRM 9.5). The pair is what makes "which
 // frame is running" a fact the runtime holds, so a stop made from anywhere
 // parks the frame that actually made it and nothing has to be handed one.
-void EnterActivation(FrameActivation& leaf);
-void LeaveActivation(FrameActivation& leaf);
+void EnterActivation(Activation& leaf);
+void LeaveActivation(Activation& leaf);
 
 // Enters `nested` as an activation of the process running now, to return to
 // `continuation` when it completes.
 void EnterNestedActivation(
-    FrameActivation& nested, std::coroutine_handle<> continuation);
+    Activation& nested, std::coroutine_handle<> continuation);
 
 // The activation was left by a control effect no region claimed, which its
 // landing reports as a forced termination (LRM 9.6.2, 9.7).
@@ -331,7 +274,7 @@ class Coroutine {
     };
     auto final_suspend() noexcept -> FinalAwaiter;
 
-    FrameActivation activation;
+    Activation activation;
   };
 
   Coroutine() = default;
@@ -377,7 +320,7 @@ class Coroutine {
   }
 
   // The scheduling token for this frame -- what the engine queues and resumes.
-  [[nodiscard]] auto Token() const -> FrameActivation* {
+  [[nodiscard]] auto Token() const -> Activation* {
     return handle_ ? &handle_.promise().activation : nullptr;
   }
 

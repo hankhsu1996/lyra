@@ -26,10 +26,12 @@
 #include "lyra/runtime/observable.hpp"
 #include "lyra/runtime/program_threads.hpp"
 #include "lyra/runtime/property_wait.hpp"
+#include "lyra/runtime/reaction.hpp"
 #include "lyra/runtime/run_work.hpp"
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_process.hpp"
 #include "lyra/runtime/sampled_value.hpp"
+#include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/source_follower.hpp"
 #include "lyra/runtime/timer.hpp"
 #include "lyra/runtime/value_change_wait.hpp"
@@ -111,6 +113,12 @@ auto StartWhenDue(RuntimeEffects& effects, Coroutine<void> action) {
       "current_runtime(): called on a thread with no attached Runtime");
 }
 
+// The same for placing what a change wakes, which every change that is an
+// event asks.
+[[noreturn]] [[gnu::cold]] [[gnu::noinline]] void UnknownWakePlacement() {
+  throw InternalError("RuntimeEffects::PlaceWoken: unknown wake placement");
+}
+
 }  // namespace
 
 auto current_runtime() -> RuntimeEffects& {
@@ -163,8 +171,8 @@ auto RuntimeEffects::CommandLine() -> runtime::CommandLine& {
 }
 
 void RuntimeEffects::Schedule(
-    SimTime when, support::Region region, Activation* activation) {
-  activation->Queue(AsRuntime(*this).SlotAt(when)[region].activations);
+    SimTime when, support::Region region, Schedulable* scheduled) {
+  scheduled->Queue(AsRuntime(*this).SlotAt(when)[region].executions);
 }
 
 void RuntimeEffects::Schedule(
@@ -173,23 +181,31 @@ void RuntimeEffects::Schedule(
 }
 
 void RuntimeEffects::Wake(Activation* activation) {
-  if constexpr (kKeepsStatistics) {
-    ++TheKeptWork().counts.activations_woken;
-  }
   ConsumeWait(activation);
-  const ExecutionContext& context = activation->Context();
+  PlaceWoken(*activation, activation->Context());
+}
+
+void RuntimeEffects::PlaceWoken(
+    Schedulable& woken, const ExecutionContext& context) {
+  if constexpr (kKeepsStatistics) {
+    ++TheKeptWork().counts.executions_woken;
+  }
   switch (context.wake) {
     case WakePlacement::kActiveRegion:
       // An occurrence is now, so what it wakes lands in the slot running now.
-      activation->Queue(
-          AsRuntime(*this).current_slot_[context.regions.active].activations);
+      woken.Queue(
+          AsRuntime(*this).current_slot_[context.regions.active].executions);
       return;
     case WakePlacement::kAtTheOccurrence:
-      AsRuntime(*this).woken_at_the_occurrence_.emplace_back(activation);
-      RunWokenAtTheOccurrence();
+      RunExecutionAtTheOccurrence(woken);
       return;
   }
-  throw InternalError("RuntimeEffects::Wake: unknown wake placement");
+  UnknownWakePlacement();
+}
+
+void RuntimeEffects::RunExecutionAtTheOccurrence(Schedulable& woken) {
+  AsRuntime(*this).woken_at_the_occurrence_.emplace_back(&woken);
+  RunWokenAtTheOccurrence();
 }
 
 auto RuntimeEffects::EffectsAt(SimTime when, support::Region region)
@@ -439,16 +455,16 @@ void RuntimeEffects::RunWokenAtTheOccurrence() {
 void RuntimeEffects::RunEachWokenAtTheOccurrence() {
   Runtime& rt = AsRuntime(*this);
   while (!rt.woken_at_the_occurrence_.empty()) {
-    std::vector<std::variant<Activation*, VpiCallbacks*>> woken;
+    std::vector<std::variant<Schedulable*, VpiCallbacks*>> woken;
     woken.swap(rt.woken_at_the_occurrence_);
-    for (const std::variant<Activation*, VpiCallbacks*>& each : woken) {
+    for (const std::variant<Schedulable*, VpiCallbacks*>& each : woken) {
       std::visit(
           Overloaded{
-              [&](Activation* activation) {
+              [&](Schedulable* scheduled) {
                 if constexpr (kKeepsStatistics) {
-                  ++TheKeptWork().counts.activations_run_at_the_occurrence;
+                  ++TheKeptWork().counts.executions_run_at_the_occurrence;
                 }
-                activation->RunAtTheOccurrence(rt);
+                scheduled->RunAtTheOccurrence(rt);
               },
               [](VpiCallbacks* callbacks) { callbacks->RunDue(); }},
           each);
@@ -496,7 +512,9 @@ void RuntimeEffects::TellChange(
     if constexpr (kKeepsStatistics) {
       TheKeptWork().Reached(unaffected);
     }
-    if (unaffected) {
+    // A write the open interval accumulated reaches a per-interval observer
+    // only as the interval's net change, when the interval ends.
+    if (unaffected || (accumulated && ToldPerInterval(membership))) {
       return;
     }
     std::visit(
@@ -506,14 +524,7 @@ void RuntimeEffects::TellChange(
                 Wake(woken);
               }
             },
-            [&](PerIntervalAwaiter* awaiter) {
-              if (accumulated) {
-                return;
-              }
-              if (Activation* woken = awaiter->WokenBy(membership)) {
-                Wake(woken);
-              }
-            },
+            [&](Reaction* reaction) { reaction->Reached(*this, membership); },
             [](SampledValue* sampled) { sampled->Reached(); },
             [](SourceFollower* follower) { follower->Reached(); },
             [this](ProgramThreads* program) { program->RootEnded(*this); },
@@ -570,17 +581,18 @@ void RuntimeEffects::TellIntervalChange(
     if constexpr (kKeepsStatistics) {
       TheKeptWork().Reached(unaffected);
     }
-    if (unaffected) {
+    if (unaffected || !ToldPerInterval(membership)) {
       return;
     }
     std::visit(
         Overloaded{
-            [&](PerIntervalAwaiter* awaiter) {
+            [&](Awaiter* awaiter) {
               if (Activation* woken = awaiter->WokenBy(membership)) {
                 Wake(woken);
               }
             },
-            [](Awaiter*) {}, [](SampledValue*) {}, [](SourceFollower*) {},
+            [&](Reaction* reaction) { reaction->Reached(*this, membership); },
+            [](SampledValue*) {}, [](SourceFollower*) {},
             [](ProgramThreads*) {}, [](PropertyEvaluation*) {},
             [](DumpWatch*) {}, [](CallbackWatch*) {}},
         membership.observer);
@@ -590,24 +602,9 @@ void RuntimeEffects::TellIntervalChange(
 // What runs on no thread -- a deferred effect, a timer -- or nothing at all
 // runs no combinational procedure, so in no interval.
 auto RuntimeEffects::IntervalOpen() const -> bool {
-  const Runner* const running =
-      AsRuntime(*this).running_.load(std::memory_order_relaxed);
-  if (running == nullptr) {
-    return false;
-  }
-  const std::optional<support::CombinationalUpdates>& updates =
-      running->Context().combinational_updates;
-  if (!updates.has_value()) {
-    return false;
-  }
-  switch (*updates) {
-    case support::CombinationalUpdates::kPerChange:
-      return false;
-    case support::CombinationalUpdates::kPerInterval:
-      return true;
-  }
-  throw InternalError(
-      "RuntimeEffects::IntervalOpen: unknown combinational updates");
+  const Runner* const running = RunningExecution();
+  return running != nullptr &&
+         running->Context().RunsCombinationalLogicPerInterval();
 }
 
 auto RuntimeEffects::StorageForEffects() -> EffectStorage& {
@@ -616,8 +613,7 @@ auto RuntimeEffects::StorageForEffects() -> EffectStorage& {
 
 void RuntimeEffects::SetRunningCombinationalUpdates(
     support::CombinationalUpdates updates) {
-  auto* const execution = dynamic_cast<ProcessExecution*>(
-      AsRuntime(*this).running_.load(std::memory_order_relaxed));
+  auto* const execution = dynamic_cast<ProcessExecution*>(RunningExecution());
   if (execution == nullptr) {
     throw InternalError(
         "RuntimeEffects::SetRunningCombinationalUpdates: a combinational "
@@ -727,7 +723,7 @@ auto RuntimeEffects::Spawn(Coroutine<void> coroutine)
   auto child = CoroutineProcess::Create(
       parent.Context().ForStarted(), std::move(coroutine),
       parent.Generator().Split());
-  FrameActivation* const activation = child->Thread().TopActivation();
+  Activation* const activation = child->Thread().TopActivation();
   // The spawned activity is enabled within whatever disable targets the spawner
   // is inside (LRM 9.6.2), so it takes that membership here rather than
   // rebuilding it once it starts running: it is spawned already enclosed, and a
@@ -758,7 +754,7 @@ void RuntimeEffects::StartDetached(
   // not move (LRM 18.14).
   auto execution = CoroutineProcess::Create(
       context, std::move(coroutine), Running().HandOff());
-  FrameActivation* const activation = execution->Thread().TopActivation();
+  Activation* const activation = execution->Thread().TopActivation();
   // No lineage and no disable membership: the standard makes a process of
   // neither an update it carries out nor a covergroup's sampling, so nothing
   // that names processes may find it (LRM 9.6.1, 9.6.3). What keeps it alive
@@ -788,20 +784,17 @@ void RuntimeEffects::SubmitAtRunEnd(
 }
 
 auto RuntimeEffects::RunningProcess() -> RuntimeProcess* {
-  Runner* const running =
-      AsRuntime(*this).running_.load(std::memory_order_relaxed);
+  Runner* const running = RunningExecution();
   return running != nullptr ? running->Process() : nullptr;
 }
 
 auto RuntimeEffects::RunningProcessIfMade() -> RuntimeProcess* {
-  Runner* const running =
-      AsRuntime(*this).running_.load(std::memory_order_relaxed);
+  Runner* const running = RunningExecution();
   return running != nullptr ? running->ProcessIfMade() : nullptr;
 }
 
 auto RuntimeEffects::ParkRunning(Awaiter& awaiter) -> bool {
-  Runner* const running =
-      AsRuntime(*this).running_.load(std::memory_order_relaxed);
+  Runner* const running = RunningExecution();
   Activation* const leaf = running != nullptr ? running->Leaf() : nullptr;
   if (leaf == nullptr) {
     throw InternalError(
@@ -811,15 +804,12 @@ auto RuntimeEffects::ParkRunning(Awaiter& awaiter) -> bool {
   return RuntimeProcess::Arrange(*this, leaf, awaiter, awaiter.Begin());
 }
 
-auto RuntimeEffects::RunningActivation() const -> const Activation* {
-  Runner* const running =
-      AsRuntime(*this).running_.load(std::memory_order_relaxed);
-  return running != nullptr ? running->Leaf() : nullptr;
+auto RuntimeEffects::RunningExecution() const -> Runner* {
+  return AsRuntime(*this).running_.load(std::memory_order_relaxed);
 }
 
 auto RuntimeEffects::RunningThread() -> CoroutineThread& {
-  auto* const thread = dynamic_cast<CoroutineThread*>(
-      AsRuntime(*this).running_.load(std::memory_order_relaxed));
+  auto* const thread = dynamic_cast<CoroutineThread*>(RunningExecution());
   if (thread == nullptr) {
     throw InternalError(
         "RuntimeEffects::RunningThread: what runs is no frame, and only a "
@@ -850,8 +840,7 @@ void NoThreadContext::Enter() const {
 }
 
 auto RuntimeEffects::TryRunning() -> RunningState* {
-  Runner* const running =
-      AsRuntime(*this).running_.load(std::memory_order_relaxed);
+  Runner* const running = RunningExecution();
   return running != nullptr ? &running->State() : nullptr;
 }
 

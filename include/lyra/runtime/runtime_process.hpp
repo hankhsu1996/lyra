@@ -75,11 +75,12 @@ struct DeferredReportValidity {
   }
 };
 
-// What executes a process -- the frames of a thread, or a reaction. It is
-// something that runs, and it answers what process control asks of it besides:
-// whether it is running, how it is released, whether a foreign call holds it,
-// and what of its running state outlives a stop. Its leaf is not asked once it
-// is released.
+// What executes a process -- the frames of a thread, or a reaction's
+// evaluation. It is something that runs, and it carries out what process
+// control asks of it besides: being stopped and started again from outside,
+// being taken off whatever would run it, being released; and it answers
+// whether it is running, whether a foreign call holds it, and what of its
+// running state outlives a stop. Nothing is asked of it once it is released.
 class ProcessExecution : public Runner {
  public:
   ProcessExecution();
@@ -97,6 +98,24 @@ class ProcessExecution : public Runner {
   // Releases it, once its process has terminated: nothing of it runs or is
   // resumed again, and every wait it held ends.
   virtual void ReleaseExecution() = 0;
+
+  // LRM 9.7 `suspend`: it stops listening for what it waits for -- what it
+  // waits on told first, while it still listens -- and comes off whatever
+  // would run it, keeping what it waits on, since starting it again waits for
+  // that same thing. Asked only of one not running, since a process may not
+  // suspend itself.
+  virtual void StopFromOutside() = 0;
+
+  // LRM 9.7 `resume`: it waits again for what it was waiting for, and runs in
+  // the current time step where that has already happened or it had nothing
+  // left to wait for when it was stopped -- woken, but not yet run. Where a
+  // departure is due it has nothing left to wait for either: it runs only to
+  // take it.
+  virtual void StartAgain(RuntimeEffects& effects, bool departure_due) = 0;
+
+  // Takes it off whatever would run it, once its termination is requested:
+  // nothing may run it before it settles.
+  virtual void TakeOffWhatRunsIt() noexcept = 0;
 
   // Whether a foreign call it made has still to return. Such an execution
   // cannot be torn down where it stands: the frames between it and its own are
@@ -176,6 +195,21 @@ class RuntimeProcess : public ClassObject {
     return execution_->Activity();
   }
 
+  // Whether its execution is under way now, which is never while it is
+  // suspended or terminated.
+  [[nodiscard]] auto IsExecuting() const -> bool {
+    switch (ExecutionState()) {
+      case ProcessExecutionState::kRunning:
+        return true;
+      case ProcessExecutionState::kCreated:
+      case ProcessExecutionState::kWaiting:
+      case ProcessExecutionState::kSuspended:
+      case ProcessExecutionState::kTerminated:
+        return false;
+    }
+    return false;
+  }
+
   // Why the process terminated -- meaningful only once `ExecutionState()` is
   // `kTerminated`. Distinguishes a FINISHED process from a KILLED one for
   // `status()` (LRM 9.7).
@@ -204,7 +238,8 @@ class RuntimeProcess : public ClassObject {
   // The activation of this thread that is blocked right now, if one is: what
   // a `disable` of a target this process is inside has to give control back
   // to (LRM 9.6.2). One running, already runnable, or stopped from outside is
-  // not blocked, and reaches the check on its own when it next runs.
+  // not blocked, and reaches the check on its own when it next runs; nor is a
+  // reaction, which is inside a target only while it runs.
   [[nodiscard]] auto BlockedLeaf() -> Activation*;
 
   // LRM 9.6.2, 9.7, 20.2: whether a departure is owed here -- a target this
@@ -229,18 +264,13 @@ class RuntimeProcess : public ClassObject {
     return execution_->HeldState();
   }
 
-  // LRM 9.7 `suspend`: withdraw the active leaf from whatever would resume it
-  // and record the suspended state. What the leaf is waiting for stays with it,
-  // because starting the process again waits for that same thing; only its
-  // being parked there goes. A process already suspended, terminated, or on its
-  // way to terminating is unaffected.
+  // LRM 9.7 `suspend`: its execution is stopped from outside and the process
+  // records that it is suspended. A process already suspended, terminated, or
+  // on its way to terminating is unaffected.
   void Suspend();
 
   // LRM 9.7 `resume`: a process that is not suspended is unaffected. Otherwise
-  // its leaf waits again for what it was waiting for, and runs in the current
-  // time step where that has already happened -- which is the whole of the
-  // clause, because a leaf that was runnable when it was stopped is one whose
-  // wait was already satisfied. A departure owed while it was stopped -- a
+  // its execution is started again. A departure owed while it was stopped -- a
   // target it is inside was disabled -- is taken now, as it would have been
   // had it been blocked (LRM 9.6.2).
   void Resume(RuntimeEffects& effects);
@@ -438,7 +468,7 @@ class CoroutineThread final : public ProcessExecution {
     return context_;
   }
 
-  [[nodiscard]] auto Leaf() -> FrameActivation* override {
+  [[nodiscard]] auto Leaf() -> Activation* override {
     return current_leaf_;
   }
 
@@ -447,6 +477,9 @@ class CoroutineThread final : public ProcessExecution {
   }
   [[nodiscard]] auto Process() -> RuntimeProcess* override {
     return process_;
+  }
+  [[nodiscard]] auto ToldDirectly() -> Reaction* override {
+    return nullptr;
   }
   void SetCombinationalUpdates(support::CombinationalUpdates updates) override {
     context_.combinational_updates = updates;
@@ -467,20 +500,20 @@ class CoroutineThread final : public ProcessExecution {
   // The top-level frame's activation, which is what the engine schedules to
   // start the thread and what completion is judged against. Null once the
   // body has terminated.
-  [[nodiscard]] auto TopActivation() const -> FrameActivation*;
+  [[nodiscard]] auto TopActivation() const -> Activation*;
 
   // Hands this thread to `nested` and takes it back. A called task runs in its
   // caller's thread (LRM 9.5) rather than as a process of its own, so one
   // thread can be inside several activations at once; the innermost is what a
   // stop this thread makes parks, and what the scheduler resumes. They are
   // owned here because nothing below them outlives a suspension.
-  auto PushActivation(Coroutine<void> nested) -> FrameActivation*;
+  auto PushActivation(Coroutine<void> nested) -> Activation*;
   void PopActivation();
 
   // The same relation for a nested activation this thread does not own,
   // because the frame that enabled it holds it. Which frame carries the thread
   // is the same fact either way, so it is recorded the same way.
-  void EnterLeaf(FrameActivation* leaf);
+  void EnterLeaf(Activation* leaf);
   void LeaveLeaf();
 
   // The run-time error that left the innermost activation's body, if any. A
@@ -499,6 +532,13 @@ class CoroutineThread final : public ProcessExecution {
   // Releasing a frame destroys it, and with it every wait it held and its place
   // in any queue.
   void ReleaseExecution() override;
+  // Its innermost frame comes off the awaiter it is parked on, which is told
+  // first, or off the queue it sits in.
+  void StopFromOutside() override;
+  // Its innermost frame asks the awaiter it was parked on how to carry on, or
+  // is woken where it was parked on none.
+  void StartAgain(RuntimeEffects& effects, bool departure_due) override;
+  void TakeOffWhatRunsIt() noexcept override;
   [[nodiscard]] auto HasLiveForeignCall() const -> bool override {
     return !foreign_calls_.empty();
   }
@@ -512,7 +552,7 @@ class CoroutineThread final : public ProcessExecution {
  private:
   // A thread is resumed only by a run of one of its frames, which holds its
   // process for as long as the resume lasts.
-  friend struct FrameActivation;
+  friend struct Activation;
 
   // Resumes `activation` -- the specific frame that suspended (the innermost
   // one when a task enabled by this thread is suspended). Symmetric transfer
@@ -527,7 +567,7 @@ class CoroutineThread final : public ProcessExecution {
   // outlives the frame. Taking the runtime is what makes this the only way a
   // body can run: the resumed body reaches its own process through the
   // runtime's ambient, and a caller cannot resume without supplying it.
-  auto ResumeWith(RuntimeEffects& effects, FrameActivation* activation) -> bool;
+  auto ResumeWith(RuntimeEffects& effects, Activation* activation) -> bool;
 
   // Drives `fe` for one stretch -- into its next suspension or its return --
   // with this thread installed as the one whose foreign call is running, so an
@@ -544,7 +584,7 @@ class CoroutineThread final : public ProcessExecution {
   // The frame the engine will resume next for this thread (invariant: a
   // thread not running has exactly one active leaf). Starts at the top frame
   // and follows the innermost parked frame as waits block it.
-  FrameActivation* current_leaf_ = nullptr;
+  Activation* current_leaf_ = nullptr;
   // The activations this thread is inside beyond its own body, innermost last,
   // each called by the one before it. Empty while it runs its own body. Only
   // the activations this thread owns are here; one a calling frame holds is
@@ -553,7 +593,7 @@ class CoroutineThread final : public ProcessExecution {
   // What `current_leaf_` was before each activation this thread entered, so
   // leaving one restores the frame that called it. Innermost last, the same
   // order as the activations themselves.
-  std::vector<FrameActivation*> outer_leaves_;
+  std::vector<Activation*> outer_leaves_;
   // The vehicles of the foreign calls this thread has entered and not yet
   // returned from, innermost last; the last is what the scheduler drives to
   // resume a thread blocked inside them. When one returns, the frame that made

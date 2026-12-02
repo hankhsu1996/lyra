@@ -5,7 +5,6 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
-#include <variant>
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
@@ -126,7 +125,7 @@ void BoundMembers::Move(
       // A per-interval observer stops listening here and starts listening
       // there, so it is told the net change so far first, while it still
       // watches what each update wrote.
-      if (std::holds_alternative<PerIntervalAwaiter*>(membership.observer)) {
+      if (ToldPerInterval(membership)) {
         current_runtime().EndInterval();
       }
       const PartPath watched =

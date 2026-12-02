@@ -98,7 +98,7 @@ auto FindExportEntry(Scope* scope, const char* subroutine) -> abi::ErasedEntry;
 // foreign frame.
 template <class T>
 auto RunExportedTaskToCompletion(Coroutine<T> task) -> T {
-  FrameActivation& body = *task.Token();
+  Activation& body = *task.Token();
   body.thread = &CurrentForeignThread();
   EnterActivation(body);
   DriveOnForeignStack(body);

@@ -10,7 +10,7 @@ namespace lyra::runtime {
 
 SourceFollower::SourceFollower(const Trigger& source, OwnedCall changed)
     : changed_(std::move(changed)) {
-  EnrolOnPlace(membership_, this, source);
+  EnrolOnPlace(membership_, this, WritesTold::kEach, source);
 }
 
 SourceFollower::~SourceFollower() = default;

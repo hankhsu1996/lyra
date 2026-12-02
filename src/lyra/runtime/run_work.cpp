@@ -65,11 +65,11 @@ auto CountsOf(const RunWork& work) -> std::vector<Count> {
     counts.push_back(
         {.kind = std::format("{} passes", region), .count = done.passes});
     counts.push_back(
-        {.kind = std::format("{} activations run", region),
-         .count = done.activations_run});
+        {.kind = std::format("{} executions run", region),
+         .count = done.executions_run});
     counts.push_back(
-        {.kind = std::format("{} activations run again", region),
-         .count = done.activations_run_again});
+        {.kind = std::format("{} executions run again", region),
+         .count = done.executions_run_again});
     counts.push_back(
         {.kind = std::format("{} deferred effects run", region),
          .count = done.deferred_effects_run});
@@ -78,8 +78,8 @@ auto CountsOf(const RunWork& work) -> std::vector<Count> {
          .count = done.timers_fired});
   }
   counts.push_back(
-      {.kind = "activations run at the occurrence",
-       .count = work.activations_run_at_the_occurrence});
+      {.kind = "executions run at the occurrence",
+       .count = work.executions_run_at_the_occurrence});
   counts.push_back({.kind = "changes told", .count = work.changes_told});
   counts.push_back(
       {.kind = "memberships reached", .count = work.memberships_reached});
@@ -87,7 +87,7 @@ auto CountsOf(const RunWork& work) -> std::vector<Count> {
       {.kind = "memberships passed over",
        .count = work.memberships_passed_over});
   counts.push_back(
-      {.kind = "activations woken", .count = work.activations_woken});
+      {.kind = "executions woken", .count = work.executions_woken});
   return counts;
 }
 
@@ -101,8 +101,8 @@ void KeptWork::PassBegins(support::Region region) {
   }
 }
 
-auto KeptWork::RunsAgain(const Activation& activation) -> bool {
-  return !ran_in_execution.insert(&activation).second;
+auto KeptWork::RunsAgain(const Schedulable& scheduled) -> bool {
+  return !ran_in_execution.insert(&scheduled).second;
 }
 
 void KeptWork::Reached(bool unaffected) {

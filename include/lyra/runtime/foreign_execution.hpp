@@ -102,7 +102,7 @@ class ForeignThreadGuard {
 // scheduler drives it again the thread goes on where it stopped -- its
 // innermost frame, which may be a task the body called. A body that consumes
 // no simulation time is done on the first resume.
-void DriveOnForeignStack(FrameActivation& frame);
+void DriveOnForeignStack(Activation& frame);
 
 // A DPI import task's foreign-call step (LRM 35.5.2): runs `foreign_call` on a
 // fiber so an exported task the call reaches can suspend across the boundary,

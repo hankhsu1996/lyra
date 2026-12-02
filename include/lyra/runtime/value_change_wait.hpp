@@ -10,6 +10,8 @@
 
 namespace lyra::runtime {
 
+class Runner;
+
 // The waits woken by what happens on storage: an event control (LRM 9.4.2,
 // 15.5.2), an implicit sensitivity (LRM 9.2.2.2.1, 9.4.2.2), a `wait`
 // statement (LRM 9.4.3), and the sensitivity of a continuous process (LRM
@@ -53,7 +55,7 @@ class ImplicitListAwaiter : public Awaiter {
 // change of what the procedure reads (LRM 4.3, 4.5).
 class PerChangeAwaiter final : public ImplicitListAwaiter {
  public:
-  explicit PerChangeAwaiter(std::span<const Trigger> triggers);
+  PerChangeAwaiter(Runner& waiting, std::span<const Trigger> triggers);
 };
 
 // The per-interval observer, in a design built to coalesce combinational
@@ -71,7 +73,7 @@ class PerChangeAwaiter final : public ImplicitListAwaiter {
 // wake for the others where an interval is cut short.
 class PerIntervalAwaiter final : public ImplicitListAwaiter {
  public:
-  explicit PerIntervalAwaiter(std::span<const Trigger> triggers);
+  PerIntervalAwaiter(Runner& waiting, std::span<const Trigger> triggers);
 
   // It begins as the procedure's own execution ends, whose writes are no event
   // for it (LRM 9.4.2), and as it is started again, which waits afresh (LRM
