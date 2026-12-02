@@ -863,7 +863,8 @@ TEST(LyraNotices, AnArtifactCarriesTheNoticesOfWhatItHolds) {
   ASSERT_TRUE(runtime.has_value()) << runtime.error().primary.message;
   const std::string runtime_notices = ReadWholeFile(runtime->notices);
   for (const std::string_view held :
-       {"Lyra (MIT)", "Boost (BSL-1.0)", "CaDiCaL (MIT)", "CUDD (BSD-3-Clause)",
+       {"Lyra (Apache-2.0 WITH LLVM-exception)", "Boost (BSL-1.0)",
+        "CaDiCaL (MIT)", "CUDD (BSD-3-Clause)",
         "The Regents of the Univ. of California",
         "libfst (MIT AND BSD-2-Clause)", "zlib (Zlib)",
         "The LLVM Compiler Infrastructure",

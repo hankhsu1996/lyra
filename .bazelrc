@@ -133,7 +133,10 @@ build:rbe --remote_timeout=10m
 build:rbe --remote_download_minimal
 build:rbe --extra_execution_platforms=@buildbuddy_toolchain//:platform
 build:rbe --host_platform=@buildbuddy_toolchain//:platform
-build:rbe --jobs=50
+# How many actions one invocation runs at once. A change that recompiles most
+# of Lyra is bounded by this width rather than by its critical path, and 80 is
+# the cores BuildBuddy's free plan gives remote builds.
+build:rbe --jobs=80
 build:rbe --bes_results_url=https://app.buildbuddy.io/invocation/
 build:rbe --bes_backend=grpcs://remote.buildbuddy.io
 

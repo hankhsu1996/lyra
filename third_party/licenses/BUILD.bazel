@@ -38,7 +38,7 @@ license(
     name = "lyra",
     package_name = "Lyra",
     covers = ["//"],
-    license_kind = "MIT",
+    license_kind = "Apache-2.0 WITH LLVM-exception",
     package_url = "https://github.com/hankhsu1996/lyra",
     # The runtime's distribution functions follow the standard's reference C
     # code (LRM Annex N), which is the standard's to attribute.
