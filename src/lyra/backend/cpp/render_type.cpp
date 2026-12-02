@@ -921,26 +921,54 @@ void WriteOne(TargetText& out, const CppClassRef& ref) {
       ref.Ref());
 }
 
-void WriteOne(TargetText& out, const CppBaseClass& base) {
-  const mir::CompilationUnit& unit = base.of.Unit();
+namespace {
+
+// Makes the text `out` have the class `ref` complete. A class with a path is
+// defined in a file of the unit defining it, which the text includes; one no
+// other unit names is defined in the unit's code file, ahead of every body and
+// every class deriving from it; the library's roots are defined by the
+// library.
+void RequireCompleteClass(TargetText& out, const CppClassRef& ref) {
+  const mir::CompilationUnit& unit = ref.Unit();
   std::visit(
       Overloaded{
-          // A class with a path is defined in a file of the unit defining it,
-          // which the text naming it as a base includes; one no other unit
-          // names is defined in the unit's code file, ahead of the classes
-          // deriving from it.
           [&](const mir::ClassId& id) {
             const mir::Class& cls = unit.GetClass(id);
             if (const support::DefPath* path = support::PathOf(cls.identity)) {
               out.Require(ClassDefinitionFileOf(
-                  cls.defining_unit.value_or(unit.name), *path));
+                  mir::DefiningUnitOf(unit, cls.defining_unit), *path));
             }
           },
           [](const mir::ObjectTreeRootRef&) {},
           [](const mir::ClassObjectRootRef&) {},
           [](const mir::ObjectRootRef&) {}},
-      base.of.Ref());
+      ref.Ref());
+}
+
+// The class a pointer of the type `type` points at, where it points at one.
+auto ClassPointedAt(const CppType& type) -> std::optional<CppClassRef> {
+  const mir::TypePool& types = type.Unit().types;
+  const auto* pointer = types.Get(type.Type()).As<mir::PointerType>();
+  if (pointer == nullptr) return std::nullopt;
+  const auto* object = types.Get(pointer->pointee).As<mir::ObjectType>();
+  if (object == nullptr) return std::nullopt;
+  return CppClassRef(type.Unit(), object->of);
+}
+
+}  // namespace
+
+void WriteOne(TargetText& out, const CppBaseClass& base) {
+  RequireCompleteClass(out, base.of);
   Write(out, base.of);
+}
+
+void WriteOne(TargetText& out, const CppCastType& cast) {
+  for (const CppType& end : {cast.from, cast.to}) {
+    if (const std::optional<CppClassRef> cls = ClassPointedAt(end)) {
+      RequireCompleteClass(out, *cls);
+    }
+  }
+  Write(out, cast.to);
 }
 
 void WriteOne(TargetText& out, const CppDispatchTableOf& table) {

@@ -15,7 +15,6 @@
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_id.hpp"
-#include "lyra/support/library_decl.hpp"
 
 namespace lyra::backend::cpp {
 
@@ -134,6 +133,18 @@ struct CppBitsRead {
 
 void WriteOne(TargetText& out, const CppBitsRead& read);
 
+// The type a cast converts `from` into, `(T)x`. Between pointers to two
+// classes the conversion follows the derivation joining them, which C++ reads
+// only where both classes are defined: the cast notation over a class only
+// declared may reinterpret the pointer instead (C++ [expr.cast]/5). So the
+// text naming the cast needs each class it passes between defined.
+struct CppCastType {
+  CppType to;
+  CppType from;
+};
+
+void WriteOne(TargetText& out, const CppCastType& cast);
+
 // What takes ownership of the storage a `new` allocated for a value, applied
 // to the pointer `new` yields: `std::unique_ptr<T>(new T(init))`.
 struct CppNewOwner {
@@ -248,7 +259,7 @@ void WriteOne(TargetText& out, const CppClassRef& ref);
 // library's traits, which the type's spelling and a call of an item name,
 // and whose header each needs.
 struct CppImplStruct {
-  const mir::CompilationUnit* unit;
+  const mir::CompilationUnit* unit = nullptr;
   mir::TypeId type;
 };
 

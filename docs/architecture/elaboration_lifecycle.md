@@ -43,6 +43,9 @@ conflation.
   and every connection joined before any initializer runs.
 - The rule that variable initialization runs in Initialize, after that barrier, so an initializer
   observes only bound references and joined nets.
+- The rule that every static cell of the design takes its default in Build and is made known to the
+  run in Resolve, so Initialize runs only what the source assigned, since an initializer may reach
+  any instance's cell and none is ordered before another.
 - The phase each port-connection realization belongs to, by port semantics.
 - The order processes start in at time zero, which is bring-up's and not the engine's.
 
@@ -84,7 +87,8 @@ Construct the instance shell and the structural object graph. This phase runs th
 connection: a port connection, a hierarchical reference, an alias binding and a driver are each a
 statement of the resolve entry of the class whose source writes it, compiled with that class's unit,
 so each exists before any instance does and Build has nothing of them to make. Each cell takes its
-declared representation and its default as the object is built, so a reference bound to it in
+declared representation and its default as the object is built -- a variable, a class's static
+property, a clocking block's own storage, a covergroup's event -- so a reference bound to it in
 Resolve names storage that exists, and a later store is held to that representation rather than
 fixing it by running first. A net fixes what its declaration gives it -- its type, its fold and the
 contribution its net type makes (`net_resolution.md`). Build does **not** execute any value-level
@@ -125,7 +129,10 @@ resolution (`net_resolution.md`). Joining is commutative and associative and not
 before Initialize, so a connection joins its nets the moment its route resolves, in whatever order
 the walk reaches it. A module defining an interface's `extern` subroutine binds its callback on the
 interface in its own resolve, so every definition is in place before any initializer or process
-could call one ([`callable.md`](callable.md) invariant 13).
+could call one ([`callable.md`](callable.md) invariant 13). Each statement an assertion control task
+selects is registered with the run here too, at the scopes it stands under
+([`assertions.md`](assertions.md)), since a task an initializer calls selects by where statements
+stand in the hierarchy, which elaboration fixed.
 
 Nothing runs between Resolve and Initialize, because nothing is left to check there: whether a route
 reaches a constructed object is the front end's, so is how many drivers a net may have
@@ -141,15 +148,17 @@ reference reads its target cell, a `ref` read denotes the final aliased storage.
 time-zero activity, not construction, and a run-time error raised here is one of the simulation's
 (`scheduling.md`).
 
-Within a scope, every member's declared default is in place before any initializer runs, and the
-initializers run in the order the source declares them, since one may read another declaration of
-the scope -- a handle assigned an object whose constructor names a static property. A member the
-source gives no initializer keeps its default (LRM Table 6-7), with no case of its own. An owned
-child, a reference slot and a net take no initializer: a child is built by its own construction, a
-reference is bound by its route, and a net's value comes from its drivers. The walk is parent-first,
-and the design root runs every package's and compilation unit's initializers before the top
-instances', each such unit's entry running those of the units it reads first, so an initializer that
-reads another unit's cell reaches it initialized (LRM 26.2).
+Initialize runs what the source assigned and nothing else. An initializer may reach a cell of any
+instance through a call into it, and the standard orders no initializer before another (LRM 10.5),
+so every static cell of the design holds its default from Build and keeps whatever an initializer
+writes to it. Within a scope the initializers run in the order the source declares them, since one
+may read another declaration of the scope -- a handle assigned an object whose constructor names a
+static property. A member the source gives no initializer keeps its default (LRM Table 6-7), with no
+case of its own. An owned child, a reference slot and a net take no initializer: a child is built by
+its own construction, a reference is bound by its route, and a net's value comes from its drivers.
+The walk is parent-first, and the design root runs every package's and compilation unit's
+initializers before the top instances', each such unit's entry running those of the units it reads
+first, so an initializer that reads another unit's cell reaches it initialized (LRM 26.2).
 
 ### Activate
 
@@ -198,8 +207,11 @@ is placed where Inactive begins, so the engine's loop is unchanged (`scheduling.
 5. **Resolve ends at a design-wide barrier.** No reference observable at or after Initialize is
    unbound or a reference to another reference, and every join and driver is in place. Serves LRM 4:
    an initializer is simulation and must read the connected design.
-6. **Initialize after Resolve.** A variable initializer observes only bound references and joined
-   nets, never an unbound reference or an unconnected port.
+6. **Initialize after Resolve, and only initializers in it.** A variable initializer observes only
+   bound references and joined nets, never an unbound reference or an unconnected port, and every
+   static cell of the design is in place and known to the run before the first initializer runs.
+   Serves LRM 10.5, which leaves the initializers' order to the tool: any order the walk takes must
+   give the same answer.
 7. **Parent-edge ownership.** A connection whose behavior evaluates a parent-side actual expression
    or depends on parent-side sensitivity is realized as a **parent-owned reactive process**,
    registered in Activate. The child is compiled without the parent and cannot know the parent's
@@ -250,6 +262,9 @@ is placed where Inactive begins, so the engine's loop is unchanged (`scheduling.
   pass-through `ref` hazard and the construction-time-read hazard.
 - Running a variable initializer before Resolve completes. It fails invariant 6: it can observe an
   unbound reference or an unconnected port.
+- Giving a cell its default, or registering it with the run, in a scope's initialize entry. Another
+  instance's initializer reached earlier in the walk may write that cell or call a task selecting
+  it, and the write is then overwritten or the task misses it. It fails invariant 6.
 - A reference that remains a chain (a reference pointing at another reference) or unbound after
   Resolve. It fails invariant 5, and costs every access a walk the bind could have made once.
 - Resolution dispatched on the front end's lexical-form classification or on source order. Every

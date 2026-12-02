@@ -236,11 +236,12 @@ struct BodyStatics {
 // where it was told.
 //
 // Every cell the class keeps -- its static properties and its methods' static
-// variables alike -- is installed with its declared representation and default
-// in the install phase, because the storage arrives with none. A source-written
-// value then stores through the cell in the value phase, and the default case
-// needs no statement there, being fully expressed by the installation already.
-// The values are written in the order the class lists them, because an
+// variables alike -- takes its declared representation and its type's value
+// where the owner constructs its storage, because the storage arrives with
+// none and an initializer of any instance may reach the cell before this
+// owner's own initializers run (LRM 10.5). A source-written value then stores
+// through the cell in the value phase, and the default case needs no statement
+// there. The values are written in the order the class lists them, because an
 // initializer may read a property declared before it. What the class's bodies
 // keep for themselves -- what a `disable` or an assertion control acts on --
 // follows, its cell being the class's for the same reason.
@@ -253,7 +254,7 @@ auto LowerStaticStorageInto(
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   const WalkFrame& frame = bring_up.value;
   mir::Builder block = frame.Builder();
-  mir::Builder install_block = bring_up.install.Builder();
+  mir::Builder construct_block = bring_up.construct.Builder();
   ProcessLowerer lowerer(
       unit_lowerer, declaring_scope, hir_class.static_init, std::nullopt, frame,
       scopes, {});
@@ -264,15 +265,16 @@ auto LowerStaticStorageInto(
                         declared.static_properties.Get(property).type));
   };
   for (const hir::StaticPropertyId prop_id : declared.static_properties.Ids()) {
-    const mir::ExprId installed = install_block.Add(BuildStaticStorageAccess(
-        unit, bring_up.install, shape.static_property_translation.Get(prop_id),
-        cell_type_of(prop_id), mir::EnclosingHops{}));
+    const mir::ExprId installed = construct_block.Add(BuildStaticStorageAccess(
+        unit, bring_up.construct,
+        shape.static_property_translation.Get(prop_id), cell_type_of(prop_id),
+        mir::EnclosingHops{}));
     const mir::ExprId prototype = BuildDeclaredInitialValue(
-        unit_lowerer, bring_up.install,
+        unit_lowerer, bring_up.construct,
         declared.static_properties.Get(prop_id).type);
-    install_block.AppendStmt(
+    construct_block.AppendStmt(
         mir::ExprStmt{
-            .expr = install_block.Add(
+            .expr = construct_block.Add(
                 mir::MakeCapabilityInstallCallExpr(
                     installed, prototype, support::BuiltinFn::kInitialize,
                     unit.builtins.void_type))});
@@ -298,9 +300,9 @@ auto LowerStaticStorageInto(
                 value_id))});
   }
 
-  // What a body keeps for itself comes up once before any process starts as
-  // well. Each body is lowered against its own cells, since a declaration's
-  // identity is scoped to the body's arena.
+  // What a body keeps for itself comes up in the same phases. Each body is
+  // lowered against its own cells, since a declaration's identity is scoped to
+  // the body's arena.
   for (const BodyStatics& body : body_statics) {
     ProcessLowerer body_lowerer(
         unit_lowerer, declaring_scope, *body.body, std::nullopt, frame, scopes,
@@ -1164,8 +1166,8 @@ auto ClassDeclLowerer::PopulateBodies(
   // up: a class a structural scope declares has them as fields of the instance,
   // brought up where that instance brings up its own, and one a namespace unit
   // declares has them as its own, brought up where that namespace brings up the
-  // rest of what it owns. Either way once, and before any process runs (LRM
-  // 10.5).
+  // rest of what it owns. Either way once, each cell in place before any
+  // initializer of the design runs (LRM 10.5).
   if (auto r = LowerStaticStorageInto(
           unit_lowerer, declaring_scope_, hir_class, declared, shape, scopes_,
           body_statics, owner_bring_up);

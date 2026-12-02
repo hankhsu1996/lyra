@@ -274,7 +274,7 @@ auto PopulateNamespaceOwnStorage(
           body_lowerer, src.body,
           StorageBringUp{
               .construct = install_frame,
-              .install = install_frame,
+              .resolve = install_frame,
               .value = value_frame},
           binding);
     }
@@ -1320,7 +1320,7 @@ auto UnitLowerer::RunNamespace() -> diag::Result<mir::CompilationUnit> {
             namespace_frame,
             StorageBringUp{
                 .construct = install_frame,
-                .install = install_frame,
+                .resolve = install_frame,
                 .value = value_frame});
         !r) {
       return std::unexpected(std::move(r.error()));
@@ -1331,7 +1331,7 @@ auto UnitLowerer::RunNamespace() -> diag::Result<mir::CompilationUnit> {
             namespace_frame,
             StorageBringUp{
                 .construct = install_frame,
-                .install = install_frame,
+                .resolve = install_frame,
                 .value = value_frame});
         !r) {
       return std::unexpected(std::move(r.error()));

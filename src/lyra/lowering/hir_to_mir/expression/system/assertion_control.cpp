@@ -173,7 +173,7 @@ auto LowerAssertionControlSystemSubroutineCallStmt(
   const auto of_scope = [&](const hir::RoutedObjectRef& object) {
     apply(
         support::BuiltinFn::kAssertControlOfScope,
-        {block.AsValue(unit.types, process.RouteEnd(step_frame, object.id)),
+        {ScopeAtRouteEnd(process, step_frame, object.id),
          read(applied->control), read(applied->types),
          read(applied->directives), read(applied->levels)});
   };

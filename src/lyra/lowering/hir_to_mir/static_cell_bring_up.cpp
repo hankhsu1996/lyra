@@ -71,35 +71,35 @@ void DescribeAssertionControl(
 }
 
 // Makes a statement's control one the assertion control tasks select (LRM
-// 20.11), before any process can run a task: held by the instance whose
-// storage it is or, for a class's or a package's, by none, and within each
-// named scope it stands in, which owns a disable target that a task naming the
-// scope reaches it through.
+// 20.11), before any initializer can run a task (LRM 10.5): held by the
+// instance whose storage it is or, for a class's or a package's, by none, and
+// within each named scope it stands in, which owns a disable target that a task
+// naming the scope reaches it through.
 void RegisterAssertionControl(
-    ProcessLowerer& process, const WalkFrame& install_frame,
+    ProcessLowerer& process, const WalkFrame& resolve_frame,
     const StaticCellBinding& binding, const AssertionControlCell& control) {
   mir::CompilationUnit& unit = process.Owner().Unit();
-  mir::Builder block = install_frame.Builder();
+  mir::Builder block = resolve_frame.Builder();
   const mir::ExprId runtime = block.Add(BuildCurrentRuntimeCallExpr(unit));
   std::visit(
       Overloaded{
           [&](const InstanceFieldHome&) {
             const mir::ExprId instance =
-                block.Read(block.Add(MakeSelfRefExpr(install_frame)));
+                block.Read(block.Add(MakeSelfRefExpr(resolve_frame)));
             CallOnControl(
-                unit, install_frame, binding,
+                unit, resolve_frame, binding,
                 support::BuiltinFn::kAssertionControlRegisterIn,
                 {runtime, instance});
           },
           // One a class or the program holds stands on no instance.
           [&](const ClassCellHome&) {
             CallOnControl(
-                unit, install_frame, binding,
+                unit, resolve_frame, binding,
                 support::BuiltinFn::kAssertionControlRegister, {runtime});
           },
           [&](const UnitCellHome&) {
             CallOnControl(
-                unit, install_frame, binding,
+                unit, resolve_frame, binding,
                 support::BuiltinFn::kAssertionControlRegister, {runtime});
           }},
       binding.home);
@@ -108,10 +108,10 @@ void RegisterAssertionControl(
         process.Scopes().Get(scope).disable_target;
     if (!target.has_value()) continue;
     CallOnControl(
-        unit, install_frame, binding,
+        unit, resolve_frame, binding,
         support::BuiltinFn::kAssertionControlRegisterWithin,
         {block.Add(BuildCurrentRuntimeCallExpr(unit)),
-         CancellationTarget(process, install_frame, *target)});
+         CancellationTarget(process, resolve_frame, *target)});
   }
 }
 
@@ -126,7 +126,7 @@ void BringUpStaticCell(
             DescribeAssertionControl(
                 process, body, bring_up.construct, binding, control);
             RegisterAssertionControl(
-                process, bring_up.install, binding, control);
+                process, bring_up.resolve, binding, control);
           },
           // The assertion installs its own attempts, beside its clock.
           [](const ConcurrentAttemptsCell&) {},

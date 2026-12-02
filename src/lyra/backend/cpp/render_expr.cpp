@@ -207,13 +207,19 @@ void RenderConditionalExpr(
 }
 
 // C++ cast notation converts among every pair a cast joins by itself, so
-// naming the destination is the whole of it: `(T)x`. It is a prefix form: in
-// `(T)x->m` the `->` applies to `x`, so a position like that gets `((T)x)->m`.
+// naming the destination is the whole of it, `(T)x`, once every class it
+// passes between is defined. It is a prefix form: in `(T)x->m` the `->`
+// applies to `x`, so a position like that gets `((T)x)->m`.
 void RenderCastExpr(
     const ScopeView& view, const mir::Expr& expr, mir::ExprId operand,
     Precedence at_least, TargetText& out) {
   const Enclosure enclosure(out, Precedence::kPrefix, at_least);
-  Write(out, "(", CppType(view.Unit(), expr.type), ")");
+  Write(
+      out, "(",
+      CppCastType{
+          .to = CppType(view.Unit(), expr.type),
+          .from = CppType(view.Unit(), view.Expr(operand).type)},
+      ")");
   Write(view, out, Operand{.expr = operand, .at_least = Precedence::kPostfix});
 }
 

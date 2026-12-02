@@ -81,8 +81,8 @@ class ClassDeclLowerer {
   // `owner_bring_up` is where whatever replicates this class's declaration
   // brings its own storage up, which is where the class's type-associated cells
   // come up too: a structural scope's instance, once per instance, or the
-  // namespace unit's two design-wide bodies -- either way before any process
-  // (LRM 8.9, 10.5).
+  // namespace unit's two design-wide bodies -- either way each cell in place
+  // before any initializer of the design runs (LRM 8.9, 10.5).
   auto PopulateBodies(WalkFrame declaring_frame, StorageBringUp owner_bring_up)
       -> diag::Result<void>;
 

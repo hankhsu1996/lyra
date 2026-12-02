@@ -41,6 +41,12 @@ module Leaf (input logic a);
   end
 endmodule
 
+// An instance named is named by its full name from anywhere, a module that
+// does not instantiate it included.
+module Elsewhere;
+  initial $dumpports(Top.w, "elsewhere_twin.evcd");
+endmodule
+
 // Two ports connecting one net are two ports, each in its own position and
 // under its own name.
 module Twin (
@@ -60,6 +66,7 @@ module Top;
   wire io;
   Dut u (.clk(clk), .d(d), .q(q), .level(level), .wide(wide), .t(t), .io(io));
   Leaf l (.a(clk));
+  Elsewhere e ();
   Twin w (
       .a(clk),
       .b(clk)

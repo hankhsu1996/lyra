@@ -21,7 +21,7 @@
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
-#include "lyra/mir/type.hpp"
+#include "lyra/mir/type_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -111,5 +111,18 @@ auto HeldInterfaceObject(
 auto InterfaceValueOf(
     mir::CompilationUnit& unit, mir::Builder block, mir::ExprId object,
     mir::TypeId type) -> mir::Expr;
+
+// The instance at the end of the route `id`, as the scope the run knows every
+// instance as: what a call handing the run an instance a name reaches -- a
+// task acting on the scopes it names, a foreign call's declaring scope --
+// passes.
+template <ExprLowerer Lowerer>
+auto ScopeAtRouteEnd(
+    Lowerer& lowerer, const WalkFrame& frame, hir::RoutedObjectRefId id)
+    -> mir::ExprId {
+  return ObjectAs(
+      frame.Builder(), lowerer.RouteEnd(frame, id),
+      lowerer.Owner().Unit().builtins.scope_ptr);
+}
 
 }  // namespace lyra::lowering::hir_to_mir

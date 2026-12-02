@@ -219,7 +219,12 @@ void WriteValue(
               WritePointer(unit, naming, report, v, out);
               return;
             }
-            Write(out, "(", CppType(unit, type), ")(");
+            Write(
+                out, "(",
+                CppCastType{
+                    .to = CppType(unit, type),
+                    .from = CppType(unit, mir::OwnPointerType(unit.types, v))},
+                ")(");
             WritePointer(unit, naming, report, v, out);
             out += ")";
           },

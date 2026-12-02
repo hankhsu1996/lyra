@@ -39,10 +39,9 @@ class Scope;
 // this control's Kill withdraws each before it matures.
 //
 // It is usable from the moment it is described, which is where its storage is
-// constructed. A statement can run before the design's storage is brought up
-// -- a function a parameter is computed with runs while the design is built,
-// an initializer of one instance calls into another -- and registering only
-// makes the control one a task can find.
+// constructed. A statement can run before the design is resolved -- a function
+// a parameter is computed with runs while the design is built -- and
+// registering only makes the control one a task can find.
 //
 // It is the one object LRM clause 39 gives an assertion in each instance, so
 // it also holds what the statement observed: for an immediate cover, how many
