@@ -123,7 +123,7 @@ CoroutineThread::~CoroutineThread() {
   }
 }
 
-auto CoroutineThread::TopActivation() const -> FrameActivation* {
+auto CoroutineThread::TopActivation() const -> Activation* {
   return coroutine_.Token();
 }
 
@@ -166,17 +166,16 @@ auto RuntimeProcess::Arrange(
 
 auto RuntimeProcess::BlockedLeaf() -> Activation* {
   Activation* const leaf = execution_->Leaf();
-  if (ExecutionState() != ProcessExecutionState::kWaiting ||
-      leaf->awaiter == nullptr) {
+  if (leaf == nullptr || leaf->awaiter == nullptr ||
+      ExecutionState() != ProcessExecutionState::kWaiting) {
     return nullptr;
   }
   return leaf;
 }
 
-auto CoroutineThread::PushActivation(Coroutine<void> nested)
-    -> FrameActivation* {
+auto CoroutineThread::PushActivation(Coroutine<void> nested) -> Activation* {
   nested_activations_.push_back(std::move(nested));
-  FrameActivation* const leaf = nested_activations_.back().Token();
+  Activation* const leaf = nested_activations_.back().Token();
   // A called task runs in its caller's thread (LRM 9.5), so it reaches the same
   // identity, lineage and disable membership as the body that called it.
   leaf->thread = this;
@@ -189,7 +188,7 @@ void CoroutineThread::PopActivation() {
   nested_activations_.pop_back();
 }
 
-void CoroutineThread::EnterLeaf(FrameActivation* leaf) {
+void CoroutineThread::EnterLeaf(Activation* leaf) {
   outer_leaves_.push_back(current_leaf_);
   current_leaf_ = leaf;
 }
@@ -199,24 +198,20 @@ void CoroutineThread::LeaveLeaf() {
   outer_leaves_.pop_back();
 }
 
-auto FrameActivation::Context() const -> const ExecutionContext& {
+auto Activation::Context() const -> const ExecutionContext& {
   return Thread().Context();
 }
 
-auto FrameActivation::ProcessIfMade() -> RuntimeProcess* {
-  return Thread().Process();
-}
-
-void EnterActivation(FrameActivation& leaf) {
+void EnterActivation(Activation& leaf) {
   leaf.Thread().EnterLeaf(&leaf);
 }
 
-void LeaveActivation(FrameActivation& leaf) {
+void LeaveActivation(Activation& leaf) {
   leaf.Thread().LeaveLeaf();
 }
 
 void EnterNestedActivation(
-    FrameActivation& nested, std::coroutine_handle<> continuation) {
+    Activation& nested, std::coroutine_handle<> continuation) {
   nested.continuation = continuation;
   nested.thread = &current_runtime().RunningThread();
   EnterActivation(nested);
@@ -234,17 +229,7 @@ void RuntimeProcess::Suspend() {
   if (suspended_ || terminated_ || termination_requested_ || EndedTheRun()) {
     return;
   }
-  // The wait it is parked on is told first, while the process still listens
-  // there, and whatever that wakes, the process is stopped as it then stands:
-  // woken, it is stopped ready to run (LRM 9.7). Then the leaf comes off
-  // whatever could resume it -- the awaiter it is parked on or the queue it
-  // sits in. The awaiter itself stays, because starting the process again
-  // waits for that same thing.
-  Activation* const leaf = execution_->Leaf();
-  if (Awaiter* awaiter = leaf->awaiter) {
-    awaiter->Suspending();
-  }
-  leaf->Withdraw();
+  execution_->StopFromOutside();
   suspended_ = true;
 }
 
@@ -253,18 +238,38 @@ void RuntimeProcess::Resume(RuntimeEffects& effects) {
     return;
   }
   suspended_ = false;
-  Activation* const leaf = execution_->Leaf();
-  // An activation names an awaiter exactly while it is blocked, so naming none
-  // is how a process stopped while already runnable -- woken, but not yet run
-  // -- says that it has nothing left to wait for. One owed a departure has
-  // nothing left to wait for either: it resumes only to take it.
-  Awaiter* const awaiter = leaf->awaiter;
-  const bool waits_again =
-      awaiter != nullptr && !DepartureIsDue() &&
-      Arrange(effects, leaf, *awaiter, awaiter->Resuming());
-  if (!waits_again) {
-    effects.Wake(leaf);
+  execution_->StartAgain(effects, DepartureIsDue());
+}
+
+void CoroutineThread::StopFromOutside() {
+  // The wait it is parked on is told first, while the process still listens
+  // there, and whatever that wakes, the process is stopped as it then stands:
+  // woken, it is stopped ready to run (LRM 9.7). Then the leaf comes off
+  // whatever could resume it -- the awaiter it is parked on or the queue it
+  // sits in. The awaiter itself stays, because starting the process again
+  // waits for that same thing.
+  if (Awaiter* awaiter = current_leaf_->awaiter) {
+    awaiter->Suspending();
   }
+  current_leaf_->Withdraw();
+}
+
+void CoroutineThread::StartAgain(RuntimeEffects& effects, bool departure_due) {
+  // An activation names an awaiter exactly while it is blocked, so naming none
+  // is how a process stopped while already runnable says that it has nothing
+  // left to wait for.
+  Awaiter* const awaiter = current_leaf_->awaiter;
+  const bool waits_again =
+      awaiter != nullptr && !departure_due &&
+      RuntimeProcess::Arrange(
+          effects, current_leaf_, *awaiter, awaiter->Resuming());
+  if (!waits_again) {
+    effects.Wake(current_leaf_);
+  }
+}
+
+void CoroutineThread::TakeOffWhatRunsIt() noexcept {
+  current_leaf_->Withdraw();
 }
 
 void RuntimeProcess::DisableDescendants(RuntimeEffects& services) {
@@ -385,11 +390,11 @@ void RuntimeProcess::RequestTermination(ProcessTerminationCause cause) {
   }
   termination_requested_ = true;
   termination_cause_ = cause;
-  // Take the leaf off whatever could resume it -- its awaiter or a run queue --
-  // explicitly. The frame is not destroyed here (it is still going to unwind),
-  // so nothing would do it implicitly, and doing it now is what keeps a
-  // settled-later frame un-nameable in between.
-  execution_->Leaf()->Withdraw();
+  // Take it off whatever could run it -- a wait or a run queue -- explicitly.
+  // A frame is not destroyed here (it is still going to unwind), so nothing
+  // would do it implicitly, and doing it now is what keeps a settled-later
+  // frame un-nameable in between.
+  execution_->TakeOffWhatRunsIt();
 }
 
 void RuntimeProcess::SettleTerminated(
@@ -429,11 +434,17 @@ void CoroutineThread::ReleaseExecution() {
   current_leaf_ = nullptr;
 }
 
-auto FrameActivation::CarryOn(RuntimeEffects& effects) -> bool {
+// Nothing of this activation is read once it has been resumed: a run that
+// ends its process destroys the frame, and this activation with it.
+auto Activation::Run(RuntimeEffects& effects) -> bool {
   // Taken before the resume, since this may be an enabled task's frame that is
   // destroyed as control returns up the enable chain.
   CoroutineThread& thread = Thread();
   RuntimeProcess& process = *thread.process_;
+  const std::shared_ptr<RuntimeProcess> held = process.Shared();
+  if (std::exchange(resumes_at_flush_point, false)) {
+    process.FlushDeferredReports();
+  }
   if (!thread.ResumeWith(effects, this)) {
     return false;
   }
@@ -444,7 +455,7 @@ auto FrameActivation::CarryOn(RuntimeEffects& effects) -> bool {
 }
 
 auto CoroutineThread::ResumeWith(
-    RuntimeEffects& effects, FrameActivation* activation) -> bool {
+    RuntimeEffects& effects, Activation* activation) -> bool {
   if (process_->ExecutionState() == ProcessExecutionState::kTerminated) {
     throw InternalError(
         "CoroutineThread::ResumeWith: cannot resume terminated process");

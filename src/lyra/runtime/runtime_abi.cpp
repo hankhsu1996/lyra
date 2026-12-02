@@ -1870,6 +1870,7 @@ using lyra::abi::ConstructionTable;
 using lyra::abi::ElaboratedScopeRecord;
 using lyra::abi::ObjectDefinition;
 using lyra::abi::ScopeDeclarations;
+using lyra::runtime::Activation;
 using lyra::runtime::AdoptClosure;
 using lyra::runtime::AdoptObject;
 using lyra::runtime::AllocateValueCell;
@@ -1951,7 +1952,6 @@ using lyra::runtime::FileTable;
 using lyra::runtime::FindExportEntry;
 using lyra::runtime::ForkWaitAll;
 using lyra::runtime::ForkWaitFirst;
-using lyra::runtime::FrameActivation;
 using lyra::runtime::GcObject;
 using lyra::runtime::GeneratedCallScope;
 using lyra::runtime::HandleTo;
@@ -2326,8 +2326,8 @@ auto lyra_rt_enter_coroutine(void* frame, void* out) noexcept -> void* {
 auto lyra_rt_await_coroutine(void* runtime, void* activation) -> bool {
   auto& svc = *static_cast<RuntimeEffects*>(runtime);
   CoroutineThread& thread = svc.RunningThread();
-  FrameActivation* const caller = thread.Leaf();
-  FrameActivation* const called = thread.PushActivation(
+  Activation* const caller = thread.Leaf();
+  Activation* const called = thread.PushActivation(
       std::move(*static_cast<Coroutine<void>*>(activation)));
   called->coroutine.resume();
   // An activation that consumed no time is over before its caller could have
@@ -3886,7 +3886,7 @@ void lyra_rt_run_exported_task_to_completion(void* activation) {
   // (LRM 9.5), so entering it is what makes a delay inside it park the right
   // frame rather than the one that called out.
   CoroutineThread& thread = CurrentForeignThread();
-  FrameActivation* const called = thread.PushActivation(
+  Activation* const called = thread.PushActivation(
       std::move(*static_cast<Coroutine<void>*>(activation)));
   DriveOnForeignStack(*called);
   // A run-time error that left the body was stored rather than allowed to

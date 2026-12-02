@@ -2299,13 +2299,13 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   // Time zero, the four steps of the initial procedure, and the program's
   // step, whose end ends the run (LRM 24.3).
   EXPECT_EQ(work.value("time slots", 0), 6) << work.dump(2);
-  EXPECT_GE(work.value("Active activations run again", 0), 1) << work.dump(2);
+  EXPECT_GE(work.value("Active executions run again", 0), 1) << work.dump(2);
   EXPECT_GE(work.value("NBA deferred effects run", 0), 1) << work.dump(2);
-  EXPECT_GE(work.value("Inactive activations run", 0), 1) << work.dump(2);
-  EXPECT_GE(work.value("Reactive activations run", 0), 1) << work.dump(2);
+  EXPECT_GE(work.value("Inactive executions run", 0), 1) << work.dump(2);
+  EXPECT_GE(work.value("Reactive executions run", 0), 1) << work.dump(2);
   EXPECT_GE(work.value("changes told", 0), 1) << work.dump(2);
   EXPECT_GE(work.value("memberships passed over", 0), 1) << work.dump(2);
-  EXPECT_GE(work.value("activations woken", 0), 1) << work.dump(2);
+  EXPECT_GE(work.value("executions woken", 0), 1) << work.dump(2);
   const std::filesystem::path shipped_file = dir / "work_shipped.json";
   const auto shipped = run_on("llvm", "work.sv", shipped_file.string());
   ASSERT_THAT(shipped, ExitedWithCode(0))
@@ -2318,7 +2318,7 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
       << chained.stdout_text << chained.stderr_text;
   const nlohmann::json chain = ReadJson(chain_file);
   ASSERT_TRUE(chain.contains("work")) << chain.dump(2);
-  EXPECT_EQ(chain["work"].value("Active activations run again", -1), 0)
+  EXPECT_EQ(chain["work"].value("Active executions run again", -1), 0)
       << chain.dump(2);
 
   // A file the run cannot write is the tool's failure, and fails the run.

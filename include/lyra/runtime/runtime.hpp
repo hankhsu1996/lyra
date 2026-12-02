@@ -195,10 +195,11 @@ class Runtime final : public RuntimeEffects {
 
   // A process that starts at time zero waits for the turn its kind has, in the
   // region set it runs in: the design's, or a program's (LRM 24.3.1).
-  void QueueStart(support::StartKind kind, Activation* top);
+  void QueueStart(support::StartKind kind, Schedulable* top);
 
-  // Keeps a reaction for the run (LRM 4.9.1, Annex P). Public because the
-  // free registration functions live outside this class.
+  // Keeps a static process whose body stops only at the head of its loop for
+  // the run (LRM 4.9.1, Annex P). Public because the free registration
+  // functions live outside this class.
   auto AdoptReaction(
       const abi::ReactionDefinition& definition, void* object,
       const ExecutionContext& context, DrawRng generator) -> Reaction&;
@@ -388,7 +389,7 @@ class Runtime final : public RuntimeEffects {
   // once the one before it has run to its first waits.
   void StartFrom(StartingTurns& starting, std::size_t turn);
 
-  void RunProcess(Activation* activation);
+  void RunProcess(Schedulable* scheduled);
 
   // LRM 4.5: Preponed; then the active region set run until it is empty and
   // the reactive set likewise, repeated until nothing in Active through Re-NBA
@@ -480,7 +481,7 @@ class Runtime final : public RuntimeEffects {
   // What an occurrence woke to run at it, held while the waits it reached are
   // still being asked, and how deep that asking is: an execution, or the
   // callbacks of foreign code an occurrence made due (LRM 38.36.1).
-  std::vector<std::variant<Activation*, VpiCallbacks*>>
+  std::vector<std::variant<Schedulable*, VpiCallbacks*>>
       woken_at_the_occurrence_;
   int occurrences_being_told_ = 0;
   // The timers due as the slot time next moves to begins (LRM 38.36.2).
@@ -662,8 +663,8 @@ void RegisterNamespace(
 // `runner` is what runs, for the extent of a scope, in place of whatever ran
 // before, which it puts back; so an execution started inside another, or a
 // nested foreign call that re-enters generated code, leaves the outer one in
-// place on its way out. Every run of a reaction and every resume of a frame
-// takes one, so it is defined where the runtime is whole.
+// place on its way out. Every evaluation of a reaction and every resume
+// of a frame takes one, so it is defined where the runtime is whole.
 class RunnerGuard {
  public:
   RunnerGuard(RuntimeEffects& effects, Runner& runner)

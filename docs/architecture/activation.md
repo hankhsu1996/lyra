@@ -1,19 +1,21 @@
 # Activation
 
-The runtime does not yet hold the disposition of invariant 7 as one state. What it holds is read off
-several fields: whether a process was suspended or terminated are flags of the process, whether its
-leaf is blocked is whether the leaf names a wait, and the rest is what the execution running it
-reports. Resume restores what suspension found, as the invariant requires, by reading those fields;
-the single authoritative state the invariant asks for, which keeps them from drifting apart, is not
-built. Everything else here binds every layer as written.
+The runtime does not yet hold the disposition of invariant 7 as one state for an activation. What it
+holds is read off several fields: whether a process was suspended or terminated are flags of the
+process, whether its leaf is blocked is whether the leaf names a wait, and the rest is what the
+execution running it reports. Resume restores what suspension found, as the invariant requires, by
+reading those fields; the single authoritative state the invariant asks for, which keeps them from
+drifting apart, is built only for a reaction, which is no activation (Notes). Everything else here
+binds every layer as written.
 
 ## Purpose
 
 An activation is the runtime's one shape for "a concrete, in-flight execution instance." A
-SystemVerilog process (`initial`, `always*`), a task enable, and a fork-join branch are each an
-activation: a specific execution that has begun, can suspend and resume, and settles exactly one
-terminal outcome. An activation is not the callable declaration it runs (that is
-[`callable.md`](callable.md)'s subject) -- it is what exists after a callable is invoked.
+SystemVerilog process (`initial`, `always*`) other than a reaction (Notes), a task enable, and a
+fork-join branch are each an activation: a specific execution that has begun, can suspend and
+resume, and settles exactly one terminal outcome. An activation is not the callable declaration it
+runs (that is [`callable.md`](callable.md)'s subject) -- it is what exists after a callable is
+invoked.
 
 The activation concept draws three lines that the rest of the runtime depends on:
 
@@ -62,9 +64,9 @@ the awaiter consumes, not of the scheduler.
   activation held before it was suspended.
 - **What the activation is waiting for**: for a `Blocked` (or `Suspended`-from-blocked) one, the
   wait it is parked on, which can arrange that wait and report whether what it waits for has already
-  happened. What runs the body holds every wait -- its frame, or the reaction holding its one --
-  built around its stop, or outside the loop that repeats it; the activation names the one it is
-  parked on for as long as it waits, so it is never a taxonomy the scheduler branches on.
+  happened. What runs the body holds every wait -- its frame -- built around its stop, or outside
+  the loop that repeats it; the activation names the one it is parked on for as long as it waits, so
+  it is never a taxonomy the scheduler branches on.
 - The **active leaf**: the relation from a process to the one activation currently carrying its
   thread. A process is a single thread (a task or function call runs in the caller's thread, LRM
   9.5), so when it is not executing exactly one leaf activation -- the innermost frame -- is
@@ -90,7 +92,8 @@ the awaiter consumes, not of the scheduler.
 ## Core Invariants
 
 1. **An activation is the minimal suspendable execution entity, and the scheduler sees it through a
-   payload-neutral token.** Process, task enable, and fork branch are all activations. The scheduler
+   payload-neutral token.** Process, task enable, and fork branch are all activations, except a
+   reaction (Notes), which the scheduler queues beside them through the same entry. The scheduler
    parks and resumes an activation token that carries process identity and wait state but never the
    completion type. _Consequence: one scheduler serves every activation kind; adding a completion
    shape never touches the scheduler._
@@ -262,8 +265,8 @@ Each names the requirement it fails.
   execution path reintroduces the source-language timing concept the engine must not know.
 - **A second authoritative copy of the wait's state** -- a blocked-operation object that duplicates
   the deadline / observable / target the suspending construct already holds, kept in sync with it --
-  fails invariant 4 one level up: the wait's state has one home, the wait the body's frame or its
-  reaction holds.
+  fails invariant 4 one level up: the wait's state has one home, the wait the body's frame, or a
+  reaction, holds.
 - **Scheduling placement folded into the disposition** -- a `Runnable(region)` that pins which
   region or queue a runnable activation must be restored to -- fails LRM 9.7, which places a resumed
   runnable activation in the active region: `Runnable` is the entitlement to run, and the region is
@@ -325,18 +328,31 @@ membership  = one record: "this target can reach this owner"
 leave       = prev->next = next; next->prev = prev     // the node alone, never the target
 ```
 
-Moving a region's whole set of activations to another queue -- taking them out as a pass begins, and
+Moving a region's whole set of executions to another queue -- taking them out as a pass begins, and
 again whenever the pass has run all it took while more were placed there -- relinks one list onto
 another, and a bulk termination can wake activations as it goes even where a later step releases one
 of them, since a queued activation leaves its queue with its frame.
 
-A reaction is an activation that is no frame: a process whose body runs to its end each time it is
-triggered, held by the run with the object its parts run on and the wait its setup builds. It runs a
-static process, which has no lineage parent; it ends once its body returns, and its
-scheduler-visible core -- disposition, wait, queue place -- is the same as a frame's; only the
-resume entry differs, calling a part rather than resuming a frame, and stopping the reaction at its
-wait once the part returns, since no part stops. Its process identity is answered by a process
-object made the first time the language asks for one.
+A static process whose body stops only at the head of its loop runs as a reaction, which is no
+activation. It needs a lasting identity and an evaluation the scheduler can queue, and no
+continuation, since each evaluation carries on from the start of its body -- the shape of a SystemC
+method process with static sensitivity, where an activation is the shape of a thread process. It is
+held by the run with the object its parts run on, its region set, and the wait its setup builds,
+which stands for its whole life and tells the process directly rather than waking anything parked on
+it; and it holds its disposition of invariant 7 as one state, which its wait, its queue place and
+its being in force agree with. A region's queue holds both kinds, so a reaction and an activation
+run in the order they were placed, through one entry that does not ask which it is. An occurrence on
+its wait wakes it where it is blocked and the occurrence is an event there, and places it as its
+context places what is woken, which is in its Active region or, for an observer such as a clocking
+block's sampling, at the occurrence itself. Otherwise the occurrence places nothing, since one
+already runnable reads the change as it runs and one stopped from outside listens for nothing (LRM
+9.7), and the wait is told, which decides whether a change its own evaluation made calls for another
+(LRM 4.9.1) and that the next stop measures afresh (LRM 9.4.2). An evaluation after the first is a
+resumption from that wait, so it withdraws the process's pending deferred reports first where the
+wait is a flush point (LRM 12.4.2.1, 16.4.2). Its process identity is answered by a process object
+made the first time the language asks for one, and process control acts on it through what every
+execution answers: being stopped from outside and started again, and being taken off what would run
+it.
 
 The C++ backend realizes a frame's activation as a coroutine frame. Its activation token is a
 non-templated member of the coroutine promise (the scheduler holds a pointer to it); its completion

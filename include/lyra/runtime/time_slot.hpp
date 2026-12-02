@@ -17,26 +17,27 @@ namespace lyra::runtime {
 // What one region of one time slot holds pending, in the three kinds an event
 // can be. Processes of one region may run in any order (LRM 4.7), and
 // nonblocking updates run in the order they were placed (LRM 4.6), so each
-// kind is kept in the container that suits it: an activation and a timer are
-// each reached through the place in a queue it owns, which is what keeps taking
-// a queued one off a constant-time unlink, and a deferred effect is made in the
-// run's effect storage and held in order until the region runs.
+// kind is kept in the container that suits it: an execution -- an activation
+// or a reaction -- and a timer are each reached through the place in a
+// queue it owns, which is what keeps taking a queued one off a constant-time
+// unlink, and a deferred effect is made in the run's effect storage and held
+// in order until the region runs.
 struct RegionQueue {
   explicit RegionQueue(EffectStorage& storage) : effects(storage) {
   }
 
-  IntrusiveList<QueuePlace> activations;
+  IntrusiveList<QueuePlace> executions;
   IntrusiveList<TimerPlace> timers;
   DeferredEffects effects;
 
   [[nodiscard]] auto Empty() const noexcept -> bool {
-    return activations.Empty() && timers.Empty() && effects.Empty();
+    return executions.Empty() && timers.Empty() && effects.Empty();
   }
 
   // Moves everything `other` holds onto the back of this queue, each kind in
   // the order it was placed (LRM 4.6), leaving `other` empty.
   void Append(RegionQueue& other) {
-    activations.Append(other.activations);
+    executions.Append(other.executions);
     timers.Append(other.timers);
     effects.Append(other.effects);
   }

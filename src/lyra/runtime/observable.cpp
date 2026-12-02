@@ -8,7 +8,6 @@
 #include <optional>
 #include <ranges>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "lyra/runtime/interval_accumulator.hpp"
@@ -17,7 +16,6 @@
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/scope_exit.hpp"
 #include "lyra/runtime/trigger.hpp"
-#include "lyra/runtime/value_change_wait.hpp"
 #include "lyra/runtime/wait.hpp"
 #include "lyra/value/integral_words.hpp"
 
@@ -137,8 +135,7 @@ void Observable::TellIntervalChange(
 
 void Observable::Enrol(const PartPath& path, WaitMembership& membership) {
   EnrolledAt(path, membership.reads.has_value()).PushBack(membership);
-  if (std::holds_alternative<PerIntervalAwaiter*>(membership.observer) &&
-      accumulator_ == nullptr) {
+  if (ToldPerInterval(membership) && accumulator_ == nullptr) {
     accumulator_ = std::make_unique<IntervalAccumulator>();
     accumulator_->place = this;
   }

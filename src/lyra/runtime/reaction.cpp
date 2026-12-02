@@ -2,11 +2,13 @@
 
 #include <expected>
 #include <memory>
+#include <optional>
 #include <variant>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/runtime/cancellation.hpp"
+#include "lyra/runtime/region.hpp"
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/runtime_process.hpp"
@@ -21,107 +23,43 @@ Reaction::Reaction(
       object_(object),
       context_(context),
       process_(NotAskedFor{.seeded = generator}),
-      state_(std::get<NotAskedFor>(process_).seeded, nullptr, nullptr) {
+      running_(std::get<NotAskedFor>(process_).seeded, nullptr, nullptr) {
 }
 
 Reaction::~Reaction() = default;
-
-auto Reaction::CarryOn(RuntimeEffects& effects) -> bool {
-  if (running_) {
-    throw InternalError(
-        "Reaction::CarryOn: a reaction runs again while it runs -- please "
-        "report this as a bug");
-  }
-  state_.generator = &Generator();
-  running_ = true;
-  bool left = false;
-  {
-    const RunnerGuard running(effects, *this);
-    const std::expected<bool, Unwound> returned = CallParts(effects);
-    if (!returned.has_value()) {
-      Land(effects, returned.error());
-      left = true;
-    } else if (*returned) {
-      End(effects, false);
-    }
-  }
-  running_ = false;
-  made_in_run_.reset();
-  return left;
-}
 
 auto Reaction::Context() const noexcept -> const ExecutionContext& {
   return context_;
 }
 
-auto Reaction::ProcessIfMade() -> RuntimeProcess* {
-  const Made* made = std::get_if<Made>(&process_);
-  return made != nullptr ? made->process : nullptr;
-}
-
-auto Reaction::State() -> RunningState& {
-  if (!running_) {
-    throw InternalError(
-        "Reaction::State: a reaction holds what is in force only while a part "
-        "of it runs -- please report this as a bug");
-  }
-  return state_;
-}
-
-auto Reaction::Leaf() -> Activation* {
-  return this;
-}
-
-auto Reaction::Generator() -> DrawRng& {
-  return std::visit(
-      Overloaded{
-          [](NotAskedFor& asked) -> DrawRng& { return asked.seeded; },
-          [](const Made& made) -> DrawRng& {
-            return made.process->Generator();
-          },
-          [](const Ended&) -> DrawRng& {
-            throw InternalError(
-                "Reaction::Generator: a reaction that ended draws nothing -- "
-                "please report this as a bug");
-          }},
-      process_);
-}
-
-auto Reaction::MakeProcess() -> std::shared_ptr<RuntimeProcess> {
-  auto* asked = std::get_if<NotAskedFor>(&process_);
-  if (asked == nullptr) {
-    throw InternalError(
-        "Reaction::MakeProcess: a reaction's process is made once, and before "
-        "it ends -- please report this as a bug");
-  }
-  std::shared_ptr<RuntimeProcess> made =
-      RuntimeProcess::Create(*this, asked->seeded);
-  process_ = Made{.process = made.get()};
-  // From here on what it draws comes from the generator its process holds,
-  // including the rest of a run that is going on now, which holds the process
-  // to its end.
-  if (running_) {
-    state_.generator = &made->Generator();
-    made_in_run_ = made;
-  }
-  return made;
-}
-
-auto Reaction::Process() -> RuntimeProcess* {
-  if (std::holds_alternative<NotAskedFor>(process_)) {
-    AsRuntime(current_runtime()).AdoptProcess(MakeProcess());
-  }
+auto Reaction::RunQueued(RuntimeEffects& effects) -> bool {
   RuntimeProcess* const made = ProcessIfMade();
-  if (made == nullptr) {
-    throw InternalError(
-        "Reaction::Process: a reaction that ended is asked for its process -- "
-        "please report this as a bug");
+  const std::shared_ptr<RuntimeProcess> held =
+      made != nullptr ? made->Shared() : nullptr;
+  // Only a process keeps deferred reports, and this has none until the
+  // language asks for its process.
+  if (made != nullptr && resumes_at_flush_point_) {
+    made->FlushDeferredReports();
   }
-  return made;
+  disposition_ = Disposition::kExecuting;
+  bool left = false;
+  {
+    const RunnerGuard running(effects, *this);
+    const std::expected<bool, Unwound> returned = Evaluate();
+    if (!returned.has_value()) {
+      Land(effects, returned.error());
+      left = true;
+    } else if (*returned) {
+      End(effects, false);
+    } else {
+      StopAtItsWait(effects);
+    }
+  }
+  made_in_run_.reset();
+  return left;
 }
 
-auto Reaction::CallParts(RuntimeEffects& effects)
-    -> std::expected<bool, Unwound> {
+auto Reaction::Evaluate() -> std::expected<bool, Unwound> {
   if (!set_up_) {
     set_up_ = true;
     const std::expected<bool, Unwound> reaches_loop =
@@ -136,30 +74,131 @@ auto Reaction::CallParts(RuntimeEffects& effects)
     switch (definition_->Form()) {
       case support::ReactionForm::kRunsOnce:
         return true;
+      case support::ReactionForm::kStopThenRun:
       case support::ReactionForm::kRunThenStop:
         break;
+    }
+    resumes_at_flush_point_ = wait_.Awaited().IsReportFlushPoint();
+    switch (definition_->Form()) {
+      case support::ReactionForm::kRunsOnce:
       case support::ReactionForm::kStopThenRun:
-        if (StopsAtItsWait(effects)) {
-          return false;
-        }
+        return false;
+      case support::ReactionForm::kRunThenStop:
         break;
     }
   }
-  while (true) {
-    const std::expected<void, Unwound> ran =
-        CatchUnwind(definition_->pass, object_, &wait_);
-    if (!ran.has_value()) {
-      return std::unexpected(ran.error());
-    }
-    if (StopsAtItsWait(effects)) {
-      return false;
-    }
+  const std::expected<void, Unwound> ran =
+      CatchUnwind(definition_->pass, object_, &wait_);
+  if (!ran.has_value()) {
+    return std::unexpected(ran.error());
   }
+  return false;
 }
 
-auto Reaction::StopsAtItsWait(RuntimeEffects& effects) -> bool {
-  Awaiter& awaiter = wait_.Awaited();
-  return RuntimeProcess::Arrange(effects, this, awaiter, awaiter.Begin());
+void Reaction::StopAtItsWait(RuntimeEffects& effects) {
+  // A wait nothing reached since it began has nothing to say as it begins
+  // again, except where each evaluation is an interval, which beginning the
+  // wait ends.
+  if (!reached_since_wait_began_ &&
+      !context_.RunsCombinationalLogicPerInterval()) {
+    disposition_ = Disposition::kBlocked;
+    return;
+  }
+  reached_since_wait_began_ = false;
+  // Asked while this still executes, so what beginning the wait tells -- the
+  // net change of an interval it ends -- is no event for it (LRM 9.4.2).
+  CarryOnAs(effects, wait_.Awaited().Begin());
+}
+
+void Reaction::CarryOnAs(
+    RuntimeEffects& effects, const Resumption& resumption) {
+  std::visit(
+      Overloaded{
+          [&](const WithoutStopping&) { Wake(effects); },
+          [&](const OnAnOccurrence&) { disposition_ = Disposition::kBlocked; },
+          [&](const LaterInThisTimeStep& later) {
+            disposition_ = Disposition::kRunnable;
+            effects.Schedule(
+                effects.Now(), context_.regions[later.region], this);
+          },
+          [](const AtTime&) {
+            throw InternalError(
+                "Reaction::CarryOnAs: a reaction's wait stands on storage, and "
+                "waits for no time -- please report this as a bug");
+          },
+          [](const InRegion&) {
+            throw InternalError(
+                "Reaction::CarryOnAs: a reaction's wait stands on storage, and "
+                "names no region -- please report this as a bug");
+          }},
+      resumption);
+}
+
+void Reaction::Wake(RuntimeEffects& effects) {
+  disposition_ = Disposition::kRunnable;
+  effects.PlaceWoken(*this, context_);
+}
+
+auto Reaction::ProcessIfMade() -> RuntimeProcess* {
+  const Made* made = std::get_if<Made>(&process_);
+  return made != nullptr ? made->process : nullptr;
+}
+
+auto Reaction::State() -> RunningState& {
+  switch (disposition_) {
+    case Disposition::kExecuting:
+      return running_;
+    case Disposition::kBlocked:
+    case Disposition::kRunnable:
+    case Disposition::kSuspendedBlocked:
+    case Disposition::kSuspendedRunnable:
+    case Disposition::kTerminal:
+      break;
+  }
+  throw InternalError(
+      "Reaction::State: a reaction holds what is in force only while "
+      "it executes -- please report this as a bug");
+}
+
+auto Reaction::Leaf() -> Activation* {
+  return nullptr;
+}
+
+auto Reaction::ToldDirectly() -> Reaction* {
+  return this;
+}
+
+auto Reaction::MakeProcess() -> std::shared_ptr<RuntimeProcess> {
+  auto* asked = std::get_if<NotAskedFor>(&process_);
+  if (asked == nullptr) {
+    throw InternalError(
+        "Reaction::MakeProcess: a reaction's process is made once, and "
+        "before it ends -- please report this as a bug");
+  }
+  std::shared_ptr<RuntimeProcess> made =
+      RuntimeProcess::Create(*this, asked->seeded);
+  process_ = Made{.process = made.get()};
+  // From here on what it draws comes from the generator its process holds,
+  // including the rest of an evaluation going on now, which holds the process
+  // to its end.
+  running_.generator = &made->Generator();
+  if (HeldState() != nullptr) {
+    made_in_run_ = made;
+  }
+  return made;
+}
+
+auto Reaction::Process() -> RuntimeProcess* {
+  if (std::holds_alternative<NotAskedFor>(process_)) {
+    AsRuntime(current_runtime()).AdoptProcess(MakeProcess());
+  }
+  RuntimeProcess* const made = ProcessIfMade();
+  if (made == nullptr) {
+    throw InternalError(
+        "Reaction::Process: a reaction that ended is asked for its "
+        "process -- please report this as a bug");
+  }
+  return made;
 }
 
 void Reaction::End(RuntimeEffects& effects, bool killed) {
@@ -183,9 +222,83 @@ void Reaction::Land(RuntimeEffects& effects, const Unwound& unwound) {
 }
 
 void Reaction::ReleaseExecution() {
-  Withdraw();
+  queued.Unlink();
+  disposition_ = Disposition::kTerminal;
   wait_ = Wait{};
   process_ = Ended{};
+}
+
+void Reaction::StopFromOutside() {
+  switch (disposition_) {
+    case Disposition::kBlocked:
+      // Told while it still listens there, so whatever that wakes, it is
+      // stopped as it then stands: woken, it is stopped runnable (LRM 9.7).
+      wait_.Awaited().Suspending();
+      StopAsItStands();
+      return;
+    case Disposition::kRunnable:
+      StopAsItStands();
+      return;
+    case Disposition::kExecuting:
+    case Disposition::kSuspendedBlocked:
+    case Disposition::kSuspendedRunnable:
+    case Disposition::kTerminal:
+      break;
+  }
+  throw InternalError(
+      "Reaction::StopFromOutside: only a reaction that is blocked or "
+      "runnable is stopped from outside -- please report this as a bug");
+}
+
+void Reaction::StopAsItStands() {
+  switch (disposition_) {
+    case Disposition::kBlocked:
+      disposition_ = Disposition::kSuspendedBlocked;
+      return;
+    case Disposition::kRunnable:
+      queued.Unlink();
+      disposition_ = Disposition::kSuspendedRunnable;
+      return;
+    case Disposition::kExecuting:
+    case Disposition::kSuspendedBlocked:
+    case Disposition::kSuspendedRunnable:
+    case Disposition::kTerminal:
+      break;
+  }
+  throw InternalError(
+      "Reaction::StopAsItStands: a reaction stopped from outside was "
+      "blocked or runnable -- please report this as a bug");
+}
+
+void Reaction::StartAgain(RuntimeEffects& effects, bool departure_due) {
+  switch (disposition_) {
+    case Disposition::kSuspendedRunnable:
+      Wake(effects);
+      return;
+    case Disposition::kSuspendedBlocked:
+      if (departure_due) {
+        Wake(effects);
+        return;
+      }
+      // The wait is asked while this still listens for nothing, so what
+      // asking it tells -- the net change of an interval it ends -- is no
+      // event for this (LRM 9.4.2, 9.7).
+      reached_since_wait_began_ = false;
+      CarryOnAs(effects, wait_.Awaited().Resuming());
+      return;
+    case Disposition::kBlocked:
+    case Disposition::kRunnable:
+    case Disposition::kExecuting:
+    case Disposition::kTerminal:
+      break;
+  }
+  throw InternalError(
+      "Reaction::StartAgain: only a reaction stopped from outside is "
+      "started again -- please report this as a bug");
+}
+
+void Reaction::TakeOffWhatRunsIt() noexcept {
+  queued.Unlink();
 }
 
 auto Reaction::HasLiveForeignCall() const -> bool {
@@ -193,15 +306,35 @@ auto Reaction::HasLiveForeignCall() const -> bool {
 }
 
 auto Reaction::HeldState() const -> const RunningState* {
-  return running_ ? &state_ : nullptr;
+  switch (disposition_) {
+    case Disposition::kExecuting:
+      return &running_;
+    case Disposition::kBlocked:
+    case Disposition::kRunnable:
+    case Disposition::kSuspendedBlocked:
+    case Disposition::kSuspendedRunnable:
+    case Disposition::kTerminal:
+      break;
+  }
+  return nullptr;
 }
 
 auto Reaction::Activity() const -> ProcessExecutionState {
   if (!set_up_) {
     return ProcessExecutionState::kCreated;
   }
-  return running_ ? ProcessExecutionState::kRunning
-                  : ProcessExecutionState::kWaiting;
+  switch (disposition_) {
+    case Disposition::kExecuting:
+      return ProcessExecutionState::kRunning;
+    case Disposition::kBlocked:
+    case Disposition::kRunnable:
+    case Disposition::kSuspendedBlocked:
+    case Disposition::kSuspendedRunnable:
+      return ProcessExecutionState::kWaiting;
+    case Disposition::kTerminal:
+      return ProcessExecutionState::kTerminated;
+  }
+  throw InternalError("Reaction::Activity: unknown disposition");
 }
 
 }  // namespace lyra::runtime

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <utility>
 #include <variant>
@@ -62,29 +63,37 @@ using Resumption = std::variant<
 
 class CallbackWatch;
 class DumpWatch;
-class PerIntervalAwaiter;
 class ProgramThreads;
 class PropertyEvaluation;
+class Reaction;
 class SampledValue;
 class SourceFollower;
 
 // What is enrolled on a place to be told of what happens there: the awaiter of
-// a wait, told so that the execution parked on it may be woken; a per-interval
-// observer, the wait of an `always_comb` or `always_latch` in a design built to
-// coalesce combinational updates, told the net change an interval leaves when
-// it ends and any write no interval accumulated as it lands; a sampled value,
-// which wakes nothing; what keeps forced storage showing its source, which
-// wakes nothing either; a program, told as each of its initial procedures ends,
-// which ends the rest of its threads at once once they all have (LRM 24.3); an
-// expect statement's evaluation, told of each tick of its clock and each change
-// its disable condition reads, which wakes nothing either (LRM 16.17); a
-// value dump recording the place, which wakes nothing and records the change at
-// the end of the time step (LRM 21.7.1.4); or a callback foreign code placed
-// on the place, told of each write as it lands and called at the occurrence
-// (LRM 38.36.1).
+// a wait, told so that the execution parked on it may be woken; a static
+// process whose body stops only at the head of its loop, told directly, since
+// the wait it subscribed once is the only thing it ever waits on; a sampled
+// value, which wakes nothing; what keeps forced storage showing its source,
+// which wakes nothing either; a program, told as each of its initial
+// procedures ends, which ends the rest of its threads at once once they all
+// have (LRM 24.3); an expect statement's evaluation, told of each tick of its
+// clock and each change its disable condition reads, which wakes nothing
+// either (LRM 16.17); a value dump recording the place, which wakes nothing
+// and records the change at the end of the time step (LRM 21.7.1.4); or a
+// callback foreign code placed on the place, told of each write as it lands
+// and called at the occurrence (LRM 38.36.1).
 using Observer = std::variant<
-    Awaiter*, PerIntervalAwaiter*, SampledValue*, SourceFollower*,
-    ProgramThreads*, PropertyEvaluation*, DumpWatch*, CallbackWatch*>;
+    Awaiter*, Reaction*, SampledValue*, SourceFollower*, ProgramThreads*,
+    PropertyEvaluation*, DumpWatch*, CallbackWatch*>;
+
+// How the writes of a place reach a membership: each as it lands; or, for the
+// wait of an `always_comb` or `always_latch` in a design built to coalesce
+// combinational updates, the net change an interval leaves when it ends and
+// any write no interval accumulated as it lands (LRM 9.2.2.2).
+enum class WritesTold : std::uint8_t {
+  kEach,
+  kNetChangePerInterval,
+};
 
 // One place an observer watches: an observable, a join, a `wait fork`
 // condition, a process's termination. It stands for as long as the observer
@@ -93,6 +102,8 @@ using Observer = std::variant<
 struct WaitMembership : IntrusiveListNode<WaitMembership> {
   // A null awaiter on the sentinel a list embeds to close its ring.
   Observer observer = static_cast<Awaiter*>(nullptr);
+
+  WritesTold told = WritesTold::kEach;
 
   // The member of a scope the place was reached through, where it was reached
   // through a reference bound into one (LRM 23.3.3). A force on that member
@@ -115,12 +126,26 @@ struct WaitMembership : IntrusiveListNode<WaitMembership> {
   Observation observation;
 };
 
-// Links `membership`, for `observer`, on the place `watched` names: reached
-// through what the place was reached through, reading the bits it reads, and
-// an event where what decides it for `watched` says so. Storage that belongs
-// to nothing has no place to link it on.
+// Whether `membership` is told of a write an interval accumulated only by the
+// net change the interval leaves.
+[[nodiscard]] constexpr auto ToldPerInterval(const WaitMembership& membership)
+    -> bool {
+  switch (membership.told) {
+    case WritesTold::kEach:
+      return false;
+    case WritesTold::kNetChangePerInterval:
+      return true;
+  }
+  return false;
+}
+
+// Links `membership`, for `observer` told of writes as `told` says, on the
+// place `watched` names: reached through what the place was reached through,
+// reading the bits it reads, and an event where what decides it for `watched`
+// says so. Storage that belongs to nothing has no place to link it on.
 void EnrolOnPlace(
-    WaitMembership& membership, Observer observer, const Trigger& watched);
+    WaitMembership& membership, Observer observer, WritesTold told,
+    const Trigger& watched);
 
 // How one kind of wait waits -- a timing control, or the sensitivity of a
 // continuous process: what it watches, and what it answers when the execution
@@ -132,7 +157,9 @@ void EnrolOnPlace(
 // activation parked on it only while one is. Reaching a membership asks it
 // whether that activation, if any, is woken -- so a change while the execution
 // runs, or while it is stopped from outside, wakes nothing, and nothing has to
-// be withdrawn for that to hold.
+// be withdrawn for that to hold. A reaction's wait tells the reaction instead,
+// which holds whether it waits, and asks the wait only what its construct
+// decides.
 //
 // The scheduler reaches every kind through this surface without asking which
 // construct it came from.
@@ -181,13 +208,22 @@ class Awaiter {
   // it is stopped wakes no one; what the awaiter keeps of it is its own.
   [[nodiscard]] auto WokenBy(const WaitMembership& membership) -> Activation* {
     if (parked_ == nullptr) {
-      ReachedWhileUnparked();
+      ReachedWhileNotWaiting();
       return nullptr;
     }
     if (!membership.observation.Fires() || !Holds()) {
       return nullptr;
     }
     return parked_;
+  }
+
+  // An occurrence reached a membership while what waits here was not waiting:
+  // it runs, waits in a queue to run, or was stopped from outside. A
+  // procedure's timing control waits only for what happens once it is reached
+  // (LRM 9.4.2), so it asks afresh at its next stop; a continuous process is
+  // sensitive while it runs too (LRM 4.9.1), so its wait keeps a change made
+  // then.
+  virtual void ReachedWhileNotWaiting() {
   }
 
  protected:
@@ -198,9 +234,11 @@ class Awaiter {
 
   // Enrols on the place `trigger` watches, for this awaiter's whole life.
   void EnrolOnLeaf(const Trigger& trigger);
-  // The same, enrolled as `observer`: the alternative of `Observer` this
-  // awaiter is told as.
-  void EnrolOnLeafAs(Observer observer, const Trigger& trigger);
+  // The same, told as `observer` and of writes as `told` says: a wait that
+  // stands for the whole life of what built it tells whatever that execution
+  // says it is told as.
+  void EnrolOnLeafAs(
+      Observer observer, WritesTold told, const Trigger& trigger);
 
   // Enrols on `target`, which fires unconditionally, for this awaiter's whole
   // life.
@@ -221,13 +259,6 @@ class Awaiter {
   // only the last of them is the one it waits for.
   [[nodiscard]] virtual auto Holds() const -> bool {
     return true;
-  }
-
-  // An occurrence reached a membership while nothing was parked here. A
-  // procedure's timing control waits only for what happens once it is
-  // reached (LRM 9.4.2), so it asks afresh at every stop; a continuous
-  // process is sensitive while it runs too (LRM 4.9.1), so its wait keeps it.
-  virtual void ReachedWhileUnparked() {
   }
 
   // One block, of as many as the awaiter was built to watch and never resized,
@@ -261,8 +292,8 @@ class StateAwaiter : public Awaiter {
 // membership the awaiter made, on every way out of that scope.
 class Wait {
  public:
-  // A wait not yet built: storage an activation holds for one, which the
-  // body that builds the wait moves it into.
+  // A wait not yet built: storage held for one, which the body that builds
+  // the wait moves it into.
   Wait();
   explicit Wait(std::unique_ptr<Awaiter> awaiter);
 
@@ -286,17 +317,16 @@ template <class Kind, class... Arguments>
   return Wait{std::make_unique<Kind>(std::forward<Arguments>(arguments)...)};
 }
 
-// Parks what is running -- a thread's innermost frame, or a reaction -- at
-// `wait`, answering whether the caller must give up control. This is the one
-// way a body stops to wait.
+// Parks what is running -- a thread's innermost frame -- at `wait`, answering
+// whether the caller must give up control. This is the one way a body stops
+// to wait.
 auto ParkAt(RuntimeEffects& services, Wait* wait) -> bool;
 
 // The dual of parking: `activation` is runnable now, so it is parked on no
 // awaiter and sits in no queue until its body stops again, and nothing it was
-// waiting on can wake it a second time. A wait the LRM counts as a violation
-// report flush point clears its process's report queue, where its process has
-// been made, on the way out (LRM 12.4.2.1); the activation cannot run between
-// here and its resume, so discarding at either point is the same discard.
+// waiting on can wake it a second time. Where the LRM counts resuming from the
+// wait as a report flush point, the activation records that its resumption
+// is one (LRM 12.4.2.1, 16.4.2).
 void ConsumeWait(Activation* activation);
 
 }  // namespace lyra::runtime

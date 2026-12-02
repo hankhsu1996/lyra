@@ -38,7 +38,6 @@
 #include "lyra/runtime/signal_watcher.hpp"
 #include "lyra/runtime/timer.hpp"
 #include "lyra/runtime/vpi_callbacks.hpp"
-#include "lyra/support/combinational_updates.hpp"
 #include "lyra/support/file_descriptor.hpp"
 #include "lyra/support/scope_execution.hpp"
 #include "lyra/value/string.hpp"
@@ -82,25 +81,6 @@ class RunningAnEffect {
   const ProcedureContext* outer_;
 };
 
-// Whether an execution in `context` runs an `always_comb` or `always_latch`
-// triggered by each change, which a design built to coalesce combinational
-// updates might have settled.
-auto RunsPerChangeCombinationalLogic(const ExecutionContext& context) -> bool {
-  const std::optional<support::CombinationalUpdates>& updates =
-      context.combinational_updates;
-  if (!updates.has_value()) {
-    return false;
-  }
-  switch (*updates) {
-    case support::CombinationalUpdates::kPerChange:
-      return true;
-    case support::CombinationalUpdates::kPerInterval:
-      return false;
-  }
-  throw InternalError(
-      "RunsPerChangeCombinationalLogic: unknown combinational updates");
-}
-
 }  // namespace
 
 // Every effect runs inside one, and nearly none enters anything, so what it
@@ -110,15 +90,14 @@ auto RunsPerChangeCombinationalLogic(const ExecutionContext& context) -> bool {
 class Runtime::NoThreadRunsScope {
  public:
   explicit NoThreadRunsScope(Runtime& runtime)
-      : runtime_(&runtime),
-        began_with_(runtime.running_.load(std::memory_order_relaxed)) {
+      : runtime_(&runtime), began_with_(runtime.RunningExecution()) {
   }
   NoThreadRunsScope(const NoThreadRunsScope&) = delete;
   auto operator=(const NoThreadRunsScope&) -> NoThreadRunsScope& = delete;
   NoThreadRunsScope(NoThreadRunsScope&&) = delete;
   auto operator=(NoThreadRunsScope&&) -> NoThreadRunsScope& = delete;
   ~NoThreadRunsScope() {
-    while (runtime_->running_.load(std::memory_order_relaxed) != began_with_) {
+    while (runtime_->RunningExecution() != began_with_) {
       runtime_->LeaveNoThread();
     }
   }
@@ -484,13 +463,13 @@ auto Runtime::AdoptReaction(
 
 void Runtime::RunAction(
     const ExecutionContext& context, Coroutine<void> coroutine, DrawRng rng) {
-  if (RunningActivation() != nullptr) {
+  if (dynamic_cast<const ProcessExecution*>(RunningExecution()) != nullptr) {
     throw InternalError(
         "Runtime::RunAction: an action starts from the region it is due in, "
         "between executions, and one is executing");
   }
   auto action = CoroutineProcess::Create(context, std::move(coroutine), rng);
-  FrameActivation* const top = action->Thread().TopActivation();
+  Activation* const top = action->Thread().TopActivation();
   roots_.Adopt(std::move(action));
   top->Run(*this);
 }
@@ -499,7 +478,7 @@ void Runtime::RegisterFinal(RegisteredFinal registered) {
   finals_.push_back(std::move(registered));
 }
 
-void Runtime::QueueStart(support::StartKind kind, Activation* top) {
+void Runtime::QueueStart(support::StartKind kind, Schedulable* top) {
   // The region set is an ordered scale's two halves, so its first region says
   // which set it is.
   StartingTurns& starting =
@@ -513,7 +492,7 @@ void Runtime::StartFrom(StartingTurns& starting, std::size_t turn) {
   if (turn == starting.turns.size()) {
     return;
   }
-  current_slot_[starting.regions.active].activations.Append(
+  current_slot_[starting.regions.active].executions.Append(
       starting.turns.at(turn));
   // The Inactive region is reached once the Active one is empty (LRM 4.4.2.3),
   // which is when every process of this turn has run to its first wait, and
@@ -602,16 +581,19 @@ auto NoThreadRun::Process() -> RuntimeProcess* {
   return nullptr;
 }
 
+auto NoThreadRun::ToldDirectly() -> Reaction* {
+  return nullptr;
+}
+
 void Runtime::InstallNoThreadRun(
     const NoThreadContext& taken, InitializationRng* objects_from) {
   no_thread_runs_.emplace_back(
-      taken.generator, objects_from, taken.context,
-      running_.load(std::memory_order_relaxed));
+      taken.generator, objects_from, taken.context, RunningExecution());
   running_.store(&no_thread_runs_.back(), std::memory_order_release);
 }
 
 auto Runtime::RunningContext() const -> const ExecutionContext& {
-  const Runner* const running = running_.load(std::memory_order_relaxed);
+  const Runner* const running = RunningExecution();
   if (running == nullptr) {
     throw InternalError(
         "Runtime::RunningContext: generated code runs only inside a process "
@@ -804,7 +786,7 @@ void Runtime::RunRegion(support::Region region) {
   // What the region holds moves out of it as the pass begins, and what the pass
   // places there accumulates behind: deferred effects and timers placed now
   // are the next pass's, and executions are taken from there as below.
-  draining_.activations.Append(queue.activations);
+  draining_.executions.Append(queue.executions);
   draining_.timers.Append(queue.timers);
   draining_.effects.Append(queue.effects);
   // LRM 4.6: nonblocking updates are performed in the order they were placed.
@@ -852,45 +834,39 @@ void Runtime::RunRegion(support::Region region) {
   // next, in the order it was placed.
   IntrusiveList<QueuePlace> ran_already;
   while (true) {
-    if (draining_.activations.Empty()) {
-      draining_.activations.Append(queue.activations);
+    if (draining_.executions.Empty()) {
+      draining_.executions.Append(queue.executions);
     }
-    QueuePlace* const queued = draining_.activations.PopFront();
+    QueuePlace* const queued = draining_.executions.PopFront();
     if (queued == nullptr) {
       break;
     }
-    Activation* activation = queued->activation;
-    if (activation->ran_in_pass == pass) {
-      activation->Queue(ran_already);
+    Schedulable* const scheduled = queued->scheduled;
+    if (scheduled->ran_in_pass == pass) {
+      scheduled->Queue(ran_already);
       continue;
     }
-    activation->ran_in_pass = pass;
+    scheduled->ran_in_pass = pass;
     if constexpr (kKeepsStatistics) {
       KeptWork& kept = TheKeptWork();
       RegionWork& work = kept.WorkOf(region);
-      ++work.activations_run;
-      if (kept.RunsAgain(*activation)) {
-        ++work.activations_run_again;
+      ++work.executions_run;
+      if (kept.RunsAgain(*scheduled)) {
+        ++work.executions_run_again;
       }
     }
     if (noting_ != nullptr) {
       // A procedure is noted as it runs, since its run may be the one that
       // keeps the slot going.
-      const ExecutionContext& context = activation->Context();
+      const ExecutionContext& context = scheduled->Context();
       noting_->ran.push_back(context.procedure);
       noting_->ran_per_change_combinational_logic |=
-          RunsPerChangeCombinationalLogic(context);
+          context.RunsCombinationalLogicPerChange();
     }
-    // One woken here was taken off its wait as it was woken; one placed here
-    // while still parked on its wait -- at a delay, or later in the slot -- is
-    // taken off it now.
-    if (activation->awaiter != nullptr) {
-      ConsumeWait(activation);
-    }
-    RunProcess(activation);
+    RunProcess(scheduled);
     EndEventExecution();
   }
-  queue.activations.Append(ran_already);
+  queue.executions.Append(ran_already);
   // What was kept for the end of this pass runs once everything the pass held
   // has, in the order it was kept, before anything the pass placed in the slot.
   while (!pass_end_effects_.Empty()) {
@@ -958,7 +934,7 @@ void Runtime::ExecuteFinalProcedures() {
           .seeds = &root.InitializationSeeds(),
           .creator = ThreadCreator::kAnotherConstruct},
       CallingFinalProcedures(), root.InitializationSeeds().Split());
-  FrameActivation* const top = thread->Thread().TopActivation();
+  Activation* const top = thread->Thread().TopActivation();
   AdoptProcess(std::move(thread));
   top->Run(*this);
 }
@@ -984,7 +960,7 @@ auto Runtime::CallingFinalProcedures() -> Coroutine<void> {
   co_return;
 }
 
-void Runtime::RunProcess(Activation* activation) {
+void Runtime::RunProcess(Schedulable* scheduled) {
   // Where an ending stops the design: no process resumes after one. Deferred
   // effects the slot already holds still run, and the final procedures are
   // called through their own path.
@@ -994,7 +970,7 @@ void Runtime::RunProcess(Activation* activation) {
   // No wait dispatch: an execution that stopped to wait arranged its own way
   // back before it gave up control, and one that ended already woke what
   // awaits it and its parent's `wait fork` (LRM 9.3.2, 9.7, 9.6.1).
-  activation->Run(*this);
+  scheduled->RunQueued(*this);
 }
 
 namespace {

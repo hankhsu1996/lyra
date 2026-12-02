@@ -138,11 +138,14 @@ void ProcessSuspend(
     const value::ObjectRef& self, RuntimeEffects& runtime,
     base::SourceLocation at) {
   const base::SourceLocationScope bound(at);
-  // The activation layer does the state transition and the detach; nothing
-  // here schedules.
+  // The process's execution does the state transition and the detach;
+  // nothing here schedules.
   RuntimeProcess& target = ControlledProcessOf(self, "suspend");
-  if (&target == runtime.RunningProcessIfMade()) {
-    // LRM 9.7.
+  // LRM 9.7. A process whose execution is under way is the one the call runs
+  // in, even where the call is made from code run inside that execution as
+  // though it made it -- a covergroup sampled on an event it triggers (LRM
+  // 19.3).
+  if (&target == runtime.RunningProcessIfMade() || target.IsExecuting()) {
     throw SimulationError(
         "'process::suspend' on the calling process is not allowed");
   }

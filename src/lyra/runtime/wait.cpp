@@ -16,13 +16,15 @@
 namespace lyra::runtime {
 
 void EnrolOnPlace(
-    WaitMembership& membership, Observer observer, const Trigger& watched) {
+    WaitMembership& membership, Observer observer, WritesTold told,
+    const Trigger& watched) {
   // Storage that belongs to nothing is never told of a write, so there is
   // nothing to enrol on.
   if (watched.observable == nullptr) {
     return;
   }
   membership.observer = observer;
+  membership.told = told;
   membership.through = watched.through;
   membership.reads = watched.part.run;
   membership.observation = watched.observation;
@@ -35,11 +37,12 @@ Awaiter::Awaiter(std::size_t places) : memberships_(places) {
 Awaiter::~Awaiter() = default;
 
 void Awaiter::EnrolOnLeaf(const Trigger& trigger) {
-  EnrolOnLeafAs(this, trigger);
+  EnrolOnLeafAs(this, WritesTold::kEach, trigger);
 }
 
-void Awaiter::EnrolOnLeafAs(Observer observer, const Trigger& trigger) {
-  EnrolOnPlace(NextMembership(), observer, trigger);
+void Awaiter::EnrolOnLeafAs(
+    Observer observer, WritesTold told, const Trigger& trigger) {
+  EnrolOnPlace(NextMembership(), observer, told, trigger);
 }
 
 void Awaiter::EnrolOn(IntrusiveList<WaitMembership>& target) {
@@ -80,16 +83,11 @@ auto ParkAt(RuntimeEffects& services, Wait* wait) -> bool {
 void ConsumeWait(Activation* activation) {
   activation->Withdraw();
   // Whatever holds an awaiter keeps it while its activation is parked there --
-  // a frame cannot leave its scope then, and a reaction holds its wait for the
-  // run -- so it is still there to ask; an activation already made runnable is
-  // parked on none.
+  // a frame cannot leave its scope then -- so it is still there to ask; an
+  // activation already made runnable is parked on none.
   if (activation->awaiter != nullptr &&
       activation->awaiter->IsReportFlushPoint()) {
-    // Only a process keeps deferred reports, and a reaction has none until the
-    // language asks for its process.
-    if (RuntimeProcess* process = activation->ProcessIfMade()) {
-      process->FlushDeferredReports();
-    }
+    activation->resumes_at_flush_point = true;
   }
   activation->awaiter = nullptr;
 }

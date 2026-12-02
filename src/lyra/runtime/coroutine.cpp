@@ -9,43 +9,20 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/runtime/cancellation.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
-#include "lyra/runtime/keeps_statistics.hpp"
-#include "lyra/runtime/run_work.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/runtime_process.hpp"
 #include "lyra/runtime/wait.hpp"
 
 namespace lyra::runtime {
 
-Activation::Activation() {
-  queued.activation = this;
-}
-// An activation made later at the same address is another one, which has not
-// run in the region's execution under way.
-Activation::~Activation() {
-  if constexpr (kKeepsStatistics) {
-    TheKeptWork().ran_in_execution.erase(this);
+Activation::Activation() = default;
+Activation::~Activation() = default;
+
+auto Activation::RunQueued(RuntimeEffects& effects) -> bool {
+  if (awaiter != nullptr) {
+    ConsumeWait(this);
   }
-}
-
-FrameActivation::FrameActivation() = default;
-FrameActivation::~FrameActivation() = default;
-
-// Nothing of this activation is read once it has been carried on: a frame's
-// run that ends its process destroys the frame, and this activation with it.
-auto Activation::Run(RuntimeEffects& effects) -> bool {
-  RuntimeProcess* const process = ProcessIfMade();
-  const std::shared_ptr<RuntimeProcess> held =
-      process != nullptr ? process->Shared() : nullptr;
-  return CarryOn(effects);
-}
-
-void Activation::RunAtTheOccurrence(RuntimeEffects& effects) {
-  if (!Run(effects) || effects.TryRunning() == nullptr) {
-    return;
-  }
-  RecordRunningEndedTheRun(effects);
-  RaiseUnclaimableEffect();
+  return Run(effects);
 }
 
 Cancelled::Cancelled(std::exception_ptr effect) : effect(std::move(effect)) {
@@ -64,11 +41,6 @@ Raised::Raised(Raised&&) noexcept = default;
 auto Raised::operator=(Raised&&) noexcept -> Raised& = default;
 Raised::~Raised() = default;
 
-void Activation::Queue(IntrusiveList<QueuePlace>& queue) noexcept {
-  queued.Unlink();
-  queue.PushBack(queued);
-}
-
 void Activation::ParkOn(Awaiter& stopped_at) noexcept {
   awaiter = &stopped_at;
   stopped_at.parked_ = this;
@@ -81,7 +53,7 @@ void Activation::Withdraw() noexcept {
   }
 }
 
-auto FrameActivation::ContinuationAfterCompletion() const noexcept
+auto Activation::ContinuationAfterCompletion() const noexcept
     -> std::coroutine_handle<> {
   if (continuation) {
     return continuation;
@@ -89,10 +61,10 @@ auto FrameActivation::ContinuationAfterCompletion() const noexcept
   return std::noop_coroutine();
 }
 
-auto FrameActivation::Thread() const -> CoroutineThread& {
+auto Activation::Thread() const -> CoroutineThread& {
   if (thread == nullptr) {
     throw InternalError(
-        "FrameActivation::Thread: a frame runs in no thread -- please report "
+        "Activation::Thread: a frame runs in no thread -- please report "
         "this as a bug");
   }
   return *thread;

@@ -14,6 +14,7 @@
 namespace lyra::runtime {
 
 class ProgramThreads;
+class Reaction;
 class RuntimeProcess;
 class ReadReport;
 class Scope;
@@ -148,6 +149,36 @@ struct ExecutionContext {
   [[nodiscard]] auto SplitInitializationRng() const -> DrawRng {
     return seeds->Split();
   }
+
+  // Whether it runs an `always_comb` or `always_latch` told each change of
+  // what it reads (LRM 9.2.2.2).
+  [[nodiscard]] auto RunsCombinationalLogicPerChange() const -> bool {
+    if (!combinational_updates.has_value()) {
+      return false;
+    }
+    switch (*combinational_updates) {
+      case support::CombinationalUpdates::kPerChange:
+        return true;
+      case support::CombinationalUpdates::kPerInterval:
+        return false;
+    }
+    return false;
+  }
+
+  // Whether it runs one told the net change of an interval, so each run of it
+  // is an interval (LRM 9.2.2.2).
+  [[nodiscard]] auto RunsCombinationalLogicPerInterval() const -> bool {
+    if (!combinational_updates.has_value()) {
+      return false;
+    }
+    switch (*combinational_updates) {
+      case support::CombinationalUpdates::kPerChange:
+        return false;
+      case support::CombinationalUpdates::kPerInterval:
+        return true;
+    }
+    return false;
+  }
 };
 
 // What is in force while something runs. Five things are: the generator a
@@ -160,12 +191,12 @@ struct ExecutionContext {
 // each is read from whatever is running rather than passed in.
 //
 // A thread of frames owns one for its whole life, so two foreign calls
-// suspended on different threads never share a chain. A reaction holds one for
-// each run and code that runs on no thread one for its single run, which is
-// why this is not state of a process: a
-// variable declaration assignment runs before any procedure starts (LRM 10.5,
-// 26.2), and a `$strobe` argument is evaluated after every process of its time
-// step has run (LRM 21.2.2), and both can reach every one of them.
+// suspended on different threads never share a chain. A reaction holds one
+// that is in force only while it runs, and code that runs on no thread one for
+// its single run, which is why this is not state of a process: a variable
+// declaration assignment runs before any procedure starts (LRM 10.5, 26.2),
+// and a `$strobe` argument is evaluated after every process of its time step
+// has run (LRM 21.2.2), and both can reach every one of them.
 //
 // The generator is not among what this owns. A process's is the generator of
 // the object the process is, which its `srandom()` seeds (LRM 18.13.3), so it
@@ -177,8 +208,8 @@ struct RunningState {
   // object is seeded from its instance's initialization RNG (LRM 18.14.1) --
   // and of `generator` otherwise, as a thread seeds the objects it makes.
   // `owner` is the process whose thread this is the state of, or null for what
-  // never stops inside a disable target: a reaction's run, and code on no
-  // thread.
+  // never stops inside a disable target: a reaction's run, and code on
+  // no thread.
   RunningState(
       DrawRng& generator, InitializationRng* object_seeds,
       RuntimeProcess* owner)
@@ -221,13 +252,13 @@ struct RunningState {
   bool ended_the_run = false;
 };
 
-// What is running: the frames of a process's thread, a reaction, or code on
-// no thread. The runtime holds one at a time, and the code running reads from
-// it what is in force, what it runs in and the process it is (LRM 9.5); a stop
-// it makes parks its leaf. Each installs itself where it starts to run and
-// puts back what it displaced where it stops, so a run started inside another
-// -- a frame a reaction's pass starts, code on no thread an effect enters --
-// leaves the outer one in place on its return.
+// What is running: the frames of a process's thread, a reaction's
+// evaluation, or code on no thread. The runtime holds one at a time, and the
+// code running reads from it what is in force, what it runs in and the process
+// it is (LRM 9.5); a stop it makes parks its leaf. Each installs itself where
+// it starts to run and puts back what it displaced where it stops, so a run
+// started inside another -- a frame a reaction's pass starts, code on no
+// thread an effect enters -- leaves the outer one in place on its return.
 class Runner {
  public:
   Runner();
@@ -243,14 +274,20 @@ class Runner {
   // Read by a run stopped from outside, so it may not throw.
   [[nodiscard]] virtual auto Context() const noexcept
       -> const ExecutionContext& = 0;
-  // The activation a stop made now parks: the innermost frame of a thread, or
-  // a reaction. None for code on no thread, which never stops.
+  // The activation a stop made now parks: the innermost frame of a thread.
+  // None for a reaction, whose evaluation never stops -- its run is what
+  // stops it -- and for code on no thread, which never stops either.
   [[nodiscard]] virtual auto Leaf() -> Activation* = 0;
   // The process it runs as, where that has an object: none for code on no
   // thread, and none yet for a reaction the language has not asked about.
   [[nodiscard]] virtual auto ProcessIfMade() -> RuntimeProcess* = 0;
   // The same, its object made now where the language asks for it.
   [[nodiscard]] virtual auto Process() -> RuntimeProcess* = 0;
+  // This, where it is a reaction, which an occurrence on the wait it builds
+  // to stand for its whole life tells directly, since it waits on nothing
+  // else; none for a thread, whose wait wakes the frame parked on it, and for
+  // code on no thread.
+  [[nodiscard]] virtual auto ToldDirectly() -> Reaction* = 0;
 };
 
 // What the design's code runs in where no thread runs it: a static
@@ -284,6 +321,7 @@ class NoThreadRun final : public Runner {
   [[nodiscard]] auto Leaf() -> Activation* override;
   [[nodiscard]] auto ProcessIfMade() -> RuntimeProcess* override;
   [[nodiscard]] auto Process() -> RuntimeProcess* override;
+  [[nodiscard]] auto ToldDirectly() -> Reaction* override;
 
   // What was running before this started, none where nothing was.
   [[nodiscard]] auto Displaced() const -> Runner* {

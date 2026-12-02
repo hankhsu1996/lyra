@@ -284,7 +284,7 @@ ForeignThreadGuard::~ForeignThreadGuard() {
   ForeignThreadSlot() = previous_thread_;
 }
 
-void DriveOnForeignStack(FrameActivation& frame) {
+void DriveOnForeignStack(Activation& frame) {
   frame.coroutine.resume();
   while (!frame.coroutine.done()) {
     YieldForeignExecution();

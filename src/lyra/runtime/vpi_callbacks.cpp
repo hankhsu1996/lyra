@@ -262,7 +262,7 @@ class CallingACallback {
 CallbackWatch::CallbackWatch(
     VpiCallbacks& callbacks, CallbackObject callback, const Trigger& watched)
     : callbacks_(&callbacks), callback_(callback) {
-  EnrolOnPlace(membership_, this, watched);
+  EnrolOnPlace(membership_, this, WritesTold::kEach, watched);
 }
 
 void CallbackWatch::Reached() {

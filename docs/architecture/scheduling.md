@@ -2,7 +2,7 @@
 
 A lyra simulation runs as a set of executions coordinated by a stratified event scheduler. Each
 SystemVerilog process -- `initial`, `always*`, a continuous assignment -- runs as a coroutine, or,
-where its body runs to its end each time it is triggered, as a reaction the run calls. The scheduler
+where its body stops only at the head of its loop, as a reaction the run evaluates. The scheduler
 pulls executions from time-slot region queues and runs each; it runs until it stops, and lands on
 whichever queue its own wait chose. Deferred effects (`<=` writes, `$strobe` prints) are not yields:
 the execution makes a closure of its inputs in the run's storage for effects, keeps it in the region
@@ -29,15 +29,18 @@ holds the activation token and resumes the body; a `co_await` in the body suspen
 state -- procedural locals, the implicit program counter -- lives in the coroutine frame, which the
 engine does not introspect. A body that stops only at the head of its loop is not compiled as one:
 it is a setup and a pass, plain bodies the run calls on the object they belong to, and it runs as a
-reaction -- an activation that is no frame, holding the wait between passes, and the thing the
-scheduler queues. Neither part stops: the loop's stop is no statement of the pass, and the run stops
-the reaction at the wait its setup built once a part returns, as the loop would have at its head. A
-body that never stops is its setup alone. The engine runs either through the activation's own entry
--- a frame resumed, a reaction's part called -- and tells them apart nowhere. Such a process is
-still one (Annex P): its object, which `process::self()` returns and process control acts on, is
+reaction, a static process that is no activation -- a lasting identity and an evaluation the
+scheduler queues, with no continuation, since each evaluation carries on from the start of its body
+(`activation.md`). Neither part stops: the loop's stop is no statement of the pass, and the
+evaluation stops the process at the wait its setup built once a part returns, as the loop would have
+at its head. A body that never stops is its setup alone. What a region's queue holds is an execution
+of either kind, and the engine runs each through one entry -- a frame resumed, a reaction evaluated
+-- and tells them apart nowhere, so the two kinds keep the order they were placed in. Such a process
+is still one (Annex P): its object, which `process::self()` returns and process control acts on, is
 made the first time the language asks for it, and its generator is drawn as it is created (LRM
-18.14.1). The runtime holds one thing as running at a time -- a thread of frames, a reaction, or
-code on no thread. The code running reads what is in force from it, and a stop parks it.
+18.14.1). The runtime holds one thing as running at a time -- a thread of frames, a reaction's
+evaluation, or code on no thread. The code running reads what is in force from it, and a stop parks
+it.
 
 Every wait is part of that state too. A body stops in exactly one way, at a wait it holds, through
 the one entry every timing control shares; the only other way it gives up control is a foreign task
@@ -48,12 +51,14 @@ the one wait, and in a block of its own around the stop where no loop repeats it
 can name -- a delay's amount, a fork's branches, what an evaluation reached -- is built at the stop,
 and so is one that reads a variable the body declares, which exists only from its declaration on
 (LRM 6.21) and is reached in the frame that declared it. A stop only marks the activation as parked
-on it; an occurrence while one is parked wakes it, and any other occurrence wakes nothing. That is
-the C++ and Rust shape of the same thing -- an awaitable is a local of the coroutine, declared where
-its inputs are known, and a stop only awaits it. A wait on a standing state is reached by each
-change on the way there and asked whether the state holds now: a `join` watches each branch's
-termination, which a killed branch reaches as surely as one that ran out (LRM 9.3.2), `wait fork`
-the process's children (LRM 9.6.1), an `await` its target's termination (LRM 9.7).
+on it; an occurrence while one is parked wakes it, and any other occurrence wakes nothing. A
+reaction's wait stands for its whole life and tells the reaction itself, which holds whether it is
+blocked there, so the same rule is one test of its own state. That is the C++ and Rust shape of the
+same thing -- an awaitable is a local of the coroutine, declared where its inputs are known, and a
+stop only awaits it. A wait on a standing state is reached by each change on the way there and asked
+whether the state holds now: a `join` watches each branch's termination, which a killed branch
+reaches as surely as one that ran out (LRM 9.3.2), `wait fork` the process's children (LRM 9.6.1),
+an `await` its target's termination (LRM 9.7).
 
 A procedure's timing control asks afresh at its next stop, since it waits only for what happens once
 it is reached (LRM 9.4.2); a continuous assignment or a procedural continuous assignment is
@@ -335,18 +340,19 @@ standard places a thread by it as it places one by time (LRM 24.3.1), so it is p
 placement, chosen where the placement is and never read by the dispatch. Nor is where a satisfied
 wait places an execution: in the Active region of its set, as every thread is, or at the occurrence
 itself, once every wait it reached has been asked and before the execution that made it occur goes
-on, which is how a covergroup is sampled on its event (LRM 19.3). It is held beside the region set,
-chosen where the execution is started and passed on to nothing it starts, and read by the one verb
-that wakes; an asynchronous runtime holds the same choice in the same place, as the dispatcher of a
-coroutine's context, one of which resumes a coroutine in whatever resumed it. The executions an
-occurrence wakes there run in the order their waits enrolled on it, which stopping at a wait again
-never changes, and a wait first made from inside the occurrence enrols behind every one already
-there, so executions that began to wait in some order keep that order across every occurrence they
-wait out; the placements they then make into one region of one slot run in the order made. A
-clocking block's drives rely on exactly this to land, of those maturing together, in the order they
-were made (LRM 14.16.2; [verification_constructs.md](verification_constructs.md)). Running it only
-once the waits have all been asked is what an event library does when it copies its listeners before
-calling them: no code of the design runs while the list it was reached through is walked.
+on, which is where Lyra takes a clocking block's samples, as its event is processed (LRM 14.13), and
+how a covergroup is sampled on its event (LRM 19.3). It is held beside the region set, chosen where
+the execution is started and passed on to nothing it starts, and read by the one verb that wakes; an
+asynchronous runtime holds the same choice in the same place, as the dispatcher of a coroutine's
+context, one of which resumes a coroutine in whatever resumed it. The executions an occurrence wakes
+there run in the order their waits enrolled on it, which stopping at a wait again never changes, and
+a wait first made from inside the occurrence enrols behind every one already there, so executions
+that began to wait in some order keep that order across every occurrence they wait out; the
+placements they then make into one region of one slot run in the order made. A clocking block's
+drives rely on exactly this to land, of those maturing together, in the order they were made (LRM
+14.16.2; [verification_constructs.md](verification_constructs.md)). Running it only once the waits
+have all been asked is what an event library does when it copies its listeners before calling them:
+no code of the design runs while the list it was reached through is walked.
 
 ## Deferred work is a closure submit, not a suspension
 
@@ -706,14 +712,14 @@ so neither ending reaches them.
 ## What a run counts of its own work
 
 A program built with `--runtime-statistics` counts each kind of scheduling work as it does it: time
-slots; for each region, its passes, the activations it ran, those run again in the same execution of
-the region (its passes since a pass of another region last ran, LRM 4.5's `execute_region`), the
-deferred effects it ran and the timers it fired; the activations run at an occurrence; and the
-changes told, the memberships they reached, those a change passed over as unaffected, and the
-activations woken. Run with `+lyra+stats=<file>`, it writes them as it ends, as a JSON object whose
-`work` maps each kind to its count, the shape of the compiler's own `--stats-file`, and
-`tools/trace/report.py` reads and compares either. A file it cannot write fails the run as the
-tool's failure.
+slots; for each region, its passes, the executions it ran -- activations resumed and reactions
+evaluated -- those run again in the same execution of the region (its passes since a pass of another
+region last ran, LRM 4.5's `execute_region`), the deferred effects it ran and the timers it fired;
+the executions run at an occurrence; and the changes told, the memberships they reached, those a
+change passed over as unaffected, and the executions woken. Run with `+lyra+stats=<file>`, it writes
+them as it ends, as a JSON object whose `work` maps each kind to its count, the shape of the
+compiler's own `--stats-file`, and `tools/trace/report.py` reads and compares either. A file it
+cannot write fails the run as the tool's failure.
 
 Only a program built to count carries any counting, because a count is work on every event
 ([building_a_program.md](building_a_program.md)). The counts are kept by region, never by the
