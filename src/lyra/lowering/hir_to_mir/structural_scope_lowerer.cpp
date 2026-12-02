@@ -86,8 +86,10 @@
 #include "lyra/support/library_callback.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/movability.hpp"
+#include "lyra/support/scope_kind.hpp"
 #include "lyra/support/start_kind.hpp"
 #include "lyra/support/strength_level.hpp"
+#include "lyra/value/integral_words.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -1669,12 +1671,29 @@ auto NamesSharedStorage(
       source.storage);
 }
 
+// The logic value a pull places on each bit (LRM 28.10), and none where an
+// unconnected input is pulled to nothing (LRM 22.9).
+auto PulledBit(support::UnconnectedDrive pull)
+    -> std::optional<value::FourStateBit> {
+  switch (pull) {
+    case support::UnconnectedDrive::kNone:
+      return std::nullopt;
+    case support::UnconnectedDrive::kPull0:
+      return value::FourStateBit::kZero;
+    case support::UnconnectedDrive::kPull1:
+      return value::FourStateBit::kOne;
+  }
+  throw InternalError("PulledBit: an unconnected drive of no kind");
+}
+
 // Binds an input whose member owns no cell (LRM 23.3.3.2), while the design's
 // references are resolved. Where the connection names storage the input can
 // stand for, the member is bound to it and nothing runs afterwards. Every
 // other input is bound to a cell this scope keeps, which the implied
-// continuous assignment drives where there is a connection, and which
-// otherwise holds the data type's default initial value.
+// continuous assignment drives where there is a connection. One left
+// unconnected holds from the start what its pull places on each bit in place
+// of the normal default (LRM 22.9), and the data type's default initial value
+// where there is no pull.
 auto BindInputPort(
     StructuralScopeLowerer& lowerer, const WalkFrame& frame,
     const WalkFrame& resolve_frame, const WalkFrame& init_frame,
@@ -1706,8 +1725,9 @@ auto BindInputPort(
     return {};
   };
 
-  if (data.peer.has_value()) {
-    const hir::Expr& peer = hir_scope.exprs.Get(*data.peer);
+  const auto* connected = std::get_if<hir::ExprId>(&data.peer);
+  if (connected != nullptr) {
+    const hir::Expr& peer = hir_scope.exprs.Get(*connected);
     if (NamesSharedStorage(unit_lowerer, hir_scope, peer, member.type)) {
       auto named = lowerer.LowerLhsExpr(peer, resolve_frame);
       if (!named) return std::unexpected(std::move(named.error()));
@@ -1732,8 +1752,13 @@ auto BindInputPort(
   };
 
   mir::Builder ctor_block = frame.Builder();
+  const auto* left = std::get_if<hir::LeftUnconnected>(&data.peer);
+  const std::optional<value::FourStateBit> pulled =
+      left == nullptr ? std::nullopt : PulledBit(left->pull);
   const mir::ExprId prototype =
-      BuildDeclaredInitialValue(unit_lowerer, frame, member.type);
+      pulled.has_value()
+          ? BuildFilledValue(unit, ctor_block, value_type, *pulled)
+          : BuildDeclaredInitialValue(unit_lowerer, frame, member.type);
   ctor_block.AppendStmt(
       mir::ExprStmt{
           .expr = ctor_block.Add(
@@ -1742,9 +1767,9 @@ auto BindInputPort(
                   support::BuiltinFn::kInitialize, unit.builtins.void_type))});
   auto bound = bind_to(*kept_cell(resolve_frame));
   if (!bound) return bound;
-  if (!data.peer.has_value()) return {};
+  if (connected == nullptr) return {};
 
-  const hir::Expr& source = hir_scope.exprs.Get(*data.peer);
+  const hir::Expr& source = hir_scope.exprs.Get(*connected);
   auto drive = LowerContinuousDrive(
       lowerer, frame, resolve_frame, init_frame,
       [&](const WalkFrame& in) -> diag::Result<Lvalue> {
@@ -1756,13 +1781,50 @@ auto BindInputPort(
             .source_type = member.type,
             .span = source.span};
       },
-      source, support::StrengthLevel::kStrong, std::nullopt, data.sensitivity);
+      &source, support::StrengthLevel::kStrong, std::nullopt, data.sensitivity);
   if (!drive) return std::unexpected(std::move(drive.error()));
   const mir::ExprId runs_as = CreatingInstance(unit_lowerer, activate_frame);
   const mir::CallableId body = unit.AddClassCallable(
       frame.current_class.id, std::nullopt, *std::move(drive));
   AppendDriverRegistration(
       unit_lowerer, activate_frame, runs_as, body, source.span);
+  return {};
+}
+
+// Drives an input part left unconnected whose member owns a cell. Under a
+// pull, a pull source gives the part its logic value on each bit, at pull
+// strength, so that a stronger driver of the part outweighs it (LRM 22.9,
+// 28.10, 28.12.1); the value never changes, so the drive gives it once. With no
+// pull nothing writes the part, which holds what an unconnected input of its
+// kind holds: a variable its initial value, a net high impedance (LRM
+// 23.3.3.3).
+auto InstallUnconnectedInputPart(
+    StructuralScopeLowerer& lowerer, const WalkFrame& frame,
+    const WalkFrame& resolve_frame, const WalkFrame& init_frame,
+    const WalkFrame& activate_frame, const hir::PortCellEndpoint& cell,
+    support::UnconnectedDrive pull) -> diag::Result<void> {
+  const std::optional<value::FourStateBit> bit = PulledBit(pull);
+  if (!bit.has_value()) return {};
+  UnitLowerer& unit_lowerer = lowerer.Owner();
+  mir::CompilationUnit& unit = unit_lowerer.Unit();
+  const hir::Expr& part = lowerer.HirScope().exprs.Get(cell.cell);
+  const mir::TypeId part_type = unit_lowerer.TranslateType(part.type);
+  auto drive = LowerContinuousDrive(
+      lowerer, frame, resolve_frame, init_frame,
+      [&](const WalkFrame& in) {
+        return LowerLvalue(std::as_const(lowerer), part, in);
+      },
+      BuiltDriveValue{[&](const WalkFrame& in) {
+        return BuildFilledValue(unit, in.Builder(), part_type, *bit);
+      }},
+      support::StrengthLevel::kPull, std::nullopt, {});
+  if (!drive) return std::unexpected(std::move(drive.error()));
+  const mir::CallableId body = unit.AddClassCallable(
+      frame.current_class.id, std::nullopt, *std::move(drive));
+  AppendDriverRegistration(
+      unit_lowerer, activate_frame,
+      CreatingInstance(unit_lowerer, activate_frame), body,
+      activate_frame.span);
   return {};
 }
 
@@ -1869,7 +1931,7 @@ auto InstallClockingBlocks(
                           std::as_const(lowerer),
                           hir_scope.exprs.Get(clockvar.signal), frame);
                     },
-                    hir_scope.exprs.Get(nets.driving),
+                    &hir_scope.exprs.Get(nets.driving),
                     support::StrengthLevel::kStrong, std::nullopt, nets.reads);
                 if (!driver) return std::unexpected(std::move(driver.error()));
                 const mir::CallableId body = unit.AddClassCallable(
@@ -1904,7 +1966,8 @@ auto InstallClockingBlocks(
 // A `ref` port carries no edge and is emitted into the resolve block instead,
 // binding the child's reference member -- reached by the route to it -- as
 // another name of what the connection names: one statement, with no second
-// cell and no continuous assignment.
+// cell and no continuous assignment. An input left unconnected whose member
+// has a cell is driven by its pull alone, and by nothing where it has none.
 //
 // A bidirectional port carries no data in either direction and states no
 // direction at all, so it is not one of these; what it states is which
@@ -1938,6 +2001,14 @@ auto InstallPortConnections(
           if (!bound) return std::unexpected(std::move(bound.error()));
           continue;
         }
+        if (const auto* left = std::get_if<hir::LeftUnconnected>(&data.peer)) {
+          auto pulled = InstallUnconnectedInputPart(
+              lowerer, frame.WithSpan(pc.span), resolve_frame.WithSpan(pc.span),
+              init_frame.WithSpan(pc.span), activate_frame.WithSpan(pc.span),
+              std::get<hir::PortCellEndpoint>(data.endpoint), left->pull);
+          if (!pulled) return pulled;
+          continue;
+        }
         break;
       case support::PortDirection::kOutput:
         break;
@@ -1966,8 +2037,14 @@ auto InstallPortConnections(
         // yet: the member is bound before the variable takes its declared
         // initial value, and storing a whole value may move the parts of the
         // one it replaces, which the reference would go on naming.
-        auto peer_or = lowerer.LowerLhsExpr(
-            hir_scope.exprs.Get(*data.peer), resolve_frame);
+        const auto* peer = std::get_if<hir::ExprId>(&data.peer);
+        if (peer == nullptr) {
+          throw InternalError(
+              "InstallPortConnections: a 'ref' port cannot be left "
+              "unconnected, so its connection always names a peer");
+        }
+        auto peer_or =
+            lowerer.LowerLhsExpr(hir_scope.exprs.Get(*peer), resolve_frame);
         if (!peer_or) return std::unexpected(std::move(peer_or.error()));
         if (!peer_or->descent.empty()) {
           return diag::Fail(
@@ -1995,18 +2072,19 @@ auto InstallPortConnections(
             "connection switch");
     }
     const auto& cell = std::get<hir::PortCellEndpoint>(data.endpoint);
+    const hir::ExprId peer = std::get<hir::ExprId>(data.peer);
     const bool is_input = data.direction == support::PortDirection::kInput;
     // A port connection is a reactive edge: the source is read, the sink is
     // driven. An input port's source is the parent expression and its sink is
-    // the child cell; an output port's source is the child cell and its sink
-    // is the parent target. The edge is the same continuous assignment either
-    // way, written with no strength of its own and so driving at strong like
-    // any other (LRM 23.3.3, 10.3.1); the sink's own MIR type -- resolved-net
-    // cell or observable cell -- picks the write protocol.
+    // the child cell; an output port's source is the child cell and its sink is
+    // the parent target. The edge is the same continuous assignment either way,
+    // written with no strength of its own and so driving at strong like any
+    // other (LRM 23.3.3, 10.3.1); the sink's own MIR type -- resolved-net cell
+    // or observable cell -- picks the write protocol.
     const hir::ContinuousAssign assign{
         .span = pc.span,
-        .lhs = is_input ? cell.cell : *data.peer,
-        .rhs = is_input ? *data.peer : cell.cell,
+        .lhs = is_input ? cell.cell : peer,
+        .rhs = is_input ? peer : cell.cell,
         .strength = support::StrengthLevel::kStrong,
         .delay = std::nullopt,
         .sensitivity_list = data.sensitivity};

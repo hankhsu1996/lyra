@@ -4,12 +4,17 @@
 #include <slang/ast/Symbol.h>
 
 #include "lyra/hir/unit_definition.hpp"
+#include "lyra/support/scope_kind.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
 // The kind of design element a definition of `kind` is.
 [[nodiscard]] auto DesignElementKindOf(slang::ast::DefinitionKind kind)
     -> hir::DesignElementKind;
+
+// The pull a definition written under `drive` gives its unconnected inputs.
+[[nodiscard]] auto UnconnectedDriveOf(slang::ast::UnconnectedDrive drive)
+    -> support::UnconnectedDrive;
 
 // What the source states of the definition the unit at `home` is lowered
 // from: a design element's body, a package, a `$unit` scope, or a

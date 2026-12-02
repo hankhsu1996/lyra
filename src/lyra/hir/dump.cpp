@@ -46,6 +46,7 @@
 #include "lyra/support/data_object.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/port_direction.hpp"
+#include "lyra/support/scope_kind.hpp"
 #include "lyra/support/strength_level.hpp"
 #include "lyra/support/system_subroutine.hpp"
 
@@ -151,6 +152,18 @@ auto ReferenceBindingLabel(ReferenceBinding binding) -> std::string_view {
       return " input";
   }
   throw InternalError("ReferenceBindingLabel: unknown hir::ReferenceBinding");
+}
+
+auto PullLabel(support::UnconnectedDrive pull) -> std::string_view {
+  switch (pull) {
+    case support::UnconnectedDrive::kNone:
+      return "";
+    case support::UnconnectedDrive::kPull0:
+      return " pull0";
+    case support::UnconnectedDrive::kPull1:
+      return " pull1";
+  }
+  throw InternalError("PullLabel: unknown support::UnconnectedDrive");
 }
 
 auto FormatAssignments(std::span<const ParameterValueAssignment> assignments)
@@ -2762,11 +2775,19 @@ class HirDumper {
                           return std::format("alias_to:{}", FormatRoute(r));
                         }},
                     d.endpoint);
-                if (!d.peer.has_value()) {
-                  return std::format("{} {} unconnected", direction, endpoint);
-                }
-                return std::format(
-                    "{} {} peer=Expr[{}]", direction, endpoint, d.peer->value);
+                return std::visit(
+                    Overloaded{
+                        [&](ExprId peer) -> std::string {
+                          return std::format(
+                              "{} {} peer=Expr[{}]", direction, endpoint,
+                              peer.value);
+                        },
+                        [&](const LeftUnconnected& left) -> std::string {
+                          return std::format(
+                              "{} {} unconnected{}", direction, endpoint,
+                              PullLabel(left.pull));
+                        }},
+                    d.peer);
               },
               [](const InterfacePortConnection& i) -> std::string {
                 std::string peers;

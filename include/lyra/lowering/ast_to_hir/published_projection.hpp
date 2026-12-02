@@ -3,12 +3,14 @@
 #include <span>
 #include <vector>
 
+#include "lyra/base/arena.hpp"
 #include "lyra/diag/source_span.hpp"
 #include "lyra/hir/expr.hpp"
+#include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/published_target.hpp"
+#include "lyra/hir/type_id.hpp"
 #include "lyra/hir/unit_signature.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
-#include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -24,13 +26,14 @@ auto ImportPublishedPath(
 
 // The reference to the part a connection point stands for: `base`, which
 // reaches the whole of the member the declaring unit published, with the
-// descent that unit stated applied on top (LRM 23.2.2.2, 25.5.4). A point
-// naming a whole declaration descends no steps, so what comes back is `base` as
-// it stands. Every coordinate is the one the declaring unit wrote and resolves
+// descent that unit stated applied on top (LRM 23.2.2.2, 25.5.4), each step
+// written into `exprs` with its coordinates of type `int_type`. A point naming
+// a whole declaration descends no steps, so what comes back is `base` as it
+// stands. Every coordinate is the one the declaring unit wrote and resolves
 // against the value it descends into, so nothing here synthesizes a storage
-// position; every type on `path` is already this unit's.
+// position; every type on `path` is already the reader's.
 auto ProjectPublishedPath(
-    UnitLowerer& unit_lowerer, WalkFrame frame,
+    base::Arena<hir::Expr, hir::ExprId>& exprs, hir::TypeId int_type,
     std::span<const hir::PublishedSelector> path, hir::Expr base,
     diag::SourceSpan span) -> hir::Expr;
 

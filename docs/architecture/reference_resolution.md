@@ -118,14 +118,14 @@ both accessing the target's value and observing its changes.
    An input port of a variable kind (LRM 23.3.3.2) is a reference member of the child in every
    instance, bound in Resolve to the actual's own storage where the actual is a whole variable of
    the port's type or another such port, and otherwise to a cell the instantiating scope keeps,
-   driven by the implied continuous assignment or holding the data type's default where nothing is
-   connected. An output port's actual that is a whole variable of the port's type is a variable the
-   instantiator states together with the connection, so the instantiator realizes it as a reference
-   bound to the child's port storage. Every other connection keeps a cell on each side and assigns
-   continuously, moving only the range the source's write reached. Every variable's storage exists
-   from the moment its scope is built, so binding is free of order. Nets are no exception to
-   linkage: joining two of them into one resolution leaves both nets' storage and addressing exactly
-   as they were.
+   driven by the implied continuous assignment, or, where nothing is connected, holding the data
+   type's default or, under a pull, the value the pull places on each bit (LRM 22.9). An output
+   port's actual that is a whole variable of the port's type is a variable the instantiator states
+   together with the connection, so the instantiator realizes it as a reference bound to the child's
+   port storage. Every other connection keeps a cell on each side and assigns continuously, moving
+   only the range the source's write reached. Every variable's storage exists from the moment its
+   scope is built, so binding is free of order. Nets are no exception to linkage: joining two of
+   them into one resolution leaves both nets' storage and addressing exactly as they were.
 7. The endpoint inherits the access protocol of the target it reaches. A reference to an observable
    storage cell reads and writes through the cell's protocol; a reference to an event participates
    in the event's protocol. The endpoint is not a new access category; it is the target's access

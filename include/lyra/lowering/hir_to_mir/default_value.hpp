@@ -11,16 +11,29 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/integral_constant.hpp"
-#include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/value/integral_words.hpp"
 
 namespace lyra::lowering::hir_to_mir {
+
+// A constant of `integral` holding `bit` in every position, which a 2-state
+// type holds as 0 where `bit` is x or z (LRM 6.11.2).
+[[nodiscard]] auto FilledIntegralConstant(
+    const mir::IntegralType& integral, value::FourStateBit bit)
+    -> mir::IntegralConstant;
 
 // LRM Table 6-7 default constant for an integral type: all-`x` for 4-state,
 // all-zero for 2-state.
 [[nodiscard]] auto DefaultIntegralConstant(const mir::IntegralType& integral)
     -> mir::IntegralConstant;
+
+// A value of `type` holding `bit` in every bit, for a type a net type resolves
+// (LRM 6.6.7): an integral value's own bits, and every position of any other
+// such value, through the type's own positions operations.
+[[nodiscard]] auto BuildFilledValue(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId type,
+    value::FourStateBit bit) -> mir::ExprId;
 
 // Builds a primitive MIR expression evaluating to the LRM Table 6-7 default
 // value of `type`, returning the top node detached for the caller to intern.

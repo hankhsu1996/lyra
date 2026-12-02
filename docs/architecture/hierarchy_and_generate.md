@@ -102,9 +102,15 @@ names a scope of the running design.
    ([`runtime_model.md`](runtime_model.md)); nothing instantiates a top, so it is built as an
    instance left to its parameters' defaults is, and a module declaring an interface port or a `ref`
    port, which no instantiation connects there (LRM 23.3.3.2, 23.3.3.4), is refused as a top where
-   the tops are chosen. Which modules are top-level blocks is an elaboration property, distinct from
-   the set of compiled units (see [`compilation_unit_model.md`](compilation_unit_model.md)): the two
-   coincide only when nothing is instantiated and must not be collapsed into one set.
+   the tops are chosen. Its instantiation has no connection list (LRM 23.3.1), so an input with a
+   default takes it (LRM 23.2.2.4), and every other input of a top is left unconnected as any
+   instance's is, pulled where its definition says so (LRM 22.9). A top whose definition pulls its
+   unconnected inputs and that leaves unconnected an input holding a value that is not all bits,
+   which a pull gives no value, is refused there too
+   ([`language_conformance.md`](language_conformance.md)). Which modules are top-level blocks is an
+   elaboration property, distinct from the set of compiled units (see
+   [`compilation_unit_model.md`](compilation_unit_model.md)): the two coincide only when nothing is
+   instantiated and must not be collapsed into one set.
 9. Instance multiplicity and generate are orthogonal axes. An array of instances (`c[3]`) is a
    cardinality property of one member's type -- the library's sequence of borrowed handles to the
    children the tree owns (see [`mir.md`](mir.md)) -- not a generate construct, and the type carries

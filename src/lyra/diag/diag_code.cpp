@@ -113,6 +113,10 @@ constexpr std::array kEntries{
         DiagCode::kErrorAliasAcrossTypes,
         DiagCodeInfo{.kind = DiagKind::kError, .name = "alias_across_types"}},
     std::pair{
+        DiagCode::kErrorPullOfAValueWithoutBits,
+        DiagCodeInfo{
+            .kind = DiagKind::kError, .name = "pull_of_a_value_without_bits"}},
+    std::pair{
         DiagCode::kErrorNamesWhatAnAssertionLeftOutDeclares,
         DiagCodeInfo{
             .kind = DiagKind::kError,

@@ -149,6 +149,12 @@ watches any state, since what it waits on is the function's value (LRM 9.4.3). R
 - **Each read keeps the names that reached it.** A name through an interface port reaches whatever
   each instance binds the port to (LRM 25.3), so it is watched through the port, as an expression
   through the port is read.
+- **A read through a handle lists the variable holding the handle, never what it reaches.** What a
+  handle holds is no value known once the design is elaborated, so the longest static prefix of a
+  read through a virtual interface ends at the handle (LRM 11.5.3, 9.2.2.2.1), and Lyra reads a
+  class handle and an `@*` the same way, which the standard does not settle
+  ([language_conformance.md](language_conformance.md)). Assigning the handle wakes what lists it,
+  and writing what it reaches does not.
 - **A query whose answer is its operand's current extent reads the operand** -- `$bits` of a
   dynamically sized value, `$size` of a queue (LRM 20.6.2, 20.7) -- and one the type fixes reads
   nothing, which the query's lowering decides where it folds the constant.

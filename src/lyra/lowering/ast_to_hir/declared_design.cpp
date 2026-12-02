@@ -43,6 +43,7 @@
 #include "lyra/lowering/ast_to_hir/name_in_a_path.hpp"
 #include "lyra/lowering/ast_to_hir/sensitivity.hpp"
 #include "lyra/lowering/ast_to_hir/std_classes.hpp"
+#include "lyra/lowering/ast_to_hir/unconnected_input.hpp"
 #include "lyra/lowering/ast_to_hir/unit_definition.hpp"
 #include "lyra/lowering/ast_to_hir/unit_grouping.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
@@ -391,9 +392,46 @@ auto WhyItMustBeConnected(PortConnectionRule rule) -> base::DiagMessage {
       "state");
 }
 
+// An input of a top, and the part of its type that the pull its definition
+// gives unconnected inputs (LRM 22.9) places no value on.
+struct PulledInputWithoutBits {
+  const slang::ast::PortSymbol* port;
+  const slang::ast::Type* missed;
+};
+
+// The first input of a top that the pull its definition gives unconnected
+// inputs misses a part of, if any. An input with a default takes it, as every
+// input a top omits does (LRM 23.2.2.4), so no pull reaches it.
+auto FindPulledInputWithoutBits(const slang::ast::InstanceBodySymbol& body)
+    -> std::optional<PulledInputWithoutBits> {
+  const support::UnconnectedDrive pull =
+      UnconnectedDriveOf(body.getDefinition().unconnectedDrive);
+  const auto misses = [&](const slang::ast::PortSymbol& port)
+      -> std::optional<PulledInputWithoutBits> {
+    if (port.direction != slang::ast::ArgumentDirection::In ||
+        port.hasInitializer()) {
+      return std::nullopt;
+    }
+    const slang::ast::Type* missed = PartThePullMisses(pull, port.getType());
+    if (missed == nullptr) return std::nullopt;
+    return PulledInputWithoutBits{.port = &port, .missed = missed};
+  };
+  for (const auto* port : body.getPortList()) {
+    if (const auto* single = port->as_if<slang::ast::PortSymbol>()) {
+      if (auto found = misses(*single)) return found;
+    } else if (const auto* multi = port->as_if<slang::ast::MultiPortSymbol>()) {
+      for (const auto* part : multi->ports) {
+        if (auto found = misses(*part)) return found;
+      }
+    }
+  }
+  return std::nullopt;
+}
+
 // Why the design's tops cannot stand where they are, if they cannot. A top is
 // where the design begins, so nothing instantiates it and its ports are
-// connected to nothing, which two kinds of port may not be.
+// connected to nothing, which two kinds of port may not be, and which an input
+// its definition pulls can be only where the pull reaches every position.
 auto TopsStandAlone(const LowerCompilationFacts& facts) -> diag::Result<void> {
   for (const auto* inst : facts.Compilation().getRoot().topInstances) {
     if (const auto required = FindPortRequiringConnection(inst->body)) {
@@ -408,6 +446,17 @@ auto TopsStandAlone(const LowerCompilationFacts& facts) -> diag::Result<void> {
                   "instantiate '{}' from a module that connects this port, "
                   "and make that module the top",
                   inst->name));
+    }
+    if (const auto found = FindPulledInputWithoutBits(inst->body)) {
+      return std::unexpected(
+          PullOfAValueWithoutBits(
+              frontend::PointSpanOf(found->port->location), *found->port,
+              *found->missed)
+              .WithNote(
+                  "instantiate '{}' from a module that connects this input "
+                  "and make that module the top, or define '{}' after "
+                  "'nounconnected_drive'",
+                  inst->name, inst->getDefinition().name));
     }
   }
   return {};
@@ -427,7 +476,8 @@ auto TopLevelUnits(
             .instantiated =
                 DesignElementKindOf(inst->getDefinition().definitionKind),
             .unit_name = names.NameOf(*inst),
-            .lowering = LoweringNameOf(*inst)});
+            .lowering = LoweringNameOf(*inst),
+            .span = frontend::PointSpanOf(inst->getDefinition().location)});
   }
   return tops;
 }
@@ -496,7 +546,7 @@ struct DeclaredDesign::Units {
   Units(
       std::unique_ptr<slang::ast::Compilation> elaborated,
       support::LoweringPolicy policy)
-      : front_end(std::move(elaborated)), policy(policy) {
+      : front_end(std::move(elaborated)), policy(std::move(policy)) {
   }
 
   // What the lowering of `instance` publishes, declared in `names`, or

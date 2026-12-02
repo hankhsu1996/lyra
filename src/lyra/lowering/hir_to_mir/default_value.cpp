@@ -19,29 +19,58 @@
 #include "lyra/lowering/hir_to_mir/container_construction.hpp"
 #include "lyra/lowering/hir_to_mir/expression/references.hpp"
 #include "lyra/lowering/hir_to_mir/real_literal.hpp"
+#include "lyra/lowering/hir_to_mir/value_operations.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/integral_constant.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/mir/value_parts.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/value_operation.hpp"
 #include "lyra/value/integral_words.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
+auto FilledIntegralConstant(
+    const mir::IntegralType& integral, value::FourStateBit bit)
+    -> mir::IntegralConstant {
+  mir::IntegralConstant held = mir::BlankIntegralConstant(integral);
+  value::FillScalar(
+      value::IntegralView{
+          .value = held.value_words,
+          .unknown = held.state_words,
+          .width = integral.bit_width},
+      bit);
+  return held;
+}
+
 // LRM Table 6-7: a 4-state integral type defaults to all `x`, a 2-state one to
 // all zero.
 auto DefaultIntegralConstant(const mir::IntegralType& integral)
     -> mir::IntegralConstant {
-  mir::IntegralConstant held = mir::BlankIntegralConstant(integral);
-  value::FillDefault(
-      value::IntegralView{
-          .value = held.value_words,
-          .unknown = held.state_words,
-          .width = integral.bit_width});
-  return held;
+  return FilledIntegralConstant(integral, value::FourStateBit::kUnknown);
+}
+
+auto BuildFilledValue(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId type,
+    value::FourStateBit bit) -> mir::ExprId {
+  const mir::Type& ty = unit.types.Get(type);
+  if (const auto* integral = ty.As<mir::IntegralType>()) {
+    return mir::BuildIntegralLiteral(
+        unit, block, type, FilledIntegralConstant(*integral, bit));
+  }
+  if (const auto* enumeration = ty.As<mir::EnumType>()) {
+    return mir::BuildIntegralLiteral(
+        unit, block, type, FilledIntegralConstant(enumeration->base, bit));
+  }
+  const mir::TypeId positions = mir::PositionsTypeOf(unit, type);
+  const mir::ExprId filled = mir::BuildIntegralLiteral(
+      unit, block, positions,
+      FilledIntegralConstant(
+          unit.types.Get(positions).Get<mir::IntegralType>(), bit));
+  return block.Add(BuildFromPositions(unit, block, filled, type));
 }
 
 namespace {

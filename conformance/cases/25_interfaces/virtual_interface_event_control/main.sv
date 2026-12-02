@@ -15,9 +15,11 @@
 // write to the instance it held before no longer reaches the wait. A wait on
 // the handle itself, or on an instance reached through it, ends when the
 // handle is assigned a different instance and not when it is assigned the one
-// it holds (LRM 9.4.2). An `always_comb` reading a variable through a handle is
-// sensitive to the handle, the longest static prefix of what it reads (LRM
-// 9.2.2.2.1), so it runs again when the handle is assigned.
+// it holds (LRM 9.4.2). An `always_comb` reading a variable through a handle
+// is sensitive to the longest static prefix of what it reads (LRM 9.2.2.2.1),
+// which ends at the handle, since the instance it holds is no value known once
+// the design is elaborated (LRM 11.5.3). So it runs again when the handle is
+// assigned, and not when the variable the handle reaches is written.
 interface Inner;
   logic [7:0] x = 8'h00;
 endinterface
@@ -148,6 +150,9 @@ module Top;
     #5 nested_by = first;
     #5 level_handle = fourth;
     #5 comb_handle = first;
+    // The handle now holds `first`, and a write of the variable it reaches
+    // leaves the `always_comb` waiting.
+    #5 first.data = 8'h33;
   end
 
   final begin

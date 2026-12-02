@@ -43,6 +43,7 @@
 #include "lyra/hir/unit_definition.hpp"
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/support/port_direction.hpp"
+#include "lyra/support/scope_kind.hpp"
 
 namespace lyra::hir {
 
@@ -415,13 +416,24 @@ struct PortConnectionId {
       -> std::strong_ordering = default;
 };
 
+// An input an instance leaves unconnected (LRM 23.3.2), with the pull the
+// child's definition gives it (LRM 22.9). With none, it holds what an
+// unconnected input of its kind holds: a variable its data type's default
+// initial value (LRM 23.3.3.2), a net high impedance (LRM 23.3.3.3). With one,
+// it holds what a pull source of that value places on each of its bits, at pull
+// strength where it is a net (LRM 28.10).
+struct LeftUnconnected {
+  support::UnconnectedDrive pull = support::UnconnectedDrive::kNone;
+
+  auto operator==(const LeftUnconnected&) const -> bool = default;
+};
+
 // A connection carrying data across the boundary (LRM 23.3.3). `endpoint`
 // reaches the child's port member; `peer` is the parent-side connected
-// expression, absent only for an input left unconnected, which holds its data
-// type's default initial value (LRM 23.3.3.2); `sensitivity` is the read set
-// the implied continuous assignment waits on (the peer's reads for an input
-// port, the child port for an output port; empty for a `ref` port). HIR holds
-// it verbatim and HIR-to-MIR realizes it.
+// expression, or, only for an input, what it receives left unconnected;
+// `sensitivity` is the read set the implied continuous assignment waits on
+// (the peer's reads for an input port, the child port for an output port;
+// empty for a `ref` port). HIR holds it verbatim and HIR-to-MIR realizes it.
 //
 // A bidirectional port is not one of these. Nothing crosses it in either
 // direction, so it has no source, no sink and nothing to wait on; what it
@@ -429,7 +441,7 @@ struct PortConnectionId {
 struct DataPortConnection {
   support::PortDirection direction;
   PortEndpoint endpoint;
-  std::optional<ExprId> peer;
+  std::variant<ExprId, LeftUnconnected> peer;
   std::vector<SensitivityEntry> sensitivity;
 
   auto operator==(const DataPortConnection&) const -> bool = default;

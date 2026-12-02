@@ -1612,9 +1612,13 @@ void ReachFromConnections(ArenaReaches& reaches, const StructuralScope& scope) {
                       },
                       [](const ValueRoute&) {}},
                   data.endpoint);
-              if (data.peer.has_value()) {
-                from_port(*data.peer, OperandSlot::kOperand);
-              }
+              std::visit(
+                  Overloaded{
+                      [&](ExprId peer) {
+                        from_port(peer, OperandSlot::kOperand);
+                      },
+                      [](const LeftUnconnected&) {}},
+                  data.peer);
               ReachSensitivity(data.sensitivity, from_port);
             },
             [](const InterfacePortConnection&) {}},

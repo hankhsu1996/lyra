@@ -29,6 +29,7 @@
 #include "lyra/hir/type_import.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/port_direction.hpp"
+#include "lyra/support/scope_kind.hpp"
 
 namespace lyra::hir {
 
@@ -83,15 +84,20 @@ struct PortDecl {
 };
 
 // What a design element (LRM 23.2.1) publishes beside its classes, which exists
-// to be instantiated and wired: its ports, what an instance is handed when it
-// is built, the object an instance of it is, and the class of every generate
-// block any of its instances built.
+// to be instantiated and wired: its ports and what an input an instance leaves
+// unconnected is pulled to, what an instance is handed when it is built, the
+// object an instance of it is, and the class of every generate block any of
+// its instances built.
 struct PublishedDesignElement {
   // In declaration order, which is the order a positional connection counts
   // through (LRM 23.3.2.1). A consumer walking a unit's connections walks these
   // parts in step with them rather than searching for each, so the two cannot
   // disagree about which point is which.
   std::vector<PortDecl> ports;
+  // What an input an instance leaves unconnected is pulled to, which the
+  // directive in force where the element was written says (LRM 22.9).
+  support::UnconnectedDrive unconnected_drive =
+      support::UnconnectedDrive::kNone;
   // The type of each parameter an instance is handed when it is built (LRM
   // 23.10), in the order its object entry takes them: what an entry another
   // unit names is declared with, as a class's constructor states what a
