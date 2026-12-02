@@ -190,7 +190,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
  private:
   // The row of this kind's table building the operation `name`, which this
   // kind's interface declares.
-  [[nodiscard]] auto OperationBodyOf(support::BuiltinFn name) const
+  [[nodiscard]] static auto OperationBodyOf(support::BuiltinFn name)
       -> const OperationBody&;
 
   auto Step(support::ValueStep step) -> mir::CallableCode {
@@ -1643,7 +1643,7 @@ static_assert(mir::NamesTheSameOperations(
     mir::kAssociativeArrayOperations,
     AssociativeOperationBodies::kOperationBodies));
 
-auto AssociativeBodies::OperationBodyOf(support::BuiltinFn name) const
+auto AssociativeBodies::OperationBodyOf(support::BuiltinFn name)
     -> const OperationBody& {
   for (const OperationBody& row :
        AssociativeOperationBodies::kOperationBodies) {
