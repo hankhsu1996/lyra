@@ -112,7 +112,7 @@ void PropertyEvaluation::Settled() {
     return;
   }
   if (Answered()) {
-    effects_->WakeParkedOn(answers_, Change::Whole());
+    effects_->WakeParkedOn(answers_);
   }
 }
 

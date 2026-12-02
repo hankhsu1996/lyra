@@ -6,6 +6,7 @@
 
 namespace lyra::runtime {
 
+class Reaction;
 class RuntimeEffects;
 class Schedulable;
 struct ExecutionContext;
@@ -20,8 +21,11 @@ struct QueuePlace : IntrusiveListNode<QueuePlace> {
 // What a region's queue holds and the engine runs once it takes it off: an
 // activation, resumed where it stopped, or a reaction, evaluated again from
 // the start of its body. Both sit in one queue, so the order they were
-// placed in is the order they run in whatever kind each is, and the engine
-// runs each through the one entry below without asking which it is.
+// placed in is the order they run in whatever kind each is. The engine runs
+// each through the one entry below, except a reaction whose evaluation is a
+// call of its pass and nothing else -- nearly every evaluation there is --
+// which it makes itself, as a kernel calls a process that never suspends
+// directly and dispatches only those that do.
 class Schedulable {
  public:
   // Defined in this class's own source file, as an activation's members are:
@@ -56,6 +60,11 @@ class Schedulable {
   // Its place in the scheduler queue, delay slot or end-of-run list it sits
   // in. It is in at most one at a time.
   QueuePlace queued;
+
+  // The reaction this is, while an evaluation of it is a call of its pass
+  // alone; none otherwise. Kept by the reaction as what decides it changes, so
+  // the engine asks it with no call.
+  Reaction* pass_alone = nullptr;
 
   // The pass of a region it last ran in, counted over the whole run. A region
   // runs until nothing is left in it (LRM 4.5), and one placed there again

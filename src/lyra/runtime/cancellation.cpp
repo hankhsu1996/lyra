@@ -152,6 +152,20 @@ auto CatchUnwind(abi::ReactionPass part, void* receiver, void* wait)
   }
 }
 
+auto CatchUnwind(base::FunctionRef<void()> run)
+    -> std::expected<void, Unwound> {
+  try {
+    run();
+    return {};
+  } catch (...) {
+    return std::unexpected(ClassifyUnwind());
+  }
+}
+
+void ResumeUnwind(const Unwound& unwound) {
+  std::rethrow_exception(unwound.raised);
+}
+
 void SettleRaised(RuntimeEffects& effects, const std::exception_ptr& raised) {
   ReportRaisedError(effects, raised);
   RecordRunningEndedTheRun(effects);

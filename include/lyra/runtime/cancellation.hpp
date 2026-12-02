@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "lyra/abi/records.hpp"
+#include "lyra/base/function_ref.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
 
@@ -319,6 +320,18 @@ struct Unwound {
 [[nodiscard]] auto CatchUnwind(
     abi::ReactionPass part, void* receiver, void* wait)
     -> std::expected<void, Unwound>;
+
+// Runs `run`, a stretch of the engine's own that calls many parts, answering
+// what left it where one of them was left by unwinding. The handler stands
+// once around the whole stretch, so each part it calls is a plain call; the
+// stretch keeps whatever says which part was left, and is entered again to go
+// on past it.
+[[nodiscard]] auto CatchUnwind(base::FunctionRef<void()> run)
+    -> std::expected<void, Unwound>;
+
+// Unwinds on with what `unwound` carries, for a handler that caught what it
+// does not own.
+[[noreturn]] void ResumeUnwind(const Unwound& unwound);
 
 // Makes a raised error the ending it is (LRM 20.10): reports it, ends the run,
 // and records that what is running ended it. A design's error is the fatal

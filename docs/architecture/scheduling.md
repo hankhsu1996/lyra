@@ -34,11 +34,14 @@ scheduler queues, with no continuation, since each evaluation carries on from th
 (`activation.md`). Neither part stops: the loop's stop is no statement of the pass, and the
 evaluation stops the process at the wait its setup built once a part returns, as the loop would have
 at its head. A body that never stops is its setup alone. What a region's queue holds is an execution
-of either kind, and the engine runs each through one entry -- a frame resumed, a reaction evaluated
--- and tells them apart nowhere, so the two kinds keep the order they were placed in. Such a process
-is still one (Annex P): its object, which `process::self()` returns and process control acts on, is
-made the first time the language asks for it, and its generator is drawn as it is created (LRM
-18.14.1). The runtime holds one thing as running at a time -- a thread of frames, a reaction's
+of either kind, in one queue, so the two kinds keep the order they were placed in. The engine runs
+each through one entry -- a frame resumed, a reaction evaluated -- except the evaluation nearly
+every reaction makes, a call of its pass and nothing else, which the engine's loop makes itself, as
+a kernel calls a process that never suspends directly and dispatches only those that do. What
+unwinds out of such a pass ends that reaction, and the region goes on, as for any evaluation. Such a
+process is still one (Annex P): its object, which `process::self()` returns and process control acts
+on, is made the first time the language asks for it, and its generator is drawn as it is created
+(LRM 18.14.1). The runtime holds one thing as running at a time -- a thread of frames, a reaction's
 evaluation, or code on no thread. The code running reads what is in force from it, and a stop parks
 it.
 
@@ -303,9 +306,10 @@ ring; a second primitive beside it puts two kinds of membership in every list th
 ## The engine is a mechanism, not a semantics holder
 
 The engine does three things: it holds queues of runnable executions, it runs them, and it parks
-each one on whichever queue the code it just ran asked for. It never inspects what an execution
-represents, why it stopped, or what it waits for. A coroutine frame is opaque to it, and so is a
-reaction.
+each one on whichever queue the code it just ran asked for. It never inspects why an execution
+stopped or what it waits for, and the one fact it reads of what an execution represents is whether
+its next evaluation is a call of a reaction's pass alone, which the reaction keeps as what decides
+it changes. A coroutine frame is opaque to it, and so is what a reaction's pass does.
 
 Construct semantics live entirely in what an execution waits for. Each suspending construct builds
 one of those for the body to stop at, and the wait answers how a stop there carries on -- at once,
@@ -614,6 +618,17 @@ never becomes the time. Moving there hands that slot's events to the current slo
 the order they were placed -- which is the order its nonblocking writes are performed in (LRM 4.6).
 This is how SystemC's kernel and an async runtime such as Tokio hold what runs now apart from their
 timed events.
+
+What a slot asks most is which of its regions holds anything, the earliest of a range of them, so a
+slot keeps one bit per region saying it may, set by whatever is placed there, as a timer wheel keeps
+which of its slots are occupied. Finding that region, and moving a later slot's events into the
+current one, then costs the regions that hold work rather than the regions there are; a bit left
+standing for a region that turned out empty costs one look, so taking a queued execution off --
+which knows no slot -- does nothing to it. Only the engine forgets such a bit, as it chooses the
+next region between two passes, where no statement is part way through placing anything; whatever
+else asks only reads. A later slot time has passed is left empty and kept to be the next time named,
+as an allocator's recycler keeps freed nodes, so a clock that names a new time on every edge makes
+no slot and allocates nothing.
 
 ## How a run ends
 

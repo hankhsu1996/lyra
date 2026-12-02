@@ -389,8 +389,6 @@ class Runtime final : public RuntimeEffects {
   // once the one before it has run to its first waits.
   void StartFrom(StartingTurns& starting, std::size_t turn);
 
-  void RunProcess(Schedulable* scheduled);
-
   // LRM 4.5: Preponed; then the active region set run until it is empty and
   // the reactive set likewise, repeated until nothing in Active through Re-NBA
   // remains; then Postponed.
@@ -407,7 +405,10 @@ class Runtime final : public RuntimeEffects {
   // and was reported.
   auto DrainRegions(
       support::Region first, support::Region last, SlotPasses& passes) -> bool;
-  void RunRegion(support::Region region);
+  // One pass of `region`, run until it is empty. `noting` is the passes of the
+  // slot running now where this is among its last before the bound on them,
+  // which then note each procedure as it runs; none otherwise.
+  void RunRegion(support::Region region, SlotPasses* noting);
   // The end of one event's execution -- a process up to its stop, one deferred
   // update, one timer firing (LRM 4.5) -- once it has handed control back: the
   // interval it opened ends, and the waits on objects that expired
@@ -472,6 +473,10 @@ class Runtime final : public RuntimeEffects {
   // a delay reach the NBA region of a future slot (LRM 4.4.2.4, 10.4.2). One
   // whose every event was taken back stays until time passes it over.
   std::map<SimTime, TimeSlot> future_slots_;
+  // The later slots time has passed, emptied and kept to be the next ones
+  // named, as a recycler keeps freed nodes: a clock names a new time on every
+  // edge, which then costs no allocation and makes no slot.
+  std::vector<std::map<SimTime, TimeSlot>::node_type> recycled_slots_;
   // The final procedures, kept here rather than in any slot: LRM 9.2.3 has
   // them called after the last one, when no slot is left to hold them.
   std::vector<RegisteredFinal> finals_;
@@ -499,17 +504,16 @@ class Runtime final : public RuntimeEffects {
   // What owns the process's signals while the run stands, which hands a
   // signal a callback traps to the run at its next safe point (LRM 38.36.3).
   SignalWatcher* signals_ = nullptr;
-  // What a region pass is working through, held apart from the region it came
-  // out of, which meanwhile collects what the pass places there.
-  RegionQueue draining_{effect_storage_};
+  // The timers and deferred effects a region pass is working through, held
+  // apart from the region they came out of, which meanwhile collects those
+  // the pass places there for the next pass.
+  IntrusiveList<TimerPlace> draining_timers_;
+  DeferredEffects draining_effects_{effect_storage_};
   // What runs once the region pass running now has run all it held.
   DeferredEffects pass_end_effects_{effect_storage_};
   // How many region passes the run has begun, which names the pass an
   // activation last ran in.
   std::uint64_t passes_begun_ = 0;
-  // The passes of the slot running now, while they are among its last before
-  // the bound on them, which note each procedure as it runs; none otherwise.
-  SlotPasses* noting_ = nullptr;
   // Every assertion control the design registered (LRM 20.11).
   AssertionControls assertion_controls_;
   BoundMembers bound_members_;
@@ -664,13 +668,15 @@ void RegisterNamespace(
 // before, which it puts back; so an execution started inside another, or a
 // nested foreign call that re-enters generated code, leaves the outer one in
 // place on its way out. Every evaluation of a reaction and every resume
-// of a frame takes one, so it is defined where the runtime is whole.
+// of a frame takes one, so it is defined where the runtime is whole. Only the
+// run's own thread stores what runs, and a signal handler only reads it, so
+// reading the one in place and storing the new one need no atomic exchange.
 class RunnerGuard {
  public:
   RunnerGuard(RuntimeEffects& effects, Runner& runner)
       : runtime_(&AsRuntime(effects)),
-        previous_(
-            runtime_->running_.exchange(&runner, std::memory_order_acq_rel)) {
+        previous_(runtime_->running_.load(std::memory_order_relaxed)) {
+    runtime_->running_.store(&runner, std::memory_order_release);
   }
   ~RunnerGuard() {
     runtime_->running_.store(previous_, std::memory_order_release);
@@ -685,5 +691,25 @@ class RunnerGuard {
   Runtime* runtime_;
   Runner* previous_;
 };
+
+inline void Reaction::RunPassAlone(
+    RuntimeEffects& effects, Reaction*& evaluating) {
+  disposition_ = Disposition::kExecuting;
+  {
+    const RunnerGuard running(effects, *this);
+    evaluating = this;
+    definition_->pass(object_, &wait_);
+    evaluating = nullptr;
+    if (reached_since_wait_began_) [[unlikely]] {
+      StopAtItsWait(effects);
+    } else {
+      disposition_ = Disposition::kBlocked;
+    }
+  }
+  // The pass may have asked for its process, which is then held to here.
+  if (made_in_run_ != nullptr) [[unlikely]] {
+    made_in_run_.reset();
+  }
+}
 
 }  // namespace lyra::runtime

@@ -139,6 +139,12 @@ class Observation {
   // condition where nothing is held.
   [[nodiscard]] auto Fires() const -> bool;
 
+  // Whether being reached is the whole condition, so a candidacy is an event
+  // with nothing asked.
+  [[nodiscard]] auto DecidesNothing() const noexcept -> bool {
+    return held_ == nullptr;
+  }
+
  private:
   explicit Observation(std::shared_ptr<ArmedObservation> held);
 

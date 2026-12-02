@@ -172,12 +172,12 @@ auto RuntimeEffects::CommandLine() -> runtime::CommandLine& {
 
 void RuntimeEffects::Schedule(
     SimTime when, support::Region region, Schedulable* scheduled) {
-  scheduled->Queue(AsRuntime(*this).SlotAt(when)[region].executions);
+  AsRuntime(*this).SlotAt(when)[region].Place(scheduled->queued);
 }
 
 void RuntimeEffects::Schedule(
     SimTime when, support::Region region, Timer& timer) {
-  AsRuntime(*this).SlotAt(when)[region].timers.PushBack(timer.Place());
+  AsRuntime(*this).SlotAt(when)[region].Place(timer.Place());
 }
 
 void RuntimeEffects::Wake(Activation* activation) {
@@ -190,15 +190,21 @@ void RuntimeEffects::PlaceWoken(
   if constexpr (kKeepsStatistics) {
     ++TheKeptWork().counts.executions_woken;
   }
+  if (RegionQueue* const queue = WokenQueueOf(context)) {
+    queue->Place(woken.queued);
+    return;
+  }
+  RunExecutionAtTheOccurrence(woken);
+}
+
+auto RuntimeEffects::WokenQueueOf(const ExecutionContext& context)
+    -> RegionQueue* {
   switch (context.wake) {
     case WakePlacement::kActiveRegion:
       // An occurrence is now, so what it wakes lands in the slot running now.
-      woken.Queue(
-          AsRuntime(*this).current_slot_[context.regions.active].executions);
-      return;
+      return &AsRuntime(*this).current_slot_[context.regions.active];
     case WakePlacement::kAtTheOccurrence:
-      RunExecutionAtTheOccurrence(woken);
-      return;
+      return nullptr;
   }
   UnknownWakePlacement();
 }
@@ -210,7 +216,7 @@ void RuntimeEffects::RunExecutionAtTheOccurrence(Schedulable& woken) {
 
 auto RuntimeEffects::EffectsAt(SimTime when, support::Region region)
     -> DeferredEffects& {
-  return AsRuntime(*this).SlotAt(when)[region].effects;
+  return AsRuntime(*this).SlotAt(when)[region].EffectsToKeep();
 }
 
 auto RuntimeEffects::NbaEffects() -> DeferredEffects* {
@@ -499,6 +505,35 @@ class TellingAnOccurrence {
   int& depth_;
 };
 
+// Tells the observer of `membership` that an occurrence reached it, which what
+// the occurrence was does not show to have passed it by.
+void Reach(RuntimeEffects& effects, WaitMembership& membership) {
+  std::visit(
+      Overloaded{
+          [&](Awaiter* awaiter) {
+            if (Activation* woken = awaiter->WokenBy(membership)) {
+              effects.Wake(woken);
+            }
+          },
+          [&](Reaction* reaction) { reaction->Reached(effects, membership); },
+          [](SampledValue* sampled) { sampled->Reached(); },
+          [](SourceFollower* follower) { follower->Reached(); },
+          [&](ProgramThreads* program) { program->RootEnded(effects); },
+          [&](PropertyEvaluation* evaluation) {
+            evaluation->Reached(membership);
+          },
+          [](DumpWatch* watch) { watch->Reached(); },
+          [](CallbackWatch* watch) { watch->Reached(); }},
+      membership.observer);
+}
+
+// A wait told an occurrence whatever it was.
+void CountReached() {
+  if constexpr (kKeepsStatistics) {
+    TheKeptWork().Reached(false);
+  }
+}
+
 }  // namespace
 
 void RuntimeEffects::TellChange(
@@ -517,37 +552,43 @@ void RuntimeEffects::TellChange(
     if (unaffected || (accumulated && ToldPerInterval(membership))) {
       return;
     }
-    std::visit(
-        Overloaded{
-            [&](Awaiter* awaiter) {
-              if (Activation* woken = awaiter->WokenBy(membership)) {
-                Wake(woken);
-              }
-            },
-            [&](Reaction* reaction) { reaction->Reached(*this, membership); },
-            [](SampledValue* sampled) { sampled->Reached(); },
-            [](SourceFollower* follower) { follower->Reached(); },
-            [this](ProgramThreads* program) { program->RootEnded(*this); },
-            [&](PropertyEvaluation* evaluation) {
-              evaluation->Reached(membership);
-            },
-            [](DumpWatch* watch) { watch->Reached(); },
-            [](CallbackWatch* watch) { watch->Reached(); }},
-        membership.observer);
+    Reach(*this, membership);
   });
 }
 
-// An occurrence that is no write of a place -- an event triggered, an object's
-// property written, an object expiring -- no interval accumulated.
-void RuntimeEffects::WakeParkedOn(
-    IntrusiveList<WaitMembership>& enrolled, const Change& change) {
+// The reactions woken by being reached alone are woken in the walk itself,
+// which then runs nothing of the design and places nothing at the occurrence,
+// so it needs no extent of telling. The first wait that asks for more is told
+// with every one after it as any occurrence tells them.
+void RuntimeEffects::WakeParkedOn(IntrusiveList<WaitMembership>& enrolled) {
   if constexpr (kKeepsStatistics) {
     ++TheKeptWork().counts.changes_told;
   }
-  const bool accumulated = false;
+  WaitMembership* const rest =
+      enrolled.ForEachWhile([](WaitMembership& membership) {
+        Reaction* const reaction = membership.woken_by_reaching;
+        if (reaction == nullptr || !reaction->WakeIfBlocked()) {
+          return false;
+        }
+        CountReached();
+        if constexpr (kKeepsStatistics) {
+          ++TheKeptWork().counts.executions_woken;
+        }
+        return true;
+      });
+  if (rest != nullptr) {
+    TellFrom(enrolled, *rest);
+  }
+}
+
+void RuntimeEffects::TellFrom(
+    IntrusiveList<WaitMembership>& enrolled, WaitMembership& first) {
   {
     const TellingAnOccurrence telling(AsRuntime(*this).occurrences_being_told_);
-    TellChange(enrolled, change, accumulated);
+    enrolled.ForEachFrom(first, [&](WaitMembership& membership) {
+      CountReached();
+      Reach(*this, membership);
+    });
   }
   RunWokenAtTheOccurrence();
 }
@@ -561,6 +602,13 @@ void RuntimeEffects::WakeParkedOn(
 void RuntimeEffects::WakeParkedOn(
     Observable& place, const PartPath& written, const Change& change,
     bool accumulated) {
+  if (written.IsWhole() && !change.ReachesNothing()) {
+    if (IntrusiveList<WaitMembership>* const waits =
+            place.WaitsAllReadingTheWhole()) {
+      WakeParkedOn(*waits);
+      return;
+    }
+  }
   if constexpr (kKeepsStatistics) {
     ++TheKeptWork().counts.changes_told;
   }
@@ -584,18 +632,7 @@ void RuntimeEffects::TellIntervalChange(
     if (unaffected || !ToldPerInterval(membership)) {
       return;
     }
-    std::visit(
-        Overloaded{
-            [&](Awaiter* awaiter) {
-              if (Activation* woken = awaiter->WokenBy(membership)) {
-                Wake(woken);
-              }
-            },
-            [&](Reaction* reaction) { reaction->Reached(*this, membership); },
-            [](SampledValue*) {}, [](SourceFollower*) {},
-            [](ProgramThreads*) {}, [](PropertyEvaluation*) {},
-            [](DumpWatch*) {}, [](CallbackWatch*) {}},
-        membership.observer);
+    Reach(*this, membership);
   });
 }
 
@@ -804,7 +841,11 @@ auto RuntimeEffects::ParkRunning(Awaiter& awaiter) -> bool {
   return RuntimeProcess::Arrange(*this, leaf, awaiter, awaiter.Begin());
 }
 
-auto RuntimeEffects::RunningExecution() const -> Runner* {
+auto RuntimeEffects::RunningExecution() -> Runner* {
+  return AsRuntime(*this).running_.load(std::memory_order_relaxed);
+}
+
+auto RuntimeEffects::RunningExecution() const -> const Runner* {
   return AsRuntime(*this).running_.load(std::memory_order_relaxed);
 }
 

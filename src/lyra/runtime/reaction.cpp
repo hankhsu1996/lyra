@@ -2,7 +2,6 @@
 
 #include <expected>
 #include <memory>
-#include <optional>
 #include <variant>
 
 #include "lyra/base/internal_error.hpp"
@@ -18,10 +17,11 @@ namespace lyra::runtime {
 
 Reaction::Reaction(
     const abi::ReactionDefinition& definition, void* object,
-    const ExecutionContext& context, DrawRng generator)
+    const ExecutionContext& context, DrawRng generator, RegionQueue* woken_into)
     : definition_(&definition),
       object_(object),
       context_(context),
+      woken_into_(woken_into),
       process_(NotAskedFor{.seeded = generator}),
       running_(std::get<NotAskedFor>(process_).seeded, nullptr, nullptr) {
 }
@@ -30,6 +30,20 @@ Reaction::~Reaction() = default;
 
 auto Reaction::Context() const noexcept -> const ExecutionContext& {
   return context_;
+}
+
+void Reaction::KeepWhetherPassAlone() {
+  const bool alone = set_up_ && std::holds_alternative<NotAskedFor>(process_) &&
+                     !context_.RunsCombinationalLogicPerInterval();
+  pass_alone = alone ? this : nullptr;
+}
+
+void Reaction::LandUnwound(RuntimeEffects& effects, const Unwound& unwound) {
+  {
+    const RunnerGuard running(effects, *this);
+    Land(effects, unwound);
+  }
+  made_in_run_.reset();
 }
 
 auto Reaction::RunQueued(RuntimeEffects& effects) -> bool {
@@ -56,6 +70,7 @@ auto Reaction::RunQueued(RuntimeEffects& effects) -> bool {
     }
   }
   made_in_run_.reset();
+  KeepWhetherPassAlone();
   return left;
 }
 
@@ -178,6 +193,7 @@ auto Reaction::MakeProcess() -> std::shared_ptr<RuntimeProcess> {
   std::shared_ptr<RuntimeProcess> made =
       RuntimeProcess::Create(*this, asked->seeded);
   process_ = Made{.process = made.get()};
+  KeepWhetherPassAlone();
   // From here on what it draws comes from the generator its process holds,
   // including the rest of an evaluation going on now, which holds the process
   // to its end.
@@ -226,6 +242,7 @@ void Reaction::ReleaseExecution() {
   disposition_ = Disposition::kTerminal;
   wait_ = Wait{};
   process_ = Ended{};
+  KeepWhetherPassAlone();
 }
 
 void Reaction::StopFromOutside() {

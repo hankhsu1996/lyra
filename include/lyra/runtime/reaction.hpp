@@ -16,6 +16,7 @@
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime_process.hpp"
 #include "lyra/runtime/schedulable.hpp"
+#include "lyra/runtime/time_slot.hpp"
 #include "lyra/runtime/wait.hpp"
 
 namespace lyra::runtime {
@@ -44,9 +45,12 @@ class RuntimeEffects;
 // then on holds its generator, and which process control acts on through it.
 class Reaction final : public Schedulable, public ProcessExecution {
  public:
+  // `woken_into` is the queue a wake places it in, as `context` places what is
+  // woken; none where a wake runs it at the occurrence instead.
   Reaction(
       const abi::ReactionDefinition& definition, void* object,
-      const ExecutionContext& context, DrawRng generator);
+      const ExecutionContext& context, DrawRng generator,
+      RegionQueue* woken_into);
   Reaction(const Reaction&) = delete;
   auto operator=(const Reaction&) -> Reaction& = delete;
   Reaction(Reaction&&) = delete;
@@ -61,6 +65,16 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // keep them (LRM 12.4.2.1, 16.4.2), since every evaluation after the first
   // resumes it from that wait.
   auto RunQueued(RuntimeEffects& effects) -> bool override;
+
+  // The same, where an evaluation is a call of its pass and nothing else,
+  // which is the whole of what nearly every evaluation costs. Defined where
+  // the runtime is whole, so the engine's loop calls the pass itself. What
+  // unwinds out of the pass leaves this too, to a handler of the engine's
+  // standing around the loop, which lands it here; `evaluating` names this
+  // while the pass runs and only then, so the handler lands what left the
+  // pass and nothing the stop after it raises.
+  void RunPassAlone(RuntimeEffects& effects, Reaction*& evaluating);
+  void LandUnwound(RuntimeEffects& effects, const Unwound& unwound);
 
   // An occurrence reached `membership`, one of its wait's. Blocked, it is
   // woken where the occurrence is an event for that wait (LRM 9.4.2), and
@@ -87,6 +101,27 @@ class Reaction final : public Schedulable, public ProcessExecution {
     }
   }
 
+  // Whether being reached through a membership `observation` decides for is
+  // all that wakes it there, and a wake places it in a queue: what a
+  // membership answers once as it is enrolled.
+  [[nodiscard]] auto WokenByReachingAlone(
+      const Observation& observation) const noexcept -> bool {
+    return woken_into_ != nullptr && observation.DecidesNothing();
+  }
+
+  // Wakes it as an occurrence reaching such a membership does where it is
+  // blocked, which asks nothing that calls out. Answers whether it did; where
+  // it did not, nothing of it changed, and the occurrence is told it as every
+  // other is.
+  auto WakeIfBlocked() noexcept -> bool {
+    if (disposition_ != Disposition::kBlocked) {
+      return false;
+    }
+    disposition_ = Disposition::kRunnable;
+    woken_into_->Place(queued);
+    return true;
+  }
+
   // Asked only while it executes, which holds what is in force for the run.
   [[nodiscard]] auto State() -> RunningState& override;
   // It never stops: its evaluation is what stops it.
@@ -98,6 +133,7 @@ class Reaction final : public Schedulable, public ProcessExecution {
   [[nodiscard]] auto ToldDirectly() -> Reaction* override;
   void SetCombinationalUpdates(support::CombinationalUpdates updates) override {
     context_.combinational_updates = updates;
+    KeepWhetherPassAlone();
   }
 
   // Its process, made now and handed to whoever is to keep it: an initial
@@ -152,6 +188,12 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // again (LRM 4.9.1, 9.7).
   void Wake(RuntimeEffects& effects);
 
+  // Keeps whether an evaluation is a call of its pass and nothing else: its
+  // setup has run, no process keeps deferred reports for it or has to be held
+  // through the evaluation, and its updates are told as each lands rather than
+  // once an interval ends. Asked again wherever one of those changes.
+  void KeepWhetherPassAlone();
+
   // Calls the setup where it has not run, and then the first pass where the
   // loop runs before it stops; a pass alone otherwise. Answers whether the
   // body returned -- it runs once, or returned before its loop -- or what left
@@ -182,6 +224,10 @@ class Reaction final : public Schedulable, public ProcessExecution {
   void* object_;
   Wait wait_;
   ExecutionContext context_;
+  // The current slot's queue of the region its context wakes it into, which
+  // lasts the whole run, so a wake writes there directly. None where it is
+  // run at the occurrence instead.
+  RegionQueue* woken_into_;
   std::variant<NotAskedFor, Made, Ended> process_;
   // What is in force while it executes. An evaluation leaves it as it found it
   // -- every target entered is left, every foreign call returns, an
