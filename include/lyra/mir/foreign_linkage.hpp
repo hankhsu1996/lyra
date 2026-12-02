@@ -19,6 +19,8 @@ namespace lyra::mir {
 // today; a second linkage adds them here.
 struct ForeignLinkage {
   std::string foreign_name;
+
+  auto operator==(const ForeignLinkage&) const -> bool = default;
 };
 
 }  // namespace lyra::mir

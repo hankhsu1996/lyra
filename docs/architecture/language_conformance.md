@@ -391,6 +391,25 @@ refuses the name where it reads it in such a branch, a fork nested in one includ
 argument into a variable the fork declares, or declare it `ref static` where only static storage is
 passed to it.
 
+#### A nonblocking assignment reached by a constant function call
+
+```systemverilog
+function int f(int a);
+  int l;
+  l = 0;
+  l <= a;
+  return l;
+endfunction
+localparam int P = f(7);
+```
+
+13.4.3 holds a constant function to "The function shall not contain a statement that directly
+schedules an event to execute after the function has returned." A nonblocking assignment is one: it
+schedules the update of its target as a nonblocking assign update event (10.4.2), which runs after
+the call has returned. Forbidden. The front end Lyra pins refuses a constant function call that
+reaches the statement; one that never reaches it is accepted, and the statement, which never runs,
+means nothing for the value. Write a blocking assignment.
+
 ### Forbidden, run as an extension when asked
 
 Refused by default and run when the caller asks for it by name, with the meaning stated here. The
@@ -1107,6 +1126,31 @@ Lyra runs a package's initializers after those of every package they read, so `t
 initialized and holds 8. Where two packages read each other, one of them runs first and reads the
 other's variable at its default. A case may not assert the order, since a tool that runs `b` first
 is not wrong.
+
+#### A static variable's initializer in a constant function call
+
+```systemverilog
+function int from_five(int x);
+  static int acc = 5;
+  acc = acc + x;
+  return acc;
+endfunction
+localparam int Q = from_five(1);   // 6, or 1?
+```
+
+13.4.3: "Constant function calls ... shall have no effect on the initial values of the variables
+used either at simulation time or among multiple invocations of a function at elaboration time. In
+each of these cases, the variables are initialized as they would be for normal simulation." Normal
+simulation runs a static variable's initializer once, before any process starts (6.8, 10.5); a
+constant function call runs while the design is elaborated, before that moment. Read as the value
+normal simulation gives the variable, `Q` is 6; read as the moment normal simulation has reached
+when the call runs, the initializer has not run and `Q` is 1.
+
+The front end takes the second reading and warns that it skips the initializer. Lyra works out a
+constant function call's value when it builds the design, and that value has to be the one the front
+end built the design's types from, so Lyra takes the second reading too: each constant function call
+starts every static variable of the function at its type's value. An ordinary call is not affected,
+and finds the initializer's value on its first call.
 
 #### A `try_get` while a `get` is waiting for more keys
 

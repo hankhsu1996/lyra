@@ -77,23 +77,24 @@ template <typename Lowerer>
 
 // Whether the local `report` holds a report at all, as a machine boolean added
 // to `block`'s expressions: a body is handed one by an evaluation that states
-// what it reaches, and null by any other call.
+// what it reaches and by a constant function call, and null by any other call.
 [[nodiscard]] auto BuildReportHanded(
     const mir::CompilationUnit& unit, mir::Builder block, mir::LocalId report)
     -> mir::ExprId;
 
 // The report a call or a construction made in the block `frame` is writing
 // hands on, as an argument added to that block: the one the evaluation being
-// lowered states what it reaches in, and null where there is none.
+// lowered states what it reaches in; for a constant function call (LRM
+// 13.4.3), a new one where the design is elaborated and the one handed on
+// within such a call; and null where there is none.
 [[nodiscard]] auto BuildReportHandedOn(
     const mir::CompilationUnit& unit, const WalkFrame& frame) -> mir::ExprId;
 
 // The frame `closure`'s body is lowered in, where the closure runs within an
 // evaluation that states what it reaches in the report the local `report` of
-// the body `outer` is writing holds -- the evaluation's own closure, or an
-// array method's `with` clause the evaluation calls -- and so states what it
-// reaches there too: the closure captures the pointer, and its body reports
-// through its own copy. With no report, the closure's own frame.
+// the body `outer` is writing holds, and so states what it reaches there too:
+// the closure captures the pointer, and its body reports through its own copy.
+// With no report, the closure's own frame.
 [[nodiscard]] auto ClosureFrameReportingTo(
     UnitLowerer& unit_lowerer, const WalkFrame& outer, ClosureBuilder& closure,
     std::optional<mir::LocalId> report) -> WalkFrame;

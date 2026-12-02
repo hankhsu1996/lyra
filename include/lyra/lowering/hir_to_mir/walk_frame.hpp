@@ -54,6 +54,41 @@ struct ArgumentsEvaluatedEarlier {
   const WalkFrame* statement = nullptr;
 };
 
+// An evaluation whose every call is an ordinary call.
+struct PotentiallyEvaluated {};
+
+// An evaluation that states the places it reaches in `report` -- an object a
+// property is read on, an interface variable read through a handle, a function
+// called -- where a waiting process decides its wait by it (LRM 9.4.2), or an
+// implicit list is collected (LRM 9.2.2.2.1). Each place is stated where the
+// evaluation reaches it, from the value it reached it through, so the
+// evaluation is the one the source wrote.
+struct ReportingEvaluation {
+  mir::LocalId report;
+};
+
+// A position the standard evaluates while the design is elaborated, which this
+// compiler evaluates as each object is built -- a value a parameter or a local
+// parameter is settled to, a generate construct's condition, label or loop
+// step, how many ticks `$past` reaches back: each call there is a constant
+// function call, and hands a report of its own, so each starts afresh.
+struct ConstantEvaluated {};
+
+// The form a function runs for a constant function call: each call it makes is
+// one too, and hands on `report`, the local holding the report it was handed.
+struct ImmediateFunctionContext {
+  mir::LocalId report;
+};
+
+// What evaluation the code being lowered is made for, which decides the report
+// each call it makes hands on: an ordinary one, an evaluation that states what
+// it reaches (LRM 9.4.2), or one about a constant function call (LRM 13.4.3).
+// The ordinary one and the two about a constant function call take the names
+// clang's Sema gives those expression evaluation contexts.
+using EvaluationContext = std::variant<
+    PotentiallyEvaluated, ReportingEvaluation, ConstantEvaluated,
+    ImmediateFunctionContext>;
+
 // One value a procedural concurrent assertion saved where its statement was
 // reached (LRM 16.14.6.1): the expression the source wrote, and the binding
 // holding its value, which a body made later reaches by capture.
@@ -168,15 +203,6 @@ struct WalkFrame {
   // nothing beside it.
   ReadsAsOf reads_as_of = ReadsAsOf::kNow;
 
-  // The report the evaluation being lowered states the places it reaches in --
-  // an object a property is read on, an interface variable read through a
-  // handle, a function called -- where a waiting process decides its wait by
-  // this evaluation (LRM 9.4.2). Each place is stated where the evaluation
-  // reaches it, from the value it reached it through, so the evaluation is the
-  // one the source wrote. Absent for every other evaluation; a callable
-  // boundary leaves it behind, since the report is a variable of this body.
-  std::optional<mir::LocalId> reports_reached_to;
-
   // Whether the body being lowered runs as a function call, as a function, a
   // constructor and a final procedure do (LRM 9.2.3). Such a body cannot wait
   // (LRM 13.4), and nothing else can reach one of its variables while it runs
@@ -187,6 +213,10 @@ struct WalkFrame {
   // 13.4.4). Set where a callable's frame is built; a fork branch is a process
   // of its own.
   bool runs_as_function_call = false;
+
+  // What evaluation the code being lowered is made for. A callable boundary
+  // leaves it behind, since the report it hands on is a variable of this body.
+  EvaluationContext evaluation_context = PotentiallyEvaluated{};
 
   // The binding-resolution context of the callable body being lowered: a
   // reference resolves to a binding through it, and entering a closure body
@@ -358,6 +388,44 @@ struct WalkFrame {
     return next;
   }
 
+  [[nodiscard]] auto WithEvaluationContext(EvaluationContext context) const
+      -> WalkFrame {
+    WalkFrame next = *this;
+    next.evaluation_context = context;
+    return next;
+  }
+
+  // The report the evaluation being lowered states the places it reaches in,
+  // where it is one that does.
+  [[nodiscard]] auto ReportingTo() const -> std::optional<mir::LocalId> {
+    return std::visit(
+        Overloaded{
+            [](PotentiallyEvaluated) -> std::optional<mir::LocalId> {
+              return std::nullopt;
+            },
+            [](const ReportingEvaluation& reporting)
+                -> std::optional<mir::LocalId> { return reporting.report; },
+            [](ConstantEvaluated) -> std::optional<mir::LocalId> {
+              return std::nullopt;
+            },
+            [](ImmediateFunctionContext) -> std::optional<mir::LocalId> {
+              return std::nullopt;
+            }},
+        evaluation_context);
+  }
+
+  // Whether the body being lowered is the form a function runs for a constant
+  // function call, which leaves out what acts on anything but its value.
+  [[nodiscard]] auto IsImmediateFunctionContext() const -> bool {
+    return std::visit(
+        Overloaded{
+            [](PotentiallyEvaluated) { return false; },
+            [](ReportingEvaluation) { return false; },
+            [](ConstantEvaluated) { return false; },
+            [](ImmediateFunctionContext) { return true; }},
+        evaluation_context);
+  }
+
   [[nodiscard]] auto WithArgumentsEvaluatedEarlier(
       const ArgumentsEvaluatedEarlier* arguments) const -> WalkFrame {
     WalkFrame next = *this;
@@ -382,13 +450,6 @@ struct WalkFrame {
   [[nodiscard]] auto WithReadsAsOf(ReadsAsOf when) const -> WalkFrame {
     WalkFrame next = *this;
     next.reads_as_of = when;
-    return next;
-  }
-
-  [[nodiscard]] auto WithReportingReachedTo(
-      std::optional<mir::LocalId> report) const -> WalkFrame {
-    WalkFrame next = *this;
-    next.reports_reached_to = report;
     return next;
   }
 
@@ -473,11 +534,15 @@ struct WalkFrame {
     next.bindings = callable_bindings;
     // A label is one body's, so no break of another body leaves a loop of
     // this one, which LRM 12.8 forbids across a fork-join block as well; nor
-    // does any jump of it leave a block of this one.
+    // does any jump of it leave a block of this one. The report an evaluation
+    // hands on is a variable of the body holding it, so a body of its own
+    // starts outside any evaluation, and whoever makes one run within one says
+    // so.
     next.break_leaves = nullptr;
     next.loop_preheader = nullptr;
     next.normal_cleanups = nullptr;
     next.loop_normal_cleanups = nullptr;
+    next.evaluation_context = PotentiallyEvaluated{};
     return next;
   }
 

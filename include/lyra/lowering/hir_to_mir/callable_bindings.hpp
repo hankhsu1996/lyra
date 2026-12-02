@@ -94,6 +94,7 @@ struct CapturePolicy {
             [](const ReceiverShareOrigin&) { return CaptureView::kOwning; },
             [](const SynthesizedOrigin&) { return CaptureView::kOwning; },
             [&](const ProceduralOrigin&) { return as_the_set_says(); },
+            [&](const SubroutineStaticOrigin&) { return as_the_set_says(); },
             [&](const IteratorOrigin&) { return as_the_set_says(); },
             [&](const PatternOrigin&) { return as_the_set_says(); }},
         origin);

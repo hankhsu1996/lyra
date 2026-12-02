@@ -1071,22 +1071,26 @@ enum class BuiltinFn : std::uint16_t {
   // what its reports hold.
   kWaitRecollecting,
   kWaitUntil,
-  // What an evaluation states the places it reached in (LRM 9.4.2): an empty
-  // report, or one no evaluation makes, a procedure's implicit list, whose
-  // calls state what they read and never run; a place it reads and the bits it
-  // reads there; an object a property is read on, which the wait watches
-  // without keeping it; a place the list excludes and its bits -- one the body
-  // writes, or a static it declares; settling what was reported as a
-  // procedure's implicit list (LRM 9.2.2.2.1), which keeps what was read less
-  // what it excludes; the bracket a function takes around collecting into the
-  // list, which answers whether to go on at all; whether a function handed a
-  // report runs -- one an evaluation handed it does; and the extent of the
+  // What an evaluation states the places it reached in (LRM 9.4.2): the report
+  // a waited evaluation hands on; one no evaluation makes, a procedure's
+  // implicit list, whose calls state what they read and never run; one a
+  // constant function call hands on (LRM 13.4.3), which nothing is stated
+  // into; a place it reads and the bits it reads there; an object a property
+  // is read on, which the wait watches without keeping it; a place the list
+  // excludes and its bits -- one the body writes, or a static it declares;
+  // settling what was reported as a procedure's implicit list (LRM
+  // 9.2.2.2.1), which keeps what was read less what it excludes; the bracket a
+  // function takes around collecting into the list, which answers whether to
+  // go on at all; whether a function handed a report runs -- one an
+  // evaluation or a constant function call handed it does -- and whether it
+  // runs the body a constant function call runs; and the extent of the
   // evaluation itself, while which an exported function foreign code calls
   // reports into it, together with the report that exported function asks for
   // (LRM 35.5.3). A body reading something no wait can watch yet refuses the
   // report instead.
-  kReadReportEmpty,
+  kReadReportForWaitedEvaluation,
   kReadReportForImplicitList,
+  kReadReportForConstantEvaluation,
   kReadReportAdd,
   kReadReportAddObject,
   kReadReportExclude,
@@ -1094,6 +1098,7 @@ enum class BuiltinFn : std::uint16_t {
   kReadReportEnter,
   kReadReportLeave,
   kReadReportRunsTheBody,
+  kReadReportEvaluatesAsConstant,
   kReadReportBeginEvaluation,
   kReadReportEndEvaluation,
   kEvaluationInProgress,

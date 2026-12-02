@@ -519,8 +519,11 @@ auto LowerConstructorArguments(
                      unit_lowerer.Unit(), block, value_type))));
       continue;
     }
-    auto value =
-        lowerer.LowerExpr(lowerer.HirScope().exprs.Get(*assigned.value), frame);
+    // The value an instantiation gives a parameter is a constant expression
+    // (LRM 23.10.2), evaluated as the design is elaborated.
+    auto value = lowerer.LowerExpr(
+        lowerer.HirScope().exprs.Get(*assigned.value),
+        frame.WithEvaluationContext(ConstantEvaluated{}));
     if (!value) return std::unexpected(std::move(value.error()));
     lowered.push_back(handed(true, block.Add(*std::move(value))));
   }
@@ -2196,8 +2199,11 @@ auto LowerRepeatedGenerate(
   // Where the loop starts is a value it is given: LRM 27.4 spells the
   // initialization as an assignment of one and admits no other form there, so
   // the write belongs to the loop rather than to anything the source wrote.
-  auto initial_or =
-      lowerer.LowerExpr(hir_scope.exprs.Get(repeat.initial), body_frame);
+  // It, the condition and the step are each a constant expression evaluated
+  // as the design is elaborated (LRM 27.4).
+  auto initial_or = lowerer.LowerExpr(
+      hir_scope.exprs.Get(repeat.initial),
+      body_frame.WithEvaluationContext(ConstantEvaluated{}));
   if (!initial_or) return std::unexpected(std::move(initial_or.error()));
   const mir::ExprId index_owner = index_place(body);
   const mir::ExprId initial = body.Add(*std::move(initial_or));
@@ -2263,14 +2269,16 @@ auto LowerRepeatedGenerate(
   // index by writing the loop's own, so it is placed for its effect and its
   // value is dropped -- every form LRM 27.4 admits for it says where the index
   // goes in exactly that way.
-  auto step_or =
-      lowerer.LowerIgnoredExpr(hir_scope.exprs.Get(repeat.step), loop_frame);
+  auto step_or = lowerer.LowerIgnoredExpr(
+      hir_scope.exprs.Get(repeat.step),
+      loop_frame.WithEvaluationContext(ConstantEvaluated{}));
   if (!step_or) return std::unexpected(std::move(step_or.error()));
   loop_body_builder.AppendStmt(
       mir::ExprStmt{.expr = loop_body_builder.Add(*std::move(step_or))});
 
-  auto condition =
-      lowerer.LowerExpr(hir_scope.exprs.Get(repeat.condition), body_frame);
+  auto condition = lowerer.LowerExpr(
+      hir_scope.exprs.Get(repeat.condition),
+      body_frame.WithEvaluationContext(ConstantEvaluated{}));
   if (!condition) return std::unexpected(std::move(condition.error()));
   const mir::ExprId condition_id = ReduceToCondition(
       unit_lowerer.Unit(), body, body.Add(*std::move(condition)));
@@ -2332,7 +2340,11 @@ auto LowerLabelledChoiceInto(
 
   // The source wrote the selector once and every item is read against it, so
   // it is evaluated once, ahead of the search, and each item names the result.
-  auto selector = lowerer.LowerExpr(hir_scope.exprs.Get(on.selector), frame);
+  // It and every label are constant expressions evaluated as the design is
+  // elaborated (LRM 27.5).
+  auto selector = lowerer.LowerExpr(
+      hir_scope.exprs.Get(on.selector),
+      frame.WithEvaluationContext(ConstantEvaluated{}));
   if (!selector) return std::unexpected(std::move(selector.error()));
   const mir::TypeId selector_type = selector->type;
   const mir::LocalId held = SnapshotExprToLocal(
@@ -2350,7 +2362,9 @@ auto LowerLabelledChoiceInto(
 
   const auto label_of = [&](hir::ExprId label) -> Evaluation {
     return [&, label](const WalkFrame& at) -> diag::Result<mir::ExprId> {
-      auto written = lowerer.LowerAsPlace(hir_scope.exprs.Get(label), at);
+      auto written = lowerer.LowerAsPlace(
+          hir_scope.exprs.Get(label),
+          at.WithEvaluationContext(ConstantEvaluated{}));
       if (!written) return std::unexpected(std::move(written.error()));
       return at.Builder().Add(*std::move(written));
     };
@@ -2426,7 +2440,10 @@ auto LowerSelectionChoiceInto(
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   const hir::StructuralScope& hir_scope = lowerer.HirScope();
 
-  auto condition = lowerer.LowerExpr(hir_scope.exprs.Get(on.condition), frame);
+  // A constant expression evaluated as the design is elaborated (LRM 27.5).
+  auto condition = lowerer.LowerExpr(
+      hir_scope.exprs.Get(on.condition),
+      frame.WithEvaluationContext(ConstantEvaluated{}));
   if (!condition) return std::unexpected(std::move(condition.error()));
   const mir::ExprId test =
       ReduceToCondition(unit, block, block.Add(*std::move(condition)));
@@ -3540,7 +3557,8 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
   // an earlier one (LRM 6.20). So is a parameter the construction hands a
   // flag and a value for: the value assigned where there is one, and otherwise
   // the default its declaration states, evaluated only then (LRM 6.20.1,
-  // 23.10.2.2) -- `D = has_value ? value : W * 2`.
+  // 23.10.2.2) -- `D = has_value ? value : W * 2`. Each is a constant
+  // expression evaluated as the design is elaborated (LRM 6.20).
   for (const hir::StructuralDataObjectId id :
        hir_scope.structural_data_objects.Ids()) {
     const auto& settled_decl = hir_scope.structural_data_objects.Get(id);
@@ -3549,7 +3567,8 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
       install_in_constructor(id);
       auto value = LowerExpr(
           hir_scope.exprs.Get(settled->initializer),
-          LexicalScopeFrame(ctor_frame, scopes_, settled_decl));
+          LexicalScopeFrame(ctor_frame, scopes_, settled_decl)
+              .WithEvaluationContext(ConstantEvaluated{}));
       if (!value) return std::unexpected(std::move(value.error()));
       store_into(ctor_block, ctor_frame, id, *std::move(value));
       continue;
@@ -3579,8 +3598,9 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
     }
     auto defaulted = ConditionallyEvaluated(
         ctor_frame, [&](const WalkFrame& at) -> diag::Result<mir::ExprId> {
-          auto value =
-              LowerExpr(hir_scope.exprs.Get(*parameter->default_value), at);
+          auto value = LowerExpr(
+              hir_scope.exprs.Get(*parameter->default_value),
+              at.WithEvaluationContext(ConstantEvaluated{}));
           if (!value) return std::unexpected(std::move(value.error()));
           return at.Builder().Add(*std::move(value));
         });
@@ -3771,8 +3791,19 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
     ProcessLowerer subroutine_lowerer(
         unit_lowerer, this, src.body, src.root_stmt, ctor_frame, scopes_,
         declared.statics, std::move(write_body));
+    // A function a constant function call may call (LRM 13.4.3) has the form
+    // such a call runs, on a variable of its own for each the subroutine keeps
+    // for every call.
+    const std::vector<SubroutineStatic> made_anew = SubroutineStaticsOf(
+        hir_scope, src, [](hir::StructuralDataObjectId declaring) {
+          return SubroutineStaticOrigin{.variable = declaring};
+        });
     auto code_or = subroutine_lowerer.Run(
-        src, CallableForm::kInstanceMember, std::nullopt);
+        src, CallableForm::kInstanceMember, std::nullopt,
+        AdmitsConstantCall(src)
+            ? std::optional<ConstantForm>{ConstantForm{
+                  .made_anew = made_anew, .at = std::nullopt}}
+            : std::nullopt);
     if (!code_or) return std::unexpected(std::move(code_or.error()));
     unit_lowerer.Unit().StateCallable(declared.callable, *std::move(code_or));
     subroutine_callables.push_back(declared.callable);

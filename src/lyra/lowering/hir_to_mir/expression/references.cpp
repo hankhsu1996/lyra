@@ -167,6 +167,46 @@ auto LowerIterationBindingRefExpr(
       frame.Builder());
 }
 
+// The variable a subroutine keeps for every call that `origin` names,
+// as the one this body made for its own call: the body a constant function
+// call runs makes each anew (LRM 13.4.3). Nothing where this body made none,
+// which every other body is.
+auto CallLocalOf(const WalkFrame& frame, const SubroutineStaticOrigin& origin)
+    -> std::optional<mir::Expr> {
+  if (!frame.bindings->Provides(origin)) return std::nullopt;
+  return frame.bindings->MakeBindingPlace(
+      frame.bindings->EnsureCarrier(origin), frame.Builder());
+}
+
+// What the class keeps that a static property reference reaches, however far
+// out the instance replicating the class stands.
+auto StaticPropertyOf(const hir::StaticPropertyRef& reference)
+    -> hir::ClassStaticPropertyTarget {
+  return std::visit(
+      Overloaded{
+          [](const hir::InstanceStaticPropertyTarget& t) { return t.property; },
+          [](const hir::ClassStaticPropertyTarget& t) { return t; }},
+      reference.target);
+}
+
+// The same for the variable `reference` reaches, where it is one of the
+// reader's own scope: a variable a subroutine keeps is that scope's own data
+// object, reached with no step.
+auto CallLocalOf(
+    const ProcessLowerer& process, const WalkFrame& frame,
+    const hir::RoutedValueRef& reference) -> std::optional<mir::Expr> {
+  const hir::ValueRoute& route =
+      process.EnclosingScopeLowerer().HirScope().routes.values.Get(
+          reference.id);
+  const auto* own = std::get_if<hir::InUnitBase>(&route.base);
+  const auto* object = std::get_if<hir::StructuralDataObjectLeaf>(&route.leaf);
+  if (own == nullptr || own->hops.value != 0 || !route.steps.empty() ||
+      object == nullptr) {
+    return std::nullopt;
+  }
+  return CallLocalOf(frame, SubroutineStaticOrigin{.variable = object->object});
+}
+
 }  // namespace
 
 auto LowerRoutedValueRefExpr(
@@ -227,10 +267,17 @@ auto LowerSubroutineVariableExpr(
             return LowerProceduralVarRefExpr(process, frame, var);
           },
           [&](const hir::RoutedValueRef& routed) {
+            if (auto made = CallLocalOf(process, frame, routed)) {
+              return *std::move(made);
+            }
             return LowerRoutedValueRefExpr(
                 process.EnclosingScopeLowerer(), frame, routed);
           },
           [&](const hir::NamespaceValueRef& kept) {
+            if (auto made = CallLocalOf(
+                    frame, SubroutineStaticOrigin{.variable = kept})) {
+              return *std::move(made);
+            }
             return LowerNamespaceValueRefExpr(process.Owner(), kept);
           }},
       variable);
@@ -320,9 +367,17 @@ auto LowerHirPrimaryExprProc(
                 process, frame, self_ref, r.target, result_type);
           },
           [&](const hir::StaticPropertyRef& r) -> mir::Expr {
+            if (auto made = CallLocalOf(
+                    frame,
+                    SubroutineStaticOrigin{.variable = StaticPropertyOf(r)})) {
+              return *std::move(made);
+            }
             return LowerStaticPropertyRefExpr(process.Owner(), frame, r);
           },
           [&](const hir::RoutedValueRef& c) -> mir::Expr {
+            if (auto made = CallLocalOf(process, frame, c)) {
+              return *std::move(made);
+            }
             return LowerRoutedValueRefExpr(
                 process.EnclosingScopeLowerer(), frame, c);
           },
@@ -345,6 +400,10 @@ auto LowerHirPrimaryExprProc(
             return LowerIterationBindingRefExpr(r, frame);
           },
           [&](const hir::NamespaceValueRef& r) -> mir::Expr {
+            if (auto made =
+                    CallLocalOf(frame, SubroutineStaticOrigin{.variable = r})) {
+              return *std::move(made);
+            }
             return LowerNamespaceValueRefExpr(process.Owner(), r);
           },
       },

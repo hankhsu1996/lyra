@@ -338,6 +338,21 @@ what the construct means.
   [callable.md](callable.md) invariant 2's, and how MIR states it is invariant 11 below. The body
   reaches every value it needs through its parameters and bound environment, never through implicit
   context. [callable.md](callable.md) is the canonical contract.
+- A function a constant function call may call has a form such a call runs (LRM 13.4.3), beside the
+  one an ordinary call runs and the one a waited evaluation runs, and acting on nothing but its
+  value: it leaves out every system task call and every statement that outlives the call, and makes
+  anew for each call every variable the function keeps for all calls, starting it at its type's
+  value, as the front end, whose constants the design's types are built from, starts it. A local
+  parameter the function declares is no such variable, and the form reads the object's own. The form
+  is no callee of its own: as rustc's evaluator runs a `const fn`'s compile-time body for the same
+  item every call names, and clang evaluates the same function under a mode, a call names the
+  function as any call does and hands it the report of the evaluation it is part of, and the
+  function's own form enters the one that evaluation asks for. So the form is a body of the
+  function's owner that nothing outside the function names, in its unit alone. A call standing where
+  the standard fixes a value while the design is elaborated -- a parameter, a local parameter, a
+  generate construct's condition, label or loop step -- hands the report a constant function call
+  makes, and so does every call within that form. Whether a call is a constant function call is
+  HIR-to-MIR's fact, read from where the call stands, and the report carries it to the callee.
 - How a call names what it runs, in one node whose callee is one of four forms. A **direct** call
   names its target in one of four identity spaces, each resolved by a table of its own: a callable
   the unit declares (invariant 6); an entry of the runtime library; an operation of a type no

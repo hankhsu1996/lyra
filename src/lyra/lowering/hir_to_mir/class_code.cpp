@@ -409,9 +409,9 @@ auto StateClassFromDeclaration(UnitLowerer& unit_lowerer, hir::ClassId cls)
             : entry(callable, CallableFormOf(stated_method.dispatch)));
   }
   // What `randomize()` asks of the class (LRM 18.6), the form a waited
-  // evaluation calls of each function (LRM 9.4.2), and which instances an
-  // object of it is of (LRM 6.22), with the body recording that in a new
-  // object.
+  // evaluation calls of each function (LRM 9.4.2) and the form a constant
+  // function call runs (LRM 13.4.3), and which instances an object of it is of
+  // (LRM 6.22), with the body recording that in a new object.
   const auto define = [&](mir::CallableId callable, mir::CallableCode code) {
     unit.StateCallable(callable, std::move(code));
   };
@@ -425,6 +425,9 @@ auto StateClassFromDeclaration(UnitLowerer& unit_lowerer, hir::ClassId cls)
     }
   }
   for (const auto& [method, form] : callables.reporting_forms) {
+    define_entry(form, CallableFormOf(declared.methods.Get(method).dispatch));
+  }
+  for (const auto& [method, form] : callables.constant_forms) {
     define_entry(form, CallableFormOf(declared.methods.Get(method).dispatch));
   }
   if (const std::optional<mir::CallableId> kept =

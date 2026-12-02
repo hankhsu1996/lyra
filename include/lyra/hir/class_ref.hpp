@@ -4,11 +4,9 @@
 #include <cstddef>
 #include <functional>
 #include <string>
-#include <variant>
 
 #include "lyra/base/hash.hpp"
 #include "lyra/hir/class_id.hpp"
-#include "lyra/hir/covergroup_ref.hpp"
 #include "lyra/hir/field_id.hpp"
 #include "lyra/hir/method_id.hpp"
 #include "lyra/hir/static_property_id.hpp"

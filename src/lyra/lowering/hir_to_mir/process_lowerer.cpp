@@ -1,8 +1,11 @@
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 
+#include <algorithm>
 #include <expected>
 #include <functional>
 #include <optional>
+#include <set>
+#include <span>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -14,11 +17,15 @@
 #include "lyra/hir/procedural_var.hpp"
 #include "lyra/hir/process.hpp"
 #include "lyra/hir/stmt.hpp"
+#include "lyra/hir/structural_data_object.hpp"
+#include "lyra/hir/structural_scope.hpp"
+#include "lyra/hir/timing.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/callee_interface.hpp"
 #include "lyra/lowering/hir_to_mir/concurrent_assertion.hpp"
 #include "lyra/lowering/hir_to_mir/covergroup_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/declared_initial_value.hpp"
 #include "lyra/lowering/hir_to_mir/expression/references.hpp"
 #include "lyra/lowering/hir_to_mir/randomization.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
@@ -55,10 +62,85 @@ auto PromotedVarPlace(
       block.DerefOperand(types, handle), binding.cell_type);
 }
 
+namespace {
+
+// Whether `stmt`, a statement of `body`, forks or schedules something to happen
+// after the call running it has returned: a fork, a nonblocking assignment
+// (LRM 10.4.2) or event trigger, a deferred assertion.
+auto OutlivesItsCall(const hir::ProceduralBody& body, const hir::Stmt& stmt)
+    -> bool {
+  const auto nonblocking = [](const hir::EffectTiming& timing) {
+    return std::visit(
+        Overloaded{
+            [](const hir::ImmediateEffect&) { return false; },
+            [](const hir::NonBlockingEffect&) { return true; }},
+        timing);
+  };
+  // A deferred assertion holds its action for a later region (LRM 16.4).
+  const auto deferred = [](hir::AssertionTiming timing) {
+    switch (timing) {
+      case hir::AssertionTiming::kSimple:
+        return false;
+      case hir::AssertionTiming::kObserved:
+      case hir::AssertionTiming::kFinal:
+        return true;
+    }
+    throw InternalError("OutlivesItsCall: unknown assertion timing");
+  };
+  return std::visit(
+      Overloaded{
+          [](const hir::EmptyStmt&) { return false; },
+          [](const hir::VarDeclStmt&) { return false; },
+          [&](const hir::ExprStmt& s) {
+            const auto* assign =
+                std::get_if<hir::AssignExpr>(&body.exprs.Get(s.expr).data);
+            return assign != nullptr && nonblocking(assign->timing);
+          },
+          [](const hir::BlockStmt&) { return false; },
+          [](const hir::ForkStmt&) { return true; },
+          [](const hir::IfStmt&) { return false; },
+          [](const hir::CaseStmt&) { return false; },
+          [](const hir::PatternCaseStmt&) { return false; },
+          [](const hir::RandCaseStmt&) { return false; },
+          [&](const hir::AssertStmt& s) { return deferred(s.timing); },
+          [&](const hir::CoverStmt& s) { return deferred(s.timing); },
+          [](const hir::ConcurrentAssertStmt&) { return false; },
+          [](const hir::ConcurrentCoverStmt&) { return false; },
+          [](const hir::ExpectStmt&) { return false; },
+          [](const hir::ForStmt&) { return false; },
+          [](const hir::ForeachStmt&) { return false; },
+          [](const hir::WhileStmt&) { return false; },
+          [](const hir::RepeatStmt&) { return false; },
+          [](const hir::DoWhileStmt&) { return false; },
+          [](const hir::ForeverStmt&) { return false; },
+          [](const hir::BreakStmt&) { return false; },
+          [](const hir::ContinueStmt&) { return false; },
+          [](const hir::ReturnStmt&) { return false; },
+          [](const hir::TimedStmt&) { return false; },
+          [&](const hir::EventTriggerStmt& s) { return nonblocking(s.timing); },
+          [](const hir::WaitStmt&) { return false; },
+          [](const hir::WaitForkStmt&) { return false; },
+          [](const hir::DisableForkStmt&) { return false; },
+          [](const hir::DisableStmt&) { return false; },
+          [](const hir::ProceduralContinuousAssignStmt&) { return false; },
+          [](const hir::ProceduralContinuousEndStmt&) { return false; },
+          [](const hir::ConstraintStmt&) { return false; }},
+      stmt.data);
+}
+
+}  // namespace
+
 auto ProcessLowerer::LowerStmt(const hir::Stmt& stmt, WalkFrame frame)
     -> diag::Result<mir::Stmt> {
   const diag::FailureContext at(stmt.span);
   frame = frame.WithSpan(stmt.span);
+  // A constant function schedules nothing to happen after it returns (LRM
+  // 13.4.3), and the front end refuses a constant function call that reaches
+  // such a statement, so the form one runs leaves it out rather than keep the
+  // call's own variables past the call.
+  if (frame.IsImmediateFunctionContext() && OutlivesItsCall(*hir_body_, stmt)) {
+    return mir::Stmt{.label = stmt.label, .data = mir::EmptyStmt{}};
+  }
   diag::Result<mir::Stmt> lowered = std::visit(
       Overloaded{
           [&](const hir::EmptyStmt&) { return LowerEmptyStmt(stmt.label); },
@@ -421,7 +503,8 @@ auto ProcessLowerer::DeclareReferenceFormal(
 template <typename AfterFormals>
 auto ProcessLowerer::LowerSubroutine(
     const hir::SubroutineDecl& src, std::optional<CallableForm> member_form,
-    AfterFormals after_formals) -> diag::Result<mir::CallableCode> {
+    std::span<const SubroutineStatic> made_anew, AfterFormals after_formals)
+    -> diag::Result<mir::CallableCode> {
   mir::CallableCode code = mir::CallableCode::Defined(owner_ctor_frame_.span);
   CallableBindings bindings(owner_->Unit(), code);
   BoundImplicitParameters bound =
@@ -434,6 +517,17 @@ auto ProcessLowerer::LowerSubroutine(
   // entry makes, kept alive by every branch naming it (LRM 6.21); it starts
   // where the others do, and the completion reads it from that cell.
   OpenActivationScope(*this, body_frame, DeclaredAhead(src));
+
+  // A variable the subroutine keeps for every call that this body makes anew
+  // starts at its type's value, before anything the call hands in is written
+  // into it (LRM 13.4.3); a reference to it then names this one.
+  for (const SubroutineStatic& kept : made_anew) {
+    body_frame.Builder().AppendStmt(
+        mir::LocalDeclStmt{
+            .target = bindings.DeclareNamed(
+                kept.origin, kept.name, owner_->TranslateType(kept.type)),
+            .init = BuildDeclaredInitialValue(*owner_, body_frame, kept.type)});
+  }
 
   // Formals normalize into the signature's data flow (LRM 13.5). A formal that
   // brings a value in is a parameter; one that is no parameter brings nothing
@@ -589,7 +683,7 @@ auto ProcessLowerer::LowerSubroutine(
 
 auto ProcessLowerer::Run(
     const hir::SubroutineDecl& src, std::optional<CallableForm> member_form,
-    std::optional<ReportingForm> reporting_at)
+    std::optional<TakenForm> reporting_at, std::optional<ConstantForm> constant)
     -> diag::Result<mir::CallableCode> {
   switch (src.kind) {
     case hir::SubroutineKind::kTask:
@@ -601,7 +695,7 @@ auto ProcessLowerer::Run(
     case hir::SubroutineKind::kConstraintBlock:
     case hir::SubroutineKind::kStaticConstraintBlock:
       return LowerSubroutine(
-          src, member_form,
+          src, member_form, {},
           [&](mir::CallableCode&, CallableBindings& bindings, WalkFrame& frame,
               std::vector<mir::LocalId>& params) -> diag::Result<void> {
             mir::CompilationUnit& unit = owner_->Unit();
@@ -628,7 +722,7 @@ auto ProcessLowerer::Run(
   // A task is never run by a waited evaluation, so it has one form.
   if (!report_type.has_value()) {
     return LowerSubroutine(
-        src, member_form,
+        src, member_form, {},
         [](mir::CallableCode&, CallableBindings&, WalkFrame&,
            std::vector<mir::LocalId>&) -> diag::Result<void> { return {}; });
   }
@@ -637,11 +731,12 @@ auto ProcessLowerer::Run(
   // after its formals. The form a waited evaluation runs states there what its
   // body reaches as it reaches it, and is made from the same body by a lowerer
   // of its own; the form every other call runs states nothing and enters the
-  // first where it is handed a report, so a body run for no evaluation carries
-  // nothing of what one does, and hands the functions it calls none.
+  // first where it is handed a report to state what it reads into, so a body
+  // run for no evaluation carries nothing of what one does, and hands the
+  // functions it calls none.
   ProcessLowerer recording_lowerer = *this;
   auto recording_code = recording_lowerer.LowerSubroutine(
-      src, member_form,
+      src, member_form, {},
       [&](mir::CallableCode&, CallableBindings& bindings, WalkFrame& frame,
           std::vector<mir::LocalId>& params) -> diag::Result<void> {
         const mir::LocalId report = bindings.DeclareAnonymous(*report_type);
@@ -649,40 +744,154 @@ auto ProcessLowerer::Run(
         auto stated =
             recording_lowerer.BuildRecordingPrologue(frame, src.reads, report);
         if (!stated) return std::unexpected(std::move(stated.error()));
-        frame = frame.WithReportingReachedTo(report);
+        frame =
+            frame.WithEvaluationContext(ReportingEvaluation{.report = report});
         return {};
       });
   if (!recording_code) {
     return std::unexpected(std::move(recording_code.error()));
   }
-  // It is declared beside the form that enters it -- a member of the class
-  // that declares the function, or of the unit where none does -- so it is
-  // entered on the same object.
-  mir::CallableTarget recording{};
-  if (owner_ctor_frame_.current_class.cls != nullptr) {
-    if (reporting_at.has_value()) {
-      recording.callable = reporting_at->callable;
-      reporting_at->compiled->callables.emplace(
-          reporting_at->callable, *std::move(recording_code));
-    } else {
-      recording.callable = owner_->Unit().AddClassCallable(
-          owner_ctor_frame_.current_class.id, std::nullopt,
-          *std::move(recording_code));
+  // Each other form is declared beside the form that enters it -- a member of
+  // the class that declares the function, or of the unit where none does -- so
+  // it is entered on the same object.
+  const auto place = [&](const std::optional<TakenForm>& at,
+                         mir::CallableCode form) -> mir::DirectTarget {
+    if (at.has_value()) {
+      at->compiled->callables.emplace(at->callable, std::move(form));
+      return mir::CallableTarget{.callable = at->callable};
     }
-  } else {
-    recording.callable =
-        owner_->Unit().AddNamespaceCallable(*std::move(recording_code));
+    if (owner_ctor_frame_.current_class.cls != nullptr) {
+      return mir::CallableTarget{
+          .callable = owner_->Unit().AddClassCallable(
+              owner_ctor_frame_.current_class.id, std::nullopt,
+              std::move(form))};
+    }
+    return mir::CallableTarget{
+        .callable = owner_->Unit().AddNamespaceCallable(std::move(form))};
+  };
+  const mir::DirectTarget recording =
+      place(reporting_at, *std::move(recording_code));
+
+  // The form a constant function call runs (LRM 13.4.3) is the same body
+  // acting on nothing but its value: it makes anew each variable the function
+  // keeps for every call, leaves out what acts on anything else, and hands the
+  // report it is handed on to the functions it calls, so each runs its own such
+  // form.
+  std::optional<mir::DirectTarget> evaluating_as_constant;
+  if (constant.has_value()) {
+    ProcessLowerer constant_lowerer = *this;
+    auto constant_code = constant_lowerer.LowerSubroutine(
+        src, member_form, constant->made_anew,
+        [&](mir::CallableCode&, CallableBindings& bindings, WalkFrame& frame,
+            std::vector<mir::LocalId>& params) -> diag::Result<void> {
+          const mir::LocalId report = bindings.DeclareAnonymous(*report_type);
+          params.push_back(report);
+          frame = frame.WithEvaluationContext(
+              ImmediateFunctionContext{.report = report});
+          return {};
+        });
+    if (!constant_code) {
+      return std::unexpected(std::move(constant_code.error()));
+    }
+    evaluating_as_constant = place(constant->at, *std::move(constant_code));
   }
 
   return LowerSubroutine(
-      src, member_form,
+      src, member_form, {},
       [&](mir::CallableCode& code, CallableBindings& bindings, WalkFrame& frame,
           std::vector<mir::LocalId>& params) -> diag::Result<void> {
         const mir::LocalId report = bindings.DeclareAnonymous(*report_type);
         params.push_back(report);
-        ForwardToRecording(frame, code, params, report, recording);
+        ForwardToOtherForms(
+            frame, code, params, report, recording, evaluating_as_constant);
         return {};
       });
+}
+
+namespace {
+
+// The clause's test on a callee's kind and on the direction of each of its
+// formals, `params`.
+auto AdmitsConstantCall(hir::SubroutineKind kind, const auto& params) -> bool {
+  switch (kind) {
+    case hir::SubroutineKind::kFunction:
+      break;
+    case hir::SubroutineKind::kTask:
+    case hir::SubroutineKind::kConstraintBlock:
+    case hir::SubroutineKind::kStaticConstraintBlock:
+      return false;
+  }
+  return std::ranges::all_of(params, [](const auto& param) {
+    switch (param.direction) {
+      case hir::ParamDirection::kInput:
+        return true;
+      case hir::ParamDirection::kOutput:
+      case hir::ParamDirection::kInOut:
+      case hir::ParamDirection::kRef:
+      case hir::ParamDirection::kConstRef:
+        return false;
+    }
+    throw InternalError("AdmitsConstantCall: unknown parameter direction");
+  });
+}
+
+}  // namespace
+
+auto AdmitsConstantCall(const hir::SubroutineDecl& decl) -> bool {
+  return AdmitsConstantCall(decl.kind, decl.params);
+}
+
+auto AdmitsConstantCall(const hir::CalleeInterface& callee) -> bool {
+  return AdmitsConstantCall(callee.kind, callee.params);
+}
+
+auto SubroutineStaticsOf(
+    const hir::StructuralScope& scope, const hir::SubroutineDecl& decl,
+    const std::function<SubroutineStaticOrigin(hir::StructuralDataObjectId)>&
+        origin_of) -> std::vector<SubroutineStatic> {
+  std::set<hir::ProceduralScopeId> own;
+  std::vector<hir::ProceduralScopeId> unvisited{decl.body.root_scope};
+  while (!unvisited.empty()) {
+    const hir::ProceduralScopeId at = unvisited.back();
+    unvisited.pop_back();
+    own.insert(at);
+    const hir::ProceduralScopeDecl& declared = scope.procedural_scopes.Get(at);
+    unvisited.insert(
+        unvisited.end(), declared.child_scopes.begin(),
+        declared.child_scopes.end());
+  }
+  // A call writes only a variable. A local parameter the subroutine declares is
+  // a constant (LRM 6.20.4) settled once for the object, so every call, a
+  // constant function call among them, reads the object's own.
+  const auto is_variable = [](const hir::StructuralDataObjectKind& kind) {
+    return std::visit(
+        Overloaded{
+            [](const hir::StructuralVariableDecl&) { return true; },
+            [](const hir::StructuralNetDecl&) { return false; },
+            [](const hir::StructuralReferenceDecl&) { return false; },
+            [](const hir::StructuralGenvarDecl&) { return false; },
+            [](const hir::StructuralConstructionValueDecl&) { return false; },
+            [](const hir::StructuralParameterDecl&) { return false; },
+            [](const hir::StructuralLocalparamDecl&) { return false; },
+        },
+        kind);
+  };
+  std::vector<SubroutineStatic> kept;
+  for (const hir::StructuralDataObjectId id :
+       scope.structural_data_objects.Ids()) {
+    const hir::StructuralDataObjectDecl& declared =
+        scope.structural_data_objects.Get(id);
+    if (!declared.lexical_scope.has_value() ||
+        !own.contains(*declared.lexical_scope) || !is_variable(declared.kind)) {
+      continue;
+    }
+    kept.push_back(
+        SubroutineStatic{
+            .origin = origin_of(id),
+            .name = declared.name,
+            .type = declared.type});
+  }
+  return kept;
 }
 
 void ProcessLowerer::RegisterConstructorFormals(
@@ -832,36 +1041,59 @@ auto ProcessLowerer::BuildRecordingPrologue(
   return ReportCellsRead(frame, reads, report);
 }
 
-void ProcessLowerer::ForwardToRecording(
+void ProcessLowerer::ForwardToOtherForms(
     const WalkFrame& frame, const mir::CallableCode& code,
     std::span<const mir::LocalId> params, mir::LocalId report,
-    mir::DirectTarget recording) {
+    mir::DirectTarget recording, std::optional<mir::DirectTarget> constant) {
   const mir::CompilationUnit& unit = owner_->Unit();
   mir::Builder block = frame.Builder();
+  // Another form is entered on the object this one was, and handed every other
+  // parameter as it was handed them; what it answers is this one's answer.
+  const auto enter = [&](mir::Builder at, mir::DirectTarget form) {
+    mir::Direct callee{.target = form};
+    std::vector<mir::ExprId> arguments;
+    arguments.reserve(params.size());
+    for (const mir::LocalId param : params) {
+      const mir::ExprId value =
+          at.ReadLocal(param, code.locals.Get(param).type);
+      if (param == code.receiver) {
+        callee.receiver = BuildObjectDeref(unit, at, value);
+        continue;
+      }
+      arguments.push_back(value);
+    }
+    const mir::ExprId call = at.Add(
+        mir::MakeCallExpr(
+            std::move(callee), std::move(arguments), result_type_));
+    if (result_type_ == unit.builtins.void_type) {
+      at.AppendStmt(mir::ExprStmt{.expr = call});
+      at.AppendStmt(mir::ReturnStmt{.value = std::nullopt});
+    } else {
+      at.AppendStmt(mir::ReturnStmt{.value = call});
+    }
+  };
   mir::Block forwarding;
   mir::Builder forwarding_builder = block.Into(forwarding);
-  // The recording form is entered on the object this one was, and handed
-  // every other parameter as it was handed them.
-  mir::Direct callee{.target = recording};
-  std::vector<mir::ExprId> arguments;
-  arguments.reserve(params.size());
-  for (const mir::LocalId param : params) {
-    const mir::ExprId value =
-        forwarding_builder.ReadLocal(param, code.locals.Get(param).type);
-    if (param == code.receiver) {
-      callee.receiver = BuildObjectDeref(unit, forwarding_builder, value);
-      continue;
-    }
-    arguments.push_back(value);
+  const mir::ExprId evaluates_as_constant = forwarding_builder.Add(
+      mir::MakeBinary(
+          unit, forwarding_builder.Body(), mir::BinaryOp::kInequality,
+          BuildReportCall(
+              unit, forwarding_builder, report,
+              support::BuiltinFn::kReadReportEvaluatesAsConstant, {},
+              unit.builtins.machine_int64),
+          mir::BuildMachineIntLiteral(unit, forwarding_builder, 0),
+          unit.builtins.machine_bool));
+  mir::Block as_constant;
+  if (constant.has_value()) {
+    enter(forwarding_builder.Into(as_constant), *constant);
   }
-  const mir::ExprId call = forwarding_builder.Add(
-      mir::MakeCallExpr(std::move(callee), std::move(arguments), result_type_));
-  if (result_type_ == unit.builtins.void_type) {
-    forwarding_builder.AppendStmt(mir::ExprStmt{.expr = call});
-    forwarding_builder.AppendStmt(mir::ReturnStmt{.value = std::nullopt});
-  } else {
-    forwarding_builder.AppendStmt(mir::ReturnStmt{.value = call});
-  }
+  mir::Block recorded;
+  enter(forwarding_builder.Into(recorded), recording);
+  forwarding_builder.AppendStmt(
+      mir::IfStmt{
+          .condition = evaluates_as_constant,
+          .then_scope = forwarding_builder.AddScope(std::move(as_constant)),
+          .else_scope = forwarding_builder.AddScope(std::move(recorded))});
   const mir::ExprId handed = BuildReportHanded(unit, block, report);
   block.AppendIfThen(handed, std::move(forwarding));
 }

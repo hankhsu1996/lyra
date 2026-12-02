@@ -44,15 +44,24 @@ struct ReachedPlaces {
 // function called states what its text reads, what it writes and the static
 // variables it declares, and has the functions it calls do the same; the list
 // excludes the last two.
+//
+// A constant function call hands one too (LRM 13.4.3), into which nothing is
+// stated: it tells each function it reaches that the call is a constant
+// function call, so the function runs the form such a call runs.
 class ReadReport {
  public:
-  // A report nothing has been stated into yet.
-  [[nodiscard]] static auto Empty() -> ReadReport;
+  // The one a waited evaluation (LRM 9.4.2) hands each function it calls,
+  // nothing stated into it yet.
+  [[nodiscard]] static auto ForWaitedEvaluation() -> ReadReport;
   // The same for a procedure's implicit list (LRM 9.2.2.2.1), which no
   // evaluation makes: a function called to report into it states what it reads
   // and never runs, so collecting the list does nothing the procedure would
   // not.
   [[nodiscard]] static auto ForImplicitList() -> ReadReport;
+  // The one a constant function call hands each function it calls (LRM
+  // 13.4.3), into which nothing is stated: a function handed it runs the body
+  // such a call runs, acting on nothing but its value.
+  [[nodiscard]] static auto ForConstantEvaluation() -> ReadReport;
 
   ReadReport(const ReadReport&) = delete;
   auto operator=(const ReadReport&) -> ReadReport& = delete;
@@ -106,10 +115,15 @@ class ReadReport {
   void Leave();
 
   // Whether a function handed this report runs its body, one or zero: one
-  // handed it by a waited evaluation does, the evaluation needing its value,
-  // and one collecting into an implicit list does not, since nothing the
-  // procedure would not do may happen to collect it.
+  // handed it by a waited evaluation or a constant function call does, the
+  // evaluation needing its value, and one collecting into an implicit list
+  // does not, since nothing the procedure would not do may happen to collect
+  // it.
   [[nodiscard]] auto RunsTheBody() const -> std::int64_t;
+
+  // Whether a function handed this report runs the body a constant function
+  // call runs (LRM 13.4.3), one or zero.
+  [[nodiscard]] auto EvaluatesAsConstant() const -> std::int64_t;
 
   // The extent of the evaluation this report is made for. Foreign code reads
   // SystemVerilog data only through the exported functions it calls (LRM
@@ -136,16 +150,26 @@ class ReadReport {
     VariablePart part;
   };
 
-  explicit ReadReport(bool an_evaluation_reports);
+  // What the evaluation handing this report on to each function it calls is.
+  enum class Purpose : std::uint8_t {
+    // A waited evaluation (LRM 9.4.2), which needs the value of the function
+    // it calls and so runs it.
+    kWaitedEvaluation,
+    // A procedure's implicit list (LRM 9.2.2.2.1), which runs nothing.
+    kImplicitList,
+    // A constant function call (LRM 13.4.3), which needs the value of the
+    // function it calls and runs the form acting on nothing else.
+    kConstantEvaluation,
+  };
+
+  explicit ReadReport(Purpose purpose);
 
   std::vector<Trigger> reached_;
   std::vector<IntrusiveList<WaitMembership>*> expiries_;
   std::vector<std::shared_ptr<void>> held_;
   std::vector<Excluded> excluded_;
   std::int64_t depth_ = 0;
-  // Whether an evaluation is what reports here, which needs the value of the
-  // function it calls and so runs it.
-  bool an_evaluation_reports_;
+  Purpose purpose_;
   // The report of the evaluation in progress when this one's began.
   ReadReport* displaced_ = nullptr;
 };

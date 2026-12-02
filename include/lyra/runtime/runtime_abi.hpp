@@ -885,18 +885,22 @@ void lyra_rt_bind_property_evaluation(void* wait, void* step, void* closure);
 // the boundary.
 auto lyra_rt_park_at(void* runtime, void* wait) -> bool;
 
-// What an evaluation states the places it reached in: an empty report, and one
-// an implicit list is collected into; a place read and the bits of it read; an
-// object a property is read on; a place an implicit list excludes; each place
-// with the part of it meant, as a leaf names one; settling it as a procedure's
-// implicit list once all is reported; the bracket a function collecting into
-// the list takes, which answers one or zero for whether it goes on; one or zero
-// for whether a function handed it runs; the bracket an evaluation takes around
-// itself; and the report of the evaluation in progress, which an exported
-// function foreign code calls is handed. A body reading something no wait can
-// watch yet refuses the report, and the design fails there.
-auto lyra_rt_read_report_empty(void* out) -> void*;
+// What an evaluation states the places it reached in: the report a waited
+// evaluation hands on, one an implicit list is collected into, and one a
+// constant function call hands on, which nothing is stated into; a place
+// read and the bits of it read; an object a property is read on; a place an
+// implicit list excludes; each place with the part of it meant, as a leaf
+// names one; settling it as a procedure's implicit list once all is
+// reported; the bracket a function collecting into the list takes, which
+// answers one or zero for whether it goes on; one or zero for whether a
+// function handed it runs, and for whether it runs the body a constant
+// function call runs; the bracket an evaluation takes around itself; and the
+// report of the evaluation in progress, which an exported function foreign
+// code calls is handed. A body reading something no wait can watch yet
+// refuses the report, and the design fails there.
+auto lyra_rt_read_report_for_waited_evaluation(void* out) -> void*;
 auto lyra_rt_read_report_for_implicit_list(void* out) -> void*;
+auto lyra_rt_read_report_for_constant_evaluation(void* out) -> void*;
 void lyra_rt_read_report_add(
     void* report, void* place, void* steps, std::uint64_t steps_count,
     std::int64_t first, std::int64_t count) noexcept;
@@ -908,6 +912,8 @@ void lyra_rt_read_report_settle_as_implicit_list(void* report);
 auto lyra_rt_read_report_enter(void* report) noexcept -> std::int64_t;
 void lyra_rt_read_report_leave(void* report) noexcept;
 auto lyra_rt_read_report_runs_the_body(const void* report) noexcept
+    -> std::int64_t;
+auto lyra_rt_read_report_evaluates_as_constant(const void* report) noexcept
     -> std::int64_t;
 void lyra_rt_read_report_begin_evaluation(void* report, void* runtime);
 void lyra_rt_read_report_end_evaluation(void* report, void* runtime) noexcept;

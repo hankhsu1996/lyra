@@ -252,14 +252,14 @@ auto ReadingOfValueChange(
         unit, at_block, change.edge, at_block.Add(*std::move(value_or)));
   };
   diag::Result<mir::ExprId> now = [&]() -> diag::Result<mir::ExprId> {
-    if (!evaluation.reports_reached_to.has_value()) {
+    const std::optional<mir::LocalId> reported_to = evaluation.ReportingTo();
+    if (!reported_to.has_value()) {
       return watched_part(evaluation);
     }
-    const mir::LocalId reported_to = *evaluation.reports_reached_to;
-    auto cells = ReportCells(lowerer, evaluation, reported_to, change.cells);
+    auto cells = ReportCells(lowerer, evaluation, *reported_to, change.cells);
     if (!cells) return std::unexpected(std::move(cells.error()));
     return EvaluatedReporting(
-        lowerer.Owner(), evaluation, reported_to, watched_part);
+        lowerer.Owner(), evaluation, *reported_to, watched_part);
   }();
   if (!now) return std::unexpected(std::move(now.error()));
   const mir::TypeId type = evaluation.current_block->exprs.Get(*now).type;
@@ -592,9 +592,9 @@ auto WaitUntilOneFires(
           .condition = none, .scope = block.AddScope(std::move(waiting))}};
 }
 
-// A report nothing has been stated into, declared in `frame`'s block, and a
-// local holding a pointer to it, which is what an evaluation states into and
-// what a wait takes.
+// The report a waited evaluation states into, nothing stated yet, declared in
+// `frame`'s block, and a local holding a pointer to it, which is what the
+// evaluation states into and what a wait takes.
 auto DeclareReport(const mir::CompilationUnit& unit, const WalkFrame& frame)
     -> mir::LocalId {
   mir::Builder block = frame.Builder();
@@ -602,8 +602,9 @@ auto DeclareReport(const mir::CompilationUnit& unit, const WalkFrame& frame)
       frame,
       block.Add(
           mir::MakeCallExpr(
-              mir::Direct{.target = support::BuiltinFn::kReadReportEmpty}, {},
-              unit.builtins.read_report)));
+              mir::Direct{
+                  .target = support::BuiltinFn::kReadReportForWaitedEvaluation},
+              {}, unit.builtins.read_report)));
   return DeclareLocal(
       frame,
       block.Add(mir::MakeAddressOfExpr(held, unit.builtins.read_report_ptr)));
@@ -1023,7 +1024,8 @@ auto LowerWaitStmt(
   // answer yields false -- so negating first would run no iteration at all for
   // exactly the condition LRM 9.4.3 says must block.
   BlockBuilder test(wrapper_frame);
-  const WalkFrame test_frame = test.Frame().WithReportingReachedTo(report);
+  const WalkFrame test_frame =
+      test.Frame().WithEvaluationContext(ReportingEvaluation{.report = report});
   auto cells = ReportCells(process, test_frame, report, w.cells);
   if (!cells) return std::unexpected(std::move(cells.error()));
   auto cond_id = EvaluatedReporting(

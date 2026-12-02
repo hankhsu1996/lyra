@@ -1480,7 +1480,8 @@ class ClassWriter {
     params.push_back(report);
     const Writer e(
         *u_, library_, lowerer, *decl_,
-        bound.frame.WithReportingReachedTo(report));
+        bound.frame.WithEvaluationContext(
+            ReportingEvaluation{.report = report}));
 
     if (decl_->base.has_value()) {
       if (auto r = ConstructBase(e, embedding, report); !r) return r;
