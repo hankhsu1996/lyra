@@ -641,6 +641,34 @@ The front end accepts it with no diagnostic, and checks an alias's widths only w
 a vector. Lyra refuses it where it reads the front end's representation, before anything is lowered.
 Alias nets of one type, or members of them that are vectors.
 
+#### An input holding a value that is not all bits, left unconnected under a pull
+
+```systemverilog
+`unconnected_drive pull1
+module leaf (input var real r);
+endmodule
+`nounconnected_drive
+
+module top;
+  leaf l ();
+endmodule
+```
+
+22.9: "All unconnected input ports of a module, program or interface appearing between the
+directives `` `unconnected_drive `` and `` `nounconnected_drive `` are pulled up or pulled down
+instead of the normal default." 28.10: "A pullup source shall place a logic value 1 on the nets
+connected in its terminal list." A pull places a logic value on bits. A `real`, a string, a handle,
+an event, a container that grows, the tag of an unpacked tagged union, or an aggregate holding one
+has positions that are no bit, and the normal default that would give them a value is the one 22.9
+says is not used. No other clause supplies one. Not settled. An input whose every position is a bit,
+of an integral value or of a fixed-size unpacked array, structure or untagged union made of them, is
+settled: the pull places its value on each bit.
+
+The front end accepts it with no diagnostic. Lyra refuses it where it reads the front end's
+representation: at the instance that leaves the input unconnected, and for a top, which nothing
+instantiates, where the tops are chosen, whatever else Lyra does with a port of that type. Connect
+the input, or define the design element after `` `nounconnected_drive ``.
+
 #### `$value$plusargs` storing a value into a variable that value does not convert to
 
 ```systemverilog
@@ -1068,6 +1096,40 @@ on an object is evaluated on that object, which a list built once before the fir
 follow, and the clause reads none of that method's code; reading the caller's text in its place
 would compile the callee's default in every unit calling it. A wait evaluates the call and hears
 what the default reads either way.
+
+#### A read through a handle in an implicit list
+
+```systemverilog
+class C; int x; endclass
+interface Bus; logic [7:0] data; endinterface
+module M;
+  Bus bus ();
+  virtual Bus vb = bus;
+  C h = new;
+  int y, z;
+  logic [7:0] w;
+  always_comb y = h.x;      // does assigning h run it again?
+  always @* z = h.x;        // does a write of h.x?
+  always @* w = vb.data;    // does a write of bus.data?
+endmodule
+```
+
+9.2.2.2.1 lists "the expansions of the longest static prefix of each net or variable identifier or
+select expression that is read", and a read through a virtual interface has its prefix end at the
+handle, since what the handle holds is not among the "known values following elaboration" a prefix
+is made of (11.5.3). Through a class handle the same clause also says "References to class objects
+and method calls of class objects do not add anything to the sensitivity list of an always_comb",
+which leaves open whether the variable holding the handle is listed. 9.4.2.2 builds an `@*` by
+"adding all nets and variables that are read by the statement", with no prefix, which leaves open
+whether the variable a handle reaches is read by it, as it is by an event control on the same
+expression (9.4.2, 25.9).
+
+Lyra reads every implicit list the one way, each read as its longest static prefix, so a read
+through any handle lists the variable holding the handle and never what it reaches: assigning the
+handle runs the block again, and a write of what it reaches does not. A list is built once from the
+text before the first run, and a variable a handle reaches is decided only as the design runs, so a
+list holding it would have to be collected again whenever the handle moves, which is what an event
+control does and what the clauses describe for neither list.
 
 #### A virtual method named through a class scope
 

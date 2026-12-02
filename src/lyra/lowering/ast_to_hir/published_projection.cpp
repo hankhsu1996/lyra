@@ -5,6 +5,7 @@
 #include <utility>
 #include <variant>
 
+#include "lyra/base/arena.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/source_span.hpp"
 #include "lyra/hir/expr.hpp"
@@ -15,7 +16,6 @@
 #include "lyra/hir/type_id.hpp"
 #include "lyra/hir/unit_signature.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
-#include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -36,16 +36,15 @@ auto ImportPublishedPath(
 }
 
 auto ProjectPublishedPath(
-    UnitLowerer& unit_lowerer, WalkFrame frame,
+    base::Arena<hir::Expr, hir::ExprId>& exprs, hir::TypeId int_type,
     std::span<const hir::PublishedSelector> path, hir::Expr base,
     diag::SourceSpan span) -> hir::Expr {
-  const hir::TypeId int_type = unit_lowerer.Unit().builtins.int_type;
   const auto coordinate = [&](std::int32_t value) {
-    return frame.Exprs().Add(hir::MakeIntLiteral(value, int_type, span));
+    return exprs.Add(hir::MakeIntLiteral(value, int_type, span));
   };
   hir::Expr reached = std::move(base);
   for (const hir::PublishedSelector& step : path) {
-    const hir::ExprId under = frame.Exprs().Add(std::move(reached));
+    const hir::ExprId under = exprs.Add(std::move(reached));
     hir::ExprData data = std::visit(
         Overloaded{
             [&](const hir::PublishedElementSelector& element) -> hir::ExprData {

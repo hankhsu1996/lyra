@@ -54,6 +54,7 @@
 #include "lyra/hir/type_definition.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/hir/type_import.hpp"
+#include "lyra/hir/unit_definition.hpp"
 #include "lyra/hir/unit_signature.hpp"
 #include "lyra/lowering/ast_to_hir/canonical_body.hpp"
 #include "lyra/lowering/ast_to_hir/connected_interface.hpp"
@@ -457,9 +458,20 @@ auto UnitLowerer::PublishSignature() -> diag::Result<void> {
     return {};
   }
 
+  const auto* definition =
+      std::get_if<hir::DesignElementDefinition>(&unit_.definition.form);
+  if (definition == nullptr) {
+    throw InternalError(
+        "PublishSignature: a unit lowered from an instance body is a design "
+        "element");
+  }
   auto& element = signature_.unit.emplace<hir::PublishedDesignElement>(
       hir::PublishedDesignElement{
-          .ports = {}, .handed = {}, .instance_class = {}, .blocks = {}});
+          .ports = {},
+          .unconnected_drive = definition->unconnected_drive,
+          .handed = {},
+          .instance_class = {},
+          .blocks = {}});
   const ScopePublicationRecord& root = PublicationOf(*scope_);
 
   hir::TypeImportMemo published;

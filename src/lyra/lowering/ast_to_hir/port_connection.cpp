@@ -35,8 +35,11 @@
 #include "lyra/lowering/ast_to_hir/published_projection.hpp"
 #include "lyra/lowering/ast_to_hir/sensitivity.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
+#include "lyra/lowering/ast_to_hir/unconnected_input.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
+#include "lyra/support/port_direction.hpp"
+#include "lyra/support/scope_kind.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -76,36 +79,23 @@ auto PublishedMemberRoute(
       .leaf = std::move(member)};
 }
 
-// The value an omitted input port takes (LRM 23.2.2.4): its default, which is
-// evaluated in the child's scope and not this one, so the child is asked for it
-// -- a call on the child object, as a defaulted argument is supplied at a call
-// site. The call has the type the child publishes for the evaluation, and the
-// port takes that value as it takes any value connected to it.
-auto PortDefault(
+// The default an input of `child` the instantiation omits takes, asked of the
+// child object (LRM 23.2.2.4).
+auto ChildPortDefault(
     UnitLowerer& unit_lowerer, const ConnectedChild& child,
     hir::PublishedCallableId evaluate) -> hir::Expr {
-  const hir::TypeId object_type =
-      unit_lowerer.ScopeClassTypeOf(child.scope_class);
   const ScopeRoute onto_child{
       .base = hir::InUnitBase{.hops = {}},
       .steps = {hir::AsPathStep(child.step)},
       .place = InPublishedScope{.scope_class = child.scope_class, .within = {}},
       .open = {}};
-  return hir::Expr{
-      .type = unit_lowerer.Unit()
-                  .scope_classes.Get(child.scope_class)
-                  .callables.Get(evaluate)
-                  .prototype.result_type,
-      .data =
-          hir::CallExpr{
-              .callee =
-                  hir::PublishedScopeMethodRef{
-                      .receiver = unit_lowerer.MakeRoutedObjectRef(
-                          child.home_frame, onto_child, object_type),
-                      .scope_class = child.scope_class,
-                      .callable = evaluate},
-              .arguments = {}},
-      .span = child.span};
+  return PortDefault(
+      unit_lowerer.Unit().scope_classes.Get(child.scope_class),
+      child.scope_class, evaluate,
+      unit_lowerer.MakeRoutedObjectRef(
+          child.home_frame, onto_child,
+          unit_lowerer.ScopeClassTypeOf(child.scope_class)),
+      child.span);
 }
 
 // The member and descent a port part reaches, or why no connection can be made
@@ -431,6 +421,23 @@ auto ConnectDataPort(
   // statement of its port and not on a second reading of the frontend.
   const hir::TypeId type_id =
       unit_lowerer.ImportSignatureType(*child.signature, data.type);
+  // An input left unconnected where its definition pulls such inputs holds
+  // what the pull places on each bit (LRM 22.9), which leaves a part that is no
+  // bit with nothing, whatever else Lyra does with a port of its type.
+  const auto* expr = conn.getExpression();
+  const support::UnconnectedDrive pull =
+      hir::DesignElementOf(*child.signature).unconnected_drive;
+  if (expr == nullptr && data.direction == support::PortDirection::kInput) {
+    if (const slang::ast::Type* missed =
+            PartThePullMisses(pull, port->getType())) {
+      return std::unexpected(PullOfAValueWithoutBits(span, *port, *missed)
+                                 .WithNote(
+                                     "connect '{}', or define '{}' after "
+                                     "'nounconnected_drive'",
+                                     port->name,
+                                     child.instance->getDefinition().name));
+    }
+  }
   if (!unit_lowerer.Unit().types.Get(type_id).IsValueChangeObservable()) {
     return PortConnectionUnsupported(
         span,
@@ -441,31 +448,6 @@ auto ConnectDataPort(
   // parent never reads the child's declaration to find out. The route ends at
   // the member, whatever part of it the port stands for.
   const hir::ValueRoute port_route = PublishedMemberRoute(child, member);
-  // An input whose member owns no cell holds whatever this scope binds it to,
-  // connected or not.
-  const auto* reference = std::get_if<hir::ReferenceStorage>(&member.storage);
-  const bool bound_input = data.direction == support::PortDirection::kInput &&
-                           reference != nullptr &&
-                           reference->binding == hir::ReferenceBinding::kInput;
-  const auto* expr = conn.getExpression();
-  if (expr == nullptr) {
-    // Unconnected: an explicit empty connection (`.port()`) or an omitted input
-    // port with no default, which holds the data type's default initial value
-    // (LRM 23.3.3.2). A member with a cell of its own already does; one without
-    // is given storage that does.
-    if (bound_input) {
-      frame.current_structural_scope->port_connections.Add(
-          hir::PortConnection{
-              .span = span,
-              .instance = child.step,
-              .kind = hir::DataPortConnection{
-                  .direction = data.direction,
-                  .endpoint = port_route,
-                  .peer = std::nullopt,
-                  .sensitivity = {}}});
-    }
-    return {};
-  }
 
   // The part of the child's member the port stands for. An input or an output
   // reads it during simulation, so it holds a value reference to it, and an
@@ -474,13 +456,23 @@ auto ConnectDataPort(
       ImportPublishedPath(unit_lowerer, *child.signature, projection->path);
   const auto port_part = [&] {
     return ProjectPublishedPath(
-        unit_lowerer, frame, port_path,
+        frame.Exprs(), unit_lowerer.Unit().builtins.int_type, port_path,
         unit_lowerer.MakeRoutedMemberRef(child.home_frame, port_route, span),
         span);
   };
-  const auto cell_endpoint = [&]() -> hir::PortEndpoint {
-    return hir::PortCellEndpoint{.cell = frame.Exprs().Add(port_part())};
-  };
+  const auto part_cell = [&] { return frame.Exprs().Add(port_part()); };
+
+  if (expr == nullptr) {
+    // Unconnected: an explicit empty connection (`.port()`) or an omitted port
+    // with no default. Only an input receives anything in its place.
+    if (data.direction != support::PortDirection::kInput) return {};
+    frame.current_structural_scope->port_connections.Add(
+        hir::PortConnection{
+            .span = span,
+            .instance = child.step,
+            .kind = UnconnectedInputConnection(pull, port_route, part_cell)});
+    return {};
+  }
 
   const support::PortDirection direction = data.direction;
   hir::PortEndpoint endpoint;
@@ -489,11 +481,7 @@ auto ConnectDataPort(
 
   switch (direction) {
     case support::PortDirection::kInput: {
-      if (bound_input) {
-        endpoint = port_route;
-      } else {
-        endpoint = cell_endpoint();
-      }
+      endpoint = InputPortEndpoint(port_route, part_cell);
       // An omitted input port takes its declared default, which is driven
       // once, with no sensitivity.
       if (TakesTheDefault(conn, *port)) {
@@ -503,7 +491,7 @@ auto ConnectDataPort(
               "publishes the subroutine evaluating it");
         }
         peer = frame.Exprs().Add(
-            PortDefault(unit_lowerer, child, *declared.default_value));
+            ChildPortDefault(unit_lowerer, child, *declared.default_value));
         break;
       }
       auto peer_or = scope.LowerExpr(*expr, frame);
@@ -518,7 +506,7 @@ auto ConnectDataPort(
       break;
     }
     case support::PortDirection::kOutput: {
-      endpoint = cell_endpoint();
+      endpoint = hir::PortCellEndpoint{.cell = part_cell()};
       // The connection observes the child's whole internal signal on any
       // change, and writes the parent-side target.
       const slang::ast::Expression* target = ArgLValue(*expr);

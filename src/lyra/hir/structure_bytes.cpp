@@ -584,6 +584,7 @@ class Writer {
                   Number(id.value);
                 });
               });
+              Kind(element.unconnected_drive);
               List(element.handed, [&](TypeId type) { Type(type); });
               Scope(element.instance_class);
             },

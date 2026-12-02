@@ -3,6 +3,7 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <variant>
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/continuous_assign.hpp"
@@ -12,6 +13,7 @@
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/callable_code.hpp"
+#include "lyra/mir/expr_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -49,12 +51,20 @@ struct DriveDelay {
   support::BuiltinFn propagation_delay;
 };
 
+// A value a drive gives that no expression of the scope wrote, built in the
+// body that gives it.
+using BuiltDriveValue = std::function<mir::ExprId(const WalkFrame&)>;
+
+// What a drive gives each time it runs: an expression the scope wrote, or a
+// value built where it is given.
+using DriveSource = std::variant<const hir::Expr*, BuiltDriveValue>;
+
 // The same lowering over a destination its caller names, for a drive whose
 // target the source did not write as an expression of this scope.
 auto LowerContinuousDrive(
     const StructuralScopeLowerer& lowerer, const WalkFrame& ctor_frame,
     const WalkFrame& resolve_frame, const WalkFrame& init_frame,
-    const DriveDestination& destination, const hir::Expr& source,
+    const DriveDestination& destination, const DriveSource& source,
     support::StrengthLevel drive_strength,
     const std::optional<DriveDelay>& delay,
     std::span<const hir::SensitivityEntry> sensitivity)

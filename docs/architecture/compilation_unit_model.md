@@ -130,7 +130,10 @@ signature and from nothing else.
     part per name, each with its own direction and type. An input port's default (LRM 23.2.2.4) and
     a name a view offers only for reading (LRM 25.5.4) are expressions of the declaring unit, so
     each crosses as a published subroutine the declaring unit evaluates it in, beside the members it
-    reads where a wait has to watch them.
+    reads where a wait has to watch them. Whether an input an instance leaves unconnected is pulled,
+    and to which value, is the directive the declaring definition was written under (LRM 22.9), so
+    it crosses beside the ports, and the instantiating side, which alone knows the input is left
+    unconnected, writes the pull as that connection's source.
 15. A view (LRM 25.5) publishes only the names it defines for itself. An identifier it did not
     rename is the interface item, resolved against the published members as on an unrestricted port,
     so nothing about the view crosses for it. A name it renamed and admits a write to designates

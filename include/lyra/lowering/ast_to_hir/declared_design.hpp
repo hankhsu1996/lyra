@@ -10,6 +10,7 @@
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/sink.hpp"
+#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/lowering.hpp"
 #include "lyra/hir/unit_definition.hpp"
 #include "lyra/hir/unit_signatures.hpp"
@@ -64,6 +65,10 @@ struct TopLevelUnit {
   std::string unit_name;
   // The lowering it is built from, by that lowering's name.
   std::string lowering;
+  // Where its design element is declared. Nothing instantiates a top, so no
+  // text writes the connections of its ports, and what is reported of one is
+  // reported here.
+  diag::SourceSpan span;
 };
 
 // The design once every unit has declared itself and before any unit's bodies
@@ -100,7 +105,9 @@ class DeclaredDesign {
   // are connected to nothing. Two kinds of port may not be left unconnected --
   // an interface port (LRM 23.3.3.4) and a `ref` port (LRM 23.3.3.2) -- so a
   // module declaring either is a design element and not a design, and is
-  // reported.
+  // reported. So is one whose definition pulls its unconnected inputs (LRM
+  // 22.9) where an input has a position that is no bit, which the pull gives
+  // no value.
   //
   // Each elaborated body the front end did not share is lowered once, for the
   // instance it was elaborated for; an instance the front end left pointing at

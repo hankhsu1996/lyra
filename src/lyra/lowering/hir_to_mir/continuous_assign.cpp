@@ -317,13 +317,13 @@ auto LowerContinuousAssign(
       [&](const WalkFrame& frame) {
         return LowerLvalue(lowerer, hir_lhs, frame);
       },
-      hir_rhs, src.strength, delay, src.sensitivity_list);
+      &hir_rhs, src.strength, delay, src.sensitivity_list);
 }
 
 auto LowerContinuousDrive(
     const StructuralScopeLowerer& lowerer, const WalkFrame& ctor_frame,
     const WalkFrame& resolve_frame, const WalkFrame& init_frame,
-    const DriveDestination& destination, const hir::Expr& source,
+    const DriveDestination& destination, const DriveSource& source,
     support::StrengthLevel drive_strength,
     const std::optional<DriveDelay>& delay,
     std::span<const hir::SensitivityEntry> sensitivity)
@@ -419,17 +419,19 @@ auto LowerContinuousDrive(
     // does a program's own, which runs once the design has settled while what
     // it reads may be written there (LRM 24.3.1); in neither does the source
     // show what the drive gives, so no net shows its source in its place.
+    // A value no expression wrote is no object's, so nothing shows it.
     const auto* whole = std::get_if<AccessPath>(&named->form);
+    const auto* const* written = std::get_if<const hir::Expr*>(&source);
     const std::optional<support::BuiltinFn> carried =
         delay.has_value() || hir::IsProgram(lowerer.Owner().Hir().definition) ||
                 whole == nullptr || !whole->descent.empty() ||
-                !drivers.front().has_value()
+                !drivers.front().has_value() || written == nullptr
             ? std::nullopt
             : CarriedObjectEntry(
-                  lowerer.Owner(), lowerer.HirScope(), source,
+                  lowerer.Owner(), lowerer.HirScope(), **written,
                   named->source_type);
     if (carried.has_value()) {
-      auto object = lowerer.LowerAccessPath(source, resolve_frame);
+      auto object = lowerer.LowerAccessPath(**written, resolve_frame);
       if (!object) return std::unexpected(std::move(object.error()));
       const mir::ExprId place = OwnerPlace(*object);
       const mir::TypeId pointer_type = unit.types.Intern(
@@ -491,10 +493,18 @@ auto LowerContinuousDrive(
   // The right-hand side, read where `frame` stands.
   const auto evaluate =
       [&](const WalkFrame& frame) -> diag::Result<mir::ExprId> {
-    auto value = lowerer.LowerExpr(source, frame);
-    if (!value) return std::unexpected(std::move(value.error()));
     mir::Builder block = frame.Builder();
-    return block.AsValue(unit.types, block.Add(*std::move(value)));
+    return std::visit(
+        Overloaded{
+            [&](const hir::Expr* expr) -> diag::Result<mir::ExprId> {
+              auto value = lowerer.LowerExpr(*expr, frame);
+              if (!value) return std::unexpected(std::move(value.error()));
+              return block.AsValue(unit.types, block.Add(*std::move(value)));
+            },
+            [&](const BuiltDriveValue& built) -> diag::Result<mir::ExprId> {
+              return block.AsValue(unit.types, built(frame));
+            }},
+        source);
   };
 
   // A variable shows, once nothing overrides it, what its continuous driver

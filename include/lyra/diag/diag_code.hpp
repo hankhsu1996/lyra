@@ -46,6 +46,11 @@ enum class DiagCode : std::uint32_t {
   // a net of another type, whose bits the standard overlays only as a packed
   // union's members, which no unpacked aggregate can be (LRM 10.11).
   kErrorAliasAcrossTypes,
+  // The front end accepted an input left unconnected under `unconnected_drive
+  // whose type has a position that is no bit, where the pull places a logic
+  // value on each bit and the standard gives the rest no value (LRM 22.9,
+  // 28.10).
+  kErrorPullOfAValueWithoutBits,
   // A name reaches what an assertion declares that the build leaves out of the
   // design, so the design reads something that exists only while it is
   // checked, which leaving assertions out promised it does not.

@@ -37,7 +37,9 @@ topology assembled as the design is built, never a list the net's unit gathers.
 - The rule that each driver is an independent contribution with its own identity and provenance. A
   driver updates only its own contribution; what the net shows follows from the contributions and is
   never a second thing a driver writes. The driver is a capability handle its source owns -- for a
-  port connection, the parent instance's connection state -- and the contribution is the net's.
+  port connection, the parent instance's connection state, which for an input it leaves unconnected
+  under a pull holds the pull source, every bit at `pull` strength (LRM 22.9, 28.10) -- and the
+  contribution is the net's.
 - The rule that a contribution holds only the positions its driver drives. Each position resolves on
   its own (LRM 6.6.7), so a driver of part of a net takes no part in the resolution of any other
   position, and a change of it reaches only the resolutions of the positions it drives.

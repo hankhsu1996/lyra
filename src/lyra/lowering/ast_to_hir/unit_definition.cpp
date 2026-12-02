@@ -56,19 +56,6 @@ auto DefaultNetTypeOf(const slang::ast::NetType& net)
       "admit");
 }
 
-auto UnconnectedDriveOf(slang::ast::UnconnectedDrive drive)
-    -> support::UnconnectedDrive {
-  switch (drive) {
-    case slang::ast::UnconnectedDrive::None:
-      return support::UnconnectedDrive::kNone;
-    case slang::ast::UnconnectedDrive::Pull0:
-      return support::UnconnectedDrive::kPull0;
-    case slang::ast::UnconnectedDrive::Pull1:
-      return support::UnconnectedDrive::kPull1;
-  }
-  throw InternalError("UnconnectedDriveOf: an unconnected drive of no kind");
-}
-
 // A compilation unit read from a text of Lyra's is the tool's, whatever it
 // defines in the design's name: the classes of the built-in package `std` (LRM
 // 26.7) are Lyra's definitions of what the front end declares. Anything else
@@ -102,6 +89,19 @@ auto FormOf(const slang::ast::Symbol& home) -> hir::DefinitionForm {
 }
 
 }  // namespace
+
+auto UnconnectedDriveOf(slang::ast::UnconnectedDrive drive)
+    -> support::UnconnectedDrive {
+  switch (drive) {
+    case slang::ast::UnconnectedDrive::None:
+      return support::UnconnectedDrive::kNone;
+    case slang::ast::UnconnectedDrive::Pull0:
+      return support::UnconnectedDrive::kPull0;
+    case slang::ast::UnconnectedDrive::Pull1:
+      return support::UnconnectedDrive::kPull1;
+  }
+  throw InternalError("UnconnectedDriveOf: an unconnected drive of no kind");
+}
 
 auto DesignElementKindOf(slang::ast::DefinitionKind kind)
     -> hir::DesignElementKind {

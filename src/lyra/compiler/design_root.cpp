@@ -4,14 +4,15 @@
 #include <expected>
 #include <functional>
 #include <map>
-#include <optional>
 #include <span>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "lyra/compiler/unit_pipeline.hpp"
+#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/compilation_unit.hpp"
+#include "lyra/hir/expr_builders.hpp"
 #include "lyra/hir/lowering.hpp"
 #include "lyra/hir/lowering_ref.hpp"
 #include "lyra/hir/published_member.hpp"
@@ -25,28 +26,47 @@
 #include "lyra/hir/unit_definition.hpp"
 #include "lyra/hir/unit_signature.hpp"
 #include "lyra/hir/unit_signatures.hpp"
+#include "lyra/hir/value_ref.hpp"
+#include "lyra/lowering/ast_to_hir/published_projection.hpp"
+#include "lyra/lowering/ast_to_hir/unconnected_input.hpp"
 #include "lyra/lowering/hir_to_mir/design_instantiations.hpp"
 #include "lyra/lowering/hir_to_mir/design_namespaces.hpp"
 #include "lyra/lowering/hir_to_mir/design_root_inputs.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir_transform/transform.hpp"
+#include "lyra/support/port_direction.hpp"
 #include "lyra/support/scope_kind.hpp"
 
 namespace lyra::compiler {
 
 namespace {
 
-// Nothing instantiates a top, so every input of one is left unconnected and
-// holds its data type's default initial value (LRM 23.3.3.2). An input whose
-// member owns no cell is given that the way any instantiating scope gives it:
-// by a connection that names no source.
-void LeaveInputsUnconnected(
-    hir::CompilationUnit& root, const hir::UnitSignature& signature,
-    hir::ScopeClassId scope_class, hir::InstanceMemberId instance) {
+// A top is instantiated once, implicitly, with no connection list (LRM
+// 23.3.1), so it omits every input: one with a default takes it (LRM
+// 23.2.2.4), and any other is left unconnected and receives what any
+// instance's unconnected input does under the pull its definition gives it
+// (LRM 22.9). No text writes those connections, so they stand at `span`, where
+// the top's design element is declared.
+void OmitEveryInput(
+    hir::CompilationUnit& root, const hir::PublishedDesignElement& element,
+    hir::TypeImporter& importer, hir::ScopeClassId scope_class,
+    hir::InstanceMemberId instance, diag::SourceSpan span) {
   const hir::ScopeClassSignature& imported =
       root.scope_classes.Get(scope_class);
-  for (const hir::PortDecl& port : hir::DesignElementOf(signature).ports) {
+  const hir::OwnedChildStep step{.names = instance, .selects = {}};
+  const auto onto_top = [&] {
+    return hir::RoutedObjectRef{
+        .id = root.root_scope.routes.objects.Add(
+            hir::ObjectRoute{
+                .base = hir::InUnitBase{.hops = {}},
+                .steps = {hir::AsPathStep(step)},
+                .leaf = hir::ScopeLeaf{
+                    .type = root.types.Intern(
+                        hir::Type{hir::UnitObjectType{
+                            .scope_class = scope_class}})}})};
+  };
+  for (const hir::PortDecl& port : element.ports) {
     for (const hir::PortPart& part : port.parts) {
       const auto* data = std::get_if<hir::DataPortPart>(&part);
       if (data == nullptr ||
@@ -56,33 +76,43 @@ void LeaveInputsUnconnected(
       const auto* projection =
           std::get_if<hir::MemberProjection>(&data->target);
       if (projection == nullptr) continue;
-      const hir::PublishedMember& member =
-          imported.members.Get(projection->member);
-      const auto* reference =
-          std::get_if<hir::ReferenceStorage>(&member.storage);
-      if (reference == nullptr ||
-          reference->binding != hir::ReferenceBinding::kInput) {
-        continue;
-      }
-      const hir::OwnedChildStep step{.names = instance, .selects = {}};
+      const hir::MemberProjection reached =
+          hir::ImportProjection(importer, *projection);
+      const hir::PublishedMember& member = imported.members.Get(reached.member);
+      const hir::ValueRoute route{
+          .base = hir::InUnitBase{.hops = {}},
+          .steps = {hir::AsPathStep(step)},
+          .leaf = hir::PublishedMemberLeaf{
+              .scope_class = scope_class,
+              .member = reached.member,
+              .storage = member.storage,
+              .type = member.type}};
+      const auto part_cell = [&] {
+        const hir::RoutedValueRefId cell =
+            root.root_scope.routes.values.Add(route);
+        return root.root_scope.exprs.Add(
+            lowering::ast_to_hir::ProjectPublishedPath(
+                root.root_scope.exprs, root.builtins.int_type, reached.path,
+                hir::MakeRefExpr(
+                    hir::RoutedValueRef{.id = cell}, member.type, span),
+                span));
+      };
+      hir::DataPortConnection connection =
+          port.default_value.has_value()
+              ? hir::DataPortConnection{
+                    .direction = support::PortDirection::kInput,
+                    .endpoint = lowering::ast_to_hir::InputPortEndpoint(
+                        route, part_cell),
+                    .peer = root.root_scope.exprs.Add(
+                        lowering::ast_to_hir::PortDefault(
+                            imported, scope_class, *port.default_value,
+                            onto_top(), span)),
+                    .sensitivity = {}}
+              : lowering::ast_to_hir::UnconnectedInputConnection(
+                    element.unconnected_drive, route, part_cell);
       root.root_scope.port_connections.Add(
           hir::PortConnection{
-              .span = {},
-              .instance = step,
-              .kind = hir::DataPortConnection{
-                  .direction = support::PortDirection::kInput,
-                  .endpoint =
-                      hir::ValueRoute{
-                          .base = hir::InUnitBase{.hops = {}},
-                          .steps = {hir::AsPathStep(step)},
-                          .leaf =
-                              hir::PublishedMemberLeaf{
-                                  .scope_class = scope_class,
-                                  .member = projection->member,
-                                  .storage = member.storage,
-                                  .type = member.type}},
-                  .peer = std::nullopt,
-                  .sensitivity = {}}});
+              .span = span, .instance = step, .kind = std::move(connection)});
     }
   }
 }
@@ -164,7 +194,7 @@ auto BuildDesignRootHir(
                       .taken = {0}});
     lowered.construction.instances.push_back(
         {hir::LoweringRef{.unit = top.unit_name, .lowering = top.lowering}});
-    LeaveInputsUnconnected(root, signature, scope_class, instance);
+    OmitEveryInput(root, element, importer, scope_class, instance, top.span);
     const std::array kind{hir::UnitObjectType{.scope_class = scope_class}};
     published.members.Add(
         hir::PublishedMember{

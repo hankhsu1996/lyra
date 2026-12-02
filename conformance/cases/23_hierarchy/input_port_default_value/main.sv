@@ -1,3 +1,5 @@
+// @top: Top DefaultedTop
+//
 // A module declaration may give a default value for a singular input port, and
 // an instantiation that omits that port gets the default inserted (LRM
 // 23.2.2.4). An explicit connection expression is used in place of the
@@ -10,7 +12,9 @@
 // A default is evaluated in the scope of the module that declares it, so it
 // reads that instance's own parameters, and it takes the port's type as any
 // value assigned to the port does. The module's own names stay its own, whatever
-// they are spelled as.
+// they are spelled as. A top-level module is instantiated once, implicitly,
+// with no connection list (LRM 23.3.1), so it omits every input, and each with
+// a default takes it.
 module Child (
     input var int din = 171, input var int ein, input var int cin, output int dout);
   assign dout = din + ein + cin;
@@ -28,6 +32,10 @@ module Scaled #(parameter int K = 0) (
 
   assign got_scaled = scaled + port_default_scaled();
   assign got_narrow = narrow;
+endmodule
+
+module DefaultedTop #(parameter int K = 2) (
+    input var int d = K * 7, input wire w = 1'b0, input var int e);
 endmodule
 
 module Top;
@@ -62,6 +70,9 @@ module Top;
       if (narrow[i] !== (100 * i) % 256)
         $fatal(1, "g[%0d] defaulted narrow to %0d", i, narrow[i]);
     end
+    if (DefaultedTop.d !== 14 || DefaultedTop.w !== 1'b0 || DefaultedTop.e !== 0)
+      $fatal(1, "a top's omitted inputs read %0d %b %0d, expected 14 0 0", DefaultedTop.d,
+             DefaultedTop.w, DefaultedTop.e);
     $display("All checks passed");
   end
 endmodule
