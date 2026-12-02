@@ -1,0 +1,8 @@
+{
+  "url": "https://github.com/accellera-official/uvm-core/archive/refs/tags/2020.3.1.tar.gz",
+  "integrity": "sha256-9VvbwCzFANSi9BsxutEnZTKJ6yBz+AbOFW+4JmKzYrg=",
+  "strip_prefix": "uvm-core-2020.3.1",
+  "patch_strip": 1,
+  "patches": ["patches/hdl_access_through_vpi.patch"],
+  "files": ["src/**", "LICENSE.txt", "NOTICE.txt"]
+}

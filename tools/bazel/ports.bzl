@@ -1,13 +1,81 @@
 """Prepare the ports of supported third-party libraries that Lyra ships.
 
-A port is an upstream release as Lyra prepares it: the release fetched and
-patched by `MODULE.bazel`, and the library manifest Lyra adds. Its identity is
-the directory holding its `BUILD.bazel`, `ports/<name>/<version>/<port_version>`,
-so a port version's recipe sits apart from every other's and editing one cannot
-reach another. A published port version is never changed: the digest its
-content was published with is stated beside it, and content with another
-digest fails the test that reads every shipped port back.
+A port is an upstream release as Lyra prepares it: the release, fetched and
+patched as its recipe says, and the library manifest Lyra adds. Its identity is
+the directory holding its recipe, `ports/<name>/<version>/<port_version>`, so a
+port version's recipe sits apart from every other's and editing one cannot
+reach another. The recipe is the directory's own files: `source.json` says
+where the release is fetched from, its integrity, the directory it unpacks
+into and the patches applied, in the fields a version's `source.json` has in
+the Bazel Central Registry, and adds the files the port ships; `lyra.toml` is
+the manifest; and `BUILD.bazel` states the port's published digest. The `ports`
+extension finds every recipe by that layout and the store takes every port it
+found, so adding a port version is adding its directory. A published port
+version is never changed: content with another digest than the one stated
+fails the test that reads every shipped port back.
 """
+
+load("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+def _ports_impl(module_ctx):
+    root = module_ctx.path(Label("//:MODULE.bazel")).dirname.get_child("ports")
+    hub = {}
+    for name in [entry for entry in root.readdir() if entry.is_dir]:
+        for version in [entry for entry in name.readdir() if entry.is_dir]:
+            for port_version in [entry for entry in version.readdir() if entry.is_dir]:
+                recipe = port_version.get_child("source.json")
+                if not recipe.exists:
+                    fail("%s states no source.json" % port_version)
+                source = json.decode(module_ctx.read(recipe))
+                place = "%s/%s/%s" % (name.basename, version.basename, port_version.basename)
+                fetched = "port_" + place.replace("/", "_")
+                if fetched in hub.values():
+                    fail("two ports fetch into %s; tell their places apart" % fetched)
+                http_archive(
+                    name = fetched,
+                    urls = [source["url"]],
+                    integrity = source["integrity"],
+                    strip_prefix = source["strip_prefix"],
+                    patch_strip = source["patch_strip"],
+                    patches = [Label("//ports/%s:%s" % (place, patch)) for patch in source["patches"]],
+                    build_file_content = """
+filegroup(
+    name = "library",
+    srcs = glob({files}),
+    visibility = ["//visibility:public"],
+)
+""".format(files = json.encode(source["files"])),
+                )
+                hub[place] = fetched
+    _port_hub(name = "lyra_ports", trees = hub)
+
+    # Every input is a file of this repository, which the lockfile already
+    # records, so the repositories made from them need no entry of their own.
+    return module_ctx.extension_metadata(reproducible = True)
+
+def _port_hub_impl(repository_ctx):
+    places = sorted(repository_ctx.attr.trees.keys())
+    repository_ctx.file("BUILD.bazel", "".join([
+        'alias(\n    name = "%s",\n    actual = "@%s//:library",\n    visibility = ["//visibility:public"],\n)\n' % (place, repository_ctx.attr.trees[place])
+        for place in places
+    ]))
+    repository_ctx.file("ports.bzl", "PORTS = %s\n" % json.encode([
+        "//ports/%s:port" % place
+        for place in places
+    ]))
+
+_port_hub = repository_rule(
+    implementation = _port_hub_impl,
+    doc = """Names each port's fetched tree by its recipe's place,
+`<name>/<version>/<port_version>`, and lists every port as `PORTS` in
+`ports.bzl`.""",
+    attrs = {"trees": attr.string_dict(doc = "Each recipe's place, to the repository fetching it.")},
+)
+
+ports = module_extension(
+    implementation = _ports_impl,
+    doc = "Fetches every port under `ports/` as its `source.json` says.",
+)
 
 PortInfo = provider(
     doc = "A port's identity, its prepared tree's files and its published digest.",
@@ -39,7 +107,7 @@ def _port_impl(ctx):
         digest = ctx.attr.digest,
     )]
 
-port = rule(
+_port = rule(
     implementation = _port_impl,
     doc = "A port of the release `tree` holds, compiled as `manifest` says.",
     attrs = {
@@ -58,6 +126,24 @@ port = rule(
         ),
     },
 )
+
+def port(name, digest):
+    """States the port whose recipe is this package, published as `digest`.
+
+    Its manifest is the package's `lyra.toml`, and its tree the one the `ports`
+    extension fetched for the package's place.
+
+    Args:
+      name: The port's target, `port`, which the store names.
+      digest: The digest the prepared content was published with.
+    """
+    _port(
+        name = name,
+        digest = digest,
+        manifest = "lyra.toml",
+        tree = "@lyra_ports//:" + native.package_name().removeprefix("ports/"),
+        visibility = ["//:__pkg__"],
+    )
 
 def _quoted(text):
     return '"%s"' % text.replace("\\", "\\\\").replace('"', '\\"')

@@ -6,7 +6,7 @@
 
 load("@rules_cc//cc:defs.bzl", "cc_library")
 
-# The license, which a program carrying the library carries beside it.
+# The license, which an artifact holding the library carries.
 exports_files(["LICENSE"])
 
 cc_library(

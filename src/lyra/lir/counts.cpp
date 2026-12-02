@@ -6,13 +6,13 @@
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/function.hpp"
 #include "lyra/lir/type.hpp"
+#include "lyra/statistics/statistics.hpp"
 #include "lyra/support/builtin_fn.hpp"
-#include "lyra/support/statistics.hpp"
 #include "lyra/support/value_operation.hpp"
 
 namespace lyra::lir {
 
-auto CountsOf(const CompilationUnit& unit) -> std::vector<support::Count> {
+auto CountsOf(const CompilationUnit& unit) -> std::vector<statistics::Count> {
   // Every member of the unit is taken apart by name, so a member added to it
   // does not compile here until it is said what kind of thing it is, or that
   // it is none.

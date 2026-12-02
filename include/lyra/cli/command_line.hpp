@@ -16,6 +16,7 @@
 #include "lyra/cli/object_code_switches.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/driver/dpi_boundary.hpp"
+#include "lyra/driver/notices.hpp"
 #include "lyra/driver/pch.hpp"
 #include "lyra/driver/project_layout.hpp"
 #include "lyra/driver/runtime_export.hpp"
@@ -85,6 +86,10 @@ struct ParsedArgs {
   // last. Each is a source compiled for the program, with what its source set
   // states for compiling it, or compiled code linked into it.
   std::vector<driver::DpiLinkRequest> dpi_link_inputs;
+  // Each library of the build that names files its notices are in, a library
+  // before what depends on it, which a program built from them carries after
+  // the runtime's.
+  std::vector<driver::LibraryNotices> library_notices;
   // Which optional rewrites of MIR run, and whether the unit is checked after
   // each, where a compiler developer asked.
   mir_transform::PassOptions mir_passes;

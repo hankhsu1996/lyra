@@ -1,5 +1,6 @@
 #pragma once
 
+#include <string_view>
 #include <vector>
 
 #include "lyra/backend/cpp/artifact.hpp"
@@ -34,9 +35,11 @@ auto EmitCppUnit(
     const mir::CompilationUnit& unit, const TypeOperationBodies& bodies,
     diag::DiagnosticSink& refusals) -> CppUnitArtifacts;
 
-// `main.cpp`, which makes the design root and runs it. It needs no other unit:
-// a symbol only C code calls (LRM 35.7) is defined by the unit declaring it,
-// which the program already links.
-auto EmitCppHostMain(const mir::CompilationUnit& root) -> CppArtifact;
+// `main.cpp`, which makes the design root and runs it, handing the runtime the
+// `notices` of what the program holds. It needs no other unit: a symbol only C
+// code calls (LRM 35.7) is defined by the unit declaring it, which the program
+// already links.
+auto EmitCppHostMain(const mir::CompilationUnit& root, std::string_view notices)
+    -> CppArtifact;
 
 }  // namespace lyra::backend::cpp

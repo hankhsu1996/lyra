@@ -28,6 +28,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <toml.hpp>
 #include <utility>
 #include <vector>
 
@@ -376,7 +377,7 @@ TEST(LyraManifest, RefusesWhatAFileCannotDeclare) {
     std::string_view body;
     std::string_view expected;
   };
-  static constexpr std::array<Refusal, 8> kRefusals = {
+  static constexpr std::array<Refusal, 9> kRefusals = {
       {{.name = "unknown-key.toml",
         .body = "[design]\ntops = [\"a\"]\n",
         .expected = "unknown-key.toml:2:1: error: '[design] tops' is not a "
@@ -393,7 +394,11 @@ TEST(LyraManifest, RefusesWhatAFileCannotDeclare) {
         .expected = "note: pass '--lto' on the command line instead"},
        {.name = "pattern.toml",
         .body = "[library]\nfiles = [\"rtl/*.sv\"]\n",
-        .expected = "is a pattern"},
+        .expected = "note: list the files, and find a cell by name with "
+                    "'searchdir' and 'searchext'"},
+       {.name = "license-pattern.toml",
+        .body = "[library]\nlicense_files = [\"LICENSE*\"]\n",
+        .expected = "note: list each path"},
        {.name = "bad-policy.toml",
         .body = "[compile]\nassertions = \"loud\"\n",
         .expected = "bad-policy.toml:2:14: error: 'loud' given to '[compile] "
@@ -451,15 +456,19 @@ TEST(LyraManifest, RefusesAForeignSourceCompiledTwoWays) {
 }
 
 // A port of the supported library `name` in a store a run is given, its cell
-// `<name>er` printing `greeting`, prepared as Lyra prepares the ports it ships.
+// `<name>er` printing `greeting` and its license file saying whose release it
+// is, prepared as Lyra prepares the ports it ships.
 auto WritePort(
     const std::filesystem::path& store, std::string_view name,
     std::string_view version, std::string_view port_version,
     std::string_view greeting) -> void {
   const std::filesystem::path tree = store / name / version / port_version;
   WriteFile(
-      tree / "lyra.toml",
-      std::format("[library]\nname = \"{}\"\nfiles = [\"g.sv\"]\n", name));
+      tree / "lyra.toml", std::format(
+                              "[library]\nname = \"{}\"\nfiles = [\"g.sv\"]\n"
+                              "license_files = [\"LICENSE\"]\n",
+                              name));
+  WriteFile(tree / "LICENSE", std::format("the {} release's license\n", name));
   WriteFile(
       tree / "g.sv",
       std::format(
@@ -518,6 +527,43 @@ TEST(LyraSupportedLibrary, EveryShippedPortIsTheOnePublished) {
             << verified.error();
         ++checked;
       }
+    }
+  }
+  EXPECT_GT(checked, 0U) << "no port is shipped at " << store->string();
+}
+
+// A port holds a release of someone else's library, so the port of every
+// shipped release a project takes when it has locked none names the files its
+// notices are in, and the release holds each one.
+TEST(LyraSupportedLibrary, TheLatestPortOfEveryShippedReleaseNamesItsNotices) {
+  const auto lyra = ResolveLyra();
+  const auto store = lyra::driver::ResolveShippedPortStore(lyra.string());
+  ASSERT_TRUE(store.has_value()) << store.error().primary.message;
+  std::size_t checked = 0;
+  for (const auto& name : std::filesystem::directory_iterator(*store)) {
+    for (const auto& version : std::filesystem::directory_iterator(name)) {
+      const std::vector<std::int64_t> port_versions =
+          lyra::ports::PortVersionsIn(
+              *store, name.path().filename().string(),
+              version.path().filename().string());
+      ASSERT_FALSE(port_versions.empty()) << version.path().string();
+      const std::filesystem::path tree =
+          version.path() / std::to_string(std::ranges::max(port_versions));
+      const toml::parse_result manifest =
+          toml::parse_file((tree / "lyra.toml").string());
+      ASSERT_TRUE(manifest) << tree.string();
+      const toml::array* files =
+          manifest.table()["library"]["license_files"].as_array();
+      ASSERT_NE(files, nullptr)
+          << tree.string() << " names no files its notices are in";
+      EXPECT_FALSE(files->empty()) << tree.string();
+      for (const toml::node& file : *files) {
+        const std::optional<std::string> relative = file.value<std::string>();
+        ASSERT_TRUE(relative.has_value()) << tree.string();
+        EXPECT_TRUE(std::filesystem::is_regular_file(tree / *relative))
+            << tree.string() << " holds no " << *relative;
+      }
+      ++checked;
     }
   }
   EXPECT_GT(checked, 0U) << "no port is shipped at " << store->string();
@@ -795,8 +841,82 @@ TEST(LyraSupportedLibrary, UvmIsTakenFromThePortLyraShips) {
     EXPECT_NE(
         lock.find(std::format("version = \"{}\"", version)), std::string::npos)
         << lock;
-    EXPECT_NE(lock.find("port_version = 1"), std::string::npos) << lock;
+    EXPECT_NE(lock.find("port_version = 2"), std::string::npos) << lock;
   }
+}
+
+// What an artifact Lyra writes holds of others' work is what it carries the
+// notices of. The runtime's text names each work its builds hold -- Lyra's
+// own, the standard's attributions, and what the toolchain puts in, its C++
+// and C libraries and the kernel's headers, among them -- and nothing only the
+// compiler holds. A project `emit cpp`
+// writes carries it, then its design's libraries', beside itself as `NOTICES`,
+// the text its program prints, and a program checked for its memory carries
+// the same, since the sanitizer's runtime is one of the runtime's builds. A
+// supported library's port names its release's files as a library of the
+// project does, and a library naming a file it does not hold is reported.
+TEST(LyraNotices, AnArtifactCarriesTheNoticesOfWhatItHolds) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  const auto runtime = lyra::driver::ResolveRuntimeLocation(
+      lyra.string(), lyra::driver::RuntimeStatistics::kNotKept);
+  ASSERT_TRUE(runtime.has_value()) << runtime.error().primary.message;
+  const std::string runtime_notices = ReadWholeFile(runtime->notices);
+  for (const std::string_view held :
+       {"Lyra (MIT)", "Boost (BSL-1.0)", "CaDiCaL (MIT)", "CUDD (BSD-3-Clause)",
+        "The Regents of the Univ. of California",
+        "libfst (MIT AND BSD-2-Clause)", "zlib (Zlib)",
+        "The LLVM Compiler Infrastructure",
+        "GCC runtime libraries (GPL-3.0-or-later WITH GCC-exception-3.1)",
+        "The GNU C Library (LGPL-2.1-or-later)",
+        "Linux kernel headers (GPL-2.0-only WITH Linux-syscall-note)",
+        "IEEE Std 1800-2023 C interface headers (NOASSERTION)",
+        "the C source code of Annex N.2"}) {
+    EXPECT_NE(runtime_notices.find(held), std::string::npos)
+        << "the runtime's notices name no '" << held << "'";
+  }
+  EXPECT_EQ(runtime_notices.find("JSON for Modern C++"), std::string::npos)
+      << "the runtime holds what only the compiler holds";
+
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  lyra::test::WriteNotedProject(*tmp_or);
+  const std::string program_notices = std::format(
+      "{}\n{}\n{}", runtime_notices, lyra::test::kNotedLibraryNotices,
+      lyra::test::kTopLibraryNotices);
+
+  const auto emitted = RunLyraFrom(lyra, *tmp_or / "top", "emit cpp -o out");
+  ASSERT_THAT(emitted, ExitedWithCode(0)) << emitted.stderr_text;
+  EXPECT_EQ(
+      ReadWholeFile(*tmp_or / "top" / "out" / "NOTICES"), program_notices);
+
+  const auto checked = RunLyraFrom(
+      lyra, *tmp_or / "top",
+      "run --backend llvm --sanitize address -- +lyra+licenses");
+  ASSERT_THAT(checked, ExitedWithCode(0)) << checked.stderr_text;
+  EXPECT_EQ(checked.stdout_text, program_notices);
+
+  const auto store = *tmp_or / "store";
+  WritePort(store, "greet", "1.0", "1", "greet 1.0");
+  WriteGreetedProject(*tmp_or / "greeted", "1.0");
+  const auto greeted = RunLyraFrom(
+      lyra, *tmp_or / "greeted",
+      std::format(
+          "run --backend llvm --ports '{}' -- +lyra+licenses", store.string()));
+  ASSERT_THAT(greeted, ExitedWithCode(0)) << greeted.stderr_text;
+  EXPECT_EQ(
+      greeted.stdout_text,
+      std::format(
+          "{}\ngreet\n\nthe greet release's license\n", runtime_notices));
+
+  std::filesystem::remove(*tmp_or / "noted" / "legal" / "NOTICE");
+  const auto missing = RunLyraFrom(lyra, *tmp_or / "top", "emit cpp -o out");
+  EXPECT_THAT(missing, ExitedWithCode(Ne(0))) << missing.stdout_text;
+  EXPECT_NE(
+      missing.stderr_text.find(
+          "which library 'noted' names among the files its notices are in"),
+      std::string::npos)
+      << missing.stderr_text;
 }
 
 // One build is read under one language version and one default time scale,

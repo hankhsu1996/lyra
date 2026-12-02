@@ -108,6 +108,17 @@ auto ReadWholeFile(const std::filesystem::path& path) -> std::string;
 // a root naming a cell of `base`, which `soc` never declared it uses.
 auto WriteLibraryChain(const std::filesystem::path& root) -> void;
 
+// A project at `root / "top"` whose design instantiates a cell of the library
+// at `root / "noted"`, each library naming files its notices are in: `noted`
+// two, whose text `kNotedLibraryNotices` is, and `top` one, whose text
+// `kTopLibraryNotices` is, each as a program prints it, after the library's
+// name.
+auto WriteNotedProject(const std::filesystem::path& root) -> void;
+inline constexpr std::string_view kNotedLibraryNotices =
+    "noted\n\nthe noted library's license\n\nthe noted library's notice\n";
+inline constexpr std::string_view kTopLibraryNotices =
+    "top\n\nthe design's own license\n";
+
 // A project at `project` whose design names a header, a function of its
 // compilation unit, foreign code, a line directive and a library at `prim`
 // outside its directory, each saying where it was written.

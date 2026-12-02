@@ -1,0 +1,6 @@
+svdpi.h, vpi_user.h, vpi_compatibility.h and sv_vpi_user.h are the source code
+listings of Annexes I, K, L and M of IEEE Std 1800-2023, IEEE Standard for
+SystemVerilog--Unified Hardware Design, Specification, and Verification
+Language, with corrections by the Lyra project.
+
+Copyright (c) 2024 by The Institute of Electrical and Electronics Engineers, Inc.

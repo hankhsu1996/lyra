@@ -25,6 +25,7 @@
 
 #include "conformance/framework/process.hpp"
 #include "conformance/framework/process_matchers.hpp"
+#include "lyra/driver/runtime_export.hpp"
 #include "tests/framework/cli_fixture.hpp"
 #include "tests/framework/conformance_run.hpp"
 
@@ -45,6 +46,7 @@ using lyra::test::ResolveLyra;
 using lyra::test::RunLyraFrom;
 using lyra::test::WriteFile;
 using lyra::test::WriteLibraryChain;
+using lyra::test::WriteNotedProject;
 using lyra::test::WriteProjectNamingItsFiles;
 using lyra::test::WriteTrivialSource;
 using testing::Ne;
@@ -186,6 +188,37 @@ TEST(LyraManifest, ALibraryIsReadAsItDeclaresItselfWhoeverUsesIt) {
   EXPECT_NE(
       reached.stderr_text.find("unknown module 'base_cell'"), std::string::npos)
       << reached.stderr_text;
+}
+
+// A program holds the work of others -- what the runtime it links is made of,
+// and every library its design was built from -- and prints the notice of each
+// when run with `+lyra+licenses`, in place of a run: the runtime's first, as
+// the runtime Lyra ships states them, then each library's, the files its
+// declaration names, a library before what depends on it.
+TEST(LyraNotices, AProgramPrintsTheNoticesOfWhatItHolds) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  const auto runtime = lyra::driver::ResolveRuntimeLocation(
+      lyra.string(), lyra::driver::RuntimeStatistics::kNotKept);
+  ASSERT_TRUE(runtime.has_value()) << runtime.error().primary.message;
+  const std::string runtime_notices = ReadWholeFile(runtime->notices);
+  ASSERT_FALSE(runtime_notices.empty()) << runtime->notices.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  WriteNotedProject(*tmp_or);
+
+  const auto printed = RunLyraFrom(
+      lyra, *tmp_or / "top",
+      std::format("run --backend {} -- +lyra+licenses", backend));
+  ASSERT_THAT(printed, ExitedWithCode(0))
+      << backend << ": " << printed.stderr_text;
+  EXPECT_EQ(
+      printed.stdout_text,
+      std::format(
+          "{}\n{}\n{}", runtime_notices, lyra::test::kNotedLibraryNotices,
+          lyra::test::kTopLibraryNotices))
+      << backend;
 }
 
 // A force on a whole unpacked variable or on part of one is forbidden (LRM

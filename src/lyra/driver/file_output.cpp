@@ -49,6 +49,14 @@ auto AlreadyHolds(const std::filesystem::path& path, std::string_view content)
 
 }  // namespace
 
+auto ReadFile(const std::filesystem::path& path) -> diag::Result<std::string> {
+  auto content = ReadContent(path);
+  if (!content) {
+    return diag::Fail(diag::DiagCode::kHostIoError, std::move(content.error()));
+  }
+  return *std::move(content);
+}
+
 auto WriteFile(const std::filesystem::path& path, std::string_view content)
     -> diag::Result<void> {
   if (AlreadyHolds(path, content)) {
@@ -74,9 +82,9 @@ auto WriteFile(const std::filesystem::path& path, std::string_view content)
 auto CopyFile(
     const std::filesystem::path& from, const std::filesystem::path& to)
     -> diag::Result<void> {
-  auto content = ReadContent(from);
+  auto content = ReadFile(from);
   if (!content) {
-    return diag::Fail(diag::DiagCode::kHostIoError, std::move(content.error()));
+    return std::unexpected(std::move(content.error()));
   }
   return WriteFile(to, *content);
 }

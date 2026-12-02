@@ -227,10 +227,12 @@ auto ReadStrings(
 
 // A path is resolved here rather than where it is used, because the base is the
 // declaring file's directory and nothing downstream knows it. An entry that is
-// already absolute is kept as written.
-auto ReadPaths(
+// already absolute is kept as written. A pattern is refused with `instead`,
+// which says how the key names what a pattern would have.
+auto ReadPathsWithAdvice(
     const ManifestText& file, std::string_view where, const toml::node* node,
-    std::vector<std::string>& out) -> diag::Result<void> {
+    std::vector<std::string>& out, std::string_view instead)
+    -> diag::Result<void> {
   std::vector<std::string> written;
   if (auto read = ReadStrings(file, where, node, written); !read) {
     return std::unexpected(std::move(read.error()));
@@ -248,13 +250,28 @@ auto ReadPaths(
               "'{}' names '{}', which is a pattern; which files it reads, and "
               "in what order, would be whatever the filesystem holds",
               where, entry)
-              .WithNote(
-                  "list the files, and find a cell by name with 'searchdir' "
-                  "and 'searchext'"));
+              .WithNote("{}", instead));
     }
     out.push_back((base / entry).lexically_normal().string());
   }
   return {};
+}
+
+auto ReadPaths(
+    const ManifestText& file, std::string_view where, const toml::node* node,
+    std::vector<std::string>& out) -> diag::Result<void> {
+  return ReadPathsWithAdvice(file, where, node, out, "list each path");
+}
+
+// The source files, where a cell a pattern would have reached is found by name
+// instead.
+auto ReadSourceFiles(
+    const ManifestText& file, std::string_view where, const toml::node* node,
+    std::vector<std::string>& out) -> diag::Result<void> {
+  return ReadPathsWithAdvice(
+      file, where, node, out,
+      "list the files, and find a cell by name with 'searchdir' and "
+      "'searchext'");
 }
 
 auto ReadString(
@@ -319,7 +336,7 @@ struct SourceSetField {
 };
 
 constexpr std::array<SourceSetField, 9> kSourceSetFields = {
-    {{.key = "files", .read = ReadPaths, .member = &SourceSet::files},
+    {{.key = "files", .read = ReadSourceFiles, .member = &SourceSet::files},
      {.key = "incdir", .read = ReadPaths, .member = &SourceSet::incdir},
      {.key = "defines", .read = ReadStrings, .member = &SourceSet::defines},
      {.key = "undefines", .read = ReadStrings, .member = &SourceSet::undefines},
@@ -359,8 +376,8 @@ auto ReadSourceSet(
 auto ReadLibrary(
     const ManifestText& file, const toml::table& table, DeclaredLibrary& out)
     -> diag::Result<void> {
-  static constexpr std::array<std::string_view, 2> kKeys = {
-      "name", "export_incdir"};
+  static constexpr std::array<std::string_view, 3> kKeys = {
+      "name", "export_incdir", "license_files"};
   if (auto ok = ReadSourceSet(file, "library", table, kKeys, out.sources);
       !ok) {
     return std::unexpected(std::move(ok.error()));
@@ -368,6 +385,12 @@ auto ReadLibrary(
   if (auto ok = ReadPaths(
           file, "[library] export_incdir", table.get("export_incdir"),
           out.export_incdir);
+      !ok) {
+    return std::unexpected(std::move(ok.error()));
+  }
+  if (auto ok = ReadPaths(
+          file, "[library] license_files", table.get("license_files"),
+          out.license_files);
       !ok) {
     return std::unexpected(std::move(ok.error()));
   }

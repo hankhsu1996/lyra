@@ -176,6 +176,29 @@ auto WriteFile(const std::filesystem::path& path, std::string_view text)
   std::ofstream(path) << text;
 }
 
+auto WriteNotedProject(const std::filesystem::path& root) -> void {
+  WriteFile(
+      root / "noted" / "lyra.toml",
+      "[library]\nname = \"noted\"\nfiles = [\"noted_cell.sv\"]\n"
+      "license_files = [\"COPYING\", \"legal/NOTICE\"]\n");
+  WriteFile(
+      root / "noted" / "noted_cell.sv", "module noted_cell;\nendmodule\n");
+  WriteFile(root / "noted" / "COPYING", "the noted library's license\n");
+  WriteFile(
+      root / "noted" / "legal" / "NOTICE", "the noted library's notice\n");
+  WriteFile(
+      root / "top" / "lyra.toml",
+      "[library]\nname = \"top\"\nfiles = [\"top.sv\"]\n"
+      "license_files = [\"LICENSE\"]\n"
+      "\n[design]\ntop = [\"Top\"]\n"
+      "\n[dependencies]\nnoted = { path = \"../noted\" }\n");
+  WriteFile(
+      root / "top" / "top.sv",
+      "module Top;\n  noted_cell n ();\n"
+      "  initial $display(\"the design ran\");\nendmodule\n");
+  WriteFile(root / "top" / "LICENSE", "the design's own license\n");
+}
+
 auto WriteLibraryChain(const std::filesystem::path& root) -> void {
   WriteFile(
       root / "base" / "lyra.toml",

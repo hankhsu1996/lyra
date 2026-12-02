@@ -6,6 +6,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <variant>
@@ -149,8 +150,10 @@ class CppProjectSink {
   void Collect(EmittedUnit unit);
 
   // Closes the project: the design root's own files and the program entry,
-  // none of which may be written until every unit has been collected.
-  auto Finish(const mir::CompilationUnit& root) -> diag::Result<void>;
+  // which hands the runtime the program's `notices`. None of them may be
+  // written until every unit has been collected.
+  auto Finish(const mir::CompilationUnit& root, std::string_view notices)
+      -> diag::Result<void>;
 
   // Hands over what emission produced, in the order the units were collected,
   // each translation unit with every file of the project it reaches.
@@ -191,10 +194,11 @@ class CppProjectSink {
 // Completes a self-contained C++ project in `dir` around sources a
 // `CppProjectSink` has already written: the design's DPI-C boundary surface
 // with a copy of each foreign input -- of a source, of every file its compile
-// reads, which `host`'s compiler is asked to list -- a `build.sh` recipe, and
-// a bundled copy of `runtime`. The directory then builds with no external
-// include or link paths, and on a machine that has never seen the original
-// foreign inputs.
+// reads, which `host`'s compiler is asked to list -- a `build.sh` recipe, a
+// bundled copy of `runtime`, and the `notices` of everything the project
+// holds, the text its program prints. The directory then builds with no
+// external include or link paths, and on a machine that has never seen the
+// original foreign inputs.
 //
 // The compiler is baked into the recipe, so the project builds in a shell with
 // nothing configured -- which is what self-contained has to mean. Carried to a
@@ -203,7 +207,8 @@ class CppProjectSink {
 auto AssembleProject(
     const RuntimeLocation& runtime, const EmittedCppSources& sources,
     const std::filesystem::path& dir, const HostBuild& host,
-    std::span<const DpiLinkInput> dpi_inputs) -> diag::Result<void>;
+    std::span<const DpiLinkInput> dpi_inputs, std::string_view notices)
+    -> diag::Result<void>;
 
 // The digest of the prelude's input files as `cxx` reads them at
 // `optimization` and checked for `sanitizer`: every file the compiler lists as

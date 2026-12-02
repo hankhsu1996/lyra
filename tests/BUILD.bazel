@@ -747,6 +747,7 @@ cc_test(
         ":framework",
         "//:driver",
         "//:ports",
+        "//:toml",
         "@googletest//:gtest_main",
         "@nlohmann_json//:json",
     ],
@@ -763,6 +764,7 @@ CLI_PATH_DATA = [
 
 CLI_PATH_DEPS = [
     ":framework",
+    "//:driver",
     "@googletest//:gtest_main",
     "@libfst",
     "@nlohmann_json//:json",

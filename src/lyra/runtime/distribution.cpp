@@ -15,11 +15,13 @@ namespace lyra::runtime {
 
 namespace {
 
-// LRM Annex N gives these functions as C source and reads its `long` as 32 bits
-// wide. What forces that reading is the branch `$random` takes -- Table N.1
-// defines `$random` as `rtl_dist_uniform(seed, LONG_MIN, LONG_MAX)` -- which
-// rescales by 4294967295 and 4294967296 and so answers within 32 signed bits
-// only when the bounds it compares against are the 32-bit ones.
+// The functions here follow, step for step, the reference C code of LRM Annex
+// N.2 (IEEE Std 1800-2023), since the standard defines the algorithm of each
+// distribution function by that code (LRM N.1). That code reads its `long` as
+// 32 bits wide. What forces that reading is the branch `$random` takes -- Table
+// N.1 defines `$random` as `rtl_dist_uniform(seed, LONG_MIN, LONG_MAX)` --
+// which rescales by 4294967295 and 4294967296 and so answers within 32 signed
+// bits only when the bounds it compares against are the 32-bit ones.
 using DistInt = std::int32_t;
 
 constexpr DistInt kDistIntMax = std::numeric_limits<DistInt>::max();

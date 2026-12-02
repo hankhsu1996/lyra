@@ -1,0 +1,11 @@
+load("//tools/bazel:ports.bzl", "port")
+
+# UVM 1.2, port version 2, fetched and patched as `source.json` says: port
+# version 1 with the files its license asks a program and a project to carry
+# named, and each file its patch changes saying so. Published: its content is
+# the digest below, and content that differs from it is a new port version
+# beside this one, never this one changed.
+port(
+    name = "port",
+    digest = "sha256:509c40a7ac34d7456219d601dda45cfa109d32782a4a5d664502254f31b80557",
+)

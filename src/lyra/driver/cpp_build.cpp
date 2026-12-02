@@ -35,9 +35,9 @@
 #include "lyra/driver/subprocess.hpp"
 #include "lyra/profiling/time_trace.hpp"
 #include "lyra/stable_hash/fingerprint.hpp"
+#include "lyra/statistics/statistics.hpp"
 #include "lyra/status/status.hpp"
 #include "lyra/support/runtime_prelude.hpp"
-#include "lyra/support/statistics.hpp"
 
 namespace lyra::driver {
 
@@ -1196,9 +1196,9 @@ auto CppProjectSink::Write(const mir::CompilationUnit& unit) const
   if (auto r = WriteArtifact(artifacts.code); !r) {
     return std::unexpected(std::move(r.error()));
   }
-  support::RecordBody(
-      unit.body_name, {support::Artifact{
-                          .kind = support::ArtifactKind::kCppSource,
+  statistics::RecordBody(
+      unit.body_name, {statistics::Artifact{
+                          .kind = statistics::ArtifactKind::kCppSource,
                           .name = artifacts.code.relpath,
                           .bytes = artifacts.code.content.size(),
                           .made = true}});
@@ -1230,7 +1230,7 @@ auto CppProjectSink::FirstStated(
 }
 
 void CppProjectSink::WriteSharedCode(WrittenUnit& written) {
-  std::vector<support::Artifact> recorded;
+  std::vector<statistics::Artifact> recorded;
   for (const backend::cpp::CppArtifact& code : written.shared_code) {
     if (!FirstStated(written, code)) {
       continue;
@@ -1246,17 +1246,17 @@ void CppProjectSink::WriteSharedCode(WrittenUnit& written) {
             .source_name = {},
             .includes = code.includes});
     recorded.push_back(
-        support::Artifact{
-            .kind = support::ArtifactKind::kCppSource,
+        statistics::Artifact{
+            .kind = statistics::ArtifactKind::kCppSource,
             .name = code.relpath,
             .bytes = code.content.size(),
             .made = true});
   }
-  support::RecordBody(written.body_name, std::move(recorded));
+  statistics::RecordBody(written.body_name, std::move(recorded));
 }
 
 void CppProjectSink::WriteDeclarations(WrittenUnit& written) {
-  std::vector<support::Artifact> recorded;
+  std::vector<statistics::Artifact> recorded;
   for (const backend::cpp::CppArtifact& declaration : written.declarations) {
     if (!FirstStated(written, declaration)) {
       continue;
@@ -1268,13 +1268,13 @@ void CppProjectSink::WriteDeclarations(WrittenUnit& written) {
     includes_of_.emplace(declaration.relpath, declaration.includes);
     written_.push_back(declaration.relpath);
     recorded.push_back(
-        support::Artifact{
-            .kind = support::ArtifactKind::kCppHeader,
+        statistics::Artifact{
+            .kind = statistics::ArtifactKind::kCppHeader,
             .name = declaration.relpath,
             .bytes = declaration.content.size(),
             .made = true});
   }
-  support::RecordBody(written.body_name, std::move(recorded));
+  statistics::RecordBody(written.body_name, std::move(recorded));
 }
 
 void CppProjectSink::Collect(EmittedUnit unit) {
@@ -1300,7 +1300,8 @@ void CppProjectSink::Collect(EmittedUnit unit) {
       unit);
 }
 
-auto CppProjectSink::Finish(const mir::CompilationUnit& root)
+auto CppProjectSink::Finish(
+    const mir::CompilationUnit& root, std::string_view notices)
     -> diag::Result<void> {
   auto written = Write(root);
   if (!written) {
@@ -1311,7 +1312,7 @@ auto CppProjectSink::Finish(const mir::CompilationUnit& root)
     return {};
   }
   const backend::cpp::CppArtifact host_main =
-      backend::cpp::EmitCppHostMain(root);
+      backend::cpp::EmitCppHostMain(root, notices);
   if (auto r = WriteArtifact(host_main); !r) {
     return r;
   }
@@ -1365,8 +1366,12 @@ auto CppProjectSink::WriteArtifact(const backend::cpp::CppArtifact& file) const
 auto AssembleProject(
     const RuntimeLocation& runtime, const EmittedCppSources& sources,
     const std::filesystem::path& dir, const HostBuild& host,
-    std::span<const DpiLinkInput> dpi_inputs) -> diag::Result<void> {
+    std::span<const DpiLinkInput> dpi_inputs, std::string_view notices)
+    -> diag::Result<void> {
   if (auto r = RefuseSonamesNamingAPath(dpi_inputs); !r) {
+    return r;
+  }
+  if (auto r = WriteFile(dir / kNoticesFile, notices); !r) {
     return r;
   }
   auto surface = WriteDpiSurface(runtime, sources.dpi_fragments, dir);

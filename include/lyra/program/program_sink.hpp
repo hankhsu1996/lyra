@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <llvm/Passes/OptimizationLevel.h>
@@ -72,13 +73,15 @@ struct ProgramObjects {
 
 // Collects a design's program from its units in the order they are collected,
 // which is the order the objects are linked in and named by. Finishing adds
-// the design root's object and the entry's.
+// the design root's object and the entry's, which hands the runtime the
+// program's `notices`.
 class ProgramSink {
  public:
   void Collect(BuiltUnit unit);
 
   auto Finish(
-      const mir::CompilationUnit& root, const ObjectBuild& build,
+      const mir::CompilationUnit& root, std::string_view notices,
+      const ObjectBuild& build,
       driver::ActionCache& actions) && -> diag::Result<ProgramObjects>;
 
  private:

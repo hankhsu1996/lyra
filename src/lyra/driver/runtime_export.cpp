@@ -214,11 +214,11 @@ auto ResolveRuntimeLocation(
     }
     standard_headers.push_back(*std::move(found));
   }
-  auto licenses = LocateShipped(
-      runfiles, std::format("_main/{}", kThirdPartyLicensesFile),
-      "the notices of the code the Lyra runtime carries");
-  if (!licenses) {
-    return std::unexpected(std::move(licenses.error()));
+  auto notices = LocateShipped(
+      runfiles, "_main/runtime_notices.txt",
+      "the notices of what the Lyra runtime holds");
+  if (!notices) {
+    return std::unexpected(std::move(notices.error()));
   }
   auto source_list = LocateShipped(
       runfiles, std::format("{}/{}", build.sources, kRuntimeSourceList),
@@ -233,7 +233,7 @@ auto ResolveRuntimeLocation(
       .address_sanitizer = std::move(asan),
       .sources_root = source_list->parent_path(),
       .standard_headers = std::move(standard_headers),
-      .third_party_licenses = *std::move(licenses)};
+      .notices = *std::move(notices)};
 }
 
 auto ResolveShippedPortStore(std::string_view binary_path)
@@ -257,11 +257,6 @@ auto ExportRuntimeTree(
   }
   if (auto r =
           CopyFile(runtime.lib, dest_dir / kRuntimeLibDir / kRuntimeLibFile);
-      !r) {
-    return r;
-  }
-  if (auto r = CopyFile(
-          runtime.third_party_licenses, dest_dir / kThirdPartyLicensesFile);
       !r) {
     return r;
   }

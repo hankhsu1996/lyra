@@ -1,0 +1,286 @@
+# What each component of an artifact Lyra ships is: one entry per work, naming
+# the components it covers by their canonical repository names (or a package
+# of this repository), its license, and the files its notices are in. A notice
+# a work keeps only in a source file's comment is transcribed here, beside this
+# file, word for word, and so is a license file its repository does not export,
+# copied at the version `MODULE.bazel` pins. `tools/bazel/notices.bzl` says how
+# an artifact's notices are gathered from these, and a component no entry covers
+# fails the build.
+
+load("//tools/bazel:notices.bzl", "descriptions", "license", "no_code")
+
+descriptions(
+    name = "licenses",
+    entries = [
+        ":bazel_runfiles",
+        ":boost",
+        ":build_configuration",
+        ":cadical",
+        ":cudd",
+        ":fmt",
+        ":gcc_runtime",
+        ":glibc",
+        ":ieee_1800",
+        ":libfst",
+        ":linux_headers",
+        ":llvm",
+        ":lyra",
+        ":nlohmann_json",
+        ":slang",
+        ":tomlplusplus",
+        ":zlib",
+        ":zstd",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+license(
+    name = "lyra",
+    package_name = "Lyra",
+    covers = ["//"],
+    license_kind = "MIT",
+    package_url = "https://github.com/hankhsu1996/lyra",
+    # The runtime's distribution functions follow the standard's reference C
+    # code (LRM Annex N), which is the standard's to attribute.
+    texts = [
+        "//:LICENSE",
+        "ieee_1800/annex_n.txt",
+    ],
+)
+
+# The standard's C interface headers, which the runtime is compiled against and
+# every program's foreign code includes. On what terms the standard's listings
+# may be passed on is not established, so no license is asserted.
+license(
+    name = "ieee_1800",
+    package_name = "IEEE Std 1800-2023 C interface headers",
+    covers = ["//third_party/systemverilog"],
+    license_kind = "NOASSERTION",
+    texts = ["ieee_1800/NOTICE.txt"],
+)
+
+license(
+    name = "boost",
+    package_name = "Boost",
+    covers = [
+        "@boost.assert+",
+        "@boost.concept_check+",
+        "@boost.config+",
+        "@boost.container_hash+",
+        "@boost.context+",
+        "@boost.core+",
+        "@boost.describe+",
+        "@boost.integer+",
+        "@boost.mp11+",
+        "@boost.pool+",
+        "@boost.predef+",
+        "@boost.preprocessor+",
+        "@boost.regex+",
+        "@boost.smart_ptr+",
+        "@boost.static_assert+",
+        "@boost.throw_exception+",
+        "@boost.type_traits+",
+        "@boost.unordered+",
+        "@boost.winapi+",
+    ],
+    license_kind = "BSL-1.0",
+    package_url = "https://www.boost.org",
+    # The Boost modules of the registry carry no license file; this is the text
+    # every source file of theirs names.
+    texts = ["boost/LICENSE_1_0.txt"],
+)
+
+license(
+    name = "cadical",
+    package_name = "CaDiCaL",
+    covers = ["@+_repo_rules+cadical"],
+    license_kind = "MIT",
+    package_url = "https://github.com/arminbiere/cadical",
+    texts = ["@cadical//:LICENSE"],
+)
+
+license(
+    name = "cudd",
+    package_name = "CUDD",
+    covers = ["@+_repo_rules+cudd"],
+    license_kind = "BSD-3-Clause",
+    package_url = "https://github.com/cuddorg/cudd",
+    # The University of California's notice is in the header of the files of
+    # `util/` and `st/` CUDD took from Berkeley, as `util/ucbqsort.c` states it.
+    texts = [
+        "@cudd//:LICENSE",
+        "cudd/uc_notice.txt",
+    ],
+)
+
+license(
+    name = "libfst",
+    package_name = "libfst",
+    covers = ["@+_repo_rules+libfst"],
+    license_kind = "MIT AND BSD-2-Clause",
+    package_url = "https://github.com/gtkwave/libfst",
+    texts = ["@libfst//:LICENSE"],
+)
+
+license(
+    name = "zlib",
+    package_name = "zlib",
+    covers = ["@+_repo_rules+zlib"],
+    license_kind = "Zlib",
+    package_url = "https://zlib.net",
+    texts = ["@zlib//:LICENSE"],
+)
+
+license(
+    name = "nlohmann_json",
+    package_name = "JSON for Modern C++",
+    covers = ["@nlohmann_json+"],
+    license_kind = "MIT",
+    package_url = "https://github.com/nlohmann/json",
+    texts = ["nlohmann_json/LICENSE.MIT"],
+)
+
+license(
+    name = "slang",
+    package_name = "slang",
+    covers = ["@slang+"],
+    license_kind = "MIT AND BSL-1.0",
+    package_url = "https://github.com/MikePopoloski/slang",
+    # `REUSE.toml` says which of the files it carries are under which license
+    # and whose they are.
+    texts = [
+        "slang/LICENSE",
+        "boost/LICENSE_1_0.txt",
+        "slang/REUSE.toml",
+    ],
+)
+
+license(
+    name = "fmt",
+    package_name = "{fmt}",
+    covers = ["@fmt+"],
+    license_kind = "MIT",
+    package_url = "https://github.com/fmtlib/fmt",
+    texts = ["@fmt//:LICENSE"],
+)
+
+license(
+    name = "tomlplusplus",
+    package_name = "toml++",
+    covers = ["@tomlplusplus+"],
+    license_kind = "MIT",
+    package_url = "https://github.com/marzer/tomlplusplus",
+    texts = ["tomlplusplus/LICENSE"],
+)
+
+license(
+    name = "llvm",
+    package_name = "The LLVM Compiler Infrastructure",
+    # The release's own tools, the address sanitizer's symbolizer among them,
+    # come prebuilt from the same project.
+    covers = [
+        "@llvm++llvm+llvm-project",
+        "@llvm++llvm_toolchain_minimal+llvm-toolchain-minimal-linux-amd64",
+    ],
+    license_kind = "Apache-2.0 WITH LLVM-exception",
+    package_url = "https://llvm.org",
+    # compiler-rt states its own older terms beside LLVM's, and LLVM's Support
+    # library holds code of other authors under notices of their own, kept in
+    # the headers of its files.
+    texts = [
+        "@llvm-project//llvm:LICENSE.TXT",
+        "llvm/compiler-rt_LICENSE.TXT",
+        "llvm/COPYRIGHT.regex",
+        "llvm/BLAKE3_LICENSE",
+        "llvm/xxhash.txt",
+        "llvm/md5.txt",
+        "llvm/convert_utf.txt",
+        "llvm/unicode_data.txt",
+    ],
+)
+
+license(
+    name = "zstd",
+    package_name = "Zstandard",
+    covers = ["@zstd+"],
+    license_kind = "BSD-3-Clause",
+    package_url = "https://github.com/facebook/zstd",
+    texts = ["zstd/LICENSE"],
+)
+
+# The runfiles library `lyra` finds what it ships beside itself with.
+license(
+    name = "bazel_runfiles",
+    package_name = "Bazel runfiles library",
+    covers = [
+        "@bazel_tools",
+        "@rules_cc+",
+    ],
+    license_kind = "Apache-2.0",
+    package_url = "https://github.com/bazelbuild/rules_cc",
+    texts = ["@rules_cc//:LICENSE"],
+)
+
+# The C++ standard library the toolchain links into what it links, GCC's
+# libstdc++: built from source by the pinned toolchain, or the remote image's
+# own, which `--config=gcc` builds with.
+license(
+    name = "gcc_runtime",
+    package_name = "GCC runtime libraries",
+    covers = [
+        "@llvm++gcc+gcc_13_2_0",
+        "@toolchains_buildbuddy++buildbuddy+buildbuddy_toolchain",
+    ],
+    license_kind = "GPL-3.0-or-later WITH GCC-exception-3.1",
+    package_url = "https://gcc.gnu.org",
+    # The toolchain fetches the libraries' sources alone, without the license
+    # files of the release they come from.
+    texts = [
+        "gcc/COPYING3",
+        "gcc/COPYING.RUNTIME",
+    ],
+)
+
+# The C library every program the toolchain links starts with, and whose
+# headers everything it compiles reads.
+license(
+    name = "glibc",
+    package_name = "The GNU C Library",
+    covers = [
+        "@llvm++glibc+glibc_headers_x86_64-linux-gnu.2.34",
+        "@llvm++glibc+glibc_x86_64-linux-gnu.2.34",
+    ],
+    license_kind = "LGPL-2.1-or-later",
+    package_url = "https://www.gnu.org/software/libc",
+    # `LICENSES` says which parts are under other terms and whose they are.
+    texts = [
+        "glibc/COPYING.LIB",
+        "glibc/LICENSES",
+        "glibc/COPYING",
+    ],
+)
+
+# The kernel's interface headers, which the C library's headers include.
+license(
+    name = "linux_headers",
+    package_name = "Linux kernel headers",
+    covers = ["@llvm++kernel_headers+linux_kernel_headers_x86.5.15.182"],
+    license_kind = "GPL-2.0-only WITH Linux-syscall-note",
+    package_url = "https://www.kernel.org",
+    texts = [
+        "linux/COPYING",
+        "linux/Linux-syscall-note",
+        "linux/GPL-2.0",
+    ],
+)
+
+no_code(
+    name = "build_configuration",
+    covers = [
+        "@llvm+",
+        "@platforms",
+    ],
+    reason = "Build rules, constraint values and toolchain configuration: " +
+             "what they build is another component's code, and they put " +
+             "none of their own into an artifact.",
+)

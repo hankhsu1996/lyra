@@ -4,7 +4,7 @@
 #include <vector>
 
 #include "lyra/mir/compilation_unit.hpp"
-#include "lyra/support/statistics.hpp"
+#include "lyra/statistics/statistics.hpp"
 
 namespace lyra::mir {
 
@@ -16,7 +16,7 @@ namespace lyra::mir {
 // compiler describes by data adds to it as surely as one it compiles code for;
 // the statements tell the two apart.
 [[nodiscard]] auto CountsOf(const CompilationUnit& unit)
-    -> std::vector<support::Count>;
+    -> std::vector<statistics::Count>;
 
 // How deep `unit`'s bodies nest, at the deepest, their blocks and the
 // expressions in them alike. Every consumer walks a body by its nesting and a

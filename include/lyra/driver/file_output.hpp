@@ -1,11 +1,15 @@
 #pragma once
 
 #include <filesystem>
+#include <string>
 #include <string_view>
 
 #include "lyra/diag/diagnostic.hpp"
 
 namespace lyra::driver {
+
+// What `path` holds, byte for byte, or that it cannot be read.
+auto ReadFile(const std::filesystem::path& path) -> diag::Result<std::string>;
 
 // Writes `content` to `path`, creating the parent directories. A file already
 // holding exactly that content is left alone rather than rewritten: a generator

@@ -46,6 +46,10 @@ struct DeclaredLibrary {
   // Include directories of this library that a library depending on it
   // searches too. The ones in `sources` are searched by this library alone.
   std::vector<std::string> export_incdir;
+  // The files the library's notices are in -- its license, the attributions
+  // it asks a copy to keep -- which a program built from it prints and a
+  // project holding it carries.
+  std::vector<std::string> license_files;
 };
 
 // A library of the project's own, declared by the file at `manifest`.

@@ -114,7 +114,8 @@ auto Emit(
   if (!semantic.has_value()) {
     return {};
   }
-  if (auto finished = project.Finish(semantic->root); !finished) {
+  // What the program's notices say is no part of what this asks.
+  if (auto finished = project.Finish(semantic->root, ""); !finished) {
     return {};
   }
   return ReadEveryFileUnder(dir);

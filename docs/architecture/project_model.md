@@ -272,6 +272,7 @@ searchext = [".v"]                                   # material
 dpi       = ["rtl/model.c"]                          # material, the foreign half
 dpi_defines = ["MODEL_TRACE"]                        # material, the foreign half's macros
 dpi_incdir  = ["rtl/c_include"]                      # material, the foreign half's headers
+license_files = ["LICENSE"]                          # not material: the files its notices are in
 
 [design]
 top       = ["soc_tb"]                               # selection
@@ -302,6 +303,12 @@ space of macros, and they are the part of a C build true for everyone who builds
 (LRM 33.4) chooses which definition an instance binds to and is SystemVerilog source the front end
 reads; the manifest says which library is built and what it is made of, and never grows a field for
 a configuration's work.
+
+`license_files` names the files a library's notices are in -- its license, and the attributions it
+asks a copy to keep -- as Cargo's `license-file` does for one. It is the library's alone and no
+source: it changes nothing the design computes, and the notices a program built from the library and
+a project holding it carry are read from it ([runtime_distribution.md](runtime_distribution.md)). A
+port names its release's.
 
 ## Forbidden shapes
 

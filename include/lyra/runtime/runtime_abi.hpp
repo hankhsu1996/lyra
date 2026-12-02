@@ -1187,12 +1187,13 @@ auto lyra_rt_sequence_element(const void* sequence, std::int64_t index)
     -> void*;
 
 // Where a program starts, answering its exit status: the arguments it was
-// started with, and the entry its design root's unit builds its object
-// through -- given the scope it is built under and the identity it is reached
-// by, an instance built with `new` that this library then owns.
+// started with, the entry its design root's unit builds its object through --
+// given the scope it is built under and the identity it is reached by, an
+// instance built with `new` that this library then owns -- and the notices of
+// what the program holds, which it prints when asked.
 auto lyra_rt_run_program(
-    std::int32_t argc, char** argv, void* (*make)(void*, const void*))
-    -> std::int32_t;
+    std::int32_t argc, char** argv, void* (*make)(void*, const void*),
+    const char* notices) -> std::int32_t;
 
 // How the instance at instantiation `at` of a construction table is made: the
 // entry making it, and the table it is constructed with.

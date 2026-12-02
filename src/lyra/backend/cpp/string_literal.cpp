@@ -9,14 +9,17 @@ namespace lyra::backend::cpp {
 
 namespace {
 
-constexpr std::string_view kHexDigits = "0123456789abcdef";
+constexpr std::string_view kOctalDigits = "01234567";
 
-// A control character is written as the two-digit escape C++ reads back, so the
-// width is fixed and both digits come from the table.
-void WriteControlEscape(unsigned char c, TargetText& out) {
-  out += "\\x";
-  out += kHexDigits.substr(static_cast<std::size_t>(c >> 4U), 1);
-  out += kHexDigits.substr(static_cast<std::size_t>(c & 0x0FU), 1);
+// A control character is written as the three-digit octal escape C++ reads
+// back: an octal escape ends after three digits, so a digit that follows it in
+// the text stays a character of its own, where a hexadecimal escape would read
+// on into it.
+void WriteOctalEscape(unsigned char c, TargetText& out) {
+  out += "\\";
+  out += kOctalDigits.substr(static_cast<std::size_t>(c >> 6U), 1);
+  out += kOctalDigits.substr(static_cast<std::size_t>((c >> 3U) & 7U), 1);
+  out += kOctalDigits.substr(static_cast<std::size_t>(c & 7U), 1);
 }
 
 }  // namespace
@@ -42,7 +45,7 @@ void WriteCStringLiteral(std::string_view s, TargetText& out) {
         break;
       default:
         if (static_cast<unsigned char>(c) < 0x20) {
-          WriteControlEscape(static_cast<unsigned char>(c), out);
+          WriteOctalEscape(static_cast<unsigned char>(c), out);
         } else {
           out += std::string_view{&c, 1};
         }

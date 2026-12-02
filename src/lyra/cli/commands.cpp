@@ -49,6 +49,7 @@
 #include "lyra/driver/claimed_file.hpp"
 #include "lyra/driver/cpp_build.hpp"
 #include "lyra/driver/dpi_boundary.hpp"
+#include "lyra/driver/notices.hpp"
 #include "lyra/driver/project_layout.hpp"
 #include "lyra/driver/runtime_export.hpp"
 #include "lyra/driver/scratch_directory.hpp"
@@ -60,8 +61,8 @@
 #include "lyra/mir/dump.hpp"
 #include "lyra/profiling/time_trace.hpp"
 #include "lyra/program/program_sink.hpp"
+#include "lyra/statistics/statistics.hpp"
 #include "lyra/status/status.hpp"
-#include "lyra/support/statistics.hpp"
 
 namespace lyra::cli {
 
@@ -78,6 +79,19 @@ auto ResolveRuntime(const CommandContext& ctx)
     return std::nullopt;
   }
   return *std::move(loc_or);
+}
+
+// The notices a program built from the design carries, on either backend.
+auto ProgramNoticesOf(
+    const CommandContext& ctx, const driver::RuntimeLocation& runtime)
+    -> std::optional<std::string> {
+  auto notices =
+      driver::ProgramNotices(runtime.notices, ctx.args->library_notices);
+  if (!notices) {
+    ctx.sink->Report(std::move(notices.error()));
+    return std::nullopt;
+  }
+  return *std::move(notices);
 }
 
 // The compiler named with `--cxx`, or the one a build takes when none is
@@ -198,8 +212,8 @@ auto DesignOf(const CommandContext& ctx)
 // that produces a C++ project does exactly this first, whether the project is
 // the one the user asked for or one a build compiles and then drops.
 auto WriteCppSources(
-    const CommandContext& ctx, const std::filesystem::path& dir)
-    -> std::optional<driver::EmittedCppSources> {
+    const CommandContext& ctx, const std::filesystem::path& dir,
+    std::string_view notices) -> std::optional<driver::EmittedCppSources> {
   auto design = DesignOf(ctx);
   if (!design) {
     return std::nullopt;
@@ -224,7 +238,7 @@ auto WriteCppSources(
   if (auto written =
           [&] {
             const profiling::StageScope stage("emit C++ root");
-            return sources.Finish(lowered->root);
+            return sources.Finish(lowered->root, notices);
           }();
       !written) {
     ctx.sink->Report(std::move(written.error()));
@@ -302,6 +316,16 @@ auto RunDumpLlvm(const CommandContext& ctx) -> int {
   const auto print = [](const std::string& module) {
     fmt::print("{}", module);
   };
+  // The entry is the one a build of the program makes, which hands the runtime
+  // the program's notices.
+  auto runtime = ResolveRuntime(ctx);
+  if (!runtime) {
+    return 1;
+  }
+  auto notices = ProgramNoticesOf(ctx, *runtime);
+  if (!notices) {
+    return 1;
+  }
   auto design = DesignOf(ctx);
   if (!design) {
     return 1;
@@ -320,7 +344,8 @@ auto RunDumpLlvm(const CommandContext& ctx) -> int {
   }
   print(*root);
   fmt::print(
-      "{}", backend::llvm_backend::EmitProgramEntry(lowered->root).Print());
+      "{}",
+      backend::llvm_backend::EmitProgramEntry(lowered->root, *notices).Print());
   return 0;
 }
 
@@ -336,8 +361,12 @@ auto RunEmitCpp(const CommandContext& ctx) -> int {
   if (!runtime) {
     return 1;
   }
+  auto notices = ProgramNoticesOf(ctx, *runtime);
+  if (!notices) {
+    return 1;
+  }
   const std::filesystem::path& dir = *ctx.args->out;
-  auto sources = WriteCppSources(ctx, dir);
+  auto sources = WriteCppSources(ctx, dir, *notices);
   if (!sources) {
     return 1;
   }
@@ -346,7 +375,7 @@ auto RunEmitCpp(const CommandContext& ctx) -> int {
             const profiling::StageScope stage("assemble project");
             const status::Phase phase("Copying runtime");
             return driver::AssembleProject(
-                *runtime, *sources, dir, *host, ctx.dpi_inputs);
+                *runtime, *sources, dir, *host, ctx.dpi_inputs, *notices);
           }();
       !assembled) {
     ctx.sink->Report(std::move(assembled.error()));
@@ -595,8 +624,12 @@ auto CppProgramRecipe(
     const driver::RuntimeLocation& runtime,
     const std::filesystem::path& scratch, driver::ActionCache& actions)
     -> std::optional<ProgramRecipe> {
+  auto notices = ProgramNoticesOf(ctx, runtime);
+  if (!notices) {
+    return std::nullopt;
+  }
   const std::filesystem::path project = scratch / "project";
-  auto sources = WriteCppSources(ctx, project);
+  auto sources = WriteCppSources(ctx, project, *notices);
   if (!sources) {
     return std::nullopt;
   }
@@ -718,6 +751,10 @@ auto LlvmProgramRecipe(
     const driver::RuntimeLocation& runtime,
     const std::filesystem::path& scratch, driver::ActionCache& actions)
     -> std::optional<ProgramRecipe> {
+  auto notices = ProgramNoticesOf(ctx, runtime);
+  if (!notices) {
+    return std::nullopt;
+  }
   auto design = DesignOf(ctx);
   if (!design) {
     return std::nullopt;
@@ -742,7 +779,7 @@ auto LlvmProgramRecipe(
   }
   auto built = [&] {
     const profiling::StageScope stage("generate root object");
-    return std::move(sink).Finish(lowered->root, objects, actions);
+    return std::move(sink).Finish(lowered->root, *notices, objects, actions);
   }();
   if (!built) {
     ctx.sink->Report(std::move(built.error()));
@@ -1044,7 +1081,7 @@ auto ResolveRequest(const Invocation& invocation) -> std::optional<Request> {
 // what a program prints.
 auto Elaborate(const Invocation& invocation, const Request& request)
     -> std::optional<frontend::ParseResult> {
-  support::RecordWidth(request.args.compile_width);
+  statistics::RecordWidth(request.args.compile_width);
   auto front_end = [&] {
     const profiling::StageScope stage("front end");
     const status::Phase phase("Elaborating");
@@ -1245,7 +1282,7 @@ auto StartSelfReport(const CliOptions& options) -> diag::Result<SelfReport> {
       return std::unexpected(std::move(claimed.error()));
     }
     report.statistics = *std::move(claimed);
-    support::EnableStatistics();
+    statistics::Enable();
   }
   return report;
 }
@@ -1268,7 +1305,7 @@ auto WriteSelfReport(SelfReport& report) -> diag::Result<void> {
       !written) {
     return written;
   }
-  return write(report.statistics, support::WriteStatistics);
+  return write(report.statistics, statistics::Write);
 }
 
 }  // namespace lyra::cli

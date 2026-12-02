@@ -93,7 +93,6 @@
 #include "lyra/value/element_type.hpp"
 #include "lyra/value/enumeration.hpp"
 #include "lyra/value/fixed_array_type.hpp"
-#include "lyra/value/fixed_array_value.hpp"
 #include "lyra/value/format.hpp"
 #include "lyra/value/formation.hpp"
 #include "lyra/value/integral.hpp"
@@ -109,7 +108,6 @@
 #include "lyra/value/take_built.hpp"
 #include "lyra/value/tuple_type.hpp"
 #include "lyra/value/unmanaged_ref.hpp"
-#include "lyra/value/unpacked_array.hpp"
 #include "lyra/value/unpacked_range.hpp"
 #include "lyra/value/value_type_kind.hpp"
 #include "lyra/value/wide.hpp"
@@ -4074,13 +4072,15 @@ auto lyra_rt_enumeration_prev(
 }
 
 auto lyra_rt_run_program(
-    std::int32_t argc, char** argv, void* (*make)(void*, const void*))
-    -> std::int32_t {
+    std::int32_t argc, char** argv, void* (*make)(void*, const void*),
+    const char* notices) -> std::int32_t {
   return RunDesignRoot(
-      argc, argv, [make](Scope* parent, HierarchySegment segment) {
+      argc, argv,
+      [make](Scope* parent, HierarchySegment segment) {
         return lyra::runtime::OwnedObject<Scope>(
             static_cast<Scope*>(make(parent, &segment)));
-      });
+      },
+      notices);
 }
 
 auto lyra_rt_instantiation_entry(const void* table, std::int64_t at)

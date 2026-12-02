@@ -1283,13 +1283,27 @@ auto ResolveCliOptions(
             DialectOf(*library.coalesce_comb_updates));
       }
     };
+    // A library naming no file its notices are in has nothing for a program
+    // to carry.
+    const auto note = [&](const DeclaredLibrary& library) {
+      if (library.license_files.empty()) {
+        return;
+      }
+      out.library_notices.push_back(
+          driver::LibraryNotices{
+              .name = library.name,
+              .files = {
+                  library.license_files.begin(), library.license_files.end()}});
+    };
     for (const Manifest& reached : declared->dependencies) {
       link(reached.library.sources);
       state_dialect(reached, reached.library.name);
+      note(reached.library);
     }
     state_dialect(root, root_library);
     link(root.library.sources);
     link(root.design.sources);
+    note(root.library);
     // Whether an assertion is checked changes nothing the design computes, so
     // it is the build's to say and the root's answer covers every library.
     if (root.assertions) {

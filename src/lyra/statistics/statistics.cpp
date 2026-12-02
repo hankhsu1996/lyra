@@ -1,4 +1,4 @@
-#include "lyra/support/statistics.hpp"
+#include "lyra/statistics/statistics.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -22,7 +22,7 @@
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 
-namespace lyra::support {
+namespace lyra::statistics {
 
 namespace {
 
@@ -54,7 +54,7 @@ struct ChildRecord {
   ChildUsage usage;
 };
 
-struct Statistics {
+struct State {
   std::atomic<bool> enabled = false;
   std::mutex lock;
   std::size_t width = 0;
@@ -70,9 +70,9 @@ struct Statistics {
   std::uint64_t tools_peak_rss_bytes = 0;
 };
 
-auto TheStatistics() -> Statistics& {
-  static Statistics statistics;
-  return statistics;
+auto TheState() -> State& {
+  static State state;
+  return state;
 }
 
 // Linux keeps the process's high-water mark of resident memory and lets the
@@ -119,44 +119,44 @@ auto KindName(ArtifactKind kind) -> std::string_view {
   throw InternalError("an artifact kind has no name");
 }
 
-auto BodyNamed(Statistics& statistics, std::string_view body) -> BodyRecord& {
-  const auto found = statistics.bodies.find(body);
-  return found != statistics.bodies.end()
+auto BodyNamed(State& state, std::string_view body) -> BodyRecord& {
+  const auto found = state.bodies.find(body);
+  return found != state.bodies.end()
              ? found->second
-             : statistics.bodies.emplace(std::string(body), BodyRecord{})
+             : state.bodies.emplace(std::string(body), BodyRecord{})
                    .first->second;
 }
 
 }  // namespace
 
-void EnableStatistics() {
-  TheStatistics().enabled = true;
+void Enable() {
+  TheState().enabled = true;
 }
 
-auto RecordsStatistics() -> bool {
-  return TheStatistics().enabled;
+auto Enabled() -> bool {
+  return TheState().enabled;
 }
 
 void RecordWidth(std::size_t width) {
-  if (!RecordsStatistics()) {
+  if (!Enabled()) {
     return;
   }
-  Statistics& statistics = TheStatistics();
-  const std::scoped_lock lock(statistics.lock);
-  statistics.width = width;
+  State& state = TheState();
+  const std::scoped_lock lock(state.lock);
+  state.width = width;
 }
 
 StageMemory::StageMemory(std::string_view stage) {
-  if (!RecordsStatistics()) {
+  if (!Enabled()) {
     return;
   }
   recording_.emplace(
       Recording{
           .stage = std::string(stage),
           .mark_lowered = ResetPeakResidentSize()});
-  Statistics& statistics = TheStatistics();
-  const std::scoped_lock lock(statistics.lock);
-  statistics.tools_peak_rss_bytes = 0;
+  State& state = TheState();
+  const std::scoped_lock lock(state.lock);
+  state.tools_peak_rss_bytes = 0;
 }
 
 StageMemory::~StageMemory() {
@@ -168,23 +168,23 @@ StageMemory::~StageMemory() {
   // process's own peak already covers, so the larger of the two is the stage's.
   const std::optional<std::uint64_t> own =
       recording_->mark_lowered ? PeakResidentSize() : std::nullopt;
-  Statistics& statistics = TheStatistics();
-  const std::scoped_lock lock(statistics.lock);
+  State& state = TheState();
+  const std::scoped_lock lock(state.lock);
   const std::optional<std::uint64_t> peak =
       own.has_value()
-          ? std::optional{std::max(*own, statistics.tools_peak_rss_bytes)}
+          ? std::optional{std::max(*own, state.tools_peak_rss_bytes)}
           : std::nullopt;
-  statistics.stages.push_back(
+  state.stages.push_back(
       StagePeak{.name = std::move(recording_->stage), .peak_rss_bytes = peak});
 }
 
 void RecordBody(std::string_view body, std::vector<Artifact> artifacts) {
-  if (!RecordsStatistics()) {
+  if (!Enabled()) {
     return;
   }
-  Statistics& statistics = TheStatistics();
-  const std::scoped_lock lock(statistics.lock);
-  std::vector<Artifact>& left = BodyNamed(statistics, body).artifacts;
+  State& state = TheState();
+  const std::scoped_lock lock(state.lock);
+  std::vector<Artifact>& left = BodyNamed(state, body).artifacts;
   left.insert(
       left.end(), std::make_move_iterator(artifacts.begin()),
       std::make_move_iterator(artifacts.end()));
@@ -192,60 +192,60 @@ void RecordBody(std::string_view body, std::vector<Artifact> artifacts) {
 
 void RecordCounts(
     std::string_view body, std::string_view form, std::vector<Count> counts) {
-  if (!RecordsStatistics()) {
+  if (!Enabled()) {
     return;
   }
-  Statistics& statistics = TheStatistics();
-  const std::scoped_lock lock(statistics.lock);
-  BodyNamed(statistics, body)
+  State& state = TheState();
+  const std::scoped_lock lock(state.lock);
+  BodyNamed(state, body)
       .forms.push_back(
           FormCounts{.form = std::string(form), .counts = std::move(counts)});
 }
 
 void RecordNestingDepth(
     std::string_view body, std::string_view form, std::uint64_t depth) {
-  if (!RecordsStatistics()) {
+  if (!Enabled()) {
     return;
   }
-  Statistics& statistics = TheStatistics();
-  const std::scoped_lock lock(statistics.lock);
-  BodyNamed(statistics, body)
+  State& state = TheState();
+  const std::scoped_lock lock(state.lock);
+  BodyNamed(state, body)
       .depths.push_back(FormDepth{.form = std::string(form), .depth = depth});
 }
 
 void RecordWork(std::string_view kind) {
-  if (!RecordsStatistics()) {
+  if (!Enabled()) {
     return;
   }
-  Statistics& statistics = TheStatistics();
-  const std::scoped_lock lock(statistics.lock);
-  const auto found = statistics.work.find(kind);
-  if (found != statistics.work.end()) {
+  State& state = TheState();
+  const std::scoped_lock lock(state.lock);
+  const auto found = state.work.find(kind);
+  if (found != state.work.end()) {
     ++found->second;
   } else {
-    statistics.work.emplace(std::string(kind), 1);
+    state.work.emplace(std::string(kind), 1);
   }
 }
 
 void RecordChild(std::string command, ChildUsage usage) {
-  if (!RecordsStatistics()) {
+  if (!Enabled()) {
     return;
   }
-  Statistics& statistics = TheStatistics();
-  const std::scoped_lock lock(statistics.lock);
-  statistics.tools_peak_rss_bytes =
-      std::max(statistics.tools_peak_rss_bytes, usage.peak_rss_bytes);
-  statistics.children.push_back(
+  State& state = TheState();
+  const std::scoped_lock lock(state.lock);
+  state.tools_peak_rss_bytes =
+      std::max(state.tools_peak_rss_bytes, usage.peak_rss_bytes);
+  state.children.push_back(
       ChildRecord{.command = std::move(command), .usage = usage});
 }
 
-auto WriteStatistics(const std::filesystem::path& path)
+auto Write(const std::filesystem::path& path)
     -> std::expected<void, base::DiagMessage> {
-  Statistics& statistics = TheStatistics();
-  const std::scoped_lock lock(statistics.lock);
+  State& state = TheState();
+  const std::scoped_lock lock(state.lock);
 
   nlohmann::ordered_json stages = nlohmann::ordered_json::array();
-  for (const StagePeak& stage : statistics.stages) {
+  for (const StagePeak& stage : state.stages) {
     nlohmann::ordered_json entry = {{"name", stage.name}};
     if (stage.peak_rss_bytes.has_value()) {
       entry["peak_rss_bytes"] = *stage.peak_rss_bytes;
@@ -253,7 +253,7 @@ auto WriteStatistics(const std::filesystem::path& path)
     stages.push_back(std::move(entry));
   }
   nlohmann::ordered_json bodies = nlohmann::ordered_json::array();
-  for (const auto& [name, body] : statistics.bodies) {
+  for (const auto& [name, body] : state.bodies) {
     nlohmann::ordered_json artifacts = nlohmann::ordered_json::array();
     for (const Artifact& artifact : body.artifacts) {
       artifacts.push_back(
@@ -281,18 +281,18 @@ auto WriteStatistics(const std::filesystem::path& path)
          {"nesting_depth", std::move(nesting_depth)}});
   }
   nlohmann::ordered_json work = nlohmann::ordered_json::object();
-  for (const auto& [kind, count] : statistics.work) {
+  for (const auto& [kind, count] : state.work) {
     work[kind] = count;
   }
   nlohmann::ordered_json children = nlohmann::ordered_json::array();
-  for (const ChildRecord& child : statistics.children) {
+  for (const ChildRecord& child : state.children) {
     children.push_back(
         {{"command", child.command},
          {"wall_us", child.usage.wall_us},
          {"cpu_us", child.usage.cpu_us}});
   }
   const nlohmann::ordered_json document = {
-      {"width", statistics.width},
+      {"width", state.width},
       {"stages", std::move(stages)},
       {"bodies", std::move(bodies)},
       {"work", std::move(work)},
@@ -308,4 +308,4 @@ auto WriteStatistics(const std::filesystem::path& path)
   return {};
 }
 
-}  // namespace lyra::support
+}  // namespace lyra::statistics
