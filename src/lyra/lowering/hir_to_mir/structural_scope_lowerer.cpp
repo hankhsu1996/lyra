@@ -1790,12 +1790,10 @@ auto BindInputPort(
 }
 
 // The bodies a scope's construction is written into, which bringing up its
-// clocking blocks writes each of: the constructor's own, the installation of
-// its storage, its Resolve and Initialize steps, and the activation of its
-// executions.
+// clocking blocks writes each of: the constructor's own, its Resolve and
+// Initialize steps, and the activation of its executions.
 struct ClockingBodyFrames {
   WalkFrame ctor;
-  WalkFrame install;
   WalkFrame resolve;
   WalkFrame init;
   WalkFrame activate;
@@ -1817,19 +1815,18 @@ auto InstallClockingBlocks(
   UnitLowerer& unit_lowerer = lowerer.Owner();
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   const hir::StructuralScope& hir_scope = lowerer.HirScope();
-  mir::Builder install = frames.install.Builder();
+  mir::Builder construct = frames.ctor.Builder();
   const auto own_place = [&](mir::ClassFieldTarget field) {
     return BuildOwnFieldExpr(
-        unit, install, frames.install, field, FieldTypeOf(unit_lowerer, field));
+        unit, construct, frames.ctor, field, FieldTypeOf(unit_lowerer, field));
   };
   const auto install_cell = [&](mir::ClassFieldTarget field, hir::TypeId type) {
-    install.AppendStmt(
+    construct.AppendStmt(
         mir::ExprStmt{
-            .expr = install.Add(
+            .expr = construct.Add(
                 mir::MakeCapabilityInstallCallExpr(
                     own_place(field),
-                    BuildDeclaredInitialValue(
-                        unit_lowerer, frames.install, type),
+                    BuildDeclaredInitialValue(unit_lowerer, frames.ctor, type),
                     support::BuiltinFn::kInitialize,
                     unit.builtins.void_type))});
   };
@@ -1870,14 +1867,14 @@ auto InstallClockingBlocks(
       if (own.commit.has_value() &&
           installed_commits.insert(clockvar.output->driving).second) {
         install_cell(own.commit->applying, event_type);
-        install.AppendStmt(
+        construct.AppendStmt(
             mir::ExprStmt{
-                .expr = install.Add(
+                .expr = construct.Add(
                     mir::MakeAssignExpr(
                         unit.builtins, own_place(own.commit->kept),
                         ConvertToType(
-                            unit, install,
-                            mir::BuildIntLiteral(unit, install, 0),
+                            unit, construct,
+                            mir::BuildIntLiteral(unit, construct, 0),
                             unit.builtins.bit1)))});
       }
       if (!clockvar.output.has_value()) continue;
@@ -3444,21 +3441,14 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
       mir::CallableCode::Defined(diag::SourceSpan{});
   CallableBindings init_bindings(unit_lowerer.Unit(), initialize_code);
   const mir::LocalId init_self_id = seed_self(init_bindings);
-  // Bringing a declaration up is two things, and they are separated because
-  // they answer to different orders. Installing the declared representation
-  // and default reads nothing but the declared type, so installs have no order
-  // among themselves; running what the source assigned may read any other
-  // declaration of this scope -- a handle assigned a new object whose
-  // constructor names a static property, say -- so those keep the order the
-  // source wrote and stand after every install.
-  mir::Builder install_block(initialize_code.Body(), scope_frame.span);
-  const WalkFrame install_frame =
-      scope_frame.WithBlock(&install_block.Body()).WithBindings(&init_bindings);
-
-  mir::Block initialize_block;
-  mir::Builder initialize_block_builder = install_block.Into(initialize_block);
+  // Initialize runs what the source assigned and nothing else (LRM 10.5). An
+  // initializer may reach a cell of any instance, so what else a cell needs is
+  // the constructor's and Resolve's, which run for the whole tree first.
+  mir::Builder initialize_block_builder(
+      initialize_code.Body(), scope_frame.span);
   const WalkFrame init_frame =
-      scope_frame.WithBlock(&initialize_block).WithBindings(&init_bindings);
+      scope_frame.WithBlock(&initialize_block_builder.Body())
+          .WithBindings(&init_bindings);
 
   mir::CallableCode resolve_code =
       mir::CallableCode::Defined(diag::SourceSpan{});
@@ -3493,8 +3483,7 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
   // at, and the loop advances that index as it builds (LRM 27.4) -- and
   // whatever names a variable from elsewhere is bound before any value is
   // assigned.
-  const auto install_in_constructor =
-      [&](hir::StructuralDataObjectId id) -> mir::ExprId {
+  const auto install_in_constructor = [&](hir::StructuralDataObjectId id) {
     const auto& d = hir_scope.structural_data_objects.Get(id);
     const mir::ClassFieldTarget field = TranslateStructuralDataObject(id);
     const mir::ExprId object = self_object();
@@ -3509,7 +3498,6 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
                     BuildDeclaredInitialValue(unit_lowerer, ctor_frame, d.type),
                     support::BuiltinFn::kInitialize,
                     unit_lowerer.Unit().builtins.void_type))});
-    return target;
   };
   for (const hir::StructuralDataObjectId id :
        hir_scope.structural_data_objects.Ids()) {
@@ -3638,41 +3626,26 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
     const bool is_assignable_value =
         var != nullptr && !IsOwnedChildOrReferenceSlot(value_ty);
     if (is_assignable_value) {
-      const mir::ExprId init_target = initialize_block_builder.Add(
-          mir::MakeFieldAccessExpr(init_self_object(), cell, mir_field_type));
-      const auto append_stmt = [&](mir::Expr expr) {
-        initialize_block_builder.AppendStmt(
-            mir::Stmt{
-                .label = std::nullopt,
-                .data = mir::ExprStmt{
-                    .expr = initialize_block_builder.Add(std::move(expr))}});
-      };
-      const auto emit_value_store = [&](mir::ExprId value_id) {
-        append_stmt(BuildStoreExpr(
-            unit_lowerer.Unit(), initialize_block_builder,
-            AccessPath{.owner = init_target, .descent = {}}, value_id));
-      };
-
-      // Every observable value cell takes its declared representation and
-      // default with the object, so a reference bound to it while the design is
-      // resolved names storage that exists, and a later store -- a user
-      // initializer included (LRM 10.5) -- is held to that representation
-      // rather than fixing it by running first. A non-observable value member
-      // carries no cell wrapper, so an ordinary store of the default is what
-      // gives it its value. Either way the initializer is then stored, and may
-      // read the member it initializes (LRM 10.5).
-      if (unit_lowerer.Unit().types.Get(mir_field_type).IsCapabilityWrapper()) {
-        install_in_constructor(hir_id);
-      } else {
-        emit_value_store(
-            BuildDeclaredInitialValue(unit_lowerer, init_frame, d.type));
-      }
+      // A variable's cell takes its declared representation and its type's
+      // value with the object (LRM Table 6-7), so a reference bound to it while
+      // the design is resolved names storage that exists, and a store from any
+      // initializer of the design -- this one, or another instance's that
+      // reaches it first (LRM 10.5) -- is held to that representation. The
+      // initializer is then stored, and may read the variable it initializes.
+      install_in_constructor(hir_id);
       if (var->initializer.has_value()) {
         auto value_or = LowerExpr(
             hir_scope.exprs.Get(*var->initializer),
             LexicalScopeFrame(init_frame, scopes_, d));
         if (!value_or) return std::unexpected(std::move(value_or.error()));
-        emit_value_store(initialize_block_builder.Add(*std::move(value_or)));
+        const mir::ExprId init_target = initialize_block_builder.Add(
+            mir::MakeFieldAccessExpr(init_self_object(), cell, mir_field_type));
+        initialize_block_builder.AppendStmt(
+            mir::ExprStmt{
+                .expr = initialize_block_builder.Add(BuildStoreExpr(
+                    unit_lowerer.Unit(), initialize_block_builder,
+                    AccessPath{.owner = init_target, .descent = {}},
+                    initialize_block_builder.Add(*std::move(value_or))))});
       }
     }
 
@@ -3812,7 +3785,7 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
           subroutine_lowerer, src.body,
           StorageBringUp{
               .construct = ctor_frame,
-              .install = install_frame,
+              .resolve = resolve_frame,
               .value = init_frame},
           binding);
     }
@@ -3943,7 +3916,7 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
           process_lowerer, p.body,
           StorageBringUp{
               .construct = ctor_frame,
-              .install = install_frame,
+              .resolve = resolve_frame,
               .value = init_frame},
           binding);
     }
@@ -3982,7 +3955,6 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
           *this,
           ClockingBodyFrames{
               .ctor = ctor_frame,
-              .install = install_frame,
               .resolve = resolve_frame,
               .init = init_frame,
               .activate = activate_frame});
@@ -3997,7 +3969,7 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
     auto class_r = class_lowerer.PopulateBodies(
         ctor_frame, StorageBringUp{
                         .construct = ctor_frame,
-                        .install = install_frame,
+                        .resolve = resolve_frame,
                         .value = init_frame});
     if (!class_r) return std::unexpected(std::move(class_r.error()));
   }
@@ -4005,7 +3977,7 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
     auto covergroup_r = covergroup_lowerer.PopulateBodies(
         ctor_frame, StorageBringUp{
                         .construct = ctor_frame,
-                        .install = install_frame,
+                        .resolve = resolve_frame,
                         .value = init_frame});
     if (!covergroup_r) return std::unexpected(std::move(covergroup_r.error()));
   }
@@ -4021,7 +3993,7 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
         *this, ctor_frame.WithSpan(assertion.span),
         StorageBringUp{
             .construct = ctor_frame.WithSpan(assertion.span),
-            .install = install_frame.WithSpan(assertion.span),
+            .resolve = resolve_frame.WithSpan(assertion.span),
             .value = init_frame.WithSpan(assertion.span)},
         scopes_, assertion_static_bindings_.Get(id), assertion);
     if (!installed) return std::unexpected(std::move(installed.error()));
@@ -4160,10 +4132,7 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
   };
   add_body(
       resolve_code, resolve_self_id, support::LibraryCallback::kScopeResolve);
-  install_block.AppendStmt(
-      mir::BlockStmt{
-          .scope = install_block.AddScope(std::move(initialize_block))});
-  WrapInScopeStaticInitExtent(unit_lowerer, install_frame, initialize_code);
+  WrapInScopeStaticInitExtent(unit_lowerer, init_frame, initialize_code);
   add_body(
       initialize_code, init_self_id,
       support::LibraryCallback::kScopeInitialize);

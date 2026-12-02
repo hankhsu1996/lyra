@@ -392,22 +392,24 @@ is written and the instance holding it, and numbers the goals one holder has at 
 told apart by where it is written fails both ways: a macro writes several statements at one place,
 and the same statement in two instances is two goals (LRM 39.3.1).
 
-**A control is registered where its scope's storage is brought up, at every scope above it.** It is
-recorded at the instance holding it and at each scope above, with how many instance levels below
-each it stands, and within each named block and task it stands in; one no instance holds -- a
-class's or a package's -- is recorded with none. A task naming an instance or a generate block takes
-what was recorded there fewer than `levels` below; naming nothing, the same at each top and every
-control no instance holds; naming a block or a task, what was recorded within it. A name standing
-for several scopes -- an array of instances, a loop generate construct's blocks found as the task
-runs (LRM 23.3.2, 27.4) -- is each of them. A scope where no controlled statement can stand selects
-nothing, and a list whose every name selects nothing is not a call naming no list. Registration
-precedes every process, so a task at time zero reaches a statement no process has reached; applying
-a control twice leaves what once does. So a task costs the controls under the scopes it names, and
-registering costs each control the depth it stands at. Walking the hierarchy from the named scopes
-on each call fails that bound for a testbench toggling assertions around every test, over scopes
-that mostly hold none. A statement can run before the design's storage is brought up -- a function a
-parameter is computed with runs while the design is built -- and a control is usable from the moment
-its storage exists.
+**A control is registered as the design is resolved, at every scope above it.** It is recorded at
+the instance holding it and at each scope above, with how many instance levels below each it stands,
+and within each named block and task it stands in; one no instance holds -- a class's or a package's
+-- is recorded with none. A task naming an instance or a generate block takes what was recorded
+there fewer than `levels` below; naming nothing, the same at each top and every control no instance
+holds; naming a block or a task, what was recorded within it. A name standing for several scopes --
+an array of instances, a loop generate construct's blocks found as the task runs (LRM 23.3.2, 27.4)
+-- is each of them. A scope where no controlled statement can stand selects nothing, and a list
+whose every name selects nothing is not a call naming no list. Registration precedes every
+initializer. An initializer anywhere in the design may call a task, the standard orders no
+initializer before another (LRM 10.5), and what the task selects is fixed by elaboration (LRM 3.12),
+so the task reaches every statement it names whatever order the instances are brought up in.
+Applying a control twice leaves what once does. So a task costs the controls under the scopes it
+names, and registering costs each control the depth it stands at. Walking the hierarchy from the
+named scopes on each call fails that bound for a testbench toggling assertions around every test,
+over scopes that mostly hold none. A statement can run before the design's storage is brought up --
+a function a parameter is computed with runs while the design is built -- and a control is usable
+from the moment its storage exists.
 
 **What an execution may do is read once, where it begins, and kept.** An immediate assertion reads
 it as the statement is reached, a deferred one decides there which action it queues, a concurrent
@@ -426,9 +428,9 @@ those lists know nothing of assertions. On does not bring either back.
 declares each controlled statement in its scope with the type and directive a task selects it by and
 where it is written, and writes each name of a task's list as what it names -- an object, the
 objects of an array, the blocks of a loop, the extent of a block or subroutine. HIR-to-MIR gives the
-control a cell, describes and registers it at bring-up, reads it where an execution begins, records
-an immediate cover's evaluation on it, and lowers a task to one runtime call per scope it names. The
-tables' meanings, Lock, which controls a task reaches, the generation and the cover report are the
-runtime's. A design that calls no task pays one cell and one registration per controlled statement,
-and one read where each execution begins. A control type Table 20-5 does not give selects nothing,
-and the call is ignored with a warning.
+control a cell, describes it as its storage is constructed, registers it as the design is resolved,
+reads it where an execution begins, records an immediate cover's evaluation on it, and lowers a task
+to one runtime call per scope it names. The tables' meanings, Lock, which controls a task reaches,
+the generation and the cover report are the runtime's. A design that calls no task pays one cell and
+one registration per controlled statement, and one read where each execution begins. A control type
+Table 20-5 does not give selects nothing, and the call is ignored with a warning.

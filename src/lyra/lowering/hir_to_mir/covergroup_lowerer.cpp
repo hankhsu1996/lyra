@@ -2253,20 +2253,22 @@ auto CovergroupLowerer::PopulateBodies(
 
   // The event kept for the type names a synchronization object of its own from
   // before any process runs, as a declared event does (LRM 6.17), brought up
-  // with the rest of what replicates the declaration (LRM 10.5).
+  // with the rest of what replicates the declaration, ahead of every
+  // initializer that may reach it (LRM 10.5).
   if (type_event_.has_value()) {
-    mir::Builder install = bring_up.install.Builder();
+    mir::Builder construct = bring_up.construct.Builder();
     const mir::TypeId cell_type =
         mir::ObservableCellOf(unit.types, unit.builtins.event);
-    const mir::ExprId cell = install.Add(BuildStaticStorageAccess(
-        unit, bring_up.install, *type_event_, cell_type, mir::EnclosingHops{}));
-    const mir::ExprId fresh_event = install.Add(
+    const mir::ExprId cell = construct.Add(BuildStaticStorageAccess(
+        unit, bring_up.construct, *type_event_, cell_type,
+        mir::EnclosingHops{}));
+    const mir::ExprId fresh_event = construct.Add(
         mir::MakeCallExpr(
             mir::Direct{.target = support::BuiltinFn::kEventNew}, {},
             unit.builtins.event));
-    install.AppendStmt(
+    construct.AppendStmt(
         mir::ExprStmt{
-            .expr = install.Add(
+            .expr = construct.Add(
                 mir::MakeCapabilityInstallCallExpr(
                     cell, fresh_event, support::BuiltinFn::kInitialize,
                     unit.builtins.void_type))});

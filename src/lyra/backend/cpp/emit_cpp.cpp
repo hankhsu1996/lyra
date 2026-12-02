@@ -26,6 +26,7 @@
 #include "lyra/mir/constant_id.hpp"
 #include "lyra/mir/referenced_declarations.hpp"
 #include "lyra/mir/verify.hpp"
+#include "lyra/support/library_decl.hpp"
 #include "lyra/support/linkage.hpp"
 #include "lyra/support/runtime_prelude.hpp"
 

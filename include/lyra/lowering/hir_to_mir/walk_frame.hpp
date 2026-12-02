@@ -556,24 +556,28 @@ struct WalkFrame {
   }
 };
 
-// Where the owner of a cell that outlives every activation brings it up, in the
-// two phases every such cell takes: `install` receives the cell's declared
-// representation and default, and `value` the LRM 10.5 value initializer. An
-// owner that brings both up in one body names it twice; a namespace unit keeps
-// them apart, so that every cell in the design is installed before any
-// initializer reads one. The phases travel together wherever a cell comes up,
-// and pairing the wrong install with a value would put a cell's representation
-// where its contents go, so they cross as one value.
+// Where the owner of a cell that outlives every activation brings it up. Any
+// initializer of the design may reach any such cell, through a call into the
+// instance holding it, and the standard fixes no order among initializers (LRM
+// 10.5), so everything but the LRM 10.5 value is in place before the first
+// initializer runs, wherever that one stands:
 //
-// `construct` is where what a cell is, fixed when the program is compiled, is
-// written into it: before any initializer of the design runs, since one may
-// reach the cell through a call into another instance whose own install has
-// not run yet. An instance's is its constructor, which runs for the whole tree
-// before any scope brings its storage up; a namespace's is its install, which
-// runs for every namespace before any initializer does.
+// - `construct` makes the cell what it is: its declared representation, its
+//   type's value (LRM Table 6-7), and what it is fixed to stand for when the
+//   program is compiled.
+// - `resolve` makes it known to the run where the run finds it by where it
+//   stands in the hierarchy, as an assertion control task finds a control
+//   (LRM 20.11).
+// - `value` stores what the source assigned it (LRM 10.5).
+//
+// An instance's `construct` is its constructor and its `resolve` its resolve
+// entry, each run for the whole tree before any scope initializes; a
+// namespace's are both its install, which the design root's constructor runs
+// for every namespace. The phases travel together wherever a cell comes up,
+// so they cross as one value.
 struct StorageBringUp {
   WalkFrame construct;
-  WalkFrame install;
+  WalkFrame resolve;
   WalkFrame value;
 };
 

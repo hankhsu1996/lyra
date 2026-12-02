@@ -25,6 +25,7 @@
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/unit_object_access.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
@@ -121,9 +122,7 @@ auto DumpVarsItem(
   if (const hir::RoutedObjectRef* instance = NamedInstance(named)) {
     return DumpCall(
         process, block, support::BuiltinFn::kDumpVarsOf,
-        {levels, block.AsValue(
-                     process.Owner().Unit().types,
-                     process.RouteEnd(frame, instance->id))});
+        {levels, ScopeAtRouteEnd(process, frame, instance->id)});
   }
   const std::optional<hir::WatchedStorage> variable =
       WatchedVariable(process, named);
@@ -195,7 +194,6 @@ auto CallingInstance(
 auto LowerDumpPorts(
     ProcessLowerer& process, const WalkFrame& frame, const hir::CallExpr& call,
     diag::SourceSpan span) -> diag::Result<mir::Expr> {
-  auto& unit = process.Owner().Unit();
   mir::Builder block = frame.Builder();
   std::vector<mir::ExprId> instances;
   std::optional<hir::ExprId> file;
@@ -209,8 +207,7 @@ auto LowerDumpPorts(
       file = *argument;
       continue;
     }
-    instances.push_back(
-        block.AsValue(unit.types, process.RouteEnd(frame, instance->id)));
+    instances.push_back(ScopeAtRouteEnd(process, frame, instance->id));
   }
   auto name = FileNameOperand(process, frame, file, "dumpports.vcd");
   if (!name) return std::unexpected(std::move(name.error()));
