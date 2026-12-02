@@ -1186,12 +1186,19 @@ enum class BuiltinFn : std::uint16_t {
   // the object's, so no compiled body names it either.
   kBlockEntry,
   kBlockTable,
-  // Extends a sequence still being composed by one element, answering with
-  // what it became. A declaration standing for several objects counts them out
-  // as it builds them (LRM 23.3.2), and what the member finally holds is the
-  // last answer -- so nothing a member holds is ever partly composed, and the
+  // Builds a sequence over the elements an element list holds, in order, and
+  // one of nothing.
+  kSequenceMake,
+  kSequenceEmpty,
+  // Appends one element to a sequence still being composed. A declaration
+  // standing for several objects counts them out as it builds them (LRM
+  // 23.3.2) into a sequence of its own, which the member receives once it is
+  // complete -- so nothing a member holds is ever partly composed, and the
   // count never has to be known before the objects are.
-  kExtendSequence,
+  kSequencePush,
+  // The element at a position of a sequence, which a select of a declaration
+  // standing for several objects names (LRM 23.3.2).
+  kSequenceAt,
   // The object a handle names, as the class the call states the handle views
   // it as. A body runs on the object rather than on a reference to it, and a
   // handle refers to one without being one; a handle naming none fails the
@@ -1720,9 +1727,12 @@ enum class BuiltinFn : std::uint16_t {
   // The values the types the library declares start as, each built out of no
   // operands and called at the type it builds: a string of no characters, a
   // value of any type holding none and a run of no bits (LRM Table 6-7,
-  // 15.4.9, 11.4.14.1); and a weak reference referring to nothing (LRM 8.30).
+  // 15.4.9, 11.4.14.1); a weak reference referring to nothing (LRM 8.30); and
+  // a reference to a value of any type referring to nothing, which receives
+  // nothing (LRM 15.4.9).
   kDefault,
   kWeakReferenceDefault,
+  kAnyReferenceDefault,
   // The constructors of the types the library declares, each reached by a
   // construction of the type it builds and by no call. A string is built from
   // the host text it holds, and a wildcard index from the integral value it
@@ -1987,8 +1997,8 @@ class OperandReadings : public PerOperand<OperandReading, 6> {
 // handed none states none.
 using CallableOperands = PerOperand<CallableBounds, 3>;
 
-// What an entry is told of the type it answers at, beyond the storage its
-// answer is laid out in.
+// What an entry is told of the type it answers at, or of the type the call is
+// made at, beyond the storage its answer is laid out in.
 enum class AnswerTold : std::uint8_t {
   // Nothing: the operands, or the library's own types, settle the layout.
   kNothing,
@@ -2152,7 +2162,8 @@ struct RuntimeEntry {
   bool writes_the_index_back = false;
   // How the entry reads each operand it is handed.
   OperandReadings operands = {};
-  // What the entry is told of the type it answers at.
+  // What the entry is told of the type it answers at, or of the type the call
+  // is made at.
   AnswerTold answer_told = AnswerTold::kNothing;
   // The operation over integral values the entry is, absent for an entry over
   // any other kind of value. Such an entry is that operation and nothing

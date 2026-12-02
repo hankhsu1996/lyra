@@ -28,6 +28,7 @@
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_interface.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/mutability.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -308,7 +309,7 @@ class ArrayMethodBodies : public OperationBodies {
                                 mir::CallableTarget{.callable = key->body},
                             .receiver = Referent(
                                 at, key->parameter, key->closure,
-                                mir::Mutability::kMutable)},
+                                support::Mutability::kMutable)},
                     .arguments =
                         {mir::Borrow(
                              Unit(), at,
@@ -577,7 +578,7 @@ class ArrayMethodBodies : public OperationBodies {
                           UncheckedElement(
                               Unit(), in, in.LocalPlace(seen_keys, keys_type),
                               CountNow(in, earlier), key_type,
-                              mir::Mutability::kReadOnly));
+                              support::Mutability::kReadOnly));
                       in.AppendIfThen(
                           BuildBitIdentity(
                               Unit(), in, in.ReadLocal(held, key_type),

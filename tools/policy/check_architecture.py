@@ -2184,8 +2184,8 @@ def run_self_tests() -> bool:
     a021_offender = (
         "  return unit.types.Get(type).Visit(\n"
         "      Overloaded{\n"
-        "          [&](const lir::ObservableType& observable) {\n"
-        "            return over_values(observable.value);\n"
+        "          [&](const lir::PointerType& pointer) {\n"
+        "            return over_values(pointer.pointee);\n"
         "          },\n"
         "          [](const auto&) -> std::optional<Kind> {\n"
         "            return std::nullopt;\n"
@@ -2193,8 +2193,8 @@ def run_self_tests() -> bool:
     )
     a021_typed = (
         "  return x.Visit(Overloaded{\n"
-        "      [&](const lir::DriverType& t) { return borrowed(t); },\n"
-        "      [&](const lir::RefType& t) { return borrowed(t); }});\n"
+        "      [&](const lir::PointerType& t) { return borrowed(t); },\n"
+        "      [&](const lir::ManagedRefType& t) { return borrowed(t); }});\n"
     )
     a021_nested = (
         "  return x.Visit(Overloaded{\n"

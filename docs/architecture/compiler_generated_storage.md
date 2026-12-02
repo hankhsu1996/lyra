@@ -15,7 +15,7 @@ kinds of thing**:
 Neither is a nominal SystemVerilog object ([`object_model.md`](object_model.md)).
 
 > A closure is a **`ClosureType`** (an anonymous concrete callable value). A lifted local is its own
-> cell -- the `ObservableType` any variable a waiting body declares is -- reached through a
+> cell -- the observable cell any variable a waiting body declares is -- reached through a
 > `Shared<>` wrapper whose dereference names the cell. A closure's captures are fields of its
 > declaration, reached by field access; a lifted local is reached through its own handle. The two
 > share `CallableCode` and nothing else.
@@ -72,9 +72,9 @@ Stated positively: each fixes one rule, and what is allowed or forbidden follows
    a type is off the type: callability is the unconditional presence of the invoke._
 
 2. **A lifted local is the variable it was, not a new kind of storage.** Its cell is the same
-   `ObservableType` a local of a waiting body has, read, written, waited on and lent through the
-   same operations; only where the cell lives differs. A subroutine's formal a detached branch names
-   is lifted like any local of its body, and lifting it changes nothing else: an `output` or `inout`
+   observable cell a local of a waiting body has, read, written, waited on and lent through the same
+   operations; only where the cell lives differs. A subroutine's formal a detached branch names is
+   lifted like any local of its body, and lifting it changes nothing else: an `output` or `inout`
    argument is still copied back when the subroutine returns, and a write the branch makes
    afterwards reaches the cell and not the caller. _Serves LRM 6.21, which extends the variable's
    lifetime and nothing about it, and LRM 13.3, which copies an argument back at completion._
@@ -85,8 +85,8 @@ Stated positively: each fixes one rule, and what is allowed or forbidden follows
    closure (`Fn`), which only reads its captures; a mutable borrow (`FnMut`), which also writes
    them, carrying state of its own from one call to the next; or the closure's box (`FnOnce`), which
    the body takes over and ends when it ends -- a body started as a coroutine, which outlives the
-   call. A write to a variable the closure did not make is a write through a captured
-   `VariableRefType` or a captured `Shared<cell>`, never a write to the capture slot.
+   call. A write to a variable the closure did not make is a write through a captured variable
+   reference or a captured `Shared<cell>`, never a write to the capture slot.
 
 4. **Value-versus-reference for a lifted local is the wrapper, not a bespoke type.** The cell is
    reached through a `Shared<>` handle; the reference semantics are the ordinary MIR wrapper, and
@@ -97,9 +97,9 @@ Stated positively: each fixes one rule, and what is allowed or forbidden follows
    break._
 
 5. **A captured field is a snapshot, a live-place alias, or a retained cell -- by its type.** A
-   value-typed field is a snapshot; a `VariableRefType` field is a live alias of an observable cell;
-   a `Shared<cell>` field retains a lifted local. The capture form is the field's type, never a
-   separate axis.
+   value-typed field is a snapshot; a variable reference field is a live alias of an observable
+   cell; a `Shared<cell>` field retains a lifted local. The capture form is the field's type, never
+   a separate axis.
 
 6. **A captured field's identity is not its emission order and not its physical layout.** The
    **field id** (assigned at capture discovery) is what the invoke body reads. **field_order** is a
@@ -185,7 +185,7 @@ Stated positively: each fixes one rule, and what is allowed or forbidden follows
 
 - **[`mir.md`](mir.md)** owns the value/reference wrappers and the categories. This doc composes
   them: a closure is a `ClosureType`; a retained field is a `Shared<cell>`; an alias field is a
-  `VariableRefType`; a placement new-expression and a box are where a closure is made.
+  variable reference; a placement new-expression and a box are where a closure is made.
 - **[`callable.md`](callable.md)** owns the callable concept and the receiver rule. This doc owns
   the closure's captured fields; the closure body's receiver is a borrow of the `ClosureType` value
   or its box, by its kind (invariant 3).
@@ -214,7 +214,7 @@ Each names the requirement it fails.
 - **A lifted local with a read, a write, a reference or a wait of its own beside the cell's** fails
   invariant 2 and LRM 6.21: one variable would be reached through two sets of operations.
 - **A write to a variable the closure did not make, written as a write to a capture slot rather than
-  through a captured `VariableRefType` / `Shared<cell>`,** fails LRM 6.21: the write lands in the
+  through a captured variable reference / `Shared<cell>`,** fails LRM 6.21: the write lands in the
   closure's copy and the variable never sees it.
 - **A by-value snapshot of an enclosing automatic in a detached branch** fails LRM 6.21 with LRM
   9.3.2: the branch starts only once its parent blocks or ends, by which time the parent may have

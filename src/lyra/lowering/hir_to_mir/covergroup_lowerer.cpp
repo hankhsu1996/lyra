@@ -590,12 +590,11 @@ auto CovergroupPropertyType(
             const bool reference =
                 declared.direction == hir::ParamDirection::kRef ||
                 declared.direction == hir::ParamDirection::kConstRef;
-            return reference
-                       ? unit_lowerer.Unit().types.Intern(
-                             mir::Type{mir::ReferenceWrapperType{
-                                 .pointee = value,
-                                 .mutability = mir::Mutability::kReadOnly}})
-                       : value;
+            return reference ? mir::VariableReferenceTo(
+                                   unit_lowerer.Unit().types,
+                                   support::LibraryDecl::kReferenceWrapper,
+                                   value, support::Mutability::kReadOnly)
+                             : value;
           },
           [&](const RecordProperty&) {
             return HandleTo(unit_lowerer, library.group_instance.cls);

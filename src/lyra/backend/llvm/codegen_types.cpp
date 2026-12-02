@@ -96,11 +96,6 @@ auto CodeGenTypes::Map(lir::TypeId id) -> llvm::Type* {
           // A fixed-size unpacked array is its elements one after another,
           // laid out here from the type and held where they lie.
           [&](const lir::UnpackedArrayType& t) { return address(t); },
-          // A reference to a value of any type, which the runtime realizes as
-          // an object it owns. Every operation on one is a library call handed
-          // where the object lives, so generated code never holds the object's
-          // shape and would have nothing to do with it if it did.
-          [&](const lir::AnyReferenceType& t) { return address(t); },
           // A reference owning nothing is held where the address it is lies,
           // as every value of the design is, which is what lets a variable's
           // cell and a container hold one as they hold any other.
@@ -111,31 +106,23 @@ auto CodeGenTypes::Map(lir::TypeId id) -> llvm::Type* {
           [&](const lir::TupleType& t) { return address(t); },
           [&](const lir::RecordType& t) { return address(t); },
           // A type the library declares, whose shape is the library's: a
-          // value or an object of its own held where it lies, or storage and
-          // facilities it keeps, consumed where they live.
+          // value or an object of its own held where it lies -- a write in
+          // progress, a reference, a net's driver among them -- or storage and
+          // facilities it keeps, consumed where they live, as the cells a
+          // declaration installs over a value are.
           [&](const lir::LibraryType& t) { return address(t); },
 
           // Storage, whose operations consume where it lives rather than what
-          // it holds: a node of the object tree, a closure's captures, and the
-          // cells a declaration installs over a value.
+          // it holds: a node of the object tree and a closure's captures.
           [&](const lir::ObjectType& t) { return address(t); },
           [&](const lir::ClosureType& t) { return address(t); },
           [&](const lir::ErasedCallableType& t) { return address(t); },
-          [&](const lir::ObservableType& t) { return address(t); },
-          [&](const lir::ResolvedType& t) { return address(t); },
-          [&](const lir::UnresolvedType& t) { return address(t); },
-          [&](const lir::OpenWriteType& t) { return address(t); },
-          [&](const lir::DesignationType& t) { return address(t); },
-          [&](const lir::ObjectWriteType& t) { return address(t); },
-          [&](const lir::VariableRefType& t) { return address(t); },
 
           // A value that already is an address: a handle onto storage of some
           // other lifetime, an execution's own frame, or -- for a class handle
           // (LRM 8.3) -- a value whose whole content is what it refers to.
           [&](const lir::PointerType& t) { return address(t); },
           [&](const lir::ManagedRefType& t) { return address(t); },
-          [&](const lir::DriverType& t) { return address(t); },
-          [&](const lir::VectorType& t) { return address(t); },
           [&](const lir::CoroutineType& t) { return address(t); },
       });
   cache_.emplace(id, mapped);

@@ -32,6 +32,7 @@
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/local.hpp"
+#include "lyra/mir/object_operand.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/storage_part.hpp"
 #include "lyra/mir/type.hpp"
@@ -99,16 +100,6 @@ auto ComponentPartOf(const mir::Direct& direct)
 // it.
 auto LocalPlace(lir::ValueId local) -> lir::Place {
   return lir::Place{.base = lir::Use{.value = local}, .chain = {}};
-}
-
-// Whether this call opens a write into an object. The write is a library
-// object the runtime builds over the object, so a construction of one is a
-// call naming that object rather than an assembly of parts.
-auto OpensObjectWrite(
-    const mir::TypePool& types, const mir::CallExpr& call,
-    mir::TypeId result_type) -> bool {
-  return std::holds_alternative<mir::Construct>(call.callee) &&
-         types.Get(result_type).Is<mir::ObjectWriteType>();
 }
 
 // The operators the executable IR realizes directly, which is every operator a
@@ -355,7 +346,8 @@ auto FunctionLowerer::Run() -> diag::Result<lir::Function> {
   // and which the target keeps across a suspension.
   for (const mir::LocalId local : code_->locals.Ids()) {
     const mir::TypeId declared = code_->locals.Get(local).type;
-    if (!unit_->Mir().types.Get(declared).Is<mir::ObservableType>()) {
+    if (!unit_->Mir().types.Get(declared).IsDeclaredBy(
+            support::LibraryDecl::kCell)) {
       continue;
     }
     variable_slot_[local.value] =
@@ -2000,7 +1992,7 @@ auto FunctionLowerer::AddressType(lir::TypeId value) -> lir::TypeId {
       lir::Type{lir::PointerType{
           .pointee = value,
           .ownership = lir::PointerOwnership::kBorrowed,
-          .mutability = lir::Mutability::kMutable}});
+          .mutability = support::Mutability::kMutable}});
 }
 
 auto FunctionLowerer::WrapperOperand(
@@ -2015,21 +2007,15 @@ auto FunctionLowerer::WrapperContentsPlace(
     const mir::Block& block, mir::ExprId wrapper) -> diag::Result<lir::Place> {
   const mir::Type& wrapper_ty =
       unit_->Mir().types.Get(block.exprs.Get(wrapper).type);
-  // Dereferencing a place designated within a write lands the write there.
-  if (const auto* designated = wrapper_ty.As<mir::DesignationType>()) {
-    auto designation = WrapperOperand(block, wrapper);
-    if (!designation) {
-      return std::unexpected(std::move(designation.error()));
-    }
-    return Land(
-        *std::move(designation), unit_->TranslateType(designated->value));
-  }
-  // A wrapper that is itself storage -- an observable cell, a net of either
+  const std::optional<support::DereferenceReaches> reaches =
+      wrapper_ty.DereferenceReaches();
+  // A wrapper that is itself storage -- a variable's cell, a net of either
   // kind -- is storage the chain has already reached, so naming what it
   // represents extends that chain by one step. Everything else here refers to
   // storage elsewhere: a pointer, a reference, the driver handle a net issued
   // are values, and a value opens a chain rather than continuing one.
-  if (wrapper_ty.Is<mir::ObservableType>() || wrapper_ty.IsNet()) {
+  if (reaches == support::DereferenceReaches::kStorage &&
+      wrapper_ty.IsAddressOnly()) {
     auto place = LowerPlace(block, wrapper);
     if (!place) {
       return std::unexpected(std::move(place.error()));
@@ -2038,32 +2024,39 @@ auto FunctionLowerer::WrapperContentsPlace(
     contents.chain.emplace_back(lir::DerefProjection{});
     return contents;
   }
-  auto pointer = WrapperOperand(block, wrapper);
-  if (!pointer) {
-    return std::unexpected(std::move(pointer.error()));
+  auto handle = WrapperOperand(block, wrapper);
+  if (!handle) {
+    return std::unexpected(std::move(handle.error()));
   }
-  // A write in progress into an object is dereferenced to that object, as a
-  // guard is to what it guards; the library holds which object it is.
-  if (const auto* write = wrapper_ty.As<mir::ObjectWriteType>()) {
-    auto object = EmitCallTo(
-        lir::BuiltinTarget{.fn = support::BuiltinFn::kWrittenObject},
-        {*std::move(pointer)},
-        AddressType(unit_->TranslateType(write->object)));
-    if (!object) {
-      return std::unexpected(std::move(object.error()));
+  if (!reaches.has_value()) {
+    return StorageAt(*std::move(handle));
+  }
+  switch (*reaches) {
+    // Opening a reference, or the one driver of a net, lands on the value the
+    // storage it stands for holds, which is what it states; which of the two
+    // forms that storage is, is its own to answer, so every access through
+    // this place is one of its operations rather than a load or a store of an
+    // address.
+    case support::DereferenceReaches::kStorage:
+      return StorageAt(*std::move(handle));
+    // Dereferencing a place designated within a write lands the write there.
+    case support::DereferenceReaches::kLanding:
+      return Land(
+          *std::move(handle), unit_->TranslateType(wrapper_ty.ValueType()));
+    // A write in progress into an object is dereferenced to that object, as
+    // a guard is to what it guards; the library holds which object it is.
+    case support::DereferenceReaches::kWrittenObject: {
+      auto object = EmitCallTo(
+          lir::BuiltinTarget{.fn = support::BuiltinFn::kWrittenObject},
+          {*std::move(handle)},
+          AddressType(unit_->TranslateType(wrapper_ty.ValueType())));
+      if (!object) {
+        return std::unexpected(std::move(object.error()));
+      }
+      return StorageAt(*std::move(object));
     }
-    return StorageAt(*std::move(object));
   }
-  // Opening a reference lands on the value the storage it names holds, which
-  // is what the reference states; which of the two forms that storage is, is
-  // the reference's own to answer, so every access through this place is one
-  // of its operations rather than a load or a store of an address.
-  if (wrapper_ty.IsVariableRef()) {
-    return StorageAt(*std::move(pointer));
-  }
-  return lir::Place{
-      .base = *std::move(pointer),
-      .chain = {lir::Projection{lir::DerefProjection{}}}};
+  throw InternalError("mir_to_lir: unknown dereference");
 }
 
 auto FunctionLowerer::ReferenceValue(
@@ -2143,7 +2136,7 @@ auto FunctionLowerer::ReferencePlace(
         lir::Type{lir::PointerType{
             .pointee = unit_->TranslateType(type),
             .ownership = lir::PointerOwnership::kBorrowed,
-            .mutability = lir::Mutability::kReadOnly}});
+            .mutability = support::Mutability::kReadOnly}});
   };
   return std::visit(
       Overloaded{
@@ -2335,9 +2328,6 @@ auto FunctionLowerer::LowerPlace(const mir::Block& block, mir::ExprId id)
           [&](const mir::WaitExpr&) {
             return names_no_place("a wait, which yields nothing");
           },
-          [&](const mir::VectorGetExpr&) {
-            return names_no_place("the handle a sequence answers with");
-          },
           [&](const mir::DiscriminantExpr&) {
             return names_no_place("the member a tagged union holds");
           }},
@@ -2437,7 +2427,7 @@ auto FunctionLowerer::TakesItsReceiverByAddress(const mir::Callee& callee) const
 }
 
 auto FunctionLowerer::LowerCallOperands(
-    const mir::Block& block, const mir::CallExpr& call)
+    const mir::Block& block, const mir::CallExpr& call, mir::TypeId result)
     -> diag::Result<std::vector<lir::Operand>> {
   std::vector<lir::Operand> args;
   args.reserve(call.arguments.size() + 1);
@@ -2481,10 +2471,12 @@ auto FunctionLowerer::LowerCallOperands(
     }
     args.push_back(*std::move(lowered));
   }
-  // An entry acting on an object is handed whatever reaches it, and takes the
-  // object itself, so that operand is opened the way an access's receiver is.
+  // An entry acting on an object -- called, or a constructor a construction
+  // enters -- is handed whatever reaches it, and takes the object itself, so
+  // that operand is opened the way an access's receiver is.
   std::span<const mir::ExprId> rest = call.arguments;
-  if (const auto fn = mir::DirectBuiltinFn(call);
+  if (const std::optional<support::BuiltinFn> fn =
+          mir::CalleeBuiltinFn(unit_->Mir().types, call, result);
       fn.has_value() &&
       support::RuntimeEntryOf(*fn).acts_on_object_as.has_value()) {
     auto object = ObjectAddress(block, rest.front());
@@ -2537,7 +2529,9 @@ auto FunctionLowerer::LowerNew(
   if (unit_->Mir().types.Get(initializer.type).Is<mir::ObjectType>()) {
     return LowerObjectNew(block, initializer, owner);
   }
-  if (unit_->Mir().types.Get(initializer.type).Is<mir::ObservableType>()) {
+  if (unit_->Mir()
+          .types.Get(initializer.type)
+          .IsDeclaredBy(support::LibraryDecl::kCell)) {
     return LowerCellNew(initializer, owner);
   }
   const lir::TypeId held = unit_->TranslateType(initializer.type);
@@ -2793,12 +2787,12 @@ auto FunctionLowerer::LowerPropertyReference(
   // The object is reached once, as every entry acting on an object reaches it,
   // and both what holds the storage and where the storage is are read off it,
   // the way a member access reaches its storage through its receiver.
-  auto args = LowerCallOperands(block, call);
+  auto args = LowerCallOperands(block, call, type);
   if (!args) {
     return std::unexpected(std::move(args.error()));
   }
-  const lir::TypeId value = unit_->TranslateType(
-      unit_->Mir().types.Get(type).Get<mir::VariableRefType>().pointee);
+  const lir::TypeId value =
+      unit_->TranslateType(unit_->Mir().types.Get(type).ValueType());
   args->push_back(AddressOf(
       lir::Place{
           .base = args->front(),
@@ -2808,23 +2802,6 @@ auto FunctionLowerer::LowerPropertyReference(
   return EmitCallTo(
       lir::BuiltinTarget{.fn = support::BuiltinFn::kReferProperty},
       *std::move(args), unit_->TranslateType(type));
-}
-
-auto FunctionLowerer::LowerObjectWriteOpeningInto(
-    const mir::Block& block, const mir::CallExpr& call,
-    const lir::Destination& destination) -> diag::Result<void> {
-  if (call.arguments.size() != 1) {
-    throw InternalError(
-        "mir_to_lir: a write into an object is opened on the one object it "
-        "writes -- please report this as a bug");
-  }
-  auto object = ObjectAddress(block, call.arguments.front());
-  if (!object) {
-    return std::unexpected(std::move(object.error()));
-  }
-  return CallInto(
-      lir::BuiltinTarget{.fn = support::BuiltinFn::kOpenObjectWrite},
-      {*std::move(object)}, destination);
 }
 
 auto FunctionLowerer::LowerCallInto(
@@ -2860,9 +2837,6 @@ auto FunctionLowerer::LowerCallInto(
   // is, is the reference's own to carry.
   if (mir::BindsReference(unit_->Mir().types, call, type)) {
     return settled(LowerReferenceBind(block, call, type));
-  }
-  if (OpensObjectWrite(unit_->Mir().types, call, type)) {
-    return LowerObjectWriteOpeningInto(block, call, destination);
   }
 
   // Reached where nothing awaits the execution -- a process handed to the
@@ -2924,7 +2898,7 @@ auto FunctionLowerer::LowerCallInto(
         {}, destination);
   }
 
-  auto args = LowerCallOperands(block, call);
+  auto args = LowerCallOperands(block, call, type);
   if (!args) {
     return std::unexpected(std::move(args.error()));
   }
@@ -2978,7 +2952,7 @@ auto FunctionLowerer::LowerDriveToCompletion(
 auto FunctionLowerer::EnterCoroutine(
     const mir::Block& block, const mir::CallExpr& call, mir::TypeId type,
     std::optional<lir::Operand> completion) -> diag::Result<lir::Operand> {
-  auto args = LowerCallOperands(block, call);
+  auto args = LowerCallOperands(block, call, type);
   if (!args) {
     return std::unexpected(std::move(args.error()));
   }
@@ -3163,9 +3137,9 @@ auto FunctionLowerer::LowerAssign(
 
 auto FunctionLowerer::SliceReceiverPlace(
     const mir::Block& block, mir::ExprId receiver) -> diag::Result<lir::Place> {
-  if (!unit_->Mir()
-           .types.Get(block.exprs.Get(receiver).type)
-           .Is<mir::DesignationType>()) {
+  if (unit_->Mir()
+          .types.Get(block.exprs.Get(receiver).type)
+          .DereferenceReaches() != support::DereferenceReaches::kLanding) {
     return PlaceHolding(block, receiver);
   }
   auto designation = WrapperOperand(block, receiver);
@@ -3182,10 +3156,8 @@ auto FunctionLowerer::LowerRunWrittenOnDesignation(
     const mir::TypeOperationTarget& target, mir::TypeId type)
     -> diag::Result<lir::Operand> {
   const mir::ExprId receiver = *mir::CalleeReceiver(call.callee);
-  const mir::TypeId value = unit_->Mir()
-                                .types.Get(block.exprs.Get(receiver).type)
-                                .Get<mir::DesignationType>()
-                                .value;
+  const mir::TypeId value =
+      unit_->Mir().types.Get(block.exprs.Get(receiver).type).ValueType();
   auto designation = WrapperOperand(block, receiver);
   if (!designation) {
     return std::unexpected(std::move(designation.error()));
@@ -3214,7 +3186,7 @@ auto FunctionLowerer::LowerRunWrittenOnDesignation(
       .type = unit_->TranslateType(unit_->Mir().builtins.machine_int64)};
   const lir::TypeId part_type = unit_->TranslateType(unit_->Mir().types.Intern(
       mir::Type{mir::ReferenceType{
-          .referent = value, .mutability = mir::Mutability::kMutable}}));
+          .referent = value, .mutability = support::Mutability::kMutable}}));
   auto part = EmitCallTo(
       lir::OpenWriteTarget{
           .op = lir::OpenWriteTarget::Op::kDesignated,
@@ -3287,7 +3259,7 @@ auto FunctionLowerer::LowerMutatingCall(
   // the part the designation answers, which then tells the write what moved.
   if (unit_->Mir()
           .types.Get(block.exprs.Get(*receiver).type)
-          .Is<mir::DesignationType>()) {
+          .DereferenceReaches() == support::DereferenceReaches::kLanding) {
     if (fn != support::BuiltinFn::kAssignDesignatedRun) {
       throw InternalError(
           "mir_to_lir: what a write in progress designates is changed only by "
@@ -3517,7 +3489,6 @@ auto FunctionLowerer::LowerExpr(const mir::Block& block, mir::ExprId id)
           },
           [&](const mir::CompositeExpr&) -> Lowered { return computed(); },
           [&](const mir::TaggedUnionExpr&) -> Lowered { return computed(); },
-          [&](const mir::VectorGetExpr&) -> Lowered { return computed(); },
           [&](const mir::DiscriminantExpr&) -> Lowered { return computed(); },
           [&](const mir::ClosureExpr&) -> Lowered { return computed(); },
           [&](const mir::UnaryExpr&) -> Lowered { return computed(); },
@@ -3588,7 +3559,7 @@ auto FunctionLowerer::LowerRvalue(const mir::Block& block, mir::ExprId id)
                 opened != nullptr &&
                 unit_->Mir()
                     .types.Get(block.exprs.Get(opened->pointer).type)
-                    .IsVariableRef()) {
+                    .Borrows()) {
               throw InternalError(
                   "mir_to_lir: an address was taken through a reference, "
                   "where "
@@ -3638,19 +3609,6 @@ auto FunctionLowerer::LowerRvalue(const mir::Block& block, mir::ExprId id)
               return std::unexpected(std::move(place.error()));
             }
             return of_type(lir::DiscriminantInstr{.place = *std::move(place)});
-          },
-          [&](const mir::VectorGetExpr& get) -> Lowered {
-            auto vector = LowerExpr(block, get.vector);
-            if (!vector) {
-              return std::unexpected(std::move(vector.error()));
-            }
-            auto index = LowerExpr(block, get.index);
-            if (!index) {
-              return std::unexpected(std::move(index.error()));
-            }
-            return of_type(
-                lir::VectorGetInstr{
-                    .vector = *std::move(vector), .index = *std::move(index)});
           },
           [&](const mir::ClosureExpr& cl) -> Lowered {
             // Constructing a closure builds the storage its captures live
@@ -3800,7 +3758,6 @@ auto FunctionLowerer::LowerExprInto(
           [&](const mir::CastExpr&) { return assigned(); },
           [&](const mir::CompositeExpr&) { return assigned(); },
           [&](const mir::TaggedUnionExpr&) { return assigned(); },
-          [&](const mir::VectorGetExpr&) { return assigned(); },
           [&](const mir::DiscriminantExpr&) { return assigned(); },
           [&](const mir::ClosureExpr&) { return assigned(); },
           [&](const mir::FieldAccessExpr&) { return assigned(); },

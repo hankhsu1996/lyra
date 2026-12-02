@@ -35,7 +35,7 @@ auto ClosureReceiverType(
     const TypePool& types, ClosureId closure, support::ClosureKind kind)
     -> TypeId {
   const TypeId value = types.Intern(Type{ClosureType{.closure_id = closure}});
-  const auto borrow = [&](Mutability mutability) {
+  const auto borrow = [&](support::Mutability mutability) {
     return types.Intern(
         Type{PointerType{
             .pointee = value,
@@ -44,9 +44,9 @@ auto ClosureReceiverType(
   };
   switch (kind) {
     case support::ClosureKind::kFn:
-      return borrow(Mutability::kReadOnly);
+      return borrow(support::Mutability::kReadOnly);
     case support::ClosureKind::kFnMut:
-      return borrow(Mutability::kMutable);
+      return borrow(support::Mutability::kMutable);
     case support::ClosureKind::kFnOnce:
       return BoxOf(types, value);
   }
@@ -72,12 +72,12 @@ auto ClosureKindOf(const TypePool& types, const CallableCode& invoke)
       return support::ClosureKind::kFnOnce;
     case PointerOwnership::kBorrowed:
       switch (pointer->mutability) {
-        case Mutability::kReadOnly:
+        case support::Mutability::kReadOnly:
           return support::ClosureKind::kFn;
-        case Mutability::kMutable:
+        case support::Mutability::kMutable:
           return support::ClosureKind::kFnMut;
       }
-      throw InternalError("mir::ClosureKindOf: unknown Mutability");
+      throw InternalError("mir::ClosureKindOf: unknown mutability");
     case PointerOwnership::kShared:
       throw InternalError(
           "mir::ClosureKindOf: a closure's body is entered on a shared "

@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <cstddef>
 #include <optional>
 #include <utility>
 #include <variant>
@@ -391,18 +390,15 @@ auto UnitLowerer::TranslateType(const hir::Type& type)
           // are held as the scope every one of them is, and a step viewing
           // the one a select picks out names its kind.
           [&](const hir::UnitObjectsType& src) -> std::optional<mir::Type> {
-            mir::Type held =
+            const mir::TypeId held = unit_.types.Intern(
                 src.kinds.size() == 1
                     ? mir::Type{mir::ObjectType{
                           .of = ScopeClassIdentity(
                               src.kinds.front().scope_class)}}
                     : mir::Type{mir::LibraryType{
-                          .decl = support::LibraryDecl::kScope, .args = {}}};
-            for (std::size_t d = 0; d < src.ranges.size(); ++d) {
-              held = mir::Type{mir::VectorType{
-                  .element = unit_.types.Intern(std::move(held))}};
-            }
-            return held;
+                          .decl = support::LibraryDecl::kScope, .args = {}}});
+            return unit_.types.Get(
+                mir::SequenceOf(unit_.types, held, src.ranges.size()));
           },
           // What a virtual interface holds is which instance of its interface
           // it names, or none (LRM 25.9), and the instance lives as long as the

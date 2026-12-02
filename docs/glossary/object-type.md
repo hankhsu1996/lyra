@@ -7,8 +7,8 @@ declares and does not define.
 
 **Contrast.** Not a _value type_ (integral, real, string, event, ...), which denotes data a process
 reads and writes. Not a [borrowed handle](borrowed-handle.md), an
-[owning pointer](owning-pointer.md) or a vector, which are the wrappers that compose over an object
-type to give storage and cardinality.
+[owning pointer](owning-pointer.md) or the library's sequence, which are the types that compose over
+an object type to give storage and cardinality.
 
 **Usage notes.** Which unit defines the class is the child's runtime scope kind -- generate scope
 versus module instance -- and is the only thing within MIR that encodes scope kind (see

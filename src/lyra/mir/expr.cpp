@@ -65,8 +65,7 @@ auto IsPlace(const ExprData& data) -> bool {
           [](const CompositeExpr&) { return false; },
           [](const TaggedUnionExpr&) { return false; },
           [](const AwaitExpr&) { return false; },
-          [](const WaitExpr&) { return false; },
-          [](const VectorGetExpr&) { return false; }},
+          [](const WaitExpr&) { return false; }},
       data);
 }
 
@@ -115,8 +114,7 @@ auto IsConstant(const ExprData& data) -> bool {
           [](const CompositeExpr&) { return false; },
           [](const TaggedUnionExpr&) { return false; },
           [](const AwaitExpr&) { return false; },
-          [](const WaitExpr&) { return false; },
-          [](const VectorGetExpr&) { return false; }},
+          [](const WaitExpr&) { return false; }},
       data);
 }
 
@@ -134,13 +132,14 @@ auto DesignatedRunWrite(
     const CompilationUnit& unit, const Block& block, const CallExpr& call)
     -> TypeOperationTarget {
   const std::optional<ExprId> receiver = CalleeReceiver(call.callee);
-  const auto* designated = receiver.has_value()
-                               ? unit.types.Get(block.exprs.Get(*receiver).type)
-                                     .As<DesignationType>()
-                               : nullptr;
+  const Type* designated =
+      receiver.has_value() ? &unit.types.Get(block.exprs.Get(*receiver).type)
+                           : nullptr;
   const auto* direct = std::get_if<Direct>(&call.callee);
-  if (designated == nullptr || direct == nullptr ||
-      direct->type_arguments.size() != 1) {
+  if (designated == nullptr ||
+      designated->DereferenceReaches() !=
+          support::DereferenceReaches::kLanding ||
+      direct == nullptr || direct->type_arguments.size() != 1) {
     throw InternalError(
         "mir: a run written within a write is written on a designation, at "
         "the run's type -- please report this as a bug");
@@ -148,16 +147,15 @@ auto DesignatedRunWrite(
   // The run write the designated array's type has: a queue's own, between two
   // positions it clamps, whose value is a queue its type fixes (LRM 7.10.1);
   // any other array's from a position, at the type of the value written.
-  const std::optional<TypeInterface> interface =
-      TypeInterfaceOf(unit, designated->value);
+  const TypeId value = designated->ValueType();
+  const std::optional<TypeInterface> interface = TypeInterfaceOf(unit, value);
   if (interface.has_value() &&
       Declares(*interface, support::BuiltinFn::kAssignQueueSlice)) {
     return TypeOperationTarget{
-        .type = designated->value,
-        .answers = support::BuiltinFn::kAssignQueueSlice};
+        .type = value, .answers = support::BuiltinFn::kAssignQueueSlice};
   }
   return TypeOperationTarget{
-      .type = designated->value,
+      .type = value,
       .answers = support::BuiltinFn::kAssignElementSlice,
       .arguments = {direct->type_arguments.front()}};
 }

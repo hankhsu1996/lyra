@@ -17,7 +17,7 @@ auto DeclareVariable(
       runs_as_function_call ? value_type
                             : mir::ObservableCellOf(unit.types, value_type);
   const mir::LocalId local = bindings.DeclareProcedural(origin, name, held_as);
-  if (!unit.types.Get(held_as).Is<mir::ObservableType>()) {
+  if (!unit.types.Get(held_as).Defines(support::BuiltinFn::kInitialize)) {
     return DeclaredVariable{.local = local, .type = held_as};
   }
   block.AppendStmt(
@@ -35,7 +35,7 @@ auto DeclareVariable(
 auto InitializeVariable(
     mir::CompilationUnit& unit, mir::Builder block,
     const DeclaredVariable& variable, mir::ExprId value) -> mir::Stmt {
-  if (!unit.types.Get(variable.type).Is<mir::ObservableType>()) {
+  if (!unit.types.Get(variable.type).Defines(support::BuiltinFn::kInitialize)) {
     return mir::Stmt{
         .label = std::nullopt,
         .data = mir::LocalDeclStmt{.target = variable.local, .init = value}};

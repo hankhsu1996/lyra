@@ -7,8 +7,6 @@
 #include "lyra/mir/class_ref.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
-#include "lyra/mir/stmt.hpp"
-#include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
@@ -58,18 +56,18 @@ auto OpenObjectWrite(
               mir::CallExpr{
                   .callee = mir::Construct{},
                   .arguments = {block.AsValue(unit.types, receiver)}},
-          .type = unit.types.Intern(
-              mir::Type{mir::ObjectWriteType{
-                  .object = mir::ObjectReachedThrough(
-                      unit.types, block.Get(receiver).type)}})});
+          .type = mir::LibraryTypeOf(
+              unit.types, support::LibraryDecl::kObjectWrite,
+              mir::ObjectReachedThrough(
+                  unit.types, block.Get(receiver).type))});
 }
 
 auto PropertyReference(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId receiver,
     const mir::ClassFieldTarget& property, mir::TypeId type) -> mir::ExprId {
-  const mir::TypeId reference = unit.types.Intern(
-      mir::Type{mir::VariableRefType{
-          .pointee = type, .mutability = mir::Mutability::kMutable}});
+  const mir::TypeId reference = mir::VariableReferenceTo(
+      unit.types, support::LibraryDecl::kVariableReference, type,
+      support::Mutability::kMutable);
   return Call(
       unit, block, support::BuiltinFn::kReferProperty, property, receiver,
       reference);

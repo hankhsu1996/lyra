@@ -260,11 +260,6 @@ auto DefaultValueOf(
           [&](const mir::UnmanagedRefType&) -> Answer {
             return mir::Expr{.data = mir::NullLiteral{}, .type = type};
           },
-          // A declaration standing for no object holds a sequence of nothing,
-          // which its own constructor builds from a list of no elements.
-          [&](const mir::VectorType&) -> Answer {
-            return BuildSequenceConstructionCall(unit, block, type, {});
-          },
 
           // The machine vocabulary a lowering builds to carry a value: a count,
           // a flag, a host string, a sequence of operands, the address of a
@@ -291,35 +286,8 @@ auto DefaultValueOf(
             return holds_no_declared_value("a machine function address");
           },
 
-          // Storage the runtime installs: a cell that is observed, a net's
-          // resolution, a driver's contribution, and a write open on one of
-          // them. What a declaration holds is the value inside one of these,
-          // which answers above.
-          [&](const mir::ObservableType&) -> Answer {
-            return holds_no_declared_value("an observable cell");
-          },
-          [&](const mir::ResolvedType&) -> Answer {
-            return holds_no_declared_value("a net's resolution");
-          },
-          [&](const mir::UnresolvedType&) -> Answer {
-            return holds_no_declared_value("an unresolved net");
-          },
-          [&](const mir::DriverType&) -> Answer {
-            return holds_no_declared_value("a driver's contribution");
-          },
-          [&](const mir::OpenWriteType&) -> Answer {
-            return holds_no_declared_value("a write in progress");
-          },
-          [&](const mir::DesignationType&) -> Answer {
-            return holds_no_declared_value("a part a write designates");
-          },
-          [&](const mir::ObjectWriteType&) -> Answer {
-            return holds_no_declared_value("a write into an object");
-          },
-
           // Code, and the storage a body reaches through rather than holds: a
-          // suspending body's frame, a closure's, and a reference bound to a
-          // cell that already exists.
+          // suspending body's frame and a closure's.
           [&](const mir::CoroutineType&) -> Answer {
             return holds_no_declared_value("a suspending body");
           },
@@ -328,15 +296,6 @@ auto DefaultValueOf(
           },
           [&](const mir::ErasedCallableType&) -> Answer {
             return holds_no_declared_value("a closure of no known type");
-          },
-          [&](const mir::ErasedValueType&) -> Answer {
-            return holds_no_declared_value("a value of no known type");
-          },
-          [&](const mir::VariableRefType&) -> Answer {
-            return holds_no_declared_value("a reference to a cell");
-          },
-          [&](const mir::ReferenceWrapperType&) -> Answer {
-            return holds_no_declared_value("a reference to a cell");
           },
 
           // LRM 7.3.2's `void` member occupies a value slot and is carried as

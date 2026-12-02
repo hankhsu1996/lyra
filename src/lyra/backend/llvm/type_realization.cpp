@@ -117,57 +117,23 @@ auto DeclaredStorageOf(
   // history. Each is that storage only where the runtime realizes values of
   // the domain it holds, for the same reason a value member is: the storage is
   // built from the domain and there is nothing to build it from otherwise.
-  const auto over_values =
-      [&](lir::TypeId value,
-          auto (*storage)(support::ValueDomain)->support::DeclaredMemberStorage)
-      -> Declared { return ValueDomainOf(unit, value).transform(storage); };
+  const auto over_values = [&](support::LibraryDecl decl,
+                               lir::TypeId value) -> Declared {
+    return ValueDomainOf(unit, value)
+        .transform(
+            [&](support::ValueDomain domain) -> support::DeclaredMemberStorage {
+              return support::LibraryStorageMember{
+                  .decl = decl, .domain = domain};
+            });
+  };
   const auto borrowed = [](const auto&) -> Declared {
     return support::BorrowedHandleMember{};
   };
   const auto none = [](const auto&) -> Declared { return std::nullopt; };
   return unit.types.Get(type).Visit(
       Overloaded{
-          [&](const lir::ObservableType& observable) {
-            return over_values(
-                observable.value,
-                [](support::ValueDomain domain)
-                    -> support::DeclaredMemberStorage {
-                  return support::ObservableCellMember{.domain = domain};
-                });
-          },
-          [&](const lir::ResolvedType& net) {
-            return over_values(
-                net.value,
-                [](support::ValueDomain domain)
-                    -> support::DeclaredMemberStorage {
-                  return support::ResolvedNetMember{.domain = domain};
-                });
-          },
-          [&](const lir::UnresolvedType& net) {
-            return over_values(
-                net.value,
-                [](support::ValueDomain domain)
-                    -> support::DeclaredMemberStorage {
-                  return support::UnresolvedNetMember{.domain = domain};
-                });
-          },
-          // A driver is a handle on a contribution the net owns and issues (LRM
-          // 6.5); a declaration standing for several objects keeps a handle on
-          // the sequence of them, built once where the owner is built; and a
-          // code address names a body that outlives every owner there is. None
-          // of these owns what it names.
-          [&](const lir::DriverType& t) { return borrowed(t); },
-          [&](const lir::VectorType& t) { return borrowed(t); },
-          // A reference names storage living elsewhere too, and it is more than
-          // an address: the variable that storage belongs to travels with it.
-          [](const lir::VariableRefType&) -> Declared {
-            return support::LibraryObjectMember{
-                .object = support::LibraryObject::kReference};
-          },
-          [](const lir::AnyReferenceType&) -> Declared {
-            return support::LibraryObjectMember{
-                .object = support::LibraryObject::kAnyReference};
-          },
+          // A code address names a body that outlives every owner there is,
+          // and owns none of it.
           [&](const lir::MachineFunctionType& t) { return borrowed(t); },
           // A pointer is the one whose ownership decides the answer. A borrowed
           // one likewise names storage somebody else ends; a unique one is the
@@ -188,8 +154,11 @@ auto DeclaredStorageOf(
             throw InternalError("llvm codegen: unknown pointer ownership");
           },
           // A type the library declares is the member its declaration says:
-          // none, the value it is, its own object, a handle on what outlives
-          // the member, or a history over the values it holds.
+          // none, the value it is, its own object -- a reference to storage
+          // living elsewhere, with the variable that storage belongs to, or a
+          // driver naming its net and the contribution it gives there (LRM
+          // 6.5) -- a handle on what outlives the member, or storage over the
+          // values it holds -- a variable's, a net's, a history's.
           [&](const lir::LibraryType& library) -> Declared {
             return std::visit(
                 Overloaded{
@@ -205,14 +174,10 @@ auto DeclaredStorageOf(
                     [&](const support::BorrowedMember& m) {
                       return borrowed(m);
                     },
-                    [&](const support::HistoryMember& history) {
+                    [&](const support::StorageMember&) {
                       return over_values(
-                          library.TypeArg(history.values),
-                          [](support::ValueDomain domain)
-                              -> support::DeclaredMemberStorage {
-                            return support::SampledHistoryMember{
-                                .domain = domain};
-                          });
+                          library.decl,
+                          library.TypeArg(support::LibraryParam::kValue));
                     }},
                 support::DeclarationOf(library.decl).member);
           },
@@ -256,13 +221,7 @@ auto DeclaredStorageOf(
           [&](const lir::ObjectType& t) { return none(t); },
           [&](const lir::ClosureType& t) { return none(t); },
           [&](const lir::ErasedCallableType& t) { return none(t); },
-          [&](const lir::CoroutineType& t) { return none(t); },
-          // A write is open for the length of the full-expression doing it,
-          // which no owner outlasts, and so is a part designated within it,
-          // and so is a write into an object's properties.
-          [&](const lir::OpenWriteType& t) { return none(t); },
-          [&](const lir::DesignationType& t) { return none(t); },
-          [&](const lir::ObjectWriteType& t) { return none(t); }});
+          [&](const lir::CoroutineType& t) { return none(t); }});
 }
 
 }  // namespace lyra::backend::llvm_backend

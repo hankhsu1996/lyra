@@ -68,7 +68,7 @@ void OpenActivationScope(
         mir::Type{mir::PointerType{
             .pointee = cell_type,
             .ownership = mir::PointerOwnership::kShared,
-            .mutability = mir::Mutability::kMutable}});
+            .mutability = support::Mutability::kMutable}});
     const BindingOriginId handle_origin = SynthesizedOrigin{
         .owner_site = site, .ordinal = static_cast<std::uint32_t>(i)};
     const mir::LocalId handle =

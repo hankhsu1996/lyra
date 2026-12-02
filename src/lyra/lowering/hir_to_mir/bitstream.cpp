@@ -95,7 +95,7 @@ auto StreamFillOf(const mir::CompilationUnit& unit, mir::TypeId type)
   if (resolved.IsDeclaredBy(support::LibraryDecl::kString)) {
     return StreamFill{.empty_width = 0, .first_element = 0, .multiplier = 8};
   }
-  if (resolved.IsLibrarySequence()) {
+  if (resolved.IsRunTimeSizedArray()) {
     const mir::TypeId element = *resolved.ContainerElementType();
     if (const std::optional<mir::StreamShape> fixed =
             mir::FixedStreamShapeOf(unit, element)) {

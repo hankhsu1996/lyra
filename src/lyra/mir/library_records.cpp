@@ -40,7 +40,8 @@ consteval auto MachineIntWidthOf() -> MachineIntWidth {
   }
 }
 
-auto VoidPointer(const TypePool& types, Mutability mutability) -> TypeId {
+auto VoidPointer(const TypePool& types, support::Mutability mutability)
+    -> TypeId {
   return types.Intern(
       Type{PointerType{
           .pointee = types.Intern(Type{VoidType{}}),
@@ -83,13 +84,13 @@ auto MirTypeOf(const TypePool& types) -> TypeId {
   } else if constexpr (std::is_same_v<Field, const char*>) {
     return types.Intern(Type{MachineCStringType{}});
   } else if constexpr (std::is_same_v<Field, const void*>) {
-    return VoidPointer(types, Mutability::kReadOnly);
+    return VoidPointer(types, support::Mutability::kReadOnly);
   } else if constexpr (std::is_same_v<Field, void*>) {
-    return VoidPointer(types, Mutability::kMutable);
+    return VoidPointer(types, support::Mutability::kMutable);
   } else if constexpr (std::is_same_v<Field, const value::ValueType*>) {
     // The library's own description of a type, which generated code only
     // hands back to it.
-    return VoidPointer(types, Mutability::kReadOnly);
+    return VoidPointer(types, support::Mutability::kReadOnly);
   } else if constexpr (std::is_same_v<Field, runtime::GcObject*>) {
     return ObjectRootPointer(types);
   } else if constexpr (std::is_same_v<Field, runtime::Scope*>) {
@@ -114,7 +115,7 @@ auto MirTypeOf(const TypePool& types) -> TypeId {
                 Type{ManagedRefType{
                     .pointee = LibraryTypeOf(
                         types, support::LibraryDecl::kObjectRoot)}}),
-            .mutability = Mutability::kReadOnly}});
+            .mutability = support::Mutability::kReadOnly}});
   } else if constexpr (value::kIsConstantSpan<Field>) {
     // The library lays a view of entries out as where the first one is and
     // how many there are, which is all a view holds; a layout saying more or
@@ -145,7 +146,7 @@ auto MirTypeOf(const TypePool& types) -> TypeId {
                 MirTypeOf<std::remove_const_t<std::remove_pointer_t<Field>>>(
                     types),
             .ownership = PointerOwnership::kBorrowed,
-            .mutability = Mutability::kReadOnly}});
+            .mutability = support::Mutability::kReadOnly}});
   } else if constexpr (
       std::is_pointer_v<Field> &&
       !std::is_const_v<std::remove_pointer_t<Field>> &&
@@ -154,7 +155,7 @@ auto MirTypeOf(const TypePool& types) -> TypeId {
         Type{PointerType{
             .pointee = MirTypeOf<std::remove_pointer_t<Field>>(types),
             .ownership = PointerOwnership::kBorrowed,
-            .mutability = Mutability::kMutable}});
+            .mutability = support::Mutability::kMutable}});
   } else {
     static_assert(
         false,

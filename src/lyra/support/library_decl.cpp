@@ -59,8 +59,11 @@ auto TakesAType(LibraryParam param) -> bool {
     case LibraryParam::kType:
     case LibraryParam::kElement:
     case LibraryParam::kIndex:
+    case LibraryParam::kValue:
+    case LibraryParam::kSink:
       return true;
     case LibraryParam::kBound:
+    case LibraryParam::kMutability:
       return false;
   }
   throw InternalError("support: unknown library parameter");

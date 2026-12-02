@@ -129,7 +129,7 @@ auto ConversionBody(
     const mir::TypeId from_element =
         *unit.types.Get(from).ContainerElementType();
     const mir::TypeId stated_type = mir::BorrowedPointerTo(
-        unit.types, from_element, mir::Mutability::kReadOnly);
+        unit.types, from_element, support::Mutability::kReadOnly);
     const mir::LocalId stated = DeclareLocal(
         frame,
         block.Add(ContainerOperationCall(

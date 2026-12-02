@@ -229,8 +229,7 @@ auto ComputesNothingItself(
           [](const CompositeExpr&) { return false; },
           [](const TaggedUnionExpr&) { return false; },
           [](const AwaitExpr&) { return false; },
-          [](const WaitExpr&) { return false; },
-          [](const VectorGetExpr&) { return false; }},
+          [](const WaitExpr&) { return false; }},
       expr.data);
 }
 
@@ -306,10 +305,7 @@ auto Describe(const ExprData& data) -> std::string {
             return "a tagged union built holding a member";
           },
           [](const AwaitExpr&) -> std::string { return "an await"; },
-          [](const WaitExpr&) -> std::string { return "a wait"; },
-          [](const VectorGetExpr&) -> std::string {
-            return "an element projection";
-          }},
+          [](const WaitExpr&) -> std::string { return "a wait"; }},
       data);
 }
 
@@ -520,7 +516,9 @@ void VerifyPlacesAreRead(
             case OperandUse::kPointer: {
               const Type& pointer =
                   unit.types.Get(block.exprs.Get(operand).type);
-              if (pointer.OwnsPointee() || pointer.Is<DesignationType>()) {
+              if (pointer.OwnsPointee() ||
+                  pointer.DereferenceReaches() ==
+                      support::DereferenceReaches::kLanding) {
                 as_storage(operand, taker);
               } else {
                 as_value(operand, taker);
@@ -585,8 +583,8 @@ void VerifyMemberReceivers(
       const Type& receiver =
           unit.types.Get(block.exprs.Get(access->receiver).type);
       if (receiver.Is<PointerType>() || receiver.Is<ManagedRefType>() ||
-          receiver.Is<UnmanagedRefType>() || receiver.Is<ObjectWriteType>() ||
-          receiver.IsVariableRef()) {
+          receiver.Is<UnmanagedRefType>() ||
+          receiver.DereferenceReaches().has_value() || receiver.Borrows()) {
         refuse(id);
       }
     }
@@ -610,8 +608,7 @@ auto RefersWithoutOwning(const TypePool& types, TypeId type) -> bool {
   if (const auto* pointer = t.As<PointerType>()) {
     return pointer->ownership == PointerOwnership::kBorrowed;
   }
-  return t.Is<VariableRefType>() || t.Is<ReferenceWrapperType>() ||
-         t.Is<ReferenceType>();
+  return t.Is<ReferenceType>() || t.Borrows();
 }
 
 // A reference is bound once, as it is created, and never re-seated; a
@@ -641,7 +638,7 @@ void VerifyReferenceBindings(
     const ExprData& data = block.exprs.Get(id).data;
     if (const auto* assign = std::get_if<AssignExpr>(&data)) {
       const TypeId target = block.exprs.Get(assign->target).type;
-      if (unit.types.Get(target).IsVariableRef()) {
+      if (unit.types.Get(target).Borrows()) {
         refuse(id, "stores into a reference, which only a binding names");
       }
       if (ReferencedLocal(block.exprs.Get(assign->target).data).has_value() &&
@@ -656,14 +653,12 @@ void VerifyReferenceBindings(
     const auto* call = std::get_if<CallExpr>(&data);
     if (call == nullptr) continue;
     const std::optional<support::BuiltinFn> entry = DirectBuiltinFn(*call);
-    if (entry != support::BuiltinFn::kBindMember &&
-        entry != support::BuiltinFn::kBindAlias &&
-        entry != support::BuiltinFn::kBindReference) {
+    if (!entry.has_value() || !support::IsRebinding(*entry)) {
       continue;
     }
     if (call->arguments.empty() ||
         !unit.types.Get(block.exprs.Get(call->arguments.front()).type)
-             .Is<ReferenceWrapperType>()) {
+             .Defines(*entry)) {
       refuse(id, "binds something other than a reference held as a member");
     }
   }
@@ -828,7 +823,6 @@ auto RefersToStorageEndingWith(
           [](const IndexExpr&) { return false; },
           [](const AwaitExpr&) { return false; },
           [](const WaitExpr&) { return false; },
-          [](const VectorGetExpr&) { return false; },
       },
       expr.data);
 }
@@ -1197,12 +1191,13 @@ void VerifyOrdinals(
 auto ValueNamedBy(const TypePool& types, TypeId operand) -> const Type& {
   const Type* reached = &types.Get(operand);
   for (;;) {
-    if (reached->IsVariableRef()) {
-      reached = &types.Get(reached->WrappedValueType());
+    const bool names_another =
+        reached->Borrows() ||
+        reached->DereferenceReaches() == support::DereferenceReaches::kLanding;
+    if (names_another) {
+      reached = &types.Get(reached->ValueType());
     } else if (const auto* pointer = reached->As<PointerType>()) {
       reached = &types.Get(pointer->pointee);
-    } else if (const auto* designation = reached->As<DesignationType>()) {
-      reached = &types.Get(designation->value);
     } else {
       return *reached;
     }
@@ -1247,11 +1242,11 @@ auto FirstOperand(const CallExpr& call) -> std::optional<ExprId> {
 // pointer -- an element's read form among them, which answers the element
 // default where its position names no element (LRM 7.4.5).
 auto ReachesReadOnly(const Type& pointer) -> bool {
-  const auto read_only = [](Mutability mutability) {
+  const auto read_only = [](support::Mutability mutability) {
     switch (mutability) {
-      case Mutability::kReadOnly:
+      case support::Mutability::kReadOnly:
         return true;
-      case Mutability::kMutable:
+      case support::Mutability::kMutable:
         return false;
     }
     throw InternalError("mir verify: unknown mutability");
@@ -1412,11 +1407,78 @@ void VerifyEntryDeclarations(
   }
 }
 
+// The place a call the library lets one of its own make writes, where it
+// writes one, as rustc's borrow check asks a mutable use of a place whether
+// every step to it may be written (`is_mutable`). A call writing what a
+// reference reaches is made only on one that may write it, as `*p` is written
+// only through a `T*`; the reference is then a value like that pointer, so
+// where it lies is not asked. A call writing storage itself writes the place
+// the storage lies in. A part a reference lends is lent by one that may write
+// it no more than the lender may, as Rust reborrows `&mut` only out of a
+// `&mut` (LRM 13.5.2).
+auto PlaceAnAccessWrites(
+    const CompilationUnit& unit, const Block& block, ExprId id,
+    const CallExpr& call, support::BuiltinFn entry, const auto& describe)
+    -> std::optional<ExprId> {
+  const std::optional<ExprId> on = FirstOperand(call);
+  if (!on.has_value()) {
+    return std::nullopt;
+  }
+  const auto* library =
+      unit.types.Get(block.exprs.Get(*on).type).As<LibraryType>();
+  if (library == nullptr) {
+    return std::nullopt;
+  }
+  const std::optional<support::LibraryAccess> access =
+      support::FindAccess(library->decl, entry);
+  if (!access.has_value()) {
+    return std::nullopt;
+  }
+  const std::optional<support::Mutability> through =
+      library->FindMutabilityArg();
+  const auto refuse = [&](std::string_view what) {
+    throw InternalError(
+        std::format(
+            "mir verify: {} {} (expression {} of its block) -- please report "
+            "this as a bug",
+            describe(), what, id.value));
+  };
+  switch (access->use) {
+    case support::ReceiverUse::kWritesStorage:
+      if (!through.has_value()) {
+        return on;
+      }
+      if (*through == support::Mutability::kReadOnly) {
+        refuse("writes through a reference that may not write");
+      }
+      return std::nullopt;
+    case support::ReceiverUse::kReadsStorage: {
+      const auto* lent =
+          unit.types.Get(block.exprs.Get(id).type).As<LibraryType>();
+      if (through == support::Mutability::kReadOnly && lent != nullptr &&
+          lent->FindMutabilityArg() == support::Mutability::kMutable) {
+        refuse(
+            "lends a part of what a reference that may not write reaches as "
+            "one that may");
+      }
+      return std::nullopt;
+    }
+    // Rebinding a reference writes the object its handle owns, reached
+    // through whichever copy of the handle the call is handed, as a Java
+    // method changes the object any copy of a reference reaches; it writes
+    // neither what the reference refers to nor where the handle lies.
+    case support::ReceiverUse::kRebinds:
+      return std::nullopt;
+  }
+  throw InternalError("mir verify: unknown receiver use");
+}
+
 // An assignment lands on a place. What a write lands on -- an assignment's
-// target, bits of one included, or the object an entry changing its receiver
-// acts on -- is not reached through a read-only
-// reference, which an element's read form answers and whose referent may be
-// the element default every read of its type shares (LRM 7.4.5).
+// target, bits of one included, the object an entry changing its receiver
+// acts on, or the storage a call the library lets it make writes -- is not
+// reached through a read-only reference, which an element's read form answers
+// and whose referent may be the element default every read of its type shares
+// (LRM 7.4.5), and which a `const ref` formal is (LRM 13.5.2).
 void VerifyWritesLandInWritableStorage(
     const CompilationUnit& unit, const Block& block, const auto& describe) {
   for (const ExprId id : block.exprs.Ids()) {
@@ -1437,6 +1499,8 @@ void VerifyWritesLandInWritableStorage(
       if (entry.has_value() &&
           support::RuntimeEntryOf(*entry).mutates_receiver) {
         reached = CalleeReceiver(call->callee);
+      } else if (entry.has_value()) {
+        reached = PlaceAnAccessWrites(unit, block, id, *call, *entry, describe);
       }
     }
     // A field is written through the object it is reached on, a selected part
@@ -1464,7 +1528,8 @@ void VerifyWritesLandInWritableStorage(
         // opened on the wrapper, which is what tells whoever waits on it and
         // keeps what an interval needs of it (LRM 4.3, 9.2.2.2); a
         // write landing in it any other way would do neither.
-        if (through.IsCapabilityWrapper()) {
+        if (through.DereferenceReaches() ==
+            support::DereferenceReaches::kStorage) {
           throw InternalError(
               std::format(
                   "mir verify: {} writes into what a capability wrapper holds "
@@ -1538,7 +1603,7 @@ auto HoldsAs(const UnmanagedRefType& reference, const PointerType& pointer)
     -> bool {
   return pointer.pointee == reference.pointee &&
          pointer.ownership == PointerOwnership::kBorrowed &&
-         pointer.mutability == Mutability::kMutable;
+         pointer.mutability == support::Mutability::kMutable;
 }
 
 // Whether a cast may read a value of `from` as a value of `to`: each pair is
@@ -1608,16 +1673,27 @@ auto CastReadsAsAnother(const TypePool& types, TypeId from, TypeId to) -> bool {
       destination.Is<MachineFunctionType>()) {
     return CodeReadsAsAnother(types, from, to);
   }
-  const auto* to_ref = destination.As<VariableRefType>();
-  if (to_ref == nullptr) return false;
-  if (const auto* from_ref = source.As<VariableRefType>()) {
-    return from_ref->pointee == to_ref->pointee &&
-           to_ref->mutability == Mutability::kReadOnly;
+  // A reference reads as one that may write through it no more, and a
+  // reference held as a member as one bound once that may write no more than
+  // it.
+  if (!destination.IsDeclaredBy(support::LibraryDecl::kVariableReference)) {
+    return false;
   }
-  const auto* from_member = source.As<ReferenceWrapperType>();
-  return from_member != nullptr && from_member->pointee == to_ref->pointee &&
-         (to_ref->mutability == Mutability::kReadOnly ||
-          from_member->mutability == Mutability::kMutable);
+  const auto& to_ref = destination.Get<LibraryType>();
+  const auto* from_ref = source.As<LibraryType>();
+  if (from_ref == nullptr ||
+      from_ref->FindTypeArg(support::LibraryParam::kValue) !=
+          to_ref.TypeArg(support::LibraryParam::kValue)) {
+    return false;
+  }
+  const bool to_read_only =
+      to_ref.MutabilityArg() == support::Mutability::kReadOnly;
+  if (from_ref->decl == support::LibraryDecl::kVariableReference) {
+    return to_read_only;
+  }
+  return from_ref->decl == support::LibraryDecl::kReferenceWrapper &&
+         (to_read_only ||
+          from_ref->MutabilityArg() == support::Mutability::kMutable);
 }
 
 // The code of `callable` where the unit states what a call meets: a body it
@@ -1831,7 +1907,7 @@ void VerifyExprsMeetTheirTypes(
     if (call != nullptr && DirectBuiltinFn(*call) == support::BuiltinFn::kSet) {
       const TypeId held =
           unit.types.Get(TypeOf(block, *CalleeReceiver(call->callee)))
-              .WrappedValueType();
+              .ValueType();
       if (TypeOf(block, call->arguments.at(0)) != held) {
         refuse(
             "a whole write's storage", held,
@@ -1973,7 +2049,7 @@ void VerifyExprsMeetTheirTypes(
       const auto* viewed =
           pointer != nullptr &&
                   pointer->ownership == PointerOwnership::kBorrowed &&
-                  pointer->mutability == Mutability::kReadOnly
+                  pointer->mutability == support::Mutability::kReadOnly
               ? unit.types.Get(pointer->pointee).As<MachineArrayType>()
               : nullptr;
       if (viewed == nullptr || viewed->element != span->element) {
@@ -2361,8 +2437,7 @@ void VerifyConstantsAreFolded(
             [](const FieldAccessExpr&) {}, [](const SliceExpr&) {},
             [](const IndexExpr&) {}, [](const ClosureExpr&) {},
             [](const CompositeExpr&) {}, [](const TaggedUnionExpr&) {},
-            [](const AwaitExpr&) {}, [](const WaitExpr&) {},
-            [](const VectorGetExpr&) {}},
+            [](const AwaitExpr&) {}, [](const WaitExpr&) {}},
         expr.data);
   }
   for (const BlockId id : block.child_scopes.Ids()) {
@@ -2872,8 +2947,7 @@ auto StatedNotToLeave(const Expr& expr) -> bool {
           [](const CompositeExpr&) { return false; },
           [](const TaggedUnionExpr&) { return false; },
           [](const AwaitExpr&) { return false; },
-          [](const WaitExpr&) { return false; },
-          [](const VectorGetExpr&) { return false; }},
+          [](const WaitExpr&) { return false; }},
       expr.data);
 }
 
@@ -4264,8 +4338,7 @@ class HandedClosures {
             [&](const CompositeExpr&) -> Reached { RefuseUnfollowed(id); },
             [&](const TaggedUnionExpr&) -> Reached { RefuseUnfollowed(id); },
             [&](const AwaitExpr&) -> Reached { RefuseUnfollowed(id); },
-            [&](const WaitExpr&) -> Reached { RefuseUnfollowed(id); },
-            [&](const VectorGetExpr&) -> Reached { RefuseUnfollowed(id); }},
+            [&](const WaitExpr&) -> Reached { RefuseUnfollowed(id); }},
         block.exprs.Get(id).data);
   }
 

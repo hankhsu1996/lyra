@@ -420,7 +420,7 @@ auto MakeObjectOfCall(
           Type{PointerType{
               .pointee = viewed_as,
               .ownership = PointerOwnership::kBorrowed,
-              .mutability = Mutability::kMutable}}));
+              .mutability = support::Mutability::kMutable}}));
 }
 
 auto EntryOver(
@@ -433,16 +433,8 @@ auto EntryOver(
   }
   // A step within a write is over the value its designation names, and one
   // taken on a reference over what the reference names.
-  const auto stepped_over = [&]() -> const Type& {
-    if (const auto* designation = type.As<DesignationType>()) {
-      return unit.types.Get(designation->value);
-    }
-    if (const auto* reference = type.As<VariableRefType>()) {
-      return unit.types.Get(reference->pointee);
-    }
-    return type;
-  };
-  const Type& value = stepped_over();
+  const std::optional<TypeId> stood_for = type.FindValueType();
+  const Type& value = stood_for.has_value() ? unit.types.Get(*stood_for) : type;
   if (declared.over_queues.has_value() &&
       value.IsDeclaredBy(support::LibraryDecl::kQueue)) {
     return *declared.over_queues;

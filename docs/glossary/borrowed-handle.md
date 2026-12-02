@@ -11,5 +11,5 @@ construction, from the value the child's construction returns.
 **Usage notes.** Every scalar child keeps one on its enclosing class: a submodule instance and a
 generate block alike. It is typed to the child's own class in every case, which is what makes a
 class's layout a complete statement of which objects the runtime builds under it. An
-[instance array](instance-array.md)'s member is a vector of them, one per element, nested once per
+[instance array](instance-array.md)'s member is a sequence of them, one per element, nested once per
 dimension (see `../architecture/hierarchy_and_generate.md` invariant 4).

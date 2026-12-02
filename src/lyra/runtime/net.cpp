@@ -91,27 +91,24 @@ ConnectableNet::ConnectableNet(NetName& name, DrivenNet& driven)
     : Net(driven), name_(&name), driven_(&driven) {
 }
 
-auto ConnectableNet::AttachDriverSlot(
-    std::int64_t strength, std::int64_t first, std::int64_t width,
-    std::int64_t reached_first, std::int64_t reached_count,
-    base::SourceLocation at) -> DriverSlot& {
+auto ConnectableNet::AttachDriverOfPositions(
+    std::int64_t strength, std::int64_t first, std::int64_t reached_first,
+    std::int64_t reached_count, base::SourceLocation at) -> AttachedDriver {
   const base::SourceLocationScope bound(at);
+  // The run reached lies within the part the driver gives, so only the net's
+  // own positions bound it further.
   const PositionRun driven = Within(
-      Within(
-          {.first = first, .count = width},
-          {.first = reached_first, .count = reached_count}),
+      {.first = reached_first, .count = reached_count},
       {.first = 0, .count = name_->Count()});
   const std::uint32_t contribution = name_->Attach(
       static_cast<support::StrengthLevel>(strength),
       static_cast<std::uint32_t>(driven.first),
       static_cast<std::uint32_t>(driven.count));
-  return slots_.emplace_back(
-      DriverSlot{
-          .net = driven_,
-          .contribution = contribution,
-          .width = static_cast<std::uint32_t>(width),
-          .skip = static_cast<std::uint32_t>(
-              std::max<std::int64_t>(driven.first - first, 0))});
+  return AttachedDriver{
+      .net = driven_,
+      .contribution = ContributionId{.value = contribution},
+      .skip = static_cast<std::uint32_t>(
+          std::max<std::int64_t>(driven.first - first, 0))};
 }
 
 void ConnectableNet::Join(

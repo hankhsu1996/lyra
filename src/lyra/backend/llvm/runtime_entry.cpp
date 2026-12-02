@@ -43,10 +43,6 @@ auto RuntimeOpName(RuntimeOp op) -> std::string_view {
       return "refer_storage";
     case RuntimeOp::kRunProgram:
       return "run_program";
-    case RuntimeOp::kSequenceMake:
-      return "sequence_make";
-    case RuntimeOp::kSequenceElement:
-      return "sequence_element";
     case RuntimeOp::kClosureBoxEnd:
       return "closure_box_end";
     case RuntimeOp::kObjectAdopt:
@@ -101,22 +97,6 @@ auto RuntimeOpName(RuntimeOp op) -> std::string_view {
       return "assign";
   }
   throw InternalError("llvm codegen: unknown runtime operation");
-}
-
-auto WrapperName(WrapperKind wrapper) -> std::string_view {
-  switch (wrapper) {
-    case WrapperKind::kCell:
-      return "cell";
-    case WrapperKind::kResolvedNet:
-      return "resolved_net";
-    case WrapperKind::kUnresolvedNet:
-      return "unresolved_net";
-    case WrapperKind::kDriver:
-      return "driver";
-    case WrapperKind::kRef:
-      return "ref";
-  }
-  throw InternalError("llvm codegen: unknown capability wrapper");
 }
 
 auto RuntimeOpOf(support::ValueStep step) -> RuntimeOp {
@@ -198,12 +178,7 @@ auto RuntimeSymbol(support::DeclaredMemberStorage storage, RuntimeOp op)
   const auto alone = [&](const auto&) { return Symbol(kind_op); };
   return std::visit(
       Overloaded{
-          [&](const support::ObservableCellMember& m) {
-            return over(m.domain);
-          },
-          [&](const support::ResolvedNetMember& m) { return over(m.domain); },
-          [&](const support::UnresolvedNetMember& m) { return over(m.domain); },
-          [&](const support::SampledHistoryMember& m) {
+          [&](const support::LibraryStorageMember& m) {
             return over(m.domain);
           },
           [&](const support::ValueCellMember& m) { return over(m.domain); },
@@ -277,13 +252,13 @@ auto RuntimeSymbol(
 }
 
 auto RuntimeSymbol(
-    support::ValueDomain domain, WrapperKind wrapper, support::BuiltinFn fn)
-    -> std::string {
+    support::ValueDomain domain, support::LibraryDecl wrapper,
+    support::BuiltinFn fn) -> std::string {
   ToldOf(domain, wrapper, fn);
   return Symbol(
-      domain,
-      std::format(
-          "{}_{}", WrapperName(wrapper), support::RuntimeEntryOf(fn).name));
+      domain, std::format(
+                  "{}_{}", support::OwnObjectEntries(wrapper),
+                  support::RuntimeEntryOf(fn).name));
 }
 
 auto OperandReadingsOf(RuntimeOp op) -> support::OperandReadings {
@@ -310,8 +285,6 @@ auto OperandReadingsOf(RuntimeOp op) -> support::OperandReadings {
     case RuntimeOp::kCellRefer:
     case RuntimeOp::kReferStorage:
     case RuntimeOp::kRunProgram:
-    case RuntimeOp::kSequenceMake:
-    case RuntimeOp::kSequenceElement:
     case RuntimeOp::kClosureBoxEnd:
     case RuntimeOp::kObjectAdopt:
     case RuntimeOp::kSharedCellMake:
@@ -351,8 +324,6 @@ auto AnswerToldOf(RuntimeOp op) -> support::AnswerTold {
     case RuntimeOp::kCellRefer:
     case RuntimeOp::kReferStorage:
     case RuntimeOp::kRunProgram:
-    case RuntimeOp::kSequenceMake:
-    case RuntimeOp::kSequenceElement:
     case RuntimeOp::kClosureBoxEnd:
     case RuntimeOp::kObjectAdopt:
     case RuntimeOp::kSharedCellMake:

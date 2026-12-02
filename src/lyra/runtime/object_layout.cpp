@@ -34,7 +34,6 @@
 #include "lyra/value/any_value.hpp"
 #include "lyra/value/bit_vec.hpp"
 #include "lyra/value/element_type.hpp"
-#include "lyra/value/fixed_array_value.hpp"
 #include "lyra/value/format.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/integral_value_type.hpp"
@@ -372,35 +371,46 @@ auto LayoutOf(
               }
             });
           },
-          [&](const support::ObservableCellMember& m) {
-            return WithValueClass(m.domain, [&]<typename T>() -> ObjectLayout {
+          // The class the library builds for each declaration stating
+          // storage over values, at the value class of the domain it holds.
+          [&](const support::LibraryStorageMember& m) {
+            std::optional<ObjectLayout> found;
+            const auto built = [&](support::LibraryDecl paired,
+                                   const auto& layout) {
+              if (paired == m.decl) {
+                found = WithValueClass(m.domain, layout);
+              }
+            };
+            built(support::LibraryDecl::kCell, [&]<typename T>() {
               if constexpr (AdmitsLocal<T>::value) {
                 return HolderLayout<typename VariableOf<T>::Type, T>(held);
               } else {
                 return NotRealized<ObjectLayout>();
               }
             });
-          },
-          [](const support::SampledHistoryMember& m) {
-            return StorageOver<SampledHistory, AdmitsHistory>(m.domain);
-          },
-          [&](const support::ResolvedNetMember& m) {
-            return WithValueClass(m.domain, [&]<typename T>() -> ObjectLayout {
+            built(support::LibraryDecl::kResolvedNet, [&]<typename T>() {
               if constexpr (AdmitsResolvedNet<T>::value) {
                 return HolderLayout<ResolvedNet<T>, T>(held);
               } else {
                 return NotRealized<ObjectLayout>();
               }
             });
-          },
-          [&](const support::UnresolvedNetMember& m) {
-            return WithValueClass(m.domain, [&]<typename T>() -> ObjectLayout {
+            built(support::LibraryDecl::kUnresolvedNet, [&]<typename T>() {
               if constexpr (AdmitsUnresolvedNet<T>::value) {
                 return HolderLayout<UnresolvedNet<T>, T>(held);
               } else {
                 return NotRealized<ObjectLayout>();
               }
             });
+            if (m.decl == support::LibraryDecl::kSampledHistory) {
+              found = StorageOver<SampledHistory, AdmitsHistory>(m.domain);
+            }
+            if (!found.has_value()) {
+              throw InternalError(
+                  "object layout: storage an owner keeps names no class the "
+                  "runtime defines -- please report this as a bug");
+            }
+            return *found;
           },
           [](const support::BorrowedHandleMember&) { return Of<void*>(); },
           [](const support::LibraryDeclMember& m) {
@@ -492,28 +502,40 @@ auto HeldContentsOf(support::DeclaredMemberStorage storage)
               }
             });
           },
-          // A net keeps the address of what it shows, its own value or the
-          // object its one driver carries.
-          [&](const support::ResolvedNetMember& m) {
-            return WithValueClass(m.domain, [&]<typename T>() -> Held {
+          // What storage an owner keeps holds, read where the class the
+          // library builds for its declaration keeps it: a net keeps the
+          // address of what it shows, its own value or the object its one
+          // driver carries; a variable's cell its value at an offset, or the
+          // address of one it lays out after itself; and a history answers
+          // the value a read names, so it holds no single one to reach.
+          [&](const support::LibraryStorageMember& m) {
+            std::optional<Held> found;
+            const auto held = [&](support::LibraryDecl paired,
+                                  const auto& contents) {
+              if (paired == m.decl) {
+                found = WithValueClass(m.domain, contents);
+              }
+            };
+            held(
+                support::LibraryDecl::kSampledHistory,
+                []<typename T>() -> Held { return std::nullopt; });
+            held(support::LibraryDecl::kResolvedNet, [&]<typename T>() -> Held {
               if constexpr (AdmitsResolvedNet<T>::value) {
                 return through(ShownOffsetOf<ResolvedNet<T>, T>());
               } else {
                 return NotRealized<Held>();
               }
             });
-          },
-          [&](const support::UnresolvedNetMember& m) {
-            return WithValueClass(m.domain, [&]<typename T>() -> Held {
-              if constexpr (AdmitsUnresolvedNet<T>::value) {
-                return through(ShownOffsetOf<UnresolvedNet<T>, T>());
-              } else {
-                return NotRealized<Held>();
-              }
-            });
-          },
-          [&](const support::ObservableCellMember& m) {
-            return WithValueClass(m.domain, [&]<typename T>() -> Held {
+            held(
+                support::LibraryDecl::kUnresolvedNet,
+                [&]<typename T>() -> Held {
+                  if constexpr (AdmitsUnresolvedNet<T>::value) {
+                    return through(ShownOffsetOf<UnresolvedNet<T>, T>());
+                  } else {
+                    return NotRealized<Held>();
+                  }
+                });
+            held(support::LibraryDecl::kCell, [&]<typename T>() -> Held {
               if constexpr (HeldInOneWord<T>) {
                 return ContentsAt{.offset = ReadAt<Var<T>>()};
               } else if constexpr (DynamicallySized<T>) {
@@ -526,6 +548,12 @@ auto HeldContentsOf(support::DeclaredMemberStorage storage)
                 return std::nullopt;
               }
             });
+            if (!found.has_value()) {
+              throw InternalError(
+                  "object layout: storage an owner keeps names no class the "
+                  "runtime defines -- please report this as a bug");
+            }
+            return *found;
           },
           [&](const support::ValueCellMember& m) {
             return WithValueClass(m.domain, [&]<typename T>() -> Held {
@@ -542,7 +570,6 @@ auto HeldContentsOf(support::DeclaredMemberStorage storage)
               }
             });
           },
-          [&](const support::SampledHistoryMember& m) { return none(m); },
           [&](const support::InlineBytesMember& m) { return none(m); },
           [&](const support::BorrowedHandleMember& m) { return none(m); },
           [&](const support::LibraryDeclMember& m) { return none(m); },

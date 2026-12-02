@@ -4,7 +4,6 @@
 #include <cstdint>
 #include <optional>
 #include <unordered_map>
-#include <utility>
 #include <variant>
 #include <vector>
 
@@ -114,9 +113,9 @@ auto WholeSliceAt(
     return nullptr;
   }
   mir::TypeId taken_on = block.exprs.Get(slice->receiver).type;
-  if (const auto* designated =
-          unit.types.Get(taken_on).As<mir::DesignationType>()) {
-    taken_on = designated->value;
+  if (const mir::Type& receiver = unit.types.Get(taken_on);
+      receiver.DereferenceReaches() == support::DereferenceReaches::kLanding) {
+    taken_on = receiver.ValueType();
   }
   return BitsSpanTheWhole(unit, expr.type, taken_on) ? slice : nullptr;
 }
@@ -168,8 +167,9 @@ class Simplifier {
     if (const auto* read = std::get_if<mir::CopyExpr>(&expr.data)) {
       const mir::SliceExpr* whole = WholeSliceAt(*unit_, block, read->place);
       return whole != nullptr &&
-             !unit_->types.Get(block.exprs.Get(whole->receiver).type)
-                  .Is<mir::DesignationType>();
+             unit_->types.Get(block.exprs.Get(whole->receiver).type)
+                     .DereferenceReaches() !=
+                 support::DereferenceReaches::kLanding;
     }
     if (const mir::CallExpr* read =
             RunCallOf(expr, support::BuiltinFn::kElementSlice)) {
@@ -287,11 +287,12 @@ class Simplifier {
       BlockRebuild& rebuild, mir::ExprId destination, mir::ExprId value) const
       -> mir::Expr {
     const mir::Block& from = rebuild.From();
-    const auto* designated = unit_->types.Get(from.exprs.Get(destination).type)
-                                 .As<mir::DesignationType>();
-    const mir::TypeId landed = designated != nullptr
-                                   ? designated->value
-                                   : from.exprs.Get(destination).type;
+    const mir::Type& destination_type =
+        unit_->types.Get(from.exprs.Get(destination).type);
+    const bool designated = destination_type.DereferenceReaches() ==
+                            support::DereferenceReaches::kLanding;
+    const mir::TypeId landed = designated ? destination_type.ValueType()
+                                          : from.exprs.Get(destination).type;
     // What is written is held at the select's type, which a signed whole
     // differs from in its signedness alone.
     mir::ExprId written = rebuild.Expr(value);
@@ -310,7 +311,7 @@ class Simplifier {
                   .arguments = {written}},
           .type = unit_->builtins.void_type};
     };
-    if (designated == nullptr) {
+    if (!designated) {
       return mir::MakeAssignExpr(
           unit_->builtins, rebuild.Expr(destination), written);
     }

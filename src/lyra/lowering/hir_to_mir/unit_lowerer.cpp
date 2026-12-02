@@ -92,16 +92,18 @@ auto IsPublishedBlock(const hir::ScopeClassSignature& signature) -> bool {
 // it: a sequence of handles, never one handle on the sequence.
 auto BorrowedObjectHandles(const mir::TypePool& types, mir::TypeId value_type)
     -> mir::TypeId {
-  if (const auto* sequence = types.Get(value_type).As<mir::VectorType>()) {
-    return types.Intern(
-        mir::Type{mir::VectorType{
-            .element = BorrowedObjectHandles(types, sequence->element)}});
+  if (types.Get(value_type).IsDeclaredBy(support::LibraryDecl::kSequence)) {
+    return mir::SequenceOf(
+        types,
+        BorrowedObjectHandles(
+            types, mir::SequenceElementType(types, value_type)),
+        1);
   }
   return types.Intern(
       mir::Type{mir::PointerType{
           .pointee = value_type,
           .ownership = mir::PointerOwnership::kBorrowed,
-          .mutability = mir::Mutability::kMutable}});
+          .mutability = support::Mutability::kMutable}});
 }
 
 // A body is a tree of blocks -- a predicate that declares identifiers (LRM
@@ -202,7 +204,7 @@ auto PopulateNamespaceOwnStorage(
   for (const hir::NamespaceVariableId id : defined.variables.Ids()) {
     const hir::NamespaceValueRef ref{.owner = own, .variable = id};
     const mir::TypeId cell_type = unit_lowerer.NamespaceCellType(ref);
-    if (!unit.types.Get(cell_type).IsCapabilityWrapper()) {
+    if (!unit.types.Get(cell_type).IsDeclaredBy(support::LibraryDecl::kCell)) {
       return diag::Fail(
           diag::DiagCode::kUnsupportedExpressionForm,
           "a package variable of this type is not yet supported");
@@ -509,12 +511,12 @@ auto UnitLowerer::MemberCellType(
           // resolution function, which its one driver gives whole (LRM
           // 6.6.7).
           [&](const hir::NetStorage&) {
-            return mir::NetResolves(unit_, value_type)
-                       ? unit_.types.Intern(
-                             mir::Type{mir::ResolvedType{.value = value_type}})
-                       : unit_.types.Intern(
-                             mir::Type{
-                                 mir::UnresolvedType{.value = value_type}});
+            return mir::LibraryTypeOf(
+                unit_.types,
+                mir::NetResolves(unit_, value_type)
+                    ? support::LibraryDecl::kResolvedNet
+                    : support::LibraryDecl::kUnresolvedNet,
+                value_type);
           },
           [&](const hir::ReferenceStorage& reference) {
             // A port's member is bound by its connection after the object is
@@ -526,15 +528,15 @@ auto UnitLowerer::MemberCellType(
               switch (reference.binding) {
                 case hir::ReferenceBinding::kRef:
                 case hir::ReferenceBinding::kInput:
-                  return mir::Mutability::kMutable;
+                  return support::Mutability::kMutable;
                 case hir::ReferenceBinding::kConstRef:
-                  return mir::Mutability::kReadOnly;
+                  return support::Mutability::kReadOnly;
               }
               throw InternalError("MemberCellType: unknown reference binding");
             }();
-            return unit_.types.Intern(
-                mir::Type{mir::ReferenceWrapperType{
-                    .pointee = value_type, .mutability = mutability}});
+            return mir::VariableReferenceTo(
+                unit_.types, support::LibraryDecl::kReferenceWrapper,
+                value_type, mutability);
           },
           [&](const hir::BorrowedObjectStorage&) {
             return BorrowedObjectHandles(unit_.types, value_type);
@@ -1427,7 +1429,7 @@ auto UnitLowerer::SelfPointerTo(mir::ClassId cls) const -> mir::TypeId {
       mir::Type{mir::PointerType{
           .pointee = unit_.types.Intern(mir::Type{mir::ObjectType{.of = cls}}),
           .ownership = mir::PointerOwnership::kBorrowed,
-          .mutability = mir::Mutability::kMutable}});
+          .mutability = support::Mutability::kMutable}});
 }
 
 auto UnitLowerer::DeclareIncompleteClass(

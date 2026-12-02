@@ -331,7 +331,7 @@ auto ClassDeclLowerer::DeclareShape(
       mir::Type{mir::PointerType{
           .pointee = object_type_,
           .ownership = mir::PointerOwnership::kBorrowed,
-          .mutability = mir::Mutability::kMutable}});
+          .mutability = support::Mutability::kMutable}});
 
   // A class extending nothing the source wrote still extends the root every
   // object does; an interface class has no object and extends nothing at all

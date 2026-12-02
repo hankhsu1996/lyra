@@ -61,12 +61,12 @@ struct ClassField {
 
 // The driver a place of a net is written through. A driver of a net that
 // resolves its positions drives the positions its place names, and is given
-// the whole of that part each time as a value of `given`: the part itself
-// where it is integral, and its positions otherwise. The one driver of an
-// unresolved net is written where its place lies within the net's value.
+// the whole of that part each time as a value of the type it stands for: the
+// part itself where it is integral, and its positions otherwise. The one
+// driver of an unresolved net is written where its place lies within the
+// net's value.
 struct PositionsDrive {
   ClassField driver;
-  mir::TypeId given;
 };
 struct WholeDrive {
   ClassField driver;
@@ -349,57 +349,70 @@ auto LowerContinuousDrive(
     for (const AccessPath& place_path :
          PlacesWritten(unit, resolve_block, *named)) {
       // A property of an object is a variable's storage, never a net's, so
-      // only a place can be a net.
+      // only a place can be a net, which takes a value only through a driver.
       const auto* place = std::get_if<mir::ExprId>(&place_path.owner);
       const mir::Type* holder =
           place == nullptr ? nullptr
                            : &unit.types.Get(resolve_block.Get(*place).type);
-      if (holder == nullptr || !holder->IsNet()) {
+      const std::optional<support::NetDriving> driving =
+          holder == nullptr ? std::nullopt : holder->Driving();
+      if (!driving.has_value()) {
         drivers.emplace_back(std::nullopt);
         continue;
       }
-      // The one driver of a net no net type resolves drives the whole of it,
-      // and may write part of it; such a net has no strength levels (LRM
-      // 6.6.7, 28.12).
-      if (const auto* unresolved = holder->As<mir::UnresolvedType>()) {
-        const ClassField driver = AddField(
-            *resolve_frame.current_class.cls,
-            unit.types.Intern(
-                mir::Type{mir::DriverType{.value = unresolved->value}}));
-        const mir::ExprId attach = resolve_block.Add(
-            mir::MakeNetAttachWholeDriverCallExpr(*place, driver.type));
-        AppendAssign(
-            unit, resolve_block,
-            FieldOfSelf(unit, resolve_frame, resolve_block, driver), attach);
-        drivers.emplace_back(WholeDrive{.driver = driver});
-        continue;
-      }
-      // The positions a place of a net names are fixed where the design is
-      // built, since a target selects only by constant expressions (LRM
-      // A.8.5), so they are stated once, as the driver attaches.
-      const AccessPath settled = Settled(unit, resolve_frame, place_path);
-      const mir::ExprId strength =
-          BuildStrengthOperand(unit, resolve_block, drive_strength);
-      const PositionsOfPart at =
-          PositionsWithinNet(unit, resolve_frame, settled);
-      const mir::TypeId part =
-          PathValueType(unit, resolve_block.Body(), settled);
-      const mir::TypeId given = unit.types.Get(part).IsIntegral()
-                                    ? part
-                                    : mir::PositionsTypeOf(unit, part);
-      const ClassField driver = AddField(
-          *resolve_frame.current_class.cls,
-          unit.types.Intern(mir::Type{mir::DriverType{.value = given}}));
-      const mir::ExprId attach = resolve_block.Add(
-          mir::MakeNetAttachDriverCallExpr(
-              OwnerPlace(settled), strength, at.first,
-              mir::BuildMachineIntLiteral(
-                  unit, resolve_block, static_cast<std::int64_t>(at.count)),
-              at.reached_first, at.reached_count, given, driver.type));
-      AppendAssign(
-          unit, resolve_block,
-          FieldOfSelf(unit, resolve_frame, resolve_block, driver), attach);
-      drivers.emplace_back(PositionsDrive{.driver = driver, .given = given});
+      drivers.emplace_back(
+          std::visit(
+              Overloaded{
+                  // The positions a place of a net names are fixed where the
+                  // design is built, since a target selects only by constant
+                  // expressions (LRM A.8.5), so they are stated once, as the
+                  // driver attaches.
+                  [&](const support::DrivenByPositions& positions) -> NetDrive {
+                    const AccessPath settled =
+                        Settled(unit, resolve_frame, place_path);
+                    const mir::ExprId strength = BuildStrengthOperand(
+                        unit, resolve_block, drive_strength);
+                    const PositionsOfPart at =
+                        PositionsWithinNet(unit, resolve_frame, settled);
+                    const mir::TypeId part =
+                        PathValueType(unit, resolve_block.Body(), settled);
+                    const mir::TypeId given =
+                        unit.types.Get(part).IsIntegral()
+                            ? part
+                            : mir::PositionsTypeOf(unit, part);
+                    const ClassField driver = AddField(
+                        *resolve_frame.current_class.cls,
+                        mir::LibraryTypeOf(
+                            unit.types, positions.driver, given));
+                    const mir::ExprId attach = resolve_block.Add(
+                        mir::MakeNetAttachDriverCallExpr(
+                            OwnerPlace(settled), strength, at.first,
+                            at.reached_first, at.reached_count, given,
+                            driver.type));
+                    AppendAssign(
+                        unit, resolve_block,
+                        FieldOfSelf(unit, resolve_frame, resolve_block, driver),
+                        attach);
+                    return PositionsDrive{.driver = driver};
+                  },
+                  // The one driver of a net no net type resolves drives the
+                  // whole of it, and may write part of it; such a net has no
+                  // strength levels (LRM 6.6.7, 28.12).
+                  [&](const support::DrivenWhole& whole) -> NetDrive {
+                    const ClassField driver = AddField(
+                        *resolve_frame.current_class.cls,
+                        mir::LibraryTypeOf(
+                            unit.types, whole.driver, holder->ValueType()));
+                    const mir::ExprId attach = resolve_block.Add(
+                        mir::MakeNetAttachWholeDriverCallExpr(
+                            *place, driver.type));
+                    AppendAssign(
+                        unit, resolve_block,
+                        FieldOfSelf(unit, resolve_frame, resolve_block, driver),
+                        attach);
+                    return WholeDrive{.driver = driver};
+                  }},
+              *driving));
     }
 
     // A drive carrying a delay gives what its source held a while ago, and so
@@ -458,8 +471,9 @@ auto LowerContinuousDrive(
                   share.place = AccessPath{
                       .owner = FieldOfSelf(unit, frame, block, to.driver),
                       .descent = {}};
-                  share.value =
-                      BuildToPositions(unit, block, share.value, to.given);
+                  share.value = BuildToPositions(
+                      unit, block, share.value,
+                      unit.types.Get(to.driver.type).ValueType());
                 },
                 [&](const WholeDrive& to) {
                   share.place.owner =

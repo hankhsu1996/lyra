@@ -73,7 +73,7 @@ auto RenderTypeAsC(const mir::TypePool& types, mir::TypeId id) -> std::string {
           [&](const mir::PointerType& p) -> std::string {
             return std::format(
                 "{}{}*",
-                p.mutability == mir::Mutability::kReadOnly ? "const " : "",
+                p.mutability == support::Mutability::kReadOnly ? "const " : "",
                 RenderTypeAsC(types, p.pointee));
           },
           // C has no references (LRM 35.5.6 passes by pointer).
@@ -94,7 +94,6 @@ auto RenderTypeAsC(const mir::TypePool& types, mir::TypeId id) -> std::string {
           [&](const mir::IntegralType&) { return crosses_no_boundary(); },
           [&](const mir::EnumType&) { return crosses_no_boundary(); },
           [&](const mir::UnpackedArrayType&) { return crosses_no_boundary(); },
-          [&](const mir::ErasedValueType&) { return crosses_no_boundary(); },
           [&](const mir::MachineBoolType&) { return crosses_no_boundary(); },
           [&](const mir::MachineArrayType&) { return crosses_no_boundary(); },
           [&](const mir::MachineSpanType&) { return crosses_no_boundary(); },
@@ -105,20 +104,8 @@ auto RenderTypeAsC(const mir::TypePool& types, mir::TypeId id) -> std::string {
           [&](const mir::UnmanagedRefType&) { return crosses_no_boundary(); },
           [&](const mir::ObjectType&) { return crosses_no_boundary(); },
           [&](const mir::CoroutineType&) { return crosses_no_boundary(); },
-          [&](const mir::VariableRefType&) { return crosses_no_boundary(); },
-          [&](const mir::ReferenceWrapperType&) {
-            return crosses_no_boundary();
-          },
           [&](const mir::ManagedRefType&) { return crosses_no_boundary(); },
-          [&](const mir::VectorType&) { return crosses_no_boundary(); },
           [&](const mir::TupleType&) { return crosses_no_boundary(); },
-          [&](const mir::ObservableType&) { return crosses_no_boundary(); },
-          [&](const mir::ResolvedType&) { return crosses_no_boundary(); },
-          [&](const mir::UnresolvedType&) { return crosses_no_boundary(); },
-          [&](const mir::DriverType&) { return crosses_no_boundary(); },
-          [&](const mir::OpenWriteType&) { return crosses_no_boundary(); },
-          [&](const mir::DesignationType&) { return crosses_no_boundary(); },
-          [&](const mir::ObjectWriteType&) { return crosses_no_boundary(); },
           [&](const mir::RecordType&) { return crosses_no_boundary(); },
           [&](const mir::ClosureType&) { return crosses_no_boundary(); },
           [&](const mir::ErasedCallableType&) {

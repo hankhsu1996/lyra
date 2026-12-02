@@ -54,8 +54,6 @@ enum class RuntimeOp : std::uint8_t {
   kCellRefer,
   kReferStorage,
   kRunProgram,
-  kSequenceMake,
-  kSequenceElement,
   kClosureBoxEnd,
   kObjectAdopt,
   kSharedCellMake,
@@ -146,31 +144,6 @@ inline constexpr std::string_view kTupleStepWitnessTableSymbol =
 inline constexpr std::string_view kTypeLacksOperationSymbol =
     "lyra_rt_type_lacks_operation";
 
-// Which capability wrapper storage is reached through. The wrappers share one
-// access vocabulary -- a load, a store, the install that fixes the storage's
-// declared representation, and the pair that arms one to retain what a time
-// slot moved away from and reads back what it retained -- and differ in which
-// of those they define, so this is what a type is classified into before an
-// access through it is named, whether it arrived as a place or as an operand.
-//
-// A reference is the one whose answer is not decided by its type. It names
-// storage the caller lent (LRM 13.5.2), which may be a subscribable variable
-// or storage nothing subscribes to, and a body that takes one is lowered once
-// for every caller -- so which of the two it holds travels with the address
-// and the entry resolves it, where every other wrapper here is settled by the
-// type alone.
-enum class WrapperKind : std::uint8_t {
-  kCell,
-  kResolvedNet,
-  kUnresolvedNet,
-  kDriver,
-  kRef
-};
-
-// The family of entries a capability wrapper defines its accesses in, which is
-// part of each one's symbol.
-auto WrapperName(WrapperKind wrapper) -> std::string_view;
-
 // The symbol a runtime entry is published under. An operation realized per
 // value representation leads with that representation, so one library serves
 // every representation, and naming one for a representation the library does
@@ -198,13 +171,14 @@ auto RuntimeSymbol(support::BuiltinFn fn) -> std::string;
 auto RuntimeSymbol(support::ValueDomain domain, support::BuiltinFn fn)
     -> std::string;
 
-// An access through a capability wrapper leads with the wrapper as well, since
-// a cell, a net, a driver and a reference each answer a read of one domain
-// differently. An access the wrapper does not define is refused rather than
-// spelled, because it is an upstream mistake and not a gap.
+// An access through a capability wrapper leads with the wrapper's declaration
+// as well, since a cell, a net, a driver and a reference each answer a read of
+// one domain differently; the declaration names the family of entries it
+// defines its accesses in. An access the wrapper does not define is refused
+// rather than spelled, because it is an upstream mistake and not a gap.
 auto RuntimeSymbol(
-    support::ValueDomain domain, WrapperKind wrapper, support::BuiltinFn fn)
-    -> std::string;
+    support::ValueDomain domain, support::LibraryDecl wrapper,
+    support::BuiltinFn fn) -> std::string;
 auto RuntimeSymbol(
     support::ValueDomain destination, support::BuiltinFn fn,
     support::ValueDomain source) -> std::string;

@@ -305,9 +305,8 @@ void TypeOperationCollector::VisitRvalue(
           },
           [](const lir::ProductInstr&) {}, [](const lir::TaggedUnionInstr&) {},
           [](const lir::ClosureInstr&) {}, [](const lir::ArrayInstr&) {},
-          [](const lir::VectorGetInstr&) {}, [](const lir::UnaryInstr&) {},
-          [](const lir::CastInstr&) {}, [](const lir::VariableStorageInstr&) {},
-          [](const lir::UseInstr&) {}},
+          [](const lir::UnaryInstr&) {}, [](const lir::CastInstr&) {},
+          [](const lir::VariableStorageInstr&) {}, [](const lir::UseInstr&) {}},
       value);
 }
 
@@ -326,10 +325,11 @@ void TypeOperationCollector::VisitStore(
     const lir::TypeId start = lir::OperandType(fn, last.start);
     const lir::TypeId written = lir::OperandType(fn, store.value);
     const lir::TypeId base = lir::OperandType(fn, store.place.base);
-    if (const auto* designated =
-            unit_->types.Get(base).As<lir::DesignationType>()) {
+    if (const lir::Type& designated = unit_->types.Get(base);
+        designated.DereferenceReaches() ==
+        support::DereferenceReaches::kLanding) {
       auto entry = lowering.DesignatedBitsCallOf(
-          base, designated->value, start, written);
+          base, *designated.FindValueType(), start, written);
       if (entry) {
         VisitAbi(entry->abi);
       }

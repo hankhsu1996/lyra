@@ -472,14 +472,6 @@ struct TaggedUnionInstr {
   Operand value;
 };
 
-// One element of a sequence of handles, at the position the program computes.
-// The element is built out of the sequence, not aliased: a part that is
-// storage of its own is a step of a place instead.
-struct VectorGetInstr {
-  Operand vector;
-  Operand index;
-};
-
 // Where one declaration put one of its own members: the member's stable
 // position in that declaration's own member list, carried over from the MIR
 // field it lowers from. It is meaningless alone -- slot 0 of one declaration is
@@ -745,8 +737,8 @@ struct SetDiscriminantInstr {
 // nothing included, whose value is the void one.
 using Rvalue = std::variant<
     CallInstr, ProductInstr, TaggedUnionInstr, ClosureInstr, ArrayInstr,
-    VectorGetInstr, DiscriminantInstr, LoadInstr, AddrOfInstr, BinaryInstr,
-    UnaryInstr, CastInstr, VariableStorageInstr, BeginVariableInstr, UseInstr>;
+    DiscriminantInstr, LoadInstr, AddrOfInstr, BinaryInstr, UnaryInstr,
+    CastInstr, VariableStorageInstr, BeginVariableInstr, UseInstr>;
 
 // A value computed once and consumed where it is used, with a pure dataflow
 // origin and no storage of its own to name.

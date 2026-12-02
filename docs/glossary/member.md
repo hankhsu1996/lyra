@@ -12,4 +12,4 @@ generate scope are all members and differ only in their type.
 and cardinality from the type, never from a parallel flag or naming convention (see
 `architecture/mir.md`). A child is a [borrowed handle](borrowed-handle.md): a member whose type is a
 non-owning pointer to an [object type](object-type.md), the runtime object tree owning the child; an
-[instance array](instance-array.md) is a member whose type wraps that in a vector.
+[instance array](instance-array.md) is a member whose type wraps that in the library's sequence.

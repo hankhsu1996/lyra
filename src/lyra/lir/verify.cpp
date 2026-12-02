@@ -36,23 +36,10 @@ namespace {
 // can stand there, which is why none is named.
 auto LentValues(const CompilationUnit& unit, TypeId storage) -> TypeId {
   const Type& type = unit.types.Get(storage);
-  if (const auto* observable = type.As<ObservableType>()) {
-    return observable->value;
+  if (type.IsDeclaredBy(support::LibraryDecl::kCell)) {
+    return *type.FindValueType();
   }
   return storage;
-}
-
-// An element is built by value out of a sequence of handles only. A part that
-// is storage of its own (LRM 7.2, 7.3, 7.4, 7.8, 7.10) is a step of a place
-// instead, because a write has to land in it and a value built out of it is a
-// copy no write reaches.
-void RequireHandleSequence(
-    const CompilationUnit& unit, const Function& fn, const Operand& vector) {
-  if (!unit.types.Get(OperandType(fn, vector)).Is<VectorType>()) {
-    throw InternalError(
-        "lir verify: an element is taken by value out of something other than "
-        "a sequence of handles");
-  }
 }
 
 // A place reached through a write in progress -- bits of the value it
@@ -63,7 +50,8 @@ void RequireHandleSequence(
 void RequireDesignatedBitsOnlyStored(
     const CompilationUnit& unit, const Function& fn, const Place& place,
     bool stored) {
-  if (!unit.types.Get(OperandType(fn, place.base)).Is<DesignationType>() ||
+  if (unit.types.Get(OperandType(fn, place.base)).DereferenceReaches() !=
+          support::DereferenceReaches::kLanding ||
       place.chain.empty()) {
     return;
   }
@@ -450,9 +438,10 @@ void VerifyRvalue(
             // subscribable variable or storage nothing subscribes to, and the
             // body holding it is lowered once for both (LRM 13.5.2). Every
             // other address names the storage it points at.
-            const TypeId named = result.Is<VariableRefType>()
-                                     ? LentValues(unit, place_type)
-                                     : place_type;
+            const TypeId named =
+                result.IsDeclaredBy(support::LibraryDecl::kVariableReference)
+                    ? LentValues(unit, place_type)
+                    : place_type;
             if (!pointee || *pointee != named) {
               throw InternalError(
                   "lir verify: address-of result does not name what its place "
@@ -471,9 +460,6 @@ void VerifyRvalue(
               throw InternalError(
                   "lir verify: cast changes its value's representation");
             }
-          },
-          [&](const VectorGetInstr& get) {
-            RequireHandleSequence(unit, fn, get.vector);
           },
           [&](const TaggedUnionInstr& built) {
             RequireOverlaidMember(unit, result_type, built.member);

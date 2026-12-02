@@ -670,15 +670,13 @@ TEST(MirVerifyTest, AMemberFunctionIsEnteredOnTheObjectAPointerReaches) {
 TEST(MirVerifyTest, OnlyABindingOfAMemberMakesAReferenceNameOtherStorage) {
   const auto binding = [](bool through_store, bool of_member) {
     return UnitWithBody([=](CompilationUnit& u, Builder body) {
-      const TypeId reference_type = u.types.Intern(
-          Type{VariableRefType{
-              .pointee = u.builtins.int_type,
-              .mutability = Mutability::kMutable}});
+      const TypeId reference_type = VariableReferenceTo(
+          u.types, support::LibraryDecl::kVariableReference,
+          u.builtins.int_type, support::Mutability::kMutable);
       const TypeId target_type =
-          of_member ? u.types.Intern(
-                          Type{ReferenceWrapperType{
-                              .pointee = u.builtins.int_type,
-                              .mutability = Mutability::kMutable}})
+          of_member ? VariableReferenceTo(
+                          u.types, support::LibraryDecl::kReferenceWrapper,
+                          u.builtins.int_type, support::Mutability::kMutable)
                     : reference_type;
       // The reference's own storage, which a store or a binding writes.
       const TypeId to_target = u.types.Intern(
@@ -798,7 +796,8 @@ TEST(MirVerifyTest, AnOrdinalIsStatedAsAPosition) {
                       .type = u.types.Intern(
                           Type{ReferenceType{
                               .referent = element,
-                              .mutability = Mutability::kReadOnly}})})});
+                              .mutability =
+                                  support::Mutability::kReadOnly}})})});
     });
   };
 
@@ -812,7 +811,8 @@ TEST(MirVerifyTest, AnOrdinalIsStatedAsAPosition) {
 // is the element default where its position names none (LRM 7.4.5), which a
 // write through it would change for every read.
 TEST(MirVerifyTest, AWriteLandsThroughAnElementsWriteForm) {
-  const auto element_write = [](support::BuiltinFn entry, Mutability mutability,
+  const auto element_write = [](support::BuiltinFn entry,
+                                support::Mutability mutability,
                                 bool as_reference) {
     return UnitWithBody([entry, mutability, as_reference](
                             CompilationUnit& u, Builder body) {
@@ -847,22 +847,25 @@ TEST(MirVerifyTest, AWriteLandsThroughAnElementsWriteForm) {
   };
 
   EXPECT_NO_THROW(Verify(element_write(
-      support::BuiltinFn::kElementMut, Mutability::kMutable, true)));
+      support::BuiltinFn::kElementMut, support::Mutability::kMutable, true)));
   ExpectRefused(
-      element_write(support::BuiltinFn::kElement, Mutability::kReadOnly, true),
+      element_write(
+          support::BuiltinFn::kElement, support::Mutability::kReadOnly, true),
       "writes through a read-only reference");
   ExpectRefused(
       element_write(
-          support::BuiltinFn::kElementMut, Mutability::kMutable, false),
+          support::BuiltinFn::kElementMut, support::Mutability::kMutable,
+          false),
       "answers a reference and is typed as something else");
   ExpectRefused(
-      element_write(support::BuiltinFn::kElement, Mutability::kMutable, true),
+      element_write(
+          support::BuiltinFn::kElement, support::Mutability::kMutable, true),
       "answers a reference and is typed as something else");
 
   // An element of an element is written through both elements' write forms,
   // the inner one included.
   const auto nested_write = [](support::BuiltinFn inner,
-                               Mutability inner_mutability) {
+                               support::Mutability inner_mutability) {
     return UnitWithBody([inner, inner_mutability](
                             CompilationUnit& u, Builder body) {
       const TypeId element = u.builtins.int_type;
@@ -895,7 +898,7 @@ TEST(MirVerifyTest, AWriteLandsThroughAnElementsWriteForm) {
               .type = u.types.Intern(
                   Type{ReferenceType{
                       .referent = element,
-                      .mutability = Mutability::kMutable}})});
+                      .mutability = support::Mutability::kMutable}})});
       const ExprId target = body.Add(MakeDerefExpr(element_reference, element));
       const ExprId value =
           body.Add(Expr{.data = NullLiteral{}, .type = element});
@@ -905,10 +908,11 @@ TEST(MirVerifyTest, AWriteLandsThroughAnElementsWriteForm) {
     });
   };
 
-  EXPECT_NO_THROW(Verify(
-      nested_write(support::BuiltinFn::kElementMut, Mutability::kMutable)));
+  EXPECT_NO_THROW(Verify(nested_write(
+      support::BuiltinFn::kElementMut, support::Mutability::kMutable)));
   ExpectRefused(
-      nested_write(support::BuiltinFn::kElement, Mutability::kReadOnly),
+      nested_write(
+          support::BuiltinFn::kElement, support::Mutability::kReadOnly),
       "writes through a read-only reference");
 }
 
@@ -918,7 +922,7 @@ TEST(MirVerifyTest, AWriteLandsThroughAnElementsWriteForm) {
 // every read shares (LRM 7.4.5).
 TEST(MirVerifyTest, BitsAreWrittenThroughAnElementsWriteForm) {
   const auto bits_written = [](support::BuiltinFn entry,
-                               Mutability mutability) {
+                               support::Mutability mutability) {
     return UnitWithBody([entry, mutability](CompilationUnit& u, Builder body) {
       const TypeId byte =
           PackedVectorOf(u.types, 8, IntegralStateKind::kFourState);
@@ -948,11 +952,140 @@ TEST(MirVerifyTest, BitsAreWrittenThroughAnElementsWriteForm) {
     });
   };
 
-  EXPECT_NO_THROW(Verify(
-      bits_written(support::BuiltinFn::kElementMut, Mutability::kMutable)));
+  EXPECT_NO_THROW(Verify(bits_written(
+      support::BuiltinFn::kElementMut, support::Mutability::kMutable)));
   ExpectRefused(
-      bits_written(support::BuiltinFn::kElement, Mutability::kReadOnly),
+      bits_written(
+          support::BuiltinFn::kElement, support::Mutability::kReadOnly),
       "writes through a read-only reference");
+}
+
+// An access writing storage is held to what a mutable use of a place is: made
+// on a reference -- replacing the whole, or opening a write -- the reference
+// may write, which a `const ref` formal may not (LRM 13.5.2); made on storage
+// itself, every step to where it lies may be written; a part a reference
+// lends may be written no more than the lender may; and rebinding a reference
+// writes neither what it refers to nor where its handle lies, so one that may
+// not write through is rebound too.
+TEST(MirVerifyTest, StorageIsWrittenOnlyThroughWhatMayWriteIt) {
+  const auto through_reference = [](support::BuiltinFn access,
+                                    support::Mutability mutability) {
+    return UnitWithCode([=](CompilationUnit& u, CallableCode& code) {
+      const TypeId held = u.builtins.int_type;
+      const TypeId reference = VariableReferenceTo(
+          u.types, support::LibraryDecl::kVariableReference, held, mutability);
+      const LocalId local = code.locals.Add(LocalDecl{.type = reference});
+      code.params.push_back(local);
+      Builder body(code.Body(), diag::SourceSpan{});
+      const ExprId receiver = body.LocalPlace(local, reference);
+      std::vector<ExprId> arguments;
+      TypeId answer = u.builtins.void_type;
+      if (access == support::BuiltinFn::kSet) {
+        arguments.push_back(
+            body.Add(Expr{.data = NullLiteral{}, .type = held}));
+      } else {
+        answer = OpenWriteTo(u.types, WriteSinkOf(u.types, reference));
+      }
+      body.AppendStmt(
+          ExprStmt{
+              .expr = body.Add(MakeCallExpr(
+                  Direct{.target = access, .receiver = receiver},
+                  std::move(arguments), answer))});
+    });
+  };
+  for (const support::BuiltinFn access :
+       {support::BuiltinFn::kSet, support::BuiltinFn::kOpenForWrite}) {
+    EXPECT_NO_THROW(
+        Verify(through_reference(access, support::Mutability::kMutable)));
+    ExpectRefused(
+        through_reference(access, support::Mutability::kReadOnly),
+        "writes through a reference that may not write");
+  }
+
+  const auto cell_reached_through = [](support::Mutability mutability) {
+    return UnitWithCode([=](CompilationUnit& u, CallableCode& code) {
+      const TypeId held = u.builtins.int_type;
+      const TypeId cell =
+          LibraryTypeOf(u.types, support::LibraryDecl::kCell, held);
+      const TypeId reference = u.types.Intern(
+          Type{ReferenceType{.referent = cell, .mutability = mutability}});
+      const LocalId local = code.locals.Add(LocalDecl{.type = reference});
+      code.params.push_back(local);
+      Builder body(code.Body(), diag::SourceSpan{});
+      const ExprId receiver =
+          body.Deref(u.types, body.LocalPlace(local, reference), cell);
+      const ExprId value = body.Add(Expr{.data = NullLiteral{}, .type = held});
+      body.AppendStmt(
+          ExprStmt{
+              .expr = body.Add(MakeCallExpr(
+                  Direct{
+                      .target = support::BuiltinFn::kSet, .receiver = receiver},
+                  {value}, u.builtins.void_type))});
+    });
+  };
+  EXPECT_NO_THROW(Verify(cell_reached_through(support::Mutability::kMutable)));
+  ExpectRefused(
+      cell_reached_through(support::Mutability::kReadOnly),
+      "writes through a read-only reference");
+
+  const auto lent = [](support::Mutability lender,
+                       support::Mutability lent_as) {
+    return UnitWithCode([=](CompilationUnit& u, CallableCode& code) {
+      const TypeId element = u.builtins.int_type;
+      const TypeId reference = VariableReferenceTo(
+          u.types, support::LibraryDecl::kVariableReference,
+          FourOf(u.types, element), lender);
+      const LocalId local = code.locals.Add(LocalDecl{.type = reference});
+      code.params.push_back(local);
+      Builder body(code.Body(), diag::SourceSpan{});
+      const ExprId at =
+          body.Add(Expr{.data = NullLiteral{}, .type = PositionType(u.types)});
+      const TypeId part = VariableReferenceTo(
+          u.types, support::LibraryDecl::kVariableReference, element, lent_as);
+      body.AppendStmt(
+          LocalDeclStmt{
+              .target = code.locals.Add(LocalDecl{.type = part}),
+              .init = body.Add(MakeCallExpr(
+                  Direct{
+                      .target = support::BuiltinFn::kReferElement,
+                      .receiver = body.LocalPlace(local, reference)},
+                  ArgumentsOf(u, body, support::BuiltinFn::kReferElement, at),
+                  part))});
+    });
+  };
+  EXPECT_NO_THROW(Verify(
+      lent(support::Mutability::kMutable, support::Mutability::kMutable)));
+  EXPECT_NO_THROW(Verify(
+      lent(support::Mutability::kReadOnly, support::Mutability::kReadOnly)));
+  ExpectRefused(
+      lent(support::Mutability::kReadOnly, support::Mutability::kMutable),
+      "lends a part of what a reference that may not write reaches");
+
+  const auto rebound = [](support::Mutability mutability) {
+    return UnitWithBody([=](CompilationUnit& u, Builder body) {
+      const TypeId held = u.builtins.int_type;
+      const TypeId wrapper = VariableReferenceTo(
+          u.types, support::LibraryDecl::kReferenceWrapper, held, mutability);
+      const TypeId to_wrapper = u.types.Intern(
+          Type{PointerType{
+              .pointee = wrapper, .ownership = PointerOwnership::kBorrowed}});
+      const ExprId target = body.Add(MakeDerefExpr(
+          body.Add(Expr{.data = NullLiteral{}, .type = to_wrapper}), wrapper));
+      const ExprId bound = body.Add(
+          Expr{
+              .data = NullLiteral{},
+              .type = VariableReferenceTo(
+                  u.types, support::LibraryDecl::kVariableReference, held,
+                  mutability)});
+      body.AppendStmt(
+          ExprStmt{
+              .expr = body.Add(MakeCallExpr(
+                  Direct{.target = support::BuiltinFn::kBindReference},
+                  {body.Read(target), bound}, u.builtins.void_type))});
+    });
+  };
+  EXPECT_NO_THROW(Verify(rebound(support::Mutability::kMutable)));
+  EXPECT_NO_THROW(Verify(rebound(support::Mutability::kReadOnly)));
 }
 
 // A reference the program holds binds the storage it refers to, as a C++
@@ -975,10 +1108,9 @@ TEST(MirVerifyTest, AReferenceBindsStorageNeverARead) {
                   Expr{
                       .data =
                           CallExpr{.callee = Construct{}, .arguments = {bound}},
-                      .type = u.types.Intern(
-                          Type{VariableRefType{
-                              .pointee = byte,
-                              .mutability = Mutability::kMutable}})})});
+                      .type = VariableReferenceTo(
+                          u.types, support::LibraryDecl::kVariableReference,
+                          byte, support::Mutability::kMutable)})});
     });
   };
 
@@ -1029,7 +1161,7 @@ TEST(MirVerifyTest, AnEntryIsCalledOnTheKindOfContainerItReaches) {
     return u.types.Intern(
         Type{ReferenceType{
             .referent = u.builtins.int_type,
-            .mutability = Mutability::kReadOnly}});
+            .mutability = support::Mutability::kReadOnly}});
   };
 
   EXPECT_NO_THROW(Verify(
@@ -1064,7 +1196,7 @@ TEST(MirVerifyTest, TheLibraryIsNotAskedWhatAContainerStatesAsItsOwn) {
     return u.types.Intern(
         Type{ReferenceType{
             .referent = u.builtins.int_type,
-            .mutability = Mutability::kReadOnly}});
+            .mutability = support::Mutability::kReadOnly}});
   };
   const auto count = [](CompilationUnit& u) { return u.builtins.int_type; };
 
@@ -1100,7 +1232,7 @@ TEST(MirVerifyTest, ABodyDeclaredNotToUnwindCallsOnlyWhatCannotUnwind) {
       const TypeId read = u.types.Intern(
           Type{ReferenceType{
               .referent = u.builtins.int_type,
-              .mutability = Mutability::kReadOnly}});
+              .mutability = support::Mutability::kReadOnly}});
       const ExprId receiver =
           body.Add(Expr{.data = NullLiteral{}, .type = container});
       const ExprId argument =
@@ -1175,7 +1307,7 @@ TEST(MirVerifyTest, ACallIsHeldToItsEntrysOneDeclaration) {
     return u.types.Intern(
         Type{ReferenceType{
             .referent = u.builtins.int_type,
-            .mutability = Mutability::kMutable}});
+            .mutability = support::Mutability::kMutable}});
   };
 
   EXPECT_NO_THROW(
@@ -1424,7 +1556,7 @@ TEST(MirVerifyTest, AMoveIsTheLastUseOfAWholeLocal) {
         body.AppendStmt(ExprStmt{.expr = copy_of_moved(body)});
       }
       const TypeId pointer =
-          BorrowedPointerTo(u.types, type, Mutability::kMutable);
+          BorrowedPointerTo(u.types, type, support::Mutability::kMutable);
       const auto address_of_moved = [&] {
         return body.Add(
             Expr{
@@ -1632,7 +1764,7 @@ TEST(MirVerifyTest, AMoveIsTheLastUseOfAWholeLocal) {
                                                            CallableCode& code) {
     const TypeId type = u.builtins.int_type;
     const TypeId pointer =
-        BorrowedPointerTo(u.types, type, Mutability::kMutable);
+        BorrowedPointerTo(u.types, type, support::Mutability::kMutable);
     const TypeId holder = u.types.Intern(
         Type{TupleType{.elements = {pointer, u.builtins.machine_bool}}});
     const LocalId cursor = code.locals.Add(LocalDecl{.type = holder});
@@ -1804,7 +1936,7 @@ TEST(MirVerifyTest, AMoveTakesAValueALocalHoldsInItsBox) {
       };
       if (address_kept) {
         const TypeId pointer =
-            BorrowedPointerTo(u.types, type, Mutability::kMutable);
+            BorrowedPointerTo(u.types, type, support::Mutability::kMutable);
         body.AppendStmt(
             LocalDeclStmt{
                 .target = code.locals.Add(LocalDecl{.type = pointer}),
@@ -1876,8 +2008,8 @@ TEST(MirVerifyTest, AValueHandedMeetsTheTypeItIsHandedTo) {
                   .expr = body.Add(MakeCallExpr(
                       Direct{
                           .target = support::BuiltinFn::kSet,
-                          .receiver = written(u.types.Intern(
-                              Type{ObservableType{.value = held}}))},
+                          .receiver = written(LibraryTypeOf(
+                              u.types, support::LibraryDecl::kCell, held))},
                       {value}, u.builtins.void_type))});
           return;
       }
@@ -1929,15 +2061,15 @@ TEST(MirVerifyTest, ThePlacementAtAnAddressPlacesWhatTheAddressPointsAt) {
 // another type -- a read-only reference to a local declared writable -- is a
 // conversion of what is read, never a second spelling of the local.
 TEST(MirVerifyTest, ALocalIsNamedAtTheTypeItIsDeclared) {
-  const auto naming = [](Mutability named_as) {
+  const auto naming = [](support::Mutability named_as) {
     return UnitWithCode([=](CompilationUnit& u, CallableCode& code) {
-      const auto reference = [&](Mutability mutability) {
+      const auto reference = [&](support::Mutability mutability) {
         return u.types.Intern(
             Type{ReferenceType{
                 .referent = u.builtins.int_type, .mutability = mutability}});
       };
-      const LocalId local =
-          code.locals.Add(LocalDecl{.type = reference(Mutability::kMutable)});
+      const LocalId local = code.locals.Add(
+          LocalDecl{.type = reference(support::Mutability::kMutable)});
       code.params.push_back(local);
       Builder body(code.Body(), diag::SourceSpan{});
       const ExprId read = body.Read(body.Deref(
@@ -1950,8 +2082,9 @@ TEST(MirVerifyTest, ALocalIsNamedAtTheTypeItIsDeclared) {
     });
   };
 
-  EXPECT_NO_THROW(Verify(naming(Mutability::kMutable)));
-  ExpectRefused(naming(Mutability::kReadOnly), "hands a local it names");
+  EXPECT_NO_THROW(Verify(naming(support::Mutability::kMutable)));
+  ExpectRefused(
+      naming(support::Mutability::kReadOnly), "hands a local it names");
 }
 
 // An address moved by a count stays an address of what it pointed at, moved by
@@ -2124,7 +2257,7 @@ TEST(MirVerifyTest, AConstantIsAValueOfItsType) {
                     Type{PointerType{
                         .pointee = u.builtins.source_location_record,
                         .ownership = PointerOwnership::kBorrowed,
-                        .mutability = Mutability::kReadOnly}}),
+                        .mutability = support::Mutability::kReadOnly}}),
                 .value = ConstantValue{PointerValue{
                     .to = ConstantRef{.constant = places},
                     .type = u.builtins.source_location_record}}});
@@ -2282,7 +2415,7 @@ TEST(MirVerifyTest, ACastReadsAValueAsATypeEveryTargetConvertsItTo) {
   const auto erased = [](CompilationUnit& u) {
     return ErasedFunction(u.types);
   };
-  const auto reference_to = [](auto referent, Mutability mutability) {
+  const auto reference_to = [](auto referent, support::Mutability mutability) {
     return [=](CompilationUnit& u) {
       return u.types.Intern(
           Type{ReferenceType{
@@ -2298,12 +2431,12 @@ TEST(MirVerifyTest, ACastReadsAValueAsATypeEveryTargetConvertsItTo) {
   EXPECT_NO_THROW(Verify(casting(erased, code_handed(int_type))));
   EXPECT_NO_THROW(Verify(casting(code_handed(problem), code_handed(root))));
   EXPECT_NO_THROW(Verify(casting(
-      code_handed(reference_to(problem, Mutability::kReadOnly)),
-      code_handed(reference_to(root, Mutability::kReadOnly)))));
+      code_handed(reference_to(problem, support::Mutability::kReadOnly)),
+      code_handed(reference_to(root, support::Mutability::kReadOnly)))));
   ExpectRefused(
       casting(
-          code_handed(reference_to(problem, Mutability::kMutable)),
-          code_handed(reference_to(root, Mutability::kReadOnly))),
+          code_handed(reference_to(problem, support::Mutability::kMutable)),
+          code_handed(reference_to(root, support::Mutability::kReadOnly))),
       "which a cast does not join");
   ExpectRefused(casting(int_type, integer), "which a cast does not join");
   ExpectRefused(casting(int_type, string), "which a cast does not join");
@@ -2500,8 +2633,12 @@ TEST(MirVerifyTest, ACallOfADeclaredOperationHandsWhatItsDeclarationTakes) {
   const auto designated = [&](const auto& run_of) {
     return UnitWithCode([&](CompilationUnit& u, CallableCode& code) {
       const TypeId array = dynamic(u);
-      const TypeId designation =
-          u.types.Intern(Type{DesignationType{.value = array}});
+      const TypeId designation = DesignationWithin(
+          u.types,
+          WriteSinkOf(
+              u.types,
+              LibraryTypeOf(u.types, support::LibraryDecl::kCell, array)),
+          array);
       const TypeId position = PositionType(u.types);
       const LocalId designating = code.AddLocal(designation);
       const LocalId start = code.AddLocal(position);
@@ -2604,7 +2741,8 @@ TEST(MirVerifyTest, ABlockExpressionYieldsNothingThatEndsWithIt) {
   const auto reference_to = [](CompilationUnit& u, TypeId referent) {
     return u.types.Intern(
         Type{ReferenceType{
-            .referent = referent, .mutability = Mutability::kReadOnly}});
+            .referent = referent,
+            .mutability = support::Mutability::kReadOnly}});
   };
   const auto borrow = [&](const Yielding& y, ExprId operand) {
     return y.steps->Add(
@@ -2819,7 +2957,7 @@ auto UnitCommittingAnEffect(
         Type{PointerType{
             .pointee = effect_type,
             .ownership = PointerOwnership::kUnique,
-            .mutability = Mutability::kMutable}}));
+            .mutability = support::Mutability::kMutable}}));
     invoke.result_type = u.builtins.void_type;
     Builder(invoke.Body(), diag::SourceSpan{})
         .AppendStmt(ReturnStmt{.value = std::nullopt});
@@ -2850,7 +2988,7 @@ auto UnitCommittingAnEffect(
             Type{PointerType{
                 .pointee = effect_type,
                 .ownership = PointerOwnership::kBorrowed,
-                .mutability = Mutability::kMutable}})));
+                .mutability = support::Mutability::kMutable}})));
     body.AppendStmt(
         ExprStmt{
             .expr = body.Add(
@@ -2875,7 +3013,7 @@ auto UnitCommittingAnEffect(
 auto ReadOnlyReferenceTo(CompilationUnit& u, TypeId referent) -> TypeId {
   return u.types.Intern(
       Type{ReferenceType{
-          .referent = referent, .mutability = Mutability::kReadOnly}});
+          .referent = referent, .mutability = support::Mutability::kReadOnly}});
 }
 
 auto DeclaredNull(CallableCode& code, Builder body, TypeId type) -> LocalId {

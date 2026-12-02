@@ -14,19 +14,11 @@
 namespace lyra::support {
 
 // An object the runtime library defines for a type the IR owns rather than
-// one the library declares: an execution, a counted hold on a value, a write
-// in progress into storage a wrapper stands for, a part designated within one,
-// a write in progress into the properties of an object (LRM 8.4), which tells
-// the object it was written as it ends, and a reference to storage somebody
-// else owns, whether of a known type or of any type (LRM 15.4.9).
+// one the library declares: an execution, which a coroutine's call makes, and
+// a counted hold on a value.
 enum class LibraryObject : std::uint8_t {
   kExecution,
   kSharedPointer,
-  kOpenWrite,
-  kDesignation,
-  kObjectWrite,
-  kReference,
-  kAnyReference,
 };
 
 // What a holder builds, copies and ends a value as through the library's
@@ -72,21 +64,6 @@ constexpr auto StatedStorageOf(LibraryObject object) -> ObjectLayout {
     case LibraryObject::kSharedPointer:
       return ObjectLayout{
           .layout = {.size = 16, .align = 8}, .needs_end = true};
-    case LibraryObject::kOpenWrite:
-      return ObjectLayout{
-          .layout = {.size = 456, .align = 8}, .needs_end = true};
-    case LibraryObject::kDesignation:
-      return ObjectLayout{
-          .layout = {.size = 16, .align = 8}, .needs_end = false};
-    case LibraryObject::kObjectWrite:
-      return ObjectLayout{
-          .layout = {.size = 16, .align = 8}, .needs_end = true};
-    case LibraryObject::kReference:
-      return ObjectLayout{
-          .layout = {.size = 72, .align = 8}, .needs_end = false};
-    case LibraryObject::kAnyReference:
-      return ObjectLayout{
-          .layout = {.size = 40, .align = 8}, .needs_end = false};
   }
   throw InternalError("runtime object: unknown library object");
 }
@@ -142,6 +119,10 @@ constexpr auto StatedStorageOf(const RuntimeObject& object)
 // one by value as an object of the library's: the value domain a value of the
 // design is realized in, or the declaration itself for an object of its own.
 auto ObjectOf(LibraryDecl decl) -> std::optional<RuntimeObject>;
+
+// Whether `object` is copied, moved and written over as its bytes, which only
+// an object a declaration states as its own and as such can be.
+auto IsTriviallyCopyable(const RuntimeObject& object) -> bool;
 
 // The spelling the entries over an object carry, stated once for both sides.
 // A value domain's object is spelled as the domain is, so every entry over a

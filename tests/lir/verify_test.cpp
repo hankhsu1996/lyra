@@ -158,7 +158,7 @@ TEST(LirVerifyTest, AValueIsBuiltWhereAParameterPointsOnlyInPlaceOfOne) {
         Type{PointerType{
             .pointee = body.pair,
             .ownership = PointerOwnership::kBorrowed,
-            .mutability = Mutability::kMutable}});
+            .mutability = support::Mutability::kMutable}});
     const ValueId at = body.fn.values.Add(
         Local{.name = "at", .type = to_pair, .kind = LocalKind::kParam});
     body.fn.params.push_back(at);
@@ -220,7 +220,7 @@ TEST(LirVerifyTest, AUnionIsTaggedOnlyInEmptyStorageWithAMemberItHas) {
           Type{PointerType{
               .pointee = union_type,
               .ownership = PointerOwnership::kBorrowed,
-              .mutability = Mutability::kMutable}});
+              .mutability = support::Mutability::kMutable}});
       const ValueId at = body.fn.values.Add(
           Local{.name = "at", .type = to_union, .kind = LocalKind::kParam});
       body.fn.params.push_back(at);
@@ -256,23 +256,6 @@ TEST(LirVerifyTest, ATagIsReadOnlyOfATaggedUnion) {
                   .destination = body.Transient(body.integer),
                   .value = DiscriminantInstr{.place = PlaceOf(held)}}},
       "no tagged union");
-}
-
-// An element taken by value is a copy no write reaches, which is right only of
-// a sequence of handles; any other element is storage of its own.
-TEST(LirVerifyTest, AnElementIsTakenByValueOnlyOfASequenceOfHandles) {
-  PairBody body;
-  ExpectRefused(
-      body,
-      Instr{
-          .data =
-              AssignInstr{
-                  .destination = body.Transient(body.integer),
-                  .value =
-                      VectorGetInstr{
-                          .vector = Use{.value = body.x},
-                          .index = Use{.value = body.x}}}},
-      "a sequence of handles");
 }
 
 // A call of a function of the unit states what the function takes and answers,
@@ -365,7 +348,7 @@ TEST(LirVerifyTest, OnlyAReceiverMeetsAnAddressOfAnotherClass) {
         Type{PointerType{
             .pointee = pointee,
             .ownership = ownership,
-            .mutability = Mutability::kReadOnly}});
+            .mutability = support::Mutability::kReadOnly}});
   };
   struct Types {
     TypeId first;

@@ -87,7 +87,7 @@ auto ReadOnlyPointerTo(const mir::CompilationUnit& unit, mir::TypeId pointee)
       mir::Type{mir::PointerType{
           .pointee = pointee,
           .ownership = mir::PointerOwnership::kBorrowed,
-          .mutability = mir::Mutability::kReadOnly}});
+          .mutability = support::Mutability::kReadOnly}});
 }
 
 auto Null() -> mir::ConstantValue {

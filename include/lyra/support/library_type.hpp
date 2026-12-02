@@ -7,8 +7,9 @@
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
-#include "lyra/base/overloaded.hpp"
+#include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/library_decl.hpp"
+#include "lyra/support/mutability.hpp"
 
 namespace lyra::support {
 
@@ -21,7 +22,7 @@ template <typename TypeId>
 struct LibraryType {
   // One argument, of the kind its declaration's parameter at that position
   // takes.
-  using Arg = std::variant<TypeId, QueueBound>;
+  using Arg = std::variant<TypeId, QueueBound, Mutability>;
 
   LibraryDecl decl;
   std::vector<Arg> args;
@@ -53,22 +54,6 @@ struct LibraryType {
     return *type;
   }
 
-  // The type of the values a history keeps, which its declaration names by
-  // the parameter its member states, and nothing for every other declaration.
-  [[nodiscard]] auto FindValuesHeld() const -> std::optional<TypeId> {
-    using Held = std::optional<TypeId>;
-    return std::visit(
-        Overloaded{
-            [&](const HistoryMember& history) -> Held {
-              return TypeArg(history.values);
-            },
-            [](const NoMember&) -> Held { return std::nullopt; },
-            [](const ValueMember&) -> Held { return std::nullopt; },
-            [](const OwnObjectMember&) -> Held { return std::nullopt; },
-            [](const BorrowedMember&) -> Held { return std::nullopt; }},
-        DeclarationOf(decl).member);
-  }
-
   // How many elements a queue may hold (LRM 7.10), and nothing where the
   // declaration takes no bound.
   [[nodiscard]] auto FindBound() const -> std::optional<QueueBound> {
@@ -92,6 +77,36 @@ struct LibraryType {
       RefuseMissing();
     }
     return *bound;
+  }
+
+  // Whether a reference may be written through, which its declaration takes
+  // as an argument, and nothing where the declaration takes none.
+  [[nodiscard]] auto FindMutabilityArg() const -> std::optional<Mutability> {
+    const Arg* arg = FindArg(LibraryParam::kMutability);
+    if (arg == nullptr) {
+      return std::nullopt;
+    }
+    const auto* mutability = std::get_if<Mutability>(arg);
+    if (mutability == nullptr) {
+      throw InternalError(
+          "support: a reference's mutability was read from an argument that is "
+          "no mutability -- please report this as a bug");
+    }
+    return *mutability;
+  }
+
+  // The same where the declaration has to take one.
+  [[nodiscard]] auto MutabilityArg() const -> Mutability {
+    const std::optional<Mutability> mutability = FindMutabilityArg();
+    if (!mutability.has_value()) {
+      RefuseMissing();
+    }
+    return *mutability;
+  }
+
+  // Whether a call may make one the receiver of `entry`.
+  [[nodiscard]] auto Defines(BuiltinFn entry) const -> bool {
+    return FindAccess(decl, entry).has_value();
   }
 
   auto operator==(const LibraryType&) const -> bool = default;

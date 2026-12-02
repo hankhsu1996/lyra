@@ -16,6 +16,7 @@
 #include "lyra/runtime/hierarchy_segment.hpp"
 #include "lyra/runtime/loop_blocks.hpp"
 #include "lyra/runtime/mem_file.hpp"
+#include "lyra/runtime/net.hpp"
 #include "lyra/runtime/object_change.hpp"
 #include "lyra/runtime/observation.hpp"
 #include "lyra/runtime/open_write.hpp"
@@ -128,6 +129,24 @@ constexpr void ForEachDeclaredObjectClass(const Visit& visit) {
   visit(LibraryDecl::kEvaluationAttempts, BuiltIn<EvaluationAttempts>{});
   visit(LibraryDecl::kAssertionControl, BuiltIn<AssertionControl>{});
   visit(LibraryDecl::kLoopBlocks, BuiltIn<LoopBlocks>{});
+  visit(
+      LibraryDecl::kResolvedNetDriver,
+      BuiltIn<AttachedDriver, ResolvedNetDriver<value::LogicVector<8>>>{});
+  visit(
+      LibraryDecl::kUnresolvedNetDriver,
+      BuiltIn<UnresolvedNetDriver<value::String>>{});
+  visit(
+      LibraryDecl::kVariableReference,
+      BuiltIn<ErasedReference, VariableRef<value::String>>{});
+  visit(
+      LibraryDecl::kReferenceWrapper,
+      BuiltIn<ErasedReference, VariableRef<value::String>>{});
+  visit(LibraryDecl::kAnyReference, BuiltIn<AnyReference>{});
+  visit(LibraryDecl::kOpenWrite, BuiltIn<OpenWrite>{});
+  visit(LibraryDecl::kDesignation, BuiltIn<ErasedDesignation>{});
+  visit(
+      LibraryDecl::kObjectWrite,
+      BuiltIn<ErasedObjectWrite, ObjectWrite<GcObject>>{});
 }
 
 // The same for each object of a type the IR owns that a holder gives storage
@@ -137,17 +156,8 @@ constexpr void ForEachStatedObjectClass(const Visit& visit) {
   using support::LibraryObject;
   visit(LibraryObject::kExecution, BuiltIn<Coroutine<void>>{});
   visit(
-      LibraryObject::kReference,
-      BuiltIn<ErasedReference, VariableRef<value::String>>{});
-  visit(LibraryObject::kAnyReference, BuiltIn<AnyReference>{});
-  visit(
       LibraryObject::kSharedPointer,
       BuiltIn<SharedPointer, std::shared_ptr<value::String>>{});
-  visit(LibraryObject::kOpenWrite, BuiltIn<OpenWrite>{});
-  visit(LibraryObject::kDesignation, BuiltIn<ErasedDesignation>{});
-  visit(
-      LibraryObject::kObjectWrite,
-      BuiltIn<ErasedObjectWrite, ObjectWrite<GcObject>>{});
   visit(support::ValueDomain::kManagedRef, BuiltIn<value::ObjectRef>{});
 }
 
@@ -155,6 +165,8 @@ constexpr void ForEachStatedObjectClass(const Visit& visit) {
 // of an object holding it whole -- is paired with its classes exactly once,
 // and no other is, so a declaration added without its classes fails to
 // compile here rather than going unchecked against the storage it states.
+// Storage over values is laid out for the domain of the values it holds, so
+// it is no one class.
 consteval auto EveryClassIsPairedOnce() -> bool {
   bool paired_once = true;
   support::ForEachLibraryDecl([&](support::LibraryDecl decl) {
@@ -164,9 +176,11 @@ consteval auto EveryClassIsPairedOnce() -> bool {
         ++times;
       }
     });
+    const support::LibraryDeclData& declaration = support::DeclarationOf(decl);
     const bool laid_out_as_a_class =
         !std::holds_alternative<support::StorageElsewhere>(
-            support::DeclarationOf(decl).holding);
+            declaration.holding) &&
+        !support::IsStorageOverValues(decl);
     paired_once = paired_once && times == (laid_out_as_a_class ? 1U : 0U);
   });
   return paired_once;

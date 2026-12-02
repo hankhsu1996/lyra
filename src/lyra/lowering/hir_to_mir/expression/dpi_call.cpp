@@ -367,11 +367,11 @@ auto OpenArrayElementType(
   mir::TypeId cursor = actual_type;
   for (std::size_t d = 0; d < open.unpacked.size(); ++d) {
     const mir::Type& layer = unit.types.Get(cursor);
-    if (layer.IsLibrarySequence() && d == 0) {
+    if (layer.IsRunTimeSizedArray() && d == 0) {
       cursor = layer.ContainerElementType().value();
       continue;
     }
-    if (layer.IsLibrarySequence()) {
+    if (layer.IsRunTimeSizedArray()) {
       return diag::Fail(
           diag::DiagCode::kUnsupportedDpi,
           "a dynamic array or a queue below the outermost dimension of an "
@@ -1144,9 +1144,10 @@ auto ForeignBoundaryType(
   }
   if (const auto* vec = std::get_if<support::VectorCarrier>(&carrier)) {
     const mir::TypeId chunk = ChunkType(unit, *vec);
-    const mir::Mutability mutability =
-        direction == support::DpiDirection::kInput ? mir::Mutability::kReadOnly
-                                                   : mir::Mutability::kMutable;
+    const support::Mutability mutability =
+        direction == support::DpiDirection::kInput
+            ? support::Mutability::kReadOnly
+            : support::Mutability::kMutable;
     return unit.types.Intern(
         mir::Type{mir::PointerType{
             .pointee = chunk,

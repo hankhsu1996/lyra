@@ -124,7 +124,7 @@ struct NamedByResult {
 // where it was declared; and what a time slot moved away from is retained
 // only where a variable holds it (LRM 16.5.1).
 struct ThroughWrapper {
-  WrapperKind wrapper{};
+  support::LibraryDecl wrapper{};
   RealizedFor realized;
 };
 
@@ -202,8 +202,8 @@ auto ToldOf(support::ValueDomain domain, lir::ValueCellTarget::Op op) -> Told;
 auto ToldOf(support::ValueDomain domain, lir::OpenWriteTarget::Op op) -> Told;
 auto ToldOf(support::ValueDomain domain, support::BuiltinFn fn) -> Told;
 auto ToldOf(
-    support::ValueDomain domain, WrapperKind wrapper, support::BuiltinFn fn)
-    -> Told;
+    support::ValueDomain domain, support::LibraryDecl wrapper,
+    support::BuiltinFn fn) -> Told;
 // What the realization of an operator for `domain` is told, which is the same
 // for every operator. No table states which domains realize an operator, so
 // none is refused here.

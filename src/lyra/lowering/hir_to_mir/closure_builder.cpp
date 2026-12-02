@@ -196,7 +196,7 @@ auto BuildEmplacedClosure(
       mir::Type{mir::PointerType{
           .pointee = effect_type,
           .ownership = mir::PointerOwnership::kBorrowed,
-          .mutability = mir::Mutability::kMutable}});
+          .mutability = support::Mutability::kMutable}});
   const mir::ExprId made = block.Add(
       mir::MakePlacementNewExpr(
           closure_value,
@@ -221,7 +221,8 @@ auto BuildBorrowedClosure(
       block, borrowed, erased,
       unit.types.Intern(
           mir::Type{mir::ReferenceType{
-              .referent = erased, .mutability = mir::Mutability::kReadOnly}}));
+              .referent = erased,
+              .mutability = support::Mutability::kReadOnly}}));
 }
 
 }  // namespace lyra::lowering::hir_to_mir

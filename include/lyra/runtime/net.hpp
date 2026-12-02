@@ -3,7 +3,6 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -275,8 +274,13 @@ template <class T>
 concept NetValue = value::LaidOutByType<T> ||
                    (value::LyraValue<T> && std::default_initializable<T>);
 
+template <NetValue U>
+  requires BitAddressed<U>
+class ResolvedNetDriver;
+
 template <NetValue T>
-class Driver;
+  requires(!BitAddressed<T>)
+class UnresolvedNetDriver;
 
 template <NetValue T>
 class UnresolvedNet;
@@ -309,6 +313,14 @@ class CarriedObjectSink {
   ~CarriedObjectSink();
 };
 
+// Which of a net's contributions a driver gives, as the net issued it when the
+// driver attached.
+struct ContributionId {
+  std::uint32_t value = 0;
+
+  auto operator==(const ContributionId&) const -> bool = default;
+};
+
 // What a driver of a net resolving positions gives through: the net, which
 // says where what it gives lands. A driver drives some of the net's positions
 // and gives them whole each time (LRM 10.3.2), so what it hands over is those
@@ -320,10 +332,10 @@ class DrivenNet : public CarriedObjectSink {
   DrivenNet(DrivenNet&&) = delete;
   auto operator=(DrivenNet&&) -> DrivenNet& = delete;
 
-  // The driver of the contribution `index` now gives `given`, whose positions
-  // from `skip` are the ones it drives.
+  // The driver of `contribution` now gives `given`, whose positions from
+  // `skip` are the ones it drives.
   virtual void Give(
-      std::uint32_t index, const value::ConstIntegralView& given,
+      ContributionId contribution, const value::ConstIntegralView& given,
       std::uint32_t skip) = 0;
 
  protected:
@@ -331,19 +343,18 @@ class DrivenNet : public CarriedObjectSink {
   ~DrivenNet();
 };
 
-// One driver as the net it drives keeps it: the net, which of its
-// contributions is the driver's, how many positions wide the value it gives
-// is, and how many of that value's lowest positions fall below the net. A
-// select of a name a modport joins declarations under writes each declaration
-// the whole value at where the select starts, counted from where that
-// declaration begins, and a bit outside the declaration writes nothing (LRM
-// 25.5.4, 11.5.1), so such a driver drives only the positions of its value
-// that land in the net. The net keeps these where they never move, so a source
-// may hold one by address.
-struct DriverSlot {
+// What a net attached for a driver of some of its positions, whatever type
+// the driver gives them as: the net it gives through, the contribution it
+// gives, and how many of the lowest positions of the value it gives fall below
+// the net. A select of a name a modport joins declarations under writes each
+// declaration the whole value at where the select starts, counted from where
+// that declaration begins, and a bit outside the declaration writes nothing
+// (LRM 25.5.4, 11.5.1), so such a driver drives only the positions of its
+// value that land in the net. The driver is its source's, so this is what the
+// source keeps, and the net keeps nothing of it but the contribution.
+struct AttachedDriver {
   DrivenNet* net = nullptr;
-  std::uint32_t contribution = 0;
-  std::uint32_t width = 0;
+  ContributionId contribution;
   std::uint32_t skip = 0;
 };
 
@@ -353,8 +364,8 @@ struct DriverSlot {
 // determine -- the value of the one driver that decides it, the object that
 // driver carries, or what every contribution reaching it resolves to --
 // published on a real change (LRM 9.4.2). The net owns where each driver's
-// value lies; a `Driver<T>` names one by an index the net issued, so the
-// storage stays the net's to reorganize.
+// value lies; a driver names its contribution by the identity the net issued,
+// so the storage stays the net's to reorganize.
 //
 // A net of an integral type and one of an unpacked aggregate a net type
 // resolves are each a class of their own over what every net resolving
@@ -898,21 +909,19 @@ class ConnectableNet : public Net {
 
   [[nodiscard]] auto Name() -> NetName&;
 
-  // Attaches a new driver giving a value of `width` positions, which lands on
-  // the net's positions from `first`, at the strength its source drives at,
-  // and answers where the net keeps it, which never moves. Only the positions
-  // of the value that land in the net and within the `reached_count` from
-  // `reached_first` are driven: the run of the part the driver names that the
-  // net has, which a select's position may leave short of the whole value
-  // (LRM 7.4.5, 11.5.1). Its contribution starts at the non-driving one, so a
-  // driver that has not yet driven leaves the resolution exactly as it was --
-  // attaching is not itself an act of driving.
-  // The positions are what a driver names of the net, whatever type its value
-  // is, so the net attaches one the same way whatever type its own value is.
-  auto AttachDriverSlot(
-      std::int64_t strength, std::int64_t first, std::int64_t width,
-      std::int64_t reached_first, std::int64_t reached_count,
-      base::SourceLocation at) -> DriverSlot&;
+  // Attaches a new driver whose value lands on the net's positions from
+  // `first`, at the strength its source drives at. Only the positions of the
+  // value within the `reached_count` from `reached_first`, and in the net, are
+  // driven: the run of the part the driver names that the net has, which a
+  // select's position may leave short of the whole value (LRM 7.4.5, 11.5.1).
+  // The contribution starts at the non-driving one, so a driver that has not
+  // yet driven leaves the resolution exactly as it was -- attaching is not
+  // itself an act of driving. The positions are what a driver names of the
+  // net, whatever type its value is, so the net attaches one the same way
+  // whatever type its own value is.
+  auto AttachDriverOfPositions(
+      std::int64_t strength, std::int64_t first, std::int64_t reached_first,
+      std::int64_t reached_count, base::SourceLocation at) -> AttachedDriver;
 
   // States that `count` positions of this net from `here`, and the same many of
   // `other` from `there`, are one physical net (LRM 23.3.3.7, 10.11). Every
@@ -952,8 +961,6 @@ class ConnectableNet : public Net {
  private:
   NetName* name_;
   DrivenNet* driven_;
-  // The drivers this net has issued, which growth must not move.
-  std::deque<DriverSlot> slots_;
 };
 
 // What a net resolving positions is, whatever type it shows them as: a name
@@ -1060,17 +1067,17 @@ class PositionalNet : public ConnectableNet {
         OwnContribution::kRetained);
   }
 
-  // Attaches a new driver giving a value of `width` positions that lands on
-  // the net's positions from `first`, driving those of them within the
-  // `reached_count` from `reached_first`, and answers a handle to it giving
-  // them as a value of type `U`.
+  // Attaches a new driver giving a value of type `U` that lands on the net's
+  // positions from `first`, driving those of them within the `reached_count`
+  // from `reached_first`, and answers a handle to it giving them as such a
+  // value.
   template <NetValue U>
   auto AttachDriver(
-      std::int64_t strength, std::int64_t first, std::int64_t width,
-      std::int64_t reached_first, std::int64_t reached_count,
-      base::SourceLocation at) -> Driver<U> {
-    return Driver<U>(AttachDriverSlot(
-        strength, first, width, reached_first, reached_count, at));
+      std::int64_t strength, std::int64_t first, std::int64_t reached_first,
+      std::int64_t reached_count, base::SourceLocation at)
+      -> ResolvedNetDriver<U> {
+    return ResolvedNetDriver<U>(AttachDriverOfPositions(
+        strength, first, reached_first, reached_count, at));
   }
 
  protected:
@@ -1139,9 +1146,9 @@ class PositionalNet : public ConnectableNet {
 
    private:
     void Give(
-        std::uint32_t index, const value::ConstIntegralView& given,
+        ContributionId contribution, const value::ConstIntegralView& given,
         std::uint32_t skip) override {
-      net_->Give(index, given, skip);
+      net_->Give(contribution.value, given, skip);
     }
     void CarryVariable(const ErasedReference& variable) override {
       RequireUnsettled(net_->decision_);
@@ -1692,14 +1699,14 @@ class UnresolvedNet : public Net {
     Reresolve(current_runtime());
   }
 
-  // Attaches the net's one driver and returns its handle, which is the net's
-  // own. Its value starts at the type's default, so attaching is not itself an
-  // act of driving. A second driver is the design's error (LRM 6.6.7),
-  // reported where it is written.
-  auto AttachWholeDriver(base::SourceLocation at) -> Driver<T>&;
+  // Attaches the net's one driver and answers it, which its source keeps. Its
+  // value starts at the type's default, so attaching is not itself an act of
+  // driving. A second driver is the design's error (LRM 6.6.7), reported where
+  // it is written.
+  auto AttachWholeDriver(base::SourceLocation at) -> UnresolvedNetDriver<T>;
 
  private:
-  friend class Driver<T>;
+  friend class UnresolvedNetDriver<T>;
 
   // This net as what its driver carries is stated to.
   class SinkPart final : public CarriedObjectSink {
@@ -1888,10 +1895,8 @@ class UnresolvedNet : public Net {
   // The procedural continuous assignments the net has been put under (LRM
   // 10.6.2), absent until the first one starts.
   std::unique_ptr<Takeovers<T>> takeovers_;
-  // What the net's one driver last gave, and the driver, absent until one
-  // attaches.
+  // What the net's one driver last gave, absent until one attaches.
   std::optional<T> driven_;
-  std::optional<Driver<T>> driver_;
   using TakenShown = TakenFrom<UnresolvedNet, T, &UnresolvedNet::TakeShownInto>;
   std::unique_ptr<SampledValueOf<TakenShown>> sampled_;
   // The net's own value, last, so a value it lays out after itself lies where
@@ -1965,19 +1970,19 @@ ResolvedNet<T>::~ResolvedNet() = default;
 // The drive capability for a net resolving positions: a handle to one driver,
 // which gives the positions it drives as one integral value of type `U` --
 // the part of an integral net they are, or an aggregate part's positions laid
-// out as one value (LRM 10.3.2). The net keeps the driver, so a source may
-// hold the handle either by value or by the driver's address; a source's
-// handle starts unbound and the net binds it when it attaches, during Resolve.
-// A driver's value is given only through this handle, and where it lies is the
-// net's to say (LRM 6.5).
+// out as one value (LRM 10.3.2). The source keeps the handle, which names the
+// contribution the net keeps for it; a source's handle starts unbound and is
+// bound by attaching, during Resolve. A driver's value is given only through
+// this handle, and where it lies is the net's to say (LRM 6.5).
 template <NetValue U>
   requires BitAddressed<U>
-class Driver<U> {
+class ResolvedNetDriver {
  public:
   using ValueType = U;
 
-  Driver();
-  explicit Driver(const DriverSlot& slot) : slot_(&slot) {
+  ResolvedNetDriver() = default;
+  explicit ResolvedNetDriver(const AttachedDriver& attached)
+      : attached_(attached) {
   }
 
   // Gives this driver's whole value, which every name its positions reach
@@ -1985,45 +1990,47 @@ class Driver<U> {
   // because a store through a handle reaches whatever that handle addresses,
   // and what this one addresses is a driver's value.
   void Set(const U& value) const {
-    Slot().net->Give(Slot().contribution, value.AsWords().View(), Slot().skip);
+    Driven().Give(
+        attached_.contribution, value.AsWords().View(), attached_.skip);
   }
 
-  // The same of a value handed as its bytes, as wide as the part it drives.
-  void SetBytes(const void* bytes) const
+  // The same of a value handed as its bytes, `width` positions wide, which is
+  // how wide the value of the part it drives is.
+  void SetBytes(const void* bytes, std::uint64_t width) const
     requires value::TakesBytesInPlace<U>
   {
-    Slot().net->Give(
-        Slot().contribution, value::WideViewAt(bytes, Slot().width, U::kDomain),
-        Slot().skip);
+    Driven().Give(
+        attached_.contribution, value::WideViewAt(bytes, width, U::kDomain),
+        attached_.skip);
   }
 
  private:
-  [[nodiscard]] auto Slot() const -> const DriverSlot& {
-    if (slot_ == nullptr) {
-      throw InternalError("Driver: driver is not attached");
+  [[nodiscard]] auto Driven() const -> DrivenNet& {
+    if (attached_.net == nullptr) {
+      throw InternalError("ResolvedNetDriver: driver is not attached");
     }
-    return *slot_;
+    return *attached_.net;
   }
 
-  const DriverSlot* slot_ = nullptr;
+  AttachedDriver attached_;
 };
 
 // The drive capability for a net of a nettype with no resolution function: a
-// handle to the one driver of an `UnresolvedNet`, issued and kept by the net
-// as a driver of a net resolving positions is.
+// handle to the one driver of an `UnresolvedNet`, issued by the net and kept
+// by its source as a driver of a net resolving positions is.
 //
 // A source that drives only part of the net opens the same partial-write
-// bracket a variable cell offers: the write lands in this driver's own value
+// bracket a observable cell offers: the write lands in this driver's own value
 // and reaches only the part it names, so the rest holds the type's default,
 // since no other driver may drive it (LRM 6.6.7).
 template <NetValue T>
   requires(!BitAddressed<T>)
-class Driver<T> {
+class UnresolvedNetDriver {
  public:
   using ValueType = T;
 
-  Driver();
-  explicit Driver(UnresolvedNet<T>& net) : net_(&net) {
+  UnresolvedNetDriver() = default;
+  explicit UnresolvedNetDriver(UnresolvedNet<T>& net) : net_(&net) {
   }
 
   // Gives this driver's whole value, which every name it reaches publishes on a
@@ -2061,10 +2068,10 @@ class Driver<T> {
     return Driven().held_;
   }
 
-  [[nodiscard]] auto Mutate() const -> ScopedMutation<Driver>
+  [[nodiscard]] auto Mutate() const -> ScopedMutation<UnresolvedNetDriver>
     requires(!DynamicallySized<T>)
   {
-    return ScopedMutation<Driver>{*this};
+    return ScopedMutation<UnresolvedNetDriver>{*this};
   }
 
   // The `MutationSink` surface, each answer read off where this driver's
@@ -2087,8 +2094,8 @@ class Driver<T> {
       const PartPath& reached, const Change& change, bool accumulated) const {
     if (accumulated) {
       throw InternalError(
-          "Driver: an interval accumulated a driver's write -- please "
-          "report this as a bug");
+          "UnresolvedNetDriver: an interval accumulated a driver's write -- "
+          "please report this as a bug");
     }
     Driven().DriverWrote(current_runtime(), reached, change);
   }
@@ -2105,7 +2112,7 @@ class Driver<T> {
 
   [[nodiscard]] auto Driven() const -> UnresolvedNet<T>& {
     if (net_ == nullptr) {
-      throw InternalError("Driver: driver is not attached");
+      throw InternalError("UnresolvedNetDriver: driver is not attached");
     }
     return *net_;
   }
@@ -2113,26 +2120,16 @@ class Driver<T> {
   UnresolvedNet<T>* net_ = nullptr;
 };
 
-// Defaulted here rather than where they are declared, for the reason a net's
-// own constructor is: a source holding a driver slot constructs one.
-template <NetValue U>
-  requires BitAddressed<U>
-Driver<U>::Driver() = default;
-
-template <NetValue T>
-  requires(!BitAddressed<T>)
-Driver<T>::Driver() = default;
-
 template <NetValue T>
 auto UnresolvedNet<T>::AttachWholeDriver(base::SourceLocation at)
-    -> Driver<T>& {
+    -> UnresolvedNetDriver<T> {
   const base::SourceLocationScope bound(at);
   RequireUnsettled(decision_);
-  if (driver_.has_value()) {
+  if (driven_.has_value()) {
     NetHasNoResolution();
   }
   driven_.emplace(nondriving_);
-  return driver_.emplace(*this);
+  return UnresolvedNetDriver<T>(*this);
 }
 
 }  // namespace lyra::runtime

@@ -326,8 +326,9 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_block_entry", &lyra_rt_block_entry);
   add("lyra_rt_block_table", &lyra_rt_block_table);
   add("lyra_rt_sequence_make", &lyra_rt_sequence_make);
-  add("lyra_rt_sequence_extend", &lyra_rt_sequence_extend);
-  add("lyra_rt_sequence_element", &lyra_rt_sequence_element);
+  add("lyra_rt_sequence_empty", &lyra_rt_sequence_empty);
+  add("lyra_rt_sequence_push", &lyra_rt_sequence_push);
+  add("lyra_rt_sequence_at", &lyra_rt_sequence_at);
   add("lyra_rt_enclosing_scope", &lyra_rt_enclosing_scope);
   add("lyra_rt_loop_blocks_add", &lyra_rt_loop_blocks_add);
   add("lyra_rt_loop_blocks_at", &lyra_rt_loop_blocks_at);
@@ -362,16 +363,16 @@ void BindWriteEntries(const auto& add) {
       &lyra_rt_managedref_ref_open_for_write);
   add("lyra_rt_laidout_ref_open_for_write",
       &lyra_rt_laidout_ref_open_for_write);
-  add("lyra_rt_laidout_driver_open_for_write",
-      &lyra_rt_laidout_driver_open_for_write);
-  add("lyra_rt_string_driver_open_for_write",
-      &lyra_rt_string_driver_open_for_write);
-  add("lyra_rt_real_driver_open_for_write",
-      &lyra_rt_real_driver_open_for_write);
-  add("lyra_rt_shortreal_driver_open_for_write",
-      &lyra_rt_shortreal_driver_open_for_write);
-  add("lyra_rt_managedref_driver_open_for_write",
-      &lyra_rt_managedref_driver_open_for_write);
+  add("lyra_rt_laidout_unresolved_net_driver_open_for_write",
+      &lyra_rt_laidout_unresolved_net_driver_open_for_write);
+  add("lyra_rt_string_unresolved_net_driver_open_for_write",
+      &lyra_rt_string_unresolved_net_driver_open_for_write);
+  add("lyra_rt_real_unresolved_net_driver_open_for_write",
+      &lyra_rt_real_unresolved_net_driver_open_for_write);
+  add("lyra_rt_shortreal_unresolved_net_driver_open_for_write",
+      &lyra_rt_shortreal_unresolved_net_driver_open_for_write);
+  add("lyra_rt_managedref_unresolved_net_driver_open_for_write",
+      &lyra_rt_managedref_unresolved_net_driver_open_for_write);
   add("lyra_rt_bit8_resolved_net_drive_from_variable",
       &lyra_rt_bit8_resolved_net_drive_from_variable);
   add("lyra_rt_bit16_resolved_net_drive_from_variable",
@@ -801,7 +802,7 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_string_assign", &lyra_rt_string_assign);
   add("lyra_rt_bitvec_assign", &lyra_rt_bitvec_assign);
   add("lyra_rt_managedref_assign", &lyra_rt_managedref_assign);
-  add("lyra_rt_reference_assign", &lyra_rt_reference_assign);
+  add("lyra_rt_ref_assign", &lyra_rt_ref_assign);
   add("lyra_rt_any_reference_assign", &lyra_rt_any_reference_assign);
   add("lyra_rt_weak_reference_assign", &lyra_rt_weak_reference_assign);
   add("lyra_rt_wait_assign", &lyra_rt_wait_assign);
@@ -823,7 +824,7 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_dpi_open_array_copy", &lyra_rt_dpi_open_array_copy);
   add("lyra_rt_channel_cancellation_copy", &lyra_rt_channel_cancellation_copy);
   add("lyra_rt_no_thread_context_copy", &lyra_rt_no_thread_context_copy);
-  add("lyra_rt_reference_copy", &lyra_rt_reference_copy);
+  add("lyra_rt_ref_copy", &lyra_rt_ref_copy);
   add("lyra_rt_any_reference_copy", &lyra_rt_any_reference_copy);
   add("lyra_rt_weak_reference_copy", &lyra_rt_weak_reference_copy);
   add("lyra_rt_string_relocate", &lyra_rt_string_relocate);
@@ -846,7 +847,7 @@ void BindValueEntries(const auto& add) {
       &lyra_rt_channel_cancellation_relocate);
   add("lyra_rt_no_thread_context_relocate",
       &lyra_rt_no_thread_context_relocate);
-  add("lyra_rt_reference_relocate", &lyra_rt_reference_relocate);
+  add("lyra_rt_ref_relocate", &lyra_rt_ref_relocate);
   add("lyra_rt_any_reference_relocate", &lyra_rt_any_reference_relocate);
   add("lyra_rt_weak_reference_relocate", &lyra_rt_weak_reference_relocate);
   add("lyra_rt_real_case_equal", &lyra_rt_real_case_equal);
@@ -1148,8 +1149,10 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_net_join", &lyra_rt_net_join);
   add("lyra_rt_laidout_attach_whole_driver",
       &lyra_rt_laidout_attach_whole_driver);
-  add("lyra_rt_laidout_driver_get", &lyra_rt_laidout_driver_get);
-  add("lyra_rt_laidout_driver_set", &lyra_rt_laidout_driver_set);
+  add("lyra_rt_laidout_unresolved_net_driver_get",
+      &lyra_rt_laidout_unresolved_net_driver_get);
+  add("lyra_rt_laidout_unresolved_net_driver_set",
+      &lyra_rt_laidout_unresolved_net_driver_set);
   add("lyra_rt_string_unresolved_net_initialize",
       &lyra_rt_string_unresolved_net_initialize);
   add("lyra_rt_string_unresolved_net_begin_takeover",
@@ -1164,8 +1167,10 @@ void BindValueEntries(const auto& add) {
       &lyra_rt_string_unresolved_net_sampled_get);
   add("lyra_rt_string_attach_whole_driver",
       &lyra_rt_string_attach_whole_driver);
-  add("lyra_rt_string_driver_get", &lyra_rt_string_driver_get);
-  add("lyra_rt_string_driver_set", &lyra_rt_string_driver_set);
+  add("lyra_rt_string_unresolved_net_driver_get",
+      &lyra_rt_string_unresolved_net_driver_get);
+  add("lyra_rt_string_unresolved_net_driver_set",
+      &lyra_rt_string_unresolved_net_driver_set);
   add("lyra_rt_real_unresolved_net_initialize",
       &lyra_rt_real_unresolved_net_initialize);
   add("lyra_rt_real_unresolved_net_begin_takeover",
@@ -1179,8 +1184,10 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_real_unresolved_net_sampled_get",
       &lyra_rt_real_unresolved_net_sampled_get);
   add("lyra_rt_real_attach_whole_driver", &lyra_rt_real_attach_whole_driver);
-  add("lyra_rt_real_driver_get", &lyra_rt_real_driver_get);
-  add("lyra_rt_real_driver_set", &lyra_rt_real_driver_set);
+  add("lyra_rt_real_unresolved_net_driver_get",
+      &lyra_rt_real_unresolved_net_driver_get);
+  add("lyra_rt_real_unresolved_net_driver_set",
+      &lyra_rt_real_unresolved_net_driver_set);
   add("lyra_rt_shortreal_unresolved_net_initialize",
       &lyra_rt_shortreal_unresolved_net_initialize);
   add("lyra_rt_shortreal_unresolved_net_begin_takeover",
@@ -1195,8 +1202,10 @@ void BindValueEntries(const auto& add) {
       &lyra_rt_shortreal_unresolved_net_sampled_get);
   add("lyra_rt_shortreal_attach_whole_driver",
       &lyra_rt_shortreal_attach_whole_driver);
-  add("lyra_rt_shortreal_driver_get", &lyra_rt_shortreal_driver_get);
-  add("lyra_rt_shortreal_driver_set", &lyra_rt_shortreal_driver_set);
+  add("lyra_rt_shortreal_unresolved_net_driver_get",
+      &lyra_rt_shortreal_unresolved_net_driver_get);
+  add("lyra_rt_shortreal_unresolved_net_driver_set",
+      &lyra_rt_shortreal_unresolved_net_driver_set);
   add("lyra_rt_managedref_unresolved_net_initialize",
       &lyra_rt_managedref_unresolved_net_initialize);
   add("lyra_rt_managedref_unresolved_net_begin_takeover",
@@ -1211,8 +1220,10 @@ void BindValueEntries(const auto& add) {
       &lyra_rt_managedref_unresolved_net_sampled_get);
   add("lyra_rt_managedref_attach_whole_driver",
       &lyra_rt_managedref_attach_whole_driver);
-  add("lyra_rt_managedref_driver_get", &lyra_rt_managedref_driver_get);
-  add("lyra_rt_managedref_driver_set", &lyra_rt_managedref_driver_set);
+  add("lyra_rt_managedref_unresolved_net_driver_get",
+      &lyra_rt_managedref_unresolved_net_driver_get);
+  add("lyra_rt_managedref_unresolved_net_driver_set",
+      &lyra_rt_managedref_unresolved_net_driver_set);
 }
 
 // The whole-value operations of each domain a structure's own functions apply
@@ -1296,8 +1307,12 @@ void BindMemberOperationEntries(const auto& add) {
 // kind, and the value domain where the kind holds values of one.
 void BindStorageEntries(const auto& add) {
   add("lyra_rt_borrowed_handle_construct", &lyra_rt_borrowed_handle_construct);
-  add("lyra_rt_reference_construct", &lyra_rt_reference_construct);
+  add("lyra_rt_ref_construct", &lyra_rt_ref_construct);
   add("lyra_rt_any_reference_construct", &lyra_rt_any_reference_construct);
+  add("lyra_rt_resolved_net_driver_construct",
+      &lyra_rt_resolved_net_driver_construct);
+  add("lyra_rt_unresolved_net_driver_construct",
+      &lyra_rt_unresolved_net_driver_construct);
   add("lyra_rt_weak_reference_construct", &lyra_rt_weak_reference_construct);
   add("lyra_rt_string_cell_construct", &lyra_rt_string_cell_construct);
   add("lyra_rt_bitvec_cell_construct", &lyra_rt_bitvec_cell_construct);
@@ -1456,7 +1471,8 @@ void BindIntegralLayoutEntries(const auto& add) {
       &lyra_rt_bit8_resolved_net_arm_sampling);
   add("lyra_rt_bit8_resolved_net_sampled_get",
       &lyra_rt_bit8_resolved_net_sampled_get);
-  add("lyra_rt_bit8_driver_set", &lyra_rt_bit8_driver_set);
+  add("lyra_rt_bit8_resolved_net_driver_set",
+      &lyra_rt_bit8_resolved_net_driver_set);
   add("lyra_rt_bit16_cell_construct", &lyra_rt_bit16_cell_construct);
   add("lyra_rt_bit16_cell_destroy", &lyra_rt_bit16_cell_destroy);
   add("lyra_rt_bit16_cell_initialize", &lyra_rt_bit16_cell_initialize);
@@ -1514,7 +1530,8 @@ void BindIntegralLayoutEntries(const auto& add) {
       &lyra_rt_bit16_resolved_net_arm_sampling);
   add("lyra_rt_bit16_resolved_net_sampled_get",
       &lyra_rt_bit16_resolved_net_sampled_get);
-  add("lyra_rt_bit16_driver_set", &lyra_rt_bit16_driver_set);
+  add("lyra_rt_bit16_resolved_net_driver_set",
+      &lyra_rt_bit16_resolved_net_driver_set);
   add("lyra_rt_bit32_cell_construct", &lyra_rt_bit32_cell_construct);
   add("lyra_rt_bit32_cell_destroy", &lyra_rt_bit32_cell_destroy);
   add("lyra_rt_bit32_cell_initialize", &lyra_rt_bit32_cell_initialize);
@@ -1572,7 +1589,8 @@ void BindIntegralLayoutEntries(const auto& add) {
       &lyra_rt_bit32_resolved_net_arm_sampling);
   add("lyra_rt_bit32_resolved_net_sampled_get",
       &lyra_rt_bit32_resolved_net_sampled_get);
-  add("lyra_rt_bit32_driver_set", &lyra_rt_bit32_driver_set);
+  add("lyra_rt_bit32_resolved_net_driver_set",
+      &lyra_rt_bit32_resolved_net_driver_set);
   add("lyra_rt_bit64_cell_construct", &lyra_rt_bit64_cell_construct);
   add("lyra_rt_bit64_cell_destroy", &lyra_rt_bit64_cell_destroy);
   add("lyra_rt_bit64_cell_initialize", &lyra_rt_bit64_cell_initialize);
@@ -1630,7 +1648,8 @@ void BindIntegralLayoutEntries(const auto& add) {
       &lyra_rt_bit64_resolved_net_arm_sampling);
   add("lyra_rt_bit64_resolved_net_sampled_get",
       &lyra_rt_bit64_resolved_net_sampled_get);
-  add("lyra_rt_bit64_driver_set", &lyra_rt_bit64_driver_set);
+  add("lyra_rt_bit64_resolved_net_driver_set",
+      &lyra_rt_bit64_resolved_net_driver_set);
   add("lyra_rt_logic8_cell_construct", &lyra_rt_logic8_cell_construct);
   add("lyra_rt_logic8_cell_destroy", &lyra_rt_logic8_cell_destroy);
   add("lyra_rt_logic8_cell_initialize", &lyra_rt_logic8_cell_initialize);
@@ -1691,7 +1710,8 @@ void BindIntegralLayoutEntries(const auto& add) {
       &lyra_rt_logic8_resolved_net_arm_sampling);
   add("lyra_rt_logic8_resolved_net_sampled_get",
       &lyra_rt_logic8_resolved_net_sampled_get);
-  add("lyra_rt_logic8_driver_set", &lyra_rt_logic8_driver_set);
+  add("lyra_rt_logic8_resolved_net_driver_set",
+      &lyra_rt_logic8_resolved_net_driver_set);
   add("lyra_rt_logic16_cell_construct", &lyra_rt_logic16_cell_construct);
   add("lyra_rt_logic16_cell_destroy", &lyra_rt_logic16_cell_destroy);
   add("lyra_rt_logic16_cell_initialize", &lyra_rt_logic16_cell_initialize);
@@ -1756,7 +1776,8 @@ void BindIntegralLayoutEntries(const auto& add) {
       &lyra_rt_logic16_resolved_net_arm_sampling);
   add("lyra_rt_logic16_resolved_net_sampled_get",
       &lyra_rt_logic16_resolved_net_sampled_get);
-  add("lyra_rt_logic16_driver_set", &lyra_rt_logic16_driver_set);
+  add("lyra_rt_logic16_resolved_net_driver_set",
+      &lyra_rt_logic16_resolved_net_driver_set);
   add("lyra_rt_logic32_cell_construct", &lyra_rt_logic32_cell_construct);
   add("lyra_rt_logic32_cell_destroy", &lyra_rt_logic32_cell_destroy);
   add("lyra_rt_logic32_cell_initialize", &lyra_rt_logic32_cell_initialize);
@@ -1821,7 +1842,8 @@ void BindIntegralLayoutEntries(const auto& add) {
       &lyra_rt_logic32_resolved_net_arm_sampling);
   add("lyra_rt_logic32_resolved_net_sampled_get",
       &lyra_rt_logic32_resolved_net_sampled_get);
-  add("lyra_rt_logic32_driver_set", &lyra_rt_logic32_driver_set);
+  add("lyra_rt_logic32_resolved_net_driver_set",
+      &lyra_rt_logic32_resolved_net_driver_set);
   add("lyra_rt_logic64_cell_construct", &lyra_rt_logic64_cell_construct);
   add("lyra_rt_logic64_cell_destroy", &lyra_rt_logic64_cell_destroy);
   add("lyra_rt_logic64_cell_initialize", &lyra_rt_logic64_cell_initialize);
@@ -1886,7 +1908,8 @@ void BindIntegralLayoutEntries(const auto& add) {
       &lyra_rt_logic64_resolved_net_arm_sampling);
   add("lyra_rt_logic64_resolved_net_sampled_get",
       &lyra_rt_logic64_resolved_net_sampled_get);
-  add("lyra_rt_logic64_driver_set", &lyra_rt_logic64_driver_set);
+  add("lyra_rt_logic64_resolved_net_driver_set",
+      &lyra_rt_logic64_resolved_net_driver_set);
 
   add("lyra_rt_bit_wide_cell_construct", &lyra_rt_bit_wide_cell_construct);
   add("lyra_rt_bit_wide_cell_destroy", &lyra_rt_bit_wide_cell_destroy);
@@ -1956,7 +1979,8 @@ void BindIntegralLayoutEntries(const auto& add) {
       &lyra_rt_bit_wide_resolved_net_arm_sampling);
   add("lyra_rt_bit_wide_resolved_net_sampled_get",
       &lyra_rt_bit_wide_resolved_net_sampled_get);
-  add("lyra_rt_bit_wide_driver_set", &lyra_rt_bit_wide_driver_set);
+  add("lyra_rt_bit_wide_resolved_net_driver_set",
+      &lyra_rt_bit_wide_resolved_net_driver_set);
 
   add("lyra_rt_logic_wide_cell_construct", &lyra_rt_logic_wide_cell_construct);
   add("lyra_rt_logic_wide_cell_destroy", &lyra_rt_logic_wide_cell_destroy);
@@ -2033,7 +2057,8 @@ void BindIntegralLayoutEntries(const auto& add) {
       &lyra_rt_logic_wide_resolved_net_arm_sampling);
   add("lyra_rt_logic_wide_resolved_net_sampled_get",
       &lyra_rt_logic_wide_resolved_net_sampled_get);
-  add("lyra_rt_logic_wide_driver_set", &lyra_rt_logic_wide_driver_set);
+  add("lyra_rt_logic_wide_resolved_net_driver_set",
+      &lyra_rt_logic_wide_resolved_net_driver_set);
 }
 
 // What the runtime library publishes, each entry at the shape its own

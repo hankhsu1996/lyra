@@ -66,8 +66,7 @@ auto WatchedPlaceOf(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId place)
     -> mir::ExprId {
   const mir::Type& storage = unit.types.Get(block.Get(place).type);
-  if (!storage.Is<mir::ObservableType>() && !storage.IsNet() &&
-      !storage.IsVariableRef()) {
+  if (!storage.Defines(support::BuiltinFn::kReportsTo)) {
     throw InternalError(
         "WatchedPlaceOf: a wait names no variable, net or reference, so no "
         "write to it is ever told");
@@ -342,7 +341,7 @@ auto Reported(
                        mir::Type{mir::PointerType{
                            .pointee = type,
                            .ownership = mir::PointerOwnership::kBorrowed,
-                           .mutability = mir::Mutability::kReadOnly}})
+                           .mutability = support::Mutability::kReadOnly}})
                  : type;
   const mir::LocalId held = DeclareLocal(
       frame, by_pointer ? block.Add(mir::MakeAddressOfExpr(place, held_type))

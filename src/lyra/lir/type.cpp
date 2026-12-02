@@ -89,7 +89,6 @@ auto Type::Hash::operator()(const Type& type) const -> std::size_t {
             Combine(seed, t.element_type);
             Combine(seed, t.size);
           },
-          [](const AnyReferenceType&) {},
           [](const MachineCStringType&) {},
           [](const MachineBoolType&) {},
           [&](const MachineIntType& t) {
@@ -131,15 +130,14 @@ auto Type::Hash::operator()(const Type& type) const -> std::size_t {
                                 std::get_if<support::BoundedQueue>(&bound)) {
                           Combine(seed, most->count);
                         }
+                      },
+                      [&](support::Mutability mutability) {
+                        Combine(seed, mutability);
                       }},
                   arg);
             }
           },
           [&](const CoroutineType& t) { Combine(seed, t.payload); },
-          [&](const VariableRefType& t) {
-            Combine(seed, t.pointee);
-            Combine(seed, t.mutability);
-          },
           [&](const PointerType& t) {
             Combine(seed, t.pointee);
             Combine(seed, t.ownership);
@@ -147,16 +145,8 @@ auto Type::Hash::operator()(const Type& type) const -> std::size_t {
           },
           [&](const ManagedRefType& t) { Combine(seed, t.pointee); },
           [&](const UnmanagedRefType& t) { Combine(seed, t.pointee); },
-          [&](const VectorType& t) { Combine(seed, t.element); },
           [&](const TupleType& t) { Combine(seed, t.elements); },
-          [&](const RecordType& t) { Combine(seed, t.declaration.value); },
-          [&](const ResolvedType& t) { Combine(seed, t.value); },
-          [&](const UnresolvedType& t) { Combine(seed, t.value); },
-          [&](const DriverType& t) { Combine(seed, t.value); },
-          [&](const ObservableType& t) { Combine(seed, t.value); },
-          [&](const OpenWriteType& t) { Combine(seed, t.value); },
-          [&](const DesignationType& t) { Combine(seed, t.value); },
-          [](const ObjectWriteType&) {}});
+          [&](const RecordType& t) { Combine(seed, t.declaration.value); }});
   return seed;
 }
 
@@ -166,9 +156,6 @@ auto Type::KindName() const -> std::string_view {
       Overloaded{
           [](const IntegralType&) -> Name { return "integral"; },
           [](const UnpackedArrayType&) -> Name { return "unpacked array"; },
-          [](const AnyReferenceType&) -> Name {
-            return "reference to a value of any type";
-          },
           [](const MachineCStringType&) -> Name { return "machine C string"; },
           [](const MachineBoolType&) -> Name { return "machine boolean"; },
           [](const MachineIntType&) -> Name { return "machine integer"; },
@@ -194,19 +181,10 @@ auto Type::KindName() const -> std::string_view {
             return support::DeclarationOf(t.decl).name;
           },
           [](const CoroutineType&) -> Name { return "coroutine"; },
-          [](const VariableRefType&) -> Name { return "variable reference"; },
           [](const PointerType&) -> Name { return "pointer"; },
           [](const ManagedRefType&) -> Name { return "managed reference"; },
           [](const UnmanagedRefType&) -> Name { return "unmanaged reference"; },
-          [](const VectorType&) -> Name { return "vector"; },
-          [](const TupleType&) -> Name { return "tuple"; },
-          [](const ResolvedType&) -> Name { return "resolved net"; },
-          [](const UnresolvedType&) -> Name { return "unresolved net"; },
-          [](const DriverType&) -> Name { return "net driver"; },
-          [](const ObservableType&) -> Name { return "observable cell"; },
-          [](const OpenWriteType&) -> Name { return "open write"; },
-          [](const DesignationType&) -> Name { return "designation"; },
-          [](const ObjectWriteType&) -> Name { return "object write"; }});
+          [](const TupleType&) -> Name { return "tuple"; }});
 }
 
 auto Type::Declaration() const -> std::optional<TypeDeclaration> {
@@ -226,7 +204,6 @@ auto Type::Declaration() const -> std::optional<TypeDeclaration> {
           // A value, however it is shaped and however its elements are held.
           [&](const IntegralType&) { return names_none(); },
           [&](const UnpackedArrayType&) { return names_none(); },
-          [&](const AnyReferenceType&) { return names_none(); },
           [&](const RealType&) { return names_none(); },
           [&](const TupleType&) { return names_none(); },
           [&](const VoidType&) { return names_none(); },
@@ -246,21 +223,12 @@ auto Type::Declaration() const -> std::optional<TypeDeclaration> {
           // so no declaration of this unit stands behind it.
           [&](const LibraryType&) { return names_none(); },
 
-          // Storage and an address. Each stands for something else; what a
-          // declaration is behind is whatever it stands for.
-          [&](const ObservableType&) { return names_none(); },
-          [&](const ResolvedType&) { return names_none(); },
-          [&](const UnresolvedType&) { return names_none(); },
-          [&](const DriverType&) { return names_none(); },
-          [&](const OpenWriteType&) { return names_none(); },
-          [&](const DesignationType&) { return names_none(); },
-          [&](const ObjectWriteType&) { return names_none(); },
+          // An address, which stands for something else; what a declaration
+          // is behind is whatever it stands for.
           [&](const CoroutineType&) { return names_none(); },
-          [&](const VariableRefType&) { return names_none(); },
           [&](const PointerType&) { return names_none(); },
           [&](const ManagedRefType&) { return names_none(); },
-          [&](const UnmanagedRefType&) { return names_none(); },
-          [&](const VectorType&) { return names_none(); }});
+          [&](const UnmanagedRefType&) { return names_none(); }});
 }
 
 auto Type::ContainerElementType() const -> std::optional<TypeId> {
@@ -280,7 +248,6 @@ auto Type::ContainerElementType() const -> std::optional<TypeId> {
           // type a declaration named.
           [](const MachineArrayType&) -> Element { return std::nullopt; },
           [](const MachineSpanType&) -> Element { return std::nullopt; },
-          [](const VectorType&) -> Element { return std::nullopt; },
 
           // One vector of bits: what looks like an element is bits of that
           // vector rather than a value held beside the others.
@@ -292,7 +259,6 @@ auto Type::ContainerElementType() const -> std::optional<TypeId> {
           [](const RecordType&) -> Element { return std::nullopt; },
 
           // A single quantity or a single token.
-          [](const AnyReferenceType&) -> Element { return std::nullopt; },
           [](const MachineCStringType&) -> Element { return std::nullopt; },
           [](const MachineBoolType&) -> Element { return std::nullopt; },
           [](const MachineIntType&) -> Element { return std::nullopt; },
@@ -300,20 +266,9 @@ auto Type::ContainerElementType() const -> std::optional<TypeId> {
           [](const RealType&) -> Element { return std::nullopt; },
           [](const VoidType&) -> Element { return std::nullopt; },
 
-          // Storage that keeps one value, and a write open on such storage;
-          // the sequence, where there is one, belongs to the value kept.
-          [](const ObservableType&) -> Element { return std::nullopt; },
-          [](const ResolvedType&) -> Element { return std::nullopt; },
-          [](const UnresolvedType&) -> Element { return std::nullopt; },
-          [](const DriverType&) -> Element { return std::nullopt; },
-          [](const OpenWriteType&) -> Element { return std::nullopt; },
-          [](const DesignationType&) -> Element { return std::nullopt; },
-          [](const ObjectWriteType&) -> Element { return std::nullopt; },
-
           // These refer to a value living elsewhere rather than holding one,
           // so a container reached through one is reached by dereferencing it
           // first.
-          [](const VariableRefType&) -> Element { return std::nullopt; },
           [](const PointerType&) -> Element { return std::nullopt; },
           [](const ManagedRefType&) -> Element { return std::nullopt; },
           [](const UnmanagedRefType&) -> Element { return std::nullopt; },
@@ -349,8 +304,10 @@ auto Type::Pointee() const -> std::optional<TypeId> {
   if (const auto* pointer = As<PointerType>()) {
     return pointer->pointee;
   }
-  if (const auto* reference = As<VariableRefType>()) {
-    return reference->pointee;
+  // A reference the library declares names storage somebody else keeps, as
+  // an address does.
+  if (Borrows()) {
+    return FindValueType();
   }
   if (const auto* managed = As<ManagedRefType>()) {
     return managed->pointee;
@@ -361,21 +318,31 @@ auto Type::Pointee() const -> std::optional<TypeId> {
   return std::nullopt;
 }
 
+auto Type::Borrows() const -> bool {
+  const auto* library = As<LibraryType>();
+  return library != nullptr && support::DeclarationOf(library->decl).borrows;
+}
+
+auto Type::DereferenceReaches() const
+    -> std::optional<support::DereferenceReaches> {
+  const auto* library = As<LibraryType>();
+  if (library == nullptr) {
+    return std::nullopt;
+  }
+  return support::DeclarationOf(library->decl).dereference;
+}
+
+auto Type::FindValueType() const -> std::optional<TypeId> {
+  const auto* library = As<LibraryType>();
+  if (library == nullptr) {
+    return std::nullopt;
+  }
+  return library->FindTypeArg(support::LibraryParam::kValue);
+}
+
 auto Type::DerefTarget() const -> std::optional<TypeId> {
-  if (const auto* observable = As<ObservableType>()) {
-    return observable->value;
-  }
-  if (const auto* resolved = As<ResolvedType>()) {
-    return resolved->value;
-  }
-  if (const auto* unresolved = As<UnresolvedType>()) {
-    return unresolved->value;
-  }
-  if (const auto* driver = As<DriverType>()) {
-    return driver->value;
-  }
-  if (const auto* designation = As<DesignationType>()) {
-    return designation->value;
+  if (DereferenceReaches().has_value()) {
+    return FindValueType();
   }
   return Pointee();
 }
@@ -384,7 +351,7 @@ auto Type::IsAddressOnly() const -> bool {
   if (const auto* library = As<LibraryType>()) {
     return support::IsAddressOnly(library->decl);
   }
-  return Is<ObservableType>() || IsNet() || Is<ObjectType>();
+  return Is<ObjectType>();
 }
 
 auto Type::HeldAs() const -> std::optional<Holding> {
@@ -408,9 +375,6 @@ auto Type::HeldAs() const -> std::optional<Holding> {
           },
           [](const UnmanagedRefType&) -> Held {
             return value::Scalar{value::UnmanagedRefScalar{}};
-          },
-          [](const AnyReferenceType&) -> Held {
-            return RuntimeObject{LibraryObject::kAnyReference};
           },
           // A value laid out by its type -- a tuple, a structure, a union of
           // either kind, a fixed-size unpacked array (LRM 7.4.2) -- is held as
@@ -443,10 +407,11 @@ auto Type::HeldAs() const -> std::optional<Holding> {
             throw InternalError("lir: unknown pointer ownership");
           },
           // A type the library declares is held as its declaration says: as
-          // the bytes its type lays out, as an object of the library's, or
-          // not at all where the run keeps it or another object holds it,
-          // which is reached where it lies and so is not this holder's to
-          // end.
+          // the bytes its type lays out, as an object of the library's -- a
+          // reference, a driver, a write in progress -- or not at all where
+          // the run keeps it or another object holds it, as a variable's
+          // storage and a net's are, which is reached where it lies and so is
+          // not this holder's to end.
           [](const LibraryType& library) -> Held {
             if (support::IsLaidOutByItsType(library.decl)) {
               return LaidOutByType{};
@@ -466,36 +431,12 @@ auto Type::HeldAs() const -> std::optional<Holding> {
           [](const ErasedCallableType&) -> Held { return std::nullopt; },
           // The absence of a type is not a value of one.
           [](const VoidType&) -> Held { return std::nullopt; },
-          // An object, the several ways of naming one, and storage an owner
-          // holds: each is reached where it lives rather than held, and what it
+          // An object is reached where it lives rather than held, and what it
           // holds or answers with is a value of its own.
           [](const ObjectType&) -> Held { return std::nullopt; },
-          [](const ObservableType&) -> Held { return std::nullopt; },
-          [](const ResolvedType&) -> Held { return std::nullopt; },
-          [](const UnresolvedType&) -> Held { return std::nullopt; },
-          [](const DriverType&) -> Held { return std::nullopt; },
-          [](const VectorType&) -> Held { return std::nullopt; },
           // A body in flight is taken by whoever drives it, the moment it is
           // made, so nothing is left for its maker to hold.
-          [](const CoroutineType&) -> Held { return std::nullopt; },
-          // Held by the writer for as long as the write lasts; ending it is
-          // what reports the write. A part designated within it is built by
-          // the step that reaches it and borrows the write.
-          [](const OpenWriteType&) -> Held {
-            return RuntimeObject{LibraryObject::kOpenWrite};
-          },
-          [](const DesignationType&) -> Held {
-            return RuntimeObject{LibraryObject::kDesignation};
-          },
-          [](const ObjectWriteType&) -> Held {
-            return RuntimeObject{LibraryObject::kObjectWrite};
-          },
-          // Where a value lies and the variable, if any, it belongs to, so a
-          // write through it is told to whoever waits on that variable. The
-          // storage it names is somebody else's, so ending it ends nothing.
-          [](const VariableRefType&) -> Held {
-            return RuntimeObject{LibraryObject::kReference};
-          }});
+          [](const CoroutineType&) -> Held { return std::nullopt; }});
 }
 
 auto Type::IsOwnedValue() const -> bool {

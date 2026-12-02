@@ -539,8 +539,7 @@ auto ProcessLowerer::LowerSubroutine(
     const std::optional<mir::TypeId> param_type =
         ParamTypeOf(owner_->Unit(), value_type, param.direction);
     const bool by_reference =
-        param_type.has_value() &&
-        unit.types.Get(*param_type).Is<mir::VariableRefType>();
+        param_type.has_value() && unit.types.Get(*param_type).Borrows();
 
     // A variable every call shares (LRM 13.3.2) is assigned what the call hands
     // in as the body begins; an output there takes nothing in and keeps what

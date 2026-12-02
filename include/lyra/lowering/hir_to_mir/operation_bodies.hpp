@@ -382,7 +382,7 @@ class OperationBodies {
   }
   auto Referent(
       mir::Builder block, mir::LocalId local, mir::TypeId type,
-      mir::Mutability mutability) -> mir::ExprId {
+      support::Mutability mutability) -> mir::ExprId {
     const mir::TypeId reference = Unit().types.Intern(
         mir::Type{
             mir::ReferenceType{.referent = type, .mutability = mutability}});
@@ -396,15 +396,16 @@ class OperationBodies {
 
   // What the parameter `local` refers to, a value of this type, as the place
   // it is, to read or to write.
-  auto Array(mir::Builder block, mir::LocalId local, mir::Mutability mutability)
+  auto Array(
+      mir::Builder block, mir::LocalId local, support::Mutability mutability)
       -> mir::ExprId {
     return Referent(block, local, whole_, mutability);
   }
   auto Read(mir::Builder block, mir::LocalId local) -> mir::ExprId {
-    return Array(block, local, mir::Mutability::kReadOnly);
+    return Array(block, local, support::Mutability::kReadOnly);
   }
   auto Written(mir::Builder block, mir::LocalId local) -> mir::ExprId {
-    return Array(block, local, mir::Mutability::kMutable);
+    return Array(block, local, support::Mutability::kMutable);
   }
 
   // A call of the core's entry `fn` on the array the place `array` names.
@@ -445,7 +446,7 @@ class OperationBodies {
     return Referent(
         block, words,
         mir::LibraryTypeOf(Unit().types, support::LibraryDecl::kMemoryWords),
-        mir::Mutability::kMutable);
+        support::Mutability::kMutable);
   }
   void TellWords(
       mir::Builder block, mir::LocalId words, support::BuiltinFn fn,

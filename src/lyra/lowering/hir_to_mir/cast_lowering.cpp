@@ -219,7 +219,7 @@ auto WithElement(
         mir::Type{mir::UnpackedArrayType{
             .element_type = element, .count = fixed->count}});
   }
-  if (held.IsLibrarySequence()) {
+  if (held.IsRunTimeSizedArray()) {
     return mir::WithElementType(types, array, element);
   }
   RefuseConversion("an array of another element type");
@@ -379,7 +379,7 @@ auto ToClassHandle(
 auto IsArrayOfBytes(const mir::CompilationUnit& unit, mir::TypeId type)
     -> bool {
   const mir::Type& array = unit.types.Get(type);
-  if (!array.Is<mir::UnpackedArrayType>() && !array.IsLibrarySequence()) {
+  if (!array.Is<mir::UnpackedArrayType>() && !array.IsRunTimeSizedArray()) {
     return false;
   }
   const auto* element =
@@ -456,6 +456,20 @@ auto BuildValueConversion(
           // converted into any other.
           [&](const mir::LibraryType& t) {
             const mir::Type& to = unit.types.Get(dst_type);
+            // LRM 13.5.2: a `ref` formal binds an actual of an equivalent
+            // type, and a `const ref` one takes it read-only, so what the
+            // actual refers to is the formal's referent as it is -- a
+            // reference held as a member lending the one it holds.
+            if (to.IsDeclaredBy(support::LibraryDecl::kVariableReference)) {
+              const mir::Type& from = unit.types.Get(operand_expr.type);
+              if (!from.IsDeclaredBy(
+                      support::LibraryDecl::kVariableReference) &&
+                  !from.IsDeclaredBy(support::LibraryDecl::kReferenceWrapper)) {
+                return none(t);
+              }
+              return mir::MakeSameRepresentationCast(
+                  unit, block.Body(), operand_id, dst_type);
+            }
             if (to.IsLibraryContainer()) {
               return ToContainer(unit, block, operand_id, dst_type);
             }
@@ -467,7 +481,6 @@ auto BuildValueConversion(
             }
             return none(t);
           },
-          [&](const mir::ErasedValueType& t) { return none(t); },
           [&](const mir::MachineCStringType& t) { return none(t); },
           [&](const mir::MachineBoolType& t) { return none(t); },
           [&](const mir::MachineIntType& t) { return none(t); },
@@ -478,32 +491,10 @@ auto BuildValueConversion(
           [&](const mir::VoidType& t) { return none(t); },
           [&](const mir::ObjectType& t) { return none(t); },
           [&](const mir::CoroutineType& t) { return none(t); },
-          // LRM 13.5.2: a `ref` formal binds an actual of an equivalent type,
-          // and a `const ref` one takes it read-only, so what the actual
-          // refers to is the formal's referent as it is -- a reference held
-          // as a member lending the one it holds.
-          [&](const mir::VariableRefType& t) {
-            const mir::Type& from = unit.types.Get(operand_expr.type);
-            if (!from.Is<mir::VariableRefType>() &&
-                !from.Is<mir::ReferenceWrapperType>()) {
-              return none(t);
-            }
-            return mir::MakeSameRepresentationCast(
-                unit, block.Body(), operand_id, dst_type);
-          },
-          [&](const mir::ReferenceWrapperType& t) { return none(t); },
           [&](const mir::PointerType& t) { return none(t); },
           [&](const mir::UnmanagedRefType& t) { return none(t); },
           [&](const mir::ReferenceType& t) { return none(t); },
-          [&](const mir::VectorType& t) { return none(t); },
           [&](const mir::TupleType& t) { return none(t); },
-          [&](const mir::ObservableType& t) { return none(t); },
-          [&](const mir::ResolvedType& t) { return none(t); },
-          [&](const mir::UnresolvedType& t) { return none(t); },
-          [&](const mir::DriverType& t) { return none(t); },
-          [&](const mir::OpenWriteType& t) { return none(t); },
-          [&](const mir::DesignationType& t) { return none(t); },
-          [&](const mir::ObjectWriteType& t) { return none(t); },
           [&](const mir::RecordType& t) { return none(t); },
           [&](const mir::ClosureType& t) { return none(t); },
           [&](const mir::ErasedCallableType& t) { return none(t); },

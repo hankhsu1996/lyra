@@ -90,9 +90,6 @@ constexpr DomainSet kValuesNoNetTypeResolves =
 constexpr DomainSet kResolvedNetValues = kIntegral | kLaidOutByType;
 constexpr DomainSet kUnresolvedNetValues =
     kLaidOutByType | kValuesNoNetTypeResolves;
-// What a driver gives: the positions it drives, as one integral value, or the
-// whole value of an unresolved net.
-constexpr DomainSet kDriverValues = kIntegral | kUnresolvedNetValues;
 
 // What a variable holds besides an integral value and reads and writes
 // through an entry: an object of the library's, a real and a reference owning
@@ -194,16 +191,16 @@ constexpr std::array kForUnresolvedNets{
 // value laid out by its type.
 constexpr std::array kTakeovers{
     ThroughWrapper{
-        .wrapper = WrapperKind::kCell,
+        .wrapper = support::LibraryDecl::kCell,
         .realized = {.domains = kVariableValuesTakenOver}},
     ThroughWrapper{
-        .wrapper = WrapperKind::kResolvedNet,
+        .wrapper = support::LibraryDecl::kResolvedNet,
         .realized = {.domains = kResolvedNetValues}},
     ThroughWrapper{
-        .wrapper = WrapperKind::kUnresolvedNet,
+        .wrapper = support::LibraryDecl::kUnresolvedNet,
         .realized = {.domains = kUnresolvedNetValues}},
     ThroughWrapper{
-        .wrapper = WrapperKind::kRef,
+        .wrapper = support::LibraryDecl::kVariableReference,
         .realized = {
             .domains = kVariableValuesTakenOver, .told = ToldNothing{}}}};
 // Beginning one on a value laid out by its type is told how the type takes
@@ -212,32 +209,33 @@ constexpr std::array kTakeovers{
 // built.
 constexpr std::array kTakeoversBegun{
     ThroughWrapper{
-        .wrapper = WrapperKind::kCell,
+        .wrapper = support::LibraryDecl::kCell,
         .realized = {.domains = kLibraryValuesTakenOver}},
     ThroughWrapper{
-        .wrapper = WrapperKind::kCell,
+        .wrapper = support::LibraryDecl::kCell,
         .realized = {.domains = kLaidOutByType, .told = ToldTakePositions{}}},
     ThroughWrapper{
-        .wrapper = WrapperKind::kResolvedNet,
+        .wrapper = support::LibraryDecl::kResolvedNet,
         .realized = {.domains = kResolvedNetValues}},
     ThroughWrapper{
-        .wrapper = WrapperKind::kUnresolvedNet,
+        .wrapper = support::LibraryDecl::kUnresolvedNet,
         .realized = {.domains = kValuesNoNetTypeResolves}},
     ThroughWrapper{
-        .wrapper = WrapperKind::kUnresolvedNet,
+        .wrapper = support::LibraryDecl::kUnresolvedNet,
         .realized = {.domains = kLaidOutByType, .told = ToldTakePositions{}}},
     ThroughWrapper{
-        .wrapper = WrapperKind::kRef,
+        .wrapper = support::LibraryDecl::kVariableReference,
         .realized =
             {.domains = kLibraryValuesTakenOver, .told = ToldNothing{}}},
     ThroughWrapper{
-        .wrapper = WrapperKind::kRef,
+        .wrapper = support::LibraryDecl::kVariableReference,
         .realized = {.domains = kLaidOutByType, .told = ToldTakePositions{}}}};
 // A variable's cell is installed with its declaration's value. A cell of words
 // was told its width where it was built, and one of a value laid out by its
 // type that type.
 constexpr std::array kInstalls{ThroughWrapper{
-    .wrapper = WrapperKind::kCell, .realized = {.domains = kBodyValues}}};
+    .wrapper = support::LibraryDecl::kCell,
+    .realized = {.domains = kBodyValues}}};
 // A cell holds the bytes of a value no wider than a word where generated code
 // reads them, and the address of any other value of its own laying it out after
 // itself; a net keeps the address of what it shows, whatever that is laid out
@@ -246,84 +244,102 @@ constexpr std::array kInstalls{ThroughWrapper{
 // sampled, answers where what it names lies, so it is told nothing of it.
 constexpr std::array kLoads{
     ThroughWrapper{
-        .wrapper = WrapperKind::kCell, .realized = {.domains = kBodyObjects}},
+        .wrapper = support::LibraryDecl::kCell,
+        .realized = {.domains = kBodyObjects}},
     ThroughWrapper{
-        .wrapper = WrapperKind::kDriver,
+        .wrapper = support::LibraryDecl::kUnresolvedNetDriver,
         .realized = {.domains = kUnresolvedNetValues}},
     ThroughWrapper{
-        .wrapper = WrapperKind::kRef,
+        .wrapper = support::LibraryDecl::kVariableReference,
         .realized = {.domains = kVariableValues, .told = ToldNothing{}}}};
 // What a net is told of the object its driver carries, and asked at that
 // driver's turn.
 constexpr std::array kDrivesFromAnObject{
     ThroughWrapper{
-        .wrapper = WrapperKind::kResolvedNet,
+        .wrapper = support::LibraryDecl::kResolvedNet,
         .realized = {.domains = kResolvedNetValues}},
     ThroughWrapper{
-        .wrapper = WrapperKind::kUnresolvedNet,
+        .wrapper = support::LibraryDecl::kUnresolvedNet,
         .realized = {.domains = kUnresolvedNetValues}}};
 // Where a wait on what a wrapper stands for enrols: a variable is where its
 // writes are told, a net keeps the member it shows its value through where its
 // value's type puts it, and a reference names the member it was bound into.
 constexpr std::array kWaitedOn{
     ThroughWrapper{
-        .wrapper = WrapperKind::kCell,
+        .wrapper = support::LibraryDecl::kCell,
         .realized = {.domains = kVariableValues}},
     ThroughWrapper{
-        .wrapper = WrapperKind::kResolvedNet,
+        .wrapper = support::LibraryDecl::kResolvedNet,
         .realized = {.domains = kResolvedNetValues}},
     ThroughWrapper{
-        .wrapper = WrapperKind::kUnresolvedNet,
+        .wrapper = support::LibraryDecl::kUnresolvedNet,
         .realized = {.domains = kUnresolvedNetValues}},
     ThroughWrapper{
-        .wrapper = WrapperKind::kRef,
+        .wrapper = support::LibraryDecl::kVariableReference,
         .realized = {.domains = kVariableValues, .told = ToldNothing{}}}};
 // What keeps a sample of what it holds (LRM 16.5.1): armed to take one, and
 // read for the one it took.
 constexpr std::array kSampled{
     ThroughWrapper{
-        .wrapper = WrapperKind::kCell,
+        .wrapper = support::LibraryDecl::kCell,
         .realized = {.domains = kVariableValues}},
     ThroughWrapper{
-        .wrapper = WrapperKind::kResolvedNet,
+        .wrapper = support::LibraryDecl::kResolvedNet,
         .realized = {.domains = kResolvedNetValues}},
     ThroughWrapper{
-        .wrapper = WrapperKind::kUnresolvedNet,
+        .wrapper = support::LibraryDecl::kUnresolvedNet,
         .realized = {.domains = kUnresolvedNetValues}},
     ThroughWrapper{
-        .wrapper = WrapperKind::kRef,
+        .wrapper = support::LibraryDecl::kVariableReference,
         .realized = {.domains = kVariableValues, .told = ToldNothing{}}}};
 constexpr ThroughWrapper kThroughAReferenceToBytesOrAnObject{
-    .wrapper = WrapperKind::kRef,
+    .wrapper = support::LibraryDecl::kVariableReference,
     .realized = {.domains = kOneWordIntegral | kHeldThroughEntries}};
 // A reference to a value laid out by its type names bytes lying in something
 // else, which say nothing of what they are, so an access that replaces the
 // value or opens a write on it is told the value's type, as any realization
 // for such a value is.
 constexpr ThroughWrapper kThroughAReferenceToALaidOutValue{
-    .wrapper = WrapperKind::kRef, .realized = {.domains = kLaidOutByType}};
+    .wrapper = support::LibraryDecl::kVariableReference,
+    .realized = {.domains = kLaidOutByType}};
 // A reference to a value wider than a word names words lying in something
 // else, so an access through one that takes or replaces them is told how wide
 // they are.
 constexpr ThroughWrapper kThroughAReferenceToWords{
-    .wrapper = WrapperKind::kRef,
+    .wrapper = support::LibraryDecl::kVariableReference,
     .realized = {
         .domains = kWideIntegral, .told = ToldWidthMetadata{.after = 0}}};
+// A value is stored whole into a variable's cell, through a reference, and
+// through a driver: one of a net resolving positions gives the positions it
+// drives as one integral value, and the one driver of an unresolved net its
+// whole value. A driver of positions names where they go and nothing of the
+// value, so one giving words wider than a word is told how wide they are, as a
+// reference to such words is.
 constexpr std::array kStores{
     ThroughWrapper{
-        .wrapper = WrapperKind::kCell, .realized = {.domains = kBodyValues}},
+        .wrapper = support::LibraryDecl::kCell,
+        .realized = {.domains = kBodyValues}},
     ThroughWrapper{
-        .wrapper = WrapperKind::kDriver,
-        .realized = {.domains = kDriverValues}},
-    kThroughAReferenceToBytesOrAnObject, kThroughAReferenceToWords,
+        .wrapper = support::LibraryDecl::kResolvedNetDriver,
+        .realized = {.domains = kOneWordIntegral}},
+    ThroughWrapper{
+        .wrapper = support::LibraryDecl::kResolvedNetDriver,
+        .realized =
+            {.domains = kWideIntegral, .told = ToldWidthMetadata{.after = 0}}},
+    ThroughWrapper{
+        .wrapper = support::LibraryDecl::kUnresolvedNetDriver,
+        .realized = {.domains = kUnresolvedNetValues}},
+    kThroughAReferenceToBytesOrAnObject,
+    kThroughAReferenceToWords,
     kThroughAReferenceToALaidOutValue};
 // A driver of a net resolving positions gives the whole of the part it drives,
 // so only the one driver of an unresolved net is written into.
 constexpr std::array kOpenedWrites{
     ThroughWrapper{
-        .wrapper = WrapperKind::kCell, .realized = {.domains = kBodyValues}},
+        .wrapper = support::LibraryDecl::kCell,
+        .realized = {.domains = kBodyValues}},
     ThroughWrapper{
-        .wrapper = WrapperKind::kDriver,
+        .wrapper = support::LibraryDecl::kUnresolvedNetDriver,
         .realized = {.domains = kUnresolvedNetValues}},
     kThroughAReferenceToBytesOrAnObject, kThroughAReferenceToWords,
     kThroughAReferenceToALaidOutValue};
@@ -341,6 +357,36 @@ constexpr std::array kForCellsMade{
     RealizedFor{.domains = kOneWordIntegral | kHeldThroughEntries},
     RealizedFor{.domains = kWideIntegral, .told = ToldWidthMetadataAhead{}},
     RealizedFor{.domains = kLaidOutByType, .told = ToldTypeMetadataAhead{}}};
+// A net of an integral type is told how many positions the type has, which a
+// layout of a narrower one does not say, and a net of a value laid out by its
+// type that type and how its positions are read and written. An unresolved net
+// is never integral, and one laid out by its type reads and writes no
+// positions, so it is told only the type.
+constexpr std::array kForResolvedNetsBuilt{
+    RealizedFor{.domains = kIntegral, .told = ToldWidthMetadataAhead{}},
+    RealizedFor{
+        .domains = kLaidOutByType, .told = ToldTypeAndNetWitnessesAhead{}}};
+constexpr std::array kForUnresolvedNetsBuilt{
+    RealizedFor{.domains = kLaidOutByType, .told = ToldTypeMetadataAhead{}}};
+// What storage an owner keeps is told where it is built, for each declaration
+// of it: a variable's cell what a cell the library makes is, a net what its
+// value's type lays out, and a history nothing, which an entry of its own
+// fills with its first value.
+struct StorageBuilt {
+  support::LibraryDecl storage;
+  std::span<const RealizedFor> realized;
+};
+constexpr std::array kLibraryStorageBuilt{
+    StorageBuilt{
+        .storage = support::LibraryDecl::kCell, .realized = kForCellsMade},
+    StorageBuilt{
+        .storage = support::LibraryDecl::kResolvedNet,
+        .realized = kForResolvedNetsBuilt},
+    StorageBuilt{
+        .storage = support::LibraryDecl::kUnresolvedNet,
+        .realized = kForUnresolvedNetsBuilt},
+    StorageBuilt{
+        .storage = support::LibraryDecl::kSampledHistory, .realized = {}}};
 // A cell whose value lies where the library states is read and written there,
 // so only an object of the library's own is read and written through an entry.
 constexpr std::array kForCellsReached{
@@ -468,21 +514,13 @@ auto ToldOfTheDomain(
 // where they were built, so one is told nothing of the values it is handed; a
 // reference holds no type and is told it like any other realization.
 auto ToldThroughTheWrapper(
-    support::ValueDomain domain, WrapperKind wrapper,
+    support::ValueDomain domain, support::LibraryDecl wrapper,
     const std::optional<Told>& stated) -> Told {
-  switch (wrapper) {
-    case WrapperKind::kCell:
-    case WrapperKind::kResolvedNet:
-    case WrapperKind::kUnresolvedNet:
-    case WrapperKind::kDriver:
-      if (support::IsLaidOutByItsType(domain) && !stated.has_value()) {
-        return ToldNothing{};
-      }
-      return ToldOfTheDomain(domain, stated);
-    case WrapperKind::kRef:
-      return ToldOfTheDomain(domain, stated);
+  if (support::DeclarationOf(wrapper).value_type_told_where_built &&
+      support::IsLaidOutByItsType(domain) && !stated.has_value()) {
+    return ToldNothing{};
   }
-  throw InternalError("llvm codegen: unknown capability wrapper");
+  return ToldOfTheDomain(domain, stated);
 }
 
 auto ToldIn(
@@ -516,8 +554,8 @@ auto ToldOf(support::ValueDomain domain, support::BuiltinFn fn) -> Told {
 }
 
 auto ToldOf(
-    support::ValueDomain domain, WrapperKind wrapper, support::BuiltinFn fn)
-    -> Told {
+    support::ValueDomain domain, support::LibraryDecl wrapper,
+    support::BuiltinFn fn) -> Told {
   const EntryNaming naming = EntryNamingOf(fn);
   for (const ThroughWrapper& one : ThroughWrappers(naming)) {
     if (one.wrapper == wrapper && one.realized.domains.Holds(domain)) {
@@ -528,7 +566,7 @@ auto ToldOf(
       support::RuntimeEntryOf(fn).name,
       std::format(
           "{} through a {}", support::ValueDomainName(domain),
-          WrapperName(wrapper))));
+          support::DeclarationOf(wrapper).name)));
 }
 
 auto ToldOfAnOperator(support::ValueDomain domain) -> Told {
@@ -536,47 +574,36 @@ auto ToldOfAnOperator(support::ValueDomain domain) -> Told {
 }
 
 auto ToldBuilding(support::DeclaredMemberStorage storage) -> Told {
-  // A member's cell is built told what a cell the library makes is, and a cell
-  // of a value no such cell holds is told nothing.
-  const auto cell = [](support::ValueDomain domain) -> Told {
-    for (const RealizedFor& one : kForCellsMade) {
+  // A member's storage is built told what its row says for the domain it
+  // holds values of, and storage over a value no row names is told nothing.
+  const auto built = [](std::span<const RealizedFor> realized,
+                        support::ValueDomain domain) -> Told {
+    for (const RealizedFor& one : realized) {
       if (one.domains.Holds(domain)) {
         return ToldOfTheDomain(domain, one.told);
       }
     }
     return ToldNothing{};
   };
-  // A history is installed by an entry of its own, and every other storage
-  // holds no value it lays out after itself.
+  // Every other storage holds no value it lays out after itself.
   const auto nothing = [](const auto&) -> Told { return ToldNothing{}; };
   return std::visit(
       Overloaded{
-          // A net of an integral type is told how many positions the type
-          // has, which a layout of a narrower one does not say, and a net of a
-          // value laid out by its type that type and how its positions are
-          // read and written.
-          [](const support::ResolvedNetMember& m) -> Told {
-            if (kIntegral.Holds(m.domain)) {
-              return ToldWidthMetadataAhead{};
+          [&](const support::LibraryStorageMember& m) -> Told {
+            for (const StorageBuilt& row : kLibraryStorageBuilt) {
+              if (row.storage == m.decl) {
+                return built(row.realized, m.domain);
+              }
             }
-            if (support::IsLaidOutByItsType(m.domain)) {
-              return ToldTypeAndNetWitnessesAhead{};
-            }
-            return ToldNothing{};
+            throw InternalError(
+                std::format(
+                    "llvm codegen: no row states what a {} is told where it is "
+                    "built -- please report this as a bug",
+                    support::DeclarationOf(m.decl).name));
           },
-          // An unresolved net is never integral, and one laid out by its type
-          // reads and writes no positions, so it is told only the type.
-          [](const support::UnresolvedNetMember& m) -> Told {
-            if (support::IsLaidOutByItsType(m.domain)) {
-              return ToldTypeMetadataAhead{};
-            }
-            return ToldNothing{};
+          [&](const support::ValueCellMember& m) {
+            return built(kForCellsMade, m.domain);
           },
-          [&](const support::ValueCellMember& m) { return cell(m.domain); },
-          [&](const support::ObservableCellMember& m) {
-            return cell(m.domain);
-          },
-          [&](const support::SampledHistoryMember& m) { return nothing(m); },
           [&](const support::InlineValueMember& m) { return nothing(m); },
           [&](const support::InlineBytesMember& m) { return nothing(m); },
           [&](const support::BorrowedHandleMember& m) { return nothing(m); },
@@ -610,8 +637,6 @@ auto RealizationsOf(RuntimeOp op) -> std::span<const RealizedFor> {
     // value: a write of one goes through the write's own slice write.
     case RuntimeOp::kReferStorage:
     case RuntimeOp::kRunProgram:
-    case RuntimeOp::kSequenceMake:
-    case RuntimeOp::kSequenceElement:
     case RuntimeOp::kClosureBoxEnd:
     case RuntimeOp::kObjectAdopt:
     case RuntimeOp::kSharedPointerDeref:
@@ -1274,7 +1299,10 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kInstantiationTable:
     case support::BuiltinFn::kBlockEntry:
     case support::BuiltinFn::kBlockTable:
-    case support::BuiltinFn::kExtendSequence:
+    case support::BuiltinFn::kSequencePush:
+    case support::BuiltinFn::kSequenceMake:
+    case support::BuiltinFn::kSequenceEmpty:
+    case support::BuiltinFn::kSequenceAt:
     // Recovering the object a handle names, a handle naming the object a body
     // runs on, or what the definition of an object's class answers of it. Each
     // is one library function serving every class, so the operation's own name
@@ -1340,6 +1368,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kRunForeignTaskOnFiber:
     case support::BuiltinFn::kRunExportedTaskToCompletion:
     case support::BuiltinFn::kWeakReferenceDefault:
+    case support::BuiltinFn::kAnyReferenceDefault:
     case support::BuiltinFn::kWildcardIndexMake:
     case support::BuiltinFn::kHierarchySegmentMake:
     case support::BuiltinFn::kTriggerMake:

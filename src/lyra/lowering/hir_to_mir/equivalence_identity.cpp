@@ -160,6 +160,11 @@ auto WithoutQueueBounds(const mir::TypePool& types, mir::TypeId type)
               },
               [](const support::QueueBound&) -> mir::LibraryType::Arg {
                 return support::QueueBound{support::UnboundedQueue{}};
+              },
+              [](support::Mutability) -> mir::LibraryType::Arg {
+                throw InternalError(
+                    "equivalence identity: a container is named with a "
+                    "mutability -- please report this as a bug");
               }},
           arg);
     }

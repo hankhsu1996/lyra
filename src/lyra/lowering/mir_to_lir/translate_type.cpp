@@ -11,7 +11,6 @@
 #include "lyra/lowering/mir_to_lir/unit_lowerer.hpp"
 #include "lyra/mir/record_id.hpp"
 #include "lyra/mir/type.hpp"
-#include "lyra/mir/type_declaration_ref.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/type_interface.hpp"
 #include "lyra/support/library_decl.hpp"
@@ -64,11 +63,6 @@ auto TranslatePointerOwnership(mir::PointerOwnership o)
   throw InternalError("TranslatePointerOwnership: unknown PointerOwnership");
 }
 
-auto TranslateMutability(mir::Mutability m) -> lir::Mutability {
-  return m == mir::Mutability::kReadOnly ? lir::Mutability::kReadOnly
-                                         : lir::Mutability::kMutable;
-}
-
 auto TranslateIntegral(const mir::IntegralType& integral) -> lir::IntegralType {
   return lir::IntegralType{
       .bit_width = integral.bit_width,
@@ -119,12 +113,6 @@ auto UnitLowerer::TranslateType(const mir::Type& ty) -> lir::Type {
                 .element_type = TranslateType(ua.element_type),
                 .size = ua.Size()}};
           },
-          // Reached only through a reference, which is translated whole.
-          [](const mir::ErasedValueType&) -> lir::Type {
-            throw InternalError(
-                "mir to lir: a value of no known type is translated apart from "
-                "the reference holding it -- please report this as a bug");
-          },
           [](const mir::MachineCStringType&) -> lir::Type {
             return lir::Type{lir::MachineCStringType{}};
           },
@@ -172,41 +160,30 @@ auto UnitLowerer::TranslateType(const mir::Type& ty) -> lir::Type {
                             return TranslateType(type);
                           },
                           [](const support::QueueBound& bound)
-                              -> lir::LibraryType::Arg { return bound; }},
+                              -> lir::LibraryType::Arg { return bound; },
+                          [](support::Mutability mutability)
+                              -> lir::LibraryType::Arg { return mutability; }},
                       arg));
             }
+            // A reference held as a member is bound later than one created
+            // bound, and is the same object of the library's, read and
+            // written alike, so below MIR it is that reference.
+            const support::LibraryDecl executed =
+                l.decl == support::LibraryDecl::kReferenceWrapper
+                    ? support::LibraryDecl::kVariableReference
+                    : l.decl;
             return lir::Type{
-                lir::LibraryType{.decl = l.decl, .args = std::move(args)}};
+                lir::LibraryType{.decl = executed, .args = std::move(args)}};
           },
           [&](const mir::CoroutineType& co) -> lir::Type {
             return lir::Type{
                 lir::CoroutineType{.payload = TranslateType(co.payload)}};
           },
-          // A reference names the storage its referent lives in, and that
-          // storage may be a subscribable variable or one nothing subscribes
-          // to (LRM 13.5.2). A body taking a reference is lowered once for
-          // every caller, so the type cannot say which of the two it was
-          // handed: what it states is the values that storage holds.
-          [&](const mir::VariableRefType& r) -> lir::Type {
-            if (mir_->types.Get(r.pointee).Is<mir::ErasedValueType>()) {
-              return lir::Type{lir::AnyReferenceType{}};
-            }
-            return lir::Type{lir::VariableRefType{
-                .pointee = TranslateType(r.pointee),
-                .mutability = TranslateMutability(r.mutability)}};
-          },
-          // Bound later than a reference created bound, and named through
-          // alike, so LIR carries either as one reference.
-          [&](const mir::ReferenceWrapperType& r) -> lir::Type {
-            return lir::Type{lir::VariableRefType{
-                .pointee = TranslateType(r.pointee),
-                .mutability = TranslateMutability(r.mutability)}};
-          },
           [&](const mir::PointerType& pt) -> lir::Type {
             return lir::Type{lir::PointerType{
                 .pointee = TranslateType(pt.pointee),
                 .ownership = TranslatePointerOwnership(pt.ownership),
-                .mutability = TranslateMutability(pt.mutability)}};
+                .mutability = pt.mutability}};
           },
           // Executed, a reference is the address of its referent, as a C++
           // reference is to clang's code generation: what sets it apart from a
@@ -216,7 +193,7 @@ auto UnitLowerer::TranslateType(const mir::Type& ty) -> lir::Type {
             return lir::Type{lir::PointerType{
                 .pointee = TranslateType(r.referent),
                 .ownership = lir::PointerOwnership::kBorrowed,
-                .mutability = TranslateMutability(r.mutability)}};
+                .mutability = r.mutability}};
           },
           [&](const mir::ManagedRefType& mr) -> lir::Type {
             return lir::Type{
@@ -226,42 +203,9 @@ auto UnitLowerer::TranslateType(const mir::Type& ty) -> lir::Type {
             return lir::Type{
                 lir::UnmanagedRefType{.pointee = TranslateType(u.pointee)}};
           },
-          [&](const mir::VectorType& v) -> lir::Type {
-            return lir::Type{
-                lir::VectorType{.element = TranslateType(v.element)}};
-          },
           [&](const mir::TupleType& t) -> lir::Type {
             return lir::Type{
                 lir::TupleType{.elements = TranslateTypes(t.elements)}};
-          },
-          [&](const mir::ResolvedType& r) -> lir::Type {
-            return lir::Type{
-                lir::ResolvedType{.value = TranslateType(r.value)}};
-          },
-          [&](const mir::UnresolvedType& r) -> lir::Type {
-            return lir::Type{
-                lir::UnresolvedType{.value = TranslateType(r.value)}};
-          },
-          [&](const mir::DriverType& d) -> lir::Type {
-            return lir::Type{lir::DriverType{.value = TranslateType(d.value)}};
-          },
-          [&](const mir::OpenWriteType& w) -> lir::Type {
-            return lir::Type{
-                lir::OpenWriteType{.value = TranslateType(w.value)}};
-          },
-          [&](const mir::DesignationType& d) -> lir::Type {
-            return lir::Type{
-                lir::DesignationType{.value = TranslateType(d.value)}};
-          },
-          // Which class the write answers its object as is a fact of the
-          // writer's own accesses, each of which states its member's class, so
-          // below MIR the write is the one write every class shares.
-          [](const mir::ObjectWriteType&) -> lir::Type {
-            return lir::Type{lir::ObjectWriteType{}};
-          },
-          [&](const mir::ObservableType& ob) -> lir::Type {
-            return lir::Type{
-                lir::ObservableType{.value = TranslateType(ob.value)}};
           },
           [&](const mir::RecordType& r) -> lir::Type {
             return lir::Type{lir::RecordType{

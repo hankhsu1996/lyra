@@ -1265,7 +1265,7 @@ auto ReferenceTo(const mir::CompilationUnit& unit, mir::TypeId type)
     -> mir::TypeId {
   return unit.types.Intern(
       mir::Type{mir::ReferenceType{
-          .referent = type, .mutability = mir::Mutability::kReadOnly}});
+          .referent = type, .mutability = support::Mutability::kReadOnly}});
 }
 
 auto BuildBitIdentity(

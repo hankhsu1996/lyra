@@ -270,7 +270,7 @@ class Harness {
             .given =
                 std::vector<FourStateBit>(W, FourStateBit::kHighImpedance)});
     auto driver = net.template AttachDriver<lyra::value::LogicVector<W>>(
-        static_cast<std::int64_t>(strength), first, W, first, W,
+        static_cast<std::int64_t>(strength), first, first, W,
         lyra::test::kWrittenAt);
     const std::size_t index = model_.size() - 1;
     writers_.push_back([this, driver, index] {

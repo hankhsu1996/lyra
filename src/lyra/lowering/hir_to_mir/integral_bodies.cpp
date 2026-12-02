@@ -400,7 +400,7 @@ class IntegralBodies : public OperationBodies {
   // The words the value the place `place` names lies in, to read or to write.
   auto ViewOf(
       mir::CallableCode& code, mir::Builder block, mir::ExprId place,
-      mir::TypeId type, mir::Mutability mutability) -> PlaneWords {
+      mir::TypeId type, support::Mutability mutability) -> PlaneWords {
     const mir::IntegralType& integral = Integral(type);
     const std::size_t words = value::WordCountForBits(integral.bit_width);
     const bool four_state =
@@ -515,7 +515,7 @@ class IntegralBodies : public OperationBodies {
       -> PlaneWords {
     return ViewOf(
         code, block, block.LocalPlace(answer, WholeType()), WholeType(),
-        mir::Mutability::kMutable);
+        support::Mutability::kMutable);
   }
   auto Answered(mir::Builder block, mir::LocalId answer) -> mir::ExprId {
     return block.Read(block.LocalPlace(answer, WholeType()));
@@ -525,7 +525,7 @@ class IntegralBodies : public OperationBodies {
       mir::TypeId type) -> PlaneWords {
     return ViewOf(
         code, block, Referent(block, param, type), type,
-        mir::Mutability::kReadOnly);
+        support::Mutability::kReadOnly);
   }
 
   // A loop over the words of a plane `words` long, `each(body, where)` for
@@ -1681,7 +1681,7 @@ class IntegralBodies : public OperationBodies {
       const std::pair<mir::LocalId, mir::TypeId>& scratch) -> PlaneWords {
     return ViewOf(
         code, block, block.LocalPlace(scratch.first, scratch.second),
-        scratch.second, mir::Mutability::kMutable);
+        scratch.second, support::Mutability::kMutable);
   }
 
   // The number of leading zero bits of `word`, not zero, by halving.

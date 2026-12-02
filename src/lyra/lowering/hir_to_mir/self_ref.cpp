@@ -20,6 +20,7 @@
 #include "lyra/mir/object_lifetime.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/mir/type_builders.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/library_decl.hpp"
 
@@ -83,7 +84,7 @@ auto BuildObjectPointer(
                       mir::Type{mir::PointerType{
                           .pointee = block.Get(object).type,
                           .ownership = mir::PointerOwnership::kBorrowed,
-                          .mutability = mir::Mutability::kMutable}})));
+                          .mutability = support::Mutability::kMutable}})));
 }
 
 auto ObjectAs(mir::Builder block, mir::ExprId object, mir::TypeId pointer)
@@ -364,18 +365,17 @@ auto BuildReferenceArg(
   // reference initialized from a reference binds what that one binds.
   // A reference held as a member is lent the same way, itself, so a `ref`
   // port bound from it is bound to it rather than to what it names now.
-  if (pointee_ty.IsVariableRef()) {
+  if (pointee_ty.Borrows()) {
     return block.AsValue(unit.types, cell);
   }
-  // The reference aliases the cell's value, not its storage wrapper: a
-  // `VariableRef<T>` over an observable cell binds the underlying `Var<T>`, so
-  // the pointee is the value type, not the `ObservableType`.
-  if (pointee_ty.Is<mir::ObservableType>()) {
-    pointee = pointee_ty.Get<mir::ObservableType>().value;
+  // The reference aliases the value a variable's cell holds, not the cell
+  // itself, so the pointee is the value type, not the cell's.
+  if (pointee_ty.IsDeclaredBy(support::LibraryDecl::kCell)) {
+    pointee = pointee_ty.ValueType();
   }
-  const mir::TypeId ref_type = unit.types.Intern(
-      mir::Type{mir::VariableRefType{
-          .pointee = pointee, .mutability = mir::Mutability::kMutable}});
+  const mir::TypeId ref_type = mir::VariableReferenceTo(
+      unit.types, support::LibraryDecl::kVariableReference, pointee,
+      support::Mutability::kMutable);
   return block.Add(
       mir::Expr{
           .data =

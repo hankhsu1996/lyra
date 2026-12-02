@@ -514,7 +514,8 @@ auto CodeGenModule::EmitStep(
             const lir::TypeId pointee = *unit_->types.Get(type).Pointee();
             const std::array<llvm::Value*, 1> at{held};
             auto ended =
-                unit_->types.Get(pointee).Is<lir::ObservableType>()
+                unit_->types.Get(pointee).IsDeclaredBy(
+                    support::LibraryDecl::kCell)
                     ? EndStorageAt(builder, pointee, CellStorage(pointee), held)
                     : EmitStep(builder, pointee, support::ValueStep::kEnd, at);
             if (!ended) {
@@ -1022,7 +1023,7 @@ auto CodeGenModule::AllocationLayoutOf(lir::TypeId type)
     -> diag::Result<support::Layout> {
   // A variable's cell takes what a body's variable of it does, and a value no
   // declaration lays out what its type lays it out in.
-  if (unit_->types.Get(type).Is<lir::ObservableType>()) {
+  if (unit_->types.Get(type).IsDeclaredBy(support::LibraryDecl::kCell)) {
     return MemberLayout(type, CellStorage(type)).layout;
   }
   const std::optional<lir::TypeDeclaration> declaration =
@@ -1064,16 +1065,7 @@ auto CodeGenModule::HoldsItsBytesInline(
             return lir::IsScalar(held) || lir::IsLaidOutByItsType(held);
           },
           [](const support::InlineBytesMember&) { return true; },
-          [&](const support::ObservableCellMember& m) {
-            return held_elsewhere(m);
-          },
-          [&](const support::ResolvedNetMember& m) {
-            return held_elsewhere(m);
-          },
-          [&](const support::UnresolvedNetMember& m) {
-            return held_elsewhere(m);
-          },
-          [&](const support::SampledHistoryMember& m) {
+          [&](const support::LibraryStorageMember& m) {
             return held_elsewhere(m);
           },
           [&](const support::ValueCellMember& m) { return held_elsewhere(m); },
