@@ -2020,7 +2020,7 @@ class ResolvedNetDriver {
 // by its source as a driver of a net resolving positions is.
 //
 // A source that drives only part of the net opens the same partial-write
-// bracket a observable cell offers: the write lands in this driver's own value
+// bracket an observable cell offers: the write lands in this driver's own value
 // and reaches only the part it names, so the rest holds the type's default,
 // since no other driver may drive it (LRM 6.6.7).
 template <NetValue T>

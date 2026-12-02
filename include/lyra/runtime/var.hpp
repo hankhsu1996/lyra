@@ -120,7 +120,7 @@ void KeepAfter(Change& change, const T& storage) {
 // performed through another while it was open, and what writing one element
 // costs does not scale with the size of the whole value.
 //
-// `Watched` is whether anything reads the answer. A observable cell no wait is
+// `Watched` is whether anything reads the answer. An observable cell no wait is
 // enrolled on has no one to tell (LRM 4.3), so the write keeps nothing from
 // before it. A driver of a net that resolves always has its net, which
 // resolves again only where the driver's own contribution moved (LRM 6.5); the
