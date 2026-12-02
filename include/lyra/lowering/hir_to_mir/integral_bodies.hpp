@@ -10,7 +10,7 @@ namespace lyra::lowering::hir_to_mir {
 // more words than a machine operates on at once, built at the type's width
 // over the words its value lies in, a word at a time.
 [[nodiscard]] auto BuildIntegralOperationBody(
-    const mir::CompilationUnit& unit, const mir::TypeOperationSource& source)
+    const mir::CompilationUnit& unit, const mir::TypeOperationTarget& source)
     -> mir::CallableCode;
 
 }  // namespace lyra::lowering::hir_to_mir

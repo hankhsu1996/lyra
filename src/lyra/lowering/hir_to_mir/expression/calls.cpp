@@ -679,7 +679,7 @@ auto BuildAssociativeTraversal(
   std::vector<mir::ExprId> operands;
   const mir::CallableCode method_declared =
       mir::OperationDeclarationOf(
-          unit, mir::TypeOperationSource{.type = array_type, .answers = method})
+          unit, mir::TypeOperationTarget{.type = array_type, .answers = method})
           .value();
   if (method_declared.params.size() > 1) {
     operands.push_back(

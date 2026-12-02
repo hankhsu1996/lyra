@@ -36,7 +36,7 @@ void RecordSemanticForm(const mir::CompilationUnit& unit);
 // The body answering `source` for `unit`, rewritten as `passes` asks, where
 // the type has one.
 auto BuiltTypeOperationBody(
-    const mir::CompilationUnit& unit, const mir::TypeOperationSource& source,
+    const mir::CompilationUnit& unit, const mir::TypeOperationTarget& source,
     const mir_transform::PassOptions& passes,
     const diag::SourceManager& sources) -> std::optional<mir::CallableCode>;
 

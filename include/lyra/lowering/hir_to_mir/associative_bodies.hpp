@@ -13,7 +13,7 @@ namespace lyra::lowering::hir_to_mir {
 // type's own operations and the library's core, which keeps the entries'
 // storage and the order the language fixes for the index.
 [[nodiscard]] auto BuildAssociativeOperationBody(
-    const mir::CompilationUnit& unit, const mir::TypeOperationSource& source)
+    const mir::CompilationUnit& unit, const mir::TypeOperationTarget& source)
     -> mir::CallableCode;
 
 }  // namespace lyra::lowering::hir_to_mir

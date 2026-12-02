@@ -25,7 +25,7 @@ namespace lyra::lowering::hir_to_mir {
 // builds one on demand, in the form HIR-to-MIR leaves any body in, before the
 // rewrites.
 [[nodiscard]] auto MakeTypeOperationBody(
-    const mir::CompilationUnit& unit, const mir::TypeOperationSource& source)
+    const mir::CompilationUnit& unit, const mir::TypeOperationTarget& source)
     -> std::optional<mir::CallableCode>;
 
 }  // namespace lyra::lowering::hir_to_mir

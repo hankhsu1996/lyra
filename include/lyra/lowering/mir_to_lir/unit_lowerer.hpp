@@ -34,7 +34,6 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_id.hpp"
-#include "lyra/mir/type_interface.hpp"
 #include "lyra/support/value_operation.hpp"
 #include "lyra/support/value_step.hpp"
 
@@ -51,7 +50,7 @@ namespace lyra::lowering::mir_to_lir {
 // language gives the type no such operation. It is handed in, since building
 // one is the work of the layer above and which are needed is learned below.
 using OperationBodyProvider = std::function<std::optional<mir::CallableCode>(
-    const mir::TypeOperationSource&)>;
+    const mir::TypeOperationTarget&)>;
 
 // Per-unit lowerer for the MIR-to-LIR pass. Reads the source MIR, owns the
 // in-progress LIR unit, and memoizes type translation so each distinct MIR type
@@ -71,15 +70,20 @@ class UnitLowerer {
       -> diag::Result<UnitLowerer>;
 
   // Marks `operation` as used by the unit, which the language may give its type
-  // no such thing as.
+  // no such thing as. What is found used below MIR is asked of a value of one
+  // type, at no type argument, as rustc's drop glue is resolved from a type
+  // alone; it is built at a MIR type that type translates, and any of them
+  // gives the same body.
   void MarkOperationUsed(const lir::TypeOperation& operation);
 
   // Lowers each operation marked used since the last call, its body obtained
-  // from `bodies`, and answers whether there was any. Two types MIR tells apart
-  // and LIR does not are one representation with one function per operation,
-  // which the first of them states: a type's bodies read only what LIR keeps of
-  // it, so the two bodies are the same.
-  auto StateTypeOperations(const OperationBodyProvider& bodies)
+  // from `bodies` for the operation of MIR that first asked for it, and answers
+  // whether there was any. Two types MIR tells apart and LIR does not are one
+  // representation with one function per operation, whose body the first ask
+  // states, as clang builds the special function a layout names from the type
+  // its first caller hands in: a type's bodies read only what LIR keeps of it,
+  // so any of them is the same.
+  auto LowerPendingOperations(const OperationBodyProvider& bodies)
       -> diag::Result<bool>;
 
   // Translates what a body may add to and nothing lowers from, and hands over
@@ -175,10 +179,10 @@ class UnitLowerer {
   // call names whether or not its body is lowered yet.
   [[nodiscard]] auto TypeOperationFunction(
       const mir::TypeOperationTarget& target) -> lir::FunctionId;
-  // The same of the operation LIR names, whose types the unit's model's
-  // translate to.
-  [[nodiscard]] auto TypeOperationFunction(lir::TypeOperation operation)
-      -> lir::FunctionId;
+  // The same of an operation asked of a value of `type` below MIR, at no type
+  // argument.
+  [[nodiscard]] auto TypeOperationFunction(
+      lir::TypeId type, support::ValueOperation answers) -> lir::FunctionId;
 
   // The behavior a MIR dispatch slot names, as LIR names one: the declaration
   // that introduced it, and which of that declaration's introductions it is.
@@ -324,21 +328,37 @@ class UnitLowerer {
   // the parts it places begin and end and how an object of it is created and
   // ended whole.
   void StateClassSteps();
-  // The MIR source the operation LIR names is built from, at the first MIR
-  // type each of its types translates.
-  [[nodiscard]] auto SourceOf(const lir::TypeOperation& operation) const
-      -> mir::TypeOperationSource;
+  // The operation of MIR that an ask naming `type` alone is built from, at the
+  // first MIR type that translates to `type`, as rustc resolves drop glue from
+  // a type alone. Any of them gives the same body, since a type's bodies read
+  // only what LIR keeps of it.
+  [[nodiscard]] auto ResolveTarget(
+      lir::TypeId type, support::ValueOperation answers) const
+      -> mir::TypeOperationTarget;
+  // The function answering `operation`, declared on the first ask and marked
+  // used with `target`, the operation of MIR that asked, as clang's
+  // `GetOrCreateLLVMFunction` declares a function on the first use of its name
+  // and remembers the declaration it was handed.
+  auto GetOrDeclareFunction(
+      const lir::TypeOperation& operation,
+      const mir::TypeOperationTarget& target) -> lir::FunctionId;
   // Declares the function answering `operation` with the attributes the
-  // operation's declaration in MIR states, which hold of the function before
+  // declaration of `target` in MIR states, which hold of the function before
   // its body is lowered, or the default where MIR declares nothing for it.
-  auto DeclareTypeOperationFunction(const lir::TypeOperation& operation)
-      -> lir::FunctionId;
+  auto DeclareTypeOperationFunction(
+      const lir::TypeOperation& operation,
+      const mir::TypeOperationTarget& target) -> lir::FunctionId;
+  // Queues `operation` to be lowered, with `target` its body is built for,
+  // unless it has been once already.
+  void AddPending(
+      const lir::TypeOperation& operation,
+      const mir::TypeOperationTarget& target);
 
   const mir::CompilationUnit* mir_;
   lir::CompilationUnit out_;
   std::unordered_map<mir::TypeId, lir::TypeId> type_memo_;
   // The first MIR type each LIR type translates, which is what an operation
-  // found to be used below MIR is built at.
+  // asked below MIR of a value of the LIR type is built at.
   std::unordered_map<lir::TypeId, mir::TypeId> mir_type_of_;
   base::Translation<mir::ClassId, lir::ClassId> class_identities_;
   base::Translation<mir::ClosureId, lir::ClosureId> closure_identities_;
@@ -350,11 +370,11 @@ class UnitLowerer {
   base::Translation<mir::CallableId, std::optional<lir::FunctionId>> functions_;
   base::Translation<mir::CallableId, std::optional<lir::DispatchOrdinal>>
       ordinals_;
-  // An operation marked used and not yet lowered, with the MIR source it is
-  // built from.
+  // An operation marked used and not yet lowered, with the operation of MIR
+  // its body is built for.
   struct PendingOperation {
     lir::TypeOperation operation;
-    mir::TypeOperationSource source;
+    mir::TypeOperationTarget target;
   };
   std::vector<PendingOperation> pending_;
   // Every operation ever handed to `pending_`, so each is lowered once.

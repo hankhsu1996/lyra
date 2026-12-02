@@ -1305,7 +1305,7 @@ auto RecordMethodBodies(
 }
 
 auto BuildTupleOperationBody(
-    const mir::CompilationUnit& unit, const mir::TypeOperationSource& source)
+    const mir::CompilationUnit& unit, const mir::TypeOperationTarget& source)
     -> mir::CallableCode {
   const mir::TypeId type = source.type;
   ProductBodies bodies(

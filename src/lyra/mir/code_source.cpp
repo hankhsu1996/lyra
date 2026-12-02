@@ -87,7 +87,7 @@ auto Describe(const CompilationUnit& unit, const CodeSource& at)
           [&](const CallableTarget& s) {
             return DescribeCallable(unit, s.callable);
           },
-          [&](const TypeOperationSource& s) {
+          [&](const TypeOperationTarget& s) {
             return std::format(
                 "operation \"{}\" of type {} in unit '{}'",
                 support::ValueOperationName(s.answers), DumpType(unit, s.type),
@@ -116,7 +116,7 @@ auto IsEnteredForeign(const CompilationUnit& unit, const CodeSource& at)
   return std::visit(
       Overloaded{
           [&](const CallableTarget& s) { return of_callable(s.callable); },
-          [](const TypeOperationSource&) { return false; },
+          [](const TypeOperationTarget&) { return false; },
           [](const ForeignScopeEntrySource&) { return false; }},
       at);
 }

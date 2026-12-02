@@ -32,7 +32,7 @@ namespace {
 // by its name, in the order first asked.
 struct FileFunctions {
   std::set<std::string> asked;
-  std::deque<mir::TypeOperationSource> pending;
+  std::deque<mir::TypeOperationTarget> pending;
   std::vector<mir::TypeOperationBody> built;
 };
 
@@ -83,7 +83,7 @@ class Collector {
   }
 
  private:
-  [[nodiscard]] auto Built(const mir::TypeOperationSource& source) const
+  [[nodiscard]] auto Built(const mir::TypeOperationTarget& source) const
       -> mir::CallableCode {
     std::optional<mir::CallableCode> built = (*build_)(source);
     if (!built.has_value()) {
@@ -106,7 +106,7 @@ class Collector {
   auto BuildPending(FileFunctions& file) -> bool {
     bool any = false;
     while (!file.pending.empty()) {
-      const mir::TypeOperationSource next = file.pending.front();
+      const mir::TypeOperationTarget next = file.pending.front();
       file.pending.pop_front();
       mir::CallableCode code = Built(next);
       ReadBlock(code.Body(), file);
@@ -137,7 +137,7 @@ class Collector {
       ImplInProgress& of = at->second;
       of.impl = *std::move(impl);
       for (const support::ValueOperation item : of.impl.items) {
-        const mir::TypeOperationSource source{.type = type, .answers = item};
+        const mir::TypeOperationTarget source{.type = type, .answers = item};
         mir::CallableCode code = Built(source);
         ReadBlock(code.Body(), of.functions);
         of.items.push_back(
@@ -150,21 +150,13 @@ class Collector {
   // A body `file`'s code calls: an item of a type's implementation, which the
   // type's own code file defines, or a free function `file` defines, asked
   // for once by name.
-  void Need(const mir::TypeOperationSource& source, FileFunctions& file) {
+  void Need(const mir::TypeOperationTarget& source, FileFunctions& file) {
     if (!IsNonMemberBody(*unit_, source)) {
       return;
     }
     if (file.asked.insert(TypeFunctionName(*unit_, source)).second) {
       file.pending.push_back(source);
     }
-  }
-
-  static auto SourceOf(const mir::TypeOperationTarget& target)
-      -> mir::TypeOperationSource {
-    return mir::TypeOperationSource{
-        .type = target.type,
-        .answers = target.answers,
-        .arguments = target.arguments};
   }
 
   void ReadBlock(const mir::Block& block, FileFunctions& file) {
@@ -179,13 +171,13 @@ class Collector {
       }
       if (const auto* target =
               std::get_if<mir::TypeOperationTarget>(&direct->target)) {
-        Need(SourceOf(*target), file);
+        Need(*target, file);
       }
       // A run written within a write is the array type's own slice write,
       // taken on the part the write designates.
       if (mir::DirectBuiltinFn(*call) ==
           support::BuiltinFn::kAssignDesignatedRun) {
-        Need(SourceOf(mir::DesignatedRunWrite(*unit_, block, *call)), file);
+        Need(mir::DesignatedRunWrite(*unit_, block, *call), file);
       }
     }
     for (const mir::BlockId child : block.child_scopes.Ids()) {

@@ -26,7 +26,7 @@ namespace lyra::lowering::hir_to_mir {
 // queue's own bodies decide both, over storage its recycler hands out. A body
 // decides every step of the operation and who holds each element at each one.
 [[nodiscard]] auto BuildArrayOperationBody(
-    const mir::CompilationUnit& unit, const mir::TypeOperationSource& source)
+    const mir::CompilationUnit& unit, const mir::TypeOperationTarget& source)
     -> mir::CallableCode;
 
 // The call of `method` on `receiver` as the container's own operation, where

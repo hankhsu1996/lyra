@@ -100,7 +100,7 @@ auto ImplCodeFile(const mir::CompilationUnit& unit, mir::TypeId type)
 }
 
 auto IsImplItem(
-    const mir::CompilationUnit& unit, const mir::TypeOperationSource& source)
+    const mir::CompilationUnit& unit, const mir::TypeOperationTarget& source)
     -> bool {
   if (!source.arguments.empty()) {
     return false;
@@ -110,7 +110,7 @@ auto IsImplItem(
 }
 
 auto IsNonMemberBody(
-    const mir::CompilationUnit& unit, const mir::TypeOperationSource& source)
+    const mir::CompilationUnit& unit, const mir::TypeOperationTarget& source)
     -> bool {
   const std::optional<mir::TypeOperationKind> kind =
       mir::TypeOperationKindOf(unit, source.type, source.answers);
@@ -131,7 +131,7 @@ auto IsNonMemberBody(
 }
 
 auto TypeFunctionName(
-    const mir::CompilationUnit& unit, const mir::TypeOperationSource& source)
+    const mir::CompilationUnit& unit, const mir::TypeOperationTarget& source)
     -> std::string {
   std::string name =
       TypeSymbolName(unit, source.type) + "_" + OperationWord(source.answers);

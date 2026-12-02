@@ -196,7 +196,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
 
   // Every operation an array of this type answers with a body, each its
   // type's interface declares.
-  auto Build(const mir::TypeOperationSource& source) -> mir::CallableCode {
+  auto Build(const mir::TypeOperationTarget& source) -> mir::CallableCode {
     const support::ValueOperation answers = source.answers;
     return std::visit(
         Overloaded{
@@ -324,7 +324,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         Unit().types.Get(destination).Get<mir::UnpackedArrayType>().Size();
     return Defined(
         Declaration(
-            mir::TypeOperationSource{
+            mir::TypeOperationTarget{
                 .type = destination,
                 .answers = support::BuiltinFn::kUnpackedArrayFromArray,
                 .arguments = {WholeType()}}),
@@ -1073,7 +1073,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
   // LRM 7.12.5 `map`: an array of this kind and count holding each entry's
   // key in the entry's place -- written at its position, or appended to a
   // queue in order.
-  auto Mapped(const mir::TypeOperationSource& source) -> mir::CallableCode {
+  auto Mapped(const mir::TypeOperationTarget& source) -> mir::CallableCode {
     return Defined(
         Declaration(source), [&](mir::CallableCode& code, mir::Builder block,
                                  const std::vector<mir::LocalId>& p) {
@@ -1143,7 +1143,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
   // closure answers for it. The order is applied only where the array still
   // holds as many elements as it was ordered over, since a clause may change
   // the array it sorts (LRM 7.12), which then keeps what the clause left.
-  auto Sorted(const mir::TypeOperationSource& source, hir::BinaryOp comparison)
+  auto Sorted(const mir::TypeOperationTarget& source, hir::BinaryOp comparison)
       -> mir::CallableCode {
     return Defined(
         Declaration(source), [&](mir::CallableCode& code, mir::Builder block,
@@ -2160,7 +2160,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
   struct OperationBody {
     support::BuiltinFn name;
     mir::CallableCode (*build)(
-        ArrayBodies& bodies, const mir::TypeOperationSource& source);
+        ArrayBodies& bodies, const mir::TypeOperationTarget& source);
   };
 
   // The row of this kind's table building the operation `name`, which this
@@ -4380,7 +4380,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
   // LRM 7.6: a fixed-size array of this type taking the elements of the
   // run-time-sized array the method is taken at, in order, whose own bodies
   // build it; a source of another count is the design's own error.
-  auto FromRunTimeSized(const mir::TypeOperationSource& source)
+  auto FromRunTimeSized(const mir::TypeOperationTarget& source)
       -> mir::CallableCode {
     return ArrayBodies(Unit(), source.arguments.at(0), ElementType())
         .IntoFixedArray(WholeType());
@@ -4398,12 +4398,12 @@ struct ArrayOperationBodies {
   // names has, and those of an array whose elements lie one after another.
   static constexpr OperationBody kWindowToBitVecBody{
       .name = support::BuiltinFn::kWindowToBitVec,
-      .build = [](ArrayBodies& b, const mir::TypeOperationSource&) {
+      .build = [](ArrayBodies& b, const mir::TypeOperationTarget&) {
         return b.WindowToBitVec();
       }};
   static constexpr OperationBody kWithWindowBody{
       .name = support::BuiltinFn::kWithWindow,
-      .build = [](ArrayBodies& b, const mir::TypeOperationSource&) {
+      .build = [](ArrayBodies& b, const mir::TypeOperationTarget&) {
         return b.WithWindow();
       }};
 
@@ -4411,57 +4411,57 @@ struct ArrayOperationBodies {
   static constexpr auto kOrderingBodies = std::to_array<OperationBody>({
       {.name = support::BuiltinFn::kReverse,
        .build = [](ArrayBodies& b,
-                   const mir::TypeOperationSource&) { return b.Reverse(); }},
+                   const mir::TypeOperationTarget&) { return b.Reverse(); }},
       {.name = support::BuiltinFn::kSort,
        .build =
-           [](ArrayBodies& b, const mir::TypeOperationSource& s) {
+           [](ArrayBodies& b, const mir::TypeOperationTarget& s) {
              return b.Sorted(s, hir::BinaryOp::kLessThan);
            }},
       {.name = support::BuiltinFn::kRsort,
        .build =
-           [](ArrayBodies& b, const mir::TypeOperationSource& s) {
+           [](ArrayBodies& b, const mir::TypeOperationTarget& s) {
              return b.Sorted(s, hir::BinaryOp::kGreaterThan);
            }},
       {.name = support::BuiltinFn::kSortWith,
        .build =
-           [](ArrayBodies& b, const mir::TypeOperationSource& s) {
+           [](ArrayBodies& b, const mir::TypeOperationTarget& s) {
              return b.Sorted(s, hir::BinaryOp::kLessThan);
            }},
       {.name = support::BuiltinFn::kRsortWith,
        .build =
-           [](ArrayBodies& b, const mir::TypeOperationSource& s) {
+           [](ArrayBodies& b, const mir::TypeOperationTarget& s) {
              return b.Sorted(s, hir::BinaryOp::kGreaterThan);
            }},
       {.name = support::BuiltinFn::kApplyOrder,
        .build = [](ArrayBodies& b,
-                   const mir::TypeOperationSource&) { return b.ApplyOrder(); }},
+                   const mir::TypeOperationTarget&) { return b.ApplyOrder(); }},
   });
 
   // The LRM 7.12 methods every kind of array has.
   static constexpr auto kArrayMethodBodies = ArrayBodies::ArrayMethodRows();
   static constexpr OperationBody kElementSliceBody{
       .name = support::BuiltinFn::kElementSlice,
-      .build = [](ArrayBodies& b, const mir::TypeOperationSource& s) {
+      .build = [](ArrayBodies& b, const mir::TypeOperationTarget& s) {
         return b.ElementSlice(s.arguments.at(0));
       }};
   static constexpr OperationBody kAssignElementSliceBody{
       .name = support::BuiltinFn::kAssignElementSlice,
-      .build = [](ArrayBodies& b, const mir::TypeOperationSource& s) {
+      .build = [](ArrayBodies& b, const mir::TypeOperationTarget& s) {
         return b.AssignElementSlice(s.arguments.at(0));
       }};
   static constexpr OperationBody kSizeBody{
       .name = support::BuiltinFn::kSize,
-      .build = [](ArrayBodies& b, const mir::TypeOperationSource&) {
+      .build = [](ArrayBodies& b, const mir::TypeOperationTarget&) {
         return b.Size();
       }};
   static constexpr OperationBody kElementBody{
       .name = support::BuiltinFn::kElement,
-      .build = [](ArrayBodies& b, const mir::TypeOperationSource&) {
+      .build = [](ArrayBodies& b, const mir::TypeOperationTarget&) {
         return b.ElementRead();
       }};
   static constexpr OperationBody kDeleteBody{
       .name = support::BuiltinFn::kDelete,
-      .build = [](ArrayBodies& b, const mir::TypeOperationSource&) {
+      .build = [](ArrayBodies& b, const mir::TypeOperationTarget&) {
         return b.Delete();
       }};
 
@@ -4472,19 +4472,19 @@ struct ArrayOperationBodies {
       OperationBody>({
       {.name = support::BuiltinFn::kLoadWords,
        .build = [](ArrayBodies& b,
-                   const mir::TypeOperationSource&) { return b.LoadWords(); }},
+                   const mir::TypeOperationTarget&) { return b.LoadWords(); }},
       {.name = support::BuiltinFn::kStoreWords,
        .build = [](ArrayBodies& b,
-                   const mir::TypeOperationSource&) { return b.StoreWords(); }},
+                   const mir::TypeOperationTarget&) { return b.StoreWords(); }},
       {.name = support::BuiltinFn::kToImage,
        .build = [](ArrayBodies& b,
-                   const mir::TypeOperationSource&) { return b.ToImage(); }},
+                   const mir::TypeOperationTarget&) { return b.ToImage(); }},
       {.name = support::BuiltinFn::kFromImage,
        .build = [](ArrayBodies& b,
-                   const mir::TypeOperationSource&) { return b.FromImage(); }},
+                   const mir::TypeOperationTarget&) { return b.FromImage(); }},
       {.name = support::BuiltinFn::kWalkRandom,
        .build = [](ArrayBodies& b,
-                   const mir::TypeOperationSource&) { return b.WalkRandom(); }},
+                   const mir::TypeOperationTarget&) { return b.WalkRandom(); }},
   });
 
   // A fixed-size array's own methods (LRM 7.4).
@@ -4495,7 +4495,7 @@ struct ArrayOperationBodies {
       kWithWindowBody,
       {.name = support::BuiltinFn::kUnpackedArrayFromArray,
        .build =
-           [](ArrayBodies& b, const mir::TypeOperationSource& s) {
+           [](ArrayBodies& b, const mir::TypeOperationTarget& s) {
              return b.FromRunTimeSized(s);
            }},
   });
@@ -4504,21 +4504,21 @@ struct ArrayOperationBodies {
   static constexpr auto kDynamicArrayOwnBodies = std::to_array<OperationBody>({
       {.name = support::BuiltinFn::kDynamicArrayNew,
        .build = [](ArrayBodies& b,
-                   const mir::TypeOperationSource&) { return b.New(); }},
+                   const mir::TypeOperationTarget&) { return b.New(); }},
       {.name = support::BuiltinFn::kDynamicArrayNewCopy,
        .build = [](ArrayBodies& b,
-                   const mir::TypeOperationSource&) { return b.NewCopy(); }},
+                   const mir::TypeOperationTarget&) { return b.NewCopy(); }},
       kElementBody,
       {.name = support::BuiltinFn::kElementMut,
        .build =
-           [](ArrayBodies& b, const mir::TypeOperationSource& s) {
+           [](ArrayBodies& b, const mir::TypeOperationTarget& s) {
              return b.ElementWrite(s.answers);
            }},
       kDeleteBody,
       kSizeBody,
       {.name = support::BuiltinFn::kDynamicArrayFromArray,
        .build =
-           [](ArrayBodies& b, const mir::TypeOperationSource& s) {
+           [](ArrayBodies& b, const mir::TypeOperationTarget& s) {
              return b.FromArray(s.answers, s.arguments.at(0));
            }},
       kElementSliceBody,
@@ -4533,59 +4533,59 @@ struct ArrayOperationBodies {
       kElementBody,
       {.name = support::BuiltinFn::kQueueElementMut,
        .build =
-           [](ArrayBodies& b, const mir::TypeOperationSource& s) {
+           [](ArrayBodies& b, const mir::TypeOperationTarget& s) {
              return b.ElementWrite(s.answers);
            }},
       kDeleteBody,
       {.name = support::BuiltinFn::kDeleteIndex,
        .build =
-           [](ArrayBodies& b, const mir::TypeOperationSource&) {
+           [](ArrayBodies& b, const mir::TypeOperationTarget&) {
              return b.DeleteIndex();
            }},
       {.name = support::BuiltinFn::kInsert,
        .build =
-           [](ArrayBodies& b, const mir::TypeOperationSource& s) {
+           [](ArrayBodies& b, const mir::TypeOperationTarget& s) {
              return b.Inserted(s.answers, std::nullopt);
            }},
       {.name = support::BuiltinFn::kPushBack,
        .build =
-           [](ArrayBodies& b, const mir::TypeOperationSource& s) {
+           [](ArrayBodies& b, const mir::TypeOperationTarget& s) {
              return b.Inserted(s.answers, QueueSide::kBack);
            }},
       {.name = support::BuiltinFn::kPushFront,
        .build =
-           [](ArrayBodies& b, const mir::TypeOperationSource& s) {
+           [](ArrayBodies& b, const mir::TypeOperationTarget& s) {
              return b.Inserted(s.answers, QueueSide::kFront);
            }},
       {.name = support::BuiltinFn::kPopBack,
        .build =
-           [](ArrayBodies& b, const mir::TypeOperationSource& s) {
+           [](ArrayBodies& b, const mir::TypeOperationTarget& s) {
              return b.Popped(s.answers, QueueSide::kBack);
            }},
       {.name = support::BuiltinFn::kPopFront,
        .build =
-           [](ArrayBodies& b, const mir::TypeOperationSource& s) {
+           [](ArrayBodies& b, const mir::TypeOperationTarget& s) {
              return b.Popped(s.answers, QueueSide::kFront);
            }},
       {.name = support::BuiltinFn::kQueueSlice,
        .build = [](ArrayBodies& b,
-                   const mir::TypeOperationSource&) { return b.QueueSlice(); }},
+                   const mir::TypeOperationTarget&) { return b.QueueSlice(); }},
       {.name = support::BuiltinFn::kAssignQueueSlice,
        .build =
-           [](ArrayBodies& b, const mir::TypeOperationSource&) {
+           [](ArrayBodies& b, const mir::TypeOperationTarget&) {
              return b.AssignQueueSlice();
            }},
       {.name = support::BuiltinFn::kQueueAllocate,
        .build = [](ArrayBodies& b,
-                   const mir::TypeOperationSource&) { return b.Allocate(); }},
+                   const mir::TypeOperationTarget&) { return b.Allocate(); }},
       {.name = support::BuiltinFn::kQueueHoldToBound,
        .build =
-           [](ArrayBodies& b, const mir::TypeOperationSource&) {
+           [](ArrayBodies& b, const mir::TypeOperationTarget&) {
              return b.HoldToBoundBody();
            }},
       {.name = support::BuiltinFn::kQueueFromArray,
        .build =
-           [](ArrayBodies& b, const mir::TypeOperationSource& s) {
+           [](ArrayBodies& b, const mir::TypeOperationTarget& s) {
              return b.FromArray(s.answers, s.arguments.at(0));
            }},
       kWindowToBitVecBody,
@@ -4866,7 +4866,7 @@ auto ContainerOperationCall(
     -> std::optional<mir::Expr> {
   const mir::TypeId type = block.Get(receiver).type;
   const std::optional<mir::CallableCode> declared = mir::OperationDeclarationOf(
-      unit, mir::TypeOperationSource{
+      unit, mir::TypeOperationTarget{
                 .type = type, .answers = method, .arguments = type_arguments});
   if (!declared.has_value() || !declared->receiver.has_value()) {
     return std::nullopt;
@@ -4889,7 +4889,7 @@ auto ContainerOperationCall(
 }
 
 auto BuildArrayOperationBody(
-    const mir::CompilationUnit& unit, const mir::TypeOperationSource& source)
+    const mir::CompilationUnit& unit, const mir::TypeOperationTarget& source)
     -> mir::CallableCode {
   const mir::TypeId type = source.type;
   const std::optional<mir::TypeId> element =

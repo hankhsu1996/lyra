@@ -128,9 +128,13 @@ below LIR, at LIR-to-LLVM.
   base, no dispatch, no constructor, its captures initialized where a value of it is built -- and
   shares the member vocabulary with a class and nothing else, so a capture read is a member step
   through the body's receiver.
-- Each operation of a type no declaration states it for that the unit asks for, by the type and the
-  operation, with the function answering it, or none where the language gives the type no such
-  operation. A body of one is linked within its artifact, since no other unit names it.
+- Each operation of a type no declaration states it for that the unit asks for, by the type, the
+  operation and the types it is taken at, with the function answering it, or none where the language
+  gives the type no such operation. Two types MIR tells apart that are one type here have one
+  function for each such operation, and its body is the one MIR builds for the operation that asked
+  for it first, as clang builds a special function a layout names from the type its first caller
+  hands in; any of them gives the same body, since a type's bodies read only what this layer keeps
+  of it. A body of one is linked within its artifact, since no other unit names it.
 - Each class's relations as MIR stated them -- what it extends, what it introduces into dispatch and
   overrides, the interfaces it names and which behavior answers each behavior of every interface a
   value of it is also a value of -- and the contents of the constant the library reads for it, which
@@ -304,10 +308,14 @@ identity is the suspect, not the analysis.
   legalized unit, and every body MIR holds is concrete. A call of an operation of a type no
   declaration states it for is a function of the unit named on the first ask, and the body comes
   from outside this pass, which depends on neither the layer building it nor the target asking for
-  it. MIR-to-LIR introduces every fact LIR owns and that MIR does not (CFG structure, logical
-  storage topology, effect ordering, scheduling-protocol edges), and it introduces no
-  source-language interpretation -- a lowering rule that must decide what a MIR node means is
-  reading a defect in MIR, not doing LIR's job.
+  it. What a body is built for is the operation as MIR named it, its type and the types it is taken
+  at together, never types recovered one at a time from what they translate to here, as rustc's
+  collector hands on the whole instance it found; what a target asks of a value of a type names that
+  type alone, at no type argument, as rustc resolves drop glue from a type, and is built at any type
+  of MIR that translates to it. MIR-to-LIR introduces every fact LIR owns and that MIR does not (CFG
+  structure, logical storage topology, effect ordering, scheduling-protocol edges), and it
+  introduces no source-language interpretation -- a lowering rule that must decide what a MIR node
+  means is reading a defect in MIR, not doing LIR's job.
 - Produces a self-contained LIR program for the layers below, complete: every function a unit
   declares is defined and every call of one states what it takes and answers, which verifying the
   unit checks in every build since no machine type below can tell two references apart, and what a

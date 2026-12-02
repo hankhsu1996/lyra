@@ -56,20 +56,20 @@ class Expander {
               return LowPart(rebuild, applied->operands.front(), expr.type);
             },
             [&](const mir::CallsItsTypesOperation& call) {
-              return Call(rebuild, call.source, applied->operands, expr.type);
+              return Call(rebuild, call.target, applied->operands, expr.type);
             }},
         *expansion);
   }
 
  private:
-  // The call of the operation `source` over `operands`. An integral operator
+  // The call of the operation `target` over `operands`. An integral operator
   // takes every operand as an argument, so the call is entered on no object.
   auto Call(
-      BlockRebuild& rebuild, const mir::TypeOperationSource& source,
+      BlockRebuild& rebuild, const mir::TypeOperationTarget& target,
       std::span<const mir::ExprId> operands, mir::TypeId answer) const
       -> mir::Expr {
     const std::optional<mir::CallableCode> declaration =
-        mir::OperationDeclarationOf(*unit_, source);
+        mir::OperationDeclarationOf(*unit_, target);
     if (!declaration.has_value()) {
       throw InternalError(
           "mir_transform: a wide operator names an operation of a type that "
@@ -85,13 +85,7 @@ class Expander {
     return mir::Expr{
         .data =
             mir::CallExpr{
-                .callee =
-                    mir::Direct{
-                        .target =
-                            mir::TypeOperationTarget{
-                                .type = source.type,
-                                .answers = source.answers,
-                                .arguments = source.arguments}},
+                .callee = mir::Direct{.target = target},
                 .arguments = std::move(passed.arguments)},
         .type = answer};
   }

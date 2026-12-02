@@ -5,38 +5,21 @@
 #include <optional>
 #include <string>
 #include <variant>
-#include <vector>
 
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/class_id.hpp"
 #include "lyra/mir/expr.hpp"
-#include "lyra/mir/type_id.hpp"
-#include "lyra/support/value_operation.hpp"
 
 namespace lyra::mir {
 
 struct CompilationUnit;
-
-// Where a callable's code sits, as rustc's `MirSource` names the item a body
-// belongs to. Every code a unit holds is at exactly one of these: a callable of
-// the unit's table at the target a call names it by, whoever declares it, the
-// definition a foreign name's scope entries share, and a body built below MIR,
-// which the unit does not hold, named by its type and the operation.
-struct TypeOperationSource {
-  TypeId type;
-  support::ValueOperation answers;
-  std::vector<TypeId> arguments = {};
-
-  auto operator<=>(const TypeOperationSource&) const
-      -> std::strong_ordering = default;
-};
 
 // A body built for an operation of a type no declaration states it for, at
 // the type it answers it at: what a target resolving types where a call is
 // written renders apart from the unit, where the other target lowers it with
 // the unit.
 struct TypeOperationBody {
-  TypeOperationSource source;
+  TypeOperationTarget source;
   CallableCode code;
 };
 
@@ -46,8 +29,14 @@ struct ForeignScopeEntrySource {
   auto operator<=>(const ForeignScopeEntrySource&) const
       -> std::strong_ordering = default;
 };
+// Where a callable's code sits, as rustc's `MirSource` names the item a body
+// belongs to, each named as a call names it, as rustc's one `Instance` is both
+// what a call enters and what its body is built for. Every code a unit holds is
+// at exactly one of these: a callable of the unit's table, whoever declares it,
+// a body built below MIR, which the unit does not hold, and the definition a
+// foreign name's scope entries share.
 using CodeSource =
-    std::variant<CallableTarget, TypeOperationSource, ForeignScopeEntrySource>;
+    std::variant<CallableTarget, TypeOperationTarget, ForeignScopeEntrySource>;
 
 // The source by what a reader of a message knows it as: the name the source
 // gave it where it gave one, and where it sits otherwise.

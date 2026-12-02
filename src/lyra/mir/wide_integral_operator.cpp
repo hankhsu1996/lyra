@@ -31,9 +31,9 @@ using support::IntegralOp;
 // operand's, taken at the type of any other integral operand it reads. Nothing
 // where that type is no wider than a machine operates on at once, which the
 // library carries the operator out over for every width of the other.
-auto SourceOf(
+auto TargetOf(
     const CompilationUnit& unit, const Block& block, const Expr& expr,
-    const IntegralOperator& applied) -> std::optional<TypeOperationSource> {
+    const IntegralOperator& applied) -> std::optional<TypeOperationTarget> {
   const support::IntegralOperation& declared =
       support::IntegralOperationOf(applied.op);
   std::optional<TypeId> self;
@@ -68,7 +68,7 @@ auto SourceOf(
   if (!self.has_value() || !IsExpandedIntegral(unit.types, *self)) {
     return std::nullopt;
   }
-  TypeOperationSource source{.type = *self, .answers = applied.op};
+  TypeOperationTarget source{.type = *self, .answers = applied.op};
   if (at.has_value()) {
     source.arguments.push_back(*at);
   }
@@ -161,12 +161,12 @@ auto WideOperatorExpansionOf(
   if (operation.narrows_to_its_low_part && !wide(expr.type)) {
     return Truncated{};
   }
-  std::optional<TypeOperationSource> source =
-      SourceOf(unit, block, expr, applied);
-  if (!source.has_value()) {
+  std::optional<TypeOperationTarget> target =
+      TargetOf(unit, block, expr, applied);
+  if (!target.has_value()) {
     return std::nullopt;
   }
-  return CallsItsTypesOperation{.source = std::move(*source)};
+  return CallsItsTypesOperation{.target = std::move(*target)};
 }
 
 }  // namespace lyra::mir

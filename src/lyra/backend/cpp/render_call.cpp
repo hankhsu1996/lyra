@@ -361,11 +361,7 @@ void WriteDirectCallee(
             if (id == support::BuiltinFn::kAssignDesignatedRun) {
               const mir::TypeOperationTarget run =
                   mir::DesignatedRunWrite(view.Unit(), view.Block(), call);
-              const mir::TypeOperationSource written{
-                  .type = run.type,
-                  .answers = run.answers,
-                  .arguments = run.arguments};
-              if (!IsNonMemberBody(view.Unit(), written)) {
+              if (!IsNonMemberBody(view.Unit(), run)) {
                 throw InternalError(
                     "backend::cpp: a run written within a write is an "
                     "operation MIR builds no function for -- please report "
@@ -374,7 +370,7 @@ void WriteDirectCallee(
               callee.Named(
                   ReceiverPlacement::kIntoCalleeName,
                   CppValueOperationMemberName(run.answers), "<&",
-                  VerbatimName{.text = TypeFunctionName(view.Unit(), written)},
+                  VerbatimName{.text = TypeFunctionName(view.Unit(), run)},
                   ">");
               return;
             }
@@ -392,18 +388,15 @@ void WriteDirectCallee(
           // every code file that calls it; and otherwise the type's default,
           // which its class declares, `S::DeclaredDefault()`.
           [&](const mir::TypeOperationTarget& t) {
-            const mir::TypeOperationSource source{
-                .type = t.type, .answers = t.answers, .arguments = t.arguments};
-            if (IsImplItem(view.Unit(), source)) {
+            if (IsImplItem(view.Unit(), t)) {
               callee.Named(
                   ReceiverPlacement::kIntoArgumentList,
                   CppImplStruct{.unit = &view.Unit(), .type = t.type},
                   "::", CppImplItemName(t.answers));
               return;
             }
-            if (IsNonMemberBody(view.Unit(), source)) {
-              const std::string function =
-                  TypeFunctionName(view.Unit(), source);
+            if (IsNonMemberBody(view.Unit(), t)) {
+              const std::string function = TypeFunctionName(view.Unit(), t);
               callee.Named(
                   ReceiverPlacement::kIntoArgumentList,
                   VerbatimName{.text = function});

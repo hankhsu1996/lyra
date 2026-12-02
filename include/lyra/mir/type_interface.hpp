@@ -102,7 +102,7 @@ struct ElementAllocation {
 // body built for `source` is this declaration with its body; an operation its
 // type's interface does not declare has none.
 [[nodiscard]] auto OperationDeclarationOf(
-    const CompilationUnit& unit, const TypeOperationSource& source)
+    const CompilationUnit& unit, const TypeOperationTarget& source)
     -> std::optional<CallableCode>;
 
 // The receiver and the operands of a call of the operation `declared`

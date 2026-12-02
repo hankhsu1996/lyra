@@ -31,7 +31,7 @@ struct TypeOperationBodies {
 // The body built for an operation of a unit's type, rewritten as the passes
 // ask, none where no body answers it.
 using BodyBuilder = std::function<std::optional<mir::CallableCode>(
-    const mir::TypeOperationSource&)>;
+    const mir::TypeOperationTarget&)>;
 
 // What this target needs of the operations MIR builds for `unit`'s types: for
 // every container type (LRM 7.5) the unit names, the body of each item of its

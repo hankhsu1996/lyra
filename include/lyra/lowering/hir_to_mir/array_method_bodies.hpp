@@ -71,7 +71,7 @@ class ArrayMethodBodies : public OperationBodies {
   // which the kind declares after naming this as its base.
   static consteval auto ArrayMethodRows() {
     using support::BuiltinFn;
-    using Source = mir::TypeOperationSource;
+    using Source = mir::TypeOperationTarget;
     return std::array<
         typename Bodies::OperationBody, mir::kArrayMethodsOfEveryKind.size()>{
         {
@@ -273,7 +273,7 @@ class ArrayMethodBodies : public OperationBodies {
   // The closure an operation taken at a closure type is handed, its second
   // parameter, or none where it is taken at none.
   auto KeyClosureOf(
-      const mir::TypeOperationSource& source,
+      const mir::TypeOperationTarget& source,
       const std::vector<mir::LocalId>& p) -> std::optional<KeyClosure> {
     if (source.arguments.empty()) {
       return std::nullopt;
@@ -380,7 +380,7 @@ class ArrayMethodBodies : public OperationBodies {
   // LRM 7.12.3: the keys folded by `op`, the first seeding the fold, at the
   // type the method answers; an array with no entries answers that type's
   // default, which LRM 7.12.3 leaves unstated.
-  auto Reduction(const mir::TypeOperationSource& source, hir::BinaryOp op)
+  auto Reduction(const mir::TypeOperationTarget& source, hir::BinaryOp op)
       -> mir::CallableCode {
     return Defined(
         Declaration(source), [&](mir::CallableCode& code, mir::Builder block,
@@ -430,7 +430,7 @@ class ArrayMethodBodies : public OperationBodies {
   // last, a walk from that end that stops at the first it meets, as Rust's
   // `position` and `rposition` do. An unknown key selects nothing.
   auto Locator(
-      const mir::TypeOperationSource& source, LocatedEntries located,
+      const mir::TypeOperationTarget& source, LocatedEntries located,
       CollectedPart collected) -> mir::CallableCode {
     return Defined(
         Declaration(source), [&](mir::CallableCode& code, mir::Builder block,
@@ -477,7 +477,7 @@ class ArrayMethodBodies : public OperationBodies {
   // `comparison` -- `<` for `min`, `>` for `max` -- the first of several, read
   // at its index once the walk is done, and empty for an array with no
   // entries. A key holding x or z compares unknown, which reads as not first.
-  auto Extreme(const mir::TypeOperationSource& source, hir::BinaryOp comparison)
+  auto Extreme(const mir::TypeOperationTarget& source, hir::BinaryOp comparison)
       -> mir::CallableCode {
     return Defined(
         Declaration(source), [&](mir::CallableCode& code, mir::Builder block,
@@ -536,7 +536,7 @@ class ArrayMethodBodies : public OperationBodies {
   // entry of each distinct key, in the order first seen. Keys are one value
   // where their bits are, unknown bits included (LRM 11.4.5 `===`), and the
   // search of the keys seen stops at the first equal one.
-  auto Unique(const mir::TypeOperationSource& source, CollectedPart collected)
+  auto Unique(const mir::TypeOperationTarget& source, CollectedPart collected)
       -> mir::CallableCode {
     return Defined(
         Declaration(source), [&](mir::CallableCode& code, mir::Builder block,

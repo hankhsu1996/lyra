@@ -44,7 +44,7 @@ auto BuildDefaultBody(const mir::CompilationUnit& unit, mir::TypeId type)
 }  // namespace
 
 auto MakeTypeOperationBody(
-    const mir::CompilationUnit& unit, const mir::TypeOperationSource& source)
+    const mir::CompilationUnit& unit, const mir::TypeOperationTarget& source)
     -> std::optional<mir::CallableCode> {
   const mir::TypeId type = source.type;
   const std::optional<mir::TypeOperationKind> kind =
