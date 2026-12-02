@@ -37,7 +37,7 @@ struct IntegralOperator {
 // its type answers it with.
 struct Truncated {};
 struct CallsItsTypesOperation {
-  TypeOperationSource source;
+  TypeOperationTarget target;
 };
 using WideOperatorExpansion = std::variant<Truncated, CallsItsTypesOperation>;
 

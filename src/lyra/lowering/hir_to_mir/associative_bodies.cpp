@@ -92,7 +92,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
 
   // Every operation an associative array of this type answers with a body,
   // each its type's interface declares.
-  auto Build(const mir::TypeOperationSource& source) -> mir::CallableCode {
+  auto Build(const mir::TypeOperationTarget& source) -> mir::CallableCode {
     return std::visit(
         Overloaded{
             [&](support::ValueStep step) -> mir::CallableCode {
@@ -184,7 +184,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
   struct OperationBody {
     support::BuiltinFn name;
     mir::CallableCode (*build)(
-        AssociativeBodies& bodies, const mir::TypeOperationSource& source);
+        AssociativeBodies& bodies, const mir::TypeOperationTarget& source);
   };
 
  private:
@@ -477,7 +477,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
 
   // LRM 7.12.5 `map`: an associative array of the same index type holding
   // each entry's key at the entry's index, an entry made at each.
-  auto Mapped(const mir::TypeOperationSource& source) -> mir::CallableCode {
+  auto Mapped(const mir::TypeOperationTarget& source) -> mir::CallableCode {
     return Defined(
         Declaration(source), [&](mir::CallableCode& code, mir::Builder block,
                                  const std::vector<mir::LocalId>& p) {
@@ -1550,45 +1550,45 @@ struct AssociativeOperationBodies {
   static constexpr auto kOwnMethodBodies = std::to_array<OperationBody>({
       {.name = support::BuiltinFn::kSize,
        .build = [](AssociativeBodies& b,
-                   const mir::TypeOperationSource&) { return b.Size(); }},
+                   const mir::TypeOperationTarget&) { return b.Size(); }},
       {.name = support::BuiltinFn::kExists,
        .build = [](AssociativeBodies& b,
-                   const mir::TypeOperationSource&) { return b.Exists(); }},
+                   const mir::TypeOperationTarget&) { return b.Exists(); }},
       {.name = support::BuiltinFn::kAssocElement,
        .build =
-           [](AssociativeBodies& b, const mir::TypeOperationSource&) {
+           [](AssociativeBodies& b, const mir::TypeOperationTarget&) {
              return b.ElementRead();
            }},
       {.name = support::BuiltinFn::kAssocElementMut,
        .build =
-           [](AssociativeBodies& b, const mir::TypeOperationSource&) {
+           [](AssociativeBodies& b, const mir::TypeOperationTarget&) {
              return b.ElementWrite();
            }},
       {.name = support::BuiltinFn::kDelete,
        .build = [](AssociativeBodies& b,
-                   const mir::TypeOperationSource&) { return b.Delete(); }},
+                   const mir::TypeOperationTarget&) { return b.Delete(); }},
       {.name = support::BuiltinFn::kAssocDeleteIndex,
        .build =
-           [](AssociativeBodies& b, const mir::TypeOperationSource&) {
+           [](AssociativeBodies& b, const mir::TypeOperationTarget&) {
              return b.DeleteIndex();
            }},
       {.name = support::BuiltinFn::kAssocFirst,
        .build =
-           [](AssociativeBodies& b, const mir::TypeOperationSource&) {
+           [](AssociativeBodies& b, const mir::TypeOperationTarget&) {
              return b.Edge(
                  support::BuiltinFn::kAssocFirst,
                  support::BuiltinFn::kAssociativeArrayFirst);
            }},
       {.name = support::BuiltinFn::kAssocLast,
        .build =
-           [](AssociativeBodies& b, const mir::TypeOperationSource&) {
+           [](AssociativeBodies& b, const mir::TypeOperationTarget&) {
              return b.Edge(
                  support::BuiltinFn::kAssocLast,
                  support::BuiltinFn::kAssociativeArrayLast);
            }},
       {.name = support::BuiltinFn::kAssocNext,
        .build =
-           [](AssociativeBodies& b, const mir::TypeOperationSource&) {
+           [](AssociativeBodies& b, const mir::TypeOperationTarget&) {
              return b.Neighbour(
                  support::BuiltinFn::kAssocNext,
                  support::BuiltinFn::kAssociativeArrayAfter,
@@ -1596,7 +1596,7 @@ struct AssociativeOperationBodies {
            }},
       {.name = support::BuiltinFn::kAssocPrev,
        .build =
-           [](AssociativeBodies& b, const mir::TypeOperationSource&) {
+           [](AssociativeBodies& b, const mir::TypeOperationTarget&) {
              return b.Neighbour(
                  support::BuiltinFn::kAssocPrev,
                  support::BuiltinFn::kAssociativeArrayBefore,
@@ -1604,12 +1604,12 @@ struct AssociativeOperationBodies {
            }},
       {.name = support::BuiltinFn::kAssocStatedDefault,
        .build =
-           [](AssociativeBodies& b, const mir::TypeOperationSource&) {
+           [](AssociativeBodies& b, const mir::TypeOperationTarget&) {
              return b.StatedDefault();
            }},
       {.name = support::BuiltinFn::kAssocSetStatedDefault,
        .build =
-           [](AssociativeBodies& b, const mir::TypeOperationSource&) {
+           [](AssociativeBodies& b, const mir::TypeOperationTarget&) {
              return b.SetStatedDefault();
            }},
   });
@@ -1618,10 +1618,10 @@ struct AssociativeOperationBodies {
   static constexpr auto kLanguageTraitBodies = std::to_array<OperationBody>({
       {.name = support::BuiltinFn::kLoadWords,
        .build = [](AssociativeBodies& b,
-                   const mir::TypeOperationSource&) { return b.LoadWords(); }},
+                   const mir::TypeOperationTarget&) { return b.LoadWords(); }},
       {.name = support::BuiltinFn::kStoreWords,
        .build = [](AssociativeBodies& b,
-                   const mir::TypeOperationSource&) { return b.StoreWords(); }},
+                   const mir::TypeOperationTarget&) { return b.StoreWords(); }},
   });
 
   static constexpr auto kOperationBodies = Concatenated(
@@ -1649,7 +1649,7 @@ auto AssociativeBodies::OperationBodyOf(support::BuiltinFn name) const
 }  // namespace
 
 auto BuildAssociativeOperationBody(
-    const mir::CompilationUnit& unit, const mir::TypeOperationSource& source)
+    const mir::CompilationUnit& unit, const mir::TypeOperationTarget& source)
     -> mir::CallableCode {
   const mir::Type& type = unit.types.Get(source.type);
   const std::optional<mir::TypeId> element = type.ContainerElementType();

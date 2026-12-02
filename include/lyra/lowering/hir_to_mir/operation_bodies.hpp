@@ -189,7 +189,7 @@ class OperationBodies {
       support::ValueOperation answers,
       std::optional<mir::TypeId> argument = std::nullopt) const
       -> mir::CallableCode {
-    mir::TypeOperationSource source{.type = whole_, .answers = answers};
+    mir::TypeOperationTarget source{.type = whole_, .answers = answers};
     if (argument.has_value()) {
       source.arguments.push_back(*argument);
     }
@@ -197,7 +197,7 @@ class OperationBodies {
   }
   // The declaration MIR states for `source`, which every operation a body is
   // built for has.
-  [[nodiscard]] auto Declaration(const mir::TypeOperationSource& source) const
+  [[nodiscard]] auto Declaration(const mir::TypeOperationTarget& source) const
       -> mir::CallableCode {
     std::optional<mir::CallableCode> declared =
         mir::OperationDeclarationOf(Unit(), source);

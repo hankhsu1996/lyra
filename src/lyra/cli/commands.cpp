@@ -222,7 +222,7 @@ auto WriteCppSources(
   driver::CppProjectSink sources(
       dir, ctx.args->formatting,
       [&](const mir::CompilationUnit& unit) -> backend::cpp::BodyBuilder {
-        return [&ctx, &unit](const mir::TypeOperationSource& source) {
+        return [&ctx, &unit](const mir::TypeOperationTarget& source) {
           return compiler::BuiltTypeOperationBody(
               unit, source, ctx.args->mir_passes, ctx.elaborated->diag_sources);
         };

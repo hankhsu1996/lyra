@@ -1330,7 +1330,7 @@ auto Declares(const TypeInterface& interface, support::ValueOperation answers)
 }
 
 auto OperationDeclarationOf(
-    const CompilationUnit& unit, const TypeOperationSource& source)
+    const CompilationUnit& unit, const TypeOperationTarget& source)
     -> std::optional<CallableCode> {
   const std::optional<TypeInterface> interface =
       TypeInterfaceOf(unit, source.type);

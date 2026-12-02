@@ -49,7 +49,7 @@ struct RecordMethodBody {
 // The body of the operation `source` names of a tuple, each component's in
 // turn, which the tuple's interface declares.
 [[nodiscard]] auto BuildTupleOperationBody(
-    const mir::CompilationUnit& unit, const mir::TypeOperationSource& source)
+    const mir::CompilationUnit& unit, const mir::TypeOperationTarget& source)
     -> mir::CallableCode;
 
 // `value`'s positions as one integral value of `positions_type`, and the value

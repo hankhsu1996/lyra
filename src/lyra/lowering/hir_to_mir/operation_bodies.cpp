@@ -23,7 +23,7 @@ auto OwnOperationCall(
     std::optional<mir::ExprId> receiver, std::vector<mir::ExprId> operands,
     mir::TypeId result) -> mir::ExprId {
   const std::optional<mir::CallableCode> declared = mir::OperationDeclarationOf(
-      unit, mir::TypeOperationSource{.type = type, .answers = answers});
+      unit, mir::TypeOperationTarget{.type = type, .answers = answers});
   if (!declared.has_value()) {
     throw InternalError(
         "hir_to_mir: a call names an operation of a type that declares none "

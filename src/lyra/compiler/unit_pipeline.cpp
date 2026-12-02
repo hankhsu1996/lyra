@@ -66,7 +66,7 @@ auto LowerUnitToSemantic(
 }
 
 auto BuiltTypeOperationBody(
-    const mir::CompilationUnit& unit, const mir::TypeOperationSource& source,
+    const mir::CompilationUnit& unit, const mir::TypeOperationTarget& source,
     const mir_transform::PassOptions& passes,
     const diag::SourceManager& sources) -> std::optional<mir::CallableCode> {
   std::optional<mir::CallableCode> built =
@@ -89,7 +89,7 @@ auto LowerUnitToExecutable(
     return std::unexpected(std::move(lowered.error()));
   }
   lowering::mir_to_lir::UnitLowerer& lowerer = *lowered;
-  const auto transformed_body = [&](const mir::TypeOperationSource& source)
+  const auto transformed_body = [&](const mir::TypeOperationTarget& source)
       -> std::optional<mir::CallableCode> {
     return BuiltTypeOperationBody(unit, source, passes, sources);
   };
@@ -114,8 +114,8 @@ auto LowerUnitToExecutable(
     }
     auto stated = [&] {
       const profiling::TimeTraceScope building(
-          "state type operations", [&] { return unit.body_name; });
-      return lowerer.StateTypeOperations(transformed_body);
+          "lower pending operations", [&] { return unit.body_name; });
+      return lowerer.LowerPendingOperations(transformed_body);
     }();
     if (!stated) {
       return std::unexpected(std::move(stated.error()));

@@ -205,9 +205,7 @@ void UnitLowerer::StateTypeSteps() {
           std::holds_alternative<lir::GlueStep>(
               lir::StepOf(out_, type, step))) {
         out_.type_steps.emplace(
-            std::pair{type, step},
-            TypeOperationFunction(
-                lir::TypeOperation{.type = type, .answers = step}));
+            std::pair{type, step}, TypeOperationFunction(type, step));
         continue;
       }
       const lir::FunctionId function =

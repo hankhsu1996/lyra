@@ -103,7 +103,7 @@ class IntegralBodies : public OperationBodies {
             }) {
   }
 
-  auto Build(const mir::TypeOperationSource& source) -> mir::CallableCode {
+  auto Build(const mir::TypeOperationTarget& source) -> mir::CallableCode {
     const auto op = std::get<IntegralOp>(source.answers);
     switch (op) {
       case IntegralOp::kBitwiseAnd:
@@ -1321,7 +1321,7 @@ class IntegralBodies : public OperationBodies {
 
   // LRM 11.4.10 `<<`: each plane moved toward the most significant end, the
   // vacated positions 0; an amount at or past the width moves every bit out.
-  auto ShiftLeft(const mir::TypeOperationSource& source) -> mir::CallableCode {
+  auto ShiftLeft(const mir::TypeOperationTarget& source) -> mir::CallableCode {
     const mir::TypeId amount_type = source.arguments.front();
     return Defined(
         Declaration(source), [&](mir::CallableCode& code, mir::Builder block,
@@ -1413,7 +1413,7 @@ class IntegralBodies : public OperationBodies {
   // LRM 11.4.10 `>>` and `>>>`: each plane moved toward the least significant
   // end, the vacated positions filled with 0, or, for `>>>` of a signed value,
   // each plane's own top position, so an x at the top extends down.
-  auto ShiftRight(const mir::TypeOperationSource& source, bool arithmetic)
+  auto ShiftRight(const mir::TypeOperationTarget& source, bool arithmetic)
       -> mir::CallableCode {
     const mir::TypeId amount_type = source.arguments.front();
     return Defined(
@@ -1476,7 +1476,7 @@ class IntegralBodies : public OperationBodies {
 
   // LRM 11.4.12.1: the operand's bits repeated to fill this type, the first
   // copy at the least significant end.
-  auto Replicate(const mir::TypeOperationSource& source) -> mir::CallableCode {
+  auto Replicate(const mir::TypeOperationTarget& source) -> mir::CallableCode {
     const mir::TypeId from = source.arguments.front();
     return Defined(
         Declaration(source), [&](mir::CallableCode& code, mir::Builder block,
@@ -2333,7 +2333,7 @@ class IntegralBodies : public OperationBodies {
   // even or odd, x for 0 and 0 for any other (Table 11-4); and any other
   // exponent multiplies the base that many times, by squaring, each product
   // this type's own.
-  auto Power(const mir::TypeOperationSource& source) -> mir::CallableCode {
+  auto Power(const mir::TypeOperationTarget& source) -> mir::CallableCode {
     const mir::TypeId exponent_type = source.arguments.front();
     return Defined(
         Declaration(source), [&](mir::CallableCode& code, mir::Builder block,
@@ -2569,7 +2569,7 @@ class IntegralBodies : public OperationBodies {
 
   // LRM 20.9 `$countbits`: how many positions hold one of the scalars the
   // control bits name, a scalar several of them name counting once.
-  auto CountBits(const mir::TypeOperationSource& source) -> mir::CallableCode {
+  auto CountBits(const mir::TypeOperationTarget& source) -> mir::CallableCode {
     const mir::TypeId control_type = source.arguments.front();
     return Defined(
         Declaration(source), [&](mir::CallableCode& code, mir::Builder block,
@@ -2983,7 +2983,7 @@ class IntegralBodies : public OperationBodies {
   // types have, and the bits this one has above the source's are 0, or the
   // source's sign where the source is signed -- an x or z sign filling with
   // itself; carried into a type holding no x or z, an x or z bit is 0.
-  auto Convert(const mir::TypeOperationSource& source) -> mir::CallableCode {
+  auto Convert(const mir::TypeOperationTarget& source) -> mir::CallableCode {
     const mir::TypeId from = source.arguments.front();
     return Defined(
         Declaration(source), [&](mir::CallableCode& code, mir::Builder block,
@@ -3188,7 +3188,7 @@ class IntegralBodies : public OperationBodies {
 }  // namespace
 
 auto BuildIntegralOperationBody(
-    const mir::CompilationUnit& unit, const mir::TypeOperationSource& source)
+    const mir::CompilationUnit& unit, const mir::TypeOperationTarget& source)
     -> mir::CallableCode {
   return IntegralBodies(unit, source.type).Build(source);
 }

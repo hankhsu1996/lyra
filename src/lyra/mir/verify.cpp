@@ -930,11 +930,8 @@ enum class CallOf : std::uint8_t { kTheOperation, kItsRunOnADesignation };
 void VerifyCallOfDeclaredOperation(
     const CompilationUnit& unit, const Block& block, const CallExpr& call,
     const TypeOperationTarget& target, CallOf call_of, const auto& describe) {
-  const std::optional<CallableCode> declared = OperationDeclarationOf(
-      unit, TypeOperationSource{
-                .type = target.type,
-                .answers = target.answers,
-                .arguments = target.arguments});
+  const std::optional<CallableCode> declared =
+      OperationDeclarationOf(unit, target);
   if (!declared.has_value()) {
     return;
   }
@@ -3394,7 +3391,7 @@ auto CallCanUnwind(
     if (const auto* operation =
             std::get_if<TypeOperationTarget>(&direct->target)) {
       if (const std::optional<CallableCode> declared = OperationDeclarationOf(
-              unit, TypeOperationSource{
+              unit, TypeOperationTarget{
                         .type = operation->type,
                         .answers = operation->answers,
                         .arguments = operation->arguments})) {
@@ -3406,7 +3403,7 @@ auto CallCanUnwind(
           ConstructedByTheTypesDefault(unit.types, call, type)) {
     return OperationDeclarationOf(
                unit,
-               TypeOperationSource{
+               TypeOperationTarget{
                    .type = operation->type, .answers = operation->answers})
         .value()
         .can_unwind;

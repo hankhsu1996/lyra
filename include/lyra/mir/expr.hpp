@@ -201,13 +201,14 @@ struct ExternalBringUpTarget {
 // of, the array a run of its elements is read as -- so each instantiation is a
 // body of its own, as rustc's `Instance` is a definition at its generic
 // arguments. MIR holds no body for it: each unit using one has it built once
-// something below MIR finds the use.
+// something below MIR finds the use, from this and nothing else.
 struct TypeOperationTarget {
   TypeId type;
   support::ValueOperation answers;
   std::vector<TypeId> arguments = {};
 
-  auto operator==(const TypeOperationTarget&) const -> bool = default;
+  auto operator<=>(const TypeOperationTarget&) const
+      -> std::strong_ordering = default;
 };
 
 // Identity of a class field at an access site: the class that declares the

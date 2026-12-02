@@ -38,6 +38,7 @@
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_declaration_ref.hpp"
+#include "lyra/mir/type_interface.hpp"
 #include "lyra/mir/verify.hpp"
 #include "lyra/support/library_callback.hpp"
 #include "lyra/support/library_decl.hpp"
@@ -293,31 +294,25 @@ auto UnitLowerer::Populate() -> diag::Result<void> {
   return {};
 }
 
-auto UnitLowerer::SourceOf(const lir::TypeOperation& operation) const
-    -> mir::TypeOperationSource {
-  const auto stated_of = [&](lir::TypeId type) {
-    const auto stated = mir_type_of_.find(type);
-    if (stated == mir_type_of_.end()) {
-      throw InternalError(
-          std::format(
-              "mir_to_lir: the operation \"{}\" is asked at a type no type of "
-              "the unit's model translates to -- please report this as a bug",
-              support::ValueOperationName(operation.answers)));
-    }
-    return stated->second;
-  };
-  mir::TypeOperationSource source{
-      .type = stated_of(operation.type), .answers = operation.answers};
-  for (const lir::TypeId argument : operation.arguments) {
-    source.arguments.push_back(stated_of(argument));
+auto UnitLowerer::ResolveTarget(
+    lir::TypeId type, support::ValueOperation answers) const
+    -> mir::TypeOperationTarget {
+  const auto stated = mir_type_of_.find(type);
+  if (stated == mir_type_of_.end()) {
+    throw InternalError(
+        std::format(
+            "mir_to_lir: the operation \"{}\" is asked at a type no type of "
+            "the unit's model translates to -- please report this as a bug",
+            support::ValueOperationName(answers)));
   }
-  return source;
+  return mir::TypeOperationTarget{.type = stated->second, .answers = answers};
 }
 
 auto UnitLowerer::DeclareTypeOperationFunction(
-    const lir::TypeOperation& operation) -> lir::FunctionId {
+    const lir::TypeOperation& operation, const mir::TypeOperationTarget& target)
+    -> lir::FunctionId {
   const std::optional<mir::CallableCode> declared =
-      mir::OperationDeclarationOf(*mir_, SourceOf(operation));
+      mir::OperationDeclarationOf(*mir_, target);
   const lir::FunctionId function = out_.functions.Declare(
       declared.has_value() ? AttributesOf(*declared)
                            : lir::FunctionAttributes{});
@@ -325,19 +320,33 @@ auto UnitLowerer::DeclareTypeOperationFunction(
   return function;
 }
 
-void UnitLowerer::MarkOperationUsed(const lir::TypeOperation& operation) {
+void UnitLowerer::AddPending(
+    const lir::TypeOperation& operation,
+    const mir::TypeOperationTarget& target) {
   if (!visited_.insert(operation).second) {
     return;
   }
   pending_.push_back(
-      PendingOperation{.operation = operation, .source = SourceOf(operation)});
+      PendingOperation{.operation = operation, .target = target});
 }
 
-auto UnitLowerer::StateTypeOperations(const OperationBodyProvider& bodies)
+void UnitLowerer::MarkOperationUsed(const lir::TypeOperation& operation) {
+  if (!operation.arguments.empty()) {
+    throw InternalError(
+        std::format(
+            "mir_to_lir: the operation \"{}\" is found used below MIR at a "
+            "type argument, which only a call MIR states can name -- please "
+            "report this as a bug",
+            support::ValueOperationName(operation.answers)));
+  }
+  AddPending(operation, ResolveTarget(operation.type, operation.answers));
+}
+
+auto UnitLowerer::LowerPendingOperations(const OperationBodyProvider& bodies)
     -> diag::Result<bool> {
   std::vector<PendingOperation> pending = std::exchange(pending_, {});
-  for (const auto& [operation, source] : pending) {
-    std::optional<mir::CallableCode> body = bodies(source);
+  for (const auto& [operation, target] : pending) {
+    std::optional<mir::CallableCode> body = bodies(target);
     const auto called = out_.type_operations.find(operation);
     if (!body.has_value()) {
       if (called != out_.type_operations.end()) {
@@ -349,7 +358,7 @@ auto UnitLowerer::StateTypeOperations(const OperationBodyProvider& bodies)
     const lir::FunctionId function =
         called != out_.type_operations.end()
             ? *called->second
-            : DeclareTypeOperationFunction(operation);
+            : DeclareTypeOperationFunction(operation, target);
     std::vector<lir::SymbolPart> arguments;
     arguments.reserve(operation.arguments.size());
     for (const lir::TypeId argument : operation.arguments) {
@@ -364,7 +373,7 @@ auto UnitLowerer::StateTypeOperations(const OperationBodyProvider& bodies)
     if (!fn) {
       return std::unexpected(std::move(fn.error()));
     }
-    fn->linkage = mir::LinkageOf(*mir_, source);
+    fn->linkage = mir::LinkageOf(*mir_, target);
     out_.functions.Define(function, *std::move(fn));
   }
   return !pending.empty();
@@ -998,10 +1007,18 @@ auto UnitLowerer::TypeOperationFunction(const mir::TypeOperationTarget& target)
   for (const mir::TypeId argument : target.arguments) {
     operation.arguments.push_back(TranslateType(argument));
   }
-  return TypeOperationFunction(std::move(operation));
+  return GetOrDeclareFunction(operation, target);
 }
 
-auto UnitLowerer::TypeOperationFunction(lir::TypeOperation operation)
+auto UnitLowerer::TypeOperationFunction(
+    lir::TypeId type, support::ValueOperation answers) -> lir::FunctionId {
+  return GetOrDeclareFunction(
+      lir::TypeOperation{.type = type, .answers = answers},
+      ResolveTarget(type, answers));
+}
+
+auto UnitLowerer::GetOrDeclareFunction(
+    const lir::TypeOperation& operation, const mir::TypeOperationTarget& target)
     -> lir::FunctionId {
   const auto found = out_.type_operations.find(operation);
   if (found != out_.type_operations.end()) {
@@ -1010,8 +1027,9 @@ auto UnitLowerer::TypeOperationFunction(lir::TypeOperation operation)
     }
     return *found->second;
   }
-  const lir::FunctionId function = DeclareTypeOperationFunction(operation);
-  MarkOperationUsed(operation);
+  const lir::FunctionId function =
+      DeclareTypeOperationFunction(operation, target);
+  AddPending(operation, target);
   return function;
 }
 

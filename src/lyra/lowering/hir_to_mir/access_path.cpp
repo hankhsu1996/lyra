@@ -400,7 +400,7 @@ auto ReferenceStepAnswer(
   const support::BuiltinFn answers =
       mir::EntryOver(unit, step.call.entry, owner);
   if (!mir::OperationDeclarationOf(
-           unit, mir::TypeOperationSource{.type = owner, .answers = answers})
+           unit, mir::TypeOperationTarget{.type = owner, .answers = answers})
            .has_value()) {
     return ReferenceStepCall(unit, block, std::move(step), receiver, type);
   }

@@ -74,7 +74,7 @@ auto LinkageOf(const CompilationUnit& unit, const CodeSource& at)
   return std::visit(
       Overloaded{
           [&](const CallableTarget& s) { return of_callable(s.callable); },
-          [](const TypeOperationSource&) {
+          [](const TypeOperationTarget&) {
             return support::Linkage::kInternal;
           },
           [](const ForeignScopeEntrySource&) {

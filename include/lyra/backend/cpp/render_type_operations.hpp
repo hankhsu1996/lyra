@@ -33,16 +33,16 @@ namespace lyra::backend::cpp {
 // container's core, a fixed-size array's or a tuple's, a passage of an array
 // of any kind between its type and the form of it with no queue bounded.
 [[nodiscard]] auto IsImplItem(
-    const mir::CompilationUnit& unit, const mir::TypeOperationSource& source)
+    const mir::CompilationUnit& unit, const mir::TypeOperationTarget& source)
     -> bool;
 [[nodiscard]] auto IsNonMemberBody(
-    const mir::CompilationUnit& unit, const mir::TypeOperationSource& source)
+    const mir::CompilationUnit& unit, const mir::TypeOperationTarget& source)
     -> bool;
 
 // The free function answering `source`, named by its type's name, the
 // operation, and the types it is instantiated at.
 [[nodiscard]] auto TypeFunctionName(
-    const mir::CompilationUnit& unit, const mir::TypeOperationSource& source)
+    const mir::CompilationUnit& unit, const mir::TypeOperationTarget& source)
     -> std::string;
 
 // One file the operations of a type are written in: where, and its text.
