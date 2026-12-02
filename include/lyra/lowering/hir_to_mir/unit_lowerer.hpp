@@ -283,6 +283,12 @@ class UnitLowerer {
   // processes, instances, subroutines) composes the unit's top class.
   auto RunObjectRoot() -> diag::Result<mir::CompilationUnit>;
 
+  // Lowers a unit of a design element no instance is of, which a virtual
+  // interface's type names (LRM 25.9): the classes it publishes of its scopes
+  // and of what they declare, and no class realizing a scope, since nothing
+  // builds one.
+  auto RunUninstantiated() -> diag::Result<mir::CompilationUnit>;
+
   // Lowers the synthetic design-root unit: a module whose root class is the
   // one nothing else constructs, so it alone carries the design's way in, and
   // whose constructor installs the namespaces' storage and whose Initialize

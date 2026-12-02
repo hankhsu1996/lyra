@@ -697,7 +697,7 @@ auto LowerHierarchicalValue(
     case Referent::kViewDefinedName:
       return LowerRoutedViewName(unit_lowerer, frame, hve, span);
     // A constant the specialization of the unit holding it fixes folds to its
-    // value, which this unit's identity holds through where the name lands. One
+    // value, which the body reading it holds through where the name lands. One
     // whose value differs between the objects built from its scope is held by
     // each of them, and is reached there as a variable is.
     case Referent::kParameterConstant: {

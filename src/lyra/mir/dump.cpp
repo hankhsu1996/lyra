@@ -127,6 +127,9 @@ class MirDumper {
     // resolves against the wrong pool and answers anyway.
     Line(std::format("CompilationUnit \"{}\"", unit.name));
     Indent();
+    if (std::holds_alternative<UninstantiatedScope>(unit.content)) {
+      Line("Uninstantiated: no instance is of it");
+    }
     Line("Types:");
     Indent();
     for (const TypeId id : unit.types.Ids()) {

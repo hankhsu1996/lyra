@@ -9,8 +9,8 @@
 // publishes names three kinds of other instance, and each is written by what
 // tells two such references apart:
 //
-// - one it holds, by what that one publishes in turn, so units are found
-//   bottom-up;
+// - one it holds, by what that one publishes in turn and where each instance
+//   that names stands, so units are found bottom-up;
 // - one outside it that its text reaches -- an ancestor declaring a type it is
 //   handed, an interface it is bound to, a scope a name lands in -- by where it
 //   stands among those, so that two lowerings reaching different instances of
@@ -66,9 +66,14 @@ class UnitNames final : public InstanceNames {
       std::map<
           std::pair<const slang::ast::InstanceBodySymbol*, support::DefPath>,
           std::uint64_t>
-          block_class_of)
+          block_class_of,
+      std::unordered_map<
+          const slang::ast::InstanceBodySymbol*,
+          const slang::ast::InstanceBodySymbol*>
+          serving_body_of)
       : unit_of_(std::move(unit_of)),
-        block_class_of_(std::move(block_class_of)) {
+        block_class_of_(std::move(block_class_of)),
+        serving_body_of_(std::move(serving_body_of)) {
   }
 
   [[nodiscard]] auto NameOf(const slang::ast::InstanceSymbol& inst) const
@@ -79,6 +84,10 @@ class UnitNames final : public InstanceNames {
       const -> support::GenerateBlockStep override;
 
  private:
+  // The body whose lowering serves `body`.
+  [[nodiscard]] auto ServingBodyOf(const slang::ast::InstanceBodySymbol& body)
+      const -> const slang::ast::InstanceBodySymbol&;
+
   // The unit of each lowering, by the body it is lowered from.
   std::unordered_map<const slang::ast::InstanceBodySymbol*, std::string>
       unit_of_;
@@ -88,6 +97,13 @@ class UnitNames final : public InstanceNames {
       std::pair<const slang::ast::InstanceBodySymbol*, support::DefPath>,
       std::uint64_t>
       block_class_of_;
+  // The body of the instance of the design serving each body that stands for
+  // a virtual interface's type, or inside one, where the design holds an
+  // instance of the type; such a body is lowered by none.
+  std::unordered_map<
+      const slang::ast::InstanceBodySymbol*,
+      const slang::ast::InstanceBodySymbol*>
+      serving_body_of_;
 };
 
 // The units of the lowerings `lowered` holds -- the instance each is lowered

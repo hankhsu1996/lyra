@@ -87,12 +87,13 @@ class Scope : public GcObject {
   // so a thrown constructor leaves nothing half-attached.
   static auto Attach(OwnedObject<Scope> child) -> Scope*;
 
-  // Where a hierarchical name leaving this instance starts: the nearest scope
-  // above this one whose class is `cls` or extends it, or past the topmost of
-  // them a top-level instance of it (LRM 23.6, 23.8). The front end resolved
-  // the name to a declaration of that class, so one stands there in every
-  // instance that resolution covered.
-  [[nodiscard]] auto EnclosingScope(const abi::ObjectDefinition* cls) -> Scope*;
+  // Where a hierarchical name leaving this instance starts: of the scopes above
+  // this one whose class is `cls` or extends it, the one past the first
+  // `passed`, or past the topmost of them a top-level instance of it (LRM 23.6,
+  // 23.8). The front end resolved the name to a declaration of that class, so
+  // one stands there in every instance that resolution covered.
+  [[nodiscard]] auto EnclosingScope(
+      const abi::ObjectDefinition* cls, std::int64_t passed) -> Scope*;
 
   // This instance's own source of seeds for the static processes and static
   // initializers declared within it (LRM 18.14.1). Meaningful on a module,

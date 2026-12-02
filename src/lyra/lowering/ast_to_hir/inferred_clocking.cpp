@@ -60,7 +60,17 @@ auto ExpansionDeclaringBeside(
 
 auto ClockingEventsOf(const slang::ast::ClockingBlockSymbol& block)
     -> std::vector<const slang::ast::SignalEventControl*> {
-  const slang::ast::TimingControl& event = block.getEvent();
+  // An event the front end could not bind is still the event the source wrote,
+  // around an operand or a qualifier that resolves to nothing: in what stands
+  // for a virtual interface's type, a name outside the interface lands nowhere
+  // (LRM 25.9).
+  const auto written = [](const slang::ast::TimingControl* control)
+      -> const slang::ast::TimingControl* {
+    const auto* unbound = control->as_if<slang::ast::InvalidTimingControl>();
+    if (unbound == nullptr || unbound->child == nullptr) return control;
+    return unbound->child;
+  };
+  const slang::ast::TimingControl& event = *written(&block.getEvent());
   if (event.kind == slang::ast::TimingControlKind::SignalEvent) {
     return {&event.as<slang::ast::SignalEventControl>()};
   }
@@ -70,8 +80,9 @@ auto ClockingEventsOf(const slang::ast::ClockingBlockSymbol& block)
         "(LRM 14.3)");
   }
   std::vector<const slang::ast::SignalEventControl*> events;
-  for (const slang::ast::TimingControl* entry :
+  for (const slang::ast::TimingControl* listed :
        event.as<slang::ast::EventListControl>().events) {
+    const slang::ast::TimingControl* entry = written(listed);
     if (entry->kind != slang::ast::TimingControlKind::SignalEvent) {
       throw InternalError(
           "ClockingEventsOf: an entry of a clocking event's list is an event "

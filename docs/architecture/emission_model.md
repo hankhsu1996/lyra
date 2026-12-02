@@ -105,9 +105,9 @@ different.
    or member via a typed access expression, steps into a generate block through the construct's
    published entry viewed as the block's published class, and calls a published subroutine through
    the object. No step carries a string and none is an SDK lookup by name; the one SDK call a route
-   may make is the anchor of an upward name, which asks for the nearest enclosing scope of a class
-   and downcasts statically to it. The bound endpoint is one access point however many steps the
-   route contained.
+   may make is the anchor of an upward name, which asks for the enclosing scope of a class the
+   search reached and downcasts statically to it. The bound endpoint is one access point however
+   many steps the route contained.
 
 6. **A scope is two classes: the published part and the realization extending it.** The published
    part holds the published members first, in the order the publication states, and one dispatched
@@ -380,10 +380,10 @@ offsets and table positions from the same publication. Neither reaches past the 
 which is what invariant 8 states.
 
 **Cross-unit upward reference.** `always_comb x = Top.g;`. The referrer does not instantiate `Top`.
-The front end's search lands on `Top`'s class; the route's anchor asks the runtime for the nearest
-enclosing scope of that class and downcasts statically to it, and `g` is a member of `Top`'s
-published class. The referrer's artifact carries no knowledge of Top's body; the route arrives as
-ordinary MIR primitives in the emitted resolve code, not as type payload --
+The front end's search lands on `Top`'s class; the route's anchor asks the runtime for the enclosing
+scope of that class the search reached and downcasts statically to it, and `g` is a member of
+`Top`'s published class. The referrer's artifact carries no knowledge of Top's body; the route
+arrives as ordinary MIR primitives in the emitted resolve code, not as type payload --
 [`backend_contract.md`](backend_contract.md) keeps render mechanical.
 
 **A route through generate blocks.** `top.gen[2].child.x` from outside `top`: `top -> gen[2]` reads

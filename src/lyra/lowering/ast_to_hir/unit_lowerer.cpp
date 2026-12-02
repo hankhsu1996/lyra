@@ -52,6 +52,7 @@
 #include "lyra/hir/unit_signature.hpp"
 #include "lyra/hir/unit_signatures.hpp"
 #include "lyra/hir/verify.hpp"
+#include "lyra/lowering/ast_to_hir/canonical_body.hpp"
 #include "lyra/lowering/ast_to_hir/clocking_block.hpp"
 #include "lyra/lowering/ast_to_hir/fixed_name.hpp"
 #include "lyra/lowering/ast_to_hir/generate_construct.hpp"
@@ -61,6 +62,7 @@
 #include "lyra/lowering/ast_to_hir/std_classes.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
+#include "lyra/lowering/ast_to_hir/time_resolution.hpp"
 #include "lyra/lowering/ast_to_hir/unit_definition.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
@@ -133,17 +135,18 @@ auto UnitLowerer::Owns(const slang::ast::Symbol& decl) const -> bool {
 auto UnitLowerer::Declare() -> diag::Result<void> {
   const profiling::TimeTraceScope span(
       "declare unit", [&] { return unit_.name; });
+  const auto in_unit = diag::FailureContext::InUnit(unit_.name);
   return DeclareOwn();
 }
 
 auto UnitLowerer::DescribeForGrouping() -> diag::Result<void> {
   const profiling::TimeTraceScope span(
       "describe lowering", [&] { return lowering_; });
+  const auto in_lowering = diag::FailureContext::InLowering(lowering_);
   return DeclareOwn();
 }
 
 auto UnitLowerer::DeclareOwn() -> diag::Result<void> {
-  const auto in_unit = diag::FailureContext::InUnit(unit_.name);
   {
     const profiling::TimeTraceScope step("declare structural identities");
     DeclareStructuralIdentities(*scope_, hir::UnitScopeClassPath());
@@ -228,17 +231,26 @@ auto UnitLowerer::LowerBodies(
     return std::unexpected(std::move(declared.error()));
   }
   RecordPublishedScopeClasses();
-  auto own = LowerOwnScope();
-  if (!own) return std::unexpected(std::move(own.error()));
-  unit_.root_scope = std::move(own->scope);
-  RequireEveryClassBodyLowered();
+  hir::ScopeConstruction construction;
+  if (BuildsObjects()) {
+    auto own = LowerOwnScope();
+    if (!own) return std::unexpected(std::move(own.error()));
+    unit_.root_scope = std::move(own->scope);
+    construction = std::move(own->construction);
+    RequireEveryClassBodyLowered();
+  } else {
+    // What the unit states of its definition still carries the time unit its
+    // scope declares (LRM 3.14), with or without an object.
+    unit_.builds_objects = false;
+    StateTimeResolution(*scope_, unit_.root_scope);
+  }
   if (auto covergroups = ReadSignaturesOfNamedCovergroups(); !covergroups) {
     return std::unexpected(std::move(covergroups.error()));
   }
   ResolveCoverageLibrary();
   ReadPendingDeclarations();
   ReadTypeDefinitions();
-  hir::Verify(unit_, own->construction);
+  hir::Verify(unit_, construction);
   InternedBody interned = implementations.Intern(unit_);
   unit_.body_name = std::move(interned.name);
   // The record leaves with the lowering, so a read after this point would be
@@ -246,10 +258,16 @@ auto UnitLowerer::LowerBodies(
   signatures_.reset();
   return hir::Lowering{
       .name = std::move(lowering_),
-      .construction = std::move(own->construction),
+      .construction = std::move(construction),
       .body = std::move(unit_),
       .reads = std::move(reads_),
       .compiles_its_body = interned.compiles_its_body};
+}
+
+auto UnitLowerer::BuildsObjects() const -> bool {
+  const auto* body = home_->as_if<slang::ast::InstanceBodySymbol>();
+  return body == nullptr ||
+         VirtualInterfaceStandInOf(InstantiationOf(*body)) == nullptr;
 }
 
 auto UnitLowerer::LowerOwnScope() -> diag::Result<BuiltScope> {
@@ -728,7 +746,7 @@ void UnitLowerer::DeclareClockingEvaluators(
     ScopePublicationRecord& published) {
   if (block.name.empty()) return;
   const auto evaluator = [&](const slang::ast::Expression& expression,
-                             std::string name) {
+                             EvaluatorAnswer answer, std::string name) {
     const hir::StructuralSubroutineId id =
         decls.structural_subroutines.Declare();
     MapEvaluator(expression, id);
@@ -738,6 +756,7 @@ void UnitLowerer::DeclareClockingEvaluators(
         ScopePublicationRecord::ClockingExpression{
             .block = &block,
             .expression = &expression,
+            .answer = answer,
             .name = std::move(name),
             .id = id});
     return position;
@@ -747,12 +766,13 @@ void UnitLowerer::DeclareClockingEvaluators(
       ClockingEventsOf(block);
   for (std::size_t at = 0; at < events.size(); ++at) {
     const slang::ast::SignalEventControl& event = *events[at];
-    const hir::PublishedCallableId operand =
-        evaluator(event.expr, ClockingEventName(block.name, at));
+    const hir::PublishedCallableId operand = evaluator(
+        event.expr, EvaluatorAnswer::kValue, ClockingEventName(block.name, at));
     std::optional<hir::PublishedCallableId> condition;
     if (event.iffCondition != nullptr) {
-      condition =
-          evaluator(*event.iffCondition, ClockingConditionName(block.name, at));
+      condition = evaluator(
+          *event.iffCondition, EvaluatorAnswer::kCondition,
+          ClockingConditionName(block.name, at));
     }
     clocking.events.push_back(
         ScopePublicationRecord::ClockingEntry{
@@ -1270,6 +1290,21 @@ auto UnitLowerer::PublicationOf(const slang::ast::Scope& scope) const
         "records what every scope it reaches publishes");
   }
   return it->second;
+}
+
+auto UnitLowerer::ClockingExpressionsOf(
+    const slang::ast::ClockingBlockSymbol& block) const
+    -> std::vector<const ScopePublicationRecord::ClockingExpression*> {
+  std::vector<const ScopePublicationRecord::ClockingExpression*> of_block;
+  for (const ScopePublicationRecord::Callable& callable :
+       PublicationOf(*block.getParentScope()).callables) {
+    const auto* clocking =
+        std::get_if<ScopePublicationRecord::ClockingExpression>(&callable);
+    if (clocking != nullptr && clocking->block == &block) {
+      of_block.push_back(clocking);
+    }
+  }
+  return of_block;
 }
 
 auto ScopePublicationRecord::MemberOf(const slang::ast::Symbol& declared) const

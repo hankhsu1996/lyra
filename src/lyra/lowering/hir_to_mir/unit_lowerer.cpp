@@ -1099,6 +1099,16 @@ auto UnitLowerer::RunObjectRoot() -> diag::Result<mir::CompilationUnit> {
   return std::move(unit_);
 }
 
+auto UnitLowerer::RunUninstantiated() -> diag::Result<mir::CompilationUnit> {
+  if (auto declared = PublishUnitDeclarations(); !declared) {
+    return std::unexpected(std::move(declared.error()));
+  }
+  StructuralScopeLowerer::DefinePublishedClasses(*this);
+  unit_.content = mir::UninstantiatedScope{};
+  StateObjectDefinitions(unit_);
+  return std::move(unit_);
+}
+
 auto UnitLowerer::DefinitionConstant() const -> mir::ConstantId {
   return DefinitionRecordConstant(unit_, *hir_);
 }

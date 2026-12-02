@@ -731,10 +731,10 @@ auto UnitLowerer::StartOf(
   }
 
   // Upward the name stands in the scope it landed in, an instance or a
-  // generate block the reader stands in or a top-level instance; the unit is
-  // told apart by the class of that scope, so every instance of the unit
-  // starts at a scope of that class and the walk down is the one the name
-  // writes. A name that never leaves the instance starts at the reader.
+  // generate block the reader stands in or a top-level instance; the route
+  // starts at a scope of that scope's class, as far out among those as the
+  // search went, and the walk down is the one the name writes. A name that
+  // never leaves the instance starts at the reader.
   // One whose declaration and the head of its path stand in no other instance
   // never leaves it, and any other is looked up in the environment.
   const slang::ast::Scope* found_in = ScopeOfStep(found);
@@ -1550,16 +1550,42 @@ auto UnitLowerer::PublishedClassOf(const slang::ast::Scope& scope)
     -> hir::ScopeClassId {
   // The one the unit of the instance holding `scope` published the scope as,
   // which this unit names the way that unit does -- this unit itself included.
-  return ScopeClassOf(
-      Names().NameOf(InstanceHolding(scope)),
-      DefPathOf(scope.asSymbol(), Names()));
+  const hir::ScopeClassKey key = PublishedClassKeyOf(scope);
+  return ScopeClassOf(key.unit_name, key.class_path);
+}
+
+auto UnitLowerer::PublishedClassKeyOf(const slang::ast::Scope& scope) const
+    -> hir::ScopeClassKey {
+  return hir::ScopeClassKey{
+      .unit_name = Names().NameOf(InstanceHolding(scope)),
+      .class_path = DefPathOf(scope.asSymbol(), Names())};
 }
 
 auto UnitLowerer::StartInEnclosing(const slang::ast::Scope& scope)
     -> RouteStart {
+  const hir::ScopeClassKey landed = PublishedClassKeyOf(scope);
+  // The scopes of that class the search passed on its way out of the instance
+  // this lowering is of. The front end shares no body a name leaves with any
+  // other instance, so where the search went is this instance's alone.
+  hir::ScopesPassed passed;
+  for (const slang::ast::Scope* level =
+           InstantiationOf(home_->as<slang::ast::InstanceBodySymbol>())
+               .getHierarchicalParent();
+       level != nullptr && level != &scope;
+       level = level->asSymbol().getHierarchicalParent()) {
+    const slang::ast::SymbolKind kind = level->asSymbol().kind;
+    if (kind != slang::ast::SymbolKind::InstanceBody &&
+        kind != slang::ast::SymbolKind::GenerateBlock) {
+      continue;
+    }
+    if (PublishedClassKeyOf(*level) == landed) ++passed.value;
+  }
   return RouteStart{
       .below = &scope,
-      .base = hir::EnclosingScopeBase{.scope_class = PublishedClassOf(scope)},
+      .base =
+          hir::EnclosingScopeBase{
+              .scope_class = ScopeClassOf(landed.unit_name, landed.class_path),
+              .passed = passed},
       .leading = std::nullopt};
 }
 

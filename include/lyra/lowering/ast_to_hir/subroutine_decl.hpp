@@ -13,6 +13,7 @@
 #include "lyra/hir/foreign_import.hpp"
 #include "lyra/hir/subroutine.hpp"
 #include "lyra/hir/type_id.hpp"
+#include "lyra/lowering/ast_to_hir/evaluator_answer.hpp"
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 
@@ -198,16 +199,17 @@ auto DefaultExpressionOf(const slang::ast::FormalArgumentSymbol& formal)
     -> const slang::ast::Expression&;
 
 // The function evaluating the expression `expr` that `holder` holds, in the
-// scope or class that wrote it, for a caller that asks for the value: the
+// scope or class that wrote it, for a caller that asks for `answer`: the
 // expression names declarations of that scope, which would mean nothing where
 // the caller stands, so what crosses is the call and the expression is lowered
-// where it was written. It is one return of the expression as `result_type`,
+// where it was written. It is one return of that answer as `result_type`,
 // standing as the actual of a formal of `result_direction`, and takes
 // `parameters`, each as `EvaluatorParamDirectionOf` says.
 auto LowerEvaluatorDecl(
     UnitLowerer& unit_lowerer, const slang::ast::Symbol& holder,
     std::string name, const slang::ast::Expression& expr,
-    hir::TypeId result_type, hir::ParamDirection result_direction,
+    EvaluatorAnswer answer, hir::TypeId result_type,
+    hir::ParamDirection result_direction,
     std::span<const slang::ast::FormalArgumentSymbol* const> parameters,
     WalkFrame frame) -> diag::Result<hir::SubroutineDecl>;
 

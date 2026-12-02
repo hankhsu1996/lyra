@@ -27,6 +27,8 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
+#include "lyra/hir/conversion.hpp"
+#include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_builders.hpp"
 #include "lyra/hir/foreign_import.hpp"
 #include "lyra/hir/primary.hpp"
@@ -735,7 +737,8 @@ auto DefaultExpressionOf(const slang::ast::FormalArgumentSymbol& formal)
 auto LowerEvaluatorDecl(
     UnitLowerer& unit_lowerer, const slang::ast::Symbol& holder,
     std::string name, const slang::ast::Expression& expr,
-    hir::TypeId result_type, hir::ParamDirection result_direction,
+    EvaluatorAnswer answer, hir::TypeId result_type,
+    hir::ParamDirection result_direction,
     std::span<const slang::ast::FormalArgumentSymbol* const> parameters,
     WalkFrame frame) -> diag::Result<hir::SubroutineDecl> {
   const auto span = frontend::PointSpanOf(holder.location);
@@ -788,10 +791,25 @@ auto LowerEvaluatorDecl(
   // reads that scope's own storage.
   hir::Reads reads =
       ReadsOfEvaluator(lowerer, body_frame, evaluated, result_direction);
+  hir::ExprId returned = body.exprs.Add(*std::move(value));
+  switch (answer) {
+    case EvaluatorAnswer::kValue:
+      break;
+    case EvaluatorAnswer::kCondition:
+      returned = body.exprs.Add(
+          hir::Expr{
+              .type = result_type,
+              .data =
+                  hir::ConversionExpr{
+                      .kind = hir::ConversionKind::kCondition,
+                      .operand = returned},
+              .span = span});
+      break;
+  }
   const hir::StmtId root_stmt = body.stmts.Add(
       hir::Stmt{
           .label = std::nullopt,
-          .data = hir::ReturnStmt{.value = body.exprs.Add(*std::move(value))},
+          .data = hir::ReturnStmt{.value = returned},
           .span = span});
   body.root_scope = frame.SealScope(std::move(root));
   return hir::SubroutineDecl{

@@ -285,16 +285,18 @@ instances whose code is the same, so reading them would make equal code compare 
    unit, and a name that no longer tells two units apart is a defect in the naming, not a second
    definition of the unit.
 10. **What is published is compared with every reference to another instance written by what it
-    reaches.** An instance the lowering holds is written by what that one publishes, so units are
-    found bottom-up; an instance outside it that its environment reaches is written by its place
-    among those its environment reaches, so two lowerings reaching different instances of one class
-    read alike, and the class of each such instance is added to the name once it is known, since an
-    ancestor's class depends on this one's; any other instance is written by its unit. A generate
-    block's class is found the same way inside its unit, a path inside the block written from the
-    block and one reaching a block around it by how far out that block stands, so blocks of a loop
-    that declare alike are one class whatever their index. A unit is of one definition, so two cells
-    of one name in two libraries (LRM 33.2.1) are two whatever they publish, and two different
-    writings reaching one digest are reported, never taken for one unit.
+    reaches.** An instance the lowering holds is written by what that one publishes and where each
+    instance that names stands, so units are found bottom-up, and where a name in its code lands is
+    no part of it, since no referrer compiles against code; an instance outside it that its
+    environment reaches is written by its place among those its environment reaches, so two
+    lowerings reaching different instances of one class read alike, and the class of each such
+    instance is added to the name once it is known, since an ancestor's class depends on this one's;
+    any other instance is written by its unit. A generate block's class is found the same way inside
+    its unit, a path inside the block written from the block and one reaching a block around it by
+    how far out that block stands, so blocks of a loop that declare alike are one class whatever
+    their index. A unit is of one definition, so two cells of one name in two libraries (LRM 33.2.1)
+    are two whatever they publish, and two different writings reaching one digest are reported,
+    never taken for one unit.
 11. **A definition, a value and a type are spelled by what is stable about each, and a name is
     folded from that spelling once.** A definition is its cell as a person writes one -- `cell` in
     the default library, `library.cell` in any other -- and a design element declared inside another

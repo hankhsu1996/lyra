@@ -21,8 +21,9 @@ namespace lyra::diag {
 // at the innermost one, the rest only being wider views of the same spot. Work
 // on what was lowered from no source says no place, which leaves the failure
 // standing where the work around it does. A name is what the source cannot
-// show: which unit, since one module may be compiled as several, or which
-// function, since what was lowered from no source has no place to stand at.
+// show: which unit, since one module may be compiled as several, which lowering
+// of a design element, before the units are found, or which function, since
+// what was lowered from no source has no place to stand at.
 // Every name is kept and the report carries them on its one line.
 //
 // One of these lives on the stack for as long as the work it names. When an
@@ -36,9 +37,11 @@ class FailureContext {
   ~FailureContext();
 
   // Work on something named, which the name outlives. A unit is named as it is
-  // compiled; a function is one of the lowered program, which the compiler may
-  // have named.
+  // compiled; a lowering is named by the instance it is lowered for, which is
+  // all there is to name it by until units are found; a function is one of the
+  // lowered program, which the compiler may have named.
   static auto InUnit(std::string_view name) -> FailureContext;
+  static auto InLowering(std::string_view name) -> FailureContext;
   static auto InFunction(std::string_view name) -> FailureContext;
 
   FailureContext(const FailureContext&) = delete;

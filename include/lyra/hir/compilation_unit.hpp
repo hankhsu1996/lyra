@@ -72,6 +72,13 @@ struct CompilationUnit {
   // declared with.
   TypespecPool typespecs;
   BuiltinHirTypes builtins;
+  // Whether anything builds an object of the unit's scope from this body. A
+  // lowering standing for a virtual interface's type that no instance of the
+  // unit has builds none: a value of the type is never anything but null, so
+  // the unit is its declarations, which code reaching through such a value
+  // compiles against, and no code, which would need an instance for a name in
+  // it to land on (LRM 25.9, 23.8).
+  bool builds_objects = true;
   StructuralScope root_scope;
   // Every namespace this unit names, the unit itself where it is one.
   NamespaceRegistry namespaces;

@@ -1120,6 +1120,8 @@ class HirDumper {
         return "bitstream-cast";
       case ConversionKind::kConstCast:
         return "const-cast";
+      case ConversionKind::kCondition:
+        return "condition";
     }
     throw InternalError("HirDumper::FormatConversionKind: unknown kind");
   }
@@ -2002,6 +2004,7 @@ class HirDumper {
 
     Line("Root:");
     Indent();
+    if (!u.builds_objects) Line("Uninstantiated: no instance is of it");
     DumpScope(u.root_scope);
     if (u.namespace_definition.has_value()) {
       DumpNamespaceDefinition(*u.namespace_definition);
@@ -2497,7 +2500,8 @@ class HirDumper {
             },
             [](const EnclosingScopeBase& b) {
               return std::format(
-                  "enclosing ScopeClass[{}]", b.scope_class.value);
+                  "enclosing ScopeClass[{}] past {}", b.scope_class.value,
+                  b.passed.value);
             }},
         base);
     for (const PathStep& step : steps) {

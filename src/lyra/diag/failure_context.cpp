@@ -86,6 +86,10 @@ auto FailureContext::InUnit(std::string_view name) -> FailureContext {
   return {"in unit", name};
 }
 
+auto FailureContext::InLowering(std::string_view name) -> FailureContext {
+  return {"in lowering", name};
+}
+
 auto FailureContext::InFunction(std::string_view name) -> FailureContext {
   return {"in function", name};
 }

@@ -173,11 +173,18 @@ struct BroughtUpNamespace {
   std::optional<ScopeDeclarations> scope_declarations;
 };
 
+// A unit of a design element that no instance is of, which a virtual
+// interface's type still names (LRM 25.9). Nothing builds an object of it, so
+// it contributes the classes it publishes of its scopes, which code reaching
+// through a value of the type compiles against, and nothing that runs.
+struct UninstantiatedScope {};
+
 // What a unit contributes to the program it links into. A hierarchy's storage
 // comes up with the instances that hold it and a namespace has no instances, so
-// a unit is one or the other, and neither can be asked of a unit that is not
-// it.
-using UnitContent = std::variant<RootedTree, BroughtUpNamespace>;
+// a unit is one or the other, or a hierarchy with no instance at all, and none
+// can be asked of a unit that is not it.
+using UnitContent =
+    std::variant<RootedTree, BroughtUpNamespace, UninstantiatedScope>;
 
 // Named TypeIds the lowering and rendering reuse. Most are language or runtime
 // atomic types (the literal `int` type, the 1-bit selector type, the `void`
@@ -793,11 +800,8 @@ struct CompilationUnit {
   }
 };
 
-// The tree this unit's instances are, or the namespace it brings up --
-// whichever it is, and nothing where it is the other. Neither can be answered
-// for a unit that is not it, so asking for the one a reader can use is also how
-// it learns which kind it has; a reader that wants only the kind asks and drops
-// the answer.
+// The tree this unit's instances are, or the namespace it brings up, and
+// nothing for a unit of another kind, of which neither can be asked.
 [[nodiscard]] inline auto RootedTreeOf(const CompilationUnit& unit)
     -> const RootedTree* {
   return std::get_if<RootedTree>(&unit.content);
@@ -870,11 +874,19 @@ struct CompilationUnit {
 // That is every class another unit can name of a unit compiled to several
 // bodies, a design element: what it published of its scopes -- an instance's
 // class, a generate block's -- and each class and covergroup it declares, whose
-// operations enter the code of the body the object's instance is. A namespace
-// unit is compiled to one body, so nothing of it is stated by another.
+// operations enter the code of the body the object's instance is. A design
+// element no instance is of states the same classes, in the one body a lowering
+// of it builds. A namespace unit is compiled to one body, so nothing of it is
+// stated by another.
 [[nodiscard]] inline auto IsStatedByEveryBody(
     const CompilationUnit& unit, ClassId id) -> bool {
-  return IsPublished(unit, id) && RootedTreeOf(unit) != nullptr;
+  return IsPublished(unit, id) &&
+         std::visit(
+             Overloaded{
+                 [](const RootedTree&) { return true; },
+                 [](const UninstantiatedScope&) { return true; },
+                 [](const BroughtUpNamespace&) { return false; }},
+             unit.content);
 }
 
 // The class some unit declares that `cls` extends, where it extends one -- the

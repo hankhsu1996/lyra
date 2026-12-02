@@ -3983,9 +3983,10 @@ void lyra_rt_insert_bits(
       start, bits, bits_width, bits_are_four_state);
 }
 
-auto lyra_rt_enclosing_scope(void* self, const void* definition) -> void* {
+auto lyra_rt_enclosing_scope(
+    void* self, const void* definition, std::int64_t passed) -> void* {
   return static_cast<Scope*>(self)->EnclosingScope(
-      static_cast<const ObjectDefinition*>(definition));
+      static_cast<const ObjectDefinition*>(definition), passed);
 }
 
 void lyra_rt_loop_blocks_add(void* blocks, std::int64_t index, void* block) {

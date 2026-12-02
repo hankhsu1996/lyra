@@ -146,15 +146,19 @@ both accessing the target's value and observing its changes.
    member and a behavior to a body. For a virtual behavior that is the virtual call on the object
    the reference holds, so which override finally runs is still the object's own answer at the
    moment of the call, and no route binds it.
-10. An upward name (LRM 23.8) is anchored at the nearest enclosing scope of the class the front
-    end's search landed on -- an instance or a generate block, since the search passes through both
-    -- or, past the topmost, a top-level instance of it, reached by one runtime query and a static
-    downcast to that class. Which class the search lands on is part of what tells a referrer's unit
-    apart (LRM 23.8 resolves an upward name per instance, so two instances of one definition may
-    land on different declarations of different types), and a route never carries a type that
-    differs between the instances sharing its code. A construction of a class another instance
-    declares, and a call of that class's own method, are handed that instance by such a route,
-    starting where the name the class's type came through landed.
+10. An upward name (LRM 23.8) is anchored at an enclosing scope of the class the front end's search
+    landed on -- an instance or a generate block, since the search passes through both -- past as
+    many scopes of that class as the search passed on its way there, or, past the topmost, a
+    top-level instance of it, reached by one runtime query and a static downcast to that class. The
+    search passes a scope of the class it lands in where a design element holds an instance of
+    itself under a generate (LRM 27), since what it looks for is an instance's name and not its
+    class. LRM 23.8 resolves an upward name per instance, so two instances of one definition may
+    land on different declarations of different types: which class the search lands on is part of
+    what tells a referrer's code apart, and a route never carries a type that differs between the
+    instances sharing that code. It tells the referrer's unit apart only through what the unit
+    publishes, since the route is the code's and no referrer compiles against it. A construction of
+    a class another instance declares, and a call of that class's own method, are handed that
+    instance by such a route, starting where the name the class's type came through landed.
 11. Each use of a name is a reference of its own. A value read, written or waited on ends at data; a
     call or a construction made on another object ends at that object, and the subroutine is a name
     on what the object's unit published, so no endpoint ends at a callable; a `disable` ends at a
@@ -240,9 +244,13 @@ Each shape below fails a requirement this doc or [`north_star.md`](north_star.md
   rather than through the class both compile against. It fails invariant 2 wherever a target
   language lays the two out differently, which is a failure confined to the shapes where agreement
   does not hold.
-- A referrer's unit told apart by where an instance sits -- the length or path of an upward name's
-  climb. It fails [`north_star.md`](north_star.md) invariant 2: it splits units that compile to the
-  same code, when the class the climb lands on is what changes the code.
+- A referrer's code told apart by where an instance sits -- the length or path of an upward name's
+  climb. It fails [`north_star.md`](north_star.md) invariant 2: it splits bodies that compile to the
+  same code, when what changes the code is the class the climb lands on and how many scopes of that
+  class it passes.
+- A referrer's unit told apart by where an upward name in its code lands. It fails invariant 8: the
+  instances of one interface under one set of parameters publish alike and are one type (LRM 25.9),
+  and a split puts some of them outside the unit a virtual interface of that type compiles against.
 - A route keyed or resolved by a design-global coordinate, ordinal, or instance id. It fails
   [`north_star.md`](north_star.md) invariant 5: every unit would depend on the numbering.
 - A reference whose failure to bind is silently swallowed at run time. It fails invariant 4: a
@@ -307,10 +315,11 @@ Nothing about a route is decided by how many units it crosses, by how deep it go
 that named the target; every step is the same kind of typed step.
 
 **An upward name.** `always_comb y = Top.g;` inside a module instantiated somewhere below `Top`. The
-front end's search lands on `Top`'s class; the route's anchor is the nearest enclosing scope of that
-class, found by one runtime query and a static downcast, and `g` is a member of `Top`'s published
-class. Another instance of the same module whose search landed on a different class is a different
-unit, so neither carries a type the other would need.
+front end's search lands on `Top`'s class; the route's anchor is the enclosing scope of that class
+the search reached, found by one runtime query and a static downcast, and `g` is a member of `Top`'s
+published class. Another instance of the same module whose search landed on a different class has
+code of its own, so neither carries a type the other would need; the two are still one unit, since
+what each publishes is alike.
 
 **A route that continues past an object reference.** `holder.h.tag`, where `h` is a class-typed
 variable of another unit and the class is declared inside that unit's design element. The step

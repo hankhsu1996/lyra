@@ -377,6 +377,7 @@ auto IsConstCast(hir::ConversionKind kind) -> bool {
     case hir::ConversionKind::kStreamingConcat:
     case hir::ConversionKind::kExplicit:
     case hir::ConversionKind::kBitstreamCast:
+    case hir::ConversionKind::kCondition:
       return false;
   }
   throw InternalError("IsConstCast: unknown hir::ConversionKind");

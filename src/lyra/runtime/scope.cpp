@@ -1,5 +1,6 @@
 #include "lyra/runtime/scope.hpp"
 
+#include <cstdint>
 #include <format>
 #include <memory>
 #include <ranges>
@@ -95,9 +96,14 @@ void Scope::CreateProcesses() {
   Enter(&abi::ScopeInfo::create_processes);
 }
 
-auto Scope::EnclosingScope(const abi::ObjectDefinition* cls) -> Scope* {
+auto Scope::EnclosingScope(
+    const abi::ObjectDefinition* cls, std::int64_t passed) -> Scope* {
+  std::int64_t to_pass = passed;
   for (Scope* level = parent_; level != nullptr; level = level->parent_) {
-    if (IsOfClass(level->definition, cls)) return level;
+    if (IsOfClass(level->definition, cls)) {
+      if (to_pass == 0) return level;
+      --to_pass;
+    }
     if (level->parent_ != nullptr) continue;
     for (const auto& top : level->attached_children_) {
       if (IsOfClass(top->definition, cls)) return top.get();

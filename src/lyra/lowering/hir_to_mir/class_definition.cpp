@@ -8,6 +8,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -1229,6 +1230,16 @@ class ConstructionTables {
         known != uniform_entries_.end()) {
       return known->second;
     }
+    // A body whose block holds an object of that same body -- a design element
+    // instantiating itself under a generate (LRM 27.2) -- asks this of the
+    // place again while working out the entries built there. No one entry is
+    // held at such a place: an entry names the table its block is made with,
+    // which holds the table of that object, which lists this place's entry
+    // again, and no table can hold itself. So the question asked again is
+    // answered with none, which is never wrong: the table asking then lists
+    // the entry of each place it built a block at, and holds none at a place
+    // it built none at, which it never reads.
+    if (!answering_.insert(at).second) return std::nullopt;
     std::optional<Entry> held;
     if (const auto built = built_at_.find(at); built != built_at_.end()) {
       std::vector<Entry> entries;
@@ -1241,6 +1252,7 @@ class ConstructionTables {
         held = entries.front();
       }
     }
+    answering_.erase(at);
     uniform_entries_.emplace(at, held);
     return held;
   }
@@ -1393,6 +1405,8 @@ class ConstructionTables {
   // The one entry each place, or each generate, holds wherever a block was
   // built at it, once worked out.
   std::map<GeneratePlace, std::optional<Entry>> uniform_entries_;
+  // The places whose one entry is being worked out.
+  std::set<GeneratePlace> answering_;
 };
 
 // What the definition of one class states that its lineage decides, read

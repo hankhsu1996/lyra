@@ -3,9 +3,11 @@
 #include <cstdint>
 #include <optional>
 
+#include <slang/ast/Scope.h>
 #include <slang/numeric/Time.h>
 
 #include "lyra/base/time.hpp"
+#include "lyra/hir/structural_scope.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -38,6 +40,13 @@ auto ResolveTimeResolution(std::optional<slang::TimeScale> ts)
   return TimeResolution{
       .unit_power = TimeScaleValueToPower(ts->base),
       .precision_power = TimeScaleValueToPower(ts->precision)};
+}
+
+void StateTimeResolution(
+    const slang::ast::Scope& declared_in, hir::StructuralScope& scope) {
+  const std::optional<slang::TimeScale> time_scale = declared_in.getTimeScale();
+  scope.time_resolution = ResolveTimeResolution(time_scale);
+  scope.time_resolution_stated = time_scale.has_value();
 }
 
 }  // namespace lyra::lowering::ast_to_hir

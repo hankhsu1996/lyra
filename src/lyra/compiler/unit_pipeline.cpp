@@ -18,11 +18,9 @@
 #include "lyra/mir/code_source.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/counts.hpp"
-#include "lyra/mir/type_id.hpp"
 #include "lyra/mir_transform/transform.hpp"
 #include "lyra/profiling/time_trace.hpp"
 #include "lyra/statistics/statistics.hpp"
-#include "lyra/support/value_operation.hpp"
 
 namespace lyra::compiler {
 
@@ -54,8 +52,11 @@ auto LowerUnitToSemantic(
       "lower to MIR", [&] { return unit.body_name; });
   lowering::hir_to_mir::UnitLowerer lowerer(
       unit, combinational_updates, sources);
-  auto semantic = hir::RootsAnObject(unit.definition) ? lowerer.RunObjectRoot()
-                                                      : lowerer.RunNamespace();
+  auto semantic = [&] {
+    if (!hir::RootsAnObject(unit.definition)) return lowerer.RunNamespace();
+    if (!unit.builds_objects) return lowerer.RunUninstantiated();
+    return lowerer.RunObjectRoot();
+  }();
   if (!semantic) {
     return semantic;
   }
