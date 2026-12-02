@@ -409,20 +409,34 @@ auto BuildReportHandedOn(
       frame.evaluation_context);
 }
 
-auto ClosureFrameReportingTo(
+auto ClosureFrameWithin(
     UnitLowerer& unit_lowerer, const WalkFrame& outer, ClosureBuilder& closure,
-    std::optional<mir::LocalId> report) -> WalkFrame {
+    const EvaluationContext& context) -> WalkFrame {
   const WalkFrame& inner = closure.Frame();
-  if (!report.has_value()) {
-    return inner;
-  }
-  const mir::TypeId pointer = unit_lowerer.Unit().builtins.read_report_ptr;
-  const mir::ExprId held = SnapshotValueIntoClosure(
-      unit_lowerer, outer, closure,
-      outer.Builder().ReadLocal(*report, pointer));
-  const mir::LocalId own = inner.bindings->DeclareAnonymous(pointer);
-  closure.Body().AppendStmt(mir::LocalDeclStmt{.target = own, .init = held});
-  return inner.WithEvaluationContext(ReportingEvaluation{.report = own});
+  const auto captured = [&](mir::LocalId report) {
+    const mir::TypeId pointer = unit_lowerer.Unit().builtins.read_report_ptr;
+    const mir::ExprId held = SnapshotValueIntoClosure(
+        unit_lowerer, outer, closure,
+        outer.Builder().ReadLocal(report, pointer));
+    const mir::LocalId own = inner.bindings->DeclareAnonymous(pointer);
+    closure.Body().AppendStmt(mir::LocalDeclStmt{.target = own, .init = held});
+    return own;
+  };
+  return std::visit(
+      Overloaded{
+          [&](PotentiallyEvaluated) -> WalkFrame { return inner; },
+          [&](const ReportingEvaluation& reporting) -> WalkFrame {
+            return inner.WithEvaluationContext(
+                ReportingEvaluation{.report = captured(reporting.report)});
+          },
+          [&](ConstantEvaluated) -> WalkFrame {
+            return inner.WithEvaluationContext(ConstantEvaluated{});
+          },
+          [&](const ImmediateFunctionContext& immediate) -> WalkFrame {
+            return inner.WithEvaluationContext(
+                ImmediateFunctionContext{.report = captured(immediate.report)});
+          }},
+      context);
 }
 
 auto ReportedObject(

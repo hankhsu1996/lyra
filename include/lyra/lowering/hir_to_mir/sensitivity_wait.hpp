@@ -90,14 +90,15 @@ template <typename Lowerer>
 [[nodiscard]] auto BuildReportHandedOn(
     const mir::CompilationUnit& unit, const WalkFrame& frame) -> mir::ExprId;
 
-// The frame `closure`'s body is lowered in, where the closure runs within an
-// evaluation that states what it reaches in the report the local `report` of
-// the body `outer` is writing holds, and so states what it reaches there too:
-// the closure captures the pointer, and its body reports through its own copy.
-// With no report, the closure's own frame.
-[[nodiscard]] auto ClosureFrameReportingTo(
+// The frame `closure`'s body is lowered in, where the closure runs within the
+// evaluation `context` of the body `outer` is writing -- a wait's evaluation,
+// or the one a call taking a `with` clause is part of -- so each call it makes
+// hands on the report that evaluation hands on. Where that report is a local
+// of `outer`'s body, the closure captures the pointer and hands on its own
+// copy.
+[[nodiscard]] auto ClosureFrameWithin(
     UnitLowerer& unit_lowerer, const WalkFrame& outer, ClosureBuilder& closure,
-    std::optional<mir::LocalId> report) -> WalkFrame;
+    const EvaluationContext& context) -> WalkFrame;
 
 // States each of `cells` as read in the report `report` holds a pointer to,
 // appending to the block `frame` is writing.

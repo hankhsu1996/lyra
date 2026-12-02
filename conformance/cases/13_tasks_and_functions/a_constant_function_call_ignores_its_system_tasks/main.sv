@@ -3,7 +3,8 @@
 // call within it is ignored (LRM 13.4.3): a task writing into a variable, as
 // `$sformat` and the task form of `$cast` do (LRM 21.3.3, 6.24.2), leaves the
 // variable as it was, and `$assertoff` turns off no assertion (LRM 20.11). So
-// does every constant function call the function makes in turn. Each function
+// does every constant function call the function makes in turn, one within a
+// `with` clause of an array method included (LRM 7.12). Each function
 // here answers its argument where its task was ignored, and its negation where
 // the task wrote.
 //
@@ -89,6 +90,11 @@ module Leaf #(
     return Kept(x) + P::Kept(x) + StaticKept(x);
   endfunction
 
+  function automatic int Summed(int x);
+    int a[2] = '{x, x};
+    return a.sum() with (Kept(item));
+  endfunction
+
   function automatic int Quiet(int x);
     $assertoff;
     return x;
@@ -99,6 +105,7 @@ module Leaf #(
   localparam int Unit = UnitKept(W);
   localparam int Generic = P::Scaled#(5)::Kept(W);
   localparam int Silent = Quiet(W);
+  localparam int Clause = Summed(W);
 
   // What the instance itself computed for each, which a name from outside
   // reaching a parameter would not show.
@@ -109,6 +116,7 @@ module Leaf #(
   int unit_kept = Unit;
   int generic = Generic;
   int silent = Silent;
+  int clause = Clause;
   int built = 0;
 
   if (Kept(W) == W) begin : if_kept
@@ -179,6 +187,8 @@ module Top;
       $fatal(1, "a parameterized class's static method gave %0d, expected 3", given.generic);
     if (given.silent !== 3)
       $fatal(1, "a function calling $assertoff gave %0d, expected 3", given.silent);
+    if (given.clause !== 6)
+      $fatal(1, "a function called within a with clause gave %0d, expected 6", given.clause);
     if (bus.l !== 7)
       $fatal(1, "an interface's own function gave %0d, expected 7", bus.l);
     if (given.built !== 211)
