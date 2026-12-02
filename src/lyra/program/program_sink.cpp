@@ -217,9 +217,12 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_attempts_of", &lyra_rt_attempts_of);
   add("lyra_rt_bind_property_evaluation", &lyra_rt_bind_property_evaluation);
   add("lyra_rt_park_at", &lyra_rt_park_at);
-  add("lyra_rt_read_report_empty", &lyra_rt_read_report_empty);
+  add("lyra_rt_read_report_for_waited_evaluation",
+      &lyra_rt_read_report_for_waited_evaluation);
   add("lyra_rt_read_report_for_implicit_list",
       &lyra_rt_read_report_for_implicit_list);
+  add("lyra_rt_read_report_for_constant_evaluation",
+      &lyra_rt_read_report_for_constant_evaluation);
   add("lyra_rt_read_report_add", &lyra_rt_read_report_add);
   add("lyra_rt_read_report_add_object", &lyra_rt_read_report_add_object);
   add("lyra_rt_read_report_exclude", &lyra_rt_read_report_exclude);
@@ -228,6 +231,8 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_read_report_enter", &lyra_rt_read_report_enter);
   add("lyra_rt_read_report_leave", &lyra_rt_read_report_leave);
   add("lyra_rt_read_report_runs_the_body", &lyra_rt_read_report_runs_the_body);
+  add("lyra_rt_read_report_evaluates_as_constant",
+      &lyra_rt_read_report_evaluates_as_constant);
   add("lyra_rt_read_report_begin_evaluation",
       &lyra_rt_read_report_begin_evaluation);
   add("lyra_rt_read_report_end_evaluation",

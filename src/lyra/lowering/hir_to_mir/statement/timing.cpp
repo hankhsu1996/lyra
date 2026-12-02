@@ -252,14 +252,14 @@ auto ReadingOfValueChange(
         unit, at_block, change.edge, at_block.Add(*std::move(value_or)));
   };
   diag::Result<mir::ExprId> now = [&]() -> diag::Result<mir::ExprId> {
-    if (!evaluation.reports_reached_to.has_value()) {
+    const std::optional<mir::LocalId> reported_to = evaluation.ReportingTo();
+    if (!reported_to.has_value()) {
       return watched_part(evaluation);
     }
-    const mir::LocalId reported_to = *evaluation.reports_reached_to;
-    auto cells = ReportCells(lowerer, evaluation, reported_to, change.cells);
+    auto cells = ReportCells(lowerer, evaluation, *reported_to, change.cells);
     if (!cells) return std::unexpected(std::move(cells.error()));
     return EvaluatedReporting(
-        lowerer.Owner(), evaluation, reported_to, watched_part);
+        lowerer.Owner(), evaluation, *reported_to, watched_part);
   }();
   if (!now) return std::unexpected(std::move(now.error()));
   const mir::TypeId type = evaluation.current_block->exprs.Get(*now).type;
@@ -393,12 +393,12 @@ using OccurrenceReader = std::function<diag::Result<EntryReading>(
 // it read becomes what it keeps. It compares as what it reads does, so the
 // runtime asking it knows no type.
 //
-// Where the waiting process decides the wait, `report` holds a pointer to the
-// report each evaluation states what it reaches in.
+// Each evaluation is `evaluated_as`: where the waiting process decides the
+// wait, one that states what it reaches in a report of `frame`'s body.
 template <ExprLowerer Lowerer>
 auto ArmOccurrence(
     Lowerer& lowerer, WalkFrame frame, const OccurrenceReader& read,
-    std::optional<hir::ExprId> condition, std::optional<mir::LocalId> report)
+    std::optional<hir::ExprId> condition, const EvaluationContext& evaluated_as)
     -> diag::Result<ArmedEntry> {
   auto& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
@@ -406,7 +406,7 @@ auto ArmOccurrence(
   ClosureBuilder closure(unit, frame, support::ClosureKind::kFnMut);
   const mir::LocalId arming = closure.AddParam(unit.builtins.machine_bool);
   const WalkFrame evaluation =
-      ClosureFrameReportingTo(lowerer.Owner(), frame, closure, report);
+      ClosureFrameWithin(lowerer.Owner(), frame, closure, evaluated_as);
   auto reading = read(closure, evaluation);
   if (!reading) return std::unexpected(std::move(reading.error()));
   mir::Builder body = closure.Body();
@@ -459,7 +459,7 @@ auto ArmOccurrence(
 template <ExprLowerer Lowerer>
 auto ArmEntry(
     Lowerer& lowerer, WalkFrame frame, const hir::EventEntry& entry,
-    std::optional<mir::LocalId> report) -> diag::Result<ArmedEntry> {
+    const EvaluationContext& evaluated_as) -> diag::Result<ArmedEntry> {
   return ArmOccurrence(
       lowerer, frame,
       [&](ClosureBuilder& closure,
@@ -476,7 +476,7 @@ auto ArmEntry(
                 }},
             entry.occurrence);
       },
-      entry.condition, report);
+      entry.condition, evaluated_as);
 }
 
 // LRM 9.4.1 `#N`. The wait is built at the stop by a free-function call whose
@@ -592,9 +592,9 @@ auto WaitUntilOneFires(
           .condition = none, .scope = block.AddScope(std::move(waiting))}};
 }
 
-// A report nothing has been stated into, declared in `frame`'s block, and a
-// local holding a pointer to it, which is what an evaluation states into and
-// what a wait takes.
+// The report a waited evaluation states into, nothing stated yet, declared in
+// `frame`'s block, and a local holding a pointer to it, which is what the
+// evaluation states into and what a wait takes.
 auto DeclareReport(const mir::CompilationUnit& unit, const WalkFrame& frame)
     -> mir::LocalId {
   mir::Builder block = frame.Builder();
@@ -602,8 +602,9 @@ auto DeclareReport(const mir::CompilationUnit& unit, const WalkFrame& frame)
       frame,
       block.Add(
           mir::MakeCallExpr(
-              mir::Direct{.target = support::BuiltinFn::kReadReportEmpty}, {},
-              unit.builtins.read_report)));
+              mir::Direct{
+                  .target = support::BuiltinFn::kReadReportForWaitedEvaluation},
+              {}, unit.builtins.read_report)));
   return DeclareLocal(
       frame,
       block.Add(mir::MakeAddressOfExpr(held, unit.builtins.read_report_ptr)));
@@ -648,7 +649,8 @@ auto BuildProcessDecidedEventWaitStmt(
   observations.reserve(ec.entries.size());
   for (const hir::EventEntry& entry : ec.entries) {
     const mir::LocalId report = DeclareReport(unit, own_frame);
-    auto armed = ArmEntry(lowerer, own_frame, entry, report);
+    auto armed = ArmEntry(
+        lowerer, own_frame, entry, ReportingEvaluation{.report = report});
     if (!armed) return std::unexpected(std::move(armed.error()));
     reports.push_back(report);
     observations.push_back(armed->observation);
@@ -755,7 +757,7 @@ auto BuildEventObjectWaitStmt(
         return ReadingOfHeldEvent(
             lowerer.Owner(), frame, closure, evaluation, event);
       },
-      std::nullopt, std::nullopt);
+      std::nullopt, PotentiallyEvaluated{});
   if (!armed) return std::unexpected(std::move(armed.error()));
   const std::array leaves{ObservedLeaf{
       .watched = std::get<HeldEvent>(armed->watches),
@@ -782,7 +784,7 @@ auto BuildEventLeaves(
     -> diag::Result<std::vector<ObservedLeaf>> {
   std::vector<ObservedLeaf> leaves;
   for (const hir::EventEntry& entry : ec.entries) {
-    auto armed = ArmEntry(lowerer, frame, entry, std::nullopt);
+    auto armed = ArmEntry(lowerer, frame, entry, PotentiallyEvaluated{});
     if (!armed) return std::unexpected(std::move(armed.error()));
     std::visit(
         Overloaded{
@@ -1023,7 +1025,8 @@ auto LowerWaitStmt(
   // answer yields false -- so negating first would run no iteration at all for
   // exactly the condition LRM 9.4.3 says must block.
   BlockBuilder test(wrapper_frame);
-  const WalkFrame test_frame = test.Frame().WithReportingReachedTo(report);
+  const WalkFrame test_frame =
+      test.Frame().WithEvaluationContext(ReportingEvaluation{.report = report});
   auto cells = ReportCells(process, test_frame, report, w.cells);
   if (!cells) return std::unexpected(std::move(cells.error()));
   auto cond_id = EvaluatedReporting(

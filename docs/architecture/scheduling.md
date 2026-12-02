@@ -197,15 +197,18 @@ twice. Every function and class constructor takes one more parameter, the report
 it runs in, and hands it to each call and construction it makes; an ordinary call hands none. Handed
 one, a body states the cells its text reads as it is entered -- whole, however it branches, which
 LRM 9.4.2's permission to reevaluate covers -- and each object it reads a property on and each
-interface variable it reads through a handle as it reaches it. A function is compiled in two forms
-from its body: the one every call, dispatch slot and export reaches, which states nothing and,
-handed a report, defers to the other; and the recording form, reached only through the first, so it
-has no name of its own anywhere a call is resolved. Units compile apart, so what a callee reads can
-only be stated by the callee as it runs (`north_star.md` invariants 4 and 5). Foreign code is
-reached only through the exports it calls, and a parameter cannot cross the foreign boundary, so an
-export finds the evaluation in progress from the running execution -- the one place the report is
-found rather than handed. What no wait can watch fails the simulation at the wait that reached it,
-as the design's run-time error, and leaves the function compiling as before.
+interface variable it reads through a handle as it reaches it. A function is compiled from its body
+in two forms, and in a third where a constant function call (LRM 13.4.3) may call it: the one every
+call, dispatch slot and export reaches, which states nothing and, handed a report, defers to the
+form that report asks for; the recording form; and the form a constant function call runs, which
+acts on nothing but its value and is asked for by the report such a call hands, one into which
+nothing is stated (`mir.md`). Only the first is reached by name, so the others have no name of their
+own anywhere a call is resolved. Units compile apart, so what a callee reads can only be stated by
+the callee as it runs (`north_star.md` invariants 4 and 5). Foreign code is reached only through the
+exports it calls, and a parameter cannot cross the foreign boundary, so an export finds the
+evaluation in progress from the running execution -- the one place the report is found rather than
+handed. What no wait can watch fails the simulation at the wait that reached it, as the design's
+run-time error, and leaves the function compiling as before.
 
 A wait watches what it read and keeps none of it. Handles keep an object (LRM 8.29) and a wait is
 none, so an object nothing else refers to ends, and its end tells the waits on its properties

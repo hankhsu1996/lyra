@@ -6,6 +6,7 @@
 #include <utility>
 #include <variant>
 
+#include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/procedural_body.hpp"
@@ -167,6 +168,29 @@ auto LowerSystemSubroutineCallStmtForm(
       desc.semantic);
 }
 
+// Whether `expr`, the whole of a statement, calls a system task: a system
+// subroutine that yields no value, since a task returns none and every system
+// function does (LRM 13.1, 20.1) -- the front end takes some tasks, the
+// severity ones among them, for functions yielding nothing -- or `$cast`
+// called as a task (LRM 6.24.2), which reports the assignment it could not
+// make.
+auto CallsSystemTask(const UnitLowerer& unit_lowerer, const hir::Expr& expr)
+    -> bool {
+  if (const auto* cast = std::get_if<hir::DynamicCastExpr>(&expr.data)) {
+    switch (cast->on_invalid) {
+      case hir::InvalidAssignmentHandling::kReported:
+        return true;
+      case hir::InvalidAssignmentHandling::kAnswered:
+        return false;
+    }
+    throw InternalError("CallsSystemTask: unknown invalid assignment handling");
+  }
+  const auto* call = std::get_if<hir::CallExpr>(&expr.data);
+  return call != nullptr &&
+         std::holds_alternative<hir::SystemSubroutineRef>(call->callee) &&
+         unit_lowerer.Hir().types.Get(expr.type).Is<hir::VoidType>();
+}
+
 }  // namespace
 
 auto LowerExprStmt(
@@ -174,10 +198,19 @@ auto LowerExprStmt(
     const hir::ExprStmt& e) -> diag::Result<mir::Stmt> {
   const hir::ProceduralBody& hir_proc = process.HirBody();
   mir::Builder block = frame.Builder();
+  const hir::Expr& inner = hir_proc.exprs.Get(e.expr);
+
+  // A constant function call ignores every system task call within it (LRM
+  // 13.4.3). The elaboration severity tasks, the clause's exception, report as
+  // the design is elaborated, which the front end has already done for every
+  // instance that reached one.
+  if (frame.IsImmediateFunctionContext() &&
+      CallsSystemTask(process.Owner(), inner)) {
+    return mir::Stmt{.label = std::move(label), .data = mir::EmptyStmt{}};
+  }
 
   // An assignment statement to a join of lvalues (LRM A.8.5) is a block of its
   // own rather than an expression whose value nobody reads.
-  const hir::Expr& inner = hir_proc.exprs.Get(e.expr);
   if (const auto* assign = std::get_if<hir::AssignExpr>(&inner.data)) {
     const hir::Expr& lhs = hir_proc.exprs.Get(assign->lhs);
     if (IsJoin(process, lhs)) {

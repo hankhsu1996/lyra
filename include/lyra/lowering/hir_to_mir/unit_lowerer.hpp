@@ -156,13 +156,15 @@ struct ClassFields {
 // bodies answering what `randomize()` asks of it (LRM 18.6), absent for an
 // interface class, which has no object (LRM 8.26); the form a waited
 // evaluation calls of each method with a body that a call hands a report (LRM
-// 9.4.2), in method order; the body answering, of an object, the instance the
-// class belongs to, where it keeps one (LRM 6.22); and one reach for each name
-// of an interface class of an instance its declaration writes, in the order
-// written (LRM 8.26.2).
+// 9.4.2), in method order; the form a constant function call runs of each
+// static method one may call (LRM 13.4.3), in method order; the body
+// answering, of an object, the instance the class belongs to, where it keeps
+// one (LRM 6.22); and one reach for each name of an interface class of an
+// instance its declaration writes, in the order written (LRM 8.26.2).
 struct ClassCallables {
   std::optional<RandomizationHooks> hooks;
   std::vector<std::pair<hir::MethodId, mir::CallableId>> reporting_forms;
+  std::vector<std::pair<hir::MethodId, mir::CallableId>> constant_forms;
   std::optional<mir::CallableId> declaring_instance;
   std::vector<mir::InterfaceReach> reaches;
 };

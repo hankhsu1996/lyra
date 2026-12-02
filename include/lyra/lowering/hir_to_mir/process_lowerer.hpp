@@ -76,12 +76,49 @@ struct PromotedVarBinding {
 using ProceduralVarBinding =
     std::variant<AutomaticVarBinding, PromotedVarBinding>;
 
-// Where the form of a method a waited evaluation calls (LRM 9.4.2) goes, for a
-// method whose class took one: the callable the class took for it, and the
-// code the class compiles, which holds it until it lands.
-struct ReportingForm {
+// A variable a subroutine keeps for every call, as the body a constant function
+// call runs makes it anew (LRM 13.4.3): how a reference to it names it, and its
+// name and type. It starts at its type's
+// value: the front end, whose value of a constant a type is built from, runs no
+// static variable's initializer in a constant function call, and this body
+// gives the same value.
+struct SubroutineStatic {
+  SubroutineStaticOrigin origin;
+  std::string name;
+  hir::TypeId type;
+};
+
+// Whether a constant function call may call `decl` (LRM 13.4.3): a function
+// every formal of which brings a value in. The clause's other constraints are
+// on the body, which the front end holds every constant call to, so a body
+// breaking them is never one a constant call runs.
+[[nodiscard]] auto AdmitsConstantCall(const hir::SubroutineDecl& decl) -> bool;
+[[nodiscard]] auto AdmitsConstantCall(const hir::CalleeInterface& callee)
+    -> bool;
+
+// What `decl`, a subroutine `scope` declares, keeps for every call: each
+// variable of the scope declared inside the subroutine's own procedural scopes
+// -- its formals, its result and its statics, for a static one -- named as
+// `origin_of` says a reference names it.
+[[nodiscard]] auto SubroutineStaticsOf(
+    const hir::StructuralScope& scope, const hir::SubroutineDecl& decl,
+    const std::function<SubroutineStaticOrigin(hir::StructuralDataObjectId)>&
+        origin_of) -> std::vector<SubroutineStatic>;
+
+// Where a form of a method goes besides its own, for a method whose class took
+// one: the callable the class took for it, and the code the class compiles,
+// which holds it until it lands.
+struct TakenForm {
   mir::CallableId callable;
   CompiledClassCode* compiled = nullptr;
+};
+
+// The form of a function a constant function call runs (LRM 13.4.3): a
+// variable of its own for each of `made_anew`, and where it goes, which is
+// beside the form returned where the class declaring the function took none.
+struct ConstantForm {
+  std::span<const SubroutineStatic> made_anew;
+  std::optional<TakenForm> at;
 };
 
 // Lowers one procedural body -- a process, a method, a subroutine, a
@@ -167,11 +204,13 @@ class ProcessLowerer {
   // are drained the same way as for a process body. A function's form a waited
   // evaluation calls is compiled for the callable `reporting_at` names where
   // the class declaring it took one, and otherwise added beside the form
-  // returned.
+  // returned; so is the form `constant` describes, for a function a constant
+  // function call may call. The form returned is what every call names, and
+  // enters the others by the report it is handed.
   auto Run(
       const hir::SubroutineDecl& src, std::optional<CallableForm> member_form,
-      std::optional<ReportingForm> reporting_at)
-      -> diag::Result<mir::CallableCode>;
+      std::optional<TakenForm> reporting_at,
+      std::optional<ConstantForm> constant) -> diag::Result<mir::CallableCode>;
 
   // Binds each of the constructor's formals -- an input where its lifetime puts
   // it, a `ref` as the reference it arrives as (LRM 13.5.2) -- appending the
@@ -500,13 +539,15 @@ class ProcessLowerer {
       mir::CallableCode& code, CallableBindings& bindings)
       -> BoundImplicitParameters;
 
-  // A form of the subroutine `src`: what it takes ahead of its formals, its
-  // formals and its result, then whatever `after_formals` adds to the
-  // parameters and to the frame the body is lowered in, then the body.
+  // A form of the subroutine `src`: what it takes ahead of its formals, a
+  // variable of its own for each of `made_anew`, its formals and its result,
+  // then whatever `after_formals` adds to the parameters and to the frame the
+  // body is lowered in, then the body.
   template <typename AfterFormals>
   auto LowerSubroutine(
       const hir::SubroutineDecl& src, std::optional<CallableForm> member_form,
-      AfterFormals after_formals) -> diag::Result<mir::CallableCode>;
+      std::span<const SubroutineStatic> made_anew, AfterFormals after_formals)
+      -> diag::Result<mir::CallableCode>;
 
   // What the form of a function a waited evaluation runs does first with the
   // report it is handed: for an implicit list being collected (LRM 9.2.2.2.1)
@@ -520,12 +561,15 @@ class ProcessLowerer {
       -> diag::Result<void>;
 
   // What the form every call runs does first: where it is handed a report, it
-  // answers with what `recording`, the form that states what it reads, answers
-  // for `params`, which are all of its own.
-  void ForwardToRecording(
+  // answers with what another of its forms answers for `params`, which are all
+  // of its own -- `constant`, where the report is a constant function call's
+  // and the function has that form, and otherwise `recording`, the form that
+  // states what it reads, where the report is any other. A function with no
+  // form for a constant function call runs as itself for one.
+  void ForwardToOtherForms(
       const WalkFrame& frame, const mir::CallableCode& code,
       std::span<const mir::LocalId> params, mir::LocalId report,
-      mir::DirectTarget recording);
+      mir::DirectTarget recording, std::optional<mir::DirectTarget> constant);
 
   // States the cells of `reads` into `report`. Where they cannot be stated,
   // the design fails here, at the wait that asked.

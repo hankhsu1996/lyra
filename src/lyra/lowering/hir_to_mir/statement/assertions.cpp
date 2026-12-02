@@ -382,8 +382,14 @@ auto LowerCoverStmt(
         process, frame, std::move(label), allowed, std::move(checked));
   }
 
-  AppendRecordCoverage(
-      process, checked_frame, c.control, block.ReadLocal(succeeded, bool_type));
+  // A constant function call acts on nothing but its value (LRM 13.4.3), so the
+  // form a function runs for one records no coverage, and runs only the
+  // statement the outcome selects.
+  if (!frame.IsImmediateFunctionContext()) {
+    AppendRecordCoverage(
+        process, checked_frame, c.control,
+        block.ReadLocal(succeeded, bool_type));
+  }
   auto pass_or = LowerArmIntoScope(process, checked_frame, c.pass_stmt);
   if (!pass_or) return std::unexpected(std::move(pass_or.error()));
   block.AppendStmt(

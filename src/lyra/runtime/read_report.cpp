@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "lyra/base/internal_error.hpp"
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/object_change.hpp"
@@ -57,16 +58,19 @@ auto SameLeaf(const Trigger& a, const Trigger& b) -> bool {
 
 }  // namespace
 
-ReadReport::ReadReport(bool an_evaluation_reports)
-    : an_evaluation_reports_(an_evaluation_reports) {
+ReadReport::ReadReport(Purpose purpose) : purpose_(purpose) {
 }
 
-auto ReadReport::Empty() -> ReadReport {
-  return ReadReport{true};
+auto ReadReport::ForWaitedEvaluation() -> ReadReport {
+  return ReadReport{Purpose::kWaitedEvaluation};
 }
 
 auto ReadReport::ForImplicitList() -> ReadReport {
-  return ReadReport{false};
+  return ReadReport{Purpose::kImplicitList};
+}
+
+auto ReadReport::ForConstantEvaluation() -> ReadReport {
+  return ReadReport{Purpose::kConstantEvaluation};
 }
 
 ReadReport::ReadReport(ReadReport&&) noexcept = default;
@@ -266,7 +270,25 @@ void ReadReport::Leave() {
 }
 
 auto ReadReport::RunsTheBody() const -> std::int64_t {
-  return an_evaluation_reports_ ? 1 : 0;
+  switch (purpose_) {
+    case Purpose::kWaitedEvaluation:
+    case Purpose::kConstantEvaluation:
+      return 1;
+    case Purpose::kImplicitList:
+      return 0;
+  }
+  throw InternalError("ReadReport::RunsTheBody: unknown purpose");
+}
+
+auto ReadReport::EvaluatesAsConstant() const -> std::int64_t {
+  switch (purpose_) {
+    case Purpose::kConstantEvaluation:
+      return 1;
+    case Purpose::kWaitedEvaluation:
+    case Purpose::kImplicitList:
+      return 0;
+  }
+  throw InternalError("ReadReport::EvaluatesAsConstant: unknown purpose");
 }
 
 void ReadReport::BeginEvaluation(RuntimeEffects& effects) {

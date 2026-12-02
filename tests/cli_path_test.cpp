@@ -1730,9 +1730,10 @@ TEST(LyraRun, AReportNamesTheFileItsPlaceExpandsTo) {
 // specialization of a parameterized class its own (LRM 16.3). Every goal is
 // reported in the order the goals were registered, one never reached as
 // evaluated no times, and a deferred cover's evaluation a flush withdraws is
-// not counted (LRM 16.4). A goal is named by its place and the instance
-// holding it, and goals of one holder at one place -- a macro writing several,
-// or a class's specializations -- are numbered.
+// not counted (LRM 16.4), nor is one a constant function call makes, which
+// acts on nothing but its value (LRM 13.4.3). A goal is named by its place and
+// the instance holding it, and goals of one holder at one place -- a macro
+// writing several, or a class's specializations -- are numbered.
 TEST(LyraRun, ACoverGoalIsItsStatementInEachInstance) {
   const std::string& backend = ThePathName();
   const auto lyra = ResolveLyra();
@@ -1823,6 +1824,15 @@ TEST(LyraRun, ACoverGoalIsItsStatementInEachInstance) {
       "    #1 x = 1;\n"
       "    #0 y = 1;\n"
       "  end\n"
+      "  N #(.W(2)) n();\n"
+      "endmodule\n"
+      "module N #(parameter int W = 1);\n"
+      "  function int counted(int v);\n"
+      "    cover (v > 0);\n"
+      "    return v;\n"
+      "  endfunction\n"
+      "  localparam int Counted = counted(W);\n"
+      "  int counted_kept = Counted;\n"
       "endmodule\n");
 
   std::string expected;
@@ -1862,6 +1872,7 @@ TEST(LyraRun, ACoverGoalIsItsStatementInEachInstance) {
           "cover.sv:{}\n", std::vformat(goal, std::make_format_args(instance)));
     }
   }
+  expected += "cover.sv:86:5: cover in 'Test.n' evaluated 0, succeeded 0\n";
 
   const auto run = RunLyraFrom(
       lyra, *tmp_or,

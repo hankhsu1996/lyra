@@ -79,9 +79,13 @@ auto LowerTicksBack(Lowerer& lowerer, const WalkFrame& frame, hir::ExprId call)
         unit, unit.builtins.int_type,
         mir::IntegralConstant{.value_words = {1}, .state_words = {}});
   }
+  // How far back it reaches is an elaboration-time constant expression (LRM
+  // 16.9.3), so a function it calls is a constant function call.
   return lowerer.LowerExpr(
       lowerer.HirExprs().Get(*as_call.arguments.at(1)),
-      frame.WithReadsAsOf(ReadsAsOf::kNow).WithPriorTicks({}));
+      frame.WithReadsAsOf(ReadsAsOf::kNow)
+          .WithPriorTicks({})
+          .WithEvaluationContext(ConstantEvaluated{}));
 }
 
 // The sampled value function among `lowerer`'s expressions that `call` is.

@@ -1546,7 +1546,9 @@ auto EmitReportingFunctionCall(
     block.AppendStmt(
         mir::ExprStmt{
             .expr = EvaluateOmitted(
-                        lowerer.Owner(), frame.WithReportingReachedTo(report),
+                        lowerer.Owner(),
+                        frame.WithEvaluationContext(
+                            ReportingEvaluation{.report = report}),
                         plan, i, *handle, held.Before(i))
                         .answer});
   }
@@ -1599,7 +1601,9 @@ auto EmitReportingImportCall(
       continue;
     }
     auto answered = EvaluateImportDefault(
-        lowerer, frame.WithReportingReachedTo(report), ref, i, held);
+        lowerer,
+        frame.WithEvaluationContext(ReportingEvaluation{.report = report}), ref,
+        i, held);
     if (!answered) return std::unexpected(std::move(answered.error()));
     block.AppendStmt(mir::ExprStmt{.expr = answered->answer});
   }

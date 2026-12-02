@@ -238,7 +238,8 @@ instances whose code is the same, so reading them would make equal code compare 
    unit: the construction hands, in the order the unit declares them, whether the instantiation
    assigned it and the value it assigned, and where it assigned none the unit evaluates the default
    its declaration states in its own scope (LRM 23.10.2.2, 6.20.1). A local parameter written from
-   such a value is worked out when the object is built.
+   such a value is worked out when the object is built, and a function it calls runs as the constant
+   function call it is (LRM 13.4.3), acting on nothing but its value ([`mir.md`](mir.md)).
 5. **A lowering is one elaborated body the frontend did not share, lowered once for the instance it
    was elaborated for under that instance's environment.** Nothing is worked out before lowering to
    say that two instances may share one lowering: which bodies exist is the frontend's answer, and

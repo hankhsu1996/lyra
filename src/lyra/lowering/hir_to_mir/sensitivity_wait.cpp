@@ -326,7 +326,8 @@ template <typename State>
 auto Reported(
     const mir::CompilationUnit& unit, const WalkFrame& frame, mir::ExprId value,
     State state) -> mir::ExprId {
-  if (!frame.reports_reached_to.has_value()) {
+  const std::optional<mir::LocalId> report = frame.ReportingTo();
+  if (!report.has_value()) {
     return value;
   }
   mir::Builder block = frame.Builder();
@@ -352,11 +353,10 @@ auto Reported(
                    : at.LocalPlace(held, type);
     return names_a_place ? lies : at.Read(lies);
   };
-  const mir::LocalId report = *frame.reports_reached_to;
   mir::Block reporting;
   mir::Builder reporting_builder = block.Into(reporting);
-  state(reporting_builder, report, named_in(reporting_builder));
-  const mir::ExprId handed = BuildReportHanded(unit, block, report);
+  state(reporting_builder, *report, named_in(reporting_builder));
+  const mir::ExprId handed = BuildReportHanded(unit, block, *report);
   block.AppendIfThen(handed, std::move(reporting));
   return named_in(block);
 }
@@ -381,26 +381,62 @@ auto BuildReportHandedOn(
     const mir::CompilationUnit& unit, const WalkFrame& frame) -> mir::ExprId {
   mir::Builder block = frame.Builder();
   const mir::TypeId report = unit.builtins.read_report_ptr;
-  if (frame.reports_reached_to.has_value()) {
-    return block.ReadLocal(*frame.reports_reached_to, report);
-  }
-  return block.Add(mir::Expr{.data = mir::NullLiteral{}, .type = report});
+  return std::visit(
+      Overloaded{
+          [&](PotentiallyEvaluated) {
+            return block.Add(
+                mir::Expr{.data = mir::NullLiteral{}, .type = report});
+          },
+          [&](const ReportingEvaluation& reporting) {
+            return block.ReadLocal(reporting.report, report);
+          },
+          // A constant function call made where the design is elaborated
+          // hands a report of its own, so each such call starts afresh (LRM
+          // 13.4.3).
+          [&](ConstantEvaluated) {
+            const mir::ExprId held = MaterializedTemporary(
+                frame, block.Add(
+                           mir::MakeCallExpr(
+                               mir::Direct{
+                                   .target = support::BuiltinFn::
+                                       kReadReportForConstantEvaluation},
+                               {}, unit.builtins.read_report)));
+            return block.Add(mir::MakeAddressOfExpr(held, report));
+          },
+          [&](const ImmediateFunctionContext& within) {
+            return block.ReadLocal(within.report, report);
+          }},
+      frame.evaluation_context);
 }
 
-auto ClosureFrameReportingTo(
+auto ClosureFrameWithin(
     UnitLowerer& unit_lowerer, const WalkFrame& outer, ClosureBuilder& closure,
-    std::optional<mir::LocalId> report) -> WalkFrame {
+    const EvaluationContext& context) -> WalkFrame {
   const WalkFrame& inner = closure.Frame();
-  if (!report.has_value()) {
-    return inner;
-  }
-  const mir::TypeId pointer = unit_lowerer.Unit().builtins.read_report_ptr;
-  const mir::ExprId held = SnapshotValueIntoClosure(
-      unit_lowerer, outer, closure,
-      outer.Builder().ReadLocal(*report, pointer));
-  const mir::LocalId own = inner.bindings->DeclareAnonymous(pointer);
-  closure.Body().AppendStmt(mir::LocalDeclStmt{.target = own, .init = held});
-  return inner.WithReportingReachedTo(own);
+  const auto captured = [&](mir::LocalId report) {
+    const mir::TypeId pointer = unit_lowerer.Unit().builtins.read_report_ptr;
+    const mir::ExprId held = SnapshotValueIntoClosure(
+        unit_lowerer, outer, closure,
+        outer.Builder().ReadLocal(report, pointer));
+    const mir::LocalId own = inner.bindings->DeclareAnonymous(pointer);
+    closure.Body().AppendStmt(mir::LocalDeclStmt{.target = own, .init = held});
+    return own;
+  };
+  return std::visit(
+      Overloaded{
+          [&](PotentiallyEvaluated) -> WalkFrame { return inner; },
+          [&](const ReportingEvaluation& reporting) -> WalkFrame {
+            return inner.WithEvaluationContext(
+                ReportingEvaluation{.report = captured(reporting.report)});
+          },
+          [&](ConstantEvaluated) -> WalkFrame {
+            return inner.WithEvaluationContext(ConstantEvaluated{});
+          },
+          [&](const ImmediateFunctionContext& immediate) -> WalkFrame {
+            return inner.WithEvaluationContext(
+                ImmediateFunctionContext{.report = captured(immediate.report)});
+          }},
+      context);
 }
 
 auto ReportedObject(

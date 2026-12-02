@@ -179,8 +179,9 @@ auto SeenIndex(
 
 // The closure a `with` clause is (LRM 7.12): handed an entry's element and
 // where it is, it binds the clause's element and index names to them and
-// answers what the clause's expression does. What the clause reads is
-// reported to whatever evaluation reports what the call reads.
+// answers what the clause's expression does, within the evaluation the call
+// is part of: what it reads is reported where the call's reads are, and a
+// function it calls within a constant function call is one too (LRM 13.4.3).
 template <ExprLowerer Lowerer>
 auto LowerKeyClosure(
     Lowerer& lowerer, const WalkFrame& frame, const hir::WithClause& clause,
@@ -191,7 +192,7 @@ auto LowerKeyClosure(
   ClosureBuilder closure(unit, frame, support::ClosureKind::kFnMut);
   const KeyParameters parameters = AddKeyParameters(unit, closure, array_type);
   const WalkFrame inner =
-      ClosureFrameReportingTo(owner, frame, closure, frame.reports_reached_to);
+      ClosureFrameWithin(owner, frame, closure, frame.evaluation_context);
   mir::Builder body = inner.Builder();
   const mir::LocalId element = inner.bindings->DeclareNamed(
       IteratorOrigin{

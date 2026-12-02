@@ -77,9 +77,7 @@ ClosureBuilder::ClosureBuilder(
       bindings_(
           unit, closure_decl_, invoke_, closure_id_, kind, *enclosing.bindings,
           outer_, std::move(policy)),
-      frame_(enclosing.WithBlock(&invoke_.Body())
-                 .WithBindings(&bindings_)
-                 .WithReportingReachedTo(std::nullopt)) {
+      frame_(enclosing.WithBlock(&invoke_.Body()).WithBindings(&bindings_)) {
 }
 
 auto ClosureBuilder::AddParam(mir::TypeId type) -> mir::LocalId {

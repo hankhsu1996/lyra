@@ -3248,12 +3248,16 @@ auto lyra_rt_park_at(void* runtime, void* wait) -> bool {
       *static_cast<RuntimeEffects*>(runtime), static_cast<Wait*>(wait));
 }
 
-auto lyra_rt_read_report_empty(void* out) -> void* {
-  return Emplace(out, ReadReport::Empty());
+auto lyra_rt_read_report_for_waited_evaluation(void* out) -> void* {
+  return Emplace(out, ReadReport::ForWaitedEvaluation());
 }
 
 auto lyra_rt_read_report_for_implicit_list(void* out) -> void* {
   return Emplace(out, ReadReport::ForImplicitList());
+}
+
+auto lyra_rt_read_report_for_constant_evaluation(void* out) -> void* {
+  return Emplace(out, ReadReport::ForConstantEvaluation());
 }
 
 void lyra_rt_read_report_add(
@@ -3291,6 +3295,11 @@ void lyra_rt_read_report_leave(void* report) noexcept {
 auto lyra_rt_read_report_runs_the_body(const void* report) noexcept
     -> std::int64_t {
   return static_cast<const ReadReport*>(report)->RunsTheBody();
+}
+
+auto lyra_rt_read_report_evaluates_as_constant(const void* report) noexcept
+    -> std::int64_t {
+  return static_cast<const ReadReport*>(report)->EvaluatesAsConstant();
 }
 
 void lyra_rt_read_report_begin_evaluation(void* report, void* runtime) {

@@ -3,8 +3,11 @@
 #include <cstdint>
 #include <variant>
 
+#include "lyra/hir/class_ref.hpp"
 #include "lyra/hir/pattern_id.hpp"
 #include "lyra/hir/procedural_var.hpp"
+#include "lyra/hir/structural_data_object.hpp"
+#include "lyra/hir/value_ref.hpp"
 #include "lyra/hir/with_clause_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -68,6 +71,21 @@ struct PatternOrigin {
   auto operator<=>(const PatternOrigin&) const = default;
 };
 
+// A variable a subroutine keeps for every call of it (LRM 13.3.2, 6.21) -- a
+// static subroutine's formal or result, or a static variable it declares --
+// which the body a constant function call runs makes anew for the call (LRM
+// 13.4.3). It is named by the data object its
+// declaring scope keeps for it, the variable of the namespace declaring it, or,
+// for a static variable a class's method declares, what the class keeps for it.
+struct SubroutineStaticOrigin {
+  std::variant<
+      hir::StructuralDataObjectId, hir::NamespaceValueRef,
+      hir::ClassStaticPropertyTarget>
+      variable;
+
+  auto operator<=>(const SubroutineStaticOrigin&) const = default;
+};
+
 // A binding the lowering introduces: the deterministic site that owns it --
 // the HIR statement that introduced a carrier, say -- and an ordinal within
 // that site.
@@ -88,6 +106,6 @@ struct SynthesizedOrigin {
 using BindingOriginId = std::variant<
     ReceiverOrigin, ReceiverShareOrigin, DeclaringInstanceOrigin,
     CallerLocationOrigin, ConstructionTableOrigin, ProceduralOrigin,
-    IteratorOrigin, PatternOrigin, SynthesizedOrigin>;
+    IteratorOrigin, PatternOrigin, SubroutineStaticOrigin, SynthesizedOrigin>;
 
 }  // namespace lyra::lowering::hir_to_mir

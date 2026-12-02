@@ -1233,8 +1233,9 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kParkAt:
     case support::BuiltinFn::kWaitRecollecting:
     case support::BuiltinFn::kWaitUntil:
-    case support::BuiltinFn::kReadReportEmpty:
+    case support::BuiltinFn::kReadReportForWaitedEvaluation:
     case support::BuiltinFn::kReadReportForImplicitList:
+    case support::BuiltinFn::kReadReportForConstantEvaluation:
     case support::BuiltinFn::kReadReportAdd:
     case support::BuiltinFn::kReadReportAddObject:
     case support::BuiltinFn::kReadReportExclude:
@@ -1242,6 +1243,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kReadReportEnter:
     case support::BuiltinFn::kReadReportLeave:
     case support::BuiltinFn::kReadReportRunsTheBody:
+    case support::BuiltinFn::kReadReportEvaluatesAsConstant:
     case support::BuiltinFn::kReadReportBeginEvaluation:
     case support::BuiltinFn::kReadReportEndEvaluation:
     case support::BuiltinFn::kEvaluationInProgress:

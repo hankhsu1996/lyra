@@ -2036,15 +2036,20 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = RuntimeFunction("ParkAt"),
           .takes_the_runtime_handle = true,
           .takes_the_location = false};
-    case BuiltinFn::kReadReportEmpty:
+    case BuiltinFn::kReadReportForWaitedEvaluation:
       return {
-          .name = "read_report_empty",
-          .declaration = StaticFactory{"Empty"},
+          .name = "read_report_for_waited_evaluation",
+          .declaration = StaticFactory{"ForWaitedEvaluation"},
           .takes_the_location = false};
     case BuiltinFn::kReadReportForImplicitList:
       return {
           .name = "read_report_for_implicit_list",
           .declaration = StaticFactory{"ForImplicitList"},
+          .takes_the_location = false};
+    case BuiltinFn::kReadReportForConstantEvaluation:
+      return {
+          .name = "read_report_for_constant_evaluation",
+          .declaration = StaticFactory{"ForConstantEvaluation"},
           .takes_the_location = false};
     case BuiltinFn::kReadReportAdd:
       return {
@@ -2085,6 +2090,12 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "read_report_runs_the_body",
           .declaration = Method{"RunsTheBody"},
+          .takes_the_location = false,
+          .can_unwind = false};
+    case BuiltinFn::kReadReportEvaluatesAsConstant:
+      return {
+          .name = "read_report_evaluates_as_constant",
+          .declaration = Method{"EvaluatesAsConstant"},
           .takes_the_location = false,
           .can_unwind = false};
     case BuiltinFn::kReadReportBeginEvaluation:

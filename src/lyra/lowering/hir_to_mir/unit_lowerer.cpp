@@ -608,8 +608,10 @@ auto UnitLowerer::SettlePublishedScope(
   // that keeps one (LRM 6.22), the constructor of a class that has one, every
   // method the declaration does not leave pure (LRM 8.21), what `randomize()`
   // asks of the class (LRM 18.6), the form a waited evaluation calls of each
-  // function (LRM 9.4.2), and the instance each interface class of an instance
-  // the declaration names reaches (LRM 6.22). Which there are and what each
+  // function (LRM 9.4.2), the form a constant function call runs of each static
+  // method one may call (LRM 13.4.3), and the instance each interface class of
+  // an instance the declaration names reaches (LRM 6.22). Which there are and
+  // what each
   // takes are read off the declarations, so a body whose construction built
   // none of the scope states them alike.
   std::vector<ClassCodeSlot> class_code;
@@ -665,6 +667,13 @@ auto UnitLowerer::SettlePublishedScope(
       const mir::CallableCode prototype =
           ClassMethodPrototype(*this, hir_class, method);
       introduce(path, form, operation, prototype);
+    }
+    for (const auto& [method, form] : callables.constant_forms) {
+      introduce(
+          path, form,
+          std::format(
+              "{} constant", declared.methods.Get(method).prototype.name),
+          ClassMethodPrototype(*this, hir_class, method));
     }
     for (const mir::InterfaceReach& named : callables.reaches) {
       introduce(
@@ -823,6 +832,7 @@ auto UnitLowerer::TakeClassCallables(hir::ClassId cls) -> ClassCallables {
   ClassCallables taken{
       .hooks = std::nullopt,
       .reporting_forms = {},
+      .constant_forms = {},
       .declaring_instance = std::nullopt,
       .reaches = {}};
   if (!declared.is_interface_class) {
@@ -852,6 +862,17 @@ auto UnitLowerer::TakeClassCallables(hir::ClassId cls) -> ClassCallables {
       continue;
     }
     taken.reporting_forms.emplace_back(method, take());
+  }
+  // A static method a constant function call may call (LRM 13.4.3) has the
+  // form such a call runs too.
+  for (const hir::MethodId method : declared.methods.Ids()) {
+    const hir::DeclaredMethod& m = declared.methods.Get(method);
+    if (hir::IsLeftAbstract(m.dispatch) || m.makes.has_value() ||
+        !std::holds_alternative<hir::TypeAssociated>(m.dispatch) ||
+        !AdmitsConstantCall(m.prototype.interface)) {
+      continue;
+    }
+    taken.constant_forms.emplace_back(method, take());
   }
   if (KeepsDeclaringInstance(declared)) {
     taken.declaring_instance = take();
@@ -1217,6 +1238,13 @@ auto UnitLowerer::RunNamespace() -> diag::Result<mir::CompilationUnit> {
     subroutine_callables.Append(body);
   }
   const hir::NamespaceDefinition& defined = *hir_->namespace_definition;
+  // The variable of the namespace each data object of its scope declares, which
+  // is how a reference names a variable a subroutine keeps.
+  std::map<hir::StructuralDataObjectId, hir::NamespaceVariableId>
+      variable_declaring;
+  for (const hir::NamespaceVariableId variable : defined.variables.Ids()) {
+    variable_declaring.emplace(defined.variables.Get(variable), variable);
+  }
   for (const hir::NamespaceSubroutineId id : defined.subroutines.Ids()) {
     DefineOwnNamespaceMember(
         hir::NamespaceSubroutineRef{.owner = defined.entry, .subroutine = id},
@@ -1316,7 +1344,23 @@ auto UnitLowerer::RunNamespace() -> diag::Result<mir::CompilationUnit> {
     ProcessLowerer subroutine_lowerer(
         *this, nullptr, src.body, src.root_stmt, namespace_frame,
         package_scopes, subroutine_statics.Get(id));
-    auto code_or = subroutine_lowerer.Run(src, std::nullopt, std::nullopt);
+    // A function a constant function call may call (LRM 13.4.3) has the form
+    // such a call runs, on a variable of its own for each the subroutine keeps
+    // for every call -- one of the namespace's, which a reference names as
+    // such.
+    const std::vector<SubroutineStatic> made_anew = SubroutineStaticsOf(
+        scope, src, [&](hir::StructuralDataObjectId declared) {
+          return SubroutineStaticOrigin{
+              .variable = hir::NamespaceValueRef{
+                  .owner = defined.entry,
+                  .variable = variable_declaring.at(declared)}};
+        });
+    auto code_or = subroutine_lowerer.Run(
+        src, std::nullopt, std::nullopt,
+        AdmitsConstantCall(src)
+            ? std::optional<ConstantForm>{ConstantForm{
+                  .made_anew = made_anew, .at = std::nullopt}}
+            : std::nullopt);
     if (!code_or) return std::unexpected(std::move(code_or.error()));
     unit_.StateCallable(subroutine_callables.Get(id), *std::move(code_or));
   }

@@ -934,7 +934,8 @@ auto ClassDeclLowerer::PopulateBodies(
   auto reported_or =
       ctor_lowerer.BuildConstructionReport(frame, ctor.reads, report);
   if (!reported_or) return std::unexpected(std::move(reported_or.error()));
-  const WalkFrame reporting = frame.WithReportingReachedTo(report);
+  const WalkFrame reporting =
+      frame.WithEvaluationContext(ReportingEvaluation{.report = report});
 
   // Base construction (LRM 8.7): a derived class always constructs its base,
   // with the arguments the class states for it, as a statement of this
@@ -1036,16 +1037,51 @@ auto ClassDeclLowerer::PopulateBodies(
     ProcessLowerer method_lowerer(
         unit_lowerer, declaring_scope_, method.body, method.root_stmt,
         method_owner_frame, scopes_, statics);
-    // A function's form a waited evaluation calls goes where the class
-    // took it.
-    std::optional<ReportingForm> reporting;
-    for (const auto& [of, form_id] :
-         unit_lowerer.ClassCallablesOf(hir_class_id_).reporting_forms) {
-      if (of == method_id) {
-        reporting = ReportingForm{.callable = form_id, .compiled = &compiled};
+    // A function's form a waited evaluation calls, and the form a constant
+    // function call runs, go where the class took them.
+    const ClassCallables& taken = unit_lowerer.ClassCallablesOf(hir_class_id_);
+    const auto taken_for =
+        [&](std::span<const std::pair<hir::MethodId, mir::CallableId>> forms)
+        -> std::optional<TakenForm> {
+      for (const auto& [of, form_id] : forms) {
+        if (of == method_id) {
+          return TakenForm{.callable = form_id, .compiled = &compiled};
+        }
       }
+      return std::nullopt;
+    };
+    // A method is automatic (LRM 8.6), so its formals and its result are its
+    // body's own already; what it keeps for every call is a static variable it
+    // declares, which the class keeps under the method's name.
+    std::vector<SubroutineStatic> kept;
+    for (const hir::StaticPropertyId property :
+         declared.static_properties.Ids()) {
+      const hir::DeclaredStatic& variable =
+          declared.static_properties.Get(property);
+      const std::vector<support::DefPathData>& within =
+          variable.name.within.data;
+      if (within.empty() ||
+          within.front() != support::DefPathData{
+                                support::SubroutineStep{.name = method.name}}) {
+        continue;
+      }
+      kept.push_back(
+          SubroutineStatic{
+              .origin =
+                  SubroutineStaticOrigin{
+                      .variable =
+                          hir::ClassStaticPropertyTarget{
+                              .owner = hir_class_id_, .prop = property}},
+              .name = variable.name.name,
+              .type = variable.type});
     }
-    auto method_code_or = method_lowerer.Run(method, form, reporting);
+    const std::optional<TakenForm> constant_at =
+        taken_for(taken.constant_forms);
+    auto method_code_or = method_lowerer.Run(
+        method, form, taken_for(taken.reporting_forms),
+        constant_at.transform([&](const TakenForm& at) {
+          return ConstantForm{.made_anew = kept, .at = at};
+        }));
     if (!method_code_or) {
       return std::unexpected(std::move(method_code_or.error()));
     }
