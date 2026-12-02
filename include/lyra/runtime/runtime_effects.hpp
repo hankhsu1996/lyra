@@ -14,6 +14,7 @@
 #include "lyra/runtime/deferred_effects.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/running_state.hpp"
+#include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/support/callable_bounds.hpp"
 #include "lyra/support/region.hpp"
@@ -44,6 +45,7 @@ class Timer;
 class ValueDumps;
 class VpiCallbacks;
 class RandomizeSettings;
+class RegionQueue;
 class RuntimeEffects;
 
 // The runtime capability surface reachable from generated code. Every side
@@ -90,25 +92,30 @@ class RuntimeEffects {
   // rather than asked of `woken`, so that placing makes no virtual call.
   void PlaceWoken(Schedulable& woken, const ExecutionContext& context);
 
+  // The queue a wake places an execution running in `context` in: the
+  // current slot's, which lasts the whole run, so it is the same queue whenever
+  // it is asked. None where a wake runs it at the occurrence instead.
+  [[nodiscard]] auto WokenQueueOf(const ExecutionContext& context)
+      -> RegionQueue*;
+
   // `callbacks` holds callbacks of foreign code an occurrence made due, which
   // run at the occurrence as an execution woken there does (LRM 38.36.1).
   void RunCallbacksAtTheOccurrence(VpiCallbacks& callbacks);
 
-  // Something has happened where the waits enrolled on `enrolled` watch -- a
-  // cell took a new value, a named event was triggered, a process terminated.
-  // `change` bounds which bits the occurrence could have reached, and bounds
-  // nothing where it has no bits to speak of. A membership whose bits it shows
-  // untouched is passed over, and every other one asks its awaiter what is
-  // parked there now and whether this was an event for it: an event control
-  // whose evaluation only reads storage by what its expression is worth now, a
-  // wait for a state by whether that state holds, and every other wait by
-  // having been reached at all, its process deciding once it runs (LRM 4.5,
+  // Something has happened where the waits enrolled on `enrolled` watch, and
+  // reached every one of them whatever it was -- a named event triggered, a
+  // process terminated, an object expiring, or a change of the whole of a
+  // place where each wait reads all of it and none is told per interval,
+  // which is nearly every write. Each wait asks its awaiter what is parked
+  // there now and whether this was an event for it: an event control whose
+  // evaluation only reads storage by what its expression is worth now, a wait
+  // for a state by whether that state holds, and every other wait by having
+  // been reached at all, its process deciding once it runs (LRM 4.5,
   // 9.2.2.2.1, 9.4.2, 15.5.1). Waking only queues and leaves every membership
   // where it is, so each execution is woken as it is found; what is woken to
   // run at the occurrence runs once every membership has been asked, so no
   // code of the design runs while the list is walked.
-  void WakeParkedOn(
-      IntrusiveList<WaitMembership>& enrolled, const Change& change);
+  void WakeParkedOn(IntrusiveList<WaitMembership>& enrolled);
 
   // The same for a write to the part of `place` at `written`, `change` being
   // what the write did to that part: the waits on the part, on each part
@@ -364,7 +371,8 @@ class RuntimeEffects {
 
   // What is running: a thread of frames, a reaction's evaluation, or code on
   // no thread; none where nothing is.
-  [[nodiscard]] auto RunningExecution() const -> Runner*;
+  [[nodiscard]] auto RunningExecution() -> Runner*;
+  [[nodiscard]] auto RunningExecution() const -> const Runner*;
 
   // What is running: the generator a randomization system call draws from (LRM
   // 18.13, 18.14) and the scope chain a DPI-C foreign call reports through (LRM
@@ -423,6 +431,14 @@ class RuntimeEffects {
   // then pays nothing for it.
   [[gnu::cold]] [[gnu::noinline]] void RunExecutionAtTheOccurrence(
       Schedulable& woken);
+  // Tells `first`, a wait on `enrolled`, and every wait after it that an
+  // occurrence reached it, whatever the occurrence was: from the first wait
+  // that is no blocked reaction being reached alone wakes into a queue -- an
+  // awaiter, an edge, a qualifier, a process not blocked or woken at the
+  // occurrence. Kept out of the walk that wakes the rest, which then calls
+  // nothing.
+  [[gnu::noinline]] void TellFrom(
+      IntrusiveList<WaitMembership>& enrolled, WaitMembership& first);
 };
 
 // Reports a run-time error that left a body or a time-zero phase, and asks the

@@ -1,14 +1,17 @@
 #pragma once
 
 #include <array>
+#include <bit>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <optional>
 #include <utility>
 
-#include "lyra/runtime/coroutine.hpp"
 #include "lyra/runtime/deferred_effects.hpp"
 #include "lyra/runtime/effect_storage.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
+#include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/timer.hpp"
 #include "lyra/support/region.hpp"
 
@@ -22,77 +25,192 @@ namespace lyra::runtime {
 // queue it owns, which is what keeps taking a queued one off a constant-time
 // unlink, and a deferred effect is made in the run's effect storage and held
 // in order until the region runs.
-struct RegionQueue {
-  explicit RegionQueue(EffectStorage& storage) : effects(storage) {
+//
+// Whatever is placed here marks the region in its slot as holding work, which
+// is how the slot finds the regions with work without looking at the rest.
+class RegionQueue {
+ public:
+  RegionQueue(
+      EffectStorage& storage, std::uint32_t& occupied, std::uint32_t bit)
+      : effects_(storage), occupied_(&occupied), bit_(bit) {
   }
-
-  IntrusiveList<QueuePlace> executions;
-  IntrusiveList<TimerPlace> timers;
-  DeferredEffects effects;
+  RegionQueue(const RegionQueue&) = delete;
+  auto operator=(const RegionQueue&) -> RegionQueue& = delete;
+  RegionQueue(RegionQueue&&) = delete;
+  auto operator=(RegionQueue&&) -> RegionQueue& = delete;
+  ~RegionQueue() = default;
 
   [[nodiscard]] auto Empty() const noexcept -> bool {
-    return executions.Empty() && timers.Empty() && effects.Empty();
+    return executions_.Empty() && timers_.Empty() && effects_.Empty();
+  }
+
+  // Places the execution `place` belongs to here, to run when the region does,
+  // taking it out of whatever queue it sat in.
+  void Place(QueuePlace& place) noexcept {
+    place.Unlink();
+    executions_.PushBack(place);
+    Occupy();
+  }
+  // Places a timer here, to fire when the region runs.
+  void Place(TimerPlace& place) noexcept {
+    place.Unlink();
+    timers_.PushBack(place);
+    Occupy();
+  }
+  // Places every execution, or every timer, `others` holds here, in order,
+  // leaving `others` empty.
+  void PlaceAll(IntrusiveList<QueuePlace>& others) noexcept {
+    executions_.Append(others);
+    Occupy();
+  }
+  void PlaceAll(IntrusiveList<TimerPlace>& others) noexcept {
+    timers_.Append(others);
+    Occupy();
+  }
+  // Where a deferred effect is kept to run when the region does, asked by
+  // whoever is about to keep one there. The region is marked as this is
+  // handed out, before the effect is kept; the mark holds until then because
+  // only the engine forgets one, between two passes, where no statement is
+  // part way through keeping an effect.
+  [[nodiscard]] auto EffectsToKeep() noexcept -> DeferredEffects& {
+    Occupy();
+    return effects_;
+  }
+
+  // Takes what the region holds as it runs: the oldest execution, or none; and
+  // every timer and every deferred effect, onto the back of `into`, so those
+  // placed while they run are the next pass's.
+  auto PopExecution() noexcept -> QueuePlace* {
+    return executions_.PopFront();
+  }
+  void TakeTimers(IntrusiveList<TimerPlace>& into) noexcept {
+    into.Append(timers_);
+  }
+  void TakeEffects(DeferredEffects& into) {
+    into.Append(effects_);
   }
 
   // Moves everything `other` holds onto the back of this queue, each kind in
   // the order it was placed (LRM 4.6), leaving `other` empty.
   void Append(RegionQueue& other) {
-    executions.Append(other.executions);
-    timers.Append(other.timers);
-    effects.Append(other.effects);
+    executions_.Append(other.executions_);
+    timers_.Append(other.timers_);
+    effects_.Append(other.effects_);
+    Occupy();
   }
+
+ private:
+  void Occupy() noexcept {
+    *occupied_ |= bit_;
+  }
+
+  IntrusiveList<QueuePlace> executions_;
+  IntrusiveList<TimerPlace> timers_;
+  DeferredEffects effects_;
+  std::uint32_t* occupied_;
+  std::uint32_t bit_;
 };
 
 // One time slot: what each of its regions has pending. The regions are indexed
 // rather than separately named because LRM 4.5 iterates them -- its inner loop
-// asks for the first nonempty region of a range -- so a slot answers that
-// question by scanning itself.
+// asks for the first nonempty region of a range -- and the slot keeps one bit
+// per region saying it may hold work, so that question costs the regions that
+// do rather than the regions there are, as a timer wheel keeps which of its
+// slots are occupied.
 class TimeSlot {
  public:
   explicit TimeSlot(EffectStorage& storage)
-      : regions_(RegionsOver(
-            storage, std::make_index_sequence<support::kRegionCount>{})) {
+      : regions_(
+            RegionsOver<std::make_index_sequence<support::kRegionCount>>::Make(
+                storage, occupied_)) {
   }
+  TimeSlot(const TimeSlot&) = delete;
+  auto operator=(const TimeSlot&) -> TimeSlot& = delete;
+  TimeSlot(TimeSlot&&) = delete;
+  auto operator=(TimeSlot&&) -> TimeSlot& = delete;
+  ~TimeSlot() = default;
 
   auto operator[](support::Region region) -> RegionQueue& {
     return regions_.at(static_cast<std::size_t>(region));
   }
 
-  [[nodiscard]] auto FirstPending(support::Region first, support::Region last)
+  // The earliest region from `first` to `last` holding work, for whoever only
+  // asks.
+  [[nodiscard]] auto FirstHolding(support::Region first, support::Region last)
       const -> std::optional<support::Region> {
-    for (auto index = static_cast<std::size_t>(first);
-         index <= static_cast<std::size_t>(last); ++index) {
+    std::uint32_t candidates = occupied_ & Between(first, last);
+    while (candidates != 0) {
+      const auto index = static_cast<std::size_t>(std::countr_zero(candidates));
       if (!regions_.at(index).Empty()) {
         return static_cast<support::Region>(index);
       }
+      candidates &= candidates - 1U;
     }
     return std::nullopt;
   }
 
+  // The same for the engine choosing what runs next, which forgets the mark of
+  // every region it passed over: each had what it held run or taken off, and
+  // the engine asks between two passes, where nothing is part way through
+  // being placed.
+  auto FirstPending(support::Region first, support::Region last)
+      -> std::optional<support::Region> {
+    const std::optional<support::Region> found = FirstHolding(first, last);
+    const support::Region passed_up_to = found.value_or(last);
+    std::uint32_t passed = Between(first, passed_up_to);
+    if (found.has_value()) {
+      passed &= ~Bit(*found);
+    }
+    occupied_ &= ~passed;
+    return found;
+  }
+
   [[nodiscard]] auto Empty() const noexcept -> bool {
-    return !FirstPending(
+    return !FirstHolding(
                 support::Region::kPreponed, support::Region::kPostponed)
                 .has_value();
   }
 
-  // Makes every event of a later slot this one's, when time reaches it.
+  // Makes every event of a later slot this one's, when time reaches it,
+  // leaving that slot empty.
   void Append(TimeSlot& other) {
-    for (std::size_t index = 0; index < support::kRegionCount; ++index) {
+    std::uint32_t moving = other.occupied_;
+    while (moving != 0) {
+      const auto index = static_cast<std::size_t>(std::countr_zero(moving));
       regions_.at(index).Append(other.regions_.at(index));
+      moving &= moving - 1U;
     }
+    other.occupied_ = 0;
   }
 
  private:
-  template <std::size_t>
-  static auto QueueOver(EffectStorage& storage) -> RegionQueue {
-    return RegionQueue(storage);
-  }
+  // The queue of each region, made in place, each marking its own bit.
+  template <class Indices>
+  struct RegionsOver;
   template <std::size_t... Index>
-  static auto RegionsOver(EffectStorage& storage, std::index_sequence<Index...>)
-      -> std::array<RegionQueue, support::kRegionCount> {
-    return {QueueOver<Index>(storage)...};
+  struct RegionsOver<std::index_sequence<Index...>> {
+    static auto Make(EffectStorage& storage, std::uint32_t& occupied)
+        -> std::array<RegionQueue, support::kRegionCount> {
+      return {RegionQueue(storage, occupied, 1U << Index)...};
+    }
+  };
+
+  [[nodiscard]] static auto Bit(support::Region region) -> std::uint32_t {
+    return 1U << static_cast<std::uint32_t>(region);
+  }
+  // The bits of every region from `first` to `last`.
+  [[nodiscard]] static auto Between(support::Region first, support::Region last)
+      -> std::uint32_t {
+    return ((Bit(last) << 1U) - 1U) & ~(Bit(first) - 1U);
   }
 
+  // Which regions may hold work, a bit each: set by whatever places work in
+  // one, and cleared once the engine finds a region empty. A bit standing for
+  // a region that turned out empty costs one look, so taking a queued process
+  // off -- which knows no slot -- leaves its bit as it is.
+  std::uint32_t occupied_ = 0;
+  static_assert(
+      support::kRegionCount <= std::numeric_limits<std::uint32_t>::digits);
   std::array<RegionQueue, support::kRegionCount> regions_;
 };
 

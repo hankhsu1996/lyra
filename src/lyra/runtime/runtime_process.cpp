@@ -402,7 +402,7 @@ void RuntimeProcess::SettleTerminated(
   terminated_ = true;
   termination_cause_ = cause;
   execution_->ReleaseExecution();
-  services.WakeParkedOn(termination_, Change::Whole());
+  services.WakeParkedOn(termination_);
   if (owned_by_ == nullptr) {
     throw InternalError(
         "RuntimeProcess::SettleTerminated: a process that has just ended is "

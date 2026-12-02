@@ -458,7 +458,8 @@ void Runtime::AdoptProcess(std::shared_ptr<RuntimeProcess> process) {
 auto Runtime::AdoptReaction(
     const abi::ReactionDefinition& definition, void* object,
     const ExecutionContext& context, DrawRng generator) -> Reaction& {
-  return reactions_.Add(definition, object, context, generator);
+  return reactions_.Add(
+      definition, object, context, generator, WokenQueueOf(context));
 }
 
 void Runtime::RunAction(
@@ -492,8 +493,7 @@ void Runtime::StartFrom(StartingTurns& starting, std::size_t turn) {
   if (turn == starting.turns.size()) {
     return;
   }
-  current_slot_[starting.regions.active].executions.Append(
-      starting.turns.at(turn));
+  current_slot_[starting.regions.active].PlaceAll(starting.turns.at(turn));
   // The Inactive region is reached once the Active one is empty (LRM 4.4.2.3),
   // which is when every process of this turn has run to its first wait, and
   // the same holds of their duals (LRM 4.4.2.7).
@@ -620,20 +620,35 @@ auto Runtime::FutureSlotAt(SimTime when) -> TimeSlot& {
         "Runtime::FutureSlotAt: only a time after the current one has a future "
         "slot -- please report this as a bug");
   }
-  return future_slots_.try_emplace(when, effect_storage_).first->second;
+  const auto at = future_slots_.lower_bound(when);
+  if (at != future_slots_.end() && at->first == when) {
+    return at->second;
+  }
+  if (recycled_slots_.empty()) {
+    return future_slots_.try_emplace(at, when, effect_storage_)->second;
+  }
+  std::map<SimTime, TimeSlot>::node_type recycled =
+      std::move(recycled_slots_.back());
+  recycled_slots_.pop_back();
+  recycled.key() = when;
+  return future_slots_.insert(at, std::move(recycled))->second;
 }
 
 auto Runtime::AdvanceToNextSlot() -> bool {
   // Time moves only to a slot that holds something (LRM 4.5): one whose every
   // event was taken back -- the delay of a process stopped or killed before its
-  // time came -- is passed over where it stands.
+  // time came -- is passed over where it stands. Either way the slot is left
+  // empty, and kept for the next time named.
   while (!future_slots_.empty()) {
     auto next = future_slots_.extract(future_slots_.begin());
-    if (!next.mapped().Empty()) {
+    const bool holds_something = !next.mapped().Empty();
+    if (holds_something) {
       now_ = next.key();
       current_slot_.Append(next.mapped());
-      current_slot_[support::Region::kPreActive].timers.Append(
-          due_at_next_slot_);
+      current_slot_[support::Region::kPreActive].PlaceAll(due_at_next_slot_);
+    }
+    recycled_slots_.push_back(std::move(next));
+    if (holds_something) {
       return true;
     }
   }
@@ -668,7 +683,7 @@ auto Runtime::CanSchedule(SimTime at, support::Region region) const -> bool {
 auto Runtime::TimeQueues() const -> std::vector<SimTime> {
   std::vector<SimTime> times;
   if (!slot_given_up_ &&
-      current_slot_.FirstPending(
+      current_slot_.FirstHolding(
           support::Region::kPreponed, support::Region::kPrePostponed)) {
     times.push_back(now_);
   }
@@ -695,7 +710,7 @@ void Runtime::ExecuteTimeSlot() {
   if constexpr (kKeepsStatistics) {
     ++TheKeptWork().counts.time_slots;
   }
-  RunRegion(support::Region::kPreponed);
+  RunRegion(support::Region::kPreponed, nullptr);
   SlotPasses passes;
   // LRM 4.5: the Pre-Active region runs once, before the regions that are run
   // again, and what is placed in it while it runs runs there too (LRM 38.36.2).
@@ -768,27 +783,24 @@ auto Runtime::DrainRegions(
       ReportUnsettledSlot(passes);
       return false;
     }
-    noting_ = passes.count > kMaxRegionPassesPerSlot - kNotedRegionPasses
-                  ? &passes
-                  : nullptr;
-    RunRegion(*region);
-    noting_ = nullptr;
+    RunRegion(
+        *region, passes.count > kMaxRegionPassesPerSlot - kNotedRegionPasses
+                     ? &passes
+                     : nullptr);
   }
   return true;
 }
 
-void Runtime::RunRegion(support::Region region) {
+void Runtime::RunRegion(support::Region region, SlotPasses* noting) {
   RegionQueue& queue = current_slot_[region];
   if constexpr (kKeepsStatistics) {
     TheKeptWork().PassBegins(region);
   }
   const std::uint64_t pass = ++passes_begun_;
-  // What the region holds moves out of it as the pass begins, and what the pass
-  // places there accumulates behind: deferred effects and timers placed now
-  // are the next pass's, and executions are taken from there as below.
-  draining_.executions.Append(queue.executions);
-  draining_.timers.Append(queue.timers);
-  draining_.effects.Append(queue.effects);
+  // The deferred effects and timers the region holds move out of it as the
+  // pass begins, so those the pass places there are the next pass's.
+  queue.TakeTimers(draining_timers_);
+  queue.TakeEffects(draining_effects_);
   // LRM 4.6: nonblocking updates are performed in the order they were placed.
   // A deferred effect -- a nonblocking update, a report maturing, an
   // assertion's action -- runs with no activation holding it, so each runs as
@@ -809,13 +821,13 @@ void Runtime::RunRegion(support::Region region) {
         }
         EndEventExecution();
       };
-  draining_.effects.Drain(run_effect);
+  draining_effects_.Drain(run_effect);
   // A timer comes off its queue as it fires, so arming it again from what the
   // firing wakes queues a new event rather than moving this one. What it does
   // runs with no activation holding it, as a deferred effect does, so it is a
   // landing of its own too. One its owners share is kept until it has fired,
   // whatever it lets go of.
-  while (TimerPlace* fired = draining_.timers.PopFront()) {
+  while (TimerPlace* fired = draining_timers_.PopFront()) {
     if constexpr (kKeepsStatistics) {
       ++TheKeptWork().WorkOf(region).timers_fired;
     }
@@ -832,46 +844,76 @@ void Runtime::RunRegion(support::Region region) {
   // and a chain of processes each waking the next settles in one pass however
   // long it is. One placed there again after it ran in this pass waits for the
   // next, in the order it was placed.
+  //
+  // What unwinds out of an evaluation of a reaction's pass alone ends that
+  // reaction (LRM 9.6.2, 20.10), and the region goes on with the rest. The
+  // handler for it stands once around the loop rather than around each
+  // evaluation, so an evaluation is a call of the pass with nothing beside it:
+  // an unwind leaves the loop, the reaction it left lands, and the loop is
+  // entered again where it was.
   IntrusiveList<QueuePlace> ran_already;
-  while (true) {
-    if (draining_.executions.Empty()) {
-      draining_.executions.Append(queue.executions);
+  Reaction* evaluating = nullptr;
+  auto run_executions = [&] {
+    while (QueuePlace* const queued = queue.PopExecution()) {
+      Schedulable* const scheduled = queued->scheduled;
+      if (scheduled->ran_in_pass == pass) {
+        scheduled->Queue(ran_already);
+        continue;
+      }
+      scheduled->ran_in_pass = pass;
+      if constexpr (kKeepsStatistics) {
+        KeptWork& kept = TheKeptWork();
+        RegionWork& work = kept.WorkOf(region);
+        ++work.executions_run;
+        if (kept.RunsAgain(*scheduled)) {
+          ++work.executions_run_again;
+        }
+      }
+      if (noting != nullptr) {
+        // A procedure is noted as it runs, since its run may be the one that
+        // keeps the slot going.
+        const ExecutionContext& context = scheduled->Context();
+        noting->ran.push_back(context.procedure);
+        noting->ran_per_change_combinational_logic |=
+            context.RunsCombinationalLogicPerChange();
+      }
+      // Where an ending stops the design no process resumes after it. Deferred
+      // effects the slot already holds still run, and the final procedures are
+      // called through their own path. Nothing else is asked of what runs: an
+      // execution that stopped to wait arranged its own way back before it gave
+      // up control, and one that ended already woke what awaits it and its
+      // parent's `wait fork` (LRM 9.3.2, 9.7, 9.6.1).
+      if (std::holds_alternative<Running>(state_)) {
+        if (Reaction* const reaction = scheduled->pass_alone) {
+          reaction->RunPassAlone(*this, evaluating);
+        } else {
+          scheduled->RunQueued(*this);
+        }
+      }
+      EndEventExecution();
     }
-    QueuePlace* const queued = draining_.executions.PopFront();
-    if (queued == nullptr) {
+  };
+  using RunExecutions = decltype(run_executions);
+  const base::FunctionRef<void()> run(&run_executions, [](void* loop) {
+    (*static_cast<RunExecutions*>(loop))();
+  });
+  while (true) {
+    const std::expected<void, Unwound> ran = CatchUnwind(run);
+    if (ran.has_value()) {
       break;
     }
-    Schedulable* const scheduled = queued->scheduled;
-    if (scheduled->ran_in_pass == pass) {
-      scheduled->Queue(ran_already);
-      continue;
+    if (evaluating == nullptr) {
+      ResumeUnwind(ran.error());
     }
-    scheduled->ran_in_pass = pass;
-    if constexpr (kKeepsStatistics) {
-      KeptWork& kept = TheKeptWork();
-      RegionWork& work = kept.WorkOf(region);
-      ++work.executions_run;
-      if (kept.RunsAgain(*scheduled)) {
-        ++work.executions_run_again;
-      }
-    }
-    if (noting_ != nullptr) {
-      // A procedure is noted as it runs, since its run may be the one that
-      // keeps the slot going.
-      const ExecutionContext& context = scheduled->Context();
-      noting_->ran.push_back(context.procedure);
-      noting_->ran_per_change_combinational_logic |=
-          context.RunsCombinationalLogicPerChange();
-    }
-    RunProcess(scheduled);
+    std::exchange(evaluating, nullptr)->LandUnwound(*this, ran.error());
     EndEventExecution();
   }
-  queue.executions.Append(ran_already);
+  queue.PlaceAll(ran_already);
   // What was kept for the end of this pass runs once everything the pass held
   // has, in the order it was kept, before anything the pass placed in the slot.
   while (!pass_end_effects_.Empty()) {
-    draining_.effects.Append(pass_end_effects_);
-    draining_.effects.Drain(run_effect);
+    draining_effects_.Append(pass_end_effects_);
+    draining_effects_.Drain(run_effect);
   }
 }
 
@@ -893,7 +935,7 @@ void Runtime::TellExpired() {
   while (!expired_.Empty()) {
     IntrusiveList<WaitMembership> telling;
     telling.Append(expired_);
-    WakeParkedOn(telling, Change::Whole());
+    WakeParkedOn(telling);
   }
 }
 
@@ -958,19 +1000,6 @@ auto Runtime::CallingFinalProcedures() -> Coroutine<void> {
     }
   }
   co_return;
-}
-
-void Runtime::RunProcess(Schedulable* scheduled) {
-  // Where an ending stops the design: no process resumes after one. Deferred
-  // effects the slot already holds still run, and the final procedures are
-  // called through their own path.
-  if (!std::holds_alternative<Running>(state_)) {
-    return;
-  }
-  // No wait dispatch: an execution that stopped to wait arranged its own way
-  // back before it gave up control, and one that ended already woke what
-  // awaits it and its parent's `wait fork` (LRM 9.3.2, 9.7, 9.6.1).
-  scheduled->RunQueued(*this);
 }
 
 namespace {

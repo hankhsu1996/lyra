@@ -32,7 +32,6 @@
 #include "lyra/runtime/value_storage_core.hpp"
 #include "lyra/runtime/words_storage.hpp"
 #include "lyra/support/region.hpp"
-#include "lyra/value/any_value.hpp"
 #include "lyra/value/concepts.hpp"
 #include "lyra/value/container_class.hpp"
 #include "lyra/value/container_lease.hpp"
@@ -414,28 +413,28 @@ template <class HeldAs>
 CellRareState<HeldAs>::~CellRareState() = default;
 
 // Replaces the whole of `storage` by `overwrite`, a write already known to
-// change it, and has `tell` tell its waits what changed (LRM 4.3). Of a
-// bit-addressed value the change keeps its words from before, so a wait reading
-// bits the new value leaves as they were is passed over. Of any other value,
-// where `inside_watched` says a wait watches a part inside it, the value
-// replaced is kept aside, a large one never in this frame, until the waits are
-// told, so each is told whether its own part changed; the write costs the
-// value's size whatever it keeps. Where no such wait is enrolled nothing is
-// kept.
+// change it, and has `tell` tell its waits what changed (LRM 4.3). Where
+// `inside_watched` says a wait reads only part of it, what it held is kept
+// until the waits are told, so each is told whether its own part changed: of a
+// bit-addressed value its words from before, so a wait reading bits the new
+// value leaves as they were is passed over, and of any other value the value
+// replaced, kept aside, a large one never in this frame, which costs the
+// value's size. Where no such wait is enrolled every wait reads the whole,
+// which a change of it reaches whatever moved, so nothing is kept.
 template <class T, class Overwrite, class Tell>
 void ReplaceWhole(
     const T& storage, bool inside_watched, Overwrite overwrite, Tell tell) {
+  if (!inside_watched) {
+    overwrite();
+    tell(Change::Whole());
+    return;
+  }
   if constexpr (BitAddressed<T>) {
     Change change = KeptBefore(storage);
     overwrite();
     KeepAfter(change, storage);
     tell(change);
   } else {
-    if (!inside_watched) {
-      overwrite();
-      tell(Change::Whole());
-      return;
-    }
     const value::KeptCopy before(value::TypeOfPart<T>(), &storage);
     overwrite();
     tell(Change::Replacing(before.Type(), before.Bytes(), &storage));
@@ -674,7 +673,9 @@ class Cell : public VariableCell {
     StoreTold(already_held, overwrite);
   }
 
-  // The same where a wait is enrolled, which is told what the write did. Never
+  // The same where a wait is enrolled, which is told what the write did --
+  // only that the value changed, where every wait reads the whole of it and
+  // none is told per interval, which is nearly every variable waited on. Never
   // folded into the store nothing waits on, which every write of a variable
   // makes, so that one stays the size of the write itself and is folded into
   // whatever writes, as a cold path is kept out of a hot one.
@@ -684,6 +685,21 @@ class Cell : public VariableCell {
     if (already_held()) {
       return;
     }
+    if (IntrusiveList<WaitMembership>* const waits =
+            this->WaitsAllReadingTheWhole()) {
+      overwrite();
+      current_runtime().WakeParkedOn(*waits);
+      return;
+    }
+    StoreToldWhatChanged(overwrite);
+  }
+
+  // The same where a wait is told what changed: one reads only some of the
+  // value, or watches a part inside it, or is told per interval. Kept apart
+  // from the store every other wait hears, which then holds nothing of what
+  // working out a change needs.
+  template <class Overwrite>
+  [[gnu::noinline]] void StoreToldWhatChanged(Overwrite overwrite) {
     const bool accumulated = this->BeforeModify(
         PartPath{},
         [&](EffectStorage& into) { return NewOriginalOf(into, storage_); });
@@ -2272,7 +2288,7 @@ template <IntegralValue Bits, class Sink, class Part, IntegralValue P>
 template <IntegralValue Bits, class Sink, class Part, IntegralValue P>
 [[nodiscard]] auto SliceOf(
     runtime::Designation<Sink, Part>&& designation, const P& start) {
-  return designation.template SliceMut<Bits>(start);
+  return std::move(designation).template SliceMut<Bits>(start);
 }
 template <IntegralValue Bits, class Sink, class Outer, IntegralValue P>
 [[nodiscard]] auto SliceOf(

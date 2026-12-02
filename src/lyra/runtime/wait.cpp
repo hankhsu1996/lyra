@@ -9,6 +9,7 @@
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/observable.hpp"
 #include "lyra/runtime/observation.hpp"
+#include "lyra/runtime/reaction.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/runtime_process.hpp"
 #include "lyra/runtime/trigger.hpp"
@@ -28,6 +29,12 @@ void EnrolOnPlace(
   membership.through = watched.through;
   membership.reads = watched.part.run;
   membership.observation = watched.observation;
+  Reaction* const* const reaction = std::get_if<Reaction*>(&observer);
+  membership.woken_by_reaching =
+      reaction != nullptr &&
+              (*reaction)->WokenByReachingAlone(membership.observation)
+          ? *reaction
+          : nullptr;
   watched.observable->Enrol(watched.part.path, membership);
 }
 

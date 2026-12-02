@@ -328,10 +328,10 @@ membership  = one record: "this target can reach this owner"
 leave       = prev->next = next; next->prev = prev     // the node alone, never the target
 ```
 
-Moving a region's whole set of executions to another queue -- taking them out as a pass begins, and
-again whenever the pass has run all it took while more were placed there -- relinks one list onto
-another, and a bulk termination can wake activations as it goes even where a later step releases one
-of them, since a queued activation leaves its queue with its frame.
+Moving a region's whole set of executions to another queue -- a later slot's onto the current one as
+time reaches it, and those a pass ran already back onto their region once the pass ends -- relinks
+one list onto another, and a bulk termination can wake activations as it goes even where a later
+step releases one of them, since a queued activation leaves its queue with its frame.
 
 A static process whose body stops only at the head of its loop runs as a reaction, which is no
 activation. It needs a lasting identity and an evaluation the scheduler can queue, and no
@@ -341,18 +341,19 @@ held by the run with the object its parts run on, its region set, and the wait i
 which stands for its whole life and tells the process directly rather than waking anything parked on
 it; and it holds its disposition of invariant 7 as one state, which its wait, its queue place and
 its being in force agree with. A region's queue holds both kinds, so a reaction and an activation
-run in the order they were placed, through one entry that does not ask which it is. An occurrence on
-its wait wakes it where it is blocked and the occurrence is an event there, and places it as its
-context places what is woken, which is in its Active region or, for an observer such as a clocking
-block's sampling, at the occurrence itself. Otherwise the occurrence places nothing, since one
-already runnable reads the change as it runs and one stopped from outside listens for nothing (LRM
-9.7), and the wait is told, which decides whether a change its own evaluation made calls for another
-(LRM 4.9.1) and that the next stop measures afresh (LRM 9.4.2). An evaluation after the first is a
-resumption from that wait, so it withdraws the process's pending deferred reports first where the
-wait is a flush point (LRM 12.4.2.1, 16.4.2). Its process identity is answered by a process object
-made the first time the language asks for one, and process control acts on it through what every
-execution answers: being stopped from outside and started again, and being taken off what would run
-it.
+run in the order they were placed, through one entry, except that an evaluation which is a call of
+the reaction's pass alone is made by the engine's loop itself ([scheduling.md](scheduling.md)). An
+occurrence on its wait wakes it where it is blocked and the occurrence is an event there, and places
+it as its context places what is woken, which is in its Active region or, for an observer such as a
+clocking block's sampling, at the occurrence itself. Otherwise the occurrence places nothing, since
+one already runnable reads the change as it runs and one stopped from outside listens for nothing
+(LRM 9.7), and the wait is told, which decides whether a change its own evaluation made calls for
+another (LRM 4.9.1) and that the next stop measures afresh (LRM 9.4.2). An evaluation after the
+first is a resumption from that wait, so it withdraws the process's pending deferred reports first
+where the wait is a flush point (LRM 12.4.2.1, 16.4.2). Its process identity is answered by a
+process object made the first time the language asks for one, and process control acts on it through
+what every execution answers: being stopped from outside and started again, and being taken off what
+would run it.
 
 The C++ backend realizes a frame's activation as a coroutine frame. Its activation token is a
 non-templated member of the coroutine promise (the scheduler holds a pointer to it); its completion

@@ -5,7 +5,6 @@
 
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/runtime_process.hpp"
-#include "lyra/runtime/trigger.hpp"
 
 namespace lyra::runtime {
 
@@ -42,7 +41,7 @@ auto OwnedProcesses::EndAll(RuntimeEffects& effects, RuntimeProcess* running)
 void OwnedProcesses::Ended(RuntimeProcess& process, RuntimeEffects& effects) {
   process.owned_place_.Unlink();
   ended_.PushBack(process.owned_place_);
-  effects.WakeParkedOn(all_ended_, Change::Whole());
+  effects.WakeParkedOn(all_ended_);
 }
 
 }  // namespace lyra::runtime

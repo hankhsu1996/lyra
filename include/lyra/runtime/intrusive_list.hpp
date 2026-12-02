@@ -114,12 +114,34 @@ class IntrusiveList {
   // already stepped past it -- but must not unlink any other.
   template <class Fn>
   void ForEach(Fn fn) {
-    Node* node = sentinel_.next;
+    ForEachFrom(*sentinel_.next, fn);
+  }
+
+  // The same from `from`, a node this list holds, to the last.
+  template <class Fn>
+  void ForEachFrom(Node& from, Fn fn) {
+    Node* node = &from;
     while (node != &sentinel_) {
       Node* next = node->next;
       fn(*node);
       node = next;
     }
+  }
+
+  // The same until `fn` answers false of a node, which this answers; `fn`
+  // leaves such a node linked, so a walk can go on from it. Null where `fn`
+  // answered true of every one.
+  template <class Fn>
+  auto ForEachWhile(Fn fn) -> Node* {
+    Node* node = sentinel_.next;
+    while (node != &sentinel_) {
+      Node* next = node->next;
+      if (!fn(*node)) {
+        return node;
+      }
+      node = next;
+    }
+    return nullptr;
   }
 
  private:

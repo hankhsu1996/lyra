@@ -81,6 +81,19 @@ class Observable {
       RuntimeEffects& effects, const PartPath& written, const Change& change,
       bool accumulated);
 
+  // The waits a write of the whole place reaches, where they are every wait
+  // the place has -- none is enrolled at a part of it -- each reads the whole
+  // place and no per-interval observer watches it, so a change of the whole
+  // reaches every one of them whatever the change was. None otherwise. Nearly
+  // every place waited on is one.
+  [[nodiscard]] auto WaitsAllReadingTheWhole() noexcept
+      -> IntrusiveList<WaitMembership>* {
+    return root_.children == nullptr && !root_.positions_read &&
+                   accumulator_ == nullptr
+               ? &root_.enrolled
+               : nullptr;
+  }
+
   // Tells the waits on the part at `at`, on each part holding it and on each
   // part inside it that an interval left the part changed, `change`
   // being what became of it measured from its original.

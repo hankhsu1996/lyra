@@ -124,6 +124,12 @@ struct WaitMembership : IntrusiveListNode<WaitMembership> {
   // being reached by any other write; a join. It is held rather than pointed
   // at, so it lives as long as anything watching for that wait does.
   Observation observation;
+
+  // The reaction told here, where being reached is all this decides and a wake
+  // places the reaction in a queue, which is what nearly every occurrence
+  // meets; none otherwise. Each of those is fixed once the membership is
+  // enrolled, so this is answered then, and an occurrence asks it alone.
+  Reaction* woken_by_reaching = nullptr;
 };
 
 // Whether `membership` is told of a write an interval accumulated only by the
