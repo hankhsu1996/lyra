@@ -21,7 +21,7 @@
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir_transform/transform.hpp"
 #include "lyra/profiling/time_trace.hpp"
-#include "lyra/support/statistics.hpp"
+#include "lyra/statistics/statistics.hpp"
 #include "lyra/support/value_operation.hpp"
 
 namespace lyra::compiler {
@@ -38,9 +38,9 @@ constexpr std::size_t kRecursionLimit = 4096;
 }  // namespace
 
 void RecordSemanticForm(const mir::CompilationUnit& unit) {
-  if (support::RecordsStatistics()) {
-    support::RecordCounts(unit.body_name, "mir", mir::CountsOf(unit));
-    support::RecordNestingDepth(
+  if (statistics::Enabled()) {
+    statistics::RecordCounts(unit.body_name, "mir", mir::CountsOf(unit));
+    statistics::RecordNestingDepth(
         unit.body_name, "mir", mir::NestingDepthOf(unit));
   }
 }
@@ -126,8 +126,8 @@ auto LowerUnitToExecutable(
   }
   lir::CompilationUnit executable = std::move(lowerer).Finish();
   lir::Verify(executable);
-  if (support::RecordsStatistics()) {
-    support::RecordCounts(
+  if (statistics::Enabled()) {
+    statistics::RecordCounts(
         executable.body_name, "lir", lir::CountsOf(executable));
   }
   return executable;

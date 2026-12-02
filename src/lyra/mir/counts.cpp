@@ -22,7 +22,7 @@
 #include "lyra/mir/referenced_declarations.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
-#include "lyra/support/statistics.hpp"
+#include "lyra/statistics/statistics.hpp"
 
 namespace lyra::mir {
 
@@ -141,7 +141,7 @@ auto StatementsOf(const Block& body) -> std::uint64_t {
 
 }  // namespace
 
-auto CountsOf(const CompilationUnit& unit) -> std::vector<support::Count> {
+auto CountsOf(const CompilationUnit& unit) -> std::vector<statistics::Count> {
   // As for a class: every member of the unit is named here. The layouts kept
   // on it are answers to questions asked of it, which no unit states, its
   // phase says where it stands, and its builtin types and the library's

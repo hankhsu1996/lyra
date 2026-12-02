@@ -7,7 +7,7 @@
 #include <type_traits>
 
 #include "lyra/base/diag_message.hpp"
-#include "lyra/support/statistics.hpp"
+#include "lyra/statistics/statistics.hpp"
 
 namespace lyra::profiling {
 
@@ -64,7 +64,7 @@ class StageScope {
 
  private:
   TimeTraceScope span_;
-  support::StageMemory memory_;
+  statistics::StageMemory memory_;
 };
 
 }  // namespace lyra::profiling

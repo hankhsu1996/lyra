@@ -1,5 +1,6 @@
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include <llvm/IR/BasicBlock.h>
@@ -52,7 +53,8 @@ auto EmitModule(const lir::CompilationUnit& unit)
   return CodeGenModule(unit).Run();
 }
 
-auto EmitProgramEntry(const lir::CompilationUnit& design_root)
+auto EmitProgramEntry(
+    const lir::CompilationUnit& design_root, std::string_view notices)
     -> EmittedModule {
   if (!design_root.root.has_value()) {
     throw InternalError("llvm codegen: the design root roots no object tree");
@@ -75,11 +77,14 @@ auto EmitProgramEntry(const lir::CompilationUnit& design_root)
       llvm::FunctionType::get(int_ty, {int_ty, ptr_ty}, false),
       llvm::Function::ExternalLinkage, kProgramEntrySymbol, module.get());
   llvm::IRBuilder<> builder(llvm::BasicBlock::Create(*context, "", entry));
+  // The program's notices, which it prints when asked.
+  llvm::Constant* const program_notices =
+      builder.CreateGlobalString(notices, "lyra.notices");
   const llvm::FunctionCallee run = module->getOrInsertFunction(
       RuntimeSymbol(RuntimeOp::kRunProgram),
-      llvm::FunctionType::get(int_ty, {int_ty, ptr_ty, ptr_ty}, false));
-  builder.CreateRet(
-      builder.CreateCall(run, {entry->getArg(0), entry->getArg(1), make_root}));
+      llvm::FunctionType::get(int_ty, {int_ty, ptr_ty, ptr_ty, ptr_ty}, false));
+  builder.CreateRet(builder.CreateCall(
+      run, {entry->getArg(0), entry->getArg(1), make_root, program_notices}));
   return EmittedModule{std::move(context), std::move(module)};
 }
 

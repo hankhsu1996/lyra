@@ -173,7 +173,7 @@ filegroup(
 # the targets that name it: UVM 1.2's examples, which are cases, with the
 # corrections `third_party/uvm_1_2` states for the examples that break the
 # standard. The UVM 1.2 those examples are built against, and uvm-core, the
-# library of IEEE 1800.2-2020, are the ports Lyra ships, below.
+# library of IEEE 1800.2-2020, are among the ports Lyra ships, below.
 http_archive(
     name = "uvm_1_2",
     build_file_content = """
@@ -194,48 +194,11 @@ filegroup(
     urls = ["https://www.accellera.org/images/downloads/standards/uvm/uvm-1.2.tar.gz"],
 )
 
-# UVM 1.2 as Lyra ships it, port version 1 (`ports/uvm/1.2/1`): the release,
-# with the patches that port states. A later port version is another archive
-# beside this one, and this one is never changed.
-http_archive(
-    name = "uvm_1_2_port_1",
-    build_file_content = """
-filegroup(
-    name = "library",
-    srcs = glob(["src/**"]) + [
-        "LICENSE.txt",
-        "NOTICE.txt",
-    ],
-    visibility = ["//visibility:public"],
-)
-""",
-    patch_strip = 1,
-    patches = ["//ports/uvm/1.2/1:patches/hdl_access_through_vpi.patch"],
-    sha256 = "502a2e605ce552bfd9767803c7e99a053715b00f7a9c4c511c3fbfddfb30157c",
-    strip_prefix = "uvm-1.2",
-    urls = ["https://www.accellera.org/images/downloads/standards/uvm/uvm-1.2.tar.gz"],
-)
-
-# uvm-core 2020.3.1 as Lyra ships it, port version 1
-# (`ports/uvm/2020.3.1/1`), on the same terms as UVM 1.2's above.
-http_archive(
-    name = "uvm_2020_3_1_port_1",
-    build_file_content = """
-filegroup(
-    name = "library",
-    srcs = glob(["src/**"]) + [
-        "LICENSE.txt",
-        "NOTICE.txt",
-    ],
-    visibility = ["//visibility:public"],
-)
-""",
-    patch_strip = 1,
-    patches = ["//ports/uvm/2020.3.1/1:patches/hdl_access_through_vpi.patch"],
-    sha256 = "f55bdbc02cc500d4a2f41b31bad127653289eb2073f806ce156fb82662b362b8",
-    strip_prefix = "uvm-core-2020.3.1",
-    urls = ["https://github.com/accellera-official/uvm-core/archive/refs/tags/2020.3.1.tar.gz"],
-)
+# The ports of the third-party libraries Lyra ships, each release fetched and
+# patched as its own recipe says (`ports/<name>/<version>/<port_version>/`), so
+# a port version is added by adding its directory and nothing here changes.
+ports = use_extension("//tools/bazel:ports.bzl", "ports")
+use_repo(ports, "lyra_ports")
 
 # Development tools
 bazel_dep(name = "hedron_compile_commands", dev_dependency = True)

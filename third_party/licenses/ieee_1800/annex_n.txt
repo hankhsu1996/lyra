@@ -1,0 +1,6 @@
+Lyra's $random and its $dist_ distribution functions follow, step for step,
+the C source code of Annex N.2 of IEEE Std 1800-2023, IEEE Standard for
+SystemVerilog--Unified Hardware Design, Specification, and Verification
+Language, which defines their algorithm.
+
+Copyright (c) 2024 by The Institute of Electrical and Electronics Engineers, Inc.

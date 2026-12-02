@@ -3,7 +3,7 @@
 #include <vector>
 
 #include "lyra/lir/compilation_unit.hpp"
-#include "lyra/support/statistics.hpp"
+#include "lyra/statistics/statistics.hpp"
 
 namespace lyra::lir {
 
@@ -15,6 +15,6 @@ namespace lyra::lir {
 // counted: that follows how much the source wrote, which the size of what the
 // unit leaves behind already says.
 [[nodiscard]] auto CountsOf(const CompilationUnit& unit)
-    -> std::vector<support::Count>;
+    -> std::vector<statistics::Count>;
 
 }  // namespace lyra::lir

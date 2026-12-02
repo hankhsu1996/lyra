@@ -34,9 +34,9 @@
 #include "lyra/profiling/time_trace.hpp"
 #include "lyra/runtime/runtime_abi.hpp"
 #include "lyra/stable_hash/fingerprint.hpp"
+#include "lyra/statistics/statistics.hpp"
 #include "lyra/status/status.hpp"
 #include "lyra/support/machine_signature.hpp"
-#include "lyra/support/statistics.hpp"
 
 namespace lyra::program {
 
@@ -2254,7 +2254,7 @@ auto CompileObject(
 // it or took it from the store, which is the difference between a unit that
 // cost the run its code generation and one that cost it nothing.
 auto ArtifactOf(const driver::ActionResult& object)
-    -> diag::Result<support::Artifact> {
+    -> diag::Result<statistics::Artifact> {
   std::error_code ec;
   const std::uintmax_t bytes = std::filesystem::file_size(object.path, ec);
   if (ec) {
@@ -2262,8 +2262,8 @@ auto ArtifactOf(const driver::ActionResult& object)
         diag::DiagCode::kHostIoError, "cannot read the size of '{}' ({})",
         object.path.string(), ec.message());
   }
-  return support::Artifact{
-      .kind = support::ArtifactKind::kObject,
+  return statistics::Artifact{
+      .kind = statistics::ArtifactKind::kObject,
       .name = stable_hash::HexOf(object.digest) + ".o",
       .bytes = static_cast<std::uint64_t>(bytes),
       .made = object.performed};
@@ -2293,7 +2293,7 @@ auto BuildUnit(
   if (!artifact) {
     return std::unexpected(std::move(artifact.error()));
   }
-  support::RecordBody(unit.body_name, {*std::move(artifact)});
+  statistics::RecordBody(unit.body_name, {*std::move(artifact)});
   return BuiltUnit{
       .object = *std::move(object), .dpi_fragment = dpi::AbiFragmentOf(unit)};
 }
@@ -2306,14 +2306,15 @@ void ProgramSink::Collect(BuiltUnit unit) {
 }
 
 auto ProgramSink::Finish(
-    const mir::CompilationUnit& root, const ObjectBuild& build,
+    const mir::CompilationUnit& root, std::string_view notices,
+    const ObjectBuild& build,
     driver::ActionCache& actions) && -> diag::Result<ProgramObjects> {
   auto emitted = EmitUnitModule(root, build);
   if (!emitted) {
     return std::unexpected(std::move(emitted.error()));
   }
   backend::llvm_backend::EmittedModule entry =
-      backend::llvm_backend::EmitProgramEntry(emitted->lowered);
+      backend::llvm_backend::EmitProgramEntry(emitted->lowered, notices);
   if (auto checked = CheckAgainstRuntime(entry); !checked) {
     return std::unexpected(std::move(checked.error()));
   }
@@ -2325,7 +2326,7 @@ auto ProgramSink::Finish(
   if (!entry_object) {
     return std::unexpected(std::move(entry_object.error()));
   }
-  std::vector<support::Artifact> artifacts;
+  std::vector<statistics::Artifact> artifacts;
   for (const driver::ActionResult* object : {&*root_object, &*entry_object}) {
     auto artifact = ArtifactOf(*object);
     if (!artifact) {
@@ -2333,7 +2334,7 @@ auto ProgramSink::Finish(
     }
     artifacts.push_back(*std::move(artifact));
   }
-  support::RecordBody(root.body_name, std::move(artifacts));
+  statistics::RecordBody(root.body_name, std::move(artifacts));
   program_.objects.push_back(*std::move(root_object));
   program_.objects.push_back(*std::move(entry_object));
   return std::move(program_);

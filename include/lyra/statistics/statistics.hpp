@@ -11,7 +11,7 @@
 
 #include "lyra/base/diag_message.hpp"
 
-namespace lyra::support {
+namespace lyra::statistics {
 
 // The numbers a run records about itself when asked, for whoever compares two
 // runs or reads one: each stage's peak memory, what each body holds and what it
@@ -22,10 +22,10 @@ namespace lyra::support {
 // Nothing is recorded unless the run enables it, and every recording call is
 // then a single check. Bodies are recorded from whichever thread worked on
 // them.
-void EnableStatistics();
+void Enable();
 
 // Whether the run records, for a caller whose record takes working out.
-[[nodiscard]] auto RecordsStatistics() -> bool;
+[[nodiscard]] auto Enabled() -> bool;
 
 // How many units the run lowers and compiles at once, which is what the time a
 // stage of several units took has to be read against.
@@ -111,7 +111,7 @@ struct ChildUsage {
 
 void RecordChild(std::string command, ChildUsage usage);
 
-auto WriteStatistics(const std::filesystem::path& path)
+auto Write(const std::filesystem::path& path)
     -> std::expected<void, base::DiagMessage>;
 
-}  // namespace lyra::support
+}  // namespace lyra::statistics

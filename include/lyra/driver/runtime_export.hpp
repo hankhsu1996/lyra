@@ -32,9 +32,10 @@ enum class RuntimeStatistics : std::uint8_t {
 };
 
 // The files the running binary ships for an emitted project to consume, as they
-// sit on disk. Mostly the Lyra C++ runtime, plus the one standard header the
-// user's own foreign sources need; they resolve together because they are
-// found the same way and travel into the same output directory.
+// sit on disk. Mostly the Lyra C++ runtime, plus the standard's headers the
+// user's own foreign sources need and the notices of what the runtime holds;
+// they resolve together because they are found the same way and travel into
+// the same output directory.
 struct RuntimeLocation {
   // Directory to pass to the compiler's `-I`; contains the `lyra/` header tree.
   std::filesystem::path include_root;
@@ -53,8 +54,11 @@ struct RuntimeLocation {
   // program's generated DPI-C header so a user's foreign sources compile
   // against the standard declarations of what the runtime defines.
   std::vector<std::filesystem::path> standard_headers;
-  // The notices of the third-party code the runtime library carries.
-  std::filesystem::path third_party_licenses;
+  // The notices of what the runtime holds of others' work and of Lyra's own,
+  // every build of it alike -- the library and its sources, and the
+  // sanitizer's runtime a checked program links beside it -- which a program
+  // built against it carries first.
+  std::filesystem::path notices;
 };
 
 // What a program links of the runtime: the archives or objects, and what the

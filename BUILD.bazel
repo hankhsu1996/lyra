@@ -1,9 +1,11 @@
 load("@hedron_compile_commands//:refresh_compile_commands.bzl", "refresh_compile_commands")
+load("@lyra_ports//:ports.bzl", "PORTS")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_static_library.bzl", "cc_static_library")
 load("//tools/bazel:copts.bzl", "LYRA_COPTS")
 load("//tools/bazel:embed.bzl", "embedded_text")
+load("//tools/bazel:notices.bzl", "notices")
 load("//tools/bazel:ports.bzl", "port_store")
 load("//tools/bazel:shipped.bzl", "sanitizer_runtime", "shipped_artifact", "shipped_headers", "shipped_sources")
 
@@ -12,6 +14,12 @@ load("//tools/bazel:shipped.bzl", "sanitizer_runtime", "shipped_artifact", "ship
 # rather than silently in an editor. Scoped to this package for the same reason
 # the warning flags are: a dependency's headers answer to its own policy.
 package(features = ["parse_headers"])
+
+# Lyra's own license, which every artifact holding Lyra's code carries.
+exports_files(
+    ["LICENSE"],
+    visibility = ["//third_party/licenses:__pkg__"],
+)
 
 filegroup(
     name = "runtime_headers",
@@ -59,10 +67,7 @@ shipped_headers(
 # Lyra with no network.
 port_store(
     name = "port_store",
-    ports = [
-        "//ports/uvm/1.2/1:port",
-        "//ports/uvm/2020.3.1/1:port",
-    ],
+    ports = PORTS,
     root = "port_store",
 )
 
@@ -116,8 +121,36 @@ cc_library(
     deps = [
         ":base",
         ":diag",
+    ],
+)
+
+# The numbers a compile records about itself when asked (`--stats-file`), kept
+# apart from `support` because it writes JSON and `support` reaches the runtime
+# library every program links.
+cc_library(
+    name = "statistics",
+    srcs = glob(["src/lyra/statistics/*.cpp"]),
+    hdrs = glob(["include/lyra/statistics/*.hpp"]),
+    copts = LYRA_COPTS,
+    includes = ["include"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":base",
         "@nlohmann_json//:json",
     ],
+)
+
+# The TOML parser as everything here reads it. A malformed file is a failure
+# the caller reports, so a parse hands its error back rather than throwing one.
+# The parser takes that setting when it is included, and every file including
+# it in one program has to take the same one, since the two settings define the
+# same inline functions differently; so it is stated once, here, and reaches
+# whatever depends on this.
+cc_library(
+    name = "toml",
+    defines = ["TOML_EXCEPTIONS=0"],
+    visibility = ["//visibility:public"],
+    deps = ["@tomlplusplus"],
 )
 
 # A port of a supported third-party library: its identity, the digest of its
@@ -128,13 +161,10 @@ cc_library(
     hdrs = glob(["include/lyra/ports/*.hpp"]),
     copts = LYRA_COPTS,
     includes = ["include"],
-    # A malformed metadata file is a failure the caller reports, so the TOML
-    # parser hands its error back rather than throwing one.
-    local_defines = ["TOML_EXCEPTIONS=0"],
     visibility = ["//visibility:public"],
     deps = [
+        ":toml",
         "@llvm-project//llvm:Support",
-        "@tomlplusplus",
     ],
 )
 
@@ -172,6 +202,7 @@ cc_library(
     includes = ["include"],
     visibility = ["//visibility:public"],
     deps = [
+        ":statistics",
         ":support",
         "@llvm-project//llvm:Support",
     ],
@@ -256,7 +287,6 @@ cc_library(
         "src/lyra/runtime/*.cpp",
     ]) + [
         ":runtime_keeps_statistics",
-        ":third_party_licenses_text",
     ],
     hdrs = glob(["include/lyra/runtime/*.hpp"]),
     copts = LYRA_COPTS,
@@ -276,41 +306,32 @@ cc_library(
     ],
 )
 
-# The notices of the third-party code every program carries inside the
-# runtime it links, each library's name above its license as the library
-# states it; the runtime prints them and `emit cpp` writes them beside a
-# project. Boost.Context's license asks for no notice in a program.
-genrule(
-    name = "third_party_licenses",
-    srcs = [
-        "@cadical//:LICENSE",
-        "@cudd//:LICENSE",
-        "@libfst//:LICENSE",
-        "@zlib//:LICENSE",
+# The notices of what a program holds of the runtime it links, which a
+# program's own notices open with: every build of the library and of its
+# sources, and the address sanitizer's runtime a program checked for its memory
+# links beside it, since each holds work of the same components.
+notices(
+    name = "runtime_notices",
+    out = "runtime_notices.txt",
+    of = [
+        ":address_sanitizer_runtime",
+        ":cpp_runtime",
+        ":cpp_runtime_address_sanitized",
+        ":cpp_runtime_statistics",
+        ":runtime_sources",
+        ":runtime_sources_statistics",
+        ":runtime_surface",
+        ":runtime_surface_svdpi",
     ],
-    outs = ["THIRD_PARTY_LICENSES"],
-    cmd = "{ " + "; printf '\\n'; ".join([
-        "printf '%s\\n\\n' '{}'; cat $(location {})".format(name, label)
-        for name, label in [
-            ("CaDiCaL", "@cadical//:LICENSE"),
-            ("CUDD", "@cudd//:LICENSE"),
-            ("libfst", "@libfst//:LICENSE"),
-            ("zlib", "@zlib//:LICENSE"),
-        ]
-    ]) + "; } > $@",
 )
 
-genrule(
-    name = "third_party_licenses_text",
-    srcs = [":third_party_licenses"],
-    outs = ["third_party_licenses_text.cpp"],
-    cmd = "{ " +
-          "printf '#include \"lyra/runtime/third_party_licenses.hpp\"\\n\\n'; " +
-          "printf 'namespace lyra::runtime {\\n\\n'; " +
-          "printf 'auto ThirdPartyLicenses() -> std::string_view {\\n'; " +
-          "printf '  return R\"lyra('; cat $<; printf ')lyra\";\\n}\\n\\n'; " +
-          "printf '}  // namespace lyra::runtime\\n'; " +
-          "} > $@",
+# The notices of the `lyra` binary and everything shipped beside it, written
+# for a distribution of Lyra to carry. Until one exists, building it is the
+# check that nothing the binary holds is undescribed.
+notices(
+    name = "lyra_notices",
+    out = "lyra_notices.txt",
+    of = [":lyra"],
 )
 
 cc_static_library(
@@ -403,6 +424,7 @@ cc_library(
     deps = [
         ":abi",
         ":diag",
+        ":statistics",
         ":support",
         ":value",
     ],
@@ -417,6 +439,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":diag",
+        ":statistics",
         ":support",
         ":value",
     ],
@@ -470,6 +493,7 @@ cc_library(
         ":profiling",
         ":slang_source",
         ":stable_hash",
+        ":statistics",
         ":support",
         "@slang",
     ],
@@ -602,6 +626,7 @@ cc_library(
         ":mir_transform",
         ":profiling",
         ":runtime",
+        ":statistics",
         ":status",
         ":support",
         "@llvm-project//llvm:Core",
@@ -627,6 +652,7 @@ cc_library(
         ":mir_to_lir",
         ":mir_transform",
         ":profiling",
+        ":statistics",
         ":status",
         ":support",
     ],
@@ -650,6 +676,7 @@ cc_library(
         ":mir",
         ":profiling",
         ":stable_hash",
+        ":statistics",
         ":status",
         ":support",
         "@bazel_tools//tools/cpp/runfiles",
@@ -671,10 +698,6 @@ cc_library(
     hdrs = glob(["include/lyra/cli/*.hpp"]),
     copts = LYRA_COPTS,
     includes = ["include"],
-    # A malformed `lyra.toml` is a recoverable failure the caller
-    # reports, so the TOML parser has to hand its error back rather than throw
-    # one; the library reads this at include time and cannot be told later.
-    local_defines = ["TOML_EXCEPTIONS=0"],
     visibility = ["//visibility:public"],
     deps = [
         ":backend_llvm",
@@ -689,11 +712,12 @@ cc_library(
         ":ports",
         ":profiling",
         ":program",
+        ":statistics",
         ":status",
         ":support",
+        ":toml",
         "@fmt",
         "@slang",
-        "@tomlplusplus",
     ],
 )
 
@@ -707,11 +731,11 @@ cc_binary(
         ":cpp_runtime_address_sanitized",
         ":cpp_runtime_statistics",
         ":port_store",
+        ":runtime_notices",
         ":runtime_sources",
         ":runtime_sources_statistics",
         ":runtime_surface",
         ":runtime_surface_svdpi",
-        ":third_party_licenses",
         "//third_party/systemverilog:headers",
     ],
     visibility = ["//visibility:public"],

@@ -31,25 +31,32 @@ using RootFactory = std::function<OwnedObject<Scope>(Scope*, HierarchySegment)>;
 // was made: one line on the diagnostic channel, a failing exit status, and no
 // `final` procedure, since whatever ran next could ask again.
 //
+// Run with `+lyra+licenses`, the program prints `notices` in place of a run:
+// the notices of what it holds of others' work and of Lyra's, which only the
+// build that made it knows, since a design's libraries are part of it.
+//
 // This is the entry the emitted `main` calls, and every host-boundary concern
 // is behind it -- argv parsing, engine construction, the root's structural
 // identity, bind, scheduler drive, exception mapping. That is what keeps an
-// emitted program's whole contribution to one name, its root's entry, so a
-// future host concern (a seed flag, a waveform sink, a deadline, verbosity,
-// signal handling) is added by editing runtime C++ rather than by growing what
-// the emitter writes.
-auto RunDesignRoot(int argc, char** argv, const RootFactory& make) -> int;
+// emitted program's whole contribution to what only it knows -- its root's
+// entry and its notices -- so a future host concern (a seed flag, a waveform
+// sink, a deadline, verbosity, signal handling) is added by editing runtime C++
+// rather than by growing what the emitter writes.
+auto RunDesignRoot(
+    int argc, char** argv, const RootFactory& make, std::string_view notices)
+    -> int;
 
 // The same for a root a target builds as its own class `T`, which is how the
 // entry an emitted program names answers.
 template <typename T>
 auto RunDesignRoot(
-    int argc, char** argv, OwnedObject<T> (*make)(Scope*, HierarchySegment))
-    -> int {
+    int argc, char** argv, OwnedObject<T> (*make)(Scope*, HierarchySegment),
+    std::string_view notices) -> int {
   return RunDesignRoot(
       argc, argv, RootFactory([make](Scope* parent, HierarchySegment segment) {
         return OwnedObject<Scope>(make(parent, std::move(segment)));
-      }));
+      }),
+      notices);
 }
 
 }  // namespace lyra::runtime

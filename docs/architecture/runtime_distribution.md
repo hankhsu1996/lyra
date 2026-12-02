@@ -14,13 +14,49 @@ its headers, and the LLVM backend's modules through the C ABI it publishes. This
 crosses that boundary, how the library ships and is found, what a run writes, and where the library
 places a report it makes for the design.
 
-## The notices a program carries
+## The notices an artifact carries
 
-Some of that third-party code is under a license asking whoever distributes a program built from it
-to pass its notice on. The build gathers each such library's license, as the library states it, into
-one text that ships beside the runtime. Every program carries the same text inside its runtime and
-prints it when run with `+lyra+licenses`, and `emit cpp` writes it beside a project as
-`THIRD_PARTY_LICENSES`. Someone distributing a program Lyra built distributes that text with it.
+Whatever Lyra hands someone holds work of others and Lyra's own, under licenses asking whoever
+passes a copy on to pass its notices with it, so each artifact carries the notices of what it holds.
+What an artifact holds differs from one to the next -- the runtime holds a solver and a waveform
+writer, the `lyra` binary holds LLVM and the front end, a program holds its design's libraries -- so
+the notices are worked out per artifact, in three steps, each stated once, as Bazel's
+`rules_license` and Chromium's credits do.
+
+- **What an artifact is made of is found, never listed.** The build follows, from the artifact's own
+  targets, every edge that puts code or files into it -- what it compiles, links, ships beside
+  itself or stages, and what the C++ toolchain puts into whatever it compiles or links: its C++ and
+  C libraries, the C library's start files, and the headers every compile reads -- and names each
+  component reached: a fetched repository, or a package of this one. A tool that only runs while the
+  artifact is made is reached through no such edge.
+- **What each component is is stated once**, in `third_party/licenses`: its name, its license, where
+  it is published and the files its notices are in, or why it puts nothing into an artifact that
+  would carry one. A notice its work keeps only in a source file's comment is transcribed there, and
+  so is a license file its repository does not export. **A component nothing describes stops the
+  build**, naming it, so a dependency cannot reach an artifact unannounced. Lyra's own packages are
+  Lyra's, and a package under `third_party` is described on its own, since it holds others' work.
+- **Each artifact's text is gathered from what it holds**, every component's notices in turn. Every
+  component contributes whatever form the artifact holds it in, machine code or source: a notice is
+  never wrong to carry, and leaving one out would rest on reading an exception in its license.
+
+The build gathers two texts. The runtime's covers every build of it -- the library and its sources,
+with or without counting its own work, and the address sanitizer's runtime a program checked for its
+memory links beside it -- since each holds work of the same components, the toolchain's libraries
+and headers among them. The `lyra` binary's covers it and everything shipped beside it; it is
+written for a distribution of Lyra to carry, and until one exists, building it is the check that
+nothing the binary holds is undescribed. **A program's text is its build's to write**, since a
+design's libraries are part of it: the runtime's, then each library's that names files its notices
+are in (`license_files`, [project_model.md](project_model.md)), a library before what depends on it.
+The program's entry hands that text to the runtime with its root's entry, and the program prints it
+when run with `+lyra+licenses`, in place of a run. `emit cpp` writes the same text beside a project
+as `NOTICES`. A port names its release's own license files, and a release whose files a port changes
+says so in each changed file's header, as its license asks. Someone passing on something Lyra made
+passes its notices with it.
+
+What the standard itself contributes is attributed to it: the C interface headers (LRM Annexes I, K,
+L and M), and the runtime's distribution functions, which follow its reference code (LRM Annex N).
+On what terms the standard's listings may be redistributed is not yet established, so no license is
+asserted for them.
 
 ## What form the runtime ships in
 

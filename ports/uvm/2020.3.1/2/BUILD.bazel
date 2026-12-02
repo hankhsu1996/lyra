@@ -1,0 +1,11 @@
+load("//tools/bazel:ports.bzl", "port")
+
+# uvm-core 2020.3.1, port version 2, fetched and patched as `source.json` says:
+# port version 1 with the files its license asks a program and a project to
+# carry named, and each file its patch changes saying so. Published: its
+# content is the digest below, and content that differs from it is a new port
+# version beside this one, never this one changed.
+port(
+    name = "port",
+    digest = "sha256:44c682a65fab1cba1c33f8cddcf90935fd1b4ae6c71dfb3401f5bb6b55f63db7",
+)

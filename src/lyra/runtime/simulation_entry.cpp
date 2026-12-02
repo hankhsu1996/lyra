@@ -28,7 +28,6 @@
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/signal_watcher.hpp"
-#include "lyra/runtime/third_party_licenses.hpp"
 #include "lyra/value/array_report.hpp"
 
 namespace lyra::runtime {
@@ -126,7 +125,9 @@ constexpr std::string_view kOutOfMemory =
 // declaration is weak and nothing is registered.
 #pragma weak __sanitizer_set_death_callback
 
-auto RunDesignRoot(int argc, char** argv, const RootFactory& make) -> int {
+auto RunDesignRoot(
+    int argc, char** argv, const RootFactory& make, std::string_view notices)
+    -> int {
   // Every ending the process can still act on -- a fault, a report of the
   // checker, and, for as long as the run lasts, a signal from outside --
   // delivers what the run had finished before it ends: what the design wrote,
@@ -145,10 +146,7 @@ auto RunDesignRoot(int argc, char** argv, const RootFactory& make) -> int {
 
   const std::span<char*> args{argv, static_cast<std::size_t>(argc)};
   std::vector<std::string> words{args.begin(), args.end()};
-  // The program carries third-party code inside the runtime it links, whose
-  // notices it prints when asked, in place of a run.
   if (std::ranges::contains(PlusargsFrom(words), kLicensesOption)) {
-    const std::string_view notices = ThirdPartyLicenses();
     std::fwrite(notices.data(), 1, notices.size(), stdout);
     return EXIT_SUCCESS;
   }

@@ -18,6 +18,7 @@
 #include "lyra/backend/cpp/render_type.hpp"
 #include "lyra/backend/cpp/render_type_operations.hpp"
 #include "lyra/backend/cpp/scope_view.hpp"
+#include "lyra/backend/cpp/string_literal.hpp"
 #include "lyra/backend/cpp/target_text.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
@@ -444,12 +445,14 @@ auto RenderUnitFiles(
       .shared_code = std::move(shared_code)};
 }
 
-// `main.cpp`: hands the root unit's `sv_create` entry to the runtime, which
-// does everything else about running the program -- command line, errors, the
-// simulation itself. `sv_create` is the entry any other unit would use to make
-// an object of the root's body, and the runtime holds what it makes as a scope,
-// which needs the root's class complete.
-auto RenderHostMain(const mir::CompilationUnit& root) -> CppArtifact {
+// `main.cpp`: hands the root unit's `sv_create` entry and the program's
+// notices to the runtime, which does everything else about running the program
+// -- command line, errors, the simulation itself. `sv_create` is the entry any
+// other unit would use to make an object of the root's body, and the runtime
+// holds what it makes as a scope, which needs the root's class complete. The
+// notices are written a line to a literal, so the file reads as the text does.
+auto RenderHostMain(const mir::CompilationUnit& root, std::string_view notices)
+    -> CppArtifact {
   if (mir::RootedTreeOf(root) == nullptr) {
     throw InternalError("backend::cpp: the design root roots no tree");
   }
@@ -461,9 +464,24 @@ auto RenderHostMain(const mir::CompilationUnit& root) -> CppArtifact {
   out.text += "\n";
   out.text += "auto main(int argc, char** argv) -> int {\n";
   Write(
-      out.text, "  return lyra::runtime::RunDesignRoot(argc, argv, ",
+      out.text, "  return lyra::runtime::RunDesignRoot(\n      argc, argv, ",
       CppBodyScope(root.name, root.body_name),
-      "::", CppObjectEntryName(std::nullopt), ");\n");
+      "::", CppObjectEntryName(std::nullopt), ",");
+  // Every line is a literal of its own, the first written whatever follows, so
+  // a text of no lines is still one literal.
+  std::size_t line = 0;
+  while (true) {
+    const std::size_t end = notices.find('\n', line);
+    const std::size_t next =
+        end == std::string_view::npos ? notices.size() : end + 1;
+    out.text += "\n      ";
+    WriteCStringLiteral(notices.substr(line, next - line), out.text);
+    line = next;
+    if (line == notices.size()) {
+      break;
+    }
+  }
+  out.text += ");\n";
   out.text += "}\n";
   return std::move(out).Into("main.cpp");
 }
@@ -477,9 +495,10 @@ auto EmitCppUnit(
   return RenderUnitFiles(unit, bodies, refusals);
 }
 
-auto EmitCppHostMain(const mir::CompilationUnit& root) -> CppArtifact {
+auto EmitCppHostMain(const mir::CompilationUnit& root, std::string_view notices)
+    -> CppArtifact {
   mir::RequireLegalized(root, "backend::cpp");
-  return RenderHostMain(root);
+  return RenderHostMain(root, notices);
 }
 
 }  // namespace lyra::backend::cpp

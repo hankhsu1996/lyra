@@ -65,8 +65,8 @@
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/profiling/time_trace.hpp"
+#include "lyra/statistics/statistics.hpp"
 #include "lyra/support/def_path.hpp"
-#include "lyra/support/statistics.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -255,7 +255,7 @@ auto UnitLowerer::LowerBodies(
 auto UnitLowerer::LowerOwnScope() -> diag::Result<BuiltScope> {
   const profiling::TimeTraceScope span(
       "lower to HIR", [&] { return unit_.name; });
-  support::RecordWork("lowerings");
+  statistics::RecordWork("lowerings");
   WalkFrame frame;
   StructuralScopeLowerer root(*this, *scope_);
   return root.Run(frame);

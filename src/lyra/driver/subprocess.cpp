@@ -31,8 +31,8 @@
 
 #include "lyra/base/diag_message.hpp"
 #include "lyra/driver/signals.hpp"
+#include "lyra/statistics/statistics.hpp"
 #include "lyra/status/status.hpp"
-#include "lyra/support/statistics.hpp"
 
 namespace lyra::driver {
 
@@ -355,9 +355,9 @@ auto RunProcesses(
         return std::unexpected(std::move(reaped.error()));
       }
       results[child->index].exit_code = reaped->exit_code;
-      support::RecordChild(
+      statistics::RecordChild(
           std::move(child->command),
-          support::ChildUsage{
+          statistics::ChildUsage{
               .wall_us = static_cast<std::uint64_t>(
                   std::chrono::duration_cast<std::chrono::microseconds>(
                       std::chrono::steady_clock::now() - child->started)
