@@ -1455,8 +1455,18 @@ auto UnitLowerer::NameFilledDuringElaboration(
   if (value == nullptr) {
     return nullptr;
   }
+  if (const auto* param = named.as_if<slang::ast::ParameterSymbol>();
+      param != nullptr && HeldAlike(*param)) {
+    return nullptr;
+  }
   return LookupStructuralDataObjectBinding(*value).has_value() ? value
                                                                : nullptr;
+}
+
+auto UnitLowerer::HeldAlike(const slang::ast::ParameterSymbol& param) const
+    -> bool {
+  return held_alike_ != nullptr && Owns(param) &&
+         held_alike_->HoldsAlike(param);
 }
 
 auto UnitLowerer::ReadsParameterFromCell(
@@ -1468,7 +1478,9 @@ auto UnitLowerer::ReadsParameterFromCell(
   if (holder == nullptr || holder->getContainingInstance() == nullptr) {
     return false;
   }
-  if (!StandsInAnotherInstance(*holder)) return DiffersPerObject(param);
+  if (!StandsInAnotherInstance(*holder)) {
+    return HeldByEachObject(param) && !HeldAlike(param);
+  }
   return !environment_.SettledValueOf(param).has_value();
 }
 

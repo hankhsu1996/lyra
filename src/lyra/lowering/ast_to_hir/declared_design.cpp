@@ -11,6 +11,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -41,6 +42,7 @@
 #include "lyra/lowering/ast_to_hir/coverage_library.hpp"
 #include "lyra/lowering/ast_to_hir/declaration_scopes.hpp"
 #include "lyra/lowering/ast_to_hir/name_in_a_path.hpp"
+#include "lyra/lowering/ast_to_hir/parameter_value_source.hpp"
 #include "lyra/lowering/ast_to_hir/sensitivity.hpp"
 #include "lyra/lowering/ast_to_hir/std_classes.hpp"
 #include "lyra/lowering/ast_to_hir/unconnected_input.hpp"
@@ -48,6 +50,8 @@
 #include "lyra/lowering/ast_to_hir/unit_grouping.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
+#include "lyra/support/lowering_policy.hpp"
+#include "lyra/support/parameter_propagation.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -585,6 +589,11 @@ struct DeclaredDesign::Units {
   std::vector<TopLevelUnit> tops;
   std::vector<std::unique_ptr<UnitLowerer>> lowerers;
   hir::UnitSignatures signatures;
+  // The parameters every object of each unit holds alike, by the unit's name,
+  // where the policy reads such a parameter as its value; and what a unit
+  // missing there reads, which holds nothing alike.
+  std::unordered_map<std::string, ParametersHeldAlike> held_alike;
+  ParametersHeldAlike nothing_held_alike;
   // The front end is read in the design's order, one lowering at a time: it
   // elaborates on first read.
   IndexOrder reading_front_end;
@@ -672,6 +681,18 @@ struct DeclaredDesign::Units {
         [](const std::unique_ptr<UnitLowerer>& l) { return l->Unit().name; });
     for (auto& lowerer : of_design_elements) {
       lowerers.push_back(std::move(lowerer));
+    }
+    // Every instance of a unit is among the lowerings here, or shares the
+    // body, and so the values, of one that is.
+    switch (policy.parameters) {
+      case support::ParameterPropagation::kNone:
+        break;
+      case support::ParameterPropagation::kWhereEveryObjectAgrees:
+        for (const slang::ast::InstanceSymbol* found : lowered) {
+          held_alike[unit_names->NameOf(*found)].MergeIn(
+              instances.ParametersOf(*found));
+        }
+        break;
     }
 
     // Every unit declares before any unit lowers a body, because a body may
@@ -764,7 +785,11 @@ auto DeclaredDesign::LowerAt(std::size_t index) -> diag::Result<hir::Lowering> {
         "DeclaredDesign::LowerAt: a specialization is lowered "
         "once, and this one has been");
   }
-  return lowerer->LowerBodies(units_->signatures, units_->bodies);
+  const auto held = units_->held_alike.find(lowerer->Unit().name);
+  return lowerer->LowerBodies(
+      units_->signatures, units_->bodies,
+      held == units_->held_alike.end() ? units_->nothing_held_alike
+                                       : held->second);
 }
 
 auto DeclaredDesign::Signatures() const -> const hir::UnitSignatures& {

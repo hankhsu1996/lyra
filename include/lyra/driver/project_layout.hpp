@@ -18,7 +18,10 @@ namespace lyra::driver {
 // the levels clang's `-O` names, each the pipeline LLVM runs at that level. A
 // lower level pays less compile on every edit and a higher one less run time.
 // Without link-time optimization the runtime is the prebuilt, optimized library
-// at every level; with it, the runtime is optimized at this level too.
+// at every level; with it, the runtime is optimized at this level too. Above
+// the lowest, a parameter every object of a unit holds alike is also compiled
+// as its value, as an optimizer propagates an argument every caller passes
+// alike, so a body then depends on what every instance of its unit is handed.
 enum class OptimizationLevel : std::uint8_t { kO0, kO1, kO2, kO3 };
 
 // Whether the design is optimized together with the runtime it calls, at the

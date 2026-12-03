@@ -63,6 +63,8 @@
 #include "lyra/program/program_sink.hpp"
 #include "lyra/statistics/statistics.hpp"
 #include "lyra/status/status.hpp"
+#include "lyra/support/lowering_policy.hpp"
+#include "lyra/support/parameter_propagation.hpp"
 
 namespace lyra::cli {
 
@@ -191,6 +193,23 @@ auto RunDumpAst(const CommandContext& ctx) -> int {
   return 0;
 }
 
+// Whether a build at `optimization` reads a parameter its unit's objects agree
+// on as its value. The lowest level keeps every body a function of its own
+// instance, so an edit to the value one instance is handed recompiles no body
+// of its unit.
+auto ParameterPropagationAt(driver::OptimizationLevel optimization)
+    -> support::ParameterPropagation {
+  switch (optimization) {
+    case driver::OptimizationLevel::kO0:
+      return support::ParameterPropagation::kNone;
+    case driver::OptimizationLevel::kO1:
+    case driver::OptimizationLevel::kO2:
+    case driver::OptimizationLevel::kO3:
+      return support::ParameterPropagation::kWhereEveryObjectAgrees;
+  }
+  std::unreachable();
+}
+
 // The design every command below the front end drives from. The elaborated
 // AST is handed to its units here, once per run, and every unit reads it until
 // the last of them has been lowered.
@@ -203,7 +222,8 @@ auto DesignOf(const CommandContext& ctx)
       support::LoweringPolicy{
           .assertions = ctx.args->assertions,
           .force_targets = ctx.elaborated->force_targets,
-          .combinational_updates = ctx.args->combinational_updates},
+          .combinational_updates = ctx.args->combinational_updates,
+          .parameters = ParameterPropagationAt(ctx.args->optimization)},
       *ctx.sink, ctx.elaborated->diag_sources);
 }
 
