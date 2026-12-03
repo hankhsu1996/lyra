@@ -3,9 +3,13 @@
 // of every path, so one file of cases is held on each path by a target of its
 // own, which names the path.
 
+#include <algorithm>
 #include <array>
+#include <charconv>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <format>
@@ -14,11 +18,16 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <map>
+#include <memory>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <string>
 #include <string_view>
+#include <sys/stat.h>
+#include <system_error>
+#include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -32,11 +41,15 @@
 namespace {
 
 using conformance::framework::Describe;
+using conformance::framework::EndRequest;
 using conformance::framework::ExitedWithCode;
+using conformance::framework::FindOnPath;
 using conformance::framework::MakeScratchDir;
+using conformance::framework::ProcessOutcome;
 using conformance::framework::RunChildProcess;
 using conformance::framework::RunChildProcessUntilItWrites;
 using conformance::framework::RunShellScript;
+using conformance::framework::Signalled;
 using conformance::framework::StoppedOnCue;
 using lyra::test::KeptActions;
 using lyra::test::ReadJson;
@@ -136,6 +149,29 @@ auto FstValuesAt(const std::filesystem::path& path, std::uint64_t time)
   }
   fstReaderClose(reader);
   return values;
+}
+
+// The run was asked to end on its cue, and ended by itself rather than having
+// to be killed once the time it is given to end had passed.
+auto EndedWhenAsked(const ProcessOutcome& outcome) -> bool {
+  const auto* stopped = std::get_if<StoppedOnCue>(&outcome.end);
+  return stopped != nullptr && stopped->ended.has_value();
+}
+
+// The run was asked to end on its cue, and ended by itself as `signal` ends a
+// program.
+auto EndedBy(const ProcessOutcome& outcome, int signal) -> bool {
+  const auto* stopped = std::get_if<StoppedOnCue>(&outcome.end);
+  if (stopped == nullptr || !stopped->ended.has_value()) return false;
+  const auto* signalled = std::get_if<Signalled>(&*stopped->ended);
+  return signalled != nullptr && signalled->signal == signal;
+}
+
+// The run was asked to end on its cue, and was still running once the time it
+// is given to end had passed: its ending waits on something nobody answers.
+auto KilledOnceAsked(const ProcessOutcome& outcome) -> bool {
+  const auto* stopped = std::get_if<StoppedOnCue>(&outcome.end);
+  return stopped != nullptr && !stopped->ended.has_value();
 }
 
 // What a library's cells are is decided by its own declaration, whoever uses
@@ -3142,7 +3178,7 @@ TEST(LyraRun, ARunStoppedFromOutsideSaysWhichProcedureWasRunning) {
 
   const auto run =
       RunChildProcessUntilItWrites(program, {}, "ready at 7\n", *tmp_or);
-  EXPECT_TRUE(std::holds_alternative<StoppedOnCue>(run.end))
+  EXPECT_TRUE(EndedBy(run, SIGTERM))
       << backend << ": " << Describe(run.end) << "\n"
       << run.stderr_text;
   EXPECT_NE(run.stderr_text.find("interrupted at time 7"), std::string::npos)
@@ -3158,11 +3194,10 @@ TEST(LyraRun, ARunStoppedFromOutsideSaysWhichProcedureWasRunning) {
       << backend;
 }
 
-// A run that ends without reaching its end -- stopped from outside, or by a
-// fault -- leaves every dump holding each time step it recorded and ending as
-// its format ends a file, so a viewer opens what the run did up to where it
-// was. The step the run never left is not recorded: it was not finished.
-TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
+// A stop ends the run at the time it says, though the design, whose time moves
+// on, goes on running until the process ends: what it wrote and what it
+// recorded end at that time, and nothing it does later reaches a file.
+TEST(LyraRun, ARunStoppedFromOutsideWritesNothingPastTheTimeItSays) {
   const std::string& backend = ThePathName();
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
@@ -3170,12 +3205,93 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
   ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
 
   const auto src = *tmp_or / "test.sv";
+  std::ofstream(src) << "module Test;\n"
+                     << "  int count, trace;\n"
+                     << "  initial begin\n"
+                     << "    $dumpfile(\"trace.vcd\");\n"
+                     << "    $dumpvars;\n"
+                     << "    trace = $fopen(\"trace.txt\", \"w\");\n"
+                     << "    #3 $fdisplay(32'h8000_0002, \"ready\");\n"
+                     << "    forever begin\n"
+                     << "      #1 count = count + 1;\n"
+                     << "      $fdisplay(trace, \"%0t\", $time);\n"
+                     << "    end\n"
+                     << "  end\n"
+                     << "endmodule\n";
+  const auto program = *tmp_or / "program";
+  const auto built = RunLyraFrom(
+      lyra, *tmp_or,
+      std::format(
+          "build --backend {} --top Test -o '{}' test.sv", backend,
+          program.string()));
+  ASSERT_THAT(built, ExitedWithCode(0)) << backend << ": " << built.stderr_text;
+
+  const auto run =
+      RunChildProcessUntilItWrites(program, {}, "ready\n", *tmp_or);
+  EXPECT_TRUE(EndedBy(run, SIGTERM))
+      << backend << ": " << Describe(run.end) << "\n"
+      << run.stderr_text;
+  // Each line holding a count alone, as the trace and the dump's times do.
+  const auto counts_in = [](std::string_view text, std::string_view prefix) {
+    std::vector<std::uint64_t> counts;
+    for (const auto line : std::views::split(text, '\n')) {
+      const std::string_view whole(line.begin(), line.end());
+      if (!whole.starts_with(prefix)) {
+        continue;
+      }
+      const std::string_view digits = whole.substr(prefix.size());
+      std::uint64_t count = 0;
+      const char* const last = std::to_address(digits.end());
+      const auto [end, error] =
+          std::from_chars(std::to_address(digits.begin()), last, count);
+      if (error == std::errc{} && end == last) {
+        counts.push_back(count);
+      }
+    }
+    return counts;
+  };
+  const std::vector<std::uint64_t> said =
+      counts_in(run.stderr_text, "note: interrupted at time ");
+  ASSERT_EQ(said.size(), 1U) << backend << ": " << run.stderr_text;
+  const std::uint64_t stopped_at = said.front();
+  const std::vector<std::uint64_t> traced =
+      counts_in(ReadWholeFile(*tmp_or / "trace.txt"), "");
+  ASSERT_FALSE(traced.empty()) << backend;
+  EXPECT_LE(traced.back(), stopped_at) << backend;
+  const std::string dump = ReadWholeFile(*tmp_or / "trace.vcd");
+  const std::vector<std::uint64_t> dumped = counts_in(dump, "#");
+  ASSERT_FALSE(dumped.empty()) << backend << ": " << dump;
+  EXPECT_EQ(dumped.back(), stopped_at) << backend << ": " << dump;
+}
+
+// A run that ends without reaching its end -- stopped from outside, or by a
+// fault -- leaves every dump holding each time step it recorded and ending as
+// its format ends a file, so a viewer opens what the run did up to where it
+// was. The step the run never left is not recorded: it was not finished.
+//
+// A stop is taken wherever the design was and whichever thread it reaches:
+// computing, waiting on a command it ran, running a final procedure, or
+// waiting on a file nobody reads, sent to the process or to a dump's own
+// writer.
+TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  // A line of a file nobody reads; a pipe holds 1024 of them, 64 KiB.
+  constexpr std::string_view kSixtyThreeBytes =
+      "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789a";
+  const auto src = *tmp_or / "test.sv";
   std::ofstream(src)
       << "module Leaf(input logic [31:0] d);\n"
       << "endmodule\n"
       << "module Test;\n"
-      << "  int count, reached;\n"
+      << "  int count, reached, unread;\n"
       << "  bit gate;\n"
+      << "  string past_room;\n"
+      << "  logic [7:0] memory [2];\n"
       << "  Leaf leaf(.d(count));\n"
       << "  function automatic int deeper(int n);\n"
       << "    return deeper(n + 1) + 1;\n"
@@ -3187,11 +3303,42 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
       << "    repeat (6) #1 count = count + 1;\n"
       << "    #1;\n"
       << "    if ($test$plusargs(\"recurse\")) reached = deeper(0);\n"
-      << "    $fdisplay(32'h8000_0002, \"ready at %0t\", $time);\n"
+      << "    if ($test$plusargs(\"unread\")) begin\n"
+      << "      unread = $fopen(\"unread\", \"r+\");\n"
+      << "      repeat (1024) $fwrite(unread, \"" << kSixtyThreeBytes
+      << "\\n\");\n"
+      << "      $fflush(unread);\n"
+      << "      $fwrite(unread, \"" << kSixtyThreeBytes << "\\n\");\n"
+      << "      if ($test$plusargs(\"large\"))\n"
+      << "        repeat (1100) past_room = {past_room, \"" << kSixtyThreeBytes
+      << "\\n\"};\n"
+      << "    end\n"
+      << "    if ($test$plusargs(\"final\")) $finish;\n"
+      << "    if ($test$plusargs(\"command\")) begin\n"
+      << "      if ($system({\"trap '' TERM; echo 'ready at 7' >&2; \",\n"
+      << "                   \"exec sleep 10 >/dev/null 2>&1\"}) != 0) begin\n"
+      << "        $fdisplay(32'h8000_0002, \"the command was stopped\");\n"
+      << "        $finish;\n"
+      << "      end\n"
+      << "    end else\n"
+      << "      $fdisplay(32'h8000_0002, \"ready at %0t\", $time);\n"
+      << "    if ($test$plusargs(\"unread\")) begin\n"
+      << "      if ($test$plusargs(\"large\")) $fwrite(unread, past_room);\n"
+      << "      else if (!$test$plusargs(\"held\")) $fclose(unread);\n"
+      << "      void'($system(\"echo past the cut > command.txt\"));\n"
+      << "      $writememh(\"memory.txt\", memory);\n"
+      << "    end\n"
+      << "    if ($test$plusargs(\"finish\")) $finish;\n"
+      << "    if ($test$plusargs(\"fault_once_stopped\")) reached = "
+         "deeper(0);\n"
       << "    forever begin\n"
       << "      if (gate) #1;\n"
       << "      count = count + 1;\n"
       << "    end\n"
+      << "  end\n"
+      << "  final if ($test$plusargs(\"final\")) begin\n"
+      << "    $fdisplay(32'h8000_0002, \"ready at %0t\", $time);\n"
+      << "    while (!gate) count = count + 1;\n"
       << "  end\n"
       << "endmodule\n";
   // What every ending leaves: the step at time 6 recorded, and the file ended
@@ -3215,12 +3362,117 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
           program.string()));
   ASSERT_THAT(built, ExitedWithCode(0)) << backend << ": " << built.stderr_text;
 
-  const auto stopped =
-      RunChildProcessUntilItWrites(program, {}, "ready at 7\n", *tmp_or);
-  EXPECT_TRUE(std::holds_alternative<StoppedOnCue>(stopped.end))
-      << backend << ": " << Describe(stopped.end) << "\n"
-      << stopped.stderr_text;
-  expect_finished(std::format("{}, stopped: ", backend));
+  // A stop ended the run by itself, as its signal does, saying where it was,
+  // and left every dump finished.
+  const auto expect_stopped = [&](const ProcessOutcome& run, int signal,
+                                  std::string_view how) {
+    EXPECT_TRUE(EndedBy(run, signal)) << how << Describe(run.end) << "\n"
+                                      << run.stderr_text;
+    EXPECT_TRUE(run.stderr_text.contains("interrupted at time 7"))
+        << how << run.stderr_text;
+    expect_finished(how);
+  };
+  constexpr std::string_view kCue = "ready at 7\n";
+  const auto with = [](std::string_view plusarg) {
+    return std::vector<std::string>{std::string(plusarg)};
+  };
+  const EndRequest to_a_dumps_writer{
+      .signal = SIGTERM, .thread = "lyra dump", .times = 1};
+  const EndRequest interrupted{
+      .signal = SIGINT, .thread = std::nullopt, .times = 1};
+  const EndRequest twice{.signal = SIGTERM, .thread = std::nullopt, .times = 2};
+
+  expect_stopped(
+      RunChildProcessUntilItWrites(program, {}, kCue, *tmp_or), SIGTERM,
+      std::format("{}, stopped: ", backend));
+  expect_stopped(
+      RunChildProcessUntilItWrites(
+          program, {}, kCue, *tmp_or, to_a_dumps_writer),
+      SIGTERM, std::format("{}, stopped at a dump's writer: ", backend));
+  expect_stopped(
+      RunChildProcessUntilItWrites(program, {}, kCue, *tmp_or, interrupted),
+      SIGINT, std::format("{}, interrupted: ", backend));
+  // The command the design waits on goes on past the stop, as one may.
+  expect_stopped(
+      RunChildProcessUntilItWrites(program, with("+command"), kCue, *tmp_or),
+      SIGTERM, std::format("{}, stopped in a command: ", backend));
+  expect_stopped(
+      RunChildProcessUntilItWrites(program, with("+final"), kCue, *tmp_or),
+      SIGTERM, std::format("{}, stopped in a final procedure: ", backend));
+
+  // An interrupt while the design waits on a command it ran is the command's
+  // to answer (LRM 20.17.1 runs it as C's `system` does, which ignores the
+  // interrupt in its caller meanwhile), and the design reads how it ended.
+  const auto interrupting_a_command = RunChildProcessUntilItWrites(
+      program, with("+command"), kCue, *tmp_or, interrupted);
+  EXPECT_TRUE(EndedWhenAsked(interrupting_a_command))
+      << backend << ": " << Describe(interrupting_a_command.end) << "\n"
+      << interrupting_a_command.stderr_text;
+  EXPECT_TRUE(
+      interrupting_a_command.stderr_text.contains("the command was stopped"))
+      << backend << ": " << interrupting_a_command.stderr_text;
+  EXPECT_FALSE(interrupting_a_command.stderr_text.contains("interrupted"))
+      << backend << ": " << interrupting_a_command.stderr_text;
+
+  // A run reaching its end as the stop arrives ends once, either way.
+  const auto finishing =
+      RunChildProcessUntilItWrites(program, with("+finish"), kCue, *tmp_or);
+  EXPECT_TRUE(EndedWhenAsked(finishing))
+      << backend << ": " << Describe(finishing.end) << "\n"
+      << finishing.stderr_text;
+  EXPECT_EQ(
+      finishing.stderr_text.find("interrupted at time"),
+      finishing.stderr_text.rfind("interrupted at time"))
+      << backend << ": " << finishing.stderr_text;
+
+  // A file nobody reads holds its own hand-over, and the stop's ending with
+  // it, so only the dumps are finished. What a stop leaves of a file's
+  // hand-over stays the ending's to hand over, the file being closed or
+  // written past its room; and what the design does once cut -- a command
+  // it runs, a memory it writes to a file -- reaches nothing, as does a
+  // command the stop arrived at while the design's output was handed over
+  // ahead of it.
+  ASSERT_EQ(::mkfifo((*tmp_or / "unread").c_str(), 0600), 0) << backend;
+  const auto on_an_unread_file =
+      RunChildProcessUntilItWrites(program, with("+unread"), kCue, *tmp_or);
+  EXPECT_TRUE(KilledOnceAsked(on_an_unread_file))
+      << backend << ": " << Describe(on_an_unread_file.end) << "\n"
+      << on_an_unread_file.stderr_text;
+  expect_finished(std::format("{}, stopped closing an unread file: ", backend));
+  EXPECT_FALSE(std::filesystem::exists(*tmp_or / "command.txt")) << backend;
+  EXPECT_FALSE(std::filesystem::exists(*tmp_or / "memory.txt")) << backend;
+  const auto writing_past_its_room = RunChildProcessUntilItWrites(
+      program, std::vector<std::string>{"+unread", "+large"}, kCue, *tmp_or);
+  EXPECT_TRUE(KilledOnceAsked(writing_past_its_room))
+      << backend << ": " << Describe(writing_past_its_room.end) << "\n"
+      << writing_past_its_room.stderr_text;
+  expect_finished(
+      std::format("{}, stopped writing past an unread file's room: ", backend));
+  const auto handing_over_for_a_command = RunChildProcessUntilItWrites(
+      program, std::vector<std::string>{"+unread", "+held"}, kCue, *tmp_or);
+  EXPECT_TRUE(KilledOnceAsked(handing_over_for_a_command))
+      << backend << ": " << Describe(handing_over_for_a_command.end) << "\n"
+      << handing_over_for_a_command.stderr_text;
+  expect_finished(
+      std::format("{}, stopped handing output over for a command: ", backend));
+  EXPECT_FALSE(std::filesystem::exists(*tmp_or / "command.txt")) << backend;
+
+  // A second stop ends the run at once, and so does a fault, by its own
+  // signal, whose report is still made.
+  const auto stopped_twice = RunChildProcessUntilItWrites(
+      program, with("+unread"), kCue, *tmp_or, twice);
+  EXPECT_TRUE(EndedBy(stopped_twice, SIGTERM))
+      << backend << ": " << Describe(stopped_twice.end) << "\n"
+      << stopped_twice.stderr_text;
+  const auto faulted_once_stopped = RunChildProcessUntilItWrites(
+      program, std::vector<std::string>{"+unread", "+fault_once_stopped"}, kCue,
+      *tmp_or);
+  EXPECT_TRUE(EndedBy(faulted_once_stopped, SIGSEGV))
+      << backend << ": " << Describe(faulted_once_stopped.end) << "\n"
+      << faulted_once_stopped.stderr_text;
+  EXPECT_TRUE(faulted_once_stopped.stderr_text.contains(
+      "error: the simulation ran out of stack"))
+      << backend << ": " << faulted_once_stopped.stderr_text;
 
   const auto faulted = RunChildProcess(
       program, std::vector<std::string>{"+recurse"}, std::nullopt, *tmp_or);
@@ -3237,14 +3489,67 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
       program,
       std::vector<std::string>{
           "+lyra+dump+force", "+lyra+dump=" + fst.string()},
-      "ready at 7\n", *tmp_or);
-  EXPECT_TRUE(std::holds_alternative<StoppedOnCue>(stopped_fst.end))
+      kCue, *tmp_or);
+  EXPECT_TRUE(EndedBy(stopped_fst, SIGTERM))
       << backend << ": " << Describe(stopped_fst.end) << "\n"
       << stopped_fst.stderr_text;
   EXPECT_THAT(
       FstValuesAt(fst, 6),
       testing::Contains("00000000000000000000000000000110"))
       << backend << ": " << stopped_fst.stderr_text;
+}
+
+// A dump of a large design takes a while to start -- every object enrolled,
+// every scope declared -- and a stop arriving at any moment of it ends the run
+// as one arriving later does: by itself, saying where it was, and leaving the
+// file either never begun or one a reader opens.
+TEST(LyraRun, ARunStoppedAsADumpStartsEndsWithTheDumpFinished) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  const auto src = *tmp_or / "test.sv";
+  std::ofstream(src) << "module Cell(input logic [31:0] d);\n"
+                     << "  logic [31:0] q;\n"
+                     << "  assign q = d + 1;\n"
+                     << "endmodule\n"
+                     << "module Test;\n"
+                     << "  int count;\n"
+                     << "  for (genvar i = 0; i < 2000; ++i) begin : cells\n"
+                     << "    Cell one(.d(count));\n"
+                     << "  end\n"
+                     << "  initial begin\n"
+                     << "    $dumpfile(\"start.fst\");\n"
+                     << "    $fdisplay(32'h8000_0002, \"ready\");\n"
+                     << "    $dumpvars;\n"
+                     << "    forever #1 count = count + 1;\n"
+                     << "  end\n"
+                     << "endmodule\n";
+  const auto program = *tmp_or / "program";
+  const auto built = RunLyraFrom(
+      lyra, *tmp_or,
+      std::format(
+          "build --backend {} --top Test -o '{}' test.sv", backend,
+          program.string()));
+  ASSERT_THAT(built, ExitedWithCode(0)) << backend << ": " << built.stderr_text;
+
+  const auto run =
+      RunChildProcessUntilItWrites(program, {}, "ready\n", *tmp_or);
+  EXPECT_TRUE(EndedBy(run, SIGTERM))
+      << backend << ": " << Describe(run.end) << "\n"
+      << run.stderr_text;
+  EXPECT_TRUE(run.stderr_text.contains("interrupted at time"))
+      << backend << ": " << run.stderr_text;
+  const auto dump = *tmp_or / "start.fst";
+  if (std::filesystem::exists(dump)) {
+    fstReaderContext* reader = fstReaderOpen(dump.c_str());
+    EXPECT_NE(reader, nullptr) << backend;
+    if (reader != nullptr) {
+      fstReaderClose(reader);
+    }
+  }
 }
 
 // Work a process deferred runs while no process does, and a run stopped inside
@@ -3276,13 +3581,112 @@ TEST(LyraRun, ARunStoppedInDeferredWorkSaysWhichProcedureDeferredIt) {
 
   const auto run =
       RunChildProcessUntilItWrites(program, {}, "spinning\n", *tmp_or);
-  EXPECT_TRUE(std::holds_alternative<StoppedOnCue>(run.end))
+  EXPECT_TRUE(EndedBy(run, SIGTERM))
       << backend << ": " << Describe(run.end) << "\n"
       << run.stderr_text;
   EXPECT_NE(
       run.stderr_text.find("test.sv:8:3: note: this process was running"),
       std::string::npos)
       << backend << ": " << run.stderr_text;
+}
+
+// What foreign code printed to standard output (LRM 35) is held by the C
+// library until something flushes it, and a run stopped from outside delivers
+// it with what the design printed, in the order the two printed it, though
+// foreign code never flushed it -- also where the stop left the design's
+// output half handed over on the way into foreign code, to a reader that had
+// stopped reading.
+TEST(LyraRun, ARunStoppedFromOutsideDeliversWhatForeignCodePrinted) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  // A line of 64 bytes. Behind a reader that has stopped, the design first
+  // fills all but 4 KiB of the pipe's 64 KiB, then holds 8 KiB more, which
+  // the pipe takes only half of on the way into foreign code.
+  const std::string line = std::string(63, 'x') + "\n";
+  WriteFile(
+      *tmp_or / "test.sv", std::format(
+                               "module Test;\n"
+                               "  import \"DPI-C\" function void talk();\n"
+                               "  bit gate, toggled;\n"
+                               "  initial begin\n"
+                               "    if ($test$plusargs(\"behind\")) begin\n"
+                               "      repeat (960) $write(\"{0}\\n\");\n"
+                               "      $fflush(32'h8000_0001);\n"
+                               "      repeat (128) $write(\"{0}\\n\");\n"
+                               "      $fdisplay(32'h8000_0002, \"behind\");\n"
+                               "    end else begin\n"
+                               "      $display(\"the design\");\n"
+                               "    end\n"
+                               "    talk();\n"
+                               "    while (!gate) toggled = ~toggled;\n"
+                               "  end\n"
+                               "endmodule\n",
+                               std::string(63, 'x')));
+  WriteFile(
+      *tmp_or / "foreign.c",
+      "#include <stdio.h>\n"
+      "void talk(void) {\n"
+      "  printf(\"foreign code\\n\");\n"
+      "  fputs(\"ready\\n\", stderr);\n"
+      "}\n");
+  const auto program = *tmp_or / "program";
+  const auto built = RunLyraFrom(
+      lyra, *tmp_or,
+      std::format(
+          "build --backend {} --dpi-link foreign.c --top Test -o '{}' test.sv",
+          backend, program.string()));
+  ASSERT_THAT(built, ExitedWithCode(0)) << backend << ": " << built.stderr_text;
+
+  const auto run =
+      RunChildProcessUntilItWrites(program, {}, "ready\n", *tmp_or);
+  EXPECT_TRUE(EndedBy(run, SIGTERM))
+      << backend << ": " << Describe(run.end) << "\n"
+      << run.stderr_text;
+  EXPECT_EQ(run.stdout_text, "the design\nforeign code\n")
+      << backend << ": " << run.stdout_text;
+
+  // Standard output is a pipe read only once the stop has been sent, and
+  // until then held open by a writer of the test's own, so that the reading
+  // ends only once the run has ended.
+  const auto shell = FindOnPath("sh");
+  ASSERT_TRUE(shell.has_value()) << backend;
+  const auto behind = *tmp_or / "behind";
+  ASSERT_EQ(::mkfifo(behind.c_str(), 0600), 0) << backend;
+  std::string delivered;
+  // Opening either end of the pipe waits for the other, so the reading end
+  // is opened on the reading thread.
+  std::thread reading([&behind, &delivered] {
+    const std::unique_ptr<std::FILE, decltype(&std::fclose)> reader(
+        std::fopen(behind.c_str(), "r"), &std::fclose);
+    std::this_thread::sleep_for(std::chrono::seconds{2});
+    std::array<char, 4096> chunk{};
+    while (const std::size_t got =
+               std::fread(chunk.data(), 1, chunk.size(), reader.get())) {
+      delivered.append(chunk.data(), got);
+    }
+  });
+  std::unique_ptr<std::FILE, decltype(&std::fclose)> held_open(
+      std::fopen(behind.c_str(), "w"), &std::fclose);
+  const std::vector<std::string> redirected = {
+      "-c", "exec \"$0\" +behind > behind", program.string()};
+  const auto stopped_behind =
+      RunChildProcessUntilItWrites(*shell, redirected, "behind\n", *tmp_or);
+  held_open.reset();
+  reading.join();
+  EXPECT_TRUE(EndedBy(stopped_behind, SIGTERM))
+      << backend << ": " << Describe(stopped_behind.end) << "\n"
+      << stopped_behind.stderr_text;
+  std::string expected;
+  for (int i = 0; i < 960 + 128; ++i) expected += line;
+  expected += "foreign code\n";
+  EXPECT_TRUE(delivered == expected)
+      << backend << ": " << delivered.size() << " bytes delivered, ending "
+      << delivered.substr(
+             delivered.size() - std::min<std::size_t>(delivered.size(), 80));
 }
 
 // Foreign code writes the process's standard output through the C library

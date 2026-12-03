@@ -19,6 +19,7 @@
 #include "lyra/runtime/diagnostic.hpp"
 #include "lyra/runtime/file_table.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
+#include "lyra/runtime/signal_watcher.hpp"
 #include "lyra/value/enumeration.hpp"
 #include "lyra/value/format.hpp"
 #include "lyra/value/integral.hpp"
@@ -423,6 +424,8 @@ void MemoryWords::PutKeyed(
 
 void MemoryWords::Commit(base::SourceLocation at) {
   const base::SourceLocationScope bound(at);
+  const OutputOperation operation;
+  if (operation.OutputCut()) return;
   State& state = *state_;
   const State::TextFile& named = state.Named();
   auto out = CreateFile(*named.runtime, named.filename, named.base);

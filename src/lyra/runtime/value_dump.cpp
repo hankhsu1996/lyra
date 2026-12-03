@@ -1,38 +1,31 @@
 #include "lyra/runtime/value_dump.hpp"
 
 #include <algorithm>
-#include <array>
 #include <atomic>
-#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <expected>
-#include <fcntl.h>
 #include <memory>
 #include <optional>
+#include <pthread.h>
 #include <span>
 #include <string>
-#include <sys/types.h>
 #include <system_error>
 #include <thread>
-#include <unistd.h>
 #include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
 
 #include "lyra/base/diag_message.hpp"
-#include "lyra/base/errno_as_error_code.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/base/time.hpp"
-#include "lyra/base/write_all.hpp"
 #include "lyra/runtime/dump_scope_kind.hpp"
 #include "lyra/runtime/dump_writer.hpp"
-#include "lyra/runtime/file.hpp"
 #include "lyra/runtime/hierarchical_name.hpp"
 #include "lyra/runtime/hierarchy_levels.hpp"
 #include "lyra/runtime/object_change.hpp"
@@ -40,8 +33,10 @@
 #include "lyra/runtime/reflection.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/scope.hpp"
+#include "lyra/runtime/signal_watcher.hpp"
 #include "lyra/runtime/synchronization_object.hpp"
 #include "lyra/runtime/value_dumps.hpp"
+#include "lyra/runtime/wakeup.hpp"
 #include "lyra/support/region.hpp"
 #include "lyra/value/integral_words.hpp"
 #include "lyra/value/object_ref.hpp"
@@ -269,76 +264,6 @@ struct DumpUnit {
   bool captured = false;
 };
 
-// A pipe one side writes a byte into to have the other look again. Both
-// `write` and `read` are async-signal-safe (POSIX.1-2024, 2.4.3), so it is
-// the one way to wake a thread that a signal handler and a thread may both
-// take, and to wait in a handler for one; a pipe whose writing end is closed
-// wakes every reader at once, for good.
-class Wakeup {
- public:
-  // A wake-up on a pipe of its own, or why the system made none.
-  static auto Open() -> std::expected<Wakeup, std::error_code> {
-    std::array<int, 2> ends{};
-    if (::pipe2(ends.data(), O_CLOEXEC) != 0) {
-      return std::unexpected(base::ErrnoAsErrorCode());
-    }
-    return Wakeup(ends[0], ends[1]);
-  }
-  Wakeup(const Wakeup&) = delete;
-  auto operator=(const Wakeup&) -> Wakeup& = delete;
-  Wakeup(Wakeup&& other) noexcept
-      : read_end_(std::exchange(other.read_end_, -1)),
-        write_end_(std::exchange(other.write_end_, -1)) {
-  }
-  auto operator=(Wakeup&&) -> Wakeup& = delete;
-  ~Wakeup() {
-    if (read_end_ >= 0) {
-      ::close(read_end_);
-    }
-    CloseForGood();
-  }
-
-  // Wakes one reader. A byte is written only where a side is known to wait,
-  // or once by an ending, so the pipe never holds more than a few and the
-  // write never blocks.
-  void Wake() const noexcept {
-    const char byte = 0;
-    base::WriteAsMuchAsTaken(write_end_, std::span(&byte, 1));
-  }
-
-  // Wakes every reader now and from now on.
-  void CloseForGood() noexcept {
-    if (write_end_ >= 0) {
-      ::close(std::exchange(write_end_, -1));
-    }
-  }
-
-  // Returns once woken, or once the pipe is closed for good.
-  void Await() const noexcept {
-    char byte = 0;
-    while (::read(read_end_, &byte, 1) < 0 && errno == EINTR) {
-    }
-  }
-
-  // Returns once the pipe is closed for good, whatever wakes it before.
-  void AwaitClosedForGood() const noexcept {
-    char byte = 0;
-    while (true) {
-      const ssize_t got = ::read(read_end_, &byte, 1);
-      if (got > 0 || (got < 0 && errno == EINTR)) continue;
-      return;
-    }
-  }
-
- private:
-  Wakeup(int read_end, int write_end)
-      : read_end_(read_end), write_end_(write_end) {
-  }
-
-  int read_end_ = -1;
-  int write_end_ = -1;
-};
-
 }  // namespace
 
 // What one dump records, on its way from the simulation to the thread that
@@ -351,12 +276,14 @@ class Wakeup {
 // behind makes the simulation wait rather than grow, and the writer is woken
 // once enough units wait to be worth it, or one must be written now.
 //
-// Nothing between the two sides takes a lock. An ending reaches this from a
-// signal handler, which may have stopped the simulation anywhere, holding
-// anything; it may only set a flag, write a byte and read one. The writer it
-// hands the dump to encodes, and so allocates, from its own thread's arena: a
-// refused request for memory therefore finishes no dump, and an ending that
-// stopped the simulation inside the allocator itself can leave the writer
+// Nothing between the two sides takes a lock. A crash's ending reaches this
+// from a signal handler, which may have stopped the simulation anywhere,
+// holding anything; it may only set a flag, write a byte and read one. A
+// stop's ending reaches it from a thread of its own once the design's output
+// is cut, so the simulation, which runs on, publishes nothing more. The writer
+// an ending hands the dump to encodes, and so allocates, from its own thread's
+// arena: a refused request for memory therefore finishes no dump, and a fault
+// that stopped the simulation inside the allocator itself can leave the writer
 // waiting on it, until a stop from outside ends the process.
 class DumpOutput {
  public:
@@ -434,19 +361,27 @@ class DumpOutput {
     }
   }
 
-  // The ending's half: everything published is written, the file ended at
-  // `now`, and only then does this return. On the writer's own thread there
-  // is no one left to finish it, and it is left as it stands.
-  void FinishAtEnding(SimTime now) noexcept {
-    if (WrittenHere() == this) {
+  // The ending's half, asked of every dump before any is waited on: the
+  // writer writes everything published and ends the file at `at`. On the
+  // writer's own thread there is no one left to finish it, and it is left as
+  // it stands.
+  void BeginFinishing(SimTime at) noexcept {
+    if (WrittenHere()) {
       return;
     }
-    finish_at_.store(now);
+    finish_at_.store(at);
     finishing_.store(true);
-    // Woken whether or not it is seen to sleep: the stop may have landed
+    // Woken whether or not it is seen to sleep: the ending may have begun
     // between the simulation finding the writer asleep and waking it, and a
     // spare byte only makes the writer look again.
     to_writer_.Wake();
+  }
+
+  // Returns once the file an ending asked to finish is ended.
+  void AwaitFinished() const noexcept {
+    if (WrittenHere()) {
+      return;
+    }
     finished_.AwaitClosedForGood();
   }
 
@@ -459,7 +394,8 @@ class DumpOutput {
         to_writer_(std::move(to_writer)),
         to_simulation_(std::move(to_simulation)),
         finished_(std::move(finished)),
-        thread_([this] { Run(); }) {
+        thread_([this] { Run(); }),
+        writer_thread_(thread_.native_handle()) {
   }
 
   // The writer may fall behind by a burst of time steps before the simulation
@@ -468,10 +404,11 @@ class DumpOutput {
   static constexpr std::uint64_t kUnits = 1024;
   static constexpr std::uint64_t kWakeAfter = 256;
 
-  // The dump whose file the calling thread writes; none on any other thread.
-  static auto WrittenHere() noexcept -> const DumpOutput*& {
-    thread_local constinit const DumpOutput* written_here = nullptr;
-    return written_here;
+  // Whether the calling thread is the one writing this file, asked by the
+  // identity `pthread_self` gives, which a signal handler may ask where it may
+  // read no thread-local (C++ [support.signal]).
+  [[nodiscard]] auto WrittenHere() const noexcept -> bool {
+    return ::pthread_equal(writer_thread_, ::pthread_self()) != 0;
   }
 
   // The unit the simulation fills, made empty where it starts, once the
@@ -522,11 +459,10 @@ class DumpOutput {
     }
   }
 
+  // Named as the system lists the process's threads, which is how a debugger
+  // or a reader of the listing tells this one from the design's.
   void Run() {
-    // A stop from outside is handled by the thread running the design, never
-    // by this one: the ending it starts waits on this thread to end the file.
-    const StopSignalsHeld stop_signals_held;
-    WrittenHere() = this;
+    ::pthread_setname_np(::pthread_self(), "lyra dump");
     std::uint64_t written = 0;
     while (true) {
       // Read before the count, so that an ending seen here sees every unit
@@ -638,7 +574,7 @@ class DumpOutput {
   }
 
   // The file ends where the run was, as a close at the end of the run ends
-  // it, once its definitions are there for a time to follow. An ending on a
+  // it, once its definitions are there for a time to follow. A crash on a
   // thread other than the simulation's leaves the simulation running, which
   // may have published a later step since, and a file's time never goes back.
   void FinishAt(SimTime now) {
@@ -728,6 +664,7 @@ class DumpOutput {
   // Closed for good once the file is ended.
   Wakeup finished_;
   std::thread thread_;
+  pthread_t writer_thread_;
 };
 
 namespace {
@@ -995,12 +932,20 @@ ValueDump::~ValueDump() = default;
 void ValueDump::Start(
     const DumpSelection& selection, Scope& root,
     std::span<const abi::ScopeDeclarations* const> namespaces, SimTime now) {
+  const OutputOperation operation;
+  if (operation.OutputCut()) {
+    return;
+  }
   SelectionDeclarer(*output_, *this, watches_)
       .Walk(selection, root, namespaces);
   Begin(now);
 }
 
 void ValueDump::Start(const PortSelection& selection, SimTime now) {
+  const OutputOperation operation;
+  if (operation.OutputCut()) {
+    return;
+  }
   PortDeclarer(*output_, *this, watches_).Walk(selection);
   Begin(now);
 }
@@ -1024,7 +969,8 @@ void ValueDump::Changed(DumpWatch& watch) {
 }
 
 void ValueDump::EndStep(SimTime now) {
-  if (changed_.empty()) {
+  const OutputOperation operation;
+  if (changed_.empty() || operation.OutputCut()) {
     return;
   }
   if (!on_) {
@@ -1046,7 +992,8 @@ void ValueDump::EndStep(SimTime now) {
 }
 
 void ValueDump::Off(SimTime now) {
-  if (!on_) {
+  const OutputOperation operation;
+  if (!on_ || operation.OutputCut()) {
     return;
   }
   Checkpoint(DumpCheckpoint::kDumpoff, now);
@@ -1054,7 +1001,8 @@ void ValueDump::Off(SimTime now) {
 }
 
 void ValueDump::On(SimTime now) {
-  if (on_) {
+  const OutputOperation operation;
+  if (on_ || operation.OutputCut()) {
     return;
   }
   on_ = true;
@@ -1062,7 +1010,8 @@ void ValueDump::On(SimTime now) {
 }
 
 void ValueDump::All(SimTime now) {
-  if (!on_) {
+  const OutputOperation operation;
+  if (!on_ || operation.OutputCut()) {
     return;
   }
   Checkpoint(DumpCheckpoint::kDumpall, now);
@@ -1073,22 +1022,38 @@ void ValueDump::At(SimTime now) {
 }
 
 void ValueDump::Limit(std::uint64_t bytes) {
+  const OutputOperation operation;
+  if (operation.OutputCut()) {
+    return;
+  }
   output_->Send(LimitCommand{.bytes = bytes});
 }
 
 void ValueDump::Flush() {
+  const OutputOperation operation;
+  if (operation.OutputCut()) {
+    return;
+  }
   output_->Flush();
   RaiseIfRefused();
 }
 
 void ValueDump::Close(SimTime now) {
+  const OutputOperation operation;
+  if (operation.OutputCut()) {
+    return;
+  }
   At(now);
   output_->Close();
   RaiseIfRefused();
 }
 
-void ValueDump::FinishAtEnding(SimTime now) noexcept {
-  output_->FinishAtEnding(now);
+void ValueDump::BeginFinishing(SimTime at) noexcept {
+  output_->BeginFinishing(at);
+}
+
+void ValueDump::AwaitFinished() const noexcept {
+  output_->AwaitFinished();
 }
 
 void ValueDump::Publish() {

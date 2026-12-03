@@ -189,11 +189,12 @@ class ValueDump {
   void Flush();
   // Ends the file at `now`, reporting a failure to write it.
   void Close(SimTime now);
-  // The run is ending where the simulation cannot go on, at `now`: returns
-  // once the file holds every time step recorded and is ended, the ending's
-  // own work done by the thread writing it. Nothing here is beyond what a
-  // signal handler may call.
-  void FinishAtEnding(SimTime now) noexcept;
+  // The run is ending without reaching its end, at `at`: the thread writing
+  // the file writes every time step recorded and ends the file, and
+  // `AwaitFinished` returns once it has. Every dump is asked before any is
+  // waited on. Nothing here is beyond what a signal handler may call.
+  void BeginFinishing(SimTime at) noexcept;
+  void AwaitFinished() const noexcept;
 
  private:
   void Checkpoint(DumpCheckpoint checkpoint, SimTime now);

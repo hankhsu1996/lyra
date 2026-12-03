@@ -403,7 +403,8 @@ void Runtime::ReportUnsettledSlot(const SlotPasses& passes) {
 void Runtime::WriteStatistics() {
   const std::optional<std::string> file =
       RunStatisticsFile(command_line_.Plusargs());
-  if (!file.has_value()) {
+  const OutputOperation operation;
+  if (!file.has_value() || operation.OutputCut()) {
     return;
   }
   std::ofstream out(*file);

@@ -3,12 +3,10 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
-#include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <optional>
-#include <pthread.h>
 #include <span>
 #include <string_view>
 #include <sys/types.h>
@@ -18,41 +16,9 @@
 
 #include "lyra/base/errno_as_error_code.hpp"
 #include "lyra/base/write_all.hpp"
+#include "lyra/runtime/signal_watcher.hpp"
 
 namespace lyra::runtime {
-
-namespace {
-
-auto StopSignalSet() noexcept -> sigset_t {
-  sigset_t stops{};
-  ::sigemptyset(&stops);
-  for (const int signal : kStopSignals) {
-    ::sigaddset(&stops, signal);
-  }
-  return stops;
-}
-
-}  // namespace
-
-StopSignalsHeld::StopSignalsHeld() {
-  const sigset_t held = StopSignalSet();
-  ::pthread_sigmask(SIG_BLOCK, &held, &before_);
-}
-
-StopSignalsHeld::~StopSignalsHeld() {
-  ::pthread_sigmask(SIG_SETMASK, &before_, nullptr);
-}
-
-void StopSignalsEndTheProcess() noexcept {
-  struct sigaction own_action{};
-  own_action.sa_handler = SIG_DFL;
-  ::sigemptyset(&own_action.sa_mask);
-  for (const int signal : kStopSignals) {
-    ::sigaction(signal, &own_action, nullptr);
-  }
-  const sigset_t stops = StopSignalSet();
-  ::pthread_sigmask(SIG_UNBLOCK, &stops, nullptr);
-}
 
 File::File(
     int fd, bool permits_read, bool permits_write, std::size_t capacity,
@@ -76,16 +42,23 @@ auto File::PermitsWrite() const -> bool {
   return permits_write_;
 }
 
+// A call a stop interrupts is no finished call, so what it had not written
+// when it left is not kept: past the buffer's room, or where the hand-over
+// before it left with the buffer still too full to take it.
 void File::Write(std::string_view text) {
+  const OutputOperation operation;
+  if (operation.OutputCut()) return;
   DrainCStream();
   StopReading();
   const std::size_t finished = finished_.load(std::memory_order_relaxed);
   if (finished + text.size() > buffer_.size()) HandOver();
   if (text.size() > buffer_.size()) {
-    KeepLoss(base::WriteAll(fd_, text));
+    KeepLoss(
+        base::WriteAllUnless(fd_, text, OutputOperation::StopWaiting).refused);
     return;
   }
   const std::size_t at = finished_.load(std::memory_order_relaxed);
+  if (at + text.size() > buffer_.size()) return;
   std::ranges::copy(text, std::span<char>(buffer_).subspan(at).begin());
   finished_.store(at + text.size(), std::memory_order_release);
 }
@@ -116,7 +89,8 @@ auto File::Unget(char byte) -> bool {
 }
 
 auto File::Seek(std::int64_t offset, int whence) -> bool {
-  HandOver();
+  const OutputOperation operation;
+  if (operation.OutputCut() || !HandOver()) return false;
   // The descriptor stands past what was read ahead; the design's position is
   // where it has read to.
   if (whence == SEEK_CUR) offset -= Unread();
@@ -131,7 +105,8 @@ auto File::Seek(std::int64_t offset, int whence) -> bool {
 }
 
 auto File::Tell() -> std::optional<std::int64_t> {
-  HandOver();
+  const OutputOperation operation;
+  if (operation.OutputCut() || !HandOver()) return std::nullopt;
   const off_t at = ::lseek(fd_, 0, SEEK_CUR);
   if (at < 0) {
     KeepRefusal({.code = base::ErrnoAsErrorCode(), .lost_output = false});
@@ -144,18 +119,34 @@ auto File::AtEnd() const -> bool {
   return at_end_;
 }
 
-void File::HandOver() {
+// Bytes a stop left before the descriptor took them are moved to the buffer's
+// start, for the stop's ending to hand over. They are moved while the buffer
+// is published as holding none, so a crash meanwhile, on whichever thread,
+// hands over nothing of them rather than bytes half moved.
+auto File::HandOver() -> bool {
+  const OutputOperation operation;
+  if (operation.OutputCut()) return false;
   DrainCStream();
-  // Held before the count is read, so an ending that delivers between the
-  // read and the write cannot have the same bytes written twice.
-  const StopSignalsHeld held;
   const std::size_t finished = finished_.load(std::memory_order_relaxed);
-  if (finished == 0) return;
-  KeepLoss(base::WriteAll(fd_, std::span<const char>(buffer_).first(finished)));
-  finished_.store(0, std::memory_order_release);
+  const base::WriteOutcome outcome = base::WriteAllUnless(
+      fd_, std::span<const char>(buffer_).first(finished),
+      OutputOperation::StopWaiting);
+  KeepLoss(outcome.refused);
+  const std::size_t taken = outcome.refused ? finished : outcome.taken;
+  finished_.store(0, std::memory_order_relaxed);
+  std::atomic_thread_fence(std::memory_order_seq_cst);
+  std::shift_left(
+      buffer_.begin(), buffer_.begin() + static_cast<std::ptrdiff_t>(finished),
+      static_cast<std::ptrdiff_t>(taken));
+  finished_.store(finished - taken, std::memory_order_release);
+  return taken == finished;
 }
 
+// One operation, so whether the stream may hold bytes is never changed once
+// the output is cut, when a stop's ending reads it.
 void File::BeforeForeignCodeRuns() {
+  const OutputOperation operation;
+  if (operation.OutputCut()) return;
   HandOver();
   c_stream_may_hold_ = c_stream_ != nullptr;
 }
@@ -164,6 +155,12 @@ void File::DeliverFinished() noexcept {
   const std::size_t finished = finished_.load(std::memory_order_acquire);
   base::WriteAsMuchAsTaken(fd_, std::span<const char>(buffer_).first(finished));
   finished_.store(0, std::memory_order_release);
+}
+
+// Read here only once the design's output is cut, after which nothing of the
+// design's changes whether the stream may hold bytes.
+void File::DeliverCStream() noexcept {
+  if (c_stream_may_hold_) std::fflush(c_stream_);
 }
 
 auto File::TakeRefusal() -> Refusal {
@@ -205,12 +202,17 @@ void File::StopReading() {
   putback_.reset();
 }
 
+// A read a stop interrupts -- of a terminal nobody types at -- leaves having
+// read nothing, and none begins while a stop waits, so the stop is taken.
 auto File::ReadAhead() -> bool {
   if (read_begin_ < read_end_) return true;
-  HandOver();
-  ssize_t got = ::read(fd_, buffer_.data(), buffer_.size());
-  while (got < 0 && errno == EINTR) {
+  const OutputOperation operation;
+  if (operation.OutputCut() || !HandOver()) return false;
+  ssize_t got = 0;
+  while (true) {
+    if (OutputOperation::StopWaiting()) return false;
     got = ::read(fd_, buffer_.data(), buffer_.size());
+    if (got >= 0 || errno != EINTR) break;
   }
   if (got < 0) {
     KeepRefusal({.code = base::ErrnoAsErrorCode(), .lost_output = false});

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <csignal>
 #include <expected>
 #include <filesystem>
 #include <optional>
@@ -26,12 +27,19 @@ struct Signalled {
   int signal = 0;
 };
 
+// The end a child came to by itself.
+using OwnEnd = std::variant<Exited, Signalled>;
+
 // The child was still running when the time its caller gave it was up, and
 // was ended for it.
 struct TimedOut {};
 
-// The child wrote what its caller was waiting for, and was then ended for it.
-struct StoppedOnCue {};
+// The child wrote what its caller was waiting for, and was then asked to end.
+struct StoppedOnCue {
+  // How it ended once asked, or nothing where it had not ended once the delay
+  // it is given had passed, and was killed.
+  std::optional<OwnEnd> ended;
+};
 
 // The child was still running when the test running it was about to run out of
 // time, and was ended so the test could report it. It says nothing of the
@@ -59,6 +67,9 @@ struct Step {
   std::filesystem::path directory;
   ProcessOutcome outcome;
 };
+
+// The end a child came to by itself, among every end a child may come to.
+auto AsProcessEnd(const OwnEnd& end) -> ProcessEnd;
 
 // The code the child exited with, where it exited at all.
 auto ExitCodeOf(const ProcessOutcome& outcome) -> std::optional<int>;
@@ -123,18 +134,36 @@ auto RunChildProcess(
     const std::optional<std::filesystem::path>& working_directory =
         std::nullopt) -> ProcessOutcome;
 
-// Runs `exe` as `RunChildProcess` does, and ends it the same way once its
-// standard error holds `cue`, as `expect` waits on what a child writes before
-// signalling it. A test stopping a run from outside stops it where the run
+// How a child is asked to end once it writes its cue.
+struct EndRequest {
+  // SIGTERM as a runner asks, SIGINT as a terminal's interrupt key does.
+  int signal = SIGTERM;
+  // Sent to the child's process group, as a terminal sends it, and so to
+  // whichever of the child's threads the system picks; or, where this names
+  // one, to the child's first thread of that name alone. A program that takes
+  // a request on whichever thread it lands is tested by landing it on one
+  // that is not the thread it started on.
+  std::optional<std::string_view> thread;
+  // How many times it is sent, one straight after another, as someone does
+  // who will not wait for the first.
+  int times = 1;
+};
+
+// Runs `exe` as `RunChildProcess` does, and asks it to end as `request` says
+// once its standard error holds `cue`, as `expect` waits on what a child
+// writes before signalling it; a child that has not ended once the delay is
+// over is killed. A test stopping a run from outside stops it where the run
 // says it has got to, which no time limit can promise on a busy machine. The
 // cue is read from standard error so that writing it hands over nothing the
 // child holds of its standard output. A child that never writes the cue is
-// ended where its test would otherwise run out of time.
+// ended where its test would otherwise run out of time, and one with no
+// thread of the name the request gives could not be run as asked.
 auto RunChildProcessUntilItWrites(
     const std::filesystem::path& exe, std::span<const std::string> args,
     std::string_view cue,
     const std::optional<std::filesystem::path>& working_directory =
-        std::nullopt) -> ProcessOutcome;
+        std::nullopt,
+    const EndRequest& request = {}) -> ProcessOutcome;
 
 // Runs `script` in a shell, which reads `positional` as its own `$0`, `$1` and
 // on, so none of them is read as shell text. A machine with no shell answers

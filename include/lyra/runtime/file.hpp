@@ -1,8 +1,6 @@
 #pragma once
 
-#include <array>
 #include <atomic>
-#include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -13,34 +11,6 @@
 #include <vector>
 
 namespace lyra::runtime {
-
-// The signals that stop a run from outside: the keyboard's interrupt and a
-// request to terminate.
-inline constexpr std::array kStopSignals{SIGINT, SIGTERM};
-
-// The stop signals are held off the calling thread while this stands, and
-// delivered as it ends. What a handler for one of them reads has to be whole
-// -- the bytes a file is handing over, the table of files there are -- and a
-// thread that only serves the simulation holds them for its whole life, so
-// that they are handled by the thread running the design.
-class StopSignalsHeld {
- public:
-  StopSignalsHeld();
-  ~StopSignalsHeld();
-  StopSignalsHeld(const StopSignalsHeld&) = delete;
-  auto operator=(const StopSignalsHeld&) -> StopSignalsHeld& = delete;
-  StopSignalsHeld(StopSignalsHeld&&) = delete;
-  auto operator=(StopSignalsHeld&&) -> StopSignalsHeld& = delete;
-
- private:
-  sigset_t before_{};
-};
-
-// From here on a stop from outside ends the process by its own action, on the
-// calling thread whatever held it and whichever handler stood: what an ending
-// does before it waits on something that may never come. Nothing here is
-// beyond what a signal handler may call.
-void StopSignalsEndTheProcess() noexcept;
 
 // The C stream a file was opened as, closed with it, which closes its
 // descriptor.
@@ -54,16 +24,28 @@ using OpenedStream = std::unique_ptr<std::FILE, decltype(&std::fclose)>;
 // the file is read, positioned or closed, when the run ends, and whenever
 // something else is about to write the same destination. How much of it an
 // output call has finished writing is published as it is written, so that an
-// ending the process can still act on -- a signal from outside, a fault, a
-// checker's report, a refused request for memory -- hands that part over with
+// ending the process can still act on -- a fault, a checker's report, a
+// refused request for memory, a stop's ending -- hands that part over with
 // `write` alone, which is what a signal handler may call where it may call no
-// library. An ending nothing can act on loses at most what the buffer holds.
+// library; a crash may have stopped the design's thread anywhere. An ending
+// nothing can act on loses at most what the buffer holds.
+//
+// Every operation on the file is an output operation of the design
+// (`OutputOperation`), which does nothing once a stop has cut the design's
+// output: the stop's ending then hands over what the file holds, and nothing
+// changes it meanwhile. A hand-over a stop interrupts, on a descriptor that may
+// never take what it is offered, keeps what it has not handed over and
+// leaves, so the stop is taken.
 //
 // Foreign code (LRM 35) writes the C library's stream on the same descriptor,
 // where there is one. Each side hands what it holds over before the other
 // writes: this file's bytes before foreign code runs, and the stream's before
 // the design next writes, so what the two print comes out in the order it was
-// printed.
+// printed. Where both hold bytes, the file's were written first: a stop left
+// them on the way into foreign code, and a stop's ending hands them over
+// before the stream's. What foreign code writes once the design's output is
+// cut is the C library's alone, and no operation of the design's holds it
+// back.
 //
 // What the descriptor refuses -- bytes handed over, a read, a move of the
 // position -- is kept until an operation on the file takes it, as C's stdio
@@ -123,8 +105,11 @@ class File {
   // Whether a read has found nothing left (LRM 21.3.8).
   [[nodiscard]] auto AtEnd() const -> bool;
 
-  // What the design wrote reaches the descriptor.
-  void HandOver();
+  // What the design wrote reaches the descriptor, or, where a stop arrived
+  // meanwhile, as much of it as the descriptor took, the rest kept. Answers
+  // whether the file now holds none of it: false where a stop left some kept,
+  // or the output is cut.
+  auto HandOver() -> bool;
 
   // Foreign code is about to run, and may write this descriptor's C stream.
   void BeforeForeignCodeRuns();
@@ -132,6 +117,11 @@ class File {
   // What finished output calls wrote reaches the descriptor, with `write`
   // alone. An ending has nobody to tell what the descriptor refuses.
   void DeliverFinished() noexcept;
+
+  // What foreign code left in the C stream reaches the descriptor, for a
+  // stop's ending, which has nobody to tell what the stream refuses. It takes
+  // the stream's lock, so no signal handler may call it.
+  void DeliverCStream() noexcept;
 
   // The first refusal the descriptor gave since the last one was taken, or
   // nothing.

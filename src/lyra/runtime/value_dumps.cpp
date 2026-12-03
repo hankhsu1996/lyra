@@ -20,11 +20,11 @@
 #include "lyra/base/time.hpp"
 #include "lyra/runtime/diagnostic.hpp"
 #include "lyra/runtime/dump_writer.hpp"
-#include "lyra/runtime/file.hpp"
 #include "lyra/runtime/hierarchical_name.hpp"
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/scope.hpp"
+#include "lyra/runtime/signal_watcher.hpp"
 #include "lyra/runtime/sim_time.hpp"
 #include "lyra/runtime/value_dump.hpp"
 #include "lyra/support/region.hpp"
@@ -233,26 +233,33 @@ void ValueDumps::End() {
 
 void DeliverFinishedDumps() noexcept {
   if (ValueDumps* dumps = FinishingDumps().load(); dumps != nullptr) {
-    dumps->FinishAtEnding();
+    dumps->FinishAtEnding(dumps->runtime_->Now());
   }
 }
 
-// The dumps are walked as they stand: each change to what holds them is made
-// with the stop signals held, so a stop from outside never finds one half
-// made. Before any wait on a writer, a stop from outside is made to end the
-// process, so a writer that cannot finish holds the process no longer than
-// whoever is waiting on it allows.
-void ValueDumps::FinishAtEnding() noexcept {
-  StopSignalsEndTheProcess();
-  const SimTime now = runtime_->Now();
-  if (dump_ != nullptr) {
-    dump_->FinishAtEnding(now);
+void DeliverFinishedDumps(SimTime at) noexcept {
+  if (ValueDumps* dumps = FinishingDumps().load(); dumps != nullptr) {
+    dumps->FinishAtEnding(at);
   }
-  for (PortDump& ports : port_dumps_) {
-    if (ports.dump != nullptr) {
-      ports.dump->FinishAtEnding(now);
+}
+
+// The dumps are walked as they stand: each change to what holds them is an
+// output operation, which a stop never finds half made. Every dump is asked to
+// finish before any is waited on, so the files end together however long each
+// writer takes.
+void ValueDumps::FinishAtEnding(SimTime at) noexcept {
+  const auto each = [this](auto act) {
+    if (dump_ != nullptr) {
+      act(*dump_);
     }
-  }
+    for (PortDump& ports : port_dumps_) {
+      if (ports.dump != nullptr) {
+        act(*ports.dump);
+      }
+    }
+  };
+  each([at](ValueDump& dump) { dump.BeginFinishing(at); });
+  each([](const ValueDump& dump) { dump.AwaitFinished(); });
 }
 
 void ValueDumps::DumpFile(const value::String& name) {
@@ -372,27 +379,27 @@ void ValueDumps::DumpPortsOf(Scope& instance, const value::String& name) {
     named->selection.instances.push_back(&instance);
     return;
   }
-  PortDump* added = nullptr;
-  {
-    const StopSignalsHeld held;
-    added = &port_dumps_.emplace_back(
-        PortDump{
-            .file = file,
-            .selection = {.instances = {&instance}},
-            .limit = std::nullopt,
-            .dump = nullptr});
+  const OutputOperation operation;
+  if (operation.OutputCut()) {
+    return;
   }
+  PortDump& added = port_dumps_.emplace_back(
+      PortDump{
+          .file = file,
+          .selection = {.instances = {&instance}},
+          .limit = std::nullopt,
+          .dump = nullptr});
   const base::SourceLocation at = base::BoundSourceLocation("$dumpports");
   runtime_->Submit(
-      now, support::Region::kPostponed, [this, &ports = *added, now, at] {
+      now, support::Region::kPostponed, [this, &ports = added, now, at] {
         const base::SourceLocationScope bound(at);
-        auto dump = std::make_unique<ValueDump>(
+        const OutputOperation operation;
+        if (operation.OutputCut()) {
+          return;
+        }
+        ports.dump = std::make_unique<ValueDump>(
             Opened(OpenExtendedVcdWriter(ports.file), ports.file, at),
             precision_power_, ports.file, at);
-        {
-          const StopSignalsHeld held;
-          ports.dump = std::move(dump);
-        }
         if (ports.limit.has_value()) {
           ports.dump->Limit(*ports.limit);
         }
@@ -487,13 +494,13 @@ auto ValueDumps::DumpFileName() const -> std::string {
 void ValueDumps::Start(
     const std::string& file, base::SourceLocation asked_at, SimTime now,
     const DumpSelection& selection) {
-  auto dump = std::make_unique<ValueDump>(
+  const OutputOperation operation;
+  if (operation.OutputCut()) {
+    return;
+  }
+  dump_ = std::make_unique<ValueDump>(
       Opened(OpenDumpWriter(file), file, asked_at), precision_power_, file,
       asked_at);
-  {
-    const StopSignalsHeld held;
-    dump_ = std::move(dump);
-  }
   if (limit_.has_value()) {
     dump_->Limit(*limit_);
   }

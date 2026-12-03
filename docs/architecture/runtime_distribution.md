@@ -250,17 +250,47 @@ the program it starts. A warning the compiler gives is often the only thing that
 what was made of their text ([language_conformance.md](language_conformance.md)), so no command that
 compiles the design keeps one back.
 
-**What the design wrote is delivered on every ending the process can still act on** -- a signal from
-outside, a fault, the checker's report, a request for memory the host refuses -- because the last
-lines a run printed are what say where it was, and the run stopped from outside is the one that was
-not going to end. Each file's finished bytes are held in a buffer of the runtime's own, which
-publishes how much of it is finished as each output call completes, and an ending hands that part
-over with `write` alone, which is what a signal handler may call where it may call no library. The
-buffer is handed over before anything else writes the same destination -- a report on the error
-stream, foreign code through the C library's stream, a command the design runs -- so the order is
-kept. An ending that runs no code, a kill from outside or the kernel's, loses at most one buffer per
-file. A value dump is finished on the same endings, the refused request for memory excepted, by its
-own writing thread ([runtime_model.md](runtime_model.md)).
+**What the design wrote is delivered on every ending the process can still act on, a crash after a
+stop's cut excepted** -- a stop from outside, a fault, the checker's report, a request for memory
+the host refuses -- because the last lines a run printed are what say where it was, and the run
+stopped from outside is the one that was not going to end. Each file's finished bytes are held in a
+buffer of the runtime's own, which publishes how much of it is finished as each output call
+completes. The buffer is handed over before anything else writes the same destination -- a report on
+the error stream, foreign code through the C library's stream, a command the design runs -- so the
+order is kept. A value dump is finished on the same endings, the refused request for memory
+excepted, by its own writing thread ([runtime_model.md](runtime_model.md)).
+
+**A stop is taken by the thread running the design, between two of its output operations**, since
+that thread may hold anything the ending needs when the signal arrives, and an operation half done
+would leave a file or a dump half changed. Whichever thread the system hands the signal to passes it
+to the design's thread. There the design's output is cut, and what the design does from then on
+reaches nothing -- no file written or opened, no memory written to a file, no command run, nor one
+whose hand-over of the design's output the stop arrived in -- so the time the run reports, what each
+file holds and where each dump ends are all read at one point. A thread of the run's own then
+finishes every dump at that time, hands every file's finished part over, says where the run was, and
+ends the process as the signal would have. The dumps come first, because a destination nobody reads
+can hold a hand-over without end. That thread may call the C library, so what foreign code left in a
+file's C stream is handed over too, after what the file holds: where both hold bytes, the stop left
+the file's on the way into foreign code, which wrote the stream's after. What foreign code writes
+once the output is cut is the C library's alone and reaches its destination whenever the library
+flushes it.
+
+A second stop ends the process at once, whatever the first one's ending is still waiting on, and it
+is the way out of the waits a stop cannot end by itself: a hand-over to a destination nobody reads,
+and a write a stop arrived just before, which waits on such a destination without the stop having
+interrupted it. A stop passed on to the design's thread can be lost on its way, where the signal is
+ignored meanwhile, as C's `system` ignores an interrupt; the run's end then takes it, or a second
+stop does.
+
+**A crash -- a fault, the checker's report, a refused request for memory -- ends on the thread that
+met it**, which may be stopped anywhere, so it hands the finished part of each buffer over with
+`write` alone, which is what a signal handler may call where it may call no library, and what
+foreign code left in a C stream is lost, since only the library can hand it over. A crash after a
+stop's cut delivers nothing and ends the process at once, the stop's ending with it, so it never
+waits on what the stop is waiting on; what the stop had not yet delivered is lost. An ending that
+runs no code, a kill from outside or the kernel's, loses at most one buffer per file. Of an FST dump
+it leaves only what its writer had already folded into blocks, which for a small design can be the
+header alone, and the hierarchy it had not yet written lies beside it in a file of its own.
 
 **Output the system refused is reported where the design was never told of it.** At the run's end,
 each file whose output was refused -- a buffer handed over, a write past the buffer, the drain of
@@ -325,9 +355,12 @@ names its thread.
 - **One table per type holding every operation of the type.** It fails the requirement that code
   compiled once is handed only what its job reads: every holder of a value would carry comparison,
   streaming and net resolution it never asks.
-- **Output flushed through the C library from a signal handler, or left in a buffer an ending does
-  not hand over.** The first fails delivering on an ending the process can act on without
-  deadlocking it; the second fails delivery itself.
+- **Output flushed through the C library from a signal handler, or left in a buffer of the runtime's
+  an ending does not hand over.** The first fails delivering on an ending the process can act on
+  without deadlocking it; the second fails delivery itself.
+- **A stop's ending run in the handler that interrupted the design's thread, or while one of its
+  output operations stands.** It fails ending a stopped run at all: the interrupted thread may hold
+  a lock the ending waits for, and a file or a dump caught half changed cannot be finished.
 - **A place passed as a parameter through every function of the library.** It fails the requirement
   that a failure added deep in the library changes no signature: every function between a door and
   the failure would gain the parameter.

@@ -5,25 +5,112 @@
 #include <csignal>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <pthread.h>
 #include <string_view>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 #include "lyra/base/source_location.hpp"
+#include "lyra/base/time.hpp"
 #include "lyra/base/write_all.hpp"
-#include "lyra/runtime/file.hpp"
-#include "lyra/runtime/finished_output.hpp"
+#include "lyra/runtime/file_table.hpp"
 #include "lyra/runtime/runtime.hpp"
+#include "lyra/runtime/value_dumps.hpp"
+#include "lyra/runtime/wakeup.hpp"
 
 namespace lyra::runtime {
 
 namespace {
 
-// The run a signal arriving now is about. A handler is handed nothing but the
-// signal's number, so the run it speaks for is found here.
-auto ReportedRun() noexcept -> std::atomic<const Runtime*>& {
-  static constinit std::atomic<const Runtime*> run = nullptr;
-  return run;
+// Where the run's ending stands. One ending takes it, and each way of ending
+// claims it by one exchange, so a stop, a crash and the run reaching its end
+// never both act.
+enum class Ending : std::uint8_t {
+  // Nothing is ending the run.
+  kNone,
+  // A stop arrived and is on its way to the design's thread, or waits there
+  // for the output operation standing to end.
+  kStopRequested,
+  // The design's output is cut, and the run's own thread is ending the run.
+  kCut,
+  // A crash -- a fault of an instruction, the checker's report, a request for
+  // memory refused -- is ending the process on the thread that met it.
+  kCrash,
+  // The run reached its end, or left it by a failure of the tool.
+  kOver,
+};
+
+// Everything here is read inside a signal handler, which may read no object of
+// a thread's own (C++ [support.signal]) and may use an atomic only where it
+// takes no lock.
+static_assert(std::atomic<Ending>::is_always_lock_free);
+static_assert(std::atomic<pthread_t>::is_always_lock_free);
+
+auto TheEnding() noexcept -> std::atomic<Ending>& {
+  static constinit std::atomic<Ending> ending = Ending::kNone;
+  return ending;
+}
+
+// The watcher a signal arriving now is about. A handler is handed nothing but
+// the signal's number, so the run it speaks for is found here.
+auto Watching() noexcept -> std::atomic<SignalWatcher*>& {
+  static constinit std::atomic<SignalWatcher*> watcher = nullptr;
+  return watcher;
+}
+
+// The thread running the design, which takes every stop.
+auto DesignThread() noexcept -> std::atomic<pthread_t>& {
+  static constinit std::atomic<pthread_t> thread{};
+  return thread;
+}
+
+// The stop another thread passed on to the design's thread, for the run's end
+// to take where the copy it sent never came.
+auto RequestedStop() noexcept -> std::atomic<int>& {
+  static constinit std::atomic<int> signal = 0;
+  return signal;
+}
+
+// What the design's thread marks for itself, read only by itself and by a
+// handler interrupting it, each order between the two kept by a signal fence:
+// how many output operations stand, and the stop that arrived while one did.
+auto OperationsStanding() noexcept -> std::atomic<int>& {
+  static constinit std::atomic<int> standing = 0;
+  return standing;
+}
+auto StopArrivedDuringOperation() noexcept -> std::atomic<int>& {
+  static constinit std::atomic<int> signal = 0;
+  return signal;
+}
+
+// Whether the design's output is cut, asked by the design's thread, the only
+// one that cuts it.
+auto OutputIsCut() noexcept -> bool {
+  switch (TheEnding().load(std::memory_order_relaxed)) {
+    case Ending::kCut:
+      return true;
+    case Ending::kNone:
+    case Ending::kStopRequested:
+    case Ending::kCrash:
+    case Ending::kOver:
+      return false;
+  }
+  std::unreachable();
+}
+
+// Where the design was when its output was cut, and by which signal. Written by
+// the design's thread before the ending says it is cut, and read by the run's
+// own thread only after.
+struct Cut {
+  SimTime time = 0;
+  base::SourceLocation running;
+  int signal = 0;
+};
+auto TheCut() noexcept -> Cut& {
+  static constinit Cut cut;
+  return cut;
 }
 
 // The trapped signals that arrived and have not been called back yet, one bit
@@ -33,9 +120,78 @@ auto Noted() noexcept -> std::atomic<std::uint64_t>& {
   return noted;
 }
 
-// Everything below runs inside a signal handler, where only what POSIX lists
-// as async-signal-safe may be called: no allocation, no stream, no formatting
-// library. The text goes straight to the error stream's descriptor.
+// `pthread_equal` is not among the functions a signal handler may call, so the
+// two identities are compared as the integers they are on every system Lyra
+// runs on; where one were not, this would not compile.
+auto OnTheDesignThread() noexcept -> bool {
+  return ::pthread_self() == DesignThread().load();
+}
+
+// Whether a stop reaching the design's thread, which found the ending at
+// `found`, is the first stop: one that requested the ending itself, or the
+// copy the thread it reached sent here, which nothing has noted yet.
+auto IsTheFirstStop(Ending found) noexcept -> bool {
+  switch (found) {
+    case Ending::kNone:
+      return true;
+    case Ending::kStopRequested:
+      return StopArrivedDuringOperation().load(std::memory_order_relaxed) == 0;
+    case Ending::kCut:
+    case Ending::kCrash:
+    case Ending::kOver:
+      return false;
+  }
+  std::unreachable();
+}
+
+// Whether a stop holds the ending at `found` and has not cut the design's
+// output yet.
+auto AStopAwaitsTheCut(Ending found) noexcept -> bool {
+  switch (found) {
+    case Ending::kStopRequested:
+      return true;
+    case Ending::kNone:
+    case Ending::kCut:
+    case Ending::kCrash:
+    case Ending::kOver:
+      return false;
+  }
+  std::unreachable();
+}
+
+// Whether a crash may still take an ending that stands at `found`: nothing
+// holds it, or a stop that has not cut the design's output yet.
+auto CrashMayTake(Ending found) noexcept -> bool {
+  switch (found) {
+    case Ending::kNone:
+    case Ending::kStopRequested:
+      return true;
+    case Ending::kCut:
+    case Ending::kCrash:
+    case Ending::kOver:
+      return false;
+  }
+  std::unreachable();
+}
+
+// Ends the process by the signal's own action, on the calling thread, whatever
+// handler stood and whatever held the signal. Where the action does not end it
+// -- the signal was ignored from elsewhere meanwhile -- it exits as a shell
+// reports a process the signal ended.
+[[noreturn]] void EndBy(int signal) noexcept {
+  struct sigaction own_action{};
+  own_action.sa_handler = SIG_DFL;
+  ::sigemptyset(&own_action.sa_mask);
+  ::sigaction(signal, &own_action, nullptr);
+  sigset_t held{};
+  ::sigemptyset(&held);
+  ::sigaddset(&held, signal);
+  ::pthread_sigmask(SIG_UNBLOCK, &held, nullptr);
+  ::raise(signal);
+  ::_exit(128 + signal);
+}
+
+// What an ending writes goes straight to the error stream's descriptor.
 void Write(std::string_view text) noexcept {
   base::WriteAsMuchAsTaken(STDERR_FILENO, text);
 }
@@ -64,27 +220,71 @@ auto ReportsAFault(int signal) -> bool {
 }  // namespace
 
 SignalWatcher::SignalWatcher(Runtime& run) : run_(&run) {
-  ReportedRun().store(&run);
   run.signals_ = this;
+  DesignThread().store(::pthread_self());
+  OperationsStanding().store(0);
+  StopArrivedDuringOperation().store(0);
+  RequestedStop().store(0);
+  TheEnding().store(Ending::kNone);
+  Watching().store(this);
+  auto to_ending = Wakeup::Open();
+  if (!to_ending.has_value()) {
+    return;
+  }
+  to_ending_.emplace(*std::move(to_ending));
+  pthread_t ending_thread{};
+  if (::pthread_create(&ending_thread, nullptr, AwaitTheCut, this) != 0) {
+    to_ending_.reset();
+    return;
+  }
+  ending_thread_ = ending_thread;
   for (std::size_t i = 0; i < kStopSignals.size(); ++i) {
     struct sigaction standing{};
     if (sigaction(kStopSignals.at(i), nullptr, &standing) != 0 ||
         standing.sa_handler == SIG_IGN) {
       continue;
     }
-    // The handler stands for one delivery: what it raises once it has spoken
-    // then meets the signal's own action.
-    struct sigaction report{};
-    report.sa_handler = &SignalWatcher::SayWhereTheRunWas;
-    report.sa_flags = SA_RESETHAND;
-    sigemptyset(&report.sa_mask);
-    if (sigaction(kStopSignals.at(i), &report, nullptr) == 0) {
+    // Not restarted: a stop that arrives while the design's thread waits in a
+    // system call -- a write nobody reads -- returns it to the operation
+    // waiting, which then decides whether to go on. Each stop signal is held
+    // while either one's handler runs, so the two never interleave.
+    struct sigaction stop{};
+    stop.sa_handler = &SignalWatcher::Stop;
+    ::sigemptyset(&stop.sa_mask);
+    for (const int held : kStopSignals) {
+      ::sigaddset(&stop.sa_mask, held);
+    }
+    if (sigaction(kStopSignals.at(i), &stop, nullptr) == 0) {
       displaced_.at(i) = standing;
     }
   }
 }
 
 SignalWatcher::~SignalWatcher() {
+  Ending none = Ending::kNone;
+  if (!TheEnding().compare_exchange_strong(none, Ending::kOver)) {
+    // A stop or a crash holds the ending, and ends the process. This thread
+    // waits for it with the stops held, so a copy of a stop still on its way
+    // here is not taken for a second stop, and takes here a stop whose copy
+    // never comes -- discarded on its way, where the signal was ignored
+    // meanwhile -- since the design's output stands whole between operations.
+    sigset_t stops{};
+    ::sigemptyset(&stops);
+    for (const int stop : kStopSignals) {
+      ::sigaddset(&stops, stop);
+    }
+    ::pthread_sigmask(SIG_BLOCK, &stops, nullptr);
+    if (AStopAwaitsTheCut(TheEnding().load())) {
+      TakeTheCut(RequestedStop().load());
+    }
+    while (true) {
+      ::sigsuspend(&stops);
+    }
+  }
+  if (ending_thread_.has_value()) {
+    to_ending_->CloseForGood();
+    ::pthread_join(*ending_thread_, nullptr);
+  }
   for (std::size_t signal = 0; signal < kTrappable; ++signal) {
     if (trapping_.at(signal) > 0 && before_trapped_.at(signal)) {
       sigaction(
@@ -99,8 +299,8 @@ SignalWatcher::~SignalWatcher() {
   run_->signals_ = nullptr;
   // A second run constructed in the same process before this one ended has
   // taken the handler's attention; it keeps it.
-  const Runtime* expected = run_;
-  ReportedRun().compare_exchange_strong(expected, nullptr);
+  SignalWatcher* expected = this;
+  Watching().compare_exchange_strong(expected, nullptr);
 }
 
 auto SignalWatcher::Watch(int signal) -> bool {
@@ -148,26 +348,130 @@ void SignalWatcher::Note(int signal) {
   Noted().fetch_or(std::uint64_t{1} << static_cast<unsigned>(signal));
 }
 
-void SignalWatcher::SayWhereTheRunWas(int signal) {
-  DeliverFinishedOutput();
-  if (const Runtime* run = ReportedRun().load(); run != nullptr) {
-    Write("note: interrupted at time ");
-    WriteDecimal(run->now_.load());
-    Write("\n");
-    const base::SourceLocation written_at = run->RunningProcedure().written_at;
-    if (written_at.IsValid()) {
-      Write(written_at.File());
-      Write(":");
-      WriteDecimal(written_at.Line());
-      Write(":");
-      WriteDecimal(written_at.Column());
-      Write(": note: this process was running\n");
+// A signal handler: only what POSIX lists as async-signal-safe is called here
+// and in the cut it may take -- no allocation, no stream, no formatting
+// library.
+void SignalWatcher::Stop(int signal) {
+  if (!OnTheDesignThread()) {
+    // The first stop is the design's thread's to take; any later one, or one
+    // after the run is over, ends the process now.
+    RequestedStop().store(signal);
+    Ending none = Ending::kNone;
+    if (!TheEnding().compare_exchange_strong(none, Ending::kStopRequested)) {
+      EndBy(signal);
+    }
+    ::pthread_kill(DesignThread().load(), signal);
+    return;
+  }
+  Ending ending = Ending::kNone;
+  if (!TheEnding().compare_exchange_strong(ending, Ending::kStopRequested) &&
+      !IsTheFirstStop(ending)) {
+    EndBy(signal);
+  }
+  if (OperationsStanding().load(std::memory_order_relaxed) > 0) {
+    StopArrivedDuringOperation().store(signal, std::memory_order_relaxed);
+    return;
+  }
+  TakeTheCut(signal);
+}
+
+void SignalWatcher::TakeTheCut(int signal) noexcept {
+  const SignalWatcher* watcher = Watching().load();
+  TheCut() = {
+      .time = watcher->run_->now_.load(),
+      .running = watcher->run_->RunningProcedure().written_at,
+      .signal = signal};
+  Ending requested = Ending::kStopRequested;
+  if (!TheEnding().compare_exchange_strong(
+          requested, Ending::kCut, std::memory_order_release)) {
+    // A crash took the ending first, and ends the process.
+    return;
+  }
+  watcher->to_ending_->Wake();
+}
+
+auto SignalWatcher::AwaitTheCut(void* self) -> void* {
+  // Named as the system lists the process's threads, as a dump's writer is.
+  ::pthread_setname_np(::pthread_self(), "lyra ending");
+  static_cast<const SignalWatcher*>(self)->to_ending_->Await();
+  switch (TheEnding().load(std::memory_order_acquire)) {
+    case Ending::kCut:
+      EndAtTheCut();
+    case Ending::kNone:
+    case Ending::kStopRequested:
+    case Ending::kCrash:
+    case Ending::kOver:
+      // Woken by the run's own end, with no cut to end at.
+      return nullptr;
+  }
+  std::unreachable();
+}
+
+// The dumps first: a descriptor nobody reads -- standard output piped to a
+// reader that has stopped -- can hold the files' hand-over without end, and the
+// dumps are not left waiting behind it. What foreign code left in a file's C
+// stream follows what the file holds: where both hold bytes, a stop left the
+// file's on the way into foreign code, which wrote the stream's after.
+void SignalWatcher::EndAtTheCut() noexcept {
+  const Cut& cut = TheCut();
+  DeliverFinishedDumps(cut.time);
+  DeliverFinishedFiles();
+  DeliverForeignOutput();
+  Write("note: interrupted at time ");
+  WriteDecimal(cut.time);
+  Write("\n");
+  if (cut.running.IsValid()) {
+    Write(cut.running.File());
+    Write(":");
+    WriteDecimal(cut.running.Line());
+    Write(":");
+    WriteDecimal(cut.running.Column());
+    Write(": note: this process was running\n");
+  }
+  EndBy(cut.signal);
+}
+
+OutputOperation::OutputOperation() noexcept
+    : output_cut_(StandAndReadTheCut()) {
+}
+
+// Marked as standing before the cut is read, so a stop arriving between the two
+// waits for this operation rather than cutting what it then does.
+auto OutputOperation::StandAndReadTheCut() noexcept -> bool {
+  OperationsStanding().store(
+      OperationsStanding().load(std::memory_order_relaxed) + 1,
+      std::memory_order_relaxed);
+  std::atomic_signal_fence(std::memory_order_seq_cst);
+  return OutputIsCut();
+}
+
+OutputOperation::~OutputOperation() {
+  std::atomic_signal_fence(std::memory_order_seq_cst);
+  const int standing = OperationsStanding().load(std::memory_order_relaxed) - 1;
+  OperationsStanding().store(standing, std::memory_order_relaxed);
+  std::atomic_signal_fence(std::memory_order_seq_cst);
+  if (standing > 0) {
+    return;
+  }
+  const int arrived =
+      StopArrivedDuringOperation().load(std::memory_order_relaxed);
+  if (arrived != 0 && !OutputIsCut()) {
+    SignalWatcher::TakeTheCut(arrived);
+  }
+}
+
+auto OutputOperation::StopWaiting() noexcept -> bool {
+  return StopArrivedDuringOperation().load(std::memory_order_relaxed) != 0;
+}
+
+auto CrashTakesTheEnding() noexcept -> bool {
+  Ending ending = TheEnding().load();
+  while (CrashMayTake(ending)) {
+    if (TheEnding().compare_exchange_weak(ending, Ending::kCrash)) {
+      return true;
     }
   }
-  // Its handler is gone, so the signal's own action ends the process: at once
-  // where finishing the run's dumps already let the stop signals through, and
-  // otherwise as this handler returns, the signal being blocked while it runs.
-  std::raise(signal);
+  return false;
 }
 
 }  // namespace lyra::runtime

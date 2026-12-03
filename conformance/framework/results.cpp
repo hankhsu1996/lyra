@@ -90,7 +90,12 @@ auto ToJson(const ProcessEnd& end) -> Json {
             return Json{{"kind", "signalled"}, {"signal", e.signal}};
           },
           [](const TimedOut&) { return Json{{"kind", "timed out"}}; },
-          [](const StoppedOnCue&) { return Json{{"kind", "stopped on cue"}}; },
+          [](const StoppedOnCue& e) {
+            return Json{
+                {"kind", "stopped on cue"},
+                {"ended",
+                 e.ended ? ToJson(AsProcessEnd(*e.ended)) : Json(nullptr)}};
+          },
           [](const TestTimedOut&) { return Json{{"kind", "test timed out"}}; }},
       end);
 }

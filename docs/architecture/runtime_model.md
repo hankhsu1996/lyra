@@ -264,9 +264,11 @@ to mark: a dump of one records the time steps in which the object it names then 
 simulation publishes each unit of records -- a time step's changes, a checkpoint, the definitions --
 whole to the dump's writer, and at most a fixed number wait, so a writer that falls behind makes the
 simulation wait rather than grow. The thread is kept because it is the one thing an ending can hand
-the dump to: a run stopped from outside or by a fault leaves the simulation wherever the signal
-found it, and finishing an encoded file is work no signal handler may do, so every unit published is
-written and the file ended before such a run ends. `$dumpflush` (LRM 21.7.1.6) returns only once
+the dump to: a crash leaves the simulation wherever it found it, and finishing an encoded file is
+work no signal handler may do, so every unit published is written and the file ended before such a
+run ends. A stop from outside finds no unit half published, since it is taken between two of the
+simulation's output operations, and the file ends at the time it was taken
+([runtime_distribution.md](runtime_distribution.md)). `$dumpflush` (LRM 21.7.1.6) returns only once
 every unit published before it is in the file, since its purpose is that a program reading the file
 then finds that data there. A file that cannot be opened or written is the failure of whoever asked
 for it -- the `$dumpvars` call at its place, or the run's options.

@@ -26,6 +26,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/write_all.hpp"
 #include "lyra/runtime/file.hpp"
+#include "lyra/runtime/signal_watcher.hpp"
 #include "lyra/support/file_descriptor.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/integral_words.hpp"
@@ -137,10 +138,7 @@ FileTable::~FileTable() {
   // taken the endings' attention; it keeps it.
   FileTable* expected = this;
   DeliveringTable().compare_exchange_strong(expected, nullptr);
-  // Held so that a stop arriving now ends the process only once every file
-  // has handed over, since this table is no longer the one an ending
-  // delivers; each file hands over before the stream it was opened as closes.
-  const StopSignalsHeld held;
+  // Each file hands over before the stream it was opened as closes.
   for (Slot& slot : fd_slots_) {
     slot.file.reset();
     slot.opened_as.reset();
@@ -341,8 +339,11 @@ void FileTable::Writeln(std::int64_t descriptor, const value::String& text) {
 
 // A report is no output of the design's, so it is written past the design's
 // error stream, which holds nothing, and what the stream refuses of it has
-// nobody to tell.
+// nobody to tell. Once a stop has cut the output, no report is made, since
+// what it would say lies past the time the stop's own report gives.
 void FileTable::WriteToStandardError(std::string_view text) {
+  const OutputOperation operation;
+  if (operation.OutputCut()) return;
   fd_slots_.at(IndexOf(support::kStdoutFd)).file->HandOver();
   base::WriteAsMuchAsTaken(STDERR_FILENO, text);
 }
@@ -384,9 +385,10 @@ auto FileTable::OpenFile(
     std::string_view name, std::optional<std::string_view> mode)
     -> std::expected<std::int32_t, std::error_code> {
   const std::string name_z{name};
-  // The table changes shape while a file is added, and an ending that arrives
-  // meanwhile reads it whole.
-  const StopSignalsHeld held;
+  // The table changes shape while a file is added, and a stop's ending reads
+  // it whole; once the output is cut, no file is opened.
+  const OutputOperation operation;
+  if (operation.OutputCut()) return std::unexpected(ErrorCodeOf(ECANCELED));
   if (mode.has_value()) {
     const auto permissions = PermissionsOf(*mode);
     if (!permissions.has_value()) {
@@ -428,10 +430,13 @@ auto FileTable::OpenFile(
 
 void FileTable::Close(std::int64_t descriptor) {
   Sentry sentry(*this, descriptor);
-  const StopSignalsHeld held;
+  const OutputOperation operation;
+  if (operation.OutputCut()) return;
   ForEachNamed(sentry, [&](Slot& slot) {
     if (IsPreOpened(slot)) return;
-    slot.file->HandOver();
+    // A stop that left some of what the file holds stays its ending's to hand
+    // over, so the file stays open.
+    if (!slot.file->HandOver()) return;
     sentry.Meet(slot.file->TakeRefusal());
     std::error_code lost = slot.file->TakeUntoldLoss();
     slot.file.reset();
@@ -708,6 +713,8 @@ auto FileTable::Finish() -> std::vector<LostOutput> {
 // Each open file is flushed by an operation of its own, under the descriptor
 // that names it alone.
 void FileTable::FlushAll() {
+  const OutputOperation operation;
+  if (operation.OutputCut()) return;
   for (std::size_t index = 0; index < fd_slots_.size(); ++index) {
     if (fd_slots_.at(index).file == nullptr) continue;
     Flush(FdOf(index));
@@ -742,9 +749,24 @@ void FileTable::DeliverFinished() noexcept {
   }
 }
 
+void FileTable::DeliverCStreams() noexcept {
+  for (Slot& slot : fd_slots_) {
+    if (slot.file != nullptr) slot.file->DeliverCStream();
+  }
+  for (Slot& slot : channel_slots_) {
+    if (slot.file != nullptr) slot.file->DeliverCStream();
+  }
+}
+
 void DeliverFinishedFiles() noexcept {
   if (FileTable* table = DeliveringTable().load(); table != nullptr) {
     table->DeliverFinished();
+  }
+}
+
+void DeliverForeignOutput() noexcept {
+  if (FileTable* table = DeliveringTable().load(); table != nullptr) {
+    table->DeliverCStreams();
   }
 }
 

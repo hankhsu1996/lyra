@@ -4,27 +4,43 @@
 #include <csignal>
 #include <cstddef>
 #include <optional>
+#include <pthread.h>
 #include <vector>
 
-#include "lyra/runtime/file.hpp"
+#include "lyra/runtime/wakeup.hpp"
 
 namespace lyra::runtime {
 
 class Runtime;
 
+// The signals that stop a run from outside: the keyboard's interrupt and a
+// request to terminate.
+inline constexpr std::array kStopSignals{SIGINT, SIGTERM};
+
 // For as long as one stands, it is the run's one owner of the signals the
 // process is sent.
 //
 // A run stopped from outside -- by the keyboard's interrupt or by a request to
-// terminate -- first delivers what the design had written and says where it
-// was: the time, and where the procedure running at that moment is written. It
-// then ends as the signal would have ended it, and no final procedure runs,
-// since the simulation did not reach its end (LRM 9.2.3). A procedure that
-// never stops to wait is legal text (LRM 9.2.2, 12.7.6) and cannot be told
-// from one that is only taking long, so the run never decides for itself that
-// it is stuck. Whoever is waiting on it decides, and this is what they are told
-// when they do. A signal the program was started with ignored stays ignored,
+// terminate -- ends where the design was when the stop reached it: each file
+// holds what the design's finished output calls wrote to it, each dump holds
+// every time step it recorded and ends at that time, and the run says the time
+// and where the procedure running then is written. It then ends as the signal
+// would have ended it, and no final procedure runs, since the simulation did
+// not reach its end (LRM 9.2.3). A procedure that never stops to wait is legal
+// text (LRM 9.2.2, 12.7.6) and cannot be told from one that is only taking
+// long, so the run never decides for itself that it is stuck. Whoever is
+// waiting on it decides, and this is what they are told when they do; a second
+// stop ends the process at once, whatever the first one's ending is still
+// waiting on. A signal the program was started with ignored stays ignored,
 // which is how a job put in the background is kept clear of the keyboard.
+//
+// The stop is taken by the thread running the design, whichever thread the
+// system delivered it to, and only between two of its output operations
+// (`OutputOperation`): there the design's output is cut, so the time, the
+// place and what every file and dump holds are read at one point, and nothing
+// the design does from then on reaches a file. What the ending then waits on
+// -- a dump's thread, a descriptor -- is waited on by a thread of the run's
+// own, so it is never something the design's thread held when the stop came.
 //
 // A signal foreign code asked to be called back for (LRM 38.36.3) is instead
 // trapped: the handler only notes it, and the run calls the callbacks at its
@@ -36,6 +52,9 @@ class Runtime;
 class SignalWatcher {
  public:
   explicit SignalWatcher(Runtime& run);
+  // The run is over. Where a stop or a crash is ending it instead, this never
+  // returns, since what ends it ends the process; a stop still on its way to
+  // the design's thread is taken here.
   ~SignalWatcher();
 
   SignalWatcher(const SignalWatcher&) = delete;
@@ -52,8 +71,16 @@ class SignalWatcher {
   static auto TakeNoted() -> std::vector<int>;
 
  private:
-  static void SayWhereTheRunWas(int signal);
+  friend class OutputOperation;
+
+  static void Stop(int signal);
   static void Note(int signal);
+  // Cuts the design's output where its thread stands, and wakes the ending.
+  static void TakeTheCut(int signal) noexcept;
+  // What the run's own thread does: wait until a cut is taken, then end the
+  // run as the cut says.
+  static auto AwaitTheCut(void* self) -> void*;
+  [[noreturn]] static void EndAtTheCut() noexcept;
 
   // The signals a callback can trap, by number, which a word of bits holds.
   static constexpr std::size_t kTrappable = 64;
@@ -64,6 +91,55 @@ class SignalWatcher {
   // How many callbacks trap each signal, and what it did before the first.
   std::array<int, kTrappable> trapping_{};
   std::array<std::optional<struct sigaction>, kTrappable> before_trapped_;
+  // The thread that ends the run once a cut is taken, and what wakes it; none
+  // where the system would not give them, and then a stop ends the process by
+  // the signal's own action.
+  std::optional<Wakeup> to_ending_;
+  std::optional<pthread_t> ending_thread_;
 };
+
+// One output operation of the design: a write, a read, a change of the table
+// of files, a command to a dump, the recording of a time step. Every such
+// operation of the thread running the design stands inside one, the outermost
+// deciding: a stop arriving while one stands is taken as it ends, so a stop
+// never finds a file, a table or a dump half changed.
+//
+// Once a stop has cut the design's output, an operation does nothing, which
+// each asks `OutputCut` to learn: what the design writes from then on reaches
+// no file, a file it opens is refused, and a command it asks the host to run
+// (LRM 20.17.1) is not run.
+class OutputOperation {
+ public:
+  OutputOperation() noexcept;
+  ~OutputOperation();
+  OutputOperation(const OutputOperation&) = delete;
+  auto operator=(const OutputOperation&) -> OutputOperation& = delete;
+  OutputOperation(OutputOperation&&) = delete;
+  auto operator=(OutputOperation&&) -> OutputOperation& = delete;
+
+  [[nodiscard]] auto OutputCut() const noexcept -> bool {
+    return output_cut_;
+  }
+
+  // Whether the operation should leave what it waits on now, rather than
+  // finish it: a stop arrived while it stood. An operation that may wait
+  // without end -- a write to a pipe nobody reads -- asks this before it
+  // waits and whenever a signal interrupts the wait, keeps what it has not
+  // done, and leaves.
+  [[nodiscard]] static auto StopWaiting() noexcept -> bool;
+
+ private:
+  static auto StandAndReadTheCut() noexcept -> bool;
+
+  bool output_cut_;
+};
+
+// A crash -- a fault of an instruction, the checker's report, a request for
+// memory refused -- takes the run's ending, unless one already holds it:
+// another crash, a stop that has cut the design's output, or the run's own
+// end. A stop not yet taken gives way, its report replaced by the crash's.
+// Answers whether the crash holds the ending, and so delivers what the run
+// finished. Nothing here is beyond what a signal handler may call.
+auto CrashTakesTheEnding() noexcept -> bool;
 
 }  // namespace lyra::runtime

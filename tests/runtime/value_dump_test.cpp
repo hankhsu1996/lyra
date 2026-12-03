@@ -159,11 +159,11 @@ TEST(ValueDumpTest, AWriterBehindHoldsTheSimulationBackAndLosesNothing) {
   EXPECT_EQ(CallsOf(handed), expected);
 }
 
-// An ending hands the dump to its writer, which writes everything recorded,
-// ends the file at the time the run was at, and only then lets the ending go
-// on. An ending that read the time before the simulation published a later
-// step -- one on a thread the simulation goes on beside -- never takes the
-// file's time back.
+// An ending asks the dump's writer to finish, which writes everything
+// recorded and ends the file at the time the run was at, and the wait on it
+// returns only once it has. An ending that read the time before the
+// simulation published a later step -- one on a thread the simulation goes on
+// beside -- never takes the file's time back.
 TEST(ValueDumpTest, AnEndingReturnsOnceTheFileIsEndedWhereTheRunWas) {
   for (const lyra::SimTime ending_at : {7, 2}) {
     Handed handed;
@@ -172,7 +172,8 @@ TEST(ValueDumpTest, AnEndingReturnsOnceTheFileIsEndedWhereTheRunWas) {
     Scope root;
     dump->Start(DumpSelection{}, root, {}, 0);
     dump->Off(3);
-    dump->FinishAtEnding(ending_at);
+    dump->BeginFinishing(ending_at);
+    dump->AwaitFinished();
     std::vector<std::string> expected = {
         "timescale -9", "enddefinitions", "#0", "dumpvars", "#3", "off"};
     if (ending_at > 3) {
