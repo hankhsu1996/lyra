@@ -9,23 +9,20 @@
 #include <variant>
 #include <vector>
 
-#include <slang/ast/ASTVisitor.h>
 #include <slang/ast/HierarchicalReference.h>
 #include <slang/ast/Scope.h>
 #include <slang/ast/expressions/CallExpression.h>
 #include <slang/ast/expressions/MiscExpressions.h>
-#include <slang/ast/statements/MiscStatements.h>
 #include <slang/ast/symbols/BlockSymbols.h>
 #include <slang/ast/symbols/ClassSymbols.h>
 #include <slang/ast/symbols/InstanceSymbols.h>
-#include <slang/ast/symbols/MemberSymbols.h>
 #include <slang/ast/symbols/ParameterSymbols.h>
 #include <slang/ast/symbols/SubroutineSymbols.h>
 #include <slang/ast/types/AllTypes.h>
 
 #include "lyra/lowering/ast_to_hir/canonical_body.hpp"
 #include "lyra/lowering/ast_to_hir/climb.hpp"
-#include "lyra/lowering/ast_to_hir/hierarchy_override.hpp"
+#include "lyra/lowering/ast_to_hir/pattern_visitor.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/profiling/time_trace.hpp"
 
@@ -35,13 +32,10 @@ namespace {
 
 // Reads what one instance's own body reaches outside itself: every name it
 // writes and where each lands, the classes another instance declares that its
-// types hold, and the parameters of another instance it reads. It visits
-// everything the body's lowering translates, so the lowering finds each of
-// these here. What an instantiation hands an instance is written in the body
-// holding it, so those expressions are read here and the held instance's body
-// is not entered.
-struct ReachedOutside
-    : slang::ast::ASTVisitor<ReachedOutside, slang::ast::VisitFlags::AllGood> {
+// types hold, and the parameters of another instance it reads. It visits the
+// body's text the way the body's lowering translates it, so the lowering finds
+// each of these here.
+struct ReachedOutside : PatternVisitor<ReachedOutside> {
   explicit ReachedOutside(const slang::ast::InstanceBodySymbol& body)
       : body(&body) {
   }
@@ -49,38 +43,17 @@ struct ReachedOutside
   const slang::ast::InstanceBodySymbol* body;
   std::vector<NameUse> uses;
   std::vector<const slang::ast::Scope*> class_scopes;
-  std::vector<const slang::ast::ParameterSymbol*> parameters;
+  std::vector<const slang::ast::ParameterSymbol*> foreign_parameters;
   std::unordered_set<const slang::ast::ClassType*> classes_noted;
 
-  // What the instantiation writes for a child is this body's text: its
-  // connections, and the values it assigns the child's parameters, which the
-  // front end keeps under the child's own parameters (LRM 23.10.2).
-  void handle(const slang::ast::InstanceSymbol& inst) {
-    inst.visitExprs(*this);
-    for (const slang::ast::ParameterSymbolBase* base :
-         inst.body.getParameters()) {
-      const auto* param = base->symbol.as_if<slang::ast::ParameterSymbol>();
-      if (param == nullptr) continue;
-      if (const slang::ast::Expression* written =
-              ValueWrittenAtInstantiation(inst, *param)) {
-        written->visit(*this);
-      }
-    }
-  }
+  using PatternVisitor::handle;
 
+  // Only a block the elaboration built is lowered as a body; what selects it is
+  // lowered with the construct whichever block it selected.
   void handle(const slang::ast::GenerateBlockSymbol& block) {
+    VisitSelection(block);
     if (block.isUninstantiated) return;
     visitDefault(block);
-  }
-
-  // A loop's scheme is run by the construction as written (LRM 27.4), which
-  // the front end's walk does not visit.
-  void handle(const slang::ast::GenerateBlockArraySymbol& loop) {
-    for (const slang::ast::Expression* scheme :
-         {loop.initialExpression, loop.stopExpression, loop.iterExpression}) {
-      if (scheme != nullptr) scheme->visit(*this);
-    }
-    visitDefault(loop);
   }
 
   // A class the body declares reaches what its declaration names, whether or
@@ -90,22 +63,9 @@ struct ReachedOutside
     visitDefault(cls);
   }
 
-  // A name a view defines with an expression of its own (LRM 25.5.4) is
-  // computed in the scope declaring the view.
-  void handle(const slang::ast::ModportPortSymbol& port) {
-    if (port.explicitConnection != nullptr) {
-      port.explicitConnection->visit(*this);
-    }
-    visitDefault(port);
-  }
-
-  // A value an instantiation hands a parameter is written in the body holding
-  // the instance and is read there (LRM 23.10), whatever scope the front end
-  // keeps it under.
   void handle(const slang::ast::ParameterSymbol& param) {
     NoteType(param.getType());
-    if (param.isOverridden()) return;
-    visitDefault(param);
+    PatternVisitor::handle(param);
   }
 
   void handle(const slang::ast::NamedValueExpression& e) {
@@ -124,12 +84,6 @@ struct ReachedOutside
     NoteType(*e.type);
     Note(*e.symbol, e.hierRef);
     visitDefault(e);
-  }
-
-  // A disable names its target as a name like any other (LRM 9.6.2), which the
-  // front end's walk does not visit, so it is visited here.
-  void handle(const slang::ast::DisableStatement& s) {
-    s.target.visit(*this);
   }
 
   // A sequence or property reached by a hierarchical name leaves the instance
@@ -185,8 +139,8 @@ struct ReachedOutside
     if (holder == nullptr) return;
     if (const auto* param = found.as_if<slang::ast::ParameterSymbol>();
         param != nullptr && InAnotherInstance(*holder) &&
-        !std::ranges::contains(parameters, param)) {
-      parameters.push_back(param);
+        !std::ranges::contains(foreign_parameters, param)) {
+      foreign_parameters.push_back(param);
     }
     if (const auto* cls = holder->asSymbol().as_if<slang::ast::ClassType>()) {
       NoteType(*cls);
@@ -300,7 +254,7 @@ auto OutsideReachOf(
   OutsideReach context{
       .uses = std::move(reached.uses),
       .class_scopes = std::move(reached.class_scopes),
-      .foreign_parameters = std::move(reached.parameters),
+      .foreign_parameters = std::move(reached.foreign_parameters),
       .names_below = {}};
   for (const slang::ast::InstanceSymbol* held : holds) {
     const OutsideReach& theirs = OutsideReachOf(*held, known);

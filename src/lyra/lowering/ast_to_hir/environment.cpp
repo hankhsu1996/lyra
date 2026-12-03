@@ -1,5 +1,6 @@
 #include "lyra/lowering/ast_to_hir/environment.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <format>
 #include <optional>
@@ -17,7 +18,6 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/lowering/ast_to_hir/canonical_body.hpp"
 #include "lyra/lowering/ast_to_hir/elaborated_instances.hpp"
-#include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -35,22 +35,6 @@ auto EnvironmentOf(
         ClassHome{.scope = scope, .start = StartOfReach(*scope, body, climbs)});
   }
 
-  std::vector<ForeignParameter> foreign;
-  foreign.reserve(context.foreign_parameters.size());
-  for (const slang::ast::ParameterSymbol* param : context.foreign_parameters) {
-    const bool held_by_each_object =
-        instances.ValueSourceOf(
-            InstanceHolding(*param->getParentScope()), *param) !=
-        ParameterValueSource::kSettledAtElaboration;
-    foreign.push_back(
-        ForeignParameter{
-            .parameter = param,
-            .settled =
-                held_by_each_object
-                    ? std::nullopt
-                    : std::optional<slang::ConstantValue>{param->getValue()}});
-  }
-
   std::vector<PortBinding> ports;
   for (const slang::ast::PortConnection* connection :
        inst.getPortConnections()) {
@@ -63,9 +47,9 @@ auto EnvironmentOf(
             .connected = ConnectedInterfaceOf(connection->getIfaceConn())});
   }
 
-  return Environment(
+  return {
       context.uses, instances.ParametersOf(inst), std::move(homes),
-      std::move(foreign), std::move(ports));
+      context.foreign_parameters, std::move(ports)};
 }
 
 auto Environment::LandingOf(
@@ -86,8 +70,7 @@ auto Environment::LandingOf(
       std::format(
           "Environment: the name '{}' was lowered but never recorded where it "
           "lands, so the walk filling its environment missed it -- please "
-          "report "
-          "this as a bug",
+          "report this as a bug",
           found.name));
 }
 
@@ -105,9 +88,14 @@ auto Environment::ReachOf(const slang::ast::Scope& scope) const
 }
 
 auto Environment::SettledValueOf(const slang::ast::ParameterSymbol& parameter)
-    const -> const std::optional<slang::ConstantValue>& {
-  for (const ForeignParameter& read : foreign_parameters_) {
-    if (read.parameter == &parameter) return read.settled;
+    const -> const slang::ConstantValue& {
+  // Another instance's parameter is to this body what a template argument of
+  // another class is to a C++ template reading it, so the body is compiled with
+  // the constant elaboration settled it to wherever it reads it -- its object's
+  // construction included, which runs before any route to another object
+  // exists -- whatever that instance's objects store.
+  if (std::ranges::contains(foreign_parameters_, &parameter)) {
+    return parameter.getValue();
   }
   throw InternalError(
       std::format(

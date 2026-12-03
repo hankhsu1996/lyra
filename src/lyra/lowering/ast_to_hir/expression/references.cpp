@@ -366,18 +366,18 @@ auto MakeEnumValueExpr(
   return MakeIntegralLiteralExpr(cv.integer(), type, span);
 }
 
-// A parameter read here is folded to the value one elaboration gave it, as the
-// unit declaring it holds it: this unit's own, or another's as that one
-// published it. That holds where the value varies only with the
-// parameterization of the unit, package or class declaring it, since a
-// parameterization is an artifact of its own. Some parameters vary with
-// something else, and a name reaching one resolves to its declaration instead:
-// one a generate block declares, which varies with the index; one a unit's
-// instance is handed when it is built (LRM 23.10.2), or works out from such a
-// value, which varies per instance; and a constant a subroutine or a
-// procedural block declares from either, which its body holds. One of these
-// that every object of this unit holds alike is folded here too, each lowering
-// folding its own value.
+// A parameter read here is folded to the value one elaboration gave it. This
+// unit's own and another instance's are folded as elaboration settled them,
+// and a namespace's as that namespace published it. For this unit's own that
+// holds only where the value varies with nothing but the parameterization of
+// the unit, package or class declaring it, since a parameterization is an
+// artifact of its own. One that varies with something else is resolved to its
+// declaration instead -- one a generate block declares, which varies with the
+// index; one the instance is handed when it is built (LRM 23.10.2), or works
+// out from such a value, which varies per instance; and a constant a
+// subroutine or a procedural block declares from either, which its body
+// holds. One of these that every object of this unit holds alike is folded
+// here too, each lowering folding its own value.
 auto MakeParameterConstantExpr(
     UnitLowerer& unit_lowerer, WalkFrame frame, const slang::ast::Symbol& sym,
     const slang::ast::Type& type, diag::SourceSpan span)
@@ -679,9 +679,7 @@ auto LowerNamedValueProc(
 // LRM 23.6 hierarchical reference. A reached constant folds to its value; a
 // reached cell is reached from where the name starts -- here, through an
 // interface port (LRM 25.3), or where its upward search landed (LRM 23.8) --
-// since that is what differs between the instances a unit serves. A constant
-// reached through a port or a climb still folds to its value, because what
-// the start changes is how the target is reached and not what it is.
+// since that is what differs between the instances a unit serves.
 auto LowerHierarchicalValue(
     UnitLowerer& unit_lowerer, WalkFrame frame,
     const slang::ast::HierarchicalValueExpression& hve)
@@ -699,11 +697,10 @@ auto LowerHierarchicalValue(
     // reached the way every other name on that instance is.
     case Referent::kViewDefinedName:
       return LowerRoutedViewName(unit_lowerer, frame, hve, span);
-    // A constant the specialization of the unit holding it fixes folds to its
-    // value, which the body reading it holds through where the name lands, and
-    // so does one of the reading unit's own that every object of it holds
-    // alike. Any other, held by each object built from its scope, is reached
-    // there as a variable is.
+    // A constant folds to its value -- one of another instance always, one of
+    // this instance where the specialization fixes it or every object of the
+    // unit holds it alike. Any other of this instance, held by each object
+    // built from its scope, is reached there as a variable is.
     case Referent::kParameterConstant: {
       if (unit_lowerer.ReadsParameterFromCell(
               target.as<slang::ast::ParameterSymbol>())) {

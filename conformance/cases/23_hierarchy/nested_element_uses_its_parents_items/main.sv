@@ -8,7 +8,10 @@
 // (LRM 23.4), see the same name space. A name of each kind the module declares
 // -- a variable, a net, an event, a port, a subroutine, a class handle, a class,
 // a named block, an instance, an interface instance -- is reached, read,
-// written, driven, forced, waited on and handed on as a port actual. Every
+// written, driven, forced, waited on and handed on as a port actual. A value
+// parameter of the declaring module, which its own code reads too, is read as
+// that holder's value, by a process and by the loop elaboration counts out
+// (LRM 27.4), including in two holders whose other parameters agree. Every
 // nested element here is instantiated in the scope that declares it, which LRM
 // 23.4 makes the condition for seeing that scope.
 interface Bus;
@@ -28,7 +31,8 @@ class Box;
 endclass
 
 module Holder #(
-    parameter int W = 4
+    parameter int W = 4,
+    parameter int LEVEL = 1
 ) (
     input var int fed
 );
@@ -42,6 +46,7 @@ module Holder #(
   int program_saw = 0;
   int program_wrote = 0;
   int not_disabled = 0;
+  int own_level = 0;
   event stirred;
   Box box = new;
   Bus bus ();
@@ -54,6 +59,8 @@ module Holder #(
     #4;
     not_disabled = 1;
   end
+
+  initial own_level = LEVEL;
 
   function automatic int twice(int x);
     return 2 * x;
@@ -72,8 +79,14 @@ module Holder #(
     int saw_class = 0;
     int saw_sibling = 0;
     int woke = 0;
+    int saw_level = 0;
+    int stepped = 0;
     int doubled;
     Kept kept = new;
+
+    for (genvar i = 0; i < LEVEL; i++) begin : step
+      initial stepped++;
+    end
 
     assign doubled = twice(shared);
     assign driven = 8'd42;
@@ -88,6 +101,7 @@ module Holder #(
       saw_handle = box.v;
       saw_class = kept.v;
       saw_sibling = sib.v;
+      saw_level = LEVEL;
       #1;
       bump();
       shared = shared - 1;
@@ -160,8 +174,8 @@ endmodule
 
 module Top;
   Holder #(4) narrow (.fed(13));
-  Holder #(12) wide (.fed(13));
-  Holder #(12) other (.fed(14));
+  Holder #(12, 2) wide (.fed(13));
+  Holder #(12, 3) other (.fed(14));
   Port port ();
 
   initial other.shared = 100;
@@ -220,6 +234,13 @@ module Top;
       $fatal(1, "the program read %0d, expected 4094", wide.program_saw);
     if (wide.program_wrote !== 1)
       $fatal(1, "the program wrote %0d, expected 1", wide.program_wrote);
+    if (narrow.u.saw_level !== 1 || wide.u.saw_level !== 2
+        || other.u.saw_level !== 3)
+      $fatal(1, "the nested module read the holder's value parameter wrong");
+    if (narrow.u.stepped !== 1 || wide.u.stepped !== 2 || other.u.stepped !== 3)
+      $fatal(1, "a loop bounded by the holder's value parameter ran wrong");
+    if (narrow.own_level !== 1 || wide.own_level !== 2 || other.own_level !== 3)
+      $fatal(1, "the holder read its own value parameter wrong");
     if (wide.u.woke !== 1 || narrow.u.woke !== 1)
       $fatal(1, "a wait on the holder's event did not end");
     $display("All checks passed");

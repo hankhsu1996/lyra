@@ -26,15 +26,6 @@ auto ElaboratedInstances::SuppliedParametersOf(
   return ParametersOf(inst).supplied;
 }
 
-auto ElaboratedInstances::ValueSourceOf(
-    const slang::ast::InstanceSymbol& inst,
-    const slang::ast::ParameterSymbol& param) const -> ParameterValueSource {
-  const ParametersOfInstance& known = ParametersOf(inst);
-  const auto it = known.sources.find(&param);
-  return it == known.sources.end() ? ParameterValueSource::kSettledAtElaboration
-                                   : it->second;
-}
-
 auto ElaboratedInstances::OutsideReachOf(
     const slang::ast::InstanceSymbol& inst) const -> const OutsideReach& {
   return ast_to_hir::OutsideReachOf(inst, reaches_);

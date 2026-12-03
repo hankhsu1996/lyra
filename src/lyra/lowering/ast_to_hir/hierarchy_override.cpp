@@ -33,4 +33,11 @@ auto ValueWrittenAtInstantiation(
   return param.getInitializer();
 }
 
+auto ValueWrittenAtDeclaration(const slang::ast::ParameterSymbol& param)
+    -> const slang::ast::Expression* {
+  const slang::ast::Expression* declared = param.getDefaultValue();
+  if (declared == nullptr || declared->bad()) return nullptr;
+  return declared;
+}
+
 }  // namespace lyra::lowering::ast_to_hir

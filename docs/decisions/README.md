@@ -42,6 +42,9 @@ Status line.
 - [an-elaboration-time-value-is-an-input](an-elaboration-time-value-is-an-input.md) -- a body is
   lowered as the expressions it states, and a value belongs to the class only where a different
   value would be a different class.
+- [a-parameter-of-another-instance-is-read-as-its-constant](a-parameter-of-another-instance-is-read-as-its-constant.md)
+  -- a body reads another instance's parameter as the constant it settled to, whatever that instance
+  stores, so readers of different values are different bodies.
 - [a-name-is-a-relation-not-an-identity](a-name-is-a-relation-not-an-identity.md) -- a declaration
   carries no name, and a program-wide symbol is self-delimiting parts under a category.
 - [nothing-lyra-compiles-is-distributed-as-a-binary](nothing-lyra-compiles-is-distributed-as-a-binary.md)

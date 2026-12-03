@@ -4,8 +4,8 @@
 // text, and the same text means different things in different instances only
 // through what its names resolve to outside it -- a name searched upward (LRM
 // 23.8), a class an enclosing module declares and hands down as a type (LRM
-// 6.20.3), a parameter another instance holds, the instances an interface port
-// is bound to (LRM 25.3) -- and through which of its parameters its parent
+// 6.20.3), a parameter another instance declares, the instances an interface
+// port is bound to (LRM 25.3) -- and through which of its parameters its parent
 // hands it. So an instance is its body's text and this record, as a closure is
 // its code and its captures.
 //
@@ -16,7 +16,6 @@
 // defect and is reported as one.
 
 #include <optional>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -45,14 +44,6 @@ struct ClassHome {
   std::optional<ReachStart> start;
 };
 
-// A parameter of another instance the body reads: the constant it settled to,
-// which the body's code is compiled with, or nothing where the objects of that
-// instance each hold it and a read of it reads their cell.
-struct ForeignParameter {
-  const slang::ast::ParameterSymbol* parameter = nullptr;
-  std::optional<slang::ConstantValue> settled;
-};
-
 // An interface port of the body and what the instance's parent bound to it.
 struct PortBinding {
   const slang::ast::Symbol* port = nullptr;
@@ -69,7 +60,7 @@ class Environment {
   Environment(
       std::vector<NameUse> names, ParametersOfInstance parameters,
       std::vector<ClassHome> class_homes,
-      std::vector<ForeignParameter> foreign_parameters,
+      std::vector<const slang::ast::ParameterSymbol*> foreign_parameters,
       std::vector<PortBinding> ports)
       : names_(std::move(names)),
         parameters_(std::move(parameters)),
@@ -90,11 +81,10 @@ class Environment {
   [[nodiscard]] auto ReachOf(const slang::ast::Scope& scope) const
       -> const std::optional<ReachStart>&;
 
-  // The constant `parameter`, another instance's, settled to, or nothing where
-  // the objects of that instance each hold its value.
+  // The constant `parameter`, another instance's, settled to.
   [[nodiscard]] auto SettledValueOf(
       const slang::ast::ParameterSymbol& parameter) const
-      -> const std::optional<slang::ConstantValue>&;
+      -> const slang::ConstantValue&;
 
   // What the parent bound to the interface port `port`.
   [[nodiscard]] auto BindingOf(const slang::ast::Symbol& port) const
@@ -108,7 +98,7 @@ class Environment {
   std::vector<NameUse> names_;
   ParametersOfInstance parameters_;
   std::vector<ClassHome> class_homes_;
-  std::vector<ForeignParameter> foreign_parameters_;
+  std::vector<const slang::ast::ParameterSymbol*> foreign_parameters_;
   std::vector<PortBinding> ports_;
 };
 

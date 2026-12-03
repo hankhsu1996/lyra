@@ -43,6 +43,7 @@
 #include "lyra/lowering/ast_to_hir/declaration_scopes.hpp"
 #include "lyra/lowering/ast_to_hir/name_in_a_path.hpp"
 #include "lyra/lowering/ast_to_hir/parameter_value_source.hpp"
+#include "lyra/lowering/ast_to_hir/pattern_visitor.hpp"
 #include "lyra/lowering/ast_to_hir/sensitivity.hpp"
 #include "lyra/lowering/ast_to_hir/std_classes.hpp"
 #include "lyra/lowering/ast_to_hir/unconnected_input.hpp"
@@ -267,18 +268,14 @@ struct SpecializationHomes {
   PlacedSpecializations placed;
 };
 
-// Binds what one body holds, an instance inside it as far as the connections
-// the body writes for it, since the instance's own body is one of the collected
-// ones and is bound in its turn.
-struct BindsEveryExpression
-    : slang::ast::ASTVisitor<
-          BindsEveryExpression, slang::ast::VisitFlags::AllGood> {
+// Binds the text one body writes, which is what its lowering translates; the
+// body of an instance inside it is one of the collected ones and is bound in
+// its turn.
+struct BindsEveryExpression : PatternVisitor<BindsEveryExpression> {
   // Every covergroup a body declares, for the classes it is written over.
   std::vector<const slang::ast::CovergroupType*> covergroups;
 
-  void handle(const slang::ast::InstanceSymbol& child) {
-    child.visitExprs(*this);
-  }
+  using PatternVisitor::handle;
 
   void handle(const slang::ast::CovergroupType& covergroup) {
     covergroups.push_back(&covergroup);

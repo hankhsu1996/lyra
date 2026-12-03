@@ -102,9 +102,11 @@ block's index and what the block settles from it (LRM 27.4) -- and each of those
 its own scope is built, before any scope inside it is. A reference whose route is only parent edges
 within the instance passes nothing that can be missing, so it has nothing to resolve: it is walked
 where it is used, by a generate construct during Build exactly as by a process later. The language
-confines a constant expression to constants (LRM 11.2.1), which only such references reach, so
-nothing one reads waits on Resolve; every reference descending into a scope, or crossing into
-another instance, does.
+confines a constant expression to constants (LRM 11.2.1). One may still name a parameter of another
+instance, through an interface port (LRM 25.10) or by a hierarchical name, and the lowering compiles
+in the constant that parameter settled to ([`specialization_model.md`](specialization_model.md)), so
+no route is walked for it and nothing Build reads waits on Resolve. Every other reference descending
+into a scope, or crossing into another instance, does.
 
 ### Resolve
 

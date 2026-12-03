@@ -409,6 +409,7 @@ auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
   construction_.generates.resize(scope.generates.size());
   scope.instance_members = std::move(declarations.instance_members);
   construction_.instances.resize(scope.instance_members.size());
+  scope.interface_ports = std::move(declarations.interface_ports);
   scope.procedural_scopes = std::move(declarations.procedural_scopes);
   scope.clocking_blocks = std::move(declarations.clocking_blocks);
   const WalkFrame frame =
@@ -530,7 +531,8 @@ auto StructuralScopeLowerer::DeclareDifferingParameters(
       case ParameterValueSource::kComputedAtConstruction: {
         // Only a parameter a declaration writes is computed, so there is
         // always the expression it was written with.
-        const slang::ast::Expression* initializer = parameter->getInitializer();
+        const slang::ast::Expression* initializer =
+            ValueWrittenAtDeclaration(*parameter);
         if (initializer == nullptr) {
           throw InternalError(
               "StructuralScopeLowerer::DeclareDifferingParameters: a parameter "
@@ -562,8 +564,8 @@ auto StructuralScopeLowerer::SuppliedDeclarationOf(
     const slang::ast::ParameterSymbol& parameter, WalkFrame frame)
     -> diag::Result<hir::StructuralDataObjectKind> {
   if (parameter.isFromGenvar()) return hir::StructuralConstructionValueDecl{};
-  const slang::ast::Expression* declared = parameter.getDefaultValue();
-  if (declared == nullptr || declared->bad()) {
+  const slang::ast::Expression* declared = ValueWrittenAtDeclaration(parameter);
+  if (declared == nullptr) {
     return hir::StructuralParameterDecl{.default_value = std::nullopt};
   }
   auto lowered = LowerExpr(*declared, frame);
@@ -921,12 +923,10 @@ auto StructuralScopeLowerer::PopulateInterfacePortMember(
     array_dims.push_back(
         hir::UnpackedRange{.left = dim.left, .right = dim.right});
   }
-  const hir::InterfacePortId local =
-      frame.current_structural_scope->interface_ports.Add(
-          hir::InterfacePortDecl{
-              .name = std::string{port.name},
-              .array_dims = std::move(array_dims)});
-  owner_->MapInterfacePortBinding(port, frame_, local);
+  frame.current_structural_scope->interface_ports.Define(
+      owner_->ReservedInterfacePort(port),
+      hir::InterfacePortDecl{
+          .name = std::string{port.name}, .array_dims = std::move(array_dims)});
   return {};
 }
 

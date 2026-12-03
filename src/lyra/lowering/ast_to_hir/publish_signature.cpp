@@ -1364,17 +1364,7 @@ auto UnitLowerer::ParameterValueOf(
   // Another instance's parameter is the constant the environment says it
   // settled to; a namespace's is the value it published.
   if (StandsInAnotherInstance(*param.getParentScope())) {
-    const std::optional<slang::ConstantValue>& settled =
-        environment_.SettledValueOf(param);
-    if (!settled.has_value()) {
-      throw InternalError(
-          std::format(
-              "UnitLowerer::ParameterValueOf: '{}' is held by each object of "
-              "another instance and was folded as a constant -- please report "
-              "this as a bug",
-              param.name));
-    }
-    return MakeConstantValue(*settled, span);
+    return MakeConstantValue(environment_.SettledValueOf(param), span);
   }
   const std::string holding = LoweringHolding(param, Names());
   const hir::ConstantValue* published =

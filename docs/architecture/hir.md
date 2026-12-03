@@ -159,7 +159,8 @@ that identity is the suspect, not the analysis.
   unit declares a class the front end hands over is worked out in one place, the translator that
   turns a front-end class into the unit's identity for it; a class of this unit is minted by its
   declaration pass, which every scope of the unit that can declare one is visited by before any body
-  lowers.
+  lowers. So is an interface port, which any expression of its scope may name, a parameter's default
+  and a static variable's initializer among them.
 - Produces input to MIR. HIR-to-MIR is the layer where SV's vocabulary gets translated into a
   generic programming-language vocabulary. Every SV-specific concept that does not appear in MIR is
   translated at this boundary or rejected as unsupported. HIR-to-MIR holds the SV knowledge; MIR
