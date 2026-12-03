@@ -1376,6 +1376,99 @@ TEST(LyraRun, AVirtualInterfaceNamingOutsideItsInterfaceIsRefusedPastCode) {
   }
 }
 
+// A parameter is a constant fixed before the run (LRM 6.20), so an optimized
+// build may compile a read of one every object of its unit holds alike as that
+// value, and leave one its objects hold differently to each object. Every read
+// answers what the object was handed whichever the build does: a value, a
+// loop's bound, a width, a subroutine's, a local parameter a generate block
+// works out from one, a generate scheme's bound and condition, a loop's index
+// where it builds one block, a real, a string, an unpacked array, a top's own,
+// and a name reaching one from outside. One module's two instances agree on
+// some parameters and differ on others, a second module has one instance, and
+// a third's two instances differ only in the sign of a zero.
+TEST(LyraRun, AParameterReadsWhatItsObjectWasHandedAtEveryLevel) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  WriteFile(
+      *tmp_or / "handed.sv",
+      "module Leaf #(parameter int K = 0, parameter int W = 8,\n"
+      "              parameter real R = 1.5, parameter string S = \"w\",\n"
+      "              parameter int A [2] = '{3, 4});\n"
+      "  localparam int H = W / 2;\n"
+      "  typedef logic [W-1:0] word_t;\n"
+      "  word_t ones = '1;\n"
+      "  function automatic int Count(int upto);\n"
+      "    automatic int n = 0;\n"
+      "    for (int i = 0; i < upto; i++) n += i;\n"
+      "    return n;\n"
+      "  endfunction\n"
+      "  for (genvar g = 0; g < 2; g++) begin : gen\n"
+      "    localparam int L = H + g;\n"
+      "    int seen = L;\n"
+      "  end\n"
+      "  for (genvar j = 0; j < W / 3; j++) begin : by_width\n"
+      "    int index = j;\n"
+      "  end\n"
+      "  for (genvar o = 0; o < 1; o++) begin : once\n"
+      "    int seen = o + K;\n"
+      "  end\n"
+      "  if (W > 4) begin : wide\n"
+      "    int flag = 1;\n"
+      "  end\n"
+      "  initial begin\n"
+      "    if (Count(W) != W * (W - 1) / 2 || Count(K) != K * (K - 1) / 2)\n"
+      "      $fatal(1, \"%m: counted %0d and %0d\", Count(W), Count(K));\n"
+      "    if ($bits(ones) != W || ones != {W{1'b1}} || ones[W-1] !== 1'b1)\n"
+      "      $fatal(1, \"%m: %0d ones read as %b\", W, ones);\n"
+      "    if (gen[0].seen != H || gen[1].seen != H + 1)\n"
+      "      $fatal(1, \"%m: blocks saw %0d and %0d\", gen[0].seen,\n"
+      "             gen[1].seen);\n"
+      "    if (by_width[1].index != 1 || once[0].seen != K || wide.flag != 1)\n"
+      "      $fatal(1, \"%m: built %0d, %0d and %0d\", by_width[1].index,\n"
+      "             once[0].seen, wide.flag);\n"
+      "    if (R * 2 != 3.0 || S != \"w\" || A[1] != 4)\n"
+      "      $fatal(1, \"%m: read %f, %s and %0d\", R, S, A[1]);\n"
+      "  end\n"
+      "endmodule\n"
+      "module Single #(parameter int N = 0);\n"
+      "  int total;\n"
+      "  initial for (int i = 0; i < N; i++) total += N;\n"
+      "endmodule\n"
+      "module Zero #(parameter real Z = 0.0, parameter bit NEGATIVE = 0);\n"
+      "  initial if ((1.0 / Z < 0) != NEGATIVE)\n"
+      "    $fatal(1, \"%m: 1/%f has the wrong sign\", Z);\n"
+      "endmodule\n"
+      "module Test #(parameter int T = 3);\n"
+      "  Leaf #(.K(4), .W(6)) a ();\n"
+      "  Leaf #(.K(7), .W(6)) b ();\n"
+      "  Single #(.N(5)) only ();\n"
+      "  Zero #(.Z(0.0)) plus ();\n"
+      "  Zero #(.Z(-0.0), .NEGATIVE(1)) minus ();\n"
+      "  initial begin\n"
+      "    #1;\n"
+      "    if (a.W != 6 || b.K != 7 || a.K != 4 || b.gen[1].L != 4)\n"
+      "      $fatal(1, \"read %0d, %0d, %0d and %0d\", a.W, b.K, a.K,\n"
+      "             b.gen[1].L);\n"
+      "    if (only.total != 25 || a.Count(T) != 3)\n"
+      "      $fatal(1, \"read %0d and %0d\", only.total, a.Count(T));\n"
+      "    $display(\"All checks passed\");\n"
+      "  end\n"
+      "endmodule\n");
+  for (const std::string_view level : {"", " -O2"}) {
+    const auto run = RunLyraFrom(
+        lyra, *tmp_or,
+        std::format("run --backend {}{} --top Test handed.sv", backend, level));
+    ASSERT_THAT(run, ExitedWithCode(0))
+        << backend << level << ": " << run.stdout_text << run.stderr_text;
+    EXPECT_NE(run.stdout_text.find("All checks passed"), std::string::npos)
+        << backend << level << ": " << run.stdout_text;
+  }
+}
+
 // Data is declared before it is used (LRM 6.5), and the front end still takes a
 // package variable whose initializer names, through a subroutine declared
 // after it, that subroutine's static. A namespace's every variable is one cell

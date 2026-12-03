@@ -51,6 +51,7 @@
 #include "lyra/lowering/ast_to_hir/elaborated_instances.hpp"
 #include "lyra/lowering/ast_to_hir/evaluator_answer.hpp"
 #include "lyra/lowering/ast_to_hir/instance_array_shape.hpp"
+#include "lyra/lowering/ast_to_hir/parameter_value_source.hpp"
 #include "lyra/lowering/ast_to_hir/sensitivity.hpp"
 #include "lyra/lowering/ast_to_hir/std_classes.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
@@ -609,8 +610,8 @@ struct RouteOrigin {
 // elaboration the front end resolved it in.
 [[nodiscard]] auto NamesOwnDeclaration(const RouteOrigin& origin) -> bool;
 
-// A static variable, or a constant whose value differs between the objects
-// built from the scope, that one of the scope's bodies writes in the block or
+// A static variable, or a constant each object built from the scope is handed
+// or works out, that one of the scope's bodies writes in the block or
 // subroutine `lexical_scope` (LRM 6.21): a data object of the scope, minted
 // with the scope's own and defined by the scope rather than by any body.
 struct WrittenStatic {
@@ -792,10 +793,13 @@ class UnitLowerer {
   // depending on is the set it reads, so nothing decides that set in advance.
   // The unit's own scope is lowered from the instance it is named for, and
   // comes back as the implementation it is, named as `implementations` names
-  // it, beside how its objects are built.
+  // it, beside how its objects are built. A parameter `held_alike` holds is
+  // read as this instance's value of it, which every object of the unit holds;
+  // it is still declared and handed, so what the unit publishes depends on no
+  // other instance of it.
   auto LowerBodies(
-      const hir::UnitSignatures& signatures, Bodies& implementations)
-      -> diag::Result<hir::Lowering>;
+      const hir::UnitSignatures& signatures, Bodies& implementations,
+      const ParametersHeldAlike& held_alike) -> diag::Result<hir::Lowering>;
 
   // Read access to the in-progress unit. Handlers reach the unit's type vocab
   // and builtins through this accessor; downstream consumers post-Run use the
@@ -1262,8 +1266,8 @@ class UnitLowerer {
   // Whether `member`, declared in a block or a subroutine of a body, is storage
   // of the object the body runs on rather than of one run of it -- clang's
   // static local: a variable with static lifetime (LRM 6.21), or a constant
-  // whose value differs between the objects built from this unit, which is
-  // read there rather than folded to the value one elaboration gave it.
+  // each object built from this unit is handed or works out, which is read
+  // there unless every object holds it alike.
   [[nodiscard]] auto IsStaticLocal(const slang::ast::Symbol& member) const
       -> bool;
   // Whether `block` declares any such member directly.
@@ -1741,21 +1745,28 @@ class UnitLowerer {
 
   // The value a name denotes, where elaboration fills that value rather than
   // having folded it: a loop generate's index (LRM 27.4), and a parameter
-  // whose value differs between the objects built from one scope -- a
+  // each object built from one scope holds a value of -- a
   // generate block's, or a unit's that its instance is handed or works out
   // from what it is handed (LRM 23.10.2). The front end spells each as a
   // constant, so what separates them from an ordinary one is that this unit
   // declared somewhere to put it. Absent for every other name, including one of
-  // another unit, whose own lowering answered this for itself.
+  // another unit, whose own lowering answered this for itself, and one every
+  // object of the unit holds alike, which is read as its value.
   [[nodiscard]] auto NameFilledDuringElaboration(
       const slang::ast::Symbol& named) const -> const slang::ast::ValueSymbol*;
 
-  // Whether a read of `param` reads a cell rather than a folded value: its
-  // value differs between the objects built from the scope declaring it, so
-  // each of them holds it, and a name reaches it there as it reaches a
-  // variable. A parameter the specialization of its unit fixes folds instead.
+  // Whether a read of `param` reads a cell rather than a folded value: each
+  // object built from the scope declaring it holds a value of its own, and a
+  // name reaches it there as it reaches a variable. A parameter the
+  // specialization of its unit fixes folds instead, and so does one of this
+  // unit's that every object of it holds alike.
   [[nodiscard]] auto ReadsParameterFromCell(
       const slang::ast::ParameterSymbol& param) const -> bool;
+
+  // Whether `param` is one of this unit's own that every object of the unit
+  // holds alike, as far as the body phase has been told.
+  [[nodiscard]] auto HeldAlike(const slang::ast::ParameterSymbol& param) const
+      -> bool;
 
   // Where a static class property's cell lives (LRM 8.9). It belongs to the
   // type rather than to any object of it, so it is reached without a receiver,
@@ -2152,10 +2163,10 @@ class UnitLowerer {
   [[nodiscard]] auto PublicationOf(const slang::ast::Scope& scope) const
       -> const ScopePublicationRecord&;
 
-  // Whether a parameter's value differs between the objects built from the
-  // scope declaring it: supplied or computed at construction, rather than fixed
-  // by the specialization.
-  [[nodiscard]] auto DiffersPerObject(
+  // Whether each object built from the scope declaring a parameter holds a
+  // value of it: supplied or computed at construction, rather than fixed by the
+  // specialization.
+  [[nodiscard]] auto HeldByEachObject(
       const slang::ast::ParameterSymbol& param) const -> bool;
 
   // Hands `visit` every declaration outside a body this unit holds, each before
@@ -2183,6 +2194,10 @@ class UnitLowerer {
   // What the body reaches outside itself, which is everything the lowering
   // learns of the instance it was elaborated for.
   Environment environment_;
+  // The parameters every object of the unit holds alike, which the body phase
+  // reads as their values; unset until it starts, so nothing the declaration
+  // phase publishes can depend on what other instances of the unit are handed.
+  const ParametersHeldAlike* held_alike_ = nullptr;
 
   hir::CompilationUnit unit_;
   // Each block body of `unit_`, by a digest of what it states, which sorts

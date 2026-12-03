@@ -13,10 +13,15 @@
 // run that shared what it must not are each a failure. That a design compiles
 // nothing of Lyra's own it did not ask for is a property of the same kind, and
 // is asserted here too.
+//
+// The count is the same whether or not a parameter every object of a unit
+// holds alike is compiled as its value, so every case here is held under each,
+// by a target of its own naming which.
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <format>
 #include <gtest/gtest.h>
 #include <map>
@@ -43,6 +48,8 @@
 #include "lyra/mir/dump.hpp"
 #include "lyra/mir_transform/pass.hpp"
 #include "lyra/support/def_path.hpp"
+#include "lyra/support/lowering_policy.hpp"
+#include "lyra/support/parameter_propagation.hpp"
 #include "tests/elaborated_text.hpp"
 
 namespace {
@@ -50,6 +57,31 @@ namespace {
 // Every unit of a design, lowered to HIR. The command line holds one unit at a
 // time; a probe holds them all, so it can ask anything any unit says.
 using LoweredUnits = std::vector<lyra::hir::Lowering>;
+
+// Whether the target compiles a parameter every object of a unit holds alike
+// as its value. The target names it, and a target naming neither fails
+// every case rather than holding them under whichever the default is.
+auto ThePropagationUnderTest() -> lyra::support::ParameterPropagation {
+  using lyra::support::ParameterPropagation;
+  static const std::optional<ParameterPropagation> kNamed =
+      []() -> std::optional<ParameterPropagation> {
+    const char* named = std::getenv("LYRA_PARAMETER_PROPAGATION");
+    if (named == nullptr) return std::nullopt;
+    const std::string_view name = named;
+    if (name == "none") return ParameterPropagation::kNone;
+    if (name == "where_every_object_agrees") {
+      return ParameterPropagation::kWhereEveryObjectAgrees;
+    }
+    return std::nullopt;
+  }();
+  if (!kNamed.has_value()) {
+    ADD_FAILURE() << "the target names no parameter propagation: "
+                     "LYRA_PARAMETER_PROPAGATION is none or "
+                     "where_every_object_agrees";
+    return ParameterPropagation::kNone;
+  }
+  return *kNamed;
+}
 
 // The design `source` states, its units declared through the same entries the
 // command line uses, handed to `use` with the sink a lowering reports to.
@@ -61,8 +93,8 @@ auto WithDeclaredDesign(std::string_view source, const Use& use) -> bool {
 
   auto design = lyra::compiler::DeclareUnits(
       std::move(text.front.elaborated->compilation),
-      lyra::support::LoweringPolicy{}, sink,
-      text.front.elaborated->diag_sources);
+      lyra::support::LoweringPolicy{.parameters = ThePropagationUnderTest()},
+      sink, text.front.elaborated->diag_sources);
   EXPECT_TRUE(design.has_value()) << "the probe design did not declare";
   if (!design.has_value()) return false;
 

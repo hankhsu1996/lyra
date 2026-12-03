@@ -500,8 +500,8 @@ auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
       .scope = std::move(scope), .construction = std::move(construction_)};
 }
 
-// The parameters of this scope whose values differ between the objects built
-// from it, each a declaration of the scope. One supplied at construction -- a
+// The parameters of this scope each object built from it is handed or works
+// out, each a declaration of the scope. One supplied at construction -- a
 // parameter the code reads and an instantiation may assign, or the index a
 // loop's block was built at -- is a value the construction fills, and the scope
 // declares them in the order a construction supplies them. One computed from
@@ -1610,9 +1610,8 @@ auto StructuralScopeLowerer::DefineWrittenStatics(
     if (value.kind == slang::ast::SymbolKind::Parameter) {
       if (!initializer.has_value()) {
         throw InternalError(
-            "StructuralScopeLowerer::DefineWrittenStatics: a constant whose "
-            "value differs per object states no expression it is written "
-            "from");
+            "StructuralScopeLowerer::DefineWrittenStatics: a constant each "
+            "object works out states no expression it is written from");
       }
       kind = hir::StructuralLocalparamDecl{.initializer = *initializer};
     }

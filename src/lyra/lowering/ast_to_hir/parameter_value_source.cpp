@@ -1,5 +1,6 @@
 // Where each value parameter of an instance's body takes its value from for
-// the objects built from it.
+// the objects built from it, and which of those values every object of a unit
+// holds alike.
 //
 // A parameter the code reads as a value is a value the object is built with,
 // so specializations handed different values can come out as the same code. A
@@ -12,6 +13,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
@@ -27,7 +29,10 @@
 #include <slang/ast/symbols/InstanceSymbols.h>
 #include <slang/ast/symbols/ParameterSymbols.h>
 
+#include "lyra/frontend/slang_source_span.hpp"
+#include "lyra/hir/constant_value.hpp"
 #include "lyra/lowering/ast_to_hir/canonical_body.hpp"
+#include "lyra/lowering/ast_to_hir/constant_value.hpp"
 #include "lyra/lowering/ast_to_hir/hierarchy_override.hpp"
 #include "lyra/lowering/ast_to_hir/library_cell.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
@@ -331,6 +336,36 @@ auto ParametersOf(const slang::ast::InstanceSymbol& inst)
   }
 
   return out;
+}
+
+// A copy is known by where its declaration is written rather than by its
+// syntax, since the front end makes a loop's index anew in each instance it
+// expands the loop for (LRM 27.4), and one written nowhere could not be told
+// from another, so it is not merged in. A value with no compiled form cannot
+// be compared as one, so it is merged in as differing.
+void ParametersHeldAlike::MergeIn(const ParametersOfInstance& parameters) {
+  for (const auto& [param, source] : parameters.sources) {
+    switch (source) {
+      case ParameterValueSource::kSettledAtElaboration:
+        continue;
+      case ParameterValueSource::kSuppliedAtConstruction:
+      case ParameterValueSource::kComputedAtConstruction:
+        break;
+    }
+    if (!param->location.valid()) continue;
+    auto value = MakeConstantValue(
+        param->getValue(), frontend::PointSpanOf(param->location));
+    std::optional<hir::ConstantValue> held =
+        value ? std::optional{*std::move(value)} : std::nullopt;
+    const auto [kept, first] = values_.try_emplace(param->location, held);
+    if (!first && kept->second != held) kept->second = std::nullopt;
+  }
+}
+
+auto ParametersHeldAlike::HoldsAlike(
+    const slang::ast::ParameterSymbol& param) const -> bool {
+  const auto kept = values_.find(param.location);
+  return kept != values_.end() && kept->second.has_value();
 }
 
 }  // namespace lyra::lowering::ast_to_hir

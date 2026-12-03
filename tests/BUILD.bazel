@@ -369,24 +369,40 @@ cc_test(
     ],
 )
 
+ARTIFACT_COUNT_SRCS = [
+    "artifact_count_test.cpp",
+    "elaborated_text.hpp",
+]
+
+ARTIFACT_COUNT_DEPS = [
+    "//:base",
+    "//:compiler",
+    "//:diag",
+    "//:hir",
+    "//:mir",
+    "//:mir_transform",
+    "//:support",
+    "@googletest//:gtest_main",
+    "@slang",
+]
+
+# One file of counts, held by a target for each way a parameter every object
+# of a unit holds alike can be compiled: read from each object, as the lowest
+# optimization level does, and as its value, as every level above does.
 cc_test(
-    name = "artifact_count_test",
-    srcs = [
-        "artifact_count_test.cpp",
-        "elaborated_text.hpp",
-    ],
+    name = "artifact_count_unpropagated_test",
+    srcs = ARTIFACT_COUNT_SRCS,
     copts = LYRA_COPTS,
-    deps = [
-        "//:base",
-        "//:compiler",
-        "//:diag",
-        "//:hir",
-        "//:mir",
-        "//:mir_transform",
-        "//:support",
-        "@googletest//:gtest_main",
-        "@slang",
-    ],
+    env = {"LYRA_PARAMETER_PROPAGATION": "none"},
+    deps = ARTIFACT_COUNT_DEPS,
+)
+
+cc_test(
+    name = "artifact_count_propagated_test",
+    srcs = ARTIFACT_COUNT_SRCS,
+    copts = LYRA_COPTS,
+    env = {"LYRA_PARAMETER_PROPAGATION": "where_every_object_agrees"},
+    deps = ARTIFACT_COUNT_DEPS,
 )
 
 cc_test(

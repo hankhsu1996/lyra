@@ -222,16 +222,19 @@ details and violates this contract.
 
 ### What a change reaches
 
-| The change                       | What re-runs                                                               |
-| -------------------------------- | -------------------------------------------------------------------------- |
-| A body of unit U                 | U's stages after the barrier                                               |
-| A declaration U publishes        | U's stages, and the post-barrier stages of every consumer of U's signature |
-| A declaration U does not publish | U's stages only; no consumer can read it, so none depends on it            |
+| The change                          | What re-runs                                                                                                                |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| A body of unit U                    | U's stages after the barrier                                                                                                |
+| A declaration U publishes           | U's stages, and the post-barrier stages of every consumer of U's signature                                                  |
+| A declaration U does not publish    | U's stages only; no consumer can read it, so none depends on it                                                             |
+| A value one instance of U is handed | the code of the parent handing it; above `-O0`, also U's bodies where it moves which values every instance of U holds alike |
 
-The first and third rows are what the signature buys, and the first is the common edit. A design
-element publishes every declaration a hierarchical name may reach, so what it keeps to itself is
-mostly what no name reaches -- an automatic variable, a declaration in an unnamed block -- while its
-bodies change far more often than any declaration.
+The first and third rows are what the signature buys, and the first is the common edit. The last is
+what an optimized build pays for compiling a value every object of a unit holds alike as that value
+([`compiling_a_design.md`](compiling_a_design.md)); at `-O0` such an edit reaches no body of U. A
+design element publishes every declaration a hierarchical name may reach, so what it keeps to itself
+is mostly what no name reaches -- an automatic variable, a declaration in an unnamed block -- while
+its bodies change far more often than any declaration.
 
 ### What the front end consumed before any unit lowers
 
@@ -245,11 +248,12 @@ them where the front end runs or runs the front end again. Everything a lowering
 another unit -- a declared type's definition, a parameter's value, a member, a callable, a clocking
 event -- comes from that unit's published statement, through the reader that records it; what it
 takes of another instance's elaboration -- where a name leaving the instance landed, what a
-parameter there settled to -- comes in its environment. The front end works the environment out from
-its tree of the whole design, and what that consulted is no recorded read: an upward name lands
-where it does because of every scope its search passed. While that is so, no lowering's result can
-be reused across builds, and like a query reading state its tracking cannot see, it is computed
-again every time.
+parameter there settled to -- comes in its environment, and, above `-O0`, which of its parameters
+every instance of its unit holds alike is worked out from the elaboration of each before any body
+lowers. The front end works the environment out from its tree of the whole design, and what that
+consulted is no recorded read: an upward name lands where it does because of every scope its search
+passed. While that is so, no lowering's result can be reused across builds, and like a query reading
+state its tracking cannot see, it is computed again every time.
 
 ### The store
 

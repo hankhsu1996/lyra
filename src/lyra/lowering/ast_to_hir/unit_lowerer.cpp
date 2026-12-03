@@ -223,9 +223,10 @@ auto UnitLowerer::TakeSignature() -> hir::UnitSignature {
 }
 
 auto UnitLowerer::LowerBodies(
-    const hir::UnitSignatures& signatures, Bodies& implementations)
-    -> diag::Result<hir::Lowering> {
+    const hir::UnitSignatures& signatures, Bodies& implementations,
+    const ParametersHeldAlike& held_alike) -> diag::Result<hir::Lowering> {
   signatures_.emplace(signatures, unit_.name, reads_);
+  held_alike_ = &held_alike;
   const auto in_unit = diag::FailureContext::InUnit(unit_.name);
   if (auto declared = ReadOwnUnitDeclarations(); !declared) {
     return std::unexpected(std::move(declared.error()));
@@ -463,13 +464,13 @@ void UnitLowerer::DeclareMemberIdentities(
               .symbol = &value, .id = id, .holder = published.class_path});
       return;
     }
-    // A parameter whose value differs between the objects built from this
-    // scope is held by each of them, so a hierarchical name reaches it there
-    // as it reaches a variable (LRM 23.6). One the specialization fixes is a
+    // A parameter each object built from this scope is handed or works out is
+    // held by each of them, so a hierarchical name reaches it there as it
+    // reaches a variable (LRM 23.6). One the specialization fixes is a
     // constant of the specialization, which a name reaching it reads as one.
     case SymbolKind::Parameter: {
       const auto& param = member.as<slang::ast::ParameterSymbol>();
-      if (!DiffersPerObject(param)) return;
+      if (!HeldByEachObject(param)) return;
       const hir::StructuralDataObjectId id =
           decls.structural_data_objects.Declare();
       MapStructuralDataObjectBinding(param, frame, id);
@@ -1042,10 +1043,10 @@ auto UnitLowerer::IsStaticLocal(const slang::ast::Symbol& member) const
   const auto* var = member.as_if<slang::ast::VariableSymbol>();
   const auto* constant = member.as_if<slang::ast::ParameterSymbol>();
   return (var != nullptr && HasStaticStorage(*var)) ||
-         (constant != nullptr && DiffersPerObject(*constant));
+         (constant != nullptr && HeldByEachObject(*constant));
 }
 
-auto UnitLowerer::DiffersPerObject(
+auto UnitLowerer::HeldByEachObject(
     const slang::ast::ParameterSymbol& param) const -> bool {
   switch (ValueSourceOf(param)) {
     case ParameterValueSource::kSettledAtElaboration:
@@ -1055,7 +1056,7 @@ auto UnitLowerer::DiffersPerObject(
       return true;
   }
   throw InternalError(
-      "UnitLowerer::DiffersPerObject: unknown ParameterValueSource");
+      "UnitLowerer::HeldByEachObject: unknown ParameterValueSource");
 }
 
 auto UnitLowerer::TakeScopeDeclarations(const slang::ast::Scope& scope)

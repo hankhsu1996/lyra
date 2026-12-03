@@ -1,7 +1,12 @@
 #pragma once
 
+#include <optional>
 #include <unordered_map>
 #include <vector>
+
+#include <slang/text/SourceLocation.h>
+
+#include "lyra/hir/constant_value.hpp"
 
 namespace slang::ast {
 class InstanceSymbol;
@@ -36,5 +41,28 @@ struct ParametersOfInstance {
 // handed.
 [[nodiscard]] auto ParametersOf(const slang::ast::InstanceSymbol& inst)
     -> ParametersOfInstance;
+
+// The parameters each object of a unit is handed or works out, whose every
+// copy holds one value: the copy elaboration made of the declaration in each
+// instance the unit is compiled for, and in each block of a loop around it.
+// Each object then holds that value, so a read of one may be compiled as the
+// value whichever object runs it. The values are compared as they are
+// compiled, so two reals agree only where every bit does.
+class ParametersHeldAlike {
+ public:
+  // Merges in what the objects of one instance the unit is compiled for hold.
+  void MergeIn(const ParametersOfInstance& parameters);
+
+  // Whether every copy of the declaration `param` is a copy of holds one value.
+  [[nodiscard]] auto HoldsAlike(const slang::ast::ParameterSymbol& param) const
+      -> bool;
+
+ private:
+  // The value every copy of a declaration merged in holds, by where the
+  // declaration is written, which every copy shares and no other declaration
+  // does; nothing once two copies differ.
+  std::unordered_map<slang::SourceLocation, std::optional<hir::ConstantValue>>
+      values_;
+};
 
 }  // namespace lyra::lowering::ast_to_hir

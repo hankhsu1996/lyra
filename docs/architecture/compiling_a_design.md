@@ -60,10 +60,11 @@ C++ and a call through `dyn Trait` does in Rust.
 A value parameter is part of the unit only through what it makes the unit publish -- a width, a
 type, a constant a declaration requires. Everywhere else, the generate blocks it selects included,
 it is a field the object is built with, read at run time, so a loop handing each child its index
-makes one unit and, where the code comes out alike, one body, not one per index. Where an index
-decides which generate blocks the child builds, the child is still one unit, publishing every block
-class any index built, each block's code is compiled from a child that built it, and the loop's
-blocks holding those children are one class.
+makes one unit and, where the code comes out alike, one body, not one per index. An optimized build
+still declares and hands that field, and reads it as its value where every object of the unit holds
+one value. Where an index decides which generate blocks the child builds, the child is still one
+unit, publishing every block class any index built, each block's code is compiled from a child that
+built it, and the loop's blocks holding those children are one class.
 
 ## The decisions
 
@@ -98,6 +99,20 @@ The body is named as [`specialization_model.md`](specialization_model.md) invari
 the first lowering in the design's order that came out as it, and only that one is compiled further.
 Every generate block is lowered on its own and is a body of its own, shared with every block of the
 same body that comes out alike; which body stands where is the object's construction.
+
+**An optimized build reads a value every object of a unit holds alike as that value.** Every
+instantiation of a unit is known once the design is elaborated, as every caller is under link-time
+optimization, so a parameter whose every copy holds one value across the unit's lowerings is
+compiled as that value above the lowest optimization level, as LLVM's interprocedural constant
+propagation (IPSCCP), which its module simplification pipeline runs at every level above `-O0`, does
+for an argument every call site passes alike. Each lowering compiles its own value, so a wrong
+answer to whether the copies agree can only part two bodies, never run one lowering's value for
+another's, and the field stays declared and handed, so nothing a referrer compiles against moves.
+Where the copies differ the value stays a field rather than being cloned per value, as that pass
+would specialize a function, since a body per value is what the count of bodies forbids. What it
+costs is that a body depends on the values every instance of its unit is handed, so an edit to one
+that moves which values they agree on recompiles the unit's bodies; the lowest level keeps each body
+a function of its own lowering, which is what an edit loop pays least for.
 
 **The constructor runs the source's generate.** Its conditions and loops are constructor code, run
 against the values the object was handed, as a C++ constructor runs its own; each block it builds is
@@ -146,6 +161,7 @@ with `--cxx`, and otherwise the first of `clang++` and `c++` found on the path.
 | Signature / body                              | `type_of` and `fn_sig` / `optimized_mir`, queried apart so a body edit reaches no caller              | header / translation unit; module interface           | an action's declared outputs             |
 | Generate blocks built, in what is published   | the arguments an `Instance` is monomorphized with                                                     | the branch an `if constexpr` keeps                    | --                                       |
 | Values handed in at construction              | --                                                                                                    | the arguments `main` builds objects with              | --                                       |
+| A value every object holds alike, compiled in | --                                                                                                    | LLVM's IPSCCP above `-O0`                             | --                                       |
 | Equal code shared as one body                 | LLVM MergeFunctions                                                                                   | linker identical-code folding                         | --                                       |
 | Output content stops a rebuild                | red/green: an equal result fingerprint is green                                                       | a byte-identical module interface (update-if-changed) | output digest is the next action's input |
 | Width stated by the invoker                   | `-j`, defaulting to the machine                                                                       | `make -j`, one when told nothing                      | `--jobs`                                 |
@@ -196,7 +212,8 @@ thing a person types and a Lyra build commonly runs nested.
 1. What a referrer compiles against -- a unit's name -- is a function of what the unit's lowerings
    declare, and of nothing produced by building them.
 2. A lowering reads of an instance only its body and its environment, so what it comes out as is a
-   function of the elaboration the front end made for that instance.
+   function of the elaboration the front end made for that instance -- and, in a build optimized
+   above the lowest level, of which of its parameters every lowering of its unit holds alike.
 3. Which generate blocks an instance built, and how many a loop counted out, is no part of what it
    publishes, and a value read as a value reaches the object when it is built.
 4. The count of code artifacts follows distinct bodies; construction data follows lowerings and the
@@ -216,7 +233,9 @@ thing a person types and a Lyra build commonly runs nested.
 - A unit's name decided by comparing or hashing what a body was lowered to. It makes what referrers
   compile against wait on the bodies, which breaks compiling referrers first (invariant 1).
 - A body whose content depends on instances it is not named for, such as one holding what any of
-  them built. Adding an instance elsewhere then changes it (invariant 3).
+  them built. Adding an instance elsewhere then changes it (invariant 3). The one admitted
+  dependence is an optimized build's reading of a value every instance of the unit holds alike,
+  which changes what the body computes with and never what it holds or builds (invariant 2).
 - A parameter's value in a unit's name where the value changes nothing the unit publishes. A value
   that follows the instance then makes signatures follow instances (invariant 4).
 - Two bodies taken as one on a digest alone. Bodies that differ become one wherever the digest

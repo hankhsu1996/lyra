@@ -184,14 +184,16 @@ once it leaves the instance, where it reaches each class another instance declar
 parameter of another instance it reads settled to, what the parent bound to each interface port, and
 which of its own parameters it is handed. It is worked out once per instance, and a fact the
 lowering asks for and does not find there is this compiler's defect rather than a reason to ask the
-frontend again. Of the body itself, the lowering reads only what the text states: the expressions as
-written, where the standard requires a constant as much as anywhere else, the type a declaration
-states, and a type the frontend read as a fact (invariant 12). What has no range of its own -- an
-operator, a conversion, a concatenation, an unbased unsized literal (LRM 11.6.1, 5.7.1) -- is typed
-by its width, signedness and element count, and what a node reads and writes is the longest static
-prefix the source wrote (LRM 9.2.2.2.1, 11.5.3). The frontend also folds answers it was not asked
-for -- a select's result range, a dead branch, a flow analysis's bit runs -- which differ between
-instances whose code is the same, so reading them would make equal code compare unequal.
+frontend again. A build optimized above the lowest level hands the body phase one fact more, which
+of those parameters every lowering of the unit holds alike (invariant 4). Of the body itself, the
+lowering reads only what the text states: the expressions as written, where the standard requires a
+constant as much as anywhere else, the type a declaration states, and a type the frontend read as a
+fact (invariant 12). What has no range of its own -- an operator, a conversion, a concatenation, an
+unbased unsized literal (LRM 11.6.1, 5.7.1) -- is typed by its width, signedness and element count,
+and what a node reads and writes is the longest static prefix the source wrote (LRM 9.2.2.2.1,
+11.5.3). The frontend also folds answers it was not asked for -- a select's result range, a dead
+branch, a flow analysis's bit runs -- which differ between instances whose code is the same, so
+reading them would make equal code compare unequal.
 
 ## Owns
 
@@ -239,7 +241,14 @@ instances whose code is the same, so reading them would make equal code compare 
    assigned it and the value it assigned, and where it assigned none the unit evaluates the default
    its declaration states in its own scope (LRM 23.10.2.2, 6.20.1). A local parameter written from
    such a value is worked out when the object is built, and a function it calls runs as the constant
-   function call it is (LRM 13.4.3), acting on nothing but its value ([`mir.md`](mir.md)).
+   function call it is (LRM 13.4.3), acting on nothing but its value ([`mir.md`](mir.md)). A build
+   optimized above the lowest level also reads, as its value, a parameter every copy of whose
+   declaration holds one value across the unit's lowerings and the blocks of each, as an optimizer
+   propagates an argument every caller passes alike: each lowering compiles its own value, so the
+   unit's lowerings come out as many bodies as before, and the parameter is still declared and
+   handed, so what the unit publishes does not move. The price is that a body then depends on what
+   every instance of its unit is handed, which the lowest level does not pay
+   ([`compiling_a_design.md`](compiling_a_design.md)).
 5. **A lowering is one elaborated body the frontend did not share, lowered once for the instance it
    was elaborated for under that instance's environment.** Nothing is worked out before lowering to
    say that two instances may share one lowering: which bodies exist is the frontend's answer, and
@@ -395,6 +404,12 @@ depends on N, so the unit compiles once for any N that builds blocks of the same
 256 children are one unit and one body, each object handed its own `K`, and the loop's blocks are
 one class and one body. Where `K` instead sizes a port, each value publishes differently and is a
 unit of its own.
+
+`Box #(.Width(100))` twice, with `localparam int W = Width / 25` bounding a loop: every object of
+the unit holds `W` as 4, so an optimized build compiles the loop's bound as 4 and the loop unrolls,
+while each object still holds `Width` and `W` as at the lowest level. `INIT` above, handed 0 to one
+instance and 1 to another, differs between the objects of its unit and is read from each at every
+level.
 
 `parameter type T = int` substituting a type parameter: T changes emitted types and operations.
 Distinct types produce distinct units. "Distinct" follows the language: a built-in type, or one

@@ -375,7 +375,9 @@ auto MakeEnumValueExpr(
 // one a generate block declares, which varies with the index; one a unit's
 // instance is handed when it is built (LRM 23.10.2), or works out from such a
 // value, which varies per instance; and a constant a subroutine or a
-// procedural block declares from either, which its body holds.
+// procedural block declares from either, which its body holds. One of these
+// that every object of this unit holds alike is folded here too, each lowering
+// folding its own value.
 auto MakeParameterConstantExpr(
     UnitLowerer& unit_lowerer, WalkFrame frame, const slang::ast::Symbol& sym,
     const slang::ast::Type& type, diag::SourceSpan span)
@@ -698,9 +700,10 @@ auto LowerHierarchicalValue(
     case Referent::kViewDefinedName:
       return LowerRoutedViewName(unit_lowerer, frame, hve, span);
     // A constant the specialization of the unit holding it fixes folds to its
-    // value, which the body reading it holds through where the name lands. One
-    // whose value differs between the objects built from its scope is held by
-    // each of them, and is reached there as a variable is.
+    // value, which the body reading it holds through where the name lands, and
+    // so does one of the reading unit's own that every object of it holds
+    // alike. Any other, held by each object built from its scope, is reached
+    // there as a variable is.
     case Referent::kParameterConstant: {
       if (unit_lowerer.ReadsParameterFromCell(
               target.as<slang::ast::ParameterSymbol>())) {
