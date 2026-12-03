@@ -9,7 +9,6 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <format>
@@ -17,6 +16,7 @@
 #include <fstream>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <nlohmann/json.hpp>
@@ -3660,22 +3660,18 @@ TEST(LyraRun, ARunStoppedFromOutsideDeliversWhatForeignCodePrinted) {
   // Opening either end of the pipe waits for the other, so the reading end
   // is opened on the reading thread.
   std::thread reading([&behind, &delivered] {
-    const std::unique_ptr<std::FILE, decltype(&std::fclose)> reader(
-        std::fopen(behind.c_str(), "r"), &std::fclose);
+    std::ifstream reader(behind, std::ios::binary);
     std::this_thread::sleep_for(std::chrono::seconds{2});
-    std::array<char, 4096> chunk{};
-    while (const std::size_t got =
-               std::fread(chunk.data(), 1, chunk.size(), reader.get())) {
-      delivered.append(chunk.data(), got);
-    }
+    delivered.assign(
+        std::istreambuf_iterator<char>(reader),
+        std::istreambuf_iterator<char>());
   });
-  std::unique_ptr<std::FILE, decltype(&std::fclose)> held_open(
-      std::fopen(behind.c_str(), "w"), &std::fclose);
+  std::ofstream held_open(behind, std::ios::binary);
   const std::vector<std::string> redirected = {
       "-c", "exec \"$0\" +behind > behind", program.string()};
   const auto stopped_behind =
       RunChildProcessUntilItWrites(*shell, redirected, "behind\n", *tmp_or);
-  held_open.reset();
+  held_open.close();
   reading.join();
   EXPECT_TRUE(EndedBy(stopped_behind, SIGTERM))
       << backend << ": " << Describe(stopped_behind.end) << "\n"
