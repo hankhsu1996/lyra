@@ -122,7 +122,7 @@ void ReadReport::SettleAsImplicitList() {
   struct Watched {
     Observable* place = nullptr;
     const ErasedReference* through = nullptr;
-    PartPath path;
+    PartPath path{};
     bool whole = false;
     std::vector<Interval> intervals;
   };

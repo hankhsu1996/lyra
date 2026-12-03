@@ -24,21 +24,19 @@ namespace lyra::runtime {
 // path reaches or something inside it. So an inexact path only ever stands for
 // more storage than the source wrote, never for less.
 //
-// Every member function but the default constructor is defined in the
-// library: a unit writing a part of a variable builds and extends these, and a
-// definition written here would be compiled again by each such unit. Copying
-// one is copying its bytes.
+// Every member function is defined in the library: a unit writing a part of a
+// variable builds and extends these, and a definition written here would be
+// compiled again by each such unit. The path of the whole variable is all zero
+// and copying one is copying its bytes, so a path is built by
+// value-initializing it and has no constructor, copy or destructor of its own
+// to define anywhere.
 class PartPath {
  public:
   static constexpr std::size_t kMaxSteps = 6;
 
-  // The whole variable. Written here, and not in the library's own source,
-  // because every write into part of a value and every reference begins with
-  // one, whether or not anything waits on the value.
-  constexpr PartPath() noexcept = default;
-
   // The path of `steps`, in order.
-  explicit PartPath(std::span<const std::int64_t> steps);
+  [[nodiscard]] static auto FromSteps(std::span<const std::int64_t> steps)
+      -> PartPath;
 
   // The path of one step, to the child `step` stands for.
   [[nodiscard]] static auto Child(std::uint64_t step) -> PartPath;
@@ -81,9 +79,9 @@ class PartPath {
  private:
   void Append(std::uint64_t step);
 
-  std::array<std::uint32_t, kMaxSteps> steps_{};
-  std::uint8_t depth_ = 0;
-  bool inexact_ = false;
+  std::array<std::uint32_t, kMaxSteps> steps_;
+  std::uint8_t depth_;
+  bool inexact_;
 };
 
 // Adjacent positions of a value in its own numbering -- bits of a packed value
@@ -109,7 +107,7 @@ struct PositionRun {
 // list leaves one out; a reference names the first half alone, since only a
 // part with storage identity is lent (LRM 13.5.2).
 struct VariablePart {
-  PartPath path;
+  PartPath path{};
   std::optional<PositionRun> run;
 };
 

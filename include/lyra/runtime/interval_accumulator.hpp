@@ -165,14 +165,14 @@ struct ByStep {
 
 // A part the open interval kept the original of, by its path.
 struct PartOriginalAt {
-  PartPath at;
+  PartPath at{};
   OwnedOriginal original;
 };
 
 // The bits of an integral value the open interval kept the original of, by the
 // value's path.
 struct BitsOriginalAt {
-  PartPath at;
+  PartPath at{};
   BitsOriginal bits;
 };
 

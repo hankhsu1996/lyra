@@ -1985,7 +1985,7 @@ class WriteBracket {
   bool accumulated_ : 1 = false;
   Outcome outcome_ = Outcome::kUndecided;
   // The part of the storage the steps taken so far reached.
-  PartPath reached_;
+  PartPath reached_{};
   // The elements of that part a step or a window's write changed before the
   // write landed anything -- the one a step made, or the window one moved --
   // none where no element in particular was.
