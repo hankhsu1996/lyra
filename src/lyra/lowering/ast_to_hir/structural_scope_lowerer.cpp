@@ -26,12 +26,14 @@
 #include <slang/ast/symbols/MemberSymbols.h>
 #include <slang/ast/symbols/ParameterSymbols.h>
 #include <slang/ast/symbols/PortSymbols.h>
+#include <slang/ast/symbols/SpecifySymbols.h>
 #include <slang/ast/symbols/SubroutineSymbols.h>
 #include <slang/ast/symbols/ValueSymbol.h>
 #include <slang/ast/symbols/VariableSymbols.h>
 #include <slang/ast/types/AllTypes.h>
 #include <slang/ast/types/NetType.h>
 #include <slang/numeric/Time.h>
+#include <slang/syntax/AllSyntax.h>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diag_code.hpp"
@@ -187,6 +189,18 @@ auto IsDynamicOrEvent(const slang::ast::Type& type) -> bool {
   return type.isQueue() || type.isAssociativeArray() ||
          type.as_if<slang::ast::DynamicArrayType>() != nullptr ||
          type.isEvent();
+}
+
+// The name a timing check was written with, '$setup' and the like, which the
+// front end keeps only in the text it built the check from (LRM 31.2).
+auto TimingCheckName(const slang::ast::SystemTimingCheckSymbol& check)
+    -> std::string_view {
+  const slang::syntax::SyntaxNode* syntax = check.getSyntax();
+  if (syntax == nullptr) {
+    throw InternalError(
+        "TimingCheckName: a timing check the front end built from no text");
+  }
+  return syntax->as<slang::syntax::SystemTimingCheckSyntax>().name.valueText();
 }
 
 // Where one parameter an instance takes at construction gets its value: the
@@ -626,17 +640,15 @@ auto StructuralScopeLowerer::PopulateMember(
       return PopulateInstanceArrayMember(
           member.as<slang::ast::InstanceArraySymbol>(), frame);
 
-    // An anonymous program opens no scope: what it declares are members of
-    // this one (LRM 24.6). It holds only subroutines and classes, so all of
-    // them belong to the walk that lays out declarations.
+    // An anonymous program and a specify block open no scope: what each
+    // declares is a member of this one (LRM 24.6, 30.3). Neither holds a
+    // process, so all of it belongs to the walk that lays out declarations.
     case SymbolKind::AnonymousProgram:
-      for (const auto& item :
-           member.as<slang::ast::AnonymousProgramSymbol>().members()) {
-        if (!owner_->Owns(item)) continue;
-        auto r = PopulateMember(item, frame);
-        if (!r) return std::unexpected(std::move(r.error()));
-      }
-      return {};
+      return PopulateTransparentScopeMembers(
+          member.as<slang::ast::AnonymousProgramSymbol>(), frame);
+    case SymbolKind::SpecifyBlock:
+      return PopulateTransparentScopeMembers(
+          member.as<slang::ast::SpecifyBlockSymbol>(), frame);
 
     // A named sequence or property declares no storage and no behavior: what
     // an instance of one stands for is its body with the actual arguments
@@ -793,14 +805,33 @@ auto StructuralScopeLowerer::PopulateMember(
     case SymbolKind::CoverageBin:
       return {};
 
-    // These annotate or define; no behavior arises at the point of
-    // declaration.
+    // A user-defined primitive's definition and its ports describe what an
+    // instance of it does; the instance is where that behavior arises.
     case SymbolKind::Primitive:
     case SymbolKind::PrimitivePort:
-    case SymbolKind::SpecifyBlock:
+      return {};
+
+    // A module path delays every change at its source on the way to its
+    // destination (LRM 30.4, 30.5), and a timing check reports each violation
+    // and toggles its notifier (LRM 31.6), so a design without them behaves
+    // otherwise.
     case SymbolKind::TimingPath:
-    case SymbolKind::PulseStyle:
+      return diag::Fail(
+          frontend::PointSpanOf(member.location),
+          diag::DiagCode::kUnsupportedStructuralMember,
+          "a module path delay is not yet supported");
     case SymbolKind::SystemTimingCheck:
+      return diag::Fail(
+          frontend::PointSpanOf(member.location),
+          diag::DiagCode::kUnsupportedStructuralMember,
+          "the timing check '{}' is not yet supported",
+          TimingCheckName(member.as<slang::ast::SystemTimingCheckSymbol>()));
+
+    // A pulse style or showcancelled declaration, like a PATHPULSE$
+    // specparam, governs only the pulses at a module path's destination
+    // (LRM 30.7), so where the module declares no path it governs nothing, and
+    // where it declares one the path is refused.
+    case SymbolKind::PulseStyle:
       return {};
 
     case SymbolKind::ClockingBlock:
@@ -816,6 +847,17 @@ auto StructuralScopeLowerer::PopulateMember(
   throw InternalError(
       "StructuralScopeLowerer::PopulateMember: unknown slang "
       "SymbolKind");
+}
+
+auto StructuralScopeLowerer::PopulateTransparentScopeMembers(
+    const slang::ast::Scope& transparent, WalkFrame frame)
+    -> diag::Result<void> {
+  for (const auto& item : transparent.members()) {
+    if (!owner_->Owns(item)) continue;
+    auto r = PopulateMember(item, frame);
+    if (!r) return std::unexpected(std::move(r.error()));
+  }
+  return {};
 }
 
 auto StructuralScopeLowerer::PopulateVariableMember(
