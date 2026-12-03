@@ -123,6 +123,11 @@ class StructuralScopeLowerer {
       -> diag::Result<BuiltInstanceMember>;
   auto PopulateMember(const slang::ast::Symbol& member, WalkFrame frame)
       -> diag::Result<void>;
+  // Populates what a construct that opens no scope of its own declares, as
+  // members of this scope.
+  auto PopulateTransparentScopeMembers(
+      const slang::ast::Scope& transparent, WalkFrame frame)
+      -> diag::Result<void>;
   auto PopulateInterfacePortMember(
       const slang::ast::InterfacePortSymbol& port, WalkFrame frame)
       -> diag::Result<void>;
