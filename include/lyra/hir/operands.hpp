@@ -362,7 +362,7 @@ void ForEachOperand(const ExprData& data, const auto& reach) {
               optional_operand(argument);
             }
           },
-          [&](const CovergroupOptionExpr& e) {
+          [&](const CovergroupOptionsExpr& e) {
             ReachReceiver(e.receiver, operand);
           },
           [&](const RandomizeExpr& e) {

@@ -319,7 +319,7 @@ struct PieceWalk {
             [&](const hir::CovergroupMethodCallExpr&) {
               return AnswerAtTheRead(expr);
             },
-            [&](const hir::CovergroupOptionExpr&) {
+            [&](const hir::CovergroupOptionsExpr&) {
               return AnswerAtTheRead(expr);
             },
             [&](const hir::RandomizeExpr&) { return AnswerAtTheRead(expr); },

@@ -410,6 +410,29 @@ the call has returned. Forbidden. The front end Lyra pins refuses a constant fun
 reaches the statement; one that never reaches it is accepted, and the statement, which never runs,
 means nothing for the value. Write a blocking assignment.
 
+#### A covergroup's options written whole where they hold an option only its definition may set
+
+```systemverilog
+covergroup cg;
+  a: coverpoint x;
+endgroup
+cg g1 = new, g2 = new;
+var type(cg::type_option) saved;
+initial begin
+  g1.option = g2.option;          // holds auto_bin_max, per_instance
+  g1.a.option = g2.a.option;      // holds auto_bin_max, detect_overlap
+  cg::type_option = saved;        // holds strobe, real_interval
+end
+```
+
+19.7: "The per_instance and get_inst_coverage options can only be set in the covergroup definition.
+The auto_bin_max, detect_overlap, and cross_retain_auto_bins options can only be set in the
+covergroup or coverpoint definition." 19.7.1: "The strobe and real_interval type options can only be
+set in the covergroup definition." A write of the whole structure sets every member it holds, those
+included. Forbidden, and the front end Lyra pins refuses it naming the first such member. Write the
+other members one at a time. A coverpoint's or a cross's `type_option` holds none of them and is
+written whole.
+
 ### Forbidden, run as an extension when asked
 
 Refused by default and run when the caller asks for it by name, with the meaning stated here. The

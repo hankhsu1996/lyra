@@ -276,14 +276,12 @@ auto LowerAsPlaceAt(L& lowerer, const hir::Expr& expr, WalkFrame frame)
               -> diag::Result<mir::Expr> {
             return LowerCovergroupMethodCallExpr(lowerer, frame, call);
           },
-          [&](const hir::CovergroupOptionExpr& option)
+          [&](const hir::CovergroupOptionsExpr& options)
               -> diag::Result<mir::Expr> {
-            auto path = CovergroupOptionPath(lowerer, frame, option);
+            auto path = CovergroupOptionsPath(lowerer, frame, options);
             if (!path) return std::unexpected(std::move(path.error()));
-            mir::CompilationUnit& unit = lowerer.Owner().Unit();
-            mir::Builder block = frame.Builder();
-            const mir::ExprId place = PathAsPlace(unit, block, *path);
-            return mir::MakeCopyExpr(place, block.Get(place).type);
+            return PathAsPlaceExpr(
+                lowerer.Owner().Unit(), frame.Builder(), *path);
           },
           // A call of `randomize()` in a structural expression -- a continuous
           // assignment, a port connection -- is refused where it is read, so
@@ -501,8 +499,8 @@ auto LowerAccessPathAt(L& lowerer, const hir::Expr& expr, WalkFrame frame)
           [&](const hir::CovergroupMethodCallExpr&) {
             return names_no_storage();
           },
-          [&](const hir::CovergroupOptionExpr& option) {
-            return CovergroupOptionPath(lowerer, frame, option);
+          [&](const hir::CovergroupOptionsExpr& options) {
+            return CovergroupOptionsPath(lowerer, frame, options);
           },
           [&](const hir::RandomizeExpr&) { return names_no_storage(); },
           [&](const hir::RandModeSetExpr&) { return names_no_storage(); },

@@ -1310,6 +1310,30 @@ auto PathAsPlace(
   return PlaceForRead(unit, block, path);
 }
 
+auto PathAsPlaceExpr(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    const AccessPath& path) -> mir::Expr {
+  AppendTagChecks(unit, block, path, CheckedAccess::kRead);
+  if (!path.descent.empty()) {
+    const std::size_t last = path.descent.size() - 1;
+    return StepForRead(
+        unit, block, path.descent[last],
+        PlaceForRead(unit, block, PrefixOf(path, last)));
+  }
+  return std::visit(
+      Overloaded{
+          [&](mir::ExprId) -> mir::Expr {
+            throw InternalError(
+                "access path: a path that is a place already built has no "
+                "place still to build");
+          },
+          [&](const ObjectProperty& owner) -> mir::Expr {
+            return PropertyStorage(
+                unit, block, owner.object, owner.property, owner.type);
+          }},
+      path.owner);
+}
+
 auto PathValue(
     const mir::CompilationUnit& unit, mir::Builder block,
     const AccessPath& path) -> mir::ExprId {

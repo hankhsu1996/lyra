@@ -3009,17 +3009,13 @@ auto LowerCovergroupMethodCallExpr(
 }
 
 template <ExprLowerer Lowerer>
-auto CovergroupOptionPath(
+auto CovergroupOptionsPath(
     Lowerer& lowerer, const WalkFrame& frame,
-    const hir::CovergroupOptionExpr& option) -> diag::Result<AccessPath> {
+    const hir::CovergroupOptionsExpr& options) -> diag::Result<AccessPath> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder block = frame.Builder();
   const CoverageLibrary library(unit_lowerer.Hir());
-  // The member of the options structure `path` names, of `type`.
-  const auto member = [&](AccessPath path, hir::TypeId type) -> AccessPath {
-    return OptionMember(unit_lowerer, std::move(path), type, option.member);
-  };
   // The library property `property` of the object `object` holds, and the
   // type it holds in the library.
   const auto property = [&](mir::ExprId object,
@@ -3041,39 +3037,39 @@ auto CovergroupOptionPath(
           [&](const hir::CovergroupTypeReceiver& of_type)
               -> diag::Result<AccessPath> {
             const mir::ExprId type = TypeRecordCall(
-                lowerer, frame, option.covergroup, of_type.declaring_instance);
-            if (!option.item.has_value()) {
-              auto [path, held] =
-                  property(type, library.Members().group_type.type_option);
-              return member(std::move(path), held);
+                lowerer, frame, options.covergroup, of_type.declaring_instance);
+            if (!options.item.has_value()) {
+              return property(type, library.Members().group_type.type_option)
+                  .first;
             }
             // An item's are the element of the type's table its place in the
             // lineage keys.
             auto [table, held] = property(
                 type,
-                std::holds_alternative<hir::CrossRef>(*option.item)
+                std::holds_alternative<hir::CrossRef>(*options.item)
                     ? library.Members().group_type.cross_type_options
                     : library.Members().group_type.coverpoint_type_options);
-            auto [options, options_type] = ItemTypeOptions(
-                unit_lowerer, std::move(table), held,
-                mir::BuildIntLiteral(
-                    unit, block, LineagePosition(unit_lowerer, *option.item)));
-            return member(std::move(options), options_type);
+            return ItemTypeOptions(
+                       unit_lowerer, std::move(table), held,
+                       mir::BuildIntLiteral(
+                           unit, block,
+                           LineagePosition(unit_lowerer, *options.item)))
+                .first;
           },
           // An instance's (LRM 19.7).
           [&](const hir::CovergroupInstanceReceiver& through)
               -> diag::Result<AccessPath> {
             auto object = BuildReceivedInstance(
-                lowerer, frame, through, option.covergroup);
+                lowerer, frame, through, options.covergroup);
             if (!object) return std::unexpected(std::move(object.error()));
-            auto [path, held] = property(
-                KeeperOf(
-                    unit_lowerer, frame, option.covergroup, *object,
-                    option.item),
-                OptionsOfItem(library.Members(), option.item));
-            return member(std::move(path), held);
+            return property(
+                       KeeperOf(
+                           unit_lowerer, frame, options.covergroup, *object,
+                           options.item),
+                       OptionsOfItem(library.Members(), options.item))
+                .first;
           }},
-      option.receiver);
+      options.receiver);
 }
 
 template <ExprLowerer Lowerer>
@@ -3117,12 +3113,12 @@ template auto LowerCovergroupMethodCallExpr(
 template auto LowerCovergroupMethodCallExpr(
     const StructuralScopeLowerer&, const WalkFrame&,
     const hir::CovergroupMethodCallExpr&) -> diag::Result<mir::Expr>;
-template auto CovergroupOptionPath(
-    ProcessLowerer&, const WalkFrame&, const hir::CovergroupOptionExpr&)
+template auto CovergroupOptionsPath(
+    ProcessLowerer&, const WalkFrame&, const hir::CovergroupOptionsExpr&)
     -> diag::Result<AccessPath>;
-template auto CovergroupOptionPath(
+template auto CovergroupOptionsPath(
     const StructuralScopeLowerer&, const WalkFrame&,
-    const hir::CovergroupOptionExpr&) -> diag::Result<AccessPath>;
+    const hir::CovergroupOptionsExpr&) -> diag::Result<AccessPath>;
 template auto LowerCoverageDatabaseCall(
     ProcessLowerer&, const WalkFrame&, support::CoverageDatabaseCall,
     const hir::CallExpr&) -> diag::Result<mir::Expr>;

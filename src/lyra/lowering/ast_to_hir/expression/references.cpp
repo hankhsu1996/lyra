@@ -459,11 +459,12 @@ auto MakeClassPropertyRefExpr(
     UnitLowerer& unit_lowerer, const WalkFrame& frame,
     const slang::ast::Symbol& sym, const slang::ast::Type& type,
     diag::SourceSpan span) -> diag::Result<hir::Expr> {
-  // A covergroup's options are read one field at a time (LRM 19.7).
+  // A name of a covergroup's options is lowered as those options wherever it
+  // is written (LRM 19.10), so it is no property of a class here.
   if (IsCovergroupMember(sym)) {
-    return diag::Fail(
-        span, diag::DiagCode::kUnsupportedExpressionForm,
-        "reading a covergroup's options as a whole is not yet supported");
+    throw InternalError(
+        "MakeClassPropertyRefExpr: a covergroup's options reached the "
+        "lowering of a class property");
   }
   const auto& prop = sym.as<slang::ast::ClassPropertySymbol>();
   // A reference reads the storage it reaches, which for the variable of a

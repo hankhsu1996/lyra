@@ -172,10 +172,12 @@ auto LowerMemberAccessExpr(
     return LowerCurrentInstanceMember(
         lowerer.Owner(), frame, sel.member, *sel.type, span);
   }
-  // A field of a covergroup's options (LRM 19.7, 19.10).
+  // A covergroup's options, or a member of them (LRM 19.7, 19.10).
+  if (NamesCoverageOptions(sel)) {
+    return LowerCoverageOptions(lowerer, frame, sel, span);
+  }
   if (NamesCoverageOptions(sel.value())) {
-    return LowerCoverageOption(
-        lowerer, frame, sel.value(), sel.member.name, *sel.type, span);
+    return LowerCoverageOption(lowerer, frame, sel, span);
   }
   auto base_or = lowerer.LowerExpr(sel.value(), frame);
   if (!base_or) return std::unexpected(std::move(base_or.error()));

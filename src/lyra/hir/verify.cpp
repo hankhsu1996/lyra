@@ -246,8 +246,8 @@ auto Describe(const ExprData& data) -> std::string {
           [](const CovergroupMethodCallExpr&) -> std::string {
             return "a covergroup method call";
           },
-          [](const CovergroupOptionExpr&) -> std::string {
-            return "a covergroup option";
+          [](const CovergroupOptionsExpr&) -> std::string {
+            return "a covergroup's options";
           },
           [](const RandomizeExpr&) -> std::string {
             return "a randomize call";
@@ -632,7 +632,7 @@ void ForEachClassRead(
           },
           [](const CovergroupNewExpr&) {},
           [](const CovergroupMethodCallExpr&) {},
-          [](const CovergroupOptionExpr&) {},
+          [](const CovergroupOptionsExpr&) {},
           [](const RandomizeExpr&) {},
           [](const RandModeSetExpr&) {},
           [](const RandModeGetExpr&) {},
@@ -1104,8 +1104,9 @@ void ReportCoverageItems(
     const ExprData& data = exprs.Get(id).data;
     if (const auto* call = std::get_if<CovergroupMethodCallExpr>(&data)) {
       check(call->covergroup, call->item);
-    } else if (const auto* option = std::get_if<CovergroupOptionExpr>(&data)) {
-      check(option->covergroup, option->item);
+    } else if (
+        const auto* options = std::get_if<CovergroupOptionsExpr>(&data)) {
+      check(options->covergroup, options->item);
     }
   }
 }

@@ -130,7 +130,7 @@ auto ReadsOnly(
           [](const DynamicCastExpr&) { return false; },
           [](const CovergroupNewExpr&) { return false; },
           [](const CovergroupMethodCallExpr&) { return false; },
-          [](const CovergroupOptionExpr&) { return false; },
+          [](const CovergroupOptionsExpr&) { return false; },
           [](const RandomizeExpr&) { return false; },
           [](const RandModeSetExpr&) { return false; },
           [](const RandModeGetExpr&) { return false; },

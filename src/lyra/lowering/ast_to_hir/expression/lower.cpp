@@ -169,6 +169,10 @@ auto LowerExprImpl(
     }
 
     case slang::ast::ExpressionKind::NamedValue:
+      // A covergroup's options named alone (LRM 19.7, 19.10).
+      if (NamesCoverageOptions(expr)) {
+        return LowerCoverageOptions(lowerer, frame, expr, span);
+      }
       if constexpr (kProcedural) {
         return LowerNamedValueProc(
             lowerer, frame, expr.as<slang::ast::NamedValueExpression>());

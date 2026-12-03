@@ -7,7 +7,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <vector>
 
 #include <slang/ast/ASTContext.h>
 #include <slang/ast/Compilation.h>
@@ -209,33 +208,73 @@ auto LibraryEnumeratorOf(
           enumeration));
 }
 
-auto OptionMemberOf(
-    const CoverageLibrary& library, OptionsHolder holder, bool type_option,
-    std::string_view name) -> base::ComponentIndex {
-  const std::string_view structure = [&] {
-    switch (holder) {
-      case OptionsHolder::kCovergroup:
-        return type_option ? "covergroup_type_option" : "covergroup_option";
-      case OptionsHolder::kCoverpoint:
-        return type_option ? "coverpoint_type_option" : "coverpoint_option";
-      case OptionsHolder::kCross:
-        return type_option ? "cross_type_option" : "cross_option";
-    }
-    throw InternalError("OptionMemberOf: options of no holder");
-  }();
-  if (const auto* fields = LibraryTypeNamed<slang::ast::UnpackedStructType>(
-          library, structure)) {
-    for (std::size_t i = 0; i < fields->fields.size(); ++i) {
-      if (fields->fields[i]->name == name) {
-        return base::ComponentIndex{static_cast<std::uint32_t>(i)};
-      }
+auto OptionsDeclaredAs(const slang::ast::UnpackedStructType& structure)
+    -> std::optional<CoverageOptions> {
+  // The front end declares each holder's two structures in the holder's own
+  // scope, as the types of the two properties it names `option` and
+  // `type_option` there.
+  const slang::ast::Scope* scope = structure.getParentScope();
+  if (scope == nullptr) return std::nullopt;
+  const slang::ast::Symbol& declaring = scope->asSymbol();
+  std::optional<OptionsHolder> holder;
+  if (declaring.as_if<slang::ast::CovergroupBodySymbol>() != nullptr) {
+    holder = OptionsHolder::kCovergroup;
+  } else if (declaring.as_if<slang::ast::CoverpointSymbol>() != nullptr) {
+    holder = OptionsHolder::kCoverpoint;
+  } else if (declaring.as_if<slang::ast::CoverCrossSymbol>() != nullptr) {
+    holder = OptionsHolder::kCross;
+  } else {
+    return std::nullopt;
+  }
+  for (const bool type_option : {false, true}) {
+    const slang::ast::Symbol* property =
+        scope->find(type_option ? "type_option" : "option");
+    if (property != nullptr && &property->as<slang::ast::ClassPropertySymbol>()
+                                       .getType()
+                                       .getCanonicalType() == &structure) {
+      return CoverageOptions{.holder = *holder, .type_option = type_option};
     }
   }
-  throw InternalError(
-      std::format(
-          "Lyra's coverage library's '{}' has no member '{}', which the "
-          "standard's options have (LRM 19.10)",
-          structure, name));
+  return std::nullopt;
+}
+
+auto LibraryOptionsStructure(
+    const CoverageLibrary& library, CoverageOptions options)
+    -> const slang::ast::UnpackedStructType& {
+  const std::string_view name = [&] {
+    switch (options.holder) {
+      case OptionsHolder::kCovergroup:
+        return options.type_option ? "covergroup_type_option"
+                                   : "covergroup_option";
+      case OptionsHolder::kCoverpoint:
+        return options.type_option ? "coverpoint_type_option"
+                                   : "coverpoint_option";
+      case OptionsHolder::kCross:
+        return options.type_option ? "cross_type_option" : "cross_option";
+    }
+    throw InternalError("LibraryOptionsStructure: options of no holder");
+  }();
+  const auto* structure =
+      LibraryTypeNamed<slang::ast::UnpackedStructType>(library, name);
+  if (structure == nullptr) {
+    throw InternalError(
+        std::format(
+            "Lyra's coverage library declares no structure '{}'", name));
+  }
+  return *structure;
+}
+
+auto OptionMemberOf(
+    const CoverageLibrary& library, CoverageOptions options,
+    std::string_view name) -> std::optional<base::ComponentIndex> {
+  const slang::ast::UnpackedStructType& structure =
+      LibraryOptionsStructure(library, options);
+  for (std::size_t i = 0; i < structure.fields.size(); ++i) {
+    if (structure.fields[i]->name == name) {
+      return base::ComponentIndex{static_cast<std::uint32_t>(i)};
+    }
+  }
+  return std::nullopt;
 }
 
 }  // namespace lyra::lowering::ast_to_hir

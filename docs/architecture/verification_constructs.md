@@ -156,8 +156,12 @@ covergroup is a user-defined type (LRM 19.3), and one declared inside an instanc
 hierarchy is a type of that instance (LRM 6.22), so its type record, which `get_coverage()` reads
 and the database names, is the instance's, named by the covergroup's hierarchical name (LRM 23.6),
 while the class it is written as is one for every instance; one a package or `$unit` declares is one
-type. The program reads and writes `option` and `type_option` as structures (LRM 19.10): a member
-the source names is the library structure's member of that name, read and written in place.
+type. The program reads and writes `option` and `type_option` as variables of the library's
+structure for them (LRM 19.10), in place. A member the source names is the library structure's
+member of that name, and the whole is a value of that structure wherever the front end declares its
+own with the same members, as it does under IEEE 1800-2023. A member the library does not declare,
+which a tolerant reading accepts and gives no meaning, sets nothing where the covergroup's
+declaration sets it and is refused where it is read.
 
 **A clocking event samples inside its occurrence.** LRM 19.3 samples "the instant the clocking event
 takes place, as if the process triggering the event were to call the built-in sample() method", as

@@ -1,7 +1,6 @@
 #pragma once
 
 #include <optional>
-#include <string_view>
 #include <vector>
 
 #include "lyra/diag/diagnostic.hpp"
@@ -13,9 +12,9 @@
 namespace slang::ast {
 class CallExpression;
 class Expression;
+class MemberAccessExpression;
 class NewCovergroupExpression;
 class Symbol;
-class Type;
 }  // namespace slang::ast
 
 namespace lyra::lowering::ast_to_hir {
@@ -30,13 +29,18 @@ namespace lyra::lowering::ast_to_hir {
 [[nodiscard]] auto NamesCoverageOptions(const slang::ast::Expression& options)
     -> bool;
 
-// The option `field` of what `options` names, of type `type`, read and written
-// as a variable is.
+// The options `options` names, read and written as a variable is.
+template <ExprLowerer Lowerer>
+auto LowerCoverageOptions(
+    Lowerer& lowerer, const WalkFrame& frame,
+    const slang::ast::Expression& options, diag::SourceSpan span)
+    -> diag::Result<hir::Expr>;
+
+// The member `option` names of the options it is reached through.
 template <ExprLowerer Lowerer>
 auto LowerCoverageOption(
     Lowerer& lowerer, const WalkFrame& frame,
-    const slang::ast::Expression& options, std::string_view field,
-    const slang::ast::Type& type, diag::SourceSpan span)
+    const slang::ast::MemberAccessExpression& option, diag::SourceSpan span)
     -> diag::Result<hir::Expr>;
 
 // Whether `member`, named without a handle in an expression of a covergroup a

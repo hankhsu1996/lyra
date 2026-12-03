@@ -1793,11 +1793,11 @@ class HirDumper {
                   FormatCovergroupReach(c.receiver, c.item),
                   CovergroupMethodLabel(c.method), args);
             },
-            [](const CovergroupOptionExpr& o) -> std::string {
+            [](const CovergroupOptionsExpr& o) -> std::string {
               return std::format(
-                  "CovergroupOptionExpr covergroup={} {} member={}",
+                  "CovergroupOptionsExpr covergroup={} {}",
                   FormatCovergroup(o.covergroup),
-                  FormatCovergroupReach(o.receiver, o.item), o.member.value);
+                  FormatCovergroupReach(o.receiver, o.item));
             },
             [](const RandomizeExpr& r) -> std::string {
               const std::string with =
