@@ -5,9 +5,12 @@
 // several targets, and a name reached through a hierarchical path is read by
 // the statement like any other. The list is every identifier that appears in
 // the statement, so one that appears under a condition a constant never
-// satisfies is in it too, and so does one handed to a subroutine call -- by
-// `ref` or as an `inout` as well -- and one a system function reads the
-// current size of.
+// satisfies is in it too, and so is one a subroutine call is handed by `ref`
+// or as an `inout`, and one a system function reads the current size of. The
+// clause's first sentence and its inclusion of subroutine calls answer
+// differently whether a name handed only to an `output` formal is in the list,
+// since LRM 10.8 makes that passing assignment-like and LRM 13.3 copies the
+// formal out to the name, so no other process here writes one.
 module Top;
   int a;
   int b;

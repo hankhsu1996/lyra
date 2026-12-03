@@ -69,17 +69,18 @@ auto IsThroughHandle(const slang::ast::MemberAccessExpression& access) -> bool {
 
 // Every name in a node's text, in the order the text has them, each marked
 // read or written as LRM 9.2.2.2.1 and 9.4.2.2 count it: an assignment's
-// target, an `++` / `--` operand, an output argument is written; an `inout`
-// and a by-reference argument are both; what selects inside any name, a
-// procedural `force` target, and everything else is read. An argument a call
-// leaves to its default is the callee's code, evaluated where the callee is
-// declared (LRM 13.5.3), so it is no text of the node's and counts for
-// neither, and nor does a timing control's own expression (LRM 9.2.2.2.1 c)
-// or what runs apart from the statement: a concurrent assertion, a deferred
-// assertion's action, and the reads of an immediate assertion's action. Every
-// name counts wherever the text has it, so a branch that a value the body is
-// built with never takes still counts, and so does a select that value puts
-// past its value's end.
+// target and an output argument are written; a compound assignment's target
+// and an `++` / `--` operand, which read the value they replace (LRM 11.4.1,
+// 11.4.2), an `inout` and a by-reference argument are both; what selects inside
+// any name, a procedural `force` target, and everything else is read. An
+// argument a call leaves to its default is the callee's code, evaluated where
+// the callee is declared (LRM 13.5.3), so it is no text of the node's and
+// counts for neither, and nor does a timing control's own expression
+// (LRM 9.2.2.2.1 c) or what runs apart from the statement: a concurrent
+// assertion, a deferred assertion's action, and the reads of an immediate
+// assertion's action. Every name counts wherever the text has it, so a branch
+// that a value the body is built with never takes still counts, and so does a
+// select that value puts past its value's end.
 class NameCollector : public slang::ast::ASTVisitor<
                           NameCollector, slang::ast::VisitFlags::AllGood> {
  public:
@@ -141,13 +142,17 @@ class NameCollector : public slang::ast::ASTVisitor<
       Write(assign.left());
       return;
     }
-    Write(assign.left());
+    if (assign.isCompound()) {
+      ReadAndWrite(assign.left());
+    } else {
+      Write(assign.left());
+    }
     assign.right().visit(*this);
   }
 
   void handle(const slang::ast::UnaryExpression& unary) {
     if (slang::ast::OpInfo::isLValue(unary.op)) {
-      Write(unary.operand());
+      ReadAndWrite(unary.operand());
       return;
     }
     visitDefault(unary);
@@ -279,8 +284,9 @@ class NameCollector : public slang::ast::ASTVisitor<
     writing_ = outer;
   }
 
-  // A by-reference argument names storage the callee reads and writes where it
-  // lies (LRM 13.5.2).
+  // A place the text both reads and writes: what a compound assignment or an
+  // `++` / `--` replaces, and what an `inout` or by-reference argument hands
+  // the callee (LRM 13.5).
   void ReadAndWrite(const slang::ast::Expression& target) {
     Write(target);
     target.visit(*this);

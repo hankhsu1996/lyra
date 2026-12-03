@@ -162,6 +162,11 @@ watches any state, since what it waits on is the function's value (LRM 9.4.3). R
   (LRM 9.2.2.2.1), where the write's part is named exactly (below) and a read of that part is taken
   out whole or by bits. An `@*` keeps them, since another process's write of what it both writes and
   reads changes what it computes (LRM 9.2.2.2.2).
+- **A name the text only writes is in no list.** The target of an `=` and the actual of an `output`
+  formal, which receives the formal's value as the call returns (LRM 10.8, 13.3), carry nothing in.
+  The target of an assignment operator or an `++` / `--` reads the value it replaces (LRM 11.4.1,
+  11.4.2), and an `inout` or `ref` actual is read too, so each is listed
+  ([language_conformance.md](language_conformance.md)).
 - **An `@*` leaves out a variable its statement uses only to control its `for` loops.** Assigned
   before every read, it carries nothing in, so leaving it out changes how often the statement runs
   and never what it computes, and two statements looping over one shared variable settle instead of

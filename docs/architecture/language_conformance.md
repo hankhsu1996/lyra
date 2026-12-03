@@ -1202,6 +1202,42 @@ text before the first run, and a variable a handle reaches is decided only as th
 list holding it would have to be collected again whenever the handle moves, which is what an event
 control does and what the clauses describe for neither list.
 
+#### A place an `@*` statement writes through an `output` formal or an assignment operator
+
+```systemverilog
+module M;
+  int x = 0, n = 0;
+  function automatic void set_out(output int o); o = 3; endfunction
+  always @* set_out(x);    // does another process's write of x run it again?
+  always @* n += 1;        // does another process's write of n?
+endmodule
+```
+
+9.4.2.2 builds an `@*` by "adding all nets and variables that are read by the statement", then
+states that as "All net and variable identifiers that appear in the statement", except those only in
+timing controls and those "that only appear as a `hierarchical_variable_identifier` in the
+`variable_lvalue` of the left-hand side of assignments", and names among what it includes those that
+appear "in subroutine calls"; 9.2.2.2.2 makes an `@*` "sensitive to changes only to the arguments of
+such a function". The first sentence and the letter part on these two texts, in opposite directions.
+An `output` actual appears in a call and is never read: nothing is copied into the formal (13.3:
+"copy value out at end"), and 10.8 makes "The passing of a value to a subroutine input, output, or
+inout argument" an assignment-like context, which for an `output` passes the formal's value to the
+actual. The target of an assignment operator and the operand of `++` appear only as a
+`variable_lvalue` on a left-hand side, yet each is read: 11.4.1 makes an assignment operator
+"semantically equivalent to a blocking assignment" (`a[i]+=2; // same as a[i] = a[i] +2;`), and
+11.4.2 says the increment and decrement operators "behave as blocking assignments".
+
+Lyra lists what the statement reads, as the first sentence says, so `x` is not listed and `n` is.
+The actual of an `output` formal of a function, a task, a method or a system subroutine is in no
+`@*` list: a write of it by another process changes nothing the statement takes in, so leaving it
+out changes how often the statement runs and never what it computes. The target of an assignment
+operator and the operand of `++` or `--` are listed, as `n = n + 1` lists `n`, since another
+process's write of what the statement both reads and writes changes what it computes; an `inout` or
+`ref` actual is listed the same way, and so is an index selecting where an `output` lands. Verilator
+turns an `output` argument into an assignment to the actual after the call. slang's own analysis of
+an `@*` reads the letter for every place a statement writes: it lists no actual a call writes,
+`inout` and `ref` included, and no target of an assignment operator or `++`.
+
 #### A virtual method named through a class scope
 
 ```systemverilog
