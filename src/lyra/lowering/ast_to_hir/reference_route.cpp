@@ -929,7 +929,7 @@ auto UnitLowerer::ReachOfPort(
   if (!binding.has_value()) {
     throw InternalError(
         "UnitLowerer::ReachOfPort: the path starts at a port of this unit, "
-        "which the unit's own walk declared");
+        "whose identity the declaration pass reserved");
   }
   const auto hops = frame.HopsTo(binding->home_frame);
   if (!hops.has_value()) {
@@ -1474,14 +1474,7 @@ auto UnitLowerer::ReadsParameterFromCell(
   if (NameFilledDuringElaboration(param) != nullptr) {
     return true;
   }
-  const slang::ast::Scope* holder = param.getParentScope();
-  if (holder == nullptr || holder->getContainingInstance() == nullptr) {
-    return false;
-  }
-  if (!StandsInAnotherInstance(*holder)) {
-    return HeldByEachObject(param) && !HeldAlike(param);
-  }
-  return !environment_.SettledValueOf(param).has_value();
+  return HeldByEachObject(param) && !HeldAlike(param);
 }
 
 auto UnitLowerer::ResolveValueTarget(

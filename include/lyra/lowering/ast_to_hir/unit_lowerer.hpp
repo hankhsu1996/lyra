@@ -197,8 +197,8 @@ struct MintedProceduralScope {
 // lowering the scope reads its identities off them.
 //
 // An entry carries the identity minted for it where the walk minted one. What
-// takes its identity later -- an interface port, once the object it carries is
-// known; a class's static property, once the class is interned; a named block,
+// takes its identity later -- a class's static property, once the class is
+// interned; a covergroup's block event, once the covergroup is; a named block,
 // once its body's scopes are -- carries the front end's symbol until then.
 struct ScopePublicationRecord {
   // A variable or net of the scope (LRM 6.5), or a static variable one of its
@@ -235,6 +235,7 @@ struct ScopePublicationRecord {
   // An interface port (LRM 25.3).
   struct InterfacePort {
     const slang::ast::InterfacePortSymbol* symbol = nullptr;
+    hir::InterfacePortId id;
   };
   // A variable a clocking block holds (LRM 14.3), published as a declaration
   // of the block: an input clockvar under its own name, and under a name no
@@ -632,6 +633,7 @@ struct ScopeDeclarations {
   base::Registry<hir::Generate, hir::GenerateId> generates;
   base::Registry<hir::InstanceMemberDecl, hir::InstanceMemberId>
       instance_members;
+  base::Registry<hir::InterfacePortDecl, hir::InterfacePortId> interface_ports;
   base::Registry<hir::ProceduralScopeDecl, hir::ProceduralScopeId>
       procedural_scopes;
   base::Registry<hir::ClockingBlockDecl, hir::ClockingBlockId> clocking_blocks;
@@ -875,8 +877,9 @@ class UnitLowerer {
   }
 
   // The value the value parameter `param` holds where a name reaching it is
-  // folded: one this unit declares, as the front end evaluated it, and
-  // another unit's, as that one published it.
+  // folded. One this unit or another instance declares is the constant the
+  // front end settled it to, and one a namespace or a class specialization
+  // declares is the value that unit published.
   [[nodiscard]] auto ParameterValueOf(
       const slang::ast::ParameterSymbol& param, diag::SourceSpan span) const
       -> diag::Result<hir::ConstantValue>;
@@ -1343,11 +1346,11 @@ class UnitLowerer {
       const slang::ast::ValueSymbol& var) const
       -> std::optional<StructuralDataObjectBinding>;
 
-  void MapInterfacePortBinding(
-      const slang::ast::InterfacePortSymbol& port, ScopeFrameId home_frame,
-      hir::InterfacePortId local);
-  [[nodiscard]] auto LookupInterfacePortBinding(const slang::ast::Symbol& port)
-      const -> std::optional<InterfacePortBinding>;
+  // The identity the declaration pass reserved for an interface port this unit
+  // declares, which the walk building the port defines.
+  [[nodiscard]] auto ReservedInterfacePort(
+      const slang::ast::InterfacePortSymbol& port) const
+      -> hir::InterfacePortId;
 
   void MapSubroutineBinding(
       const slang::ast::SubroutineSymbol& sym, ScopeFrameId owner_frame,
@@ -1755,11 +1758,13 @@ class UnitLowerer {
   [[nodiscard]] auto NameFilledDuringElaboration(
       const slang::ast::Symbol& named) const -> const slang::ast::ValueSymbol*;
 
-  // Whether a read of `param` reads a cell rather than a folded value: each
-  // object built from the scope declaring it holds a value of its own, and a
-  // name reaches it there as it reaches a variable. A parameter the
-  // specialization of its unit fixes folds instead, and so does one of this
-  // unit's that every object of it holds alike.
+  // Whether a read of `param` reads a cell rather than a folded value. It does
+  // where this unit declares `param` and each object built from the declaring
+  // scope holds a value of its own, since a name reaches it there as it
+  // reaches a variable. One the specialization of its unit fixes folds
+  // instead, and so does one of this unit's that every object of it holds
+  // alike, and one of another instance, which this body reads as the constant
+  // it settled to.
   [[nodiscard]] auto ReadsParameterFromCell(
       const slang::ast::ParameterSymbol& param) const -> bool;
 
@@ -1978,6 +1983,12 @@ class UnitLowerer {
   // declares none another unit reaches by name alone, so it publishes none
   // here.
   auto PublishNamespace() -> diag::Result<void>;
+
+  void MapInterfacePortBinding(
+      const slang::ast::InterfacePortSymbol& port, ScopeFrameId home_frame,
+      hir::InterfacePortId local);
+  [[nodiscard]] auto LookupInterfacePortBinding(const slang::ast::Symbol& port)
+      const -> std::optional<InterfacePortBinding>;
 
   // How this reader reaches the interface an enclosing scope's `port` carries
   // (LRM 25.3). The port is the whole of this unit's reach to it: what stands

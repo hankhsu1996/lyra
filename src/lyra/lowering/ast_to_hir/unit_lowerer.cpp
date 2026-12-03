@@ -465,9 +465,11 @@ void UnitLowerer::DeclareMemberIdentities(
       return;
     }
     // A parameter each object built from this scope is handed or works out is
-    // held by each of them, so a hierarchical name reaches it there as it
-    // reaches a variable (LRM 23.6). One the specialization fixes is a
-    // constant of the specialization, which a name reaching it reads as one.
+    // held by each of them, so a name this instance writes reaches it there as
+    // it reaches a variable (LRM 23.6). One the specialization fixes is a
+    // constant of the specialization, which a name reaching it reads as one. A
+    // name another instance writes reads either kind as the constant it
+    // settled to.
     case SymbolKind::Parameter: {
       const auto& param = member.as<slang::ast::ParameterSymbol>();
       if (!HeldByEachObject(param)) return;
@@ -479,14 +481,18 @@ void UnitLowerer::DeclareMemberIdentities(
               .symbol = &param, .id = id, .holder = published.class_path});
       return;
     }
-    // An interface port names an instance another unit builds and this one's
-    // parent binds (LRM 25.3); its identity comes with the record of that
-    // unit's object, which is reachable only once bodies lower.
-    case SymbolKind::InterfacePort:
+    // An interface port names the instances the parent binds to it (LRM 25.3),
+    // and any expression of the scope may name the port -- a static variable's
+    // initializer or a parameter's default too, which lower before the scope's
+    // members are built.
+    case SymbolKind::InterfacePort: {
+      const auto& port = member.as<slang::ast::InterfacePortSymbol>();
+      const hir::InterfacePortId id = decls.interface_ports.Declare();
+      MapInterfacePortBinding(port, frame, id);
       published.members.emplace_back(
-          ScopePublicationRecord::InterfacePort{
-              .symbol = &member.as<slang::ast::InterfacePortSymbol>()});
+          ScopePublicationRecord::InterfacePort{.symbol = &port, .id = id});
       return;
+    }
     // Nothing a body names before it lowers: a connection takes its identity
     // where the member walk builds it, a type is interned where it is declared
     // or used -- a class publishing what it keeps for itself where it is
@@ -1229,12 +1235,8 @@ auto UnitLowerer::TakePublication(const slang::ast::Scope& scope)
                 },
                 [](const ScopePublicationRecord::Instance& instance)
                     -> hir::PublishedDecl { return instance.id; },
-                [&](const ScopePublicationRecord::InterfacePort& port)
-                    -> hir::PublishedDecl {
-                  const auto binding = LookupInterfacePortBinding(*port.symbol);
-                  if (!binding.has_value()) unbound("an interface port");
-                  return binding->port;
-                },
+                [](const ScopePublicationRecord::InterfacePort& port)
+                    -> hir::PublishedDecl { return port.id; },
                 [](const ScopePublicationRecord::ClockingVariable& variable)
                     -> hir::PublishedDecl { return variable.id; }},
             member));
@@ -1352,6 +1354,17 @@ auto ScopePublicationRecord::CallableOf(const slang::ast::Symbol& holder) const
   if (it == callables.end()) return std::nullopt;
   return hir::PublishedCallableId{
       static_cast<std::uint32_t>(std::distance(callables.begin(), it))};
+}
+
+auto UnitLowerer::ReservedInterfacePort(
+    const slang::ast::InterfacePortSymbol& port) const -> hir::InterfacePortId {
+  const auto binding = LookupInterfacePortBinding(port);
+  if (!binding.has_value()) {
+    throw InternalError(
+        "UnitLowerer::ReservedInterfacePort: the declaration pass reserves an "
+        "identity for every interface port a scope declares");
+  }
+  return binding->port;
 }
 
 auto UnitLowerer::LookupInterfacePortBinding(const slang::ast::Symbol& port)

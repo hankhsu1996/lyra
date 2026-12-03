@@ -40,12 +40,6 @@ class ElaboratedInstances {
       const slang::ast::InstanceSymbol& inst) const
       -> std::span<const slang::ast::ParameterSymbol* const>;
 
-  // Where the value of `param`, declared anywhere in `inst`'s body, comes from
-  // for the objects built from the compiled scope declaring it.
-  [[nodiscard]] auto ValueSourceOf(
-      const slang::ast::InstanceSymbol& inst,
-      const slang::ast::ParameterSymbol& param) const -> ParameterValueSource;
-
   // What the body `inst` is read through reaches outside itself.
   [[nodiscard]] auto OutsideReachOf(
       const slang::ast::InstanceSymbol& inst) const -> const OutsideReach&;

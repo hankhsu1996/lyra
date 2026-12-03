@@ -709,7 +709,7 @@ struct StructuralScope {
   base::Arena<ContinuousAssign, ContinuousAssignId> continuous_assigns;
   base::Registry<Generate, GenerateId> generates;
   base::Registry<InstanceMemberDecl, InstanceMemberId> instance_members;
-  base::Arena<InterfacePortDecl, InterfacePortId> interface_ports;
+  base::Registry<InterfacePortDecl, InterfacePortId> interface_ports;
   base::Arena<PortConnection, PortConnectionId> port_connections;
   // The positions of nets this scope's constructs place in one resolution. A
   // plain list rather than an arena because nothing names one: no reference

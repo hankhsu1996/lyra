@@ -1,11 +1,9 @@
 # Specialization Model
 
-The compiler does not yet realize two of the rules below. A lowering on a cycle of units, each of
+The compiler does not yet realize one of the rules below. A lowering on a cycle of units, each of
 whose published structure names another on the cycle, is a unit of its own written by its instance's
-hierarchical path rather than by what it publishes (invariants 7 and 9). And a parameter that a
-design element declared inside the unit reads is compiled in as the value its elaboration settled
-rather than held by the object (invariant 4), so lowerings differing only in it are two bodies. Both
-lose a share and never an answer, and the rules bind regardless.
+hierarchical path rather than by what it publishes (invariants 7 and 9). It loses a share and never
+an answer, and the rule binds regardless.
 
 ## Purpose
 
@@ -116,7 +114,8 @@ interface, and the connection is where the argument is deduced rather than writt
 instances bound to different interfaces reach different types at different member positions, so they
 are two units -- exactly as two bindings of a parameter the declarations use would be. The argument
 is the interface's own unit, never its parameter bindings, so a module bound to an interface
-inherits whatever sharing that interface's units already have.
+inherits whatever sharing that interface's units already have, except that a body reading one of the
+interface's parameters follows the value it settled to (invariant 4).
 
 Read as templates, with the argument deduced rather than written:
 
@@ -181,19 +180,24 @@ a comparison of what they came out as, never a prediction from what the design f
 **An instance is its body and its environment, and a lowering reads it through nothing else.** The
 environment is everything the body's text reaches outside itself: where each name it writes lands
 once it leaves the instance, where it reaches each class another instance declares, the constant a
-parameter of another instance it reads settled to, what the parent bound to each interface port, and
-which of its own parameters it is handed. It is worked out once per instance, and a fact the
-lowering asks for and does not find there is this compiler's defect rather than a reason to ask the
-frontend again. A build optimized above the lowest level hands the body phase one fact more, which
-of those parameters every lowering of the unit holds alike (invariant 4). Of the body itself, the
-lowering reads only what the text states: the expressions as written, where the standard requires a
-constant as much as anywhere else, the type a declaration states, and a type the frontend read as a
-fact (invariant 12). What has no range of its own -- an operator, a conversion, a concatenation, an
-unbased unsized literal (LRM 11.6.1, 5.7.1) -- is typed by its width, signedness and element count,
-and what a node reads and writes is the longest static prefix the source wrote (LRM 9.2.2.2.1,
-11.5.3). The frontend also folds answers it was not asked for -- a select's result range, a dead
-branch, a flow analysis's bit runs -- which differ between instances whose code is the same, so
-reading them would make equal code compare unequal.
+parameter of another instance it reads settled to (invariant 4), what the parent bound to each
+interface port, and which of its own parameters it is handed. It is worked out once per instance,
+and a fact the lowering asks for and does not find there is this compiler's defect rather than a
+reason to ask the frontend again. A build optimized above the lowest level hands the body phase one
+fact more, which of those parameters every lowering of the unit holds alike (invariant 4). Of the
+body itself, the lowering reads only what the text states: the expressions as written, where the
+standard requires a constant as much as anywhere else, the type a declaration states, and a type the
+frontend read as a fact (invariant 12). Each expression is the text of the body that wrote it,
+wherever the frontend keeps it. The values an instantiation assigns are the holding body's though
+they sit on the child's parameters, a parameter's default is the declaring body's whatever an
+instantiation assigned (LRM 6.20.1, 23.10), and a generate construct's condition, case items and
+loop are the construct's, written once whichever blocks they selected (LRM 27.4, 27.5). What has no
+range of its own -- an operator, a conversion, a concatenation, an unbased unsized literal (LRM
+11.6.1, 5.7.1) -- is typed by its width, signedness and element count, and what a node reads and
+writes is the longest static prefix the source wrote (LRM 9.2.2.2.1, 11.5.3). The frontend also
+folds answers it was not asked for -- a select's result range, a dead branch, a flow analysis's bit
+runs -- which differ between instances whose code is the same, so reading them would make equal code
+compare unequal.
 
 ## Owns
 
@@ -231,24 +235,31 @@ reading them would make equal code compare unequal.
    arguments change the unit is what comparing what lowerings publish finds, and which change the
    code is what comparing their code finds. Neither is a precondition for lowering a program
    correctly.
-4. **A parameter the code reads as a value is a field of the object; one it never reads holds
-   nothing at run time.** Where a value decides the class -- a width a type holds, a type -- the
-   front end has settled it in each elaboration, and what is left of a parameter is a read the
-   object answers from what it was built with (invariant 12). So a value that only steers what the
-   code computes -- an initial value, a count, a flag, which generate blocks a construction builds
-   -- forks neither the unit nor the code. A parameter an instance is handed is a declaration of its
-   unit: the construction hands, in the order the unit declares them, whether the instantiation
-   assigned it and the value it assigned, and where it assigned none the unit evaluates the default
-   its declaration states in its own scope (LRM 23.10.2.2, 6.20.1). A local parameter written from
-   such a value is worked out when the object is built, and a function it calls runs as the constant
-   function call it is (LRM 13.4.3), acting on nothing but its value ([`mir.md`](mir.md)). A build
-   optimized above the lowest level also reads, as its value, a parameter every copy of whose
-   declaration holds one value across the unit's lowerings and the blocks of each, as an optimizer
-   propagates an argument every caller passes alike: each lowering compiles its own value, so the
-   unit's lowerings come out as many bodies as before, and the parameter is still declared and
-   handed, so what the unit publishes does not move. The price is that a body then depends on what
-   every instance of its unit is handed, which the lowest level does not pay
-   ([`compiling_a_design.md`](compiling_a_design.md)).
+4. **A parameter the unit declares and its code reads as a value is a field of the object; one it
+   never reads holds nothing at run time.** Where a value decides the class -- a width a type holds,
+   a type -- the front end has settled it in each elaboration, and what is left of a parameter is a
+   read the object answers from what it was built with (invariant 12). So a value that only steers
+   what the code computes -- an initial value, a count, a flag, which generate blocks a construction
+   builds -- forks neither the unit nor the code. A parameter an instance is handed is a declaration
+   of its unit: the construction hands, in the order the unit declares them, whether the
+   instantiation assigned it and the value it assigned, and where it assigned none the unit
+   evaluates the default its declaration states in its own scope (LRM 23.10.2.2, 6.20.1). A local
+   parameter written from such a value is worked out when the object is built, and a function it
+   calls runs as the constant function call it is (LRM 13.4.3), acting on nothing but its value
+   ([`mir.md`](mir.md)). A build optimized above the lowest level also reads, as its value, a
+   parameter every copy of whose declaration holds one value across the unit's lowerings and the
+   blocks of each, as an optimizer propagates an argument every caller passes alike: each lowering
+   compiles its own value, so the unit's lowerings come out as many bodies as before, and the
+   parameter is still declared and handed, so what the unit publishes does not move. The price is
+   that a body then depends on what every instance of its unit is handed, which the lowest level
+   does not pay ([`compiling_a_design.md`](compiling_a_design.md)). A parameter of another instance
+   -- through an interface port, by a hierarchical name, or of the unit enclosing a design element
+   declared inside it (LRM 23.4) -- is no field of this object. A body reads it as the constant
+   elaboration settled it to, wherever it reads it, as a C++ template reads a template argument of
+   another class, so lowerings reaching instances that settled it differently are two bodies, as
+   `M<Bus<3>>` and `M<Bus<5>>` are. Its value is that instance's, computed by that instance's
+   construction, which this object's construction may run before, and whether that instance's
+   objects hold it is its own lowering's choice and never reaches the reader.
 5. **A lowering is one elaborated body the frontend did not share, lowered once for the instance it
    was elaborated for under that instance's environment.** Nothing is worked out before lowering to
    say that two instances may share one lowering: which bodies exist is the frontend's answer, and
@@ -330,8 +341,9 @@ reading them would make equal code compare unequal.
     [`lir.md`](lir.md) answers for it -- never from how important the value sounds. The rule reaches
     what a body states and not the declaration surface: a unit's header and a type declaration are
     elaborated once per parameterization, which is already an artifact of its own, so reading their
-    settled value costs no second one. Evaluating an expression the source wrote is an optimization,
-    which belongs after the shape is fixed.
+    settled value costs no second one. Nor does it reach a name of another instance's parameter,
+    which invariant 4 settles. Evaluating an expression the source wrote is an optimization, which
+    belongs after the shape is fixed.
 
 ## Boundary to Adjacent Layers
 
@@ -368,8 +380,9 @@ something other than computing the same function (its invariant 5)?
   each miss is a wrong program rather than a lost share.
 - Compiling, for one lowering, a body elaborated for an instance outside it. It fails invariant 8:
   that body states different types at the same positions.
-- A lowering reading an answer the frontend folded in what a body states. It fails invariants 6 and
-  12: equal code would compare unequal between instances that fold differently.
+- A lowering reading an answer the frontend folded in what a body states, other than the value of
+  another instance's parameter (invariant 4). It fails invariants 6 and 12: equal code would compare
+  unequal between instances that fold differently.
 - Reading a settled value wherever the standard requires a constant, citing the clause. It fails
   [`north_star.md`](north_star.md) invariant 2: a position the standard fixes can still differ
   between elaborations, and the clause says the value is known, not where it belongs.

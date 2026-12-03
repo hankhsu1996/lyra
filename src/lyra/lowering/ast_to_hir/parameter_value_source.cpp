@@ -20,11 +20,9 @@
 #include <utility>
 #include <vector>
 
-#include <slang/ast/ASTVisitor.h>
 #include <slang/ast/Expression.h>
 #include <slang/ast/Scope.h>
 #include <slang/ast/expressions/MiscExpressions.h>
-#include <slang/ast/symbols/BlockSymbols.h>
 #include <slang/ast/symbols/CompilationUnitSymbols.h>
 #include <slang/ast/symbols/InstanceSymbols.h>
 #include <slang/ast/symbols/ParameterSymbols.h>
@@ -34,7 +32,7 @@
 #include "lyra/lowering/ast_to_hir/canonical_body.hpp"
 #include "lyra/lowering/ast_to_hir/constant_value.hpp"
 #include "lyra/lowering/ast_to_hir/hierarchy_override.hpp"
-#include "lyra/lowering/ast_to_hir/library_cell.hpp"
+#include "lyra/lowering/ast_to_hir/pattern_visitor.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 
 namespace lyra::lowering::ast_to_hir {
@@ -74,34 +72,27 @@ auto DeclaredInAClass(const slang::ast::ParameterSymbol& param) -> bool {
 }
 
 // The parameters of `own` the body's text reads as values: every name of one
-// an expression of the body holds, and every one a generate construct's
-// scheme reads, since the construction runs the scheme as written (LRM 27.4,
+// an expression of the body holds, in every block a generate construct may
+// build, since each object chooses its blocks from what it is handed (LRM 27.4,
 // 27.5). A parameter's own initializer is read only where that parameter is,
-// so it is left to the walk along initializers. A design element declared
-// inside this one reads this body's parameters by name and is handed none of
-// them (LRM 23.4, 23.9), so what it reads is collected apart.
-struct ReadsOfParameters
-    : slang::ast::ASTVisitor<
-          ReadsOfParameters, slang::ast::VisitFlags::AllGood> {
+// so it is left to the walk along initializers.
+struct ReadsOfParameters : PatternVisitor<ReadsOfParameters> {
   explicit ReadsOfParameters(const ParameterSet& own) : own(&own) {
   }
 
   const ParameterSet* own;
   ParameterSet read;
-  ParameterSet read_in_a_nested_element;
-  bool in_a_nested_element = false;
   bool in_an_initializer = false;
 
   void Note(const slang::ast::ValueExpressionBase& e) {
     const auto* param = e.symbol.as_if<slang::ast::ParameterSymbol>();
-    if (param == nullptr || !own->contains(param)) return;
-    if (in_an_initializer && !in_a_nested_element) return;
-    if (in_a_nested_element) {
-      read_in_a_nested_element.insert(param);
+    if (param == nullptr || !own->contains(param) || in_an_initializer) {
       return;
     }
     read.insert(param);
   }
+
+  using PatternVisitor::handle;
 
   void handle(const slang::ast::NamedValueExpression& e) {
     Note(e);
@@ -118,67 +109,19 @@ struct ReadsOfParameters
   void handle(const slang::ast::ParameterSymbol& param) {
     const bool outer = in_an_initializer;
     in_an_initializer = !DeclaredInAClass(param);
-    visitDefault(param);
+    PatternVisitor::handle(param);
     in_an_initializer = outer;
-  }
-
-  void handle(const slang::ast::GenerateBlockArraySymbol& loop) {
-    for (const slang::ast::Expression* scheme :
-         {loop.initialExpression, loop.stopExpression, loop.iterExpression}) {
-      if (scheme != nullptr) scheme->visit(*this);
-    }
-    visitDefault(loop);
-  }
-
-  void handle(const slang::ast::GenerateBlockSymbol& block) {
-    for (const slang::ast::GenerateSelection& selection : block.selectionPath) {
-      if (selection.condition != nullptr) selection.condition->visit(*this);
-      for (const slang::ast::Expression* item : selection.caseItems) {
-        item->visit(*this);
-      }
-    }
-    visitDefault(block);
-  }
-
-  // What the instantiation writes for a child is this body's expression, the
-  // values it assigns the child's parameters included (LRM 23.10.2). The
-  // child's body is the child's own, unless its definition is declared inside
-  // this one, whose names it then reads.
-  void handle(const slang::ast::InstanceSymbol& child) {
-    child.visitExprs(*this);
-    for (const slang::ast::ParameterSymbolBase* base :
-         child.body.getParameters()) {
-      const auto* param = base->symbol.as_if<slang::ast::ParameterSymbol>();
-      if (param == nullptr) continue;
-      if (const slang::ast::Expression* written =
-              ValueWrittenAtInstantiation(child, *param)) {
-        written->visit(*this);
-      }
-    }
-    if (!DeclaredInside(child.getDefinition())) return;
-    const bool outer = in_a_nested_element;
-    in_a_nested_element = true;
-    child.body.visit(*this);
-    in_a_nested_element = outer;
-  }
-
-  // Whether `definition` is declared inside a design element (LRM 23.4).
-  static auto DeclaredInside(const slang::ast::DefinitionSymbol& definition)
-      -> bool {
-    if (IsLibraryCell(definition)) return false;
-    const slang::ast::Scope* declaring = definition.getParentScope();
-    return declaring != nullptr &&
-           declaring->asSymbol().kind == slang::ast::SymbolKind::InstanceBody;
   }
 };
 
-// The parameters of `own` the initializer of `param` names.
+// The parameters of `own` named by the value `param`'s declaration writes.
 auto InitializerReads(
     const slang::ast::ParameterSymbol& param, const ParameterSet& own)
     -> ParameterSet {
   ReadsOfParameters reads(own);
-  if (const slang::ast::Expression* initializer = param.getInitializer()) {
-    initializer->visit(reads);
+  if (const slang::ast::Expression* declared =
+          ValueWrittenAtDeclaration(param)) {
+    declared->visit(reads);
   }
   return std::move(reads.read);
 }
@@ -196,16 +139,6 @@ auto DeclaredByAGenerateBlock(const slang::ast::ParameterSymbol& param)
 auto CanBeSupplied(const slang::ast::ParameterSymbol& param) -> bool {
   return !param.isLocalParam() && !DeclaredByAGenerateBlock(param) &&
          !DeclaredInAClass(param);
-}
-
-// Whether `param` must hold the value this elaboration settled, whatever the
-// code reads: a class's own, and one a design element declared inside this one
-// reads, since that one is handed none.
-auto HeldAsSettled(
-    const slang::ast::ParameterSymbol& param, const ReadsOfParameters& reads)
-    -> bool {
-  return DeclaredInAClass(param) ||
-         reads.read_in_a_nested_element.contains(&param);
 }
 
 // Whether `inst` is a top with a value parameter given a value elsewhere, which
@@ -287,7 +220,7 @@ auto ParametersOf(const slang::ast::InstanceSymbol& inst)
   const auto supplied_here = [&](const slang::ast::ParameterSymbol& param) {
     return param.isFromGenvar() ||
            (CanBeSupplied(param) && !IsBuiltByTheRoot(inst) &&
-            needed.contains(&param) && !HeldAsSettled(param, reads));
+            needed.contains(&param));
   };
   for (const slang::ast::ParameterSymbolBase* base : declared) {
     const auto* param = base->symbol.as_if<slang::ast::ParameterSymbol>();
@@ -307,7 +240,7 @@ auto ParametersOf(const slang::ast::InstanceSymbol& inst)
   for (const slang::ast::ParameterSymbol* param : own) {
     if (supplied_here(*param)) spreading.push_back(param);
     if (CanBeSupplied(*param) || given_a_value(*param) ||
-        HeldAsSettled(*param, reads)) {
+        DeclaredInAClass(*param)) {
       continue;
     }
     for (const slang::ast::ParameterSymbol* read :

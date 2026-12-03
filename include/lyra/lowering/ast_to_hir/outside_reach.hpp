@@ -17,8 +17,6 @@
 #include "lyra/lowering/ast_to_hir/climb.hpp"
 
 namespace slang::ast {
-class GenerateBlockSymbol;
-class InstanceBodySymbol;
 class InstanceSymbol;
 class ParameterSymbol;
 class Scope;

@@ -1,6 +1,7 @@
 # An elaboration-time value is an input, not a constant
 
-Status: Accepted, 2026-09-18.
+Status: Accepted, 2026-09-18. Narrowed by
+[a-parameter-of-another-instance-is-read-as-its-constant](a-parameter-of-another-instance-is-read-as-its-constant.md).
 
 ## Requirement
 
