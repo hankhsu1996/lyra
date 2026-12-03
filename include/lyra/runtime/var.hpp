@@ -276,31 +276,6 @@ class Var;
 template <class HeldAs>
 class Cell;
 
-// What only a variable something samples or takes over keeps. Almost no
-// variable is either, so this exists only once one is, behind the variable. A
-// write asks it whether a procedural continuous assignment overrides the write
-// (LRM 10.6), and one through a reference to part of the variable, which knows
-// the part's type and not the variable's, has it take the write where it
-// lands.
-class RareWriteState {
- public:
-  RareWriteState();
-  RareWriteState(const RareWriteState&) = delete;
-  auto operator=(const RareWriteState&) -> RareWriteState& = delete;
-  RareWriteState(RareWriteState&&) = delete;
-  auto operator=(RareWriteState&&) -> RareWriteState& = delete;
-  virtual ~RareWriteState();
-
-  [[nodiscard]] virtual auto OverridesWrites() const -> bool = 0;
-
-  // A write of part of the variable while a procedural continuous assignment
-  // overrides its writes: `write` lands it in the part where it lies, and the
-  // variable then shows each takeover over what it holds again, telling
-  // whoever waits on it what moved. A takeover may hold some of a part and not
-  // the rest (LRM 10.6.2), so the write shows wherever none holds.
-  virtual void WritePart(OwnedCall write) = 0;
-};
-
 // What every variable is whatever it holds: the waits enrolled on it, and
 // whether a procedural continuous assignment holds any of it. A write that
 // knows the variable only as this -- one through a reference to a part of it,
@@ -314,10 +289,12 @@ class VariableCell : public Observable {
   auto operator=(VariableCell&&) -> VariableCell& = delete;
 
   // Written here rather than in the library's own source because every write
-  // asks them, and for a variable nothing samples or takes over each is a null
-  // test.
+  // through a reference asks them, as a write of the cell itself does where it
+  // has anything else to consult, and for a variable nothing samples or takes
+  // over each is a null test.
   [[nodiscard]] auto OverridesWrites() const -> bool {
-    return rare_ != nullptr && rare_->OverridesWrites();
+    const RareWriteState* const rare = Rare();
+    return rare != nullptr && rare->OverridesWrites();
   }
   // A write of part of the variable, asked only where one overrides it.
   void WritePart(OwnedCall write);
@@ -335,16 +312,6 @@ class VariableCell : public Observable {
  protected:
   VariableCell();
   ~VariableCell();
-
-  // Every store asks whether one is installed, so it is read where the store
-  // is written.
-  [[nodiscard]] auto Rare() const -> RareWriteState* {
-    return rare_.get();
-  }
-  void InstallRare(std::unique_ptr<RareWriteState> rare);
-
- private:
-  std::unique_ptr<RareWriteState> rare_;
 };
 
 // What a sampled or taken-over variable keeps, over how the variable holds its
@@ -492,8 +459,9 @@ class Cell : public VariableCell {
   auto operator=(Cell&&) -> Cell& = delete;
 
   // Commits a whole-variable write and, on a real change (LRM 4.3 update
-  // event), wakes whoever waits through the engine. The engine is the ambient
-  // one: it has the standing of a stack pointer, so a store does not carry it.
+  // event), wakes whoever waits. Whatever that asks of the engine is asked of
+  // the ambient one: it has the standing of a stack pointer, so a store does
+  // not carry it.
   //
   // A procedural continuous assignment overrides the procedural writes a cell
   // takes on its own at the positions it holds (LRM 10.6), so while one is in
@@ -502,13 +470,10 @@ class Cell : public VariableCell {
 
   // The same write of what another cell of this storage holds.
   void SetFrom(const Cell& other) {
-    if (OverridesWrites()) {
-      ApplyOverriddenWrite(other.storage_.AsOwned());
-      return;
-    }
-    StoreBy(
+    WriteBy(
         [&] { return storage_.IsBitIdentical(other.storage_); },
-        [&] { storage_.Assign(other.storage_); });
+        [&] { storage_.Assign(other.storage_); },
+        [&] { ApplyOverriddenWrite(other.storage_.AsOwned()); });
   }
 
   // The same write of a value handed as its bytes, laid out as what the cell
@@ -519,13 +484,10 @@ class Cell : public VariableCell {
       owned.AssignBytes(bytes);
     }
   {
-    if (OverridesWrites()) {
-      ApplyOverriddenWriteBytes(bytes);
-      return;
-    }
-    StoreBy(
+    WriteBy(
         [&] { return storage_.IsBitIdenticalTo(bytes); },
-        [&] { storage_.AssignBytes(bytes); });
+        [&] { storage_.AssignBytes(bytes); },
+        [&] { ApplyOverriddenWriteBytes(bytes); });
   }
 
   // A whole value a procedural continuous assignment overrode, having
@@ -534,8 +496,7 @@ class Cell : public VariableCell {
   // position no takeover shows at, which is the whole of a write where nothing
   // drives the cell continuously. A write of part of the cell arrives here as
   // the whole value it left. Kept out of line, so that a write nothing
-  // overrides, which only asks whether something does, stays small enough to
-  // be folded into whatever writes.
+  // overrides stays small enough to be folded into whatever writes.
   [[gnu::noinline]] void ApplyOverriddenWrite(const Owned& written);
 
   // The same of a value handed as its bytes.
@@ -650,38 +611,56 @@ class Cell : public VariableCell {
   // writes the storage it keeps that for.
   friend class CellRareState<HeldAs>;
 
-  // The one path a whole value reaches the cell's storage by, whoever sent it.
-  // The value arriving is compared with the one it would replace before
-  // anything is written, so telling whoever waits keeps no copy of the old
-  // value, except the old words a packed value's waits are passed over by and
-  // the old value where a wait watches a part inside it.
+  // What the takeovers over the cell show, which reaches its storage whatever
+  // overrides a write. Only a cell taken over shows one, and such a cell
+  // keeps its takeovers where every write consults them.
   void Store(const Owned& new_val) {
-    StoreBy(
+    StoreExtended(
         [&] { return storage_.IsBitIdentical(new_val); },
         [&] { storage_.Assign(new_val); });
   }
 
-  // That path over however the arriving value is held: `already_held` answers
-  // whether the cell holds the same bits, and `overwrite` replaces what it
-  // holds.
+  // A write arriving from outside the cell, over however the value is held:
+  // `already_held` answers whether the cell holds the same bits, `overwrite`
+  // replaces what it holds, and `overridden` lands the write aside where a
+  // procedural continuous assignment overrides it (LRM 10.6). Whether one
+  // does is asked only of a cell that consults anything beyond the reactions
+  // its writes wake, so the write nearly every cell takes pays one null test
+  // before its compare, and is small enough to be made where it is written.
+  template <class AlreadyHeld, class Overwrite, class Overridden>
+  void WriteBy(
+      AlreadyHeld already_held, Overwrite overwrite, Overridden overridden) {
+    if (this->Extended()) [[unlikely]] {
+      WriteExtended(already_held, overwrite, overridden);
+      return;
+    }
+    this->StoreReachedAlone(already_held, overwrite);
+  }
+  template <class AlreadyHeld, class Overwrite, class Overridden>
+  [[gnu::noinline]] void WriteExtended(
+      AlreadyHeld already_held, Overwrite overwrite, Overridden overridden) {
+    if (OverridesWrites()) {
+      overridden();
+      return;
+    }
+    StoreExtended(already_held, overwrite);
+  }
+
+  // The store of a write that consults more than the reactions it wakes with
+  // nothing asked: waits told what it did, what a per-interval observer keeps,
+  // or what the cell keeps once it is sampled or taken over. The value arriving
+  // is compared with the one it would replace before anything is written, so
+  // telling whoever waits keeps no copy of the old value, except the old words
+  // a packed value's waits are passed over by and the old value where a wait
+  // watches a part inside it. Never folded into the stores that consult
+  // nothing, which stay the size of the write and its compare.
   template <class AlreadyHeld, class Overwrite>
-  void StoreBy(AlreadyHeld already_held, Overwrite overwrite) {
+  [[gnu::noinline]] void StoreExtended(
+      AlreadyHeld already_held, Overwrite overwrite) {
     if (!this->HasEnrolled()) {
       overwrite();
       return;
     }
-    StoreTold(already_held, overwrite);
-  }
-
-  // The same where a wait is enrolled, which is told what the write did --
-  // only that the value changed, where every wait reads the whole of it and
-  // none is told per interval, which is nearly every variable waited on. Never
-  // folded into the store nothing waits on, which every write of a variable
-  // makes, so that one stays the size of the write itself and is folded into
-  // whatever writes, as a cold path is kept out of a hot one.
-  template <class AlreadyHeld, class Overwrite>
-  [[gnu::noinline]] void StoreTold(
-      AlreadyHeld already_held, Overwrite overwrite) {
     if (already_held()) {
       return;
     }
@@ -1623,13 +1602,10 @@ TailCell<HeldAs>::~TailCell() = default;
 
 template <class HeldAs>
 void Cell<HeldAs>::Set(const Owned& new_val) {
-  // A cell nobody has ever taken over holds no record at all, so the ordinary
-  // write pays one null test.
-  if (OverridesWrites()) {
-    ApplyOverriddenWrite(new_val);
-    return;
-  }
-  Store(new_val);
+  WriteBy(
+      [&] { return storage_.IsBitIdentical(new_val); },
+      [&] { storage_.Assign(new_val); },
+      [&] { ApplyOverriddenWrite(new_val); });
 }
 
 template <class HeldAs>

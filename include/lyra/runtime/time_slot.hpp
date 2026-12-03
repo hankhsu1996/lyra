@@ -57,6 +57,14 @@ class RegionQueue {
     timers_.PushBack(place);
     Occupy();
   }
+  // What places executions here one after another, each in no queue, as long
+  // as it stands. The region is marked as it is handed out, which holds until
+  // the executions are placed because only the engine forgets a mark.
+  [[nodiscard]] auto PlaceInOrder() noexcept
+      -> IntrusiveList<QueuePlace>::BackInserter {
+    Occupy();
+    return IntrusiveList<QueuePlace>::BackInserter(executions_);
+  }
   // Places every execution, or every timer, `others` holds here, in order,
   // leaving `others` empty.
   void PlaceAll(IntrusiveList<QueuePlace>& others) noexcept {
@@ -77,12 +85,15 @@ class RegionQueue {
     return effects_;
   }
 
-  // Takes what the region holds as it runs: the oldest execution, or none; and
-  // every timer and every deferred effect, onto the back of `into`, so those
-  // placed while they run are the next pass's.
-  auto PopExecution() noexcept -> QueuePlace* {
-    return executions_.PopFront();
+  // The executions placed here, in the order they were placed: what a pass of
+  // a region run until it is empty runs from, and what a pass of any other
+  // takes whole as it begins.
+  auto Executions() noexcept -> IntrusiveList<QueuePlace>& {
+    return executions_;
   }
+  // Takes every timer and every deferred effect the region holds as it runs,
+  // onto the back of `into`, so those placed while they run are the next
+  // pass's.
   void TakeTimers(IntrusiveList<TimerPlace>& into) noexcept {
     into.Append(timers_);
   }
@@ -109,6 +120,32 @@ class RegionQueue {
   DeferredEffects effects_;
   std::uint32_t* occupied_;
   std::uint32_t bit_;
+};
+
+// What the region pass running now holds of its slot, held apart from the
+// region it came out of, which meanwhile collects what the pass places there
+// and does not run itself. It is still the slot's (LRM 4.5), so whoever asks
+// what the slot holds while a pass runs asks this too, and asks it whole.
+struct PassHoldings {
+  explicit PassHoldings(EffectStorage& storage)
+      : effects(storage), at_end(storage) {
+  }
+
+  [[nodiscard]] auto Empty() const noexcept -> bool {
+    return executions.Empty() && held_for_next_pass.Empty() && timers.Empty() &&
+           effects.Empty() && at_end.Empty();
+  }
+
+  // The region's executions, where LRM 4.5 moves its events as a whole.
+  IntrusiveList<QueuePlace> executions;
+  // What a checked pass of a region run until it is empty met again after it
+  // had run, which the region's next pass runs.
+  IntrusiveList<QueuePlace> held_for_next_pass;
+  // The region's timers and deferred effects, taken as the pass begins.
+  IntrusiveList<TimerPlace> timers;
+  DeferredEffects effects;
+  // What runs once the pass has run all it held.
+  DeferredEffects at_end;
 };
 
 // One time slot: what each of its regions has pending. The regions are indexed

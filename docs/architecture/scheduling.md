@@ -255,6 +255,17 @@ part, the written path stops sooner than a watched one: every member of a union 
 path is therefore a prefix of every watched path it can change, and the walk reaches every wait the
 write can affect.
 
+Nearly every wait is a reaction that any change of the whole variable wakes into a queue with
+nothing asked, so where those are every wait a place has, all woken into one queue, the place keeps
+them in a list of their own and nothing more. A write then asks one pointer whether it has anything
+else to consult -- other waits, the originals a per-interval observer is told from, a takeover or a
+sampled value -- and otherwise compares and overwrites where the value is and walks that list,
+placing each blocked reaction and asking nothing, as an async runtime's change notification compares
+and writes in place and notifies with no value. The walk links the reactions it wakes onto the back
+of that queue one after another and closes the queue once, at its end. The tree and the rest are
+made the first time one is needed, and once any other wait enrols, the reactions join it at the root
+ahead of it, so every wait is told in the order it was enrolled.
+
 What the write compares, and where it can say only that a part may have changed, is
 [`storage.md`](storage.md) invariant 13; a write of bits of a packed value tells each wait which of
 its bits moved. An observer that answers for a value compares for itself, while an implicit
@@ -541,13 +552,30 @@ Running a region produces work that lands back in the slot -- an NBA commit wake
 Active, a resumed process submits an NBA -- so the step repeats until nothing between those bounds
 is left.
 
-A pass runs its region until it is empty, as LRM 4.5's `execute_region` does: an execution placed in
-it while the pass runs runs in the pass, behind what the pass began with, so a chain of continuous
-assignments each waking the next settles in one pass however long it is. An execution placed there
-again after it ran in the pass waits for the next pass, in the order it was placed, and deferred
-effects and timers placed meanwhile are the next pass's too. So only processes that wake each other
-again, or themselves, move a slot from one pass to the next, and the bound on a slot's passes is
-what stops a design whose time never advances.
+LRM 4.5 runs two kinds of region. Six of them -- Preponed, Pre-Active, Active, Reactive,
+Pre-Postponed and Postponed -- it hands to `execute_region`, which runs each where it stands until
+it is empty: an execution placed in one while it runs runs in the same pass, behind what the pass
+began with, so a chain of continuous assignments each waking the next settles in one pass however
+long it is. Every other region is moved into Active or Reactive as a whole, and what is placed in it
+while that batch runs waits for the next move. A pass of such a region therefore runs the executions
+it held as it began, as every pass takes its region's timers and deferred effects as it begins; that
+is what puts a process resumed by a second `#0` behind the Active work its first one woke (LRM
+4.4.2.3), and what makes a pass of Re-NBA one iteration of the loop through it, the iteration whose
+drives LRM 14.16.2 settles as one.
+
+Beyond whether its evaluation is a call of a reaction's pass alone, and whether that call left
+anything to let go of, nothing is asked of an execution as the engine runs it. A slot counts the
+executions it runs, and from the execution that passes a bound far beyond what a settling slot
+reaches -- or from the next one once the run has been asked to end, or from the first of a pass
+among the slot's last before the bound on its passes -- each execution it runs is checked until time
+moves on. A checked execution meets the run's state, so none resumes once the run has stopped; a
+region run until empty leaves one it ran already in the pass for the next, still the slot's to
+whoever asks what it holds, so processes that keep waking each other, or themselves, move such a
+slot from pass to pass as a chain through the moved regions does; and the bound on a slot's passes
+is what stops a design whose time never advances, its last passes noting which procedures they ran.
+A corner of the run is noticed by that one count, which the corner sets where it arises, rather than
+by a test of every execution, as SystemC's kernel stops at once by emptying its runnable queue
+rather than by asking each process it pops.
 
 ```mermaid
 flowchart TB
@@ -563,9 +591,11 @@ flowchart TB
 
 That one step is LRM 4.5's loop. The reference algorithm writes it as two inner loops, one per
 region set, each moving the earliest nonempty region of its own set into that set's first region and
-running it again until the set is empty; running the region where it stands reaches the same order.
-So work the reactive set schedules into the active set waits until the reactive set has drained,
-which is when LRM 24.3.2 has a design process woken by a program run.
+running it again until the set is empty; running the batch a moved region held where it stands
+reaches the same order, since what the batch places in its own set's first region runs next, where
+it would have run behind the batch, and what it places anywhere else waits as it would have. So work
+the reactive set schedules into the active set waits until the reactive set has drained, which is
+when LRM 24.3.2 has a design process woken by a program run.
 
 Two consequences carry the weight. A process woken by a blocking write runs while the active set
 drains, before the NBA region commits the nonblocking writes issued beside it -- deferring it past
@@ -737,13 +767,14 @@ so neither ending reaches them.
 
 A program built with `--runtime-statistics` counts each kind of scheduling work as it does it: time
 slots; for each region, its passes, the executions it ran -- activations resumed and reactions
-evaluated -- those run again in the same execution of the region (its passes since a pass of another
-region last ran, LRM 4.5's `execute_region`), the deferred effects it ran and the timers it fired;
-the executions run at an occurrence; and the changes told, the memberships they reached, those a
-change passed over as unaffected, and the executions woken. Run with `+lyra+stats=<file>`, it writes
-them as it ends, as a JSON object whose `work` maps each kind to its count, the shape of the
-compiler's own `--stats-file`, and `tools/trace/report.py` reads and compares either. A file it
-cannot write fails the run as the tool's failure.
+evaluated -- those run again in the same execution of a region (LRM 4.5's `execute_region`: one
+begins with a pass of a region other than the one last executed, or with a move of another region's
+events into it, and the region's own passes after that continue it), the deferred effects it ran and
+the timers it fired; the executions run at an occurrence; and the changes told, the memberships they
+reached, those a change passed over as unaffected, and the executions woken. Run with
+`+lyra+stats=<file>`, it writes them as it ends, as a JSON object whose `work` maps each kind to its
+count, the shape of the compiler's own `--stats-file`, and `tools/trace/report.py` reads and
+compares either. A file it cannot write fails the run as the tool's failure.
 
 Only a program built to count carries any counting, because a count is work on every event
 ([building_a_program.md](building_a_program.md)). The counts are kept by region, never by the

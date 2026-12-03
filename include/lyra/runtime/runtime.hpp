@@ -333,12 +333,26 @@ class Runtime final : public RuntimeEffects {
     return std::holds_alternative<Running>(state_);
   }
 
+  // Counts a request that the run end, and has every execution after it in the
+  // slot checked, so none resumes once the run no longer goes on.
+  void NoteEndRequest() noexcept {
+    ++end_requests_;
+    executions_before_checking_ = 1;
+  }
+
+  // How many executions a slot runs before the engine checks each one it runs
+  // for the rest of the slot. Nearly every slot settles well inside it, and
+  // its executions are then run with nothing asked of them; a slot past it
+  // pays for checking each, which is how a corner of the run is noticed by one
+  // count rather than a test of each execution.
+  static constexpr std::uint64_t kExecutionsBeforeChecking = 1U << 20U;
   // How many times one slot may re-enter its regions before the design is
-  // declared unable to settle. A pass runs its region until nothing is left in
-  // it but what already ran in the pass, so only processes that wake each other
-  // again, or themselves, move a slot from one pass to the next. A design that
-  // keeps doing that at the current time never advances, so this bound is what
-  // turns a run that would not end into one that reports why.
+  // declared unable to settle. Once the slot is checked, a pass of a region
+  // run until it is empty leaves one it ran already for the next pass, so
+  // processes that keep waking each other, or themselves, move the slot from
+  // pass to pass as a chain through the moved regions does. A design that
+  // keeps doing either at the current time never advances, so this bound is
+  // what turns a run that would not end into one that reports why.
   static constexpr std::size_t kMaxRegionPassesPerSlot = 10000;
   // How many of a slot's last passes before that bound say which procedures
   // they ran, each as it runs. A slot that settles never reaches them, so only
@@ -389,9 +403,10 @@ class Runtime final : public RuntimeEffects {
   // once the one before it has run to its first waits.
   void StartFrom(StartingTurns& starting, std::size_t turn);
 
-  // LRM 4.5: Preponed; then the active region set run until it is empty and
-  // the reactive set likewise, repeated until nothing in Active through Re-NBA
-  // remains; then Postponed.
+  // LRM 4.5: Preponed, then Pre-Active; then the active region set run until
+  // it is empty and the reactive set likewise, repeated until nothing in
+  // Active through Re-NBA remains, and Pre-Postponed once nothing does, again
+  // while it places work there; then Postponed.
   void ExecuteTimeSlot();
   // Gives back, as it ends, whatever entered to run on no thread while it
   // stood, restoring what was running as it began.
@@ -402,13 +417,17 @@ class Runtime final : public RuntimeEffects {
       const NoThreadContext& taken, InitializationRng* objects_from);
   // Runs the earliest of the regions `first` through `last` holding anything
   // until none does, answering false where the slot met the bound on its passes
-  // and was reported.
+  // and was reported. `first` is the one LRM 4.5 executes, and the events of
+  // each region after it are moved into it.
   auto DrainRegions(
       support::Region first, support::Region last, SlotPasses& passes) -> bool;
-  // One pass of `region`, run until it is empty. `noting` is the passes of the
-  // slot running now where this is among its last before the bound on them,
-  // which then note each procedure as it runs; none otherwise.
-  void RunRegion(support::Region region, SlotPasses* noting);
+  // One pass of `region` within LRM 4.5's execution of `executed`, which is
+  // `region` itself where LRM 4.5 runs it until it is empty, and otherwise
+  // the region its events are moved into as a whole. `noting` is the passes of
+  // the slot running now where this is among its last before the bound on them,
+  // which checks the slot and notes each procedure as it runs; none otherwise.
+  void RunRegion(
+      support::Region region, support::Region executed, SlotPasses* noting);
   // The end of one event's execution -- a process up to its stop, one deferred
   // update, one timer firing (LRM 4.5) -- once it has handed control back: the
   // interval it opened ends, and the waits on objects that expired
@@ -504,16 +523,19 @@ class Runtime final : public RuntimeEffects {
   // What owns the process's signals while the run stands, which hands a
   // signal a callback traps to the run at its next safe point (LRM 38.36.3).
   SignalWatcher* signals_ = nullptr;
-  // The timers and deferred effects a region pass is working through, held
-  // apart from the region they came out of, which meanwhile collects those
-  // the pass places there for the next pass.
-  IntrusiveList<TimerPlace> draining_timers_;
-  DeferredEffects draining_effects_{effect_storage_};
-  // What runs once the region pass running now has run all it held.
-  DeferredEffects pass_end_effects_{effect_storage_};
-  // How many region passes the run has begun, which names the pass an
-  // activation last ran in.
-  std::uint64_t passes_begun_ = 0;
+  // What the region pass running now holds of the slot.
+  PassHoldings pass_{effect_storage_};
+  // How many executions the slot under way runs before it is checked, which
+  // asking the run to end, or a pass among the slot's last before the bound on
+  // its passes, makes the next one: what decides that nothing is
+  // run once the run has stopped is then the check that execution meets. Once
+  // checked, each execution after it meets the run's state, a procedure is
+  // noted where its passes near their bound, and a region run until it is
+  // empty leaves one it ran already in the pass for the next, until time moves
+  // on.
+  std::uint64_t executions_before_checking_ = kExecutionsBeforeChecking;
+  // What the checked pass running now ran.
+  std::unordered_set<const Schedulable*> ran_in_pass_;
   // Every assertion control the design registered (LRM 20.11).
   AssertionControls assertion_controls_;
   BoundMembers bound_members_;
@@ -536,6 +558,9 @@ class Runtime final : public RuntimeEffects {
   // what a handler reads through one was whole before it was published there,
   // and lives until the one storing it is put back.
   std::atomic<Runner*> running_ = nullptr;
+  // A handler may only read what needs no lock.
+  static_assert(std::atomic<Runner*>::is_always_lock_free);
+  static_assert(std::atomic<const ProcedureContext*>::is_always_lock_free);
   // The procedure in force while nothing runs: that of whoever made the effect
   // or bound the timer a region is running. Atomic for the same reader.
   std::atomic<const ProcedureContext*> procedure_in_force_ = &kNoProcedure;
@@ -667,8 +692,10 @@ void RegisterNamespace(
 // `runner` is what runs, for the extent of a scope, in place of whatever ran
 // before, which it puts back; so an execution started inside another, or a
 // nested foreign call that re-enters generated code, leaves the outer one in
-// place on its way out. Every evaluation of a reaction and every resume
-// of a frame takes one, so it is defined where the runtime is whole. Only the
+// place on its way out. Every resume of a frame takes one, and so does every
+// evaluation of a reaction but the call of its pass alone the engine's loop
+// makes, which nothing runs around: the loop publishes that one as it begins
+// and puts nothing back. It is defined where the runtime is whole. Only the
 // run's own thread stores what runs, and a signal handler only reads it, so
 // reading the one in place and storing the new one need no atomic exchange.
 class RunnerGuard {
@@ -695,20 +722,13 @@ class RunnerGuard {
 inline void Reaction::RunPassAlone(
     RuntimeEffects& effects, Reaction*& evaluating) {
   disposition_ = Disposition::kExecuting;
-  {
-    const RunnerGuard running(effects, *this);
-    evaluating = this;
-    definition_->pass(object_, &wait_);
-    evaluating = nullptr;
-    if (reached_since_wait_began_) [[unlikely]] {
-      StopAtItsWait(effects);
-    } else {
-      disposition_ = Disposition::kBlocked;
-    }
-  }
-  // The pass may have asked for its process, which is then held to here.
-  if (made_in_run_ != nullptr) [[unlikely]] {
-    made_in_run_.reset();
+  evaluating = this;
+  definition_->pass(object_, &wait_);
+  evaluating = nullptr;
+  if (reached_since_wait_began_) [[unlikely]] {
+    StopAtItsWait(effects);
+  } else {
+    disposition_ = Disposition::kBlocked;
   }
 }
 

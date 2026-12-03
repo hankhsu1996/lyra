@@ -12,9 +12,14 @@
 
 #include "lyra/runtime/interval_accumulator.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
+#include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/part_path.hpp"
+#include "lyra/runtime/reaction.hpp"
+#include "lyra/runtime/run_work.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
+#include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/scope_exit.hpp"
+#include "lyra/runtime/time_slot.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/wait.hpp"
 #include "lyra/value/integral_words.hpp"
@@ -36,12 +41,44 @@ auto Only(std::uint32_t step) -> PositionRun {
 
 }  // namespace
 
+RareWriteState::RareWriteState() = default;
+RareWriteState::~RareWriteState() = default;
+
 Observable::Observable() = default;
 Observable::~Observable() = default;
 
+auto Observable::TheExtension() -> Extension& {
+  if (extension_ == nullptr) {
+    extension_ = std::make_unique<Extension>();
+  }
+  return *extension_;
+}
+
+void Observable::InstallRare(std::unique_ptr<RareWriteState> rare) {
+  TheExtension().rare = std::move(rare);
+}
+
+void Observable::WakeReachedAlone() {
+  if constexpr (kKeepsStatistics) {
+    ++TheKeptWork().counts.changes_told;
+  }
+  IntrusiveList<QueuePlace>::BackInserter woken =
+      reached_alone_.Front().woken_by_reaching->WokenInto().PlaceInOrder();
+  reached_alone_.ForEach([&](WaitMembership& membership) {
+    const bool was_woken = membership.woken_by_reaching->ReachedAlone(woken);
+    if constexpr (kKeepsStatistics) {
+      KeptWork& kept = TheKeptWork();
+      kept.Reached(false);
+      if (was_woken) {
+        ++kept.counts.executions_woken;
+      }
+    }
+  });
+}
+
 auto Observable::EnrolledAt(const PartPath& path, bool reads_positions)
     -> IntrusiveList<WaitMembership>& {
-  Node* node = &root_;
+  Node* node = &TheExtension().root;
   for (const std::uint32_t step : path.Steps()) {
     if (node->children == nullptr) {
       node->children = std::make_unique<Children>();
@@ -61,8 +98,15 @@ auto Observable::EnrolledAt(const PartPath& path, bool reads_positions)
 template <class Tell>
 void Observable::TellAround(
     const PartPath& at, const Change& change, Tell tell) {
-  Node* node = &root_;
-  for (const std::uint32_t step : at.Steps()) {
+  const auto steps = at.Steps();
+  tell(
+      reached_alone_,
+      steps.empty() ? change : Change::Elements(Only(steps.front())));
+  if (extension_ == nullptr) {
+    return;
+  }
+  Node* node = &extension_->root;
+  for (const std::uint32_t step : steps) {
     tell(node->enrolled, Change::Elements(Only(step)));
     if (node->children == nullptr) {
       return;
@@ -94,7 +138,10 @@ void Observable::TellInside(Node& holding, const Change& change, Tell tell) {
 }
 
 auto Observable::WatchedInside(const PartPath& at) const -> bool {
-  const Node* node = &root_;
+  if (extension_ == nullptr) {
+    return false;
+  }
+  const Node* node = &extension_->root;
   for (const std::uint32_t step : at.Steps()) {
     if (node->children == nullptr) {
       return false;
@@ -124,6 +171,17 @@ void Observable::TellChange(
   TellAround(written, change, tell);
 }
 
+auto Observable::WaitsAllReadingTheWhole() noexcept
+    -> IntrusiveList<WaitMembership>* {
+  Extension& extension = *extension_;
+  Node& root = extension.root;
+  if (root.children != nullptr || root.positions_read ||
+      extension.accumulator != nullptr) {
+    return nullptr;
+  }
+  return root.enrolled.Empty() ? &reached_alone_ : &root.enrolled;
+}
+
 void Observable::TellIntervalChange(
     RuntimeEffects& effects, const PartPath& at, const Change& change) {
   TellAround(
@@ -134,10 +192,25 @@ void Observable::TellIntervalChange(
 }
 
 void Observable::Enrol(const PartPath& path, WaitMembership& membership) {
+  const bool reached_alone =
+      membership.woken_by_reaching != nullptr && path.IsWhole() &&
+      !membership.reads.has_value() && !ToldPerInterval(membership) &&
+      (reached_alone_.Empty() ||
+       &reached_alone_.Front().woken_by_reaching->WokenInto() ==
+           &membership.woken_by_reaching->WokenInto());
+  if (reached_alone && (extension_ == nullptr || !extension_->HoldsWaits())) {
+    reached_alone_.PushBack(membership);
+    return;
+  }
+  // Every wait enrolled before this one goes ahead of it. Nothing walks the
+  // reactions reached alone while a wait enrols, since walking them runs
+  // nothing that could enrol one.
+  Extension& extension = TheExtension();
+  extension.root.enrolled.Append(reached_alone_);
   EnrolledAt(path, membership.reads.has_value()).PushBack(membership);
-  if (ToldPerInterval(membership) && accumulator_ == nullptr) {
-    accumulator_ = std::make_unique<IntervalAccumulator>();
-    accumulator_->place = this;
+  if (ToldPerInterval(membership) && extension.accumulator == nullptr) {
+    extension.accumulator = std::make_unique<IntervalAccumulator>();
+    extension.accumulator->place = this;
   }
 }
 
@@ -231,7 +304,7 @@ auto AccumulateAt(
 
 auto Observable::Accumulate(const PartPath& at, CopyOriginal copy) -> bool {
   RuntimeEffects& effects = current_runtime();
-  IntervalAccumulator& accumulator = *accumulator_;
+  IntervalAccumulator& accumulator = *extension_->accumulator;
   return AccumulateAt(accumulator, effects, at, [&] {
     KeepIn(accumulator, at, copy, effects.StorageForEffects());
   });
@@ -240,10 +313,10 @@ auto Observable::Accumulate(const PartPath& at, CopyOriginal copy) -> bool {
 auto Observable::BeforeModifyBits(
     const PartPath& at, value::IntegralView live, value::BitPositions bits)
     -> bool {
-  if (accumulator_ == nullptr) {
+  if (!WatchedPerInterval()) {
     return false;
   }
-  IntervalAccumulator& accumulator = *accumulator_;
+  IntervalAccumulator& accumulator = *extension_->accumulator;
   return AccumulateAt(accumulator, current_runtime(), at, [&] {
     auto kept = std::ranges::lower_bound(
         accumulator.bits, at, ByStep{}, &BitsOriginalAt::at);
@@ -275,8 +348,11 @@ auto Observable::EveryEnrolled() -> std::vector<Enrolled> {
     }
   };
   const PartPath whole{};
-  collect(whole, root_.enrolled);
-  collect_under(collect_under, whole, root_.children.get());
+  collect(whole, reached_alone_);
+  if (extension_ != nullptr) {
+    collect(whole, extension_->root.enrolled);
+    collect_under(collect_under, whole, extension_->root.children.get());
+  }
   return enrolled;
 }
 

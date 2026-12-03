@@ -154,6 +154,31 @@ void Reaction::Wake(RuntimeEffects& effects) {
   effects.PlaceWoken(*this, context_);
 }
 
+void Reaction::ReachedWhileNotBlocked() {
+  switch (disposition_) {
+    case Disposition::kRunnable:
+    case Disposition::kExecuting:
+    case Disposition::kSuspendedBlocked:
+    case Disposition::kSuspendedRunnable:
+      reached_since_wait_began_ = true;
+      wait_.Awaited().ReachedWhileNotWaiting();
+      return;
+    case Disposition::kBlocked:
+      throw InternalError(
+          "Reaction::ReachedWhileNotBlocked: a blocked reaction was reached "
+          "without being woken");
+    case Disposition::kTerminal:
+      return;
+  }
+  UnknownDisposition();
+}
+
+void Reaction::UnknownDisposition() {
+  throw InternalError(
+      "Reaction: a disposition that is none of its own -- please report this "
+      "as a bug");
+}
+
 auto Reaction::ProcessIfMade() -> RuntimeProcess* {
   const Made* made = std::get_if<Made>(&process_);
   return made != nullptr ? made->process : nullptr;
@@ -351,7 +376,7 @@ auto Reaction::Activity() const -> ProcessExecutionState {
     case Disposition::kTerminal:
       return ProcessExecutionState::kTerminated;
   }
-  throw InternalError("Reaction::Activity: unknown disposition");
+  UnknownDisposition();
 }
 
 }  // namespace lyra::runtime

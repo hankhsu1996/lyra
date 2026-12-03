@@ -69,6 +69,41 @@ class IntrusiveList {
     return sentinel_.next == &sentinel_;
   }
 
+  // The oldest node, of a list that holds one.
+  [[nodiscard]] auto Front() noexcept -> Node& {
+    return *sentinel_.next;
+  }
+
+  // Pushes nodes onto the back of a list one after another, as
+  // `std::back_insert_iterator` does, writing the list itself only once the
+  // last is pushed and this ends: the list is whole again only then, so
+  // nothing may walk it or unlink one of those nodes meanwhile. Each node
+  // pushed is in no list.
+  class BackInserter {
+   public:
+    explicit BackInserter(IntrusiveList& list) noexcept
+        : list_(&list), last_(list.sentinel_.prev) {
+    }
+    BackInserter(const BackInserter&) = delete;
+    auto operator=(const BackInserter&) -> BackInserter& = delete;
+    BackInserter(BackInserter&&) = delete;
+    auto operator=(BackInserter&&) -> BackInserter& = delete;
+    ~BackInserter() {
+      last_->next = &list_->sentinel_;
+      list_->sentinel_.prev = last_;
+    }
+
+    void Push(Node& node) noexcept {
+      node.prev = last_;
+      last_->next = &node;
+      last_ = &node;
+    }
+
+   private:
+    IntrusiveList* list_;
+    Node* last_;
+  };
+
   void PushBack(Node& node) noexcept {
     node.prev = sentinel_.prev;
     node.next = &sentinel_;

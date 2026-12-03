@@ -2612,6 +2612,32 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
       "    #1 a = 2;\n"
       "  end\n"
       "endmodule\n");
+  // Moving the Inactive region's events into Active begins an execution of
+  // Active, which runs the work they place there too (LRM 4.5): `p` and `q`
+  // are moved together and run in the order they were placed, so `p` waits
+  // on `e` before `q` triggers it, and `p` runs again in that one execution.
+  // `r` is resumed by a second `#0` in the next move, an execution of its own,
+  // so it is never run again.
+  WriteFile(
+      dir / "moved.sv",
+      "module Test;\n"
+      "  event e;\n"
+      "  initial begin : p\n"
+      "    #1;\n"
+      "    #0;\n"
+      "    @(e);\n"
+      "  end\n"
+      "  initial begin : q\n"
+      "    #1;\n"
+      "    #0;\n"
+      "    -> e;\n"
+      "  end\n"
+      "  initial begin : r\n"
+      "    #2;\n"
+      "    #0;\n"
+      "    #0;\n"
+      "  end\n"
+      "endmodule\n");
 
   const auto run_on = [&](std::string_view path, std::string_view source,
                           const std::string& stats,
@@ -2657,6 +2683,19 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   ASSERT_TRUE(chain.contains("work")) << chain.dump(2);
   EXPECT_EQ(chain["work"].value("Active executions run again", -1), 0)
       << chain.dump(2);
+
+  const std::filesystem::path moved_file = dir / "moved.json";
+  const auto moved = run("moved.sv", moved_file.string());
+  ASSERT_THAT(moved, ExitedWithCode(0))
+      << moved.stdout_text << moved.stderr_text;
+  const nlohmann::json moved_stats = ReadJson(moved_file);
+  const nlohmann::json& moved_work = moved_stats["work"];
+  EXPECT_EQ(moved_work.value("Inactive executions run", -1), 4)
+      << moved_work.dump(2);
+  EXPECT_EQ(moved_work.value("Inactive executions run again", -1), 0)
+      << moved_work.dump(2);
+  EXPECT_EQ(moved_work.value("Active executions run again", -1), 1)
+      << moved_work.dump(2);
 
   // A file the run cannot write is the tool's failure, and fails the run.
   const auto refused = run("chain.sv", "/dev/full");
@@ -2716,6 +2755,82 @@ TEST(LyraRun, AChainOfContinuousAssignmentsSettlesInOneTimeSlot) {
                 (*tmp_or / "cache").string(), "--top", "Test", src.string()});
   ASSERT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
   EXPECT_TRUE(ran.stdout_text.contains("settled at 1")) << ran.stdout_text;
+}
+
+// An iteration of the time queues returns the current one while the slot
+// holds an event ahead of its read-only synchronization (LRM 37.81), however
+// many executions the slot has run. Two processes wake each other in one time
+// slot for more rounds than a slot runs before the engine checks each
+// execution -- two executions a round, against the engine's 1 << 20 -- past
+// which a process woken again in the pass it already ran in waits for the
+// region's next pass. In the last rounds each one, having woken the other, has
+// a third process ask while the other still has to run, which leaves out the
+// final wake of the one that ends.
+TEST(LyraRun, ALongTimeSlotStillQueuesWhatItHasYetToRun) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  WriteFile(
+      *tmp_or / "long.sv",
+      "module Test;\n"
+      "  import \"DPI-C\" context function int current_time_is_queued();\n"
+      "  localparam int Rounds = (1 << 19) + 8;\n"
+      "  event to_a, to_b, asked_by_a, asked_by_b;\n"
+      "  int rounds, asked, missed;\n"
+      "  initial forever begin\n"
+      "    @(to_a);\n"
+      "    -> to_b;\n"
+      "    if (rounds > Rounds - 4 && rounds < Rounds) -> asked_by_a;\n"
+      "  end\n"
+      "  initial begin\n"
+      "    #1;\n"
+      "    repeat (Rounds) begin\n"
+      "      rounds++;\n"
+      "      -> to_a;\n"
+      "      if (rounds > Rounds - 4) -> asked_by_b;\n"
+      "      @(to_b);\n"
+      "    end\n"
+      "  end\n"
+      "  initial forever begin\n"
+      "    @(asked_by_a);\n"
+      "    asked++;\n"
+      "    if (current_time_is_queued() != 1) missed++;\n"
+      "  end\n"
+      "  initial forever begin\n"
+      "    @(asked_by_b);\n"
+      "    asked++;\n"
+      "    if (current_time_is_queued() != 1) missed++;\n"
+      "  end\n"
+      "  final $display(\"asked %0d, missed %0d\", asked, missed);\n"
+      "endmodule\n");
+  WriteFile(
+      *tmp_or / "foreign.c",
+      "#include <stddef.h>\n"
+      "#include <sv_vpi_user.h>\n"
+      "int current_time_is_queued(void) {\n"
+      "  s_vpi_time now = {.type = vpiSimTime};\n"
+      "  vpi_get_time(NULL, &now);\n"
+      "  int found = 0;\n"
+      "  vpiHandle queues = vpi_iterate(vpiTimeQueue, NULL);\n"
+      "  for (vpiHandle queue = queues == NULL ? NULL : vpi_scan(queues);\n"
+      "       queue != NULL; queue = vpi_scan(queues)) {\n"
+      "    s_vpi_time at = {.type = vpiSimTime};\n"
+      "    vpi_get_time(queue, &at);\n"
+      "    if (at.high == now.high && at.low == now.low) found = 1;\n"
+      "  }\n"
+      "  return found;\n"
+      "}\n");
+
+  const auto run = RunLyraFrom(
+      lyra, *tmp_or,
+      std::format(
+          "run --backend {} --dpi-link foreign.c --top Test long.sv", backend));
+  ASSERT_THAT(run, ExitedWithCode(0)) << run.stdout_text << run.stderr_text;
+  EXPECT_TRUE(run.stdout_text.contains("asked 7, missed 0"))
+      << backend << ": " << run.stdout_text;
 }
 
 // The event control of a nonblocking assignment is executed by the statement

@@ -68,13 +68,23 @@ class Reaction final : public Schedulable, public ProcessExecution {
 
   // The same, where an evaluation is a call of its pass and nothing else,
   // which is the whole of what nearly every evaluation costs. Defined where
-  // the runtime is whole, so the engine's loop calls the pass itself. What
-  // unwinds out of the pass leaves this too, to a handler of the engine's
-  // standing around the loop, which lands it here; `evaluating` names this
-  // while the pass runs and only then, so the handler lands what left the
-  // pass and nothing the stop after it raises.
+  // the runtime is whole, so the engine's loop calls the pass itself, having
+  // published this as what runs. What unwinds out of the pass leaves this too,
+  // to a handler of the engine's standing around the loop, which lands it
+  // here; `evaluating` names this while the pass runs and only then, so the
+  // handler lands what left the pass and nothing the stop after it raises.
   void RunPassAlone(RuntimeEffects& effects, Reaction*& evaluating);
   void LandUnwound(RuntimeEffects& effects, const Unwound& unwound);
+
+  // Whether the pass just run asked for its process, which is then held to
+  // the evaluation's end, and lets go of it there, with nothing running: the
+  // evaluation's own ending may drop every other hold on it.
+  [[nodiscard]] auto HoldsWhatItsRunMade() const noexcept -> bool {
+    return made_in_run_ != nullptr;
+  }
+  void LetGoOfWhatItsRunMade() noexcept {
+    made_in_run_.reset();
+  }
 
   // An occurrence reached `membership`, one of its wait's. Blocked, it is
   // woken where the occurrence is an event for that wait (LRM 9.4.2), and
@@ -93,12 +103,38 @@ class Reaction final : public Schedulable, public ProcessExecution {
       case Disposition::kExecuting:
       case Disposition::kSuspendedBlocked:
       case Disposition::kSuspendedRunnable:
-        reached_since_wait_began_ = true;
-        wait_.Awaited().ReachedWhileNotWaiting();
-        return;
       case Disposition::kTerminal:
-        return;
+        break;
     }
+    ReachedWhileNotBlocked();
+  }
+
+  // The same through a membership that being reached alone wakes it through,
+  // which then asks nothing of the occurrence or of the runtime. Nearly every
+  // such reaction is blocked as it is reached, so that is all asked here. The
+  // reactions one occurrence wakes this way are woken into one queue, and are
+  // placed there through `woken` in turn; a blocked one is queued nowhere, so
+  // placing it asks nothing of where it sat. Answers whether it woke.
+  auto ReachedAlone(IntrusiveList<QueuePlace>::BackInserter& woken) -> bool {
+    switch (disposition_) {
+      case Disposition::kBlocked:
+        disposition_ = Disposition::kRunnable;
+        woken.Push(queued);
+        return true;
+      case Disposition::kRunnable:
+      case Disposition::kExecuting:
+      case Disposition::kSuspendedBlocked:
+      case Disposition::kSuspendedRunnable:
+      case Disposition::kTerminal:
+        break;
+    }
+    ReachedWhileNotBlocked();
+    return false;
+  }
+
+  // The queue a wake places it in, of one a wake places in a queue.
+  [[nodiscard]] auto WokenInto() const noexcept -> RegionQueue& {
+    return *woken_into_;
   }
 
   // Whether being reached through a membership `observation` decides for is
@@ -113,13 +149,20 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // blocked, which asks nothing that calls out. Answers whether it did; where
   // it did not, nothing of it changed, and the occurrence is told it as every
   // other is.
-  auto WakeIfBlocked() noexcept -> bool {
-    if (disposition_ != Disposition::kBlocked) {
-      return false;
+  auto WakeIfBlocked() -> bool {
+    switch (disposition_) {
+      case Disposition::kBlocked:
+        disposition_ = Disposition::kRunnable;
+        woken_into_->Place(queued);
+        return true;
+      case Disposition::kRunnable:
+      case Disposition::kExecuting:
+      case Disposition::kSuspendedBlocked:
+      case Disposition::kSuspendedRunnable:
+      case Disposition::kTerminal:
+        return false;
     }
-    disposition_ = Disposition::kRunnable;
-    woken_into_->Place(queued);
-    return true;
+    UnknownDisposition();
   }
 
   // Asked only while it executes, which holds what is in force for the run.
@@ -182,6 +225,16 @@ class Reaction final : public Schedulable, public ProcessExecution {
     RuntimeProcess* process;
   };
   struct Ended {};
+
+  // Reached while it is not blocked: where it is not waiting, its wait is
+  // told, and its next stop knows the wait has something to say as it begins.
+  // A disposition none of its own is reported here, so a reach asks only
+  // whether it is blocked; out of line, so a reach that wakes asks nothing
+  // more of it.
+  void ReachedWhileNotBlocked();
+  // A disposition none of its own, which only a reaction overwritten could
+  // hold. Out of line, so a reach that wakes builds nothing to report it.
+  [[noreturn]] static void UnknownDisposition();
 
   // Made runnable and placed as its context places what is woken: an event on
   // its wait, its own update calling for another evaluation, or being started
