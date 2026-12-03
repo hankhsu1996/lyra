@@ -35,22 +35,19 @@ auto ScopeOf(const slang::ast::Symbol& symbol) -> const slang::ast::Scope& {
   return symbol.as<slang::ast::Scope>();
 }
 
-// The instance standing at the same place under `body` as `inst` stands under
-// `shared`: `inst` is below an occurrence the front end left pointing at
-// `body`, and the front end elaborated the occurrence's own body only because
-// a name reached into it, marking nothing below it as shared. Both bodies
-// elaborated alike, so the member at each site on the way down -- an instance
-// in its scope, a generate block in its body or its loop, an element in its
-// array -- is the same declaration in both.
+}  // namespace
+
 auto CounterpartUnder(
     const slang::ast::InstanceSymbol& inst,
-    const slang::ast::InstanceBodySymbol& shared,
+    const slang::ast::InstanceBodySymbol& under,
     const slang::ast::InstanceBodySymbol& body)
     -> const slang::ast::InstanceSymbol& {
   // A body is a member of nothing: the front end parents it to the scope
   // declaring its definition, and its place in the hierarchy is its instance's.
+  // The site of each member on the way down is matched -- an instance in its
+  // scope, a generate block in its body or its loop, an element in its array.
   std::vector<MemberSite> sites;
-  for (const slang::ast::Symbol* at = &inst; at != &shared;) {
+  for (const slang::ast::Symbol* at = &inst; at != &under;) {
     if (const auto* enclosing = at->as_if<slang::ast::InstanceBodySymbol>()) {
       at = &InstantiationOf(*enclosing);
       continue;
@@ -69,8 +66,8 @@ auto CounterpartUnder(
     if (member == members.end()) {
       throw InternalError(
           std::format(
-              "CounterpartUnder: '{}' stands under a body shared with '{}', "
-              "which has no member at the same site",
+              "CounterpartUnder: '{}' stands under a body elaborated alike "
+              "with '{}', which has no member at the same site",
               inst.getHierarchicalPath(),
               InstantiationOf(body).getHierarchicalPath()));
     }
@@ -78,6 +75,8 @@ auto CounterpartUnder(
   }
   return found->as<slang::ast::InstanceSymbol>();
 }
+
+namespace {
 
 // The nearest instance above `inst` in the hierarchy that the front end left
 // pointing at another's body, or null where none is.
@@ -103,6 +102,9 @@ auto CanonicalBodyOf(const slang::ast::InstanceSymbol& inst)
   if (const slang::ast::InstanceBodySymbol* shared = inst.getCanonicalBody()) {
     return *shared;
   }
+  // The front end elaborated the body of an instance it left pointing at
+  // another's only because a name reached into it, marking nothing below it as
+  // shared, so what stands below is read where its counterpart stands.
   if (const slang::ast::InstanceSymbol* above = PointedAtInstanceAbove(inst)) {
     return CanonicalBodyOf(
         CounterpartUnder(inst, above->body, *above->getCanonicalBody()));
@@ -115,8 +117,30 @@ auto CanonicalInstanceOf(const slang::ast::InstanceSymbol& inst)
   return InstantiationOf(CanonicalBodyOf(inst));
 }
 
+auto VirtualInterfaceStandInOf(const slang::ast::InstanceSymbol& inst)
+    -> const slang::ast::InstanceSymbol* {
+  for (const slang::ast::InstanceBodySymbol* body = &inst.body; body != nullptr;
+       body =
+           InstantiationOf(*body).getParentScope()->getContainingInstance()) {
+    if (body->flags.has(slang::ast::InstanceFlags::Virtual)) {
+      return &InstantiationOf(*body);
+    }
+  }
+  return nullptr;
+}
+
 auto LoweringNameOf(const slang::ast::InstanceSymbol& inst) -> std::string {
-  return CanonicalInstanceOf(inst).getHierarchicalPath();
+  const slang::ast::InstanceSymbol& lowered_for = CanonicalInstanceOf(inst);
+  // A stand-in for a virtual interface's type stands nowhere in the hierarchy,
+  // whatever path it was given, and is the interface under the type's
+  // parameters (LRM 25.9). A space is in no identifier (LRM 5.6.1), so no path
+  // is spelt alike.
+  const slang::ast::InstanceSymbol* stand_in =
+      VirtualInterfaceStandInOf(lowered_for);
+  if (stand_in == nullptr) return lowered_for.getHierarchicalPath();
+  std::string below = lowered_for.getHierarchicalPath();
+  below.erase(0, stand_in->getHierarchicalPath().size());
+  return "virtual " + InterfaceIdentity(*stand_in, PathNames{}) + below;
 }
 
 }  // namespace lyra::lowering::ast_to_hir

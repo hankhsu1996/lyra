@@ -53,7 +53,6 @@
 #include "lyra/lowering/ast_to_hir/constant_value.hpp"
 #include "lyra/lowering/ast_to_hir/generate_construct.hpp"
 #include "lyra/lowering/ast_to_hir/hierarchy_override.hpp"
-#include "lyra/lowering/ast_to_hir/inferred_clocking.hpp"
 #include "lyra/lowering/ast_to_hir/instance_array_shape.hpp"
 #include "lyra/lowering/ast_to_hir/integral_constant.hpp"
 #include "lyra/lowering/ast_to_hir/name_in_a_path.hpp"
@@ -401,10 +400,7 @@ auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
   const WalkFrame frame =
       parent_frame.WithStructuralFrame(frame_, slang_scope_, &scope)
           .WithProceduralScopeOwner(slang_scope_, &scope.procedural_scopes);
-  const std::optional<slang::TimeScale> time_scale =
-      slang_scope_->getTimeScale();
-  scope.time_resolution = ResolveTimeResolution(time_scale);
-  scope.time_resolution_stated = time_scale.has_value();
+  StateTimeResolution(*slang_scope_, scope);
 
   // Declared before anything else so that a name reaching one during the walk
   // below resolves to the declaration rather than folding to what one
@@ -967,17 +963,17 @@ auto StructuralScopeLowerer::PopulateNetMember(
 }
 
 // The subroutine this scope evaluates `expr`, which `holder` holds, in as
-// `result_type`, for a caller that asks for the value and hands it
+// `result_type`, for a caller that asks for `answer` and hands it
 // `parameters`.
 auto StructuralScopeLowerer::DefineEvaluator(
     const slang::ast::Symbol& holder, std::string name,
-    const slang::ast::Expression& expr, hir::TypeId result_type,
-    hir::ParamDirection result_direction,
+    const slang::ast::Expression& expr, EvaluatorAnswer answer,
+    hir::TypeId result_type, hir::ParamDirection result_direction,
     std::span<const slang::ast::FormalArgumentSymbol* const> parameters,
     WalkFrame frame) -> diag::Result<void> {
   auto evaluator = LowerEvaluatorDecl(
-      *owner_, holder, std::move(name), expr, result_type, result_direction,
-      parameters, frame);
+      *owner_, holder, std::move(name), expr, answer, result_type,
+      result_direction, parameters, frame);
   if (!evaluator) return std::unexpected(std::move(evaluator.error()));
   frame.current_structural_scope->structural_subroutines.Define(
       owner_->EvaluatorOf(expr), *std::move(evaluator));
@@ -999,7 +995,8 @@ auto StructuralScopeLowerer::PopulateModportMember(
     if (!type) return std::unexpected(std::move(type.error()));
     auto defined = DefineEvaluator(
         *port, ModportReadName(modport.name, port->name),
-        ViewExpressionOf(*port), *type, hir::ParamDirection::kInput, {}, frame);
+        ViewExpressionOf(*port), EvaluatorAnswer::kValue, *type,
+        hir::ParamDirection::kInput, {}, frame);
     if (!defined) return std::unexpected(std::move(defined.error()));
   }
   return {};
@@ -1179,31 +1176,17 @@ auto ClockvarOutputOf(
 // A named clocking block's clocking event clocks a sequence or property it
 // declares wherever the declaration is instantiated (LRM 14.13, 16.16), so a
 // unit instantiating it from elsewhere asks this scope for the value of each
-// event's operand and qualifier. Each answers its own expression's type, which
-// is what the event is taken of.
+// event's operand and whether each qualifier holds (LRM 9.4.2.3), each the
+// subroutine this unit published for it.
 auto StructuralScopeLowerer::PopulateClockingEvaluators(
     const slang::ast::ClockingBlockSymbol& block, WalkFrame frame)
     -> diag::Result<void> {
-  if (block.name.empty()) return {};
-  const auto span = frontend::PointSpanOf(block.location);
-  const auto define = [&](const slang::ast::Expression& expression,
-                          std::string name) -> diag::Result<void> {
-    auto type = owner_->InternExpressionType(expression, span);
+  for (const auto* clocking : owner_->ClockingExpressionsOf(block)) {
+    auto type = owner_->InternClockingAnswerType(*clocking);
     if (!type) return std::unexpected(std::move(type.error()));
-    return DefineEvaluator(
-        block, std::move(name), expression, *type, hir::ParamDirection::kInput,
-        {}, frame);
-  };
-  const std::vector<const slang::ast::SignalEventControl*> events =
-      ClockingEventsOf(block);
-  for (std::size_t at = 0; at < events.size(); ++at) {
-    const slang::ast::SignalEventControl& event = *events[at];
-    if (auto r = define(event.expr, ClockingEventName(block.name, at)); !r) {
-      return r;
-    }
-    if (event.iffCondition == nullptr) continue;
-    if (auto r =
-            define(*event.iffCondition, ClockingConditionName(block.name, at));
+    if (auto r = DefineEvaluator(
+            block, clocking->name, *clocking->expression, clocking->answer,
+            *type, hir::ParamDirection::kInput, {}, frame);
         !r) {
       return r;
     }
@@ -1297,8 +1280,8 @@ auto StructuralScopeLowerer::PopulatePortMember(
   auto type = owner_->InternDeclaredType(port);
   if (!type) return std::unexpected(std::move(type.error()));
   return DefineEvaluator(
-      port, PortDefaultName(port.name), *initializer, *type,
-      hir::ParamDirection::kInput, {}, frame);
+      port, PortDefaultName(port.name), *initializer, EvaluatorAnswer::kValue,
+      *type, hir::ParamDirection::kInput, {}, frame);
 }
 
 // A subroutine this scope defines for an interface (LRM 25.7) is handed to that
@@ -1378,8 +1361,8 @@ auto StructuralScopeLowerer::PopulateArgumentDefaults(
     if (!type) return std::unexpected(std::move(type.error()));
     auto defined = DefineEvaluator(
         *formal, ArgumentDefaultName(SubroutineNameOf(sym), formal->name),
-        *default_value, *type, ParamDirectionOf(*formal),
-        EvaluatorParametersOf(sym, *formal), frame);
+        *default_value, EvaluatorAnswer::kValue, *type,
+        ParamDirectionOf(*formal), EvaluatorParametersOf(sym, *formal), frame);
     if (!defined) return std::unexpected(std::move(defined.error()));
   }
   return {};

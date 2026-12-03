@@ -71,9 +71,10 @@ using ReachStart = std::variant<FromReader, FromScope>;
 // left the instance; or from the instance enclosing the reader that `target`
 // stands in. Nothing where none applies.
 //
-// Each is chosen by what the source writes and by where its names land, which
-// tells a unit apart already, so every instance of one unit starts from the
-// same place and reaches the scope along the same path.
+// Each is chosen by what the source writes and by where its names land, both
+// of which the instances of one lowering share, so every instance of one
+// lowering starts from the same place and reaches the scope along the same
+// path.
 [[nodiscard]] auto StartOfReach(
     const slang::ast::Scope& target,
     const slang::ast::InstanceBodySymbol& reader,

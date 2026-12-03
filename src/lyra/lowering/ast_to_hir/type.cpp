@@ -1670,7 +1670,7 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
     if (!result_type) return std::unexpected(std::move(result_type.error()));
     auto evaluator = LowerEvaluatorDecl(
         *this, *formal, std::move(name), *formal->getDefaultValue(),
-        *result_type, ParamDirectionOf(*formal),
+        EvaluatorAnswer::kValue, *result_type, ParamDirectionOf(*formal),
         EvaluatorParametersOf(*method, *formal), class_frame);
     if (!evaluator) return std::unexpected(std::move(evaluator.error()));
     decl.methods.Define(position, *std::move(evaluator));

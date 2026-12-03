@@ -850,10 +850,12 @@ auto OwnScopeOf(const ReachedPlace& from, std::string_view site)
 
 // Establishes the place the route starts from its base. An in-unit base climbs
 // `hops` typed parent edges to an ancestor scope of this unit, which keeps the
-// place typed. A base outside this unit is the enclosing scope of a class,
-// which the runtime finds above this unit's own object: starting there rather
-// than at the reader is what keeps an instance of this same unit from answering
-// for one enclosing it.
+// place typed. A base outside this unit is an enclosing scope of a class,
+// which the runtime finds above this unit's own object, past the scopes of
+// that class the search passed: starting there rather than at the reader is
+// what keeps an instance of this same unit from answering for one enclosing
+// it, and the count what keeps a scope of that class nearer the reader from
+// answering for the one the name landed in.
 auto BuildRouteAnchor(
     const StructuralScopeLowerer& lowerer, const WalkFrame& frame,
     const hir::RouteBase& base) -> ReachedPlace {
@@ -887,10 +889,13 @@ auto BuildRouteAnchor(
                                         BuildEnclosingScopeReceiver(
                                             frame, unit,
                                             frame.HopsToUnitRoot()))},
-                            .arguments = {BuildDefinitionRead(
-                                unit, block,
-                                unit_lowerer.ScopeClassIdentity(
-                                    eb.scope_class))}},
+                            .arguments =
+                                {BuildDefinitionRead(
+                                     unit, block,
+                                     unit_lowerer.ScopeClassIdentity(
+                                         eb.scope_class)),
+                                 mir::BuildMachineCount(
+                                     unit, block, eb.passed.value)}},
                     .type = unit.builtins.scope_ptr});
             // The query answered with a scope of that unit's class, so it is
             // read as one.

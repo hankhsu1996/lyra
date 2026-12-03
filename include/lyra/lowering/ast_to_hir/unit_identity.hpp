@@ -208,9 +208,10 @@ auto UnitName(const slang::ast::ClassType& cls, const InstanceNames& names)
 
 // What a virtual interface type naming `iface` names (LRM 25.9): the
 // interface's definition and the value or type each of the parameters its
-// instantiation hands it was fixed to. Nothing else shapes an instance a
-// virtual interface may hold, since the front end refuses one whose body
-// reaches upward or takes an interface port.
+// instantiation hands it was fixed to. Nothing else shapes what an instance a
+// virtual interface may hold publishes: the front end refuses one taking an
+// interface port, and where a name in one's code leaves it upward, where the
+// name lands shapes that code and nothing it publishes.
 [[nodiscard]] auto InterfaceIdentity(
     const slang::ast::InstanceSymbol& iface, const InstanceNames& names)
     -> std::string;

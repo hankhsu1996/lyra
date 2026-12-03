@@ -147,7 +147,16 @@ signature and from nothing else.
     path, which exist before its declaration is settled.
 17. An interface a type names is a unit whether or not any instance of it exists: code reaching
     through a virtual interface compiles against that interface's signature, and a declaration of a
-    parameterization no instance has is legal (LRM 25.9).
+    parameterization no instance has is legal (LRM 25.9). Every instance a value of the type may
+    hold is of that one unit. What the front end makes to stand for the type is no instance of the
+    design and no object, and its code is not resolved, so it cannot say what an instance's code
+    says of the unit, such as which parameters an object is handed. Where the design holds an
+    instance of the type, that instance's unit is the type's; only where none exists is the type's
+    unit read off what stands for it and lowered from it, since the unit's artifacts come out of a
+    lowering of it. Such a lowering builds no object, so it states the unit's declarations and no
+    code: a value of the type is never anything but null, and code needs an instance for a name in
+    it that leaves the interface to land on, as a class's methods are compiled where an object of it
+    is made and nowhere else.
 18. A published member states which storage it is -- a variable's observable cell, a net's resolved
     cell, a reference bound to another's storage, or a borrowed reference to another unit's object,
     which an interface port and an instance the scope declares both are -- and one function of that

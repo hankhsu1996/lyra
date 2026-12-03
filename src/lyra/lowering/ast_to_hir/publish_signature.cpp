@@ -356,13 +356,35 @@ auto UnitLowerer::PublishNamespace() -> diag::Result<void> {
   return {};
 }
 
+auto UnitLowerer::InternClockingAnswerType(
+    const ScopePublicationRecord::ClockingExpression& clocking)
+    -> diag::Result<hir::TypeId> {
+  const auto span = frontend::PointSpanOf(clocking.block->location);
+  switch (clocking.answer) {
+    case EvaluatorAnswer::kValue:
+      // An expression resolving to nothing is a name outside the interface,
+      // which what stands for a virtual interface's type leaves unresolved
+      // (LRM 25.9), so it has no type to publish.
+      if (clocking.expression->bad()) {
+        return diag::Fail(
+            span, diag::DiagCode::kUnsupportedStructuralMember,
+            "a clocking event reading a name outside the interface declaring "
+            "the block is not yet supported");
+      }
+      return InternExpressionType(*clocking.expression, span);
+    case EvaluatorAnswer::kCondition:
+      return unit_.builtins.scalar_bit;
+  }
+  throw InternalError("InternClockingAnswerType: unknown EvaluatorAnswer");
+}
+
 auto UnitLowerer::PublishedCallableOf(
     const ScopePublicationRecord::Callable& callable)
     -> diag::Result<hir::SubroutinePrototype> {
   // An expression another unit asks for the value of is evaluated in a
   // function of this unit, taking what the caller hands it. It answers the type
-  // the declaration holding the expression gives it, and the expression's own
-  // where no declaration gives one, as for a clocking event's operand.
+  // the declaration holding the expression gives it, and where no declaration
+  // gives one, as for a clocking event's, the type of what the caller asks.
   const auto evaluator =
       [&](std::string name, diag::Result<hir::TypeId> result_type,
           hir::ParamDirection result_direction,
@@ -420,10 +442,10 @@ auto UnitLowerer::PublishedCallableOf(
                 span);
           },
           [&](const ScopePublicationRecord::ClockingExpression& clocking) {
-            const auto span = frontend::PointSpanOf(clocking.block->location);
             return evaluator(
-                clocking.name, InternExpressionType(*clocking.expression, span),
-                hir::ParamDirection::kInput, {}, span);
+                clocking.name, InternClockingAnswerType(clocking),
+                hir::ParamDirection::kInput, {},
+                frontend::PointSpanOf(clocking.block->location));
           },
           // A task taking the drive's count of cycles (LRM 14.11), which
           // returns in the Re-NBA region the drive lands in.

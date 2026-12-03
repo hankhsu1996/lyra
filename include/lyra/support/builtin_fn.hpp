@@ -1152,9 +1152,10 @@ enum class BuiltinFn : std::uint16_t {
   // running thread with it, or, called from any other thread, is ignored.
   kExit,
   // Where a hierarchical name leaving an instance starts (LRM 23.6 / 23.8):
-  // the nearest scope above the receiver that is of the class handed in, an
-  // instance or a generate block, or past the topmost a top-level instance of
-  // it. Called once per reference in the resolve phase.
+  // of the scopes above the receiver that are of the class handed in, each an
+  // instance or a generate block, the one past as many as the count handed in,
+  // or past the topmost a top-level instance of it. Called once per reference
+  // in the resolve phase.
   kEnclosingScope,
   // The blocks one loop generate built, the receiver (LRM 27.4): filing the
   // block built where the index stood at the value handed in, as the object

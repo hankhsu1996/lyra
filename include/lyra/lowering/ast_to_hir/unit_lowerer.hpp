@@ -49,6 +49,7 @@
 #include "lyra/lowering/ast_to_hir/coverage_library.hpp"
 #include "lyra/lowering/ast_to_hir/declaration_scopes.hpp"
 #include "lyra/lowering/ast_to_hir/elaborated_instances.hpp"
+#include "lyra/lowering/ast_to_hir/evaluator_answer.hpp"
 #include "lyra/lowering/ast_to_hir/instance_array_shape.hpp"
 #include "lyra/lowering/ast_to_hir/sensitivity.hpp"
 #include "lyra/lowering/ast_to_hir/std_classes.hpp"
@@ -279,10 +280,12 @@ struct ScopePublicationRecord {
   };
   // The subroutine evaluating the operand or the `iff` qualifier of one event
   // of a clocking block's clocking event (LRM 14.3, 9.4.2.3), for a unit
-  // clocking a sequence or property the block declares (LRM 14.13, 16.16).
+  // clocking a sequence or property the block declares (LRM 14.13, 16.16):
+  // the operand's value, and whether the qualifier holds.
   struct ClockingExpression {
     const slang::ast::ClockingBlockSymbol* block = nullptr;
     const slang::ast::Expression* expression = nullptr;
+    EvaluatorAnswer answer = EvaluatorAnswer::kValue;
     std::string name;
     hir::StructuralSubroutineId id;
   };
@@ -1170,6 +1173,13 @@ class UnitLowerer {
       const slang::ast::FormalArgumentSymbol& formal, diag::SourceSpan span)
       -> diag::Result<hir::TypeId>;
 
+  // The type the function evaluating `clocking` answers: the operand's own,
+  // which is what the event is taken of, or the `bit` saying whether a
+  // qualifier holds, whatever the qualifier's type.
+  auto InternClockingAnswerType(
+      const ScopePublicationRecord::ClockingExpression& clocking)
+      -> diag::Result<hir::TypeId>;
+
   // The namespace `unit` is (LRM 26.2, 3.12.1), entered the first time a name
   // reaches it with what it published, this unit included.
   auto NamespaceOf(const slang::ast::Symbol& unit) -> hir::NamespaceId;
@@ -1315,6 +1325,12 @@ class UnitLowerer {
   [[nodiscard]] auto FindDeclaredClocking(
       const slang::ast::ClockingBlockSymbol& block) const
       -> const DeclaredClocking*;
+  // What the declaration pass published of each expression of `block`'s
+  // clocking event another unit asks this one to evaluate, in the order it
+  // published them.
+  [[nodiscard]] auto ClockingExpressionsOf(
+      const slang::ast::ClockingBlockSymbol& block) const
+      -> std::vector<const ScopePublicationRecord::ClockingExpression*>;
   // The identity the declaration pass reserved for a variable or net this
   // unit declares, which the walk building that declaration defines.
   [[nodiscard]] auto ReservedDataObject(const slang::ast::ValueSymbol& declared)
@@ -1810,8 +1826,8 @@ class UnitLowerer {
   // unit's instance or below it, and otherwise at `target` where this unit's
   // instance stands in it, at the scope one of this unit's names lands in once
   // it leaves, or at the enclosing scope a type handed down came from. The
-  // anchor is the same in every instance this unit serves, since what tells
-  // the unit apart is where those names land. Nothing where none of these
+  // anchor is the same in every instance this lowering serves, since those
+  // instances share where those names land. Nothing where none of these
   // applies, which leaves no route to the scope.
   [[nodiscard]] auto StartReaching(const slang::ast::Scope& target)
       -> std::optional<RouteOrigin>;
@@ -1830,6 +1846,11 @@ class UnitLowerer {
   [[nodiscard]] auto PublishedClassOf(const slang::ast::Scope& scope)
       -> hir::ScopeClassId;
 
+  // Which class that is, without recording it: that unit and where in it the
+  // scope stands.
+  [[nodiscard]] auto PublishedClassKeyOf(const slang::ast::Scope& scope) const
+      -> hir::ScopeClassKey;
+
   // Where the scope holding the loop generate construct `loop` published it:
   // that scope's class, and the loop's position among its loops (LRM 27.4).
   [[nodiscard]] auto PublishedLoopOf(
@@ -1838,8 +1859,9 @@ class UnitLowerer {
 
   // A route starting where `scope` stands for this reader: `scope` is an
   // instance's body or a generate block outside the reader, and the route
-  // starts at the nearest scope enclosing the reader that is an object of the
-  // same class, or past the topmost of them at a top-level instance of it.
+  // starts at the scope enclosing the reader that is an object of the same
+  // class past as many of them as stand between the two, or past the topmost
+  // of them at a top-level instance of it.
   [[nodiscard]] auto StartInEnclosing(const slang::ast::Scope& scope)
       -> RouteStart;
 
@@ -2145,6 +2167,10 @@ class UnitLowerer {
 
   // Whether `scope` is the scope this unit is lowered from or sits inside it.
   [[nodiscard]] auto Holds(const slang::ast::Scope& scope) const -> bool;
+
+  // Whether anything builds an object of the scope this lowering is made for:
+  // not of one standing for a virtual interface's type, or inside one.
+  [[nodiscard]] auto BuildsObjects() const -> bool;
 
   // The unit's own scope, and how its objects build their children.
   auto LowerOwnScope() -> diag::Result<BuiltScope>;

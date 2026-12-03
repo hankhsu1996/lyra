@@ -606,6 +606,7 @@ auto OperandFrameOf(hir::ConversionKind kind, const WalkFrame& frame)
     case hir::ConversionKind::kStreamingConcat:
     case hir::ConversionKind::kExplicit:
     case hir::ConversionKind::kBitstreamCast:
+    case hir::ConversionKind::kCondition:
       return frame;
   }
   throw InternalError("OperandFrameOf: unknown hir::ConversionKind");
@@ -661,6 +662,8 @@ auto LowerHirConversionExpr(
     case hir::ConversionKind::kStreamingConcat:
       return block.Get(
           BuildFromStreamAssigned(unit, frame, value(), result_type));
+    case hir::ConversionKind::kCondition:
+      return block.Get(ConditionAsBit(unit, block, value()));
   }
   throw InternalError("LowerHirConversionExpr: unknown hir::ConversionKind");
 }

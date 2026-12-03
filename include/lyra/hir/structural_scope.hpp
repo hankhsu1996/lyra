@@ -84,16 +84,27 @@ struct InUnitBase {
   auto operator==(const InUnitBase&) const -> bool = default;
 };
 
-// The route leaves the referrer's instance and starts at the enclosing scope
-// of the class `scope_class` records: the nearest scope enclosing the referrer
-// that is of that class, an instance or a generate block, or past the topmost
-// of them a top-level instance of it -- the scope a name searched upward lands
-// in (LRM 23.8), or the top-level instance a path from the top names (LRM
-// 23.6). Which scope that is depends on where the referrer's instance stands,
-// so the class is what the route states and the scope is found where it
-// resolves.
+// How many scopes of one class a search upward passes before it lands in one.
+struct ScopesPassed {
+  std::uint32_t value = 0;
+
+  auto operator<=>(const ScopesPassed&) const -> std::strong_ordering = default;
+};
+
+// The route leaves the referrer's instance and starts at an enclosing scope of
+// the class `scope_class` records: of the scopes enclosing the referrer that
+// are of that class, an instance or a generate block, the one past the first
+// `passed` of them, or past the topmost of them a top-level instance of it --
+// the scope a name searched upward lands in (LRM 23.8), or the top-level
+// instance a path from the top names (LRM 23.6). Which scope that is depends on
+// where the referrer's instance stands, so the class is what the route states
+// and the scope is found where it resolves. The search passes a scope of the
+// class it lands in where a design element holds an instance of itself under a
+// generate (LRM 27.2), since the name it looks for is an instance's and every
+// such scope is of one class.
 struct EnclosingScopeBase {
   ScopeClassId scope_class;
+  ScopesPassed passed;
 
   auto operator==(const EnclosingScopeBase&) const -> bool = default;
 };

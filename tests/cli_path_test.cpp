@@ -1083,6 +1083,299 @@ TEST(LyraRun, AReferenceFormalOfAStaticSubroutineWritesItsActual) {
       << backend << ": " << run.stdout_text;
 }
 
+// LRM 25.9 forbids a virtual interface of an interface whose code names
+// something outside it, and asked, Lyra runs one: the name is resolved from
+// where the instance a value holds stands, as a name into that instance would
+// be from outside, so one handle reaches a different landing through each
+// instance it holds, through the interface's own subroutine, one of an
+// interface it holds, one of a generate block in it, one reading the
+// interface's own parameter beside the name, a variable's initializer, a
+// continuous assignment, what a coverpoint of a stated type samples, and a
+// clocking event's qualifier, which holds or not whatever the type of what it
+// lands on. A parameterization no instance has is still a type a variable may
+// be declared of, which holds nothing but null.
+TEST(LyraRun, AVirtualInterfaceNamesOutsideItsInterfaceWhenAsked) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  WriteFile(
+      *tmp_or / "upward.sv",
+      "module Child;\n"
+      "  localparam int K = 4;\n"
+      "  int calls;\n"
+      "  logic en = 1;\n"
+      "  function automatic void f(); calls = calls + 1; endfunction\n"
+      "endmodule\n"
+      "module Other;\n"
+      "  localparam int K = 40;\n"
+      "  int pad;\n"
+      "  int calls;\n"
+      "  logic [7:0] en = 8'h2;\n"
+      "  function automatic void f(); calls = calls + 10; endfunction\n"
+      "endmodule\n"
+      "interface Inner;\n"
+      "  function automatic void h(); child_inst.f(); endfunction\n"
+      "endinterface\n"
+      "interface Ifc #(parameter int N = 1);\n"
+      "  logic [N-1:0] w;\n"
+      "  int k = child_inst.K;\n"
+      "  wire [31:0] seen;\n"
+      "  assign seen = child_inst.calls;\n"
+      "  Inner inr ();\n"
+      "  function automatic void g(); child_inst.f(); endfunction\n"
+      "  function automatic void gi(); inr.h(); endfunction\n"
+      "  if (1) begin : blk\n"
+      "    function automatic void b(); child_inst.f(); endfunction\n"
+      "  end\n"
+      "  function automatic void gb(); blk.b(); endfunction\n"
+      "  function automatic int nk(); return N + child_inst.K; endfunction\n"
+      "  covergroup cg;\n"
+      "    int cp : coverpoint child_inst.calls {\n"
+      "      bins few = {[0:9]};\n"
+      "      bins many = {[10:99]};\n"
+      "    }\n"
+      "  endgroup\n"
+      "  cg cov = new;\n"
+      "  function automatic void sample(); cov.sample(); endfunction\n"
+      "  function automatic real covered(); return cov.get_coverage();\n"
+      "  endfunction\n"
+      "  logic clk = 0;\n"
+      "  clocking cb @(posedge clk iff child_inst.en);\n"
+      "  endclocking\n"
+      "endinterface\n"
+      "module Wrap;\n"
+      "  Ifc ifc_inst ();\n"
+      "endmodule\n"
+      "module M;\n"
+      "  Child child_inst ();\n"
+      "  Wrap wrap_inst ();\n"
+      "endmodule\n"
+      "module N;\n"
+      "  Other child_inst ();\n"
+      "  Wrap wrap_inst ();\n"
+      "endmodule\n"
+      "class C;\n"
+      "  virtual Ifc vif;\n"
+      "  virtual Ifc #(7) unbuilt;\n"
+      "endclass\n"
+      "module Test;\n"
+      "  M m ();\n"
+      "  N n ();\n"
+      "  int woke = 0;\n"
+      "  initial begin\n"
+      "    automatic C c = new;\n"
+      "    c.vif = m.wrap_inst.ifc_inst;\n"
+      "    c.vif.g();\n"
+      "    c.vif.gi();\n"
+      "    c.vif.gb();\n"
+      "    c.vif = n.wrap_inst.ifc_inst;\n"
+      "    c.vif.g();\n"
+      "    c.vif.gi();\n"
+      "    c.vif.gb();\n"
+      "    if (m.child_inst.calls !== 3 || n.child_inst.calls !== 30)\n"
+      "      $fatal(1, \"the landings counted %0d and %0d, expected 3 and "
+      "30\",\n"
+      "             m.child_inst.calls, n.child_inst.calls);\n"
+      "    #1;\n"
+      "    c.vif = m.wrap_inst.ifc_inst;\n"
+      "    if (c.vif.k !== 4 || c.vif.seen !== 3 || c.vif.nk() !== 5)\n"
+      "      $fatal(1, \"m's instance read %0d, %0d and %0d, expected 4, 3 "
+      "and 5\",\n"
+      "             c.vif.k, c.vif.seen, c.vif.nk());\n"
+      "    c.vif = n.wrap_inst.ifc_inst;\n"
+      "    if (c.vif.k !== 40 || c.vif.seen !== 30 || c.vif.nk() !== 41)\n"
+      "      $fatal(1, \"n's instance read %0d, %0d and %0d, expected 40, 30 "
+      "and 41\",\n"
+      "             c.vif.k, c.vif.seen, c.vif.nk());\n"
+      "    c.vif.sample();\n"
+      "    n.child_inst.calls = 5;\n"
+      "    c.vif.sample();\n"
+      "    if (c.vif.covered() != 100.0)\n"
+      "      $fatal(1, \"n's instance covered %f, expected 100\", "
+      "c.vif.covered());\n"
+      "    fork\n"
+      "      begin @(c.vif.cb); woke = 1; end\n"
+      "    join_none\n"
+      "    #1 n.wrap_inst.ifc_inst.clk = 1;\n"
+      "    #1 if (woke !== 1)\n"
+      "      $fatal(1, \"n's instance did not take its qualifier as true\");\n"
+      "    if (c.unbuilt != null)\n"
+      "      $fatal(1, \"a type no instance has held something\");\n"
+      "    $display(\"All checks passed\");\n"
+      "  end\n"
+      "endmodule\n");
+  const auto strict = RunLyraFrom(lyra, *tmp_or, "check --top Test upward.sv");
+  EXPECT_THAT(strict, ExitedWithCode(Ne(0)))
+      << "the default reading accepted it";
+  EXPECT_NE(
+      strict.stderr_text.find("cannot be used in a virtual interface"),
+      std::string::npos)
+      << strict.stderr_text;
+
+  for (const std::string_view asking :
+       {"--allow-virtual-iface-hier-refs", "--compat all"}) {
+    const auto run = RunLyraFrom(
+        lyra, *tmp_or,
+        std::format(
+            "run --backend {} {} --top Test upward.sv", backend, asking));
+    ASSERT_THAT(run, ExitedWithCode(0))
+        << backend << " " << asking << ": " << run.stderr_text;
+    EXPECT_NE(run.stdout_text.find("All checks passed"), std::string::npos)
+        << backend << " " << asking << ": " << run.stdout_text;
+  }
+}
+
+// Asked to run a virtual interface of an interface whose code names something
+// outside it, Lyra still refuses what the request does not cover: an instance
+// of the interface where the name finds nothing is refused where it stands,
+// and a name outside the interface in a declaration's type -- a width, or what
+// a coverpoint of no stated type samples -- is refused as LRM 25.9 refuses it,
+// since only the interface's code is resolved from where the instance stands,
+// while its declarations make up the one type every instance held has. A
+// clocking event naming outside the interface is not yet supported in any
+// instance, and is refused as that in an interface no instance is of too.
+TEST(LyraRun, AVirtualInterfaceNamingOutsideItsInterfaceIsRefusedPastCode) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  WriteFile(
+      *tmp_or / "nothing.sv",
+      "module Child;\n"
+      "  function automatic void f(); endfunction\n"
+      "endmodule\n"
+      "interface Ifc;\n"
+      "  function automatic void g(); child_inst.f(); endfunction\n"
+      "endinterface\n"
+      "module M;\n"
+      "  Child child_inst ();\n"
+      "  Ifc i ();\n"
+      "endmodule\n"
+      "module Lonely;\n"
+      "  Ifc i ();\n"
+      "endmodule\n"
+      "class C;\n"
+      "  virtual Ifc vif;\n"
+      "endclass\n"
+      "module Test;\n"
+      "  M m ();\n"
+      "  Lonely l ();\n"
+      "  initial begin\n"
+      "    automatic C c = new;\n"
+      "    c.vif = m.i;\n"
+      "    c.vif.g();\n"
+      "  end\n"
+      "endmodule\n");
+  const auto nothing = RunLyraFrom(
+      lyra, *tmp_or,
+      std::format(
+          "run --backend {} --allow-virtual-iface-hier-refs --top Test "
+          "nothing.sv",
+          backend));
+  EXPECT_THAT(nothing, ExitedWithCode(Ne(0))) << nothing.stdout_text;
+  EXPECT_NE(
+      nothing.stderr_text.find("undeclared identifier 'child_inst'"),
+      std::string::npos)
+      << nothing.stderr_text;
+  EXPECT_NE(nothing.stderr_text.find("Test.l.i"), std::string::npos)
+      << nothing.stderr_text;
+  EXPECT_EQ(nothing.stderr_text.find("internal error"), std::string::npos)
+      << nothing.stderr_text;
+
+  // A width, and a coverpoint whose type is that of what it samples.
+  for (const std::string_view member :
+       {"  logic [$bits(child_inst.v)-1:0] w;\n",
+        "  covergroup cg;\n"
+        "    coverpoint child_inst.v;\n"
+        "  endgroup\n"}) {
+    WriteFile(
+        *tmp_or / "declared.sv", std::format(
+                                     "module Child;\n"
+                                     "  logic [7:0] v;\n"
+                                     "endmodule\n"
+                                     "interface Ifc;\n"
+                                     "{}"
+                                     "endinterface\n"
+                                     "module M;\n"
+                                     "  Child child_inst ();\n"
+                                     "  Ifc i ();\n"
+                                     "endmodule\n"
+                                     "class C;\n"
+                                     "  virtual Ifc vif;\n"
+                                     "endclass\n"
+                                     "module Test;\n"
+                                     "  M m ();\n"
+                                     "  initial begin\n"
+                                     "    automatic C c = new;\n"
+                                     "    c.vif = m.i;\n"
+                                     "  end\n"
+                                     "endmodule\n",
+                                     member));
+    const auto declared = RunLyraFrom(
+        lyra, *tmp_or,
+        std::format(
+            "run --backend {} --allow-virtual-iface-hier-refs "
+            "--allow-hierarchical-const --top Test declared.sv",
+            backend));
+    EXPECT_THAT(declared, ExitedWithCode(Ne(0)))
+        << member << declared.stdout_text;
+    EXPECT_NE(
+        declared.stderr_text.find("cannot be used in a virtual interface"),
+        std::string::npos)
+        << member << declared.stderr_text;
+  }
+
+  // With no instance of the interface, and with one where the name lands.
+  for (const auto& [holder, refusal] :
+       {std::pair<std::string_view, std::string_view>{
+            "  Child child_inst ();\n",
+            "a clocking event reading a name outside the interface declaring "
+            "the block is not yet supported"},
+        std::pair<std::string_view, std::string_view>{
+            "  Child child_inst ();\n  Ifc i ();\n",
+            "a clocking event reading 'clk', which the scope declaring the "
+            "block does not declare, is not yet supported"}}) {
+    WriteFile(
+        *tmp_or / "clocked.sv", std::format(
+                                    "module Child;\n"
+                                    "  logic clk;\n"
+                                    "endmodule\n"
+                                    "interface Ifc;\n"
+                                    "  logic w;\n"
+                                    "  clocking cb @(posedge child_inst.clk);\n"
+                                    "    input w;\n"
+                                    "  endclocking\n"
+                                    "endinterface\n"
+                                    "class C;\n"
+                                    "  virtual Ifc vif;\n"
+                                    "endclass\n"
+                                    "module Test;\n"
+                                    "{}"
+                                    "  initial begin\n"
+                                    "    automatic C c = new;\n"
+                                    "  end\n"
+                                    "endmodule\n",
+                                    holder));
+    const auto clocked = RunLyraFrom(
+        lyra, *tmp_or,
+        std::format(
+            "run --backend {} --allow-virtual-iface-hier-refs --top Test "
+            "clocked.sv",
+            backend));
+    EXPECT_THAT(clocked, ExitedWithCode(Ne(0)))
+        << holder << clocked.stdout_text;
+    EXPECT_NE(clocked.stderr_text.find(refusal), std::string::npos)
+        << holder << clocked.stderr_text;
+    EXPECT_EQ(clocked.stderr_text.find("internal error"), std::string::npos)
+        << holder << clocked.stderr_text;
+  }
+}
+
 // Data is declared before it is used (LRM 6.5), and the front end still takes a
 // package variable whose initializer names, through a subroutine declared
 // after it, that subroutine's static. A namespace's every variable is one cell

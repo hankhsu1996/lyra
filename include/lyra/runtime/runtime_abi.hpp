@@ -1148,9 +1148,10 @@ void lyra_rt_set_scope_place(void* self, void* parent, const void* segment);
 auto lyra_rt_attach_scope(void* child) -> void*;
 
 // Where a hierarchical name leaving the instance `self` stands in starts (LRM
-// 23.6 / 23.8): the nearest scope above it of the class `definition` describes,
-// or past the topmost a top-level instance of it.
-auto lyra_rt_enclosing_scope(void* self, const void* definition) -> void*;
+// 23.6 / 23.8): of the scopes above it of the class `definition` describes, the
+// one past the first `passed`, or past the topmost a top-level instance of it.
+auto lyra_rt_enclosing_scope(
+    void* self, const void* definition, std::int64_t passed) -> void*;
 
 // The blocks one loop generate built (LRM 27.4): filing the block built where
 // the index stood at `index`, and the block a name reaching that value asks for

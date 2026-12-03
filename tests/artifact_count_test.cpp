@@ -1466,6 +1466,64 @@ endmodule
   EXPECT_EQ(BodiesOf(*design, "Holds"), 2U);
 }
 
+TEST(ArtifactCount, WhereAnUpwardNameLandsDecidesTheBodyAndNotTheUnit) {
+  // A name an interface's code writes leaving the interface upward (LRM 23.8)
+  // lands on whatever the instance's surroundings hold, here a module of
+  // another definition under each holder. Where it lands shapes the code and
+  // nothing the interface publishes, so the interface is one unit compiled to
+  // a body per landing, and so is the module holding it, whose code is the
+  // same and whose held instances publish alike -- among them one bound to an
+  // interface each copy of the module holds itself, which the front end
+  // elaborates once for both copies.
+  const auto design = LowerDesign(R"(
+module Child;
+  function automatic void f(); endfunction
+endmodule
+
+module Other;
+  int pad;
+  function automatic void f(); endfunction
+endmodule
+
+interface Ifc;
+  function automatic void g(); child_inst.f(); endfunction
+endinterface
+
+interface Bus;
+  logic x = 1;
+endinterface
+
+module Port (Bus p);
+  initial $display("%0d", p.x);
+endmodule
+
+module Wrap;
+  Ifc ifc_inst ();
+  Bus bus_inst ();
+  Port port_inst (.p(bus_inst));
+endmodule
+
+module M;
+  Child child_inst ();
+  Wrap wrap_inst ();
+endmodule
+
+module N;
+  Other child_inst ();
+  Wrap wrap_inst ();
+endmodule
+
+module Top;
+  M m ();
+  N n ();
+endmodule
+)");
+  ASSERT_TRUE(design.has_value());
+  EXPECT_EQ(UnitsOf(*design, "Ifc"), 1U);
+  EXPECT_EQ(BodiesOf(*design, "Ifc"), 2U);
+  EXPECT_EQ(UnitsOf(*design, "Wrap"), 1U);
+}
+
 TEST(ArtifactCount, InstancesWhosePortsAreBoundDifferentlyAreCompiledOnce) {
   // A type an interface declares, named through a port, is the bound
   // instance's (LRM 6.22, 25.10), and which instance that is is a value each

@@ -122,25 +122,30 @@ TEST(ClassDefinitionTest, AScopeIsBuiltOfAScopeClass) {
   EXPECT_THROW(std::ignore = RequireScopeClass(&kPlain), InternalError);
 }
 
-// An upward name starts at the nearest instance above the one naming it whose
-// class is the one the name was resolved against, or extends it; past the
-// topmost such ancestor, a top-level instance of that class is where it starts
-// (LRM 23.8). Every instance a resolution covered has one, so a scope with
-// none is a compiler fault.
-TEST(ClassDefinitionTest, AnUpwardNameStartsAtTheNearestInstanceOfItsClass) {
+// An upward name starts at an instance above the one naming it whose class is
+// the one the name was resolved against, or extends it, past as many such
+// instances as the search passed -- several stand there where a design element
+// holds an instance of itself (LRM 27.2); past the topmost such ancestor, a
+// top-level instance of that class is where it starts (LRM 23.8). Every
+// instance a resolution covered has one, so a scope with none is a compiler
+// fault.
+TEST(ClassDefinitionTest, AnUpwardNameStartsAtTheInstanceOfItsClassItReached) {
   const auto root = PlacedScope(nullptr, HierarchySegment{}, &kRoot);
   Scope* outer =
       Scope::Attach(PlacedScope(root.get(), Segment("top"), &kOuterExtended));
   Scope* other =
       Scope::Attach(PlacedScope(root.get(), Segment("side"), &kOther));
   Scope* middle = Scope::Attach(PlacedScope(outer, Segment("m"), &kMiddle));
-  Scope* inner = Scope::Attach(PlacedScope(middle, Segment("i"), &kInner));
+  Scope* nested = Scope::Attach(PlacedScope(middle, Segment("n"), &kMiddle));
+  Scope* inner = Scope::Attach(PlacedScope(nested, Segment("i"), &kInner));
 
-  EXPECT_EQ(inner->EnclosingScope(&kMiddle), middle);
-  EXPECT_EQ(inner->EnclosingScope(&kOuterExtended), outer);
-  EXPECT_EQ(inner->EnclosingScope(&kOuter), outer);
-  EXPECT_EQ(inner->EnclosingScope(&kOther), other);
-  EXPECT_THROW(std::ignore = inner->EnclosingScope(&kInner), InternalError);
+  EXPECT_EQ(inner->EnclosingScope(&kMiddle, 0), nested);
+  EXPECT_EQ(inner->EnclosingScope(&kMiddle, 1), middle);
+  EXPECT_EQ(inner->EnclosingScope(&kOuterExtended, 0), outer);
+  EXPECT_EQ(inner->EnclosingScope(&kOuter, 0), outer);
+  EXPECT_EQ(inner->EnclosingScope(&kOther, 0), other);
+  EXPECT_THROW(std::ignore = inner->EnclosingScope(&kInner, 0), InternalError);
+  EXPECT_THROW(std::ignore = inner->EnclosingScope(&kMiddle, 2), InternalError);
 }
 
 // Which phases ran, and on which object the last of them was entered.
@@ -278,21 +283,22 @@ auto InstanceC() -> Scope* {
 }
 
 // The ways a name reaches an instance from the one its declaration belongs
-// to: the same one, or a fixed other one, as a name through a port bound to
-// it reaches it.
+// to: the same one, or another one, as a name through a port reaches the
+// instance the port is bound to -- here a port of A bound to B, and a port of
+// A and of B bound to C. From an instance with no such port it reaches none.
 auto SameInstance(Scope* from) -> Scope* {
   return from;
 }
-auto ToB(Scope*) -> Scope* {
-  return InstanceB();
+auto ToB(Scope* from) -> Scope* {
+  return from == InstanceA() ? InstanceB() : nullptr;
 }
-auto ToC(Scope*) -> Scope* {
-  return InstanceC();
+auto ToC(Scope* from) -> Scope* {
+  return from == InstanceA() || from == InstanceB() ? InstanceC() : nullptr;
 }
 
 // What an object of a class belonging to the instance A keeps for it.
-auto KeptA(GcObject*) -> Scope* {
-  return InstanceA();
+auto KeptA(GcObject* object) -> Scope* {
+  return object != nullptr ? InstanceA() : nullptr;
 }
 
 constexpr auto InterfaceClass(ConstantSpan<InterfaceReach> extends)

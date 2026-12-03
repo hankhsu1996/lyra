@@ -469,6 +469,54 @@ target of `assign` and `deassign` an error.
 
 `-Wno-error=bad-procedural-force` asks for it, and so does `--compat all`.
 
+#### A virtual interface of an interface whose code names something outside it
+
+```systemverilog
+interface Ifc;
+  function void g(); child_inst.f(); endfunction
+endinterface
+
+module M;
+  Child child_inst ();
+  Ifc ifc_inst ();
+endmodule
+
+class Driver;
+  virtual Ifc vif;
+endclass
+```
+
+25.9: "Although an interface may contain hierarchical references to objects outside its body or
+ports that reference other interfaces, it shall be illegal to use an interface containing those
+references in the declaration of a virtual interface." `child_inst` is found by the upward search of
+23.8, outside the body of `Ifc`. Forbidden.
+
+All three conditions hold. An open simulator takes the text where the name reads a variable, and the
+committee's own discussion of the clause (SV-EC, 2011) found that most of the references it forbids
+cause no problem. The nearest allowed text is a call made on the instance by its hierarchical name,
+`m.ifc_inst.g()`, where `child_inst` is found by 23.8's search from where `ifc_inst` stands. No
+allowed text says the same: handing `Ifc` what it reaches needs an interface port, which the same
+sentence forbids, or a change to every caller.
+
+The meaning Lyra gives it is that one: a call through the virtual interface reaches the instance the
+handle holds (25.9), and a name in it is resolved from where that instance stands, as each instance
+of a module resolves its own (23.8). Two instances held by one handle in turn may reach different
+things, and an instance whose search finds nothing is refused where it stands, as it would be
+without the virtual interface. The extension covers a name anywhere in the interface's code -- a
+procedure, a task or a function (9.2, 13), a variable's initializer, a continuous assignment, what a
+coverpoint of a stated type samples, a clocking event's `iff` qualifier (9.4.2.3) -- since each
+instance runs its own. The operand of a clocking event naming outside the interface is not yet
+implemented, in a virtual interface or out of one. A name in a declaration's type stays an error,
+because it would make the instances of one interface under one set of parameters different types,
+which 25.9 says they are not. A coverpoint of no stated type takes the self-determined type of what
+it samples (19.5), so a name there is in its type. Elsewhere the standard keeps a hierarchical name
+out of a type: a constant expression reaches a parameter only through a package, a class or a
+generate block (A.8.4), and a type reference names nothing hierarchically (6.23). The front end
+holds a query function such as `$bits` used as a constant to the same rule, which
+`--allow-hierarchical-const` relaxes.
+
+`--allow-virtual-iface-hier-refs` asks for it, and so does `--compat all`.
+
 ### Forbidden, accepted by the front end
 
 Run as the front end analyzed it, with whatever warning it gives, which is what tells the author.
