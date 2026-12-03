@@ -89,6 +89,10 @@ template <class HeldAs, class AlreadyShown, class Overwrite>
 void ShowDriverValue(
     RuntimeEffects& runtime, Observable& net, const HeldAs& shown,
     AlreadyShown already_shown, Overwrite overwrite) {
+  if (!net.Extended()) {
+    net.StoreReachedAlone(already_shown, overwrite);
+    return;
+  }
   if (!net.HasEnrolled()) {
     overwrite();
     return;

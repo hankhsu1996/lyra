@@ -93,10 +93,10 @@ auto CountsOf(const RunWork& work) -> std::vector<Count> {
 
 }  // namespace
 
-void KeptWork::PassBegins(support::Region region) {
+void KeptWork::PassBegins(support::Region region, support::Region executed) {
   ++WorkOf(region).passes;
-  if (executing != region) {
-    executing = region;
+  if (executing != executed || region != executed) {
+    executing = executed;
     ran_in_execution.clear();
   }
 }

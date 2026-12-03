@@ -2,13 +2,11 @@
 
 #include <coroutine>
 #include <exception>
-#include <memory>
 #include <utility>
 #include <variant>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/runtime/cancellation.hpp"
-#include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/runtime_process.hpp"
 #include "lyra/runtime/wait.hpp"

@@ -21,18 +21,11 @@
 
 namespace lyra::runtime {
 
-RareWriteState::RareWriteState() = default;
-RareWriteState::~RareWriteState() = default;
-
 VariableCell::VariableCell() = default;
 VariableCell::~VariableCell() = default;
 
-void VariableCell::InstallRare(std::unique_ptr<RareWriteState> rare) {
-  rare_ = std::move(rare);
-}
-
 void VariableCell::WritePart(OwnedCall write) {
-  rare_->WritePart(std::move(write));
+  Rare()->WritePart(std::move(write));
 }
 
 auto VariableCell::ReportsTo() const -> WatchedPlace {

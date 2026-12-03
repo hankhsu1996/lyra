@@ -105,9 +105,9 @@ class RuntimeEffects {
   // Something has happened where the waits enrolled on `enrolled` watch, and
   // reached every one of them whatever it was -- a named event triggered, a
   // process terminated, an object expiring, or a change of the whole of a
-  // place where each wait reads all of it and none is told per interval,
-  // which is nearly every write. Each wait asks its awaiter what is parked
-  // there now and whether this was an event for it: an event control whose
+  // place where each wait reads all of it and none is told per interval. Each
+  // wait asks its awaiter what is parked there now and whether this was an
+  // event for it: an event control whose
   // evaluation only reads storage by what its expression is worth now, a wait
   // for a state by whether that state holds, and every other wait by having
   // been reached at all, its process deciding once it runs (LRM 4.5,

@@ -224,8 +224,21 @@ auto IsTheDesignsOwn(
 // type its design shaped therefore carries these; each is a single comparison.
 // The list is what makes that a decision rather than a drift: an entry is added
 // only with the reason it has to be read where it is used.
-constexpr std::array<std::string_view, 9> kFoldedByTheWritePath = {
+constexpr std::array<std::string_view, 12> kFoldedByTheWritePath = {
+    // Asked by every store of a cell or a net as it opens, whether the write
+    // has anything to consult beyond the reactions it wakes with nothing
+    // asked; where it has not, which is nearly every write, the second is all
+    // the write asks before its compare.
+    "lyra::runtime::Observable::Extended() const",
+    "lyra::runtime::Observable::HasReachedAlone() const",
+    // Asked by every write of a net and every write through a reference as it
+    // opens, whether any wait is enrolled; and what that question reads of a
+    // place that has anything else to consult.
     "lyra::runtime::Observable::HasEnrolled() const",
+    "lyra::runtime::Observable::Extension::HoldsWaits() const",
+    // What a cell's question whether a procedural continuous assignment
+    // overrides its writes reads, which every write through a reference asks.
+    "lyra::runtime::Observable::Rare() const",
     // Asked by every watched store and every watched write as it opens,
     // before it modifies anything, whether a net-change observer watches the
     // place and so the modification may keep an original. In a design built
@@ -237,7 +250,6 @@ constexpr std::array<std::string_view, 9> kFoldedByTheWritePath = {
     "const",
     "lyra::runtime::VariableCell::OverridesWrites() const",
     "lyra::runtime::VariableCell::Watched() const",
-    "lyra::runtime::VariableCell::Rare() const",
     "lyra::runtime::ErasedReference::OverridesWrites() const",
     "lyra::runtime::ErasedReference::Watched() const"};
 

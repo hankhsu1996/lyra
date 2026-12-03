@@ -280,7 +280,7 @@ void Runtime::RunSimulation() {
 }
 
 void Runtime::RequestSimulationEnd() {
-  ++end_requests_;
+  NoteEndRequest();
   // What is left of a region pass still runs after the tool stops the run, and
   // one of it asking to end does not make that the design's end, whose final
   // procedures would read a state already known to be wrong.
@@ -290,7 +290,7 @@ void Runtime::RequestSimulationEnd() {
 }
 
 void Runtime::RequestToolStop() {
-  ++end_requests_;
+  NoteEndRequest();
   state_ = ToolStopped{};
 }
 
@@ -646,6 +646,7 @@ auto Runtime::AdvanceToNextSlot() -> bool {
       now_ = next.key();
       current_slot_.Append(next.mapped());
       current_slot_[support::Region::kPreActive].PlaceAll(due_at_next_slot_);
+      executions_before_checking_ = kExecutionsBeforeChecking;
     }
     recycled_slots_.push_back(std::move(next));
     if (holds_something) {
@@ -682,9 +683,12 @@ auto Runtime::CanSchedule(SimTime at, support::Region region) const -> bool {
 // to end, and not the one under way once that was given up.
 auto Runtime::TimeQueues() const -> std::vector<SimTime> {
   std::vector<SimTime> times;
-  if (!slot_given_up_ &&
-      current_slot_.FirstHolding(
-          support::Region::kPreponed, support::Region::kPrePostponed)) {
+  // What a pass holds is still the slot's, and ahead of read-only
+  // synchronization unless the pass is the Postponed region's own (LRM 37.81).
+  const bool pass_holds = phase_ != Phase::kInPostponed && !pass_.Empty();
+  if (!slot_given_up_ && (pass_holds || current_slot_.FirstHolding(
+                                            support::Region::kPreponed,
+                                            support::Region::kPrePostponed))) {
     times.push_back(now_);
   }
   if (!TimeMovesOn()) return times;
@@ -710,7 +714,7 @@ void Runtime::ExecuteTimeSlot() {
   if constexpr (kKeepsStatistics) {
     ++TheKeptWork().counts.time_slots;
   }
-  RunRegion(support::Region::kPreponed, nullptr);
+  RunRegion(support::Region::kPreponed, support::Region::kPreponed, nullptr);
   SlotPasses passes;
   // LRM 4.5: the Pre-Active region runs once, before the regions that are run
   // again, and what is placed in it while it runs runs there too (LRM 38.36.2).
@@ -784,23 +788,23 @@ auto Runtime::DrainRegions(
       return false;
     }
     RunRegion(
-        *region, passes.count > kMaxRegionPassesPerSlot - kNotedRegionPasses
-                     ? &passes
-                     : nullptr);
+        *region, first,
+        passes.count > kMaxRegionPassesPerSlot - kNotedRegionPasses ? &passes
+                                                                    : nullptr);
   }
   return true;
 }
 
-void Runtime::RunRegion(support::Region region, SlotPasses* noting) {
+void Runtime::RunRegion(
+    support::Region region, support::Region executed, SlotPasses* noting) {
   RegionQueue& queue = current_slot_[region];
   if constexpr (kKeepsStatistics) {
-    TheKeptWork().PassBegins(region);
+    TheKeptWork().PassBegins(region, executed);
   }
-  const std::uint64_t pass = ++passes_begun_;
   // The deferred effects and timers the region holds move out of it as the
   // pass begins, so those the pass places there are the next pass's.
-  queue.TakeTimers(draining_timers_);
-  queue.TakeEffects(draining_effects_);
+  queue.TakeTimers(pass_.timers);
+  queue.TakeEffects(pass_.effects);
   // LRM 4.6: nonblocking updates are performed in the order they were placed.
   // A deferred effect -- a nonblocking update, a report maturing, an
   // assertion's action -- runs with no activation holding it, so each runs as
@@ -821,13 +825,13 @@ void Runtime::RunRegion(support::Region region, SlotPasses* noting) {
         }
         EndEventExecution();
       };
-  draining_effects_.Drain(run_effect);
+  pass_.effects.Drain(run_effect);
   // A timer comes off its queue as it fires, so arming it again from what the
   // firing wakes queues a new event rather than moving this one. What it does
   // runs with no activation holding it, as a deferred effect does, so it is a
   // landing of its own too. One its owners share is kept until it has fired,
   // whatever it lets go of.
-  while (TimerPlace* fired = draining_timers_.PopFront()) {
+  while (TimerPlace* fired = pass_.timers.PopFront()) {
     if constexpr (kKeepsStatistics) {
       ++TheKeptWork().WorkOf(region).timers_fired;
     }
@@ -839,11 +843,16 @@ void Runtime::RunRegion(support::Region region, SlotPasses* noting) {
     }
     EndEventExecution();
   }
-  // LRM 4.5: a region is run until it is empty, so an execution placed in it
-  // while the pass runs runs in the pass too, behind what the pass began with,
-  // and a chain of processes each waking the next settles in one pass however
-  // long it is. One placed there again after it ran in this pass waits for the
-  // next, in the order it was placed.
+  // LRM 4.5 runs Preponed, Pre-Active, Active, Reactive, Pre-Postponed and
+  // Postponed where they stand until each is empty, so an execution placed in
+  // one while it runs runs in the same pass, and a chain of processes each
+  // waking the next settles in one pass however long it is. The events of every
+  // other region it moves into Active or Reactive as a whole, so what is placed
+  // in such a region meanwhile waits for the next move: the pass takes the
+  // executions the region holds as it begins, as it takes its timers and
+  // effects. That is what puts a process resumed by a second `#0` behind the
+  // Active work its first one woke (LRM 4.4.2.3), and what makes a pass of
+  // Re-NBA one iteration of the reference loop through it (LRM 14.16.2).
   //
   // What unwinds out of an evaluation of a reaction's pass alone ends that
   // reaction (LRM 9.6.2, 20.10), and the region goes on with the rest. The
@@ -851,46 +860,80 @@ void Runtime::RunRegion(support::Region region, SlotPasses* noting) {
   // evaluation, so an evaluation is a call of the pass with nothing beside it:
   // an unwind leaves the loop, the reaction it left lands, and the loop is
   // entered again where it was.
-  IntrusiveList<QueuePlace> ran_already;
+  IntrusiveList<QueuePlace>* runs_from = &queue.Executions();
+  if (region != executed) {
+    pass_.executions.Append(queue.Executions());
+    runs_from = &pass_.executions;
+  }
+  if (noting != nullptr) {
+    executions_before_checking_ = 1;
+  }
   Reaction* evaluating = nullptr;
-  auto run_executions = [&] {
-    while (QueuePlace* const queued = queue.PopExecution()) {
-      Schedulable* const scheduled = queued->scheduled;
-      if (scheduled->ran_in_pass == pass) {
-        scheduled->Queue(ran_already);
-        continue;
+  // What runs is published as each execution begins and nowhere else: an
+  // evaluation of a pass alone stops nowhere, so nothing it runs needs what ran
+  // before it back, and the next execution publishes its own. Whatever runs
+  // between two executions -- ending an interval, telling expiry, letting go
+  // of a process a pass made, landing an unwind -- and whatever runs once the
+  // loop is left, runs with nothing published, so each clears it first. A pass
+  // alone opens no interval, which is part of being one, so its end has only
+  // expiry and what it made to ask about.
+  const auto run_one = [&](Schedulable& scheduled) {
+    if constexpr (kKeepsStatistics) {
+      KeptWork& kept = TheKeptWork();
+      RegionWork& work = kept.WorkOf(region);
+      ++work.executions_run;
+      if (kept.RunsAgain(scheduled)) {
+        ++work.executions_run_again;
       }
-      scheduled->ran_in_pass = pass;
-      if constexpr (kKeepsStatistics) {
-        KeptWork& kept = TheKeptWork();
-        RegionWork& work = kept.WorkOf(region);
-        ++work.executions_run;
-        if (kept.RunsAgain(*scheduled)) {
-          ++work.executions_run_again;
-        }
+    }
+    if (Reaction* const reaction = scheduled.pass_alone) {
+      running_.store(reaction, std::memory_order_release);
+      reaction->RunPassAlone(*this, evaluating);
+      if (reaction->HoldsWhatItsRunMade() || !expired_.Empty()) [[unlikely]] {
+        running_.store(nullptr, std::memory_order_release);
+        reaction->LetGoOfWhatItsRunMade();
+        EndEventExecution();
       }
-      if (noting != nullptr) {
-        // A procedure is noted as it runs, since its run may be the one that
-        // keeps the slot going.
-        const ExecutionContext& context = scheduled->Context();
-        noting->ran.push_back(context.procedure);
-        noting->ran_per_change_combinational_logic |=
-            context.RunsCombinationalLogicPerChange();
-      }
-      // Where an ending stops the design no process resumes after it. Deferred
-      // effects the slot already holds still run, and the final procedures are
-      // called through their own path. Nothing else is asked of what runs: an
-      // execution that stopped to wait arranged its own way back before it gave
-      // up control, and one that ended already woke what awaits it and its
-      // parent's `wait fork` (LRM 9.3.2, 9.7, 9.6.1).
-      if (std::holds_alternative<Running>(state_)) {
-        if (Reaction* const reaction = scheduled->pass_alone) {
-          reaction->RunPassAlone(*this, evaluating);
-        } else {
-          scheduled->RunQueued(*this);
-        }
-      }
+    } else {
+      running_.store(nullptr, std::memory_order_release);
+      scheduled.RunQueued(*this);
       EndEventExecution();
+    }
+  };
+  // Whether a checked execution runs. Where an ending stops the design no
+  // process resumes after it. Deferred effects the slot already holds still
+  // run, and the final procedures are called through their own path. Nothing
+  // else is asked of what runs: an execution that stopped to wait arranged its
+  // own way back before it gave up control, and one that ended already woke
+  // what awaits it and its parent's `wait fork` (LRM 9.3.2, 9.7, 9.6.1).
+  const auto runs_checked = [&](Schedulable& scheduled) -> bool {
+    running_.store(nullptr, std::memory_order_release);
+    if (!ran_in_pass_.insert(&scheduled).second) {
+      scheduled.Queue(pass_.held_for_next_pass);
+      return false;
+    }
+    if (noting != nullptr) {
+      // A procedure is noted as it runs, since its run may be the one that
+      // keeps the slot going.
+      const ExecutionContext& context = scheduled.Context();
+      noting->ran.push_back(context.procedure);
+      noting->ran_per_change_combinational_logic |=
+          context.RunsCombinationalLogicPerChange();
+    }
+    return std::holds_alternative<Running>(state_);
+  };
+  // Once the count reaches zero it is held at one, so every execution after
+  // it in the slot is checked, by the same test that counts.
+  auto run_executions = [&] {
+    while (QueuePlace* const queued = runs_from->PopFront()) {
+      Schedulable& scheduled = *queued->scheduled;
+      if (--executions_before_checking_ == 0) [[unlikely]] {
+        executions_before_checking_ = 1;
+        if (!runs_checked(scheduled)) {
+          continue;
+        }
+      }
+      run_one(scheduled);
     }
   };
   using RunExecutions = decltype(run_executions);
@@ -899,6 +942,7 @@ void Runtime::RunRegion(support::Region region, SlotPasses* noting) {
   });
   while (true) {
     const std::expected<void, Unwound> ran = CatchUnwind(run);
+    running_.store(nullptr, std::memory_order_release);
     if (ran.has_value()) {
       break;
     }
@@ -908,12 +952,15 @@ void Runtime::RunRegion(support::Region region, SlotPasses* noting) {
     std::exchange(evaluating, nullptr)->LandUnwound(*this, ran.error());
     EndEventExecution();
   }
-  queue.PlaceAll(ran_already);
-  // What was kept for the end of this pass runs once everything the pass held
-  // has, in the order it was kept, before anything the pass placed in the slot.
-  while (!pass_end_effects_.Empty()) {
-    draining_effects_.Append(pass_end_effects_);
-    draining_effects_.Drain(run_effect);
+  if (!ran_in_pass_.empty()) {
+    queue.PlaceAll(pass_.held_for_next_pass);
+    ran_in_pass_.clear();
+  }
+  // What was kept for the end of this pass runs once everything the pass ran
+  // has, in the order it was kept, before anything the pass left in the slot.
+  while (!pass_.at_end.Empty()) {
+    pass_.effects.Append(pass_.at_end);
+    pass_.effects.Drain(run_effect);
   }
 }
 

@@ -256,7 +256,7 @@ auto RuntimeEffects::RegionEffectsAfterReal(
 }
 
 auto RuntimeEffects::PassEndEffects() -> DeferredEffects* {
-  return &AsRuntime(*this).pass_end_effects_;
+  return &AsRuntime(*this).pass_.at_end;
 }
 
 auto RuntimeEffects::PostponedEffects() -> DeferredEffects* {
@@ -603,6 +603,12 @@ void RuntimeEffects::WakeParkedOn(
     Observable& place, const PartPath& written, const Change& change,
     bool accumulated) {
   if (written.IsWhole() && !change.ReachesNothing()) {
+    if (!place.Extended()) {
+      if (place.HasReachedAlone()) {
+        place.WakeReachedAlone();
+      }
+      return;
+    }
     if (IntrusiveList<WaitMembership>* const waits =
             place.WaitsAllReadingTheWhole()) {
       WakeParkedOn(*waits);

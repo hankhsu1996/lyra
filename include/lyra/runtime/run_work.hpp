@@ -19,9 +19,11 @@ struct RegionWork {
   // What it took off its queue and ran: activations resumed and reactions
   // evaluated.
   std::uint64_t executions_run = 0;
-  // Runs of one that had already run in the same execution of the region --
-  // its passes since a pass of another region last ran (LRM 4.5's
-  // execute_region): the runs an order of the region's work could have saved.
+  // Runs of one that had already run in the same execution of a region (LRM
+  // 4.5's execute_region): one begins with a pass of a region other than the
+  // one last executed, or with a move of another region's events into it, and
+  // the region's own passes after that continue it. The runs an order of the
+  // region's work could have saved.
   std::uint64_t executions_run_again = 0;
   std::uint64_t deferred_effects_run = 0;
   std::uint64_t timers_fired = 0;
@@ -53,9 +55,10 @@ struct KeptWork {
   std::optional<support::Region> executing;
   std::unordered_set<const Schedulable*> ran_in_execution;
 
-  // A pass of `region` begins, which begins an execution of it unless the
-  // last pass was of it too.
-  void PassBegins(support::Region region);
+  // A pass of `region` begins within an execution of `executed`, which
+  // begins anew unless the last pass was within one of it too and this pass is
+  // of `executed` itself.
+  void PassBegins(support::Region region, support::Region executed);
   // `scheduled` runs in the pass under way, answering whether it already ran
   // in this execution of the region.
   auto RunsAgain(const Schedulable& scheduled) -> bool;

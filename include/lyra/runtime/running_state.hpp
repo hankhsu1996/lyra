@@ -255,10 +255,12 @@ struct RunningState {
 // What is running: the frames of a process's thread, a reaction's
 // evaluation, or code on no thread. The runtime holds one at a time, and the
 // code running reads from it what is in force, what it runs in and the process
-// it is (LRM 9.5); a stop it makes parks its leaf. Each installs itself where
-// it starts to run and puts back what it displaced where it stops, so a run
-// started inside another -- a frame a reaction's pass starts, code on no
-// thread an effect enters -- leaves the outer one in place on its return.
+// it is (LRM 9.5); a stop it makes parks its leaf. Each is installed where it
+// starts to run, and one that can start inside another puts back what it
+// displaced where it stops, so a run started inside another -- a frame a
+// reaction's pass starts, code on no thread an effect enters -- leaves the
+// outer one in place on its return. A reaction's pass alone, which the
+// engine's loop calls with nothing around it, has nothing to put back.
 class Runner {
  public:
   Runner();
