@@ -25,6 +25,7 @@
 #include <slang/ast/symbols/VariableSymbols.h>
 #include <slang/ast/types/AllTypes.h>
 
+#include "lyra/base/component_index.hpp"
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diag_code.hpp"
@@ -321,6 +322,14 @@ class DeclBuilder {
       OptionsHolder holder) -> diag::Result<std::vector<hir::OptionSetting>> {
     std::vector<hir::OptionSetting> options;
     for (const slang::ast::CoverageOptionSetter& setter : setters) {
+      const std::optional<base::ComponentIndex> member = OptionMemberOf(
+          owner_->Coverage(),
+          CoverageOptions{
+              .holder = holder, .type_option = setter.isTypeOption()},
+          setter.getName());
+      // An option the standard does not declare is one a tolerant reading
+      // takes and gives no meaning to, so setting it sets nothing.
+      if (!member.has_value()) continue;
       const auto& assigned =
           setter.getExpression().as<slang::ast::AssignmentExpression>();
       auto value = AddLowered(assigned.right());
@@ -328,9 +337,7 @@ class DeclBuilder {
       options.push_back(
           hir::OptionSetting{
               .type_option = setter.isTypeOption(),
-              .member = OptionMemberOf(
-                  owner_->Coverage(), holder, setter.isTypeOption(),
-                  setter.getName()),
+              .member = *member,
               .value = *value});
     }
     return options;

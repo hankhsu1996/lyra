@@ -436,6 +436,14 @@ void AppendWriteChecks(
     const mir::CompilationUnit& unit, mir::Builder block,
     const AccessPath& path) -> mir::ExprId;
 
+// The same place as an expression not yet added, for a lowering that answers
+// with the storage an expression names: everything on the way to the part is
+// added to `block`, and the part itself is what comes back. A path whose owner
+// is a place already built and that takes no step has no such expression.
+[[nodiscard]] auto PathAsPlaceExpr(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    const AccessPath& path) -> mir::Expr;
+
 // The path as an expression yielding the part's value, for a caller that reads
 // it and writes nothing.
 [[nodiscard]] auto PathValue(

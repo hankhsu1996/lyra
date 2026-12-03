@@ -3,7 +3,6 @@
 #include <expected>
 #include <format>
 #include <optional>
-#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -17,8 +16,10 @@
 #include <slang/ast/symbols/CoverSymbols.h>
 #include <slang/ast/symbols/SubroutineSymbols.h>
 
+#include "lyra/base/component_index.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diag_code.hpp"
+#include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/hir/covergroup_ref.hpp"
 #include "lyra/hir/expr_builders.hpp"
 #include "lyra/hir/primary.hpp"
@@ -133,12 +134,19 @@ auto ItemOf(
   return std::optional<hir::CoverageItemRef>{*ref};
 }
 
-// What holds the options a reach is for (LRM 19.7).
-auto OptionsHolderOf(const Reached& reached) -> OptionsHolder {
-  if (reached.at.item == nullptr) return OptionsHolder::kCovergroup;
-  return reached.at.item->kind == slang::ast::SymbolKind::Coverpoint
-             ? OptionsHolder::kCoverpoint
-             : OptionsHolder::kCross;
+// The options `named` names, of what its reach is for (LRM 19.7, 19.10).
+auto OptionsOf(const Named& named) -> CoverageOptions {
+  const Reached reached = ReachOf(*named.member, named.base);
+  const bool type_option = named.member->name == "type_option";
+  if (reached.at.item == nullptr) {
+    return CoverageOptions{
+        .holder = OptionsHolder::kCovergroup, .type_option = type_option};
+  }
+  return CoverageOptions{
+      .holder = reached.at.item->kind == slang::ast::SymbolKind::Coverpoint
+                    ? OptionsHolder::kCoverpoint
+                    : OptionsHolder::kCross,
+      .type_option = type_option};
 }
 
 auto MethodOf(std::string_view name) -> hir::CovergroupMethod {
@@ -215,44 +223,91 @@ auto NamesCoverageOptions(const slang::ast::Expression& options) -> bool {
          IsCovergroupMember(*named->member);
 }
 
+namespace {
+
+// The options `options` names, as a value of `type`.
 template <ExprLowerer Lowerer>
-auto LowerCoverageOption(
+auto CoverageOptionsAs(
     Lowerer& lowerer, const WalkFrame& frame,
-    const slang::ast::Expression& options, std::string_view field,
-    const slang::ast::Type& type, diag::SourceSpan span)
-    -> diag::Result<hir::Expr> {
+    const slang::ast::Expression& options, hir::TypeId type,
+    diag::SourceSpan span) -> diag::Result<hir::Expr> {
   const Named named = *NamedBy(options);
-  const bool type_option = named.member->name == "type_option";
+  const CoverageOptions which = OptionsOf(named);
   const Reached reached = ReachOf(*named.member, named.base);
   UnitLowerer& unit_lowerer = lowerer.Owner();
   auto covergroup = unit_lowerer.ResolveCovergroup(CovergroupOf(reached), span);
   if (!covergroup) return std::unexpected(std::move(covergroup.error()));
-  auto type_id = unit_lowerer.InternType(type, span);
-  if (!type_id) return std::unexpected(std::move(type_id.error()));
   // A type's options are the type's, whatever names them (LRM 19.7).
-  if (!type_option && reached.instance == nullptr) {
+  if (!which.type_option && reached.instance == nullptr) {
     return diag::Fail(
         span, diag::DiagCode::kUnsupportedClassFeature,
-        "reading an instance's option from the covergroup's own "
-        "expressions is not yet supported");
+        "an instance's 'option' named in the covergroup's own expressions is "
+        "not yet supported");
   }
   auto receiver =
-      type_option
+      which.type_option
           ? TypeReceiver(unit_lowerer, CovergroupOf(reached), frame, span)
           : InstanceReceiver(lowerer, frame, *reached.instance);
   if (!receiver) return std::unexpected(std::move(receiver.error()));
   auto item = ItemOf(unit_lowerer, reached, span);
   if (!item) return std::unexpected(std::move(item.error()));
   return hir::Expr{
-      .type = *type_id,
+      .type = type,
       .data =
-          hir::CovergroupOptionExpr{
+          hir::CovergroupOptionsExpr{
               .covergroup = *std::move(covergroup),
               .receiver = *std::move(receiver),
-              .item = *item,
-              .member = OptionMemberOf(
-                  unit_lowerer.Coverage(), OptionsHolderOf(reached),
-                  type_option, field)},
+              .item = *item},
+      .span = span};
+}
+
+}  // namespace
+
+// Read whole, the options are a value of the type the front end declares for
+// them, which is the library's structure wherever the two hold the same
+// members.
+template <ExprLowerer Lowerer>
+auto LowerCoverageOptions(
+    Lowerer& lowerer, const WalkFrame& frame,
+    const slang::ast::Expression& options, diag::SourceSpan span)
+    -> diag::Result<hir::Expr> {
+  auto type_id = lowerer.Owner().InternExpressionType(options, span);
+  if (!type_id) return std::unexpected(std::move(type_id.error()));
+  return CoverageOptionsAs(lowerer, frame, options, *type_id, span);
+}
+
+// A member of them is the library structure's member of that name, whichever
+// edition of the standard the front end declares its own structure under.
+template <ExprLowerer Lowerer>
+auto LowerCoverageOption(
+    Lowerer& lowerer, const WalkFrame& frame,
+    const slang::ast::MemberAccessExpression& option, diag::SourceSpan span)
+    -> diag::Result<hir::Expr> {
+  UnitLowerer& unit_lowerer = lowerer.Owner();
+  const CoverageOptions which = OptionsOf(*NamedBy(option.value()));
+  const std::optional<base::ComponentIndex> member =
+      OptionMemberOf(unit_lowerer.Coverage(), which, option.member.name);
+  if (!member.has_value()) {
+    return diag::Fail(
+        span, diag::DiagCode::kUnsupportedExpressionForm,
+        "the '{}' option is not yet supported", option.member.name);
+  }
+  const diag::SourceSpan options_span =
+      frontend::SpanOf(option.value().sourceRange);
+  auto library_type = unit_lowerer.InternType(
+      LibraryOptionsStructure(unit_lowerer.Coverage(), which), options_span);
+  if (!library_type) return std::unexpected(std::move(library_type.error()));
+  auto options = CoverageOptionsAs(
+      lowerer, frame, option.value(), *library_type, options_span);
+  if (!options) return std::unexpected(std::move(options.error()));
+  auto type_id = unit_lowerer.InternExpressionType(option, span);
+  if (!type_id) return std::unexpected(std::move(type_id.error()));
+  return hir::Expr{
+      .type = *type_id,
+      .data =
+          hir::MemberAccessExpr{
+              .base_value = frame.Exprs().Add(*std::move(options)),
+              .field_index = *member},
       .span = span};
 }
 
@@ -372,13 +427,19 @@ auto LowerCovergroupMethodCall(
       .span = span};
 }
 
-template auto LowerCoverageOption(
+template auto LowerCoverageOptions(
     ProcessLowerer&, const WalkFrame&, const slang::ast::Expression&,
-    std::string_view, const slang::ast::Type&, diag::SourceSpan)
+    diag::SourceSpan) -> diag::Result<hir::Expr>;
+template auto LowerCoverageOptions(
+    StructuralScopeLowerer&, const WalkFrame&, const slang::ast::Expression&,
+    diag::SourceSpan) -> diag::Result<hir::Expr>;
+template auto LowerCoverageOption(
+    ProcessLowerer&, const WalkFrame&,
+    const slang::ast::MemberAccessExpression&, diag::SourceSpan)
     -> diag::Result<hir::Expr>;
 template auto LowerCoverageOption(
-    StructuralScopeLowerer&, const WalkFrame&, const slang::ast::Expression&,
-    std::string_view, const slang::ast::Type&, diag::SourceSpan)
+    StructuralScopeLowerer&, const WalkFrame&,
+    const slang::ast::MemberAccessExpression&, diag::SourceSpan)
     -> diag::Result<hir::Expr>;
 template auto LowerNewCovergroup(
     ProcessLowerer&, const WalkFrame&,

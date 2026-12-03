@@ -370,17 +370,16 @@ struct CovergroupMethodCallExpr {
   auto operator==(const CovergroupMethodCallExpr&) const -> bool = default;
 };
 
-// `option.<member>` of a covergroup instance, or of one of its coverpoints or
-// crosses where `item` names one, or `type_option.<member>` of its type (LRM
-// 19.7, 19.10), read and written as a variable is: the member at `member` of
-// the library's structure for those options.
-struct CovergroupOptionExpr {
+// The `option` of a covergroup instance, or of one of its coverpoints or
+// crosses where `item` names one, or the `type_option` of its type (LRM 19.7,
+// 19.10), read and written as a variable is. Its type is the library's
+// structure for those options, so a member of them is a member access of it.
+struct CovergroupOptionsExpr {
   CovergroupId covergroup;
   CovergroupReceiver receiver;
   std::optional<CoverageItemRef> item;
-  base::ComponentIndex member;
 
-  auto operator==(const CovergroupOptionExpr&) const -> bool = default;
+  auto operator==(const CovergroupOptionsExpr&) const -> bool = default;
 };
 
 // How an invalid assignment is handled, which LRM 6.24.2 makes the whole of
@@ -650,7 +649,7 @@ using ExprData = std::variant<
     ReplicationExpr, AssignmentPatternExpr, AssignmentPatternReplicationExpr,
     DynamicArrayNewExpr, ClassNewExpr, AssociativeAssignmentPatternExpr,
     AssignmentPatternKeyedExpr, TaggedUnionExpr, DynamicCastExpr,
-    CovergroupNewExpr, CovergroupMethodCallExpr, CovergroupOptionExpr,
+    CovergroupNewExpr, CovergroupMethodCallExpr, CovergroupOptionsExpr,
     RandomizeExpr, RandModeSetExpr, RandModeGetExpr, ConstraintModeSetExpr,
     ConstraintModeGetExpr>;
 

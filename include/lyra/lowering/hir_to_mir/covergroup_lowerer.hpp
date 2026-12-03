@@ -184,13 +184,13 @@ auto LowerCovergroupMethodCallExpr(
     Lowerer& lowerer, const WalkFrame& frame,
     const hir::CovergroupMethodCallExpr& call) -> diag::Result<mir::Expr>;
 
-// The member an `option` or `type_option` names (LRM 19.7, 19.10): a field of
-// the options the coverage library keeps for the instance, the item or the
-// type, read and written in place.
+// The options an `option` or a `type_option` names (LRM 19.7, 19.10): the
+// structure the coverage library keeps for the instance, the item or the type,
+// read and written in place.
 template <ExprLowerer Lowerer>
-auto CovergroupOptionPath(
+auto CovergroupOptionsPath(
     Lowerer& lowerer, const WalkFrame& frame,
-    const hir::CovergroupOptionExpr& option) -> diag::Result<AccessPath>;
+    const hir::CovergroupOptionsExpr& options) -> diag::Result<AccessPath>;
 
 // A coverage database function (LRM 19.9): the coverage library's function of
 // the same name.

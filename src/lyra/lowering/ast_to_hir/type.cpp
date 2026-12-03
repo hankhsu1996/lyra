@@ -41,6 +41,7 @@
 #include "lyra/lowering/ast_to_hir/class_methods.hpp"
 #include "lyra/lowering/ast_to_hir/constant_value.hpp"
 #include "lyra/lowering/ast_to_hir/constraint_block.hpp"
+#include "lyra/lowering/ast_to_hir/coverage_library.hpp"
 #include "lyra/lowering/ast_to_hir/covergroup_decl.hpp"
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
 #include "lyra/lowering/ast_to_hir/fixed_name.hpp"
@@ -306,6 +307,42 @@ auto LowerUnpackedStruct(
   return hir::UnpackedStructType{.declaration = std::move(declaration)};
 }
 
+// The front end declares a covergroup's, a coverpoint's and a cross's options
+// as a structure of each one's own, and a value of one is a value of the
+// structure the standard declares for them (LRM 19.10), which the coverage
+// library declares too, wherever the two hold the same members in the same
+// order.
+auto TranslateCoverageOptions(
+    UnitLowerer& unit_lowerer, const slang::ast::UnpackedStructType& declared,
+    CoverageOptions options, diag::SourceSpan decl_span)
+    -> diag::Result<hir::Type> {
+  const CoverageLibrary& library = unit_lowerer.Coverage();
+  for (const slang::ast::FieldSymbol* field : declared.fields) {
+    if (!OptionMemberOf(library, options, field->name).has_value()) {
+      return diag::Fail(
+          decl_span, diag::DiagCode::kUnsupportedTypeKind,
+          "the '{}' option is not yet supported", field->name);
+    }
+  }
+  const slang::ast::UnpackedStructType& standard =
+      LibraryOptionsStructure(library, options);
+  if (!std::ranges::equal(
+          declared.fields, standard.fields,
+          [](const slang::ast::FieldSymbol* a,
+             const slang::ast::FieldSymbol* b) {
+            return a->name == b->name && a->getType().isMatching(b->getType());
+          })) {
+    return diag::Fail(
+        decl_span, diag::DiagCode::kUnsupportedTypeKind,
+        "the type of '{}' is not yet supported under the edition of the "
+        "standard asked for",
+        options.type_option ? "type_option" : "option");
+  }
+  auto lowered = LowerUnpackedStruct(standard, decl_span, unit_lowerer);
+  if (!lowered) return std::unexpected(std::move(lowered.error()));
+  return hir::Type{*std::move(lowered)};
+}
+
 // The part of a value of `type` only a tagged union may hold (LRM 7.3) -- a
 // string, a handle of any kind, a dynamically sized array -- however deep in
 // unpacked arrays, structures and unions it lies, or nothing where no part is
@@ -568,9 +605,13 @@ auto TranslateType(
       }};
     }
     case slang::ast::SymbolKind::UnpackedStructType: {
-      auto s = LowerUnpackedStruct(
-          canonical.as<slang::ast::UnpackedStructType>(), decl_span,
-          unit_lowerer);
+      const auto& structure = canonical.as<slang::ast::UnpackedStructType>();
+      if (const std::optional<CoverageOptions> options =
+              OptionsDeclaredAs(structure)) {
+        return TranslateCoverageOptions(
+            unit_lowerer, structure, *options, decl_span);
+      }
+      auto s = LowerUnpackedStruct(structure, decl_span, unit_lowerer);
       if (!s) return std::unexpected(std::move(s.error()));
       return hir::Type{*std::move(s)};
     }

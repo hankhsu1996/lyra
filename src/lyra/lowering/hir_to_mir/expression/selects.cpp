@@ -365,9 +365,9 @@ auto StorageFoundBy(Lowerer& lowerer, const hir::Expr& expr) -> StorageFound {
           [](const hir::CovergroupMethodCallExpr&) {
             return StorageFound::kNone;
           },
-          // An option is a field of what the coverage library keeps for the
-          // instance or the type, which outlives every read (LRM 19.10).
-          [](const hir::CovergroupOptionExpr&) {
+          // The options are a structure of what the coverage library keeps for
+          // the instance or the type, which outlives every read (LRM 19.10).
+          [](const hir::CovergroupOptionsExpr&) {
             return StorageFound::kBeyondTheSteps;
           },
           [](const hir::RandomizeExpr&) { return StorageFound::kNone; },

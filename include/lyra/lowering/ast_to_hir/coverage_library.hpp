@@ -68,10 +68,29 @@ auto LibraryEnumeratorOf(
 // What an option assignment or an option read is written on (LRM 19.7).
 enum class OptionsHolder : std::uint8_t { kCovergroup, kCoverpoint, kCross };
 
-// The place of the member named `name` in the library's structure for the
-// options -- `type_option` or `option` -- of what `holder` is.
+// The `option` or the `type_option` of what `holder` is (LRM 19.10).
+struct CoverageOptions {
+  OptionsHolder holder = OptionsHolder::kCovergroup;
+  bool type_option = false;
+};
+
+// The options the front end declares `structure` as the type of, where it is
+// the structure of a covergroup's, a coverpoint's or a cross's options; nothing
+// for every other structure.
+auto OptionsDeclaredAs(const slang::ast::UnpackedStructType& structure)
+    -> std::optional<CoverageOptions>;
+
+// The structure the standard declares for `options`, as the library declares
+// it.
+auto LibraryOptionsStructure(
+    const CoverageLibrary& library, CoverageOptions options)
+    -> const slang::ast::UnpackedStructType&;
+
+// The place of the member named `name` in the library's structure for
+// `options`; nothing where the standard declares no such option, which the
+// front end takes only under a tolerant reading.
 auto OptionMemberOf(
-    const CoverageLibrary& library, OptionsHolder holder, bool type_option,
-    std::string_view name) -> base::ComponentIndex;
+    const CoverageLibrary& library, CoverageOptions options,
+    std::string_view name) -> std::optional<base::ComponentIndex>;
 
 }  // namespace lyra::lowering::ast_to_hir

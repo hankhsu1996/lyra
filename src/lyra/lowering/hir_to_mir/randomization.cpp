@@ -314,7 +314,7 @@ auto NamesVariable(const ConstraintWriter& w, hir::ExprId id) -> bool {
           [](const hir::DynamicCastExpr&) { return false; },
           [](const hir::CovergroupNewExpr&) { return false; },
           [](const hir::CovergroupMethodCallExpr&) { return false; },
-          [](const hir::CovergroupOptionExpr&) { return false; },
+          [](const hir::CovergroupOptionsExpr&) { return false; },
           [](const hir::RandomizeExpr&) { return false; },
           [](const hir::RandModeSetExpr&) { return false; },
           [](const hir::RandModeGetExpr&) { return false; },
@@ -398,7 +398,7 @@ auto SelectReadsAVariable(const ConstraintWriter& w, hir::ExprId id) -> bool {
           [&](const hir::DynamicCastExpr&) { return computed(); },
           [&](const hir::CovergroupNewExpr&) { return computed(); },
           [&](const hir::CovergroupMethodCallExpr&) { return computed(); },
-          [&](const hir::CovergroupOptionExpr&) { return computed(); },
+          [&](const hir::CovergroupOptionsExpr&) { return computed(); },
           [&](const hir::RandomizeExpr&) { return computed(); },
           [&](const hir::RandModeSetExpr&) { return computed(); },
           [&](const hir::RandModeGetExpr&) { return computed(); },
@@ -574,7 +574,7 @@ auto Operands(const ConstraintWriter& w, hir::ExprId id)
           [](const hir::CovergroupMethodCallExpr&) -> std::vector<hir::ExprId> {
             return {};
           },
-          [](const hir::CovergroupOptionExpr&) -> std::vector<hir::ExprId> {
+          [](const hir::CovergroupOptionsExpr&) -> std::vector<hir::ExprId> {
             return {};
           },
           [](const hir::RandomizeExpr&) -> std::vector<hir::ExprId> {
@@ -1400,8 +1400,8 @@ auto Term(const ConstraintWriter& w, hir::ExprId id)
               -> diag::Result<mir::ExprId> {
             return Unsupported(expr.span, "a covergroup method call");
           },
-          [&](const hir::CovergroupOptionExpr&) -> diag::Result<mir::ExprId> {
-            return Unsupported(expr.span, "a covergroup option");
+          [&](const hir::CovergroupOptionsExpr&) -> diag::Result<mir::ExprId> {
+            return Unsupported(expr.span, "a covergroup's options");
           },
           [&](const hir::RandomizeExpr&) -> diag::Result<mir::ExprId> {
             return Unsupported(expr.span, "a call of randomize()");
