@@ -134,7 +134,7 @@ class Observable {
 
   // One wait enrolled here, with the path of the part it is enrolled at.
   struct Enrolled {
-    PartPath path;
+    PartPath path{};
     WaitMembership* membership = nullptr;
   };
   // Every wait enrolled on this place and on any part of it.

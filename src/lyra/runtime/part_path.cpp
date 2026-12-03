@@ -11,10 +11,12 @@
 
 namespace lyra::runtime {
 
-PartPath::PartPath(std::span<const std::int64_t> steps) {
+auto PartPath::FromSteps(std::span<const std::int64_t> steps) -> PartPath {
+  PartPath path{};
   for (const std::int64_t step : steps) {
-    Append(static_cast<std::uint64_t>(step));
+    path.Append(static_cast<std::uint64_t>(step));
   }
+  return path;
 }
 
 void PartPath::Append(std::uint64_t step) {
@@ -27,7 +29,7 @@ void PartPath::Append(std::uint64_t step) {
 }
 
 auto PartPath::Child(std::uint64_t step) -> PartPath {
-  PartPath path;
+  PartPath path{};
   path.Append(step);
   return path;
 }
@@ -46,7 +48,7 @@ auto PartPath::Written(
 }
 
 auto PartPath::Inexact() -> PartPath {
-  PartPath path;
+  PartPath path{};
   path.inexact_ = true;
   return path;
 }
@@ -82,7 +84,7 @@ auto PartPath::StripPrefix(const PartPath& prefix) const -> PartPath {
     throw InternalError(
         "PartPath::StripPrefix: the path taken off is no prefix of this one");
   }
-  PartPath rest;
+  PartPath rest{};
   for (const std::uint32_t step : Steps().subspan(prefix.depth_)) {
     rest.Append(std::uint64_t{step});
   }

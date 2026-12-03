@@ -104,7 +104,12 @@ operations it performs, and calls into the library.
   constructor or destructor defaulted where it is declared is defined by whatever unit constructs
   the object (C++ [dcl.fct.def.default]), so such a family defaults its constructor and destructor
   after the class, and a class the runtime defines that a unit constructs, copies or destroys
-  defines those members in its own source file.
+  defines those members in its own source file. A default value written on a member makes a default
+  constructor the class does not define itself non-trivial ([class.default.ctor]), and so defined by
+  each unit that builds the class. A class whose value before anything is written is all zero, and
+  whose copy is its bytes, therefore gives its members no default value. Its default constructor,
+  copy and destructor are then trivial and defined nowhere, and whatever builds one
+  value-initializes it, which zeroes it ([dcl.init]).
 - **A class the runtime publishes with a virtual function defines at least one of them in its own
   source file.** Under the Itanium C++ ABI a class's dispatch table and type information are emitted
   where its first non-inline virtual function is defined, and in every object that references them

@@ -81,7 +81,7 @@ auto WatchedPlace::Member() const -> const ErasedReference* {
 
 auto WatchedPlace::PathOf(std::span<const std::int64_t> steps) const
     -> PartPath {
-  const PartPath within{steps};
+  const PartPath within = PartPath::FromSteps(steps);
   if (const ErasedReference* member = Member()) {
     return member->path.Join(within);
   }

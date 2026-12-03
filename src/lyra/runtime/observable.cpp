@@ -274,7 +274,7 @@ auto Observable::EveryEnrolled() -> std::vector<Enrolled> {
       self(self, path, node.children.get());
     }
   };
-  const PartPath whole;
+  const PartPath whole{};
   collect(whole, root_.enrolled);
   collect_under(collect_under, whole, root_.children.get());
   return enrolled;

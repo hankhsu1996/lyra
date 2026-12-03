@@ -316,9 +316,7 @@ class CarriedObjectSink {
 // Which of a net's contributions a driver gives, as the net issued it when the
 // driver attached.
 struct ContributionId {
-  std::uint32_t value = 0;
-
-  auto operator==(const ContributionId&) const -> bool = default;
+  std::uint32_t value;
 };
 
 // What a driver of a net resolving positions gives through: the net, which
@@ -351,11 +349,12 @@ class DrivenNet : public CarriedObjectSink {
 // that declaration begins, and a bit outside the declaration writes nothing
 // (LRM 25.5.4, 11.5.1), so such a driver drives only the positions of its
 // value that land in the net. The driver is its source's, so this is what the
-// source keeps, and the net keeps nothing of it but the contribution.
+// source keeps, and the net keeps nothing of it but the contribution. A driver
+// no net has attached yet keeps it all zero, which names no net.
 struct AttachedDriver {
-  DrivenNet* net = nullptr;
+  DrivenNet* net;
   ContributionId contribution;
-  std::uint32_t skip = 0;
+  std::uint32_t skip;
 };
 
 // A net (LRM 6.5, 6.6): readable and observable like a `Var<T>` (it extends
@@ -2117,7 +2116,7 @@ class UnresolvedNetDriver {
     return *net_;
   }
 
-  UnresolvedNet<T>* net_ = nullptr;
+  UnresolvedNet<T>* net_;
 };
 
 template <NetValue T>

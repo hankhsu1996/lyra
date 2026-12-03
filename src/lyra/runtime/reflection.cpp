@@ -136,7 +136,7 @@ void SelectionSettler::SettleUnwatched() {
 // Where a step no path takes stopped it, the path stands for the part it
 // reached and anything inside, as a path past its length does.
 auto SelectionSettler::WatchedPath() const -> PartPath {
-  const PartPath reached(steps_);
+  const PartPath reached = PartPath::FromSteps(steps_);
   return unwatched_ ? reached.Join(PartPath::Inexact()) : reached;
 }
 
