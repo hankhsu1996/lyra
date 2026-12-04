@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <ctime>
 #include <exception>
 #include <expected>
 #include <memory>
@@ -11,8 +13,10 @@
 #include <pthread.h>
 #include <span>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <thread>
+#include <unistd.h>
 #include <unordered_map>
 #include <utility>
 #include <variant>
@@ -24,6 +28,7 @@
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/base/time.hpp"
+#include "lyra/base/write_all.hpp"
 #include "lyra/runtime/dump_scope_kind.hpp"
 #include "lyra/runtime/dump_writer.hpp"
 #include "lyra/runtime/hierarchical_name.hpp"
@@ -281,10 +286,10 @@ struct DumpUnit {
 // holding anything; it may only set a flag, write a byte and read one. A
 // stop's ending reaches it from a thread of its own once the design's output
 // is cut, so the simulation, which runs on, publishes nothing more. The writer
-// an ending hands the dump to encodes, and so allocates, from its own thread's
-// arena: a refused request for memory therefore finishes no dump, and a fault
-// that stopped the simulation inside the allocator itself can leave the writer
-// waiting on it, until a stop from outside ends the process.
+// an ending hands the dump to encodes, and so allocates, and writes the file
+// through the C library: a crash that stopped another thread holding what
+// those need, or a file nobody reads, can leave the writer waiting for good,
+// which is why the ending waits for it only while it runs.
 class DumpOutput {
  public:
   // The output of a dump written by `writer`, its thread started, or why the
@@ -362,13 +367,17 @@ class DumpOutput {
   }
 
   // The ending's half, asked of every dump before any is waited on: the
-  // writer writes everything published and ends the file at `at`. On the
-  // writer's own thread there is no one left to finish it, and it is left as
-  // it stands.
+  // writer writes everything published and ends the file at `at`. The time it
+  // is given counts from here, every dump's at once; how long a writer goes
+  // without running is seen only while the ending waits on that dump, so
+  // writers stopped together are given up one after another. On the writer's
+  // own thread there is no one left to finish it, and it is left as it stands.
   void BeginFinishing(SimTime at) noexcept {
     if (WrittenHere()) {
       return;
     }
+    asked_at_ = ReadClock(CLOCK_MONOTONIC);
+    ran_when_asked_ = ReadClock(writer_clock_);
     finish_at_.store(at);
     finishing_.store(true);
     // Woken whether or not it is seen to sleep: the ending may have begun
@@ -377,12 +386,33 @@ class DumpOutput {
     to_writer_.Wake();
   }
 
-  // Returns once the file an ending asked to finish is ended.
-  void AwaitFinished() const noexcept {
+  // Whether the file an ending asked to finish is ended. The ending waits for
+  // it while the writer runs, which the writer's own CPU clock tells from
+  // outside. A writer that has not run for `kIdleLimit` waits on something
+  // that will not come -- a lock the crashed thread holds, a reader that
+  // stopped reading -- and one still running `kTimeLimit` after it was asked
+  // may never finish, as one spinning on such a lock rather than sleeping does,
+  // so either is given up, and the process ends anyway.
+  [[nodiscard]] auto AwaitFinished() const noexcept -> bool {
     if (WrittenHere()) {
-      return;
+      return false;
     }
-    finished_.AwaitClosedForGood();
+    std::chrono::nanoseconds ran = ran_when_asked_;
+    std::chrono::nanoseconds idle_since = asked_at_;
+    while (true) {
+      if (finished_.ClosedForGoodWithin(kLookInterval)) {
+        return true;
+      }
+      const std::chrono::nanoseconds now = ReadClock(CLOCK_MONOTONIC);
+      const std::chrono::nanoseconds running = ReadClock(writer_clock_);
+      if (running != ran) {
+        ran = running;
+        idle_since = now;
+      }
+      if (now - idle_since >= kIdleLimit || now - asked_at_ >= kTimeLimit) {
+        return false;
+      }
+    }
   }
 
  private:
@@ -396,6 +426,22 @@ class DumpOutput {
         finished_(std::move(finished)),
         thread_([this] { Run(); }),
         writer_thread_(thread_.native_handle()) {
+    // Named as the system lists the process's threads, which is how a debugger
+    // or a reader of the listing tells this one from the design's; named here
+    // rather than by the thread itself, so the name stands before the
+    // simulation goes on, however long the thread waits to first run.
+    ::pthread_setname_np(writer_thread_, "lyra dump");
+    // A thread's CPU clock is found by a call a signal handler may not make, so
+    // it is found here; reading it is one a handler may. The thread runs until
+    // told to close, so the system names its clock; where it did not, the
+    // thread is closed before the defect is raised, since destroying it running
+    // would end the process before the defect reached anyone.
+    if (::pthread_getcpuclockid(writer_thread_, &writer_clock_) != 0) {
+      Close();
+      throw InternalError(
+          "dump: no CPU clock for the thread just started -- please report "
+          "this as a bug");
+    }
   }
 
   // The writer may fall behind by a burst of time steps before the simulation
@@ -404,11 +450,31 @@ class DumpOutput {
   static constexpr std::uint64_t kUnits = 1024;
   static constexpr std::uint64_t kWakeAfter = 256;
 
+  // How an ending waits on a writer. A writer that is working is given the
+  // processor within a fraction of a second, so `kIdleLimit` without it is a
+  // writer that waits; `kTimeLimit` bounds one that runs without finishing.
+  static constexpr std::chrono::milliseconds kLookInterval{100};
+  static constexpr std::chrono::seconds kIdleLimit{2};
+  static constexpr std::chrono::seconds kTimeLimit{120};
+
+  // What `clock` reads, by a call a signal handler may make (POSIX.1-2024,
+  // 2.4.3); nothing where it cannot be read, as a thread's clock cannot once
+  // the thread is gone.
+  static auto ReadClock(clockid_t clock) noexcept -> std::chrono::nanoseconds {
+    timespec read{};
+    if (::clock_gettime(clock, &read) != 0) {
+      return {};
+    }
+    return std::chrono::seconds{read.tv_sec} +
+           std::chrono::nanoseconds{read.tv_nsec};
+  }
+
   // Whether the calling thread is the one writing this file, asked by the
   // identity `pthread_self` gives, which a signal handler may ask where it may
-  // read no thread-local (C++ [support.signal]).
+  // read no thread-local (C++ [support.signal]), compared as the integer it is,
+  // since `pthread_equal` is not among the calls a handler may make.
   [[nodiscard]] auto WrittenHere() const noexcept -> bool {
-    return ::pthread_equal(writer_thread_, ::pthread_self()) != 0;
+    return writer_thread_ == ::pthread_self();
   }
 
   // The unit the simulation fills, made empty where it starts, once the
@@ -459,10 +525,7 @@ class DumpOutput {
     }
   }
 
-  // Named as the system lists the process's threads, which is how a debugger
-  // or a reader of the listing tells this one from the design's.
   void Run() {
-    ::pthread_setname_np(::pthread_self(), "lyra dump");
     std::uint64_t written = 0;
     while (true) {
       // Read before the count, so that an ending seen here sees every unit
@@ -658,6 +721,9 @@ class DumpOutput {
   // Set by an ending.
   std::atomic<bool> finishing_ = false;
   std::atomic<SimTime> finish_at_ = 0;
+  // Read and written by the ending alone.
+  std::chrono::nanoseconds asked_at_{};
+  std::chrono::nanoseconds ran_when_asked_{};
 
   Wakeup to_writer_;
   Wakeup to_simulation_;
@@ -665,6 +731,7 @@ class DumpOutput {
   Wakeup finished_;
   std::thread thread_;
   pthread_t writer_thread_;
+  clockid_t writer_clock_{};
 };
 
 namespace {
@@ -1052,8 +1119,17 @@ void ValueDump::BeginFinishing(SimTime at) noexcept {
   output_->BeginFinishing(at);
 }
 
+// Said straight to the error stream's descriptor, in pieces: an ending has no
+// formatting library to build the line with.
 void ValueDump::AwaitFinished() const noexcept {
-  output_->AwaitFinished();
+  if (output_->AwaitFinished()) {
+    return;
+  }
+  for (const std::string_view piece :
+       {std::string_view{"error: the run ended before the dump file '"},
+        std::string_view{file_}, std::string_view{"' could be finished\n"}}) {
+    base::WriteAsMuchAsTaken(STDERR_FILENO, piece);
+  }
 }
 
 void ValueDump::Publish() {

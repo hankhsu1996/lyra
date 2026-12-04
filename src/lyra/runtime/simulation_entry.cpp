@@ -130,7 +130,7 @@ auto RunDesignRoot(
   // Every ending the process can still act on -- a fault, a report of the
   // checker, a refused request for memory, and, for as long as the run lasts,
   // a stop from outside -- delivers what the run had finished before it ends.
-  base::InstallOutOfMemoryHandler(kOutOfMemory, DeliverWhatTheDesignWrote);
+  base::InstallOutOfMemoryHandler(kOutOfMemory, DeliverFinishedOutput);
   // The simulation runs on the stack of the thread the program starts on. A
   // foreign task runs on a stack of its own, which is not registered.
   static std::array<std::byte, base::kAltStackSize> alt_stack;

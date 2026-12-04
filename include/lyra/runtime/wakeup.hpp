@@ -1,12 +1,13 @@
 #pragma once
 
+#include <chrono>
 #include <expected>
 #include <system_error>
 
 namespace lyra::runtime {
 
-// A pipe one side writes a byte into to have the other look again. Both
-// `write` and `read` are async-signal-safe (POSIX.1-2024, 2.4.3), so it is
+// A pipe one side writes a byte into to have the other look again. `write`,
+// `read` and `poll` are async-signal-safe (POSIX.1-2024, 2.4.3), so it is
 // the one way to wake a thread that a signal handler and a thread may both
 // take, and to wait in a handler for one; a pipe whose writing end is closed
 // wakes every reader at once, for good.
@@ -31,8 +32,10 @@ class Wakeup {
   // Returns once woken, or once the pipe is closed for good.
   void Await() const noexcept;
 
-  // Returns once the pipe is closed for good, whatever wakes it before.
-  void AwaitClosedForGood() const noexcept;
+  // Whether the pipe is closed for good, waiting up to `wait` for it. A wake
+  // or a signal before then answers no, early.
+  [[nodiscard]] auto ClosedForGoodWithin(
+      std::chrono::milliseconds wait) const noexcept -> bool;
 
  private:
   Wakeup(int read_end, int write_end);

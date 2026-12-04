@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -2754,14 +2755,20 @@ TEST(LyraBuild, AProgramBuiltToCheckItsMemoryReportsAReadOfFreedStorage) {
   std::ofstream(src) << "module Test;\n"
                      << "  import \"DPI-C\" context task pause();\n"
                      << "  import \"DPI-C\" function string gone();\n"
+                     << "  import \"DPI-C\" function void fault();\n"
                      << "  export \"DPI-C\" task wait_a_step;\n"
                      << "  task wait_a_step();\n"
                      << "    #1;\n"
                      << "  endtask\n"
+                     << "  int steps;\n"
                      << "  initial begin\n"
                      << "    string text;\n"
+                     << "    $dumpfile(\"trace.vcd\");\n"
+                     << "    $dumpvars;\n"
+                     << "    steps = 1;\n"
                      << "    pause();\n"
                      << "    $display(\"waited at %0t\", $time);\n"
+                     << "    if ($test$plusargs(\"fault\")) fault();\n"
                      << "    text = gone();\n"
                      << "    $display(\"read %0d characters\", text.len());\n"
                      << "  end\n"
@@ -2779,6 +2786,9 @@ TEST(LyraBuild, AProgramBuiltToCheckItsMemoryReportsAReadOfFreedStorage) {
       << "  strcpy(text, \"text the foreign side has already freed\");\n"
       << "  free(text);\n"
       << "  return text;\n"
+      << "}\n"
+      << "void fault(void) {\n"
+      << "  *(volatile int*)0 = 0;\n"
       << "}\n";
 
   const auto program = *tmp_or / "program";
@@ -2802,7 +2812,7 @@ TEST(LyraBuild, AProgramBuiltToCheckItsMemoryReportsAReadOfFreedStorage) {
     const auto built = build(how);
     ASSERT_THAT(built, ExitedWithCode(0))
         << label << ": " << built.stdout_text << built.stderr_text;
-    const auto ran = RunChildProcess(program, {});
+    const auto ran = RunChildProcess(program, {}, std::nullopt, *tmp_or);
     EXPECT_THAT(ran, ExitedWithCode(Ne(0)))
         << label << ": " << ran.stdout_text << ran.stderr_text;
     EXPECT_NE(
@@ -2812,9 +2822,30 @@ TEST(LyraBuild, AProgramBuiltToCheckItsMemoryReportsAReadOfFreedStorage) {
     EXPECT_NE(ran.stderr_text.find("freed by thread"), std::string::npos)
         << label << ": " << ran.stderr_text;
     // What the design printed before the read is delivered, though the
-    // sanitizer ends the program where it stands.
+    // sanitizer ends the program where it stands, and its dump is finished
+    // where the run stood.
     EXPECT_EQ(ran.stdout_text, "waited at 1\n")
         << label << ": " << ran.stdout_text;
+    const std::string trace = ReadWholeFile(*tmp_or / "trace.vcd");
+    EXPECT_TRUE(trace.contains("b1 ")) << label << ": " << trace;
+    EXPECT_TRUE(trace.ends_with("#1\n")) << label << ": " << trace;
+
+    // A fault is the sanitizer's to report too, once the runtime has delivered
+    // what the run finished, and the report ends the program as before.
+    const auto faulted = RunChildProcess(
+        program, std::vector<std::string>{"+fault"}, std::chrono::seconds{60},
+        *tmp_or);
+    EXPECT_THAT(faulted, ExitedWithCode(Ne(0)))
+        << label << ": " << faulted.stdout_text << faulted.stderr_text;
+    EXPECT_NE(
+        faulted.stderr_text.find("ERROR: AddressSanitizer: SEGV"),
+        std::string::npos)
+        << label << ": " << faulted.stderr_text;
+    EXPECT_EQ(faulted.stdout_text, "waited at 1\n")
+        << label << ": " << faulted.stdout_text;
+    const std::string faulted_trace = ReadWholeFile(*tmp_or / "trace.vcd");
+    EXPECT_TRUE(faulted_trace.ends_with("#1\n"))
+        << label << ": " << faulted_trace;
   }
 
   // A program Lyra starts is told where its sanitizer's symbolizer is, so the

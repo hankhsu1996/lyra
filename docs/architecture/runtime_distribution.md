@@ -257,8 +257,8 @@ stopped from outside is the one that was not going to end. Each file's finished 
 buffer of the runtime's own, which publishes how much of it is finished as each output call
 completes. The buffer is handed over before anything else writes the same destination -- a report on
 the error stream, foreign code through the C library's stream, a command the design runs -- so the
-order is kept. A value dump is finished on the same endings, the refused request for memory
-excepted, by its own writing thread ([runtime_model.md](runtime_model.md)).
+order is kept. A value dump is finished on the same endings by its own writing thread, wherever that
+thread can still finish it ([runtime_model.md](runtime_model.md)).
 
 **A stop is taken by the thread running the design, between two of its output operations**, since
 that thread may hold anything the ending needs when the signal arrives, and an operation half done
@@ -268,12 +268,13 @@ reaches nothing -- no file written or opened, no memory written to a file, no co
 whose hand-over of the design's output the stop arrived in -- so the time the run reports, what each
 file holds and where each dump ends are all read at one point. A thread of the run's own then
 finishes every dump at that time, hands every file's finished part over, says where the run was, and
-ends the process as the signal would have. The dumps come first, because a destination nobody reads
-can hold a hand-over without end. That thread may call the C library, so what foreign code left in a
-file's C stream is handed over too, after what the file holds: where both hold bytes, the stop left
-the file's on the way into foreign code, which wrote the stream's after. What foreign code writes
-once the output is cut is the C library's alone and reaches its destination whenever the library
-flushes it.
+ends the process as the signal would have. The dumps' writers are asked first and waited on last, so
+they finish while the files are handed over, which a destination nobody reads can hold without end,
+and a dump given up is named after what the design wrote before it. That thread may call the C
+library, so what foreign code left in a file's C stream is handed over too, after what the file
+holds: where both hold bytes, the stop left the file's on the way into foreign code, which wrote the
+stream's after. What foreign code writes once the output is cut is the C library's alone and reaches
+its destination whenever the library flushes it.
 
 A second stop ends the process at once, whatever the first one's ending is still waiting on, and it
 is the way out of the waits a stop cannot end by itself: a hand-over to a destination nobody reads,
@@ -287,10 +288,34 @@ met it**, which may be stopped anywhere, so it hands the finished part of each b
 `write` alone, which is what a signal handler may call where it may call no library, and what
 foreign code left in a C stream is lost, since only the library can hand it over. A crash after a
 stop's cut delivers nothing and ends the process at once, the stop's ending with it, so it never
-waits on what the stop is waiting on; what the stop had not yet delivered is lost. An ending that
-runs no code, a kill from outside or the kernel's, loses at most one buffer per file. Of an FST dump
-it leaves only what its writer had already folded into blocks, which for a small design can be the
-header alone, and the hierarchy it had not yet written lies beside it in a file of its own.
+waits on what the stop is waiting on; what the stop had not yet delivered is lost. A crash's ending
+orders the files and the dumps as a stop's does. A crash on another thread while one crash's ending
+runs waits for that ending, and the process ends by the first crash's signal, since ending it the
+second one's way would cut off what the first is delivering; HotSpot's error reporting holds every
+other thread that fails meanwhile the same way. A crash on the thread already delivering -- a fault
+inside the ending, or the report another handler makes once the ending has handed the fault back, as
+the address sanitizer's does -- delivers nothing and ends the process its own way, since waiting
+there would wait on itself. An ending that runs no code, a kill from outside or the kernel's, loses
+at most one buffer per file. Of an FST dump it leaves only what its writer had already folded into
+blocks, which for a small design can be the header alone, and the hierarchy it had not yet written
+lies beside it in a file of its own.
+
+**An ending, a stop's or a crash's, waits for a dump's writer only while that writer runs**, because
+what the writer waits on may be something only the crashed thread could give back. Finishing a dump
+encodes and writes through the C library, so it needs the allocator and the library's own locks, and
+the crashed thread may hold either. A writer waiting on a lock sleeps, which its own CPU clock tells
+from outside, where no flag the writer would have to set could. So an ending gives up a dump whose
+writer has gone seconds without running, far longer than a working thread goes without the
+processor, and one still running minutes after it was asked, which bounds a writer that spins on
+such a lock rather than sleeping, as HotSpot bounds its own error reporting. A writer whose file
+goes where nobody reads sleeps the same way and cannot be told apart from outside, so its dump is
+given up too, where a file's hand-over, which the ending makes itself, waits for its reader as the
+run would have, until a stop from outside ends the wait. A dump given up is named on the error
+stream, its file left as the writer left it, and the ending goes on. glibc's and LLVM's crash
+handlers flush or finish nothing, holding that any library work after a crash may wait for good;
+Lyra does that work on a thread of its own, so the wait is the one thing that has to be bounded. A
+refused request for memory finishes the dumps as every other crash does: the request refused was the
+design's, and a writer whose own requests are refused stops running and is given up like any other.
 
 **Output the system refused is reported where the design was never told of it.** At the run's end,
 each file whose output was refused -- a buffer handed over, a write past the buffer, the drain of

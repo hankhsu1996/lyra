@@ -85,10 +85,13 @@ class ValueDumps {
   void DumpPortsFlush(const value::String& name);
 
  private:
-  // Every dump file holds each time step it recorded and is ended at `at`.
-  void FinishAtEnding(SimTime at) noexcept;
-  friend void DeliverFinishedDumps() noexcept;
-  friend void DeliverFinishedDumps(SimTime at) noexcept;
+  // Every dump's writer is asked to write each time step recorded and end the
+  // file at `at`, and is then waited on.
+  void BeginFinishingAtEnding(SimTime at) noexcept;
+  void AwaitFinishedAtEnding() const noexcept;
+  friend void BeginFinishingDumps() noexcept;
+  friend void BeginFinishingDumps(SimTime at) noexcept;
+  friend void AwaitFinishedDumps() noexcept;
 
   struct NamedScope {
     std::string path;
@@ -198,11 +201,15 @@ void DumpPortsLimit(
     RuntimeEffects& runtime, std::int64_t bytes, const value::String& name);
 void DumpPortsFlush(RuntimeEffects& runtime, const value::String& name);
 
-// The run is ending without reaching its end: returns once every dump file of
-// the run, where one has begun, holds each time step it recorded and is ended
-// at `at`, or, where none is given, at the time the run stands at. Nothing
-// here is beyond what a signal handler may call.
-void DeliverFinishedDumps() noexcept;
-void DeliverFinishedDumps(SimTime at) noexcept;
+// The run is ending without reaching its end: every dump file of the run, where
+// one has begun, is to hold each time step it recorded and be ended at `at`,
+// or, where none is given, at the time the run stands at. The writers are
+// asked first, and work while the ending does what else it has to; the wait
+// returns once each file is ended, or is named on the error stream as one its
+// writer can no longer end. Nothing here is beyond what a signal handler may
+// call.
+void BeginFinishingDumps() noexcept;
+void BeginFinishingDumps(SimTime at) noexcept;
+void AwaitFinishedDumps() noexcept;
 
 }  // namespace lyra::runtime

@@ -166,17 +166,21 @@ auto RunChildProcessUntilItWrites(
     const EndRequest& request = {}) -> ProcessOutcome;
 
 // Runs `script` in a shell, which reads `positional` as its own `$0`, `$1` and
-// on, so none of them is read as shell text. A machine with no shell answers
-// that the script could not be run.
+// on, so none of them is read as shell text, in `working_directory` where one
+// is given. A machine with no shell answers that the script could not be run.
 auto RunShellScript(
     std::string_view script, std::span<const std::string> positional = {},
-    std::optional<std::chrono::seconds> timeout = std::nullopt)
-    -> ProcessOutcome;
+    std::optional<std::chrono::seconds> timeout = std::nullopt,
+    const std::optional<std::filesystem::path>& working_directory =
+        std::nullopt) -> ProcessOutcome;
 
 // Runs `program` with `args` in a shell that has first limited its own address
-// space to `kibibytes`, so a program that asks for more is refused by its host.
+// space to `kibibytes`, so a program that asks for more is refused by its host,
+// in `working_directory` where one is given.
 auto RunUnderAddressLimit(
     const std::filesystem::path& program, std::span<const std::string> args,
-    int kibibytes) -> ProcessOutcome;
+    int kibibytes,
+    const std::optional<std::filesystem::path>& working_directory =
+        std::nullopt) -> ProcessOutcome;
 
 }  // namespace conformance::framework
