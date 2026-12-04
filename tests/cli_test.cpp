@@ -38,6 +38,7 @@
 #include "lyra/driver/subprocess.hpp"
 #include "lyra/ports/port.hpp"
 #include "tests/framework/cli_fixture.hpp"
+#include "tests/framework/compiles_at_once.hpp"
 
 namespace {
 
@@ -46,6 +47,7 @@ using conformance::framework::MakeScratchDir;
 using conformance::framework::RunChildProcess;
 using conformance::framework::RunShellScript;
 using conformance::framework::RunUnderAddressLimit;
+using lyra::test::CompilesAtOnce;
 using lyra::test::CountEntries;
 using lyra::test::KeptActions;
 using lyra::test::ReadJson;
@@ -2507,11 +2509,14 @@ TEST(LyraBuild, UnitsLoweredAtOnceNameTheirOwnLines) {
     out << "endmodule\n";
   }
 
+  ASSERT_GT(CompilesAtOnce(), 1U) << "one unit at a time lowers none together";
   for (int build = 0; build < kBuilds; ++build) {
     const auto run = RunLyraFrom(
         lyra, *tmp_or,
-        "run --rebuild --backend llvm -j 4 --cache-dir cache --top Top "
-        "many_units.sv");
+        std::format(
+            "run --rebuild --backend llvm -j {} --cache-dir cache --top Top "
+            "many_units.sv",
+            CompilesAtOnce()));
     ASSERT_THAT(run, ExitedWithCode(0)) << run.stderr_text;
     for (int i = 0; i < kUnits; ++i) {
       const std::string report = std::format(
@@ -2574,9 +2579,11 @@ TEST(LyraBuild, TheLlvmProgramRunsOnItsOwn) {
 
   const auto program = *tmp_or / "program";
   const auto moved = *tmp_or / "moved";
+  ASSERT_GT(CompilesAtOnce(), 1U) << "a build one unit at a time is not wide";
+  const std::string wide = std::to_string(CompilesAtOnce());
   for (const std::vector<std::string>& how :
        {std::vector<std::string>{},
-        std::vector<std::string>{"-O2", "--lto", "-j", "4"}}) {
+        std::vector<std::string>{"-O2", "--lto", "-j", wide}}) {
     std::vector<std::string> args = {
         "build",          "--backend",     "llvm",
         "--top",          "Test",          "-o",
@@ -2584,7 +2591,7 @@ TEST(LyraBuild, TheLlvmProgramRunsOnItsOwn) {
         "--dpi-link",     foreign.string()};
     args.insert(args.end(), how.begin(), how.end());
     args.push_back(src.string());
-    const std::string label = how.empty() ? "default" : "-O2 --lto -j 4";
+    const std::string label = how.empty() ? "default" : "-O2 --lto -j " + wide;
     const auto built = RunChildProcess(lyra, args);
     ASSERT_THAT(built, ExitedWithCode(0))
         << label << ": " << built.stdout_text << built.stderr_text;
@@ -3233,7 +3240,10 @@ TEST(LyraBuild, KeepsAProgramByWhatBuiltIt) {
   EXPECT_EQ(KeptActions(store), kActionsBuildingOneModule)
       << "an unchanged design built again performed a step anew";
 
-  auto wider = RunLyraFrom(lyra, work, "build -j 4 " + common + " design.sv");
+  ASSERT_GT(CompilesAtOnce(), 1U) << "a build one unit at a time is no wider";
+  auto wider = RunLyraFrom(
+      lyra, work,
+      std::format("build -j {} {} design.sv", CompilesAtOnce(), common));
   ASSERT_THAT(wider, ExitedWithCode(0)) << wider.stderr_text;
   EXPECT_EQ(KeptActions(store), kActionsBuildingOneModule)
       << "a design built wider performed a step anew";

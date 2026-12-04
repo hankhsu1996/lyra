@@ -255,12 +255,12 @@ auto CompileTranslationUnits(
 auto AcceptedLinkTimeForm(const HostBuild& host, ActionCache& actions)
     -> std::optional<LinkTimeForm>;
 
-// What the link is told under `form` at `level`: the compile's flag, the level,
-// which a C++ driver hands its link-time optimization only when the link names
-// one, and where `cache` is given and the form names a cache, that flag and the
-// directory.
+// What the link is told under `form` at `level` and `width`: the compile's
+// flag, the level, which a C++ driver hands its link-time optimization only
+// when the link names one, how many partitions it optimizes at once, and where
+// `cache` is given and the form names a cache, that flag and the directory.
 auto LinkFlagsFor(
-    const LinkTimeForm& form, OptimizationLevel level,
+    const LinkTimeForm& form, OptimizationLevel level, std::size_t width,
     const std::optional<std::filesystem::path>& cache)
     -> std::vector<std::string>;
 

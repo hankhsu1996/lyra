@@ -113,9 +113,10 @@ constexpr std::string_view kBuildScriptTemplate = R"sh(#!/bin/sh
 # needs (--gcc-install-dir=, -stdlib=libc++, --sysroot=).
 #
 # Each unit is compiled on its own and the objects are linked. -j says how many
-# of those compiles may run at once; -j 0 asks for one per processor. One at a
-# time is the default, because a script that was told nothing cannot know what
-# else is running on the machine.
+# of those compiles may run at once, and how many parts of the program a link
+# optimizing it whole optimizes at once; -j 0 asks for one per processor. One at
+# a time is the default, because a script that was told nothing cannot know
+# what else is running on the machine.
 #
 # A precompiled header carrying the runtime surface is built on first run and
 # reused on later rebuilds; --no-pch skips it. It lands inside the
@@ -283,12 +284,12 @@ if [ "@LTO@" = "1" ]; then
   P=@OBJDIR@/probe
   mkdir -p "$P"
   printf '%s' '@PROBE@' > "$P/probe.cpp"
-  while IFS='|' read -r compile cache; do
+  while IFS='|' read -r compile width cache; do
     if "$CXX" $compile -O2 -c "$P/probe.cpp" -o "$P/probe.o" 2>/dev/null &&
-      "$CXX" $compile ${cache:+${cache}$P/cache} "$P/probe.o" -o "$P/probe" \
-        2>/dev/null; then
+      "$CXX" $compile ${width}1 ${cache:+${cache}$P/cache} "$P/probe.o" \
+        -o "$P/probe" 2>/dev/null; then
       LTO="$compile"
-      LTO_LINK="$compile${cache:+ ${cache}@OBJDIR@/lto}"
+      LTO_LINK="$compile ${width}$JOBS${cache:+ ${cache}@OBJDIR@/lto}"
       break
     fi
   done <<FORMS
@@ -427,7 +428,8 @@ auto RenderLinkTimeForms() -> std::string {
   for (const LinkTimeForm& form : kLinkTimeForms) {
     if (!lines.empty()) lines += "\n";
     lines += std::format(
-        "{}|{}", form.compile, form.cache ? form.cache->spelling : "");
+        "{}|{}|{}", form.compile, form.width,
+        form.cache ? form.cache->spelling : "");
   }
   return lines;
 }
@@ -1040,11 +1042,12 @@ auto CompileTranslationUnits(
 }
 
 auto LinkFlagsFor(
-    const LinkTimeForm& form, OptimizationLevel level,
+    const LinkTimeForm& form, OptimizationLevel level, std::size_t width,
     const std::optional<std::filesystem::path>& cache)
     -> std::vector<std::string> {
   std::vector<std::string> flags{
-      std::string(form.compile), std::string(OptimizationFlag(level))};
+      std::string(form.compile), std::string(OptimizationFlag(level)),
+      std::format("{}{}", form.width, width)};
   if (form.cache && cache) {
     flags.push_back(std::string(form.cache->spelling) + cache->string());
   }
@@ -1058,6 +1061,7 @@ auto AcceptedLinkTimeForm(const HostBuild& host, ActionCache& actions)
   action.Input("probe", kLinkTimeProbe);
   for (const LinkTimeForm& form : kLinkTimeForms) {
     action.Input("compile", form.compile);
+    action.Input("width", form.width);
     action.Input("cache", form.cache ? form.cache->spelling : "");
   }
   const status::Phase phase("Checking link-time optimization");
@@ -1086,7 +1090,7 @@ auto AcceptedLinkTimeForm(const HostBuild& host, ActionCache& actions)
             return run && run->exit_code == 0;
           };
           std::vector<std::string> link =
-              LinkFlagsFor(form, OptimizationLevel::kO2, dir / "cache");
+              LinkFlagsFor(form, OptimizationLevel::kO2, 1, dir / "cache");
           link.push_back(object.string());
           link.emplace_back("-o");
           link.push_back((dir / "probe").string());
