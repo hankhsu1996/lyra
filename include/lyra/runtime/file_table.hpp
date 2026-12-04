@@ -86,8 +86,8 @@ struct LostOutput {
 // them. The table holds what every file has been written and not yet handed
 // to its descriptor, and hands it over before anything else writes the same
 // destination -- a report on the error stream, foreign code (LRM 35), a
-// command the design runs (LRM 20.17.1) -- and on every ending of the run the
-// process can still act on.
+// command the design runs (LRM 20.17.1) -- and on each ending of the run the
+// process can still act on, save a crash after a stop's cut.
 //
 // Each file also owns a `std::stop_source` -- the LRM 21.3.2 cancel signal for
 // the postponed operations tied to the channel, such as `$fstrobe`'s. Closing
@@ -375,6 +375,9 @@ class FileTable {
   // `write` alone.
   void DeliverFinished() noexcept;
   friend void DeliverFinishedFiles() noexcept;
+  // What foreign code left in the C stream of every open file reaches it.
+  void DeliverCStreams() noexcept;
+  friend void DeliverForeignOutput() noexcept;
 
   // Indexed by the low bits of a file descriptor; the first three are the
   // pre-opened files.
@@ -392,6 +395,11 @@ class FileTable {
 // with nothing but `write`, from a signal handler or wherever else nothing may
 // be called.
 void DeliverFinishedFiles() noexcept;
+
+// What foreign code left in the C library's stream of every open file of the
+// run reaches it. It takes each stream's lock, so no signal handler may call
+// it.
+void DeliverForeignOutput() noexcept;
 
 // What `$fscanf` reads (LRM 21.3.4.3): a file from where it stands, a byte
 // pushed back by `$ungetc` first, with a null character ordinary input (LRM

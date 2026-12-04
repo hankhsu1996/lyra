@@ -5,6 +5,7 @@
 #include "conformance/framework/process.hpp"
 
 #include <chrono>
+#include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <gmock/gmock.h>
@@ -18,7 +19,9 @@
 
 namespace {
 
+using conformance::framework::CouldNotRun;
 using conformance::framework::Describe;
+using conformance::framework::Exited;
 using conformance::framework::ExitedWithCode;
 using conformance::framework::FindOnPath;
 using conformance::framework::MakeScratchDir;
@@ -63,10 +66,51 @@ TEST(ChildProcess, AChildIsEndedOnceItWritesWhatIsAwaited) {
       "trap 'exit 0' TERM; printf rea >&2; sleep 0.2; echo dy >&2; "
       "sleep 30 & wait"};
   const auto ran = RunChildProcessUntilItWrites(*sh, args, "ready");
-  EXPECT_TRUE(std::holds_alternative<StoppedOnCue>(ran.end))
-      << Describe(ran.end);
+  const auto* stopped = std::get_if<StoppedOnCue>(&ran.end);
+  ASSERT_NE(stopped, nullptr) << Describe(ran.end);
+  ASSERT_TRUE(stopped->ended.has_value()) << Describe(ran.end);
+  const auto* exited = std::get_if<Exited>(&*stopped->ended);
+  ASSERT_NE(exited, nullptr) << Describe(ran.end);
+  EXPECT_EQ(exited->code, 0);
   EXPECT_THAT(ran, Not(ExitedWithCode(0)));
   EXPECT_EQ(ran.stderr_text, "ready\n");
+}
+
+// A child asked to end that does not is killed once its delay has passed, and
+// says so, so a test can tell a program that ended when asked from one that
+// had to be ended by force: one that ignores the request, and one that never
+// takes it, standing stopped while it is asked again.
+TEST(ChildProcess, AChildThatDoesNotEndWhenAskedIsKilled) {
+  const std::optional<std::filesystem::path> sh = FindOnPath("sh");
+  ASSERT_TRUE(sh.has_value());
+  const std::vector<std::string> ignoring = {
+      "-c", "trap '' TERM; echo ready >&2; sleep 30"};
+  const auto ignored = RunChildProcessUntilItWrites(*sh, ignoring, "ready");
+  const auto* stopped = std::get_if<StoppedOnCue>(&ignored.end);
+  ASSERT_NE(stopped, nullptr) << Describe(ignored.end);
+  EXPECT_FALSE(stopped->ended.has_value()) << Describe(ignored.end);
+
+  const std::vector<std::string> standing_stopped = {
+      "-c", "(sleep 0.2; echo ready >&2) & kill -STOP $$; wait"};
+  const auto never_taken = RunChildProcessUntilItWrites(
+      *sh, standing_stopped, "ready", std::nullopt,
+      {.signal = SIGTERM, .thread = std::nullopt, .times = 2});
+  stopped = std::get_if<StoppedOnCue>(&never_taken.end);
+  ASSERT_NE(stopped, nullptr) << Describe(never_taken.end);
+  EXPECT_FALSE(stopped->ended.has_value()) << Describe(never_taken.end);
+}
+
+// A request naming a thread the child does not have cannot be made, and the
+// child is not judged by an end nobody asked of it.
+TEST(ChildProcess, ARequestToAThreadTheChildLacksCannotBeMade) {
+  const std::optional<std::filesystem::path> sh = FindOnPath("sh");
+  ASSERT_TRUE(sh.has_value());
+  const std::vector<std::string> args = {"-c", "echo ready >&2; sleep 30"};
+  const auto ran = RunChildProcessUntilItWrites(
+      *sh, args, "ready", std::nullopt,
+      {.signal = SIGTERM, .thread = "no such thread", .times = 1});
+  EXPECT_TRUE(std::holds_alternative<CouldNotRun>(ran.end))
+      << Describe(ran.end);
 }
 
 // What a child writes once it has ended by itself -- here, through what it left

@@ -696,6 +696,17 @@ cc_test(
 )
 
 cc_test(
+    name = "runtime_signal_watcher_test",
+    srcs = ["runtime/signal_watcher_test.cpp"],
+    copts = LYRA_COPTS,
+    deps = [
+        "//:base",
+        "//:runtime",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "runtime_plusargs_test",
     srcs = ["runtime/plusargs_test.cpp"],
     copts = LYRA_COPTS,

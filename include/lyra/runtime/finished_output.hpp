@@ -2,12 +2,18 @@
 
 namespace lyra::runtime {
 
-// What the run had finished reaches where it was going, which is what an
-// ending the process can still act on does before it ends: each file's
-// finished bytes, and each dump's recorded time steps, the file ended where
-// the run was. Called from a signal handler, from the fault handler and from
-// the checker's report, so nothing here is beyond what a signal handler may
-// call; work that is, a dump's thread does.
+// What the run had finished reaches where it was going, which is what a crash
+// does before it ends the process: a fault of an instruction, and the
+// checker's report. Each file's finished bytes, and each dump's recorded time
+// steps, the file ended where the run was. Nothing is delivered where a stop's
+// ending, another crash's, or the run's own end already holds it. Called from
+// a signal handler, so nothing here is beyond what a signal handler may call;
+// work that is, a dump's thread does.
 void DeliverFinishedOutput() noexcept;
+
+// The same before a refused request for memory ends the process, which
+// delivers what the design wrote alone: finishing a dump is encoding, which
+// needs the memory the run has just been refused.
+void DeliverWhatTheDesignWrote() noexcept;
 
 }  // namespace lyra::runtime

@@ -11,17 +11,26 @@
 
 namespace lyra::base {
 
-auto WriteAll(int fd, std::span<const char> bytes) noexcept -> std::error_code {
-  while (!bytes.empty()) {
-    const ssize_t written = ::write(fd, bytes.data(), bytes.size());
-    if (written < 0) {
-      if (errno == EINTR) continue;
-      return ErrnoAsErrorCode();
+auto WriteAllUnless(
+    int fd, std::span<const char> bytes, bool (*leave)() noexcept) noexcept
+    -> WriteOutcome {
+  WriteOutcome outcome;
+  while (outcome.taken < bytes.size() && !leave()) {
+    const std::span<const char> rest = bytes.subspan(outcome.taken);
+    const ssize_t written = ::write(fd, rest.data(), rest.size());
+    if (written < 0 && errno != EINTR) {
+      outcome.refused = ErrnoAsErrorCode();
+      return outcome;
     }
-    if (written == 0) return {EIO, std::system_category()};
-    bytes = bytes.subspan(static_cast<std::size_t>(written));
+    if (written == 0) {
+      outcome.refused = {EIO, std::system_category()};
+      return outcome;
+    }
+    if (written > 0) {
+      outcome.taken += static_cast<std::size_t>(written);
+    }
   }
-  return {};
+  return outcome;
 }
 
 void WriteAsMuchAsTaken(int fd, std::span<const char> bytes) noexcept {

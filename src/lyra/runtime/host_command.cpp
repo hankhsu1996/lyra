@@ -5,6 +5,7 @@
 
 #include "lyra/runtime/file_table.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
+#include "lyra/runtime/signal_watcher.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/string.hpp"
 
@@ -22,9 +23,21 @@ void PublishPendingOutput(RuntimeEffects& runtime) {
 
 }  // namespace
 
+// Once a stop has cut the design's output the command is not run, and answers
+// as one the host could not start does, since what it would write lands past
+// the time the run says it stopped at; nor is it run where a stop arrived while
+// the design's output was handed over, which cuts it as that ends. A request
+// to terminate arriving while the command runs is taken at once, the command
+// left to end as it will; an interrupt is the command's, since C's `system`
+// ignores it in its caller meanwhile.
 auto RunHostCommand(RuntimeEffects& runtime, const value::String& command)
     -> value::Int {
-  PublishPendingOutput(runtime);
+  {
+    const OutputOperation operation;
+    if (operation.OutputCut()) return value::Int::FromInt(-1);
+    PublishPendingOutput(runtime);
+    if (OutputOperation::StopWaiting()) return value::Int::FromInt(-1);
+  }
   const std::string terminal_command_line{command.View()};
   return value::Int::FromInt(std::system(terminal_command_line.c_str()));
 }

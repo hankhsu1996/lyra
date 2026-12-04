@@ -7,12 +7,15 @@
 #include <chrono>
 #include <csignal>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <expected>
 #include <fcntl.h>
 #include <filesystem>
 #include <format>
+#include <fstream>
+#include <memory>
 #include <optional>
 #include <poll.h>
 #include <span>
@@ -22,6 +25,7 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <system_error>
+#include <thread>
 #include <unistd.h>
 #include <variant>
 #include <vector>
@@ -31,12 +35,21 @@
 namespace conformance::framework {
 namespace {
 
-auto DecodeWaitStatus(int status) -> ProcessEnd {
+// The end a child that ended reported, or nothing where `status` is neither an
+// exit nor a signal.
+auto OwnEndOf(int status) -> std::optional<OwnEnd> {
   if (WIFSIGNALED(status)) {
     return Signalled{.signal = WTERMSIG(status)};
   }
   if (WIFEXITED(status)) {
     return Exited{.code = WEXITSTATUS(status)};
+  }
+  return std::nullopt;
+}
+
+auto DecodeWaitStatus(int status) -> ProcessEnd {
+  if (const std::optional<OwnEnd> own = OwnEndOf(status)) {
+    return AsProcessEnd(*own);
   }
   return CouldNotRun{
       .reason = std::format("waitpid reported status {:#x}", status)};
@@ -129,12 +142,92 @@ auto ComputePollTimeoutMs(
   return std::min(remaining_ms, 100);
 }
 
+// The thread of process `pid` named `name`, the first the system lists, or
+// nothing where none is.
+auto ThreadNamed(pid_t pid, std::string_view name) -> std::optional<pid_t> {
+  std::error_code failed;
+  const std::filesystem::path tasks = std::format("/proc/{}/task", pid);
+  for (const auto& task : std::filesystem::directory_iterator(tasks, failed)) {
+    std::ifstream comm(task.path() / "comm");
+    std::string named;
+    std::getline(comm, named);
+    if (named != name) {
+      continue;
+    }
+    const std::string tid = task.path().filename().string();
+    const char* const last = std::to_address(tid.end());
+    pid_t parsed = 0;
+    const auto [end, error] =
+        std::from_chars(std::to_address(tid.begin()), last, parsed);
+    if (error == std::errc{} && end == last) {
+      return parsed;
+    }
+  }
+  return std::nullopt;
+}
+
+// Whether `signal` waits to be taken, as the status file `status` lists it in
+// the pending set `field` names: a process's own (`ShdPnd`) or a thread's
+// (`SigPnd`). A file that cannot be read, once the child has ended, holds
+// nothing pending.
+auto Pending(
+    const std::filesystem::path& status, std::string_view field, int signal)
+    -> bool {
+  std::ifstream lines(status);
+  for (std::string line; std::getline(lines, line);) {
+    const std::size_t digits = line.find_first_not_of(":\t ", field.size());
+    if (!line.starts_with(field) || digits == std::string::npos) {
+      continue;
+    }
+    const std::string_view text = std::string_view(line).substr(digits);
+    std::uint64_t set = 0;
+    std::from_chars(
+        std::to_address(text.begin()), std::to_address(text.end()), set, 16);
+    return ((set >> (signal - 1)) & 1U) != 0;
+  }
+  return false;
+}
+
+// Asks the child to end as `request` says, answering false where it names a
+// thread the child does not have. A signal sent while the last one sent is
+// still pending is lost, since the system keeps one of each, so each waits
+// until the child has taken the one before, or until `until`, when a
+// child that takes none -- one that holds the signal, or stands stopped -- is
+// to be killed anyway.
+auto AskToEnd(
+    pid_t pid, const EndRequest& request,
+    std::chrono::steady_clock::time_point until) -> bool {
+  std::optional<pid_t> thread;
+  if (request.thread) {
+    thread = ThreadNamed(pid, *request.thread);
+    if (!thread) {
+      return false;
+    }
+  }
+  const std::filesystem::path status =
+      thread ? std::format("/proc/{}/task/{}/status", pid, *thread)
+             : std::format("/proc/{}/status", pid);
+  const std::string_view field = thread ? "SigPnd" : "ShdPnd";
+  for (int sent = 0; sent < request.times; ++sent) {
+    while (Pending(status, field, request.signal) &&
+           std::chrono::steady_clock::now() < until) {
+      std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    if (thread) {
+      tgkill(pid, *thread, request.signal);
+    } else {
+      kill(-pid, request.signal);
+    }
+  }
+  return true;
+}
+
 auto RunChild(
     const std::filesystem::path& exe, std::span<const std::string> args,
     std::optional<std::chrono::seconds> timeout,
     std::optional<std::string_view> cue,
-    const std::optional<std::filesystem::path>& working_directory)
-    -> ProcessOutcome {
+    const std::optional<std::filesystem::path>& working_directory,
+    const EndRequest& request) -> ProcessOutcome {
   // Every end is closed on exec, so a child started at the same moment from
   // another thread inherits none of them: a write end it held would keep this
   // reader waiting for its end of file until that other child exited. The
@@ -206,6 +299,7 @@ auto RunChild(
   ProcessOutcome outcome;
   int status = 0;
   bool child_reaped = false;
+  bool killed = false;
   // What the caller ends the child on -- its time, or its cue -- and the
   // test's own end are kept apart, because only the first says anything about
   // the child. A child that reaches either is asked to end, then killed if it
@@ -275,13 +369,21 @@ auto RunChild(
                              outcome.stderr_text.contains(*cue);
     if (cue_written || (deadline && now >= *deadline)) {
       if (!asked_to_end) {
-        kill(-pid, SIGTERM);
-        if (cue_written) {
+        if (!cue_written) {
+          kill(-pid, SIGTERM);
+          asked_to_end = own_deadline && now >= *own_deadline
+                             ? ProcessEnd{TimedOut{}}
+                             : ProcessEnd{TestTimedOut{}};
+        } else if (AskToEnd(pid, request, now + kKillDelay)) {
           asked_to_end = StoppedOnCue{};
-        } else if (own_deadline && now >= *own_deadline) {
-          asked_to_end = TimedOut{};
         } else {
-          asked_to_end = TestTimedOut{};
+          kill(-pid, SIGKILL);
+          ReapKilledChild(pid);
+          outcome.end = CouldNotRun{
+              .reason = std::format(
+                  "the child has no thread named '{}'", *request.thread)};
+          CloseAll(fds);
+          return outcome;
         }
         deadline = now + kKillDelay;
       } else {
@@ -289,13 +391,22 @@ auto RunChild(
         if (!child_reaped) {
           ReapKilledChild(pid);
           child_reaped = true;
+          killed = true;
         }
         deadline.reset();
       }
     }
   }
 
-  outcome.end = asked_to_end ? *asked_to_end : DecodeWaitStatus(status);
+  if (!asked_to_end) {
+    outcome.end = DecodeWaitStatus(status);
+    return outcome;
+  }
+  if (auto* stopped = std::get_if<StoppedOnCue>(&*asked_to_end);
+      stopped != nullptr && !killed) {
+    stopped->ended = OwnEndOf(status);
+  }
+  outcome.end = *asked_to_end;
   return outcome;
 }
 
@@ -306,15 +417,15 @@ auto RunChildProcess(
     std::optional<std::chrono::seconds> timeout,
     const std::optional<std::filesystem::path>& working_directory)
     -> ProcessOutcome {
-  return RunChild(exe, args, timeout, std::nullopt, working_directory);
+  return RunChild(exe, args, timeout, std::nullopt, working_directory, {});
 }
 
 auto RunChildProcessUntilItWrites(
     const std::filesystem::path& exe, std::span<const std::string> args,
     std::string_view cue,
-    const std::optional<std::filesystem::path>& working_directory)
-    -> ProcessOutcome {
-  return RunChild(exe, args, std::nullopt, cue, working_directory);
+    const std::optional<std::filesystem::path>& working_directory,
+    const EndRequest& request) -> ProcessOutcome {
+  return RunChild(exe, args, std::nullopt, cue, working_directory, request);
 }
 
 auto RunShellScript(
@@ -411,6 +522,10 @@ auto MakeScratchDir() -> std::expected<std::filesystem::path, std::string> {
   return std::filesystem::path(templ);
 }
 
+auto AsProcessEnd(const OwnEnd& end) -> ProcessEnd {
+  return std::visit([](const auto& own) -> ProcessEnd { return own; }, end);
+}
+
 auto ExitCodeOf(const ProcessOutcome& outcome) -> std::optional<int> {
   if (const auto* exited = std::get_if<Exited>(&outcome.end)) {
     return exited->code;
@@ -431,8 +546,15 @@ auto Describe(const ProcessEnd& end) -> std::string {
             return std::format("ended by signal {}", signalled.signal);
           },
           [](const TimedOut&) { return std::string{"ran out of its time"}; },
-          [](const StoppedOnCue&) {
-            return std::string{"was ended once it wrote what was awaited"};
+          [](const StoppedOnCue& stopped) {
+            return stopped.ended
+                       ? std::format(
+                             "was asked to end once it wrote what was "
+                             "awaited, and {}",
+                             Describe(AsProcessEnd(*stopped.ended)))
+                       : std::string{
+                             "was asked to end once it wrote what was "
+                             "awaited, did not, and was killed"};
           },
           [](const TestTimedOut&) {
             return std::string{"was ended because its test ran out of time"};

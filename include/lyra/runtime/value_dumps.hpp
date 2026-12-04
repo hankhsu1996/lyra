@@ -52,8 +52,8 @@ class ValueDumps {
 
   // The run has bound its design and fixed its precision: a dump the options
   // ask for, which the design does not take over, starts at time zero or where
-  // its window opens. From here every ending the process can act on finishes
-  // the dumps.
+  // its window opens. From here each ending the process can act on finishes
+  // the dumps, save a crash after a stop's cut.
   void Begin(RuntimeEffects& runtime, Scope& root, std::int8_t precision_power);
   // Ends every file, reporting a failure to write one.
   void End();
@@ -85,10 +85,10 @@ class ValueDumps {
   void DumpPortsFlush(const value::String& name);
 
  private:
-  // Every dump file holds each time step it recorded and is ended where the
-  // run was.
-  void FinishAtEnding() noexcept;
+  // Every dump file holds each time step it recorded and is ended at `at`.
+  void FinishAtEnding(SimTime at) noexcept;
   friend void DeliverFinishedDumps() noexcept;
+  friend void DeliverFinishedDumps(SimTime at) noexcept;
 
   struct NamedScope {
     std::string path;
@@ -161,8 +161,8 @@ class ValueDumps {
   std::optional<SimTime> design_selected_at_;
   std::optional<std::uint64_t> limit_;
   std::vector<Window> windows_;
-  // Every dump is reached by an ending, so what holds them changes only with
-  // the stop signals held.
+  // Every dump is reached by an ending, so what holds them changes only in an
+  // output operation.
   std::unique_ptr<ValueDump> dump_;
   // A file of ports keeps its place as more are added, which work deferred to
   // the end of the time step finds it by.
@@ -198,10 +198,11 @@ void DumpPortsLimit(
     RuntimeEffects& runtime, std::int64_t bytes, const value::String& name);
 void DumpPortsFlush(RuntimeEffects& runtime, const value::String& name);
 
-// The run is ending where the simulation cannot go on: returns once every
-// dump file of the run, where one has begun, holds each time step it recorded
-// and is ended where the run was. Nothing here is beyond what a signal handler
-// may call.
+// The run is ending without reaching its end: returns once every dump file of
+// the run, where one has begun, holds each time step it recorded and is ended
+// at `at`, or, where none is given, at the time the run stands at. Nothing
+// here is beyond what a signal handler may call.
 void DeliverFinishedDumps() noexcept;
+void DeliverFinishedDumps(SimTime at) noexcept;
 
 }  // namespace lyra::runtime
