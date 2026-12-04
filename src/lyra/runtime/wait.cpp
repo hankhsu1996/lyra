@@ -54,14 +54,14 @@ void Awaiter::EnrolOnLeaf(const Trigger& trigger) {
 void Awaiter::EnrolOnLeafAs(
     Observer observer, WritesTold told, const Trigger& trigger) {
   EnrolOnPlace(NextMembership(), observer, told, trigger);
-  if (!trigger.observation.DecidesNothing()) {
-    armed_.push_back(trigger.observation);
-  }
 }
 
 void Awaiter::ArmObservations() {
-  for (const Observation& observation : armed_) {
-    observation.Arm();
+  for (std::size_t i = 0; i < enrolled_; ++i) {
+    const Observation& observation = memberships_[i].observation;
+    if (!observation.DecidesNothing()) {
+      observation.Arm();
+    }
   }
 }
 

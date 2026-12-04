@@ -307,7 +307,9 @@ class Awaiter {
   // Takes what the observation of each leaf enrolled on watches now as what
   // later changes are measured from (LRM 9.4.2): where the wait begins, and
   // again where a stopped execution waits afresh (LRM 9.7). A leaf that being
-  // reached decides holds nothing to arm.
+  // reached decides holds nothing to arm. Each membership holds its leaf's
+  // observation already, so that is what is armed, and a wait that never arms
+  // holds nothing more for it.
   void ArmObservations();
 
  private:
@@ -331,9 +333,6 @@ class Awaiter {
   // because the places enrolled on point at these.
   std::vector<WaitMembership> memberships_;
   std::size_t enrolled_ = 0;
-  // The observations of the leaves enrolled on that hold something to arm, so
-  // a wait whose leaves being reached decides arms nothing.
-  std::vector<Observation> armed_;
   Activation* parked_ = nullptr;
   OnResuming on_resuming_;
 };
