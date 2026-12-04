@@ -593,6 +593,18 @@ cc_test(
 )
 
 cc_test(
+    name = "runtime_event_queue_test",
+    srcs = ["runtime/event_queue_test.cpp"],
+    copts = LYRA_COPTS,
+    deps = [
+        "//:base",
+        "//:runtime",
+        "//:support",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "runtime_diagnostic_test",
     srcs = ["runtime/diagnostic_test.cpp"],
     copts = LYRA_COPTS,

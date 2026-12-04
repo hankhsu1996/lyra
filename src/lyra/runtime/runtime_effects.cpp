@@ -202,7 +202,7 @@ auto RuntimeEffects::WokenQueueOf(const ExecutionContext& context)
   switch (context.wake) {
     case WakePlacement::kActiveRegion:
       // An occurrence is now, so what it wakes lands in the slot running now.
-      return &AsRuntime(*this).current_slot_[context.regions.active];
+      return &AsRuntime(*this).event_queue_.Current()[context.regions.active];
     case WakePlacement::kAtTheOccurrence:
       return nullptr;
   }

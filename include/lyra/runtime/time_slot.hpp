@@ -66,12 +66,14 @@ class RegionQueue {
     return IntrusiveList<QueuePlace>::BackInserter(executions_);
   }
   // Places every execution, or every timer, `others` holds here, in order,
-  // leaving `others` empty.
+  // leaving `others` empty. Placing none marks nothing.
   void PlaceAll(IntrusiveList<QueuePlace>& others) noexcept {
+    if (others.Empty()) return;
     executions_.Append(others);
     Occupy();
   }
   void PlaceAll(IntrusiveList<TimerPlace>& others) noexcept {
+    if (others.Empty()) return;
     timers_.Append(others);
     Occupy();
   }
@@ -91,23 +93,25 @@ class RegionQueue {
   auto Executions() noexcept -> IntrusiveList<QueuePlace>& {
     return executions_;
   }
-  // Takes every timer and every deferred effect the region holds as it runs,
-  // onto the back of `into`, so those placed while they run are the next
-  // pass's.
-  void TakeTimers(IntrusiveList<TimerPlace>& into) noexcept {
-    into.Append(timers_);
-  }
-  void TakeEffects(DeferredEffects& into) {
-    into.Append(effects_);
-  }
-
   // Moves everything `other` holds onto the back of this queue, each kind in
   // the order it was placed (LRM 4.6), leaving `other` empty.
-  void Append(RegionQueue& other) {
+  void Append(RegionQueue& other) noexcept {
     executions_.Append(other.executions_);
     timers_.Append(other.timers_);
     effects_.Append(other.effects_);
     Occupy();
+  }
+
+  // Takes every timer and every deferred effect the region holds as a pass of
+  // it begins, onto the back of `timers` and `effects`, so those placed while
+  // they run are the next pass's. The region's mark goes with them: the pass
+  // runs or takes every execution the region holds as well, so whatever is
+  // placed here from then on marks it again.
+  void BeginPass(
+      IntrusiveList<TimerPlace>& timers, DeferredEffects& effects) noexcept {
+    timers.Append(timers_);
+    effects.Append(effects_);
+    *occupied_ &= ~bit_;
   }
 
  private:
@@ -122,6 +126,42 @@ class RegionQueue {
   std::uint32_t bit_;
 };
 
+// The regions of a slot from `first` through `last` in LRM 4.4 order, a range
+// of which LRM 4.5 asks the earliest holding work. It is held as the bits the
+// slot marks its regions by, so asking of a range made once costs no reckoning
+// of which regions it spans.
+class RegionRange {
+ public:
+  constexpr RegionRange(support::Region first, support::Region last) noexcept
+      : bits_(((Bit(last) << 1U) - 1U) & ~(Bit(first) - 1U)) {
+  }
+
+  [[nodiscard]] constexpr auto First() const noexcept -> support::Region {
+    return static_cast<support::Region>(std::countr_zero(bits_));
+  }
+
+ private:
+  friend class TimeSlot;
+
+  [[nodiscard]] static constexpr auto Bit(support::Region region) noexcept
+      -> std::uint32_t {
+    return 1U << static_cast<std::uint32_t>(region);
+  }
+
+  std::uint32_t bits_;
+};
+
+inline constexpr RegionRange kEveryRegion{
+    support::Region::kPreponed, support::Region::kPostponed};
+
+// The regions of an Active and of a Reactive iteration (LRM 4.4.2.7, 4.5):
+// the first is run where it stands, and the events of the earliest other one
+// holding any are moved into it as a whole, until none holds any.
+inline constexpr RegionRange kActiveIteration{
+    support::Region::kActive, support::Region::kObserved};
+inline constexpr RegionRange kReactiveIteration{
+    support::Region::kReactive, support::Region::kReNba};
+
 // What the region pass running now holds of its slot, held apart from the
 // region it came out of, which meanwhile collects what the pass places there
 // and does not run itself. It is still the slot's (LRM 4.5), so whoever asks
@@ -132,12 +172,15 @@ struct PassHoldings {
   }
 
   [[nodiscard]] auto Empty() const noexcept -> bool {
-    return executions.Empty() && held_for_next_pass.Empty() && timers.Empty() &&
+    return runs_from->Empty() && held_for_next_pass.Empty() && timers.Empty() &&
            effects.Empty() && at_end.Empty();
   }
 
   // The region's executions, where LRM 4.5 moves its events as a whole.
   IntrusiveList<QueuePlace> executions;
+  // The executions the pass runs: those moved here, or, for a region LRM 4.5
+  // runs where it stands, the region's own, which it runs until it is empty.
+  const IntrusiveList<QueuePlace>* runs_from = &executions;
   // What a checked pass of a region run until it is empty met again after it
   // had run, which the region's next pass runs.
   IntrusiveList<QueuePlace> held_for_next_pass;
@@ -171,11 +214,16 @@ class TimeSlot {
     return regions_.at(static_cast<std::size_t>(region));
   }
 
-  // The earliest region from `first` to `last` holding work, for whoever only
-  // asks.
-  [[nodiscard]] auto FirstHolding(support::Region first, support::Region last)
-      const -> std::optional<support::Region> {
-    std::uint32_t candidates = occupied_ & Between(first, last);
+  // Whether a region of `range` is marked as perhaps holding work, which
+  // costs no look at any region: none marked holds any.
+  [[nodiscard]] auto MayHold(RegionRange range) const noexcept -> bool {
+    return (occupied_ & range.bits_) != 0;
+  }
+
+  // The earliest region of `range` holding work, for whoever only asks.
+  [[nodiscard]] auto FirstHolding(RegionRange range) const noexcept
+      -> std::optional<support::Region> {
+    std::uint32_t candidates = occupied_ & range.bits_;
     while (candidates != 0) {
       const auto index = static_cast<std::size_t>(std::countr_zero(candidates));
       if (!regions_.at(index).Empty()) {
@@ -190,34 +238,38 @@ class TimeSlot {
   // every region it passed over: each had what it held run or taken off, and
   // the engine asks between two passes, where nothing is part way through
   // being placed.
-  auto FirstPending(support::Region first, support::Region last)
+  auto FirstPending(RegionRange range) noexcept
       -> std::optional<support::Region> {
-    const std::optional<support::Region> found = FirstHolding(first, last);
-    const support::Region passed_up_to = found.value_or(last);
-    std::uint32_t passed = Between(first, passed_up_to);
-    if (found.has_value()) {
-      passed &= ~Bit(*found);
-    }
+    const std::optional<support::Region> found = FirstHolding(range);
+    const std::uint32_t passed =
+        found.has_value() ? range.bits_ & (RegionRange::Bit(*found) - 1U)
+                          : range.bits_;
     occupied_ &= ~passed;
     return found;
   }
 
   [[nodiscard]] auto Empty() const noexcept -> bool {
-    return !FirstHolding(
-                support::Region::kPreponed, support::Region::kPostponed)
-                .has_value();
+    return !FirstHolding(kEveryRegion).has_value();
   }
 
   // Makes every event of a later slot this one's, when time reaches it,
-  // leaving that slot empty.
-  void Append(TimeSlot& other) {
+  // leaving that slot empty and its marks forgotten, and answers whether it
+  // held any. Only the regions it marks are looked at, and only those holding
+  // work are marked here.
+  auto Append(TimeSlot& other) noexcept -> bool {
     std::uint32_t moving = other.occupied_;
+    other.occupied_ = 0;
+    bool moved = false;
     while (moving != 0) {
       const auto index = static_cast<std::size_t>(std::countr_zero(moving));
-      regions_.at(index).Append(other.regions_.at(index));
+      RegionQueue& from = other.regions_.at(index);
+      if (!from.Empty()) {
+        regions_.at(index).Append(from);
+        moved = true;
+      }
       moving &= moving - 1U;
     }
-    other.occupied_ = 0;
+    return moved;
   }
 
  private:
@@ -232,19 +284,11 @@ class TimeSlot {
     }
   };
 
-  [[nodiscard]] static auto Bit(support::Region region) -> std::uint32_t {
-    return 1U << static_cast<std::uint32_t>(region);
-  }
-  // The bits of every region from `first` to `last`.
-  [[nodiscard]] static auto Between(support::Region first, support::Region last)
-      -> std::uint32_t {
-    return ((Bit(last) << 1U) - 1U) & ~(Bit(first) - 1U);
-  }
-
   // Which regions may hold work, a bit each: set by whatever places work in
-  // one, and cleared once the engine finds a region empty. A bit standing for
-  // a region that turned out empty costs one look, so taking a queued process
-  // off -- which knows no slot -- leaves its bit as it is.
+  // one, and cleared as a pass of the region begins or once the engine finds
+  // the region empty. A bit standing for a region that turned out empty costs
+  // one look, so taking a queued process off -- which knows no slot -- leaves
+  // its bit as it is.
   std::uint32_t occupied_ = 0;
   static_assert(
       support::kRegionCount <= std::numeric_limits<std::uint32_t>::digits);

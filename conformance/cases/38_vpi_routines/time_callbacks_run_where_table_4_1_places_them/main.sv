@@ -2,19 +2,29 @@
 // reason in (LRM 4.10, 38.36.2): an after-delay or start-of-time callback in
 // Pre-Active, before the slot's active events; a nonblocking-synch one in
 // Pre-NBA, after the active events and before the nonblocking updates; an
-// end-of-time one in Pre-Postponed, after the updates, where what it writes is
-// still run in the slot (LRM 4.5); a read-only one in Postponed, once the slot
-// has settled, where a write is refused (LRM 4.4.3.10) and so is a read-write
-// callback with a delay of zero. A read-write callback runs in Pre-NBA or
-// Post-NBA, the tool choosing, so all that is held of it is that a write it
-// makes is seen in the same slot. Each is placed a delay from now, and may be
-// set for a time no other event is at, and the run reaches it; a removed one
-// is never called. A start-of-time callback with a delay of zero once the slot
-// is under way is an error, from inside a callback of another reason in the
-// same region too, except from inside a start-of-time callback, where it runs
-// in the same slot. A next-time callback runs as the next slot holding events
-// begins, and makes no slot of its own.
+// end-of-time one in Pre-Postponed, after the updates, and only once both
+// region sets are empty, so after the active events a program's write wakes,
+// where what it writes is still run in the slot (LRM 4.5); a read-only one in
+// Postponed, once the slot has settled, where a write is refused (LRM
+// 4.4.3.10) and so is a read-write callback with a delay of zero. A read-write
+// callback runs in Pre-NBA or Post-NBA, the tool choosing, so all that is held
+// of it is that a write it makes is seen in the same slot. Each is placed a
+// delay from now, and may be set for a time no other event is at, and the run
+// reaches it; a removed one is never called. A start-of-time callback with a
+// delay of zero once the slot is under way is an error, from inside a callback
+// of another reason in the same region too, except from inside a start-of-time
+// callback, where it runs in the same slot. A next-time callback runs as the
+// next slot holding events begins, and makes no slot of its own.
 `timescale 1ns / 1ns
+
+// Its initial procedure never reaches its end, which would end the run (LRM
+// 24.3).
+program Writer;
+  initial begin
+    #11 Top.from_program = 1;
+    wait (Top.from_program == 2);
+  end
+endprogram
 
 module Top;
   import "DPI-C" context function int place_at_zero();
@@ -38,8 +48,13 @@ module Top;
   int follows_seven = 0;
   int ro_target = 0;
   int at_nine = 0;
+  int from_program = 0;
+  int follows_program = 0;
+
+  Writer writer();
 
   always @(rw_written) rw_seen_at = $time;
+  always @(from_program) follows_program = from_program;
   always @(end_written) end_seen_at = $time;
   always @(nba_seven) follows_seven = nba_seven;
 
@@ -97,6 +112,11 @@ module Top;
       $fatal(1, "an end-of-time callback placed at 3 ran %0d times, at %0d",
              calls_of("end of time, placed later"),
              called_at("end of time, placed later"));
+    if (calls_of("end of time, after both region sets") !== 1 ||
+        read_of("end of time, after both region sets", 0) !== 1)
+      $fatal(1, "an end-of-time callback at 11 ran %0d times, read %0d",
+             calls_of("end of time, after both region sets"),
+             read_of("end of time, after both region sets", 0));
     if (calls_of("read only") !== 1 || read_of("read only", 0) !== 1 ||
         read_of("read only", 1) !== 1)
       $fatal(1, "a read-only callback ran %0d times, read %0d and %0d",

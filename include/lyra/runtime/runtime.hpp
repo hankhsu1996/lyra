@@ -26,6 +26,7 @@
 #include "lyra/runtime/coroutine.hpp"
 #include "lyra/runtime/diagnostic.hpp"
 #include "lyra/runtime/effect_storage.hpp"
+#include "lyra/runtime/event_queue.hpp"
 #include "lyra/runtime/file_table.hpp"
 #include "lyra/runtime/interval_accumulator.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
@@ -374,15 +375,16 @@ class Runtime final : public RuntimeEffects {
   // The slot at `when`. Asked on every wake and every nonblocking update, so
   // the current slot is answered inline and only a later one costs a call.
   auto SlotAt(SimTime when) -> TimeSlot& {
-    return when == now_ ? current_slot_ : FutureSlotAt(when);
+    return when == now_ ? event_queue_.Current() : LaterSlotAt(when);
   }
   // A later slot, created on first use. The current slot is held apart, and an
   // earlier one would never run because the simulator never goes backwards in
   // time (LRM 4.4), so naming either faults here rather than placing work where
   // it would run out of order or be lost.
-  auto FutureSlotAt(SimTime when) -> TimeSlot&;
-  // LRM 4.4: moves time to the earliest later slot that holds something and
-  // makes its events the current slot's, or answers false where none is left.
+  auto LaterSlotAt(SimTime when) -> TimeSlot&;
+  // LRM 4.4, 4.5: moves time to the earliest later slot that holds something
+  // and makes its events the current slot's, or answers false where none is
+  // left.
   auto AdvanceToNextSlot() -> bool;
 
   void EnsureReadyToRun();
@@ -415,12 +417,6 @@ class Runtime final : public RuntimeEffects {
   // `objects_from` where there is one.
   void InstallNoThreadRun(
       const NoThreadContext& taken, InitializationRng* objects_from);
-  // Runs the earliest of the regions `first` through `last` holding anything
-  // until none does, answering false where the slot met the bound on its passes
-  // and was reported. `first` is the one LRM 4.5 executes, and the events of
-  // each region after it are moved into it.
-  auto DrainRegions(
-      support::Region first, support::Region last, SlotPasses& passes) -> bool;
   // One pass of `region` within LRM 4.5's execution of `executed`, which is
   // `region` itself where LRM 4.5 runs it until it is empty, and otherwise
   // the region its events are moved into as a whole. `noting` is the passes of
@@ -428,6 +424,17 @@ class Runtime final : public RuntimeEffects {
   // which checks the slot and notes each procedure as it runs; none otherwise.
   void RunRegion(
       support::Region region, support::Region executed, SlotPasses* noting);
+  // The three kinds of event a pass of `region` runs, each called only where
+  // the pass holds some: its deferred effects in the order they were kept, its
+  // timers, and its executions from `runs_from` until it is empty.
+  void RunEffects(support::Region region);
+  void FireTimers(support::Region region);
+  void RunExecutions(
+      support::Region region, IntrusiveList<QueuePlace>& runs_from,
+      SlotPasses* noting);
+  // Calls back each signal a callback traps that arrived since this was last
+  // asked (LRM 38.36.3).
+  [[gnu::noinline]] void CallBackTrappedSignals();
   // The end of one event's execution -- a process up to its stop, one deferred
   // update, one timer firing (LRM 4.5) -- once it has handed control back: the
   // interval it opened ends, and the waits on objects that expired
@@ -439,7 +446,8 @@ class Runtime final : public RuntimeEffects {
   void TellExpired();
   // The fatal report of a slot that met the bound on its passes, and what its
   // last passes ran, a procedure once for each time it ran.
-  void ReportUnsettledSlot(const SlotPasses& passes);
+  [[gnu::cold]] [[gnu::noinline]] void ReportUnsettledSlot(
+      const SlotPasses& passes);
   // The final procedures are not processes of their own but a series of
   // function calls from a single one (LRM 9.2.3), made here once the
   // simulation has ended.
@@ -482,20 +490,11 @@ class Runtime final : public RuntimeEffects {
   // outlives every slot and every place.
   EffectStorage effect_storage_;
   std::unique_ptr<Design> design_;
-  // LRM 4.4 divides the event set first by time, into the current slot and
-  // later ones, and each slot by region. Nearly every event -- a wake, a
-  // nonblocking update with no delay -- is placed in the current slot, so it is
-  // held for the whole run rather than made for each time the run reaches.
-  TimeSlot current_slot_{effect_storage_};
-  // Every later slot something was placed in, earliest first. Naming a later
-  // time creates its slot, which is what lets a nonblocking assignment carrying
-  // a delay reach the NBA region of a future slot (LRM 4.4.2.4, 10.4.2). One
-  // whose every event was taken back stays until time passes it over.
-  std::map<SimTime, TimeSlot> future_slots_;
-  // The later slots time has passed, emptied and kept to be the next ones
-  // named, as a recycler keeps freed nodes: a clock names a new time on every
-  // edge, which then costs no allocation and makes no slot.
-  std::vector<std::map<SimTime, TimeSlot>::node_type> recycled_slots_;
+  // The current slot and those of the later times something was placed at.
+  // Naming a later time makes its slot, which is what lets a nonblocking
+  // assignment carrying a delay reach the NBA region of a later slot (LRM
+  // 4.4.2.4, 10.4.2).
+  EventQueue event_queue_{effect_storage_};
   // The final procedures, kept here rather than in any slot: LRM 9.2.3 has
   // them called after the last one, when no slot is left to hold them.
   std::vector<RegisteredFinal> finals_;
