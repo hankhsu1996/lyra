@@ -33,23 +33,24 @@ auto ObserverOf(Awaiter& standing, Runner& waiting) -> Observer {
 
 // A wait on storage that stays the same for as long as the body holding it
 // runs: an event control a change decides (LRM 9.4.2), `@*` among them (LRM
-// 9.4.2.2). It enrols on each place once, where it is built, and a stop says
-// only that the execution waits here now.
-class StandingAwaiter final : public Awaiter {
+// 9.4.2.2), and the wait of an `always_comb` or `always_latch` on its implicit
+// list (LRM 9.2.2.2.1), which models combinational or latched logic and is
+// triggered when what it reads changes (LRM 9.2.2.2, 9.2.2.3). It enrols on
+// each place once, where it is built, and a stop says only that the execution
+// waits here now. As an implicit list's wait it is the per-change observer, in
+// a design built as the standard reads: told each change of what the procedure
+// reads (LRM 4.3, 4.5).
+class StandingAwaiter : public Awaiter {
  public:
   StandingAwaiter(Runner& waiting, std::span<const Trigger> triggers)
-      : Awaiter(triggers.size()) {
-    const Observer told = ObserverOf(*this, waiting);
-    for (const Trigger& trigger : triggers) {
-      Watch(told, trigger);
-    }
+      : StandingAwaiter(waiting, triggers, WritesTold::kEach) {
   }
 
   StandingAwaiter(Runner& waiting, std::span<const Trigger* const> triggers)
       : Awaiter(triggers.size()) {
-    const Observer told = ObserverOf(*this, waiting);
+    const Observer observer = ObserverOf(*this, waiting);
     for (const Trigger* trigger : triggers) {
-      Watch(told, *trigger);
+      EnrolOnLeafAs(observer, WritesTold::kEach, *trigger);
     }
   }
 
@@ -59,23 +60,34 @@ class StandingAwaiter final : public Awaiter {
   // current unless something reached the wait while it did not.
   auto Begin() -> Resumption override {
     if (reached_while_not_waiting_) {
-      Arm();
+      ArmObservations();
+      reached_while_not_waiting_ = false;
     }
     return OnAnOccurrence{};
   }
 
   // Whatever moved while the process was stopped is not an occurrence this wait
-  // may report (LRM 9.7), so each observation measures from what its
-  // expression is worth now.
+  // may report (LRM 9.7), so it begins again, each observation measuring from
+  // what its expression is worth now.
   auto Resuming() -> Resumption override {
-    Arm();
-    return OnAnOccurrence{};
+    reached_while_not_waiting_ = true;
+    return Begin();
   }
 
-  // An event control is a violation report flush point when it resumes its
-  // process (LRM 12.4.2.1).
+  // Resuming from it is a violation report flush point (LRM 12.4.2.1).
   [[nodiscard]] auto IsReportFlushPoint() const -> bool override {
     return true;
+  }
+
+ protected:
+  // Told of the writes of each place as `told` says.
+  StandingAwaiter(
+      Runner& waiting, std::span<const Trigger> triggers, WritesTold told)
+      : Awaiter(triggers.size()) {
+    const Observer observer = ObserverOf(*this, waiting);
+    for (const Trigger& trigger : triggers) {
+      EnrolOnLeafAs(observer, told, trigger);
+    }
   }
 
  private:
@@ -83,23 +95,41 @@ class StandingAwaiter final : public Awaiter {
     reached_while_not_waiting_ = true;
   }
 
-  void Watch(Observer told, const Trigger& trigger) {
-    EnrolOnLeafAs(told, WritesTold::kEach, trigger);
-    observations_.push_back(trigger.observation);
-  }
-
-  // Each observation measures from what its expression is worth now.
-  void Arm() {
-    for (const Observation& observation : observations_) {
-      observation.Arm();
-    }
-    reached_while_not_waiting_ = false;
-  }
-
-  std::vector<Observation> observations_;
   // Nothing has measured a baseline before the first stop, which is the same
   // as something having moved since the last one.
   bool reached_while_not_waiting_ = true;
+};
+
+// The per-interval observer, in a design built to coalesce combinational
+// updates. A procedure writing a default and then a value changes what it
+// writes twice in one execution, and each change is an event (LRM 4.3, 4.5),
+// so two such procedures each reading the other's default wake each other for
+// ever in a schedule running each to its stop. This observer is told instead
+// the net change over an interval -- one execution of another such procedure
+// -- of what it reads, and a write no interval accumulated as it lands.
+//
+// An interval's originals are shared by every observer listening while it
+// runs, so the interval ends, telling each the net change so far, whenever one
+// of them begins or stops listening; a new one then begins. An observer is
+// thereby never told what changed before it listened, at the cost of an extra
+// wake for the others where an interval is cut short.
+class PerIntervalAwaiter final : public StandingAwaiter {
+ public:
+  PerIntervalAwaiter(Runner& waiting, std::span<const Trigger> triggers)
+      : StandingAwaiter(waiting, triggers, WritesTold::kNetChangePerInterval) {
+  }
+
+  // It begins as the procedure's own execution ends, whose writes are no event
+  // for it (LRM 9.4.2), and as it is started again, which waits afresh (LRM
+  // 9.7): either way the interval under way ends first.
+  auto Begin() -> Resumption override {
+    current_runtime().EndInterval();
+    return StandingAwaiter::Begin();
+  }
+
+  void Suspending() override {
+    current_runtime().EndInterval();
+  }
 };
 
 // The sensitivity of a continuous process -- a continuous assignment, or a
@@ -134,7 +164,10 @@ class ContinuousAwaiter final : public Awaiter {
     }
   }
 
+  // A part whose value its leaf compares is measured from what the evaluation
+  // just made read.
   auto Begin() -> Resumption override {
+    ArmObservations();
     if (changed_while_running_) {
       changed_while_running_ = false;
       return LaterInThisTimeStep{.region = RegionInSet::kActive};
@@ -274,33 +307,6 @@ auto WaitingExecution() -> Runner& {
 
 }  // namespace
 
-PerChangeAwaiter::PerChangeAwaiter(
-    Runner& waiting, std::span<const Trigger> triggers)
-    : ImplicitListAwaiter(triggers.size()) {
-  const Observer told = ObserverOf(*this, waiting);
-  for (const Trigger& trigger : triggers) {
-    EnrolOnLeafAs(told, WritesTold::kEach, trigger);
-  }
-}
-
-PerIntervalAwaiter::PerIntervalAwaiter(
-    Runner& waiting, std::span<const Trigger> triggers)
-    : ImplicitListAwaiter(triggers.size()) {
-  const Observer told = ObserverOf(*this, waiting);
-  for (const Trigger& trigger : triggers) {
-    EnrolOnLeafAs(told, WritesTold::kNetChangePerInterval, trigger);
-  }
-}
-
-auto PerIntervalAwaiter::Begin() -> Resumption {
-  current_runtime().EndInterval();
-  return ImplicitListAwaiter::Begin();
-}
-
-void PerIntervalAwaiter::Suspending() {
-  current_runtime().EndInterval();
-}
-
 auto WaitOn(std::span<const Trigger> triggers) -> Wait {
   return MakeWait<StandingAwaiter>(WaitingExecution(), triggers);
 }
@@ -315,7 +321,7 @@ auto WaitOn(std::span<const Trigger* const> triggers) -> Wait {
 auto WaitPerChangeOnImplicitList(const ReadReport* report) -> Wait {
   current_runtime().SetRunningCombinationalUpdates(
       support::CombinationalUpdates::kPerChange);
-  return MakeWait<PerChangeAwaiter>(WaitingExecution(), report->ImplicitList());
+  return MakeWait<StandingAwaiter>(WaitingExecution(), report->ImplicitList());
 }
 
 auto WaitPerIntervalOnImplicitList(const ReadReport* report) -> Wait {

@@ -18,10 +18,12 @@ class Observable;
 struct ErasedReference;
 
 // A place a wait watches, as the one word it crosses to the library in: where
-// occurrences are reported, or the member of a scope a reference was bound into
-// (LRM 23.3.3) where the place was reached through one. A member is named
-// rather than what it is bound to now, because a force binds it to other
-// storage (LRM 10.6.2) and a wait built on it has to follow.
+// occurrences are reported; the member of a scope a reference was bound into
+// (LRM 23.3.3) where the place was reached through one; or any other reference
+// it was reached through, such as a `ref` formal (LRM 13.5.2), whose part of
+// what it reports to is where the place lies. A member is named rather than
+// what it is bound to now, because a force binds it to other storage (LRM
+// 10.6.2) and a wait built on it has to follow.
 class WatchedPlace {
  public:
   WatchedPlace() = default;
@@ -39,11 +41,15 @@ class WatchedPlace {
   // itself.
   [[nodiscard]] auto Member() const -> const ErasedReference*;
   // The part of what occurrences are reported to that `steps` reach from the
-  // place: from the part a member names, where it was reached through one.
+  // place: from the part a reference names, where it was reached through one.
   [[nodiscard]] auto PathOf(std::span<const std::int64_t> steps) const
       -> PartPath;
 
  private:
+  // The reference the place was reached through, a member or any other, none
+  // where it was reached by itself.
+  [[nodiscard]] auto ReachedThrough() const -> const ErasedReference*;
+
   std::uintptr_t word_ = 0;
 };
 

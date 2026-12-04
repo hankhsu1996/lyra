@@ -203,6 +203,7 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_observation_of_watch", &lyra_rt_observation_of_watch);
   add("lyra_rt_observation_of_watch_qualified",
       &lyra_rt_observation_of_watch_qualified);
+  add("lyra_rt_observation_of_part", &lyra_rt_observation_of_part);
   add("lyra_rt_observation_fires", &lyra_rt_observation_fires);
   add("lyra_rt_wait_recollecting", &lyra_rt_wait_recollecting);
   add("lyra_rt_wait_until", &lyra_rt_wait_until);
@@ -224,6 +225,7 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_read_report_for_constant_evaluation",
       &lyra_rt_read_report_for_constant_evaluation);
   add("lyra_rt_read_report_add", &lyra_rt_read_report_add);
+  add("lyra_rt_read_report_add_compared", &lyra_rt_read_report_add_compared);
   add("lyra_rt_read_report_add_object", &lyra_rt_read_report_add_object);
   add("lyra_rt_read_report_exclude", &lyra_rt_read_report_exclude);
   add("lyra_rt_read_report_settle_as_implicit_list",

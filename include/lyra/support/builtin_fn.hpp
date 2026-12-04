@@ -1028,16 +1028,19 @@ enum class BuiltinFn : std::uint16_t {
   kVectorPropagationDelay,
   // What decides whether reaching a wait is an event for it (LRM 9.4.2), built
   // where the wait begins and held for as long as it lasts: being reached, for
-  // a wait sensitive to what it reads; or the watch the compiler builds for an
+  // a wait sensitive to what it reads; the watch the compiler builds for an
   // entry of an event control -- an expression's value, or the triggers of the
   // object an event names (LRM 15.5.2) -- with or without an `iff` qualifier
-  // (LRM 9.4.2.3). Three entries because the three are what the language
-  // distinguishes and an absent half has no value to stand in for it, so which
-  // one a wait carries is settled where the source is read rather than by
-  // counting arguments.
+  // (LRM 9.4.2.3); or the watch of a part such a wait reads where no write can
+  // say whether its value changed, a read of the tool's own. One entry per
+  // form, because the language tells the forms apart and so does whose read a
+  // watch is, and an absent half has no value to stand in for it, so which one
+  // a wait carries is settled where the source is read rather than by counting
+  // arguments.
   kObservationOnReaching,
   kObservationOfWatch,
   kObservationOfWatchQualified,
+  kObservationOfPart,
   // Building an observation evaluates nothing. Asking whether a candidacy was
   // an event evaluates it, by the waiting process for a wait that process
   // decides (LRM 4.5), and answers one or zero.
@@ -1075,10 +1078,11 @@ enum class BuiltinFn : std::uint16_t {
   // a waited evaluation hands on; one no evaluation makes, a procedure's
   // implicit list, whose calls state what they read and never run; one a
   // constant function call hands on (LRM 13.4.3), which nothing is stated
-  // into; a place it reads and the bits it reads there; an object a property
-  // is read on, which the wait watches without keeping it; a place the list
-  // excludes and its bits -- one the body writes, or a static it declares;
-  // settling what was reported as a procedure's implicit list (LRM
+  // into; a place it reads and the bits it reads there, and the same with the
+  // watch of a part whose value an implicit list compares; an object a
+  // property is read on, which the wait watches without keeping it; a place
+  // the list excludes and its bits -- one the body writes, or a static it
+  // declares; settling what was reported as a procedure's implicit list (LRM
   // 9.2.2.2.1), which keeps what was read less what it excludes; the bracket a
   // function takes around collecting into the list, which answers whether to
   // go on at all; whether a function handed a report runs -- one an
@@ -1092,6 +1096,7 @@ enum class BuiltinFn : std::uint16_t {
   kReadReportForImplicitList,
   kReadReportForConstantEvaluation,
   kReadReportAdd,
+  kReadReportAddCompared,
   kReadReportAddObject,
   kReadReportExclude,
   kReadReportSettleAsImplicitList,

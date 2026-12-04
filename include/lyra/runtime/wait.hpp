@@ -119,10 +119,11 @@ struct WaitMembership : IntrusiveListNode<WaitMembership> {
 
   // What decides whether reaching this membership is an event for the wait
   // (LRM 9.4.2): reaching it is a candidacy, and this decides. It holds nothing
-  // where it decides nothing -- an implicit sensitivity, which being reached
-  // decides, or for a per-interval observer the net change an interval left and
-  // being reached by any other write; a join. It is held rather than pointed
-  // at, so it lives as long as anything watching for that wait does.
+  // where it decides nothing -- an implicit sensitivity on a part a write tells
+  // of, which being reached decides, or for a per-interval observer the net
+  // change an interval left and being reached by any other write; a join. It
+  // is held rather than pointed at, so it lives as long as anything watching
+  // for that wait does.
   Observation observation;
 
   // The reaction told here, where being reached is all this decides and a wake
@@ -250,6 +251,12 @@ class Awaiter {
   // life.
   void EnrolOn(IntrusiveList<WaitMembership>& target);
 
+  // Takes what the observation of each leaf enrolled on watches now as what
+  // later changes are measured from (LRM 9.4.2): where the wait begins, and
+  // again where a stopped execution waits afresh (LRM 9.7). A leaf that being
+  // reached decides holds nothing to arm.
+  void ArmObservations();
+
  private:
   // An activation is parked here by naming this awaiter, and the two are kept
   // in step in one place, the activation's own parking and withdrawing.
@@ -271,6 +278,9 @@ class Awaiter {
   // because the places enrolled on point at these.
   std::vector<WaitMembership> memberships_;
   std::size_t enrolled_ = 0;
+  // The observations of the leaves enrolled on that hold something to arm, so
+  // a wait whose leaves being reached decides arms nothing.
+  std::vector<Observation> armed_;
   Activation* parked_ = nullptr;
 };
 

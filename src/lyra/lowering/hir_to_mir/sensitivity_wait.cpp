@@ -8,6 +8,7 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/reads_storage_only.hpp"
@@ -24,6 +25,7 @@
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
+#include "lyra/lowering/hir_to_mir/statement/timing.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/subroutine_call.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
@@ -150,23 +152,17 @@ auto BuildReportCall(
 
 namespace {
 
-// Where a wait on the storage one leaf names enrols, and what a report names it
-// by: a cell elaboration sealed, or a variable the running body declares.
-template <typename Lowerer>
-auto BuildWatchedPlaceExpr(
-    mir::Builder block, const WalkFrame& frame,
-    const mir::CompilationUnit& unit, Lowerer& lowerer,
-    const hir::SensitivityEntry& entry) -> mir::ExprId {
-  const mir::ExprId place = std::visit(
+// The select naming the part `part` watches, none where it is the whole cell.
+auto SelectOf(const hir::WatchedPart& part) -> std::optional<hir::ExprId> {
+  return std::visit(
       Overloaded{
-          [&](const hir::ValueTarget& sealed) -> mir::ExprId {
-            return BuildObservableCellExpr(block, frame, unit, lowerer, sealed);
+          [](const hir::WatchedWhole&) -> std::optional<hir::ExprId> {
+            return std::nullopt;
           },
-          [&](const hir::ProceduralVarRef& var) -> mir::ExprId {
-            return BodyVariablePlace(lowerer, frame, block, var);
+          [](const hir::WatchedSelect& select) -> std::optional<hir::ExprId> {
+            return select.prefix;
           }},
-      entry.cell);
-  return WatchedPlaceOf(unit, block, place);
+      part);
 }
 
 // The part a leaf watches, as a wait's trigger and a report are handed it (LRM
@@ -241,19 +237,74 @@ auto LowerWatchedPart(
       part);
 }
 
+// The cell `cell` names as a report is told of it and a wait enrols on it --
+// a cell elaboration sealed, or a variable the running body declares: where a
+// write there is reported, which part of it, and the select whose value a
+// leaf compares where no write says whether that part changed. That is a
+// part inside a value whose type states no parts, and any part of the actual
+// of a reference a call bound (LRM 13.5.2), which may lie inside one.
+struct ReportedCell {
+  mir::ExprId place;
+  WatchedPart part;
+  std::optional<hir::ExprId> compared;
+};
+
+template <typename Lowerer>
+auto ReportedCellOf(
+    Lowerer& lowerer, const WalkFrame& frame, const hir::SensitivityEntry& cell)
+    -> diag::Result<ReportedCell> {
+  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
+  mir::Builder block = frame.Builder();
+  const mir::ExprId storage = std::visit(
+      Overloaded{
+          [&](const hir::ValueTarget& sealed) -> mir::ExprId {
+            return BuildObservableCellExpr(block, frame, unit, lowerer, sealed);
+          },
+          [&](const hir::ProceduralVarRef& var) -> mir::ExprId {
+            return BodyVariablePlace(lowerer, frame, block, var);
+          }},
+      cell.cell);
+  const auto* library =
+      unit.types.Get(block.Get(storage).type).As<mir::LibraryType>();
+  const bool bound_by_a_call =
+      library != nullptr &&
+      library->decl == support::LibraryDecl::kVariableReference;
+  auto part = LowerWatchedPart(block, frame, unit, lowerer, cell.part);
+  if (!part) return std::unexpected(std::move(part.error()));
+  const bool change_told = part->change_told && !bound_by_a_call;
+  return ReportedCell{
+      .place = WatchedPlaceOf(unit, block, storage),
+      .part = *part,
+      .compared = change_told ? std::nullopt : SelectOf(cell.part)};
+}
+
 // One leaf of the wait: the place it watches, what decides whether what happens
 // there is an event, and which bits of that place's packed encoding it reads.
+// A change of its part is decided by being reached where a write says whether
+// the part changed, and otherwise by the watch of the part's value.
 template <typename Lowerer>
 auto BuildTriggerExpr(
     mir::Builder block, const WalkFrame& frame,
     const mir::CompilationUnit& unit, Lowerer& lowerer,
-    const hir::SensitivityEntry& entry, mir::LocalId observation)
+    const hir::SensitivityEntry& entry,
+    const std::variant<mir::LocalId, ChangeOfItsPart>& decided_by)
     -> diag::Result<mir::ExprId> {
-  const mir::ExprId place =
-      BuildWatchedPlaceExpr(block, frame, unit, lowerer, entry);
-  auto watched = LowerWatchedPart(block, frame, unit, lowerer, entry.part);
-  if (!watched) return std::unexpected(std::move(watched.error()));
-  return ConstructTrigger(unit, block, place, observation, *watched);
+  const WalkFrame block_frame = frame.WithBlock(&block.Body());
+  auto cell = ReportedCellOf(lowerer, block_frame, entry);
+  if (!cell) return std::unexpected(std::move(cell.error()));
+  auto observation = std::visit(
+      Overloaded{
+          [](mir::LocalId given) -> diag::Result<mir::LocalId> {
+            return given;
+          },
+          [&](const ChangeOfItsPart& change) -> diag::Result<mir::LocalId> {
+            if (!cell->compared.has_value()) return change.reaching;
+            return DeclarePartObservation(
+                lowerer, block_frame, *cell->compared);
+          }},
+      decided_by);
+  if (!observation) return std::unexpected(std::move(observation.error()));
+  return ConstructTrigger(unit, block, cell->place, *observation, cell->part);
 }
 
 // The leaf watching for the event `event` holds to be triggered: the place the
@@ -281,26 +332,6 @@ void ActOnReport(
           .expr = BuildReportCall(
               unit, block, report, entry, std::move(arguments),
               unit.builtins.void_type)});
-}
-
-// The cell `cell` names as a report is told of it: where a write there is
-// reported, and which part of it.
-struct ReportedCell {
-  mir::ExprId place;
-  WatchedPart part;
-};
-
-template <typename Lowerer>
-auto ReportedCellOf(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::SensitivityEntry& cell)
-    -> diag::Result<ReportedCell> {
-  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
-  mir::Builder block = frame.Builder();
-  const mir::ExprId place =
-      BuildWatchedPlaceExpr(block, frame, unit, lowerer, cell);
-  auto part = LowerWatchedPart(block, frame, unit, lowerer, cell.part);
-  if (!part) return std::unexpected(std::move(part.error()));
-  return ReportedCell{.place = place, .part = *part};
 }
 
 // Tells the report of `cell`, read or written as `entry` says.
@@ -484,8 +515,35 @@ template <typename Lowerer>
 auto ReportReads(
     Lowerer& lowerer, const WalkFrame& frame, const hir::Reads& reads,
     mir::LocalId report) -> diag::Result<void> {
-  auto cells = ReportCells(lowerer, frame, report, reads.cells);
-  if (!cells) return std::unexpected(std::move(cells.error()));
+  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
+  for (const hir::SensitivityEntry& cell : reads.cells) {
+    auto read = ReportedCellOf(lowerer, frame, cell);
+    if (!read) return std::unexpected(std::move(read.error()));
+    // A part of a cell elaboration sealed whose value its leaf compares is
+    // listed with the watch of that value, which the list keeps for as long as
+    // the procedure runs. A variable a body declares lives only as long as an
+    // activation of the body, which the list outlasts, so its part is listed
+    // as reached.
+    const bool sealed = std::visit(
+        Overloaded{
+            [](const hir::ValueTarget&) { return true; },
+            [](const hir::ProceduralVarRef&) { return false; }},
+        cell.cell);
+    if (!read->compared.has_value() || !sealed) {
+      ReportCell(
+          unit, frame.Builder(), report, support::BuiltinFn::kReadReportAdd,
+          *read);
+      continue;
+    }
+    auto observation = DeclarePartObservation(lowerer, frame, *read->compared);
+    if (!observation) return std::unexpected(std::move(observation.error()));
+    mir::Builder block = frame.Builder();
+    const PartOperands part = OperandsOf(unit, block, read->part);
+    ActOnReport(
+        unit, block, report, support::BuiltinFn::kReadReportAddCompared,
+        {read->place, part.steps, part.first, part.count,
+         block.ReadLocal(*observation, unit.builtins.observation)});
+  }
   for (const hir::SensitivityEntry& entry : reads.excluded) {
     auto excluded = ReportedCellOf(lowerer, frame, entry);
     if (!excluded) return std::unexpected(std::move(excluded.error()));
@@ -563,8 +621,18 @@ auto BuildTrigger(
                 target_block, frame, unit, lowerer, entry, leaf.observation);
           },
           [&](const HeldEvent& event) -> diag::Result<mir::ExprId> {
+            const mir::LocalId observation = std::visit(
+                Overloaded{
+                    [](mir::LocalId given) { return given; },
+                    [](const ChangeOfItsPart&) -> mir::LocalId {
+                      throw InternalError(
+                          "BuildTrigger: a leaf watching for an event to be "
+                          "triggered was given a change of a part to watch "
+                          "for -- please report this as a bug");
+                    }},
+                leaf.observation);
             return BuildEventTriggerExpr(
-                target_block, unit, event, leaf.observation);
+                target_block, unit, event, observation);
           }},
       leaf.watched);
 }
@@ -628,13 +696,15 @@ auto BuildValueChangeLeaves(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
     mir::Builder block, std::span<const hir::SensitivityEntry> sensitivity)
     -> std::vector<ObservedLeaf> {
-  const mir::LocalId observation = DeclareObservation(
+  const mir::LocalId reaching = DeclareObservation(
       unit, frame, block, support::BuiltinFn::kObservationOnReaching, {});
   std::vector<ObservedLeaf> leaves;
   leaves.reserve(sensitivity.size());
   for (const hir::SensitivityEntry& entry : sensitivity) {
     leaves.push_back(
-        ObservedLeaf{.watched = entry, .observation = observation});
+        ObservedLeaf{
+            .watched = entry,
+            .observation = ChangeOfItsPart{.reaching = reaching}});
   }
   return leaves;
 }

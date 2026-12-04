@@ -1999,25 +1999,25 @@ auto UnitLowerer::WatchedEntriesOf(
 
     // A variable the reading body declares is watched as that declaration,
     // the lexical binding winning as it does for a name read (LRM 6.21). A
-    // `ref` formal's storage is its actual, which may be one element or member
-    // of a larger variable, so the formal's bits are not that variable's and
-    // the whole of it is watched; the change the wait tests is the formal's
-    // own (LRM 9.4.2).
+    // `ref` formal's storage is its actual (LRM 13.5.2), which may lie inside
+    // a value no write states the parts of, so a wait on one compares the
+    // value of what it reads itself: each part is stated by the name the text
+    // reads it by, a read of all of it by the first name that reaches it, and
+    // the wait finds it inside whatever the actual names.
     if (const std::optional<hir::ProceduralVarId> var =
             declared_by(*read.symbol)) {
-      const auto* formal =
-          read.symbol->as_if<slang::ast::FormalArgumentSymbol>();
-      const hir::ProceduralVarRef declared{.var = *var};
-      if (formal != nullptr &&
-          formal->direction == slang::ast::ArgumentDirection::Ref) {
+      AccessedPart named = read;
+      if (std::holds_alternative<WholePart>(read.part) &&
+          !read.reached_by.empty()) {
+        named.part = SelectedParts{.prefixes = {read.reached_by.front()}};
+      }
+      auto parts = parts_of(named);
+      if (!parts) return std::unexpected(std::move(parts.error()));
+      for (hir::WatchedPart& part : *parts) {
         out.push_back(
             hir::SensitivityEntry{
-                .cell = declared, .part = hir::WatchedWhole{}});
-        continue;
-      }
-      if (auto observed = observe(read, declared, read.symbol->getType());
-          !observed) {
-        return std::unexpected(std::move(observed.error()));
+                .cell = hir::ProceduralVarRef{.var = *var},
+                .part = std::move(part)});
       }
       continue;
     }

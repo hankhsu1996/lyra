@@ -172,6 +172,20 @@ module Top;
     undisabled_at = $time;
   end
 
+  // What the condition reads may be an element of a queue, and the first
+  // change of that element after the evaluation starts disables it as well.
+  int held[$] = '{0};
+  bit past_element_disabled = 0;
+  initial begin
+    #20 held[0] = 1;
+    #1 held[0] = 0;
+  end
+  initial begin
+    #2;
+    expect (@(posedge clk) disable iff (held[0] != 0) 1'b1 ##3 1'b1);
+    past_element_disabled = 1;
+  end
+
   // A loop around an expect waits again each time it is answered, starting
   // each evaluation at the tick after the one that answered the last.
   int loop_passes = 0;
@@ -224,6 +238,8 @@ module Top;
              glitch_at);
     if (past_disabled !== 0)
       $fatal(1, "the process went on past a disabled expect");
+    if (past_element_disabled !== 0)
+      $fatal(1, "the process went on past an expect a queue element disabled");
     if (undisabled_at !== 15)
       $fatal(1, "the expect never disabled went on at %0t, expected 15",
              undisabled_at);

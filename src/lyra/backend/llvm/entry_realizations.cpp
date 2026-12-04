@@ -1247,6 +1247,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kObservationOnReaching:
     case support::BuiltinFn::kObservationOfWatch:
     case support::BuiltinFn::kObservationOfWatchQualified:
+    case support::BuiltinFn::kObservationOfPart:
     case support::BuiltinFn::kObservationFires:
     case support::BuiltinFn::kWaitOn:
     case support::BuiltinFn::kWaitPerChangeOnImplicitList:
@@ -1262,6 +1263,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kReadReportForImplicitList:
     case support::BuiltinFn::kReadReportForConstantEvaluation:
     case support::BuiltinFn::kReadReportAdd:
+    case support::BuiltinFn::kReadReportAddCompared:
     case support::BuiltinFn::kReadReportAddObject:
     case support::BuiltinFn::kReadReportExclude:
     case support::BuiltinFn::kReadReportSettleAsImplicitList:

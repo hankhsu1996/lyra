@@ -1995,6 +1995,12 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .callables = {
               kWatchFnMutWhileItsAnswerIsHeld,
               kConditionFnWhileItsAnswerIsHeld}};
+    case BuiltinFn::kObservationOfPart:
+      return {
+          .name = "observation_of_part",
+          .declaration = StaticFactory{"OfPart"},
+          .takes_the_location = false,
+          .callables = {kWatchFnMutWhileItsAnswerIsHeld}};
     case BuiltinFn::kObservationFires:
       return {
           .name = "observation_fires",
@@ -2055,6 +2061,12 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "read_report_add",
           .declaration = Method{"Add"},
+          .takes_the_location = false,
+          .can_unwind = false};
+    case BuiltinFn::kReadReportAddCompared:
+      return {
+          .name = "read_report_add_compared",
+          .declaration = Method{"AddCompared"},
           .takes_the_location = false,
           .can_unwind = false};
     case BuiltinFn::kReadReportAddObject:

@@ -34,10 +34,14 @@ auto VariableCell::ReportsTo() const -> WatchedPlace {
 
 namespace {
 
-// The low bit of a place's word says the rest is the address of a member a
-// reference was bound into; an address of either kind is of an object aligned
-// past it.
+// The low two bits of a place's word say what the rest is the address of: of
+// what occurrences are reported to, of a member a reference was bound into, or
+// of a reference the place was reached through, which is read only while the
+// word is being turned into a leaf and so lives at least that long. An address
+// of each kind is of an object aligned past them.
 constexpr std::uintptr_t kThroughAMember = 1;
+constexpr std::uintptr_t kThroughAReference = 2;
+constexpr std::uintptr_t kKindBits = kThroughAMember | kThroughAReference;
 
 }  // namespace
 
@@ -46,12 +50,14 @@ WatchedPlace::WatchedPlace(const Observable* reported_to)
 }
 
 auto WatchedPlace::Through(const ErasedReference& reference) -> WatchedPlace {
-  if (reference.member == nullptr) {
-    return WatchedPlace{reference.ReportsTo()};
-  }
   WatchedPlace place;
-  place.word_ =
-      std::bit_cast<std::uintptr_t>(reference.member) | kThroughAMember;
+  if (reference.member == nullptr) {
+    place.word_ =
+        std::bit_cast<std::uintptr_t>(&reference) | kThroughAReference;
+  } else {
+    place.word_ =
+        std::bit_cast<std::uintptr_t>(reference.member) | kThroughAMember;
+  }
   return place;
 }
 
@@ -66,24 +72,31 @@ auto WatchedPlace::Word() const -> void* {
 }
 
 auto WatchedPlace::Member() const -> const ErasedReference* {
-  if ((word_ & kThroughAMember) == 0) {
+  if ((word_ & kKindBits) != kThroughAMember) {
     return nullptr;
   }
-  return std::bit_cast<const ErasedReference*>(word_ & ~kThroughAMember);
+  return std::bit_cast<const ErasedReference*>(word_ & ~kKindBits);
+}
+
+auto WatchedPlace::ReachedThrough() const -> const ErasedReference* {
+  if ((word_ & kKindBits) == 0) {
+    return nullptr;
+  }
+  return std::bit_cast<const ErasedReference*>(word_ & ~kKindBits);
 }
 
 auto WatchedPlace::PathOf(std::span<const std::int64_t> steps) const
     -> PartPath {
   const PartPath within = PartPath::FromSteps(steps);
-  if (const ErasedReference* member = Member()) {
-    return member->path.Join(within);
+  if (const ErasedReference* reference = ReachedThrough()) {
+    return reference->path.Join(within);
   }
   return within;
 }
 
 auto WatchedPlace::ReportedTo() const -> Observable* {
-  if (const ErasedReference* member = Member()) {
-    return member->ReportsTo();
+  if (const ErasedReference* reference = ReachedThrough()) {
+    return reference->ReportsTo();
   }
   return std::bit_cast<Observable*>(word_);
 }

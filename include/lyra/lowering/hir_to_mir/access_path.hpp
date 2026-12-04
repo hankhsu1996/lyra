@@ -660,6 +660,14 @@ struct WatchedPart {
   // in a way no step stands for, as by an associative index, it is the last
   // part the steps name, which holds the path's part and more.
   bool inexact = false;
+  // Whether a write reaching the part says whether the part changed. It does
+  // where every step selects a part its value's type states -- an element of a
+  // fixed-size array, a component of a struct, bits of a packed value -- and
+  // the part is the one the path names; a write inside a value whose parts
+  // move or are not stated (a queue, a dynamic or an associative array, a
+  // string, a union) says only that the whole of that value may have changed,
+  // so a wait whose event is a change in the part's value compares it itself.
+  bool change_told = true;
 };
 
 // The part `path` names as a wait watches it. Its steps to storage are named

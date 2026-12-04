@@ -7,7 +7,6 @@
 
 #include "lyra/runtime/evaluation_attempts.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
-#include "lyra/runtime/observation.hpp"
 #include "lyra/runtime/owned_call.hpp"
 #include "lyra/runtime/timer.hpp"
 #include "lyra/runtime/trigger.hpp"
@@ -81,7 +80,7 @@ class PropertyEvaluation {
   std::size_t watched_ = 0;
   // How many of the memberships, from the first, are the clock's, which is
   // what tells a tick from a change the disable condition reads.
-  std::size_t clock_watched_ = 0;
+  std::size_t clock_watched_;
   IntrusiveList<WaitMembership> answers_;
   std::vector<std::uint64_t> start_;
   const AssertionControl* control_;

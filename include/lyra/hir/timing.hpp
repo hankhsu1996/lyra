@@ -29,9 +29,12 @@ struct WatchedWhole {
 
 // A leaf reads the part of its cell the source selected: the longest static
 // prefix the source wrote (LRM 11.5.3), a select whose indices are constants,
-// over the cell or over a name a view defines for storage the cell is part of.
-// A genvar or a parameter is such a constant and each construction is given
-// its own, so the part is evaluated where the leaf is.
+// over the cell or over a name a view defines for storage the cell is part of;
+// or, for a variable the reading body declares, the name itself where the read
+// takes all of it, since what a `ref` formal names may be a part whose change
+// only its value tells (LRM 13.5.2). An index may be a genvar or a parameter,
+// and each construction is given its own, so the part is evaluated where the
+// leaf is.
 //
 // A name a view defines may join several declarations (LRM 25.5.4), and a
 // prefix over it reaches one place in each; `place` says which of them this

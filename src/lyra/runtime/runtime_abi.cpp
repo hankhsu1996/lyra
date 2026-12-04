@@ -3202,6 +3202,12 @@ auto lyra_rt_observation_of_watch_qualified(
                AdoptClosure<lyra::support::ConditionSignature>(condition)));
 }
 
+auto lyra_rt_observation_of_part(void* watch, void* out) -> void* {
+  return Emplace(
+      out,
+      Observation::OfPart(AdoptClosure<lyra::support::WatchSignature>(watch)));
+}
+
 auto lyra_rt_observation_fires(const void* observation) -> std::int64_t {
   return static_cast<const Observation*>(observation)->Fires() ? 1 : 0;
 }
@@ -3296,6 +3302,15 @@ void lyra_rt_read_report_add(
   static_cast<ReadReport*>(report)->Add(
       WatchedPlace::FromWord(place),
       SpanAt<const std::int64_t>(steps, steps_count), first, count);
+}
+
+void lyra_rt_read_report_add_compared(
+    void* report, void* place, void* steps, std::uint64_t steps_count,
+    std::int64_t first, std::int64_t count, const void* part) noexcept {
+  static_cast<ReadReport*>(report)->AddCompared(
+      WatchedPlace::FromWord(place),
+      SpanAt<const std::int64_t>(steps, steps_count), first, count,
+      Read<Observation>(part));
 }
 
 void lyra_rt_read_report_add_object(void* report, void* object) {

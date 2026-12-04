@@ -50,6 +50,15 @@ void Awaiter::EnrolOnLeaf(const Trigger& trigger) {
 void Awaiter::EnrolOnLeafAs(
     Observer observer, WritesTold told, const Trigger& trigger) {
   EnrolOnPlace(NextMembership(), observer, told, trigger);
+  if (!trigger.observation.DecidesNothing()) {
+    armed_.push_back(trigger.observation);
+  }
+}
+
+void Awaiter::ArmObservations() {
+  for (const Observation& observation : armed_) {
+    observation.Arm();
+  }
 }
 
 void Awaiter::EnrolOn(IntrusiveList<WaitMembership>& target) {

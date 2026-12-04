@@ -220,7 +220,11 @@ Rules:
         artifact per value; so is a type spelled by what it holds, a member's
         default among it. A
         port's default is not among them -- it is evaluated for each instance
-        that leaves the port unconnected (LRM 23.2.2.4).
+        that leaves the port unconnected (LRM 23.2.2.4). Asking whether an
+        expression is a constant expression at all (LRM 11.2.1) -- evaluating
+        it and keeping only whether that failed -- reads no value: the answer
+        follows from the text and the types, and the types already tell one
+        artifact from another.
         Scope: every .cpp/.hpp under src/lyra/lowering/ast_to_hir and
         include/lyra/lowering/ast_to_hir.
 
@@ -1150,6 +1154,11 @@ A022_ADMITTED: dict[str, str] = {
 # take the value it cached on the expression, or evaluate the expression again.
 A023_PATTERN = re.compile(r"(?:->|\.)\s*(?:getConstant|eval)\s*\(")
 
+# An evaluation kept only for whether it failed, which says whether the
+# expression is a constant expression and drops the value.
+A023_CONSTNESS_PATTERN = re.compile(
+    r"(?:->|\.)\s*eval\s*\([^()]*\)\s*\.\s*bad\s*\(\s*\)")
+
 # Where reading one is not the lowering of a body. What a unit publishes about
 # its ports and what a type is are part of what the unit's class is compared
 # by: a value that decides either already tells one class from another, so the
@@ -1175,7 +1184,8 @@ def check_a023(repo_root: Path) -> list[str]:
         if rel in A023_EXEMPT:
             continue
         for lineno, line in enumerate(path.read_text().splitlines(), 1):
-            if A023_PATTERN.search(strip_comment(line)):
+            code = A023_CONSTNESS_PATTERN.sub("", strip_comment(line))
+            if A023_PATTERN.search(code):
                 errors.append(
                     f"  {rel}:{lineno}: A023 takes an expression for the value "
                     f"the elaboration settled instead of lowering it; lower "
