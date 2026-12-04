@@ -52,6 +52,7 @@
 #include "lyra/cli/lock_file.hpp"
 #include "lyra/ports/port.hpp"
 #include "tests/framework/cli_fixture.hpp"
+#include "tests/framework/compiles_at_once.hpp"
 #include "tools/cpp/runfiles/runfiles.h"
 
 using bazel::tools::cpp::runfiles::Runfiles;
@@ -82,11 +83,6 @@ namespace {
 // which is the finding. It is set under what the smallest machine these run on
 // holds, so a case ends the same way wherever it is run.
 constexpr std::uint64_t kStepAddressLimitKib = 12ULL << 20;
-
-// How many of a design's units a build lowers and compiles at once. A build is
-// told this by whoever runs it, so like the limit above it is the same on every
-// machine. Its peak memory is that many units' at once, all within the limit.
-constexpr int kBuildWidth = 4;
 
 // How much of what a step said is shown. A design that stops can say thousands
 // of lines; the first name what a build refused, and the last say how a run
@@ -195,7 +191,7 @@ auto BuildCommand(
       std::format(
           "build --backend llvm --progress=none -Wnone --mir-verify-each -j {} "
           "--cache-dir cache -o sim",
-          kBuildWidth),
+          lyra::test::CompilesAtOnce()),
       given);
 }
 

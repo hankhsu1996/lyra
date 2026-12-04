@@ -932,7 +932,7 @@ auto StatusLookOf(CommandKind cmd, const CliOptions& opts, bool use_color)
 //
 // One unless asked otherwise. How much of a machine to take is a claim about
 // what else is running on it, and an invocation that was told nothing has no
-// basis for one -- a conformance run drives sixteen of these builds at a time,
+// basis for one -- a conformance run drives several of these builds at a time,
 // and a width each of them picked for itself would multiply rather than add.
 // Zero is how the caller says "this machine is mine", which is the claim a
 // person at a terminal is making and a wrapping tool is not.

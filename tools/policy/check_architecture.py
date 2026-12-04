@@ -341,6 +341,21 @@ Rules:
         Scope: src/lyra/, include/lyra/, except
         src/lyra/lowering/ast_to_hir/reads.cpp.
 
+  A034  A test keeps no more compiles going at once than its target reserves
+        cores for. Bazel runs tests side by side on as many cores as it has,
+        reserving one for each test unless told otherwise, so a test that
+        hands a build a width of its own takes cores the tests beside it were
+        given, and every one of them runs slower than its own work until the
+        slowest runs out of time. A width given as a number after `-j`,
+        `--jobs` or `--workers`, in a test's source or a build file's
+        arguments, is therefore one, which every test reserves; a wider one
+        is `CompilesAtOnce()`, which a `parallel_cc_test` target both
+        reserves cores for and states. Only that macro writes a `cpu:` tag or
+        the count it states, so the reservation and the count are one number.
+        A width read from a constant of the test's own is not seen.
+        Scope: tests/; every BUILD file and .bzl file, except
+        tools/bazel/compiles_at_once.bzl.
+
 When a rule fires, the printed message includes a fixed reminder that the
 fix is to change the ownership boundary, NOT to rename the function.
 
@@ -349,6 +364,7 @@ Usage:
 """
 
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -1779,6 +1795,74 @@ def check_a033(repo_root: Path) -> list[str]:
     return errors
 
 
+# Rule A034
+A034_MACRO = "tools/bazel/compiles_at_once.bzl"
+# A width spelled as a number: an argument of its own after `-j`, `--jobs` or
+# `--workers`, or the same inside one string of a command line.
+A034_WIDTH_PATTERN = re.compile(
+    r'"(?:-j|--jobs|--workers)"\s*,\s*"(\d+)"'
+    r"|(?<![\w-])(?:-j|--jobs|--workers)(?:\s*|=)(\d+)")
+A034_RESERVATION_PATTERN = re.compile(r'"cpu:|LYRA_COMPILES_AT_ONCE')
+
+
+def a034_widths(text: str, comment: str = "//") -> list[tuple[int, str]]:
+    """Each width `text` spells as a number other than one, by line, outside
+    what `comment` begins."""
+    stripped = "\n".join(
+        line.split(comment, 1)[0] for line in text.splitlines())
+    found = []
+    for match in A034_WIDTH_PATTERN.finditer(stripped):
+        width = match.group(1) or match.group(2)
+        if width != "1":
+            found.append((stripped.count("\n", 0, match.start()) + 1, width))
+    return found
+
+
+def a034_build_files(repo_root: Path):
+    """Each build file the repository holds, tracked or about to be.
+
+    Asked of git, since a checkout also holds trees the build never reads -- a
+    worktree an agent works in, a fetched dependency -- whose build files are
+    not this repository's.
+    """
+    listed = subprocess.run(
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
+        capture_output=True, text=True, check=True, cwd=repo_root)
+    for rel in listed.stdout.splitlines():
+        name = rel.rsplit("/", 1)[-1]
+        if name in ("BUILD.bazel", "BUILD") or name.endswith(".bzl"):
+            path = repo_root / rel
+            if path.exists():
+                yield path, rel
+
+
+def check_a034(repo_root: Path) -> list[str]:
+    errors = []
+    for path, rel in iter_files(repo_root, "tests"):
+        for lineno, width in a034_widths(path.read_text()):
+            errors.append(
+                f"  {rel}:{lineno}: A034 a test hands a build the width "
+                f"{width} of its own; hand it CompilesAtOnce(), which its "
+                f"target reserves cores for, and declare the target a "
+                f"parallel_cc_test")
+    for path, rel in a034_build_files(repo_root):
+        if rel == A034_MACRO:
+            continue
+        text = path.read_text()
+        for lineno, width in a034_widths(text, comment="#"):
+            errors.append(
+                f"  {rel}:{lineno}: A034 a target hands its test the width "
+                f"{width}; declare it a parallel_cc_test, whose test reads "
+                f"the count as CompilesAtOnce()")
+        for lineno, line in enumerate(text.splitlines(), 1):
+            if A034_RESERVATION_PATTERN.search(line.split("#", 1)[0]):
+                errors.append(
+                    f"  {rel}:{lineno}: A034 reserves cores or states a count "
+                    f"of compiles outside {A034_MACRO}; declare the target a "
+                    f"parallel_cc_test, so the two are one number")
+    return errors
+
+
 # Self-tests
 def run_self_tests() -> bool:
     def expect(cond, msg):
@@ -2458,6 +2542,39 @@ def run_self_tests() -> bool:
             "struct Reads {",
             "  auto excluded = ReportedCellOf(lowerer, frame, entry);"):
         ok &= expect(not A033_PATTERN.search(kept), f"A033 keeps: {kept}")
+
+    # A034
+    for spelled, width in (
+            ('"run --backend llvm -j 4 --top Top"', "4"),
+            ('"cd out && sh build.sh -j 0"', "0"),
+            ('{"build", "-j", "0", "--top"}', "0"),
+            ('{"build",\n      "-j",\n      "8",', "8"),
+            ('"--jobs=2"', "2"),
+            ('{"--path", "cpp", "--workers", "3"}', "3")):
+        ok &= expect([w for _, w in a034_widths(spelled)] == [width],
+                     f"A034 spells a width: {spelled}")
+    ok &= expect(a034_widths('{"a",\n  "-j",\n  "4"}') == [(2, "4")],
+                 "A034 names the line the width is spelled on")
+    for kept in (
+            '{"build", "-j", std::to_string(CompilesAtOnce())}',
+            'std::format("sh build.sh -j {}", CompilesAtOnce())',
+            '"run -j 1 --top Top"',
+            '{"-j", "1"}',
+            '"--no-j 4"',
+            "// a build at -j 0 says the machine is its own"):
+        ok &= expect(a034_widths(kept) == [], f"A034 keeps: {kept}")
+    ok &= expect(
+        a034_widths('    args = ["--workers", "3"],', comment="#") ==
+        [(1, "3")], "A034 spells a width in a build file's arguments")
+    ok &= expect(
+        a034_widths("# a test given -j 4 takes cores", comment="#") == [],
+        "A034 keeps a build file's comment")
+    for reserving in ('    tags = ["cpu:3"],',
+                      '    env = {"LYRA_COMPILES_AT_ONCE": "3"},'):
+        ok &= expect(A034_RESERVATION_PATTERN.search(reserving),
+                     f"A034 reserves outside the macro: {reserving}")
+    ok &= expect(not A034_RESERVATION_PATTERN.search(
+        '    tags = ["nightly"],'), "A034 keeps an unrelated tag")
     return ok
 
 
@@ -2497,6 +2614,7 @@ CHECKS = [
     ("A031 backend chooses a type's operations", check_a031),
     ("A032 library reads a composed type", check_a032),
     ("A033 read set put together outside its home", check_a033),
+    ("A034 test runs more at once than it reserves", check_a034),
 ]
 
 

@@ -618,7 +618,7 @@ auto LinkTimeOptimizedCppRecipe(
   std::ranges::move(
       driver::DpiLinkArguments(foreign), std::back_inserter(linked));
   std::vector<std::string> link_time = driver::LinkFlagsFor(
-      form, host.optimization,
+      form, host.optimization, host.compile_width,
       form.cache ? LinkTimeCacheDir(ctx, form.cache->layout) : std::nullopt);
   for (std::string& flag : driver::SanitizerLinkFlags(host.sanitizer)) {
     action.Input("runtime flag", flag);

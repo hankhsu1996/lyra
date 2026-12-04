@@ -32,6 +32,15 @@ clang a machine has installed, by a test carrying `no-remote-exec`: `emitted_pro
 link-time cases compile the runtime beside the design. A target kept out of the gate should be kept
 out for its own reason, never for a neighbour's.
 
+A test that keeps several compiles going at once says how many, and is given that many cores. Bazel
+runs as many tests side by side as it has cores and reserves one for each unless told otherwise, so
+a test that builds at a width of its own takes cores the tests beside it were given, and every one
+of them then runs slower than its own work until the slowest runs out of time. Such a target is a
+`parallel_cc_test` (`tools/bazel/compiles_at_once.bzl`), which reserves the cores with a `cpu:` tag
+and states the same count to the test, and the test hands every build it starts that count or one,
+never a width of its own and never "every core", since a machine running other tests is not its own.
+Rule A034 of `tools/policy/check_architecture.py` holds the tests and the build files to that.
+
 **What the CLI suite cost was once "a fraction of a minute", and by 2026-09-22 it was 117 s of
 processor time and the longest target in the gate -- about four times the corpus run beside it.**
 Six of its sixteen cases build an emitted project, several more than once, and they were the whole
@@ -91,7 +100,7 @@ asked for it nothing however far it grows. What it costs is how long the slowest
 remote target is cut into as many shards as keep that short: another shard is one more slot in the
 remote queue, never another core here. A remote shard is given three cores, and a case compiles its
 units one after another, so a shard runs three cases at once; `tests/BUILD.bazel` states the count
-once, and a run on this machine reserves as many cores as it uses.
+once.
 
 ## When to run what
 
@@ -429,7 +438,7 @@ its own, made to every job at once.
 | `md-format.yml`        | Prettier over every markdown file                                                                      |
 | `ascii-policy.yml`     | ASCII-only, on the diff against `origin/main`                                                          |
 | `exception-policy.yml` | The thrown-type policy, on the same diff                                                               |
-| `architecture.yml`     | Layer boundaries between the IRs and the backends                                                      |
+| `architecture.yml`     | Layer boundaries between the IRs and the backends, and what a test reserves of the machine             |
 | `docs-policy.yml`      | The doc claims a machine can settle (paths, links, indexes)                                            |
 | `pinned-sources.yml`   | The front end's pinned commit is on the fork's branch for its release                                  |
 | `runtime-abi.yml`      | Each runtime entry is declared, defined and published alike                                            |

@@ -1,6 +1,7 @@
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
+load("//tools/bazel:compiles_at_once.bzl", "parallel_cc_test")
 load("//tools/bazel:copts.bzl", "LYRA_COPTS")
 
 # The test framework's own headers answer to the same self-containment rule as
@@ -47,13 +48,10 @@ package(features = ["parse_headers"])
 # on purpose, as the sanitizer one does to every frame and to the address
 # space, would be measuring itself, so it leaves the target out.
 
-# How many host compiles a test that drives the host compiler runs at once. A
+# How many compiles a test keeps going at once where it keeps more than one. A
 # remote executor gives every test three cores whatever it asks for, so this is
-# that many, and a test says so with `cpu:` too, which is what makes a run on
-# this machine reserve as many as it uses. The test is told the count rather
-# than asking the machine, because one that is running other tests beside it is
-# not its own.
-_HOST_COMPILES_AT_ONCE = 3
+# that many.
+_COMPILES_AT_ONCE = 3
 
 cc_library(
     name = "framework",
@@ -762,11 +760,13 @@ cc_test(
 # Each case runs a few small builds and none shares anything with another, so
 # the target is split into shards and its wait is its slowest shard rather than
 # the sum of every case. There are more cases than shards, so a shard holds
-# several.
-cc_test(
+# several. A few cases ask what a build does when it lowers several units at
+# once, so the target says how many.
+parallel_cc_test(
     name = "cli_tests",
     size = "medium",
     srcs = ["cli_test.cpp"],
+    compiles_at_once = _COMPILES_AT_ONCE,
     copts = LYRA_COPTS,
     data = ["//:lyra"],
     shard_count = 50,
@@ -913,13 +913,17 @@ filegroup(
 # both out of every run that does not name this target: a tag the test filter
 # leaves out is still analyzed, and analysis is what fetches. The program is
 # linked with the host C++ compiler, and the cases run one at a time because a
-# machine holds one such build comfortably and not several. It runs outside the
-# sandbox because a case that stops is looked into from the directory it was
-# built in, which a sandbox's own temporary directory does not outlive.
-cc_test(
+# machine holds one such build comfortably and not several. Each build lowers
+# and compiles as many units at once as this target states, so that a design
+# builds alike on every machine and its peak memory stays within what a step
+# may address. It runs outside the sandbox because a case that stops is looked into
+# from the directory it was built in, which a sandbox's own temporary directory
+# does not outlive.
+parallel_cc_test(
     name = "external_design_tests",
     timeout = "eternal",
     srcs = ["external_design_test.cpp"],
+    compiles_at_once = 4,
     copts = LYRA_COPTS,
     data = [
         ":external_design_inputs",
@@ -1043,17 +1047,18 @@ cc_test(
     ],
 )
 
-cc_test(
+parallel_cc_test(
     name = "emitted_project_tests",
     # Each case builds an emitted project with the host compiler, several of
-    # them more than once, and no two can share the header one prepared.
-    # Declaring that cost is what keeps a loaded machine from reporting a
-    # timeout as a test failure. The costliest cases each compile the whole
-    # runtime for link-time optimization, so the target takes as many shards as
-    # Bazel allows, which keeps them apart without this count having to follow
-    # how many cases there are; a shard with nothing to run ends at once.
+    # them more than once, and no two can share the header one prepared. The
+    # costliest cases each compile the whole runtime, for link-time
+    # optimization or for the address sanitizer, so the target takes as many
+    # shards as Bazel allows, which keeps them apart without this count having
+    # to follow how many cases there are; a shard with nothing to run ends at
+    # once.
     size = "large",
     srcs = ["emitted_project_test.cpp"],
+    compiles_at_once = _COMPILES_AT_ONCE,
     copts = LYRA_COPTS,
     data = ["//:lyra"],
     shard_count = 50,
@@ -1145,28 +1150,23 @@ CONFORMANCE_DATA = [
     "//conformance:selftest",
 ]
 
-cc_test(
+parallel_cc_test(
     name = "cpp_tests",
     # Each case builds emitted C++ with the host compiler, so a shard's cost is
-    # dominated by compilation rather than by simulation. Declaring that cost is
-    # what keeps a loaded machine from reporting a timeout as a test failure.
-    # A case compiles its units one after another, so a shard runs several
-    # cases at once, and the slowest case bounds its shard whatever the count.
+    # dominated by compilation rather than by simulation. A case compiles its
+    # units one after another, so a shard runs several cases at once, and the
+    # slowest case bounds its shard whatever the count.
     size = "large",
     srcs = ["conformance_test.cpp"],
     args = [
         "--path",
         "cpp",
-        "--workers",
-        str(_HOST_COMPILES_AT_ONCE),
     ],
+    compiles_at_once = _COMPILES_AT_ONCE,
     copts = LYRA_COPTS,
     data = CONFORMANCE_DATA,
     shard_count = 48,
-    tags = [
-        "cpu:%d" % _HOST_COMPILES_AT_ONCE,
-        "nightly",
-    ],
+    tags = ["nightly"],
     deps = [
         ":framework",
         "@bazel_tools//tools/cpp/runfiles",
@@ -1180,7 +1180,7 @@ cc_test(
 # once. A shard runs remotely, where another one costs a slot in the remote
 # queue rather than a core here, so the corpus is cut finely enough that the
 # slowest shard is what a wait is made of.
-cc_test(
+parallel_cc_test(
     name = "llvm_tests",
     srcs = ["conformance_test.cpp"],
     # Where the build checks Lyra's own memory, every program the corpus builds
@@ -1189,8 +1189,6 @@ cc_test(
     args = [
         "--path",
         "llvm",
-        "--workers",
-        str(_HOST_COMPILES_AT_ONCE),
     ] + select({
         "//tools/bazel:under_address_sanitizer": [
             "--sanitize",
@@ -1198,10 +1196,10 @@ cc_test(
         ],
         "//conditions:default": [],
     }),
+    compiles_at_once = _COMPILES_AT_ONCE,
     copts = LYRA_COPTS,
     data = CONFORMANCE_DATA,
     shard_count = 48,
-    tags = ["cpu:%d" % _HOST_COMPILES_AT_ONCE],
     deps = [
         ":framework",
         "@bazel_tools//tools/cpp/runfiles",

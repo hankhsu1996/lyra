@@ -31,12 +31,14 @@
 #include "conformance/framework/process_matchers.hpp"
 #include "lyra/driver/subprocess.hpp"
 #include "tests/framework/cli_fixture.hpp"
+#include "tests/framework/compiles_at_once.hpp"
 
 namespace {
 
 using conformance::framework::ExitedWithCode;
 using conformance::framework::MakeScratchDir;
 using conformance::framework::RunChildProcess;
+using lyra::test::CompilesAtOnce;
 using lyra::test::ResolveLyra;
 using lyra::test::WriteTrivialSource;
 using testing::Ne;
@@ -341,7 +343,9 @@ TEST_P(LinkTimeOptimizationRefused, StillBuildsAProgram) {
       const auto emitted = RunChildProcess(lyra, emit);
       ASSERT_THAT(emitted, ExitedWithCode(0)) << emitted.stderr_text;
       const std::vector<std::string> recipe = {
-          "-c", "cd '" + out_dir.string() + "' && sh build.sh -j 0"};
+          "-c", std::format(
+                    "cd '{}' && sh build.sh -j {}", out_dir.string(),
+                    CompilesAtOnce())};
       const auto built = RunChildProcess(*sh_or, recipe);
       ASSERT_THAT(built, ExitedWithCode(0)) << built.stderr_text;
       program = out_dir / "program";
@@ -356,7 +360,7 @@ TEST_P(LinkTimeOptimizationRefused, StillBuildsAProgram) {
           "-O2",
           "--lto",
           "-j",
-          "0",
+          std::to_string(CompilesAtOnce()),
           "--top",
           "Test",
           "--cxx",
@@ -456,7 +460,9 @@ TEST(
   const auto emitted = RunChildProcess(lyra, emit);
   ASSERT_THAT(emitted, ExitedWithCode(0)) << emitted.stderr_text;
   const std::vector<std::string> recipe = {
-      "-c", "cd '" + out_dir.string() + "' && sh build.sh -j 0"};
+      "-c",
+      std::format(
+          "cd '{}' && sh build.sh -j {}", out_dir.string(), CompilesAtOnce())};
   const auto built = RunChildProcess(*sh_or, recipe);
   ASSERT_THAT(built, ExitedWithCode(0)) << built.stderr_text;
   const auto ran = RunChildProcess(out_dir / "program", {});
@@ -470,7 +476,7 @@ TEST(
       "--sanitize",
       "address",
       "-j",
-      "0",
+      std::to_string(CompilesAtOnce()),
       "--top",
       "Test",
       "--cache-dir",
@@ -584,9 +590,10 @@ TEST(LyraEmittedProject, BuildsEvenWhenThePrecompiledHeaderIsRefused) {
 }
 
 // How many units are compiled at once is the caller's to say, at both things
-// that build a design, and it changes nothing about the program produced. What
-// a width buys is measured elsewhere; asserting on it here would be asserting
-// on the machine the test happens to run on.
+// that build a design, and it changes nothing about the program produced: one
+// at a time, and as many as the test may run at once. What a width buys is
+// measured elsewhere; asserting on it here would be asserting on the machine
+// the test happens to run on.
 TEST(LyraEmittedProject, TakesTheWidthItIsGiven) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
@@ -606,7 +613,7 @@ TEST(LyraEmittedProject, TakesTheWidthItIsGiven) {
       "--top",
       "Test",
       "-j",
-      "4",
+      std::to_string(CompilesAtOnce()),
       "-o",
       built_program.string(),
       "--cache-dir",
@@ -624,9 +631,8 @@ TEST(LyraEmittedProject, TakesTheWidthItIsGiven) {
   ASSERT_THAT(emitted, ExitedWithCode(0)) << emitted.stderr_text;
   auto sh_or = lyra::driver::FindOnPath("sh");
   ASSERT_TRUE(sh_or.has_value()) << sh_or.error().Text();
-  // Zero asks the recipe for one compile per processor, which is the spelling
-  // a caller uses to say the machine is its own.
-  for (const std::string_view width : {"1", "0"}) {
+  ASSERT_GT(CompilesAtOnce(), 1U) << "one at a time is the only width asked";
+  for (const std::size_t width : {std::size_t{1}, CompilesAtOnce()}) {
     std::filesystem::remove(program);
     const std::vector<std::string> rebuild = {
         "-c",

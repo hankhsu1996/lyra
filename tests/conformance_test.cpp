@@ -1,7 +1,6 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
-#include <charconv>
 #include <cstddef>
 #include <filesystem>
 #include <future>
@@ -22,6 +21,7 @@
 #include <fmt/format.h>
 
 #include "conformance/framework/case.hpp"
+#include "tests/framework/compiles_at_once.hpp"
 #include "tests/framework/conformance_run.hpp"
 #include "tools/cpp/runfiles/runfiles.h"
 
@@ -30,6 +30,7 @@ using conformance::framework::Case;
 using conformance::framework::LoadCases;
 using lyra::test::CaseRecord;
 using lyra::test::CheckParkedCase;
+using lyra::test::CompilesAtOnce;
 using lyra::test::ConformancePath;
 using lyra::test::FindConformancePath;
 using lyra::test::PathRecords;
@@ -233,22 +234,12 @@ auto main(int argc, char** argv) -> int {
   // report of a read of ended storage fails the case that made it.
   const std::span<char* const> args{argv, static_cast<std::size_t>(argc)};
   std::string requested;
-  std::size_t workers = 1;
   std::optional<std::string> sanitizer;
   for (std::size_t i = 1; i + 1 < args.size(); ++i) {
     const std::string_view arg = args[i];
     const std::string_view value = args[i + 1];
     if (arg == "--path") {
       requested = value;
-    }
-    if (arg == "--workers") {
-      const auto [end, error] =
-          std::from_chars(value.data(), value.data() + value.size(), workers);
-      if (error != std::errc{} || end != value.data() + value.size() ||
-          workers == 0) {
-        fmt::print(stderr, "--workers takes a count of one or more\n");
-        return 1;
-      }
     }
     if (arg == "--sanitize") {
       sanitizer = value;
@@ -361,9 +352,10 @@ auto main(int argc, char** argv) -> int {
       HostCompiler());
 
   // gtest owns the environment and every test it is handed, and keeps them to
-  // the end of the run.
-  auto owned_runs =
-      std::make_unique<CaseRuns>(workers, &kCorpus.lyra_exe, &kPath, &kRecords);
+  // the end of the run. A case compiles its units one after another, so a
+  // worker is one compile at a time.
+  auto owned_runs = std::make_unique<CaseRuns>(
+      CompilesAtOnce(), &kCorpus.lyra_exe, &kPath, &kRecords);
   CaseRuns* const runs = owned_runs.get();
   testing::AddGlobalTestEnvironment(owned_runs.release());
 

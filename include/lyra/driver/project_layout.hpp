@@ -119,9 +119,12 @@ struct LinkTimeCacheFlag {
 
 // One way a host compiler and the linker it drives can be told to optimize a
 // program whole at the link: what every compile is told, which the link is
-// told as well, and how the link keeps its cache where it can.
+// told as well; what the link is told, followed directly by a count, to
+// optimize that many partitions at once; and how the link keeps its cache
+// where it can.
 struct LinkTimeForm {
   std::string_view compile;
+  std::string_view width;
   std::optional<LinkTimeCacheFlag> cache;
 };
 
@@ -130,24 +133,29 @@ struct LinkTimeForm {
 // each linker's own spelling is a form of its own: the gold plugin's, which
 // bfd and mold read too, then lld's, which refuses the plugin's. GCC refuses
 // ThinLTO's spelling, so one list serves either compiler without asking which
-// it is. Both spell a link that runs its partitions in parallel.
+// it is. A link left to itself optimizes on every processor, so each is told
+// the build's width in its compiler's driver's own spelling, which clang hands
+// whichever linker it drives in that linker's.
 inline constexpr std::array<LinkTimeForm, 5> kLinkTimeForms{{
     {.compile = "-flto=thin",
+     .width = "-flto-jobs=",
      .cache =
          LinkTimeCacheFlag{
              .spelling = "-Wl,-plugin-opt,cache-dir=",
              .layout = LinkTimeCache::kLlvm}},
     {.compile = "-flto=thin",
+     .width = "-flto-jobs=",
      .cache =
          LinkTimeCacheFlag{
              .spelling = "-Wl,--thinlto-cache-dir=",
              .layout = LinkTimeCache::kLlvm}},
-    {.compile = "-flto=thin", .cache = std::nullopt},
+    {.compile = "-flto=thin", .width = "-flto-jobs=", .cache = std::nullopt},
     {.compile = "-flto=auto",
+     .width = "-flto=",
      .cache =
          LinkTimeCacheFlag{
              .spelling = "-flto-incremental=", .layout = LinkTimeCache::kGcc}},
-    {.compile = "-flto=auto", .cache = std::nullopt},
+    {.compile = "-flto=auto", .width = "-flto=", .cache = std::nullopt},
 }};
 
 // The program a build compiles and links with each form to learn whether the
