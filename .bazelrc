@@ -124,15 +124,16 @@ build:ci --remote_cache=grpcs://remote.buildbuddy.io
 build:ci --remote_timeout=10m
 build:ci --remote_upload_local_results=true
 
-# Actions run in BuildBuddy's Ubuntu container. Outputs stay remote because a
+# Actions run in BuildBuddy's Ubuntu container, on a platform that also bounds
+# how long one build action may run there. Outputs stay remote because a
 # compile gate and a remotely executed test never read what they produce, and
 # transfer is metered. Needs a BuildBuddy key via `--remote_header`.
 build:rbe --remote_executor=grpcs://remote.buildbuddy.io
 build:rbe --remote_cache=grpcs://remote.buildbuddy.io
 build:rbe --remote_timeout=10m
 build:rbe --remote_download_minimal
-build:rbe --extra_execution_platforms=@buildbuddy_toolchain//:platform
-build:rbe --host_platform=@buildbuddy_toolchain//:platform
+build:rbe --extra_execution_platforms=//tools/bazel:remote_machine
+build:rbe --host_platform=//tools/bazel:remote_machine
 # How many actions one invocation runs at once. A change that recompiles most
 # of Lyra is bounded by this width rather than by its critical path, and 80 is
 # the cores BuildBuddy's free plan gives remote builds.
