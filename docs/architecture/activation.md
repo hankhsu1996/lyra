@@ -113,11 +113,13 @@ the awaiter consumes, not of the scheduler.
    task enable makes the enabler all three; a fork branch separates them -- attached to the spawning
    process's lineage, which determines storage ownership and cancellation membership, while its
    termination is what the join of the fork statement that spawned it waits for, with no single
-   resuming continuation. Ownership is shared, and whatever runs an execution holds a share for the
-   whole step. The step's own ending can drop every other share, as the last initial procedure of a
-   program does when it ends the program's threads (LRM 24.3). _Consequence: these relations are not
-   one pointer; a model that collapses them cannot express fork or selective cancellation. The
-   lineage edge realizes two of them; the join realizes the third._
+   resuming continuation. Ownership is shared, and running an execution holds no share of it: a
+   process is released only once it has terminated, and a process whose body is running terminates
+   only once that body stops (invariant 8). Ending a process holds a share, because the ending can
+   drop every other share, as the last initial procedure of a program does when it ends the
+   program's threads (LRM 24.3). _Consequence: these relations are not one pointer; a model that
+   collapses them cannot express fork or selective cancellation. The lineage edge realizes two of
+   them; the join realizes the third._
 
 4. **Every external reference to a parked activation is a membership that ends with its owner, and a
    frame is destroyed only after no scheduler structure can name its token.** Each place that can
@@ -172,14 +174,15 @@ the awaiter consumes, not of the scheduler.
    it is process control (LRM 9.7) withdrawing an activation from whatever would resume it while
    saving the disposition it held -- `Suspended(Runnable)` or `Suspended(Blocked)` -- so resume
    restores exactly that. A saved `Runnable` resume re-takes an execution entitlement; a saved
-   `Blocked` resume asks the wait it was parked on again whether to park there or carry on, while
-   the wait's memberships stand throughout. Stopping at a wait and stopping there again are asked of
-   the same thing and answered the same way whatever the construct, so no scheduler or activation
-   path branches on which construct a wait came from; the construct-specific knowledge stays inside
-   the wait the construct built, exactly as building it is one per-construct runtime call and the
-   stop at it is construct-neutral. _Consequence: the disposition is one state machine with one
-   authoritative owner; the wait the activation is parked on and its queue place are resources that
-   must agree with it, never independent truths that drift._
+   `Blocked` resume hands the activation to the wait it was parked on again, which places it there
+   or lets it carry on, while the wait's memberships stand throughout. Stopping at a wait and
+   stopping there again are asked of the same thing and answered the same way whatever the
+   construct, so no scheduler or activation path branches on which construct a wait came from; the
+   construct-specific knowledge stays inside the wait the construct built, exactly as building it is
+   one per-construct runtime call and the stop at it is construct-neutral. _Consequence: the
+   disposition is one state machine with one authoritative owner; the wait the activation is parked
+   on and its queue place are resources that must agree with it, never independent truths that
+   drift._
 
 8. **Publishing an activation's terminal outcome commits that it runs no more user code.** A
    consumer that reads the outcome, or a waiter woken by the activation's completion, may reclaim

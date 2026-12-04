@@ -807,7 +807,6 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_ref_assign", &lyra_rt_ref_assign);
   add("lyra_rt_any_reference_assign", &lyra_rt_any_reference_assign);
   add("lyra_rt_weak_reference_assign", &lyra_rt_weak_reference_assign);
-  add("lyra_rt_wait_assign", &lyra_rt_wait_assign);
   add("lyra_rt_element_default", &lyra_rt_element_default);
   add("lyra_rt_discarded_write", &lyra_rt_discarded_write);
   add("lyra_rt_string_copy", &lyra_rt_string_copy);
@@ -841,7 +840,6 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_trigger_relocate", &lyra_rt_trigger_relocate);
   add("lyra_rt_observation_relocate", &lyra_rt_observation_relocate);
   add("lyra_rt_read_report_relocate", &lyra_rt_read_report_relocate);
-  add("lyra_rt_wait_relocate", &lyra_rt_wait_relocate);
   add("lyra_rt_dpi_bit_buffer_relocate", &lyra_rt_dpi_bit_buffer_relocate);
   add("lyra_rt_dpi_logic_buffer_relocate", &lyra_rt_dpi_logic_buffer_relocate);
   add("lyra_rt_dpi_open_array_relocate", &lyra_rt_dpi_open_array_relocate);

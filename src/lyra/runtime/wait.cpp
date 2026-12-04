@@ -2,17 +2,20 @@
 
 #include <cstddef>
 #include <memory>
-#include <utility>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/time.hpp"
 #include "lyra/runtime/coroutine.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/observable.hpp"
 #include "lyra/runtime/observation.hpp"
 #include "lyra/runtime/reaction.hpp"
+#include "lyra/runtime/region.hpp"
+#include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
-#include "lyra/runtime/runtime_process.hpp"
+#include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/trigger.hpp"
+#include "lyra/support/region.hpp"
 
 namespace lyra::runtime {
 
@@ -38,7 +41,8 @@ void EnrolOnPlace(
   watched.observable->Enrol(watched.part.path, membership);
 }
 
-Awaiter::Awaiter(std::size_t places) : memberships_(places) {
+Awaiter::Awaiter(OnResuming on_resuming, std::size_t places)
+    : memberships_(places), on_resuming_(on_resuming) {
 }
 
 Awaiter::~Awaiter() = default;
@@ -76,24 +80,72 @@ auto Awaiter::NextMembership() -> WaitMembership& {
   return memberships_[enrolled_++];
 }
 
-auto StateAwaiter::Begin() -> Resumption {
-  if (Holds()) {
-    return WithoutStopping{};
+Stopping::Stopping(
+    RuntimeEffects& effects, Schedulable& execution, RegionSet regions) noexcept
+    : effects_(&effects), execution_(&execution), regions_(regions) {
+}
+
+void Stopping::CarriesOn() noexcept {
+  placed_ = Placement::kCarriesOn;
+}
+
+void Stopping::UntilAnOccurrence() noexcept {
+  placed_ = Placement::kUntilAnOccurrence;
+}
+
+void Stopping::LaterInThisTimeStep(RegionInSet region) {
+  placed_ = Placement::kInAQueue;
+  effects_->Schedule(effects_->Now(), regions_[region], execution_);
+}
+
+void Stopping::At(SimTime when) {
+  if (when <= effects_->Now()) {
+    CarriesOn();
+    return;
   }
-  return OnAnOccurrence{};
+  placed_ = Placement::kInAQueue;
+  effects_->Schedule(when, regions_.active, execution_);
 }
 
-Wait::Wait() = default;
-
-Wait::Wait(std::unique_ptr<Awaiter> awaiter) : awaiter_(std::move(awaiter)) {
+void Stopping::InRegion(support::Region region, SimTime when) {
+  placed_ = Placement::kInAQueue;
+  effects_->Schedule(when, region, execution_);
 }
 
-Wait::Wait(Wait&&) noexcept = default;
-auto Wait::operator=(Wait&&) noexcept -> Wait& = default;
-Wait::~Wait() = default;
+void StateAwaiter::Stop(Stopping& stopping) {
+  if (Holds()) {
+    stopping.CarriesOn();
+  } else {
+    stopping.UntilAnOccurrence();
+  }
+}
+
+Wait::~Wait() {
+  End();
+}
+
+void Wait::End() noexcept {
+  if (awaiter_ != nullptr) {
+    std::destroy_at(awaiter_);
+    awaiter_ = nullptr;
+  }
+}
 
 auto ParkAt(RuntimeEffects& services, Wait* wait) -> bool {
-  return services.ParkRunning(wait->Awaited());
+  Runner* const running = services.RunningExecution();
+  Activation* const leaf = running != nullptr ? running->Leaf() : nullptr;
+  if (leaf == nullptr) [[unlikely]] {
+    throw InternalError(
+        "ParkAt: a stop was made where nothing that can stop is running -- "
+        "please report this as a bug");
+  }
+  Awaiter& awaiter = wait->Awaited();
+  Stopping stopping(services, *leaf, leaf->Context().regions);
+  awaiter.Stop(stopping);
+  if (stopping.Stopped()) {
+    leaf->ParkOn(awaiter);
+  }
+  return stopping.Stopped();
 }
 
 void ConsumeWait(Activation* activation) {

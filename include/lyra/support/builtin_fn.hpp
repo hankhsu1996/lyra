@@ -1234,11 +1234,12 @@ enum class BuiltinFn : std::uint16_t {
   // an element out of storage it keeps, which a move of a whole local cannot
   // state; nothing but such code calls it.
   kPtrRead,
-  // The allocation function answering the storage a raw pointer points at,
-  // which holds no value, as C++'s reserved placement `operator new(size_t,
-  // void*)` answers its argument: a placement new-expression naming it builds
-  // its value there. It is how a container's own code puts an element into
-  // storage it took; nothing but such code names it.
+  // The allocation function answering the storage a pointer points at, which
+  // holds no value, as C++'s reserved placement `operator new(size_t, void*)`
+  // answers its argument: a placement new-expression naming it builds its value
+  // there. It is how a container's own code puts an element into storage it
+  // took, and how a reaction's setup builds its wait in the storage the
+  // reaction holds for one, which a wait cannot be moved into.
   kDefaultPlacementNew,
   // Fresh storage from the run's recycler of storage of one size, whose free
   // list is empty, as LLVM's `RecyclingAllocator` asks its allocator for

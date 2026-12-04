@@ -4,11 +4,9 @@
 #include <exception>
 #include <memory>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
-#include "lyra/base/overloaded.hpp"
 #include "lyra/runtime/cancellation.hpp"
 #include "lyra/runtime/coroutine.hpp"
 #include "lyra/runtime/foreign_execution.hpp"
@@ -131,39 +129,6 @@ auto RuntimeProcess::Parent() const -> RuntimeProcess* {
   return owned_by_ != nullptr ? owned_by_->Parent() : nullptr;
 }
 
-auto RuntimeProcess::Arrange(
-    RuntimeEffects& services, Activation* leaf, Awaiter& awaiter,
-    const Resumption& resumption) -> bool {
-  return std::visit(
-      Overloaded{
-          [](const WithoutStopping&) { return false; },
-          [&](const OnAnOccurrence&) {
-            leaf->ParkOn(awaiter);
-            return true;
-          },
-          [&](const LaterInThisTimeStep& later) {
-            leaf->ParkOn(awaiter);
-            services.Schedule(
-                services.Now(), leaf->Context().regions[later.region], leaf);
-            return true;
-          },
-          [&](const InRegion& in) {
-            leaf->ParkOn(awaiter);
-            services.Schedule(in.when, in.region, leaf);
-            return true;
-          },
-          [&](const AtTime& at) {
-            // A time already reached leaves nothing to wait for.
-            if (at.when <= services.Now()) {
-              return false;
-            }
-            leaf->ParkOn(awaiter);
-            services.Schedule(at.when, leaf->Context().regions.active, leaf);
-            return true;
-          }},
-      resumption);
-}
-
 auto RuntimeProcess::BlockedLeaf() -> Activation* {
   Activation* const leaf = execution_->Leaf();
   if (leaf == nullptr || leaf->awaiter == nullptr ||
@@ -259,11 +224,15 @@ void CoroutineThread::StartAgain(RuntimeEffects& effects, bool departure_due) {
   // is how a process stopped while already runnable says that it has nothing
   // left to wait for.
   Awaiter* const awaiter = current_leaf_->awaiter;
-  const bool waits_again =
-      awaiter != nullptr && !departure_due &&
-      RuntimeProcess::Arrange(
-          effects, current_leaf_, *awaiter, awaiter->Resuming());
-  if (!waits_again) {
+  if (awaiter == nullptr || departure_due) {
+    effects.Wake(current_leaf_);
+    return;
+  }
+  Stopping stopping(effects, *current_leaf_, current_leaf_->Context().regions);
+  awaiter->StopAgain(stopping);
+  if (stopping.Stopped()) {
+    current_leaf_->ParkOn(*awaiter);
+  } else {
     effects.Wake(current_leaf_);
   }
 }
@@ -390,6 +359,7 @@ void RuntimeProcess::RequestTermination(ProcessTerminationCause cause) {
   }
   termination_requested_ = true;
   termination_cause_ = cause;
+  execution_->MarkDepartureMayBeDue();
   // Take it off whatever could run it -- a wait or a run queue -- explicitly.
   // A frame is not destroyed here (it is still going to unwind), so nothing
   // would do it implicitly, and doing it now is what keeps a settled-later
@@ -441,27 +411,35 @@ auto Activation::Run(RuntimeEffects& effects) -> bool {
   // destroyed as control returns up the enable chain.
   CoroutineThread& thread = Thread();
   RuntimeProcess& process = *thread.process_;
-  const std::shared_ptr<RuntimeProcess> held = process.Shared();
   if (std::exchange(resumes_at_flush_point, false)) {
     process.FlushDeferredReports();
   }
   if (!thread.ResumeWith(effects, this)) {
     return false;
   }
-  const bool left =
-      process.TerminationCause() == ProcessTerminationCause::kKilled;
-  RuntimeProcess::ReleaseTerminatedLineage(process);
-  return left;
+  return thread.EndRunOut(effects);
 }
+
+namespace {
+
+[[noreturn]] [[gnu::cold]] [[gnu::noinline]] void ResumedTerminated() {
+  throw InternalError(
+      "CoroutineThread::ResumeWith: cannot resume terminated process");
+}
+
+[[noreturn]] [[gnu::cold]] [[gnu::noinline]] void ResumedWhileRunning() {
+  throw InternalError("CoroutineThread::ResumeWith: reentrant resume");
+}
+
+}  // namespace
 
 auto CoroutineThread::ResumeWith(
     RuntimeEffects& effects, Activation* activation) -> bool {
-  if (process_->ExecutionState() == ProcessExecutionState::kTerminated) {
-    throw InternalError(
-        "CoroutineThread::ResumeWith: cannot resume terminated process");
+  if (process_->IsTerminated()) [[unlikely]] {
+    ResumedTerminated();
   }
-  if (activity_ == ProcessExecutionState::kRunning) {
-    throw InternalError("CoroutineThread::ResumeWith: reentrant resume");
+  if (activity_ == ProcessExecutionState::kRunning) [[unlikely]] {
+    ResumedWhileRunning();
   }
   activity_ = ProcessExecutionState::kRunning;
   {
@@ -492,9 +470,17 @@ auto CoroutineThread::ResumeWith(
     }
   }
   activity_ = ProcessExecutionState::kWaiting;
-  if (!coroutine_.Done()) {
-    return false;
-  }
+  return coroutine_.Done();
+}
+
+auto CoroutineThread::EndRunOut(RuntimeEffects& effects) -> bool {
+  // Ending the process tells what awaits it and what owns it, and one told may
+  // end other threads, whose release can reach this process and drop every
+  // other hold on it -- the last initial procedure of a program ending ends
+  // the program's other threads (LRM 24.3) -- so it is held until its own
+  // release has been decided, and this thread, which it owns, with it.
+  RuntimeProcess& process = *process_;
+  const std::shared_ptr<RuntimeProcess> held = process.Shared();
   // The body has settled and its completion slot says how. This frame is the
   // activation's landing, so a departure that reached it was claimed by no
   // region and ends the process here, reported KILLED (LRM 9.6.2, 9.7);
@@ -510,9 +496,10 @@ auto CoroutineThread::ResumeWith(
   auto& promise = coroutine_.Handle().promise();
   const bool cancelled = promise.WasCancelled();
   std::exception_ptr raised = promise.TakeRaisedError();
-  process_->SettleTerminated(
-      (cancelled || raised) ? ProcessTerminationCause::kKilled
-                            : ProcessTerminationCause::kCompleted,
+  const bool killed = cancelled || raised;
+  process.SettleTerminated(
+      killed ? ProcessTerminationCause::kKilled
+             : ProcessTerminationCause::kCompleted,
       effects);
   if (raised) {
     // The report is about this process, so it is made under this process's
@@ -521,7 +508,8 @@ auto CoroutineThread::ResumeWith(
     const RunnerGuard reporting(effects, *this);
     ReportRaisedError(effects, raised);
   }
-  return true;
+  RuntimeProcess::ReleaseTerminatedLineage(process);
+  return killed;
 }
 
 }  // namespace lyra::runtime

@@ -195,6 +195,11 @@ class RuntimeProcess : public ClassObject {
     return execution_->Activity();
   }
 
+  // Whether it has terminated (LRM 9.7), which nothing undoes.
+  [[nodiscard]] auto IsTerminated() const -> bool {
+    return terminated_;
+  }
+
   // Whether its execution is under way now, which is never while it is
   // suspended or terminated.
   [[nodiscard]] auto IsExecuting() const -> bool {
@@ -262,6 +267,12 @@ class RuntimeProcess : public ClassObject {
   // targets it is inside among it; none where nothing of it outlives one.
   [[nodiscard]] auto HeldState() const -> const RunningState* {
     return execution_->HeldState();
+  }
+
+  // Tell its execution that a departure may now be owed, so the next point
+  // where it regains control asks (LRM 9.6.2, 9.7).
+  void MarkDepartureMayBeDue() {
+    execution_->MarkDepartureMayBeDue();
   }
 
   // LRM 9.7 `suspend`: its execution is stopped from outside and the process
@@ -370,13 +381,6 @@ class RuntimeProcess : public ClassObject {
 
   // A reference to this process, owning what every other reference to it owns.
   [[nodiscard]] auto Shared() -> std::shared_ptr<RuntimeProcess>;
-
-  // Parks `leaf` at `awaiter` and arranges for it to carry on as `resumption`
-  // says, answering whether it is parked -- false where it carries on without
-  // stopping, in which case nothing was arranged.
-  static auto Arrange(
-      RuntimeEffects& services, Activation* leaf, Awaiter& awaiter,
-      const Resumption& resumption) -> bool;
 
   // The one indivisible terminal transition, and the sole writer of the
   // terminal state: a body can never be marked terminated while it still owns
@@ -535,8 +539,8 @@ class CoroutineThread final : public ProcessExecution {
   // Its innermost frame comes off the awaiter it is parked on, which is told
   // first, or off the queue it sits in.
   void StopFromOutside() override;
-  // Its innermost frame asks the awaiter it was parked on how to carry on, or
-  // is woken where it was parked on none.
+  // Its innermost frame stops again at the awaiter it was parked on, which
+  // places it, or is woken where it was parked on none.
   void StartAgain(RuntimeEffects& effects, bool departure_due) override;
   void TakeOffWhatRunsIt() noexcept override;
   [[nodiscard]] auto HasLiveForeignCall() const -> bool override {
@@ -550,24 +554,30 @@ class CoroutineThread final : public ProcessExecution {
   }
 
  private:
-  // A thread is resumed only by a run of one of its frames, which holds its
-  // process for as long as the resume lasts.
+  // A thread is resumed only by a run of one of its frames, which settles the
+  // process once its body has run out.
   friend struct Activation;
 
   // Resumes `activation` -- the specific frame that suspended (the innermost
   // one when a task enabled by this thread is suspended). Symmetric transfer
-  // carries control back up the enable chain. Returns true if the whole process
-  // ran to completion (judged on the top-level frame), false if it stopped to
-  // wait again. `activation` may be destroyed by the time this returns, so
-  // completion and exceptions are read off the top-level frame, not it.
+  // carries control back up the enable chain. Returns true if the body ran out
+  // (judged on the top-level frame), false if it stopped to wait again.
+  // `activation` may be destroyed by the time this returns. Taking the runtime
+  // is what makes this the only way a body can run: the resumed body reaches
+  // its own process through the runtime's ambient, and a caller cannot resume
+  // without supplying it.
   //
-  // Completing runs the whole terminal transition atomically -- terminal state,
-  // frame release, and waking what awaits the process's termination -- so a
-  // body can never be left terminated with its waiters unwoken. The process
-  // outlives the frame. Taking the runtime is what makes this the only way a
-  // body can run: the resumed body reaches its own process through the
-  // runtime's ambient, and a caller cannot resume without supplying it.
+  // Nothing holds the process while its body runs, and nothing needs to: only a
+  // process that has terminated is ever released, and one whose body is
+  // running terminates only once the body has returned here (LRM 9.7).
   auto ResumeWith(RuntimeEffects& effects, Activation* activation) -> bool;
+
+  // Ends the process whose body has run out, as its completion slot says it
+  // ended -- terminal state, frame release, waking what awaits its termination,
+  // then reporting what it raised -- so a body can never be left terminated
+  // with its waiters unwoken, and releases it and its lineage where nothing
+  // keeps them. Returns whether it ended KILLED (LRM 9.7).
+  auto EndRunOut(RuntimeEffects& effects) -> bool;
 
   // Drives `fe` for one stretch -- into its next suspension or its return --
   // with this thread installed as the one whose foreign call is running, so an

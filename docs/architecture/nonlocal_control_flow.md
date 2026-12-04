@@ -173,7 +173,7 @@ taken at the boundary where control comes back. An exported subroutine reached f
 of a `context` import is the error LRM 35.5.3 makes it, raised inside the entry's own region, which
 reports it and stops the execution for it.
 
-**The boundary is where the execution leaves.** Whether a departure is due is answered rather than
+**The boundary is where the execution leaves.** Whether a departure is due is derived rather than
 stored (invariant 5), so the execution derives it again at the first frame of its own that it
 reaches, which is the call that entered the foreign code. That call is the one place a body states
 the question for itself: every other point at which an execution regains control is a resumption,
@@ -229,11 +229,20 @@ target language.
    unwind; both allow it because their users write that code, where every cleanup here is the
    compiler's own.
 
-5. **Whether a departure is due is answered, never stored.** The answer is derived when asked from
-   the generation each target carries and the one the execution captured entering it, so nothing is
-   queued and nothing has to be cleared. A region is re-entered under one identity -- a reentrant
-   callable, a loop body -- so a one-shot mark cannot express "since this entry", and a single
-   "disabled" signal cannot say which target or how far.
+5. **Whether a departure is due is derived, never stored; whether to derive it is marked by what
+   makes one due.** The answer is derived when asked from the generation each target carries and the
+   one the execution captured entering it. A region is re-entered under one identity -- a reentrant
+   callable, a loop body -- so a stored answer cannot express "since this entry", and a single
+   "disabled" signal cannot say which target or how far. What makes a departure due -- a `disable`
+   of a target the execution is inside, its termination, its ending the run -- marks the execution
+   it reaches, and a point where control is regained derives the answer only where the mark is set;
+   an answer of none clears it. The mark is a reason to ask and never the answer, so one set where
+   nothing turns out to be owed, or left set past a landing, costs one derivation and never a wrong
+   departure. An execution no `disable` can find, having no membership in the targets it is inside,
+   is marked as it enters each and asks every time while inside one. _Serves LRM 9.6.2 and 9.7,
+   whose requester is not where the execution is, and the cost of a resumption, which asks this
+   every time and finds nothing nearly always, as a SystemC thread process reads one state its
+   requester set once it is resumed._
 
 6. **A departure no region lands settles the activation, rather than returning a value.** Every
    target is a region wherever its block stands -- a process's statement, a block nested in one, a
@@ -278,9 +287,10 @@ Each names the requirement it fails.
   exit to a target language's scope-exit rule, so a target without one cannot realize it, and the
   ways out that are easy to forget -- a return or a loop exit leaving the body -- are the ones it
   hides.
-- **A stored "a departure is due" flag, or a resume reason on the activation,** fails invariant 5:
-  it needs an owner, a clearing point, and a rule for a region re-entered before it was cleared, and
-  it cannot name which target or how far. Deriving the answer needs none of these.
+- **A stored "a departure is due" answer, or a resume reason on the activation,** fails invariant 5:
+  read as the answer, it needs a rule for a region re-entered before it was cleared, and it cannot
+  name which target or how far. A mark read only as whether to derive needs neither, since a stale
+  one costs a derivation and nothing else.
 - **A departure threaded across a callable boundary by the program** -- every call handing back
   whether it left, every caller branching on it -- fails invariant 2: no frame between the leaving
   and the region can do anything with the answer but pass it on, since the source language has no

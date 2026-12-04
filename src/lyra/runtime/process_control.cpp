@@ -48,22 +48,18 @@ auto ControlledProcessOf(const value::ObjectRef& self, std::string_view method)
 // asked, so a termination landing between the two is the one the asking sees.
 class ProcessTerminationAwaiter final : public StateAwaiter {
  public:
-  explicit ProcessTerminationAwaiter(value::ObjectRef target)
-      : StateAwaiter(1), target_(std::move(target)) {
-    EnrolOn(target_.Get<RuntimeProcess>()->Termination());
-  }
-
   // Awaiting another process (LRM 9.7) is a method call, not an event control
   // or a wait statement, so LRM 12.4.2.1 does not make resuming from it a
   // violation report flush point.
-  [[nodiscard]] auto IsReportFlushPoint() const -> bool override {
-    return false;
+  explicit ProcessTerminationAwaiter(value::ObjectRef target)
+      : StateAwaiter(OnResuming::kKeepsPendingReports, 1),
+        target_(std::move(target)) {
+    EnrolOn(target_.Get<RuntimeProcess>()->Termination());
   }
 
  private:
   [[nodiscard]] auto Holds() const -> bool override {
-    return target_.Get<RuntimeProcess>()->ExecutionState() ==
-           ProcessExecutionState::kTerminated;
+    return target_.Get<RuntimeProcess>()->IsTerminated();
   }
 
   // Holds the target across the suspension: once it has ended, whoever started

@@ -261,9 +261,13 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // Stopped from outside as it stands now, blocked or runnable, keeping which.
   void StopAsItStands();
 
-  // Carries on as its wait answered: at once, at an occurrence, or later in
-  // this time step, the only answers a wait on storage gives.
-  void CarryOnAs(RuntimeEffects& effects, const Resumption& resumption);
+  // Stops at its wait again once started again after being stopped from
+  // outside, which asks its construct afresh (LRM 9.7).
+  void StopAgainAtItsWait(RuntimeEffects& effects);
+
+  // Carries on as its wait placed it: at once, queued to run again, or
+  // blocked until an occurrence wakes it.
+  void CarryOnAsPlaced(RuntimeEffects& effects, const Stopping& stopping);
 
   // Its body ran its last statement: its process, where made, settles that
   // way (LRM 9.7), and nothing runs it again.

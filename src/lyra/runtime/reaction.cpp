@@ -5,7 +5,6 @@
 #include <variant>
 
 #include "lyra/base/internal_error.hpp"
-#include "lyra/base/overloaded.hpp"
 #include "lyra/runtime/cancellation.hpp"
 #include "lyra/runtime/region.hpp"
 #include "lyra/runtime/runtime.hpp"
@@ -48,8 +47,6 @@ void Reaction::LandUnwound(RuntimeEffects& effects, const Unwound& unwound) {
 
 auto Reaction::RunQueued(RuntimeEffects& effects) -> bool {
   RuntimeProcess* const made = ProcessIfMade();
-  const std::shared_ptr<RuntimeProcess> held =
-      made != nullptr ? made->Shared() : nullptr;
   // Only a process keeps deferred reports, and this has none until the
   // language asks for its process.
   if (made != nullptr && resumes_at_flush_point_) {
@@ -122,31 +119,30 @@ void Reaction::StopAtItsWait(RuntimeEffects& effects) {
   reached_since_wait_began_ = false;
   // Asked while this still executes, so what beginning the wait tells -- the
   // net change of an interval it ends -- is no event for it (LRM 9.4.2).
-  CarryOnAs(effects, wait_.Awaited().Begin());
+  Stopping stopping(effects, *this, context_.regions);
+  wait_.Awaited().Stop(stopping);
+  CarryOnAsPlaced(effects, stopping);
 }
 
-void Reaction::CarryOnAs(
-    RuntimeEffects& effects, const Resumption& resumption) {
-  std::visit(
-      Overloaded{
-          [&](const WithoutStopping&) { Wake(effects); },
-          [&](const OnAnOccurrence&) { disposition_ = Disposition::kBlocked; },
-          [&](const LaterInThisTimeStep& later) {
-            disposition_ = Disposition::kRunnable;
-            effects.Schedule(
-                effects.Now(), context_.regions[later.region], this);
-          },
-          [](const AtTime&) {
-            throw InternalError(
-                "Reaction::CarryOnAs: a reaction's wait stands on storage, and "
-                "waits for no time -- please report this as a bug");
-          },
-          [](const InRegion&) {
-            throw InternalError(
-                "Reaction::CarryOnAs: a reaction's wait stands on storage, and "
-                "names no region -- please report this as a bug");
-          }},
-      resumption);
+void Reaction::StopAgainAtItsWait(RuntimeEffects& effects) {
+  Stopping stopping(effects, *this, context_.regions);
+  wait_.Awaited().StopAgain(stopping);
+  CarryOnAsPlaced(effects, stopping);
+}
+
+void Reaction::CarryOnAsPlaced(
+    RuntimeEffects& effects, const Stopping& stopping) {
+  switch (stopping.Placed()) {
+    case Stopping::Placement::kCarriesOn:
+      Wake(effects);
+      return;
+    case Stopping::Placement::kInAQueue:
+      disposition_ = Disposition::kRunnable;
+      return;
+    case Stopping::Placement::kUntilAnOccurrence:
+      disposition_ = Disposition::kBlocked;
+      return;
+  }
 }
 
 void Reaction::Wake(RuntimeEffects& effects) {
@@ -248,6 +244,11 @@ void Reaction::End(RuntimeEffects& effects, bool killed) {
     ReleaseExecution();
     return;
   }
+  // Ending the process tells what awaits it and what owns it, and one told may
+  // drop every other hold on it, so it is held until its own release has been
+  // decided. A run holds nothing: only a process that has terminated is
+  // released, and this one terminates only here.
+  const std::shared_ptr<RuntimeProcess> held = made->Shared();
   made->SettleTerminated(
       killed ? ProcessTerminationCause::kKilled
              : ProcessTerminationCause::kCompleted,
@@ -265,7 +266,7 @@ void Reaction::Land(RuntimeEffects& effects, const Unwound& unwound) {
 void Reaction::ReleaseExecution() {
   queued.Unlink();
   disposition_ = Disposition::kTerminal;
-  wait_ = Wait{};
+  wait_.End();
   process_ = Ended{};
   KeepWhetherPassAlone();
 }
@@ -326,7 +327,7 @@ void Reaction::StartAgain(RuntimeEffects& effects, bool departure_due) {
       // asking it tells -- the net change of an interval it ends -- is no
       // event for this (LRM 9.4.2, 9.7).
       reached_since_wait_began_ = false;
-      CarryOnAs(effects, wait_.Awaited().Resuming());
+      StopAgainAtItsWait(effects);
       return;
     case Disposition::kBlocked:
     case Disposition::kRunnable:

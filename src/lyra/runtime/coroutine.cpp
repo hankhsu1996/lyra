@@ -59,13 +59,10 @@ auto Activation::ContinuationAfterCompletion() const noexcept
   return std::noop_coroutine();
 }
 
-auto Activation::Thread() const -> CoroutineThread& {
-  if (thread == nullptr) {
-    throw InternalError(
-        "Activation::Thread: a frame runs in no thread -- please report "
-        "this as a bug");
-  }
-  return *thread;
+void Activation::ThrowRunsInNoThread() {
+  throw InternalError(
+      "Activation::Thread: a frame runs in no thread -- please report this as "
+      "a bug");
 }
 
 CompletionSlot<void>::CompletionSlot() = default;

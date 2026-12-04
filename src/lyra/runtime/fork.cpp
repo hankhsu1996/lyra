@@ -23,10 +23,13 @@ namespace {
 // fork's condition holds before anything terminates.
 class JoinAwaiter final : public StateAwaiter {
  public:
+  // Rejoining branches is neither an event control nor a wait statement, so
+  // LRM 12.4.2.1 does not make it a flush point: reports the parent raised
+  // before the fork stay pending across the join.
   JoinAwaiter(
       std::vector<std::shared_ptr<RuntimeProcess>> branches,
       std::size_t terminations_needed)
-      : StateAwaiter(branches.size()),
+      : StateAwaiter(OnResuming::kKeepsPendingReports, branches.size()),
         branches_(std::move(branches)),
         terminations_needed_(terminations_needed) {
     for (const std::shared_ptr<RuntimeProcess>& branch : branches_) {
@@ -34,18 +37,11 @@ class JoinAwaiter final : public StateAwaiter {
     }
   }
 
-  // Rejoining branches is neither an event control nor a wait statement, so
-  // LRM 12.4.2.1 does not make it a flush point: reports the parent raised
-  // before the fork stay pending across the join.
-  [[nodiscard]] auto IsReportFlushPoint() const -> bool override {
-    return false;
-  }
-
  private:
   [[nodiscard]] auto Holds() const -> bool override {
     const auto terminated = std::ranges::count_if(
         branches_, [](const std::shared_ptr<RuntimeProcess>& branch) {
-          return branch->ExecutionState() == ProcessExecutionState::kTerminated;
+          return branch->IsTerminated();
         });
     return static_cast<std::size_t>(terminated) >= terminations_needed_;
   }
@@ -59,15 +55,12 @@ class JoinAwaiter final : public StateAwaiter {
 // its own on a restart, where another process is the one running.
 class WaitForkAwaiter final : public StateAwaiter {
  public:
-  explicit WaitForkAwaiter(RuntimeProcess& process)
-      : StateAwaiter(1), process_(&process) {
-    EnrolOn(process.Children().AllEndedCondition());
-  }
-
   // `wait fork` is a wait statement (LRM 9.6.1), one of the two forms
   // LRM 12.4.2.1 makes a violation report flush point.
-  [[nodiscard]] auto IsReportFlushPoint() const -> bool override {
-    return true;
+  explicit WaitForkAwaiter(RuntimeProcess& process)
+      : StateAwaiter(OnResuming::kFlushesPendingReports, 1),
+        process_(&process) {
+    EnrolOn(process.Children().AllEndedCondition());
   }
 
  private:

@@ -1210,9 +1210,15 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           "lyra::runtime::ReadReport");
       return &kReadReport;
     }
+    // A wait holds the awaiter of its construct in place, and the places
+    // that awaiter enrols on point at it, so it is formed where it is held.
     case LibraryDecl::kWait: {
-      static constexpr LibraryDeclData kWait =
-          kPayload("wait", "wait", kWordsNeedingEnd(8), "lyra::runtime::Wait");
+      static constexpr LibraryDeclData kWait = [] {
+        LibraryDeclData declaration = kPayload(
+            "wait", "wait", kWordsNeedingEnd(96), "lyra::runtime::Wait");
+        declaration.movability = Movability::kImmovable;
+        return declaration;
+      }();
       return &kWait;
     }
     // A reference a call binds is copied together with the lease keeping

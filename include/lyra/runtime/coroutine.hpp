@@ -26,11 +26,11 @@ struct ExecutionContext;
 // wakes it through it.
 struct Activation final : Schedulable {
   // Defined in this struct's own source file, as is every member of it that is
-  // not parameterized: what a member of the shipped surface compiles to is the
-  // library's to decide once, and a definition written in a header is decided
-  // again in every translation unit that reaches it -- a constructor or
-  // destructor defaulted here included, since every frame a unit states
-  // constructs and destroys one.
+  // neither parameterized nor read on every stop and resume: what a member of
+  // the shipped surface compiles to is the library's to decide once, and a
+  // definition written in a header is decided again in every translation unit
+  // that reaches it -- a constructor or destructor defaulted here included,
+  // since every frame a unit states constructs and destroys one.
   Activation();
   Activation(const Activation&) = delete;
   auto operator=(const Activation&) -> Activation& = delete;
@@ -49,9 +49,10 @@ struct Activation final : Schedulable {
   // innermost frame where a task the thread enabled is suspended -- answering
   // whether it was left: ended by a departure or an error rather than stopping
   // or running out its body. Where that ends its process, the process and its
-  // lineage are released. The process is held until this returns, because its
-  // own ending wakes what may drop every other hold on it, as the last initial
-  // procedure of a program does by ending the program (LRM 24.3).
+  // lineage are released. The run itself holds nothing; ending the process
+  // holds it, because the ending wakes what may drop every other hold on it,
+  // as the last initial procedure of a program does by ending the program
+  // (LRM 24.3).
   auto Run(RuntimeEffects& effects) -> bool;
 
   // Parks this activation on `stopped_at`: it names that awaiter, and the
@@ -70,7 +71,14 @@ struct Activation final : Schedulable {
   [[nodiscard]] auto ContinuationAfterCompletion() const noexcept
       -> std::coroutine_handle<>;
 
-  [[nodiscard]] auto Thread() const -> CoroutineThread&;
+  // Read on every stop and every resume, so it is written here, and what it
+  // does on a frame in no thread is the library's.
+  [[nodiscard]] auto Thread() const -> CoroutineThread& {
+    if (thread == nullptr) [[unlikely]] {
+      ThrowRunsInNoThread();
+    }
+    return *thread;
+  }
 
   // The awaiter this activation is stopped at, while it is blocked and only
   // then. What holds the wait owns it; this only names it. Stopping the
@@ -93,6 +101,9 @@ struct Activation final : Schedulable {
   // The frame awaiting this one's completion, resumed in its place (a task
   // returning to its caller); none for a process body, which ends its process.
   std::coroutine_handle<> continuation;
+
+ private:
+  [[noreturn]] static void ThrowRunsInNoThread();
 };
 
 // A nested activation -- a called task -- takes over its process's thread and
