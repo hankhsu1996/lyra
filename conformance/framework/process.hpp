@@ -85,6 +85,10 @@ auto Transcript(const Step& step) -> std::string;
 // nothing where no directory on PATH holds one.
 auto FindOnPath(std::string_view name) -> std::optional<std::filesystem::path>;
 
+// The value `name` has in the environment every child this process starts runs
+// in, or nothing where it has none there.
+auto ChildEnvironmentValue(std::string_view name) -> std::optional<std::string>;
+
 // A path written on this program's command line, as its caller meant it.
 // `bazel run` starts a program inside its runfiles and says where it was
 // started from, so a relative path is taken from there rather than from where
@@ -115,6 +119,13 @@ auto MakeScratchDir() -> std::expected<std::filesystem::path, std::string>;
 
 // Spawns `exe` with `args` and collects both streams. It starts in
 // `working_directory` where one is given, and where this process is otherwise.
+//
+// It runs in this process's environment, except that under a test runner,
+// which names a scratch directory for each test, its home is that directory: a
+// program a user starts keeps what it builds in their home, and one a test
+// starts keeps it in a home of the test's own, never in one another test
+// shares. Bazel leaves a test's home unexported, so without this a child would
+// run with no home at all.
 //
 // A child is out of time shortly before the test running it would be ended for
 // its own time: the child is ended first, so the test reports which child it

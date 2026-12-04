@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <cstdlib>
 #include <format>
 #include <nlohmann/json.hpp>
 #include <optional>
@@ -181,12 +180,10 @@ auto EnvironmentOf(const ToolIdentity& tool)
   }
   std::vector<EnvironmentVariable> environment;
   for (std::string& name : names) {
-    const char* value = std::getenv(name.c_str());
+    std::optional<std::string> value = ChildEnvironmentValue(name);
     environment.push_back(
         EnvironmentVariable{
-            .name = std::move(name),
-            .value = value == nullptr ? std::nullopt
-                                      : std::optional<std::string>(value)});
+            .name = std::move(name), .value = std::move(value)});
   }
   return environment;
 }

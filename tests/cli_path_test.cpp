@@ -3213,7 +3213,8 @@ TEST(LyraRun, ARunStoppedFromOutsideWritesNothingPastTheTimeItSays) {
                      << "    $dumpfile(\"trace.vcd\");\n"
                      << "    $dumpvars;\n"
                      << "    trace = $fopen(\"trace.txt\", \"w\");\n"
-                     << "    #3 $fdisplay(32'h8000_0002, \"ready\");\n"
+                     << "    #3 $fdisplay(trace, \"%0t\", $time);\n"
+                     << "    $fdisplay(32'h8000_0002, \"ready\");\n"
                      << "    forever begin\n"
                      << "      #1 count = count + 1;\n"
                      << "      $fdisplay(trace, \"%0t\", $time);\n"
@@ -3228,6 +3229,8 @@ TEST(LyraRun, ARunStoppedFromOutsideWritesNothingPastTheTimeItSays) {
           program.string()));
   ASSERT_THAT(built, ExitedWithCode(0)) << backend << ": " << built.stderr_text;
 
+  // The cue follows the trace's first line, so wherever the stop lands the
+  // trace has a line to compare with the time the run says.
   const auto run =
       RunChildProcessUntilItWrites(program, {}, "ready\n", *tmp_or);
   EXPECT_TRUE(EndedBy(run, SIGTERM))
@@ -3716,32 +3719,63 @@ TEST(LyraRun, ARunStoppedFromOutsideDeliversWhatForeignCodePrinted) {
 
   // A line of 64 bytes. Behind a reader that has stopped, the design first
   // fills all but 4 KiB of the pipe's 64 KiB, then holds 8 KiB more, which
-  // the pipe takes only half of on the way into foreign code.
+  // the pipe takes only half of on the way into foreign code. The design's
+  // thread cannot say it is waiting there, so a thread of foreign code's says
+  // it once the pipe holds more than the design flushed itself. Only that
+  // hand-over writes more, and a write past PIPE_BUF fills the pipe before it
+  // waits.
   const std::string line = std::string(63, 'x') + "\n";
   WriteFile(
-      *tmp_or / "test.sv", std::format(
-                               "module Test;\n"
-                               "  import \"DPI-C\" function void talk();\n"
-                               "  bit gate, toggled;\n"
-                               "  initial begin\n"
-                               "    if ($test$plusargs(\"behind\")) begin\n"
-                               "      repeat (960) $write(\"{0}\\n\");\n"
-                               "      $fflush(32'h8000_0001);\n"
-                               "      repeat (128) $write(\"{0}\\n\");\n"
-                               "      $fdisplay(32'h8000_0002, \"behind\");\n"
-                               "    end else begin\n"
-                               "      $display(\"the design\");\n"
-                               "    end\n"
-                               "    talk();\n"
-                               "    while (!gate) toggled = ~toggled;\n"
-                               "  end\n"
-                               "endmodule\n",
-                               std::string(63, 'x')));
+      *tmp_or / "test.sv",
+      std::format(
+          "module Test;\n"
+          "  import \"DPI-C\" function void tell_once_handing_over(int "
+          "flushed);\n"
+          "  import \"DPI-C\" function void talk();\n"
+          "  bit gate, toggled;\n"
+          "  initial begin\n"
+          "    if ($test$plusargs(\"behind\")) begin\n"
+          "      tell_once_handing_over(960 * 64);\n"
+          "      repeat (960) $write(\"{0}\\n\");\n"
+          "      $fflush(32'h8000_0001);\n"
+          "      repeat (128) $write(\"{0}\\n\");\n"
+          "    end else begin\n"
+          "      $display(\"the design\");\n"
+          "    end\n"
+          "    talk();\n"
+          "    while (!gate) toggled = ~toggled;\n"
+          "  end\n"
+          "endmodule\n",
+          std::string(63, 'x')));
   WriteFile(
       *tmp_or / "foreign.c",
+      "#include <fcntl.h>\n"
+      "#include <pthread.h>\n"
       "#include <stdio.h>\n"
+      "#include <sys/ioctl.h>\n"
+      "#include <time.h>\n"
+      "#include <unistd.h>\n"
+      "static int flushed_bytes;\n"
+      "static void* TellOnceHandingOver(void* unused) {\n"
+      "  struct timespec wait = {0, 1000000};\n"
+      "  int held = 0;\n"
+      "  while (ioctl(1, FIONREAD, &held) == 0 && held <= flushed_bytes) {\n"
+      "    nanosleep(&wait, NULL);\n"
+      "    if (wait.tv_nsec < 64000000) wait.tv_nsec *= 2;\n"
+      "  }\n"
+      "  fputs(\"behind\\n\", stderr);\n"
+      "  return unused;\n"
+      "}\n"
+      "void tell_once_handing_over(int flushed) {\n"
+      "  flushed_bytes = flushed;\n"
+      "  pthread_t telling;\n"
+      "  pthread_create(&telling, NULL, TellOnceHandingOver, NULL);\n"
+      "  pthread_detach(telling);\n"
+      "}\n"
       "void talk(void) {\n"
       "  printf(\"foreign code\\n\");\n"
+      "  int talked = open(\"talked\", O_WRONLY);\n"
+      "  if (talked >= 0) close(talked);\n"
       "  fputs(\"ready\\n\", stderr);\n"
       "}\n");
   const auto program = *tmp_or / "program";
@@ -3760,19 +3794,23 @@ TEST(LyraRun, ARunStoppedFromOutsideDeliversWhatForeignCodePrinted) {
   EXPECT_EQ(run.stdout_text, "the design\nforeign code\n")
       << backend << ": " << run.stdout_text;
 
-  // Standard output is a pipe read only once the stop has been sent, and
-  // until then held open by a writer of the test's own, so that the reading
-  // ends only once the run has ended.
+  // Standard output is a pipe read only once foreign code has run, which with
+  // nothing reading the pipe it can do only once the stop has cut the
+  // hand-over into it. Foreign code says it has run by opening a second pipe,
+  // and opening either end of a pipe waits for the other, so both are opened
+  // on the reading thread. Until the run ends, the first pipe is held open by
+  // a writer of the test's own, so that the reading ends only once the run
+  // has ended.
   const auto shell = FindOnPath("sh");
   ASSERT_TRUE(shell.has_value()) << backend;
   const auto behind = *tmp_or / "behind";
   ASSERT_EQ(::mkfifo(behind.c_str(), 0600), 0) << backend;
+  const auto talked = *tmp_or / "talked";
+  ASSERT_EQ(::mkfifo(talked.c_str(), 0600), 0) << backend;
   std::string delivered;
-  // Opening either end of the pipe waits for the other, so the reading end
-  // is opened on the reading thread.
-  std::thread reading([&behind, &delivered] {
+  std::thread reading([&behind, &talked, &delivered] {
     std::ifstream reader(behind, std::ios::binary);
-    std::this_thread::sleep_for(std::chrono::seconds{2});
+    const std::ifstream told(talked);
     delivered.assign(
         std::istreambuf_iterator<char>(reader),
         std::istreambuf_iterator<char>());
@@ -3782,6 +3820,10 @@ TEST(LyraRun, ARunStoppedFromOutsideDeliversWhatForeignCodePrinted) {
       "-c", "exec \"$0\" +behind > behind", program.string()};
   const auto stopped_behind =
       RunChildProcessUntilItWrites(*shell, redirected, "behind\n", *tmp_or);
+  // A run that never reached foreign code had to be killed; the reading is
+  // let go so the test says what arrived. The reading thread holds the second
+  // pipe open until it has read the first, so this opening never waits.
+  std::ofstream(talked).close();
   held_open.close();
   reading.join();
   EXPECT_TRUE(EndedBy(stopped_behind, SIGTERM))

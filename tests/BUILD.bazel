@@ -794,8 +794,8 @@ parallel_cc_test(
 
 # What holds of a run on every path, one target per path. On the path Lyra
 # ships a case is a few small builds, so it gates; on the C++ path each build
-# compiles an emitted project with the host compiler into an empty store,
-# which is the question the nightly asks.
+# compiles an emitted project with the host compiler, which is the question the
+# nightly asks.
 CLI_PATH_DATA = [
     "coalesced_comb_updates/main.sv",
     "//:lyra",

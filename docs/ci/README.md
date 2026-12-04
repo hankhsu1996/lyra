@@ -58,10 +58,12 @@ that schedule before it commits.
 The same holds of what a run does on each path. A case of the command line that holds of every path
 -- what a run reports and where, what it writes and keeps -- is written once, in
 `tests/cli_path_test.cpp`, and held on each path by a target of its own: `cli_llvm_tests` in the
-gate, and `cli_cpp_tests` nightly, where each build of the case compiles an emitted project into an
-empty store. What remains in `cli_tests` is the command line itself, whatever the path, each case a
-few builds of a small design on the backend Lyra ships. Each target in the gate is cut into shards
-that run remotely, so it costs its slowest shard rather than the sum of its cases.
+gate, and `cli_cpp_tests` nightly, where each build of the case compiles an emitted project. A build
+a test starts has the test's scratch directory as its home, so it keeps what it makes where any
+user's build would, in a store only the cases of its own shard share, and a case that needs a store
+of its own names one. What remains in `cli_tests` is the command line itself, whatever the path,
+each case a few builds of a small design on the backend Lyra ships. Each target in the gate is cut
+into shards that run remotely, so it costs its slowest shard rather than the sum of its cases.
 
 What draws the line is a host compiler handed what the C++ backend wrote. A target that reads that
 text without compiling it -- whether two compiles of a design write one text, what the text grows by
