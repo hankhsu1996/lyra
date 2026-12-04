@@ -31,9 +31,9 @@ struct EnvironmentVariable {
 // The environment variables a run's commands are known to read: those every
 // program's behaviour can follow -- where programs and libraries are found,
 // the locale its messages are written in, where temporary files go -- and the
-// ones the tool itself reads, as this process has them, which is as every
-// command it starts has them. Only variables named so are kept, so whatever
-// else the environment holds, a credential above all, is never written down.
+// ones the tool itself reads, as every command the run starts has them. Only
+// variables named so are kept, so whatever else the environment holds, a
+// credential above all, is never written down.
 auto EnvironmentOf(const ToolIdentity& tool)
     -> std::vector<EnvironmentVariable>;
 

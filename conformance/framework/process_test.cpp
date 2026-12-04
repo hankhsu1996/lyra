@@ -1,6 +1,7 @@
 // How a test judges a child it ran: a child that did not exit by itself never
 // reads as one that succeeded, whatever ended it. And what a child is given to
-// run in: the time left of its case, and a directory of its own.
+// run in: the time left of its case, a directory of its own, and its test's
+// home.
 
 #include "conformance/framework/process.hpp"
 
@@ -90,8 +91,12 @@ TEST(ChildProcess, AChildThatDoesNotEndWhenAskedIsKilled) {
   ASSERT_NE(stopped, nullptr) << Describe(ignored.end);
   EXPECT_FALSE(stopped->ended.has_value()) << Describe(ignored.end);
 
+  // The cue is written once the shell is seen stopped, so however slowly the
+  // shell gets there, the request finds it stopped.
   const std::vector<std::string> standing_stopped = {
-      "-c", "(sleep 0.2; echo ready >&2) & kill -STOP $$; wait"};
+      "-c",
+      "(until read -r _ _ state _ < /proc/$$/stat && [ \"$state\" = T ]; do "
+      "sleep 0.01; done; echo ready >&2) & kill -STOP $$; wait"};
   const auto never_taken = RunChildProcessUntilItWrites(
       *sh, standing_stopped, "ready", std::nullopt,
       {.signal = SIGTERM, .thread = std::nullopt, .times = 2});
@@ -118,8 +123,12 @@ TEST(ChildProcess, ARequestToAThreadTheChildLacksCannotBeMade) {
 TEST(ChildProcess, ACueWrittenAfterTheChildEndedEndsNothing) {
   const std::optional<std::filesystem::path> sh = FindOnPath("sh");
   ASSERT_TRUE(sh.has_value());
+  // The cue is written once the shell is seen to have ended, a zombie or gone.
   const std::vector<std::string> args = {
-      "-c", "(sleep 2; echo ready >&2) & exit 3"};
+      "-c",
+      "(while read -r _ _ state _ 2>/dev/null < /proc/$$/stat && "
+      "[ \"$state\" != Z ]; do sleep 0.01; done; echo ready >&2) & "
+      "exit 3"};
   const auto ran = RunChildProcessUntilItWrites(*sh, args, "ready");
   EXPECT_THAT(ran, ExitedWithCode(3)) << Describe(ran.end);
 }
@@ -151,6 +160,42 @@ TEST(ChildProcess, ACommandIsGivenWhatIsLeftOfItsCasesTime) {
   const auto ran = RunShellScript("sleep 30", {}, TimeLeft(spent));
   EXPECT_TRUE(std::holds_alternative<TimedOut>(ran.end)) << Describe(ran.end);
   EXPECT_EQ(TimeLeft(std::chrono::steady_clock::now() + 90s), 90s);
+}
+
+// A child a test starts runs with a home, as a program any user starts runs
+// with theirs, and the home is the test's own scratch directory whatever this
+// process was given, so nothing a child keeps there is shared with another
+// test. Outside a test runner a child has what this process has.
+TEST(ChildProcess, AChildOfATestHasTheTestsHome) {
+  const char* scratch = std::getenv("TEST_TMPDIR");
+  ASSERT_NE(scratch, nullptr) << "a test runner names a scratch directory";
+  const std::string test_home = scratch;
+  const char* stated = std::getenv("HOME");
+  const std::string kept = stated == nullptr ? "" : stated;
+  const auto home_of_a_child = [] {
+    return RunShellScript("printf %s \"${HOME-unset}\"").stdout_text;
+  };
+
+  unsetenv("HOME");
+  const std::string unstated = home_of_a_child();
+  setenv("HOME", "relative/home", 1);
+  const std::string relative = home_of_a_child();
+  setenv("HOME", "/given/home", 1);
+  const std::string given = home_of_a_child();
+  unsetenv("HOME");
+  unsetenv("TEST_TMPDIR");
+  const std::string outside = home_of_a_child();
+  setenv("TEST_TMPDIR", test_home.c_str(), 1);
+  if (stated == nullptr) {
+    unsetenv("HOME");
+  } else {
+    setenv("HOME", kept.c_str(), 1);
+  }
+
+  EXPECT_EQ(unstated, test_home);
+  EXPECT_EQ(relative, test_home);
+  EXPECT_EQ(given, test_home);
+  EXPECT_EQ(outside, "unset");
 }
 
 // A machine with no directory for temporary files is a setup that failed,

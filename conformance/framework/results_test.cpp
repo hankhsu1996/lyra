@@ -190,5 +190,28 @@ TEST(Results, KeepOnlyTheEnvironmentNamedAsRead) {
   EXPECT_EQ(read->value, "kept");
 }
 
+// What is written down of the environment is what a child of the run read, so
+// under a test runner the home written is the test's own.
+TEST(Results, KeepTheEnvironmentAChildRunsIn) {
+  const char* scratch = std::getenv("TEST_TMPDIR");
+  ASSERT_NE(scratch, nullptr) << "a test runner names a scratch directory";
+  const char* stated = std::getenv("HOME");
+  const std::string kept = stated == nullptr ? "" : stated;
+  unsetenv("HOME");
+  const std::vector<EnvironmentVariable> environment = EnvironmentOf(
+      ToolIdentity{
+          .name = "tool",
+          .programs = {},
+          .options = {},
+          .environment_read = {"HOME"}});
+  if (stated != nullptr) {
+    setenv("HOME", kept.c_str(), 1);
+  }
+  const auto home =
+      std::ranges::find(environment, "HOME", &EnvironmentVariable::name);
+  ASSERT_NE(home, environment.end());
+  EXPECT_EQ(home->value, scratch);
+}
+
 }  // namespace
 }  // namespace conformance::framework

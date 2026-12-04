@@ -19,6 +19,7 @@
 #include <mutex>
 #include <optional>
 #include <poll.h>
+#include <ranges>
 #include <span>
 #include <spawn.h>
 #include <string>
@@ -244,6 +245,30 @@ void PreventCoreFiles() {
   });
 }
 
+// The environment every child starts in, one `NAME=value` entry each.
+auto ChildEnvironment() -> std::vector<std::string> {
+  const char* scratch = std::getenv("TEST_TMPDIR");
+  const std::optional<std::string> test_home =
+      scratch == nullptr || *scratch == '\0'
+          ? std::nullopt
+          : std::optional<std::string>(scratch);
+  std::vector<std::string> environment;
+  const auto inherited_entries =
+      std::ranges::subrange(environ, std::unreachable_sentinel) |
+      std::views::take_while(
+          [](const char* entry) { return entry != nullptr; });
+  for (const char* entry : inherited_entries) {
+    const std::string_view inherited(entry);
+    if (!test_home || !inherited.starts_with("HOME=")) {
+      environment.emplace_back(inherited);
+    }
+  }
+  if (test_home) {
+    environment.push_back("HOME=" + *test_home);
+  }
+  return environment;
+}
+
 auto RunChild(
     const std::filesystem::path& exe, std::span<const std::string> args,
     std::optional<std::chrono::seconds> timeout,
@@ -289,6 +314,13 @@ auto RunChild(
     argv.push_back(arg.data());
   }
   argv.push_back(nullptr);
+  std::vector<std::string> environment = ChildEnvironment();
+  std::vector<char*> envp;
+  envp.reserve(environment.size() + 1);
+  for (auto& entry : environment) {
+    envp.push_back(entry.data());
+  }
+  envp.push_back(nullptr);
 
   // The child leads a process group of its own, so that ending it ends what it
   // started too: a descendant left running holds the pipes open, and the wait
@@ -300,7 +332,7 @@ auto RunChild(
 
   pid_t pid = 0;
   int spawn_result = posix_spawn(
-      &pid, exe_str.c_str(), &actions, &attributes, argv.data(), environ);
+      &pid, exe_str.c_str(), &actions, &attributes, argv.data(), envp.data());
   posix_spawnattr_destroy(&attributes);
   posix_spawn_file_actions_destroy(&actions);
 
@@ -434,6 +466,17 @@ auto RunChild(
 }
 
 }  // namespace
+
+auto ChildEnvironmentValue(std::string_view name)
+    -> std::optional<std::string> {
+  const std::string prefix = std::format("{}=", name);
+  for (const std::string& entry : ChildEnvironment()) {
+    if (entry.starts_with(prefix)) {
+      return entry.substr(prefix.size());
+    }
+  }
+  return std::nullopt;
+}
 
 auto RunChildProcess(
     const std::filesystem::path& exe, std::span<const std::string> args,

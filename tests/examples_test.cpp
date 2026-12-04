@@ -9,7 +9,6 @@
 
 #include <cstddef>
 #include <filesystem>
-#include <format>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <string>
@@ -21,7 +20,6 @@
 namespace {
 
 using conformance::framework::ExitedWithCode;
-using conformance::framework::MakeScratchDir;
 using lyra::test::ResolveLyra;
 using lyra::test::ResolveShippedExamples;
 using lyra::test::RunLyraFrom;
@@ -31,10 +29,6 @@ TEST(ShippedExamples, EachRunsFromItsOwnDirectoryWithNothingNamed) {
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
   const auto examples = ResolveShippedExamples();
   ASSERT_TRUE(std::filesystem::is_directory(examples)) << examples.string();
-  auto tmp_or = MakeScratchDir();
-  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
-  const std::string command =
-      std::format("run --cache-dir '{}'", (*tmp_or / "cache").string());
 
   // Every directory is an example, so one added is run without being named
   // anywhere.
@@ -42,7 +36,7 @@ TEST(ShippedExamples, EachRunsFromItsOwnDirectoryWithNothingNamed) {
   for (const auto& entry : std::filesystem::directory_iterator(examples)) {
     if (!entry.is_directory()) continue;
     const std::string name = entry.path().filename().string();
-    const auto run = RunLyraFrom(lyra, entry.path(), command);
+    const auto run = RunLyraFrom(lyra, entry.path(), "run");
     EXPECT_THAT(run, ExitedWithCode(0))
         << name << ": " << run.stdout_text << run.stderr_text;
     ++ran;

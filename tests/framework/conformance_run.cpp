@@ -1,7 +1,6 @@
 #include "conformance_run.hpp"
 
 #include <chrono>
-#include <cstdlib>
 #include <expected>
 #include <filesystem>
 #include <format>
@@ -72,14 +71,6 @@ auto BuildOptions(const ConformancePath& path) -> std::vector<std::string> {
   // after every rewrite: what holds only across a whole body is checked only
   // where a run asks, and a defect is reported against whichever step made it.
   options.emplace_back("--mir-verify-each");
-  if (const char* scratch = std::getenv("TEST_TMPDIR");
-      scratch != nullptr && *scratch != '\0') {
-    // Keeping what a run builds beside the shard's other scratch lets one
-    // prepared header serve every case the shard runs, without reaching into
-    // a store shared with whatever else is running on the machine.
-    options.emplace_back("--cache-dir");
-    options.push_back(std::string(scratch) + "/lyra-cache");
-  }
   return options;
 }
 
