@@ -16,12 +16,14 @@
 #include <format>
 #include <fstream>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <poll.h>
 #include <span>
 #include <spawn.h>
 #include <string>
 #include <string_view>
+#include <sys/resource.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <system_error>
@@ -222,12 +224,33 @@ auto AskToEnd(
   return true;
 }
 
+// Asks that no process this one starts leave a core file. A child ended by a
+// fault is not over until its core is written, and a host that hands the core
+// to a collector -- `systemd-coredump` reads, compresses and stores it -- holds
+// the child's end for as long as that takes on a busy machine, so how soon a
+// crashing child ends would say as much about the host as about the child.
+// LLVM's `not --crash` asks the same before it starts a child it expects to
+// crash, and the limit is LLVM's: Linux hands a core to a collector whatever
+// the limit, unless the limit is one byte, which no core fits
+// (`sys::Process::PreventCoreFiles`).
+void PreventCoreFiles() {
+  static std::once_flag prevented;
+  std::call_once(prevented, [] {
+    rlimit limit{};
+    if (getrlimit(RLIMIT_CORE, &limit) == 0) {
+      limit.rlim_cur = std::min<rlim_t>(1, limit.rlim_max);
+      setrlimit(RLIMIT_CORE, &limit);
+    }
+  });
+}
+
 auto RunChild(
     const std::filesystem::path& exe, std::span<const std::string> args,
     std::optional<std::chrono::seconds> timeout,
     std::optional<std::string_view> cue,
     const std::optional<std::filesystem::path>& working_directory,
     const EndRequest& request) -> ProcessOutcome {
+  PreventCoreFiles();
   // Every end is closed on exec, so a child started at the same moment from
   // another thread inherits none of them: a write end it held would keep this
   // reader waiting for its end of file until that other child exited. The
@@ -430,7 +453,9 @@ auto RunChildProcessUntilItWrites(
 
 auto RunShellScript(
     std::string_view script, std::span<const std::string> positional,
-    std::optional<std::chrono::seconds> timeout) -> ProcessOutcome {
+    std::optional<std::chrono::seconds> timeout,
+    const std::optional<std::filesystem::path>& working_directory)
+    -> ProcessOutcome {
   const std::optional<std::filesystem::path> sh = FindOnPath("sh");
   if (!sh) {
     return {
@@ -440,16 +465,19 @@ auto RunShellScript(
   }
   std::vector<std::string> shell_args = {"-c", std::string{script}};
   shell_args.insert(shell_args.end(), positional.begin(), positional.end());
-  return RunChildProcess(*sh, shell_args, timeout);
+  return RunChildProcess(*sh, shell_args, timeout, working_directory);
 }
 
 auto RunUnderAddressLimit(
     const std::filesystem::path& program, std::span<const std::string> args,
-    int kibibytes) -> ProcessOutcome {
+    int kibibytes,
+    const std::optional<std::filesystem::path>& working_directory)
+    -> ProcessOutcome {
   std::vector<std::string> positional = {program.string()};
   positional.insert(positional.end(), args.begin(), args.end());
   return RunShellScript(
-      std::format(R"(ulimit -v {} && exec "$0" "$@")", kibibytes), positional);
+      std::format(R"(ulimit -v {} && exec "$0" "$@")", kibibytes), positional,
+      std::nullopt, working_directory);
 }
 
 auto FindOnPath(std::string_view name) -> std::optional<std::filesystem::path> {

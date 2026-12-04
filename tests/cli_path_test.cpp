@@ -49,6 +49,7 @@ using conformance::framework::ProcessOutcome;
 using conformance::framework::RunChildProcess;
 using conformance::framework::RunChildProcessUntilItWrites;
 using conformance::framework::RunShellScript;
+using conformance::framework::RunUnderAddressLimit;
 using conformance::framework::Signalled;
 using conformance::framework::StoppedOnCue;
 using lyra::test::KeptActions;
@@ -3264,10 +3265,12 @@ TEST(LyraRun, ARunStoppedFromOutsideWritesNothingPastTheTimeItSays) {
   EXPECT_EQ(dumped.back(), stopped_at) << backend << ": " << dump;
 }
 
-// A run that ends without reaching its end -- stopped from outside, or by a
-// fault -- leaves every dump holding each time step it recorded and ending as
-// its format ends a file, so a viewer opens what the run did up to where it
-// was. The step the run never left is not recorded: it was not finished.
+// A run that ends without reaching its end -- stopped from outside, by a
+// fault, or by a refused request for memory -- leaves every dump holding each
+// time step it recorded and ending as its format ends a file, so a viewer opens
+// what the run did up to where it was. The step the run never left is not
+// recorded: it was not finished. Where a dump's writing cannot go on, the run
+// still ends by itself and names that dump.
 //
 // A stop is taken wherever the design was and whichever thread it reaches:
 // computing, waiting on a command it ran, running a final procedure, or
@@ -3288,11 +3291,17 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
       << "module Leaf(input logic [31:0] d);\n"
       << "endmodule\n"
       << "module Test;\n"
+      << "  import \"DPI-C\" function void crash_holding_the_stream_list();\n"
       << "  int count, reached, unread;\n"
-      << "  bit gate;\n"
+      << "  int huge[];\n"
+      << "  bit gate, filling;\n"
       << "  string past_room;\n"
       << "  logic [7:0] memory [2];\n"
       << "  Leaf leaf(.d(count));\n"
+      << "  for (genvar i = 0; i < 256; i++) begin : filler\n"
+      << "    logic [119:0] bits = {60{2'b01}};\n"
+      << "    always @(count) if (filling) bits = ~bits;\n"
+      << "  end\n"
       << "  function automatic int deeper(int n);\n"
       << "    return deeper(n + 1) + 1;\n"
       << "  endfunction\n"
@@ -3300,9 +3309,13 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
       << "    $dumpfile(\"trace.vcd\");\n"
       << "    $dumpvars;\n"
       << "    $dumpports(Test.leaf, \"ports.evcd\");\n"
+      << "    filling = $test$plusargs(\"fill\");\n"
       << "    repeat (6) #1 count = count + 1;\n"
       << "    #1;\n"
       << "    if ($test$plusargs(\"recurse\")) reached = deeper(0);\n"
+      << "    if ($test$plusargs(\"held_lock\")) "
+         "crash_holding_the_stream_list();\n"
+      << "    if ($test$plusargs(\"refused\")) huge = new[64'd1 << 30];\n"
       << "    if ($test$plusargs(\"unread\")) begin\n"
       << "      unread = $fopen(\"unread\", \"r+\");\n"
       << "      repeat (1024) $fwrite(unread, \"" << kSixtyThreeBytes
@@ -3354,12 +3367,40 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
     EXPECT_TRUE(ports.contains("#6\n")) << how << ports;
     EXPECT_TRUE(ports.ends_with("$vcdclose #7 $end\n")) << how << ports;
   };
+  // Foreign code that faults while the C library holds the lock over its list
+  // of streams, which a dump's writer takes to close its file, and has another
+  // thread abort while that crash ends the run.
+  std::ofstream(*tmp_or / "foreign.c")
+      << "#define _GNU_SOURCE\n"
+      << "#include <pthread.h>\n"
+      << "#include <stdio.h>\n"
+      << "#include <stdlib.h>\n"
+      << "#include <sys/types.h>\n"
+      << "#include <unistd.h>\n"
+      << "static ssize_t Fault(void* cookie, const char* bytes, size_t size) "
+         "{\n"
+      << "  *(volatile char*)cookie = bytes[0];\n"
+      << "  return (ssize_t)size;\n"
+      << "}\n"
+      << "static void* AbortLater(void* unused) {\n"
+      << "  sleep(1);\n"
+      << "  abort();\n"
+      << "  return unused;\n"
+      << "}\n"
+      << "void crash_holding_the_stream_list(void) {\n"
+      << "  pthread_t later;\n"
+      << "  pthread_create(&later, NULL, AbortLater, NULL);\n"
+      << "  cookie_io_functions_t functions = {.write = Fault};\n"
+      << "  FILE* stream = fopencookie(NULL, \"w\", functions);\n"
+      << "  fputs(\"x\", stream);\n"
+      << "  fflush(NULL);\n"
+      << "}\n";
   const auto program = *tmp_or / "program";
   const auto built = RunLyraFrom(
       lyra, *tmp_or,
       std::format(
-          "build --backend {} --top Test -o '{}' test.sv", backend,
-          program.string()));
+          "build --backend {} --top Test --dpi-link foreign.c -o '{}' test.sv",
+          backend, program.string()));
   ASSERT_THAT(built, ExitedWithCode(0)) << backend << ": " << built.stderr_text;
 
   // A stop ended the run by itself, as its signal does, saying where it was,
@@ -3482,6 +3523,41 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
       << backend << ": " << faulted.stderr_text;
   expect_finished(std::format("{}, faulted: ", backend));
 
+  // A crash that left held what a dump's writer needs still ends the run, by
+  // its own signal, naming each dump it could not finish. Another thread
+  // crashing meanwhile waits for that ending rather than ending the run its
+  // own way.
+  // Far longer than this ending takes, so a run still going then waits for
+  // good.
+  constexpr std::chrono::seconds kHung{60};
+  const auto faulted_holding_a_lock = RunChildProcess(
+      program, std::vector<std::string>{"+held_lock"}, kHung, *tmp_or);
+  const auto* signalled = std::get_if<Signalled>(&faulted_holding_a_lock.end);
+  EXPECT_TRUE(signalled != nullptr && signalled->signal == SIGSEGV)
+      << backend << ": " << Describe(faulted_holding_a_lock.end) << "\n"
+      << faulted_holding_a_lock.stderr_text;
+  for (const std::string_view dump : {"trace.vcd", "ports.evcd"}) {
+    EXPECT_TRUE(faulted_holding_a_lock.stderr_text.contains(
+        std::format(
+            "error: the run ended before the dump file '{}' could be "
+            "finished\n",
+            dump)))
+        << backend << ": " << faulted_holding_a_lock.stderr_text;
+  }
+
+  // A refused request for memory is one request; the writers finish. The run's
+  // address space is limited below what the design asks for, so the host
+  // refuses it whatever it lets a process reserve.
+  const auto refused = RunUnderAddressLimit(
+      program, std::vector<std::string>{"+refused"}, 1'048'576, *tmp_or);
+  EXPECT_THAT(refused, ExitedWithCode(1))
+      << backend << ": " << Describe(refused.end) << "\n"
+      << refused.stderr_text;
+  EXPECT_TRUE(
+      refused.stderr_text.contains("error: the simulation ran out of memory"))
+      << backend << ": " << refused.stderr_text;
+  expect_finished(std::format("{}, refused memory: ", backend));
+
   // A dump the run's own options ask for is finished the same way, here in
   // a format that is whole only once its writer has closed it.
   const auto fst = *tmp_or / "trace.fst";
@@ -3497,6 +3573,35 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
       FstValuesAt(fst, 6),
       testing::Contains("00000000000000000000000000000110"))
       << backend << ": " << stopped_fst.stderr_text;
+
+  // A dump whose destination stops taking bytes holds no ending: here a pipe
+  // the test holds open and never reads, given more than a pipe holds.
+  // Opening either end of a pipe waits for the other, so the reading end is
+  // opened on a thread of its own.
+  const auto stalled = *tmp_or / "stalled.vcd";
+  ASSERT_EQ(::mkfifo(stalled.c_str(), 0600), 0) << backend;
+  std::ifstream never_read;
+  std::thread opening(
+      [&never_read, &stalled] { never_read.open(stalled, std::ios::binary); });
+  std::ofstream held_open(stalled, std::ios::binary);
+  opening.join();
+  const auto stopped_stalled = RunChildProcessUntilItWrites(
+      program,
+      std::vector<std::string>{
+          "+fill", "+lyra+dump+force", "+lyra+dump=" + stalled.string()},
+      kCue, *tmp_or);
+  held_open.close();
+  never_read.close();
+  EXPECT_TRUE(EndedBy(stopped_stalled, SIGTERM))
+      << backend << ": " << Describe(stopped_stalled.end) << "\n"
+      << stopped_stalled.stderr_text;
+  EXPECT_TRUE(stopped_stalled.stderr_text.contains(
+      std::format(
+          "error: the run ended before the dump file '{}' could be finished\n",
+          stalled.string())))
+      << backend << ": " << stopped_stalled.stderr_text;
+  EXPECT_TRUE(stopped_stalled.stderr_text.contains("interrupted at time 7"))
+      << backend << ": " << stopped_stalled.stderr_text;
 }
 
 // A dump of a large design takes a while to start -- every object enrolled,

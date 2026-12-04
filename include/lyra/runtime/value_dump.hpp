@@ -191,7 +191,8 @@ class ValueDump {
   void Close(SimTime now);
   // The run is ending without reaching its end, at `at`: the thread writing
   // the file writes every time step recorded and ends the file, and
-  // `AwaitFinished` returns once it has. Every dump is asked before any is
+  // `AwaitFinished` returns once it has, or, where that thread can no longer
+  // finish it, says so and returns anyway. Every dump is asked before any is
   // waited on. Nothing here is beyond what a signal handler may call.
   void BeginFinishing(SimTime at) noexcept;
   void AwaitFinished() const noexcept;

@@ -139,7 +139,13 @@ class OutputOperation {
 // another crash, a stop that has cut the design's output, or the run's own
 // end. A stop not yet taken gives way, its report replaced by the crash's.
 // Answers whether the crash holds the ending, and so delivers what the run
-// finished. Nothing here is beyond what a signal handler may call.
+// finished. A crash on another thread meeting a crash's ending waits on its
+// thread for that ending to end the process, and never returns: ending it its
+// own way would cut off what the first is delivering. A crash on the thread
+// whose ending it meets -- a fault inside that ending, or a report another
+// handler makes once that ending has handed the fault back -- is not let in,
+// and ends the process its own way. Nothing here is beyond what a signal
+// handler may call.
 auto CrashTakesTheEnding() noexcept -> bool;
 
 }  // namespace lyra::runtime

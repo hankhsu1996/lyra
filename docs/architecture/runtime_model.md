@@ -267,7 +267,9 @@ simulation wait rather than grow. The thread is kept because it is the one thing
 the dump to: a crash leaves the simulation wherever it found it, and finishing an encoded file is
 work no signal handler may do, so every unit published is written and the file ended before such a
 run ends. A stop from outside finds no unit half published, since it is taken between two of the
-simulation's output operations, and the file ends at the time it was taken
+simulation's output operations, and the file ends at the time it was taken. On either ending, a file
+whose writer is left waiting for good -- on what the crash held, or on a destination nobody reads --
+is given up, and named, rather than holding the run's end
 ([runtime_distribution.md](runtime_distribution.md)). `$dumpflush` (LRM 21.7.1.6) returns only once
 every unit published before it is in the file, since its purpose is that a program reading the file
 then finds that data there. A file that cannot be opened or written is the failure of whoever asked

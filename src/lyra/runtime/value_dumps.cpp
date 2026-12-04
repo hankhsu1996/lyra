@@ -231,35 +231,47 @@ void ValueDumps::End() {
   }
 }
 
-void DeliverFinishedDumps() noexcept {
+void BeginFinishingDumps() noexcept {
   if (ValueDumps* dumps = FinishingDumps().load(); dumps != nullptr) {
-    dumps->FinishAtEnding(dumps->runtime_->Now());
+    dumps->BeginFinishingAtEnding(dumps->runtime_->Now());
   }
 }
 
-void DeliverFinishedDumps(SimTime at) noexcept {
+void BeginFinishingDumps(SimTime at) noexcept {
   if (ValueDumps* dumps = FinishingDumps().load(); dumps != nullptr) {
-    dumps->FinishAtEnding(at);
+    dumps->BeginFinishingAtEnding(at);
+  }
+}
+
+void AwaitFinishedDumps() noexcept {
+  if (const ValueDumps* dumps = FinishingDumps().load(); dumps != nullptr) {
+    dumps->AwaitFinishedAtEnding();
   }
 }
 
 // The dumps are walked as they stand: each change to what holds them is an
-// output operation, which a stop never finds half made. Every dump is asked to
-// finish before any is waited on, so the files end together however long each
-// writer takes.
-void ValueDumps::FinishAtEnding(SimTime at) noexcept {
-  const auto each = [this](auto act) {
-    if (dump_ != nullptr) {
-      act(*dump_);
+// output operation, which a stop never finds half made, and the ending that
+// asks them is the one that waits on them.
+void ValueDumps::BeginFinishingAtEnding(SimTime at) noexcept {
+  if (dump_ != nullptr) {
+    dump_->BeginFinishing(at);
+  }
+  for (const PortDump& ports : port_dumps_) {
+    if (ports.dump != nullptr) {
+      ports.dump->BeginFinishing(at);
     }
-    for (PortDump& ports : port_dumps_) {
-      if (ports.dump != nullptr) {
-        act(*ports.dump);
-      }
+  }
+}
+
+void ValueDumps::AwaitFinishedAtEnding() const noexcept {
+  if (dump_ != nullptr) {
+    dump_->AwaitFinished();
+  }
+  for (const PortDump& ports : port_dumps_) {
+    if (ports.dump != nullptr) {
+      ports.dump->AwaitFinished();
     }
-  };
-  each([at](ValueDump& dump) { dump.BeginFinishing(at); });
-  each([](const ValueDump& dump) { dump.AwaitFinished(); });
+  }
 }
 
 void ValueDumps::DumpFile(const value::String& name) {

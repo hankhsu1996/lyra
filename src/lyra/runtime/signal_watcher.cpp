@@ -66,6 +66,12 @@ auto DesignThread() noexcept -> std::atomic<pthread_t>& {
   return thread;
 }
 
+// The thread whose crash holds the ending, once one does.
+auto CrashingThread() noexcept -> std::atomic<pthread_t>& {
+  static constinit std::atomic<pthread_t> thread{};
+  return thread;
+}
+
 // The stop another thread passed on to the design's thread, for the run's end
 // to take where the copy it sent never came.
 auto RequestedStop() noexcept -> std::atomic<int>& {
@@ -174,6 +180,24 @@ auto CrashMayTake(Ending found) noexcept -> bool {
   std::unreachable();
 }
 
+// Whether a crash on another thread holds the ending at `found`. The crash that
+// took the ending names its thread before it delivers anything, so a thread
+// that finds the ending taken before the name is written is another thread,
+// and is not the one named. The identities are compared as integers, since
+// `pthread_equal` is not among the calls a handler may make.
+auto AnotherThreadsCrashHoldsTheEnding(Ending found) noexcept -> bool {
+  switch (found) {
+    case Ending::kCrash:
+      return CrashingThread().load() != ::pthread_self();
+    case Ending::kNone:
+    case Ending::kStopRequested:
+    case Ending::kCut:
+    case Ending::kOver:
+      return false;
+  }
+  std::unreachable();
+}
+
 // Ends the process by the signal's own action, on the calling thread, whatever
 // handler stood and whatever held the signal. Where the action does not end it
 // -- the signal was ignored from elsewhere meanwhile -- it exits as a shell
@@ -237,6 +261,10 @@ SignalWatcher::SignalWatcher(Runtime& run) : run_(&run) {
     to_ending_.reset();
     return;
   }
+  // Named as the system lists the process's threads, as a dump's writer is,
+  // here rather than by the thread itself, so the name stands before the run
+  // goes on.
+  ::pthread_setname_np(ending_thread, "lyra ending");
   ending_thread_ = ending_thread;
   for (std::size_t i = 0; i < kStopSignals.size(); ++i) {
     struct sigaction standing{};
@@ -391,8 +419,6 @@ void SignalWatcher::TakeTheCut(int signal) noexcept {
 }
 
 auto SignalWatcher::AwaitTheCut(void* self) -> void* {
-  // Named as the system lists the process's threads, as a dump's writer is.
-  ::pthread_setname_np(::pthread_self(), "lyra ending");
   static_cast<const SignalWatcher*>(self)->to_ending_->Await();
   switch (TheEnding().load(std::memory_order_acquire)) {
     case Ending::kCut:
@@ -407,16 +433,19 @@ auto SignalWatcher::AwaitTheCut(void* self) -> void* {
   std::unreachable();
 }
 
-// The dumps first: a descriptor nobody reads -- standard output piped to a
-// reader that has stopped -- can hold the files' hand-over without end, and the
-// dumps are not left waiting behind it. What foreign code left in a file's C
-// stream follows what the file holds: where both hold bytes, a stop left the
-// file's on the way into foreign code, which wrote the stream's after.
+// The dumps' writers are asked first and waited on last: a descriptor nobody
+// reads -- standard output piped to a reader that has stopped -- can hold the
+// files' hand-over without end, and the writers finish meanwhile, while a dump
+// given up is named after what the design wrote before it. What foreign code
+// left in a file's C stream follows what the file holds: where both hold bytes,
+// a stop left the file's on the way into foreign code, which wrote the
+// stream's after.
 void SignalWatcher::EndAtTheCut() noexcept {
   const Cut& cut = TheCut();
-  DeliverFinishedDumps(cut.time);
+  BeginFinishingDumps(cut.time);
   DeliverFinishedFiles();
   DeliverForeignOutput();
+  AwaitFinishedDumps();
   Write("note: interrupted at time ");
   WriteDecimal(cut.time);
   Write("\n");
@@ -464,11 +493,21 @@ auto OutputOperation::StopWaiting() noexcept -> bool {
   return StopArrivedDuringOperation().load(std::memory_order_relaxed) != 0;
 }
 
+// The waiting crash holds no signal, so a stop from outside still ends the
+// process while the first crash's ending runs.
 auto CrashTakesTheEnding() noexcept -> bool {
   Ending ending = TheEnding().load();
   while (CrashMayTake(ending)) {
     if (TheEnding().compare_exchange_weak(ending, Ending::kCrash)) {
+      CrashingThread().store(::pthread_self());
       return true;
+    }
+  }
+  if (AnotherThreadsCrashHoldsTheEnding(ending)) {
+    sigset_t nothing{};
+    ::sigemptyset(&nothing);
+    while (true) {
+      ::sigsuspend(&nothing);
     }
   }
   return false;

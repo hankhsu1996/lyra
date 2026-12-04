@@ -6,21 +6,17 @@
 
 namespace lyra::runtime {
 
-// The files first: delivering them waits on nothing, where a dump waits on its
-// thread.
+// The dumps' writers are asked first and waited on last, as a stop's ending
+// does: they finish while the files are handed over, which a destination
+// nobody reads can hold without end, and a dump given up is named after what
+// the design wrote before it.
 void DeliverFinishedOutput() noexcept {
   if (!CrashTakesTheEnding()) {
     return;
   }
+  BeginFinishingDumps();
   DeliverFinishedFiles();
-  DeliverFinishedDumps();
-}
-
-void DeliverWhatTheDesignWrote() noexcept {
-  if (!CrashTakesTheEnding()) {
-    return;
-  }
-  DeliverFinishedFiles();
+  AwaitFinishedDumps();
 }
 
 }  // namespace lyra::runtime

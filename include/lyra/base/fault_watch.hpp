@@ -20,7 +20,8 @@ void NothingBeforeEnding() noexcept;
 // A fault ends the process where it stands: a stack that ran out, a read of
 // an address that is not mapped, an instruction the machine refuses, a
 // division by zero, an abort. Once the handler is installed, every such fault
-// runs `before_ending` and then ends the process as the fault would have.
+// runs `before_ending` and, where that returns, ends the process as the fault
+// would have.
 //
 // A thread that overflows its stack faults at an address just past the
 // stack's end, and the fault says nothing of why; such a fault on a registered

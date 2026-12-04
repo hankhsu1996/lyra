@@ -2,10 +2,11 @@
 
 #include <array>
 #include <cerrno>
+#include <chrono>
 #include <expected>
 #include <fcntl.h>
+#include <poll.h>
 #include <span>
-#include <sys/types.h>
 #include <system_error>
 #include <unistd.h>
 #include <utility>
@@ -60,13 +61,14 @@ void Wakeup::Await() const noexcept {
   }
 }
 
-void Wakeup::AwaitClosedForGood() const noexcept {
-  char byte = 0;
-  while (true) {
-    const ssize_t got = ::read(read_end_, &byte, 1);
-    if (got > 0 || (got < 0 && errno == EINTR)) continue;
-    return;
+auto Wakeup::ClosedForGoodWithin(std::chrono::milliseconds wait) const noexcept
+    -> bool {
+  pollfd watched{.fd = read_end_, .events = POLLIN, .revents = 0};
+  if (::poll(&watched, 1, static_cast<int>(wait.count())) <= 0) {
+    return false;
   }
+  char byte = 0;
+  return ::read(read_end_, &byte, 1) == 0;
 }
 
 }  // namespace lyra::runtime
