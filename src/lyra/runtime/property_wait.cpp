@@ -24,19 +24,20 @@ PropertyEvaluation::PropertyEvaluation(
     std::span<const std::uint64_t> start, const AssertionControl* control)
     : effects_(&effects),
       memberships_(clock.size() + disable_reads.size()),
+      clock_watched_(clock.size()),
       start_(start.begin(), start.end()),
       control_(control) {
   for (const Trigger* trigger : clock) {
     Watch(*trigger);
   }
-  clock_watched_ = watched_;
   for (const Trigger* trigger : disable_reads) {
     Watch(*trigger);
   }
   // What a tick is measured from is what each clock expression is worth where
-  // the evaluation begins (LRM 9.4.2).
-  for (std::size_t watched = 0; watched < clock_watched_; ++watched) {
-    memberships_[watched].observation.Arm();
+  // the evaluation begins (LRM 9.4.2), and so is a change of a part the
+  // disable condition reads whose value its leaf compares (LRM 16.12).
+  for (const WaitMembership& membership : memberships_) {
+    membership.observation.Arm();
   }
   stepping_.Bind([this] { Step(); });
   testing_.Bind([this] { Test(); });

@@ -819,8 +819,10 @@ auto lyra_rt_trigger_make(
 // condition, answering whether it holds by LRM 12.4 truth (LRM 9.4.2.3), and
 // stands only beside a watched one. Each is handed over as a closure of no
 // known type, which the observation takes. Watching nothing is what an
-// implicit sensitivity carries (LRM 9.2.2.2.1). Like a trigger these are
-// transient, and the waits built from them hold them for as long as they last.
+// implicit sensitivity carries (LRM 9.2.2.2.1), except on a part no write can
+// say has changed, whose value its leaf watches as a read of the tool's own.
+// Like a trigger these are transient, and the waits built from them hold them
+// for as long as they last.
 //
 // Building one evaluates nothing. The wait holding it arms it with what the
 // expression is worth where the wait begins, and the waiting process asks it
@@ -831,6 +833,7 @@ auto lyra_rt_observation_on_reaching(void* out) -> void*;
 auto lyra_rt_observation_of_watch(void* watch, void* out) -> void*;
 auto lyra_rt_observation_of_watch_qualified(
     void* watch, void* condition, void* out) -> void*;
+auto lyra_rt_observation_of_part(void* watch, void* out) -> void*;
 auto lyra_rt_observation_fires(const void* observation) -> std::int64_t;
 
 // The waits on the places an evaluation the process made reached, one read
@@ -888,9 +891,10 @@ auto lyra_rt_park_at(void* runtime, void* wait) -> bool;
 // What an evaluation states the places it reached in: the report a waited
 // evaluation hands on, one an implicit list is collected into, and one a
 // constant function call hands on, which nothing is stated into; a place
-// read and the bits of it read; an object a property is read on; a place an
-// implicit list excludes; each place with the part of it meant, as a leaf
-// names one; settling it as a procedure's implicit list once all is
+// read and the bits of it read, and the same with the observation of a part
+// whose value an implicit list compares; an object a property is read on; a
+// place an implicit list excludes; each place with the part of it meant, as a
+// leaf names one; settling it as a procedure's implicit list once all is
 // reported; the bracket a function collecting into the list takes, which
 // answers one or zero for whether it goes on; one or zero for whether a
 // function handed it runs, and for whether it runs the body a constant
@@ -904,6 +908,9 @@ auto lyra_rt_read_report_for_constant_evaluation(void* out) -> void*;
 void lyra_rt_read_report_add(
     void* report, void* place, void* steps, std::uint64_t steps_count,
     std::int64_t first, std::int64_t count) noexcept;
+void lyra_rt_read_report_add_compared(
+    void* report, void* place, void* steps, std::uint64_t steps_count,
+    std::int64_t first, std::int64_t count, const void* part) noexcept;
 void lyra_rt_read_report_add_object(void* report, void* object);
 void lyra_rt_read_report_exclude(
     void* report, void* place, void* steps, std::uint64_t steps_count,

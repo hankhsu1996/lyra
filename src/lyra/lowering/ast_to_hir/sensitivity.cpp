@@ -295,9 +295,11 @@ class NameCollector : public slang::ast::ASTVisitor<
   // The longest static prefix of `path` (LRM 11.5.3) as the source wrote it:
   // the outermost select whose own selector and every selector inside it are
   // constant expressions, and the name itself where there is none. A select
-  // is static where its value has a fixed range and its selector evaluates as
-  // a constant expression around the node, which a select past its value's
-  // end still does. None where the path starts at something no name declares.
+  // is static where its selector evaluates as a constant expression around the
+  // node, whatever the kind of the value it selects from -- an element of a
+  // queue, a dynamic or an associative array, a character of a string -- and
+  // a select past its value's end still does. None where the path starts at
+  // something no name declares.
   static auto PrefixAsWritten(
       const slang::ast::ValuePath& path, slang::ast::EvalContext& eval_context)
       -> const slang::ast::Expression* {
@@ -310,13 +312,16 @@ class NameCollector : public slang::ast::ASTVisitor<
         prefix = &select;
       }
     };
+    const auto constant = [&](const slang::ast::Expression& selector) {
+      return !selector.eval(eval_context).bad();
+    };
     for (const slang::ast::Expression& elem : path) {
       if (const auto* select =
               elem.as_if<slang::ast::ElementSelectExpression>()) {
-        note(elem, select->isConstantSelect(eval_context));
+        note(elem, constant(select->selector()));
       } else if (
           const auto* range = elem.as_if<slang::ast::RangeSelectExpression>()) {
-        note(elem, range->isConstantSelect(eval_context));
+        note(elem, constant(range->left()) && constant(range->right()));
       } else if (
           const auto* access =
               elem.as_if<slang::ast::MemberAccessExpression>()) {
@@ -638,8 +643,8 @@ auto PartAddressingOf(const slang::ast::Type& type) -> PartAddressing {
   if (canonical.isIntegral()) {
     return PartAddressing::kBits;
   }
-  if (canonical.kind == slang::ast::SymbolKind::FixedSizeUnpackedArrayType ||
-      canonical.isUnpackedStruct()) {
+  if (canonical.isUnpackedArray() || canonical.isUnpackedStruct() ||
+      canonical.isString()) {
     return PartAddressing::kSelects;
   }
   return PartAddressing::kWholeOnly;

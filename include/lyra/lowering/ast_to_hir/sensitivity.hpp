@@ -31,11 +31,11 @@ namespace lyra::lowering::ast_to_hir {
 // How a part of a value of some type can be stated to a wait or taken out of
 // one: as bits of an integral value, an enumeration's among them (LRM 6.19), in
 // the numbering every layer shares; as the select the source wrote, where the
-// value is an unpacked array of fixed size or an unpacked structure, whose
-// elements and members lie one after another; or not at all, the value being
-// read and written whole -- a real, which has no parts; an unpacked union,
-// whose members are one storage (LRM 7.3); and a string and a container sized
-// while the program runs, no select of which the front end counts as static.
+// value is an unpacked array of any kind, an unpacked structure or a string,
+// each of whose elements, members and characters a constant select names (LRM
+// 11.5.3); or not at all, the value being read and written whole -- a real,
+// which has no parts, and an unpacked union, whose members are one storage
+// (LRM 7.3).
 enum class PartAddressing : std::uint8_t { kBits, kSelects, kWholeOnly };
 
 [[nodiscard]] auto PartAddressingOf(const slang::ast::Type& type)

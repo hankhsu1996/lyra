@@ -32,13 +32,23 @@ struct HeldEvent {
   mir::LocalId handle;
 };
 
+// A change in the value of the part a leaf watches as the event (LRM 9.4.2),
+// for a wait sensitive to what it reads. Being reached says so wherever a
+// write reaching the part says whether the part changed, and `reaching` holds
+// the observation saying that; elsewhere the leaf watches the part's value
+// itself.
+struct ChangeOfItsPart {
+  mir::LocalId reaching;
+};
+
 // One leaf of a wait: the storage watched, or the object an event names, and
-// what decides whether reaching it is an event for the wait. The leaves
-// watching for one event name one observation between them, since what is
-// being watched for is one thing.
+// what decides whether reaching it is an event for the wait -- the observation
+// of the entry it belongs to, or a change of its part. The leaves watching for
+// one event name one observation between them, since what is being watched
+// for is one thing.
 struct ObservedLeaf {
   std::variant<hir::SensitivityEntry, HeldEvent> watched;
-  mir::LocalId observation;
+  std::variant<mir::LocalId, ChangeOfItsPart> observation;
 };
 
 // Each wait builder below is templated over the lowering the wait is built in
@@ -109,8 +119,10 @@ auto ReportCells(
 
 // States into the report `report` holds a pointer to what an implicit list
 // takes of `reads` (LRM 9.2.2.2.1), appending to the block `frame` is writing:
-// each cell and the bits read of it, each cell and the bits written of it, and
-// each call, made so it states its own into the same report without running.
+// each cell and the bits read of it, with the watch of the part's value where
+// no write says whether the part changed, each cell and the bits written of
+// it, and each call, made so it states its own into the same report without
+// running.
 template <typename Lowerer>
 auto ReportReads(
     Lowerer& lowerer, const WalkFrame& frame, const hir::Reads& reads,
@@ -206,8 +218,9 @@ auto BuildWaitOnStmt(
     -> diag::Result<mir::Stmt>;
 
 // The leaves of a wait sensitive to the variables `sensitivity` names, where a
-// change to any of them is the event: being reached is the whole condition, so
-// they share one observation saying so, declared in `block`.
+// change to any of them is the event: each is decided by a change of its part,
+// and those that being reached decides share one observation saying so,
+// declared in `block`.
 [[nodiscard]] auto BuildValueChangeLeaves(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
     mir::Builder block, std::span<const hir::SensitivityEntry> sensitivity)
@@ -230,9 +243,8 @@ auto BuildValueChangeTrigger(
 
 // The wait of an `@*`, and of anything else that waits as an event control
 // does, on the variables `sensitivity_list` names, where a change to any of
-// them once its process waits there is the event (LRM 9.4.2, 9.4.2.2). Being
-// reached is the whole condition, so its leaves share the one observation that
-// says so. The stop is for `stop_block`.
+// them once its process waits there is the event (LRM 9.4.2, 9.4.2.2). The
+// stop is for `stop_block`.
 template <typename Lowerer>
 auto BuildValueChangeWaitStmt(
     mir::Builder stop_block, const WalkFrame& frame, Lowerer& lowerer,

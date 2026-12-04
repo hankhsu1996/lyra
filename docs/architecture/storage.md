@@ -191,8 +191,8 @@ actual; an unpacked array element is both. Every rule below follows from taking 
     of the place written, stated by the compiler; storage holds no link to what contains it and
     discovers no observer. An event control waits on an expression and observes an event only where
     its result changes (LRM 9.4.2), and that filter and the result it compares against belong to the
-    wait; an implicit sensitivity has no result to compare and is woken by a change to a part it
-    reads (LRM 9.2.2.2.1), which is why a write says which part it reached
+    wait; an implicit sensitivity waits on no expression and is woken by a change to a part it reads
+    (LRM 9.2.2.2.1), which is why a write says which part it reached
     ([`scheduling.md`](scheduling.md)). _Consequence: giving a component storage identity obliges
     nothing to give it a subscriber._
 
@@ -221,10 +221,11 @@ actual; an unpacked array element is both. Every rule below follows from taking 
     observers it may affect, never that a value is another, so an observer that answers for a change
     of value compares what it reads itself: an event control its expression (LRM 9.4.2), a wait on a
     size or on which object a class variable names what it last read, a foreign value-change
-    callback what it last read (LRM 38.36.1). How the telling reaches each wait is
-    [`scheduling.md`](scheduling.md)'s. _Serves LRM 4.3, which an implicit sensitivity with no value
-    of its own to compare depends on exactly (LRM 9.2.2.2.1), and the bound that a write costs the
-    part it reaches, not the variable._
+    callback what it last read (LRM 38.36.1), and an implicit sensitivity the value of a part a
+    write could say only may have changed. How the telling reaches each wait is
+    [`scheduling.md`](scheduling.md)'s. _Serves LRM 4.3, which an implicit sensitivity depends on
+    exactly wherever a write says whether its part changed (LRM 9.2.2.2.1), and the bound that a
+    write costs the part it reaches, not the variable._
 
 14. **Which storage a process may wait on is decided by its declaration, and lending it changes
     nothing.** Every variable of a body that can wait, and every variable of static lifetime -- a

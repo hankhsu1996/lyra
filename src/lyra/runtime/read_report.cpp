@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <span>
@@ -87,6 +88,12 @@ void ReadReport::Add(
   reached_.emplace_back(place, Observation::OnReaching(), steps, first, count);
 }
 
+void ReadReport::AddCompared(
+    WatchedPlace place, std::span<const std::int64_t> steps, std::int64_t first,
+    std::int64_t count, Observation part) {
+  reached_.emplace_back(place, std::move(part), steps, first, count);
+}
+
 void ReadReport::AddObject(GcObject* object) {
   std::shared_ptr<GcObject> owned = object->weak_from_this().lock();
   if (owned == nullptr) return;
@@ -127,6 +134,10 @@ void ReadReport::SettleAsImplicitList() {
     std::vector<Interval> intervals;
   };
   std::vector<Watched> watched;
+  // A read whose part's value its leaf compares is listed as it was read: what
+  // a write tells of it says only that it may have changed, so it is no part a
+  // merged leaf could stand for.
+  std::vector<Trigger> compared;
   for (const Trigger& read : reached_) {
     const PartPath& read_path = read.part.path;
     const std::optional<PositionRun>& read_run = read.part.run;
@@ -188,6 +199,10 @@ void ReadReport::SettleAsImplicitList() {
       intervals = std::move(kept);
     }
     if (taken_whole) continue;
+    if (!read.observation.DecidesNothing()) {
+      compared.push_back(read);
+      continue;
+    }
     auto at = std::ranges::find_if(watched, [&](const Watched& listed) {
       return listed.place == read.observable &&
              listed.through == read.through && listed.path == read_path;
@@ -239,6 +254,9 @@ void ReadReport::SettleAsImplicitList() {
                      .count = static_cast<std::int64_t>(hi - lo)});
     }
   }
+  left.insert(
+      left.end(), std::make_move_iterator(compared.begin()),
+      std::make_move_iterator(compared.end()));
   reached_ = std::move(left);
   excluded_.clear();
 }

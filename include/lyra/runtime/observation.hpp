@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 
@@ -37,12 +38,19 @@ namespace lyra::runtime {
 // compiled with it; nothing here knows the type.
 class ArmedObservation {
  public:
+  // Whose read the watch is: the design's, an expression its source wrote, or
+  // the tool's own, of a part an implicit sensitivity reads, which says
+  // nothing a read by the design would -- an entry an associative array no
+  // longer holds is no event of the design's to report (LRM 7.8.6).
+  enum class Reader : std::uint8_t { kTheDesign, kTheTool };
+
   // Built unarmed: it has nothing to compare against until the expression is
   // first evaluated. The qualifier answers whether it holds, its value already
   // reduced to LRM 12.4 truth where the expression is compiled.
   ArmedObservation(
       OwnedClosure<support::WatchSignature> watch,
-      std::optional<OwnedClosure<support::ConditionSignature>> condition);
+      std::optional<OwnedClosure<support::ConditionSignature>> condition,
+      Reader reader);
 
   ArmedObservation(const ArmedObservation&) = delete;
   auto operator=(const ArmedObservation&) -> ArmedObservation& = delete;
@@ -56,7 +64,7 @@ class ArmedObservation {
   void Arm() {
     // Told it is arming, the watch only takes its baseline, so what it
     // answers then is no event.
-    watch_(true);
+    Watch(true);
     armed_ = true;
   }
 
@@ -80,12 +88,17 @@ class ArmedObservation {
       Arm();
       return false;
     }
-    return watch_(false) && (!condition_.has_value() || (*condition_)());
+    return Watch(false) && (!condition_.has_value() || (*condition_)());
   }
 
  private:
+  // Runs the watch, arming it or asking it as `arming` says, as its reader
+  // reads.
+  auto Watch(bool arming) -> bool;
+
   OwnedClosure<support::WatchSignature> watch_;
   std::optional<OwnedClosure<support::ConditionSignature>> condition_;
+  Reader reader_;
   bool armed_ = false;
 };
 
@@ -100,7 +113,10 @@ class ArmedObservation {
 // sensitive to the variables read rather than to the value of an expression
 // (LRM 9.2.2.2.1), so the observation decides nothing: being reached does, or
 // for a per-interval observer the net change an interval left of those
-// variables.
+// variables, a write telling whether what it reached changed. Where it cannot
+// -- a part inside a value whose type states no parts, or one reached through
+// a reference -- the implicit sensitivity watches the part's value as an event
+// control watches an expression's.
 //
 // Every member no expression shapes is defined in the library: a unit stating
 // a wait constructs, copies and destroys these, and a definition written here
@@ -124,6 +140,12 @@ class Observation {
   [[nodiscard]] static auto OfWatchQualified(
       OwnedClosure<support::WatchSignature> watch,
       OwnedClosure<support::ConditionSignature> condition) -> Observation;
+
+  // The watch of a part an implicit sensitivity reads, where no write can say
+  // whether the part's value changed: the leaf compares it itself, since the
+  // event is a change in that value (LRM 9.4.2), reading it as the tool does.
+  [[nodiscard]] static auto OfPart(OwnedClosure<support::WatchSignature> watch)
+      -> Observation;
 
   // Arms what this holds, where the wait begins. Being reached holds nothing to
   // arm.

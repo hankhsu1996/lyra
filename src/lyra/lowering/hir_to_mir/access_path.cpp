@@ -1807,7 +1807,39 @@ auto WatchedStepOf(
   return selected->number;
 }
 
-auto WatchedPartOf(
+namespace {
+
+// Whether each of `steps`, taken from a value of type `within`, selects a part
+// that type states, so a write along them is told as the part it reaches.
+auto PartsStatedAlong(
+    const mir::CompilationUnit& unit, mir::TypeId within,
+    std::span<const DescentStep> steps) -> bool {
+  for (const DescentStep& step : steps) {
+    const bool fixed_array =
+        unit.types.Get(within).As<mir::UnpackedArrayType>() != nullptr;
+    const bool stated = std::visit(
+        Overloaded{
+            [&](const StepToElement&) { return fixed_array; },
+            [&](const StepToWindow&) { return fixed_array; },
+            [](const StepToComponent&) { return true; },
+            [](const StepToBits&) { return true; },
+            [](const StepToCharacter&) { return false; },
+            [](const StepToUnionMember&) { return false; },
+            [](const StepToTaggedMember&) { return false; },
+            [](const StepToAssocElement&) { return false; },
+            [](const StepToQueueWindow&) { return false; }},
+        step.to);
+    if (!stated) {
+      return false;
+    }
+    within = step.part_type;
+  }
+  return true;
+}
+
+// The part `path` names as a wait watches it, before saying whether a write
+// tells its change.
+auto WatchedStepsOf(
     const mir::CompilationUnit& unit, mir::Builder block,
     const AccessPath& path) -> WatchedPart {
   WatchedPart named;
@@ -1857,6 +1889,19 @@ auto WatchedPartOf(
   const mir::TypeId part = PathValueType(unit, block.Body(), path);
   named.run = PositionRun{
       .first = first, .count = unit.types.Get(part).Integral().bit_width};
+  return named;
+}
+
+}  // namespace
+
+auto WatchedPartOf(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    const AccessPath& path) -> WatchedPart {
+  WatchedPart named = WatchedStepsOf(unit, block, path);
+  named.change_told = !named.inexact &&
+                      PartsStatedAlong(
+                          unit, OwnerValueType(unit, block.Body(), path.owner),
+                          path.descent.Steps());
   return named;
 }
 

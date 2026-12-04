@@ -122,23 +122,26 @@ naming what the variable already names is no event (LRM 9.4.2); a wait on a prop
 is another wait, on the object.
 
 An implicit sensitivity -- an `always_comb` or `always_latch` body, an `@*`, a `wait (cond)`, a
-continuous assignment, the evaluation of a procedural continuous assignment -- has no value to
-compare: being reached by a change of what it reads runs it (LRM 9.2.2.2.1, 9.4.2.2, 9.4.3, 10.3).
-`wait (cond)` is a loop that retests the condition around such a wait, which is what makes a
-compound condition correct where a one-shot control on the same reads would not be. An empty list is
-legal and never wakes: a process whose list is empty runs once and waits for ever.
+continuous assignment, the evaluation of a procedural continuous assignment -- waits on no
+expression. A change in the value of a part it reads runs it (LRM 9.2.2.2.1, 9.4.2, 9.4.2.2, 9.4.3,
+10.3), so being reached by a write that says its part changed decides, and a part no write can say
+that of is compared by the wait itself (below). `wait (cond)` is a loop that retests the condition
+around such a wait, which is what makes a compound condition correct where a one-shot control on the
+same reads would not be, and it reruns nothing a candidacy that changed nothing could show. An empty
+list is legal and never wakes: a process whose list is empty runs once and waits for ever.
 
 ### What an implicit list holds
 
 The list is what the text reads, each read as the longest static prefix of what it selects (LRM
-11.5.3, 9.2.2.2.1), less what the node itself brings into being -- an automatic it declares, a
-formal, an array method's iterator, a pattern's binding -- none of which holds anything from outside
-it (LRM 6.21). A static a wait's expression or an `@*` statement declares exists from time zero and
-stays; an `always_comb` or `always_latch` leaves out every variable its block or a function it calls
-declares, statics included, whichever text reads one (LRM 9.2.2.2.1): the block and each function it
-calls state the statics they declare beside what they read, and the list takes the one out of the
-other once all is stated. A wait calling the same function watches that function's statics as it
-watches any state, since what it waits on is the function's value (LRM 9.4.3). Read from the text:
+11.5.3, 9.2.2.2.1), a select by a constant being static whatever kind of array or string it selects
+from, less what the node itself brings into being -- an automatic it declares, a formal, an array
+method's iterator, a pattern's binding -- none of which holds anything from outside it (LRM 6.21). A
+static a wait's expression or an `@*` statement declares exists from time zero and stays; an
+`always_comb` or `always_latch` leaves out every variable its block or a function it calls declares,
+statics included, whichever text reads one (LRM 9.2.2.2.1): the block and each function it calls
+state the statics they declare beside what they read, and the list takes the one out of the other
+once all is stated. A wait calling the same function watches that function's statics as it watches
+any state, since what it waits on is the function's value (LRM 9.4.3). Read from the text:
 
 - **No path is ruled out by a value.** A branch a parameter or a generate index never takes is read
   all the same, since the clause lists what is read within the block. The requirement is that one
@@ -273,8 +276,17 @@ ahead of it, so every wait is told in the order it was enrolled.
 
 What the write compares, and where it can say only that a part may have changed, is
 [`storage.md`](storage.md) invariant 13; a write of bits of a packed value tells each wait which of
-its bits moved. An observer that answers for a value compares for itself, while an implicit
-sensitivity takes the telling as it comes, an extra run costing time and no value.
+its bits moved. An observer that answers for a value compares for itself, and so does an implicit
+sensitivity on a part whose change no write can tell: one inside a value whose type states no parts
+-- an element of a queue, a dynamic or an associative array, a character of a string, a member of a
+union -- and whatever a `ref` formal names, whose actual may lie in one (LRM 13.5.2). The leaf
+watches such a part as an event control watches an expression, reading its select afresh at each
+candidacy as a read of the tool's own, which reports nothing a read by the design would -- an entry
+an associative array does not hold raises no warning (LRM 7.8.6) -- so the process runs where the
+part's value changed and nowhere else (LRM 9.4.2, 11.5.3). An `always_comb` or `always_latch` keeps
+its list for as long as it runs, so it watches that way only a part of a cell of the design; a part
+of a variable a body declares, which ends with an activation the list outlasts, wakes it by being
+reached.
 
 So what a change is measured from has one holder per kind of observation: an observation of storage
 asks the write, which holds what it replaced; an observation of an expression's value keeps that
@@ -304,7 +316,7 @@ the interval modified to the last, and a member of an unpacked union keeps the u
 reads; an array whose size the run sets is kept whole, at its first modification in the interval. A
 part a path names inexactly -- past the bounded depth, or through a reference into an array whose
 size changes -- is never kept itself; it is accumulated only where a part holding it is kept, and
-told as it lands otherwise, which costs its reader a run and never a value. A class property's
+told as it lands otherwise, its reader comparing the part's value as above. A class property's
 write, and any occurrence that is no write of a variable, are told as they land.
 
 The interval ends as the execution ends, and whenever such a reader begins or stops listening --

@@ -76,6 +76,14 @@ class ReadReport {
       WatchedPlace place, std::span<const std::int64_t> steps,
       std::int64_t first, std::int64_t count);
 
+  // The same for a part of a place an implicit list reads whose value no write
+  // can say has changed -- one inside a value whose type states no parts, or
+  // one reached through a reference -- with `part`, the observation of that
+  // part's value, which its leaf compares at each candidacy (LRM 9.4.2).
+  void AddCompared(
+      WatchedPlace place, std::span<const std::int64_t> steps,
+      std::int64_t first, std::int64_t count, Observation part);
+
   // An object a property is read on, which one event source covers whole (LRM
   // 9.4.2). One nothing owns yet is being constructed by this evaluation,
   // which a later one constructs afresh, so it is not watched.
@@ -102,7 +110,8 @@ class ReadReport {
   // of a part takes those bits out of a read naming bits of it, and leaves a
   // read of the whole part alone, since what is left of a whole is not known
   // here -- a wake more, never one fewer. Excluding part of what was read
-  // leaves that read alone the same way.
+  // leaves that read alone the same way. A part whose value its leaf compares
+  // is listed as it was read, unless what is excluded takes all of it.
   void SettleAsImplicitList();
 
   // Whether a function collecting into an implicit list goes on to state what

@@ -232,32 +232,33 @@ const auto kKeepsTheValue = [](mir::Builder, mir::ExprId value) {
   return value;
 };
 
-// A value change's reading: the expression's value, or the least significant
-// bit of it where an edge was written, with every cell it reads and every place
-// it reaches beyond them stated in the report where the waiting process decides
-// the wait, as it reaches each.
+// A value change's reading: the value of `signal`, or the least significant
+// bit of it where `edge` names one, with every cell of `cells` it reads and
+// every place it reaches beyond them stated in the report where the waiting
+// process decides the wait, as it reaches each.
 template <ExprLowerer Lowerer>
 auto ReadingOfValueChange(
     Lowerer& lowerer, const WalkFrame& frame, const WalkFrame& evaluation,
-    const hir::ValueChange& change) -> diag::Result<EntryReading> {
+    hir::ExprId signal, support::EventEdge edge,
+    std::span<const hir::SensitivityEntry> cells)
+    -> diag::Result<EntryReading> {
   auto& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
   const auto watched_part =
       [&](const WalkFrame& at) -> diag::Result<mir::ExprId> {
-    auto value_or =
-        lowerer.LowerExpr(lowerer.HirExprs().Get(change.signal), at);
+    auto value_or = lowerer.LowerExpr(lowerer.HirExprs().Get(signal), at);
     if (!value_or) return std::unexpected(std::move(value_or.error()));
     mir::Builder at_block = at.Builder();
     return BuildWatchedValue(
-        unit, at_block, change.edge, at_block.Add(*std::move(value_or)));
+        unit, at_block, edge, at_block.Add(*std::move(value_or)));
   };
   diag::Result<mir::ExprId> now = [&]() -> diag::Result<mir::ExprId> {
     const std::optional<mir::LocalId> reported_to = evaluation.ReportingTo();
     if (!reported_to.has_value()) {
       return watched_part(evaluation);
     }
-    auto cells = ReportCells(lowerer, evaluation, *reported_to, change.cells);
-    if (!cells) return std::unexpected(std::move(cells.error()));
+    auto reported = ReportCells(lowerer, evaluation, *reported_to, cells);
+    if (!reported) return std::unexpected(std::move(reported.error()));
     return EvaluatedReporting(
         lowerer.Owner(), evaluation, *reported_to, watched_part);
   }();
@@ -268,13 +269,13 @@ auto ReadingOfValueChange(
   // it (LRM 8.29): one that expires has changed into whatever is read next.
   if (const auto* handle =
           unit.types.Get(type).template As<mir::ManagedRefType>();
-      handle != nullptr && change.edge == support::EventEdge::kAnyChange) {
+      handle != nullptr && edge == support::EventEdge::kAnyChange) {
     const mir::TypeId weak = unit.types.Intern(
         mir::Type{mir::LibraryType{
             .decl = support::LibraryDecl::kWeakReference,
             .args = {handle->pointee}}});
     return EntryReading{
-        .watches = std::span<const hir::SensitivityEntry>{change.cells},
+        .watches = cells,
         .now = *now,
         .kept_first = block.Add(BuildDefaultValueExpr(unit, block, weak)),
         .kept_of =
@@ -303,12 +304,12 @@ auto ReadingOfValueChange(
     };
   }
   return EntryReading{
-      .watches = std::span<const hir::SensitivityEntry>{change.cells},
+      .watches = cells,
       .now = *now,
       .kept_first = block.Add(BuildDefaultValueExpr(unit, block, type)),
       .kept_of = kKeepsTheValue,
       .occurred_between =
-          [unit = &unit, edge = change.edge, type](
+          [unit = &unit, edge, type](
               mir::Builder at, mir::LocalId before, mir::LocalId now) {
             return BuildEventOccurred(*unit, at, edge, before, now, type);
           },
@@ -385,21 +386,25 @@ struct ArmedEntry {
 using OccurrenceReader = std::function<diag::Result<EntryReading>(
     ClosureBuilder& closure, const WalkFrame& evaluation)>;
 
-// Arms an entry whose occurrence `read` reads. Its observation holds the
-// entry's watch and, where the source wrote one, its `iff` qualifier
-// `condition`. The watch keeps what it last read, and is asked either to arm
-// -- to take what it reads now as that -- or whether an occurrence of the
-// entry happened between what it keeps and what it reads now; either way what
-// it read becomes what it keeps. It compares as what it reads does, so the
-// runtime asking it knows no type.
+// The watch of an occurrence `read` reads, as a closure built in `frame`'s
+// block, and what the leaves watching for it watch.
+struct OccurrenceWatch {
+  EntryWatches watches;
+  mir::ExprId closure;
+};
+
+// The watch keeps what it last read, and is asked either to arm -- to take
+// what it reads now as that -- or whether an occurrence happened between what
+// it keeps and what it reads now; either way what it read becomes what it
+// keeps. It compares as what it reads does, so the runtime asking it knows no
+// type.
 //
 // Each evaluation is `evaluated_as`: where the waiting process decides the
 // wait, one that states what it reaches in a report of `frame`'s body.
 template <ExprLowerer Lowerer>
-auto ArmOccurrence(
-    Lowerer& lowerer, WalkFrame frame, const OccurrenceReader& read,
-    std::optional<hir::ExprId> condition, const EvaluationContext& evaluated_as)
-    -> diag::Result<ArmedEntry> {
+auto BuildOccurrenceWatch(
+    Lowerer& lowerer, const WalkFrame& frame, const OccurrenceReader& read,
+    const EvaluationContext& evaluated_as) -> diag::Result<OccurrenceWatch> {
   auto& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
 
@@ -439,9 +444,26 @@ auto ArmOccurrence(
           .expr = body.Add(
               mir::MakeAssignExpr(unit.builtins, kept_place, kept_value))});
 
-  std::vector<mir::ExprId> arguments{BuildKeptClosure(
-      unit, block,
-      closure.Build(body.ReadLocal(occurred, unit.builtins.machine_bool)))};
+  return OccurrenceWatch{
+      .watches = reading->watches,
+      .closure = BuildKeptClosure(
+          unit, block,
+          closure.Build(body.ReadLocal(occurred, unit.builtins.machine_bool)))};
+}
+
+// Arms an entry whose occurrence `read` reads, evaluated as `evaluated_as`
+// says. Its observation holds the entry's watch and, where the source wrote
+// one, its `iff` qualifier `condition`.
+template <ExprLowerer Lowerer>
+auto ArmOccurrence(
+    Lowerer& lowerer, WalkFrame frame, const OccurrenceReader& read,
+    std::optional<hir::ExprId> condition, const EvaluationContext& evaluated_as)
+    -> diag::Result<ArmedEntry> {
+  auto& unit = lowerer.Owner().Unit();
+  mir::Builder block = frame.Builder();
+  auto watch = BuildOccurrenceWatch(lowerer, frame, read, evaluated_as);
+  if (!watch) return std::unexpected(std::move(watch.error()));
+  std::vector<mir::ExprId> arguments{watch->closure};
   support::BuiltinFn observation = support::BuiltinFn::kObservationOfWatch;
   if (condition.has_value()) {
     auto qualifier = BuildConditionClosure(lowerer, frame, block, *condition);
@@ -450,7 +472,7 @@ auto ArmOccurrence(
     observation = support::BuiltinFn::kObservationOfWatchQualified;
   }
   return ArmedEntry{
-      .watches = reading->watches,
+      .watches = watch->watches,
       .observation = DeclareObservation(
           unit, frame, block, observation, std::move(arguments))};
 }
@@ -468,7 +490,8 @@ auto ArmEntry(
             Overloaded{
                 [&](const hir::ValueChange& change) {
                   return ReadingOfValueChange(
-                      lowerer, frame, evaluation, change);
+                      lowerer, frame, evaluation, change.signal, change.edge,
+                      change.cells);
                 },
                 [&](const hir::NamedEventTrigger& trigger) {
                   return ReadingOfNamedEventTrigger(
@@ -813,6 +836,32 @@ template auto BuildEventLeaves(
     -> diag::Result<std::vector<ObservedLeaf>>;
 
 template <ExprLowerer Lowerer>
+auto DeclarePartObservation(
+    Lowerer& lowerer, const WalkFrame& frame, hir::ExprId part)
+    -> diag::Result<mir::LocalId> {
+  auto watch = BuildOccurrenceWatch(
+      lowerer, frame,
+      [&](ClosureBuilder&,
+          const WalkFrame& evaluation) -> diag::Result<EntryReading> {
+        return ReadingOfValueChange(
+            lowerer, frame, evaluation, part, support::EventEdge::kAnyChange,
+            {});
+      },
+      PotentiallyEvaluated{});
+  if (!watch) return std::unexpected(std::move(watch.error()));
+  return DeclareObservation(
+      lowerer.Owner().Unit(), frame, frame.Builder(),
+      support::BuiltinFn::kObservationOfPart, {watch->closure});
+}
+
+template auto DeclarePartObservation(
+    ProcessLowerer&, const WalkFrame&, hir::ExprId)
+    -> diag::Result<mir::LocalId>;
+template auto DeclarePartObservation(
+    const StructuralScopeLowerer&, const WalkFrame&, hir::ExprId)
+    -> diag::Result<mir::LocalId>;
+
+template <ExprLowerer Lowerer>
 auto BuildEventWaitStmt(
     Lowerer& lowerer, WalkFrame frame, mir::Builder block,
     const hir::EventControl& ec) -> diag::Result<mir::Stmt> {
@@ -940,10 +989,9 @@ auto LowerTimedStmt(
                 [&](const hir::EventControl& ec) {
                   return BuildEventWaitStmt(process, inner, block, ec);
                 },
-                // LRM 9.4.2.2 `@*`: the standard makes the wait sensitive to
-                // the variables the controlled statement reads rather than to
-                // the value of an expression, so being reached is the whole of
-                // the condition.
+                // LRM 9.4.2.2 `@*`: the wait is sensitive to the variables the
+                // controlled statement reads rather than to the value of an
+                // expression, a change of any of them being the event.
                 [&](const hir::ImplicitEventControl& ie) {
                   return BuildValueChangeWaitStmt(
                       block, inner, process, ie.sensitivity_list);

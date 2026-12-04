@@ -55,6 +55,16 @@ auto BuildEventLeaves(
     Lowerer& lowerer, const WalkFrame& frame, const hir::EventControl& ec)
     -> diag::Result<std::vector<ObservedLeaf>>;
 
+// The observation of the value of the part the select `part` names, declared
+// in the block `frame` is writing: what a wait sensitive to what it reads
+// watches a part through where no write says whether the part changed, a
+// change in its value being the event (LRM 9.4.2). It reads the part as the
+// tool does, wherever the wait is asked.
+template <ExprLowerer Lowerer>
+auto DeclarePartObservation(
+    Lowerer& lowerer, const WalkFrame& frame, hir::ExprId part)
+    -> diag::Result<mir::LocalId>;
+
 // The wait for the next trigger of the event object `event`, a value in
 // `block` evaluated where the wait is reached, built into `block` (LRM 15.5.2):
 // the wait an event control naming that one event is, for a waiter the

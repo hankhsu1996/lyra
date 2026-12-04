@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cstddef>
 #include <span>
 
 #include "lyra/runtime/observation.hpp"
@@ -9,8 +8,6 @@
 #include "lyra/runtime/wait.hpp"
 
 namespace lyra::runtime {
-
-class Runner;
 
 // The waits woken by what happens on storage: an event control (LRM 9.4.2,
 // 15.5.2), an implicit sensitivity (LRM 9.2.2.2.1, 9.4.2.2), a `wait`
@@ -29,59 +26,6 @@ class Runner;
 // and not kept, laid out in one array or each where its builder left it.
 [[nodiscard]] auto WaitOn(std::span<const Trigger> triggers) -> Wait;
 [[nodiscard]] auto WaitOn(std::span<const Trigger* const> triggers) -> Wait;
-
-// The wait of an `always_comb` or `always_latch` on its implicit list (LRM
-// 9.2.2.2.1), which models combinational or latched logic and is triggered when
-// what it reads changes (LRM 9.2.2.2, 9.2.2.3). Being reached decides it, so it
-// begins with nothing to measure from. It is one of two observers, as the
-// dialect the procedure's library is built in says.
-class ImplicitListAwaiter : public Awaiter {
- public:
-  auto Begin() -> Resumption override {
-    return OnAnOccurrence{};
-  }
-
-  // Resuming from it is a violation report flush point (LRM 12.4.2.1).
-  [[nodiscard]] auto IsReportFlushPoint() const -> bool override {
-    return true;
-  }
-
- protected:
-  explicit ImplicitListAwaiter(std::size_t places) : Awaiter(places) {
-  }
-};
-
-// The per-change observer, in a design built as the standard reads: told each
-// change of what the procedure reads (LRM 4.3, 4.5).
-class PerChangeAwaiter final : public ImplicitListAwaiter {
- public:
-  PerChangeAwaiter(Runner& waiting, std::span<const Trigger> triggers);
-};
-
-// The per-interval observer, in a design built to coalesce combinational
-// updates. A procedure writing a default and then a value changes what it
-// writes twice in one execution, and each change is an event (LRM 4.3, 4.5),
-// so two such procedures each reading the other's default wake each other for
-// ever in a schedule running each to its stop. This observer is told instead
-// the net change over an interval -- one execution of another such procedure
-// -- of what it reads, and a write no interval accumulated as it lands.
-//
-// An interval's originals are shared by every observer listening while it
-// runs, so the interval ends, telling each the net change so far, whenever one
-// of them begins or stops listening; a new one then begins. An observer is
-// thereby never told what changed before it listened, at the cost of an extra
-// wake for the others where an interval is cut short.
-class PerIntervalAwaiter final : public ImplicitListAwaiter {
- public:
-  PerIntervalAwaiter(Runner& waiting, std::span<const Trigger> triggers);
-
-  // It begins as the procedure's own execution ends, whose writes are no event
-  // for it (LRM 9.4.2), and as it is started again, which waits afresh (LRM
-  // 9.7): either way the interval under way ends first.
-  auto Begin() -> Resumption override;
-
-  void Suspending() override;
-};
 
 // The wait of an `always_comb` or `always_latch` on the implicit list `report`
 // settled, for each dialect: a per-change observer, and a per-interval one.
