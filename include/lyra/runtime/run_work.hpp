@@ -55,6 +55,9 @@ struct KeptWork {
   std::optional<support::Region> executing;
   std::unordered_set<const Schedulable*> ran_in_execution;
 
+  // A time slot begins, and with it the slot's first execution of a region,
+  // since none spans two slots.
+  void SlotBegins();
   // A pass of `region` begins within an execution of `executed`, which
   // begins anew unless the last pass was within one of it too and this pass is
   // of `executed` itself.

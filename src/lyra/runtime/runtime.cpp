@@ -81,6 +81,88 @@ class RunningAnEffect {
   const ProcedureContext* outer_;
 };
 
+// Kept apart from the one call that can reach it, which every delay asks, so
+// that the call pays nothing for building the error it never raises.
+[[noreturn]] [[gnu::cold]] [[gnu::noinline]] void NoLaterSlotAtOrBeforeNow() {
+  throw InternalError(
+      "Runtime::LaterSlotAt: only a time after the current one has a later "
+      "slot -- please report this as a bug");
+}
+
+// The regions LRM 4.5 executes, each of which runs its own events and those of
+// the regions it moves into itself.
+enum class Execution : std::uint8_t {
+  kPreponed,
+  kPreActive,
+  kActive,
+  kReactive,
+  kPrePostponed,
+  kPostponed,
+};
+
+// The region an execution runs and the regions whose events it moves into it,
+// of which LRM 4.5 runs the earliest holding any next.
+auto RegionsRun(Execution execution) -> RegionRange {
+  using support::Region;
+  switch (execution) {
+    case Execution::kPreponed:
+      return {Region::kPreponed, Region::kPreponed};
+    case Execution::kPreActive:
+      return {Region::kPreActive, Region::kPreActive};
+    case Execution::kActive:
+      return kActiveIteration;
+    case Execution::kReactive:
+      return kReactiveIteration;
+    case Execution::kPrePostponed:
+      return {Region::kPrePostponed, Region::kPrePostponed};
+    case Execution::kPostponed:
+      return {Region::kPostponed, Region::kPostponed};
+  }
+  throw InternalError("RegionsRun: unknown execution");
+}
+
+// The execution LRM 4.5 takes once none of the regions `done` runs holds
+// anything, none where the slot is over.
+auto NextExecution(Execution done, const TimeSlot& slot)
+    -> std::optional<Execution> {
+  if (!slot.MayHold(kEveryRegion)) {
+    return std::nullopt;
+  }
+  switch (done) {
+    case Execution::kPreponed:
+      return Execution::kPreActive;
+    case Execution::kPreActive:
+      return Execution::kActive;
+    case Execution::kActive:
+      return Execution::kReactive;
+    case Execution::kReactive:
+      return slot.MayHold(kActiveIteration) ? Execution::kActive
+                                            : Execution::kPrePostponed;
+    case Execution::kPrePostponed:
+      return slot.MayHold(kActiveIteration) || slot.MayHold(kReactiveIteration)
+                 ? Execution::kActive
+                 : Execution::kPostponed;
+    case Execution::kPostponed:
+      return std::nullopt;
+  }
+  throw InternalError("NextExecution: unknown execution");
+}
+
+auto PhaseDuring(Execution execution) -> Runtime::Phase {
+  switch (execution) {
+    case Execution::kPreActive:
+      return Runtime::Phase::kInPreActive;
+    case Execution::kPostponed:
+      return Runtime::Phase::kInPostponed;
+    case Execution::kPreponed:
+    case Execution::kActive:
+    case Execution::kReactive:
+    case Execution::kPrePostponed:
+      return Runtime::Phase::kRunningRegions;
+  }
+  throw InternalError("PhaseDuring: unknown execution");
+}
+
 }  // namespace
 
 // Every effect runs inside one, and nearly none enters anything, so what it
@@ -494,7 +576,8 @@ void Runtime::StartFrom(StartingTurns& starting, std::size_t turn) {
   if (turn == starting.turns.size()) {
     return;
   }
-  current_slot_[starting.regions.active].PlaceAll(starting.turns.at(turn));
+  event_queue_.Current()[starting.regions.active].PlaceAll(
+      starting.turns.at(turn));
   // The Inactive region is reached once the Active one is empty (LRM 4.4.2.3),
   // which is when every process of this turn has run to its first wait, and
   // the same holds of their duals (LRM 4.4.2.7).
@@ -615,46 +698,23 @@ void Runtime::LeaveNoThread() {
   no_thread_runs_.pop_back();
 }
 
-auto Runtime::FutureSlotAt(SimTime when) -> TimeSlot& {
-  if (when <= now_) {
-    throw InternalError(
-        "Runtime::FutureSlotAt: only a time after the current one has a future "
-        "slot -- please report this as a bug");
+auto Runtime::LaterSlotAt(SimTime when) -> TimeSlot& {
+  if (when <= now_) [[unlikely]] {
+    NoLaterSlotAtOrBeforeNow();
   }
-  const auto at = future_slots_.lower_bound(when);
-  if (at != future_slots_.end() && at->first == when) {
-    return at->second;
-  }
-  if (recycled_slots_.empty()) {
-    return future_slots_.try_emplace(at, when, effect_storage_)->second;
-  }
-  std::map<SimTime, TimeSlot>::node_type recycled =
-      std::move(recycled_slots_.back());
-  recycled_slots_.pop_back();
-  recycled.key() = when;
-  return future_slots_.insert(at, std::move(recycled))->second;
+  return event_queue_.Later(when);
 }
 
 auto Runtime::AdvanceToNextSlot() -> bool {
-  // Time moves only to a slot that holds something (LRM 4.5): one whose every
-  // event was taken back -- the delay of a process stopped or killed before its
-  // time came -- is passed over where it stands. Either way the slot is left
-  // empty, and kept for the next time named.
-  while (!future_slots_.empty()) {
-    auto next = future_slots_.extract(future_slots_.begin());
-    const bool holds_something = !next.mapped().Empty();
-    if (holds_something) {
-      now_ = next.key();
-      current_slot_.Append(next.mapped());
-      current_slot_[support::Region::kPreActive].PlaceAll(due_at_next_slot_);
-      executions_before_checking_ = kExecutionsBeforeChecking;
-    }
-    recycled_slots_.push_back(std::move(next));
-    if (holds_something) {
-      return true;
-    }
+  const std::optional<SimTime> next = event_queue_.MoveToEarliest();
+  if (!next.has_value()) {
+    return false;
   }
-  return false;
+  now_ = *next;
+  event_queue_.Current()[support::Region::kPreActive].PlaceAll(
+      due_at_next_slot_);
+  executions_before_checking_ = kExecutionsBeforeChecking;
+  return true;
 }
 
 auto Runtime::RunsLaterInThisSlot(support::Region region) const -> bool {
@@ -687,15 +747,17 @@ auto Runtime::TimeQueues() const -> std::vector<SimTime> {
   // What a pass holds is still the slot's, and ahead of read-only
   // synchronization unless the pass is the Postponed region's own (LRM 37.81).
   const bool pass_holds = phase_ != Phase::kInPostponed && !pass_.Empty();
-  if (!slot_given_up_ && (pass_holds || current_slot_.FirstHolding(
-                                            support::Region::kPreponed,
-                                            support::Region::kPrePostponed))) {
+  if (!slot_given_up_ &&
+      (pass_holds ||
+       event_queue_.Current()
+           .FirstHolding(
+               {support::Region::kPreponed, support::Region::kPrePostponed})
+           .has_value())) {
     times.push_back(now_);
   }
   if (!TimeMovesOn()) return times;
-  for (const auto& [at, slot] : future_slots_) {
-    if (!slot.Empty()) times.push_back(at);
-  }
+  const std::vector<SimTime> later = event_queue_.LaterTimesHolding();
+  times.insert(times.end(), later.begin(), later.end());
   return times;
 }
 
@@ -713,51 +775,59 @@ auto Runtime::Callbacks() -> VpiCallbacks& {
 
 void Runtime::ExecuteTimeSlot() {
   if constexpr (kKeepsStatistics) {
-    ++TheKeptWork().counts.time_slots;
+    TheKeptWork().SlotBegins();
   }
-  RunRegion(support::Region::kPreponed, support::Region::kPreponed, nullptr);
+  using support::Region;
+  TimeSlot& slot = event_queue_.Current();
   SlotPasses passes;
-  // LRM 4.5: the Pre-Active region runs once, before the regions that are run
-  // again, and what is placed in it while it runs runs there too (LRM 38.36.2).
-  phase_ = Phase::kInPreActive;
-  const bool pre_active_settled = DrainRegions(
-      support::Region::kPreActive, support::Region::kPreActive, passes);
-  phase_ = Phase::kRunningRegions;
-  if (!pre_active_settled) {
-    return;
-  }
-  // LRM 4.5: the active region set is run until it is empty, then the reactive
-  // one, and the two again while either holds anything -- so what the reactive
-  // set schedules into the active one waits until the reactive set is empty --
-  // and the Pre-Postponed region once both are, where what it places is run
-  // in the slot as well.
-  while (const std::optional<support::Region> pending =
-             current_slot_.FirstPending(
-                 support::Region::kActive, support::Region::kPrePostponed)) {
-    const bool settled = *pending == support::Region::kPrePostponed
-                             ? DrainRegions(
-                                   support::Region::kPrePostponed,
-                                   support::Region::kPrePostponed, passes)
-                             : DrainRegions(
-                                   support::Region::kActive,
-                                   support::Region::kObserved, passes) &&
-                                   DrainRegions(
-                                       support::Region::kReactive,
-                                       support::Region::kReNba, passes);
-    if (!settled) {
-      return;
+  // LRM 4.5 executes one region at a time: Preponed, then Pre-Active, each
+  // until it is empty, and what is placed in Pre-Active while it runs runs
+  // there too (LRM 38.36.2); then the active region set until it is empty,
+  // then the reactive one, and the two again while either holds anything -- so
+  // what the reactive set schedules into the active one waits until the
+  // reactive set is empty -- and Pre-Postponed once both are, where what it
+  // places is run in the slot as well; then Postponed, where what is placed
+  // while it runs, a final deferred assertion's action among it, runs too (LRM
+  // 16.4.1). Each pass runs the earliest region holding work of the execution
+  // under way; once none does, the next execution is the one LRM 4.5 takes
+  // from there, and a slot whose every region is unmarked has nothing left to
+  // execute. A slot begins with the active region set unless Preponed or
+  // Pre-Active is marked, so it costs the regions it uses.
+  //
+  // What a region produces lands back in the slot, so the earliest one holding
+  // anything is looked for again after each pass. Between two passes nothing
+  // of the design is running, which is where a signal a callback traps is
+  // called back (LRM 38.36.3), before the next region is chosen, since what the
+  // callback writes may fill an earlier one.
+  for (std::optional<Execution> executing =
+           slot.MayHold({Region::kPreponed, Region::kPreActive})
+               ? Execution::kPreponed
+               : Execution::kActive;
+       executing.has_value(); executing = NextExecution(*executing, slot)) {
+    phase_ = PhaseDuring(*executing);
+    const RegionRange runs = RegionsRun(*executing);
+    while (true) {
+      if (callbacks_ != nullptr) {
+        CallBackTrappedSignals();
+      }
+      const std::optional<Region> region = slot.FirstPending(runs);
+      if (!region.has_value()) {
+        break;
+      }
+      if (++passes.count > kMaxRegionPassesPerSlot) [[unlikely]] {
+        ReportUnsettledSlot(passes);
+        phase_ = Phase::kRunningRegions;
+        return;
+      }
+      RunRegion(
+          *region, runs.First(),
+          passes.count > kMaxRegionPassesPerSlot - kNotedRegionPasses
+              ? &passes
+              : nullptr);
     }
   }
-  // LRM 16.4.1: what is placed in the Postponed region while it runs, a final
-  // deferred assertion's action among it, runs there in the same time slot.
-  phase_ = Phase::kInPostponed;
-  const bool settled = DrainRegions(
-      support::Region::kPostponed, support::Region::kPostponed, passes);
   phase_ = Phase::kRunningRegions;
-  if (!settled) {
-    return;
-  }
-  if (std::holds_alternative<Running>(state_) && !current_slot_.Empty()) {
+  if (std::holds_alternative<Running>(state_) && !slot.Empty()) {
     // LRM 4.4.2.9.
     slot_given_up_ = true;
     ReportDesignFailure(
@@ -768,53 +838,57 @@ void Runtime::ExecuteTimeSlot() {
   }
 }
 
-auto Runtime::DrainRegions(
-    support::Region first, support::Region last, SlotPasses& passes) -> bool {
-  // What a region produces lands back in the slot, so the earliest one holding
-  // anything is looked for again after each. Between two passes nothing of the
-  // design is running, which is where a signal a callback traps is called back
-  // (LRM 38.36.3), before the next region is chosen, since what the callback
-  // writes may fill an earlier one.
-  while (true) {
-    if (callbacks_ != nullptr) {
-      for (const int signal : SignalWatcher::TakeNoted()) {
-        callbacks_->Signalled(signal);
-      }
-    }
-    const std::optional<support::Region> region =
-        current_slot_.FirstPending(first, last);
-    if (!region.has_value()) break;
-    if (++passes.count > kMaxRegionPassesPerSlot) {
-      ReportUnsettledSlot(passes);
-      return false;
-    }
-    RunRegion(
-        *region, first,
-        passes.count > kMaxRegionPassesPerSlot - kNotedRegionPasses ? &passes
-                                                                    : nullptr);
-  }
-  return true;
-}
-
 void Runtime::RunRegion(
     support::Region region, support::Region executed, SlotPasses* noting) {
-  RegionQueue& queue = current_slot_[region];
+  RegionQueue& queue = event_queue_.Current()[region];
   if constexpr (kKeepsStatistics) {
     TheKeptWork().PassBegins(region, executed);
   }
-  // The deferred effects and timers the region holds move out of it as the
-  // pass begins, so those the pass places there are the next pass's.
-  queue.TakeTimers(pass_.timers);
-  queue.TakeEffects(pass_.effects);
-  // LRM 4.6: nonblocking updates are performed in the order they were placed.
-  // A deferred effect -- a nonblocking update, a report maturing, an
-  // assertion's action -- runs with no activation holding it, so each runs as
-  // a landing of its own: a run-time error it raises is reported and the
-  // region goes on to the effects after it.
-  //
-  // What a deferred body entered to run on no thread ends with the effect
-  // running it, however the effect returns.
-  const auto run_effect =
+  // LRM 4.5 runs Preponed, Pre-Active, Active, Reactive, Pre-Postponed and
+  // Postponed where they stand until each is empty, so an execution placed in
+  // one while it runs runs in the same pass, and a chain of processes each
+  // waking the next settles in one pass however long it is. The events of every
+  // other region it moves into Active or Reactive as a whole, so what is placed
+  // in such a region meanwhile waits for the next move: the pass takes the
+  // executions the region holds as it begins, as it takes its timers and
+  // effects. That is what puts a process resumed by a second `#0` behind the
+  // Active work its first one woke (LRM 4.4.2.3), and what makes a pass of
+  // Re-NBA one iteration of the reference loop through it (LRM 14.16.2).
+  IntrusiveList<QueuePlace>* runs_from = &queue.Executions();
+  if (region != executed) {
+    pass_.executions.Append(queue.Executions());
+    runs_from = &pass_.executions;
+  }
+  pass_.runs_from = runs_from;
+  queue.BeginPass(pass_.timers, pass_.effects);
+  if (!pass_.effects.Empty()) {
+    RunEffects(region);
+  }
+  if (!pass_.timers.Empty()) {
+    FireTimers(region);
+  }
+  if (!runs_from->Empty()) {
+    RunExecutions(region, *runs_from, noting);
+  }
+  // What was kept for the end of this pass runs once everything the pass ran
+  // has, in the order it was kept, before anything the pass left in the slot.
+  while (!pass_.at_end.Empty()) {
+    pass_.effects.Append(pass_.at_end);
+    RunEffects(region);
+  }
+  pass_.runs_from = &pass_.executions;
+}
+
+// LRM 4.6: nonblocking updates are performed in the order they were placed. A
+// deferred effect -- a nonblocking update, a report maturing, an assertion's
+// action -- runs with no activation holding it, so each runs as a landing of
+// its own: a run-time error it raises is reported and the region goes on to the
+// effects after it.
+//
+// What a deferred body entered to run on no thread ends with the effect running
+// it, however the effect returns.
+void Runtime::RunEffects(support::Region region) {
+  pass_.effects.Drain(
       [this, region](const ProcedureContext& made_by, const auto& effect) {
         if constexpr (kKeepsStatistics) {
           ++TheKeptWork().WorkOf(region).deferred_effects_run;
@@ -825,13 +899,15 @@ void Runtime::RunRegion(
           RunAsLanding(*this, effect);
         }
         EndEventExecution();
-      };
-  pass_.effects.Drain(run_effect);
-  // A timer comes off its queue as it fires, so arming it again from what the
-  // firing wakes queues a new event rather than moving this one. What it does
-  // runs with no activation holding it, as a deferred effect does, so it is a
-  // landing of its own too. One its owners share is kept until it has fired,
-  // whatever it lets go of.
+      });
+}
+
+// A timer comes off its queue as it fires, so arming it again from what the
+// firing wakes queues a new event rather than moving this one. What it does
+// runs with no activation holding it, as a deferred effect does, so it is a
+// landing of its own too. One its owners share is kept until it has fired,
+// whatever it lets go of.
+void Runtime::FireTimers(support::Region region) {
   while (TimerPlace* fired = pass_.timers.PopFront()) {
     if constexpr (kKeepsStatistics) {
       ++TheKeptWork().WorkOf(region).timers_fired;
@@ -844,28 +920,17 @@ void Runtime::RunRegion(
     }
     EndEventExecution();
   }
-  // LRM 4.5 runs Preponed, Pre-Active, Active, Reactive, Pre-Postponed and
-  // Postponed where they stand until each is empty, so an execution placed in
-  // one while it runs runs in the same pass, and a chain of processes each
-  // waking the next settles in one pass however long it is. The events of every
-  // other region it moves into Active or Reactive as a whole, so what is placed
-  // in such a region meanwhile waits for the next move: the pass takes the
-  // executions the region holds as it begins, as it takes its timers and
-  // effects. That is what puts a process resumed by a second `#0` behind the
-  // Active work its first one woke (LRM 4.4.2.3), and what makes a pass of
-  // Re-NBA one iteration of the reference loop through it (LRM 14.16.2).
-  //
-  // What unwinds out of an evaluation of a reaction's pass alone ends that
-  // reaction (LRM 9.6.2, 20.10), and the region goes on with the rest. The
-  // handler for it stands once around the loop rather than around each
-  // evaluation, so an evaluation is a call of the pass with nothing beside it:
-  // an unwind leaves the loop, the reaction it left lands, and the loop is
-  // entered again where it was.
-  IntrusiveList<QueuePlace>* runs_from = &queue.Executions();
-  if (region != executed) {
-    pass_.executions.Append(queue.Executions());
-    runs_from = &pass_.executions;
-  }
+}
+
+// What unwinds out of an evaluation of a reaction's pass alone ends that
+// reaction (LRM 9.6.2, 20.10), and the region goes on with the rest. The
+// handler for it stands once around the loop rather than around each
+// evaluation, so an evaluation is a call of the pass with nothing beside it: an
+// unwind leaves the loop, the reaction it left lands, and the loop is entered
+// again where it was.
+void Runtime::RunExecutions(
+    support::Region region, IntrusiveList<QueuePlace>& runs_from,
+    SlotPasses* noting) {
   if (noting != nullptr) {
     executions_before_checking_ = 1;
   }
@@ -926,7 +991,7 @@ void Runtime::RunRegion(
   // Once the count reaches zero it is held at one, so every execution after
   // it in the slot is checked, by the same test that counts.
   auto run_executions = [&] {
-    while (QueuePlace* const queued = runs_from->PopFront()) {
+    while (QueuePlace* const queued = runs_from.PopFront()) {
       Schedulable& scheduled = *queued->scheduled;
       if (--executions_before_checking_ == 0) [[unlikely]] {
         executions_before_checking_ = 1;
@@ -937,10 +1002,9 @@ void Runtime::RunRegion(
       run_one(scheduled);
     }
   };
-  using RunExecutions = decltype(run_executions);
-  const base::FunctionRef<void()> run(&run_executions, [](void* loop) {
-    (*static_cast<RunExecutions*>(loop))();
-  });
+  using Loop = decltype(run_executions);
+  const base::FunctionRef<void()> run(
+      &run_executions, [](void* loop) { (*static_cast<Loop*>(loop))(); });
   while (true) {
     const std::expected<void, Unwound> ran = CatchUnwind(run);
     running_.store(nullptr, std::memory_order_release);
@@ -954,14 +1018,14 @@ void Runtime::RunRegion(
     EndEventExecution();
   }
   if (!ran_in_pass_.empty()) {
-    queue.PlaceAll(pass_.held_for_next_pass);
+    event_queue_.Current()[region].PlaceAll(pass_.held_for_next_pass);
     ran_in_pass_.clear();
   }
-  // What was kept for the end of this pass runs once everything the pass ran
-  // has, in the order it was kept, before anything the pass left in the slot.
-  while (!pass_.at_end.Empty()) {
-    pass_.effects.Append(pass_.at_end);
-    pass_.effects.Drain(run_effect);
+}
+
+void Runtime::CallBackTrappedSignals() {
+  for (const int signal : SignalWatcher::TakeNoted()) {
+    callbacks_->Signalled(signal);
   }
 }
 

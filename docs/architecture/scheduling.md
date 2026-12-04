@@ -348,9 +348,9 @@ the engine cannot tell them apart.
 Taking the placement as an argument rather than encoding it in the verb's name is what keeps the set
 complete. A verb per combination covers points of that space and leaves the rest unreachable, and a
 missing combination is invisible, because it is the absence of a name and nothing reports a name
-nobody wrote. A nonblocking assignment carrying a delay wants the NBA region of a future slot; a set
-that can say "a future slot" only about the Active region has nowhere to put it, and says so by
-being silent.
+nobody wrote. A nonblocking assignment carrying a delay wants the NBA region of a later slot; a set
+that can say "a later slot" only about the Active region has nowhere to put it, and says so by being
+silent.
 
 This is the division a host event loop draws: the loop runs its queues and knows nothing of the
 timers, I/O, or callbacks that fill them; the meaning lives in the APIs that enqueue, not in the
@@ -410,15 +410,16 @@ once it has run or, never run, once the region's effects end. Each is made in by
 for its effects, which go back once it has ended, so what is held follows how many effects are
 pending at once and never how many times they are due at, as SystemC's kernel keeps its timed events
 on one free list. A pass owns what it runs alone; what is submitted meanwhile goes to the region it
-is due in, never into the pass. A later slot's effects become the current slot's by joining two
-orders, with nothing moved. An effect keeps the procedure whose operation made it, a timer the one
-that owns it, and what is owed at the end of the run the one that asked for it, and whatever runs
-one of these publishes that procedure for the extent of what it runs, so a report made while no
-process runs names the instance a report of that procedure names (LRM 20.10), a process that has
-ended included. Each keeps only what a report reads, since an effect is made on the nonblocking
-path. The scheduler keeps no place in the source: a nonblocking update and a `$strobe` body are
-closures of the program, whose own calls hand theirs, and an effect the library itself defers and
-that can report keeps its place in its own capture and binds it when it runs.
+is due in, never into the pass. A later slot's effects become the current slot's, and a region's
+become those of a pass of it, by joining two orders, with nothing moved. An effect keeps the
+procedure whose operation made it, a timer the one that owns it, and what is owed at the end of the
+run the one that asked for it, and whatever runs one of these publishes that procedure for the
+extent of what it runs, so a report made while no process runs names the instance a report of that
+procedure names (LRM 20.10), a process that has ended included. Each keeps only what a report reads,
+since an effect is made on the nonblocking path. The scheduler keeps no place in the source: a
+nonblocking update and a `$strobe` body are closures of the program, whose own calls hand theirs,
+and an effect the library itself defers and that can report keeps its place in its own capture and
+binds it when it runs.
 
 ### A deferred body runs on no thread
 
@@ -547,15 +548,19 @@ Post-Re-NBA -- no callback names, so nothing is ever placed in them and they are
 
 ### How a slot runs its regions
 
-Preponed runs once on entry, then Pre-Active once, before the regions that repeat (LRM 4.5); what is
-placed in Pre-Active while it runs runs there too. Postponed runs on exit until nothing placed in it
-while it runs is left (LRM 16.4.1). Between them the slot repeats one step: take the earliest region
-from Active through ReNBA that has anything pending -- or, once the reactive set has begun and while
-it holds anything, the earliest of Reactive through ReNBA -- run it, and look again; and once none
-of those holds anything, run Pre-Postponed, whose callbacks may write and so start the step again.
-Running a region produces work that lands back in the slot -- an NBA commit wakes a process into
-Active, a resumed process submits an NBA -- so the step repeats until nothing between those bounds
-is left.
+Preponed and then Pre-Active run as a slot begins, each until it is empty and neither again (LRM
+4.5); what is placed in Pre-Active while it runs runs there too. Postponed runs on exit until
+nothing placed in it while it runs is left (LRM 16.4.1). Between them the slot repeats one step:
+take the earliest region from Active through ReNBA that has anything pending -- or, once the
+reactive set has begun and while it holds anything, the earliest of Reactive through ReNBA -- run
+it, and look again; and once none of those holds anything, run Pre-Postponed, whose callbacks may
+write and so start the step again. Running a region produces work that lands back in the slot -- an
+NBA commit wakes a process into Active, a resumed process submits an NBA -- so the step repeats
+until nothing between those bounds is left. A slot costs the regions it uses and a pass the work it
+runs: a region is run only where the slot marks it as perhaps holding work, so a slot begins with
+the active region set unless Preponed or Pre-Active is marked and is over once none of its regions
+is, and a pass sets up only the kinds of work its region holds -- timers, deferred effects,
+executions.
 
 LRM 4.5 runs two kinds of region. Six of them -- Preponed, Pre-Active, Active, Reactive,
 Pre-Postponed and Postponed -- it hands to `execute_region`, which runs each where it stands until
@@ -584,7 +589,7 @@ rather than by asking each process it pops.
 
 ```mermaid
 flowchart TB
-  P[Preponed] --> PA[Pre-Active] --> S
+  P[Preponed, where marked] --> PA[Pre-Active, where marked] --> S
   subgraph S [the earliest with work runs, then the scan restarts; a begun reactive set drains first]
     direction LR
     A[Active] --> I[Inactive] --> PN[Pre-NBA] --> N[NBA] --> QN[Post-NBA] --> O[Observed] --> R[Reactive] --> RI[ReInactive] --> RN[ReNBA]
@@ -649,27 +654,47 @@ waits for, which is no procedure, starts in the always procedures' turn.
 
 ### The current slot and the later ones
 
-LRM 4.4 gives every event one time, the current one or a later one, and the engine holds the two
-apart. Nearly every event -- a wake, a nonblocking write with no delay -- lands in the current slot,
-which lasts the whole run and is reached without looking anything up, so its queues keep their
-storage from one slot to the next. The later slots are kept in time order, and time moves only to
-the earliest of them that holds something (LRM 4.5): a slot whose every event was taken back -- the
-delay of a process stopped or killed before its time came -- is passed over, and the time it named
-never becomes the time. Moving there hands that slot's events to the current slot, empty by then, in
-the order they were placed -- which is the order its nonblocking writes are performed in (LRM 4.6).
-This is how SystemC's kernel and an async runtime such as Tokio hold what runs now apart from their
-timed events.
+LRM 4.4 gives every event one time, the current one or a later one, and the engine's event queue
+holds the two apart. Nearly every event -- a wake, a nonblocking write with no delay -- lands in the
+current slot, which lasts the whole run and is reached without looking anything up, so whatever
+places what an occurrence wakes may keep the queue it places in. Time moves only to the earliest
+later slot that holds something (LRM 4.5): a slot whose every event was taken back -- the delay of a
+process stopped or killed before its time came -- is passed over, and the time it named never
+becomes the time. Moving there hands that slot's events to the current slot, empty by then, region
+by region, in the order they were placed -- which is the order its nonblocking writes are performed
+in (LRM 4.6) -- each region's a list joined to a list. The later slot, empty then, is kept to be the
+slot of the next time named, as an allocator's recycler keeps freed nodes, so a clock that names a
+new time on every edge makes no slot and allocates nothing. This is how SystemC's kernel and an
+async runtime such as Tokio hold what runs now apart from their timed events.
+
+The later slots are found by their time, and a clock names a new time on every edge while a timeout
+names one it most often never reaches, so finding a time's slot, reaching the earliest and letting
+one go each cost the bits of a time rather than the number of times held. The times are a crit-bit
+tree -- a PATRICIA trie over a time's bits -- whose every branch splits its times on the highest bit
+in which they differ, so the leftmost leaf is the earliest time and the leaves from left to right
+are the times in order. The earliest later time is held apart from the tree, where one named earlier
+than every time the tree holds is kept, as a heap keeps its least element at the root and Linux's
+timer queue its next expiry: a clock names the time of its next edge, the earliest of all then, so a
+step reaches it and lets it go touching no branch. Taking an event back unlinks it from its queue
+without telling the slot, which keeps it a constant-time unlink, so a later slot left holding
+nothing stays until it is looked at again: as time reaches it, or as time moves on once the later
+slots held have doubled since the last look, which lets go of every one left empty -- as the Go
+runtime clears the timers it has deleted only once they make up a share of its heap. As time moves
+on, the later slots held are then fewer than twice the most that held events at any one look, or
+than a few dozen, however many events were taken back, and the looking costs a constant amount for
+each time named, so a timeout raced against the work it guards and taken back on every transaction,
+as UVM's is, holds no more the longer the run goes.
 
 What a slot asks most is which of its regions holds anything, the earliest of a range of them, so a
 slot keeps one bit per region saying it may, set by whatever is placed there, as a timer wheel keeps
 which of its slots are occupied. Finding that region, and moving a later slot's events into the
 current one, then costs the regions that hold work rather than the regions there are; a bit left
 standing for a region that turned out empty costs one look, so taking a queued execution off --
-which knows no slot -- does nothing to it. Only the engine forgets such a bit, as it chooses the
-next region between two passes, where no statement is part way through placing anything; whatever
-else asks only reads. A later slot time has passed is left empty and kept to be the next time named,
-as an allocator's recycler keeps freed nodes, so a clock that names a new time on every edge makes
-no slot and allocates nothing.
+which knows no slot -- does nothing to it. Only the engine forgets such a bit: as a pass of the
+region begins and takes or runs all it holds, and as it chooses the next region between two passes,
+where no statement is part way through placing anything; whatever else asks only reads. What a pass
+holds is still the slot's (LRM 37.81), the executions a region run where it stands has not yet
+reached among them, so whoever asks what the slot holds asks the pass as well as the bits.
 
 ## How a run ends
 

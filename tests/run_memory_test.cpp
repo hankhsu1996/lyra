@@ -3,7 +3,9 @@
 // else a process has. What is held here is that a design of many waiting
 // processes runs inside an address limit set by that, and so that nothing a
 // process rarely uses is paid for by every one of them. And what it holds for
-// one that has ended: nothing, once nothing can reach it any more.
+// one that has ended: nothing, once nothing can reach it any more; and for the
+// later times whose every event was taken back: an amount that does not grow
+// with how many were.
 //
 // How much a program asks for belongs to the build of the runtime, so this is a
 // statement about the program as it is shipped.
@@ -95,6 +97,31 @@ endmodule
 // more were each of them kept.
 constexpr int kEndedAddressLimitKib = 48'000;
 
+// Two hundred thousand transactions, each racing a timeout far ahead against
+// the work it guards and taking the timeout back once the work is done (LRM
+// 9.6.3), so every one of them names a later time that never holds anything
+// once it is reached for.
+constexpr std::string_view kTakenBackTimeouts = R"(
+module Test;
+  int done = 0;
+  initial begin
+    repeat (200000) begin
+      fork
+        #1000000;
+        #10 done++;
+      join_any
+      disable fork;
+    end
+    if (done != 200000 || $time != 2000000)
+      $fatal(1, "%0d done at %0t", done, $time);
+  end
+endmodule
+)";
+
+// What the run holds of the timeouts it took back stays bounded, and would
+// grow by about two hundred thousand kibibytes were every one kept.
+constexpr int kTakenBackAddressLimitKib = 48'000;
+
 // Builds `design` on the execution backend and runs it under `limit_kib`.
 void RunsInside(std::string_view design, int limit_kib) {
   const auto lyra = ResolveLyra();
@@ -132,6 +159,10 @@ TEST(RunMemory, AWaitingProcessHoldsWhatItHas) {
 
 TEST(RunMemory, AnEndedExecutionIsLetGo) {
   RunsInside(kEndedExecutions, kEndedAddressLimitKib);
+}
+
+TEST(RunMemory, ATimeoutTakenBackIsLetGo) {
+  RunsInside(kTakenBackTimeouts, kTakenBackAddressLimitKib);
 }
 
 }  // namespace

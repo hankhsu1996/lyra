@@ -46,10 +46,10 @@ LibraryEffect<Effect>::LibraryEffect(Effect effect)
 // for nothing that could fail and leave it unended, and the effect's address
 // alone finds its place, as the place's alone finds the effect.
 struct EffectPlace {
-  EffectPlace* next;
-  void* start;
-  std::size_t bytes;
-  std::size_t alignment;
+  EffectPlace* next = nullptr;
+  void* start = nullptr;
+  std::size_t bytes = 0;
+  std::size_t alignment = 0;
   // The procedure whose operation made the effect, which can have ended by the
   // time the effect runs, so it is held by value. A report the effect makes
   // names it, since no process is running to (LRM 20.10).
@@ -88,7 +88,8 @@ class OwnedEffect {
 // nonblocking updates, the postponed reports, the actions an assertion
 // matured -- in the order they were kept. Each is made in bytes the run's
 // effect storage hands out, which the effects only borrow, so a later slot's
-// effects become the current slot's by joining two orders, with nothing moved.
+// effects become the current slot's, and a region's become those of a pass of
+// it, by joining two orders, with nothing moved.
 //
 // The effects run in the order they were kept (LRM 4.6). Every effect made
 // here is ended exactly once -- after it runs, or, never run, when the effects
@@ -135,7 +136,19 @@ class DeferredEffects {
   // Moves every effect `other` holds onto the back of this one, in the order
   // each was kept, leaving `other` holding none. Nothing moves: each effect
   // stays where it was made.
-  void Append(DeferredEffects& other);
+  void Append(DeferredEffects& other) noexcept {
+    if (other.first_ == nullptr) {
+      return;
+    }
+    if (last_ == nullptr) {
+      first_ = other.first_;
+    } else {
+      last_->next = other.first_;
+    }
+    last_ = other.last_;
+    other.first_ = nullptr;
+    other.last_ = nullptr;
+  }
 
   // Runs every effect in the order it was kept, each through `run`, which is
   // handed the procedure that made it, good for as long as `run` lasts, and the

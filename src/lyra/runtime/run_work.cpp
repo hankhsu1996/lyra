@@ -93,6 +93,12 @@ auto CountsOf(const RunWork& work) -> std::vector<Count> {
 
 }  // namespace
 
+void KeptWork::SlotBegins() {
+  ++counts.time_slots;
+  executing.reset();
+  ran_in_execution.clear();
+}
+
 void KeptWork::PassBegins(support::Region region, support::Region executed) {
   ++WorkOf(region).passes;
   if (executing != executed || region != executed) {

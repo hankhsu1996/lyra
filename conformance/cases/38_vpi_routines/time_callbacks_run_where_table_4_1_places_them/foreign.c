@@ -145,6 +145,9 @@ int place_at_zero(void) {
   Place("nba synch", cbNBASynch, 3, "Top.blocking_three", "Top.nba_three");
   Place("read write", cbReadWriteSynch, 4, NULL, NULL);
   Place("end of time", cbAtEndOfSimTime, 6, "Top.nba_six", NULL);
+  Place(
+      "end of time, after both region sets", cbAtEndOfSimTime, 11,
+      "Top.follows_program", NULL);
   Place("read only", cbReadOnlySynch, 7, "Top.nba_seven", "Top.follows_seven");
   Placed* removed = Place("removed", cbAfterDelay, 25, NULL, NULL);
   if (removed->callback != NULL && vpi_remove_cb(removed->callback) != 1) {

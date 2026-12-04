@@ -93,20 +93,6 @@ auto DeferredEffects::Take(void* made) -> OwnedEffect {
   return {PlaceOf(made), *storage_};
 }
 
-void DeferredEffects::Append(DeferredEffects& other) {
-  if (other.first_ == nullptr) {
-    return;
-  }
-  if (last_ == nullptr) {
-    first_ = other.first_;
-  } else {
-    last_->next = other.first_;
-  }
-  last_ = other.last_;
-  other.first_ = nullptr;
-  other.last_ = nullptr;
-}
-
 auto DeferredEffects::PopFront() noexcept -> detail::EffectPlace* {
   detail::EffectPlace* place = first_;
   if (place == nullptr) {

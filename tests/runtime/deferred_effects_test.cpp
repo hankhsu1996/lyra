@@ -123,21 +123,21 @@ TEST(DeferredEffectsTest, EndsAnEffectARunLeavesByRaising) {
   EXPECT_EQ(log.use_count(), 1);
 }
 
-// A later slot's effects appended to the current one's come after what the
-// current one already holds, each where it was made, and each is ended once.
-TEST(DeferredEffectsTest, AppendsALaterSlotsEffectsBehindItsOwn) {
+// A region's effects appended to those a pass holds come after what the pass
+// already holds, each where it was made, and each is ended once.
+TEST(DeferredEffectsTest, AppendsBehindWhatItHolds) {
   auto log = std::make_shared<Log>();
   EffectStorage storage;
-  DeferredEffects current(storage);
-  DeferredEffects later(storage);
-  KeepProgramEffect(current, log, 1);
+  DeferredEffects pass(storage);
+  DeferredEffects region(storage);
+  KeepProgramEffect(pass, log, 1);
   for (int id = 2; id < 2000; ++id) {
-    KeepProgramEffect(later, log, id);
+    KeepProgramEffect(region, log, id);
   }
-  current.Append(later);
-  EXPECT_TRUE(later.Empty());
-  KeepProgramEffect(current, log, 2000);
-  RunAll(current);
+  pass.Append(region);
+  EXPECT_TRUE(region.Empty());
+  KeepProgramEffect(pass, log, 2000);
+  RunAll(pass);
   ASSERT_EQ(log->size(), std::size_t{2000});
   for (std::size_t at = 0; at < log->size(); ++at) {
     EXPECT_EQ(log->at(at), static_cast<int>(at) + 1);
