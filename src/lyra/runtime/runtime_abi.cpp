@@ -96,6 +96,7 @@
 #include "lyra/value/fixed_array_type.hpp"
 #include "lyra/value/format.hpp"
 #include "lyra/value/formation.hpp"
+#include "lyra/value/frame_bound.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/integral_value_type.hpp"
 #include "lyra/value/integral_words.hpp"
@@ -2397,7 +2398,9 @@ auto lyra_rt_fork_wait_all(
     -> void* {
   auto& svc = *static_cast<RuntimeEffects*>(runtime);
   std::vector<Coroutine<void>> taken = TakeBranches(branches, branches_count);
-  return Emplace(out, ForkWaitAll(svc, std::span<Coroutine<void>>{taken}));
+  lyra::value::BuildFrom<Wait>(
+      out, [&] { return ForkWaitAll(svc, std::span<Coroutine<void>>{taken}); });
+  return out;
 }
 
 auto lyra_rt_fork_wait_first(
@@ -2405,11 +2408,16 @@ auto lyra_rt_fork_wait_first(
     -> void* {
   auto& svc = *static_cast<RuntimeEffects*>(runtime);
   std::vector<Coroutine<void>> taken = TakeBranches(branches, branches_count);
-  return Emplace(out, ForkWaitFirst(svc, std::span<Coroutine<void>>{taken}));
+  lyra::value::BuildFrom<Wait>(out, [&] {
+    return ForkWaitFirst(svc, std::span<Coroutine<void>>{taken});
+  });
+  return out;
 }
 
 auto lyra_rt_wait_fork(void* runtime, void* out) -> void* {
-  return Emplace(out, WaitFork(*static_cast<RuntimeEffects*>(runtime)));
+  lyra::value::BuildFrom<Wait>(
+      out, [&] { return WaitFork(*static_cast<RuntimeEffects*>(runtime)); });
+  return out;
 }
 
 void lyra_rt_disable_fork(void* runtime) {
@@ -2451,10 +2459,12 @@ void lyra_rt_process_kill(
 
 auto lyra_rt_process_await(
     const void* self, void* runtime, const void* location, void* out) -> void* {
-  return Emplace(
-      out, ProcessAwait(
-               Read<ObjectRef>(self), *static_cast<RuntimeEffects*>(runtime),
-               SourceLocationAt(location)));
+  lyra::value::BuildFrom<Wait>(out, [&] {
+    return ProcessAwait(
+        Read<ObjectRef>(self), *static_cast<RuntimeEffects*>(runtime),
+        SourceLocationAt(location));
+  });
+  return out;
 }
 
 void lyra_rt_process_suspend(
@@ -3108,19 +3118,23 @@ auto lyra_rt_delay(
     std::int64_t unit_power, std::int64_t precision_power, void* out) -> void* {
   const lyra::value::LoadedWords amount = NumberAt(
       duration, duration_width, duration_is_signed, duration_is_four_state);
-  return Emplace(
-      out, Delay(
-               *static_cast<RuntimeEffects*>(runtime), amount.View(),
-               unit_power, precision_power));
+  lyra::value::BuildFrom<Wait>(out, [&] {
+    return Delay(
+        *static_cast<RuntimeEffects*>(runtime), amount.View(), unit_power,
+        precision_power);
+  });
+  return out;
 }
 
 auto lyra_rt_delay_real(
     void* runtime, const void* duration, std::int64_t unit_power,
     std::int64_t precision_power, void* out) -> void* {
-  return Emplace(
-      out, DelayReal(
-               *static_cast<RuntimeEffects*>(runtime), Read<Real>(duration),
-               unit_power, precision_power));
+  lyra::value::BuildFrom<Wait>(out, [&] {
+    return DelayReal(
+        *static_cast<RuntimeEffects*>(runtime), Read<Real>(duration),
+        unit_power, precision_power);
+  });
+  return out;
 }
 
 auto lyra_rt_delay_ticks(
@@ -3215,56 +3229,69 @@ auto lyra_rt_observation_fires(const void* observation) -> std::int64_t {
 auto lyra_rt_wait_recollecting(
     void* reports, std::uint64_t reports_count, void* observations,
     std::uint64_t observations_count, void* out) -> void* {
-  return Emplace(
-      out,
-      WaitRecollecting(
-          SpanAt<ReadReport* const>(reports, reports_count),
-          SpanAt<const Observation* const>(observations, observations_count)));
+  lyra::value::BuildFrom<Wait>(out, [&] {
+    return WaitRecollecting(
+        SpanAt<ReadReport* const>(reports, reports_count),
+        SpanAt<const Observation* const>(observations, observations_count));
+  });
+  return out;
 }
 
 auto lyra_rt_wait_until(void* reports, std::uint64_t reports_count, void* out)
     -> void* {
-  return Emplace(
-      out, WaitUntil(SpanAt<ReadReport* const>(reports, reports_count)));
+  lyra::value::BuildFrom<Wait>(out, [&] {
+    return WaitUntil(SpanAt<ReadReport* const>(reports, reports_count));
+  });
+  return out;
 }
 
 auto lyra_rt_wait_on(void* triggers, std::uint64_t triggers_count, void* out)
     -> void* {
-  return Emplace(
-      out, WaitOn(SpanAt<const Trigger* const>(triggers, triggers_count)));
+  lyra::value::BuildFrom<Wait>(out, [&] {
+    return WaitOn(SpanAt<const Trigger* const>(triggers, triggers_count));
+  });
+  return out;
 }
 
 auto lyra_rt_wait_per_change_on_implicit_list(const void* report, void* out)
     -> void* {
-  return Emplace(
-      out, WaitPerChangeOnImplicitList(static_cast<const ReadReport*>(report)));
+  lyra::value::BuildFrom<Wait>(out, [&] {
+    return WaitPerChangeOnImplicitList(static_cast<const ReadReport*>(report));
+  });
+  return out;
 }
 
 auto lyra_rt_wait_per_interval_on_implicit_list(const void* report, void* out)
     -> void* {
-  return Emplace(
-      out,
-      WaitPerIntervalOnImplicitList(static_cast<const ReadReport*>(report)));
+  lyra::value::BuildFrom<Wait>(out, [&] {
+    return WaitPerIntervalOnImplicitList(
+        static_cast<const ReadReport*>(report));
+  });
+  return out;
 }
 
 auto lyra_rt_wait_continuously_on(
     void* triggers, std::uint64_t triggers_count, void* out) -> void* {
-  return Emplace(
-      out, WaitContinuouslyOn(
-               SpanAt<const Trigger* const>(triggers, triggers_count)));
+  lyra::value::BuildFrom<Wait>(out, [&] {
+    return WaitContinuouslyOn(
+        SpanAt<const Trigger* const>(triggers, triggers_count));
+  });
+  return out;
 }
 
 auto lyra_rt_wait_on_property_evaluation(
     void* runtime, void* clock, std::uint64_t clock_count, void* disable_reads,
     std::uint64_t disable_reads_count, void* start, std::uint64_t start_count,
     const void* control, void* out) -> void* {
-  return Emplace(
-      out, WaitOnPropertyEvaluation(
-               *static_cast<RuntimeEffects*>(runtime),
-               SpanAt<const Trigger* const>(clock, clock_count),
-               SpanAt<const Trigger* const>(disable_reads, disable_reads_count),
-               SpanAt<const std::uint64_t>(start, start_count),
-               static_cast<const AssertionControl*>(control)));
+  lyra::value::BuildFrom<Wait>(out, [&] {
+    return WaitOnPropertyEvaluation(
+        *static_cast<RuntimeEffects*>(runtime),
+        SpanAt<const Trigger* const>(clock, clock_count),
+        SpanAt<const Trigger* const>(disable_reads, disable_reads_count),
+        SpanAt<const std::uint64_t>(start, start_count),
+        static_cast<const AssertionControl*>(control));
+  });
+  return out;
 }
 
 auto lyra_rt_attempts_of(void* wait) -> void* {
@@ -3367,7 +3394,8 @@ void lyra_rt_refuse_report(const void* why, const void* location) {
 }
 
 auto lyra_rt_resume_in_nba_region(void* out) -> void* {
-  return Emplace(out, ResumeInNbaRegion());
+  lyra::value::BuildFrom<Wait>(out, [] { return ResumeInNbaRegion(); });
+  return out;
 }
 
 auto lyra_rt_resume_in_region_after(
@@ -3377,19 +3405,23 @@ auto lyra_rt_resume_in_region_after(
     std::int64_t precision_power, void* out) -> void* {
   const lyra::value::LoadedWords amount = NumberAt(
       duration, duration_width, duration_is_signed, duration_is_four_state);
-  return Emplace(
-      out, ResumeInRegionAfter(
-               *static_cast<RuntimeEffects*>(runtime), region, amount.View(),
-               unit_power, precision_power));
+  lyra::value::BuildFrom<Wait>(out, [&] {
+    return ResumeInRegionAfter(
+        *static_cast<RuntimeEffects*>(runtime), region, amount.View(),
+        unit_power, precision_power);
+  });
+  return out;
 }
 
 auto lyra_rt_resume_in_region_after_real(
     void* runtime, std::int64_t region, const void* duration,
     std::int64_t unit_power, std::int64_t precision_power, void* out) -> void* {
-  return Emplace(
-      out, ResumeInRegionAfterReal(
-               *static_cast<RuntimeEffects*>(runtime), region,
-               Read<Real>(duration), unit_power, precision_power));
+  lyra::value::BuildFrom<Wait>(out, [&] {
+    return ResumeInRegionAfterReal(
+        *static_cast<RuntimeEffects*>(runtime), region, Read<Real>(duration),
+        unit_power, precision_power);
+  });
+  return out;
 }
 
 auto lyra_rt_event_new(void* out) -> void* {
@@ -7095,9 +7127,6 @@ void lyra_rt_any_reference_assign(void* storage, const void* value) {
 void lyra_rt_weak_reference_assign(void* storage, const void* value) {
   *static_cast<WeakObjectRef*>(storage) = Read<WeakObjectRef>(value);
 }
-void lyra_rt_wait_assign(void* storage, void* value) {
-  *static_cast<Wait*>(storage) = std::move(*static_cast<Wait*>(value));
-}
 
 auto lyra_rt_element_default(const void* element_type) noexcept -> const void* {
   return lyra::runtime::ElementTypeAt(element_type).Default();
@@ -7258,9 +7287,6 @@ auto lyra_rt_observation_relocate(void* value, void* out) -> void* {
 }
 auto lyra_rt_read_report_relocate(void* value, void* out) -> void* {
   return Relocate<ReadReport>(value, out);
-}
-auto lyra_rt_wait_relocate(void* value, void* out) -> void* {
-  return Relocate<Wait>(value, out);
 }
 auto lyra_rt_dpi_bit_buffer_relocate(void* value, void* out) -> void* {
   return Relocate<DpiBitBuffer>(value, out);

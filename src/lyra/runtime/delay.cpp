@@ -14,7 +14,6 @@
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/sim_time.hpp"
 #include "lyra/runtime/wait.hpp"
-#include "lyra/value/integral.hpp"
 #include "lyra/value/integral_words.hpp"
 #include "lyra/value/real.hpp"
 
@@ -37,17 +36,14 @@ auto DeadlineAfter(SimTime now, SimDuration duration) noexcept -> SimTime {
 // the deadline has passed meanwhile (LRM 9.7).
 class DelayAwaiter final : public Awaiter {
  public:
-  explicit DelayAwaiter(SimTime deadline) : deadline_(deadline) {
-  }
-
-  auto Begin() -> Resumption override {
-    return AtTime{.when = deadline_};
-  }
-
   // A delay waits for time, not for a condition, so resuming from it is not a
   // flush point (LRM 12.4.2.1): a report raised before the delay stays pending.
-  [[nodiscard]] auto IsReportFlushPoint() const -> bool override {
-    return false;
+  explicit DelayAwaiter(SimTime deadline)
+      : Awaiter(OnResuming::kKeepsPendingReports), deadline_(deadline) {
+  }
+
+  void Stop(Stopping& stopping) override {
+    stopping.At(deadline_);
   }
 
  private:
@@ -59,24 +55,21 @@ class DelayAwaiter final : public Awaiter {
 // being stopped, its time has already come.
 class ZeroDelayAwaiter final : public Awaiter {
  public:
-  explicit ZeroDelayAwaiter(LaterInThisTimeStep due) : due_(due) {
-  }
-
-  auto Begin() -> Resumption override {
-    return due_;
-  }
-
-  auto Resuming() -> Resumption override {
-    return WithoutStopping{};
-  }
-
   // Waiting for no time is still waiting for time (LRM 12.4.2.1).
-  [[nodiscard]] auto IsReportFlushPoint() const -> bool override {
-    return false;
+  explicit ZeroDelayAwaiter(DueLaterInThisTimeStep due)
+      : Awaiter(OnResuming::kKeepsPendingReports), region_(due.region) {
+  }
+
+  void Stop(Stopping& stopping) override {
+    stopping.LaterInThisTimeStep(region_);
+  }
+
+  void StopAgain(Stopping& stopping) override {
+    stopping.CarriesOn();
   }
 
  private:
-  LaterInThisTimeStep due_;
+  RegionInSet region_;
 };
 
 // A wait of `ticks` steps of `precision_power` from now. The two delay entries
@@ -86,10 +79,12 @@ auto DelayForTicks(
     -> Wait {
   return std::visit(
       Overloaded{
-          [](LaterInThisTimeStep due) {
+          [](DueLaterInThisTimeStep due) {
             return MakeWait<ZeroDelayAwaiter>(due);
           },
-          [](AtTime due) { return MakeWait<DelayAwaiter>(due.when); }},
+          [](DueAtDeadline due) {
+            return MakeWait<DelayAwaiter>(due.deadline);
+          }},
       DueAfter(runtime, ticks, precision_power));
 }
 
@@ -175,9 +170,10 @@ auto DueAfter(
     RuntimeEffects& runtime, SimDuration ticks, std::int8_t precision_power)
     -> DelayDue {
   if (ticks == 0) {
-    return LaterInThisTimeStep{.region = RegionInSet::kInactive};
+    return DueLaterInThisTimeStep{.region = RegionInSet::kInactive};
   }
-  return AtTime{.when = DelayDeadline(runtime, ticks, precision_power)};
+  return DueAtDeadline{
+      .deadline = DelayDeadline(runtime, ticks, precision_power)};
 }
 
 auto ScalarPropagationDelay(

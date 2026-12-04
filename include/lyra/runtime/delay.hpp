@@ -4,6 +4,7 @@
 #include <variant>
 
 #include "lyra/base/time.hpp"
+#include "lyra/runtime/region.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/wait.hpp"
 #include "lyra/value/integral.hpp"
@@ -66,7 +67,13 @@ auto DeadlineAfterRealAmount(
 // due at its deadline, in that set's Active region (LRM 4.4.2.2, 24.3.1). A
 // process stopped at a delay and a propagation a continuous assignment's delay
 // schedules (LRM 10.3.3) are due there alike.
-using DelayDue = std::variant<LaterInThisTimeStep, AtTime>;
+struct DueLaterInThisTimeStep {
+  RegionInSet region;
+};
+struct DueAtDeadline {
+  SimTime deadline;
+};
+using DelayDue = std::variant<DueLaterInThisTimeStep, DueAtDeadline>;
 auto DueAfter(
     RuntimeEffects& runtime, SimDuration ticks, std::int8_t precision_power)
     -> DelayDue;

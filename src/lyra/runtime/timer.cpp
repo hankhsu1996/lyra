@@ -33,11 +33,11 @@ void Timer::Arm(
   const RegionSet regions = AsRuntime(effects).RunningContext().regions;
   std::visit(
       Overloaded{
-          [&](LaterInThisTimeStep due) {
+          [&](DueLaterInThisTimeStep due) {
             effects.Schedule(effects.Now(), regions[due.region], *this);
           },
-          [&](AtTime due) {
-            effects.Schedule(due.when, regions.active, *this);
+          [&](DueAtDeadline due) {
+            effects.Schedule(due.deadline, regions.active, *this);
           }},
       DueAfter(effects, ticks, static_cast<std::int8_t>(precision_power)));
 }

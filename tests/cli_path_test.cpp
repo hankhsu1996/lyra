@@ -42,6 +42,7 @@ namespace {
 
 using conformance::framework::Describe;
 using conformance::framework::EndRequest;
+using conformance::framework::Exited;
 using conformance::framework::ExitedWithCode;
 using conformance::framework::FindOnPath;
 using conformance::framework::MakeScratchDir;
@@ -3455,10 +3456,15 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
   EXPECT_FALSE(interrupting_a_command.stderr_text.contains("interrupted"))
       << backend << ": " << interrupting_a_command.stderr_text;
 
-  // A run reaching its end as the stop arrives ends once, either way.
+  // A run reaching its end as the stop arrives ends once, either way: it ends
+  // by itself once asked, or has already ended, as it succeeds, before the stop
+  // is sent.
   const auto finishing =
       RunChildProcessUntilItWrites(program, with("+finish"), kCue, *tmp_or);
-  EXPECT_TRUE(EndedWhenAsked(finishing))
+  const auto* finished_first = std::get_if<Exited>(&finishing.end);
+  EXPECT_TRUE(
+      EndedWhenAsked(finishing) ||
+      (finished_first != nullptr && finished_first->code == 0))
       << backend << ": " << Describe(finishing.end) << "\n"
       << finishing.stderr_text;
   EXPECT_EQ(

@@ -46,8 +46,9 @@ class StandingAwaiter : public Awaiter {
       : StandingAwaiter(waiting, triggers, WritesTold::kEach) {
   }
 
+  // Resuming from it is a violation report flush point (LRM 12.4.2.1).
   StandingAwaiter(Runner& waiting, std::span<const Trigger* const> triggers)
-      : Awaiter(triggers.size()) {
+      : Awaiter(OnResuming::kFlushesPendingReports, triggers.size()) {
     const Observer observer = ObserverOf(*this, waiting);
     for (const Trigger* trigger : triggers) {
       EnrolOnLeafAs(observer, WritesTold::kEach, *trigger);
@@ -58,32 +59,27 @@ class StandingAwaiter : public Awaiter {
   // wait begins (LRM 9.4.2). Each occurrence that reaches the wait while the
   // execution waits here moves that baseline as it is asked, so it is already
   // current unless something reached the wait while it did not.
-  auto Begin() -> Resumption override {
+  void Stop(Stopping& stopping) override {
     if (reached_while_not_waiting_) {
       ArmObservations();
       reached_while_not_waiting_ = false;
     }
-    return OnAnOccurrence{};
+    stopping.UntilAnOccurrence();
   }
 
   // Whatever moved while the process was stopped is not an occurrence this wait
   // may report (LRM 9.7), so it begins again, each observation measuring from
   // what its expression is worth now.
-  auto Resuming() -> Resumption override {
+  void StopAgain(Stopping& stopping) override {
     reached_while_not_waiting_ = true;
-    return Begin();
-  }
-
-  // Resuming from it is a violation report flush point (LRM 12.4.2.1).
-  [[nodiscard]] auto IsReportFlushPoint() const -> bool override {
-    return true;
+    Stop(stopping);
   }
 
  protected:
   // Told of the writes of each place as `told` says.
   StandingAwaiter(
       Runner& waiting, std::span<const Trigger> triggers, WritesTold told)
-      : Awaiter(triggers.size()) {
+      : Awaiter(OnResuming::kFlushesPendingReports, triggers.size()) {
     const Observer observer = ObserverOf(*this, waiting);
     for (const Trigger& trigger : triggers) {
       EnrolOnLeafAs(observer, told, trigger);
@@ -122,9 +118,9 @@ class PerIntervalAwaiter final : public StandingAwaiter {
   // It begins as the procedure's own execution ends, whose writes are no event
   // for it (LRM 9.4.2), and as it is started again, which waits afresh (LRM
   // 9.7): either way the interval under way ends first.
-  auto Begin() -> Resumption override {
+  void Stop(Stopping& stopping) override {
     current_runtime().EndInterval();
-    return StandingAwaiter::Begin();
+    StandingAwaiter::Stop(stopping);
   }
 
   void Suspending() override {
@@ -147,9 +143,12 @@ class PerIntervalAwaiter final : public StandingAwaiter {
 class ContinuousAwaiter final : public Awaiter {
  public:
   // `waiting` is the execution that waits on it, which builds it before its
-  // first evaluation.
+  // first evaluation. A flush point is a procedure's or a process's resumption
+  // from an event control or a wait statement (LRM 12.4.2.1, 16.4.2); a
+  // continuous process is no procedure and stops at neither.
   ContinuousAwaiter(Runner& waiting, std::span<const Trigger> triggers)
-      : Awaiter(triggers.size()), waiting_(&waiting) {
+      : Awaiter(OnResuming::kKeepsPendingReports, triggers.size()),
+        waiting_(&waiting) {
     const Observer told = ObserverOf(*this, waiting);
     for (const Trigger& trigger : triggers) {
       EnrolOnLeafAs(told, WritesTold::kEach, trigger);
@@ -157,7 +156,8 @@ class ContinuousAwaiter final : public Awaiter {
   }
 
   ContinuousAwaiter(Runner& waiting, std::span<const Trigger* const> triggers)
-      : Awaiter(triggers.size()), waiting_(&waiting) {
+      : Awaiter(OnResuming::kKeepsPendingReports, triggers.size()),
+        waiting_(&waiting) {
     const Observer told = ObserverOf(*this, waiting);
     for (const Trigger* trigger : triggers) {
       EnrolOnLeafAs(told, WritesTold::kEach, *trigger);
@@ -166,20 +166,14 @@ class ContinuousAwaiter final : public Awaiter {
 
   // A part whose value its leaf compares is measured from what the evaluation
   // just made read.
-  auto Begin() -> Resumption override {
+  void Stop(Stopping& stopping) override {
     ArmObservations();
     if (changed_while_running_) {
       changed_while_running_ = false;
-      return LaterInThisTimeStep{.region = RegionInSet::kActive};
+      stopping.LaterInThisTimeStep(RegionInSet::kActive);
+    } else {
+      stopping.UntilAnOccurrence();
     }
-    return OnAnOccurrence{};
-  }
-
-  // A flush point is a procedure's or a process's resumption from an event
-  // control or a wait statement (LRM 12.4.2.1, 16.4.2); a continuous process
-  // is no procedure and stops at neither.
-  [[nodiscard]] auto IsReportFlushPoint() const -> bool override {
-    return false;
   }
 
  private:
@@ -203,8 +197,13 @@ class ContinuousAwaiter final : public Awaiter {
 // here, after the execution hands control back.
 class ReachedPlacesAwaiter : public Awaiter {
  public:
+  // The construct behind this wait is an event control its process decides or
+  // a `wait` condition, each of which LRM 12.4.2.1 names as a violation report
+  // flush point when it resumes the process.
   explicit ReachedPlacesAwaiter(ReachedPlaces reached)
-      : Awaiter(reached.triggers.size() + reached.expiries.size()) {
+      : Awaiter(
+            OnResuming::kFlushesPendingReports,
+            reached.triggers.size() + reached.expiries.size()) {
     for (const Trigger& trigger : reached.triggers) {
       EnrolOnLeaf(trigger);
     }
@@ -213,15 +212,8 @@ class ReachedPlacesAwaiter : public Awaiter {
     }
   }
 
-  auto Begin() -> Resumption override {
-    return OnAnOccurrence{};
-  }
-
-  // The construct behind this wait is an event control its process decides or
-  // a `wait` condition, each of which LRM 12.4.2.1 names as a violation report
-  // flush point when it resumes the process.
-  [[nodiscard]] auto IsReportFlushPoint() const -> bool override {
-    return true;
+  void Stop(Stopping& stopping) override {
+    stopping.UntilAnOccurrence();
   }
 };
 
@@ -239,8 +231,8 @@ class LevelConditionAwaiter final : public ReachedPlacesAwaiter {
  public:
   using ReachedPlacesAwaiter::ReachedPlacesAwaiter;
 
-  auto Resuming() -> Resumption override {
-    return WithoutStopping{};
+  void StopAgain(Stopping& stopping) override {
+    stopping.CarriesOn();
   }
 };
 
@@ -262,11 +254,11 @@ class RecollectingEventAwaiter final : public ReachedPlacesAwaiter {
     }
   }
 
-  auto Resuming() -> Resumption override {
+  void StopAgain(Stopping& stopping) override {
     for (const Observation& observation : observations_) {
       observation.Disarm();
     }
-    return WithoutStopping{};
+    stopping.CarriesOn();
   }
 
  private:

@@ -290,6 +290,28 @@ class Runner {
   // else; none for a thread, whose wait wakes the frame parked on it, and for
   // code on no thread.
   [[nodiscard]] virtual auto ToldDirectly() -> Reaction* = 0;
+
+  // Whether a departure may have been made due for it since it was last found
+  // to owe none (LRM 9.6.2, 9.7, 20.2). Whatever makes one due -- a disable of
+  // a target it is inside, its termination, its ending the run -- sets this on
+  // what owes it, and what a disable cannot tell sets it on entering a target,
+  // so a point where it regains control asks in full only where this is set,
+  // and an answer of none clears it where nothing could make one due unmarked.
+  // It is a reason to ask and never the answer: a target is entered again under
+  // one identity, so a disable made before that entry is owed nothing after it,
+  // and which target a departure names is known only by asking.
+  [[nodiscard]] auto DepartureMayBeDue() const -> bool {
+    return departure_may_be_due_;
+  }
+  void MarkDepartureMayBeDue() {
+    departure_may_be_due_ = true;
+  }
+  void ForgetDepartureMark() {
+    departure_may_be_due_ = false;
+  }
+
+ private:
+  bool departure_may_be_due_ = false;
 };
 
 // What the design's code runs in where no thread runs it: a static

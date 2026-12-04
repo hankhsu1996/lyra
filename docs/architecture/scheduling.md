@@ -58,10 +58,16 @@ on it; an occurrence while one is parked wakes it, and any other occurrence wake
 reaction's wait stands for its whole life and tells the reaction itself, which holds whether it is
 blocked there, so the same rule is one test of its own state. That is the C++ and Rust shape of the
 same thing -- an awaitable is a local of the coroutine, declared where its inputs are known, and a
-stop only awaits it. A wait on a standing state is reached by each change on the way there and asked
-whether the state holds now: a `join` watches each branch's termination, which a killed branch
-reaches as surely as one that ran out (LRM 9.3.2), `wait fork` the process's children (LRM 9.6.1),
-an `await` its target's termination (LRM 9.7).
+stop only awaits it. The wait holds its construct's awaiter in place, as a C++ awaiter is a
+temporary of the frame and a Rust future a field of its task, so building one allocates nothing. The
+constructs are a closed set, so a wait is as large as the largest of their awaiters, as an
+enumeration is as large as its largest alternative, and the one construct far larger than the rest
+keeps its large part apart. The places an awaiter enrols on point at it, so a wait is formed where
+it is held and never moves: a reaction's setup builds its wait in the storage the reaction holds for
+one. A wait on a standing state is reached by each change on the way there and asked whether the
+state holds now: a `join` watches each branch's termination, which a killed branch reaches as surely
+as one that ran out (LRM 9.3.2), `wait fork` the process's children (LRM 9.6.1), an `await` its
+target's termination (LRM 9.7).
 
 A procedure's timing control asks afresh at its next stop, since it waits only for what happens once
 it is reached (LRM 9.4.2); a continuous assignment or a procedural continuous assignment is
@@ -346,16 +352,19 @@ its next evaluation is a call of a reaction's pass alone, which the reaction kee
 it changes. A coroutine frame is opaque to it, and so is what a reaction's pass does.
 
 Construct semantics live entirely in what an execution waits for. Each suspending construct builds
-one of those for the body to stop at, and the wait answers how a stop there carries on -- at once,
-on an occurrence, later in this time step in a named region, or at a time -- which the one stop
-arranges through a small fixed set of construct-neutral scheduling verbs. What those verbs take is a
-**placement** -- which time slot, and which region of it -- because that is what an LRM 4.4 event
-is: a time, a region, and the thing to do there. A stop places its activation; a satisfied wait
-wakes it into the current slot, in the Active region of its thread's region set (Reactive for a
-program's); a spawning construct may adopt a coroutine and place it; and a construct may ask that
-the simulation stop. The verbs name _where and when_ a handle becomes runnable again, never _why_.
-Distinct constructs -- a delay, an event wait, a task enable -- bottom out in the same verbs, and
-the engine cannot tell them apart.
+one of those for the body to stop at, and the one stop hands the wait what stops, which the wait
+places where its construct carries on -- at once, on an occurrence, later in this time step in a
+named region, or at a time -- through a small fixed set of construct-neutral scheduling verbs, as a
+C++ awaiter's `await_suspend` is handed the suspending frame and a timed wait in SystemC notifies
+its process's own timeout event. What comes back from the wait is only whether the execution
+stopped, never where it goes, so a stop costs the one placement and no second dispatch over where
+the wait placed it. What those verbs take is a **placement** -- which time slot, and which region of
+it -- because that is what an LRM 4.4 event is: a time, a region, and the thing to do there. A stop
+places its activation; a satisfied wait wakes it into the current slot, in the Active region of its
+thread's region set (Reactive for a program's); a spawning construct may adopt a coroutine and place
+it; and a construct may ask that the simulation stop. The verbs name _where and when_ a handle
+becomes runnable again, never _why_. Distinct constructs -- a delay, an event wait, a task enable --
+bottom out in the same verbs, and the engine cannot tell them apart.
 
 Taking the placement as an argument rather than encoding it in the verb's name is what keeps the set
 complete. A verb per combination covers points of that space and leaves the rest unreachable, and a

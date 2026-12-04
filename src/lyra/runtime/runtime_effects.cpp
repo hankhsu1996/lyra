@@ -836,17 +836,6 @@ auto RuntimeEffects::RunningProcessIfMade() -> RuntimeProcess* {
   return running != nullptr ? running->ProcessIfMade() : nullptr;
 }
 
-auto RuntimeEffects::ParkRunning(Awaiter& awaiter) -> bool {
-  Runner* const running = RunningExecution();
-  Activation* const leaf = running != nullptr ? running->Leaf() : nullptr;
-  if (leaf == nullptr) {
-    throw InternalError(
-        "RuntimeEffects::ParkRunning: a stop was made where nothing that can "
-        "stop is running -- please report this as a bug");
-  }
-  return RuntimeProcess::Arrange(*this, leaf, awaiter, awaiter.Begin());
-}
-
 auto RuntimeEffects::RunningExecution() -> Runner* {
   return AsRuntime(*this).running_.load(std::memory_order_relaxed);
 }

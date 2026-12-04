@@ -365,10 +365,6 @@ class RuntimeEffects {
   // and such a body always runs as frames.
   [[nodiscard]] auto RunningThread() -> CoroutineThread&;
 
-  // Parks what is running -- a thread's innermost frame -- at `awaiter`,
-  // answering whether it must give up control.
-  auto ParkRunning(Awaiter& awaiter) -> bool;
-
   // What is running: a thread of frames, a reaction's evaluation, or code on
   // no thread; none where nothing is.
   [[nodiscard]] auto RunningExecution() -> Runner*;

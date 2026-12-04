@@ -1,8 +1,11 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -13,6 +16,7 @@
 #include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/region.hpp"
 #include "lyra/runtime/trigger.hpp"
+#include "lyra/support/region.hpp"
 
 namespace lyra::runtime {
 
@@ -20,46 +24,73 @@ struct Activation;
 class Awaiter;
 struct ErasedReference;
 class RuntimeEffects;
+class Schedulable;
 
-// What an execution stopping at a wait carries on at, as the awaiter answers it
-// and the scheduler arranges it. Each construct knows which of these its wait
-// is; only the scheduler knows the time it is now and how to queue an
-// activation, so the awaiter states one and the scheduler does the rest.
+// An execution stopping at a wait, and the scheduler's verbs that place it
+// where it carries on. The wait's awaiter calls the one its construct means:
+// each construct knows which it is, and only the scheduler knows the time it
+// is now and how to queue an execution.
+class Stopping {
+ public:
+  // Where the verb the awaiter called left the execution.
+  enum class Placement : std::uint8_t {
+    kCarriesOn,
+    kInAQueue,
+    kUntilAnOccurrence,
+  };
 
-// What it waits for has already happened, so it carries on without stopping.
-struct WithoutStopping {};
+  // `execution`, which runs in `regions`, stops.
+  Stopping(
+      RuntimeEffects& effects, Schedulable& execution,
+      RegionSet regions) noexcept;
 
-// When an occurrence reaches one of the awaiter's memberships and is an event
-// for it: a value change, a trigger, a join, a termination.
-struct OnAnOccurrence {};
+  // It does not stop: what it waits for has already happened.
+  void CarriesOn() noexcept;
 
-// Later in the time step it stopped in, in `region` of the region set the
-// execution runs in: a continuous process its own update changed is evaluated
-// again in the Active or Reactive region (LRM 4.5, 4.9.1), a `#0` delay
-// resumes in the Inactive or Re-Inactive region (LRM 4.4.2.3, 4.4.2.7), a
-// nonblocking assignment's carrier in the NBA or Re-NBA region (LRM 4.4.2.4,
-// 4.4.2.8).
-struct LaterInThisTimeStep {
-  RegionInSet region;
+  // Placed nowhere: an occurrence that reaches one of the awaiter's
+  // memberships and is an event for it wakes it -- a value change, a trigger,
+  // a join, a termination.
+  void UntilAnOccurrence() noexcept;
+
+  // Later in the time step it stopped in, in `region` of its region set: a
+  // continuous process its own update changed is evaluated again in the Active
+  // or Reactive region (LRM 4.5, 4.9.1), a `#0` delay resumes in the Inactive
+  // or Re-Inactive region (LRM 4.4.2.3, 4.4.2.7), a nonblocking assignment's
+  // carrier in the NBA or Re-NBA region (LRM 4.4.2.4, 4.4.2.8).
+  void LaterInThisTimeStep(RegionInSet region);
+
+  // At the time step `when`, in the Active or Reactive region of its region
+  // set (LRM 4.4.2.2, 24.3.1). A time already reached leaves nothing to wait
+  // for, so it carries on without stopping.
+  void At(SimTime when);
+
+  // In `region` itself of the time slot at `when`, this one or a later one,
+  // whatever region set it runs in, because the construct names the region
+  // rather than its thread: a synchronous drive lands in Re-NBA (LRM 14.16).
+  void InRegion(support::Region region, SimTime when);
+
+  [[nodiscard]] auto Placed() const noexcept -> Placement {
+    return placed_;
+  }
+
+  // Whether it stopped: it did unless the awaiter let it carry on at once.
+  [[nodiscard]] auto Stopped() const noexcept -> bool {
+    switch (placed_) {
+      case Placement::kCarriesOn:
+        return false;
+      case Placement::kInAQueue:
+      case Placement::kUntilAnOccurrence:
+        return true;
+    }
+    return false;
+  }
+
+ private:
+  RuntimeEffects* effects_;
+  Schedulable* execution_;
+  RegionSet regions_;
+  Placement placed_ = Placement::kCarriesOn;
 };
-
-// At the time step `when`, in the region the execution runs in, Active or
-// Reactive (LRM 4.4.2.2, 24.3.1); a time already reached is now.
-struct AtTime {
-  SimTime when;
-};
-
-// In `region` itself of the time slot at `when`, this one or a later one,
-// whatever region set the execution runs in, because the construct names the
-// region rather than its thread: a synchronous drive lands in Re-NBA (LRM
-// 14.16).
-struct InRegion {
-  support::Region region;
-  SimTime when;
-};
-
-using Resumption = std::variant<
-    WithoutStopping, OnAnOccurrence, LaterInThisTimeStep, AtTime, InRegion>;
 
 class CallbackWatch;
 class DumpWatch;
@@ -154,11 +185,23 @@ void EnrolOnPlace(
     WaitMembership& membership, Observer observer, WritesTold told,
     const Trigger& watched);
 
+// What a process resuming from a wait does with the violation reports it still
+// has pending (LRM 12.4.2.1). The standard names two flush points: resuming
+// from an event control or a wait statement, and an `always_comb` or
+// `always_latch` resumed by a transition on what it reads. Time passing is not
+// one of them, so each construct states which its wait is rather than the
+// resume path guessing from the queue the process came off.
+enum class OnResuming : std::uint8_t {
+  kKeepsPendingReports,
+  kFlushesPendingReports,
+};
+
 // How one kind of wait waits -- a timing control, or the sensitivity of a
-// continuous process: what it watches, and what it answers when the execution
-// stops at it and when a stopped execution is started again (LRM 9.7). It is
-// the awaiter of the execution's `co_await`, in the C++ sense: the object the
-// suspension asks how to suspend and how to be woken.
+// continuous process: what it watches, and where it places the execution that
+// stops at it and one stopped from outside that is started again (LRM 9.7). It
+// is the awaiter of the execution's `co_await`, in the C++ sense: the object
+// the suspension hands what suspends, which places it and answers whether it
+// suspends at all.
 //
 // It owns its memberships, which stand for its whole life, and names the
 // activation parked on it only while one is. Reaching a membership asks it
@@ -169,10 +212,10 @@ void EnrolOnPlace(
 // decides.
 //
 // The scheduler reaches every kind through this surface without asking which
-// construct it came from.
+// construct it came from: what a construct means is where it places what stops
+// at it, through the scheduler's verbs.
 class Awaiter {
  public:
-  Awaiter() = default;
   Awaiter(const Awaiter&) = delete;
   auto operator=(const Awaiter&) -> Awaiter& = delete;
   // Non-movable: each place it enrols on points at its memberships.
@@ -183,15 +226,16 @@ class Awaiter {
   // unit that builds one.
   virtual ~Awaiter();
 
-  // What the execution stopping here carries on at.
-  virtual auto Begin() -> Resumption = 0;
+  // `stopping` stops here, and is placed where its construct says it carries
+  // on.
+  virtual void Stop(Stopping& stopping) = 0;
 
-  // The same, after the execution was stopped from outside and started again
-  // (LRM 9.7). The standard gives each construct its own rule there, and for
-  // most of them it is the same answer asked afresh: a delay still resumes at
-  // the deadline it holds, and a join is asked whether its branches are done.
-  virtual auto Resuming() -> Resumption {
-    return Begin();
+  // The same, for an execution stopped from outside and started again (LRM
+  // 9.7). The standard gives each construct its own rule there, and for most
+  // of them it is the same placement asked afresh: a delay still resumes at the
+  // deadline it holds, and a join is asked whether its branches are done.
+  virtual void StopAgain(Stopping& stopping) {
+    Stop(stopping);
   }
 
   // The execution parked here is about to be stopped from outside (LRM 9.7),
@@ -201,12 +245,17 @@ class Awaiter {
   }
 
   // Whether a process resuming from this wait reaches a violation report flush
-  // point (LRM 12.4.2.1), discarding the reports it still has pending. The LRM
-  // names two: resuming from an event control or a wait statement, and an
-  // always_comb / always_latch resumed by a transition on what it reads. Time
-  // passing is not one of them, so each construct answers for its own
-  // suspension rather than the resume path guessing from the queue it came off.
-  [[nodiscard]] virtual auto IsReportFlushPoint() const -> bool = 0;
+  // point (LRM 12.4.2.1), discarding the reports it still has pending. Read on
+  // every resume, so each construct states it once, as it builds its awaiter.
+  [[nodiscard]] auto IsReportFlushPoint() const -> bool {
+    switch (on_resuming_) {
+      case OnResuming::kFlushesPendingReports:
+        return true;
+      case OnResuming::kKeepsPendingReports:
+        return false;
+    }
+    return false;
+  }
 
   // The activation an occurrence reaching `membership` wakes: the one parked
   // here, where one is and the occurrence is an event for it. Waking it is
@@ -234,10 +283,14 @@ class Awaiter {
   }
 
  protected:
+  // An awaiter that watches no place: one woken by time passing or by a
+  // region being reached.
+  explicit Awaiter(OnResuming on_resuming) : on_resuming_(on_resuming) {
+  }
   // An awaiter that watches up to `places` places. How many there are is
   // settled by what it is built from -- the list an event control names, the
   // branches of a fork -- so its memberships are made here, all at once.
-  explicit Awaiter(std::size_t places);
+  Awaiter(OnResuming on_resuming, std::size_t places);
 
   // Enrols on the place `trigger` watches, for this awaiter's whole life.
   void EnrolOnLeaf(const Trigger& trigger);
@@ -254,7 +307,9 @@ class Awaiter {
   // Takes what the observation of each leaf enrolled on watches now as what
   // later changes are measured from (LRM 9.4.2): where the wait begins, and
   // again where a stopped execution waits afresh (LRM 9.7). A leaf that being
-  // reached decides holds nothing to arm.
+  // reached decides holds nothing to arm. Each membership holds its leaf's
+  // observation already, so that is what is armed, and a wait that never arms
+  // holds nothing more for it.
   void ArmObservations();
 
  private:
@@ -278,10 +333,8 @@ class Awaiter {
   // because the places enrolled on point at these.
   std::vector<WaitMembership> memberships_;
   std::size_t enrolled_ = 0;
-  // The observations of the leaves enrolled on that hold something to arm, so
-  // a wait whose leaves being reached decides arms nothing.
-  std::vector<Observation> armed_;
   Activation* parked_ = nullptr;
+  OnResuming on_resuming_;
 };
 
 // A wait for a state rather than for an occurrence: branches having
@@ -292,7 +345,7 @@ class Awaiter {
 // again after being stopped (LRM 9.7).
 class StateAwaiter : public Awaiter {
  public:
-  auto Begin() -> Resumption final;
+  void Stop(Stopping& stopping) final;
 
  protected:
   using Awaiter::Awaiter;
@@ -302,35 +355,66 @@ class StateAwaiter : public Awaiter {
 };
 
 // What a body holds for one timing control -- in its frame, or a reaction in
-// itself: the awaiter its construct needs, at an address that does not move
-// however the frame moves the holder. It is built before the execution first
-// stops at it and ends with the scope that holds it, and ending it ends every
-// membership the awaiter made, on every way out of that scope.
+// itself: the awaiter its construct needs, held in place, as a C++ awaiter is
+// a temporary of the frame and a Rust future is a field of its task. The
+// constructs are a closed set, so the storage is the largest of their awaiters,
+// as an enumeration is as large as its largest alternative; an awaiter is built
+// where it is held and never moves, since the places it enrols on point at it.
+// It is built before the execution first stops at it and ends with the scope
+// that holds it, and ending it ends every membership the awaiter made, on every
+// way out of that scope.
 class Wait {
  public:
-  // A wait not yet built: storage held for one, which the body that builds
-  // the wait moves it into.
-  Wait();
-  explicit Wait(std::unique_ptr<Awaiter> awaiter);
+  // A wait not yet built: storage held for one, which the body that builds the
+  // wait builds it in.
+  Wait() noexcept = default;
+
+  // The wait whose awaiter is the kind `kind` names, built from `arguments`.
+  template <class Kind, class... Arguments>
+  explicit Wait(std::type_identity<Kind> kind, Arguments&&... arguments)
+      : awaiter_(
+            std::construct_at(
+                Room<typename decltype(kind)::type>(),
+                std::forward<Arguments>(arguments)...)) {
+  }
 
   Wait(const Wait&) = delete;
   auto operator=(const Wait&) -> Wait& = delete;
-  Wait(Wait&&) noexcept;
-  auto operator=(Wait&&) noexcept -> Wait&;
+  Wait(Wait&&) = delete;
+  auto operator=(Wait&&) -> Wait& = delete;
   ~Wait();
 
   [[nodiscard]] auto Awaited() -> Awaiter& {
     return *awaiter_;
   }
 
+  // Ends the awaiter, and every membership it made, ahead of the holder's own
+  // end, leaving a wait not yet built.
+  void End() noexcept;
+
  private:
-  std::unique_ptr<Awaiter> awaiter_;
+  // As large as the largest awaiter a construct builds. One holding more keeps
+  // the rest elsewhere, so that every wait is not as large as the rarest.
+  static constexpr std::size_t kCapacity = 88;
+
+  // The storage, as the room for an awaiter of the kind `Kind`.
+  template <class Kind>
+  auto Room() -> Kind* {
+    static_assert(sizeof(Kind) <= kCapacity && alignof(Kind) <= alignof(void*));
+    void* const room = storage_.data();
+    return static_cast<Kind*>(room);
+  }
+
+  alignas(void*) std::array<std::byte, kCapacity> storage_{};
+  // The awaiter built in the storage above; none in a wait not yet built.
+  Awaiter* awaiter_ = nullptr;
 };
 
 // The wait whose awaiter is a `Kind` built from `arguments`.
 template <class Kind, class... Arguments>
 [[nodiscard]] auto MakeWait(Arguments&&... arguments) -> Wait {
-  return Wait{std::make_unique<Kind>(std::forward<Arguments>(arguments)...)};
+  return Wait{
+      std::type_identity<Kind>{}, std::forward<Arguments>(arguments)...};
 }
 
 // Parks what is running -- a thread's innermost frame -- at `wait`, answering

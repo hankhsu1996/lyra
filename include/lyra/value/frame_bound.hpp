@@ -33,7 +33,7 @@ inline constexpr std::size_t kMaxFrameBytes = 16 * kMaxInlineBytes;
 
 // A `T` built at `storage`, which holds nothing yet, from what `make` answers,
 // so the value is made where it is kept and never first in the frame of
-// whoever builds it.
+// whoever builds it -- the one way to have there a value that cannot move.
 template <typename T, typename Make>
 void BuildFrom(void* storage, Make&& make) {
   ::new (storage) T(std::forward<Make>(make)());

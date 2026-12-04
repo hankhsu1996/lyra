@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <utility>
 #include <vector>
@@ -119,34 +120,34 @@ void PropertyEvaluation::Settled() {
 
 namespace {
 
-// Waiting for the answer of the evaluation it holds.
+// Waiting for the answer of the evaluation it holds. The evaluation is many
+// times the size of any other construct's awaiter, so it is held apart, and a
+// wait is as large as the others need.
 class PropertyEvaluationAwaiter final : public StateAwaiter {
  public:
+  // LRM 12.4.2.1 names an event control and a wait statement as the points a
+  // process flushes its violation reports at, and an expect is neither.
   PropertyEvaluationAwaiter(
       RuntimeEffects& effects, std::span<const Trigger* const> clock,
       std::span<const Trigger* const> disable_reads,
       std::span<const std::uint64_t> start, const AssertionControl* control)
-      : StateAwaiter(1),
-        evaluation_(effects, clock, disable_reads, start, control) {
-    EnrolOn(evaluation_.Answers());
-  }
-
-  // LRM 12.4.2.1 names an event control and a wait statement as the points a
-  // process flushes its violation reports at, and an expect is neither.
-  [[nodiscard]] auto IsReportFlushPoint() const -> bool override {
-    return false;
+      : StateAwaiter(OnResuming::kKeepsPendingReports, 1),
+        evaluation_(
+            std::make_unique<PropertyEvaluation>(
+                effects, clock, disable_reads, start, control)) {
+    EnrolOn(evaluation_->Answers());
   }
 
   [[nodiscard]] auto Evaluation() -> PropertyEvaluation& {
-    return evaluation_;
+    return *evaluation_;
   }
 
  private:
   [[nodiscard]] auto Holds() const -> bool override {
-    return evaluation_.Answered();
+    return evaluation_->Answered();
   }
 
-  PropertyEvaluation evaluation_;
+  std::unique_ptr<PropertyEvaluation> evaluation_;
 };
 
 auto EvaluationOf(Wait* wait) -> PropertyEvaluation& {

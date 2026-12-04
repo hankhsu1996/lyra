@@ -141,6 +141,13 @@ class EnclosingTargets {
   auto operator=(EnclosingTargets&&) -> EnclosingTargets& = delete;
   ~EnclosingTargets() = default;
 
+  // Whether every `disable` that can reach what is running tells it so: a
+  // process's targets find it through a membership, and one inside no target
+  // is reached by none. Anything else is found only by asking every time.
+  [[nodiscard]] auto DisableTellsIt() const -> bool {
+    return owner_ != nullptr || entries_.empty();
+  }
+
   // Enter `target`: until it is left, a `disable` of it reaches what is
   // running, which resumes past it, and a check finds it among the targets
   // what is running is inside.

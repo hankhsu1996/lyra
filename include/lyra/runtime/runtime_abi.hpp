@@ -2629,9 +2629,6 @@ void lyra_rt_managedref_assign(void* storage, const void* value);
 void lyra_rt_ref_assign(void* storage, const void* value);
 void lyra_rt_any_reference_assign(void* storage, const void* value);
 void lyra_rt_weak_reference_assign(void* storage, const void* value);
-// A wait is never copied, so the one written is a value the body built and
-// ends after, and the storage takes it over.
-void lyra_rt_wait_assign(void* storage, void* value);
 
 // LRM 7.4.5: what an index naming no element of an array answers, which is a
 // fact of the array's element type alone: a read returns the type's default
@@ -2694,7 +2691,6 @@ auto lyra_rt_hierarchy_segment_relocate(void* value, void* out) -> void*;
 auto lyra_rt_trigger_relocate(void* value, void* out) -> void*;
 auto lyra_rt_observation_relocate(void* value, void* out) -> void*;
 auto lyra_rt_read_report_relocate(void* value, void* out) -> void*;
-auto lyra_rt_wait_relocate(void* value, void* out) -> void*;
 auto lyra_rt_dpi_bit_buffer_relocate(void* value, void* out) -> void*;
 auto lyra_rt_dpi_logic_buffer_relocate(void* value, void* out) -> void*;
 auto lyra_rt_dpi_open_array_relocate(void* value, void* out) -> void*;

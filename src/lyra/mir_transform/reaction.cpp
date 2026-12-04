@@ -423,16 +423,23 @@ auto RestoreErasedParameters(
           unit, rebuild, part.wait, wait_local, unit.builtins.wait_ptr)};
 }
 
-// `*wait_local`: the wait, reached through the pointer the part was handed.
-auto WaitThroughPointer(
+// `wait_local`, the pointer to the wait the part was handed.
+auto PointerToWait(
     const mir::CompilationUnit& unit, BlockRebuild& rebuild,
-    mir::LocalId wait_local) -> mir::Expr {
-  const mir::ExprId pointer = rebuild.Add(
+    mir::LocalId wait_local) -> mir::ExprId {
+  return rebuild.Add(
       mir::MakeCopyExpr(
           rebuild.Add(
               mir::MakeLocalRefExpr(wait_local, unit.builtins.wait_ptr)),
           unit.builtins.wait_ptr));
-  return mir::MakeDerefExpr(pointer, unit.builtins.wait);
+}
+
+// `*wait_local`: the wait, reached through the pointer the part was handed.
+auto WaitThroughPointer(
+    const mir::CompilationUnit& unit, BlockRebuild& rebuild,
+    mir::LocalId wait_local) -> mir::Expr {
+  return mir::MakeDerefExpr(
+      PointerToWait(unit, rebuild, wait_local), unit.builtins.wait);
 }
 
 // Every name of `wait_local` becomes `*wait_local`.
@@ -493,9 +500,10 @@ auto LoopBodyWithoutItsStop(
   return std::move(rebuild).Finish(std::move(ran));
 }
 
-// The statements before the loop: building the wait writes it where the part
-// was handed. A return answers that the body never reaches its loop, and
-// reaching the loop answers that it does.
+// The statements before the loop: the wait is built by a placement new in the
+// storage the part was handed for it, since a wait is formed where it is held.
+// A return answers that the body never reaches its loop, and reaching the loop
+// answers that it does.
 auto SetupOf(
     const mir::CompilationUnit& unit, const mir::CallableCode& process,
     const ReactionShape& shape) -> mir::CallableCode {
@@ -514,12 +522,15 @@ auto SetupOf(
         if (decl == nullptr || decl->target != shape.wait_local) {
           return std::nullopt;
         }
-        const mir::ExprId place =
-            rebuild.Add(WaitThroughPointer(unit, rebuild, shape.wait_local));
         return mir::ExprStmt{
             .expr = rebuild.Add(
-                mir::MakeAssignExpr(
-                    unit.builtins, place, rebuild.Expr(decl->init)))};
+                mir::MakePlacementNewExpr(
+                    rebuild.Expr(decl->init),
+                    mir::PlacementAllocation{
+                        .allocate = support::BuiltinFn::kDefaultPlacementNew,
+                        .arguments = {PointerToWait(
+                            unit, rebuild, shape.wait_local)}},
+                    unit.builtins.wait_ptr))};
       }};
 
   BlockRebuild rebuild(body, rules, process.span);

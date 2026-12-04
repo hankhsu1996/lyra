@@ -33,6 +33,7 @@ void CancellationTarget::Invalidate(RuntimeEffects& effects) {
   members_.ForEach([&](TargetMembership& member) {
     switch (member.origin) {
       case MembershipOrigin::kEntered:
+        member.process->MarkDepartureMayBeDue();
         if (Activation* blocked = member.process->BlockedLeaf()) {
           effects.Wake(blocked);
         }
@@ -51,7 +52,14 @@ void CancellationTarget::Invalidate(RuntimeEffects& effects) {
 
 void EnterCancellationTarget(
     RuntimeEffects& effects, CancellationTarget* target) {
-  effects.Running().targets.Push(target);
+  RunningState& running = effects.Running();
+  running.targets.Push(target);
+  // A target finds what has no membership only through what it runs, so no
+  // `disable` of it can mark what is running; what is running asks every time
+  // instead, for as long as it is inside one.
+  if (!running.targets.DisableTellsIt()) {
+    effects.RunningExecution()->MarkDepartureMayBeDue();
+  }
 }
 
 void LeaveCancellationTarget(
@@ -66,19 +74,36 @@ void LeaveCancellationTarget(
   }
 }
 
-void TakeDepartureIfDue(RuntimeEffects& effects) {
-  if (RuntimeProcess* process = effects.RunningProcessIfMade();
+namespace {
+
+// The whole question, asked once something has marked that a departure may be
+// due: one that is due is raised, and where none is, the mark is forgotten.
+// Kept out of line so that what every point regaining control runs is only the
+// look at the mark.
+[[gnu::noinline]] void TakeMarkedDeparture(Runner& running) {
+  if (RuntimeProcess* process = running.ProcessIfMade();
       process != nullptr && process->TerminationIsDue()) {
     RaiseUnclaimableEffect();
   }
-  if (const RunningState* running = effects.TryRunning(); running != nullptr) {
-    if (running->ended_the_run) {
-      RaiseUnclaimableEffect();
-    }
-    if (CancellationTarget* target = running->targets.OutermostInvalidated();
-        target != nullptr) {
-      throw ControlEffect{.target = target};
-    }
+  const RunningState& state = running.State();
+  if (state.ended_the_run) {
+    RaiseUnclaimableEffect();
+  }
+  if (CancellationTarget* target = state.targets.OutermostInvalidated();
+      target != nullptr) {
+    throw ControlEffect{.target = target};
+  }
+  if (state.targets.DisableTellsIt()) {
+    running.ForgetDepartureMark();
+  }
+}
+
+}  // namespace
+
+void TakeDepartureIfDue(RuntimeEffects& effects) {
+  if (Runner* running = effects.RunningExecution();
+      running != nullptr && running->DepartureMayBeDue()) {
+    TakeMarkedDeparture(*running);
   }
 }
 
@@ -108,8 +133,9 @@ auto RunningIsDisabled(RuntimeEffects& effects) -> bool {
 }
 
 void RecordRunningEndedTheRun(RuntimeEffects& effects) {
-  if (RunningState* running = effects.TryRunning(); running != nullptr) {
-    running->ended_the_run = true;
+  if (Runner* running = effects.RunningExecution(); running != nullptr) {
+    running->State().ended_the_run = true;
+    running->MarkDepartureMayBeDue();
   }
 }
 
