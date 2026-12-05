@@ -611,6 +611,14 @@ that builds with clang; the module that provides it publishes a minimal archive 
 toolchain reads, rather than the official release, which unpacks to 11 GB. Moving the pin is the
 LLVM release in `MODULE.bazel`, which names that archive too.
 
+A build action that runs remotely may run only so long, a bound set well above the longest compile
+on the platform remote actions run on (`tools/bazel/BUILD.bazel`). A test carries its own time limit
+and is not reached by it, and nothing that runs locally is. An action that reaches the bound is on a
+machine that stopped making progress, not a slow compile. The job then fails with the action marked
+`(Timeout)` and its execution platform `failed due to timeout`, and is run again; there is nothing
+in the change to fix. A build action that nears the bound in an ordinary run is the reason to raise
+it.
+
 ## LLVM toolchain
 
 A job that needs a specific LLVM gets it from the `setup-clang` composite action, naming only the

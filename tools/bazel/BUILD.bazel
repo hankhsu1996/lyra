@@ -17,6 +17,20 @@ platform(
     visibility = ["//visibility:public"],
 )
 
+# Every action the build sends to BuildBuddy runs on its machine, and one build
+# action may run there only so long. A test brings its own time limit and a
+# build action brings none, so without a bound an action on a machine that has
+# stopped making progress holds the build for as long as the service takes to
+# notice, and nothing says which action or why. Past the bound it fails as
+# timed out, naming the action. The bound is several times the longest
+# compile, so no ordinary action reaches it.
+platform(
+    name = "remote_machine",
+    exec_properties = {"default-timeout": "10m"},
+    parents = ["@buildbuddy_toolchain//:platform"],
+    visibility = ["//visibility:public"],
+)
+
 # Whether the build is under the address sanitizer, read off the compile option
 # every compiler is given for it, so nothing else has to be kept saying so.
 config_setting(
