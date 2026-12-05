@@ -5,8 +5,8 @@
 // the aggregate's bit plane -- MIR carries no struct-specific node.
 
 #include <cstdint>
-#include <functional>
 #include <optional>
+#include <vector>
 
 #include "lyra/base/component_index.hpp"
 #include "lyra/diag/diagnostic.hpp"
@@ -15,7 +15,6 @@
 #include "lyra/hir/published_target.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
-#include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/packed_projection.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
@@ -60,13 +59,23 @@ template <ExprLowerer Lowerer>
     const hir::PublishedSelector& selector, hir::TypeId receiver_type)
     -> DescentStep;
 
-// The step `aggregate.member` takes (LRM 7.2, 7.3). An unpacked aggregate's
-// member is named by its declaration-order position: a structure's is a
-// component, storage of its own, and a union's lies at the union's own start,
-// with no identity of its own. A packed aggregate's member is bits of the one
-// vector the aggregate is.
+// The step `aggregate.member` takes as the source selects it (LRM 7.2, 7.3).
+// An unpacked aggregate's member is named by its declaration-order position: a
+// structure's is a component, storage of its own, and a union's lies at the
+// union's own start, with no identity of its own; a tagged union's is there
+// only while the tag names it, which its access checks (LRM 11.9). A packed
+// aggregate's member is bits of the one vector the aggregate is.
 [[nodiscard]] auto MemberStep(
     UnitLowerer& unit_lowerer, mir::Builder block, const hir::Type& aggregate,
+    base::ComponentIndex index, mir::TypeId part_type) -> DescentStep;
+
+// The step to member `index` of the unpacked structure or union `aggregate`
+// where whoever takes it has already found the member there: a pattern behind
+// its own test of the tag (LRM 12.6), a rendering printing the member the tag
+// names (LRM 21.2.1.6). A tagged union's member is then the component at the
+// union's start with nothing to check, as rustc's downcast after a match is.
+[[nodiscard]] auto TestedMemberStep(
+    const UnitLowerer& unit_lowerer, const hir::Type& aggregate,
     base::ComponentIndex index, mir::TypeId part_type) -> DescentStep;
 
 // The types of the members of the unpacked structure or union `aggregate`, in
@@ -153,35 +162,6 @@ template <ExprLowerer Lowerer>
 auto LowerHirClassPropertyAccessExpr(
     Lowerer& lowerer, WalkFrame frame, const hir::ClassPropertyAccessExpr& sel,
     mir::TypeId result_type) -> diag::Result<mir::Expr>;
-
-// A read through a member a tag guards (LRM 11.9), where the union lies in
-// storage and is read as it is now, is one access: its whole path is taken,
-// every tag it passes checked, and the part it selects read and kept, all in
-// one block of steps, so nothing the enclosing expression evaluates -- a
-// sibling operand retagging the union -- runs between a check and the read it
-// guards. A borrow reached this way takes the value kept, since a member is
-// never a reference target (LRM 13.5.2) and the borrow outlives the steps; a
-// call that only reads the object is entered on it among the steps instead.
-template <ExprLowerer Lowerer>
-auto IsTagCheckedRead(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::Expr& select) -> bool;
-template <ExprLowerer Lowerer>
-auto LowerTagCheckedRead(
-    Lowerer& lowerer, WalkFrame frame, const hir::Expr& select)
-    -> diag::Result<mir::Expr>;
-
-// A use of what such a select reaches, made in the same way: the select's
-// whole path is taken in one block of steps and handed to the use, named
-// there, and the value the use answers is what the steps end with. Each place
-// the use forms on the path checks every tag it passes (LRM 11.9), so a use
-// evaluating what else it needs before forming one runs nothing between a
-// check and the access the check guards.
-using TagCheckedUse = std::function<diag::Result<mir::ExprId>(
-    BlockBuilder& steps, const AccessPath& path)>;
-template <ExprLowerer Lowerer>
-auto LowerTagCheckedUse(
-    Lowerer& lowerer, WalkFrame frame, const hir::Expr& select,
-    const TagCheckedUse& use) -> diag::Result<mir::Expr>;
 
 // A select named as a part rather than read: the path its base names, one step
 // deeper. Each adds the same step the read of it takes, so what comes back is

@@ -145,9 +145,6 @@ auto LowerAsPlaceAt(L& lowerer, const hir::Expr& expr, WalkFrame frame)
     -> diag::Result<mir::Expr> {
   constexpr bool kProcedural = std::same_as<L, ProcessLowerer>;
   const mir::TypeId result_type = lowerer.Owner().TranslateType(expr.type);
-  if (IsTagCheckedRead(lowerer, frame, expr)) {
-    return LowerTagCheckedRead(lowerer, frame, expr);
-  }
   auto raw_or = std::visit(
       Overloaded{
           [&](const hir::PrimaryExpr& p) -> diag::Result<mir::Expr> {
@@ -554,7 +551,6 @@ auto LowerLhsExprImpl(L& lowerer, const hir::Expr& expr, WalkFrame frame)
   auto target = LowerAccessPathImpl(lowerer, expr, frame);
   if (!target) return std::unexpected(std::move(target.error()));
   const WalkFrame written = frame.WithSpan(expr.span);
-  SettleForTagChecks(lowerer.Owner().Unit(), written, *target);
   // A write to bits of a character reads the character before putting it back,
   // so the target is settled once for both (LRM 11.5.1, 6.16.2).
   if (WritesBitsOfACharacter(*target)) {

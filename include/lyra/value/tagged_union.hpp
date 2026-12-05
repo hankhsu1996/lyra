@@ -53,6 +53,14 @@ class UnionStorage {
 
 }  // namespace detail
 
+// Which member a tagged union is built holding, by its declaration-order
+// position, as `std::in_place_index` names a variant's alternative; it carries
+// the position as its value, which the union takes for its tag.
+template <std::size_t I>
+using MemberIndex = std::integral_constant<std::size_t, I>;
+template <std::size_t I>
+inline constexpr MemberIndex<I> kMemberIndex{};
+
 // A tagged union (LRM 7.3.2, 11.9): its members overlaid, each at the start of
 // one storage, and after them the tag, the declaration-order position of the
 // member it holds. A member is reached where it lies only once the code
@@ -87,12 +95,13 @@ class TaggedUnion {
 
   // LRM 11.9 leaves an uninitialized tagged union undefined, tag included; it
   // holds its first member at that member's default.
-  TaggedUnion() : TaggedUnion(std::in_place_index<0>, DefaultOf<Member<0>>()) {
+  TaggedUnion() : TaggedUnion(kMemberIndex<0>, DefaultOf<Member<0>>()) {
   }
 
-  // The union holding member `I` as `value`.
+  // The union holding member `member` as `value`.
   template <std::size_t I, typename V>
-  TaggedUnion(std::in_place_index_t<I>, V&& value) : tag_(I) {
+  TaggedUnion(MemberIndex<I> member, V&& value)
+      : tag_(static_cast<Tag>(member())) {
     storage_.template Build<I>(std::forward<V>(value));
   }
 

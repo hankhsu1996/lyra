@@ -1468,19 +1468,29 @@ auto BuildCaseComparison(
     const mir::CompilationUnit& unit, mir::Builder block,
     hir::CaseKeyword keyword, mir::ExprId value, mir::ExprId label)
     -> mir::ExprId {
-  const auto wildcard = [&](support::BuiltinFn entry) {
-    return BuildLibraryCall(
-        unit, block, entry, value, {label}, unit.builtins.bit1);
-  };
   switch (keyword) {
+    // An item compared by `===` is compared as the type's own equality is.
     case hir::CaseKeyword::kCase:
       return BuildCaseEquality(unit, block, value, label);
     case hir::CaseKeyword::kCasez:
-      return wildcard(support::BuiltinFn::kCasezEquals);
     case hir::CaseKeyword::kCasex:
-      return wildcard(support::BuiltinFn::kCasexEquals);
+      return BuildLibraryCall(
+          unit, block, IntegralCaseEquality(keyword), value, {label},
+          unit.builtins.bit1);
   }
   throw InternalError("BuildCaseComparison: unknown case keyword");
+}
+
+auto IntegralCaseEquality(hir::CaseKeyword keyword) -> support::BuiltinFn {
+  switch (keyword) {
+    case hir::CaseKeyword::kCase:
+      return support::BuiltinFn::kCaseEqual;
+    case hir::CaseKeyword::kCasez:
+      return support::BuiltinFn::kCasezEquals;
+    case hir::CaseKeyword::kCasex:
+      return support::BuiltinFn::kCasexEquals;
+  }
+  throw InternalError("IntegralCaseEquality: unknown case keyword");
 }
 
 auto BuildUnknownTest(

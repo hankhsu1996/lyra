@@ -102,13 +102,18 @@ auto FormatField(const ComponentFieldTarget& t) -> std::string {
   return std::format("Component[{}]", t.position.value);
 }
 
+auto FormatField(const TagCheckedMemberTarget& t) -> std::string {
+  return std::format("TagCheckedMember[{}]", t.position.value);
+}
+
 auto FormatCallPart(const CallPart& part) -> std::string {
   return std::visit(
       Overloaded{
           [](base::ComponentIndex position) {
             return std::format("{}", position.value);
           },
-          [](const ClassFieldTarget& t) { return FormatField(t); }},
+          [](const ClassFieldTarget& t) { return FormatField(t); },
+          [](const TagCheckedMemberTarget& t) { return FormatField(t); }},
       part);
 }
 
@@ -820,9 +825,16 @@ class MirDumper {
                       [](const auto& t) { return FormatField(t); }, m.field));
             },
             [](const SliceExpr& m) -> std::string {
+              const std::string tag = m.required_tag
+                                          .transform([](const TagInBits& tag) {
+                                            return std::format(
+                                                " tag_bits={} member={}",
+                                                tag.tag_bits, tag.member.value);
+                                          })
+                                          .value_or("");
               return std::format(
-                  "SliceExpr receiver=Expr[{}] start=Expr[{}]",
-                  m.receiver.value, m.start.value);
+                  "SliceExpr receiver=Expr[{}] start=Expr[{}]{}",
+                  m.receiver.value, m.start.value, tag);
             },
             [](const IndexExpr& m) -> std::string {
               return std::format(

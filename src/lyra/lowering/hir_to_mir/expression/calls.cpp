@@ -447,33 +447,31 @@ auto LowerBuiltinMethodCall(
         .element = receiver.ContainerElementType(),
         .index = receiver.IndexType()};
   }
-  const auto lower_operands =
-      [&](WalkFrame at) -> diag::Result<std::vector<mir::ExprId>> {
-    mir::Builder into = at.Builder();
+  mir::Builder block = frame.Builder();
+  const auto lower_operands = [&]() -> diag::Result<std::vector<mir::ExprId>> {
     std::vector<mir::ExprId> args;
     args.reserve(c.arguments.size() + 1);
     if (entry.takes_the_read_report) {
-      args.push_back(BuildReportHandedOn(unit, at));
+      args.push_back(BuildReportHandedOn(unit, frame));
     }
     for (const hir::ExprId operand : RequiredOperands(c)) {
-      auto arg_or = lowerer.LowerExpr(hir_exprs.Get(operand), at);
+      auto arg_or = lowerer.LowerExpr(hir_exprs.Get(operand), frame);
       if (!arg_or) return std::unexpected(std::move(arg_or.error()));
-      mir::ExprId lowered = into.Add(*std::move(arg_or));
+      mir::ExprId lowered = block.Add(*std::move(arg_or));
       // An entry acting on an object it is handed as its first operand is
       // handed the value reaching that object, read where a variable holds
       // it, as an access's receiver is.
       if (entry.acts_on_object_as.has_value() && !b.receiver.has_value() &&
           args.empty()) {
-        lowered = into.AsValue(unit.types, lowered);
+        lowered = block.AsValue(unit.types, lowered);
       }
       args.push_back(StatedAsRead(
-          unit, into, entry.operands.At(leading + args.size()), acted_on,
+          unit, block, entry.operands.At(leading + args.size()), acted_on,
           lowered));
     }
     return args;
   };
-  const auto call_on = [&](mir::Builder into,
-                           std::optional<mir::ExprId> receiver,
+  const auto call_on = [&](std::optional<mir::ExprId> receiver,
                            std::vector<mir::ExprId> args) -> mir::Expr {
     // An item of a trait the receiver's type implements is asked through
     // that type's own body -- a structure's or a union's method, the body a
@@ -482,20 +480,19 @@ auto LowerBuiltinMethodCall(
     // body.
     if (receiver.has_value()) {
       const std::optional<support::ValueOperation> own =
-          mir::OperationNamedByEntry(unit, into.Get(*receiver).type, b.method);
+          mir::OperationNamedByEntry(unit, block.Get(*receiver).type, b.method);
       if (const auto* item =
               own.has_value() ? std::get_if<support::LibraryAnsweredItem>(&*own)
                               : nullptr) {
-        return into.Get(BuildValueOperation(
-            unit, into, *item, receiver, std::move(args), result_type));
+        return block.Get(BuildValueOperation(
+            unit, block, *item, receiver, std::move(args), result_type));
       }
     }
     return BuildBuiltinMethodCall(
-        unit_lowerer.Unit(), into, b.method, receiver, std::move(args),
+        unit_lowerer.Unit(), block, b.method, receiver, std::move(args),
         result_type);
   };
 
-  mir::Builder block = frame.Builder();
   // A method that changes the object it acts on is entered on the place the
   // change lands in, and what it leaves there is written back where that place
   // is a copy read out of a view; one that does not is entered on the object
@@ -520,30 +517,15 @@ auto LowerBuiltinMethodCall(
       ChangedObject changed = ChangedAt(unit, frame, *std::move(path));
       receiver = PathPlace(unit, block, changed.changed);
       written_back = std::move(changed.written_back);
-    } else if (IsTagCheckedRead(lowerer, frame, object)) {
-      // An object reached through a member a tag guards is entered where it
-      // lies among the steps that check the tag (LRM 11.9), after every
-      // operand of the call, so nothing else the expression evaluates runs
-      // between a check and the call it guards.
-      return LowerTagCheckedUse(
-          lowerer, frame, object,
-          [&](BlockBuilder& steps,
-              const AccessPath& path) -> diag::Result<mir::ExprId> {
-            mir::Builder body = steps.Body();
-            auto args = lower_operands(steps.Frame());
-            if (!args) return std::unexpected(std::move(args.error()));
-            const mir::ExprId object_place = PathAsPlace(unit, body, path);
-            return body.Add(call_on(body, object_place, *std::move(args)));
-          });
     } else {
       auto recv_or = lowerer.LowerAsPlace(object, frame);
       if (!recv_or) return std::unexpected(std::move(recv_or.error()));
       receiver = block.Add(*std::move(recv_or));
     }
   }
-  auto args = lower_operands(frame);
+  auto args = lower_operands();
   if (!args) return std::unexpected(std::move(args.error()));
-  mir::Expr call = call_on(block, receiver, *std::move(args));
+  mir::Expr call = call_on(receiver, *std::move(args));
   if (!written_back.has_value()) {
     return call;
   }

@@ -58,12 +58,16 @@ enum class PlaceKind : std::uint8_t {
 // The kind of the storage the place `place` of `block` names. Bits have no
 // address; a field step takes the kind of the place it is taken on, or a
 // tagged union's member's where it reaches one; a dereference of what a call
-// answers into its
-// receiver takes the receiver's, and one of a place designated within a write
-// takes the kind of what the steps designating it reached; every other place
-// is ordinary.
+// answers into its receiver takes the receiver's, and one of a place
+// designated within a write takes the kind of what the steps designating it
+// reached; every other place is ordinary.
 auto KindOfPlace(const CompilationUnit& unit, const Block& block, ExprId place)
     -> PlaceKind;
+
+// Whether the place `place` of `block` is ordinary storage, at whose address a
+// pointer may be taken and held.
+auto HasAnAddressOfItsOwn(
+    const CompilationUnit& unit, const Block& block, ExprId place) -> bool;
 
 // A read-only reference to `operand` where it lies: to the storage it names, or
 // reads where a borrow may bind that storage, and otherwise to its value, held

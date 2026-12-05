@@ -508,23 +508,14 @@ void VerifyPlacesAreRead(
                         operand.value));
               }
               return;
-            // A dereference opens a pointer it reads, as clang reads the
-            // operand of builtin `*p`. One that owns what it reaches is entered
-            // as an object, as C++ `*unique_ptr` enters `operator*` on it, and
-            // so is a place designated within a write, whose dereference is
-            // where the write lands and which its own end then reports.
-            case OperandUse::kPointer: {
-              const Type& pointer =
-                  unit.types.Get(block.exprs.Get(operand).type);
-              if (pointer.OwnsPointee() ||
-                  pointer.DereferenceReaches() ==
-                      support::DereferenceReaches::kLanding) {
+            case OperandUse::kPointer:
+              if (DereferenceTakesStorage(
+                      unit.types.Get(block.exprs.Get(operand).type))) {
                 as_storage(operand, taker);
               } else {
                 as_value(operand, taker);
               }
               return;
-            }
           }
         });
     if (const auto* scope = std::get_if<BlockExpr>(&data)) {
@@ -2344,7 +2335,7 @@ void VerifyStorageWithoutAnAddress(
     }
     const auto* address = std::get_if<AddressOfExpr>(&block.exprs.Get(id).data);
     if (address != nullptr && IsPlace(block.exprs.Get(address->operand).data) &&
-        KindOfPlace(unit, block, address->operand) != PlaceKind::kOrdinary) {
+        !HasAnAddressOfItsOwn(unit, block, address->operand)) {
       throw InternalError(
           std::format(
               "mir verify: {} takes the address of storage with none of its "
@@ -3790,6 +3781,35 @@ void VerifyWideOperatorsExpanded(
   }
 }
 
+// A member of a tagged union the source selects is checked against the tag
+// where the evaluation order is made explicit, which leaves the plain step, so
+// no node of a legalized body still owes the check (LRM 11.9).
+void VerifyTagChecksStated(const Block& block, const auto& describe) {
+  for (const ExprId id : block.exprs.Ids()) {
+    const ExprData& data = block.exprs.Get(id).data;
+    const auto* access = std::get_if<FieldAccessExpr>(&data);
+    const auto* bits = std::get_if<SliceExpr>(&data);
+    const auto* call = std::get_if<CallExpr>(&data);
+    const auto* direct =
+        call != nullptr ? std::get_if<Direct>(&call->callee) : nullptr;
+    if ((access != nullptr &&
+         std::holds_alternative<TagCheckedMemberTarget>(access->field)) ||
+        (bits != nullptr && bits->required_tag.has_value()) ||
+        (direct != nullptr && direct->part.has_value() &&
+         std::holds_alternative<TagCheckedMemberTarget>(*direct->part))) {
+      throw InternalError(
+          std::format(
+              "mir verify: {} reaches a member of a tagged union whose access "
+              "still owes its check of the tag (expression {} of its block) -- "
+              "please report this as a bug",
+              describe(), id.value));
+    }
+  }
+  for (const Block& child : block.child_scopes) {
+    VerifyTagChecksStated(child, describe);
+  }
+}
+
 // What one node or one statement of a body states, which every build checks,
 // at a cost that follows the body's size.
 void VerifyEachNode(
@@ -3803,6 +3823,7 @@ void VerifyEachNode(
       if (code.body.has_value()) {
         VerifyHandlesOpenedByTheLibrary(unit, *code.body, describe);
         VerifyWideOperatorsExpanded(unit, *code.body, describe);
+        VerifyTagChecksStated(*code.body, describe);
         VerifyCallerLocationsStated(unit, code, *code.body, describe);
       }
       break;

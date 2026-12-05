@@ -65,7 +65,7 @@ auto SubjectMember(
       [&](const std::vector<hir::UnpackedAggregateField>& fields) {
         return block.Add(StepForRead(
             owner.Unit(), block,
-            MemberStep(owner, block, ty, index, member_type(fields)), subject));
+            TestedMemberStep(owner, ty, index, member_type(fields)), subject));
       };
   if (const auto* structure = ty.As<hir::UnpackedStructType>()) {
     return unpacked(owner.Hir().DefinitionOf(*structure).fields);

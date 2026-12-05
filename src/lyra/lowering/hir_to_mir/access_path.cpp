@@ -9,12 +9,10 @@
 #include <optional>
 #include <span>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
 
-#include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
@@ -107,9 +105,11 @@ struct WindowRead {
 };
 
 // A run of bits of the value a step is taken on, starting at `start`, as wide
-// as the part's type (LRM 7.4.1, 11.5.1).
+// as the part's type (LRM 7.4.1, 11.5.1), and the tag the value has to hold
+// where the run is a member of a tagged union (LRM 11.9).
 struct SliceStep {
   mir::ExprId start;
+  std::optional<mir::TagInBits> required_tag;
 };
 
 // How one step is taken: as a field of what it is taken on, as bits of it, by
@@ -117,8 +117,7 @@ struct SliceStep {
 // the operation the type of what it is taken on has for it, or as a view of a
 // union's storage.
 using StepTaken = std::variant<
-    mir::ComponentFieldTarget, SliceStep, ReferenceStep, StepCall, WindowRead,
-    MemberView>;
+    mir::FieldRef, SliceStep, ReferenceStep, StepCall, WindowRead, MemberView>;
 
 // An element is reached by a read form and a write form, each answering a
 // reference, since reading a position that names no element answers the
@@ -172,7 +171,7 @@ auto ComponentStep(StepUse use, base::ComponentIndex position) -> StepTaken {
   switch (use) {
     case StepUse::kRead:
     case StepUse::kWrite:
-      return mir::ComponentFieldTarget{.position = position};
+      return mir::FieldRef{mir::ComponentFieldTarget{.position = position}};
     case StepUse::kDesignate:
       return StepCall{
           .entry = support::BuiltinFn::kDesignateComponent,
@@ -207,16 +206,20 @@ auto UnionMemberStep(StepUse use) -> StepTaken {
 }
 
 // A tagged union's member lies at the union's own start, under its tag (LRM
-// 7.3.2), and is taken as a component of the union.
+// 7.3.2), and is there only while the tag names it, so a read or a write of
+// it is the field step whose access checks the tag first (LRM 11.9); within a
+// write in progress it is designated, which checks the same where the write
+// lands.
 auto TaggedMemberStep(StepUse use, base::ComponentIndex position) -> StepTaken {
   switch (use) {
     case StepUse::kRead:
     case StepUse::kWrite:
-      return ComponentStep(use, position);
+      return mir::FieldRef{mir::TagCheckedMemberTarget{.position = position}};
     case StepUse::kDesignate:
       return StepCall{
           .entry = support::BuiltinFn::kDesignateMember,
-          .part = mir::CallPart{position},
+          .part =
+              mir::CallPart{mir::TagCheckedMemberTarget{.position = position}},
           .arguments = {}};
     case StepUse::kLend:
       RefuseReference();
@@ -252,10 +255,10 @@ auto WindowStepTaken(StepUse use, WindowRead read) -> StepTaken {
 // program holds ends on them (LRM 13.5.2). A write lands on bits only at the
 // end of a path, where the store takes them on the place it reaches, so no
 // step a write designates within itself is one.
-auto BitsStepTaken(StepUse use, mir::ExprId start) -> StepTaken {
+auto BitsStepTaken(const StepToBits& bits, StepUse use) -> StepTaken {
   switch (use) {
     case StepUse::kRead:
-      return SliceStep{.start = start};
+      return SliceStep{.start = bits.start, .required_tag = bits.required_tag};
     case StepUse::kWrite:
     case StepUse::kDesignate:
       throw InternalError(
@@ -274,9 +277,7 @@ auto BitsStepTaken(StepUse use, mir::ExprId start) -> StepTaken {
 auto StepTakenFor(const DescentStep& step, StepUse use) -> StepTaken {
   return std::visit(
       Overloaded{
-          [&](const StepToBits& bits) {
-            return BitsStepTaken(use, bits.start);
-          },
+          [&](const StepToBits& bits) { return BitsStepTaken(bits, use); },
           [&](const StepToWindow& window) -> StepTaken {
             return WindowStepTaken(
                 use, WindowRead{
@@ -642,11 +643,11 @@ auto StepExpr(
     mir::TypeId type) -> mir::Expr {
   return std::visit(
       Overloaded{
-          [&](const mir::ComponentFieldTarget& field) {
+          [&](const mir::FieldRef& field) {
             return mir::MakeFieldAccessExpr(receiver, field, type);
           },
           [&](const SliceStep& bits) {
-            return block.SliceOf(receiver, bits.start, type);
+            return block.SliceOf(receiver, bits.start, type, bits.required_tag);
           },
           [&](ReferenceStep reference) {
             return ReferencedPart(
@@ -753,7 +754,9 @@ auto NamedAgain(
           },
           [&](const mir::SliceExpr& e) -> mir::ExprData {
             return mir::SliceExpr{
-                .receiver = again(e.receiver), .start = again(e.start)};
+                .receiver = again(e.receiver),
+                .start = again(e.start),
+                .required_tag = e.required_tag};
           },
           [&](const mir::IndexExpr& e) -> mir::ExprData {
             return mir::IndexExpr{
@@ -794,10 +797,6 @@ auto ValueSelectedWithin(
   }
   return stepped_into(first);
 }
-
-}  // namespace
-
-namespace {
 
 // Whether a step reaches storage a value of the part's type is laid out in: an
 // element, an entry of an associative array, a component, or a tagged union's
@@ -1032,112 +1031,11 @@ auto PlaceForRead(
   return reached;
 }
 
-// Whether the access a check stands before reads the member or writes it,
-// which the check's message names (LRM 11.9).
-enum class CheckedAccess : std::uint8_t { kRead, kWrite };
-
-auto AccessText(CheckedAccess access) -> std::string_view {
-  switch (access) {
-    case CheckedAccess::kRead:
-      return "read of";
-    case CheckedAccess::kWrite:
-      return "write to";
-  }
-  throw InternalError("access path: unknown access");
-}
-
-// The checks a read or a write along `path` owes before it is made: one for
-// each step into a member of a tagged union, over the value the steps before it
-// reach, read where it lies (LRM 11.9). They stand where the path is taken, so
-// a write that lands after the statement naming it -- a nonblocking update, an
-// output argument copied back -- is checked when it lands.
-void AppendTagChecks(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    const AccessPath& path, CheckedAccess access) {
-  for (std::size_t taken = 0; taken < path.descent.size(); ++taken) {
-    const std::optional<TagRequirement> tag =
-        TagRequiredBy(path.descent[taken]);
-    if (!tag.has_value()) {
-      continue;
-    }
-    const mir::ExprId holds = BuildTagMatches(
-        unit, block, *tag, PlaceForRead(unit, block, PrefixOf(path, taken)),
-        hir::CaseKeyword::kCase);
-    mir::AppendRunTimeCheck(
-        unit, block, holds,
-        base::DiagMessage(
-            "{} a tagged union member inconsistent with the current tag",
-            AccessText(access))
-            .TakeText());
-  }
-}
-
 }  // namespace
-
-auto BuildTagMatches(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    const TagRequirement& tag, mir::ExprId into, hir::CaseKeyword keyword)
-    -> mir::ExprId {
-  return std::visit(
-      Overloaded{
-          // The tag is the most significant bits of the union's own vector
-          // (LRM 7.3.2), so where it starts and the state domain it is read
-          // in are the union's.
-          [&](const TagInBits& bits) {
-            const mir::IntegralType& vector =
-                unit.types.Get(block.Get(into).type).Integral();
-            const mir::TypeId tag_type = mir::PackedVectorOf(
-                unit.types, bits.tag_bits, vector.state_kind);
-            const DescentStep to_tag{
-                .to =
-                    StepToBits{
-                        .start = BuildConstantPosition(
-                            unit, block,
-                            static_cast<std::int64_t>(
-                                vector.bit_width - bits.tag_bits))},
-                .part_type = tag_type};
-            const mir::ExprId carried =
-                block.Add(StepRead(unit, block, to_tag, into));
-            const mir::ExprId named = mir::BuildIntLiteral(
-                unit, block, static_cast<std::int64_t>(bits.member.value));
-            return ReduceToCondition(
-                unit, block,
-                BuildCaseComparison(
-                    unit, block, keyword, carried,
-                    ConvertToType(unit, block, named, tag_type)));
-          },
-          // A tag held apart is set only by building a tagged value, so it
-          // carries no x or z, and every way of comparing it answers alike.
-          [&](const HeldTag& held) {
-            const mir::ExprId held_now = block.Add(
-                mir::MakeDiscriminantExpr(into, unit.builtins.machine_int64));
-            return block.Add(
-                mir::MakeBinary(
-                    unit, block.Body(), mir::BinaryOp::kEquality, held_now,
-                    mir::BuildMachineIntLiteral(
-                        unit, block,
-                        static_cast<std::int64_t>(held.member.value)),
-                    unit.builtins.machine_bool));
-          }},
-      tag);
-}
-
-void AppendReadChecks(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    const AccessPath& path) {
-  AppendTagChecks(unit, block, path, CheckedAccess::kRead);
-}
-
-void AppendWriteChecks(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    const AccessPath& path) {
-  AppendTagChecks(unit, block, path, CheckedAccess::kWrite);
-}
 
 auto PathPlace(
     const mir::CompilationUnit& unit, mir::Builder block,
     const AccessPath& path) -> mir::ExprId {
-  AppendTagChecks(unit, block, path, CheckedAccess::kWrite);
   return ReachedForWrite(unit, block, path, WriteEnd::kLanded, std::identity{});
 }
 
@@ -1306,14 +1204,12 @@ auto PathBoundReference(
 auto PathAsPlace(
     const mir::CompilationUnit& unit, mir::Builder block,
     const AccessPath& path) -> mir::ExprId {
-  AppendTagChecks(unit, block, path, CheckedAccess::kRead);
   return PlaceForRead(unit, block, path);
 }
 
 auto PathAsPlaceExpr(
     const mir::CompilationUnit& unit, mir::Builder block,
     const AccessPath& path) -> mir::Expr {
-  AppendTagChecks(unit, block, path, CheckedAccess::kRead);
   if (!path.descent.empty()) {
     const std::size_t last = path.descent.size() - 1;
     return StepForRead(
@@ -1380,11 +1276,7 @@ auto PartSelectNaturalType(
   return unit.types.Intern(mir::Type{natural});
 }
 
-namespace {
-
-// The value `path` names at the type the part is declared with, read where it
-// lies, the checks the read owes made before it by the caller.
-auto ValueAsDeclared(
+auto PathValueAsDeclared(
     const mir::CompilationUnit& unit, mir::Builder block,
     const AccessPath& path) -> mir::ExprId {
   // A path that descends nowhere reads the whole of what its owner holds,
@@ -1400,15 +1292,6 @@ auto ValueAsDeclared(
   const mir::ExprId receiver = PlaceForRead(unit, block, into);
   const mir::ExprId read = block.Add(StepRead(unit, block, last, receiver));
   return ConvertToType(unit, block, read, declared);
-}
-
-}  // namespace
-
-auto PathValueAsDeclared(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    const AccessPath& path) -> mir::ExprId {
-  AppendTagChecks(unit, block, path, CheckedAccess::kRead);
-  return ValueAsDeclared(unit, block, path);
 }
 
 auto SettledPlace(
@@ -1447,7 +1330,8 @@ auto SettledPlace(
             return block.Add(
                 mir::MakeSliceExpr(
                     SettledPlace(unit, frame, slice.receiver),
-                    EvaluatedOnce(frame, slice.start), node.type));
+                    EvaluatedOnce(frame, slice.start), node.type,
+                    slice.required_tag));
           },
           [&](const mir::IndexExpr& element) -> mir::ExprId {
             return block.Add(
@@ -1458,14 +1342,29 @@ auto SettledPlace(
           [&](const mir::DerefExpr& deref) -> mir::ExprId {
             const mir::TypeId reached_through = block.Get(deref.pointer).type;
             // A capability wrapper is storage, so what it is reached through
-            // is settled and the wrapper stays where it is; a pointer or a
-            // handle is a value, and holding it in a local names the same
-            // object.
-            if (unit.types.Get(reached_through).DereferenceReaches() ==
-                support::DereferenceReaches::kStorage) {
-              return block.Add(
-                  mir::MakeDerefExpr(
-                      SettledPlace(unit, frame, deref.pointer), node.type));
+            // is settled and the wrapper stays where it is; a place designated
+            // within a write is no value to copy, and is held itself; a
+            // pointer or a handle is a value, and holding it in a local names
+            // the same object.
+            const std::optional<support::DereferenceReaches> reaches =
+                unit.types.Get(reached_through).DereferenceReaches();
+            if (reaches.has_value()) {
+              switch (*reaches) {
+                case support::DereferenceReaches::kStorage:
+                  return block.Add(
+                      mir::MakeDerefExpr(
+                          SettledPlace(unit, frame, deref.pointer), node.type));
+                case support::DereferenceReaches::kLanding:
+                  return block.Add(
+                      mir::MakeDerefExpr(
+                          mir::EvaluatesNothing(
+                              unit, block.Body(), deref.pointer)
+                              ? deref.pointer
+                              : MaterializedTemporary(frame, deref.pointer),
+                          node.type));
+                case support::DereferenceReaches::kWrittenObject:
+                  break;
+              }
             }
             // Reaching an object through a class handle opens the handle,
             // which can fail the design, so it is opened once, into a pointer
@@ -1536,32 +1435,6 @@ auto Settled(
   return path;
 }
 
-void SettleForTagChecks(
-    const mir::CompilationUnit& unit, const WalkFrame& frame,
-    AccessPath& target) {
-  std::size_t last_checked = 0;
-  for (std::size_t taken = 0; taken < target.descent.size(); ++taken) {
-    if (TagRequiredBy(target.descent[taken]).has_value()) {
-      last_checked = taken + 1;
-    }
-  }
-  if (last_checked == 0) {
-    return;
-  }
-  AccessPath settled{
-      .owner = SettledOwner(unit, frame, target.owner), .descent = {}};
-  for (std::size_t taken = 0; taken < target.descent.size(); ++taken) {
-    DescentStep step = target.descent[taken];
-    if (taken + 1 < last_checked) {
-      ForEachOperand(step, [&](mir::ExprId& operand) {
-        operand = EvaluatedOnce(frame, operand);
-      });
-    }
-    settled.descent.Append(std::move(step));
-  }
-  target = std::move(settled);
-}
-
 auto SettledForRead(
     const mir::CompilationUnit& unit, const WalkFrame& frame, AccessPath path)
     -> SettledPath {
@@ -1629,9 +1502,6 @@ auto ReadModifyWrite(
     -> ReadThenWritten {
   mir::Builder block = frame.Builder();
   AccessPath settled = Settled(unit, frame, std::move(place));
-  // The access begins with its read, so the checks a read owes stand first
-  // (LRM 11.9).
-  AppendTagChecks(unit, block, settled, CheckedAccess::kRead);
   // The access is begun by reaching the part as a write does, which makes an
   // entry it names (LRM 7.8.7), through every step to storage,
   // each of which a write designates within itself. A write that opens is held
@@ -1651,7 +1521,7 @@ auto ReadModifyWrite(
           : SettledPlace(unit, frame, reached);
   // Nothing of the design runs within the access, so what the part holds is
   // read where it lies, the entry now there, and nothing is landed on for it.
-  const mir::ExprId incoming = ValueAsDeclared(unit, block, settled);
+  const mir::ExprId incoming = PathValueAsDeclared(unit, block, settled);
   return ReadThenWritten{
       .place = PathFrom(held, settled.descent.WithinValue()),
       .incoming = incoming};
@@ -2042,35 +1912,75 @@ auto StoreBitsExpr(
   mir::ExprId place = ReachedForWrite(
       unit, block, StorageOf(path), WriteEnd::kDesignated, std::identity{});
   for (const DescentStep& step : path.descent.WithinValue()) {
+    const auto& bits = std::get<StepToBits>(step.to);
     place = block.Add(
         mir::MakeSliceExpr(
-            place, std::get<StepToBits>(step.to).start, step.part_type));
+            place, bits.start, step.part_type, bits.required_tag));
   }
   return mir::MakeAssignExpr(unit.builtins, place, value);
 }
 
+// `first`, a machine integer, as a position bits start at.
+auto PositionFrom(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId first)
+    -> mir::ExprId {
+  return block.Add(
+      mir::MakeBuiltinCall(
+          unit, block.Body(), support::BuiltinFn::kIntegralFromInt,
+          std::nullopt, {first}, mir::PositionType(unit.types)));
+}
+
+// The bits within `place`, an untagged union's storage or bits of it, of the
+// member `step` takes of the tagged union of type `tagged` lying there from
+// the machine integer position `first`: the union's own bits, laid out as a
+// packed tagged union is, and the member's within them from the first, there
+// only while the tag above them names it (LRM 7.3.2, 11.9).
+auto TaggedMemberBits(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId place,
+    mir::ExprId first, mir::TypeId tagged, const DescentStep& step)
+    -> mir::ExprId {
+  const mir::TypeId storage = block.Get(place).type;
+  const mir::ExprId union_bits = block.Add(
+      mir::MakeSliceExpr(
+          place, PositionFrom(unit, block, first),
+          StorageBitsFor(unit, storage, tagged)));
+  const std::uint64_t tag_positions =
+      mir::TagPositionCountOf(mir::OverlaidMembers(unit, tagged)->size());
+  const std::optional<mir::TagInBits> required_tag =
+      tag_positions == 0
+          ? std::nullopt
+          : std::optional{mir::TagInBits{
+                .tag_bits = static_cast<std::uint32_t>(tag_positions),
+                .member = std::get<StepToTaggedMember>(step.to).position}};
+  return block.Add(
+      mir::MakeSliceExpr(
+          union_bits, BuildConstantPosition(unit, block, 0),
+          StorageBitsFor(unit, storage, step.part_type), required_tag));
+}
+
 // Where among a union's storage a write landing below the member `steps` begin
-// with reaches: the first position, as a machine integer, the part it lands
-// on, and the step from which what is left selects within that part -- bits of
-// it, or a window of its elements.
+// with reaches: the place its positions are counted in -- the storage, or the
+// bits of a tagged union's member laid out there -- the first position within
+// it, as a machine integer, the part it lands on, and the step from which what
+// is left selects within that part -- bits of it, or a window of its elements.
 struct StorageReached {
+  mir::ExprId place{};
   mir::ExprId first{};
   mir::TypeId part_type{};
   std::size_t bits_from = 0;
 };
 
 // Each step moves the write's first position as it moves a part's anywhere
-// (LRM 6.7.1), and the member a tagged union held there holds at the tagged
-// union's first position, which the write's tag check has made the member
-// named (LRM 7.3.2). An index naming no element moves the write to `nowhere`,
-// past the storage, where it lands on no position, as a write of such an
-// element writes nothing (LRM 7.4.5). The path's operands below a union's
-// member were settled where the path was named, so each is read here as often
-// as the position needs it.
+// (LRM 6.7.1), and a tagged union's member is bits of the union's own, which
+// the positions below it are then counted in. An index naming no element moves
+// the write past the place its positions are counted in, where it lands on no
+// position, as a write of such an element writes nothing (LRM 7.4.5). The
+// path's operands below a union's member were settled where the path was
+// named, so each is read here as often as the position needs it.
 auto StorageReachedBelow(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    std::span<const DescentStep> steps, std::uint64_t nowhere)
-    -> StorageReached {
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId storage,
+    std::span<const DescentStep> steps) -> StorageReached {
+  mir::ExprId place = storage;
   mir::TypeId within = steps.front().part_type;
   mir::ExprId first = mir::BuildMachineIntLiteral(unit, block, 0);
   std::size_t step = 1;
@@ -2082,10 +1992,12 @@ auto StorageReachedBelow(
     }
     const std::expected<StepPosition, UnnumberedPart> moved =
         PositionOfStep(unit, block, within, taken);
-    within = taken.part_type;
     if (!moved) {
       switch (moved.error()) {
         case UnnumberedPart::kTaggedMember:
+          place = TaggedMemberBits(unit, block, place, first, within, taken);
+          first = mir::BuildMachineIntLiteral(unit, block, 0);
+          within = taken.part_type;
           continue;
         case UnnumberedPart::kOfDynamicValue:
           throw InternalError(
@@ -2094,15 +2006,18 @@ auto StorageReachedBelow(
       }
       throw InternalError("access path: unknown unnumbered part");
     }
+    within = taken.part_type;
     first = mir::BuildMachineIntBinary(
         unit, block, mir::BinaryOp::kAdd, first, moved->offset);
     if (moved->names_a_part.has_value()) {
       first = mir::BuildMachineIntConditional(
           unit, block, *moved->names_a_part, first,
-          mir::BuildMachineCount(unit, block, nowhere));
+          mir::BuildMachineCount(
+              unit, block, mir::PositionCountOf(unit, block.Get(place).type)));
     }
   }
-  return StorageReached{.first = first, .part_type = within, .bits_from = step};
+  return StorageReached{
+      .place = place, .first = first, .part_type = within, .bits_from = step};
 }
 
 // A write of `value` landing on the member of an untagged union `path` first
@@ -2123,15 +2038,13 @@ auto StoreIntoUnionStorage(
           unit, block, StorageOf(path), WriteEnd::kLanded, std::identity{}));
   const mir::TypeId storage_type = block.Get(storage).type;
   const std::span<const DescentStep> within = path.descent.WithinValue();
-  const StorageReached reached = StorageReachedBelow(
-      unit, block, within, mir::PositionCountOf(unit, storage_type));
+  const StorageReached reached =
+      StorageReachedBelow(unit, block, storage, within);
   const mir::TypeId part_bits =
       StorageBitsFor(unit, storage_type, reached.part_type);
-  const mir::ExprId start = block.Add(
-      mir::MakeBuiltinCall(
-          unit, block.Body(), support::BuiltinFn::kIntegralFromInt,
-          std::nullopt, {reached.first}, mir::PositionType(unit.types)));
-  mir::ExprId place = block.Add(mir::MakeSliceExpr(storage, start, part_bits));
+  mir::ExprId place = block.Add(
+      mir::MakeSliceExpr(
+          reached.place, PositionFrom(unit, block, reached.first), part_bits));
   mir::TypeId landed_bits = part_bits;
   bool lands_on_bits = false;
   for (const DescentStep& step : within.subspan(reached.bits_from)) {
@@ -2178,7 +2091,6 @@ auto BuildStoreExpr(
   // representation (LRM 10.7, 10.8).
   rhs_id = ConvertToType(
       unit, block, rhs_id, PathValueType(unit, block.Body(), path));
-  AppendTagChecks(unit, block, path, CheckedAccess::kWrite);
   // Replacing the whole of what a capability wrapper holds acts on the wrapper
   // -- the value lands in its storage and it reports the change to whatever is
   // watching -- so it is a call taking the wrapper as its destination. A store

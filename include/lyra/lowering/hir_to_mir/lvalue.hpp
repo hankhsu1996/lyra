@@ -130,8 +130,7 @@ struct LvalueReadThenWritten {
   mir::ExprId incoming;
 };
 
-// What `expr` names as the target of a write, with the checks each place owes
-// before a write lands appended where the statement is reached.
+// What `expr` names as the target of a write.
 template <ExprLowerer L>
 auto LowerLvalue(L& lowerer, const hir::Expr& expr, WalkFrame frame)
     -> diag::Result<Lvalue>;

@@ -28,6 +28,7 @@
 #include <sys/stat.h>
 #include <system_error>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -2227,6 +2228,110 @@ TEST(LyraRun, AnOrderingOrADisableTheCallCannotCarryOutFailsThatCall) {
         << backend << ": " << run.stderr_text;
     EXPECT_NE(run.stderr_text.find(expected), std::string::npos)
         << backend << ": " << run.stderr_text;
+  }
+}
+
+// A read or a write of a tagged union's member the tag does not name is an
+// error of the design (LRM 11.9), wherever the union lies: in a variable of
+// its own, as a member of an untagged union, where it has no storage apart from
+// that union's (LRM 7.3), as a packed value, and as a member of another tagged
+// union, whose tag the same access checks first. An assignment operator reaches
+// its target as a write does through every step to storage before it reads it,
+// so a member one of those steps takes is reported as a write; a member within
+// the value that storage holds is read before it is written (LRM 11.4.1), and
+// is reported as a read. A nonblocking assignment writes the member when its
+// update lands (LRM 10.4.2), so it is checked against the tag the union holds
+// then. A stream's range is evaluated just before the member it selects is
+// streamed (LRM 11.4.14.4), so a range that changes the tag leaves that access
+// inconsistent with it; a stream target unpacks its range into the array as it
+// holds it, which it reads first, so that access is reported as a read. A
+// foreach reads the array it walks at each step (LRM 12.7.3), so the step
+// after a body that changes the tag reads a member the union no longer holds.
+TEST(LyraRun, AMemberTheTagDoesNotNameIsReportedAsTheAccessItIs) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  WriteFile(
+      *tmp_or / "mismatch.sv",
+      "module Test;\n"
+      "  typedef union tagged { int i; string s; } own_t;\n"
+      "  typedef union tagged { logic [3:0] n; logic [5:0] w; } held_t;\n"
+      "  typedef union { held_t held; int other; } over_t;\n"
+      "  typedef union tagged packed { logic [7:0] a; logic [7:0] b; } "
+      "bits_t;\n"
+      "  typedef union tagged { bits_t pk; int other; } around_bits_t;\n"
+      "  typedef union tagged { over_t ov; int other; } around_over_t;\n"
+      "  typedef union tagged { int none; int numbers[$]; int keyed[int]; } "
+      "box_t;\n"
+      "  own_t u = tagged s \"x\";\n"
+      "  over_t o;\n"
+      "  bits_t p = tagged b 8'h0;\n"
+      "  around_bits_t t = tagged other 0;\n"
+      "  around_over_t v = tagged other 0;\n"
+      "  box_t b = tagged numbers '{1, 2, 3};\n"
+      "  int x;\n"
+      "  logic [3:0] n;\n"
+      "  logic [7:0] y;\n"
+      "  int at;\n"
+      "  function automatic int retag(); b = tagged none 0; return 0; "
+      "endfunction\n"
+      "  initial begin\n"
+      "    void'($value$plusargs(\"at=%d\", at));\n"
+      "    o.held = tagged w 6'h2a;\n"
+      "    case (at)\n"
+      "      1: x = u.i;\n"
+      "      2: u.i = 1;\n"
+      "      3: u.i += 1;\n"
+      "      4: n = o.held.n;\n"
+      "      5: o.held.n = 4'h1;\n"
+      "      6: o.held.n += 1;\n"
+      "      7: y = p.a;\n"
+      "      8: p.a = 8'h1;\n"
+      "      9: p.a += 1;\n"
+      "      10: y = t.pk.a;\n"
+      "      11: t.pk.a = 8'h1;\n"
+      "      12: t.pk.a += 1;\n"
+      "      13: n = v.ov.held.n;\n"
+      "      14: v.ov.held.n = 4'h1;\n"
+      "      15: v.ov.held.n += 1;\n"
+      "      16: begin u = tagged i 0; u.i <= 1; u = tagged s \"y\"; end\n"
+      "      17: x = {>> {b.numbers with [retag() +: 1]}};\n"
+      "      18: {>> {b.numbers with [retag() +: 1]}} = 32'h5;\n"
+      "      19: begin b = tagged keyed '{1: 1, 2: 2}; "
+      "foreach (b.keyed[k]) b = tagged none 0; end\n"
+      "    endcase\n"
+      "  end\n"
+      "endmodule\n");
+  const std::string read =
+      "error: read of a tagged union member inconsistent with the current tag";
+  const std::string write =
+      "error: write to a tagged union member inconsistent with the current "
+      "tag";
+  for (const auto& [at, line, reported] :
+       {std::tuple{1, 24, read}, std::tuple{2, 25, write},
+        std::tuple{3, 26, write}, std::tuple{4, 27, read},
+        std::tuple{5, 28, write}, std::tuple{6, 29, read},
+        std::tuple{7, 30, read}, std::tuple{8, 31, write},
+        std::tuple{9, 32, read}, std::tuple{10, 33, read},
+        std::tuple{11, 34, write}, std::tuple{12, 35, write},
+        std::tuple{13, 36, read}, std::tuple{14, 37, write},
+        std::tuple{15, 38, write}, std::tuple{16, 39, write},
+        std::tuple{17, 40, read}, std::tuple{18, 41, read},
+        std::tuple{19, 42, read}}) {
+    const auto run = RunLyraFrom(
+        lyra, *tmp_or,
+        std::format(
+            "run --backend {} --top Test mismatch.sv -- +at={}", backend, at));
+    EXPECT_THAT(run, ExitedWithCode(1))
+        << backend << " at " << at << ": " << run.stderr_text;
+    EXPECT_TRUE(
+        run.stderr_text.starts_with(std::format("mismatch.sv:{}:", line)))
+        << backend << " at " << at << ": " << run.stderr_text;
+    EXPECT_TRUE(run.stderr_text.contains(reported))
+        << backend << " at " << at << ": " << run.stderr_text;
   }
 }
 

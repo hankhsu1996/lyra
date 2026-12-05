@@ -12,7 +12,6 @@
 
 #include "lyra/base/component_index.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/hir/case_keyword.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -23,36 +22,13 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-// A tag carried in bits of a packed union's own vector, as a step into one of
-// its members requires it (LRM 7.3.2, 11.9): the `tag_bits` most significant
-// bits hold the declaration-order position of `member`.
-//
-//   typedef union tagged packed { logic [3:0] a; logic [3:0] b; } u_t;
-//   u.b    a step valid only while the one tag bit of `u` is 1
-struct TagInBits {
-  std::uint32_t tag_bits = 0;
-  base::ComponentIndex member = {};
-};
-
-// What a step into a member of an unpacked tagged union requires of the union
-// (LRM 7.3.2, 11.9): the tag it holds as its own names `member`.
-struct HeldTag {
-  base::ComponentIndex member;
-};
-
-// The tag the value a step is taken into has to hold for the step to be valid,
-// as the union carries it: bits of a packed union's vector, or held by an
-// unpacked one.
-using TagRequirement = std::variant<TagInBits, HeldTag>;
-
 // Bits of an integral value (LRM 11.5.1): where they start in the value's own
-// numbering, as many as the part's type is wide. `required_tag` is what the
-// value has to hold for the step to be valid, where the bits are a member of a
-// tagged union; a read or a write taking the step checks it first, and the step
-// itself checks nothing.
+// numbering, as many as the part's type is wide. `required_tag` is the tag
+// the value has to hold, where the bits are a member of a tagged union, which
+// the access taking the step checks (LRM 11.9).
 struct StepToBits {
   mir::ExprId start;
-  std::optional<TagInBits> required_tag = std::nullopt;
+  std::optional<mir::TagInBits> required_tag = std::nullopt;
 };
 
 // Elements of a fixed-size or dynamic array in a row (LRM 7.4.6), as many as
@@ -112,8 +88,8 @@ struct StepToUnionMember {
 // A member of an unpacked tagged union, by its declaration-order position, as
 // rustc's downcast to a variant is a projection of its own beside a field's.
 // It is taken as a field step on the union, as a structure's component is,
-// and is valid only while the tag names the member (LRM 11.9), which a read or
-// a write taking it checks first; so it never reads what another member wrote.
+// and is valid only while the tag names the member, which the access checks
+// first (LRM 11.9); so it never reads what another member wrote.
 struct StepToTaggedMember {
   base::ComponentIndex position;
 };
@@ -231,39 +207,6 @@ void Descent::ForEachOperand(Visit visit) {
   }
 }
 
-// The tag `step` requires of the value it is taken into, where it reaches a
-// member of a tagged union, packed or not, and so is valid only while the
-// union's tag names that member (LRM 11.9).
-[[nodiscard]] inline auto TagRequiredBy(const DescentStep& step)
-    -> std::optional<TagRequirement> {
-  const auto none = [] { return std::optional<TagRequirement>{}; };
-  return std::visit(
-      Overloaded{
-          [](const StepToBits& bits) -> std::optional<TagRequirement> {
-            return bits.required_tag;
-          },
-          [&](const StepToWindow&) { return none(); },
-          [&](const StepToElement&) { return none(); },
-          [&](const StepToAssocElement&) { return none(); },
-          [&](const StepToCharacter&) { return none(); },
-          [&](const StepToQueueWindow&) { return none(); },
-          [&](const StepToComponent&) { return none(); },
-          [&](const StepToUnionMember&) { return none(); },
-          [](const StepToTaggedMember& member)
-              -> std::optional<TagRequirement> {
-            return HeldTag{.member = member.position};
-          }},
-      step.to);
-}
-
-// Whether the tag of the union `into` names the member `tag` requires, as a
-// machine boolean, its bits compared as a case statement of `keyword` compares
-// two values, so that under `case` a tag carrying x or z names no member.
-[[nodiscard]] auto BuildTagMatches(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    const TagRequirement& tag, mir::ExprId into, hir::CaseKeyword keyword)
-    -> mir::ExprId;
-
 // A property of an object as what owns a value (LRM 8.4): the object, as the
 // expression the source reaches it through -- a class handle, or the running
 // method's own object -- and which of its properties. The object is kept apart
@@ -287,11 +230,6 @@ using PathOwner = std::variant<mir::ExprId, ObjectProperty>;
 // over it, a wait watches it and a join of nets covers it, and each is handed
 // this one statement of which part it is. A path that names no part descends
 // nowhere and is its owner's own place.
-//
-// Taking a path for a read or a write checks each step into a member of a
-// tagged union first (LRM 11.9), by a statement appended to the block that
-// names the steps before it again, so what those compute is settled before the
-// path is taken.
 //
 // This is the lowering's own shape and reaches no layer below. What MIR carries
 // is what the descent lowers to -- for each step a field step, the dereference
@@ -417,18 +355,6 @@ using HoldLease = std::function<mir::ExprId(mir::ExprId leased)>;
     const mir::CompilationUnit& unit, mir::TypeId source_type,
     mir::TypeId part_type) -> mir::TypeId;
 
-// The checks a read along `path` owes before it is made, one for each step into
-// a member of a tagged union, appended to `block`: for a construct that takes
-// the steps itself after the checks, where it lies.
-void AppendReadChecks(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    const AccessPath& path);
-
-// The same checks a write along `path` owes before it lands.
-void AppendWriteChecks(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    const AccessPath& path);
-
 // The part the path names, as the place it lies in where it is one: what the
 // owner holds, then each step as a read takes it, so nothing on the way to the
 // part is read whole.
@@ -479,15 +405,6 @@ void AppendWriteChecks(
 [[nodiscard]] auto Settled(
     const mir::CompilationUnit& unit, const WalkFrame& frame, AccessPath path)
     -> AccessPath;
-
-// `target`, the target of a write, with what its steps compute up to its last
-// step into a member of a tagged union evaluated here, once (LRM 11.4.1): the
-// check of that member's tag and the write both name those steps, and the
-// check stands where the write lands (LRM 11.9). A target owing no check is
-// left as it is.
-void SettleForTagChecks(
-    const mir::CompilationUnit& unit, const WalkFrame& frame,
-    AccessPath& target);
 
 // A part a construct reads at several places: its owner and the descent to it,
 // neither evaluating anything, and the block their nodes are named in. Every

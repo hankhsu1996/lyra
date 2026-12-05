@@ -245,20 +245,66 @@ struct ComponentFieldTarget {
   auto operator==(const ComponentFieldTarget&) const -> bool = default;
 };
 
+// A member of a tagged union as the source selects it (LRM 7.3.2). The member
+// is there only while the tag names it, so the access checks that first and
+// raises the design's error where it does not (LRM 11.9), as C++'s
+// `std::get` checks the alternative it is asked for and GNAT's selected
+// component of a variant carries its discriminant check. The check is the
+// access's own and runs once every operand of the access has, so it is stated
+// where the evaluation order is made explicit, which leaves the component step
+// in its place; no later layer meets this. A member a pattern or an operation
+// on the whole value reaches behind its own test of the tag is the component
+// step from the start, as rustc's downcast after a match checks nothing.
+struct TagCheckedMemberTarget {
+  base::ComponentIndex position;
+
+  auto operator==(const TagCheckedMemberTarget&) const -> bool = default;
+};
+
+// The tag a member of a tagged union lying in bits is there under: the
+// `tag_bits` most significant bits of the union's bits hold the
+// declaration-order position of `member`, above the member itself, which lies
+// from the first (LRM 7.3.2).
+//
+//   typedef union tagged packed { logic [3:0] a; logic [3:0] b; } u_t;
+//   u.b    bits [3:0] of `u`, there only while bit 4 of `u` is 1
+struct TagInBits {
+  std::uint32_t tag_bits = 0;
+  base::ComponentIndex member = {};
+
+  auto operator==(const TagInBits&) const -> bool = default;
+};
+
+// The tag a member of an unpacked tagged union is there under: the union's
+// discriminant, which it keeps beside its members, holds the declaration-order
+// position of `member` (LRM 7.3.2).
+struct TagInDiscriminant {
+  base::ComponentIndex member = {};
+
+  auto operator==(const TagInDiscriminant&) const -> bool = default;
+};
+
+// The tag a member of a tagged union is there under, where the union keeps it.
+using TagRequirement = std::variant<TagInBits, TagInDiscriminant>;
+
 // Which field a `FieldAccessExpr` reaches. A field an object or a closure
 // keeps is stated as the declaration that declares it and the slot that
 // declaration gave it, one alternative per declaration kind, because the
 // declaration kinds are what the arenas holding field names are keyed by, and
 // a name is resolved by reading the arena the access states rather than by
 // classifying what the receiver turned out to be.
-using FieldRef =
-    std::variant<ClassFieldTarget, ClosureFieldTarget, ComponentFieldTarget>;
+using FieldRef = std::variant<
+    ClassFieldTarget, ClosureFieldTarget, ComponentFieldTarget,
+    TagCheckedMemberTarget>;
 
 // The part a call acts on where the call itself fixes it: a component of a
 // product or a member of a tagged union, by position, or a property of an
-// object, by the class declaring it. A closure's captures are
+// object, by the class declaring it. A member of a tagged union a write in
+// progress designates as the source selects it owes the check a field step
+// into it owes, and names it as that step does. A closure's captures are
 // reached only from inside the closure, so no call names one.
-using CallPart = std::variant<base::ComponentIndex, ClassFieldTarget>;
+using CallPart = std::variant<
+    base::ComponentIndex, ClassFieldTarget, TagCheckedMemberTarget>;
 
 // The target of a `Direct` call -- the symbol identity. Each alternative is one
 // identity space, told apart by the table that resolves the name: the callables
@@ -498,9 +544,15 @@ struct FieldAccessExpr {
 // outside the receiver reads x, or 0 where the part has no unknown plane, and
 // takes no write, and a start that names no position (an x or z index) names
 // no bits at all (LRM 11.5.1). A run within a run is held to both.
+//
+// Where the receiver is the bits of a tagged union -- a packed one, or one
+// laid out in an untagged union's storage -- and the run is a member of it,
+// `required_tag` is the tag the member is there under, and the access checks
+// it as a member access of the union in its own storage does.
 struct SliceExpr {
   ExprId receiver;
   ExprId start;
+  std::optional<TagInBits> required_tag = std::nullopt;
 };
 
 // The element of the machine array `receiver` names at the machine integer
@@ -785,9 +837,15 @@ struct Expr {
 }
 
 [[nodiscard]] inline auto MakeSliceExpr(
-    ExprId receiver, ExprId start, TypeId type) -> Expr {
+    ExprId receiver, ExprId start, TypeId type,
+    std::optional<TagInBits> required_tag = std::nullopt) -> Expr {
   return Expr{
-      .data = SliceExpr{.receiver = receiver, .start = start}, .type = type};
+      .data =
+          SliceExpr{
+              .receiver = receiver,
+              .start = start,
+              .required_tag = required_tag},
+      .type = type};
 }
 
 [[nodiscard]] inline auto MakeIndexExpr(

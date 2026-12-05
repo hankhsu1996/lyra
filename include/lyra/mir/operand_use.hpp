@@ -2,14 +2,17 @@
 
 #include <concepts>
 #include <cstdint>
+#include <optional>
 #include <type_traits>
 #include <variant>
 
+#include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/storage_part.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/support/library_decl.hpp"
 
 namespace lyra::mir {
 
@@ -33,6 +36,31 @@ enum class OperandUse : std::uint8_t {
   // The pointer a dereference opens.
   kPointer,
 };
+
+// Whether a dereference takes `pointer`, of the type it opens, as the storage
+// itself rather than as a value it reads. A dereference reads its pointer, as
+// clang reads the operand of builtin `*p`, except where the pointer owns what
+// it reaches, which is entered as an object, as C++ `*unique_ptr` enters
+// `operator*` on it, and where it is a place designated within a write, whose
+// dereference is where the write lands and which its own end then reports.
+[[nodiscard]] inline auto DereferenceTakesStorage(const Type& pointer) -> bool {
+  if (pointer.OwnsPointee()) {
+    return true;
+  }
+  const std::optional<support::DereferenceReaches> reaches =
+      pointer.DereferenceReaches();
+  if (!reaches.has_value()) {
+    return false;
+  }
+  switch (*reaches) {
+    case support::DereferenceReaches::kLanding:
+      return true;
+    case support::DereferenceReaches::kStorage:
+    case support::DereferenceReaches::kWrittenObject:
+      return false;
+  }
+  throw InternalError("mir: a pointer reaches through no known dereference");
+}
 
 // `T` as const as `Data` is, so one visit serves a node read and a node being
 // rebuilt.

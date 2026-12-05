@@ -187,9 +187,8 @@ auto NameMemory(
 }
 
 auto MemoryWriteTarget(
-    const UnitLowerer& unit_lowerer, const WalkFrame& frame, AccessPath path,
-    const hir::Expr& memory) -> Lvalue {
-  SettleForTagChecks(unit_lowerer.Unit(), frame, path);
+    const UnitLowerer& unit_lowerer, AccessPath path, const hir::Expr& memory)
+    -> Lvalue {
   return Lvalue{
       .form = std::move(path),
       .type = unit_lowerer.TranslateType(memory.type),
@@ -351,7 +350,6 @@ auto LowerMemFileSystemSubroutineCallStmt(
   if (is_store) {
     // A dump reads the memory as it is when the task runs, which a run of
     // elements the source selected is read into as an array of its own.
-    AppendReadChecks(unit, body, memory->path);
     own_code(
         support::BuiltinFn::kStoreWords,
         MaterializedTemporary(step_frame, PathValue(unit, body, memory->path)));
@@ -361,8 +359,7 @@ auto LowerMemFileSystemSubroutineCallStmt(
     // whole of what the load made through its own write.
     auto changed = ReadThenWrite(
         unit, step_frame,
-        MemoryWriteTarget(
-            unit_lowerer, step_frame, std::move(memory->path), mem_hir));
+        MemoryWriteTarget(unit_lowerer, std::move(memory->path), mem_hir));
     if (!changed) return std::unexpected(std::move(changed.error()));
     const mir::LocalId loaded = DeclareLocal(step_frame, changed->incoming);
     own_code(support::BuiltinFn::kLoadWords, body.LocalPlace(loaded, mem_type));

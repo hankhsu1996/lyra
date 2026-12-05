@@ -37,8 +37,10 @@ namespace {
 // the operands of a call; then each class handle opened by the library, which
 // can fail; then where each call was written, handed to every callee that
 // reports there, the openings included; then an evaluation order made
-// explicit, which asks no value's size; then where each value lies, in that
-// order, so that no frame follows a size a design declares.
+// explicit, which asks no value's size, with each access of a tagged union's
+// member checking the tag once its operands have run and stating where it was
+// written itself; then where each value lies, in that order, so that no frame
+// follows a size a design declares.
 constexpr std::array kBuiltToLegalized{
     Pass{
         .name = "ExpandWideIntegrals",

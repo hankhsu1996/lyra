@@ -25,11 +25,10 @@ namespace lyra::lowering::hir_to_mir {
     ProcessLowerer& process, const WalkFrame& frame, const hir::Expr& memory)
     -> diag::Result<NamedMemory>;
 
-// The memory a load writes, as the target of that write, its steps settled for
-// the checks the write owes (LRM 11.9).
+// The memory a load writes, as the target of that write.
 [[nodiscard]] auto MemoryWriteTarget(
-    const UnitLowerer& unit_lowerer, const WalkFrame& frame, AccessPath path,
-    const hir::Expr& memory) -> Lvalue;
+    const UnitLowerer& unit_lowerer, AccessPath path, const hir::Expr& memory)
+    -> Lvalue;
 
 // The indices of a fixed-size memory's unpacked dimensions `dims`, highest
 // first, as the operand an entry addressing it by them takes -- each

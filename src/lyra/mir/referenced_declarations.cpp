@@ -155,7 +155,8 @@ class Names {
         Overloaded{
             [&](const ClassFieldTarget& target) { NameClass(target.owner); },
             [](const ClosureFieldTarget&) {},
-            [](const ComponentFieldTarget&) {}},
+            [](const ComponentFieldTarget&) {},
+            [](const TagCheckedMemberTarget&) {}},
         field);
   }
 
@@ -170,7 +171,8 @@ class Names {
                         [](const base::ComponentIndex&) {},
                         [&](const ClassFieldTarget& property) {
                           NameClass(property.owner);
-                        }},
+                        },
+                        [](const TagCheckedMemberTarget&) {}},
                     *direct.part);
               }
             },
