@@ -871,6 +871,31 @@ the method no body either, so Lyra then refuses it where it reads the call. A ca
 own class is not this one: Lyra reads it as the unqualified name, which dispatches and reaches the
 override. Call the method without the qualifier to reach the override.
 
+#### A value given under a key of an assignment pattern that only a cast converts
+
+```systemverilog
+typedef struct { int n; string s; } rec_t;
+rec_t r = '{default: 0};
+```
+
+10.9.2 says of a member's value that it "shall be castable to the member type and is evaluated in
+the context of an assignment to the named member", and says the same of a default's value; 10.9.1
+says it of an index's value and of the value a type key gives an array's elements. The standard uses
+"castable" nowhere else. The nearest term it defines, cast compatible (6.22.4), covers an integral
+value and a `string`: "Values of integral type can be assigned to a string variable, but require a
+cast" (6.16). An integral value becomes an enumerated one by a cast too (6.19.4).
+
+The rule reads two ways. Where "evaluated in the context of an assignment" is about width, as 10.9.1
+explains the phrase ("In other words, the following examples are not required to cause size
+warnings"), the value needs only to be castable and converts as a cast would. Where it is the
+assignment itself, the value must also be one an assignment takes, and castability is a second
+check. Each example 10.9.2 gives a `string` member gives it a string of its own
+(`'{int:1, default:0, string:""}`). Not settled.
+
+Lyra takes the stricter reading, which the front end it pins already takes, and its error names the
+cast. Write the cast, `string'(0)`, or give the member a value of its own beside the default,
+`'{default: 0, s: ""}`, which either reading allows.
+
 ### Not settled by the standard, accepted by the front end
 
 Run as the front end analyzed it. A tool that refuses the text is not wrong either, so no case may
