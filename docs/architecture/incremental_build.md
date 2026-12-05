@@ -257,13 +257,18 @@ state its tracking cannot see, it is computed again every time.
 
 ### The store
 
-_Current implementation:_ the store is `lyra` under `$XDG_CACHE_HOME` where that is an absolute path
-and under `$HOME/.cache` otherwise, the rule Go's build cache follows; finding it creates nothing,
-so a command that keeps nothing leaves no trace, and where the platform names no such directory
-there is no store and a build is slower and nothing else. A build removes entries unused for five
-days, at most once a day, as Go's cache does. `--rebuild` builds as though the store were empty and
-writes what it built, which repairs an entry suspected of being stale; `lyra cache clear` empties
-it. The host compiler's own system -- its standard library and C runtime -- is stood in for by the
-compiler's identity, the file its path resolves to with its modification time and size, which is the
-trade ccache makes by default; Lyra's own build is part of the name of an object Lyra's code
-generator compiled.
+_Current implementation:_ the store is the directory `--cache-dir` names, or else `lyra` under
+`$XDG_CACHE_HOME` where that is an absolute path, or else under `.cache` in the user's home, the
+rule Go's build cache follows. The home is `$HOME` where that is an absolute path and otherwise the
+one the password database records for the user, which is how LLVM, ccache and Rust's standard
+library find it, so a build started with no `HOME`, as a service or a container starts one, still
+finds the user's store. Finding it creates nothing, so a command that keeps nothing leaves no trace.
+A command that builds opens the store before it reads the design, and refuses where none is found or
+the one found cannot be made or written in, as Go's build cache, ccache and rustc's incremental
+directory refuse: a build that kept nothing would compile everything again on every run, with
+nothing it printed to say why. A build removes entries unused for five days, at most once a day, as
+Go's cache does. `--rebuild` builds as though the store were empty and writes what it built, which
+repairs an entry suspected of being stale; `lyra cache clear` empties it. The host compiler's own
+system -- its standard library and C runtime -- is stood in for by the compiler's identity, the file
+its path resolves to with its modification time and size, which is the trade ccache makes by
+default; Lyra's own build is part of the name of an object Lyra's code generator compiled.

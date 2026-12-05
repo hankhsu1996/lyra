@@ -47,7 +47,7 @@ namespace {
 
 // What Lyra reads from the environment that can change a build it is handed
 // through a pipe: where its cache of kept builds is, which decides whether a
-// build is made again or taken as kept.
+// build is made again, taken as kept, or refused for want of a store.
 constexpr std::array<std::string_view, 2> kEnvironmentRead = {
     "XDG_CACHE_HOME", "HOME"};
 

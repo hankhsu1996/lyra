@@ -3375,7 +3375,7 @@ TEST(LyraBuild, AProjectMovedWholeMakesAgainOnlyWhatNamesASourceOutsideIt) {
 
 // A command leaves behind what it was asked for and nothing else. What a build
 // makes on the way to the program goes when the command does, and the store in
-// the platform's cache directory appears only once something is kept in it.
+// the user's cache directory appears only for a command that builds.
 TEST(LyraCommandLine, LeavesBehindOnlyWhatItWasAskedFor) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
@@ -3411,7 +3411,7 @@ TEST(LyraCommandLine, LeavesBehindOnlyWhatItWasAskedFor) {
   EXPECT_EQ(CountEntries(temporary), 0U)
       << "a run left what it built in the temporary directory";
   EXPECT_EQ(KeptActions(store), kActionsBuildingOneModule)
-      << "what the run built is kept in the platform's cache directory";
+      << "what the run built is kept in the user's cache directory";
 
   const auto built = run("build --backend llvm -o program design.sv");
   ASSERT_THAT(built, ExitedWithCode(0)) << built.stderr_text;
@@ -3420,11 +3420,12 @@ TEST(LyraCommandLine, LeavesBehindOnlyWhatItWasAskedFor) {
   EXPECT_TRUE(std::filesystem::is_regular_file(work / "program"));
 }
 
-// Every file an invocation names as something to write is found unwritable
-// before the design is read, so the refusal costs nothing. The design here does
-// not elaborate, and the place named sits under a regular file, which no
-// permission makes writable: a command that read the design first would report
-// the design. A directory that is only missing is made.
+// Every place an invocation names as something to write -- a file, or the store
+// a build keeps what it builds in -- is found unwritable before the design is
+// read, so the refusal costs nothing. The design here does not elaborate, and
+// the place named sits under a regular file, which no permission makes
+// writable: a command that read the design first would report the design. A
+// directory that is only missing is made.
 TEST(LyraCommandLine, RefusesAPlaceItCannotWriteBeforeReadingTheDesign) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
@@ -3444,6 +3445,9 @@ TEST(LyraCommandLine, RefusesAPlaceItCannotWriteBeforeReadingTheDesign) {
        under_a_file},
       {"build", "--backend", "llvm", "-o", writable, "--stats-file",
        under_a_file},
+      {"build", "--backend", "llvm", "-o", writable, "--cache-dir",
+       under_a_file},
+      {"run", "--backend", "llvm", "--cache-dir", under_a_file},
       {"check", "--time-trace", under_a_file}};
   for (std::vector<std::string> args : named) {
     const std::string label = std::format("{} ... {}", args[0], args.back());

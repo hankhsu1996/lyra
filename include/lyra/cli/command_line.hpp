@@ -69,7 +69,8 @@ struct ParsedArgs {
   // the program for `build`, the project directory for `emit cpp`.
   std::optional<std::filesystem::path> out;
   // Where programs and prepared headers are kept for reuse. Absent when no
-  // cache directory is known, and then nothing is kept.
+  // cache directory is known, which every command that reads the store
+  // refuses.
   std::optional<std::filesystem::path> store;
   // Build as though the store held nothing, and keep what was built.
   bool rebuild = false;

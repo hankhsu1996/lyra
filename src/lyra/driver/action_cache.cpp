@@ -1,6 +1,7 @@
 #include "lyra/driver/action_cache.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cstddef>
 #include <cstdlib>
@@ -10,10 +11,12 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <pwd.h>
 #include <random>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <unistd.h>
 #include <utility>
 #include <vector>
 
@@ -198,8 +201,7 @@ void TrimStore(const std::filesystem::path& store) {
 // where the step wrote it, and the action is recorded only once its output is
 // in the store.
 auto Perform(
-    const std::optional<std::filesystem::path>& store,
-    const std::filesystem::path& scratch,
+    const std::filesystem::path& store, const std::filesystem::path& scratch,
     const stable_hash::Fingerprint& digest, ActionStep step)
     -> diag::Result<ActionResult> {
   const auto dir = scratch / "actions" / stable_hash::HexOf(digest);
@@ -219,21 +221,54 @@ auto Perform(
     return std::unexpected(std::move(output.error()));
   }
   ActionResult result{.digest = *output, .path = made, .performed = true};
-  if (!store) {
-    return result;
-  }
-  const auto kept = EntryPath(*store, kContentDir, *output);
+  const auto kept = EntryPath(store, kContentDir, *output);
   if (!KeepCopy(made, kept)) {
     return result;
   }
   MarkUsed(kept);
   result.path = kept;
   if (KeepAt(
-          EntryPath(*store, kActionCacheDir, digest),
+          EntryPath(store, kActionCacheDir, digest),
           stable_hash::HexOf(*output))) {
-    TrimStore(*store);
+    TrimStore(store);
   }
   return result;
+}
+
+auto NoStoreLocated() -> diag::Diagnostic {
+  return diag::Make(
+             diag::DiagCode::kHostIoError,
+             "no cache directory is known, since neither XDG_CACHE_HOME nor "
+             "HOME names an absolute path and no home is recorded for this "
+             "user")
+      .WithNote("name one with '--cache-dir'");
+}
+
+// `value` as a directory, where it is an absolute path. A relative one would
+// name a different directory from every working directory, which the base
+// directory specification rules out.
+auto AbsoluteDirectory(const char* value)
+    -> std::optional<std::filesystem::path> {
+  if (value == nullptr || !std::filesystem::path(value).is_absolute()) {
+    return std::nullopt;
+  }
+  return std::filesystem::path(value);
+}
+
+// The home the password database records for the user running this process,
+// sized as LLVM's `home_directory` sizes the lookup.
+auto RegisteredHome() -> std::optional<std::filesystem::path> {
+  constexpr std::size_t kFallbackSize = 16384;
+  const auto size = sysconf(_SC_GETPW_R_SIZE_MAX);
+  std::vector<char> buffer(
+      size > 0 ? static_cast<std::size_t>(size) : kFallbackSize);
+  passwd entry{};
+  passwd* found = nullptr;
+  if (getpwuid_r(getuid(), &entry, buffer.data(), buffer.size(), &found) != 0 ||
+      found == nullptr) {
+    return std::nullopt;
+  }
+  return AbsoluteDirectory(found->pw_dir);
 }
 
 }  // namespace
@@ -360,8 +395,7 @@ class ActionCache::Claim {
 };
 
 ActionCache::ActionCache(
-    std::optional<std::filesystem::path> store, std::filesystem::path scratch,
-    bool reuse_kept)
+    std::filesystem::path store, std::filesystem::path scratch, bool reuse_kept)
     : store_(std::move(store)),
       scratch_(std::move(scratch)),
       reuse_kept_(reuse_kept) {
@@ -370,8 +404,8 @@ ActionCache::ActionCache(
 auto ActionCache::Execute(const Action& action, ActionStep step)
     -> diag::Result<ActionResult> {
   const stable_hash::Fingerprint digest = action.Digest();
-  if (store_ && reuse_kept_) {
-    if (auto kept = Kept(*store_, digest)) {
+  if (reuse_kept_) {
+    if (auto kept = Kept(store_, digest)) {
       return *std::move(kept);
     }
   }
@@ -408,12 +442,25 @@ auto ActionCache::AwaitOrClaim(const stable_hash::Fingerprint& digest)
 }
 
 void ActionCache::Evict(const ActionResult& result) const {
-  if (!store_ ||
-      result.path != EntryPath(*store_, kContentDir, result.digest)) {
+  if (result.path != EntryPath(store_, kContentDir, result.digest)) {
     return;
   }
   std::error_code ec;
   std::filesystem::remove(result.path, ec);
+}
+
+auto ActionCache::LinkTimeCacheDir(LinkTimeCache layout) const
+    -> std::optional<std::filesystem::path> {
+  if (!reuse_kept_) {
+    return std::nullopt;
+  }
+  switch (layout) {
+    case LinkTimeCache::kLlvm:
+      return store_ / kLlvmLinkTimeDir;
+    case LinkTimeCache::kGcc:
+      return store_ / kGccLinkTimeDir;
+  }
+  std::unreachable();
 }
 
 auto LocateStore(const std::optional<std::filesystem::path>& override)
@@ -421,34 +468,50 @@ auto LocateStore(const std::optional<std::filesystem::path>& override)
   if (override) {
     return override;
   }
-  // A relative base would name a different directory from every working
-  // directory, which the base directory specification rules out.
-  const auto absolute_from =
-      [](const char* var) -> std::optional<std::filesystem::path> {
-    const char* value = std::getenv(var);
-    if (value == nullptr || !std::filesystem::path(value).is_absolute()) {
-      return std::nullopt;
-    }
-    return std::filesystem::path(value);
-  };
-  if (auto base = absolute_from("XDG_CACHE_HOME")) {
+  if (auto base = AbsoluteDirectory(std::getenv("XDG_CACHE_HOME"))) {
     return *base / "lyra";
   }
-  if (auto home = absolute_from("HOME")) {
-    return *home / ".cache" / "lyra";
+  std::optional<std::filesystem::path> home =
+      AbsoluteDirectory(std::getenv("HOME"));
+  if (!home) {
+    home = RegisteredHome();
   }
-  return std::nullopt;
+  if (!home) {
+    return std::nullopt;
+  }
+  return *home / ".cache" / "lyra";
 }
 
-auto LinkTimeCacheIn(const std::filesystem::path& store, LinkTimeCache layout)
-    -> std::filesystem::path {
-  switch (layout) {
-    case LinkTimeCache::kLlvm:
-      return store / kLlvmLinkTimeDir;
-    case LinkTimeCache::kGcc:
-      return store / kGccLinkTimeDir;
+auto OpenStore(const std::optional<std::filesystem::path>& located)
+    -> diag::Result<std::filesystem::path> {
+  if (!located) {
+    return std::unexpected(NoStoreLocated());
   }
-  std::unreachable();
+  const auto refused = [&](std::string_view verb, std::string_view why) {
+    return std::unexpected(
+        diag::Make(
+            diag::DiagCode::kHostIoError,
+            "cannot {} the cache directory '{}' ({})", verb, located->string(),
+            why)
+            .WithNote("name another with '--cache-dir'"));
+  };
+  // A directory that is there may still take no writes, and every entry would
+  // then fail to be kept, so a file is written in each before it is trusted.
+  for (const std::string_view dir : {kActionCacheDir, kContentDir}) {
+    const std::filesystem::path path = *located / dir;
+    std::error_code ec;
+    std::filesystem::create_directories(path, ec);
+    if (ec) {
+      return refused("create", ec.message());
+    }
+    const std::filesystem::path probe = TemporaryBeside(path / "probe");
+    errno = 0;
+    if (!std::ofstream(probe)) {
+      return refused("write in", std::generic_category().message(errno));
+    }
+    std::filesystem::remove(probe, ec);
+  }
+  return *located;
 }
 
 auto TemporaryBeside(const std::filesystem::path& target)
@@ -489,7 +552,12 @@ auto CopyOut(const std::filesystem::path& from, const std::filesystem::path& to)
   return true;
 }
 
-auto ClearStore(const std::filesystem::path& store) -> std::size_t {
+auto ClearStore(const std::optional<std::filesystem::path>& located)
+    -> diag::Result<std::size_t> {
+  if (!located) {
+    return std::unexpected(NoStoreLocated());
+  }
+  const std::filesystem::path& store = *located;
   std::vector<std::filesystem::path> entries = EntriesOf(store);
   // GCC's cache is laid out as GCC lays it out, so every file under it goes.
   std::error_code walk_ec;
