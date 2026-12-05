@@ -253,8 +253,7 @@ auto LowerFileReadMemory(
   auto named = NameMemory(process, step_frame, dest_hir);
   if (!named) return std::unexpected(std::move(named.error()));
   auto changed = ReadThenWrite(
-      unit, step_frame,
-      MemoryWriteTarget(unit_lowerer, step_frame, named->path, dest_hir));
+      unit, step_frame, MemoryWriteTarget(unit_lowerer, named->path, dest_hir));
   if (!changed) return std::unexpected(std::move(changed.error()));
 
   const std::vector<hir::ExprId> head = RequiredLeadingOperands(call, 2);
@@ -272,8 +271,8 @@ auto LowerFileReadMemory(
     if (!count_or) return std::unexpected(std::move(count_or.error()));
     count = *count_or;
   }
-  // The memory is read after every other operand, as the packed form reads
-  // its destination.
+  // The memory, the call's first operand, is read first, as the packed form
+  // reads its destination before the descriptor.
   const mir::LocalId loaded = DeclareLocal(step_frame, changed->incoming);
   // The start the source left out is the lowest index, and the count it left
   // out is the whole memory -- which the read then clamps to what stands

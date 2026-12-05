@@ -6,7 +6,26 @@
 // indices it was dumped from (LRM 21.5, 21.5.1, 21.5.3). A slice is dumped by
 // the indices it holds of the array it is taken from, and a range reaching past
 // the memory at either end dumps the addresses the memory holds (LRM 7.4.5).
+// The memory argument is an expression evaluated once, so an index naming the
+// memory runs once, where the memory is a member of a tagged union too, whole
+// or sliced.
 module Top;
+  typedef union tagged {
+    int none;
+    bit [7:0] m[2];
+  } holder_t;
+
+  holder_t holders[2];
+  int picked;
+  bit [7:0] held_reloaded[0:1];
+  bit [7:0] held_sliced_reloaded[0:1];
+  bit [7:0] held_expected[0:1] = '{8'h41, 8'h42};
+
+  function automatic int pick();
+    picked++;
+    return 1;
+  endfunction
+
   bit [31:0] source[0:3];
   bit [31:0] reloaded[0:3];
 
@@ -66,6 +85,12 @@ module Top;
     $readmemh("from_below.hex", from_below_reloaded);
     $writememh("down.hex", overhung_source, 5, 2);
     $readmemh("down.hex", down_reloaded);
+
+    holders[1] = tagged m '{8'h41, 8'h42};
+    $writememh("held.hex", holders[pick()].m);
+    $readmemh("held.hex", held_reloaded);
+    $writememh("held_sliced.hex", holders[pick()].m[0:1]);
+    $readmemh("held_sliced.hex", held_sliced_reloaded);
   end
 
   final begin
@@ -120,6 +145,15 @@ module Top;
     if (down_reloaded !== down_expected)
       $fatal(1, "a dump counting down into the memory reloaded as %p, expected 34 and 33",
              down_reloaded);
+    if (picked != 2)
+      $fatal(1, "two dumps of a memory an index names ran the index %0d times, expected 2",
+             picked);
+    if (held_reloaded !== held_expected)
+      $fatal(1, "a memory in a tagged union reloaded as %p, expected 41 and 42",
+             held_reloaded);
+    if (held_sliced_reloaded !== held_expected)
+      $fatal(1, "a slice of a memory in a tagged union reloaded as %p, expected 41 and 42",
+             held_sliced_reloaded);
     $display("All checks passed");
   end
 endmodule

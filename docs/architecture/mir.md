@@ -179,13 +179,33 @@ what the construct means.
   overlay one storage at its start, laid out by their own types since a tagged union may hold what
   owns something (LRM 7.3), with the tag after them; held in an untagged union, its positions are
   the member it holds from the first and the tag above its widest member's, as a packed tagged union
-  lays them out (LRM 7.3.2). Every read and write of a tagged union's member is preceded by the
-  check LRM 11.9 makes: the tag, read by its own node, compared with the member's position, and the
-  design's error where they differ; the check and the whole read -- every select written below the
-  member -- are steps of one evaluation, so no sibling operand retags the union between them, and a
-  write is checked before it lands. A whole tagged value is built by storing the member and then the
-  tag, and assigning one ends the old value first. A local a scope keeps past its end (LRM 6.21) is
-  no struct: it is its own cell, reached through a `Shared<>` wrapper. A closure is not a
+  lays them out (LRM 7.3.2). A member of a tagged union the source selects is a checked step, as
+  `std::get` is a checked access and GNAT checks a discriminant ahead of the component it guards: a
+  field step naming the member as one the tag has to name, or, where the union lies within bits -- a
+  packed one, or one held in an untagged union's storage -- the run of bits the member takes, naming
+  how many bits above it hold the tag and the member they have to name. The step states only that
+  the access is checked; where the tag lies is the layout's, and whether the access reads or writes
+  is what takes the step. The legalizing conversion states each check where it makes the evaluation
+  order explicit, as rustc's builder places an `Assert` ahead of an index projection: every operand
+  of the access runs first, the value a write stores and the arguments of a method entered on the
+  part among them; then what the union is reached on is held once, its tag read from what is held
+  and compared with the member's position -- a tag in bits compared as a case item is, so one with
+  an unknown bit names no member -- and the design's error raised where they differ, named a read or
+  a write by what takes the access (LRM 11.9); and the access goes on from what is held through the
+  plain step, which checks nothing. So nothing runs between a check and the access it guards,
+  nothing on the way is reached twice, and no legalized body holds a checked step. A write in
+  progress designating a tagged union's member is the source's write of that member wherever it
+  stands, so the designation names the member as one the tag has to name, as the field step does,
+  and the conversion states its check the same way ahead of it and leaves the designation by
+  position. A write is checked where it lands, so a nonblocking update's check is in the body that
+  makes the update. A member a pattern has tested the tag names (LRM 12.6), and one `%p` or a
+  whole-value operation reaches under the tag it reads, is the plain step, as rustc's downcast after
+  a match checks nothing. An assignment operator reaches its target as a write does through every
+  step to storage before it reads it (LRM 11.4.1), so a member one of those steps takes is checked
+  as a write's, and a member within the value that storage holds is read, and checked as a read,
+  before it is written. A whole tagged value is built by storing the member and then the tag, and
+  assigning one ends the old value first. A local a scope keeps past its end (LRM 6.21) is no
+  struct: it is its own cell, reached through a `Shared<>` wrapper. A closure is not a
   struct-with-invoke but its own callable-value category.
 - A packed structure or union the **source declared** is the single vector its members project onto.
   No member name is carried by any aggregate: an access names a member by its declaration-order
@@ -873,8 +893,9 @@ discipline in general).
   part, and one the library carries out at every width -- a call of its type's operation, every
   class handle opened by the library's call, every callee that reports at its caller handed its
   location, no node leaving two of its operands a target could run in the other order to another
-  answer, and no frame holding a value too large for one or more than a frame keeps together, which
-  is the only phase a consumer takes. A body built after the unit left its rewrites goes through the
+  answer, every access of a tagged union's member the source selects preceded by its check of the
+  tag, and no frame holding a value too large for one or more than a frame keeps together, which is
+  the only phase a consumer takes. A body built after the unit left its rewrites goes through the
   same rewrites alone before anything reads it, as rustc runs its passes over a shim built on
   demand, so a consumer reads no body that is not of the unit's phase. A conversion -- the rewrites
   that bring the unit from one phase into the next -- is what a correct program needs, so no build

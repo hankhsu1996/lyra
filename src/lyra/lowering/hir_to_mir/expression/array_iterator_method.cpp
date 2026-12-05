@@ -255,8 +255,9 @@ auto Renumbered(
 
 // Whether the program can let go of storage on the way to `expr` while a call
 // runs: an element of an array sized while the program runs, which a removal,
-// a resize or an assignment ends (LRM 13.5.2), or a property of an object,
-// whose last handle the program may drop (LRM 8.29), or a part of either.
+// a resize or an assignment ends (LRM 13.5.2), a member of a tagged union,
+// which writing another member ends (LRM 7.3.2), or a property of an object,
+// whose last handle the program may drop (LRM 8.29), or a part of any of them.
 template <ExprLowerer Lowerer>
 auto LiesWhereTheProgramCanLetGo(Lowerer& lowerer, const hir::Expr& expr)
     -> bool {
@@ -275,7 +276,11 @@ auto LiesWhereTheProgramCanLetGo(Lowerer& lowerer, const hir::Expr& expr)
     return base_lies(range->base_value);
   }
   if (const auto* member = std::get_if<hir::MemberAccessExpr>(&expr.data)) {
-    return base_lies(member->base_value);
+    return mir::IsTaggedUnion(
+               lowerer.Owner().Unit(),
+               lowerer.Owner().TranslateType(
+                   lowerer.HirExprs().Get(member->base_value).type)) ||
+           base_lies(member->base_value);
   }
   return std::holds_alternative<hir::ClassPropertyAccessExpr>(expr.data);
 }
@@ -336,12 +341,8 @@ auto LowerArrayIteratorMethod(
   // reads a copy, since a read forms nothing (LRM 7.8.6).
   const support::BuiltinFn operation = OperationOf(ref);
   const bool changes_it = support::RuntimeEntryOf(operation).mutates_receiver;
-  // A member a tag guards is storage writing another member ends (LRM
-  // 7.3.2), which the program can do while the clause runs as well.
-  const bool kept_for_the_call =
-      ref.with_clause.has_value() &&
-      (LiesWhereTheProgramCanLetGo(lowerer, operand) ||
-       IsTagCheckedRead(lowerer, steps.Frame(), operand));
+  const bool kept_for_the_call = ref.with_clause.has_value() &&
+                                 LiesWhereTheProgramCanLetGo(lowerer, operand);
   std::optional<ChangedObject> changed;
   mir::ExprId receiver{};
   if (changes_it) {

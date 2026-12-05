@@ -240,7 +240,15 @@ auto AssignToJoin(
 
   auto rhs_or = lowerer.LowerExpr(lowerer.HirExprs().Get(assign.rhs), frame);
   if (!rhs_or) return std::unexpected(std::move(rhs_or.error()));
-  mir::ExprId stored = block.Add(*std::move(rhs_or));
+  // What is stored is evaluated once, before any member is written, which is
+  // what makes `{a, b} = {b, a}` swap, and it is the assignment's value (LRM
+  // 11.3.6). A plain assignment's value runs before its target, and a member
+  // may evaluate what its path computes where it is named, so the value is
+  // held before any member is.
+  mir::ExprId value = block.Add(*std::move(rhs_or));
+  if (!assign.compound.has_value()) {
+    value = EvaluatedOnce(frame, value);
+  }
   auto lvalue_or = LowerLvalue(lowerer, lhs, frame);
   if (!lvalue_or) return std::unexpected(std::move(lvalue_or.error()));
   Lvalue lvalue = *std::move(lvalue_or);
@@ -252,21 +260,18 @@ auto AssignToJoin(
     ForEachPlace(lvalue, [&](AccessPath& place) {
       place = Settled(unit, frame, std::move(place));
     });
-    stored = EvaluatedOnce(frame, stored);
+    const mir::ExprId operand = EvaluatedOnce(frame, value);
     auto reached =
         ReadModifyWrite(unit_lowerer.Unit(), frame, std::move(lvalue));
     if (!reached) return std::unexpected(std::move(reached.error()));
     lvalue = std::move(reached->lvalue);
-    stored = AppliedTo(
-        unit, block, *assign.compound,
-        unit_lowerer.TranslateType(assign.compound->applied_at),
-        reached->incoming, stored);
+    value = EvaluatedOnce(
+        frame, AppliedTo(
+                   unit, block, *assign.compound,
+                   unit_lowerer.TranslateType(assign.compound->applied_at),
+                   reached->incoming, operand));
   }
 
-  // What is stored is evaluated once, before any member is written, which is
-  // what makes `{a, b} = {b, a}` swap, and it is the assignment's value (LRM
-  // 11.3.6).
-  const mir::ExprId value = EvaluatedOnce(frame, stored);
   if (deferred == nullptr) {
     auto written = AppendStores(unit_lowerer, frame, lvalue, value);
     if (!written) return std::unexpected(std::move(written.error()));

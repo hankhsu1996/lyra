@@ -77,21 +77,27 @@ auto AssembledFrom(
 
 // The position a call names, where the part it names is a component of a
 // product. Only a reference to a property names a property, and that is
-// lowered as a step on its object
-// before any entry is called, so one reaching here is a producer that named
-// the wrong kind of part.
+// lowered as a step on its object before any entry is called, so one reaching
+// here is a producer that named the wrong kind of part; a member still owing
+// its check of the tag is one a legalized unit has stated.
 auto ComponentPartOf(const mir::Direct& direct)
     -> std::optional<base::ComponentIndex> {
-  const auto names_a_property = []() -> base::ComponentIndex {
-    throw InternalError(
-        "mir_to_lir: an entry naming a property is a reference to it, taken as "
-        "a step on its object -- please report this as a bug");
-  };
-  return direct.part.transform([&](const mir::CallPart& part) {
+  return direct.part.transform([](const mir::CallPart& part) {
     return std::visit(
         Overloaded{
             [](base::ComponentIndex position) { return position; },
-            [&](const mir::ClassFieldTarget&) { return names_a_property(); }},
+            [](const mir::ClassFieldTarget&) -> base::ComponentIndex {
+              throw InternalError(
+                  "mir_to_lir: an entry naming a property is a reference to "
+                  "it, taken as a step on its object -- please report this as "
+                  "a bug");
+            },
+            [](const mir::TagCheckedMemberTarget&) -> base::ComponentIndex {
+              throw InternalError(
+                  "mir_to_lir: a member of a tagged union still owes its check "
+                  "of the tag, which a legalized unit has stated -- please "
+                  "report this as a bug");
+            }},
         part);
   });
 }
@@ -1861,6 +1867,12 @@ auto FunctionLowerer::FieldStep(const mir::FieldRef& field) -> lir::Projection {
           [](const mir::ComponentFieldTarget& t) {
             return lir::Projection{
                 lir::ComponentProjection{.index = t.position}};
+          },
+          [](const mir::TagCheckedMemberTarget&) -> lir::Projection {
+            throw InternalError(
+                "mir_to_lir: a member of a tagged union still owes its check "
+                "of the tag, which a legalized unit has stated -- please "
+                "report this as a bug");
           }},
       field);
 }
@@ -2227,6 +2239,12 @@ auto FunctionLowerer::LowerPlace(const mir::Block& block, mir::ExprId id)
             return place;
           },
           [&](const mir::SliceExpr& slice) -> diag::Result<lir::Place> {
+            if (slice.required_tag.has_value()) {
+              throw InternalError(
+                  "mir_to_lir: a member of a tagged union still owes its check "
+                  "of the tag, which a legalized unit has stated -- please "
+                  "report this as a bug");
+            }
             auto start = LowerExpr(block, slice.start);
             if (!start) {
               return std::unexpected(std::move(start.error()));
@@ -2782,7 +2800,13 @@ auto FunctionLowerer::LowerPropertyReference(
                 "mir_to_lir: a reference to a property names a property, and "
                 "this one names a position -- please report this as a bug");
           },
-          [](const mir::ClassFieldTarget& t) -> mir::FieldRef { return t; }},
+          [](const mir::ClassFieldTarget& t) -> mir::FieldRef { return t; },
+          [](const mir::TagCheckedMemberTarget&) -> mir::FieldRef {
+            throw InternalError(
+                "mir_to_lir: a reference to a property names a property, and "
+                "this one names a member of a tagged union -- please report "
+                "this as a bug");
+          }},
       *direct.part);
   // The object is reached once, as every entry acting on an object reaches it,
   // and both what holds the storage and where the storage is are read off it,

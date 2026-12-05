@@ -42,7 +42,6 @@ auto WithLocationsStated(
     const mir::CompilationUnit& unit, const diag::SourceManager& sources,
     const mir::CodeSource& at, const mir::CallableCode& code)
     -> mir::CallableCode {
-  const mir::TypeId location_type = unit.builtins.source_location;
   const RebuildRules rules{
       .expr = [&](BlockRebuild& rebuild,
                   mir::ExprId id) -> std::optional<mir::Expr> {
@@ -52,43 +51,47 @@ auto WithLocationsStated(
             !mir::TakesCallerLocation(unit, *call, expr.type)) {
           return std::nullopt;
         }
-        if (!code.caller_location.has_value() &&
-            expr.span == diag::SourceSpan{}) {
-          const std::optional<support::BuiltinFn> entry =
-              mir::DirectBuiltinFn(*call);
-          throw InternalError(
-              std::format(
-                  "mir_transform: {} calls {}, which reports where it was "
-                  "written, and names no place in the source for the call -- "
-                  "please report this as a bug",
-                  mir::Describe(unit, at),
-                  entry.has_value() ? std::format(
-                                          "the library's '{}'",
-                                          support::RuntimeEntryOf(*entry).name)
-                                    : std::string("a body of the program")));
-        }
         mir::ExprData carried = rebuild.WithOperandsTaken(
             expr.data,
             [&](mir::ExprId operand) { return rebuild.Expr(operand); });
-        // A body reporting at its caller hands on the location it was handed;
-        // any other hands the unit's constant for the location of the call.
-        const mir::ExprId location =
-            code.caller_location.has_value()
-                ? rebuild.Add(
-                      mir::MakeCopyExpr(
-                          rebuild.Add(
-                              mir::MakeLocalRefExpr(
-                                  *code.caller_location, location_type)),
-                          location_type))
-                : mir::BuildSourceLocation(
-                      unit, mir::PositionOf(sources, expr.span), rebuild);
-        std::get<mir::CallExpr>(carried).arguments.push_back(location);
+        std::get<mir::CallExpr>(carried).arguments.push_back(BuildCallLocation(
+            unit, sources, at, code, *call, expr.span, rebuild));
         return mir::Expr{.data = std::move(carried), .type = expr.type};
       }};
   return RebuildCode(code, rules);
 }
 
 }  // namespace
+
+auto BuildCallLocation(
+    const mir::CompilationUnit& unit, const diag::SourceManager& sources,
+    const mir::CodeSource& at, const mir::CallableCode& code,
+    const mir::CallExpr& call, diag::SourceSpan span, BlockRebuild& rebuild)
+    -> mir::ExprId {
+  const mir::TypeId location_type = unit.builtins.source_location;
+  if (code.caller_location.has_value()) {
+    return rebuild.Add(
+        mir::MakeCopyExpr(
+            rebuild.Add(
+                mir::MakeLocalRefExpr(*code.caller_location, location_type)),
+            location_type));
+  }
+  if (span == diag::SourceSpan{}) {
+    const std::optional<support::BuiltinFn> entry = mir::DirectBuiltinFn(call);
+    throw InternalError(
+        std::format(
+            "mir_transform: {} calls {}, which reports where it was written, "
+            "and names no place in the source for the call -- please report "
+            "this as a bug",
+            mir::Describe(unit, at),
+            entry.has_value() ? std::format(
+                                    "the library's '{}'",
+                                    support::RuntimeEntryOf(*entry).name)
+                              : std::string("a body of the program")));
+  }
+  return mir::BuildSourceLocation(
+      unit, mir::PositionOf(sources, span), rebuild);
+}
 
 auto StateCallerLocationsOnBody(
     const PassContext& context, const mir::CallableCode& code)

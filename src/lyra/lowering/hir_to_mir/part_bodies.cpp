@@ -637,15 +637,16 @@ auto PartBodyBuilder::Write() -> mir::CallableCode {
                     }
                     // A member of a union is not among what may be passed
                     // by reference (LRM 13.5.2), so no reference is lent to
-                    // it: its value, checked against the tag where there is
-                    // one, is written in a value of its own and that value
-                    // written to the member, as the design's own write of the
-                    // member lands.
-                    AppendWriteChecks(unit, block, path);
+                    // it: the member is reached as a write reaches it,
+                    // checked against the tag where there is one, its value
+                    // written in a value of its own and that value written
+                    // to the member, as the design's own write of the member
+                    // lands.
                     const mir::TypeId part_value =
                         owner_->TranslateType(part_type);
-                    const mir::LocalId held =
-                        DeclareLocal(at, PathValue(unit, block, path));
+                    const ReadThenWritten member =
+                        ReadModifyWrite(unit, at, path);
+                    const mir::LocalId held = DeclareLocal(at, member.incoming);
                     CallPartBody(
                         block, deeper,
                         PathReference(
@@ -656,7 +657,7 @@ auto PartBodyBuilder::Write() -> mir::CallableCode {
                         params);
                     Perform(
                         block, block.Add(BuildStoreExpr(
-                                   unit, block, path,
+                                   unit, block, member.place,
                                    block.ReadLocal(held, part_value))));
                   });
             });

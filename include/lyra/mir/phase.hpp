@@ -18,7 +18,9 @@ enum class Phase : std::uint8_t {
   // takes more than the low part; every class handle is opened by the
   // library's call, every callee reporting at its caller is handed where it
   // was called, no node keeps two operands a target could run in the other
-  // order to another answer, and no frame holds a value too large for one.
+  // order to another answer, every access of a tagged union's member the
+  // source selects is preceded by its check of the tag, and no frame holds a
+  // value too large for one.
   kLegalized,
 };
 

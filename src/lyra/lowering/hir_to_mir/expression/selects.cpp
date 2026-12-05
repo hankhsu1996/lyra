@@ -27,6 +27,7 @@
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/unit_object_access.hpp"
+#include "lyra/lowering/hir_to_mir/value_operations.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/binary_op.hpp"
 #include "lyra/mir/builder.hpp"
@@ -204,11 +205,11 @@ auto RangeStep(
 // The tag a member of the packed aggregate `projection` describes needs carried
 // in the aggregate's own bits: none where they carry no tag.
 auto TagInBitsOf(const PackedProjection& projection, base::ComponentIndex index)
-    -> std::optional<TagInBits> {
+    -> std::optional<mir::TagInBits> {
   if (projection.tag_bits == 0) {
     return std::nullopt;
   }
-  return TagInBits{.tag_bits = projection.tag_bits, .member = index};
+  return mir::TagInBits{.tag_bits = projection.tag_bits, .member = index};
 }
 
 // The tag a step into member `index` of `aggregate` needs the union to hold
@@ -216,12 +217,12 @@ auto TagInBitsOf(const PackedProjection& projection, base::ComponentIndex index)
 // whose tag has no bits (LRM 7.3.2).
 auto TagRequiredByMember(
     const UnitLowerer& unit_lowerer, const hir::Type& aggregate,
-    base::ComponentIndex index) -> std::optional<TagRequirement> {
+    base::ComponentIndex index) -> std::optional<mir::TagRequirement> {
   if (const auto* unpacked = aggregate.As<hir::UnpackedUnionType>()) {
     if (!unit_lowerer.Hir().DefinitionOf(*unpacked).tagged) {
       return std::nullopt;
     }
-    return HeldTag{.member = index};
+    return mir::TagInDiscriminant{.member = index};
   }
   if (!aggregate.Is<hir::PackedUnionType>()) {
     return std::nullopt;
@@ -235,7 +236,7 @@ auto TagRequiredByMember(
 auto PackedMemberStep(
     const mir::CompilationUnit& unit, mir::Builder block,
     const PackedProjection& projection, base::ComponentIndex index,
-    mir::TypeId part_type, std::optional<TagInBits> required_tag)
+    mir::TypeId part_type, std::optional<mir::TagInBits> required_tag)
     -> DescentStep {
   if (index.value >= projection.members.size()) {
     throw InternalError("PackedMemberStep: member index out of range");
@@ -465,29 +466,6 @@ auto CopiedChangedObject(
 
 namespace {
 
-// Whether reading `expr` reaches through a member a tag guards (LRM 11.9), at
-// any of the selects it is written as.
-template <ExprLowerer Lowerer>
-auto ReachesThroughATag(Lowerer& lowerer, const hir::Expr& expr) -> bool {
-  const auto base_reaches = [&](hir::ExprId base) {
-    return ReachesThroughATag(lowerer, lowerer.HirExprs().Get(base));
-  };
-  if (const auto* member = std::get_if<hir::MemberAccessExpr>(&expr.data)) {
-    const hir::Type& aggregate = lowerer.Owner().Hir().types.Get(
-        lowerer.HirExprs().Get(member->base_value).type);
-    return TagRequiredByMember(lowerer.Owner(), aggregate, member->field_index)
-               .has_value() ||
-           base_reaches(member->base_value);
-  }
-  if (const auto* element = std::get_if<hir::ElementSelectExpr>(&expr.data)) {
-    return base_reaches(element->base_value);
-  }
-  if (const auto* range = std::get_if<hir::RangeSelectExpr>(&expr.data)) {
-    return base_reaches(range->base_value);
-  }
-  return false;
-}
-
 // The queue a select named as a part is taken from, where it is taken from
 // one: `base` with what it computes evaluated here, once, since the part and
 // each `$` under the select both take it (LRM 7.10.1, 11.4.1).
@@ -700,16 +678,37 @@ auto MemberStep(
       TagInBitsOf(projection, index));
 }
 
+auto TestedMemberStep(
+    const UnitLowerer& unit_lowerer, const hir::Type& aggregate,
+    base::ComponentIndex index, mir::TypeId part_type) -> DescentStep {
+  if (aggregate.Is<hir::UnpackedStructType>()) {
+    return DescentStep{
+        .to = StepToComponent{.position = index}, .part_type = part_type};
+  }
+  if (const auto* unpacked = aggregate.As<hir::UnpackedUnionType>()) {
+    if (unit_lowerer.Hir().DefinitionOf(*unpacked).tagged) {
+      return DescentStep{
+          .to = StepToComponent{.position = index}, .part_type = part_type};
+    }
+    return DescentStep{
+        .to = StepToUnionMember{.position = index}, .part_type = part_type};
+  }
+  throw InternalError(
+      "TestedMemberStep: asked a member of a type that is no unpacked "
+      "structure or union -- please report this as a bug");
+}
+
 auto BuildHoldsMember(
     UnitLowerer& unit_lowerer, mir::Builder block, mir::ExprId subject,
     hir::TypeId subject_type, base::ComponentIndex index,
     hir::CaseKeyword keyword) -> mir::ExprId {
-  const std::optional<TagRequirement> tag = TagRequiredByMember(
+  const std::optional<mir::TagRequirement> tag = TagRequiredByMember(
       unit_lowerer, unit_lowerer.Hir().types.Get(subject_type), index);
   if (!tag.has_value()) {
     return BuildMachineBool(unit_lowerer.Unit(), block, true);
   }
-  return BuildTagMatches(unit_lowerer.Unit(), block, *tag, subject, keyword);
+  return mir::BuildTagNamesMember(
+      unit_lowerer.Unit(), block, subject, *tag, IntegralCaseEquality(keyword));
 }
 
 auto ElementStep(
@@ -900,40 +899,15 @@ auto LowerHirMemberAccessExpr(
   const hir::Expr& base_expr = lowerer.HirExprs().Get(sel.base_value);
   const hir::Type& aggregate = unit_lowerer.Hir().types.Get(base_expr.type);
   mir::Builder block = frame.Builder();
-  const auto read_member = [&](mir::Builder into, mir::ExprId base_id) {
-    const mir::TypeId natural =
-        PartSelectNaturalType(unit, into.Get(base_id).type, result_type);
-    return ReadMember(
-        unit_lowerer, into,
-        MemberStep(unit_lowerer, into, aggregate, sel.field_index, natural),
-        base_id, result_type);
-  };
-  // A member behind a tag is read by naming its aggregate twice, to test the
-  // tag and to take the member (LRM 11.3.5). A union lying in storage is read
-  // with its whole select as one checked access; one met here is a value --
-  // computed, or sampled (LRM 16.5.1) -- held in a local of a block of steps,
-  // checked there, and the member read out among them.
-  if (TagRequiredByMember(unit_lowerer, aggregate, sel.field_index)
-          .has_value()) {
-    BlockBuilder steps(frame);
-    mir::Builder body = steps.Body();
-    auto base = lowerer.LowerExpr(base_expr, steps.Frame());
-    if (!base) return std::unexpected(std::move(base.error()));
-    const mir::TypeId union_type = base->type;
-    const mir::ExprId held_union =
-        MaterializedTemporary(steps.Frame(), body.Add(*std::move(base)));
-    const DescentStep member = MemberStep(
-        unit_lowerer, body, aggregate, sel.field_index,
-        PartSelectNaturalType(unit, union_type, result_type));
-    AppendReadChecks(
-        unit, body, AccessPath{.owner = held_union, .descent = {member}});
-    return steps.Build(body.AsValue(
-        unit.types, body.Add(ReadMember(
-                        unit_lowerer, body, member, held_union, result_type))));
-  }
   auto base_or = lowerer.LowerAsPlace(base_expr, frame);
   if (!base_or) return std::unexpected(std::move(base_or.error()));
-  return read_member(block, block.Add(*std::move(base_or)));
+  const mir::ExprId base_id = block.Add(*std::move(base_or));
+  const mir::TypeId natural =
+      PartSelectNaturalType(unit, block.Get(base_id).type, result_type);
+  return ReadMember(
+      unit_lowerer, block,
+      MemberStep(unit_lowerer, block, aggregate, sel.field_index, natural),
+      base_id, result_type);
 }
 
 // LRM 8.4: a class property read reaches the object through the handle.
@@ -1067,47 +1041,6 @@ auto LowerHirMemberAccessExprPath(
                             unit_lowerer, frame.Builder(),
                             unit_lowerer.Hir().types.Get(base_expr.type),
                             sel.field_index, result_type));
-}
-
-template <ExprLowerer Lowerer>
-auto IsTagCheckedRead(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::Expr& select) -> bool {
-  return frame.reads_as_of == ReadsAsOf::kNow &&
-         ReachesThroughATag(lowerer, select) &&
-         StorageFoundBy(lowerer, select) != StorageFound::kNone;
-}
-
-template <ExprLowerer Lowerer>
-auto LowerTagCheckedUse(
-    Lowerer& lowerer, WalkFrame frame, const hir::Expr& select,
-    const TagCheckedUse& use) -> diag::Result<mir::Expr> {
-  BlockBuilder steps(frame);
-  mir::Builder body = steps.Body();
-  auto path = lowerer.LowerAccessPath(select, steps.Frame());
-  if (!path) return std::unexpected(std::move(path.error()));
-  const SettledPath settled =
-      SettledForRead(lowerer.Owner().Unit(), steps.Frame(), *std::move(path));
-  auto value = use(steps, NamedIn(lowerer.Owner().Unit(), settled, body));
-  if (!value) return std::unexpected(std::move(value.error()));
-  return steps.Build(*value);
-}
-
-template <ExprLowerer Lowerer>
-auto LowerTagCheckedRead(
-    Lowerer& lowerer, WalkFrame frame, const hir::Expr& select)
-    -> diag::Result<mir::Expr> {
-  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
-  return LowerTagCheckedUse(
-      lowerer, frame, select,
-      [&](BlockBuilder& steps,
-          const AccessPath& path) -> diag::Result<mir::ExprId> {
-        // A read answers with the storage it reached until its value is kept,
-        // so the value is kept here, before the steps end.
-        mir::Builder body = steps.Body();
-        const mir::ExprId value = PathValueAsDeclared(unit, body, path);
-        const mir::TypeId type = body.Get(value).type;
-        return body.ReadLocal(steps.DeclareLocal(type, value), type);
-      });
 }
 
 // LRM 8.4: a class property is reached through the handle naming its object.
@@ -1296,21 +1229,6 @@ template auto LowerChangedPath(
 template auto LowerChangedPath(
     const StructuralScopeLowerer&, const WalkFrame&, const hir::Expr&)
     -> diag::Result<AccessPath>;
-template auto IsTagCheckedRead(
-    ProcessLowerer&, const WalkFrame&, const hir::Expr&) -> bool;
-template auto IsTagCheckedRead(
-    const StructuralScopeLowerer&, const WalkFrame&, const hir::Expr&) -> bool;
-template auto LowerTagCheckedUse(
-    ProcessLowerer&, WalkFrame, const hir::Expr&, const TagCheckedUse&)
-    -> diag::Result<mir::Expr>;
-template auto LowerTagCheckedUse(
-    const StructuralScopeLowerer&, WalkFrame, const hir::Expr&,
-    const TagCheckedUse&) -> diag::Result<mir::Expr>;
-template auto LowerTagCheckedRead(ProcessLowerer&, WalkFrame, const hir::Expr&)
-    -> diag::Result<mir::Expr>;
-template auto LowerTagCheckedRead(
-    const StructuralScopeLowerer&, WalkFrame, const hir::Expr&)
-    -> diag::Result<mir::Expr>;
 template auto PropertyPath(
     const StructuralScopeLowerer&, const WalkFrame&, mir::ExprId,
     const hir::ClassPropertyTarget&, mir::TypeId) -> AccessPath;

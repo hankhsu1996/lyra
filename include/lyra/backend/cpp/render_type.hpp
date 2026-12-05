@@ -105,9 +105,10 @@ struct CppConstructorName {
 void WriteOne(TargetText& out, const CppConstructorName& constructor);
 
 // What says which member a tagged union is built holding, ahead of that
-// member's value: `std::in_place_index<I>`, the tag a union type takes a
-// constructor by, as `std::variant` does. The constructor places the member at
-// the start of the union's storage with every other byte zero.
+// member's value: `lyra::value::kMemberIndex<I>`, the position a union type's
+// constructor takes, as `std::variant`'s takes `std::in_place_index<I>`. The
+// constructor places the member at the start of the union's storage with
+// every other byte zero.
 struct CppTaggedUnionMemberTag {
   base::ComponentIndex member;
 };

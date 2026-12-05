@@ -345,9 +345,10 @@ void ReportCell(
 // report (LRM 9.4.2). A body is handed one only by an evaluation, so the
 // statement is made where the report is there. The value is held where that
 // statement can name it too: in storage that outlasts the statement declaring
-// the local, by a pointer to it, which copies nothing, and anything else --
-// a value, or a place inside one made here, which ends with that statement --
-// in the local, evaluated into it once.
+// the local and has an address of its own, by a pointer to it, which copies
+// nothing, and anything else -- a value, a place inside one made here, which
+// ends with that statement, or a place with no address -- in the local,
+// evaluated into it once.
 template <typename State>
 auto Reported(
     const mir::CompilationUnit& unit, const WalkFrame& frame, mir::ExprId value,
@@ -361,7 +362,8 @@ auto Reported(
   const mir::ExprId place = copy != nullptr ? copy->place : value;
   const bool names_a_place = mir::IsPlace(block.Get(value).data);
   const bool by_pointer = mir::IsPlace(block.Get(place).data) &&
-                          mir::WholeLiesInStorage(block.Body(), place);
+                          mir::WholeLiesInStorage(block.Body(), place) &&
+                          mir::HasAnAddressOfItsOwn(unit, block.Body(), place);
   const mir::TypeId type = block.Get(place).type;
   const mir::TypeId held_type =
       by_pointer ? unit.types.Intern(

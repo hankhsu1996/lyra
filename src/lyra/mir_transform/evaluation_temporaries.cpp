@@ -6,17 +6,20 @@
 #include <map>
 #include <optional>
 #include <span>
+#include <string>
 #include <utility>
 #include <variant>
 #include <vector>
 
 #include "lyra/base/arena.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/diag/source_manager.hpp"
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/code_source.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/evaluation_order.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/frame_size.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/operand_use.hpp"
@@ -26,7 +29,11 @@
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/verify.hpp"
 #include "lyra/mir_transform/block_rebuild.hpp"
+#include "lyra/mir_transform/state_caller_locations.hpp"
+#include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/library_decl.hpp"
 #include "lyra/support/movability.hpp"
+#include "lyra/support/mutability.hpp"
 
 namespace lyra::mir_transform {
 
@@ -67,10 +74,16 @@ enum class TakenAs : std::uint8_t {
 };
 
 // Every operand a target could run in the other order to another answer is
-// taken ahead of what follows it, whatever its size.
+// taken ahead of what follows it, whatever its size, and every access to a
+// member of a tagged union checks the tag as its step, once its operands have
+// run.
 struct ForEvaluationOrder {
   // What the order of the body's evaluations asks of its nodes.
   mir::EvaluationOrder* order;
+  // Where the source a check reports at is found.
+  const diag::SourceManager* sources;
+  // What the body is the code of, which a check naming no place reports.
+  const mir::CodeSource* at;
 };
 
 // Every value a frame keeps apart that an expression makes and another node
@@ -242,15 +255,14 @@ auto NeedsATemporary(
 // temporary.
 auto HasOrderToMakeExplicit(
     const mir::CompilationUnit& unit, const mir::Block& block,
-    mir::EvaluationOrder& order) -> bool {
+    const ForEvaluationOrder& ordering) -> bool {
   return std::ranges::any_of(
              block.exprs,
              [&](const mir::Expr& expr) {
-               return NeedsATemporary(
-                   unit, block, expr, ForEvaluationOrder{.order = &order});
+               return NeedsATemporary(unit, block, expr, ordering);
              }) ||
          std::ranges::any_of(block.child_scopes, [&](const mir::Block& child) {
-           return HasOrderToMakeExplicit(unit, child, order);
+           return HasOrderToMakeExplicit(unit, child, ordering);
          });
 }
 
@@ -298,6 +310,204 @@ auto CallWaitedOnAtTop(const mir::Block& block, const mir::Stmt& stmt)
   return waited_on;
 }
 
+// How the union whose tag a checked access reads is reached from the operand
+// the access takes it as: the operand is the union, or a write in progress
+// designating it, whose tag is read where the write lands.
+enum class UnionReached : std::uint8_t { kAsTheOperand, kThroughADesignation };
+
+// A member of a tagged union the source selects, which the tag the union holds
+// when the node reaching it runs has to name (LRM 11.9): a field step, a run of
+// bits or a write in progress's designation of a member, each marked as owing
+// the check.
+struct CheckedMember {
+  mir::ExprId union_operand;
+  UnionReached reached;
+  mir::TagRequirement tag;
+};
+
+// How bits are reached from the receiver of type `receiver` they are taken
+// on: the receiver is the union's bits, or a write in progress designating
+// them, as the bits of a nonblocking assignment's target are (LRM 10.4.2).
+auto BitsTakenOn(const mir::CompilationUnit& unit, mir::TypeId receiver)
+    -> UnionReached {
+  const std::optional<support::DereferenceReaches> reaches =
+      unit.types.Get(receiver).DereferenceReaches();
+  if (!reaches.has_value()) {
+    return UnionReached::kAsTheOperand;
+  }
+  switch (*reaches) {
+    case support::DereferenceReaches::kLanding:
+      return UnionReached::kThroughADesignation;
+    case support::DereferenceReaches::kStorage:
+    case support::DereferenceReaches::kWrittenObject:
+      throw InternalError(
+          "mir_transform: bits of a tagged union are taken on a reference, "
+          "which reaches no member of one (LRM 13.5.2) -- please report this "
+          "as a bug");
+  }
+  throw InternalError("mir_transform: unknown dereference");
+}
+
+// The member of a tagged union `node`, a node of `block`, reaches, where its
+// access owes the check of the tag.
+auto CheckedMemberOf(
+    const mir::CompilationUnit& unit, const mir::Block& block,
+    const mir::Expr& node) -> std::optional<CheckedMember> {
+  if (const auto* field = std::get_if<mir::FieldAccessExpr>(&node.data)) {
+    const auto* member =
+        std::get_if<mir::TagCheckedMemberTarget>(&field->field);
+    if (member == nullptr) {
+      return std::nullopt;
+    }
+    return CheckedMember{
+        .union_operand = field->receiver,
+        .reached = UnionReached::kAsTheOperand,
+        .tag = mir::TagInDiscriminant{.member = member->position}};
+  }
+  if (const auto* bits = std::get_if<mir::SliceExpr>(&node.data)) {
+    if (!bits->required_tag.has_value()) {
+      return std::nullopt;
+    }
+    return CheckedMember{
+        .union_operand = bits->receiver,
+        .reached = BitsTakenOn(unit, block.exprs.Get(bits->receiver).type),
+        .tag = *bits->required_tag};
+  }
+  const auto* call = std::get_if<mir::CallExpr>(&node.data);
+  const auto* direct =
+      call != nullptr ? std::get_if<mir::Direct>(&call->callee) : nullptr;
+  const auto* member =
+      direct != nullptr && direct->part.has_value()
+          ? std::get_if<mir::TagCheckedMemberTarget>(&*direct->part)
+          : nullptr;
+  if (member == nullptr) {
+    return std::nullopt;
+  }
+  // Only a write in progress designates a member of a tagged union; a
+  // reference into storage reaches none (LRM 13.5.2).
+  return CheckedMember{
+      .union_operand = *direct->receiver,
+      .reached = UnionReached::kThroughADesignation,
+      .tag = mir::TagInDiscriminant{.member = member->position}};
+}
+
+// Whether any node of `block`, or of a block nested in it, reaches a member of
+// a tagged union.
+auto ReachesACheckedMember(
+    const mir::CompilationUnit& unit, const mir::Block& block) -> bool {
+  return std::ranges::any_of(
+             block.exprs,
+             [&](const mir::Expr& expr) {
+               return CheckedMemberOf(unit, block, expr).has_value();
+             }) ||
+         std::ranges::any_of(block.child_scopes, [&](const mir::Block& child) {
+           return ReachesACheckedMember(unit, child);
+         });
+}
+
+// How an access takes a tagged union's member, which a mismatch with the tag
+// reports (LRM 11.9).
+enum class MemberAccess : std::uint8_t { kRead, kWrite };
+
+// What a read or a write of a member the tag does not name raises.
+auto MismatchMessage(MemberAccess access) -> std::string {
+  switch (access) {
+    case MemberAccess::kRead:
+      return "read of a tagged union member inconsistent with the current tag";
+    case MemberAccess::kWrite:
+      return "write to a tagged union member inconsistent with the current "
+             "tag";
+  }
+  throw InternalError("mir_transform: a member is accessed in no known way");
+}
+
+// How what a value of `type` refers to is taken through it: written where the
+// reference or pointer may write it.
+auto AccessThrough(const mir::CompilationUnit& unit, mir::TypeId type)
+    -> MemberAccess {
+  const mir::Type& through = unit.types.Get(type);
+  support::Mutability mutability = support::Mutability::kReadOnly;
+  if (const auto* reference = through.As<mir::ReferenceType>()) {
+    mutability = reference->mutability;
+  } else if (const auto* pointer = through.As<mir::PointerType>()) {
+    mutability = pointer->mutability;
+  }
+  switch (mutability) {
+    case support::Mutability::kMutable:
+      return MemberAccess::kWrite;
+    case support::Mutability::kReadOnly:
+      return MemberAccess::kRead;
+  }
+  throw InternalError("mir_transform: unknown mutability");
+}
+
+// The node each node of a block is an operand of, and how that node takes it,
+// by the operand's position among the block's nodes.
+using Consumers =
+    std::vector<std::optional<std::pair<mir::ExprId, mir::OperandUse>>>;
+
+auto ConsumersOf(const mir::CompilationUnit& unit, const mir::Block& block)
+    -> Consumers {
+  Consumers consumers(block.exprs.size());
+  for (const mir::ExprId id : block.exprs.Ids()) {
+    mir::ForEachOperandAsTaken(
+        unit.types, block.exprs.Get(id),
+        [&](mir::ExprId operand, mir::OperandUse use) {
+          consumers.at(operand.value) = std::pair{id, use};
+        });
+  }
+  return consumers;
+}
+
+// How the node `id` of `block` is taken by what consumes it: written by an
+// assignment it is the target of, by a borrow or an address-of that may write
+// through what it makes, by a call changing the object it is entered on, and
+// by anything else taking it as the storage itself; read otherwise. A step into
+// a part of it -- a field, an element, bits -- is taken as what consumes that
+// step takes it, as rustc's builder hands a place's mutability down from the
+// expression consuming it.
+auto AccessBy(
+    const mir::CompilationUnit& unit, const mir::Block& block,
+    const Consumers& consumers, mir::ExprId id) -> MemberAccess {
+  const auto& consumer = consumers.at(id.value);
+  if (!consumer.has_value()) {
+    return MemberAccess::kRead;
+  }
+  const auto [by, use] = *consumer;
+  const mir::Expr& node = block.exprs.Get(by);
+  const auto* field = std::get_if<mir::FieldAccessExpr>(&node.data);
+  const auto* element = std::get_if<mir::IndexExpr>(&node.data);
+  const auto* bits = std::get_if<mir::SliceExpr>(&node.data);
+  if ((field != nullptr && field->receiver == id) ||
+      (element != nullptr && element->receiver == id) ||
+      (bits != nullptr && bits->receiver == id)) {
+    return AccessBy(unit, block, consumers, by);
+  }
+  if (std::holds_alternative<mir::BorrowExpr>(node.data) ||
+      std::holds_alternative<mir::AddressOfExpr>(node.data)) {
+    return AccessThrough(unit, node.type);
+  }
+  if (const auto* call = std::get_if<mir::CallExpr>(&node.data);
+      call != nullptr && mir::CalleeReceiver(call->callee) == id) {
+    const std::optional<support::BuiltinFn> entry = mir::DirectBuiltinFn(*call);
+    return entry.has_value() &&
+                   (support::RuntimeEntryOf(*entry).mutates_receiver ||
+                    mir::AnswersMutableReferenceIntoReceiver(*call))
+               ? MemberAccess::kWrite
+               : MemberAccess::kRead;
+  }
+  switch (use) {
+    case mir::OperandUse::kStorage:
+      return MemberAccess::kWrite;
+    case mir::OperandUse::kValue:
+    case mir::OperandUse::kRead:
+    case mir::OperandUse::kObject:
+    case mir::OperandUse::kPointer:
+      return MemberAccess::kRead;
+  }
+  throw InternalError("mir_transform: an operand is taken in no known way");
+}
+
 // The rewrite of one body. It holds what it learns of the body once, and has a
 // step for each kind of operand and statement, each handed the block it
 // builds.
@@ -312,10 +522,9 @@ class BodyTemporaries {
         completes_(unit.types.Get(code.result_type).Is<mir::CoroutineType>()),
         locals_(code.locals),
         rules_{
-            .expr =
-                [this](BlockRebuild& rebuild, mir::ExprId id) {
-                  return Node(rebuild, rebuild.From().exprs.Get(id));
-                },
+            .expr = [this](
+                        BlockRebuild& rebuild,
+                        mir::ExprId id) { return Node(rebuild, id); },
             .stmt =
                 [this](BlockRebuild& rebuild, const mir::Stmt& stmt) {
                   return Statement(rebuild, stmt);
@@ -375,8 +584,8 @@ class BodyTemporaries {
 
   // Whether `operand`, a node of `block` a borrow refers to, is part of a value
   // made here rather than of storage that is already there.
-  [[nodiscard]] auto PartOfAValueMadeHere(
-      const mir::Block& block, mir::ExprId operand) const -> bool {
+  [[nodiscard]] static auto PartOfAValueMadeHere(
+      const mir::Block& block, mir::ExprId operand) -> bool {
     return !mir::WholeLiesInStorage(block, operand);
   }
 
@@ -415,7 +624,8 @@ class BodyTemporaries {
   }
 
   // Whether evaluating the node `id` of `block` takes a step through any of
-  // its operands.
+  // its operands, which a node checking the tag of the union it reaches a
+  // member of does once they have run.
   [[nodiscard]] auto OperandsTakeAStep(const mir::Block& block, mir::ExprId id)
       -> bool {
     const std::pair<const mir::Block*, mir::ExprId> key{&block, id};
@@ -426,7 +636,8 @@ class BodyTemporaries {
     const mir::Expr& node = block.exprs.Get(id);
     const std::vector<std::pair<mir::ExprId, TakenAs>> operands =
         OperandsOf(*unit_, node);
-    bool takes = NeedsATemporary(*unit_, block, node, given_);
+    bool takes = CheckedHere(block, node).has_value() ||
+                 NeedsATemporary(*unit_, block, node, given_);
     for (const auto& [operand, taken] : operands) {
       takes = takes || TakesAStep(block, taken, operand);
     }
@@ -632,9 +843,8 @@ class BodyTemporaries {
   // temporary lasts to the end of its full-expression.
   auto KeptInTemporary(BlockRebuild& rebuild, mir::ExprId read) -> mir::ExprId {
     const mir::TypeId type = rebuild.From().exprs.Get(read).type;
-    const mir::Expr& node = rebuild.From().exprs.Get(read);
     std::optional<mir::Expr> made =
-        Node(rebuild, node, {}, InPlaceOperand::kMaterialized);
+        Node(rebuild, read, {}, InPlaceOperand::kMaterialized);
     const mir::ExprId kept = Temporary(
         rebuild, type,
         made.has_value() ? rebuild.Add(*std::move(made)) : rebuild.Expr(read));
@@ -662,7 +872,7 @@ class BodyTemporaries {
       const mir::OperandEffects& after) -> mir::ExprId {
     const mir::Expr& node = rebuild.From().exprs.Get(operand);
     if (!CanBeTakenWhole(*unit_, rebuild.From(), operand, taken)) {
-      std::optional<mir::Expr> formed = Node(rebuild, node, after);
+      std::optional<mir::Expr> formed = Node(rebuild, operand, after);
       return formed.has_value() ? rebuild.Add(*std::move(formed))
                                 : rebuild.Expr(operand);
     }
@@ -713,18 +923,19 @@ class BodyTemporaries {
 
   // `call`, the call a suspension waits on, carried over. A suspension stands
   // at the top of its statement and none falls among a block expression's
-  // steps, so where an argument has to be taken before a later one runs, the
-  // statement is put in an evaluation of its own and the call's operands are
-  // taken as any node's are; otherwise each argument is an evaluation of its
-  // own, which ends before the call is made. What a suspension waits on that is
-  // no call evaluates nothing to take a step for.
+  // steps, so where an argument has to be taken before a later one runs, or
+  // what the call binds where it lies takes a step, the statement is put in an
+  // evaluation of its own and the call's operands are taken as any node's are;
+  // otherwise each argument is an evaluation of its own, which ends before the
+  // call is made. What a suspension waits on that is no call evaluates nothing
+  // to take a step for.
   auto SuspendedOn(BlockRebuild& rebuild, mir::ExprId call) -> mir::ExprId {
     const mir::Expr& expr = rebuild.From().exprs.Get(call);
     if (!std::holds_alternative<mir::CallExpr>(expr.data)) {
       return rebuild.Expr(call);
     }
     if (IsEvaluating(rebuild)) {
-      return rebuild.Add(*Node(rebuild, expr));
+      return rebuild.Add(*Node(rebuild, call));
     }
     return rebuild.Add(WithOperands(
         rebuild, expr, [&](std::size_t, mir::ExprId operand, TakenAs taken) {
@@ -752,15 +963,21 @@ class BodyTemporaries {
   // chooses is made where the conditional's value is, as clang evaluates each
   // arm of an aggregate conditional into its destination, and only once it is
   // chosen. `after` is what runs after the node, where the node is what is
-  // left of an operand that is not taken whole.
+  // left of an operand that is not taken whole. A node reaching a member of a
+  // tagged union checks the tag first.
   auto Node(
-      BlockRebuild& rebuild, const mir::Expr& expr,
+      BlockRebuild& rebuild, mir::ExprId id,
       const mir::OperandEffects& after = {},
       InPlaceOperand in_place = InPlaceOperand::kFormedWhereUsed)
       -> std::optional<mir::Expr> {
+    const mir::Expr& expr = rebuild.From().exprs.Get(id);
     if (std::holds_alternative<mir::BlockExpr>(expr.data) ||
         std::holds_alternative<mir::ConditionalExpr>(expr.data)) {
       return std::nullopt;
+    }
+    if (const std::optional<CheckedMember> checked =
+            CheckedHere(rebuild.From(), expr)) {
+      return Checked(rebuild, id, *checked);
     }
     // One past the last operand taking a step: every operand before it is
     // taken before that step. An operand a target could run in the other
@@ -815,6 +1032,185 @@ class BodyTemporaries {
         });
   }
 
+  // The member of a tagged union `node`, a node of `block`, reaches, where this
+  // rewrite states the check its access owes.
+  [[nodiscard]] auto CheckedHere(const mir::Block& block, const mir::Expr& node)
+      const -> std::optional<CheckedMember> {
+    if (!std::holds_alternative<ForEvaluationOrder>(given_)) {
+      return std::nullopt;
+    }
+    return CheckedMemberOf(*unit_, block, node);
+  }
+
+  // How the access of the node `id` of `block` takes the member `checked`: a
+  // write in progress writes it, and any other access is taken as what
+  // consumes it takes it.
+  auto AccessOf(
+      const mir::Block& block, mir::ExprId id, const CheckedMember& checked)
+      -> MemberAccess {
+    switch (checked.reached) {
+      case UnionReached::kThroughADesignation:
+        return MemberAccess::kWrite;
+      case UnionReached::kAsTheOperand:
+        break;
+    }
+    auto known = consumers_.find(&block);
+    if (known == consumers_.end()) {
+      known = consumers_.emplace(&block, ConsumersOf(*unit_, block)).first;
+    }
+    return AccessBy(*unit_, block, known->second, id);
+  }
+
+  // `old`, a node of the block `rebuild` builds from, carried over as a value
+  // read that evaluates nothing where it stands: as it is where it evaluates
+  // nothing already, and otherwise held in a temporary and read from there.
+  auto RestatedValue(BlockRebuild& rebuild, mir::ExprId old) -> mir::ExprId {
+    if (mir::EvaluatesNothing(*unit_, rebuild.From(), old)) {
+      return rebuild.Expr(old);
+    }
+    const mir::TypeId type = rebuild.From().exprs.Get(old).type;
+    return rebuild.Add(
+        mir::MakeCopyExpr(Temporary(rebuild, type, rebuild.Expr(old)), type));
+  }
+
+  // `old`, a node of the block `rebuild` builds from that a checked access
+  // reaches a member on, carried over so that the check and the access can
+  // both name it while it evaluates once: as it is where it evaluates nothing,
+  // a value made here held in a temporary, and a place with each value it
+  // computes along the way -- an index, where bits start, the pointer it
+  // opens -- held first, in the order the place evaluates them, as rustc's
+  // builder holds an index in a temporary before the bounds check that guards
+  // the place. A member reached along the way is checked in its turn, so the
+  // outermost is checked first.
+  auto Restated(BlockRebuild& rebuild, mir::ExprId old) -> mir::ExprId {
+    const mir::Block& from = rebuild.From();
+    const mir::Expr& node = from.exprs.Get(old);
+    if (mir::EvaluatesNothing(*unit_, from, old)) {
+      return rebuild.Expr(old);
+    }
+    if (!mir::IsPlace(node.data)) {
+      return Temporary(rebuild, node.type, rebuild.Expr(old));
+    }
+    if (CheckedHere(from, node).has_value()) {
+      return rebuild.Expr(old);
+    }
+    const std::map<mir::ExprId, mir::ExprId> carried =
+        RestatedOperands(rebuild, node);
+    return rebuild.Add(
+        mir::Expr{
+            .data = rebuild.WithOperandsTaken(
+                node.data,
+                [&](mir::ExprId operand) { return carried.at(operand); }),
+            .type = node.type});
+  }
+
+  // Each operand of `node`, a node of the block `rebuild` builds from, carried
+  // over in the order `node` evaluates them so that each evaluates once where
+  // it is carried: what `node` takes where it lies -- storage, the object a
+  // call is entered on, a pointer a dereference takes as storage -- as a place
+  // is, and anything else as a value read.
+  auto RestatedOperands(BlockRebuild& rebuild, const mir::Expr& node)
+      -> std::map<mir::ExprId, mir::ExprId> {
+    std::map<mir::ExprId, mir::ExprId> carried;
+    mir::ForEachOperandAsTaken(
+        unit_->types, node, [&](mir::ExprId operand, mir::OperandUse use) {
+          if (carried.contains(operand)) {
+            return;
+          }
+          const bool where_it_lies = [&] {
+            switch (use) {
+              case mir::OperandUse::kStorage:
+              case mir::OperandUse::kObject:
+                return true;
+              case mir::OperandUse::kPointer:
+                return mir::DereferenceTakesStorage(
+                    unit_->types.Get(rebuild.From().exprs.Get(operand).type));
+              case mir::OperandUse::kValue:
+              case mir::OperandUse::kRead:
+                return false;
+            }
+            throw InternalError(
+                "mir_transform: an operand is taken in no known way");
+          }();
+          carried.emplace(
+              operand, where_it_lies ? Restated(rebuild, operand)
+                                     : RestatedValue(rebuild, operand));
+        });
+    return carried;
+  }
+
+  // The node `id` of the block `rebuild` builds from, which reaches the
+  // member `checked` of a tagged union, carried over behind the check its
+  // access owes: each operand of the node is carried in the order the node
+  // evaluates them, so that it evaluates once and before the check, a step
+  // then raises the mismatch unless the tag the union holds names the member
+  // (LRM 11.9), and the node reaches the member on what was carried. The step
+  // comes after every operand the node's own consumers evaluated first, since
+  // each is taken ahead of a step that follows it.
+  auto Checked(
+      BlockRebuild& rebuild, mir::ExprId id, const CheckedMember& checked)
+      -> mir::Expr {
+    if (!IsEvaluating(rebuild)) {
+      throw InternalError(
+          "mir_transform: a member of a tagged union is reached outside an "
+          "evaluation, which has no step to check its tag in");
+    }
+    const mir::Block& from = rebuild.From();
+    const mir::Expr& node = from.exprs.Get(id);
+    const std::map<mir::ExprId, mir::ExprId> carried =
+        RestatedOperands(rebuild, node);
+    const mir::ExprId on = carried.at(checked.union_operand);
+    const mir::ExprId tagged = [&] {
+      switch (checked.reached) {
+        case UnionReached::kAsTheOperand:
+          return on;
+        case UnionReached::kThroughADesignation:
+          return rebuild.Add(
+              mir::MakeDerefExpr(
+                  on,
+                  unit_->types.Get(from.exprs.Get(checked.union_operand).type)
+                      .ValueType()));
+      }
+      throw InternalError("mir_transform: a union is reached in no known way");
+    }();
+    // A tag in bits is compared as a case item is, so a tag with an unknown
+    // bit names no member and the access raises the mismatch.
+    const mir::ExprId holds = mir::BuildTagNamesMember(
+        *unit_, rebuild.Builder(), tagged, checked.tag,
+        support::BuiltinFn::kCaseEqual);
+    mir::Expr assertion = mir::MakeAssertExpr(
+        holds,
+        rebuild.Add(
+            mir::MakeStringLiteral(
+                unit_->builtins.machine_c_string,
+                MismatchMessage(AccessOf(from, id, checked)))),
+        unit_->builtins.void_type);
+    const ForEvaluationOrder& ordering = std::get<ForEvaluationOrder>(given_);
+    auto& check = std::get<mir::CallExpr>(assertion.data);
+    const mir::ExprId location = BuildCallLocation(
+        *unit_, *ordering.sources, *ordering.at, *code_, check, node.span,
+        rebuild);
+    check.arguments.push_back(location);
+    evaluations_.back().steps.push_back(rebuild.Add(
+        mir::StmtData{
+            mir::ExprStmt{.expr = rebuild.Add(std::move(assertion))}}));
+    // What is left once the check stands is the plain step into the member.
+    mir::ExprData left = rebuild.WithOperandsTaken(
+        node.data, [&](mir::ExprId operand) { return carried.at(operand); });
+    if (auto* field = std::get_if<mir::FieldAccessExpr>(&left)) {
+      field->field = mir::ComponentFieldTarget{
+          .position =
+              std::get<mir::TagCheckedMemberTarget>(field->field).position};
+    } else if (auto* bits = std::get_if<mir::SliceExpr>(&left)) {
+      bits->required_tag = std::nullopt;
+    } else if (auto* designation = std::get_if<mir::CallExpr>(&left)) {
+      auto& direct = std::get<mir::Direct>(designation->callee);
+      direct.part =
+          std::get<mir::TagCheckedMemberTarget>(*direct.part).position;
+    }
+    return mir::Expr{.data = std::move(left), .type = node.type};
+  }
+
   // `old`, a node of the block `rebuild` builds from whose value its statement
   // discards, carried over: a value the frame keeps apart is made in a box the
   // statement discards with it, and so is one whose evaluation takes steps to
@@ -835,19 +1231,48 @@ class BodyTemporaries {
         mir::MakeNewExpr(evaluated, mir::BoxOf(unit_->types, type)));
   }
 
-  // A statement a suspension stands at the top of, whose call takes an
-  // operand into a temporary before a later one runs, in an evaluation of its
-  // own: the temporaries are declared by its steps and the statement runs
-  // after them. An execution's return, whose answer is read into its
-  // completion. Every other statement's expressions begin evaluations the
-  // rebuild asks for.
+  // Whether the statement making the call `call` of `block`, which a
+  // suspension waits on, needs an evaluation of its own, because the call
+  // takes a step no evaluation of an argument's own can hold: it takes an
+  // operand into a temporary before a later one runs, or what it binds where
+  // it lies -- the object it is entered on, a reference it hands -- takes a
+  // step, as a check of a tagged union's tag does.
+  [[nodiscard]] auto NeedsAnEvaluationOfItsOwn(
+      const mir::Block& block, mir::ExprId call) -> bool {
+    const mir::Expr& node = block.exprs.Get(call);
+    if (NeedsATemporary(*unit_, block, node, given_)) {
+      return true;
+    }
+    return std::ranges::any_of(
+        OperandsOf(*unit_, node),
+        [&](const std::pair<mir::ExprId, TakenAs>& at) {
+          const auto& [operand, taken] = at;
+          switch (taken) {
+            case TakenAs::kValue:
+            case TakenAs::kHandedOver:
+            case TakenAs::kSuspendedOn:
+            case TakenAs::kApart:
+              return false;
+            case TakenAs::kInPlace:
+            case TakenAs::kReferredTo:
+            case TakenAs::kAsItIs:
+              return TakesAStep(block, taken, operand);
+          }
+          throw InternalError(
+              "mir_transform: an operand is taken in no known way");
+        });
+  }
+
+  // A statement a suspension stands at the top of, whose call takes a step no
+  // evaluation of an argument's own holds, in an evaluation of its own: the
+  // temporaries are declared by its steps and the statement runs after them.
+  // An execution's return, whose answer is read into its completion. Every
+  // other statement's expressions begin evaluations the rebuild asks for.
   auto Statement(BlockRebuild& rebuild, const mir::Stmt& stmt)
       -> std::optional<mir::StmtData> {
     if (const std::optional<mir::ExprId> call =
             CallWaitedOnAtTop(rebuild.From(), stmt);
-        call.has_value() &&
-        NeedsATemporary(
-            *unit_, rebuild.From(), rebuild.From().exprs.Get(*call), given_)) {
+        call.has_value() && NeedsAnEvaluationOfItsOwn(rebuild.From(), *call)) {
       // A declaration names its local for the rest of its block, so a block
       // around it would end the name with it: its steps run just before it,
       // in its own block, and its temporaries last as long as that block.
@@ -887,6 +1312,9 @@ class BodyTemporaries {
   // Whether a node's operands take a step, asked once per node of a block.
   std::map<std::pair<const mir::Block*, mir::ExprId>, bool>
       operands_take_a_step_;
+  // What consumes each node of a block, found once per block a checked
+  // access asks it of.
+  std::map<const mir::Block*, Consumers> consumers_;
 };
 
 }  // namespace
@@ -901,10 +1329,13 @@ auto OrderEvaluationOnBody(
     return std::nullopt;
   }
   mir::EvaluationOrder order(unit.types, *code.body);
-  if (!HasOrderToMakeExplicit(unit, *code.body, order)) {
+  const ForEvaluationOrder ordering{
+      .order = &order, .sources = context.sources, .at = context.at};
+  if (!HasOrderToMakeExplicit(unit, *code.body, ordering) &&
+      !ReachesACheckedMember(unit, *code.body)) {
     return std::nullopt;
   }
-  BodyTemporaries temporaries(unit, code, ForEvaluationOrder{.order = &order});
+  BodyTemporaries temporaries(unit, code, ordering);
   return temporaries.Rewritten();
 }
 

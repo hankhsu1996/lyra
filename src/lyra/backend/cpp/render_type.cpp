@@ -557,7 +557,7 @@ void WriteNull(
 }
 
 void WriteOne(TargetText& out, const CppTaggedUnionMemberTag& tag) {
-  Write(out, "std::in_place_index<", tag.member.value, ">");
+  Write(out, "lyra::value::kMemberIndex<", tag.member.value, ">");
 }
 
 void WriteOne(TargetText& out, const CppConstructorName& constructor) {

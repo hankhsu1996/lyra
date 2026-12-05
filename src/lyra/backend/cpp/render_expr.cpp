@@ -255,6 +255,12 @@ void RenderFieldAccessExpr(
             Write(
                 out, "template ", CppTupleComponentAccessor(), "<",
                 t.position.value, ">()");
+          },
+          [](const mir::TagCheckedMemberTarget&) {
+            throw InternalError(
+                "render: a member of a tagged union still owes its check of "
+                "the tag, which a legalized unit has stated -- please report "
+                "this as a bug");
           }},
       m.field);
 }
@@ -266,6 +272,11 @@ void RenderFieldAccessExpr(
 void WriteSlice(
     const ScopeView& view, TargetText& out, const mir::SliceExpr& slice,
     const auto& taken) {
+  if (slice.required_tag.has_value()) {
+    throw InternalError(
+        "render: a member of a tagged union still owes its check of the tag, "
+        "which a legalized unit has stated -- please report this as a bug");
+  }
   Write(out, taken, "(");
   const mir::Expr& receiver = view.Expr(slice.receiver);
   if (const auto* outer = std::get_if<mir::SliceExpr>(&receiver.data)) {

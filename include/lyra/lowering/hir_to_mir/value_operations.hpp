@@ -116,6 +116,11 @@ struct RecordMethodBody {
     hir::CaseKeyword keyword, mir::ExprId value, mir::ExprId label)
     -> mir::ExprId;
 
+// The library's equality comparing two integral values as a case statement of
+// `keyword` compares an item with its expression (LRM 12.5, 12.5.1).
+[[nodiscard]] auto IntegralCaseEquality(hir::CaseKeyword keyword)
+    -> support::BuiltinFn;
+
 // LRM 20.9 `$isunknown`, a known bit.
 [[nodiscard]] auto BuildUnknownTest(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId value)

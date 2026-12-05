@@ -264,8 +264,8 @@ class ProcessLowerer {
   auto LowerAccessPath(const hir::Expr& expr, WalkFrame frame)
       -> diag::Result<AccessPath>;
 
-  // The same part as the target of a write, with the checks the write owes
-  // before it lands appended where the statement is reached.
+  // The same part as the target of a write, with whatever the write names more
+  // than once evaluated where the statement is reached.
   auto LowerLhsExpr(const hir::Expr& expr, WalkFrame frame)
       -> diag::Result<AccessPath>;
 

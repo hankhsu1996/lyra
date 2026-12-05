@@ -22,7 +22,6 @@
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/integral_constant.hpp"
 #include "lyra/mir/local.hpp"
-#include "lyra/mir/operand_use.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
@@ -363,8 +362,10 @@ class LoopReading {
       return false;
     }
     const Node bit = assign.At(write->target);
+    // A bit that is a tagged union's member is there only while the tag names
+    // it, which its own access checks, so the move is no plain run of bits.
     const auto* written = std::get_if<mir::SliceExpr>(&bit.Get().data);
-    if (written == nullptr) {
+    if (written == nullptr || written->required_tag.has_value()) {
       return false;
     }
     found_.bit_type = bit.Get().type;
@@ -390,7 +391,8 @@ class LoopReading {
     }
     read_bit_ = value.At(copy->place);
     const auto* read = std::get_if<mir::SliceExpr>(&read_bit_.Get().data);
-    if (read == nullptr || read_bit_.Get().type != found_.bit_type) {
+    if (read == nullptr || read->required_tag.has_value() ||
+        read_bit_.Get().type != found_.bit_type) {
       return false;
     }
     found_.source = read->receiver;

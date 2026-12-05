@@ -365,8 +365,8 @@ auto Renderer::UnpackedMember(
   const mir::ExprId subject = frame.Builder().LocalPlace(value, mir_type);
   const mir::ExprId member = block.Add(StepRead(
       Unit(), block,
-      MemberStep(
-          Owner(), block, aggregate, index, Owner().TranslateType(field.type)),
+      TestedMemberStep(
+          Owner(), aggregate, index, Owner().TranslateType(field.type)),
       subject));
   return Named(frame, field.name, Render(frame, member, field.type));
 }

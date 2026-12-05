@@ -206,6 +206,17 @@ auto KindOfPlace(const CompilationUnit& unit, const Block& block, ExprId place)
   return PlaceKind::kOrdinary;
 }
 
+auto HasAnAddressOfItsOwn(
+    const CompilationUnit& unit, const Block& block, ExprId place) -> bool {
+  switch (KindOfPlace(unit, block, place)) {
+    case PlaceKind::kOrdinary:
+      return true;
+    case PlaceKind::kNoAddress:
+      return false;
+  }
+  throw InternalError("mir: a place of no known kind");
+}
+
 auto Borrow(const CompilationUnit& unit, Builder block, ExprId operand)
     -> ExprId {
   ExprId object = operand;

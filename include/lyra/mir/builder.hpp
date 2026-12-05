@@ -71,10 +71,12 @@ class Builder {
   // lvalue names and converts to an rvalue only after the member access -- and
   // of the value itself, held for the full-expression, where a computation
   // makes it.
-  [[nodiscard]] auto SliceOf(ExprId receiver, ExprId start, TypeId part) const
-      -> Expr {
+  [[nodiscard]] auto SliceOf(
+      ExprId receiver, ExprId start, TypeId part,
+      std::optional<TagInBits> required_tag = std::nullopt) const -> Expr {
     const auto* read = std::get_if<CopyExpr>(&Get(receiver).data);
-    return MakeSliceExpr(read != nullptr ? read->place : receiver, start, part);
+    return MakeSliceExpr(
+        read != nullptr ? read->place : receiver, start, part, required_tag);
   }
   auto Slice(ExprId receiver, ExprId start, TypeId part) -> ExprId {
     return Add(SliceOf(receiver, start, part));

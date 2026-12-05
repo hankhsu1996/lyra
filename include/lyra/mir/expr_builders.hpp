@@ -241,4 +241,15 @@ template <typename Into>
 [[nodiscard]] auto BuildBit1Literal(
     const CompilationUnit& unit, Builder block, bool value) -> ExprId;
 
+// Whether the tagged union `tagged`, a place or its value, holds the member
+// `required` names (LRM 7.3.2), as a machine boolean added to `block`. A
+// discriminant is set only by building a tagged value, so it carries no x or z
+// and is compared as an integer is; bits are compared with the member's
+// position by `compare`, one of the equalities a case statement compares an
+// item by (LRM 12.5), so that under `case` a tag with an unknown bit names no
+// member.
+[[nodiscard]] auto BuildTagNamesMember(
+    const CompilationUnit& unit, Builder block, ExprId tagged,
+    const TagRequirement& required, support::BuiltinFn compare) -> ExprId;
+
 }  // namespace lyra::mir

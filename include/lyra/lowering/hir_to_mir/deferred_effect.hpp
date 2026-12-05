@@ -15,7 +15,6 @@
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/expr.hpp"
-#include "lyra/mir/stmt.hpp"
 #include "lyra/support/callable_bounds.hpp"
 
 namespace lyra::lowering::hir_to_mir {

@@ -567,4 +567,44 @@ auto BuildBit1Literal(const CompilationUnit& unit, Builder block, bool value)
           .value_words = {value ? 1ULL : 0ULL}, .state_words = {}});
 }
 
+auto BuildTagNamesMember(
+    const CompilationUnit& unit, Builder block, ExprId tagged,
+    const TagRequirement& required, support::BuiltinFn compare) -> ExprId {
+  return std::visit(
+      Overloaded{
+          [&](const TagInDiscriminant& discriminant) {
+            return BuildMachineIntComparison(
+                unit, block, BinaryOp::kEquality,
+                block.Add(
+                    MakeDiscriminantExpr(tagged, unit.builtins.machine_int64)),
+                BuildMachineIntLiteral(
+                    unit, block,
+                    static_cast<std::int64_t>(discriminant.member.value)));
+          },
+          [&](const TagInBits& bits) {
+            const IntegralType& whole =
+                unit.types.Get(block.Get(tagged).type).Integral();
+            const TypeId tag_type =
+                PackedVectorOf(unit.types, bits.tag_bits, whole.state_kind);
+            const ExprId tag_start = BuildIntegralLiteral(
+                unit, block, PositionType(unit.types),
+                IntegralConstant{
+                    .value_words = {whole.bit_width - bits.tag_bits},
+                    .state_words = {}});
+            const ExprId tag = block.Add(block.AsValue(
+                unit.types, block.SliceOf(tagged, tag_start, tag_type)));
+            const ExprId named = BuildIntegralLiteral(
+                unit, block, tag_type,
+                IntegralConstant{
+                    .value_words = {bits.member.value}, .state_words = {}});
+            const ExprId same = block.Add(MakeBuiltinCall(
+                unit, block.Body(), compare, tag, {named}, unit.builtins.bit1));
+            return block.Add(
+                Expr{
+                    .data = CastExpr{.operand = same},
+                    .type = unit.builtins.machine_bool});
+          }},
+      required);
+}
+
 }  // namespace lyra::mir

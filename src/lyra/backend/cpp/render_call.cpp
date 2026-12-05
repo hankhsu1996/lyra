@@ -99,6 +99,12 @@ void WriteOne(TargetText& out, const OperationName& name) {
                       },
                       [&](const mir::ClassFieldTarget& property) {
                         WriteMemberPointer(out, *name.unit, property);
+                      },
+                      [](const mir::TagCheckedMemberTarget&) {
+                        throw InternalError(
+                            "render: a member of a tagged union still owes its "
+                            "check of the tag, which a legalized unit has "
+                            "stated -- please report this as a bug");
                       }},
                   part);
             }},
