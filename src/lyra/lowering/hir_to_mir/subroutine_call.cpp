@@ -1264,18 +1264,13 @@ template <ExprLowerer Lowerer>
 auto LowerCallInItsOwnScope(
     Lowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call,
     const SubroutineCallee& plan) -> diag::Result<mir::Expr> {
-  mir::CompilationUnit& unit = lowerer.Owner().Unit();
-
-  // A task's completion is awaited inside the body, so the body completes as a
-  // coroutine and the expression is that coroutine: the enabler awaits it, the
-  // same protocol a bare task enable states (LRM 13.3, 13.5). The body is a
-  // callable value because its caller drives it, which is what separates it
-  // from the sequencing below.
+  // A task is enabled only by a statement (LRM 13.3), which awaits it and
+  // writes back in the statement's own steps, so none reaches an expression
+  // with steps to take.
   if (plan.kind == hir::SubroutineKind::kTask) {
-    ClosureBuilder closure(unit, frame, support::ClosureKind::kFnOnce);
-    auto bound = EmitCallSteps(lowerer, closure.Frame(), call, plan);
-    if (!bound) return std::unexpected(std::move(bound.error()));
-    return closure.BuildCallOnce();
+    throw InternalError(
+        "LowerCallInItsOwnScope: a task enable with steps of its own is a "
+        "statement, never an operand -- please report this as a bug");
   }
 
   // A function's completion is bound and written back here and now, so the
@@ -1365,11 +1360,12 @@ auto LowerSubroutineCallStmtForm(
   if (!planned.has_value()) return std::nullopt;
   const SubroutineCallee& callee = *planned;
 
-  // Only a function that takes steps of its own and settles no value. A task
-  // hands its caller a coroutine to await, and a valued function hands it the
-  // component it read, so both are expressions the caller consumes.
+  // Only a call that takes steps of its own and settles no value: a task, whose
+  // completion is awaited here and written back after it, as a C++ body writes
+  // `auto r = co_await t(); n = r.next;`, or a void function. A valued function
+  // hands its caller the component it read, so it is an expression the caller
+  // consumes.
   const bool steps_only = TakesSteps(lowerer.HirExprs(), call, callee) &&
-                          callee.kind != hir::SubroutineKind::kTask &&
                           !callee.result_type.has_value();
   if (!steps_only) return std::nullopt;
 

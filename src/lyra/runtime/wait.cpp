@@ -5,6 +5,7 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/time.hpp"
+#include "lyra/runtime/cancellation.hpp"
 #include "lyra/runtime/coroutine.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/observable.hpp"
@@ -41,22 +42,22 @@ void EnrolOnPlace(
   watched.observable->Enrol(watched.part.path, membership);
 }
 
-Awaiter::Awaiter(OnResuming on_resuming, std::size_t places)
-    : memberships_(places), on_resuming_(on_resuming) {
-}
-
 Awaiter::~Awaiter() = default;
 
-void Awaiter::EnrolOnLeaf(const Trigger& trigger) {
+WatchingAwaiter::WatchingAwaiter(OnResuming on_resuming, std::size_t places)
+    : Awaiter(on_resuming), memberships_(places) {
+}
+
+void WatchingAwaiter::EnrolOnLeaf(const Trigger& trigger) {
   EnrolOnLeafAs(this, WritesTold::kEach, trigger);
 }
 
-void Awaiter::EnrolOnLeafAs(
+void WatchingAwaiter::EnrolOnLeafAs(
     Observer observer, WritesTold told, const Trigger& trigger) {
   EnrolOnPlace(NextMembership(), observer, told, trigger);
 }
 
-void Awaiter::ArmObservations() {
+void WatchingAwaiter::ArmObservations() {
   for (std::size_t i = 0; i < enrolled_; ++i) {
     const Observation& observation = memberships_[i].observation;
     if (!observation.DecidesNothing()) {
@@ -65,13 +66,13 @@ void Awaiter::ArmObservations() {
   }
 }
 
-void Awaiter::EnrolOn(IntrusiveList<WaitMembership>& target) {
+void WatchingAwaiter::EnrolOn(IntrusiveList<WaitMembership>& target) {
   WaitMembership& membership = NextMembership();
   membership.observer = this;
   target.PushBack(membership);
 }
 
-auto Awaiter::NextMembership() -> WaitMembership& {
+auto WatchingAwaiter::NextMembership() -> WaitMembership& {
   if (enrolled_ == memberships_.size()) {
     throw InternalError(
         "Awaiter: an awaiter enrolled on more places than it was built to "
@@ -104,12 +105,16 @@ void Stopping::At(SimTime when) {
     return;
   }
   placed_ = Placement::kInAQueue;
-  effects_->Schedule(when, regions_.active, execution_);
+  effects_->ScheduleLater(when, regions_.active, execution_);
 }
 
 void Stopping::InRegion(support::Region region, SimTime when) {
   placed_ = Placement::kInAQueue;
   effects_->Schedule(when, region, execution_);
+}
+
+void Stopping::UnderAForeignCall() noexcept {
+  placed_ = Placement::kUnderAForeignCall;
 }
 
 void StateAwaiter::Stop(Stopping& stopping) {
@@ -131,21 +136,30 @@ void Wait::End() noexcept {
   }
 }
 
-auto ParkAt(RuntimeEffects& services, Wait* wait) -> bool {
-  Runner* const running = services.RunningExecution();
-  Activation* const leaf = running != nullptr ? running->Leaf() : nullptr;
-  if (leaf == nullptr) [[unlikely]] {
-    throw InternalError(
-        "ParkAt: a stop was made where nothing that can stop is running -- "
-        "please report this as a bug");
+auto Wait::Park(Activation& stopping) -> bool {
+  return ParkAt(current_runtime(), stopping, *this);
+}
+
+void Wait::await_resume() {
+  TakeDepartureIfDue(current_runtime());
+}
+
+auto ParkAt(RuntimeEffects& services, Activation& stopping, Wait& wait)
+    -> bool {
+  Awaiter& awaiter = wait.Awaited();
+  Stopping placing(services, stopping, stopping.Context().regions);
+  awaiter.Stop(placing);
+  switch (placing.Placed()) {
+    case Stopping::Placement::kCarriesOn:
+      return false;
+    case Stopping::Placement::kInAQueue:
+    case Stopping::Placement::kUntilAnOccurrence:
+      stopping.ParkOn(awaiter);
+      return true;
+    case Stopping::Placement::kUnderAForeignCall:
+      return true;
   }
-  Awaiter& awaiter = wait->Awaited();
-  Stopping stopping(services, *leaf, leaf->Context().regions);
-  awaiter.Stop(stopping);
-  if (stopping.Stopped()) {
-    leaf->ParkOn(awaiter);
-  }
-  return stopping.Stopped();
+  return true;
 }
 
 void ConsumeWait(Activation* activation) {

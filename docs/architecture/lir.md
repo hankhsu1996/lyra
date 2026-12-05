@@ -106,6 +106,15 @@ below LIR, at LIR-to-LLVM.
   back if the initialization departs, and only then owned. An object is created whole and owned from
   creation on, before its constructor runs, so a construction that departs ends its owner as any
   owned value is ended.
+- How a value built from parts takes each -- a product's components, a closure's captures, a tagged
+  union's member: by copy or by move, stated on the part, as rustc's aggregate takes `Operand::Copy`
+  or `Operand::Move`. A part the body owns moves in and its end goes with it, while the bytes it was
+  made in stay owed to the scope that made them, as rustc keeps a moved-from local's `StorageDead`;
+  one the body was lent is copied. Either is made where the part lies and never passes through a
+  value of its own, since a part may be larger than any frame. A sequence of machine values
+  collected for a span is read by the entry it is handed to, which takes each element as a callee
+  takes an argument: a value lying in storage is lent by its address and the body goes on owning it,
+  and one with no copy -- an execution a fork starts -- is handed over, and the entry takes it.
 - The transient-value vocabulary: a computed value with a pure dataflow origin, not backed by a
   named memory location.
 - Where every computed value goes, stated on the step that computes it as Rust's MIR states an
@@ -253,14 +262,19 @@ identity is the suspect, not the analysis.
    the second owes is in the graph rather than assumed; and an execution's body left by unwinding,
    or an execution completed by a departure, says so with a terminator of its own, as a returning
    one does. A suspension arranges nothing: the runtime calls before it build and register the wait,
-   so a delay, an event control and a level wait differ only in those calls and share one suspend,
-   and the stop acts on the execution the runtime has running, so no activation token appears in
-   LIR. A coroutine body's entry is such a suspension, before its first statement, so whoever drives
-   the body runs every stretch of it, the first included, and ending it there ends what it was
-   handed and nothing else -- the initial suspend a C++ coroutine's promise states, here stated in
-   the graph rather than left to each backend. _Machine-execution consequence: the scheduler's
-   boundary is visible to the optimizer as edges, not as a side convention only the lowering knows,
-   and a backend reads which bodies are coroutines from their result type alone._
+   so a delay, an event control and a level wait differ only in those calls and share one suspend.
+   The stop, and the await of an execution, are handed the body's own promise, as a C++ awaiter is
+   handed the coroutine suspending at it, so each acts on the frame that reached it and no other
+   activation token appears in LIR. The call of a coroutine body answers its execution, an owned
+   value whose end destroys the frame, as a C++ coroutine's return object is; the body states the
+   value it completes with in its return place, as any body does, and an await keeps the execution
+   until it has taken that value, so the value has one home and no call is handed a place for it. A
+   coroutine body's entry is such a suspension, before its first statement, so whoever drives the
+   body runs every stretch of it, the first included, and ending it there ends what it was handed
+   and nothing else -- the initial suspend a C++ coroutine's promise states, here stated in the
+   graph rather than left to each backend. _Machine-execution consequence: the scheduler's boundary
+   is visible to the optimizer as edges, not as a side convention only the lowering knows, and a
+   backend reads which bodies are coroutines from their result type alone._
 7. LIR carries no source-language semantics. Every node is a generic machine-execution operation; no
    SV-specific shape -- an out-of-bounds guard, an index-validity predicate, an NBA region, an event
    control -- survives, because each was lowered to generic control flow or a runtime call at
@@ -604,19 +618,19 @@ wherever it was compiled. A net's positions are words and a count, resolved by t
 that fold an integral value with the count as their width.
 
 **What holds a value for the library is the library's part, then the value laid out by its type.** A
-variable's cell, a net, a class's property, what a suspending call answers into: each is told the
-value's width or its type's record where it is built, keeps it, and is told nothing more by the
-entries acting on it afterwards. It keeps the value's address at a fixed offset whichever way the
-value lies, so generated code reads and writes the value through one pointer, and a value too large
-to lie in its holder is one address of storage the holder owns, taken where the holder is built. A
-holder holds a valid value from the moment it is built, its type's start, so a reference, a binding
-and a force name the value from the holder's construction on, before any initializer writes it
-([`lifetime.md`](lifetime.md), [`object_model.md`](object_model.md)). What the library keeps of a
-value for itself -- the value a variable held when a time slot began, a driver's contribution, a
-history's entries -- is a value of its own, allocated once. Every value laid out by its type is one
-domain of the library's, whatever kind of value the type is, and what the library does with one --
-hold it, compare its bytes, resolve a net of it, keep its history -- it does by the record it is
-told, as Go's runtime moves any value by one function told its type (`typedmemmove`).
+variable's cell, a net, a class's property: each is told the value's width or its type's record
+where it is built, keeps it, and is told nothing more by the entries acting on it afterwards. It
+keeps the value's address at a fixed offset whichever way the value lies, so generated code reads
+and writes the value through one pointer, and a value too large to lie in its holder is one address
+of storage the holder owns, taken where the holder is built. A holder holds a valid value from the
+moment it is built, its type's start, so a reference, a binding and a force name the value from the
+holder's construction on, before any initializer writes it ([`lifetime.md`](lifetime.md),
+[`object_model.md`](object_model.md)). What the library keeps of a value for itself -- the value a
+variable held when a time slot began, a driver's contribution, a history's entries -- is a value of
+its own, allocated once. Every value laid out by its type is one domain of the library's, whatever
+kind of value the type is, and what the library does with one -- hold it, compare its bytes, resolve
+a net of it, keep its history -- it does by the record it is told, as Go's runtime moves any value
+by one function told its type (`typedmemmove`).
 
 In the current implementation a value past 1,024 bytes, and every value past the 16 KiB a frame
 keeps of a body's values together, is held through a box; the widest packed type is the front end's,

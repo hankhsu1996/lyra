@@ -55,26 +55,6 @@ auto Unsupported(base::DiagFormatFor<Args...> format, Args&&... args)
       std::forward<Args>(args)...);
 }
 
-// Which build assembles a composite value follows from the storage its type
-// names, which is what translating the type has just settled: a product's
-// components each keep a type of their own, while an element list is one
-// element type laid down a known number of times. A type reaching here that
-// names neither is a producer that built a composite of something that is not
-// composed from parts.
-auto AssembledFrom(
-    const lir::CompilationUnit& unit, lir::TypeId built,
-    std::vector<lir::Operand> parts) -> lir::Rvalue {
-  if (lir::ProductElements(unit, built).has_value()) {
-    return lir::ProductInstr{.components = std::move(parts)};
-  }
-  if (unit.types.Get(built).Is<lir::MachineArrayType>()) {
-    return lir::ArrayInstr{.elements = std::move(parts)};
-  }
-  throw InternalError(
-      "mir_to_lir: a composite's type names storage that is not assembled "
-      "from parts");
-}
-
 // The position a call names, where the part it names is a component of a
 // product. Only a reference to a property names a property, and that is
 // lowered as a step on its object before any entry is called, so one reaching
@@ -320,7 +300,6 @@ auto FunctionLowerer::EmitInitialSuspend() -> diag::Result<void> {
   }
   Terminate(lir::SuspendTerm{.resume = first, .abandoned = *abandoned});
   SetCurrent(first);
-  stretch_start_ = first;
   return {};
 }
 
@@ -333,15 +312,21 @@ auto FunctionLowerer::Run() -> diag::Result<lir::Function> {
   // is the call protocol carried by the type, so a backend realizes suspension
   // and completion from the type, never from a separate flag.
   fn_.result_type = unit_->TranslateType(code_->result_type);
-  const bool is_coroutine =
-      unit_->Mir().types.Get(code_->result_type).Is<mir::CoroutineType>();
-  const bool answers_nothing =
-      fn_.result_type == unit_->TranslateType(unit_->Mir().builtins.void_type);
-  if (!is_coroutine && !answers_nothing) {
+  // What the body answers: its result, or for a coroutine the value it
+  // completes with, since its call answers the execution and not that value.
+  const auto* coroutine =
+      unit_->Mir().types.Get(code_->result_type).As<mir::CoroutineType>();
+  const bool is_coroutine = coroutine != nullptr;
+  const lir::TypeId nothing =
+      unit_->TranslateType(unit_->Mir().builtins.void_type);
+  const bool answers_nothing = fn_.result_type == nothing;
+  const lir::TypeId answered = unit_->TranslateType(
+      is_coroutine ? coroutine->payload : code_->result_type);
+  if (answered != nothing) {
     fn_.return_place = fn_.values.Add(
         lir::Local{
             .name = "return",
-            .type = fn_.result_type,
+            .type = answered,
             .kind = lir::LocalKind::kPlace});
   }
 
@@ -365,8 +350,7 @@ auto FunctionLowerer::Run() -> diag::Result<lir::Function> {
   // the body. A closure invoke's receiver names the storage its captures live
   // in, and leads the per-invocation parameters in the signature; a body that
   // takes its closure over owns the box as it owns any argument handed over.
-  stretch_start_ = NewOrdinaryBlock();
-  SetCurrent(stretch_start_);
+  SetCurrent(NewOrdinaryBlock());
   std::vector<std::pair<mir::LocalId, lir::ValueId>> taken;
   if (closure_ != nullptr) {
     if (!code_->receiver.has_value()) {
@@ -378,25 +362,6 @@ auto FunctionLowerer::Run() -> diag::Result<lir::Function> {
   }
   for (const mir::LocalId param : code_->params) {
     taken.emplace_back(param, TakeParam(param));
-  }
-
-  // A body whose completion carries a value is handed the storage to complete
-  // into, as its last parameter. The caller owns it, which is what makes it
-  // readable after this body has stopped -- storage of this body's own would be
-  // gone by then.
-  if (const auto* coroutine =
-          unit_->Mir().types.Get(code_->result_type).As<mir::CoroutineType>();
-      coroutine != nullptr &&
-      coroutine->payload != unit_->Mir().builtins.void_type) {
-    const lir::TypeId payload = unit_->TranslateType(coroutine->payload);
-    const lir::ValueId slot = fn_.values.Add(
-        lir::Local{
-            .name = "completion",
-            .type = AddressType(payload),
-            .kind = lir::LocalKind::kParam});
-    fn_.params.push_back(slot);
-    completion_cell_ =
-        CompletionCell{.cell = lir::Use{.value = slot}, .type = payload};
   }
 
   // Everything from here runs as a stretch of the body: the storage its
@@ -823,7 +788,9 @@ auto FunctionLowerer::NeedsEnd(lir::TypeId type) const -> bool {
 
 void FunctionLowerer::EmitCleanup(const EndValue& end) {
   EmitValueEnd(lir::Use{.value = end.value});
-  MarkStorage(lir::StorageInstr::Op::kDead, end.value);
+  if (fn_.values.Get(end.value).HasBytesOfTheBody()) {
+    MarkStorage(lir::StorageInstr::Op::kDead, end.value);
+  }
 }
 
 void FunctionLowerer::EmitCleanup(const EndSlot& end) {
@@ -859,32 +826,50 @@ auto FunctionLowerer::IsConsumedByCopy(const lir::Operand& value) const
          !OwedEndAt(value).has_value();
 }
 
-auto FunctionLowerer::ConsumeByCopyOrMove(lir::Operand value) -> lir::Rvalue {
+auto FunctionLowerer::ConsumeIntoTransient(lir::Operand value) -> lir::Rvalue {
   if (IsConsumedByCopy(value)) {
     return lir::CallInstr{.target = lir::CopyValueTarget{}, .args = {value}};
   }
   return lir::UseInstr{.operand = HandOn(std::move(value))};
 }
 
+auto FunctionLowerer::ConsumeIntoStorage(lir::Operand value)
+    -> lir::AggregateOperand {
+  if (IsConsumedByCopy(value)) {
+    return lir::CopyOperand{.value = std::move(value)};
+  }
+  if (const std::optional<std::size_t> owed = OwedEndAt(value)) {
+    OweOnlyBytesAt(*owed);
+    return lir::MoveOperand{.value = std::move(value)};
+  }
+  return lir::MoveOperand{.value = HandOn(std::move(value))};
+}
+
 void FunctionLowerer::AssignFrom(
     lir::Destination destination, lir::Operand value) {
   std::visit(
       Overloaded{
-          // Moved into a transient, a value is the one value still.
+          // Taken by a transient, a value moved is the one value still, lying
+          // in the same bytes.
           [&](lir::Transient& defined) {
-            Assign(defined, ConsumeByCopyOrMove(std::move(value)));
+            Assign(defined, ConsumeIntoTransient(std::move(value)));
           },
-          // Moved into storage, it leaves the bytes it was made in behind.
+          // Put into storage, it is built there as a composite's part is.
           [&](lir::Place& place) {
-            const std::optional<std::size_t> owed = OwedEndAt(value);
-            const std::optional<lir::ValueId> left_behind =
-                owed.has_value()
-                    ? std::optional{std::get<EndValue>(*OwedAt(*owed)).value}
-                    : std::nullopt;
-            Assign(std::move(place), ConsumeByCopyOrMove(std::move(value)));
-            if (left_behind.has_value()) {
-              MarkStorage(lir::StorageInstr::Op::kDead, *left_behind);
-            }
+            Assign(
+                std::move(place),
+                std::visit(
+                    Overloaded{
+                        [](lir::CopyOperand copied) -> lir::Rvalue {
+                          return lir::CallInstr{
+                              .target = lir::CopyValueTarget{},
+                              .args = {std::move(copied.value)}};
+                        },
+                        [](lir::MoveOperand moved) -> lir::Rvalue {
+                          return lir::UseInstr{
+                              .operand = std::move(moved.value)};
+                        }},
+                    ConsumeIntoStorage(std::move(value))));
           }},
       destination);
 }
@@ -966,6 +951,13 @@ auto FunctionLowerer::HandOn(lir::Operand value) -> lir::Operand {
       "please report this as a bug");
 }
 
+auto FunctionLowerer::LendOrHandOn(lir::Operand value) -> lir::Operand {
+  if (!unit_->Types().Get(lir::OperandType(fn_, value)).IsMoveOnly()) {
+    return value;
+  }
+  return HandOn(std::move(value));
+}
+
 void FunctionLowerer::PassEndAt(std::size_t index) {
   if (const std::optional<lir::ValueId> owed = OwedValueOf(*OwedAt(index))) {
     owed_end_.erase(*owed);
@@ -995,30 +987,13 @@ void FunctionLowerer::OweOnlyStorageAt(std::size_t index) {
       Owed{.cleanup = cleanups_.Add(ReleaseStorage{.storage = box})};
 }
 
-auto FunctionLowerer::AllocateCompletionFor(lir::TypeId payload)
-    -> lir::Operand {
-  const lir::ValueId result = fn_.values.Add(
-      lir::Local{
-          .name = {},
-          .type = AddressType(payload),
-          .kind = lir::LocalKind::kTemp});
-  // Into the block the body's stretches start in rather than where the call
-  // stands, so a call inside a loop writes into one place instead of leaving a
-  // fresh one behind on every iteration.
-  blocks_[stretch_start_.value].instrs.push_back(
-      lir::Instr{
-          .data =
-              lir::AssignInstr{
-                  .destination = lir::Transient{.value = result},
-                  .value =
-                      lir::CallInstr{
-                          .target =
-                              lir::ValueCellTarget{
-                                  .op = lir::ValueCellTarget::Op::kAllocate,
-                                  .value = payload},
-                          .args = {}}},
-          .span = span_});
-  return lir::Use{.value = result};
+void FunctionLowerer::OweOnlyBytesAt(std::size_t index) {
+  const lir::ValueId bytes = std::get<EndValue>(*OwedAt(index)).value;
+  PassEndAt(index);
+  if (fn_.values.Get(bytes).HasBytesOfTheBody()) {
+    scopes_[index].entry =
+        Owed{.cleanup = cleanups_.Add(StorageDead{.slot = bytes})};
+  }
 }
 
 auto FunctionLowerer::NewPlaceLocal(lir::TypeId type) -> lir::ValueId {
@@ -1086,10 +1061,7 @@ auto FunctionLowerer::Store(lir::Place place, lir::Operand value)
         fn_.values.Get(std::get<lir::Use>(place.base).value).type;
     if (NeedsEnd(type)) {
       if (IsConsumedByCopy(value)) {
-        value = Emit(
-            type,
-            lir::CallInstr{
-                .target = lir::CopyValueTarget{}, .args = {std::move(value)}});
+        value = Emit(type, ConsumeIntoTransient(std::move(value)));
       }
       EmitValueEnd(Load(place, type));
       AssignFrom(std::move(place), std::move(value));
@@ -1099,28 +1071,6 @@ auto FunctionLowerer::Store(lir::Place place, lir::Operand value)
   EmitStatement(
       lir::StoreInstr{.place = std::move(place), .value = std::move(value)});
   return VoidValue();
-}
-
-auto FunctionLowerer::LoadActivationValue(
-    lir::Operand handle, lir::TypeId value_type) -> lir::Operand {
-  return Emit(
-      value_type,
-      lir::CallInstr{
-          .target =
-              lir::ValueCellTarget{
-                  .op = lir::ValueCellTarget::Op::kLoad, .value = value_type},
-          .args = {std::move(handle)}});
-}
-
-void FunctionLowerer::StoreActivationValue(
-    lir::Operand handle, lir::Operand value, lir::TypeId value_type) {
-  Emit(
-      unit_->TranslateType(unit_->Mir().builtins.void_type),
-      lir::CallInstr{
-          .target =
-              lir::ValueCellTarget{
-                  .op = lir::ValueCellTarget::Op::kStore, .value = value_type},
-          .args = {std::move(handle), std::move(value)}});
 }
 
 void FunctionLowerer::ReserveVariableStorage() {
@@ -1191,7 +1141,7 @@ auto FunctionLowerer::LowerBlockExpr(const mir::Block& scope, mir::ExprId value)
   if (IsConsumedByCopy(carried)) {
     carried = Emit(
         lir::OperandType(fn_, carried),
-        ConsumeByCopyOrMove(std::move(carried)));
+        ConsumeIntoTransient(std::move(carried)));
   }
   auto closed = CloseExtentYielding(depth, carried);
   if (!closed) {
@@ -1631,6 +1581,12 @@ auto FunctionLowerer::LowerContinueInto() -> diag::Result<void> {
     }
   }
   throw InternalError("mir_to_lir: continue outside of any loop");
+}
+
+auto FunctionLowerer::Promise() -> lir::Operand {
+  return lir::PromiseAddress{
+      .type =
+          AddressType(unit_->TranslateType(unit_->Mir().builtins.void_type))};
 }
 
 auto FunctionLowerer::CurrentRuntime() -> lir::Operand {
@@ -2376,13 +2332,11 @@ auto FunctionLowerer::LowerArgument(const mir::Block& block, mir::ExprId id)
   // the expression that produced the place.
   const lir::TypeId type = unit_->TranslateType(block.exprs.Get(id).type);
   if (!unit_->Types().Get(type).IsAddressOnly()) {
-    // A value with no copy is handed to the callee, which owns it from there;
-    // every other value is lent for the call.
     auto value = LowerExpr(block, id);
-    if (!value || !unit_->Types().Get(type).IsMoveOnly()) {
+    if (!value) {
       return value;
     }
-    return HandOn(*std::move(value));
+    return LendOrHandOn(*std::move(value));
   }
   auto place = LowerPlace(block, id);
   if (!place) {
@@ -2863,13 +2817,6 @@ auto FunctionLowerer::LowerCallInto(
     return settled(LowerReferenceBind(block, call, type));
   }
 
-  // Reached where nothing awaits the execution -- a process handed to the
-  // scheduler. Such a body finishes with no value, so there is nothing for it
-  // to complete into; the awaiting form supplies that storage itself.
-  if (unit_->Mir().types.Get(type).Is<mir::CoroutineType>()) {
-    return settled(EnterCoroutine(block, call, type, std::nullopt));
-  }
-
   if (const auto fn = mir::DirectBuiltinFn(call); fn.has_value()) {
     // A closure made one of no known type is the one value read as another
     // type: this target's closure opens with its definition, so the address
@@ -2936,82 +2883,57 @@ auto FunctionLowerer::LowerCallInto(
 auto FunctionLowerer::LowerDriveToCompletion(
     const mir::Block& block, const mir::CallExpr& call, mir::TypeId type)
     -> diag::Result<lir::Operand> {
-  std::optional<lir::Operand> completion_slot;
-  if (type != unit_->Mir().builtins.void_type) {
-    completion_slot = AllocateCompletionFor(unit_->TranslateType(type));
+  // The execution is this body's until the value it completed with is taken,
+  // as a driver of a C++ coroutine keeps the task it drives.
+  auto execution = LowerExpr(block, call.arguments.front());
+  if (!execution) {
+    return execution;
   }
-  const mir::Expr& body = block.exprs.Get(call.arguments.front());
-  const auto* frame = std::get_if<mir::CallExpr>(&body.data);
-  if (frame == nullptr) {
-    throw InternalError(
-        "mir_to_lir: an execution driven to completion is entered from the "
-        "call that builds its frame -- please report this as a bug");
-  }
-  auto activation = EnterCoroutine(block, *frame, body.type, completion_slot);
-  if (!activation) {
-    return activation;
-  }
-  const lir::Operand driven = *std::move(activation);
   auto drove = EmitCallTo(
       lir::BuiltinTarget{
           .fn = support::BuiltinFn::kRunExportedTaskToCompletion},
-      {driven}, unit_->TranslateType(unit_->Mir().builtins.void_type));
+      {*execution}, unit_->TranslateType(unit_->Mir().builtins.void_type));
   if (!drove) {
     return std::unexpected(std::move(drove.error()));
   }
-  // Driving a body to its end is a point where this execution regains control,
-  // and the body may have ended in a way that leaves nothing to read: a
-  // run-time error of the design reported here rather than travelling, since
-  // the frame above is foreign code.
-  auto checked = TakeDepartureIfDue();
-  if (!checked) {
-    return std::unexpected(std::move(checked.error()));
-  }
-  if (completion_slot.has_value()) {
-    return LoadActivationValue(*completion_slot, unit_->TranslateType(type));
-  }
-  return VoidValue();
+  return AwaitResume(*execution, type);
 }
 
-auto FunctionLowerer::EnterCoroutine(
-    const mir::Block& block, const mir::CallExpr& call, mir::TypeId type,
-    std::optional<lir::Operand> completion) -> diag::Result<lir::Operand> {
-  auto args = LowerCallOperands(block, call, type);
-  if (!args) {
-    return std::unexpected(std::move(args.error()));
-  }
-  if (completion.has_value()) {
-    args->push_back(*std::move(completion));
-  }
-  const lir::TypeId result_type = unit_->TranslateType(type);
-
-  // Calling a body whose result type states the coroutine protocol builds its
-  // frame rather than running it: the arguments are placed and the body stops
-  // before its first statement, so no code of it has run when the call returns.
-  // Making an execution out of that frame is the separate step, and it borrows
-  // the environment the body reads -- a receiver, which outlives every
-  // execution reaching its members.
-  auto frame = EmitCall(block, call, *std::move(args), result_type);
-  if (!frame) {
-    return std::unexpected(std::move(frame.error()));
-  }
-  return Emit(
-      result_type,
-      lir::CallInstr{
-          .target =
-              lir::CoroutineTarget{.op = lir::CoroutineTarget::Op::kEnter},
-          .args = {*std::move(frame)}});
-}
-
-auto FunctionLowerer::EmitCall(
-    const mir::Block& block, const mir::CallExpr& call,
-    std::vector<lir::Operand> args, lir::TypeId result_type)
+auto FunctionLowerer::AwaitResume(
+    const lir::Operand& execution, mir::TypeId type)
     -> diag::Result<lir::Operand> {
-  auto target = LowerCallTarget(block, call.callee);
-  if (!target) {
-    return std::unexpected(std::move(target.error()));
+  // Whatever left the awaited body other than its return is raised again here,
+  // as a C++ awaiter's `await_resume` raises what left the task, so this is a
+  // point this execution can leave from. A departure owed to this body while
+  // the awaited one ran left that one too, since it runs in this body's thread
+  // and inside every target this body is, so nothing further is asked here. A
+  // body that returned leaves its value in its promise, which is read where it
+  // lies.
+  const lir::TypeId payload = unit_->TranslateType(type);
+  const lir::TypeId void_type =
+      unit_->TranslateType(unit_->Mir().builtins.void_type);
+  const bool answers = payload != void_type;
+  auto resumed = EmitCallTo(
+      lir::CoroutineTarget{.op = lir::CoroutineTarget::Op::kAwaitResume},
+      {execution}, answers ? AddressType(payload) : void_type);
+  if (!resumed) {
+    return resumed;
   }
-  return EmitCallTo(*std::move(target), std::move(args), result_type);
+  // Taken as a move out of a return place is: what takes the value owns its
+  // end, and the promise, whose end does not end it, is left with nothing to
+  // end.
+  std::optional<lir::Operand> taken;
+  if (answers) {
+    taken = Load(
+        lir::Place{
+            .base = *std::move(resumed),
+            .chain = {lir::Projection{lir::DerefProjection{}}}},
+        payload);
+    if (NeedsEnd(payload)) {
+      OpenScope(EndValue{.value = std::get<lir::Use>(*taken).value});
+    }
+  }
+  return taken.value_or(VoidValue());
 }
 
 auto FunctionLowerer::EmitCallTo(
@@ -3078,37 +3000,21 @@ auto FunctionLowerer::CallInto(
 auto FunctionLowerer::LowerCoroutineAwait(
     const mir::Block& block, const mir::AwaitExpr& await, mir::TypeId type)
     -> diag::Result<lir::Operand> {
-  // Where the awaited body finishes with a value, this body digs the place for
-  // it and hands that place over as the call's last argument -- so what it
-  // reads back afterwards is its own storage, which is still there.
-  std::optional<lir::Operand> completion_slot;
-  if (type != unit_->Mir().builtins.void_type) {
-    completion_slot = AllocateCompletionFor(unit_->TranslateType(type));
-  }
-
-  const mir::Expr& execution = block.exprs.Get(await.execution);
-  const auto* direct = std::get_if<mir::CallExpr>(&execution.data);
-  if (direct == nullptr && completion_slot.has_value()) {
-    return Unsupported(
-        "an awaited execution that completes with a value must be "
-        "a call, so that the place to complete into can be handed to it");
-  }
-  auto activation =
-      direct != nullptr
-          ? EnterCoroutine(block, *direct, execution.type, completion_slot)
-          : LowerExpr(block, await.execution);
-  if (!activation) {
-    return activation;
+  // The awaited execution is this body's until the value it completed with is
+  // taken, as the temporary a C++ `co_await` names lasts to the end of its
+  // full-expression, and its end destroys the awaited frame -- on unwinding,
+  // and where this body is ended at the wait, too.
+  auto execution = LowerExpr(block, await.execution);
+  if (!execution) {
+    return execution;
   }
   // Handing the thread over runs the awaited body at once (LRM 13.3), so one
   // that consumes no time has already settled when control comes back and
   // there is nothing left to wait for; the answer says which of the two
-  // happened.
-  lir::Operand awaiting_runtime = CurrentRuntime();
-  const lir::TypeId answer_type = unit_->MachineBoolType();
+  // happened. This body is the one awaiting, handed over by its promise.
   auto awaited = EmitCallTo(
-      lir::CoroutineTarget{.op = lir::CoroutineTarget::Op::kAwait},
-      {std::move(awaiting_runtime), *std::move(activation)}, answer_type);
+      lir::CoroutineTarget{.op = lir::CoroutineTarget::Op::kAwaitSuspend},
+      {Promise(), *execution}, unit_->MachineBoolType());
   if (!awaited) {
     return awaited;
   }
@@ -3116,33 +3022,7 @@ auto FunctionLowerer::LowerCoroutineAwait(
   if (!suspended) {
     return std::unexpected(std::move(suspended.error()));
   }
-
-  std::optional<lir::Operand> completion;
-  if (completion_slot.has_value()) {
-    completion =
-        LoadActivationValue(*completion_slot, unit_->TranslateType(type));
-  }
-  // Taking the thread back ends the awaited execution, before anything else
-  // this one does: what runs next may await again, and a thread carries one
-  // awaited execution at a time. What the awaited body raised is raised again
-  // here, so this is a point the execution can leave from.
-  lir::Operand releasing_runtime = CurrentRuntime();
-  const lir::TypeId void_type =
-      unit_->TranslateType(unit_->Mir().builtins.void_type);
-  auto released = EmitCallTo(
-      lir::CoroutineTarget{.op = lir::CoroutineTarget::Op::kRelease},
-      {std::move(releasing_runtime)}, void_type);
-  if (!released) {
-    return released;
-  }
-
-  // Having the thread back is a point where this execution regains control, so
-  // a target it is inside may have been disabled while it was away.
-  auto checked = TakeDepartureIfDue();
-  if (!checked) {
-    return std::unexpected(std::move(checked.error()));
-  }
-  return completion.value_or(VoidValue());
+  return AwaitResume(*execution, type);
 }
 
 auto FunctionLowerer::LowerAssign(
@@ -3482,18 +3362,26 @@ auto FunctionLowerer::LowerExpr(const mir::Block& block, mir::ExprId id)
             return LowerCoroutineAwait(block, await, type);
           },
           [&](const mir::WaitExpr& wait) -> Lowered {
-            // The call has already parked this execution and answered
-            // whether it must give up control; where it must, a control
-            // edge hands control back to the scheduler, which resumes at
-            // the next block. Every wait differs only in the call that
-            // precedes it. That call is lowered like any other -- what it
-            // answers is the machine boolean MIR gave it, and the suspend
-            // edge is what this adds around it.
-            auto park = LowerExpr(block, wait.park);
-            if (!park) {
-              return std::unexpected(std::move(park.error()));
+            // Parking this body at the wait, handed over by its promise as a
+            // C++ awaiter is handed the coroutine suspending at it, answers
+            // whether it must give up control; where it must, a control edge
+            // hands control back to the scheduler, which resumes at the next
+            // block. Every wait differs only in what built it.
+            auto held = LowerPlace(block, wait.wait);
+            if (!held) {
+              return std::unexpected(std::move(held.error()));
             }
-            auto suspended = SuspendIf(*std::move(park));
+            const lir::TypeId held_type =
+                unit_->TranslateType(unit_->Mir().builtins.wait);
+            auto parked = EmitCallTo(
+                lir::CoroutineTarget{.op = lir::CoroutineTarget::Op::kPark},
+                {CurrentRuntime(), Promise(),
+                 AddressOf(*std::move(held), held_type)},
+                unit_->MachineBoolType());
+            if (!parked) {
+              return std::unexpected(std::move(parked.error()));
+            }
+            auto suspended = SuspendIf(*std::move(parked));
             if (!suspended) {
               return std::unexpected(std::move(suspended.error()));
             }
@@ -3557,7 +3445,7 @@ auto FunctionLowerer::LowerRvalue(const mir::Block& block, mir::ExprId id)
     if (!value) {
       return std::unexpected(std::move(value.error()));
     }
-    return of_type(ConsumeByCopyOrMove(*std::move(value)));
+    return of_type(ConsumeIntoTransient(*std::move(value)));
   };
   Lowered lowered = std::visit(
       Overloaded{
@@ -3612,9 +3500,32 @@ auto FunctionLowerer::LowerRvalue(const mir::Block& block, mir::ExprId id)
             if (!parts) {
               return std::unexpected(std::move(parts.error()));
             }
+            // Which build assembles the value follows from the storage its
+            // type names, which translating the type has just settled: a
+            // product's components each keep a type of their own and are its
+            // own, while an element list is one element type laid down a known
+            // number of times for an entry to read, which takes each element as
+            // a callee takes an argument. A type naming neither is a producer
+            // that built a composite of something not composed from parts.
             const lir::TypeId built = unit_->TranslateType(type);
-            return of_type(
-                AssembledFrom(unit_->Lir(), built, *std::move(parts)));
+            if (lir::ProductElements(unit_->Lir(), built).has_value()) {
+              std::vector<lir::AggregateOperand> components;
+              components.reserve(parts->size());
+              for (lir::Operand& part : *parts) {
+                components.push_back(ConsumeIntoStorage(std::move(part)));
+              }
+              return of_type(
+                  lir::ProductInstr{.components = std::move(components)});
+            }
+            if (unit_->Types().Get(built).Is<lir::MachineArrayType>()) {
+              for (lir::Operand& part : *parts) {
+                part = LendOrHandOn(std::move(part));
+              }
+              return of_type(lir::ArrayInstr{.elements = *std::move(parts)});
+            }
+            throw InternalError(
+                "mir_to_lir: a composite's type names storage that is not "
+                "assembled from parts");
           },
           [&](const mir::TaggedUnionExpr& built) -> Lowered {
             auto value = LowerExpr(block, built.value);
@@ -3623,7 +3534,8 @@ auto FunctionLowerer::LowerRvalue(const mir::Block& block, mir::ExprId id)
             }
             return of_type(
                 lir::TaggedUnionInstr{
-                    .member = built.member, .value = *std::move(value)});
+                    .member = built.member,
+                    .value = ConsumeIntoStorage(*std::move(value))});
           },
           // The tag is read where the union lies, as rustc reads an enum's
           // discriminant.
@@ -3645,22 +3557,16 @@ auto FunctionLowerer::LowerRvalue(const mir::Block& block, mir::ExprId id)
             if (cl.field_inits.size() != decl.fields.size()) {
               throw InternalError(
                   "mir_to_lir: closure construction does not initialize "
-                  "every "
-                  "capture");
+                  "every capture");
             }
-            std::vector<lir::Operand> captures(decl.fields.size());
+            std::vector<lir::AggregateOperand> captures(decl.fields.size());
             for (const mir::FieldInit& init : cl.field_inits) {
               auto value = LowerExpr(block, init.value);
               if (!value) {
                 return std::unexpected(std::move(value.error()));
               }
-              // A capture with no copy is handed to the closure, which ends
-              // it with its other captures.
-              const bool moved = unit_->Types()
-                                     .Get(lir::OperandType(fn_, *value))
-                                     .IsMoveOnly();
               captures[init.target.value] =
-                  moved ? HandOn(*std::move(value)) : *std::move(value);
+                  ConsumeIntoStorage(*std::move(value));
             }
             return TypedRvalue{
                 .type = unit_->ClosureValueType(cl.closure),
@@ -3807,33 +3713,22 @@ auto FunctionLowerer::LowerExprInto(
   return diag::PlacedAt(std::move(lowered), span_);
 }
 
-// An execution answers through its completion rather than to a caller standing
-// below it: nothing is on the stack to receive a returned value, and what
-// awaits it runs later. Any other body makes its answer in its return place, as
-// rustc's `expr_into_dest` builds into `_0`, and the caller takes it there with
-// its end.
+// A body makes its answer in its return place, built in place as rustc's
+// `expr_into_dest` builds into `_0`, and whoever takes it takes it there with
+// its end: the caller, or for an execution its awaiter.
 auto FunctionLowerer::LowerReturnInto(
     const mir::Block& block, const mir::ReturnStmt& stmt)
     -> diag::Result<void> {
   if (stmt.value.has_value()) {
-    if (completion_cell_.has_value()) {
-      auto value = LowerExpr(block, *stmt.value);
-      if (!value) {
-        return std::unexpected(std::move(value.error()));
-      }
-      StoreActivationValue(
-          completion_cell_->cell, *std::move(value), completion_cell_->type);
-    } else {
-      if (!fn_.return_place.has_value()) {
-        throw InternalError(
-            "mir_to_lir: a body answering nothing returns a value -- please "
-            "report this as a bug");
-      }
-      auto made =
-          LowerExprInto(block, *stmt.value, LocalPlace(*fn_.return_place));
-      if (!made) {
-        return made;
-      }
+    if (!fn_.return_place.has_value()) {
+      throw InternalError(
+          "mir_to_lir: a body answering nothing returns a value -- please "
+          "report this as a bug");
+    }
+    auto made =
+        LowerExprInto(block, *stmt.value, LocalPlace(*fn_.return_place));
+    if (!made) {
+      return made;
     }
   }
   // Returning leaves every guarded body between here and the frame's edge, so

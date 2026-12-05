@@ -255,12 +255,12 @@ struct RunningState {
 // What is running: the frames of a process's thread, a reaction's
 // evaluation, or code on no thread. The runtime holds one at a time, and the
 // code running reads from it what is in force, what it runs in and the process
-// it is (LRM 9.5); a stop it makes parks its leaf. Each is installed where it
-// starts to run, and one that can start inside another puts back what it
-// displaced where it stops, so a run started inside another -- a frame a
-// reaction's pass starts, code on no thread an effect enters -- leaves the
-// outer one in place on its return. A reaction's pass alone, which the
-// engine's loop calls with nothing around it, has nothing to put back.
+// it is (LRM 9.5). Each is installed where it starts to run, and one that can
+// start inside another puts back what it displaced where it stops, so a run
+// started inside another -- a frame a reaction's pass starts, code on no thread
+// an effect enters -- leaves the outer one in place on its return. A reaction's
+// pass alone, which the engine's loop calls with nothing around it, has nothing
+// to put back.
 class Runner {
  public:
   Runner();
@@ -276,10 +276,6 @@ class Runner {
   // Read by a run stopped from outside, so it may not throw.
   [[nodiscard]] virtual auto Context() const noexcept
       -> const ExecutionContext& = 0;
-  // The activation a stop made now parks: the innermost frame of a thread.
-  // None for a reaction, whose evaluation never stops -- its run is what
-  // stops it -- and for code on no thread, which never stops either.
-  [[nodiscard]] virtual auto Leaf() -> Activation* = 0;
   // The process it runs as, where that has an object: none for code on no
   // thread, and none yet for a reaction the language has not asked about.
   [[nodiscard]] virtual auto ProcessIfMade() -> RuntimeProcess* = 0;
@@ -342,7 +338,6 @@ class NoThreadRun final : public Runner {
   // initial or always procedure created it and it belongs to no program.
   [[nodiscard]] auto Context() const noexcept
       -> const ExecutionContext& override;
-  [[nodiscard]] auto Leaf() -> Activation* override;
   [[nodiscard]] auto ProcessIfMade() -> RuntimeProcess* override;
   [[nodiscard]] auto Process() -> RuntimeProcess* override;
   [[nodiscard]] auto ToldDirectly() -> Reaction* override;

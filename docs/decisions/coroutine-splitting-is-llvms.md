@@ -1,6 +1,7 @@
 # The execution backend leaves coroutine splitting to LLVM
 
-Status: Accepted, 2026-11-22.
+Status: Accepted, 2026-11-22. Narrowed by
+[a-generated-coroutine-holds-the-librarys-promise](a-generated-coroutine-holds-the-librarys-promise.md).
 
 ## Requirement
 

@@ -456,8 +456,9 @@ what the construct means.
   holding the aggregate as rustc's `ProjectionElem::Index` is, the read of a place, the move out of
   one, value-build primitives for the literals that spell an aggregate, the borrow, the
   new-expression, and the two waits: awaiting an execution, which yields what it completed with, and
-  stopping where a parking call says to, which yields nothing -- each standing only at the top of a
-  statement, since SV suspends only there (LRM 13.4).
+  stopping at a wait some construct built, which yields nothing -- each standing only at the top of
+  a statement, since SV suspends only there (LRM 13.4). Each acts on the body evaluating it, as a
+  C++ awaiter is handed the coroutine suspending at it, so neither names who waits.
   - The **block expression** is a sequence of statements and the value it ends with, which is how an
     evaluation of several steps stands where only an expression may. It is sequencing alone: it is
     not a callable boundary, so its steps belong to the enclosing body and capture nothing; it has

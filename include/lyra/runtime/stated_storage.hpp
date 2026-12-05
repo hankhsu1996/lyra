@@ -154,7 +154,7 @@ constexpr void ForEachDeclaredObjectClass(const Visit& visit) {
 template <typename Visit>
 constexpr void ForEachStatedObjectClass(const Visit& visit) {
   using support::LibraryObject;
-  visit(LibraryObject::kExecution, BuiltIn<Coroutine<void>>{});
+  visit(LibraryObject::kPromise, BuiltIn<Coroutine<void>::promise_type>{});
   visit(
       LibraryObject::kSharedPointer,
       BuiltIn<SharedPointer, std::shared_ptr<value::String>>{});

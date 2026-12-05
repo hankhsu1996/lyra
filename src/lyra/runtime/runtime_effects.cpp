@@ -34,7 +34,6 @@
 #include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/source_follower.hpp"
 #include "lyra/runtime/timer.hpp"
-#include "lyra/runtime/value_change_wait.hpp"
 #include "lyra/runtime/value_dump.hpp"
 #include "lyra/runtime/vpi_callbacks.hpp"
 #include "lyra/runtime/wait.hpp"
@@ -173,6 +172,11 @@ auto RuntimeEffects::CommandLine() -> runtime::CommandLine& {
 void RuntimeEffects::Schedule(
     SimTime when, support::Region region, Schedulable* scheduled) {
   AsRuntime(*this).SlotAt(when)[region].Place(scheduled->queued);
+}
+
+void RuntimeEffects::ScheduleLater(
+    SimTime when, support::Region region, Schedulable* scheduled) {
+  AsRuntime(*this).event_queue_.Later(when)[region].Place(scheduled->queued);
 }
 
 void RuntimeEffects::Schedule(
@@ -510,7 +514,7 @@ class TellingAnOccurrence {
 void Reach(RuntimeEffects& effects, WaitMembership& membership) {
   std::visit(
       Overloaded{
-          [&](Awaiter* awaiter) {
+          [&](WatchingAwaiter* awaiter) {
             if (Activation* woken = awaiter->WokenBy(membership)) {
               effects.Wake(woken);
             }
@@ -901,6 +905,12 @@ auto RuntimeEffects::Now() const -> SimTime {
 
 auto RuntimeEffects::GlobalPrecisionPower() const -> std::int8_t {
   return AsRuntime(*this).global_precision_power_;
+}
+
+auto RuntimeEffects::TicksOf(
+    SimDuration steps, std::int8_t unit_power,
+    std::int8_t precision_power) const -> SimDuration {
+  return AsRuntime(*this).tick_scale_.Ticks(steps, unit_power, precision_power);
 }
 
 auto RuntimeEffects::TimeFormat() const -> const value::TimeFormat& {

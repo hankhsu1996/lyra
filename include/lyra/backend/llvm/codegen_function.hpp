@@ -159,6 +159,14 @@ class CodeGenFunction {
       -> diag::Result<llvm::Value*>;
   auto AssignValue(lir::TypeId type, llvm::Value* value, llvm::Value* out)
       -> diag::Result<void>;
+  // Builds `part`, a value of `type`, in the unbuilt storage `slot`, as a value
+  // built from parts takes each, the way rustc's codegen stores an aggregate's
+  // operands into its fields: a copy by the type's own step, and a move by
+  // relocating a value lying in storage of its own and storing any other, which
+  // is its own machine value.
+  auto BuildPartInto(
+      lir::TypeId type, const lir::AggregateOperand& part, llvm::Value* slot)
+      -> diag::Result<void>;
   // Where the value `value` of `type` lies, which is what a step of it takes.
   auto LocationOf(lir::TypeId type, llvm::Value* value) -> llvm::Value*;
   // The storage a place names: its type, how a member of that type is held
@@ -269,6 +277,10 @@ class CodeGenFunction {
   auto LowerOrdinaryCall(
       const lir::CallInstr& call, const DestinationRef& destination)
       -> diag::Result<llvm::Value*>;
+  // The same for taking the thread back from a completed execution, which
+  // answers where the value it completed with lies in its promise.
+  auto LowerAwaitResume(const lir::CallInstr& call, lir::TypeId result_type)
+      -> diag::Result<llvm::Value*>;
   // `call` made as an invoke returning to `normal` and unwinding to `unwind`,
   // answering what the call answers. A call this body realizes as its own
   // instructions cannot be unwound out of, so control goes on to `normal`.
@@ -317,11 +329,6 @@ class CodeGenFunction {
   auto ResolveCallee(
       const lir::CallInstr& call, lir::TypeId result_type, const LlvmFnAbi& abi,
       std::span<llvm::Value* const> args) -> diag::Result<llvm::FunctionCallee>;
-  // A {pointer, length} view over `storage` of `element`, which this fills
-  // with `values`, for an entry that takes a sequence of them.
-  auto SpanOver(
-      std::span<llvm::Value* const> values, llvm::Type* element,
-      llvm::Value* storage) -> llvm::Value*;
   // The {pointer, length} view over `count` values lying at `storage`.
   auto ViewOver(llvm::Value* storage, std::uint64_t count) -> llvm::Value*;
   auto LowerArray(
@@ -435,9 +442,10 @@ class CodeGenFunction {
   // emitter's.
   [[nodiscard]] auto IsCoroutine() const -> bool;
 
-  // Emits the coroutine ramp (identity, frame allocation, begin) into the entry
-  // block and builds the shared final-suspend, cleanup, and end blocks a
-  // coroutine body returns through. Runs before the body's blocks are filled.
+  // Emits the coroutine ramp (promise, identity, frame allocation, begin, the
+  // promise built) into the entry block and builds the shared final-suspend,
+  // cleanup, and end blocks a coroutine body returns through. Runs before the
+  // body's blocks are filled.
   void OpenCoroutine();
 
   // Emits a suspension: save, `llvm.coro.suspend`, and the switch that resumes
@@ -546,11 +554,13 @@ class CodeGenFunction {
   // Where the body's variables sit, laid out once for the whole body.
   std::optional<PlacedMembers> variables_;
   // A coroutine body's ramp state: the coroutine identity (which names the
-  // frame to release) and its handle, plus the blocks every suspension and
-  // return funnels through. The frame's layout and the resume state machine are
-  // the coroutine passes' to synthesize, never this emitter's.
+  // frame to release and the promise it holds), its handle, and that promise,
+  // plus the blocks every suspension and return funnels through. The frame's
+  // layout and the resume state machine are the coroutine passes' to
+  // synthesize, never this emitter's.
   llvm::Value* coro_id_ = nullptr;
   llvm::Value* coro_handle_ = nullptr;
+  llvm::Value* coro_promise_ = nullptr;
   llvm::BasicBlock* coro_final_ = nullptr;
   llvm::BasicBlock* coro_cleanup_ = nullptr;
   llvm::BasicBlock* coro_end_ = nullptr;

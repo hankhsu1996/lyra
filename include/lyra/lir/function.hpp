@@ -71,6 +71,20 @@ struct Local {
     }
     throw InternalError("lir::Local::NamesStorage: unknown LocalKind");
   }
+
+  // Whether the bytes the local lies in are the body's own, whose use the body
+  // states the end of. A parameter's are the caller's, as rustc schedules no
+  // storage end for an argument.
+  [[nodiscard]] constexpr auto HasBytesOfTheBody() const -> bool {
+    switch (kind) {
+      case LocalKind::kTemp:
+      case LocalKind::kPlace:
+        return true;
+      case LocalKind::kParam:
+        return false;
+    }
+    throw InternalError("lir::Local::HasBytesOfTheBody: unknown LocalKind");
+  }
 };
 
 struct Use {
@@ -144,13 +158,21 @@ struct AddressConst {
   TypeId type;
 };
 
+// The address of the promise of the coroutine this body is, as
+// `llvm.coro.promise` and a C++ awaiter's coroutine handle name it: what a step
+// of the coroutine protocol acts on where it acts on the frame taking it. Only
+// a body entered as a coroutine has one. `type` is the address's own.
+struct PromiseAddress {
+  TypeId type;
+};
+
 // An instruction input: a prior value, an inline constant, a constant of the
-// unit, or an address. A constant or an address is an operand rather than a
-// value of its own because it has no dataflow origin to name -- it is
-// materialized at the use site.
+// unit, an address, or the promise of the coroutine the body is. A constant or
+// an address is an operand rather than a value of its own because it has no
+// dataflow origin to name -- it is materialized at the use site.
 using Operand = std::variant<
     Use, IntConst, StrConst, FloatConst, NullConst, BoolConst, VoidConst,
-    LayoutConst, ConstantRef, AddressConst>;
+    LayoutConst, ConstantRef, AddressConst, PromiseAddress>;
 
 // A runtime-library entry. `position` names the part the entry acts on where
 // the call itself fixes it, carried on the callee rather than among the
@@ -265,21 +287,6 @@ struct ForeignTarget {
   std::string symbol;
 };
 
-// An operation on a value cell -- storage that holds a value, written through
-// itself so a write lands at the representation the declaration gave it, and
-// read by answering with the value where it lies. `kAllocate` asks for one the
-// running activation owns, which is what a value the body holds across a
-// suspension -- a call's completion -- needs to outlive it.
-// A LIR-only target with no MIR twin -- where a value's storage sits is a
-// below-MIR realization the C++ backend never sees -- so a backend realizes it
-// the way it realizes any call: the value domain the op works in names the
-// runtime entry.
-struct ValueCellTarget {
-  enum class Op : std::uint8_t { kAllocate, kLoad, kStore };
-  Op op;
-  TypeId value;
-};
-
 // An operation on what a write in progress designates -- the write, or a part
 // designated within it. `kLand` is where the write lands: the part designated,
 // whose value from before the write the write keeps where anything will ask
@@ -349,29 +356,29 @@ struct ControlEffectTarget {
   Op op;
 };
 
-// The protocol by which a body entered as a coroutine is run and answers.
+// The steps of a C++ awaiter a coroutine body takes where it awaits another
+// body or stops at a wait. Calling a body whose result type states the
+// coroutine protocol answers its execution, which owns the frame and destroys
+// it when it ends, as calling a C++ coroutine answers the object its promise
+// returns; the two await steps borrow that execution.
 //
-// `kEnter` makes an execution the engine drives out of a body's own frame,
-// which holds everything the body reads: a receiver it borrows, or the box of a
-// closure it took over and ends when it ends.
+// `kAwaitSuspend` hands the awaited execution the thread its awaiter is
+// carrying and answers whether the awaiter must park at all, since an
+// execution that consumes no time settles before it can be waited for; the
+// awaiter is the body making the call, handed over by its promise.
+// `kAwaitResume` gives the thread back, raises into the awaiter whatever left
+// the awaited body other than its return, and answers the address of the value
+// it returned (LRM 13.4, 13.5.2), which its promise holds until the awaited
+// execution ends, so the awaiter takes it from there.
 //
-// `kAwait` hands one such execution the thread its awaiter is carrying and
-// answers whether the awaiter must park at all, since an execution that
-// consumes no time settles before it can be waited for. `kRelease` gives the
-// thread back and ends the awaited execution. Neither names the execution once
-// it is handed over: the thread carries one at a time, so the runtime knows
-// which without being told.
-//
-// The value an execution completes with (LRM 13.4, 13.5.2) travels without any
-// operation of its own: the awaiting body allocates the storage and hands it
-// over as the call's last argument, so the completing body writes exactly where
-// its awaiter will read.
+// `kPark` parks the body making the call, handed over by its promise, at a wait
+// it holds, and answers whether it must give up control.
 //
 // A LIR-only target with no MIR twin: a target that can enter the body where
 // the call sits does so with an ordinary call, and every operation here exists
 // only where the runtime runs the body on the program's behalf.
 struct CoroutineTarget {
-  enum class Op : std::uint8_t { kEnter, kAwait, kRelease };
+  enum class Op : std::uint8_t { kAwaitSuspend, kAwaitResume, kPark };
   Op op;
 };
 
@@ -389,7 +396,6 @@ struct BuildCellTarget {};
 // runtime-library symbol a generated module calls, so changing it renames a
 // linked symbol. Change it only to correct the operation's identity, never to
 // improve how a dump reads.
-auto ValueCellOpName(ValueCellTarget::Op op) -> std::string_view;
 auto OpenWriteOpName(OpenWriteTarget::Op op) -> std::string_view;
 auto ControlEffectOpName(ControlEffectTarget::Op op) -> std::string_view;
 auto DynamicStorageOpName(DynamicStorageTarget::Op op) -> std::string_view;
@@ -398,16 +404,16 @@ auto CoroutineOpName(CoroutineTarget::Op op) -> std::string_view;
 // The target of a call: a runtime builtin, a function of this unit, a dispatch
 // slot the receiving value's own class fills, a code address the program
 // computed, a value constructor named by the call's result type, the creation
-// of an object, a body of this program or a foreign symbol the host resolves, a
-// value-cell operation, the end, copy or move of an owned value, storage of
+// of an object, a body of this program or a foreign symbol the host resolves,
+// the opening of a write, the end, copy or move of an owned value, storage of
 // dynamic duration allocated or given back, a variable's cell built in such
 // storage, a control-effect operation, or an operation of the coroutine
 // protocol.
 using CallTarget = std::variant<
     BuiltinTarget, FunctionTarget, DispatchTarget, InterfaceDispatchTarget,
     IndirectTarget, ConstructTarget, CreationTarget, SymbolTarget,
-    ForeignTarget, ValueCellTarget, OpenWriteTarget, EndValueTarget,
-    CopyValueTarget, RelocateValueTarget, DynamicStorageTarget, BuildCellTarget,
+    ForeignTarget, OpenWriteTarget, EndValueTarget, CopyValueTarget,
+    RelocateValueTarget, DynamicStorageTarget, BuildCellTarget,
     ControlEffectTarget, CoroutineTarget>;
 
 // Whether a call to `target` comes back to the point after it, which is a
@@ -439,25 +445,41 @@ struct CallInstr {
   std::vector<Operand> args;
 };
 
+// How a value built from parts takes each of them, as rustc's aggregate takes
+// an operand by `Operand::Copy` or `Operand::Move`. A copy builds a second
+// value, equal to one the body was lent, where the part lies; a move takes one
+// the body owned there, and its end goes with it. Either way the part is made
+// in place, so no part passes through a value of its own on the way.
+struct CopyOperand {
+  Operand value;
+};
+struct MoveOperand {
+  Operand value;
+};
+using AggregateOperand = std::variant<CopyOperand, MoveOperand>;
+
 // Builds a product value -- a tuple or a structure -- from its components, in
-// position order. Its result is the product itself; the components keep their
-// own types.
+// position order, each of which it owns from then on. Its result is the
+// product itself; the components keep their own types.
 struct ProductInstr {
-  std::vector<Operand> components;
+  std::vector<AggregateOperand> components;
 };
 
 // Builds a callable value from its captures, in the order its declaration lists
 // them. Its result is that value, whose type names the declaration. Each
-// capture is taken the way its storage holds one -- a copy, or the pointer it
-// was handed -- and none of the design's code runs, so the build cannot unwind.
+// capture is the closure's from then on -- a value, or the pointer it was
+// handed -- and none of the design's code runs, so the build cannot unwind.
 struct ClosureInstr {
-  std::vector<Operand> captures;
+  std::vector<AggregateOperand> captures;
 };
 
 // Collects `elements` into contiguous storage and names it by a
 // {pointer, length} span. The result is that storage, not a container built
 // from it: a container the span feeds is a separate construction, so this
-// instruction is the same operation whichever one consumes it.
+// instruction is the same operation whichever one consumes it. A value lying
+// in storage is collected as its address and lent to the entry reading the
+// span, the body going on owning it; one with no copy, a pointer owning what it
+// points at, was handed on, and the entry takes it over.
 struct ArrayInstr {
   std::vector<Operand> elements;
 };
@@ -469,7 +491,7 @@ struct ArrayInstr {
 // is the tagged union.
 struct TaggedUnionInstr {
   base::ComponentIndex member;
-  Operand value;
+  AggregateOperand value;
 };
 
 // Where one declaration put one of its own members: the member's stable
@@ -952,8 +974,9 @@ struct Function {
   TypeId result_type;
   // The storage the answer is put in, as rustc's return place: a place local
   // every way out initializes before it returns, whose value the caller then
-  // owns. None where the callable answers nothing, and for a coroutine, which
-  // completes into storage it is handed.
+  // owns. A coroutine's answer is the value it completes with rather than its
+  // result type, and is taken by its awaiter. None where the callable answers
+  // nothing.
   std::optional<ValueId> return_place;
   std::vector<BasicBlock> blocks;
   support::Linkage linkage = support::Linkage::kExternal;

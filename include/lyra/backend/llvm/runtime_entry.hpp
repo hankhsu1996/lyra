@@ -75,6 +75,11 @@ enum class RuntimeOp : std::uint8_t {
   // to say.
   kFromElements,
   kSettleDeparture,
+  // What a coroutine body asks of the promise its frame holds, under the names
+  // a C++ coroutine's promise answers them by: that the body returned, and,
+  // awaited by the body's last suspension, the frame control goes on in.
+  kReturnVoid,
+  kFinalSuspend,
   // What stands between a type's own operations and the type the library asks
   // them through: the stream a type's function answers written into the stream
   // the type was handed, and a value built by its type's function out of such
@@ -99,6 +104,12 @@ enum class RuntimeOp : std::uint8_t {
   // default a read yields, and storage no read reaches for a write to land in.
   kElementDefault,
   kDiscardedWrite,
+  // A value cell's value read and written where the library keeps it, for a
+  // cell that keeps an object of the library's own: a read answers the value
+  // where it lies, and a write lands at the representation the cell's
+  // declaration gave it.
+  kValueCellLoad,
+  kValueCellStore,
   // Ending an object held in the generated body's own storage, copying one into
   // further storage, moving one into storage that takes it over -- a slot, or
   // what a caller gave for a body's answer -- and writing one into an object
@@ -163,8 +174,6 @@ auto RuntimeSymbol(support::ValueDomain domain, lir::BinaryOp op)
     -> std::string;
 auto RuntimeSymbol(lir::ControlEffectTarget::Op op) -> std::string;
 auto RuntimeSymbol(lir::CoroutineTarget::Op op) -> std::string;
-auto RuntimeSymbol(support::ValueDomain domain, lir::ValueCellTarget::Op op)
-    -> std::string;
 auto RuntimeSymbol(support::ValueDomain domain, lir::OpenWriteTarget::Op op)
     -> std::string;
 auto RuntimeSymbol(support::BuiltinFn fn) -> std::string;
@@ -189,7 +198,6 @@ auto RuntimeSymbol(
 auto OperandReadingsOf(RuntimeOp op) -> support::OperandReadings;
 // What such an entry is told of the type it answers at.
 auto AnswerToldOf(RuntimeOp op) -> support::AnswerTold;
-auto OperandReadingsOf(lir::ValueCellTarget::Op op) -> support::OperandReadings;
 auto OperandReadingsOf(lir::OpenWriteTarget::Op op) -> support::OperandReadings;
 
 }  // namespace lyra::backend::llvm_backend

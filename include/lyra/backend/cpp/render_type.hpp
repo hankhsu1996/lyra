@@ -27,11 +27,6 @@ namespace lyra::backend::cpp {
 // runs however the body is left, a `return` or `break` included.
 [[nodiscard]] auto BodyCleanupExtentCppType() -> std::string_view;
 
-// What a call that may park the process is wrapped in to be awaited:
-// `co_await Suspension{call(...)}`. The call returns whether it parked, and C++
-// can only suspend by awaiting something.
-[[nodiscard]] auto SuspensionCppType() -> std::string_view;
-
 // A MIR type, written into the output as its C++ type. An enum is written as
 // its base type; there is no C++ enum. It holds a view of the unit, which
 // outlives the writing.

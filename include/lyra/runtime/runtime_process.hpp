@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <exception>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -94,6 +93,10 @@ class ProcessExecution : public Runner {
   // `status()` reports of its process while that is neither suspended nor
   // ended (LRM 9.7).
   [[nodiscard]] virtual auto Activity() const -> ProcessExecutionState = 0;
+
+  // Its innermost frame, which is what a process stopped or woken from outside
+  // acts on. None for a reaction, which has no frame of its own.
+  [[nodiscard]] virtual auto Leaf() -> Activation* = 0;
 
   // Releases it, once its process has terminated: nothing of it runs or is
   // resumed again, and every wait it held ends.
@@ -439,10 +442,10 @@ class RuntimeProcess : public ClassObject {
   IntrusiveList<WaitMembership> termination_;
 };
 
-// A thread that is a stack of coroutine frames, which it owns while its body
-// runs: its body, the tasks it has called (LRM 9.5), and the foreign calls it
-// is inside (LRM 35.5). It is what executes its process, and what runs while
-// one of its frames does.
+// A thread that is a stack of coroutine frames: its body, which it owns while
+// the body runs and which owns each task it awaits (LRM 9.5), and the foreign
+// calls it is inside (LRM 35.5), which it owns until each returns. It is what
+// executes its process, and what runs while one of its frames does.
 class CoroutineThread final : public ProcessExecution {
  public:
   CoroutineThread(
@@ -506,25 +509,15 @@ class CoroutineThread final : public ProcessExecution {
   // body has terminated.
   [[nodiscard]] auto TopActivation() const -> Activation*;
 
-  // Hands this thread to `nested` and takes it back. A called task runs in its
+  // Hands this thread to `leaf` and takes it back. A called task runs in its
   // caller's thread (LRM 9.5) rather than as a process of its own, so one
-  // thread can be inside several activations at once; the innermost is what a
-  // stop this thread makes parks, and what the scheduler resumes. They are
-  // owned here because nothing below them outlives a suspension.
-  auto PushActivation(Coroutine<void> nested) -> Activation*;
-  void PopActivation();
-
-  // The same relation for a nested activation this thread does not own,
-  // because the frame that enabled it holds it. Which frame carries the thread
-  // is the same fact either way, so it is recorded the same way.
+  // thread can be inside several activations at once; the innermost is what
+  // process control from outside acts on (LRM 9.6.2, 9.7), and what a foreign
+  // call's return goes on in. The frame that called each holds it, as an
+  // awaiter holds what it awaits, so the thread records only which one carries
+  // it.
   void EnterLeaf(Activation* leaf);
   void LeaveLeaf();
-
-  // The run-time error that left the innermost activation's body, if any. A
-  // driver written as a coroutine stores whatever leaves the body it drives,
-  // because that is what the language does with an escaping exception; this
-  // takes it back out so it can continue on its way to a landing.
-  [[nodiscard]] auto TakeInnermostRaisedError() -> std::exception_ptr;
 
   // Enters `fe` -- the foreign call this thread's innermost frame is making --
   // and drives it to its first suspension or its return. Returns true if the
@@ -572,6 +565,11 @@ class CoroutineThread final : public ProcessExecution {
   // running terminates only once the body has returned here (LRM 9.7).
   auto ResumeWith(RuntimeEffects& effects, Activation* activation) -> bool;
 
+  // Resumes the leaf of a thread that has a foreign call still to return, by
+  // driving the innermost such call: it re-enters the native stack and goes on
+  // in the frame from within.
+  void ResumeUnderForeignCall();
+
   // Ends the process whose body has run out, as its completion slot says it
   // ended -- terminal state, frame release, waking what awaits its termination,
   // then reporting what it raised -- so a body can never be left terminated
@@ -591,15 +589,9 @@ class CoroutineThread final : public ProcessExecution {
   Coroutine<void> coroutine_;
   RunningState running_;
   ProcessExecutionState activity_ = ProcessExecutionState::kCreated;
-  // The frame the engine will resume next for this thread (invariant: a
-  // thread not running has exactly one active leaf). Starts at the top frame
-  // and follows the innermost parked frame as waits block it.
+  // The thread's innermost frame: starts at the top frame and moves to each
+  // task the thread enters, and back as it leaves.
   Activation* current_leaf_ = nullptr;
-  // The activations this thread is inside beyond its own body, innermost last,
-  // each called by the one before it. Empty while it runs its own body. Only
-  // the activations this thread owns are here; one a calling frame holds is
-  // recorded in `outer_leaves_` alone.
-  std::vector<Coroutine<void>> nested_activations_;
   // What `current_leaf_` was before each activation this thread entered, so
   // leaving one restores the frame that called it. Innermost last, the same
   // order as the activations themselves.
@@ -609,7 +601,7 @@ class CoroutineThread final : public ProcessExecution {
   // resume a thread blocked inside them. When one returns, the frame that made
   // it is the thread's innermost frame again, since every exported subroutine
   // it reached has left the frame it entered. Each is held until its own call
-  // returns, which is after the frame that made it has parked, so nothing
+  // returns, which is after the frame that made it has stopped, so nothing
   // shorter-lived can own one.
   std::vector<std::unique_ptr<ForeignExecution>> foreign_calls_;
 };

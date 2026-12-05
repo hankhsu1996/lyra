@@ -97,6 +97,12 @@ class CodeGenTypes {
   // is the values, as a C++ `std::array` is; every other owned value is one
   // runtime object, whose storage the library states.
   auto LayoutOf(lir::TypeId type) -> support::ObjectLayout;
+  // How a coroutine's promise is laid out: the library's own promise first,
+  // where the library's coroutine handle finds it, then the value of `answer`
+  // the body completes with where it has one, which its awaiter moves out from
+  // there.
+  auto PromiseLayoutOf(std::optional<lir::TypeId> answer)
+      -> value::ProductLayout;
   // Whether a value of `type` lies in storage of its own, which an operand of
   // it then names by address, as clang evaluates an aggregate into a slot
   // rather than into a register. Every owned value does but a pointer owning

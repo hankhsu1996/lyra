@@ -211,31 +211,46 @@ void lyra_rt_emit_error_at_caller(
 void lyra_rt_emit_fatal_at_caller(
     void* dispatcher, const void* text, const void* location);
 
-// Makes an execution the engine can schedule out of a generated body's own
-// frame, which is built with its arguments in place and stopped before its
-// first statement. The runtime owns the coroutine the engine schedules and
-// drives the generated one through its handle; the generated body never owns
-// the scheduler's coroutine, and every stretch of it -- the first included --
-// runs under that driver.
+// The promise a generated coroutine body's frame holds where a C++ compiler
+// lays out a coroutine's promise: the activation the engine queues and resumes,
+// and how the body completed. It is built in `storage` once the frame exists,
+// told that the body returned, asked where control goes once the body has
+// completed, and ended with the frame. Building it checks that the frame finds
+// it where it was built, since the engine reaches it through the frame and
+// nothing else, and tells the activation its frame, as a C++ promise's
+// `get_return_object` does. `final_suspend` is what the body's last suspension
+// awaits, in the shape a C++ compiler's wrapper of an awaiter's suspension has:
+// handed the promise and the completing frame, it answers the frame control
+// transfers to.
 //
-// The frame holds everything the body reads: a receiver it borrows, which
-// outlives every execution reading it, or the box of a closure it took over,
-// which it ends when it ends (LRM 9.3.2).
-auto lyra_rt_enter_coroutine(void* frame, void* out) noexcept -> void*;
+// An execution -- the frame a generated body's call answers, built with its
+// arguments in place and stopped before its first statement -- crosses as the
+// address of that frame. An entry that starts or registers one takes over the
+// frame it owns, as one handed a C++ coroutine's return object by value does;
+// one that awaits it only borrows it. The frame holds everything the body
+// reads: a receiver it borrows, which outlives every execution reading it, or
+// the box of a closure it took over, which it ends when it ends (LRM 9.3.2).
+void lyra_rt_promise_construct(void* storage, void* frame);
+void lyra_rt_promise_destroy(void* storage) noexcept;
+void lyra_rt_promise_return_void(void* storage) noexcept;
+auto lyra_rt_promise_final_suspend(void* storage, void* frame) noexcept
+    -> void*;
 
-// Calling a task (LRM 13.3, where the call is also named a task enable).
-// `await_coroutine` gives the calling thread to `activation` and runs it there,
-// so it executes in the caller's process (LRM 9.5) rather than as one of its
-// own, and answers whether the caller must park -- which a task that consumed
-// no time makes unnecessary. `release_coroutine` takes the thread back, ends
-// that activation, and raises into the caller a run-time error the call was
-// left by, since the call is one statement of the calling thread.
-//
-// Neither names the activation once it is handed over: a thread is inside one
-// called activation at a time, so the runtime knows which without being told,
-// and no scheduling identity reaches generated code.
-auto lyra_rt_await_coroutine(void* runtime, void* activation) -> bool;
-void lyra_rt_release_coroutine(void* runtime);
+// Calling a task (LRM 13.3, where the call is also named a task enable), as a
+// C++ awaiter's two steps. The awaiter keeps the execution it awaits and ends
+// it, which destroys its frame, once it has taken what it completed with.
+// `await_suspend` gives the calling thread to `execution` and runs it there, so
+// it executes in the caller's process (LRM 9.5) rather than as one of its own,
+// and answers whether the caller must park -- which a task that consumed no
+// time makes unnecessary. The caller is handed over as the promise of the frame
+// awaiting (`awaiting`), as a C++ awaiter is handed the coroutine suspending at
+// it, and is what the called activation continues once it completes.
+// `await_resume` takes the thread back and raises into the caller what the call
+// was left by other than its return, since the call is one statement of the
+// calling thread; the value it completed with stays in its promise for the
+// caller to take.
+auto lyra_rt_await_suspend(void* awaiting, void* execution) -> bool;
+void lyra_rt_await_resume(void* execution);
 
 // A static process handed to the run to start with its instance: a coroutine
 // the run resumes, or an object the run calls the parts of its reaction on.
@@ -300,16 +315,17 @@ auto lyra_rt_find_export_entry(void* scope, const void* subroutine)
     -> LyraMethodEntry;
 
 // The two directions of a DPI-C task across the boundary. Going out, the call
-// is carried on a stack of the runtime's own so an exported task it reaches can
-// suspend while simulation time advances (LRM 35.5.1.1); it is what an import
-// task's suspend edge is preceded by, so it answers whether the caller must
-// give up control, as a stop at a wait does. Coming in, a foreign caller is not
-// a coroutine and cannot await (LRM 35.8), so the entry it called drives the
-// body to completion on the stack that call is running on, and what the body
-// completes with lands in the storage its caller supplied rather than coming
-// back through the call.
-auto lyra_rt_run_foreign_task_on_fiber(void* runtime, void* closure) -> bool;
-void lyra_rt_run_exported_task_to_completion(void* activation);
+// is a wait, built in storage the caller gives like every wait below, and made
+// as the caller stops at it, on a stack of the runtime's own so an exported
+// task it reaches can suspend while simulation time advances (LRM 35.5.1.1).
+// Coming in, a foreign caller is not a coroutine and cannot await (LRM 35.8),
+// so the entry it called drives the execution to completion on the stack that
+// call is running on, in the thread that entered the foreign call, and then
+// takes the thread back and what it completed with as an awaiter does
+// (`await_resume` above). The entry keeps the execution and ends it.
+auto lyra_rt_foreign_task_call(void* runtime, void* closure, void* out)
+    -> void*;
+void lyra_rt_run_exported_task_to_completion(void* execution);
 
 // LRM 9.3.2 Table 9-1. Each takes the branches one `fork` spawned, in source
 // order, and hands them to the engine, which does not run any of them until the
@@ -899,9 +915,9 @@ void lyra_rt_bind_property_evaluation(void* wait, void* step, void* closure);
 
 // Every wait above is built in storage the caller gives, and every stop is
 // this, at one of them, answering whether the caller must give up control.
-// Which execution is waiting is the runtime's own to know, so no token crosses
-// the boundary.
-auto lyra_rt_park_at(void* runtime, void* wait) -> bool;
+// The frame stopping is handed over as its promise (`stopping`), as a C++
+// awaiter is handed the coroutine suspending at it.
+auto lyra_rt_park_coroutine(void* runtime, void* stopping, void* wait) -> bool;
 
 // What an evaluation states the places it reached in: the report a waited
 // evaluation hands on, one an implicit list is collected into, and one a
@@ -982,15 +998,15 @@ void lyra_rt_take_departure_if_due(void* runtime);
 // and becomes the departure no region may claim -- and answers the target that
 // departure names, which is what the handler tests; anything else is carried
 // on from inside the receive, unchanged. Declining raises the departure the
-// handler holds again, outward. Settling hands it to the activation a
-// suspendable body completes instead, which is how such a body is left by one:
-// it then completes as it would by returning, and whoever drives it carries
-// the departure on. Where handling begins and ends is the generated code's,
-// which spells it as clang does, so these name no raised type and leave the
-// extent of a handler to the code that knows it.
+// handler holds again, outward. Settling hands it to the promise of the
+// suspendable body it leaves, held at `activation`, which is how such a body is
+// left by one: it then completes as it would by returning, and whoever owns it
+// carries the departure on. Where handling begins and ends is the generated
+// code's, which spells it as clang does, so these name no raised type and leave
+// the extent of a handler to the code that knows it.
 auto lyra_rt_receive_departure() -> void*;
 [[noreturn]] void lyra_rt_decline_departure(void* target);
-void lyra_rt_settle_departure(void* target);
+void lyra_rt_settle_departure(void* promise, void* target);
 
 // Reads the current simulation time, scaled to the time unit of the design
 // element the call sits in (LRM 20.3). That unit is the caller's property
@@ -1553,14 +1569,11 @@ void lyra_rt_evaluation_attempt_resolve(
     void* attempt, std::int64_t index, std::uint64_t answer,
     std::uint64_t nonvacuous);
 
-// A value a body holds across a suspension (LRM 9.4) -- what a call it awaits
-// completes with. The cell lives in the running activation's store, so the
-// handle a generated frame holds across a suspension points into
-// activation-lifetime storage. `store` overwrites the cell -- the first store
+// A value cell keeping an object of the library's own, read and written where
+// the library keeps it. `store` overwrites the cell -- the first store
 // installs the declared representation -- and `load` answers with the value
 // where the cell holds it. No runtime handle and no subscriber wakeup: it is no
 // variable, and nothing waits on it.
-auto lyra_rt_string_value_cell_alloc() noexcept -> void*;
 void lyra_rt_string_value_cell_store(void* cell, const void* value) noexcept;
 auto lyra_rt_string_value_cell_load(void* cell) noexcept -> void*;
 
@@ -1689,7 +1702,6 @@ auto lyra_rt_real_from_integral(
     bool value_is_four_state, void* out) -> void*;
 auto lyra_rt_real_convert_from_shortreal(const void* value, void* out) -> void*;
 auto lyra_rt_real_convert_from_real(const void* value, void* out) -> void*;
-auto lyra_rt_real_value_cell_alloc() noexcept -> void*;
 void lyra_rt_real_value_cell_store(void* cell, const void* value) noexcept;
 auto lyra_rt_real_value_cell_load(void* cell) noexcept -> void*;
 auto lyra_rt_real_print_item_make(
@@ -1710,7 +1722,6 @@ auto lyra_rt_shortreal_from_integral(
     const void* value, std::int64_t value_width, bool value_is_signed,
     bool value_is_four_state, void* out) -> void*;
 auto lyra_rt_shortreal_convert_from_real(const void* value, void* out) -> void*;
-auto lyra_rt_shortreal_value_cell_alloc() noexcept -> void*;
 void lyra_rt_shortreal_value_cell_store(void* cell, const void* value) noexcept;
 auto lyra_rt_shortreal_value_cell_load(void* cell) noexcept -> void*;
 auto lyra_rt_shortreal_print_item_make(
@@ -1723,7 +1734,6 @@ auto lyra_rt_shortreal_format_arg_make(const void* value, void* out) -> void*;
 // variable holding one and a whole-value question ask of the library.
 auto lyra_rt_unmanagedref_case_equal(
     const void* lhs, const void* rhs, void* out) -> void*;
-auto lyra_rt_unmanagedref_value_cell_alloc() noexcept -> void*;
 void lyra_rt_unmanagedref_value_cell_store(
     void* cell, const void* value) noexcept;
 auto lyra_rt_unmanagedref_value_cell_load(void* cell) noexcept -> void*;
@@ -1747,7 +1757,6 @@ auto lyra_rt_managedref_ne(const void* lhs, const void* rhs) -> std::uint8_t;
 auto lyra_rt_managedref_case_equal(const void* lhs, const void* rhs, void* out)
     -> void*;
 auto lyra_rt_managedref_to_bool(const void* operand) -> bool;
-auto lyra_rt_managedref_value_cell_alloc() noexcept -> void*;
 void lyra_rt_managedref_value_cell_store(
     void* cell, const void* value) noexcept;
 auto lyra_rt_managedref_value_cell_load(void* cell) noexcept -> void*;
@@ -1810,7 +1819,6 @@ void lyra_rt_laidout_ref_end_takeover(
     const void* location);
 auto lyra_rt_laidout_cell_sampled_get(void* cell, const void* location) -> const
     void*;
-auto lyra_rt_laidout_value_cell_alloc(const void* held_type) noexcept -> void*;
 
 // The core a dynamic array is, laid out as its type says: an array of no
 // elements told the record `element` of its element type, built in `out`;
@@ -2276,7 +2284,6 @@ void lyra_rt_any_ref_arm_sampling(void* reference);
 auto lyra_rt_any_ref_sampled_get(void* reference, const void* location) -> const
     void*;
 auto lyra_rt_any_ref_open_for_write(void* reference, void* out) -> void*;
-auto lyra_rt_any_value_cell_alloc() noexcept -> void*;
 void lyra_rt_any_value_cell_store(void* cell, const void* value) noexcept;
 auto lyra_rt_any_value_cell_load(void* cell) noexcept -> void*;
 void lyra_rt_any_value_cell_construct(void* storage);
@@ -2855,7 +2862,6 @@ void lyra_rt_bit8_ref_arm_sampling(void* reference);
 auto lyra_rt_bit8_ref_sampled_get(void* reference, const void* location)
     -> const void*;
 auto lyra_rt_bit8_ref_open_for_write(void* reference, void* out) -> void*;
-auto lyra_rt_bit8_value_cell_alloc() noexcept -> void*;
 void lyra_rt_bit8_value_cell_construct(void* storage);
 void lyra_rt_bit8_sampled_history_construct(void* storage);
 void lyra_rt_bit8_sampled_history_destroy(void* storage);
@@ -2927,7 +2933,6 @@ void lyra_rt_bit16_ref_arm_sampling(void* reference);
 auto lyra_rt_bit16_ref_sampled_get(void* reference, const void* location)
     -> const void*;
 auto lyra_rt_bit16_ref_open_for_write(void* reference, void* out) -> void*;
-auto lyra_rt_bit16_value_cell_alloc() noexcept -> void*;
 void lyra_rt_bit16_value_cell_construct(void* storage);
 void lyra_rt_bit16_sampled_history_construct(void* storage);
 void lyra_rt_bit16_sampled_history_destroy(void* storage);
@@ -2999,7 +3004,6 @@ void lyra_rt_bit32_ref_arm_sampling(void* reference);
 auto lyra_rt_bit32_ref_sampled_get(void* reference, const void* location)
     -> const void*;
 auto lyra_rt_bit32_ref_open_for_write(void* reference, void* out) -> void*;
-auto lyra_rt_bit32_value_cell_alloc() noexcept -> void*;
 void lyra_rt_bit32_value_cell_construct(void* storage);
 void lyra_rt_bit32_sampled_history_construct(void* storage);
 void lyra_rt_bit32_sampled_history_destroy(void* storage);
@@ -3071,7 +3075,6 @@ void lyra_rt_bit64_ref_arm_sampling(void* reference);
 auto lyra_rt_bit64_ref_sampled_get(void* reference, const void* location)
     -> const void*;
 auto lyra_rt_bit64_ref_open_for_write(void* reference, void* out) -> void*;
-auto lyra_rt_bit64_value_cell_alloc() noexcept -> void*;
 void lyra_rt_bit64_value_cell_construct(void* storage);
 void lyra_rt_bit64_sampled_history_construct(void* storage);
 void lyra_rt_bit64_sampled_history_destroy(void* storage);
@@ -3143,7 +3146,6 @@ void lyra_rt_logic8_ref_arm_sampling(void* reference);
 auto lyra_rt_logic8_ref_sampled_get(void* reference, const void* location)
     -> const void*;
 auto lyra_rt_logic8_ref_open_for_write(void* reference, void* out) -> void*;
-auto lyra_rt_logic8_value_cell_alloc() noexcept -> void*;
 void lyra_rt_logic8_value_cell_construct(void* storage);
 void lyra_rt_logic8_sampled_history_construct(void* storage);
 void lyra_rt_logic8_sampled_history_destroy(void* storage);
@@ -3216,7 +3218,6 @@ void lyra_rt_logic16_ref_arm_sampling(void* reference);
 auto lyra_rt_logic16_ref_sampled_get(void* reference, const void* location)
     -> const void*;
 auto lyra_rt_logic16_ref_open_for_write(void* reference, void* out) -> void*;
-auto lyra_rt_logic16_value_cell_alloc() noexcept -> void*;
 void lyra_rt_logic16_value_cell_construct(void* storage);
 void lyra_rt_logic16_sampled_history_construct(void* storage);
 void lyra_rt_logic16_sampled_history_destroy(void* storage);
@@ -3289,7 +3290,6 @@ void lyra_rt_logic32_ref_arm_sampling(void* reference);
 auto lyra_rt_logic32_ref_sampled_get(void* reference, const void* location)
     -> const void*;
 auto lyra_rt_logic32_ref_open_for_write(void* reference, void* out) -> void*;
-auto lyra_rt_logic32_value_cell_alloc() noexcept -> void*;
 void lyra_rt_logic32_value_cell_construct(void* storage);
 void lyra_rt_logic32_sampled_history_construct(void* storage);
 void lyra_rt_logic32_sampled_history_destroy(void* storage);
@@ -3362,7 +3362,6 @@ void lyra_rt_logic64_ref_arm_sampling(void* reference);
 auto lyra_rt_logic64_ref_sampled_get(void* reference, const void* location)
     -> const void*;
 auto lyra_rt_logic64_ref_open_for_write(void* reference, void* out) -> void*;
-auto lyra_rt_logic64_value_cell_alloc() noexcept -> void*;
 void lyra_rt_logic64_value_cell_construct(void* storage);
 void lyra_rt_logic64_sampled_history_construct(void* storage);
 void lyra_rt_logic64_sampled_history_destroy(void* storage);
@@ -3460,7 +3459,6 @@ auto lyra_rt_bit_wide_ref_sampled_get(void* reference, const void* location)
     -> const void*;
 auto lyra_rt_bit_wide_ref_open_for_write(
     void* reference, std::int64_t width, void* out) -> void*;
-auto lyra_rt_bit_wide_value_cell_alloc(std::int64_t width) noexcept -> void*;
 void lyra_rt_bit_wide_value_cell_construct(std::int64_t width, void* storage);
 void lyra_rt_bit_wide_value_cell_destroy(void* storage);
 void lyra_rt_bit_wide_sampled_history_construct(void* storage);
@@ -3540,7 +3538,6 @@ auto lyra_rt_logic_wide_ref_sampled_get(void* reference, const void* location)
     -> const void*;
 auto lyra_rt_logic_wide_ref_open_for_write(
     void* reference, std::int64_t width, void* out) -> void*;
-auto lyra_rt_logic_wide_value_cell_alloc(std::int64_t width) noexcept -> void*;
 void lyra_rt_logic_wide_value_cell_construct(std::int64_t width, void* storage);
 void lyra_rt_logic_wide_value_cell_destroy(void* storage);
 void lyra_rt_logic_wide_sampled_history_construct(void* storage);

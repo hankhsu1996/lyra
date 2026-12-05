@@ -65,6 +65,10 @@ auto RuntimeOpName(RuntimeOp op) -> std::string_view {
       return "from_elements";
     case RuntimeOp::kSettleDeparture:
       return "settle_departure";
+    case RuntimeOp::kReturnVoid:
+      return "return_void";
+    case RuntimeOp::kFinalSuspend:
+      return "final_suspend";
     case RuntimeOp::kStreamWrite:
       return "stream_write";
     case RuntimeOp::kStreamBuild:
@@ -85,6 +89,10 @@ auto RuntimeOpName(RuntimeOp op) -> std::string_view {
       return "element_default";
     case RuntimeOp::kDiscardedWrite:
       return "discarded_write";
+    case RuntimeOp::kValueCellLoad:
+      return "value_cell_load";
+    case RuntimeOp::kValueCellStore:
+      return "value_cell_store";
     case RuntimeOp::kConstruct:
       return "construct";
     case RuntimeOp::kDestroy:
@@ -212,12 +220,6 @@ auto RuntimeSymbol(lir::CoroutineTarget::Op op) -> std::string {
   return Symbol(lir::CoroutineOpName(op));
 }
 
-auto RuntimeSymbol(support::ValueDomain domain, lir::ValueCellTarget::Op op)
-    -> std::string {
-  ToldOf(domain, op);
-  return Symbol(domain, lir::ValueCellOpName(op));
-}
-
 auto RuntimeSymbol(support::ValueDomain domain, lir::OpenWriteTarget::Op op)
     -> std::string {
   ToldOf(domain, op);
@@ -282,6 +284,10 @@ auto OperandReadingsOf(RuntimeOp op) -> support::OperandReadings {
     // the bits.
     case RuntimeOp::kInsertDesignatedBits:
       return {kMachine, kMachine, kPosition, kBits};
+    // The cell, then the value it is to hold.
+    case RuntimeOp::kValueCellStore:
+      return {kMachine, kHeld};
+    case RuntimeOp::kValueCellLoad:
     case RuntimeOp::kCellRefer:
     case RuntimeOp::kReferStorage:
     case RuntimeOp::kRunProgram:
@@ -295,6 +301,8 @@ auto OperandReadingsOf(RuntimeOp op) -> support::OperandReadings {
     case RuntimeOp::kToBool:
     case RuntimeOp::kDefault:
     case RuntimeOp::kSettleDeparture:
+    case RuntimeOp::kReturnVoid:
+    case RuntimeOp::kFinalSuspend:
     case RuntimeOp::kStreamBuild:
     case RuntimeOp::kRunBuild:
     case RuntimeOp::kFromElements:
@@ -334,6 +342,8 @@ auto AnswerToldOf(RuntimeOp op) -> support::AnswerTold {
     case RuntimeOp::kToBool:
     case RuntimeOp::kDefault:
     case RuntimeOp::kSettleDeparture:
+    case RuntimeOp::kReturnVoid:
+    case RuntimeOp::kFinalSuspend:
     case RuntimeOp::kStreamWrite:
     case RuntimeOp::kRunWrite:
     case RuntimeOp::kRunBuild:
@@ -342,6 +352,8 @@ auto AnswerToldOf(RuntimeOp op) -> support::AnswerTold {
     case RuntimeOp::kInsertBits:
     case RuntimeOp::kInsertDesignatedBits:
     case RuntimeOp::kFromElements:
+    case RuntimeOp::kValueCellLoad:
+    case RuntimeOp::kValueCellStore:
     case RuntimeOp::kConstruct:
     case RuntimeOp::kDestroy:
     case RuntimeOp::kCopy:
@@ -350,20 +362,6 @@ auto AnswerToldOf(RuntimeOp op) -> support::AnswerTold {
       return support::AnswerTold::kNothing;
   }
   throw InternalError("llvm codegen: unknown runtime operation");
-}
-
-auto OperandReadingsOf(lir::ValueCellTarget::Op op)
-    -> support::OperandReadings {
-  using enum support::OperandReading;
-  switch (op) {
-    case lir::ValueCellTarget::Op::kAllocate:
-    case lir::ValueCellTarget::Op::kLoad:
-      return {};
-    // The cell, then the value it is to hold.
-    case lir::ValueCellTarget::Op::kStore:
-      return {kMachine, kHeld};
-  }
-  throw InternalError("llvm codegen: unknown value cell operation");
 }
 
 auto OperandReadingsOf(lir::OpenWriteTarget::Op op)

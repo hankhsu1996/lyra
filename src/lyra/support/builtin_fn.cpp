@@ -2036,12 +2036,6 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "wait_continuously_on",
           .declaration = RuntimeFunction("WaitContinuouslyOn"),
           .takes_the_location = false};
-    case BuiltinFn::kParkAt:
-      return {
-          .name = "park_at",
-          .declaration = RuntimeFunction("ParkAt"),
-          .takes_the_runtime_handle = true,
-          .takes_the_location = false};
     case BuiltinFn::kReadReportForWaitedEvaluation:
       return {
           .name = "read_report_for_waited_evaluation",
@@ -3155,10 +3149,10 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .takes_a_type_argument = true,
           .takes_the_location = false,
           .answer_told = AnswerTold::kAnswerType};
-    case BuiltinFn::kRunForeignTaskOnFiber:
+    case BuiltinFn::kForeignTaskCall:
       return {
-          .name = "run_foreign_task_on_fiber",
-          .declaration = RuntimeFunction("RunForeignTaskOnFiber"),
+          .name = "foreign_task_call",
+          .declaration = RuntimeFunction("ForeignTaskCall"),
           .takes_the_runtime_handle = true,
           .takes_the_location = false,
           .callables = {kEffectFnOnceWhileItsAnswerIsHeld}};

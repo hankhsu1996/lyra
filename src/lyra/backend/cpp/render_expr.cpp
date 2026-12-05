@@ -815,12 +815,11 @@ void RenderExpr(
                 view, out, "co_await ",
                 Operand{.expr = a.execution, .at_least = Precedence::kPostfix});
           },
-          // A park answers whether it parked, so it is wrapped to be
-          // awaitable: `co_await Suspension{call}`.
           [&](const mir::WaitExpr& w) {
             const Enclosure enclosure(out, Precedence::kPrefix, at_least);
             Write(
-                view, out, "co_await ", SuspensionCppType(), "{", w.park, "}");
+                view, out, "co_await ",
+                Operand{.expr = w.wait, .at_least = Precedence::kPostfix});
           },
       },
       expr.data);

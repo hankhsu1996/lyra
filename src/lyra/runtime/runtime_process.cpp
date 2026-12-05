@@ -10,7 +10,6 @@
 #include "lyra/runtime/cancellation.hpp"
 #include "lyra/runtime/coroutine.hpp"
 #include "lyra/runtime/foreign_execution.hpp"
-#include "lyra/runtime/generated_call_scope.hpp"
 #include "lyra/runtime/object_ref.hpp"
 #include "lyra/runtime/region.hpp"
 #include "lyra/runtime/runtime.hpp"
@@ -138,21 +137,6 @@ auto RuntimeProcess::BlockedLeaf() -> Activation* {
   return leaf;
 }
 
-auto CoroutineThread::PushActivation(Coroutine<void> nested) -> Activation* {
-  nested_activations_.push_back(std::move(nested));
-  Activation* const leaf = nested_activations_.back().Token();
-  // A called task runs in its caller's thread (LRM 9.5), so it reaches the same
-  // identity, lineage and disable membership as the body that called it.
-  leaf->thread = this;
-  EnterLeaf(leaf);
-  return leaf;
-}
-
-void CoroutineThread::PopActivation() {
-  LeaveLeaf();
-  nested_activations_.pop_back();
-}
-
 void CoroutineThread::EnterLeaf(Activation* leaf) {
   outer_leaves_.push_back(current_leaf_);
   current_leaf_ = leaf;
@@ -175,15 +159,9 @@ void LeaveActivation(Activation& leaf) {
   leaf.Thread().LeaveLeaf();
 }
 
-void EnterNestedActivation(
-    Activation& nested, std::coroutine_handle<> continuation) {
-  nested.continuation = continuation;
-  nested.thread = &current_runtime().RunningThread();
-  EnterActivation(nested);
-}
-
-auto CoroutineThread::TakeInnermostRaisedError() -> std::exception_ptr {
-  return nested_activations_.back().Handle().promise().TakeRaisedError();
+void EnterCalledActivation(Activation& called, const Activation& caller) {
+  called.thread = caller.thread;
+  EnterActivation(called);
 }
 
 void RuntimeProcess::Suspend() {
@@ -230,10 +208,20 @@ void CoroutineThread::StartAgain(RuntimeEffects& effects, bool departure_due) {
   }
   Stopping stopping(effects, *current_leaf_, current_leaf_->Context().regions);
   awaiter->StopAgain(stopping);
-  if (stopping.Stopped()) {
-    current_leaf_->ParkOn(*awaiter);
-  } else {
-    effects.Wake(current_leaf_);
+  switch (stopping.Placed()) {
+    case Stopping::Placement::kCarriesOn:
+      effects.Wake(current_leaf_);
+      return;
+    case Stopping::Placement::kInAQueue:
+    case Stopping::Placement::kUntilAnOccurrence:
+      current_leaf_->ParkOn(*awaiter);
+      return;
+    case Stopping::Placement::kUnderAForeignCall:
+      // A frame under a foreign call is parked on nothing, so nothing stopped
+      // from outside is parked on that call's wait.
+      throw InternalError(
+          "CoroutineThread::StartAgain: a frame was parked on a foreign call's "
+          "wait -- please report this as a bug");
   }
 }
 
@@ -331,14 +319,6 @@ void RuntimeProcess::ReleaseTerminatedLineage(RuntimeProcess& process) {
 
 auto CoroutineThread::DriveForeignVehicle(ForeignExecution& fe) -> bool {
   const ForeignThreadGuard guard(*this);
-  // Foreign code reached from here may call back into generated code (LRM
-  // 35.7) that keeps values across a park, so each stretch of the call names
-  // the call's own store. The scope is one stretch of the call rather than the
-  // whole of it, because the stack parks between two stretches and a scope open
-  // across that would still be the innermost one while some other execution
-  // ran. No generated body completes into it -- the call ends by the foreign
-  // code returning -- so nothing settles a departure here.
-  const GeneratedCallScope stretch(fe.Values(), nullptr);
   fe.Resume();
   return fe.IsDone();
 }
@@ -391,15 +371,12 @@ void CoroutineThread::ReleaseExecution() {
   // this body spawned may still be running, which is why the node itself stays
   // (LRM 9.6.3).
   //
-  // A thread that had handed itself to a called activation holds that frame
-  // too, and it is the innermost one -- so it, not the body below it, is what a
-  // wait target can still name.
-  //
   // Releasing a frame runs the cleanups it holds open, leaving the disable
   // targets it is inside among them, and those are this process's to leave
-  // whoever is running when it is killed.
+  // whoever is running when it is killed. A frame awaiting a called activation
+  // holds it among those, so the innermost frame goes first, as a C++
+  // coroutine's awaited task goes with the frame awaiting it.
   const RunnerGuard releasing(current_runtime(), *this);
-  nested_activations_.clear();
   coroutine_ = Coroutine<void>{};
   current_leaf_ = nullptr;
 }
@@ -448,29 +425,30 @@ auto CoroutineThread::ResumeWith(
     // whatever ran before, which a nested foreign call that re-enters
     // generated code gets back on its way out.
     const RunnerGuard resume_guard(effects, *this);
-    // A leaf that blocked under a foreign call is resumed by driving the
-    // innermost call its thread has entered, which re-enters the native stack
-    // and continues the coroutine from within; a leaf blocked on the runtime's
-    // own stack is resumed directly by a symmetric transfer into its frame.
+    // A leaf blocked on the runtime's own stack is resumed directly by a
+    // symmetric transfer into its frame.
     if (HasLiveForeignCall()) {
-      // A foreign call that returned goes on in the frame that made it, on the
-      // stack that frame runs on -- the call before it, or, once the outermost
-      // has returned, the runtime's own, where the frame is resumed directly. A
-      // drive that does not return ended where a frame inside that call blocked
-      // again.
-      while (DriveForeignVehicle(*foreign_calls_.back())) {
-        foreign_calls_.pop_back();
-        if (!HasLiveForeignCall()) {
-          current_leaf_->coroutine.resume();
-          break;
-        }
-      }
+      ResumeUnderForeignCall();
     } else {
       activation->coroutine.resume();
     }
   }
   activity_ = ProcessExecutionState::kWaiting;
   return coroutine_.Done();
+}
+
+void CoroutineThread::ResumeUnderForeignCall() {
+  // A foreign call that returned goes on in the frame that made it, on the
+  // stack that frame runs on -- the call before it, or, once the outermost has
+  // returned, the runtime's own, where the frame is resumed directly. A drive
+  // that does not return ended where a frame inside that call blocked again.
+  while (DriveForeignVehicle(*foreign_calls_.back())) {
+    foreign_calls_.pop_back();
+    if (!HasLiveForeignCall()) {
+      current_leaf_->coroutine.resume();
+      break;
+    }
+  }
 }
 
 auto CoroutineThread::EndRunOut(RuntimeEffects& effects) -> bool {

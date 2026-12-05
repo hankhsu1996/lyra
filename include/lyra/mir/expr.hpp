@@ -608,15 +608,18 @@ struct AwaitExpr {
   ExprId execution;
 };
 
-// Stopping this execution where `park` says to (LRM 9.4 timing controls, 9.6
-// `wait fork`, 9.7 `await`, a foreign task's fiber): `park` is a call that has
-// parked the execution and arranged how it resumes, and answers whether
-// control must be given up at all, so control leaves here where it answers
-// true and comes back when the execution is resumed. Yields nothing. A
-// different operation from awaiting an execution: what ends the wait is the
-// scheduler rather than another body, and nothing is handed back.
+// Stopping the activation this body runs as at the wait `wait` names (LRM 9.4
+// timing controls, 9.6 `wait fork`, 9.7 `await`, a foreign task's call): a
+// place of the runtime's wait type, which whatever construct reached here
+// built, and which says where the activation carries on -- at once, where what
+// it waits for has already happened, or once that happens, after control has
+// left here. The activation stopping is the one evaluating this, as a C++
+// awaiter is handed the coroutine suspending at it, so nothing names it.
+// Yields nothing. A different operation from awaiting an execution: what ends
+// the wait is the scheduler rather than another body, and nothing is handed
+// back.
 struct WaitExpr {
-  ExprId park;
+  ExprId wait;
 };
 
 // The definition every object of one class carries, which the unit defining

@@ -1060,10 +1060,6 @@ enum class BuiltinFn : std::uint16_t {
   // expression: a change the process makes itself while it runs evaluates it
   // again. Answers the wait.
   kWaitContinuouslyOn,
-  // LRM 9.4 every stop: it takes the runtime handle and the wait the body holds
-  // -- whichever construct built it -- and answers whether the caller must give
-  // up control; the execution continues when what the wait waits for happens.
-  kParkAt,
   // LRM 9.4.2 / 9.4.3 the waits on what an evaluation the process made
   // reached, each taking one read report per expression evaluated and built at
   // the stop. The process decides these by evaluating again, so an event
@@ -1649,15 +1645,14 @@ enum class BuiltinFn : std::uint16_t {
   kDpiOpenArrayOrdinal,
   kDpiOpenArrayPut,
   kDpiOpenArrayWord,
-  // Runs a DPI-C import task's foreign call (LRM 35.5.2) on a fiber whose
-  // native stack can be parked while simulation time advances. It is where the
-  // import's caller stops, so it answers whether the caller must give up
-  // control, exactly as stopping at a wait does. The call itself is
-  // `args[1]`, a closure of the whole boundary; a foreign task may consume time
-  // by calling back an exported task that suspends, and the fiber is what lets
-  // that suspension cross a native stack the runtime does not own. A free
-  // function over the run and that closure.
-  kRunForeignTaskOnFiber,
+  // The wait for a DPI-C import task's foreign call (LRM 35.5.2), made as the
+  // import's caller stops at it, on a fiber whose native stack can be parked
+  // while simulation time advances. The call itself is `args[1]`, a closure of
+  // the whole boundary; a foreign task may consume time by calling back an
+  // exported task that suspends, and the fiber is what lets that suspension
+  // cross a native stack the runtime does not own. A free function over the
+  // run and that closure. Answers the wait.
+  kForeignTaskCall,
   // Runs an exported SV task's coroutine body to completion synchronously and
   // yields its completion payload. A foreign C caller of an exported task (LRM
   // 35.8) is not a coroutine and cannot await the task body, so the C entry

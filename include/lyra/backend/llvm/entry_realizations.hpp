@@ -189,8 +189,6 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming;
 // where it realizes that entry per representation of a value; none for an
 // entry it realizes once or per object.
 auto RealizationsOf(RuntimeOp op) -> std::span<const RealizedFor>;
-auto RealizationsOf(lir::ValueCellTarget::Op op)
-    -> std::span<const RealizedFor>;
 auto RealizationsOf(lir::OpenWriteTarget::Op op)
     -> std::span<const RealizedFor>;
 
@@ -198,7 +196,6 @@ auto RealizationsOf(lir::OpenWriteTarget::Op op)
 // library holds no realization of the entry for is a compiler defect, refused
 // here and where its symbol is composed alike.
 auto ToldOf(support::ValueDomain domain, RuntimeOp op) -> Told;
-auto ToldOf(support::ValueDomain domain, lir::ValueCellTarget::Op op) -> Told;
 auto ToldOf(support::ValueDomain domain, lir::OpenWriteTarget::Op op) -> Told;
 auto ToldOf(support::ValueDomain domain, support::BuiltinFn fn) -> Told;
 auto ToldOf(

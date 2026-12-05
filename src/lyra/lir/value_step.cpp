@@ -186,7 +186,8 @@ auto StepOf(const CompilationUnit& unit, TypeId type, support::ValueStep step)
           // gives the storage back. What it points at is ended through the
           // definition that value opens with where only that definition knows
           // it -- an object of whatever class it was created as, a closure of
-          // no known type -- and otherwise as its type says, where the pointer
+          // no known type, a coroutine's frame, which opens with how it is
+          // destroyed -- and otherwise as its type says, where the pointer
           // ends.
           [&](const OwnedStorageAddress&) -> StepKind {
             switch (step) {
@@ -197,6 +198,9 @@ auto StepOf(const CompilationUnit& unit, TypeId type, support::ValueStep step)
                 return DeletedStep{};
               case support::ValueStep::kEnd:
                 break;
+            }
+            if (stated.Is<CoroutineType>()) {
+              return VirtualStep{};
             }
             const Type& pointee = unit.types.Get(*stated.Pointee());
             if (pointee.Is<ObjectType>() ||

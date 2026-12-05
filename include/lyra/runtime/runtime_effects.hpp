@@ -72,6 +72,10 @@ class RuntimeEffects {
   // run when that region runs. Naming the placement is the whole of what a
   // suspending construct tells the engine; nothing here says what it waits for.
   void Schedule(SimTime when, support::Region region, Schedulable* scheduled);
+  // The same, where whoever places it has already found `when` to be after
+  // now, so the slot is a later one and the time is not read again.
+  void ScheduleLater(
+      SimTime when, support::Region region, Schedulable* scheduled);
   // The same for a timer, which fires when that region runs.
   void Schedule(SimTime when, support::Region region, Timer& timer);
 
@@ -397,6 +401,11 @@ class RuntimeEffects {
 
   [[nodiscard]] auto Now() const -> SimTime;
   [[nodiscard]] auto GlobalPrecisionPower() const -> std::int8_t;
+  // `steps` of 10^`unit_power` seconds in a scope whose precision is
+  // 10^`precision_power`, as ticks of the global time precision (LRM 3.14).
+  [[nodiscard]] auto TicksOf(
+      SimDuration steps, std::int8_t unit_power,
+      std::int8_t precision_power) const -> SimDuration;
 
   // LRM 20.4.3: the design-wide `$timeformat` state.
   [[nodiscard]] auto TimeFormat() const -> const value::TimeFormat&;

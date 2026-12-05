@@ -83,9 +83,13 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_emit_warning_at_caller", &lyra_rt_emit_warning_at_caller);
   add("lyra_rt_emit_error_at_caller", &lyra_rt_emit_error_at_caller);
   add("lyra_rt_emit_fatal_at_caller", &lyra_rt_emit_fatal_at_caller);
-  add("lyra_rt_enter_coroutine", &lyra_rt_enter_coroutine);
-  add("lyra_rt_await_coroutine", &lyra_rt_await_coroutine);
-  add("lyra_rt_release_coroutine", &lyra_rt_release_coroutine);
+  add("lyra_rt_promise_construct", &lyra_rt_promise_construct);
+  add("lyra_rt_promise_destroy", &lyra_rt_promise_destroy);
+  add("lyra_rt_promise_return_void", &lyra_rt_promise_return_void);
+  add("lyra_rt_promise_final_suspend", &lyra_rt_promise_final_suspend);
+  add("lyra_rt_await_suspend", &lyra_rt_await_suspend);
+  add("lyra_rt_await_resume", &lyra_rt_await_resume);
+  add("lyra_rt_park_coroutine", &lyra_rt_park_coroutine);
   add("lyra_rt_register_coroutine", &lyra_rt_register_coroutine);
   add("lyra_rt_register_reaction", &lyra_rt_register_reaction);
   add("lyra_rt_register_final", &lyra_rt_register_final);
@@ -111,7 +115,7 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_register_namespace", &lyra_rt_register_namespace);
   add("lyra_rt_current_export_scope", &lyra_rt_current_export_scope);
   add("lyra_rt_find_export_entry", &lyra_rt_find_export_entry);
-  add("lyra_rt_run_foreign_task_on_fiber", &lyra_rt_run_foreign_task_on_fiber);
+  add("lyra_rt_foreign_task_call", &lyra_rt_foreign_task_call);
   add("lyra_rt_run_exported_task_to_completion",
       &lyra_rt_run_exported_task_to_completion);
   add("lyra_rt_spawn_all", &lyra_rt_spawn_all);
@@ -217,7 +221,6 @@ void BindEngineEntries(const auto& add) {
       &lyra_rt_wait_on_property_evaluation);
   add("lyra_rt_attempts_of", &lyra_rt_attempts_of);
   add("lyra_rt_bind_property_evaluation", &lyra_rt_bind_property_evaluation);
-  add("lyra_rt_park_at", &lyra_rt_park_at);
   add("lyra_rt_read_report_for_waited_evaluation",
       &lyra_rt_read_report_for_waited_evaluation);
   add("lyra_rt_read_report_for_implicit_list",
@@ -712,7 +715,6 @@ void BindValueEntries(const auto& add) {
       &lyra_rt_evaluation_attempt_implication_nonvacuous);
   add("lyra_rt_evaluation_attempt_resolve",
       &lyra_rt_evaluation_attempt_resolve);
-  add("lyra_rt_string_value_cell_alloc", &lyra_rt_string_value_cell_alloc);
   add("lyra_rt_string_value_cell_store", &lyra_rt_string_value_cell_store);
   add("lyra_rt_string_value_cell_load", &lyra_rt_string_value_cell_load);
   add("lyra_rt_assert", &lyra_rt_assert);
@@ -880,7 +882,6 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_real_convert_from_shortreal",
       &lyra_rt_real_convert_from_shortreal);
   add("lyra_rt_real_convert_from_real", &lyra_rt_real_convert_from_real);
-  add("lyra_rt_real_value_cell_alloc", &lyra_rt_real_value_cell_alloc);
   add("lyra_rt_real_value_cell_store", &lyra_rt_real_value_cell_store);
   add("lyra_rt_real_value_cell_load", &lyra_rt_real_value_cell_load);
   add("lyra_rt_real_print_item_make", &lyra_rt_real_print_item_make);
@@ -893,16 +894,12 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_shortreal_from_integral", &lyra_rt_shortreal_from_integral);
   add("lyra_rt_shortreal_convert_from_real",
       &lyra_rt_shortreal_convert_from_real);
-  add("lyra_rt_shortreal_value_cell_alloc",
-      &lyra_rt_shortreal_value_cell_alloc);
   add("lyra_rt_shortreal_value_cell_store",
       &lyra_rt_shortreal_value_cell_store);
   add("lyra_rt_shortreal_value_cell_load", &lyra_rt_shortreal_value_cell_load);
   add("lyra_rt_shortreal_print_item_make", &lyra_rt_shortreal_print_item_make);
   add("lyra_rt_shortreal_format_arg_make", &lyra_rt_shortreal_format_arg_make);
   add("lyra_rt_unmanagedref_case_equal", &lyra_rt_unmanagedref_case_equal);
-  add("lyra_rt_unmanagedref_value_cell_alloc",
-      &lyra_rt_unmanagedref_value_cell_alloc);
   add("lyra_rt_unmanagedref_value_cell_store",
       &lyra_rt_unmanagedref_value_cell_store);
   add("lyra_rt_unmanagedref_value_cell_load",
@@ -916,8 +913,6 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_unmanagedref_cell_sampled_get",
       &lyra_rt_unmanagedref_cell_sampled_get);
   add("lyra_rt_managedref_default", &lyra_rt_managedref_default);
-  add("lyra_rt_managedref_value_cell_alloc",
-      &lyra_rt_managedref_value_cell_alloc);
   add("lyra_rt_managedref_value_cell_store",
       &lyra_rt_managedref_value_cell_store);
   add("lyra_rt_managedref_value_cell_load",
@@ -1054,7 +1049,6 @@ void BindValueEntries(const auto& add) {
       &lyra_rt_laidout_cell_drive_takeover);
   add("lyra_rt_laidout_cell_end_takeover", &lyra_rt_laidout_cell_end_takeover);
   add("lyra_rt_laidout_cell_sampled_get", &lyra_rt_laidout_cell_sampled_get);
-  add("lyra_rt_laidout_value_cell_alloc", &lyra_rt_laidout_value_cell_alloc);
   add("lyra_rt_dynamic_array_construct", &lyra_rt_dynamic_array_construct);
   add("lyra_rt_dynamic_array_generation", &lyra_rt_dynamic_array_generation);
   add("lyra_rt_dynamic_array_adopt", &lyra_rt_dynamic_array_adopt);
@@ -1273,7 +1267,6 @@ void BindMemberOperationEntries(const auto& add) {
   add("lyra_rt_any_ref_arm_sampling", &lyra_rt_any_ref_arm_sampling);
   add("lyra_rt_any_ref_sampled_get", &lyra_rt_any_ref_sampled_get);
   add("lyra_rt_any_ref_open_for_write", &lyra_rt_any_ref_open_for_write);
-  add("lyra_rt_any_value_cell_alloc", &lyra_rt_any_value_cell_alloc);
   add("lyra_rt_any_value_cell_store", &lyra_rt_any_value_cell_store);
   add("lyra_rt_any_value_cell_load", &lyra_rt_any_value_cell_load);
   add("lyra_rt_any_value_cell_construct", &lyra_rt_any_value_cell_construct);
@@ -1445,7 +1438,6 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_bit8_ref_arm_sampling", &lyra_rt_bit8_ref_arm_sampling);
   add("lyra_rt_bit8_ref_sampled_get", &lyra_rt_bit8_ref_sampled_get);
   add("lyra_rt_bit8_ref_open_for_write", &lyra_rt_bit8_ref_open_for_write);
-  add("lyra_rt_bit8_value_cell_alloc", &lyra_rt_bit8_value_cell_alloc);
   add("lyra_rt_bit8_value_cell_construct", &lyra_rt_bit8_value_cell_construct);
   add("lyra_rt_bit8_sampled_history_construct",
       &lyra_rt_bit8_sampled_history_construct);
@@ -1501,7 +1493,6 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_bit16_ref_arm_sampling", &lyra_rt_bit16_ref_arm_sampling);
   add("lyra_rt_bit16_ref_sampled_get", &lyra_rt_bit16_ref_sampled_get);
   add("lyra_rt_bit16_ref_open_for_write", &lyra_rt_bit16_ref_open_for_write);
-  add("lyra_rt_bit16_value_cell_alloc", &lyra_rt_bit16_value_cell_alloc);
   add("lyra_rt_bit16_value_cell_construct",
       &lyra_rt_bit16_value_cell_construct);
   add("lyra_rt_bit16_sampled_history_construct",
@@ -1560,7 +1551,6 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_bit32_ref_arm_sampling", &lyra_rt_bit32_ref_arm_sampling);
   add("lyra_rt_bit32_ref_sampled_get", &lyra_rt_bit32_ref_sampled_get);
   add("lyra_rt_bit32_ref_open_for_write", &lyra_rt_bit32_ref_open_for_write);
-  add("lyra_rt_bit32_value_cell_alloc", &lyra_rt_bit32_value_cell_alloc);
   add("lyra_rt_bit32_value_cell_construct",
       &lyra_rt_bit32_value_cell_construct);
   add("lyra_rt_bit32_sampled_history_construct",
@@ -1619,7 +1609,6 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_bit64_ref_arm_sampling", &lyra_rt_bit64_ref_arm_sampling);
   add("lyra_rt_bit64_ref_sampled_get", &lyra_rt_bit64_ref_sampled_get);
   add("lyra_rt_bit64_ref_open_for_write", &lyra_rt_bit64_ref_open_for_write);
-  add("lyra_rt_bit64_value_cell_alloc", &lyra_rt_bit64_value_cell_alloc);
   add("lyra_rt_bit64_value_cell_construct",
       &lyra_rt_bit64_value_cell_construct);
   add("lyra_rt_bit64_sampled_history_construct",
@@ -1681,7 +1670,6 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_logic8_ref_arm_sampling", &lyra_rt_logic8_ref_arm_sampling);
   add("lyra_rt_logic8_ref_sampled_get", &lyra_rt_logic8_ref_sampled_get);
   add("lyra_rt_logic8_ref_open_for_write", &lyra_rt_logic8_ref_open_for_write);
-  add("lyra_rt_logic8_value_cell_alloc", &lyra_rt_logic8_value_cell_alloc);
   add("lyra_rt_logic8_value_cell_construct",
       &lyra_rt_logic8_value_cell_construct);
   add("lyra_rt_logic8_sampled_history_construct",
@@ -1746,7 +1734,6 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_logic16_ref_sampled_get", &lyra_rt_logic16_ref_sampled_get);
   add("lyra_rt_logic16_ref_open_for_write",
       &lyra_rt_logic16_ref_open_for_write);
-  add("lyra_rt_logic16_value_cell_alloc", &lyra_rt_logic16_value_cell_alloc);
   add("lyra_rt_logic16_value_cell_construct",
       &lyra_rt_logic16_value_cell_construct);
   add("lyra_rt_logic16_sampled_history_construct",
@@ -1812,7 +1799,6 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_logic32_ref_sampled_get", &lyra_rt_logic32_ref_sampled_get);
   add("lyra_rt_logic32_ref_open_for_write",
       &lyra_rt_logic32_ref_open_for_write);
-  add("lyra_rt_logic32_value_cell_alloc", &lyra_rt_logic32_value_cell_alloc);
   add("lyra_rt_logic32_value_cell_construct",
       &lyra_rt_logic32_value_cell_construct);
   add("lyra_rt_logic32_sampled_history_construct",
@@ -1878,7 +1864,6 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_logic64_ref_sampled_get", &lyra_rt_logic64_ref_sampled_get);
   add("lyra_rt_logic64_ref_open_for_write",
       &lyra_rt_logic64_ref_open_for_write);
-  add("lyra_rt_logic64_value_cell_alloc", &lyra_rt_logic64_value_cell_alloc);
   add("lyra_rt_logic64_value_cell_construct",
       &lyra_rt_logic64_value_cell_construct);
   add("lyra_rt_logic64_sampled_history_construct",
@@ -1947,7 +1932,6 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_bit_wide_ref_sampled_get", &lyra_rt_bit_wide_ref_sampled_get);
   add("lyra_rt_bit_wide_ref_open_for_write",
       &lyra_rt_bit_wide_ref_open_for_write);
-  add("lyra_rt_bit_wide_value_cell_alloc", &lyra_rt_bit_wide_value_cell_alloc);
   add("lyra_rt_bit_wide_value_cell_construct",
       &lyra_rt_bit_wide_value_cell_construct);
   add("lyra_rt_bit_wide_value_cell_destroy",
@@ -2024,8 +2008,6 @@ void BindIntegralLayoutEntries(const auto& add) {
       &lyra_rt_logic_wide_ref_sampled_get);
   add("lyra_rt_logic_wide_ref_open_for_write",
       &lyra_rt_logic_wide_ref_open_for_write);
-  add("lyra_rt_logic_wide_value_cell_alloc",
-      &lyra_rt_logic_wide_value_cell_alloc);
   add("lyra_rt_logic_wide_value_cell_construct",
       &lyra_rt_logic_wide_value_cell_construct);
   add("lyra_rt_logic_wide_value_cell_destroy",

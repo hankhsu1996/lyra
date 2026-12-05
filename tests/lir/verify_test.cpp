@@ -94,7 +94,7 @@ void ExpectRefused(PairBody& body, Instr instr, const std::string& because) {
 // A value made where it is put initializes storage holding nothing yet.
 TEST(LirVerifyTest, AValueMadeIntoAnEmptySlotInitializesIt) {
   PairBody body;
-  const Operand x = Use{.value = body.x};
+  const AggregateOperand x = MoveOperand{.value = Use{.value = body.x}};
   EXPECT_NO_THROW(body.VerifyRunning(
       Instr{
           .data = AssignInstr{
@@ -166,7 +166,7 @@ TEST(LirVerifyTest, AValueIsBuiltWhereAParameterPointsOnlyInPlaceOfOne) {
   };
 
   PairBody initialized;
-  const Operand x = Use{.value = initialized.x};
+  const AggregateOperand x = MoveOperand{.value = Use{.value = initialized.x}};
   const Place into = pointed(initialized);
   ExpectRefused(
       initialized,
@@ -178,7 +178,7 @@ TEST(LirVerifyTest, AValueIsBuiltWhereAParameterPointsOnlyInPlaceOfOne) {
       "already holds one");
 
   PairBody replaced;
-  const Operand y = Use{.value = replaced.x};
+  const AggregateOperand y = MoveOperand{.value = Use{.value = replaced.x}};
   const Place over = pointed(replaced);
   EXPECT_NO_THROW(replaced.VerifyRunning(
       Instr{
@@ -200,7 +200,8 @@ TEST(LirVerifyTest, ATaggedUnionIsBuiltOnlyHoldingAMemberItHas) {
                   .value =
                       TaggedUnionInstr{
                           .member = base::ComponentIndex{.value = 2},
-                          .value = Use{.value = body.x}}}},
+                          .value =
+                              MoveOperand{.value = Use{.value = body.x}}}}},
       "a member its type does not have");
 }
 

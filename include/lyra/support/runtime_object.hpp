@@ -14,10 +14,11 @@
 namespace lyra::support {
 
 // An object the runtime library defines for a type the IR owns rather than
-// one the library declares: an execution, which a coroutine's call makes, and
+// one the library declares: the promise a coroutine's frame holds, which holds
+// the activation the engine queues and resumes and how the body completed; and
 // a counted hold on a value.
 enum class LibraryObject : std::uint8_t {
-  kExecution,
+  kPromise,
   kSharedPointer,
 };
 
@@ -55,12 +56,12 @@ constexpr auto DeclarationRealizedIn(ValueDomain domain)
 // one generated code holds by value, stated where a layer compiled without the
 // runtime reads it: MIR sizes a frame holding one from it, every backend gives
 // one that storage, and the runtime checks each class a backend builds there
-// against it. An execution lies there only until whoever drives it takes it,
-// the moment it is made.
+// against it.
 constexpr auto StatedStorageOf(LibraryObject object) -> ObjectLayout {
   switch (object) {
-    case LibraryObject::kExecution:
-      return ObjectLayout{.layout = {.size = 8, .align = 8}, .needs_end = true};
+    case LibraryObject::kPromise:
+      return ObjectLayout{
+          .layout = {.size = 96, .align = 8}, .needs_end = true};
     case LibraryObject::kSharedPointer:
       return ObjectLayout{
           .layout = {.size = 16, .align = 8}, .needs_end = true};

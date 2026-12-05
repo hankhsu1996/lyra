@@ -23,6 +23,7 @@
 #include <llvm/IR/Function.h>
 #include <llvm/IR/GlobalVariable.h>
 #include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/Intrinsics.h>
 #include <llvm/IR/Type.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/Support/raw_ostream.h>
@@ -476,7 +477,8 @@ auto CodeGenModule::EmitStep(
           },
           // What only the definition a value opens with knows how to end is
           // ended through it: an object as the class it was created as, a
-          // closure of no known type by the entry that reads its definition.
+          // closure of no known type by the entry that reads its definition,
+          // and an execution's frame by the destroy function it opens with.
           [&](const lir::VirtualStep&) -> diag::Result<void> {
             if (step != support::ValueStep::kEnd) {
               throw InternalError(
@@ -484,6 +486,13 @@ auto CodeGenModule::EmitStep(
                   "asked for another step -- please report this as a bug");
             }
             llvm::Value* const held = builder.CreateLoad(types_.Ptr(), args[0]);
+            if (unit_->types.Get(type).Is<lir::CoroutineType>()) {
+              builder.CreateCall(
+                  llvm::Intrinsic::getOrInsertDeclaration(
+                      &Module(), llvm::Intrinsic::coro_destroy),
+                  {held});
+              return {};
+            }
             if (unit_->types.Get(*unit_->types.Get(type).Pointee())
                     .Is<lir::ErasedCallableType>()) {
               llvm::Type* const box = types_.Ptr();

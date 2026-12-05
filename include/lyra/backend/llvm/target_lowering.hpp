@@ -62,17 +62,13 @@ struct TypeRecordAddress {
 // How a call of the layer above is carried out, the role of clang's `CGCallee`:
 // on the entry or the body it names; as the operand it was handed, where a
 // unique pointer is the address of the storage it takes over, as a Rust `Box`
-// is; where a value cell states its value lies; where a dynamic array's new
-// storage places an element; where a position naming no element reaches; or
-// where a type's record lies.
+// is; where a dynamic array's new storage places an element; where a position
+// naming no element reaches; or where a type's record lies.
 struct OrdinaryCall {};
 struct ForwardedOperand {};
-struct CellLoad {
-  support::ValueDomain domain;
-};
 using CallForm = std::variant<
-    OrdinaryCall, ForwardedOperand, CellLoad, CellStore,
-    GenerationElementAddress, NoElementAnswer, TypeRecordAddress>;
+    OrdinaryCall, ForwardedOperand, GenerationElementAddress, NoElementAnswer,
+    TypeRecordAddress>;
 
 // How an operator is carried out on operands of a type: by the machine, on
 // addresses or machine integers; an address moved by a count of the values it
@@ -148,8 +144,7 @@ class TargetLowering {
 
   // How `call`, answering a value of `result_type`, is carried out.
   [[nodiscard]] auto CallFormOf(
-      const lir::CallInstr& call, lir::TypeId result_type) const
-      -> diag::Result<CallForm>;
+      const lir::CallInstr& call, lir::TypeId result_type) const -> CallForm;
   // What crosses `call`, an ordinary call answering a value of `result_type`. A
   // library entry's arguments cross as its declaration reads them; every other
   // callee is code whose parameters are already typed, so what the call states

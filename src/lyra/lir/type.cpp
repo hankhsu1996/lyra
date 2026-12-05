@@ -434,9 +434,9 @@ auto Type::HeldAs() const -> std::optional<Holding> {
           // An object is reached where it lives rather than held, and what it
           // holds or answers with is a value of its own.
           [](const ObjectType&) -> Held { return std::nullopt; },
-          // A body in flight is taken by whoever drives it, the moment it is
-          // made, so nothing is left for its maker to hold.
-          [](const CoroutineType&) -> Held { return std::nullopt; }});
+          // An execution owns its frame, and its end destroys it, as a C++
+          // coroutine's return object and a Rust coroutine value do.
+          [](const CoroutineType&) -> Held { return OwnedStorageAddress{}; }});
 }
 
 auto Type::IsOwnedValue() const -> bool {

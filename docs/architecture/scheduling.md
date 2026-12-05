@@ -46,28 +46,29 @@ evaluation, or code on no thread. The code running reads what is in force from i
 it.
 
 Every wait is part of that state too. A body stops in exactly one way, at a wait it holds, through
-the one entry every timing control shares; the only other way it gives up control is a foreign task
-carried on a fiber (LRM 35.9), which waits for no occurrence. A wait enrols on what it watches for
-its whole life, which is as short as its use allows: outside the innermost loop around its stop for
-a wait on storage that stays the same every time the body reaches the stop, so each pass stops at
-the one wait, and in a block of its own around the stop where no loop repeats it. One only the stop
-can name -- a delay's amount, a fork's branches, what an evaluation reached -- is built at the stop,
-and so is one that reads a variable the body declares, which exists only from its declaration on
-(LRM 6.21) and is reached in the frame that declared it. A stop only marks the activation as parked
-on it; an occurrence while one is parked wakes it, and any other occurrence wakes nothing. A
-reaction's wait stands for its whole life and tells the reaction itself, which holds whether it is
-blocked there, so the same rule is one test of its own state. That is the C++ and Rust shape of the
-same thing -- an awaitable is a local of the coroutine, declared where its inputs are known, and a
-stop only awaits it. The wait holds its construct's awaiter in place, as a C++ awaiter is a
-temporary of the frame and a Rust future a field of its task, so building one allocates nothing. The
-constructs are a closed set, so a wait is as large as the largest of their awaiters, as an
-enumeration is as large as its largest alternative, and the one construct far larger than the rest
-keeps its large part apart. The places an awaiter enrols on point at it, so a wait is formed where
-it is held and never moves: a reaction's setup builds its wait in the storage the reaction holds for
-one. A wait on a standing state is reached by each change on the way there and asked whether the
-state holds now: a `join` watches each branch's termination, which a killed branch reaches as surely
-as one that ran out (LRM 9.3.2), `wait fork` the process's children (LRM 9.6.1), an `await` its
-target's termination (LRM 9.7).
+the one entry every timing control shares, which is handed the frame stopping, as a C++ awaiter is
+handed the coroutine suspending at it. A foreign task's call is one more such wait (LRM 35.5.1.1):
+the call is made as the frame stops at it, on a stack of its own, and it waits for no occurrence. A
+wait enrols on what it watches for its whole life, which is as short as its use allows: outside the
+innermost loop around its stop for a wait on storage that stays the same every time the body reaches
+the stop, so each pass stops at the one wait, and in a block of its own around the stop where no
+loop repeats it. One only the stop can name -- a delay's amount, a fork's branches, what an
+evaluation reached -- is built at the stop, and so is one that reads a variable the body declares,
+which exists only from its declaration on (LRM 6.21) and is reached in the frame that declared it. A
+stop only marks the activation as parked on it; an occurrence while one is parked wakes it, and any
+other occurrence wakes nothing. A reaction's wait stands for its whole life and tells the reaction
+itself, which holds whether it is blocked there, so the same rule is one test of its own state. That
+is the C++ and Rust shape of the same thing -- an awaitable is a local of the coroutine, declared
+where its inputs are known, and a stop only awaits it. The wait holds its construct's awaiter in
+place, as a C++ awaiter is a temporary of the frame and a Rust future a field of its task, so
+building one allocates nothing. The constructs are a closed set, so a wait is as large as the
+largest of their awaiters, as an enumeration is as large as its largest alternative, and the one
+construct far larger than the rest keeps its large part apart. The places an awaiter enrols on point
+at it, so a wait is formed where it is held and never moves: a reaction's setup builds its wait in
+the storage the reaction holds for one. A wait on a standing state is reached by each change on the
+way there and asked whether the state holds now: a `join` watches each branch's termination, which a
+killed branch reaches as surely as one that ran out (LRM 9.3.2), `wait fork` the process's children
+(LRM 9.6.1), an `await` its target's termination (LRM 9.7).
 
 A procedure's timing control asks afresh at its next stop, since it waits only for what happens once
 it is reached (LRM 9.4.2); a continuous assignment or a procedural continuous assignment is
@@ -903,13 +904,12 @@ wakes the cell's subscribers and nothing dangles when the closure outlives the f
 
 MIR states waiting as a source language writes it, with no decomposition, and two constructs as two
 nodes: awaiting an execution, which ends when another body completes and hands back what it
-completed with (LRM 13.3), and waiting on a call that has already arranged this execution's
-resumption and answers whether control must be given up (LRM 9.4). Each operation the runtime
-declaration both backends read names is a function, never a protocol object of one target: generated
-IR cannot form the coroutine handle a C++ awaitable takes, so a declaration naming one makes the
-other backend write a second body, which fails `backend_contract.md`'s one meaning for both
-backends. The decomposition into a call, a branch on its answer and a suspend edge is MIR-to-LIR's
-(`lir.md`).
+completed with (LRM 13.3), and stopping at a wait some construct built, which places the execution
+where its construct says it carries on (LRM 9.4). Each acts on the frame evaluating it, as a C++
+awaiter is handed the coroutine suspending at it: the C++ backend writes `co_await` of the execution
+or of the wait, whose awaiter surface is the library's, and the execution backend calls the
+library's entries for the same steps, handed the frame's promise. The decomposition into a call, a
+branch on its answer and a suspend edge is MIR-to-LIR's (`lir.md`).
 
 A value-change wait is ordinary calls: one builds the wait over the whole trigger set, the stop
 every timing control shares takes it, and starting a stopped process waits on it again. A trigger --
@@ -918,8 +918,8 @@ constructs and forwards without inspecting, and the edge an event control was wr
 enumeration the compiler and the runtime share. The set goes in one call, because what waits is one
 execution: between per-leaf calls the wait would stand for none of the control. Building reads
 nothing of the engine, since memberships live on what is watched and the wait in the frame, so only
-the stop takes the engine handle, as every runtime effect does; which frame parks is the runtime's
-to know, since a called task takes its process's thread over and gives it back. MIR has no node for
-an event control, a trigger, a sampled read or a takeover: a node invented for a runtime library's
-shape fails `mir.md`'s test that a mechanical backend translates every node without deciding
-anything.
+the stop reaches the engine, as every runtime effect does, and it is handed the frame stopping,
+which is the one reaching it; nothing finds that frame among what the runtime has running. MIR has
+no node for an event control, a trigger, a sampled read or a takeover: a node invented for a runtime
+library's shape fails `mir.md`'s test that a mechanical backend translates every node without
+deciding anything.

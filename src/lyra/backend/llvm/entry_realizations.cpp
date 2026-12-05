@@ -349,10 +349,9 @@ constexpr std::array kRealConversions{
     Conversion{.destination = Domain::kReal, .source = Domain::kShortReal},
     Conversion{.destination = Domain::kShortReal, .source = Domain::kReal}};
 
-// A cell the library makes -- what a suspending call answers into, or one a
-// counted hold keeps -- is as large as the value it is to hold, so one of
-// words is made at their width, and one of a value laid out by its type with
-// that type.
+// A cell the library makes -- a variable's, or one a counted hold keeps -- is
+// as large as the value it is to hold, so one of words is made at their width,
+// and one of a value laid out by its type with that type.
 constexpr std::array kForCellsMade{
     RealizedFor{.domains = kOneWordIntegral | kHeldThroughEntries},
     RealizedFor{.domains = kWideIntegral, .told = ToldWidthMetadataAhead{}},
@@ -540,10 +539,6 @@ auto ToldOf(support::ValueDomain domain, RuntimeOp op) -> Told {
   return ToldIn(RealizationsOf(op), domain, RuntimeOpName(op));
 }
 
-auto ToldOf(support::ValueDomain domain, lir::ValueCellTarget::Op op) -> Told {
-  return ToldIn(RealizationsOf(op), domain, lir::ValueCellOpName(op));
-}
-
 auto ToldOf(support::ValueDomain domain, lir::OpenWriteTarget::Op op) -> Told {
   return ToldIn(RealizationsOf(op), domain, lir::OpenWriteOpName(op));
 }
@@ -632,6 +627,9 @@ auto RealizationsOf(RuntimeOp op) -> std::span<const RealizedFor> {
       return kForWhatEndsWithWork;
     case RuntimeOp::kInsertDesignatedBits:
       return kForBitsWritten;
+    case RuntimeOp::kValueCellLoad:
+    case RuntimeOp::kValueCellStore:
+      return kForCellsReached;
     // Realized once, or per object or member storage and never per value
     // domain alone. No value library realizes a run of elements replaced in a
     // value: a write of one goes through the write's own slice write.
@@ -644,6 +642,8 @@ auto RealizationsOf(RuntimeOp op) -> std::span<const RealizedFor> {
     case RuntimeOp::kBeginLibraryPart:
     case RuntimeOp::kEndLibraryPart:
     case RuntimeOp::kSettleDeparture:
+    case RuntimeOp::kReturnVoid:
+    case RuntimeOp::kFinalSuspend:
     case RuntimeOp::kStreamWrite:
     case RuntimeOp::kStreamBuild:
     case RuntimeOp::kRunWrite:
@@ -657,18 +657,6 @@ auto RealizationsOf(RuntimeOp op) -> std::span<const RealizedFor> {
       return {};
   }
   throw InternalError("llvm codegen: unknown runtime operation");
-}
-
-auto RealizationsOf(lir::ValueCellTarget::Op op)
-    -> std::span<const RealizedFor> {
-  switch (op) {
-    case lir::ValueCellTarget::Op::kAllocate:
-      return kForCellsMade;
-    case lir::ValueCellTarget::Op::kLoad:
-    case lir::ValueCellTarget::Op::kStore:
-      return kForCellsReached;
-  }
-  throw InternalError("llvm codegen: unknown value cell operation");
 }
 
 auto RealizationsOf(lir::OpenWriteTarget::Op op)
@@ -1256,7 +1244,6 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kWaitOnPropertyEvaluation:
     case support::BuiltinFn::kAttemptsOf:
     case support::BuiltinFn::kBindPropertyEvaluation:
-    case support::BuiltinFn::kParkAt:
     case support::BuiltinFn::kWaitRecollecting:
     case support::BuiltinFn::kWaitUntil:
     case support::BuiltinFn::kReadReportForWaitedEvaluation:
@@ -1367,7 +1354,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kRegisterNamespace:
     case support::BuiltinFn::kCurrentExportScope:
     case support::BuiltinFn::kFindExportEntry:
-    case support::BuiltinFn::kRunForeignTaskOnFiber:
+    case support::BuiltinFn::kForeignTaskCall:
     case support::BuiltinFn::kRunExportedTaskToCompletion:
     case support::BuiltinFn::kWeakReferenceDefault:
     case support::BuiltinFn::kAnyReferenceDefault:

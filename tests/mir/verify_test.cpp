@@ -73,14 +73,14 @@ void Verify(const CompilationUnit& unit) {
 void AddAwaitingBody(CompilationUnit& unit, TypeId result) {
   CallableCode code = CallableCode::Defined(diag::SourceSpan{});
   code.result_type = result;
+  const LocalId held = code.locals.Add(LocalDecl{.type = unit.builtins.wait});
   Block inner;
   Builder inner_at(inner, diag::SourceSpan{});
-  const ExprId park = inner_at.Add(
-      Expr{
-          .data = MachineBoolLiteral{.value = true},
-          .type = unit.builtins.machine_bool});
   const ExprId wait = inner_at.Add(
-      Expr{.data = WaitExpr{.park = park}, .type = unit.builtins.void_type});
+      Expr{
+          .data =
+              WaitExpr{.wait = inner_at.LocalPlace(held, unit.builtins.wait)},
+          .type = unit.builtins.void_type});
   inner_at.AppendStmt(ExprStmt{.expr = wait});
   const BlockId scope = code.Body().child_scopes.Add(std::move(inner));
   Builder code_body(code.Body(), diag::SourceSpan{});
@@ -111,33 +111,6 @@ TEST(MirVerifyTest, ASuspensionIsRefusedOnlyWhereNothingCouldResumeIt) {
   coroutine_unit.name = "U";
   AddAwaitingBody(coroutine_unit, coroutine_unit.builtins.coroutine_void);
   EXPECT_NO_THROW(Verify(coroutine_unit));
-}
-
-// Awaiting an execution and stopping where a park says end differently, so
-// each is refused where its operand is what the other waits on.
-TEST(MirVerifyTest, ASuspensionWaitsOnWhatItsKindWaitsOn) {
-  CompilationUnit unit;
-  unit.name = "U";
-  CallableCode code = CallableCode::Defined(diag::SourceSpan{});
-  code.result_type = unit.builtins.coroutine_void;
-  Builder code_body(code.Body(), diag::SourceSpan{});
-  const ExprId answer = code_body.Add(
-      Expr{
-          .data = MachineBoolLiteral{.value = true},
-          .type = unit.builtins.machine_bool});
-  const ExprId await = code_body.Add(
-      Expr{
-          .data = AwaitExpr{.execution = answer},
-          .type = unit.builtins.void_type});
-  code_body.AppendStmt(ExprStmt{.expr = await});
-  unit.AddNamespaceCallable(std::move(code));
-  try {
-    Verify(unit);
-    FAIL() << "an await on a park's answer was accepted";
-  } catch (const InternalError& error) {
-    const std::string message = error.what();
-    EXPECT_NE(message.find("not an execution"), std::string::npos) << message;
-  }
 }
 
 // A unit whose one body, `f`, is the code `fill` writes into it.
@@ -223,6 +196,37 @@ auto RefusedFor(const CompilationUnit& unit, std::string_view reason) -> bool {
            std::string_view::npos;
   }
   return false;
+}
+
+// Awaiting an execution and stopping at a wait end differently, so each is
+// refused where its operand is what the other waits on.
+TEST(MirVerifyTest, ASuspensionWaitsOnWhatItsKindWaitsOn) {
+  const auto suspending_on = [](bool awaits) {
+    CompilationUnit unit;
+    unit.name = "U";
+    CallableCode code = CallableCode::Defined(diag::SourceSpan{});
+    code.result_type = unit.builtins.coroutine_void;
+    const LocalId held =
+        code.locals.Add(LocalDecl{.type = unit.builtins.coroutine_void});
+    Builder code_body(code.Body(), diag::SourceSpan{});
+    // An await takes a value, and a stop the place holding its wait.
+    const ExprId operand =
+        awaits ? code_body.Add(
+                     Expr{
+                         .data = MachineBoolLiteral{.value = true},
+                         .type = unit.builtins.machine_bool})
+               : code_body.LocalPlace(held, unit.builtins.coroutine_void);
+    const ExprId suspension = code_body.Add(
+        Expr{
+            .data = awaits ? ExprData{AwaitExpr{.execution = operand}}
+                           : ExprData{WaitExpr{.wait = operand}},
+            .type = unit.builtins.void_type});
+    code_body.AppendStmt(ExprStmt{.expr = suspension});
+    unit.AddNamespaceCallable(std::move(code));
+    return unit;
+  };
+  EXPECT_TRUE(RefusedFor(suspending_on(true), "not an execution"));
+  EXPECT_TRUE(RefusedFor(suspending_on(false), "not a wait"));
 }
 
 // A node that computes is evaluated at every place reaching it, so a body that
@@ -3818,20 +3822,21 @@ TEST(MirVerifyTest, ACleanupLeavesOnlyByRunningToItsEnd) {
           }),
       "a cleanup continues a loop that stands around it");
   ExpectRefused(
-      UnitWhoseCleanupHolds(
-          [](const CompilationUnit& u, CallableCode& code, Builder cleanup) {
-            code.result_type = u.builtins.coroutine_void;
-            const ExprId park = cleanup.Add(
-                Expr{
-                    .data = MachineBoolLiteral{.value = true},
-                    .type = u.builtins.machine_bool});
-            cleanup.AppendStmt(
-                ExprStmt{
-                    .expr = cleanup.Add(
-                        Expr{
-                            .data = WaitExpr{.park = park},
-                            .type = u.builtins.void_type})});
-          }),
+      UnitWhoseCleanupHolds([](const CompilationUnit& u, CallableCode& code,
+                               Builder cleanup) {
+        code.result_type = u.builtins.coroutine_void;
+        const LocalId held =
+            code.locals.Add(LocalDecl{.type = u.builtins.wait});
+        cleanup.AppendStmt(
+            ExprStmt{
+                .expr = cleanup.Add(
+                    Expr{
+                        .data =
+                            WaitExpr{
+                                .wait =
+                                    cleanup.LocalPlace(held, u.builtins.wait)},
+                        .type = u.builtins.void_type})});
+      }),
       "a cleanup holds a wait, which is not stated not to leave it");
   EXPECT_NO_THROW(Verify(UnitWhoseCleanupHolds(
       [](const CompilationUnit& u, CallableCode&, Builder cleanup) {

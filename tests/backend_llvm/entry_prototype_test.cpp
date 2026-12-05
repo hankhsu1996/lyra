@@ -582,11 +582,6 @@ auto DeclaredRealizations() -> Realizations {
       all.functions.push_back(RuntimeSymbol(domain, op));
     });
   };
-  for (const lir::ValueCellTarget::Op op :
-       {lir::ValueCellTarget::Op::kAllocate, lir::ValueCellTarget::Op::kLoad,
-        lir::ValueCellTarget::Op::kStore}) {
-    holder(op, support::AnswerTold::kNothing);
-  }
   for (const lir::OpenWriteTarget::Op op :
        {lir::OpenWriteTarget::Op::kLand, lir::OpenWriteTarget::Op::kDesignated,
         lir::OpenWriteTarget::Op::kMoved}) {

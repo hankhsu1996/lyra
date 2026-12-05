@@ -7,10 +7,14 @@
 // given meanings of their own rather than being rejected -- an unknown or
 // high-impedance value is a zero delay, and a negative value is read as a
 // two's-complement unsigned integer the width of a time variable, which names
-// a wait no simulation of ordinary length reaches (LRM 9.4.1).
+// a wait no simulation of ordinary length reaches (LRM 9.4.1). An amount whose
+// time unit is coarser than the precision the run counts in can name more time
+// than a time variable holds, and that too is a wait no simulation reaches.
 module Top;
   timeunit 1ns;
   timeprecision 1ns;
+
+  Tens tens ();
 
   localparam int Period = 10;
   int d = 3;
@@ -94,9 +98,27 @@ module Top;
              after_high_impedance);
     if (negative_marker !== 7)
       $fatal(1, "negative_marker was %0d, expected 7", negative_marker);
+    if (tens.beyond_marker !== 7)
+      $fatal(1, "tens.beyond_marker was %0d, expected 7", tens.beyond_marker);
     if (after_fixed_at_entry !== 5)
       $fatal(1, "after_fixed_at_entry was %0d, expected 5",
              after_fixed_at_entry);
     $display("All checks passed");
+  end
+endmodule
+
+// Ten nanoseconds a unit, so this amount is ten times more nanoseconds than a
+// 64-bit count of them reaches -- and a count that wrapped would be four.
+module Tens;
+  timeunit 10ns;
+  timeprecision 1ns;
+
+  logic [63:0] beyond = 64'h1999_9999_9999_999A;
+  int beyond_marker;
+
+  initial begin
+    beyond_marker = 7;
+    #beyond;
+    beyond_marker = 9;
   end
 endmodule

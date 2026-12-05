@@ -28,10 +28,6 @@ auto BodyCleanupExtentCppType() -> std::string_view {
   return "lyra::runtime::ScopeExit";
 }
 
-auto SuspensionCppType() -> std::string_view {
-  return "lyra::runtime::Suspension";
-}
-
 namespace {
 
 // Whether a value of `type` is an object of the root, named as its own class

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <coroutine>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -37,6 +38,7 @@ class Stopping {
     kCarriesOn,
     kInAQueue,
     kUntilAnOccurrence,
+    kUnderAForeignCall,
   };
 
   // `execution`, which runs in `regions`, stops.
@@ -69,20 +71,14 @@ class Stopping {
   // rather than its thread: a synchronous drive lands in Re-NBA (LRM 14.16).
   void InRegion(support::Region region, SimTime when);
 
+  // Under a call of a foreign task that consumed time and has not returned
+  // (LRM 35.5.1.1): the call holds the thread on a stack of its own, and the
+  // thread carries the execution on once the call returns, so it is placed
+  // nowhere and waits on nothing.
+  void UnderAForeignCall() noexcept;
+
   [[nodiscard]] auto Placed() const noexcept -> Placement {
     return placed_;
-  }
-
-  // Whether it stopped: it did unless the awaiter let it carry on at once.
-  [[nodiscard]] auto Stopped() const noexcept -> bool {
-    switch (placed_) {
-      case Placement::kCarriesOn:
-        return false;
-      case Placement::kInAQueue:
-      case Placement::kUntilAnOccurrence:
-        return true;
-    }
-    return false;
   }
 
  private:
@@ -99,6 +95,7 @@ class PropertyEvaluation;
 class Reaction;
 class SampledValue;
 class SourceFollower;
+class WatchingAwaiter;
 
 // What is enrolled on a place to be told of what happens there: the awaiter of
 // a wait, told so that the execution parked on it may be woken; a static
@@ -114,8 +111,8 @@ class SourceFollower;
 // callback foreign code placed on the place, told of each write as it lands
 // and called at the occurrence (LRM 38.36.1).
 using Observer = std::variant<
-    Awaiter*, Reaction*, SampledValue*, SourceFollower*, ProgramThreads*,
-    PropertyEvaluation*, DumpWatch*, CallbackWatch*>;
+    WatchingAwaiter*, Reaction*, SampledValue*, SourceFollower*,
+    ProgramThreads*, PropertyEvaluation*, DumpWatch*, CallbackWatch*>;
 
 // How the writes of a place reach a membership: each as it lands; or, for the
 // wait of an `always_comb` or `always_latch` in a design built to coalesce
@@ -132,7 +129,7 @@ enum class WritesTold : std::uint8_t {
 // execution stops there.
 struct WaitMembership : IntrusiveListNode<WaitMembership> {
   // A null awaiter on the sentinel a list embeds to close its ring.
-  Observer observer = static_cast<Awaiter*>(nullptr);
+  Observer observer = static_cast<WatchingAwaiter*>(nullptr);
 
   WritesTold told = WritesTold::kEach;
 
@@ -203,13 +200,7 @@ enum class OnResuming : std::uint8_t {
 // the suspension hands what suspends, which places it and answers whether it
 // suspends at all.
 //
-// It owns its memberships, which stand for its whole life, and names the
-// activation parked on it only while one is. Reaching a membership asks it
-// whether that activation, if any, is woken -- so a change while the execution
-// runs, or while it is stopped from outside, wakes nothing, and nothing has to
-// be withdrawn for that to hold. A reaction's wait tells the reaction instead,
-// which holds whether it waits, and asks the wait only what its construct
-// decides.
+// It names the activation parked on it only while one is.
 //
 // The scheduler reaches every kind through this surface without asking which
 // construct it came from: what a construct means is where it places what stops
@@ -218,7 +209,8 @@ class Awaiter {
  public:
   Awaiter(const Awaiter&) = delete;
   auto operator=(const Awaiter&) -> Awaiter& = delete;
-  // Non-movable: each place it enrols on points at its memberships.
+  // Non-movable: an activation parked on it, and each place one that watches
+  // places enrols on, points at it.
   Awaiter(Awaiter&&) = delete;
   auto operator=(Awaiter&&) -> Awaiter& = delete;
   // Defined in this class's own source file, because a class whose virtual
@@ -257,22 +249,6 @@ class Awaiter {
     return false;
   }
 
-  // The activation an occurrence reaching `membership` wakes: the one parked
-  // here, where one is and the occurrence is an event for it. Waking it is
-  // what ends its being parked. Nothing parked means nothing to wake, so a
-  // change while the activation runs -- its own writes among them -- or while
-  // it is stopped wakes no one; what the awaiter keeps of it is its own.
-  [[nodiscard]] auto WokenBy(const WaitMembership& membership) -> Activation* {
-    if (parked_ == nullptr) {
-      ReachedWhileNotWaiting();
-      return nullptr;
-    }
-    if (!membership.observation.Fires() || !Holds()) {
-      return nullptr;
-    }
-    return parked_;
-  }
-
   // An occurrence reached a membership while what waits here was not waiting:
   // it runs, waits in a queue to run, or was stopped from outside. A
   // procedure's timing control waits only for what happens once it is reached
@@ -283,14 +259,54 @@ class Awaiter {
   }
 
  protected:
-  // An awaiter that watches no place: one woken by time passing or by a
-  // region being reached.
   explicit Awaiter(OnResuming on_resuming) : on_resuming_(on_resuming) {
   }
+
+  [[nodiscard]] auto Parked() const -> Activation* {
+    return parked_;
+  }
+
+ private:
+  // An activation is parked here by naming this awaiter, and the two are kept
+  // in step in one place, the activation's own parking and withdrawing.
+  friend struct Activation;
+
+  Activation* parked_ = nullptr;
+  OnResuming on_resuming_;
+};
+
+// An awaiter woken by what happens at places it watches -- a value change, a
+// trigger, a join, a termination -- rather than by time passing or a region
+// being reached. It owns its memberships, which stand for its whole life.
+// Reaching one asks it whether the activation parked on it, if any, is woken
+// -- so a change while the execution runs, or while it is stopped from
+// outside, wakes nothing, and nothing has to be withdrawn for that to hold. A
+// reaction's wait tells the reaction instead, which holds whether it waits,
+// and asks the wait only what its construct decides.
+class WatchingAwaiter : public Awaiter {
+ public:
+  // The activation an occurrence reaching `membership` wakes: the one parked
+  // here, where one is and the occurrence is an event for it. Waking it is
+  // what ends its being parked. Nothing parked means nothing to wake, so a
+  // change while the activation runs -- its own writes among them -- or while
+  // it is stopped wakes no one; what the awaiter keeps of it is its own.
+  [[nodiscard]] auto WokenBy(const WaitMembership& membership) -> Activation* {
+    Activation* const parked = Parked();
+    if (parked == nullptr) {
+      ReachedWhileNotWaiting();
+      return nullptr;
+    }
+    if (!membership.observation.Fires() || !Holds()) {
+      return nullptr;
+    }
+    return parked;
+  }
+
+ protected:
   // An awaiter that watches up to `places` places. How many there are is
   // settled by what it is built from -- the list an event control names, the
   // branches of a fork -- so its memberships are made here, all at once.
-  Awaiter(OnResuming on_resuming, std::size_t places);
+  WatchingAwaiter(OnResuming on_resuming, std::size_t places);
 
   // Enrols on the place `trigger` watches, for this awaiter's whole life.
   void EnrolOnLeaf(const Trigger& trigger);
@@ -313,13 +329,6 @@ class Awaiter {
   void ArmObservations();
 
  private:
-  // An activation is parked here by naming this awaiter, and the two are kept
-  // in step in one place, the activation's own parking and withdrawing.
-  friend struct Activation;
-
-  // The next of its memberships, unlinked until it is enrolled.
-  [[nodiscard]] auto NextMembership() -> WaitMembership&;
-
   // Whether what this waits for holds now, asked once an occurrence that is an
   // event for it reached it while an activation is parked. A wait for a state
   // rather than for an occurrence -- branches having terminated, a process
@@ -329,12 +338,13 @@ class Awaiter {
     return true;
   }
 
+  // The next of its memberships, unlinked until it is enrolled.
+  [[nodiscard]] auto NextMembership() -> WaitMembership&;
+
   // One block, of as many as the awaiter was built to watch and never resized,
   // because the places enrolled on point at these.
   std::vector<WaitMembership> memberships_;
   std::size_t enrolled_ = 0;
-  Activation* parked_ = nullptr;
-  OnResuming on_resuming_;
 };
 
 // A wait for a state rather than for an occurrence: branches having
@@ -343,12 +353,12 @@ class Awaiter {
 // carries on without stopping where it already holds, waits for the change
 // that makes it hold otherwise, and asks the same afresh when it is started
 // again after being stopped (LRM 9.7).
-class StateAwaiter : public Awaiter {
+class StateAwaiter : public WatchingAwaiter {
  public:
   void Stop(Stopping& stopping) final;
 
  protected:
-  using Awaiter::Awaiter;
+  using WatchingAwaiter::WatchingAwaiter;
 
  private:
   [[nodiscard]] auto Holds() const -> bool override = 0;
@@ -392,7 +402,26 @@ class Wait {
   // end, leaving a wait not yet built.
   void End() noexcept;
 
+  // A body stops here with `co_await`, which hands over the frame stopping, as
+  // a C++ awaiter is handed the coroutine suspending at it. Whether it gives
+  // up control is the awaiter's to say, so it is asked once the frame is
+  // stopping; coming back -- at once or once woken -- is a point the execution
+  // regains control, where a target it is inside may have been disabled (LRM
+  // 9.6.2).
+  [[nodiscard]] static auto await_ready() noexcept -> bool {
+    return false;
+  }
+  template <class Promise>
+  auto await_suspend(std::coroutine_handle<Promise> stopping) -> bool {
+    return Park(stopping.promise().activation);
+  }
+  static void await_resume();
+
  private:
+  // Out of line, because the parking is the library's and would otherwise be
+  // compiled again by each unit that stops.
+  auto Park(Activation& stopping) -> bool;
+
   // As large as the largest awaiter a construct builds. One holding more keeps
   // the rest elsewhere, so that every wait is not as large as the rarest.
   static constexpr std::size_t kCapacity = 88;
@@ -417,10 +446,9 @@ template <class Kind, class... Arguments>
       std::type_identity<Kind>{}, std::forward<Arguments>(arguments)...};
 }
 
-// Parks what is running -- a thread's innermost frame -- at `wait`, answering
-// whether the caller must give up control. This is the one way a body stops
-// to wait.
-auto ParkAt(RuntimeEffects& services, Wait* wait) -> bool;
+// Parks `stopping`, the frame that reached `wait`, there, answering whether
+// that frame must give up control. This is the one way a body stops to wait.
+auto ParkAt(RuntimeEffects& services, Activation& stopping, Wait& wait) -> bool;
 
 // The dual of parking: `activation` is runnable now, so it is parked on no
 // awaiter and sits in no queue until its body stops again, and nothing it was

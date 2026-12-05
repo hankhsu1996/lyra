@@ -92,10 +92,10 @@ auto FindExportEntry(Scope* scope, const char* subroutine) -> abi::ErasedEntry;
 // coroutine, so it cannot `co_await` the body the way an SV enabler does; its
 // wrapper drives the body here instead, on the stack the foreign call is
 // running on. The body runs as the process that entered that call (LRM 9.5),
-// and is entered as that thread's innermost frame, so a delay inside it parks
-// the body rather than the frame that called out. Whatever left the body leaves
-// from here too, and the entry's own region receives it before it can reach the
-// foreign frame.
+// as that thread's innermost frame, which is what a disable and process control
+// from outside act on while the body waits (LRM 9.6.2, 9.7). Whatever left the
+// body leaves from here too, and the entry's own region receives it before it
+// can reach the foreign frame.
 template <class T>
 auto RunExportedTaskToCompletion(Coroutine<T> task) -> T {
   Activation& body = *task.Token();

@@ -142,6 +142,12 @@ void Reaction::CarryOnAsPlaced(
     case Stopping::Placement::kUntilAnOccurrence:
       disposition_ = Disposition::kBlocked;
       return;
+    case Stopping::Placement::kUnderAForeignCall:
+      // A reaction's one wait is at the head of its body, and a call of a
+      // foreign task is a wait of its own inside one.
+      throw InternalError(
+          "Reaction::CarryOnAsPlaced: a reaction waited on a foreign call -- "
+          "please report this as a bug");
   }
 }
 

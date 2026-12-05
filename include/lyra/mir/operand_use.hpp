@@ -180,7 +180,9 @@ void ForEachOperand(Data& data, const auto& reach) {
           },
           [&](AsConstAs<Data, TaggedUnionExpr>& e) { value(e.value); },
           [&](AsConstAs<Data, AwaitExpr>& e) { value(e.execution); },
-          [&](AsConstAs<Data, WaitExpr>& e) { value(e.park); }},
+          [&](AsConstAs<Data, WaitExpr>& e) {
+            reach(e.wait, OperandUse::kStorage);
+          }},
       data);
 }
 
@@ -189,7 +191,7 @@ void ForEachOperand(Data& data, const auto& reach) {
 // as an arm of a choice is, which clang and rustc build into the choice's
 // destination; in the storage the operation allocates, as what a
 // new-expression initializes is ([expr.new]); or by the runtime, which keeps
-// what a suspension waits on for its awaiter.
+// the execution awaited for its awaiter.
 enum class OperandMadeIn : std::uint8_t {
   kWhereTaken,
   kTheOperationsValue,
@@ -200,8 +202,7 @@ enum class OperandMadeIn : std::uint8_t {
 // Where the value `node` takes as `operand` is made.
 [[nodiscard]] inline auto WhereOperandIsMade(
     const ExprData& node, ExprId operand) -> OperandMadeIn {
-  if (std::holds_alternative<AwaitExpr>(node) ||
-      std::holds_alternative<WaitExpr>(node)) {
+  if (std::holds_alternative<AwaitExpr>(node)) {
     return OperandMadeIn::kTheRuntime;
   }
   if (const auto* chosen = std::get_if<ConditionalExpr>(&node);

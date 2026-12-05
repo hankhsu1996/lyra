@@ -7,10 +7,9 @@
 namespace lyra::runtime {
 
 // Storage holding a value nothing observes: a property of a class's object
-// (LRM 8.5), and what a call that suspends answers into, which its caller
-// reads once the call completes. A write to either is never an update event
-// and wakes no subscriber, so the cell is its value's storage and nothing
-// more, which is the whole difference from a variable's cell.
+// (LRM 8.5). A write to it is never an update event and wakes no subscriber,
+// so the cell is its value's storage and nothing more, which is the whole
+// difference from a variable's cell.
 template <value::LyraValue T>
 class ValueCell : public ValueStorageCore<T> {
  public:

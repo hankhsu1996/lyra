@@ -1066,10 +1066,10 @@ auto LowerForeignImportSequenced(
 //
 // A foreign task may consume simulation time, which it does by calling back an
 // exported task that suspends. The foreign call therefore runs on a fiber whose
-// native stack can be parked and resumed, and awaiting that fiber is what
-// suspends the caller. Both facts are stated here as ordinary MIR -- a call to
-// the runtime's fiber entry over a closure of the whole boundary, awaited --
-// rather than left for a backend to infer from the callee being a foreign task.
+// native stack can be parked and resumed, and the call is a wait the caller
+// stops at. Both facts are stated here as ordinary MIR -- a call building that
+// wait over a closure of the whole boundary, and a stop at it -- rather than
+// left for a backend to infer from the callee being a foreign task.
 template <ExprLowerer Lowerer>
 auto LowerForeignImportTask(
     Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
@@ -1079,40 +1079,40 @@ auto LowerForeignImportTask(
   auto& unit = unit_lowerer.Unit();
   ClosureBuilder outer(unit, frame, support::ClosureKind::kFnOnce);
 
-  // What hands control to the foreign side here is the await, not the call
-  // inside the fiber: the scope has to be current before the native stack is
-  // entered and still current when the fiber resumes, so the extent is the
-  // awaiting coroutine's. The whole await is lowered through the block that
-  // becomes the extent's body, so the closure and every operand it captures
-  // resolve against one arena.
+  // What hands control to the foreign side here is the stop at the call's
+  // wait, not the call inside the fiber: the scope has to be current before
+  // the native stack is entered and still current when the fiber resumes, so
+  // the extent is the stopping coroutine's. The whole stop is lowered through
+  // the block that becomes the extent's body, so the closure and every operand
+  // it captures resolve against one arena.
   mir::Block extent_body;
-  const WalkFrame await_frame =
+  const WalkFrame stop_frame =
       import.is_context ? outer.Frame().WithBlock(&extent_body) : outer.Frame();
 
-  ClosureBuilder fiber_body(unit, await_frame, support::ClosureKind::kFn);
+  ClosureBuilder fiber_body(unit, stop_frame, support::ClosureKind::kFn);
   auto ret_temp = PopulateForeignImportBoundary(
       lowerer, fiber_body.Frame(), c, import, ref);
   if (!ret_temp) return std::unexpected(std::move(ret_temp.error()));
 
-  mir::Builder body = await_frame.Builder();
+  mir::Builder body = stop_frame.Builder();
   const mir::ExprId fiber_id =
       BuildKeptClosure(unit, body, fiber_body.BuildVoid());
   const mir::ExprId runtime_id =
       body.Add(BuildCurrentRuntimeCallExpr(unit_lowerer.Unit()));
   // A foreign task may consume simulation time (LRM 35.5.1.1), so its call is
-  // a suspending construct like a delay: the runtime carries it on a stack of
-  // its own and answers whether this execution must park at all, and the
-  // suspension that follows waits for nothing else.
-  const mir::ExprId run_id = body.Add(
+  // a wait like a delay's: the runtime makes the call as this execution stops
+  // at it, on a stack of its own, and the execution carries on at once where
+  // the call returned without consuming time.
+  const mir::ExprId call_id = body.Add(
       mir::Expr{
           .data =
               mir::CallExpr{
                   .callee =
                       mir::Direct{
-                          .target = support::BuiltinFn::kRunForeignTaskOnFiber},
+                          .target = support::BuiltinFn::kForeignTaskCall},
                   .arguments = {runtime_id, fiber_id}},
-          .type = unit.builtins.machine_bool});
-  body.AppendStmt(BuildWaitStmt(unit_lowerer, body, run_id));
+          .type = unit.builtins.wait});
+  body.AppendStmt(BuildStopStmt(unit_lowerer, stop_frame, call_id));
   if (import.is_context) {
     auto closed = CloseDpiScopeExtent(
         lowerer, outer.Frame(), std::move(extent_body), ref.declaring_scope);

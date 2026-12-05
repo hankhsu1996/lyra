@@ -529,6 +529,7 @@ void Runtime::ResolveGlobalTimePrecision() {
   design_->ForEachScope([&](Scope& scope) { fold(scope.Definition()); });
   for (const abi::ScopeDeclarations* ns : namespaces_) fold(*ns->definition);
   global_precision_power_ = finest.value_or(kDefaultTimePrecisionPower);
+  tick_scale_ = TickScale(global_precision_power_);
   // LRM Table 20-3: the default `%t` display unit is the design-global
   // precision (the smallest across all timescale directives).
   time_format_.units_power = global_precision_power_;
@@ -651,10 +652,6 @@ auto NoThreadRun::State() -> RunningState& {
 
 auto NoThreadRun::Context() const noexcept -> const ExecutionContext& {
   return context_;
-}
-
-auto NoThreadRun::Leaf() -> Activation* {
-  return nullptr;
 }
 
 auto NoThreadRun::ProcessIfMade() -> RuntimeProcess* {
