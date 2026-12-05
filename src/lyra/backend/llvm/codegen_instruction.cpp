@@ -14,6 +14,7 @@
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/Instructions.h>
+#include <llvm/IR/Intrinsics.h>
 #include <llvm/IR/Type.h>
 
 #include "lyra/backend/llvm/codegen_function.hpp"
@@ -327,8 +328,8 @@ auto CodeGenFunction::ValueCellContents(
   const std::array<llvm::Value*, 1> args{cell};
   llvm::Type* const result = module_->Types().Ptr();
   return CallEntry(
-      RuntimeSymbol(domain, lir::ValueCellTarget::Op::kLoad), result,
-      Addresses(1), args);
+      RuntimeSymbol(domain, RuntimeOp::kValueCellLoad), result, Addresses(1),
+      args);
 }
 
 // Writing a place mirrors reading one, and a write through a wrapper is what
@@ -1649,14 +1650,44 @@ auto CodeGenFunction::EmitCallOrInvoke(
   return builder_.CreateCall(callee, args);
 }
 
+auto CodeGenFunction::LowerAwaitResume(
+    const lir::CallInstr& call, lir::TypeId result_type)
+    -> diag::Result<llvm::Value*> {
+  auto execution = LowerOperand(call.args.at(0));
+  if (!execution) {
+    return std::unexpected(std::move(execution.error()));
+  }
+  // Where the value lies is a fact of the awaited frame's layout, asked of it
+  // as `handle.promise()` is, so it is known before the call that may raise
+  // instead.
+  llvm::Value* answer = nullptr;
+  if (const std::optional<lir::TypeId> answered =
+          module_->Unit().types.Get(result_type).Pointee()) {
+    const value::ProductLayout promise =
+        module_->Types().PromiseLayoutOf(answered);
+    llvm::Value* const at = builder_.CreateCall(
+        llvm::Intrinsic::getOrInsertDeclaration(
+            &module_->Module(), llvm::Intrinsic::coro_promise),
+        {*execution,
+         builder_.getInt32(static_cast<std::uint32_t>(promise.whole.align)),
+         builder_.getInt1(false)});
+    answer = builder_.CreateConstInBoundsGEP1_64(
+        builder_.getInt8Ty(), at, promise.offsets.back());
+  }
+  const std::array<llvm::Value*, 1> args{*execution};
+  llvm::Value* const resumed = EmitCallOrInvoke(
+      module_->RuntimeFunction(
+          RuntimeSymbol(lir::CoroutineTarget::Op::kAwaitResume),
+          CallArranger::Arrange(
+              Addresses(1), ReturnDirect{.type = builder_.getVoidTy()})),
+      args);
+  return answer != nullptr ? answer : resumed;
+}
+
 auto CodeGenFunction::LowerCall(
     const lir::CallInstr& call, const DestinationRef& destination)
     -> diag::Result<llvm::Value*> {
   using Lowered = diag::Result<llvm::Value*>;
-  auto form = lowering_.CallFormOf(call, TypeOf(destination));
-  if (!form) {
-    return std::unexpected(std::move(form.error()));
-  }
   return std::visit(
       Overloaded{
           [&](const OrdinaryCall&) {
@@ -1664,30 +1695,6 @@ auto CodeGenFunction::LowerCall(
           },
           [&](const ForwardedOperand&) {
             return LowerOperand(call.args.at(0));
-          },
-          [&](const CellLoad& cell) -> Lowered {
-            auto handle = LowerOperand(call.args.at(0));
-            if (!handle) {
-              return std::unexpected(std::move(handle.error()));
-            }
-            return ValueCellContents(cell.domain, *handle);
-          },
-          [&](const CellStore& cell) -> Lowered {
-            auto handle = LowerOperand(call.args.at(0));
-            if (!handle) {
-              return std::unexpected(std::move(handle.error()));
-            }
-            auto stored = LowerOperand(call.args.at(1));
-            if (!stored) {
-              return std::unexpected(std::move(stored.error()));
-            }
-            auto assigned = AssignValue(
-                OperandType(call.args.at(1)), *stored,
-                HeldContentsAt(*handle, cell.contents));
-            if (!assigned) {
-              return std::unexpected(std::move(assigned.error()));
-            }
-            return nullptr;
           },
           [&](const GenerationElementAddress&) -> Lowered {
             auto data = LowerOperand(call.args.at(1));
@@ -1721,7 +1728,7 @@ auto CodeGenFunction::LowerCall(
             }
             return *address;
           }},
-      *form);
+      lowering_.CallFormOf(call, TypeOf(destination)));
 }
 
 auto CodeGenFunction::LowerOrdinaryCall(
@@ -1729,20 +1736,16 @@ auto CodeGenFunction::LowerOrdinaryCall(
     -> diag::Result<llvm::Value*> {
   using Lowered = diag::Result<llvm::Value*>;
   const lir::TypeId result_type = TypeOf(destination);
-  // The call made on what the target names. An execution is built in storage
-  // of its own. Nothing ends that here: whoever drives it takes it out of the
-  // storage, the moment it is made.
+  // The call made on what the target names.
   const auto called = [&](const auto&) -> Lowered {
     auto resolved = ResolveCall(call, result_type, [&] {
       return std::visit(
           Overloaded{
               // A transient answered in storage is given storage of its own,
               // as rustc gives an operand local storage for an indirect
-              // return; an execution lies in the library's own object.
+              // return.
               [&](const PendingOperand&) {
-                return lir::CallBuildsExecution(call.target)
-                           ? ObjectStorage(support::LibraryObject::kExecution)
-                           : EnsureDestination(destination);
+                return EnsureDestination(destination);
               },
               [](const PlaceRef& place) { return place.address; }},
           destination);
@@ -1803,9 +1806,17 @@ auto CodeGenFunction::LowerOrdinaryCall(
             }
             return RelocateValue(result_type, *relocated, out);
           },
-          [&](const lir::ValueCellTarget& t) { return called(t); },
           [&](const lir::OpenWriteTarget& t) { return called(t); },
-          [&](const lir::CoroutineTarget& t) { return called(t); },
+          [&](const lir::CoroutineTarget& t) -> Lowered {
+            switch (t.op) {
+              case lir::CoroutineTarget::Op::kAwaitSuspend:
+              case lir::CoroutineTarget::Op::kPark:
+                return called(t);
+              case lir::CoroutineTarget::Op::kAwaitResume:
+                return LowerAwaitResume(call, result_type);
+            }
+            throw InternalError("llvm codegen: unknown coroutine operation");
+          },
           [&](const lir::FunctionTarget& t) { return called(t); },
           [&](const lir::IndirectTarget& t) { return called(t); },
           [&](const lir::DispatchTarget& t) { return called(t); },
@@ -2131,14 +2142,6 @@ auto CodeGenFunction::ResolveCallee(
               -> diag::Result<llvm::FunctionCallee> {
             return module_->RuntimeFunction(t.symbol, abi);
           },
-          [&](const lir::ValueCellTarget& t)
-              -> diag::Result<llvm::FunctionCallee> {
-            auto domain = DomainOf(t.value);
-            if (!domain) {
-              return std::unexpected(std::move(domain.error()));
-            }
-            return module_->RuntimeFunction(RuntimeSymbol(*domain, t.op), abi);
-          },
           [&](const lir::OpenWriteTarget& t)
               -> diag::Result<llvm::FunctionCallee> {
             auto domain = DomainOf(t.value);
@@ -2189,23 +2192,6 @@ auto CodeGenFunction::ResolveCallee(
       call.target);
 }
 
-// A {pointer, length} span over `storage`, which this fills with `values`. The
-// element type is the caller's to state: the machine element a LIR type names
-// where the span carries plain data, and an address where it carries a
-// sequence of objects the library defines. Nothing here reads what the values
-// mean, so nothing depends on which entry the span feeds.
-auto CodeGenFunction::SpanOver(
-    std::span<llvm::Value* const> values, llvm::Type* element,
-    llvm::Value* storage) -> llvm::Value* {
-  auto* storage_ty = llvm::ArrayType::get(element, values.size());
-  for (std::uint32_t i = 0; i < values.size(); ++i) {
-    llvm::Value* slot =
-        builder_.CreateConstInBoundsGEP2_64(storage_ty, storage, 0, i);
-    builder_.CreateStore(values[i], slot);
-  }
-  return ViewOver(storage, values.size());
-}
-
 auto CodeGenFunction::ViewOver(llvm::Value* storage, std::uint64_t count)
     -> llvm::Value* {
   llvm::Value* span = llvm::UndefValue::get(module_->Types().Span());
@@ -2226,29 +2212,27 @@ auto CodeGenFunction::LowerArray(
                                        .types.Get(TypeOf(destination))
                                        .Get<lir::MachineArrayType>()
                                        .element;
-  std::vector<llvm::Value*> elements;
-  elements.reserve(array.elements.size());
-  for (const lir::Operand& element : array.elements) {
-    auto lowered = LowerOperand(element);
-    if (!lowered) {
-      return std::unexpected(std::move(lowered.error()));
-    }
-    elements.push_back(*lowered);
-  }
-  llvm::Type* const element = module_->Types().Map(element_type);
+  llvm::ArrayType* const storage_ty = llvm::ArrayType::get(
+      module_->Types().Map(element_type), array.elements.size());
   llvm::Value* const storage = std::visit(
       Overloaded{
-          [&](const PendingOperand&) {
-            return FrameStorage(llvm::ArrayType::get(element, elements.size()));
-          },
+          [&](const PendingOperand&) { return FrameStorage(storage_ty); },
           [&](const PlaceRef& place) { return place.address; }},
       destination);
-  return SpanOver(elements, element, storage);
+  for (std::size_t i = 0; i < array.elements.size(); ++i) {
+    auto element = LowerOperand(array.elements[i]);
+    if (!element) {
+      return std::unexpected(std::move(element.error()));
+    }
+    builder_.CreateStore(
+        *element,
+        builder_.CreateConstInBoundsGEP2_64(storage_ty, storage, 0, i));
+  }
+  return ViewOver(storage, array.elements.size());
 }
 
 // A product value is laid out in place: each component is built where the
-// type's layout puts it, from a value LIR ends on its own, so the product takes
-// a copy.
+// type's layout puts it, copied or moved as LIR says the product takes it.
 auto CodeGenFunction::LowerProduct(
     const lir::ProductInstr& product, lir::TypeId result_type, llvm::Value* out)
     -> diag::Result<llvm::Value*> {
@@ -2259,20 +2243,11 @@ auto CodeGenFunction::LowerProduct(
         "components it is built from");
   }
   for (std::size_t i = 0; i < product.components.size(); ++i) {
-    auto component = LowerOperand(product.components[i]);
-    if (!component) {
-      return std::unexpected(std::move(component.error()));
-    }
-    llvm::Value* const address = ComponentAddress(result_type, out, i);
-    // Machine data is the value itself, which is stored where the component
-    // lies; any other value is copied there by its type's own step.
-    if (!module_->Unit().types.Get(layout.components[i]).HeldAs().has_value()) {
-      builder_.CreateStore(*component, address);
-      continue;
-    }
-    auto copied = CopyValue(layout.components[i], *component, address);
-    if (!copied) {
-      return copied;
+    auto built = BuildPartInto(
+        layout.components[i], product.components[i],
+        ComponentAddress(result_type, out, i));
+    if (!built) {
+      return std::unexpected(std::move(built.error()));
     }
   }
   return out;
@@ -2304,12 +2279,13 @@ auto CodeGenFunction::LowerTaggedUnion(
     llvm::Value* out) -> diag::Result<llvm::Value*> {
   const TaggedUnionFields& layout =
       module_->Types().LayoutOfTaggedUnion(result_type);
-  auto value = LowerOperand(built.value);
-  if (!value) {
-    return std::unexpected(std::move(value.error()));
-  }
   SetDiscriminant(layout, out, built.member);
-  return CopyValue(layout.members[built.member.value], *value, out);
+  auto made =
+      BuildPartInto(layout.members[built.member.value], built.value, out);
+  if (!made) {
+    return std::unexpected(std::move(made.error()));
+  }
+  return out;
 }
 
 auto CodeGenFunction::LowerSetDiscriminant(const lir::SetDiscriminantInstr& set)
@@ -2412,6 +2388,16 @@ auto CodeGenFunction::LowerOperand(const lir::Operand& operand)
           // An address is what it names, wherever it stands.
           [&](const lir::AddressConst& c) -> diag::Result<llvm::Value*> {
             return module_->AddressOf(c.to);
+          },
+          // The promise is the storage the frame was identified by as it
+          // began, where a C++ compiler lays a coroutine's promise out.
+          [&](const lir::PromiseAddress&) -> diag::Result<llvm::Value*> {
+            if (coro_promise_ == nullptr) {
+              throw InternalError(
+                  "llvm codegen: a body not entered as a coroutine named its "
+                  "promise -- please report this as a bug");
+            }
+            return coro_promise_;
           }},
       operand);
 }
@@ -2481,9 +2467,8 @@ auto CodeGenFunction::LowerNullConst(const lir::NullConst& constant)
       llvm::cast<llvm::PointerType>(module_->Types().Map(constant.type)));
 }
 
-// A capture is a member of the closure value, so each operand is taken into it
-// as a value is into any storage it initializes: an owned value as a copy, and
-// anything else as itself.
+// A capture is a member of the closure value, built where the closure lays it
+// out, copied or moved as LIR says the closure takes it.
 auto CodeGenFunction::LowerClosure(
     const lir::ClosureInstr& built, lir::TypeId result_type, llvm::Value* out)
     -> diag::Result<llvm::Value*> {
@@ -2500,20 +2485,12 @@ auto CodeGenFunction::LowerClosure(
   // stores a class's table address, and its captures lie after it.
   builder_.CreateStore(*definition, out);
   for (std::size_t i = 0; i < built.captures.size(); ++i) {
-    auto value = LowerOperand(built.captures[i]);
-    if (!value) {
-      return std::unexpected(std::move(value.error()));
-    }
-    const lir::TypeId type = (*placed)->types.at(i);
-    llvm::Value* slot = builder_.CreateConstInBoundsGEP1_64(
-        builder_.getInt8Ty(), out, (*placed)->offsets.at(i));
-    if (module_->Types().HasAggregateEvaluationKind(type)) {
-      auto copied = CopyValue(type, *value, slot);
-      if (!copied) {
-        return copied;
-      }
-    } else {
-      builder_.CreateStore(*value, slot);
+    auto made = BuildPartInto(
+        (*placed)->types.at(i), built.captures[i],
+        builder_.CreateConstInBoundsGEP1_64(
+            builder_.getInt8Ty(), out, (*placed)->offsets.at(i)));
+    if (!made) {
+      return std::unexpected(std::move(made.error()));
     }
   }
   return out;

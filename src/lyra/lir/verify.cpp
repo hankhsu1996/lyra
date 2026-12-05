@@ -213,12 +213,12 @@ auto AllocatedStorage(const Function& fn) -> std::vector<bool> {
 }
 
 // Whether `place` is storage holding no value until it is initialized: a frame
-// slot, what storage just allocated holds, or a part -- a component, an element
-// -- of the body's return place, which holds nothing until the body makes its
-// answer there, part by part as rustc's clone shim builds its answer field by
-// field. A part of any other storage lies in a value that storage holds. This
-// admits the shapes a construction takes but does not prove each part is made
-// exactly once, which no check here tracks.
+// slot, what storage just allocated holds, or the body's answer or a part of it
+// in its return place, which holds nothing until the body makes its answer
+// there, part by part as rustc's clone shim builds its answer field by field. A
+// part of any other storage lies in a value that storage holds. This admits the
+// shapes a construction takes but does not prove each part is made exactly
+// once, which no check here tracks.
 auto HoldsNothingYet(
     const Function& fn, const std::vector<bool>& allocated, const Place& place)
     -> bool {

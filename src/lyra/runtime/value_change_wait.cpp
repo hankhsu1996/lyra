@@ -24,7 +24,7 @@ namespace {
 // What an occurrence on `standing`, a wait `waiting` builds to stand for its
 // whole life, tells: the reaction where it is told directly, and otherwise the
 // wait, which wakes the frame parked on it.
-auto ObserverOf(Awaiter& standing, Runner& waiting) -> Observer {
+auto ObserverOf(WatchingAwaiter& standing, Runner& waiting) -> Observer {
   if (Reaction* reaction = waiting.ToldDirectly()) {
     return reaction;
   }
@@ -40,7 +40,7 @@ auto ObserverOf(Awaiter& standing, Runner& waiting) -> Observer {
 // waits here now. As an implicit list's wait it is the per-change observer, in
 // a design built as the standard reads: told each change of what the procedure
 // reads (LRM 4.3, 4.5).
-class StandingAwaiter : public Awaiter {
+class StandingAwaiter : public WatchingAwaiter {
  public:
   StandingAwaiter(Runner& waiting, std::span<const Trigger> triggers)
       : StandingAwaiter(waiting, triggers, WritesTold::kEach) {
@@ -48,7 +48,7 @@ class StandingAwaiter : public Awaiter {
 
   // Resuming from it is a violation report flush point (LRM 12.4.2.1).
   StandingAwaiter(Runner& waiting, std::span<const Trigger* const> triggers)
-      : Awaiter(OnResuming::kFlushesPendingReports, triggers.size()) {
+      : WatchingAwaiter(OnResuming::kFlushesPendingReports, triggers.size()) {
     const Observer observer = ObserverOf(*this, waiting);
     for (const Trigger* trigger : triggers) {
       EnrolOnLeafAs(observer, WritesTold::kEach, *trigger);
@@ -79,7 +79,7 @@ class StandingAwaiter : public Awaiter {
   // Told of the writes of each place as `told` says.
   StandingAwaiter(
       Runner& waiting, std::span<const Trigger> triggers, WritesTold told)
-      : Awaiter(OnResuming::kFlushesPendingReports, triggers.size()) {
+      : WatchingAwaiter(OnResuming::kFlushesPendingReports, triggers.size()) {
     const Observer observer = ObserverOf(*this, waiting);
     for (const Trigger& trigger : triggers) {
       EnrolOnLeafAs(observer, told, trigger);
@@ -140,14 +140,14 @@ class PerIntervalAwaiter final : public StandingAwaiter {
 // run makes, and that evaluation reads it. Where the process keeps changing
 // what it reads, the time slot keeps going round its regions, and its bound on
 // that is what ends the run.
-class ContinuousAwaiter final : public Awaiter {
+class ContinuousAwaiter final : public WatchingAwaiter {
  public:
   // `waiting` is the execution that waits on it, which builds it before its
   // first evaluation. A flush point is a procedure's or a process's resumption
   // from an event control or a wait statement (LRM 12.4.2.1, 16.4.2); a
   // continuous process is no procedure and stops at neither.
   ContinuousAwaiter(Runner& waiting, std::span<const Trigger> triggers)
-      : Awaiter(OnResuming::kKeepsPendingReports, triggers.size()),
+      : WatchingAwaiter(OnResuming::kKeepsPendingReports, triggers.size()),
         waiting_(&waiting) {
     const Observer told = ObserverOf(*this, waiting);
     for (const Trigger& trigger : triggers) {
@@ -156,7 +156,7 @@ class ContinuousAwaiter final : public Awaiter {
   }
 
   ContinuousAwaiter(Runner& waiting, std::span<const Trigger* const> triggers)
-      : Awaiter(OnResuming::kKeepsPendingReports, triggers.size()),
+      : WatchingAwaiter(OnResuming::kKeepsPendingReports, triggers.size()),
         waiting_(&waiting) {
     const Observer told = ObserverOf(*this, waiting);
     for (const Trigger* trigger : triggers) {
@@ -195,13 +195,13 @@ class ContinuousAwaiter final : public Awaiter {
 // nothing it watches, so what the evaluation held is let go once it has
 // enrolled: an expiry that follows is told only once the process has stopped
 // here, after the execution hands control back.
-class ReachedPlacesAwaiter : public Awaiter {
+class ReachedPlacesAwaiter : public WatchingAwaiter {
  public:
   // The construct behind this wait is an event control its process decides or
   // a `wait` condition, each of which LRM 12.4.2.1 names as a violation report
   // flush point when it resumes the process.
   explicit ReachedPlacesAwaiter(ReachedPlaces reached)
-      : Awaiter(
+      : WatchingAwaiter(
             OnResuming::kFlushesPendingReports,
             reached.triggers.size() + reached.expiries.size()) {
     for (const Trigger& trigger : reached.triggers) {

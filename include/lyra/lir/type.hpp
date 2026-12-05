@@ -247,7 +247,8 @@ using TypeDeclaration = std::variant<ObjectType, ClosureType>;
 // value domain, an object a declaration states as its own as that object, and
 // what the library builds for a type the IR owns as that object; a pointer
 // owning what it points at as the address of that storage, which its end
-// gives back, as Rust's `Box` is held; and a closure as the storage its
+// gives back, as Rust's `Box` is held, and an execution as the address of its
+// frame, which its end destroys; and a closure as the storage its
 // declaration lays out, which the body its declaration states for it ends, as
 // a C++ lambda's object is held.
 struct LaidOutByType {};

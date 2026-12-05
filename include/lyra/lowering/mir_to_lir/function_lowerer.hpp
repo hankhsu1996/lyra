@@ -167,6 +167,9 @@ class FunctionLowerer {
   // `value` handed on, the end this body owed for it going with it. Only a
   // value this body owns is handed on.
   auto HandOn(lir::Operand value) -> lir::Operand;
+  // `value` as a callee, or an entry reading a span, takes it: one with no copy
+  // is handed over, its end going with it, and any other is lent.
+  auto LendOrHandOn(lir::Operand value) -> lir::Operand;
   // What the scope at `index` owed is owed no longer, from here on: its value
   // went to whoever holds it now, or the storage it was to give back holds
   // what it was allocated for.
@@ -176,12 +179,21 @@ class FunctionLowerer {
   // box's storage back, as rustc's drop of a `Box` whose contents were moved
   // out deallocates it and ends nothing.
   void OweOnlyStorageAt(std::size_t index);
-  // `value` as what an assignment puts where it goes, as rustc's
-  // `consume_by_copy_or_move`: one this body owes an end for is moved, and any
-  // other is copied, so what is put there is a value of its own.
-  auto ConsumeByCopyOrMove(lir::Operand value) -> lir::Rvalue;
-  // `value` put where `destination` says, consumed; one moved out leaves the
-  // bytes it was made in behind.
+  // The value whose end the scope at `index` owes was moved out of the bytes it
+  // was made in, so from here on the scope owes only those bytes' end where
+  // they are the body's own, as rustc keeps a moved-from temporary's
+  // `StorageDead` where its scope ends and states none for an argument.
+  void OweOnlyBytesAt(std::size_t index);
+  // `value` as a transient defined by it takes it: one this body was lent and
+  // can copy is copied, so the transient is a value of its own, and any other
+  // is moved, its end and the bytes it lies in going with it.
+  auto ConsumeIntoTransient(lir::Operand value) -> lir::Rvalue;
+  // `value` as storage built from it takes it -- a composite's part, or a
+  // place assigned -- as rustc's `consume_by_copy_or_move` answers
+  // `Operand::Copy` or `Operand::Move`: one this body was lent and can copy is
+  // copied there, and any other is relocated there, its end going with it
+  // while the bytes it leaves stay owed to the scope that made them.
+  auto ConsumeIntoStorage(lir::Operand value) -> lir::AggregateOperand;
   void AssignFrom(lir::Destination destination, lir::Operand value);
   // The scope owing the end of `value`, where this body made it and still owes
   // that end, and nothing otherwise.
@@ -343,6 +355,10 @@ class FunctionLowerer {
   // completes the execution, as a departure.
   auto EmitCoroutineHandler(const Region& top) -> diag::Result<void>;
   auto CurrentRuntime() -> lir::Operand;
+  // The address of this body's promise, which a step of the coroutine protocol
+  // is handed to say which coroutine it acts on. The promise is the runtime's
+  // object, so the address names storage nothing here reads.
+  auto Promise() -> lir::Operand;
 
   // Reads a value out of an expression, as rustc's `as_operand`. An expression
   // naming storage that has no value of its own -- a cell -- has no reading,
@@ -464,14 +480,6 @@ class FunctionLowerer {
   auto LowerCallInto(
       const mir::Block& block, const mir::CallExpr& call, mir::TypeId type,
       const lir::Destination& destination) -> diag::Result<void>;
-  // Resolves the callee and emits the call over arguments already lowered.
-  // The result type is passed rather than read off the MIR expression, because
-  // a caller partway through building a compound shape has the type in hand
-  // and no expression to read it from.
-  auto EmitCall(
-      const mir::Block& block, const mir::CallExpr& call,
-      std::vector<lir::Operand> args, lir::TypeId result_type)
-      -> diag::Result<lir::Operand>;
   // Emits a call to a resolved callee, followed by what its ending leaves: the
   // statement after it for one that returns, the first block of what is owed
   // as well for one that can be unwound out of where something is, and
@@ -490,7 +498,7 @@ class FunctionLowerer {
   auto LowerCallTarget(const mir::Block& block, const mir::Callee& callee)
       -> diag::Result<lir::CallTarget>;
   // Awaits an execution the runtime drives: hands it this one's thread, parks
-  // where it did not settle in the same instant, and reads back the value it
+  // where it did not settle in the same instant, and takes the value it
   // completed with. What ends this wait is a second body reaching its own end
   // (LRM 13.3), not a wakeup source this one armed, so nothing is registered.
   auto LowerCoroutineAwait(
@@ -499,16 +507,14 @@ class FunctionLowerer {
   // Drives an execution to its end where it stands, rather than waiting for it:
   // the frame asking is a foreign one that cannot be parked, so the runtime
   // carries it until the body is done (LRM 35.8). The value the body completes
-  // with arrives the way an awaited one does, in storage this frame supplies.
+  // with is taken as an awaited one is.
   auto LowerDriveToCompletion(
       const mir::Block& block, const mir::CallExpr& call, mir::TypeId type)
       -> diag::Result<lir::Operand>;
-  // Builds a coroutine body's frame and makes an execution of it. `completion`
-  // is where that execution writes the value it finishes with, and is absent
-  // exactly when it finishes with no value.
-  auto EnterCoroutine(
-      const mir::Block& block, const mir::CallExpr& call, mir::TypeId type,
-      std::optional<lir::Operand> completion) -> diag::Result<lir::Operand>;
+  // Takes the thread back from `execution`, which has completed, and the value
+  // of `type` it completed with, as a C++ awaiter's `await_resume` does.
+  auto AwaitResume(const lir::Operand& execution, mir::TypeId type)
+      -> diag::Result<lir::Operand>;
   // Allocates the storage a new-expression owns, initializes it from the
   // initializer, and hands it to `owner`, the type that owns it from there
   // (LRM 8.3, 8.7).
@@ -625,22 +631,6 @@ class FunctionLowerer {
   auto Load(lir::Place place, lir::TypeId type) -> lir::Operand;
   auto Store(lir::Place place, lir::Operand value) -> lir::Operand;
 
-  // Reading and writing a slot the activation owns: a load answers with the
-  // value where it lies and a store overwrites it, the first store installing
-  // the slot's representation. Each operation states the value the slot holds,
-  // which is what names the entry realizing it: a store settles nothing and the
-  // handle names storage rather than a value, so neither of those carries it.
-  auto LoadActivationValue(lir::Operand handle, lir::TypeId value_type)
-      -> lir::Operand;
-  void StoreActivationValue(
-      lir::Operand handle, lir::Operand value, lir::TypeId value_type);
-  // A cell this body supplies for something it calls to complete into, built at
-  // frame entry so a call in a loop writes into one place rather than leaving a
-  // fresh one behind per iteration. The caller supplies it because the caller
-  // outlives what it calls; a cell of the callee's own would be gone by the
-  // time the caller read it.
-  auto AllocateCompletionFor(lir::TypeId payload) -> lir::Operand;
-
   // Reserves the storage this body's variables live in. Runs once, before
   // anything the body does, because a declaration reached many times is one
   // storage, and only the variable in it begins afresh.
@@ -715,19 +705,6 @@ class FunctionLowerer {
   // The storage this body's variables live in, reserved at entry for the
   // whole body. Absent where the body declares nothing that needs one.
   std::optional<lir::Operand> variables_;
-  // Where this body writes the value it finishes with: storage its caller
-  // allocated and handed over as the call's last argument, and the type of the
-  // value that storage holds. Absent exactly when this body finishes with no
-  // value.
-  struct CompletionCell {
-    lir::Operand cell;
-    lir::TypeId type;
-  };
-  std::optional<CompletionCell> completion_cell_;
-  // The block every stretch of the body runs after: the entry block, or for a
-  // coroutine the one its first stop resumes into. What the body allocates
-  // once for all its calls is allocated there, inside a stretch.
-  lir::BlockId stretch_start_;
 };
 
 }  // namespace lyra::lowering::mir_to_lir

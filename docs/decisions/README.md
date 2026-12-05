@@ -87,6 +87,9 @@ Status line.
   procedures see each other's net change.
 - [coroutine-splitting-is-llvms](coroutine-splitting-is-llvms.md) -- the execution backend states
   where a body suspends, and LLVM's coroutine passes lay out its frame.
+- [a-generated-coroutine-holds-the-librarys-promise](a-generated-coroutine-holds-the-librarys-promise.md)
+  -- an execution is one frame, which holds the library's promise where clang puts a C++
+  coroutine's.
 
 ### Building Lyra and its programs
 

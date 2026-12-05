@@ -11,18 +11,6 @@
 
 namespace lyra::lir {
 
-auto ValueCellOpName(ValueCellTarget::Op op) -> std::string_view {
-  switch (op) {
-    case ValueCellTarget::Op::kAllocate:
-      return "value_cell_alloc";
-    case ValueCellTarget::Op::kLoad:
-      return "value_cell_load";
-    case ValueCellTarget::Op::kStore:
-      return "value_cell_store";
-  }
-  throw InternalError("lir: unknown value-cell operation");
-}
-
 auto OpenWriteOpName(OpenWriteTarget::Op op) -> std::string_view {
   switch (op) {
     case OpenWriteTarget::Op::kLand:
@@ -67,12 +55,12 @@ auto StorageOpName(StorageInstr::Op op) -> std::string_view {
 
 auto CoroutineOpName(CoroutineTarget::Op op) -> std::string_view {
   switch (op) {
-    case CoroutineTarget::Op::kEnter:
-      return "enter_coroutine";
-    case CoroutineTarget::Op::kAwait:
-      return "await_coroutine";
-    case CoroutineTarget::Op::kRelease:
-      return "release_coroutine";
+    case CoroutineTarget::Op::kAwaitSuspend:
+      return "await_suspend";
+    case CoroutineTarget::Op::kAwaitResume:
+      return "await_resume";
+    case CoroutineTarget::Op::kPark:
+      return "park_coroutine";
   }
   throw InternalError("lir: unknown coroutine operation");
 }
@@ -132,7 +120,6 @@ auto CallReturns(const CallTarget& target) -> bool {
           },
           [](const ConstructTarget&) { return true; },
           [](const CreationTarget&) { return true; },
-          [](const ValueCellTarget&) { return true; },
           [](const OpenWriteTarget&) { return true; },
           [](const EndValueTarget&) { return true; },
           [](const CopyValueTarget&) { return true; },
@@ -173,7 +160,6 @@ auto CallCanUnwind(
             return !unit.types.Get(answer).IsMoveOnly();
           },
           [](const CreationTarget&) { return false; },
-          [](const ValueCellTarget&) { return false; },
           // Landing, answering the part and telling what moved only move
           // memory.
           [](const OpenWriteTarget& write) {
@@ -191,19 +177,10 @@ auto CallCanUnwind(
           [](const DynamicStorageTarget&) { return false; },
           [](const BuildCellTarget&) { return false; },
           [](const ControlEffectTarget&) { return true; },
-          // Entering builds an execution out of a frame and stops before its
-          // first statement; awaiting runs the design's code, and releasing
-          // raises again whatever that code raised.
-          [](const CoroutineTarget& coroutine) {
-            switch (coroutine.op) {
-              case CoroutineTarget::Op::kEnter:
-                return false;
-              case CoroutineTarget::Op::kAwait:
-              case CoroutineTarget::Op::kRelease:
-                return true;
-            }
-            throw InternalError("lir: unknown coroutine operation");
-          }},
+          // Suspending runs the design's code, resuming raises again whatever
+          // that code raised, and parking may make a foreign call, which runs
+          // the design's code too.
+          [](const CoroutineTarget&) { return true; }},
       target);
 }
 
@@ -219,7 +196,8 @@ auto OperandType(const Function& fn, const Operand& operand) -> TypeId {
           [](const VoidConst& c) { return c.type; },
           [](const LayoutConst& c) { return c.type; },
           [](const ConstantRef& c) { return c.type; },
-          [](const AddressConst& c) { return c.type; }},
+          [](const AddressConst& c) { return c.type; },
+          [](const PromiseAddress& p) { return p.type; }},
       operand);
 }
 

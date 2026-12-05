@@ -4,10 +4,10 @@
 
 #include "lyra/runtime/closure.hpp"
 #include "lyra/runtime/coroutine.hpp"
-#include "lyra/runtime/generated_call_scope.hpp"
 #include "lyra/runtime/owned_call.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/runtime_process.hpp"
+#include "lyra/runtime/wait.hpp"
 #include "lyra/support/callable_bounds.hpp"
 
 namespace lyra::runtime {
@@ -40,19 +40,6 @@ class ForeignExecution {
   // Whether the foreign call has returned. False while it is suspended mid-call
   // with more to run; true once its entry has run to completion.
   [[nodiscard]] virtual auto IsDone() const -> bool = 0;
-
-  // What generated code reached from this call allocates and then reads back
-  // after a suspension -- the storage an exported subroutine's entry completes
-  // into (LRM 35.8). The stretches of the call are separated by parks, so no
-  // one stretch's frame lasts long enough for it, and the frames holding it are
-  // this stack's, so nothing outside the call is long-lived enough to own it
-  // either.
-  [[nodiscard]] auto Values() -> ActivationValueStore& {
-    return values_;
-  }
-
- private:
-  ActivationValueStore values_;
 };
 
 // Creates a foreign execution that runs `entry` -- the foreign call -- on its
@@ -104,15 +91,15 @@ class ForeignThreadGuard {
 // no simulation time is done on the first resume.
 void DriveOnForeignStack(Activation& frame);
 
-// A DPI import task's foreign-call step (LRM 35.5.2): runs `foreign_call` on a
-// fiber so an exported task the call reaches can suspend across the boundary,
-// enters it on the process the run is currently executing, and answers whether
-// the caller must give up control -- which it must only if the call actually
-// suspended, since one that returns without consuming time is over before this
-// returns. What continues the import frame afterwards is the vehicle rather
-// than a wait, because the call is on a stack of its own.
-auto RunForeignTaskOnFiber(
+// The wait for a DPI import task's foreign call (LRM 35.5.2): `foreign_call` is
+// made as the frame stops here, on a fiber, so that an exported task the call
+// reaches can suspend across the boundary, and on the process the run is
+// executing. A call that returns without consuming time lets the frame carry on
+// at once; one that suspended leaves the frame under it, and what continues the
+// frame then is the vehicle rather than an occurrence, because the call is on a
+// stack of its own.
+auto ForeignTaskCall(
     RuntimeEffects& effects,
-    OwnedClosure<support::EffectSignature> foreign_call) -> bool;
+    OwnedClosure<support::EffectSignature> foreign_call) -> Wait;
 
 }  // namespace lyra::runtime

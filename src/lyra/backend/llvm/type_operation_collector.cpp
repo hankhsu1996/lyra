@@ -249,24 +249,19 @@ void TypeOperationCollector::VisitPlace(
 void TypeOperationCollector::VisitCall(
     const TargetLowering& lowering, const lir::CallInstr& call,
     lir::TypeId result_type) {
-  auto form = lowering.CallFormOf(call, result_type);
-  if (!form) {
-    return;
-  }
   std::visit(
       Overloaded{
           [&](const OrdinaryCall&) {
             VisitAbi(lowering.FnAbiOf(call, result_type));
           },
-          [](const ForwardedOperand&) {}, [](const CellLoad&) {},
-          [](const CellStore&) {}, [](const GenerationElementAddress&) {},
-          [](const NoElementAnswer&) {},
+          [](const ForwardedOperand&) {},
+          [](const GenerationElementAddress&) {}, [](const NoElementAnswer&) {},
           // The record a core is told is of its element type, which states
           // what an element of that type is made with.
           [&](const TypeRecordAddress& record) {
             VisitElementTypeUse(record.type);
           }},
-      *form);
+      lowering.CallFormOf(call, result_type));
 }
 
 void TypeOperationCollector::VisitRvalue(

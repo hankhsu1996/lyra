@@ -59,9 +59,9 @@ enum class TakenAs : std::uint8_t {
   // a move takes, or the pointer a dereference opens, which is that place's
   // own operand.
   kAsItIs,
-  // The call a suspension waits on, which stands under the suspension as it
-  // is, since a suspension stands at the top of its statement and none falls
-  // among a block expression's steps.
+  // The execution an await waits on, which stands under the await as it is,
+  // since an await stands at the top of its statement and none falls among a
+  // block expression's steps.
   kSuspendedOn,
   // An arm of a choice, which begins an evaluation of its own.
   kApart,
@@ -184,6 +184,13 @@ auto IsCopyable(support::Movability movability) -> bool {
   throw InternalError("mir_transform: unknown movability");
 }
 
+// Whether `operand`, a node of `block` a borrow refers to, is part of a value
+// made here rather than of storage that is already there.
+auto PartOfAValueMadeHere(const mir::Block& block, mir::ExprId operand)
+    -> bool {
+  return !mir::WholeLiesInStorage(block, operand);
+}
+
 // Whether the operand `operand` of a node of `block`, taken as `taken`, is
 // taken whole into a temporary where it has to run before a later operand: a
 // value made here that a copy holds entire, which an operation entered on it
@@ -207,7 +214,7 @@ auto CanBeTakenWhole(
     // What a borrow refers to that the evaluation makes is made in a temporary
     // the borrow then refers to, as rustc makes a borrowed value a local.
     case TakenAs::kReferredTo:
-      return !mir::WholeLiesInStorage(block, operand);
+      return PartOfAValueMadeHere(block, operand);
     case TakenAs::kSuspendedOn:
     case TakenAs::kApart:
       return false;
@@ -280,7 +287,7 @@ auto MakesALargeValue(const mir::CompilationUnit& unit, const mir::Block& block)
          });
 }
 
-// The call a suspension standing at the top of `stmt`, a statement of `block`,
+// The call an await standing at the top of `stmt`, a statement of `block`,
 // waits on, where one stands there.
 auto CallWaitedOnAtTop(const mir::Block& block, const mir::Stmt& stmt)
     -> std::optional<mir::ExprId> {
@@ -296,18 +303,12 @@ auto CallWaitedOnAtTop(const mir::Block& block, const mir::Stmt& stmt)
   if (!top.has_value()) {
     return std::nullopt;
   }
-  const mir::ExprData& data = block.exprs.Get(*top).data;
-  std::optional<mir::ExprId> waited_on;
-  if (const auto* await = std::get_if<mir::AwaitExpr>(&data)) {
-    waited_on = await->execution;
-  } else if (const auto* wait = std::get_if<mir::WaitExpr>(&data)) {
-    waited_on = wait->park;
-  }
-  if (!waited_on.has_value() || !std::holds_alternative<mir::CallExpr>(
-                                    block.exprs.Get(*waited_on).data)) {
+  const auto* await = std::get_if<mir::AwaitExpr>(&block.exprs.Get(*top).data);
+  if (await == nullptr || !std::holds_alternative<mir::CallExpr>(
+                              block.exprs.Get(await->execution).data)) {
     return std::nullopt;
   }
-  return waited_on;
+  return await->execution;
 }
 
 // How the union whose tag a checked access reads is reached from the operand
@@ -580,13 +581,6 @@ class BodyTemporaries {
       const mir::Block& block, mir::ExprId operand) const -> bool {
     return IsKeptApart(block, operand) &&
            !mir::ValueLiesInStorage(block, operand);
-  }
-
-  // Whether `operand`, a node of `block` a borrow refers to, is part of a value
-  // made here rather than of storage that is already there.
-  [[nodiscard]] static auto PartOfAValueMadeHere(
-      const mir::Block& block, mir::ExprId operand) -> bool {
-    return !mir::WholeLiesInStorage(block, operand);
   }
 
   // Whether taking `operand`, a node of `block`, as `taken` takes a step of

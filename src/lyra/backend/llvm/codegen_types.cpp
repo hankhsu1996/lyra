@@ -326,6 +326,16 @@ auto CodeGenTypes::LayoutOf(lir::TypeId type) -> support::ObjectLayout {
       *held);
 }
 
+auto CodeGenTypes::PromiseLayoutOf(std::optional<lir::TypeId> answer)
+    -> value::ProductLayout {
+  std::vector<support::Layout> parts{
+      HolderStorageOf(support::LibraryObject::kPromise).layout};
+  if (answer.has_value()) {
+    parts.push_back(LayoutOf(*answer).layout);
+  }
+  return value::ProductLayoutOf(parts);
+}
+
 auto CodeGenTypes::FieldsOf(lir::TypeId laid_out) -> FieldsShape {
   const lir::Type& stated = unit_->types.Get(laid_out);
   if (stated.Is<lir::UnpackedArrayType>()) {

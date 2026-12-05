@@ -383,7 +383,7 @@ class LirDumper {
             },
             [&](const ProductInstr& product) -> std::string {
               return std::format(
-                  "product({})", FormatOperands(product.components));
+                  "product({})", FormatAggregateOperands(product.components));
             },
             [](const VariableStorageInstr&) -> std::string {
               return "variable storage";
@@ -394,7 +394,8 @@ class LirDumper {
                   begun.position.value);
             },
             [&](const ClosureInstr& built) -> std::string {
-              return std::format("closure({})", FormatOperands(built.captures));
+              return std::format(
+                  "closure({})", FormatAggregateOperands(built.captures));
             },
             [&](const ArrayInstr& array) -> std::string {
               return std::format("array({})", FormatOperands(array.elements));
@@ -405,7 +406,7 @@ class LirDumper {
             [&](const TaggedUnionInstr& built) -> std::string {
               return std::format(
                   "tagged_union({}: {})", built.member.value,
-                  FormatOperand(built.value));
+                  FormatAggregateOperand(built.value));
             },
             [&](const DiscriminantInstr& read) -> std::string {
               return std::format("discriminant {}", FormatPlace(read.place));
@@ -526,9 +527,6 @@ class LirDumper {
             [](const ForeignTarget& f) -> std::string {
               return std::format("foreign {}", f.symbol);
             },
-            [](const ValueCellTarget& f) -> std::string {
-              return std::string{ValueCellOpName(f.op)};
-            },
             [](const OpenWriteTarget& w) -> std::string {
               return std::string{OpenWriteOpName(w.op)};
             },
@@ -558,6 +556,31 @@ class LirDumper {
         out += ", ";
       }
       out += FormatOperand(ops[i]);
+    }
+    return out;
+  }
+
+  [[nodiscard]] static auto FormatAggregateOperand(const AggregateOperand& op)
+      -> std::string {
+    return std::visit(
+        Overloaded{
+            [](const CopyOperand& copied) -> std::string {
+              return std::format("copy {}", FormatOperand(copied.value));
+            },
+            [](const MoveOperand& moved) -> std::string {
+              return std::format("move {}", FormatOperand(moved.value));
+            }},
+        op);
+  }
+
+  [[nodiscard]] static auto FormatAggregateOperands(
+      const std::vector<AggregateOperand>& ops) -> std::string {
+    std::string out;
+    for (std::size_t i = 0; i < ops.size(); ++i) {
+      if (i != 0) {
+        out += ", ";
+      }
+      out += FormatAggregateOperand(ops[i]);
     }
     return out;
   }
@@ -638,7 +661,8 @@ class LirDumper {
             },
             [](const AddressConst& c) -> std::string {
               return FormatReferent(c.to);
-            }},
+            },
+            [](const PromiseAddress&) -> std::string { return "promise"; }},
         op);
   }
 

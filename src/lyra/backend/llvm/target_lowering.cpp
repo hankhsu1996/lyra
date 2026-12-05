@@ -128,8 +128,7 @@ auto TargetLowering::StatedOperands(const lir::CallInstr& call) const
 }
 
 auto TargetLowering::CallFormOf(
-    const lir::CallInstr& call, lir::TypeId result_type) const
-    -> diag::Result<CallForm> {
+    const lir::CallInstr& call, lir::TypeId result_type) const -> CallForm {
   if (std::holds_alternative<lir::ConstructTarget>(call.target) &&
       unit_->types.Get(result_type).IsMoveOnly()) {
     return ForwardedOperand{};
@@ -161,29 +160,7 @@ auto TargetLowering::CallFormOf(
                   : PlaceAccess::kWrite)};
     }
   }
-  const auto* cell = std::get_if<lir::ValueCellTarget>(&call.target);
-  if (cell == nullptr) {
-    return OrdinaryCall{};
-  }
-  auto domain = RealizedDomainOf(*unit_, cell->value);
-  if (!domain) {
-    return std::unexpected(std::move(domain.error()));
-  }
-  // A cell whose value lies where the library states is read and written
-  // there; only one keeping an object of the library's own is asked of the
-  // library.
-  switch (cell->op) {
-    case lir::ValueCellTarget::Op::kAllocate:
-      return OrdinaryCall{};
-    case lir::ValueCellTarget::Op::kLoad:
-      return CellLoad{.domain = *domain};
-    case lir::ValueCellTarget::Op::kStore:
-      if (const std::optional<CellStore> store = CellStoreOf(*domain)) {
-        return *store;
-      }
-      return OrdinaryCall{};
-  }
-  throw InternalError("llvm codegen: unknown value cell operation");
+  return OrdinaryCall{};
 }
 
 auto TargetLowering::OperatorFormOf(const lir::BinaryInstr& binary) const
@@ -295,10 +272,10 @@ auto TargetLowering::StoreFormOf(const lir::StoreInstr& store) const
   }
   return CellEntryStore{
       .entry = EntryCall{
-          .symbol = RuntimeSymbol(*cell, lir::ValueCellTarget::Op::kStore),
+          .symbol = RuntimeSymbol(*cell, RuntimeOp::kValueCellStore),
           .abi = arranged(
-              OperandReadingsOf(lir::ValueCellTarget::Op::kStore),
-              ToldOf(*cell, lir::ValueCellTarget::Op::kStore),
+              OperandReadingsOf(RuntimeOp::kValueCellStore),
+              ToldOf(*cell, RuntimeOp::kValueCellStore),
               MachineOperand{.kind = MachineOperandKind::kAddress})}};
 }
 
@@ -496,11 +473,8 @@ auto TargetLowering::PlaceValueCellDomain(
 
 auto TargetLowering::AnswersInStorage(
     const lir::CallInstr& call, lir::TypeId result_type) const -> bool {
-  // An execution is built in storage its caller gives, whatever the body it
-  // runs answers once it is driven.
-  return lir::CallBuildsExecution(call.target) ||
-         (lir::CallMakesValue(call.target) &&
-          unit_->types.Get(result_type).IsHeldInStorage());
+  return lir::CallMakesValue(call.target) &&
+         unit_->types.Get(result_type).IsHeldInStorage();
 }
 
 // The entry behind a builtin. What names it is the operation, plus -- where the
@@ -912,9 +886,6 @@ auto TargetLowering::FnAbiOf(
           [&](const lir::CreationTarget&) { return as_stated(); },
           [&](const lir::SymbolTarget&) { return as_stated(); },
           [&](const lir::ForeignTarget&) { return as_stated(); },
-          [&](const lir::ValueCellTarget& t) -> Arranged {
-            return on_storage_of(t.value, t.op);
-          },
           [&](const lir::OpenWriteTarget& t) -> Arranged {
             return on_storage_of(t.value, t.op);
           },

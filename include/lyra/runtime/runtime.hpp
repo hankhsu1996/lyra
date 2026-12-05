@@ -42,6 +42,7 @@
 #include "lyra/runtime/rng.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
+#include "lyra/runtime/sim_time.hpp"
 #include "lyra/runtime/time_slot.hpp"
 #include "lyra/runtime/value_dumps.hpp"
 #include "lyra/support/callable_bounds.hpp"
@@ -586,6 +587,7 @@ class Runtime final : public RuntimeEffects {
   std::vector<const abi::ScopeDeclarations*> namespaces_;
   std::atomic<SimTime> now_ = 0;
   std::int8_t global_precision_power_ = kDefaultTimePrecisionPower;
+  TickScale tick_scale_{kDefaultTimePrecisionPower};
   value::TimeFormat time_format_;
   RunState state_ = Running{};
   // Every request that the run end, counted, because LRM 9.2.3 has a `$finish`

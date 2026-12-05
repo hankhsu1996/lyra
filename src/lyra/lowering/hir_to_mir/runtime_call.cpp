@@ -90,32 +90,19 @@ void RunDeferredBodyOnNoThread(
                   .type = unit.builtins.void_type})});
 }
 
-auto BuildWaitStmt(
-    const UnitLowerer& unit_lowerer, mir::Builder block, mir::ExprId park)
+auto BuildParkStmt(
+    const UnitLowerer& unit_lowerer, mir::Builder block, mir::LocalId wait)
     -> mir::Stmt {
+  const mir::CompilationUnit& unit = unit_lowerer.Unit();
   return mir::Stmt{
       .label = std::nullopt,
       .data = mir::ExprStmt{
           .expr = block.Add(
               mir::Expr{
-                  .data = mir::WaitExpr{.park = park},
-                  .type = unit_lowerer.Unit().builtins.void_type})}};
-}
-
-auto BuildParkStmt(
-    const UnitLowerer& unit_lowerer, mir::Builder block, mir::LocalId wait)
-    -> mir::Stmt {
-  const mir::CompilationUnit& unit = unit_lowerer.Unit();
-  const mir::ExprId runtime_id =
-      block.Add(BuildCurrentRuntimeCallExpr(unit_lowerer.Unit()));
-  const mir::ExprId wait_ptr = block.Add(
-      mir::MakeAddressOfExpr(
-          block.LocalPlace(wait, unit.builtins.wait), unit.builtins.wait_ptr));
-  const mir::ExprId call_id = block.Add(
-      mir::MakeCallExpr(
-          mir::Direct{.target = support::BuiltinFn::kParkAt},
-          {runtime_id, wait_ptr}, unit.builtins.machine_bool));
-  return BuildWaitStmt(unit_lowerer, block, call_id);
+                  .data =
+                      mir::WaitExpr{
+                          .wait = block.LocalPlace(wait, unit.builtins.wait)},
+                  .type = unit.builtins.void_type})}};
 }
 
 auto BuildStopStmt(

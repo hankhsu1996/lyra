@@ -76,12 +76,12 @@
 #include "lyra/runtime/sim_time.hpp"                // IWYU pragma: keep
 #include "lyra/runtime/simulation_entry.hpp"        // IWYU pragma: keep
 #include "lyra/runtime/stated_storage.hpp"          // IWYU pragma: keep
-#include "lyra/runtime/suspension.hpp"              // IWYU pragma: keep
 #include "lyra/runtime/synchronization_object.hpp"  // IWYU pragma: keep
 #include "lyra/runtime/trigger.hpp"                 // IWYU pragma: keep
 #include "lyra/runtime/value_change_wait.hpp"       // IWYU pragma: keep
 #include "lyra/runtime/value_families.hpp"          // IWYU pragma: keep
 #include "lyra/runtime/var.hpp"                     // IWYU pragma: keep
+#include "lyra/runtime/wait.hpp"                    // IWYU pragma: keep
 #include "lyra/runtime/weak_reference.hpp"          // IWYU pragma: keep
 #include "lyra/value/array_report.hpp"              // IWYU pragma: keep
 #include "lyra/value/assert.hpp"                    // IWYU pragma: keep

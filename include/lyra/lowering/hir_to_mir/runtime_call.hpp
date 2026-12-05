@@ -63,16 +63,9 @@ void RunDeferredBodyOnNoThread(
     UnitLowerer& unit_lowerer, const WalkFrame& outer_frame,
     ClosureBuilder& closure);
 
-// Builds the statement a call that may park its caller amounts to: a stop at a
-// wait, or a foreign task carried on a fiber. `park` is already interned into
-// `block` and answers whether the caller must give up control.
-[[nodiscard]] auto BuildWaitStmt(
-    const UnitLowerer& unit_lowerer, mir::Builder block, mir::ExprId park)
-    -> mir::Stmt;
-
 // The stop at the wait the local `wait` holds, in `block`. Every timing control
-// (LRM 9.4) is a wait the body holds and a stop at it, wherever the wait was
-// built.
+// (LRM 9.4) and a foreign task's call (LRM 35.5.2) is a wait the body holds and
+// a stop at it, wherever the wait was built.
 [[nodiscard]] auto BuildParkStmt(
     const UnitLowerer& unit_lowerer, mir::Builder block, mir::LocalId wait)
     -> mir::Stmt;

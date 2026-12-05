@@ -1,5 +1,6 @@
 #include "lyra/runtime/sim_time.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 
@@ -39,12 +40,21 @@ auto MultiplyByPowerOfTen(SimDuration value, int exponent) noexcept
   return result;
 }
 
-auto StepsToTicks(
+TickScale::TickScale(std::int8_t global_power) : global_power_(global_power) {
+  for (int power = std::max<int>(global_power, kFinestPower);
+       power <= kCoarsestPower; ++power) {
+    Step& step = steps_.at(power - kFinestPower);
+    step.ticks = MultiplyByPowerOfTen(1, power - global_power);
+    step.most = std::numeric_limits<SimDuration>::max() / step.ticks;
+  }
+}
+
+auto TickScale::FinerThanATick(
     SimDuration steps, std::int8_t unit_power,
-    std::int8_t global_power) noexcept -> SimDuration {
-  const int coarser_by = unit_power - global_power;
-  return coarser_by >= 0 ? MultiplyByPowerOfTen(steps, coarser_by)
-                         : DivideByPowerOfTen(steps, -coarser_by);
+    std::int8_t precision_power) const -> SimDuration {
+  return DivideByPowerOfTen(
+      MultiplyByPowerOfTen(steps, unit_power - precision_power),
+      global_power_ - precision_power);
 }
 
 auto TicksToSteps(

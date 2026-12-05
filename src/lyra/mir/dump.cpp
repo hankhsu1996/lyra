@@ -863,7 +863,7 @@ class MirDumper {
                   "AwaitExpr execution=Expr[{}]", a.execution.value);
             },
             [](const WaitExpr& w) -> std::string {
-              return std::format("WaitExpr park=Expr[{}]", w.park.value);
+              return std::format("WaitExpr wait=Expr[{}]", w.wait.value);
             },
         },
         e.data);

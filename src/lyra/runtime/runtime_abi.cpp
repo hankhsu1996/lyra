@@ -40,7 +40,6 @@
 #include "lyra/runtime/file_table.hpp"
 #include "lyra/runtime/finish.hpp"
 #include "lyra/runtime/fork.hpp"
-#include "lyra/runtime/generated_call_scope.hpp"
 #include "lyra/runtime/hierarchy_segment.hpp"
 #include "lyra/runtime/host_command.hpp"
 #include "lyra/runtime/loop_blocks.hpp"
@@ -120,100 +119,25 @@ namespace lyra::runtime {
 
 namespace {
 
-// An RAII owner of a generated body's own coroutine frame, reached as an opaque
-// address the ramp returns. Destroying it destroys the frame, so the generated
-// body is torn down on every path its driver leaves -- normal completion,
-// cancellation, or shutdown -- and never leaks when the driver is released
-// while the body is still suspended.
-class GeneratedCoroutine {
- public:
-  GeneratedCoroutine() = default;
-  explicit GeneratedCoroutine(void* frame)
-      : handle_(std::coroutine_handle<>::from_address(frame)) {
-  }
-  GeneratedCoroutine(const GeneratedCoroutine&) = delete;
-  auto operator=(const GeneratedCoroutine&) -> GeneratedCoroutine& = delete;
-  GeneratedCoroutine(GeneratedCoroutine&& other) noexcept
-      : handle_(std::exchange(other.handle_, {})) {
-  }
-  auto operator=(GeneratedCoroutine&& other) noexcept -> GeneratedCoroutine& {
-    if (handle_ != nullptr) {
-      handle_.destroy();
-    }
-    handle_ = std::exchange(other.handle_, {});
-    return *this;
-  }
-  ~GeneratedCoroutine() {
-    if (handle_ != nullptr) {
-      handle_.destroy();
-    }
-  }
-
-  [[nodiscard]] auto Done() const -> bool {
-    return handle_.done();
-  }
-  void Resume() const {
-    handle_.resume();
-  }
-
- private:
-  std::coroutine_handle<> handle_;
-};
-
-// The runtime-owned coroutine that is the process the engine schedules, and
-// which drives the generated body's own coroutine.
-//
-// The engine's activation token is a C++ promise carrying non-trivial members.
-// A generated body is free of it: it holds only its own coroutine, and this one
-// owns the promise on its behalf. So the frame a code generator lays out never
-// has to embed a runtime C++ type -- only a coroutine's resume, done, and
-// destroy cross the boundary. That is what this buys, and why the engine
-// resumes this rather than the generated body.
-//
-// This is the activation. It holds what the generated body needs and cannot
-// hold itself -- that body's own coroutine and this execution's value store --
-// so both are released together, on every path this leaves. The ramp laid the
-// body's frame out and stopped before its first statement, so no generated
-// code has run yet and nothing has reached for the store.
-auto RunGeneratedProcess(GeneratedCoroutine generated) -> Coroutine<void> {
-  ActivationValueStore values;
-
-  // Every stretch of the body runs in a scope of its own naming this store, and
-  // the parking between two of them holds none: a scope open across a park
-  // would still be the innermost one while some other execution ran.
-  //
-  // A body completes whether it returned or departed, so the departure it
-  // settled is carried on from here, where it leaves this activation exactly
-  // as it would have left the body.
-  std::exception_ptr departure;
-  for (;;) {
-    {
-      GeneratedCallScope scope(values, &departure);
-      generated.Resume();
-    }
-    if (generated.Done()) {
-      if (departure != nullptr) {
-        std::rethrow_exception(departure);
-      }
-      break;
-    }
-    co_await std::suspend_always{};
-  }
-  co_return;
+// The promise a generated body's frame holds, reached at the address the frame
+// lays it out at.
+auto PromiseAt(void* storage) -> Coroutine<void>::promise_type& {
+  return *static_cast<Coroutine<void>::promise_type*>(storage);
 }
 
-// Builds the execution that drives a generated body, suspended before its first
-// statement, in the storage the enabling body gave it. Whoever enables it hands
-// it straight to the engine or to an awaiting frame, either of which takes it
-// from there, so nothing is left in that storage to end.
-auto StartGeneratedProcess(void* out, GeneratedCoroutine body) -> void* {
-  return std::construct_at(
-      static_cast<Coroutine<void>*>(out), RunGeneratedProcess(std::move(body)));
+// The promise of the generated body whose frame is `frame`.
+auto PromiseOfFrame(void* frame) -> Coroutine<void>::promise_type& {
+  return std::coroutine_handle<Coroutine<void>::promise_type>::from_address(
+             frame)
+      .promise();
 }
 
-// The branches one `fork` spawned, taken out of the storage the spawning body
-// built them in. The engine outlives that body's statement, so it takes rather
-// than borrows, exactly as a region takes a submitted closure.
+// An execution a generated body's call answered, which crosses as the address
+// of its frame and is taken over here with the frame it owns.
+auto AdoptExecution(void* frame) -> Coroutine<void> {
+  return PromiseOfFrame(frame).get_return_object();
+}
+
 // A run of `count` values of `T` this call does not own, which crosses as
 // where it lies and how many there are.
 template <typename T>
@@ -221,14 +145,17 @@ auto SpanAt(void* first, std::uint64_t count) -> std::span<T> {
   return {static_cast<T*>(first), count};
 }
 
+// The branches one `fork` spawned, taken out of the storage the spawning body
+// built them in. The engine outlives that body's statement, so it takes rather
+// than borrows, exactly as a region takes a submitted closure.
 auto TakeBranches(void* branches, std::uint64_t branches_count)
     -> std::vector<Coroutine<void>> {
-  const std::span<Coroutine<void>* const> handles =
-      SpanAt<Coroutine<void>* const>(branches, branches_count);
+  const std::span<void* const> frames =
+      SpanAt<void* const>(branches, branches_count);
   std::vector<Coroutine<void>> taken;
-  taken.reserve(handles.size());
-  for (Coroutine<void>* handle : handles) {
-    taken.push_back(std::move(*handle));
+  taken.reserve(frames.size());
+  for (void* frame : frames) {
+    taken.push_back(AdoptExecution(frame));
   }
   return taken;
 }
@@ -1686,22 +1613,6 @@ auto HistoryAt(void* history) -> SampledHistory<T>& {
   return *static_cast<SampledHistory<T>*>(history);
 }
 
-// A cell the running activation owns, for what an awaited call answers, told
-// the width or the type of a value it keeps after itself, or the type of a
-// container it holds.
-template <class T, class... Told>
-auto AllocateValueCell(const Told&... told) noexcept -> void* {
-  using Cell = typename ValueCellFor<T>::Type;
-  ActivationValueStore& values =
-      GeneratedCallScope::Current().ActivationValues();
-  if constexpr (DynamicallySized<T>) {
-    return values.NewWithTail<Cell>(
-        StorageFor<T>::Type::ValueLayoutFor(told...), told...);
-  } else {
-    return values.New<Cell>(told...);
-  }
-}
-
 // A value `width` bits wide of the bytes at `value`, which is what installs a
 // holder of one.
 template <value::HeldAsWords T>
@@ -1900,7 +1811,6 @@ using lyra::abi::ScopeDeclarations;
 using lyra::runtime::Activation;
 using lyra::runtime::AdoptClosure;
 using lyra::runtime::AdoptObject;
-using lyra::runtime::AllocateValueCell;
 using lyra::runtime::AnyReference;
 using lyra::runtime::ArmWholeVariable;
 using lyra::runtime::ArrayAt;
@@ -1931,7 +1841,6 @@ using lyra::runtime::ClosureValue;
 using lyra::runtime::Compared;
 using lyra::runtime::ControlEffect;
 using lyra::runtime::Coroutine;
-using lyra::runtime::CoroutineThread;
 using lyra::runtime::current_runtime;
 using lyra::runtime::CurrentExportScope;
 using lyra::runtime::CurrentForeignThread;
@@ -1967,6 +1876,8 @@ using lyra::runtime::DumpVarsOfVariable;
 using lyra::runtime::DynamicArrayTypeAt;
 using lyra::runtime::Emplace;
 using lyra::runtime::EndClosure;
+using lyra::runtime::EnterActivation;
+using lyra::runtime::EnterCalledActivation;
 using lyra::runtime::EnterCancellationTarget;
 using lyra::runtime::ErasedAt;
 using lyra::runtime::ErasedDesignation;
@@ -1980,7 +1891,6 @@ using lyra::runtime::FindExportEntry;
 using lyra::runtime::ForkWaitAll;
 using lyra::runtime::ForkWaitFirst;
 using lyra::runtime::GcObject;
-using lyra::runtime::GeneratedCallScope;
 using lyra::runtime::HandleTo;
 using lyra::runtime::HierarchySegment;
 using lyra::runtime::HistoryAt;
@@ -1994,6 +1904,7 @@ using lyra::runtime::LandDesignation;
 using lyra::runtime::LandLaidOutDesignation;
 using lyra::runtime::LeasedReference;
 using lyra::runtime::LeaseObject;
+using lyra::runtime::LeaveActivation;
 using lyra::runtime::LeaveCancellationTarget;
 using lyra::runtime::Logic16;
 using lyra::runtime::Logic32;
@@ -2349,41 +2260,64 @@ void lyra_rt_emit_fatal_at_caller(
       ->EmitFatalAtCaller(Read<String>(text), SourceLocationAt(location));
 }
 
-auto lyra_rt_enter_coroutine(void* frame, void* out) noexcept -> void* {
-  return lyra::runtime::StartGeneratedProcess(
-      out, lyra::runtime::GeneratedCoroutine(frame));
+void lyra_rt_promise_construct(void* storage, void* frame) {
+  using Promise = Coroutine<void>::promise_type;
+  Promise* const built = std::construct_at(static_cast<Promise*>(storage));
+  const auto handle = std::coroutine_handle<Promise>::from_address(frame);
+  if (&handle.promise() != built) [[unlikely]] {
+    throw lyra::InternalError(
+        "lyra_rt_promise_construct: a generated frame lays its promise out "
+        "where the library does not find it -- please report this as a bug");
+  }
+  // The body's call answers its frame as the execution owning it, which is
+  // what the promise's `get_return_object` makes of it, so the activation
+  // learns its frame here.
+  built->activation.coroutine = handle;
 }
 
-auto lyra_rt_await_coroutine(void* runtime, void* activation) -> bool {
-  auto& svc = *static_cast<RuntimeEffects*>(runtime);
-  CoroutineThread& thread = svc.RunningThread();
-  Activation* const caller = thread.Leaf();
-  Activation* const called = thread.PushActivation(
-      std::move(*static_cast<Coroutine<void>*>(activation)));
-  called->coroutine.resume();
+void lyra_rt_promise_destroy(void* storage) noexcept {
+  std::destroy_at(&lyra::runtime::PromiseAt(storage));
+}
+
+void lyra_rt_promise_return_void(void* storage) noexcept {
+  lyra::runtime::PromiseAt(storage).return_void();
+}
+
+auto lyra_rt_promise_final_suspend(void* storage, void* frame) noexcept
+    -> void* {
+  using Promise = Coroutine<void>::promise_type;
+  return lyra::runtime::PromiseAt(storage)
+      .final_suspend()
+      .await_suspend(std::coroutine_handle<Promise>::from_address(frame))
+      .address();
+}
+
+auto lyra_rt_await_suspend(void* awaiting, void* execution) -> bool {
+  Activation& caller = lyra::runtime::PromiseAt(awaiting).activation;
+  Activation& called = lyra::runtime::PromiseOfFrame(execution).activation;
+  // It is entered with nothing to continue yet: the caller is still on the
+  // stack below while the called body first runs, so one that completes
+  // without stopping returns here rather than resuming it.
+  EnterCalledActivation(called, caller);
+  called.coroutine.resume();
   // An activation that consumed no time is over before its caller could have
-  // waited for it, and the caller is still on the stack below, so nothing
-  // continues it and it must not park.
-  if (called->coroutine.done()) {
+  // waited for it, so nothing continues it and it must not park.
+  if (called.coroutine.done()) {
     return false;
   }
-  called->continuation = caller->coroutine;
+  called.continuation = caller.coroutine;
   return true;
 }
 
-void lyra_rt_release_coroutine(void* runtime) {
-  CoroutineThread& thread =
-      static_cast<RuntimeEffects*>(runtime)->RunningThread();
-  // A run-time error that left the called body was stored rather than allowed
-  // to travel, because a coroutine's promise stores whatever escapes the body
-  // it drives. The call is one statement of this thread, so it continues from
-  // here -- taken before the activation is released, which destroys the promise
-  // holding it.
-  std::exception_ptr raised = thread.TakeInnermostRaisedError();
-  thread.PopActivation();
-  if (raised) {
-    std::rethrow_exception(raised);
-  }
+void lyra_rt_await_resume(void* execution) {
+  // What left the called body other than its return was stored rather than
+  // allowed to travel, because a coroutine's promise stores whatever escapes
+  // the body it drives. The call is one statement of this thread, so it
+  // continues from here.
+  Coroutine<void>::promise_type& called =
+      lyra::runtime::PromiseOfFrame(execution);
+  LeaveActivation(called.activation);
+  called.Take();
 }
 
 void lyra_rt_spawn_all(
@@ -3045,12 +2979,12 @@ void lyra_rt_deferred_effects_commit(void* effects, void* made) {
 
 void lyra_rt_run_detached(void* runtime, void* carrier) {
   static_cast<RuntimeEffects*>(runtime)->RunDetached(
-      std::move(*static_cast<Coroutine<void>*>(carrier)));
+      lyra::runtime::AdoptExecution(carrier));
 }
 
 void lyra_rt_run_observing(void* runtime, void* started) {
   static_cast<RuntimeEffects*>(runtime)->RunObserving(
-      std::move(*static_cast<Coroutine<void>*>(started)));
+      lyra::runtime::AdoptExecution(started));
 }
 
 void lyra_rt_submit_at_run_end(void* runtime, void* closure) {
@@ -3107,12 +3041,12 @@ auto lyra_rt_assertion_control_allowed(const void* control) -> std::uint64_t {
 void lyra_rt_assertion_control_submit_observed(
     const void* control, void* body) {
   static_cast<const AssertionControl*>(control)->SubmitObserved(
-      std::move(*static_cast<Coroutine<void>*>(body)));
+      lyra::runtime::AdoptExecution(body));
 }
 
 void lyra_rt_assertion_control_submit_final(const void* control, void* body) {
   static_cast<const AssertionControl*>(control)->SubmitFinal(
-      std::move(*static_cast<Coroutine<void>*>(body)));
+      lyra::runtime::AdoptExecution(body));
 }
 
 void lyra_rt_assertion_control_record_coverage(void* control, bool succeeded) {
@@ -3345,9 +3279,10 @@ void lyra_rt_bind_property_evaluation(void* wait, void* step, void* closure) {
           static_cast<lyra::runtime::ClosureValue*>(closure)));
 }
 
-auto lyra_rt_park_at(void* runtime, void* wait) -> bool {
+auto lyra_rt_park_coroutine(void* runtime, void* stopping, void* wait) -> bool {
   return ParkAt(
-      *static_cast<RuntimeEffects*>(runtime), static_cast<Wait*>(wait));
+      *static_cast<RuntimeEffects*>(runtime),
+      lyra::runtime::PromiseAt(stopping).activation, *static_cast<Wait*>(wait));
 }
 
 auto lyra_rt_read_report_for_waited_evaluation(void* out) -> void* {
@@ -3504,10 +3439,10 @@ void lyra_rt_decline_departure(void* target) {
       ControlEffect{.target = static_cast<CancellationTarget*>(target)});
 }
 
-void lyra_rt_settle_departure(void* target) {
+void lyra_rt_settle_departure(void* promise, void* target) {
   // Settles the departure the handler holds rather than what the unwinder
   // brought, for the reason declining carries that one on.
-  GeneratedCallScope::Current().SettleDeparture(
+  lyra::runtime::PromiseAt(promise).Cancel(
       std::make_exception_ptr(
           ControlEffect{.target = static_cast<CancellationTarget*>(target)}));
 }
@@ -3892,7 +3827,7 @@ void lyra_rt_register_coroutine(
       static_cast<Scope*>(self), static_cast<Scope*>(unit_instance),
       static_cast<Scope*>(runs_as),
       static_cast<const lyra::abi::ProcessDefinition*>(definition),
-      std::move(*static_cast<Coroutine<void>*>(coroutine)));
+      lyra::runtime::AdoptExecution(coroutine));
 }
 
 void lyra_rt_register_reaction(
@@ -3917,8 +3852,7 @@ void lyra_rt_run_assertion_action(
     void* self, void* unit_instance, void* coroutine, const void* written_at) {
   RunAssertionAction(
       static_cast<Scope*>(self), static_cast<Scope*>(unit_instance),
-      std::move(*static_cast<Coroutine<void>*>(coroutine)),
-      SourceLocationAt(written_at));
+      lyra::runtime::AdoptExecution(coroutine), SourceLocationAt(written_at));
 }
 
 void lyra_rt_enter_scope_static_init(void* runtime, void* unit_instance) {
@@ -3999,31 +3933,24 @@ auto lyra_rt_find_export_entry(void* scope, const void* subroutine)
       static_cast<Scope*>(scope), static_cast<const char*>(subroutine));
 }
 
-auto lyra_rt_run_foreign_task_on_fiber(void* runtime, void* closure) -> bool {
-  return lyra::runtime::RunForeignTaskOnFiber(
-      *static_cast<RuntimeEffects*>(runtime),
-      AdoptClosure<lyra::support::EffectSignature>(closure));
+auto lyra_rt_foreign_task_call(void* runtime, void* closure, void* out)
+    -> void* {
+  lyra::value::BuildFrom<Wait>(out, [&] {
+    return lyra::runtime::ForeignTaskCall(
+        *static_cast<RuntimeEffects*>(runtime),
+        AdoptClosure<lyra::support::EffectSignature>(closure));
+  });
+  return out;
 }
 
-void lyra_rt_run_exported_task_to_completion(void* activation) {
-  // A stop this thread makes parks its innermost activation, and the body
-  // reached here is one: it runs in the thread that entered the foreign call
-  // (LRM 9.5), so entering it is what makes a delay inside it park the right
-  // frame rather than the one that called out.
-  CoroutineThread& thread = CurrentForeignThread();
-  Activation* const called = thread.PushActivation(
-      std::move(*static_cast<Coroutine<void>*>(activation)));
-  DriveOnForeignStack(*called);
-  // A run-time error that left the body was stored rather than allowed to
-  // travel through the frames that drove it, so it travels on from here, where
-  // the entry's own region receives it before it can reach the foreign frame
-  // above. Taken before the activation is released, which destroys what holds
-  // it.
-  std::exception_ptr raised = thread.TakeInnermostRaisedError();
-  thread.PopActivation();
-  if (raised) {
-    std::rethrow_exception(raised);
-  }
+void lyra_rt_run_exported_task_to_completion(void* execution) {
+  // The body runs in the thread that entered the foreign call (LRM 9.5), as
+  // that thread's innermost frame, which is what a disable and process control
+  // from outside act on while the body waits (LRM 9.6.2, 9.7).
+  Activation& called = lyra::runtime::PromiseOfFrame(execution).activation;
+  called.thread = &CurrentForeignThread();
+  EnterActivation(called);
+  DriveOnForeignStack(called);
 }
 
 auto lyra_rt_hierarchy_segment_make(
@@ -4859,17 +4786,10 @@ void lyra_rt_evaluation_attempt_resolve(
   static_cast<EvaluationAttempt*>(attempt)->Resolve(index, answer, nonvacuous);
 }
 
-// What a body that awaits a call holds of its answer across the suspension. The
-// cell is allocated in the running execution's own value store, so the handle
-// the generated frame carries points at storage that outlives every stretch of
-// that body. A store overwrites the cell in place -- the first store installs
-// the declared representation -- and a load answers with the value where the
-// cell holds it. Nothing waits on it, so no runtime handle threads through and
-// no subscriber wakes.
-auto lyra_rt_string_value_cell_alloc() noexcept -> void* {
-  return AllocateValueCell<String>();
-}
-
+// A store overwrites the cell in place -- the first store installs the declared
+// representation -- and a load answers with the value where the cell holds it.
+// Nothing waits on it, so no runtime handle threads through and no subscriber
+// wakes.
 void lyra_rt_string_value_cell_store(void* cell, const void* value) noexcept {
   ValueCellAt<String>(cell).Assign(Read<String>(value));
 }
@@ -5229,10 +5149,6 @@ auto lyra_rt_real_convert_from_real(const void* value, void* out) -> void* {
   return Emplace(out, Read<Real>(value));
 }
 
-auto lyra_rt_real_value_cell_alloc() noexcept -> void* {
-  return AllocateValueCell<Real>();
-}
-
 void lyra_rt_real_value_cell_store(void* cell, const void* value) noexcept {
   ValueCellAt<Real>(cell).Assign(Read<Real>(value));
 }
@@ -5293,10 +5209,6 @@ auto lyra_rt_shortreal_convert_from_real(const void* value, void* out)
   return Emplace(out, ShortReal{Read<Real>(value)});
 }
 
-auto lyra_rt_shortreal_value_cell_alloc() noexcept -> void* {
-  return AllocateValueCell<ShortReal>();
-}
-
 void lyra_rt_shortreal_value_cell_store(
     void* cell, const void* value) noexcept {
   ValueCellAt<ShortReal>(cell).Assign(Read<ShortReal>(value));
@@ -5320,10 +5232,6 @@ auto lyra_rt_unmanagedref_case_equal(
     const void* lhs, const void* rhs, void* out) -> void* {
   return Emplace(
       out, Read<UnmanagedRef>(lhs).CaseEqual(Read<UnmanagedRef>(rhs)));
-}
-
-auto lyra_rt_unmanagedref_value_cell_alloc() noexcept -> void* {
-  return AllocateValueCell<UnmanagedRef>();
 }
 
 void lyra_rt_unmanagedref_value_cell_store(
@@ -5385,10 +5293,6 @@ auto lyra_rt_managedref_case_equal(const void* lhs, const void* rhs, void* out)
 
 auto lyra_rt_managedref_to_bool(const void* operand) -> bool {
   return static_cast<bool>(Read<ObjectRef>(operand));
-}
-
-auto lyra_rt_managedref_value_cell_alloc() noexcept -> void* {
-  return AllocateValueCell<ObjectRef>();
 }
 
 // Storing copies the handle's share of ownership with it, which is what keeps
@@ -5538,11 +5442,6 @@ auto lyra_rt_laidout_cell_sampled_get(void* cell, const void* location) -> const
     void* {
   return VariableAt<LaidOutValue>(cell).SampledBytes(
       SourceLocationAt(location));
-}
-
-auto lyra_rt_laidout_value_cell_alloc(const void* held_type) noexcept -> void* {
-  return AllocateValueCell<LaidOutValue>(
-      lyra::runtime::ElementTypeAt(held_type));
 }
 
 auto lyra_rt_dynamic_array_construct(const void* element, void* out) noexcept
@@ -5910,9 +5809,6 @@ auto lyra_rt_any_ref_sampled_get(void* reference, const void* location) -> const
 }
 auto lyra_rt_any_ref_open_for_write(void* reference, void* out) -> void* {
   return lyra::runtime::OpenRefWrite<AnyValueOfAnyType>(reference, out);
-}
-auto lyra_rt_any_value_cell_alloc() noexcept -> void* {
-  return lyra::runtime::AllocateValueCell<AnyValueOfAnyType>();
 }
 void lyra_rt_any_value_cell_store(void* cell, const void* value) noexcept {
   lyra::runtime::ValueCellAt<AnyValueOfAnyType>(cell).Assign(
@@ -7657,9 +7553,6 @@ auto lyra_rt_bit8_ref_sampled_get(void* reference, const void* location)
 auto lyra_rt_bit8_ref_open_for_write(void* reference, void* out) -> void* {
   return OpenRefWrite<Bit8>(reference, out);
 }
-auto lyra_rt_bit8_value_cell_alloc() noexcept -> void* {
-  return AllocateValueCell<Bit8>();
-}
 void lyra_rt_bit8_value_cell_construct(void* storage) {
   BuildAt<ValueCell<Bit8>>(storage);
 }
@@ -7821,9 +7714,6 @@ auto lyra_rt_bit16_ref_sampled_get(void* reference, const void* location)
 }
 auto lyra_rt_bit16_ref_open_for_write(void* reference, void* out) -> void* {
   return OpenRefWrite<Bit16>(reference, out);
-}
-auto lyra_rt_bit16_value_cell_alloc() noexcept -> void* {
-  return AllocateValueCell<Bit16>();
 }
 void lyra_rt_bit16_value_cell_construct(void* storage) {
   BuildAt<ValueCell<Bit16>>(storage);
@@ -7988,9 +7878,6 @@ auto lyra_rt_bit32_ref_sampled_get(void* reference, const void* location)
 auto lyra_rt_bit32_ref_open_for_write(void* reference, void* out) -> void* {
   return OpenRefWrite<Bit32>(reference, out);
 }
-auto lyra_rt_bit32_value_cell_alloc() noexcept -> void* {
-  return AllocateValueCell<Bit32>();
-}
 void lyra_rt_bit32_value_cell_construct(void* storage) {
   BuildAt<ValueCell<Bit32>>(storage);
 }
@@ -8153,9 +8040,6 @@ auto lyra_rt_bit64_ref_sampled_get(void* reference, const void* location)
 }
 auto lyra_rt_bit64_ref_open_for_write(void* reference, void* out) -> void* {
   return OpenRefWrite<Bit64>(reference, out);
-}
-auto lyra_rt_bit64_value_cell_alloc() noexcept -> void* {
-  return AllocateValueCell<Bit64>();
 }
 void lyra_rt_bit64_value_cell_construct(void* storage) {
   BuildAt<ValueCell<Bit64>>(storage);
@@ -8322,9 +8206,6 @@ auto lyra_rt_logic8_ref_sampled_get(void* reference, const void* location)
 auto lyra_rt_logic8_ref_open_for_write(void* reference, void* out) -> void* {
   return OpenRefWrite<Logic8>(reference, out);
 }
-auto lyra_rt_logic8_value_cell_alloc() noexcept -> void* {
-  return AllocateValueCell<Logic8>();
-}
 void lyra_rt_logic8_value_cell_construct(void* storage) {
   BuildAt<ValueCell<Logic8>>(storage);
 }
@@ -8489,9 +8370,6 @@ auto lyra_rt_logic16_ref_sampled_get(void* reference, const void* location)
 }
 auto lyra_rt_logic16_ref_open_for_write(void* reference, void* out) -> void* {
   return OpenRefWrite<Logic16>(reference, out);
-}
-auto lyra_rt_logic16_value_cell_alloc() noexcept -> void* {
-  return AllocateValueCell<Logic16>();
 }
 void lyra_rt_logic16_value_cell_construct(void* storage) {
   BuildAt<ValueCell<Logic16>>(storage);
@@ -8658,9 +8536,6 @@ auto lyra_rt_logic32_ref_sampled_get(void* reference, const void* location)
 auto lyra_rt_logic32_ref_open_for_write(void* reference, void* out) -> void* {
   return OpenRefWrite<Logic32>(reference, out);
 }
-auto lyra_rt_logic32_value_cell_alloc() noexcept -> void* {
-  return AllocateValueCell<Logic32>();
-}
 void lyra_rt_logic32_value_cell_construct(void* storage) {
   BuildAt<ValueCell<Logic32>>(storage);
 }
@@ -8825,9 +8700,6 @@ auto lyra_rt_logic64_ref_sampled_get(void* reference, const void* location)
 }
 auto lyra_rt_logic64_ref_open_for_write(void* reference, void* out) -> void* {
   return OpenRefWrite<Logic64>(reference, out);
-}
-auto lyra_rt_logic64_value_cell_alloc() noexcept -> void* {
-  return AllocateValueCell<Logic64>();
 }
 void lyra_rt_logic64_value_cell_construct(void* storage) {
   BuildAt<ValueCell<Logic64>>(storage);
@@ -8998,9 +8870,6 @@ auto lyra_rt_bit_wide_ref_open_for_write(
     void* reference, std::int64_t width, void* out) -> void* {
   return OpenTailRefWrite<BitWide>(
       reference, static_cast<std::uint64_t>(width), out);
-}
-auto lyra_rt_bit_wide_value_cell_alloc(std::int64_t width) noexcept -> void* {
-  return AllocateValueCell<BitWide>(static_cast<std::uint64_t>(width));
 }
 void lyra_rt_bit_wide_value_cell_construct(std::int64_t width, void* storage) {
   BuildAt<ValueCellFor<BitWide>::Type>(
@@ -9182,9 +9051,6 @@ auto lyra_rt_logic_wide_ref_open_for_write(
     void* reference, std::int64_t width, void* out) -> void* {
   return OpenTailRefWrite<LogicWide>(
       reference, static_cast<std::uint64_t>(width), out);
-}
-auto lyra_rt_logic_wide_value_cell_alloc(std::int64_t width) noexcept -> void* {
-  return AllocateValueCell<LogicWide>(static_cast<std::uint64_t>(width));
 }
 void lyra_rt_logic_wide_value_cell_construct(
     std::int64_t width, void* storage) {

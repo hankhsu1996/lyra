@@ -19,9 +19,9 @@ struct ExecutionContext;
 
 // One execution that can stop anywhere in its body: the activation of a
 // coroutine frame -- a process body, a task body, a fork branch -- which the
-// frame's promise holds whatever value the frame completes with, so what it
-// compiles to is the library's alone. The scheduler sees it as the wait it is
-// parked on and the queue it sits in, and resumes it where it stopped once
+// frame's promise holds beside whatever value the frame completes with, so what
+// it compiles to is the library's alone. The scheduler sees it as the wait it
+// is parked on and the queue it sits in, and resumes it where it stopped once
 // taken off that queue; everything it waits on holds an `Activation*` and
 // wakes it through it.
 struct Activation final : Schedulable {
@@ -106,17 +106,17 @@ struct Activation final : Schedulable {
   [[noreturn]] static void ThrowRunsInNoThread();
 };
 
-// A nested activation -- a called task -- takes over its process's thread and
-// gives it back when it completes (LRM 9.5). The pair is what makes "which
-// frame is running" a fact the runtime holds, so a stop made from anywhere
-// parks the frame that actually made it and nothing has to be handed one.
+// A called task takes over its caller's thread and gives it back when it
+// completes (LRM 9.5). The pair keeps which frame is the thread's innermost,
+// which is what a disable and process control from outside act on (LRM 9.6.2,
+// 9.7) and what goes on once a foreign call the thread made returns.
 void EnterActivation(Activation& leaf);
 void LeaveActivation(Activation& leaf);
 
-// Enters `nested` as an activation of the process running now, to return to
-// `continuation` when it completes.
-void EnterNestedActivation(
-    Activation& nested, std::coroutine_handle<> continuation);
+// Enters `called` in the thread `caller` runs in, so it reaches the same
+// identity, lineage and disable membership as the body that called it
+// (LRM 9.5).
+void EnterCalledActivation(Activation& called, const Activation& caller);
 
 // The activation was left by a control effect no region claimed, which its
 // landing reports as a forced termination (LRM 9.6.2, 9.7).
@@ -221,6 +221,10 @@ class CompletionSlot<void> {
 
   void return_void();
   void unhandled_exception() noexcept;
+  // The body was left by `effect`, a control effect no region of it claimed,
+  // handed over by the handler holding it rather than raised again: what that
+  // handler holds is not always what the unwinder brought it (LRM 9.6.2).
+  void Cancel(std::exception_ptr effect) noexcept;
   // Whether the body was left by a control effect no region claimed, which its
   // landing reports as a forced termination rather than as an end of body.
   [[nodiscard]] auto WasCancelled() const -> bool;
@@ -310,15 +314,16 @@ class Coroutine {
 
   // Awaiter surface: `co_await task(args)` enables the task. Starting it is a
   // symmetric transfer to its handle; the task carries this enabler as its
-  // continuation and runs as part of the process running now, which is the
-  // enabler's. Nothing about the enabler's own frame is read, so what it
-  // completes with does not shape this.
+  // continuation and runs in the thread the enabler's promise names.
   [[nodiscard]] auto await_ready() const noexcept -> bool {
     return !handle_ || handle_.done();
   }
-  auto await_suspend(std::coroutine_handle<> caller)
+  template <class CallerPromise>
+  auto await_suspend(std::coroutine_handle<CallerPromise> caller)
       -> std::coroutine_handle<promise_type> {
-    EnterNestedActivation(handle_.promise().activation, caller);
+    Activation& called = handle_.promise().activation;
+    called.continuation = caller;
+    EnterCalledActivation(called, caller.promise().activation);
     return handle_;
   }
   auto await_resume() -> decltype(auto) {

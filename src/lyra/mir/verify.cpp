@@ -71,7 +71,7 @@ namespace {
 
 // Whether anything in `block` suspends, checking on the way that each
 // suspension waits on what its kind waits on: an await on an execution, a wait
-// on the answer a registration gives. The two differ in what ends them, so a
+// on a wait some construct built. The two differ in what ends them, so a
 // suspension whose operand is the other kind's is a program neither backend
 // could translate as written.
 auto Suspends(
@@ -90,12 +90,10 @@ auto Suspends(
       }
     } else if (const auto* wait = std::get_if<WaitExpr>(&expr.data)) {
       suspends = true;
-      if (!unit.types.Get(block.exprs.Get(wait->park).type)
-               .Is<MachineBoolType>()) {
+      if (block.exprs.Get(wait->wait).type != unit.builtins.wait) {
         throw InternalError(
             std::format(
-                "mir verify: {} waits on something that does not answer "
-                "whether it must park",
+                "mir verify: {} stops at something that is not a wait",
                 describe()));
       }
     }

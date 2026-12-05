@@ -82,9 +82,10 @@ auto CodeGenFunction::Run() -> diag::Result<void> {
   landing_pads_.assign(fn_->blocks.size(), nullptr);
   ends_in_taking_ = BlocksEndingInTaking();
 
-  // A coroutine body opens with its ramp -- identity, frame, begin -- ahead of
-  // the body, and the slots that must survive a suspension are allocated there,
-  // since only a slot allocated once the frame exists is moved into it.
+  // A coroutine body opens with its ramp -- promise, identity, frame, begin --
+  // ahead of the body, and the slots that must survive a suspension are
+  // allocated there, since only a slot allocated once the frame exists is moved
+  // into it.
   llvm::BasicBlock* entry = blocks_.front();
   if (IsCoroutine()) {
     entry = llvm::BasicBlock::Create(
@@ -97,7 +98,8 @@ auto CodeGenFunction::Run() -> diag::Result<void> {
   // block, so every path that reaches it names the same address. A slot of an
   // owned type holds the value itself, as a C++ local of class type does. The
   // return place of an answer lying in storage is the storage the caller gave,
-  // as clang's return value is the address an indirect result arrives in.
+  // as clang's return value is the address an indirect result arrives in, and a
+  // coroutine's lies in its promise.
   builder_.SetInsertPoint(entry);
   frame_storage_point_ =
       builder_.CreateAlloca(builder_.getInt8Ty(), nullptr, "frame.storage");
@@ -113,6 +115,13 @@ auto CodeGenFunction::Run() -> diag::Result<void> {
     };
     if (id != fn_->return_place) {
       values_.emplace(id, own_storage());
+      continue;
+    }
+    if (IsCoroutine()) {
+      values_.emplace(
+          id, builder_.CreateConstInBoundsGEP1_64(
+                  builder_.getInt8Ty(), coro_promise_,
+                  module_->Types().PromiseLayoutOf(local.type).offsets.back()));
       continue;
     }
     values_.emplace(
@@ -311,6 +320,40 @@ auto CodeGenFunction::RelocateValue(
     return std::unexpected(std::move(relocated.error()));
   }
   return out;
+}
+
+auto CodeGenFunction::BuildPartInto(
+    lir::TypeId type, const lir::AggregateOperand& part, llvm::Value* slot)
+    -> diag::Result<void> {
+  return std::visit(
+      Overloaded{
+          [&](const lir::CopyOperand& copied) -> diag::Result<void> {
+            auto value = LowerOperand(copied.value);
+            if (!value) {
+              return std::unexpected(std::move(value.error()));
+            }
+            auto built = CopyValue(type, *value, slot);
+            if (!built) {
+              return std::unexpected(std::move(built.error()));
+            }
+            return {};
+          },
+          [&](const lir::MoveOperand& moved) -> diag::Result<void> {
+            auto value = LowerOperand(moved.value);
+            if (!value) {
+              return std::unexpected(std::move(value.error()));
+            }
+            if (!module_->Types().HasAggregateEvaluationKind(type)) {
+              builder_.CreateStore(*value, slot);
+              return {};
+            }
+            auto built = RelocateValue(type, *value, slot);
+            if (!built) {
+              return std::unexpected(std::move(built.error()));
+            }
+            return {};
+          }},
+      part);
 }
 
 auto CodeGenFunction::AssignValue(
@@ -520,10 +563,28 @@ void CodeGenFunction::OpenCoroutine() {
   // The coroutine passes split only a body that declares itself one.
   value_->setPresplitCoroutine();
 
+  // The frame holds the activation the engine queues and resumes as its
+  // promise, where a C++ compiler lays a coroutine's promise out, so the engine
+  // resumes this frame itself and reaches the activation through it. The value
+  // the body completes with is its return place, which lies in the promise
+  // after the activation, as `promise.return_value` puts it there in a C++
+  // coroutine, so it lasts until the execution ends.
+  const support::RuntimeObject library_promise =
+      support::LibraryObject::kPromise;
+  const std::optional<lir::TypeId> answer = fn_->return_place.transform(
+      [&](lir::ValueId place) { return fn_->values.Get(place).type; });
+  const support::Layout promise_layout =
+      module_->Types().PromiseLayoutOf(answer).whole;
+  llvm::AllocaInst* const promise = builder_.CreateAlloca(
+      llvm::ArrayType::get(builder_.getInt8Ty(), promise_layout.size), nullptr,
+      "promise");
+  promise->setAlignment(llvm::Align(promise_layout.align));
+  coro_promise_ = promise;
+
   llvm::Constant* null_ptr = llvm::ConstantPointerNull::get(ptr_ty);
   coro_id_ = builder_.CreateCall(
       llvm::Intrinsic::getOrInsertDeclaration(&mod, llvm::Intrinsic::coro_id),
-      {builder_.getInt32(0), null_ptr, null_ptr, null_ptr});
+      {builder_.getInt32(0), coro_promise_, null_ptr, null_ptr});
   // A frame is storage like any other the program asks for, so it comes from
   // the allocation function the rest comes from, and a request the host
   // refuses ends the program where every other refused request does.
@@ -540,12 +601,21 @@ void CodeGenFunction::OpenCoroutine() {
       llvm::Intrinsic::getOrInsertDeclaration(
           &mod, llvm::Intrinsic::coro_begin),
       {coro_id_, memory});
+  llvm::Type* const nothing = builder_.getVoidTy();
+  const std::array<llvm::Value*, 2> built{coro_promise_, coro_handle_};
+  CallEntry(
+      RuntimeSymbol(library_promise, RuntimeOp::kConstruct), nothing,
+      Addresses(2), built);
 
   coro_final_ = llvm::BasicBlock::Create(ctx, "coro.final", value_);
   coro_cleanup_ = llvm::BasicBlock::Create(ctx, "coro.cleanup", value_);
   coro_end_ = llvm::BasicBlock::Create(ctx, "coro.end", value_);
 
   builder_.SetInsertPoint(coro_cleanup_);
+  const std::array<llvm::Value*, 1> ended{coro_promise_};
+  CallEntry(
+      RuntimeSymbol(library_promise, RuntimeOp::kDestroy), nothing,
+      Addresses(1), ended);
   llvm::Value* frame = builder_.CreateCall(
       llvm::Intrinsic::getOrInsertDeclaration(&mod, llvm::Intrinsic::coro_free),
       {coro_id_, coro_handle_});
@@ -572,13 +642,25 @@ void CodeGenFunction::OpenCoroutine() {
 void CodeGenFunction::EmitCoroutineSuspend(
     llvm::BasicBlock* resume, llvm::BasicBlock* abandoned, bool is_final) {
   llvm::Module& mod = module_->Module();
-  llvm::Value* save =
-      is_final ? llvm::cast<llvm::Value>(
-                     llvm::ConstantTokenNone::get(module_->Context()))
-               : llvm::cast<llvm::Value>(builder_.CreateCall(
-                     llvm::Intrinsic::getOrInsertDeclaration(
-                         &mod, llvm::Intrinsic::coro_save),
-                     {coro_handle_}));
+  llvm::Value* save = builder_.CreateCall(
+      llvm::Intrinsic::getOrInsertDeclaration(&mod, llvm::Intrinsic::coro_save),
+      {coro_handle_});
+  if (is_final) {
+    // The last suspension awaits what the promise answers, as a C++
+    // coroutine's final suspension does: control goes on in the frame it names
+    // -- the body that awaited this one, or none -- without returning to
+    // whoever resumed this body first.
+    llvm::PointerType* const ptr_ty = builder_.getPtrTy();
+    llvm::FunctionCallee transfer = module_->RuntimeFunction(
+        RuntimeSymbol(
+            support::RuntimeObject{support::LibraryObject::kPromise},
+            RuntimeOp::kFinalSuspend),
+        CallArranger::Arrange(Addresses(2), ReturnDirect{.type = ptr_ty}));
+    builder_.CreateCall(
+        llvm::Intrinsic::getOrInsertDeclaration(
+            &mod, llvm::Intrinsic::coro_await_suspend_handle),
+        {coro_promise_, coro_handle_, transfer.getCallee()});
+  }
   llvm::Value* arm = builder_.CreateCall(
       llvm::Intrinsic::getOrInsertDeclaration(
           &mod, llvm::Intrinsic::coro_suspend),
@@ -598,8 +680,15 @@ auto CodeGenFunction::LowerTerminatorInto(const lir::Terminator& terminator)
       Overloaded{
           [&](const lir::ReturnTerm&) -> diag::Result<void> {
             if (IsCoroutine()) {
-              // A coroutine completes through its final suspension; its owner
-              // reads completion from the handle, never from a returned value.
+              // A coroutine completes through its final suspension, having
+              // told its promise it returned; its owner reads how it completed
+              // from that promise, never from a returned value.
+              const std::array<llvm::Value*, 1> args{coro_promise_};
+              CallEntry(
+                  RuntimeSymbol(
+                      support::RuntimeObject{support::LibraryObject::kPromise},
+                      RuntimeOp::kReturnVoid),
+                  builder_.getVoidTy(), Addresses(1), args);
               builder_.CreateBr(coro_final_);
               return {};
             }
@@ -669,14 +758,14 @@ auto CodeGenFunction::LowerTerminatorInto(const lir::Terminator& terminator)
             if (!departure) {
               return std::unexpected(std::move(departure.error()));
             }
-            // The departure goes to the activation the body completes, which
+            // The departure goes to the promise of the body it leaves, which
             // it leaves through its final suspension, as a return does. That
             // suspension is where releasing the frame finds it stopped.
-            const std::array<llvm::Value*, 1> args{*departure};
+            const std::array<llvm::Value*, 2> args{coro_promise_, *departure};
             llvm::Type* const result = builder_.getVoidTy();
             CallEntry(
                 RuntimeSymbol(RuntimeOp::kSettleDeparture), result,
-                Addresses(1), args);
+                Addresses(2), args);
             builder_.CreateBr(coro_final_);
             return {};
           },

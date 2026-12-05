@@ -32,8 +32,8 @@ namespace {
 
 auto LibraryObjectName(LibraryObject object) -> std::string_view {
   switch (object) {
-    case LibraryObject::kExecution:
-      return "execution";
+    case LibraryObject::kPromise:
+      return "promise";
     case LibraryObject::kSharedPointer:
       return "shared_pointer";
   }

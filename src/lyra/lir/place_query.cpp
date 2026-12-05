@@ -79,18 +79,6 @@ auto IsPlaceLocal(const Function& fn, const Operand& operand) -> bool {
 }
 
 auto CallMakesValue(const CallTarget& target) -> bool {
-  // Allocating a value cell answers the cell, which is storage the running
-  // activation keeps, whatever type the cell is named by; reading one answers
-  // what the cell holds, where it lies; and storing answers nothing.
-  if (const auto* cell = std::get_if<ValueCellTarget>(&target)) {
-    switch (cell->op) {
-      case ValueCellTarget::Op::kAllocate:
-      case ValueCellTarget::Op::kLoad:
-      case ValueCellTarget::Op::kStore:
-        return false;
-    }
-    throw InternalError("lir: unknown value cell operation");
-  }
   // Landing a write keeps what the part held, inside the write, and answers
   // with where the part lies; writing a slice lands it where the slice lies.
   // Neither answers with a value of its own.
@@ -111,21 +99,6 @@ auto CallMakesValue(const CallTarget& target) -> bool {
       return false;
   }
   throw InternalError("lir: unknown entry answer");
-}
-
-auto CallBuildsExecution(const CallTarget& target) -> bool {
-  const auto* coroutine = std::get_if<CoroutineTarget>(&target);
-  if (coroutine == nullptr) {
-    return false;
-  }
-  switch (coroutine->op) {
-    case CoroutineTarget::Op::kEnter:
-      return true;
-    case CoroutineTarget::Op::kAwait:
-    case CoroutineTarget::Op::kRelease:
-      return false;
-  }
-  throw InternalError("lir: unknown coroutine operation");
 }
 
 auto MakesValue(const Rvalue& value) -> bool {

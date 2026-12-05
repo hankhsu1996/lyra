@@ -81,6 +81,10 @@ void CompletionSlot<void>::unhandled_exception() noexcept {
   outcome_.emplace<Raised>(std::move(unwound.raised));
 }
 
+void CompletionSlot<void>::Cancel(std::exception_ptr effect) noexcept {
+  outcome_.emplace<Cancelled>(std::move(effect));
+}
+
 auto CompletionSlot<void>::WasCancelled() const -> bool {
   return std::holds_alternative<Cancelled>(outcome_);
 }

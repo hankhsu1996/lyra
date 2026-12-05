@@ -364,13 +364,22 @@ slot is the typed result the promise carries, which keeps a value too large for 
 of its own; a task enable is `co_await` of the activation, with symmetric transfer realizing the
 continuation and `await_resume` consuming the terminal outcome. Each timing control is a wait the
 frame holds as a local, carrying what its construct needs to answer a stop there again -- a delay
-its absolute deadline, an event control its observables and edges -- and the activation names the
+its absolute deadline, an event control its observables and edges -- a stop is `co_await` of that
+wait, whose awaiter parks the activation of the coroutine handed to it, and the activation names the
 one it is parked on for as long as it waits. The promise base, the `coroutine_handle`, and symmetric
 transfer are this realization's mechanics; the activation, completion slot, memberships,
 disposition, and what it waits for are the model they realize. The LIR / LLVM backend realizes the
 same model with coroutine intrinsics and explicit control edges instead, reaching the same object
-rather than re-entering the suspended body. There the activation token is a coroutine the runtime
-owns, which drives the generated body's own coroutine through its handle -- resume, done, destroy --
-so no generated frame embeds a runtime C++ type, and a departure the body handed over is raised
-again from that coroutine's frame once the body is done. A call that suspends answers into a cell
-the caller reads once the call completes, which nothing observes and whose write wakes no one.
+rather than re-entering the suspended body. There the generated frame holds the library's promise as
+its coroutine promise, laid out where the library's own coroutine handle finds it, so the scheduler
+resumes the generated body itself and one frame is one execution, as it is on the C++ backend. The
+body asks the promise what a C++ coroutine body asks it -- that it returned, and at its last
+suspension which frame control goes on in -- and a departure it leaves is settled into that promise.
+A stop at a wait and the await of a task are handed that promise, as the C++ awaiter is handed the
+coroutine, so each acts on the frame that reached it. A body that suspends states its answer as any
+body does, in its return place, which lies in its promise after the library's own, as
+`promise.return_value` puts it there in a C++ coroutine. Its call answers its execution, which owns
+the frame and destroys it when it ends, and the awaiting frame keeps that execution until it has
+taken the answer from where `await_resume` says it lies, as a C++ awaiter keeps the task it awaits
+to the end of its full-expression. A frame released while awaiting ends the execution it holds as it
+ends any value, so the innermost frame goes first.

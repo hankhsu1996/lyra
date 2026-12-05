@@ -233,13 +233,13 @@ leaves to the tool" below.
 ## A foreign call that can wait runs on a stack of its own
 
 A task import may consume time (LRM 35.5.1.1), so its foreign call runs on a stack the runtime
-allocates, and the SystemVerilog side can park while the foreign frame stands. Generated code
-reached from that stack -- an export the foreign code calls -- is entered as generated code is
-entered anywhere: the runtime runs it in stretches between parks and names, around each stretch,
-where it allocates the cells its awaited calls answer into. Those cells may have to survive a park,
-the storage an exported subroutine's entry completes into among them, so the foreign call owns one
-store of them for its whole life. A store per stretch is released too early, and no frame outside
-the call lives long enough.
+allocates, and the SystemVerilog side can park while the foreign frame stands. The call is a wait as
+a timing control's is: the frame stopping at it makes the call there, and carries on at once where
+the call returned without consuming time. Generated code reached from that stack -- an export the
+foreign code calls -- is entered as generated code is entered anywhere. What it holds across a park,
+such as the execution it awaits and the value that execution completed with, lies in a frame that
+stands on that stack or in a coroutine frame of its own, and the stack stands until the foreign call
+returns, so nothing has to be kept for it anywhere else.
 
 A thread that blocked under a foreign call is resumed by driving the innermost foreign call it has
 entered, never its frame directly, or the scheduler would resume a frame whose continuation is
