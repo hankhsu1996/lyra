@@ -23,6 +23,7 @@
 #include "lyra/mir/integral_constant_folding.hpp"
 #include "lyra/mir/library_record_builder.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/unary_op.hpp"
 #include "lyra/mir/verify.hpp"
 #include "lyra/support/builtin_fn.hpp"
@@ -377,6 +378,15 @@ auto BuildMachineIntMin(
     const CompilationUnit& unit, Builder block, ExprId lhs, ExprId rhs)
     -> ExprId {
   return BuildMachineIntChosen(unit, block, BinaryOp::kLessThan, lhs, rhs);
+}
+
+auto BuildMachineIntArray(
+    const CompilationUnit& unit, Builder block, std::vector<ExprId> numbers)
+    -> ExprId {
+  const TypeId type =
+      MachineArrayOf(unit.types, unit.builtins.machine_int64, numbers.size());
+  return block.Add(
+      Expr{.data = CompositeExpr{.parts = std::move(numbers)}, .type = type});
 }
 
 auto BuildMachineIntConditional(

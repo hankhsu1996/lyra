@@ -2144,6 +2144,92 @@ TEST(LyraRun, AQueueSliceOfAnotherCountFailsWhereItWasWritten) {
   }
 }
 
+// Orderings in force that circle are an error of the program (LRM 18.5.9),
+// which only the call knows of, since which blocks are on is decided per
+// object as the program runs (LRM 18.9); and an ordering or a disable naming a
+// part at a position the call chooses names no variable until the answer
+// places it. Each fails the call that has it in force, placed at the call,
+// after calls without it have solved.
+TEST(LyraRun, AnOrderingOrADisableTheCallCannotCarryOutFailsThatCall) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  WriteFile(
+      *tmp_or / "circle.sv",
+      "class Pair;\n"
+      "  rand bit [3:0] a;\n"
+      "  rand bit [3:0] b;\n"
+      "  constraint one { solve a before b; a < b; }\n"
+      "  constraint two { solve b before a; }\n"
+      "endclass\n"
+      "module Test;\n"
+      "  initial begin\n"
+      "    static Pair p = new;\n"
+      "    p.two.constraint_mode(0);\n"
+      "    if (p.randomize() != 1) $fatal(1, \"one block\");\n"
+      "    p.two.constraint_mode(1);\n"
+      "    void'(p.randomize());\n"
+      "  end\n"
+      "endmodule\n");
+  const auto chosen = [](std::string_view item) {
+    return std::format(
+        "class Item;\n"
+        "  rand bit [3:0] x;\n"
+        "endclass\n"
+        "class Indexed;\n"
+        "  rand bit [3:0] v;\n"
+        "  rand bit [3:0] lists[4][];\n"
+        "  rand Item items[4];\n"
+        "  rand bit [1:0] k;\n"
+        "  rand bit [7:0] d;\n"
+        "  constraint c {{ foreach (lists[i]) lists[i].size() == 1; {} }}\n"
+        "  function new();\n"
+        "    foreach (items[i]) items[i] = new;\n"
+        "  endfunction\n"
+        "endclass\n"
+        "module Test;\n"
+        "  initial begin\n"
+        "    static Indexed x = new;\n"
+        "    x.k.rand_mode(0);\n"
+        "    if (x.randomize() != 1) $fatal(1, \"held\");\n"
+        "    x.k.rand_mode(1);\n"
+        "    void'(x.randomize());\n"
+        "  end\n"
+        "endmodule\n",
+        item);
+  };
+  WriteFile(*tmp_or / "ordered.sv", chosen("solve v[k] before d;"));
+  WriteFile(*tmp_or / "disabled.sv", chosen("soft d == 1; disable soft v[k];"));
+  WriteFile(*tmp_or / "sized.sv", chosen("solve lists[k].size() before d;"));
+  WriteFile(*tmp_or / "handle.sv", chosen("solve items[k].x before d;"));
+  const auto placed = [](std::string_view file, std::string_view construct) {
+    return std::format(
+        "{}:21:11: error: '{}' names a part of a random variable at a "
+        "position the call chooses",
+        file, construct);
+  };
+  for (const auto& [file, expected] :
+       {std::pair<std::string, std::string>{
+            "circle.sv",
+            "circle.sv:13:11: error: the 'solve ... before' orderings in force "
+            "order a random variable before itself"},
+        {"ordered.sv", placed("ordered.sv", "solve ... before")},
+        {"disabled.sv", placed("disabled.sv", "disable soft")},
+        {"sized.sv", placed("sized.sv", "solve ... before")},
+        {"handle.sv", placed("handle.sv", "solve ... before")}}) {
+    const auto run = RunLyraFrom(
+        lyra, *tmp_or,
+        std::format("run --backend {} --top Test {}", backend, file));
+    EXPECT_THAT(run, ExitedWithCode(Ne(0)))
+        << backend << ": " << run.stderr_text;
+    EXPECT_NE(run.stderr_text.find(expected), std::string::npos)
+        << backend << ": " << run.stderr_text;
+  }
+}
+
 // A report names the file `__FILE__ names at that place (LRM 20.10, 22.13),
 // a path where the design was named by one, and what a `line directive states
 // once one has.

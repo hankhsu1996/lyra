@@ -2812,6 +2812,26 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "constraint_slice",
           .declaration = RuntimeFunction("ConstraintSlice"),
           .takes_the_location = false};
+    case BuiltinFn::kConstraintPrimaryBits:
+      return {
+          .name = "constraint_primary_bits",
+          .declaration = RuntimeFunction("ConstraintPrimaryBits"),
+          .takes_the_location = false};
+    case BuiltinFn::kConstraintPrimarySize:
+      return {
+          .name = "constraint_primary_size",
+          .declaration = RuntimeFunction("ConstraintPrimarySize"),
+          .takes_the_location = false};
+    case BuiltinFn::kConstraintPrimaryEveryPart:
+      return {
+          .name = "constraint_primary_every_part",
+          .declaration = RuntimeFunction("ConstraintPrimaryEveryPart"),
+          .takes_the_location = false};
+    case BuiltinFn::kConstraintPrimaryPlacedBy:
+      return {
+          .name = "constraint_primary_placed_by",
+          .declaration = RuntimeFunction("ConstraintPrimaryPlacedBy"),
+          .takes_the_location = false};
     case BuiltinFn::kConstraintRequire:
       return {
           .name = "constraint_require",
@@ -2836,6 +2856,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "constraint_distribution",
           .declaration = RuntimeFunction("ConstraintDistribution"),
+          .takes_the_location = false};
+    case BuiltinFn::kConstraintSoftDistribution:
+      return {
+          .name = "constraint_soft_distribution",
+          .declaration = RuntimeFunction("ConstraintSoftDistribution"),
           .takes_the_location = false};
     case BuiltinFn::kConstraintDistributionItem:
       return {

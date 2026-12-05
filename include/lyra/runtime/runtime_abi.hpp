@@ -487,15 +487,30 @@ auto lyra_rt_constraint_resize(
 auto lyra_rt_constraint_slice(
     const void* problem, std::int64_t a, std::int64_t offset, std::int64_t bits)
     -> std::int64_t;
+auto lyra_rt_constraint_primary_bits(
+    const void* problem, std::int64_t first, std::int64_t count,
+    const void* declared, const void* storage) -> std::int64_t;
+auto lyra_rt_constraint_primary_size(
+    const void* problem, const void* declared, const void* array)
+    -> std::int64_t;
+auto lyra_rt_constraint_primary_every_part(
+    const void* problem, const void* declared) -> std::int64_t;
+void lyra_rt_constraint_primary_placed_by(
+    const void* problem, std::int64_t primary, std::int64_t position);
 void lyra_rt_constraint_require(const void* problem, std::int64_t condition);
-void lyra_rt_constraint_prefer(const void* problem, std::int64_t condition);
+void lyra_rt_constraint_prefer(
+    const void* problem, std::int64_t condition, void* named,
+    std::uint64_t named_count);
 void lyra_rt_constraint_disable_soft(
-    const void* problem, std::int64_t variable);
+    const void* problem, std::int64_t target, std::int64_t guard);
 void lyra_rt_constraint_solve_before(
     const void* problem, std::int64_t before, std::int64_t after);
 auto lyra_rt_constraint_distribution(
     const void* problem, std::int64_t subject, std::int64_t guard,
-    bool is_signed, bool soft) -> std::int64_t;
+    bool is_signed) -> std::int64_t;
+auto lyra_rt_constraint_soft_distribution(
+    const void* problem, std::int64_t subject, std::int64_t guard,
+    bool is_signed, void* named, std::uint64_t named_count) -> std::int64_t;
 void lyra_rt_constraint_distribution_item(
     const void* problem, std::int64_t distribution, std::int64_t low,
     std::int64_t high, std::int64_t weight, bool per_value);

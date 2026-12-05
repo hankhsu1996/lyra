@@ -32,7 +32,10 @@ reading is taken in the front end where the front end's own check is the one eve
 passes through -- what a reference may name, for one -- since a check kept in Lyra would have to
 list the uses and would miss the next. Otherwise Lyra refuses it where it reads the front end's
 representation, before any lowering, as an error saying in words what the language does not allow.
-Either way the ruling is recorded below.
+Either way the ruling is recorded below. Where what forbids a text or leaves it unsettled is a value
+of the running program -- which constraint blocks are on, which variables a call chooses (18.8,
+18.9) -- no check before the run can see it, and the runtime refuses it where that value is known,
+as an error placed at the call.
 
 ### Who is responsible for what
 
@@ -84,15 +87,16 @@ it could be settled.
 3. **Lowering does not judge again whether the source is legal.** It carries out what the front end
    analyzed and never inspects the form the source wrote it in. The one refusal of Lyra's own, of a
    text the standard gives no meaning, is made before lowering, where the front end's representation
-   is read. A reader sees one of five outcomes, and Lyra says which.
+   is read, or by the runtime where only the run decides it. A reader sees one of five outcomes, and
+   Lyra says which.
 
-   | Situation                                                                                         | Reported as                                                                    |
-   | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-   | The front end refuses the source                                                                  | The front end's diagnostic. Lowering does not run.                             |
-   | The front end accepts a text the standard gives no meaning, ruled on below                        | An error where it was written, saying what the language does not allow.        |
-   | The front end accepts it and builds nothing to carry out (a tolerant reading, or nothing relaxed) | A refusal where it was written, saying the text has no behaviour to carry out. |
-   | The front end accepts it and Lyra does not yet carry it out                                       | A gap, naming the construct.                                                   |
-   | The representation breaks the hand-off contract                                                   | A compiler error, never a statement about the source.                          |
+   | Situation                                                                                         | Reported as                                                                                                           |
+   | ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+   | The front end refuses the source                                                                  | The front end's diagnostic. Lowering does not run.                                                                    |
+   | The front end accepts a text the standard gives no meaning, ruled on below                        | An error where it was written, or at the call where only the run decides it, saying what the language does not allow. |
+   | The front end accepts it and builds nothing to carry out (a tolerant reading, or nothing relaxed) | A refusal where it was written, saying the text has no behaviour to carry out.                                        |
+   | The front end accepts it and Lyra does not yet carry it out                                       | A gap, naming the construct.                                                                                          |
+   | The representation breaks the hand-off contract                                                   | A compiler error, never a statement about the source.                                                                 |
 
 4. **An accepted text with no defined meaning gets the simplest behaviour, stated where it is
    carried out.** Where the standard gives a text no meaning and the front end's contract does not
@@ -194,6 +198,25 @@ Read to the letter, the grammar also derives an argument with nothing written in
 part of an argument is optional and a prototype may omit the name. No clause gives such an argument
 a meaning, and a prototype that declared one would not match the function it names. Remove the
 comma.
+
+#### A macro's quote written outside a macro definition
+
+```systemverilog
+`define WORD banana
+initial $display(`"`WORD`");
+```
+
+22.5.1: "The `` `define `` macro text can also include `` `" ``, `` `\`" ``, and ` `` `." The three
+are part of a macro's text, and outside a definition none of them is a token of the language, so the
+text is outside the grammar, as the two texts above are. No allowed text lends it a meaning to run
+as an extension, since a text the grammar does not derive has no nearest allowed form. The front end
+refuses it, saying a macro operator may only be used within a macro definition. Write a macro that
+quotes its argument, and call it:
+
+```systemverilog
+`define STRINGIFY(x) `"x`"
+initial $display(`STRINGIFY(`WORD));
+```
 
 #### A part-select whose bounds run against the declaration
 
@@ -896,6 +919,32 @@ Lyra takes the stricter reading, which the front end it pins already takes, and 
 cast. Write the cast, `string'(0)`, or give the member a value of its own beside the default,
 `'{default: 0, s: ""}`, which either reading allows.
 
+#### An ordering or a disable naming a part at a position the call chooses
+
+```systemverilog
+class Indexed;
+  rand bit a[4];
+  rand bit [1:0] k;
+  rand bit [7:0] d;
+  constraint c { solve a[k] before d; a[k] -> d == 0; }
+endclass
+```
+
+18.5.9 lets an ordering name a `constraint_primary`, whose `select` may hold any expression, and
+requires that it name a random variable, which an element of a random array is (18.4). Where `k` is
+a random variable the call chooses, `a[k]` is a different element of `a` in each answer, and the
+answer is what the ordering decides how to draw, so the item names no variable to choose first until
+the choice it orders has been made; no clause says which element it means. `disable soft a[k]`
+(18.5.13.2) is the same question of which soft constraints it discards, and so is any item whose way
+to its variable passes such a position: the size `a[k].size()` of an element that is an array, or a
+member `h[k].x` of the object a handle at it names. Whether `k` is chosen is decided per object as
+the program runs (18.8), or by the call's own list (18.11), so the call refuses it, as an error
+placed at the call, and orders or disables the element `k` names where `k` is held -- by its mode,
+or because the call settles it first, as an array's size (18.5.7.1) or a variable a function is
+handed (18.5.11). In a soft constraint's own expression the same `a[k]` stands for every element of
+`a`, and names `k` as well, since whichever element the answer takes, `a` and `k` appear there
+directly. Name the elements in turn, or hold the index.
+
 ### Not settled by the standard, accepted by the front end
 
 Run as the front end analyzed it. A tool that refuses the text is not wrong either, so no case may
@@ -964,6 +1013,36 @@ governs.
 The front end accepts it and evaluates it as `==`, and Lyra keeps that reading. A virtual interface
 holds an instance or null and never an x or a z, so the two operators answer alike on every value.
 Write `==` or `!=`, which every reading allows.
+
+#### A part of an integral random variable named by an ordering or a disable
+
+```systemverilog
+class Pair;
+  rand bit [1:0] v;
+  rand bit [7:0] d;
+  constraint c { solve v[0] before d; v[0] -> d == 0; v[1] -> d == 0; }
+endclass
+```
+
+18.5.9 lets an ordering name a `constraint_primary`, whose grammar carries a `select`, and says
+"Only random variables are allowed, that is, they shall be rand." 18.5.13.2 speaks of "A disable
+soft constraint on a random variable". An element of a random unpacked array is a random variable
+(18.4, "all of their member elements are treated as rand"); no clause says whether a bit or a part
+of an integral random variable is one, and 18.4 says a member of a packed structure "shall not have
+a rand or randc modifier".
+
+The front end accepts a select of an integral random variable and refuses a member of a packed
+structure, though 18.4 treats the structure as integral and so makes the two the same bits. Lyra
+gives what the front end accepts the meaning 18.5.9's rules have when read of bits: the named bits
+are chosen in the ordering's set, every other bit of the variable with the last set, as a variable
+no ordering names is, and a disable discards each soft constraint of lower priority naming any of
+the bits. Ordering the whole variable instead would weigh the bits the text did not name. To order
+part of a variable under every reading, give the part a random variable of its own:
+
+```systemverilog
+rand bit low;
+constraint c { v[0] == low; solve low before d; }
+```
 
 ### Given a meaning, but a tool may refuse it, so run with a warning
 

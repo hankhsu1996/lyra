@@ -293,12 +293,8 @@ auto MachineIndices(
 auto BuildHierarchySegment(
     const mir::CompilationUnit& unit, mir::Builder block,
     mir::ExprId declaration, std::vector<mir::ExprId> numbers) -> mir::ExprId {
-  const mir::TypeId numbers_type = mir::MachineArrayOf(
-      unit.types, unit.builtins.machine_int64, numbers.size());
-  const mir::ExprId indices_id = block.Add(
-      mir::Expr{
-          .data = mir::CompositeExpr{.parts = std::move(numbers)},
-          .type = numbers_type});
+  const mir::ExprId indices_id =
+      mir::BuildMachineIntArray(unit, block, std::move(numbers));
   return block.Add(
       mir::Expr{
           .data =

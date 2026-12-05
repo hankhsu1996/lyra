@@ -17,7 +17,6 @@
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/integral_constant.hpp"
 #include "lyra/mir/stmt.hpp"
-#include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/unary_op.hpp"
 #include "lyra/support/builtin_fn.hpp"
@@ -72,6 +71,11 @@ void AppendRunTimeCheck(
     const CompilationUnit& unit, Builder block, ExprId lhs, ExprId rhs)
     -> ExprId;
 
+// `numbers`, machine integers, as one array operand of an entry.
+[[nodiscard]] auto BuildMachineIntArray(
+    const CompilationUnit& unit, Builder block, std::vector<ExprId> numbers)
+    -> ExprId;
+
 // A declared range as whichever layer states one: its left bound and its
 // right.
 template <typename Range>
@@ -95,10 +99,7 @@ template <std::ranges::sized_range Ranges>
     bounds.push_back(BuildMachineIntLiteral(unit, block, range.left));
     bounds.push_back(BuildMachineIntLiteral(unit, block, range.right));
   }
-  const TypeId type =
-      MachineArrayOf(unit.types, unit.builtins.machine_int64, bounds.size());
-  return block.Add(
-      Expr{.data = CompositeExpr{.parts = std::move(bounds)}, .type = type});
+  return BuildMachineIntArray(unit, block, std::move(bounds));
 }
 
 // The bits of `value` in the form a value of `integral` holds them: one word

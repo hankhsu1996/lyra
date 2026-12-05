@@ -200,11 +200,7 @@ auto MemoryWriteTarget(
 auto MemoryIndicesFromZero(mir::CompilationUnit& unit, mir::Builder block)
     -> MemoryIndices {
   return MemoryIndices{
-      .ranges = block.Add(
-          mir::Expr{
-              .data = mir::CompositeExpr{.parts = {}},
-              .type = mir::MachineArrayOf(
-                  unit.types, unit.builtins.machine_int64, 0)}),
+      .ranges = mir::BuildMachineIntArray(unit, block, {}),
       .lowest = mir::BuildMachineIntLiteral(unit, block, 0)};
 }
 
@@ -231,16 +227,11 @@ auto MemoryIndicesOf(
     bounds.push_back(number(below.left));
     bounds.push_back(number(below.right));
   }
-  const mir::TypeId type = mir::MachineArrayOf(
-      unit.types, unit.builtins.machine_int64, bounds.size());
   // A slice runs the way the array it is taken from does, which its zero-based
   // type keeps (LRM 7.4.5).
   const bool descending = highest.left > highest.right;
   return MemoryIndices{
-      .ranges = block.Add(
-          mir::Expr{
-              .data = mir::CompositeExpr{.parts = std::move(bounds)},
-              .type = type}),
+      .ranges = mir::BuildMachineIntArray(unit, block, std::move(bounds)),
       .lowest = descending ? top.right : top.left};
 }
 
