@@ -111,9 +111,8 @@ auto AcceptedPreparedHeaderFlags(
 // build produces, and no reason a build fails, may depend on what this
 // returned. `optimization` and `sanitizer` must be those the including
 // translation unit is compiled under: a header prepared under different options
-// is refused. Returns nullopt when the policy skips it, the compiler prepares
-// no header, or nothing is kept, since a header prepared for one build costs
-// more than it saves.
+// is refused. Returns nullopt when the policy skips it or the compiler
+// prepares no header.
 //
 // A header the compiler refuses is evicted from the cache, so that whoever
 // asks next prepares it again.

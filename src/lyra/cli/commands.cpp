@@ -1,7 +1,6 @@
 #include "lyra/cli/commands.hpp"
 
 #include <algorithm>
-#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -547,16 +546,6 @@ auto CppRuntime(
   return linked;
 }
 
-// Where a link optimizing the whole program keeps what it compiled per module,
-// in `layout`. A build told to keep nothing reads nothing kept either.
-auto LinkTimeCacheDir(const CommandContext& ctx, driver::LinkTimeCache layout)
-    -> std::optional<std::filesystem::path> {
-  if (!ctx.args->store || ctx.args->rebuild) {
-    return std::nullopt;
-  }
-  return driver::LinkTimeCacheIn(*ctx.args->store, layout);
-}
-
 // The C++ backend's program built the plain way: each emitted file compiled
 // at the build's level, and linked with the runtime the build checks for.
 auto PlainCppRecipe(
@@ -584,7 +573,7 @@ auto PlainCppRecipe(
 // under `form`, which a probe has accepted: the design's files and the
 // runtime's own sources compiled for that, and linked so.
 auto LinkTimeOptimizedCppRecipe(
-    const CommandContext& ctx, const driver::LinkTimeForm& form,
+    const driver::LinkTimeForm& form,
     std::span<const driver::TranslationUnit> translation_units,
     std::span<const driver::DpiLinked> foreign,
     const std::filesystem::path& project,
@@ -619,7 +608,7 @@ auto LinkTimeOptimizedCppRecipe(
       driver::DpiLinkArguments(foreign), std::back_inserter(linked));
   std::vector<std::string> link_time = driver::LinkFlagsFor(
       form, host.optimization, host.compile_width,
-      form.cache ? LinkTimeCacheDir(ctx, form.cache->layout) : std::nullopt);
+      form.cache ? actions.LinkTimeCacheDir(form.cache->layout) : std::nullopt);
   for (std::string& flag : driver::SanitizerLinkFlags(host.sanitizer)) {
     action.Input("runtime flag", flag);
     link_time.push_back(std::move(flag));
@@ -665,8 +654,8 @@ auto CppProgramRecipe(
       case driver::LinkTimeOptimization::kThin:
         if (const auto form = driver::AcceptedLinkTimeForm(host, actions)) {
           return LinkTimeOptimizedCppRecipe(
-              ctx, *form, sources->translation_units, *foreign, project,
-              runtime, host, actions);
+              *form, sources->translation_units, *foreign, project, runtime,
+              host, actions);
         }
         break;
     }
@@ -698,8 +687,8 @@ auto ThisCompiler(const CommandContext& ctx) -> std::filesystem::path {
 auto LinkTimeOptimizedLlvmRecipe(
     const CommandContext& ctx, std::span<const driver::ActionResult> modules,
     std::span<const driver::DpiLinked> foreign,
-    const driver::RuntimeLocation& runtime, const driver::HostBuild& host)
-    -> ProgramRecipe {
+    const driver::RuntimeLocation& runtime, const driver::HostBuild& host,
+    const driver::ActionCache& actions) -> ProgramRecipe {
   driver::Action action("link, optimizing the whole program");
   std::vector<std::filesystem::path> module_paths;
   module_paths.reserve(modules.size());
@@ -725,7 +714,7 @@ auto LinkTimeOptimizedLlvmRecipe(
   std::vector<std::string> foreign_arguments =
       driver::DpiLinkArguments(foreign);
   std::optional<std::filesystem::path> cache =
-      LinkTimeCacheDir(ctx, driver::LinkTimeCache::kLlvm);
+      actions.LinkTimeCacheDir(driver::LinkTimeCache::kLlvm);
   return ProgramRecipe{
       .action = std::move(action),
       .build = [module_paths = std::move(module_paths),
@@ -817,7 +806,7 @@ auto LlvmProgramRecipe(
           driver::ExecutionBackendRuntime(runtime, ctx.args->sanitizer), host);
     case driver::LinkTimeOptimization::kThin:
       return LinkTimeOptimizedLlvmRecipe(
-          ctx, built->objects, *foreign, runtime, host);
+          ctx, built->objects, *foreign, runtime, host, actions);
   }
   std::unreachable();
 }
@@ -837,9 +826,10 @@ auto RecipeFor(
 }
 
 // Places the design's program at `destination`: a copy of the output of the
-// action making it, kept or performed now.
+// action making it, kept in `store` or performed now and kept there.
 auto PlaceProgram(
-    const CommandContext& ctx, const driver::RuntimeLocation& runtime,
+    const CommandContext& ctx, const std::filesystem::path& store,
+    const driver::RuntimeLocation& runtime,
     const std::filesystem::path& scratch,
     const std::filesystem::path& destination) -> bool {
   const Backend backend = ctx.args->backend;
@@ -847,7 +837,7 @@ auto PlaceProgram(
   if (!host) {
     return false;
   }
-  driver::ActionCache actions(ctx.args->store, scratch, !ctx.args->rebuild);
+  driver::ActionCache actions(store, scratch, !ctx.args->rebuild);
   auto recipe = RecipeFor(ctx, backend, *host, runtime, scratch, actions);
   if (!recipe) {
     return false;
@@ -888,12 +878,13 @@ auto DefaultProgramPath(const CommandContext& ctx)
   return std::nullopt;
 }
 
-// Builds the design's program into the place claimed for it. A program the
-// request named is claimed before the design is read; one that takes the
-// design's name is claimed here, which is the first moment that name is known.
+// Builds the design's program into the place claimed for it, keeping what it
+// builds in `store`. A program the request named is claimed before the design
+// is read; one that takes the design's name is claimed here, which is the
+// first moment that name is known.
 auto RunBuild(
-    const CommandContext& ctx, std::optional<driver::ClaimedFile> named)
-    -> int {
+    const CommandContext& ctx, const std::filesystem::path& store,
+    std::optional<driver::ClaimedFile> named) -> int {
   if (!named) {
     const auto destination = DefaultProgramPath(ctx);
     if (!destination) {
@@ -912,7 +903,8 @@ auto RunBuild(
   }
   auto scratch = ScratchDir(ctx);
   if (!scratch ||
-      !PlaceProgram(ctx, *runtime, scratch->Path(), named->WorkingPath())) {
+      !PlaceProgram(
+          ctx, store, *runtime, scratch->Path(), named->WorkingPath())) {
     return 1;
   }
   if (auto placed = named->Finish(); !placed) {
@@ -950,8 +942,9 @@ auto ProgramEnvironment(
 }
 
 // Runs a copy of the design's program that belongs to this run alone, so
-// nothing another process does to what is kept can reach it.
-auto RunProgram(const CommandContext& ctx) -> int {
+// nothing another process does to what is kept in `store` can reach it.
+auto RunProgram(const CommandContext& ctx, const std::filesystem::path& store)
+    -> int {
   auto runtime = ResolveRuntime(ctx);
   if (!runtime) {
     return 1;
@@ -961,7 +954,7 @@ auto RunProgram(const CommandContext& ctx) -> int {
     return 1;
   }
   const std::filesystem::path program = scratch->Path() / "run";
-  if (!PlaceProgram(ctx, *runtime, scratch->Path(), program)) {
+  if (!PlaceProgram(ctx, store, *runtime, scratch->Path(), program)) {
     return 1;
   }
   status::Finished();
@@ -1172,11 +1165,28 @@ auto RunCheck(const Invocation& invocation) -> int {
   return 0;
 }
 
-// The program a build was asked to write is claimed before the design is read,
-// so a place that cannot be written costs no compile.
+// The opened store a command that builds keeps what it builds in, or nothing
+// once the reason there is none is reported.
+auto OpenStoreFor(const Invocation& invocation, const Request& request)
+    -> std::optional<std::filesystem::path> {
+  auto store = driver::OpenStore(request.args.store);
+  if (!store) {
+    (*invocation.report)(std::move(store.error()));
+    return std::nullopt;
+  }
+  return *std::move(store);
+}
+
+// The store is opened and the program a build was asked to write is claimed
+// before the design is read, so a place that cannot be written costs no
+// compile.
 auto RunBuildCommand(const Invocation& invocation) -> int {
   const auto request = ResolveRequest(invocation);
   if (!request) {
+    return 1;
+  }
+  const auto store = OpenStoreFor(invocation, *request);
+  if (!store) {
     return 1;
   }
   std::optional<driver::ClaimedFile> named;
@@ -1190,9 +1200,25 @@ auto RunBuildCommand(const Invocation& invocation) -> int {
   }
   return RunOnRequest(
       invocation, *request,
-      [named = std::move(named)](const CommandContext& ctx) mutable {
-        return RunBuild(ctx, std::move(named));
+      [&store, named = std::move(named)](const CommandContext& ctx) mutable {
+        return RunBuild(ctx, *store, std::move(named));
       });
+}
+
+// The store a run keeps what it builds in is opened before the design is read,
+// for the same reason.
+auto RunRunCommand(const Invocation& invocation) -> int {
+  const auto request = ResolveRequest(invocation);
+  if (!request) {
+    return 1;
+  }
+  const auto store = OpenStoreFor(invocation, *request);
+  if (!store) {
+    return 1;
+  }
+  return RunOnRequest(
+      invocation, *request,
+      [&store](const CommandContext& ctx) { return RunProgram(ctx, *store); });
 }
 
 // The directory a project is emitted into is made before the design is read,
@@ -1225,18 +1251,13 @@ auto RunCacheClear(const Invocation& invocation) -> int {
     report(parsed.error());
     return 1;
   }
-  if (!parsed->store) {
-    report(
-        diag::Make(
-            diag::DiagCode::kHostIoError,
-            "no cache directory is known, since neither XDG_CACHE_HOME nor "
-            "HOME names an absolute path")
-            .WithNote("name one with '--cache-dir'"));
+  const auto cleared = driver::ClearStore(parsed->store);
+  if (!cleared) {
+    report(cleared.error());
     return 1;
   }
-  const std::size_t cleared = driver::ClearStore(*parsed->store);
   fmt::print(
-      "cleared {} kept file{} from {}\n", cleared, cleared == 1 ? "" : "s",
+      "cleared {} kept file{} from {}\n", *cleared, *cleared == 1 ? "" : "s",
       parsed->store->string());
   return 0;
 }
@@ -1262,7 +1283,7 @@ auto RunCommand(const Invocation& invocation) -> int {
     case CommandKind::kBuild:
       return RunBuildCommand(invocation);
     case CommandKind::kRun:
-      return RunOnDesign(invocation, RunProgram);
+      return RunRunCommand(invocation);
     case CommandKind::kCacheClear:
       return RunCacheClear(invocation);
   }

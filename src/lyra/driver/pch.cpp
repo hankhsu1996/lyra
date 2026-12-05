@@ -193,7 +193,7 @@ auto OfferPrelude(
     ActionCache& actions, OptimizationLevel optimization,
     support::Sanitizer sanitizer, const std::filesystem::path& dir)
     -> std::optional<Offer> {
-  if (policy == Policy::kSkip || !actions.Keeps()) {
+  if (policy == Policy::kSkip) {
     return std::nullopt;
   }
   const std::optional<PreparedHeaderFlags> accepted =
