@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <variant>
 #include <vector>
@@ -83,12 +84,15 @@ auto Begin(
   // reaches none.
   ObjectPreRandomize(object);
   if (!listed) {
+    problem->WalkHandlesOf(problem->Object());
     ObjectRandObjects(*object, handle, at);
   }
   std::size_t position = 0;
   while (position < problem->Nested().size()) {
-    GcObject& nested = *ObjectRootOf(problem->Nested()[position]);
+    const value::ObjectRef reached = problem->Nested()[position];
+    GcObject& nested = *ObjectRootOf(reached);
     ObjectPreRandomize(&nested);
+    problem->WalkHandlesOf(reached);
     ObjectRandObjects(nested, handle, at);
     ++position;
   }
@@ -132,9 +136,8 @@ void RandomizeConstrain(const value::ObjectRef& problem) {
   for (const value::ObjectRef& nested : p.Nested()) {
     ObjectRandVariables(*ObjectRootOf(nested), problem, p.WrittenAt());
   }
-  ObjectConstrain(*object, problem);
-  for (const value::ObjectRef& nested : p.Nested()) {
-    ObjectConstrain(*ObjectRootOf(nested), problem);
+  for (GcObject* constraining : p.ConstrainingOrder()) {
+    ObjectConstrain(*constraining, problem);
   }
 }
 
@@ -557,14 +560,38 @@ auto ConstraintSlice(
   return ProblemOf(p).Slice(a, offset, width);
 }
 
+auto ConstraintPrimaryBitsErased(
+    const value::ObjectRef& p, std::int64_t first, std::int64_t count,
+    const ErasedReference& declared, const ErasedReference& storage)
+    -> std::int64_t {
+  return ProblemOf(p).PrimaryBits(first, count, declared, storage);
+}
+auto ConstraintPrimarySizeErased(
+    const value::ObjectRef& p, const ErasedReference& declared,
+    const ErasedReference& array) -> std::int64_t {
+  return ProblemOf(p).PrimarySize(declared, array);
+}
+auto ConstraintPrimaryEveryPartErased(
+    const value::ObjectRef& p, const ErasedReference& declared)
+    -> std::int64_t {
+  return ProblemOf(p).PrimaryEveryPart(declared);
+}
+void ConstraintPrimaryPlacedBy(
+    const value::ObjectRef& p, std::int64_t primary, std::int64_t position) {
+  ProblemOf(p).PrimaryPlacedBy(primary, position);
+}
+
 void ConstraintRequire(const value::ObjectRef& p, std::int64_t condition) {
   ProblemOf(p).Require(condition);
 }
-void ConstraintPrefer(const value::ObjectRef& p, std::int64_t condition) {
-  ProblemOf(p).Prefer(condition);
+void ConstraintPrefer(
+    const value::ObjectRef& p, std::int64_t condition,
+    std::span<const std::int64_t> named) {
+  ProblemOf(p).Prefer(condition, named);
 }
-void ConstraintDisableSoft(const value::ObjectRef& p, std::int64_t variable) {
-  ProblemOf(p).DisableSoft(variable);
+void ConstraintDisableSoft(
+    const value::ObjectRef& p, std::int64_t target, std::int64_t guard) {
+  ProblemOf(p).DisableSoft(target, guard);
 }
 void ConstraintSolveBefore(
     const value::ObjectRef& p, std::int64_t before, std::int64_t after) {
@@ -572,8 +599,13 @@ void ConstraintSolveBefore(
 }
 auto ConstraintDistribution(
     const value::ObjectRef& p, std::int64_t subject, std::int64_t guard,
-    bool is_signed, bool soft) -> std::int64_t {
-  return ProblemOf(p).Distribution(subject, guard, is_signed, soft);
+    bool is_signed) -> std::int64_t {
+  return ProblemOf(p).Distribution(subject, guard, is_signed);
+}
+auto ConstraintSoftDistribution(
+    const value::ObjectRef& p, std::int64_t subject, std::int64_t guard,
+    bool is_signed, std::span<const std::int64_t> named) -> std::int64_t {
+  return ProblemOf(p).SoftDistribution(subject, guard, is_signed, named);
 }
 void ConstraintDistributionItem(
     const value::ObjectRef& p, std::int64_t distribution, std::int64_t low,

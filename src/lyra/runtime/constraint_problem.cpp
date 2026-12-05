@@ -5,17 +5,22 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
+#include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "lyra/base/hash.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/overloaded.hpp"
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/constraint_bdd.hpp"
@@ -181,6 +186,53 @@ void WriteBits(
   WriteLaidOutThrough(lent, type, value.Address());
 }
 
+// The variable the source declares that a primary lies in.
+auto DeclaredOf(const ConstraintPrimary& primary) -> const void* {
+  return std::visit(
+      Overloaded{
+          [](const BitsOfStorage& s) { return s.declared; },
+          [](const SizeOfArray& s) { return s.declared; },
+          [](const EveryPartOfVariable& s) { return s.declared; },
+          [](const PartPlacedByCall& s) { return s.declared; }},
+      primary);
+}
+
+// Whether two primaries share a part: bits of one storage that meet, the size
+// of one array, or anything of a declared variable every part of which one of
+// them stands for.
+auto Overlaps(const ConstraintPrimary& a, const ConstraintPrimary& b) -> bool {
+  if (DeclaredOf(a) != DeclaredOf(b)) {
+    return false;
+  }
+  return std::visit(
+      Overloaded{
+          [&](const BitsOfStorage& x) {
+            return std::visit(
+                Overloaded{
+                    [&](const BitsOfStorage& y) {
+                      return x.storage == y.storage &&
+                             x.bits.lsb < y.bits.lsb + y.bits.width &&
+                             y.bits.lsb < x.bits.lsb + x.bits.width;
+                    },
+                    [](const SizeOfArray&) { return false; },
+                    [](const EveryPartOfVariable&) { return true; },
+                    [](const PartPlacedByCall&) { return true; }},
+                b);
+          },
+          [&](const SizeOfArray& x) {
+            return std::visit(
+                Overloaded{
+                    [](const BitsOfStorage&) { return false; },
+                    [&](const SizeOfArray& y) { return x.array == y.array; },
+                    [](const EveryPartOfVariable&) { return true; },
+                    [](const PartPlacedByCall&) { return true; }},
+                b);
+          },
+          [](const EveryPartOfVariable&) { return true; },
+          [](const PartPlacedByCall&) { return true; }},
+      a);
+}
+
 }  // namespace
 
 const abi::ObjectDefinition ConstraintProblem::kDefinition =
@@ -344,11 +396,16 @@ void ConstraintProblem::HoldWhatIsNotChosen() {
       continue;
     }
     const std::vector<bool> now = BitsOf(variable.lent.storage, *variable.type);
-    const CircuitBits& bits = Bits(variable.term);
+    CircuitBits& bits = terms_[variable.term];
     for (std::size_t at = 0; at < bits.size(); ++at) {
-      if (!(*variable.chosen)[at]) {
-        hard_.push_back(now[at] ? bits[at] : bits[at].Negated());
+      if ((*variable.chosen)[at]) {
+        continue;
       }
+      // Its input keeps the bit's value, and every constraint reads the bit
+      // as the constant it holds, as it reads a variable held whole: what a
+      // held bit decides is settled before the answer is.
+      hard_.push_back(now[at] ? bits[at] : bits[at].Negated());
+      bits[at] = now[at] ? kTrueLiteral : kFalseLiteral;
     }
   }
 }
@@ -464,7 +521,10 @@ void ConstraintProblem::Restart() {
   members_.clear();
   hard_.clear();
   soft_.clear();
+  softs_stated_ = 0;
+  primaries_.clear();
   order_.clear();
+  unplaced_.reset();
   distributions_.clear();
   unique_.clear();
   arrays_.clear();
@@ -548,6 +608,11 @@ auto ConstraintProblem::SettleFirst() -> bool {
   for (const CircuitLiteral condition : hard_) {
     hard_support.push_back(support_of(condition));
   }
+  std::vector<std::vector<std::uint32_t>> soft_support;
+  soft_support.reserve(soft_.size());
+  for (const Soft& soft : soft_) {
+    soft_support.push_back(support_of(Asked(soft)));
+  }
   std::vector<std::vector<std::uint32_t>> choice_support;
   choice_support.reserve(distributions_.size());
   for (const WeightedChoice& choice : distributions_) {
@@ -599,7 +664,7 @@ auto ConstraintProblem::SettleFirst() -> bool {
       grew = take(hard_support[c], hard_taken, c) || grew;
     }
     for (std::size_t s = 0; s < soft_.size(); ++s) {
-      grew = take(soft_[s].support, soft_taken, s) || grew;
+      grew = take(soft_support[s], soft_taken, s) || grew;
     }
     for (std::size_t d = 0; d < distributions_.size(); ++d) {
       grew = take(choice_support[d], choice_taken, d) || grew;
@@ -609,6 +674,10 @@ auto ConstraintProblem::SettleFirst() -> bool {
   Keep(soft_, soft_taken);
   Keep(distributions_, choice_taken);
 
+  // An ordering or a disable naming a part at a position settled here names
+  // bits once the description is stated again, and none of them is settled
+  // here.
+  unplaced_.reset();
   if (!Solve()) {
     failed_ = true;
     return false;
@@ -813,10 +882,128 @@ void ConstraintProblem::Require(std::int64_t condition) {
   hard_.push_back(Truth(condition));
 }
 
-void ConstraintProblem::Prefer(std::int64_t condition) {
-  const CircuitLiteral truth = Truth(condition);
-  const std::array roots{truth};
-  soft_.push_back(Soft{.condition = truth, .support = circuit_.Support(roots)});
+auto ConstraintProblem::PrimaryAt(std::int64_t primary) const
+    -> const ConstraintPrimary& {
+  if (primary < 0 || static_cast<std::size_t>(primary) >= primaries_.size()) {
+    throw InternalError(
+        "ConstraintProblem: a primary that was never made -- please report "
+        "this as a bug");
+  }
+  return primaries_[static_cast<std::size_t>(primary)];
+}
+
+auto ConstraintProblem::PrimaryBits(
+    std::int64_t first, std::int64_t count, const ErasedReference& declared,
+    const ErasedReference& storage) -> std::int64_t {
+  primaries_.emplace_back(
+      BitsOfStorage{
+          .declared = declared.storage,
+          .storage = storage.storage,
+          .bits = value::BitPositions{
+              .lsb = static_cast<std::uint64_t>(first),
+              .width = static_cast<std::uint64_t>(count)}});
+  return static_cast<std::int64_t>(primaries_.size() - 1);
+}
+
+auto ConstraintProblem::PrimarySize(
+    const ErasedReference& declared, const ErasedReference& array)
+    -> std::int64_t {
+  primaries_.emplace_back(
+      SizeOfArray{.declared = declared.storage, .array = array.storage});
+  return static_cast<std::int64_t>(primaries_.size() - 1);
+}
+
+auto ConstraintProblem::PrimaryEveryPart(const ErasedReference& declared)
+    -> std::int64_t {
+  primaries_.emplace_back(EveryPartOfVariable{.declared = declared.storage});
+  return static_cast<std::int64_t>(primaries_.size() - 1);
+}
+
+void ConstraintProblem::PrimaryPlacedBy(
+    std::int64_t primary, std::int64_t position) {
+  const bool chosen = std::ranges::any_of(
+      Bits(position), [](CircuitLiteral bit) { return !bit.IsConstant(); });
+  if (!chosen) {
+    return;
+  }
+  const void* declared = DeclaredOf(PrimaryAt(primary));
+  primaries_[static_cast<std::size_t>(primary)] =
+      PartPlacedByCall{.declared = declared};
+}
+
+auto ConstraintProblem::Unplaced(
+    std::int64_t primary, std::string_view construct) -> bool {
+  const bool placed = std::visit(
+      Overloaded{
+          [](const BitsOfStorage&) { return false; },
+          [](const SizeOfArray&) { return false; },
+          [](const EveryPartOfVariable&) { return false; },
+          [](const PartPlacedByCall&) { return true; }},
+      PrimaryAt(primary));
+  if (placed && !unplaced_.has_value()) {
+    unplaced_ = construct;
+  }
+  return placed;
+}
+
+auto ConstraintProblem::NextSoftStanding(std::span<const std::int64_t> named)
+    -> SoftStanding {
+  SoftStanding standing{.stated = softs_stated_++, .named = {}};
+  for (const std::int64_t primary : named) {
+    standing.named.push_back(PrimaryAt(primary));
+  }
+  return standing;
+}
+
+auto ConstraintProblem::InputsOf(const ConstraintPrimary& primary) const
+    -> std::vector<std::uint32_t> {
+  return std::visit(
+      Overloaded{
+          [&](const BitsOfStorage& s) -> std::vector<std::uint32_t> {
+            const auto it = variable_at_.find(s.storage);
+            if (it == variable_at_.end() || !variables_[it->second].random) {
+              return {};
+            }
+            const std::vector<std::uint32_t>& all =
+                variables_[it->second].inputs;
+            const std::uint64_t first = std::min<std::uint64_t>(
+                s.bits.lsb, static_cast<std::uint64_t>(all.size()));
+            const std::uint64_t end = std::min<std::uint64_t>(
+                s.bits.lsb + s.bits.width,
+                static_cast<std::uint64_t>(all.size()));
+            return {
+                all.begin() + static_cast<std::ptrdiff_t>(first),
+                all.begin() + static_cast<std::ptrdiff_t>(end)};
+          },
+          [&](const SizeOfArray& s) -> std::vector<std::uint32_t> {
+            const auto it = array_at_.find(s.array);
+            if (it == array_at_.end() ||
+                !arrays_[it->second].size.has_value()) {
+              return {};
+            }
+            return variables_[*arrays_[it->second].size].inputs;
+          },
+          [](const EveryPartOfVariable&) -> std::vector<std::uint32_t> {
+            throw InternalError(
+                "ConstraintProblem: an ordering names a whole variable that is "
+                "not integral -- please report this as a bug");
+          },
+          [](const PartPlacedByCall&) -> std::vector<std::uint32_t> {
+            throw InternalError(
+                "ConstraintProblem: an ordering names a part the call places "
+                "-- please report this as a bug");
+          }},
+      primary);
+}
+
+void ConstraintProblem::Prefer(
+    std::int64_t condition, std::span<const std::int64_t> named) {
+  soft_.push_back(
+      Soft{.condition = Truth(condition), .standing = NextSoftStanding(named)});
+}
+
+auto ConstraintProblem::Asked(const Soft& soft) -> CircuitLiteral {
+  return circuit_.Or(soft.condition, soft.standing.dropped);
 }
 
 auto ConstraintProblem::VariableOf(std::int64_t term) const
@@ -829,41 +1016,60 @@ auto ConstraintProblem::VariableOf(std::int64_t term) const
   return std::nullopt;
 }
 
-// An ordering, a disabled soft constraint or a wanted variable naming a size
-// the call does not choose names a value, which there is nothing to do to.
-void ConstraintProblem::DisableSoft(std::int64_t variable) {
-  const std::optional<std::size_t> v = VariableOf(variable);
-  if (!v.has_value()) {
+void ConstraintProblem::DisableSoft(std::int64_t target, std::int64_t guard) {
+  if (Unplaced(target, "disable soft")) {
     return;
   }
-  const Variable& named = variables_[*v];
+  const ConstraintPrimary& disabled = PrimaryAt(target);
+  const CircuitLiteral holds = Truth(guard);
+  const auto drop = [&](SoftStanding& standing) {
+    if (std::ranges::any_of(
+            standing.named, [&](const ConstraintPrimary& named) {
+              return Overlaps(named, disabled);
+            })) {
+      standing.dropped = circuit_.Or(standing.dropped, holds);
+    }
+  };
   for (Soft& soft : soft_) {
-    for (const std::uint32_t input : named.inputs) {
-      if (std::ranges::binary_search(soft.support, input)) {
-        soft.disabled = true;
-        break;
-      }
+    drop(soft.standing);
+  }
+  for (WeightedChoice& choice : distributions_) {
+    if (choice.soft.has_value()) {
+      drop(*choice.soft);
     }
   }
 }
 
 void ConstraintProblem::SolveBefore(std::int64_t before, std::int64_t after) {
-  const std::optional<std::size_t> b = VariableOf(before);
-  const std::optional<std::size_t> a = VariableOf(after);
-  if (b.has_value() && a.has_value()) {
-    order_.emplace_back(*b, *a);
+  if (Unplaced(before, "solve ... before") ||
+      Unplaced(after, "solve ... before")) {
+    return;
   }
+  order_.emplace_back(InputsOf(PrimaryAt(before)), InputsOf(PrimaryAt(after)));
 }
 
 auto ConstraintProblem::Distribution(
-    std::int64_t subject, std::int64_t guard, bool is_signed, bool soft)
-    -> std::int64_t {
+    std::int64_t subject, std::int64_t guard, bool is_signed) -> std::int64_t {
   distributions_.push_back(
       WeightedChoice{
           .subject = Bits(subject),
           .guard = Truth(guard),
           .is_signed = is_signed,
-          .soft = soft,
+          .soft = std::nullopt,
+          .items = {},
+          .default_weight = std::nullopt});
+  return static_cast<std::int64_t>(distributions_.size() - 1);
+}
+
+auto ConstraintProblem::SoftDistribution(
+    std::int64_t subject, std::int64_t guard, bool is_signed,
+    std::span<const std::int64_t> named) -> std::int64_t {
+  distributions_.push_back(
+      WeightedChoice{
+          .subject = Bits(subject),
+          .guard = Truth(guard),
+          .is_signed = is_signed,
+          .soft = NextSoftStanding(named),
           .items = {},
           .default_weight = std::nullopt});
   return static_cast<std::int64_t>(distributions_.size() - 1);
@@ -985,7 +1191,7 @@ auto ConstraintProblem::ChooseDistributions(CircuitLiteral& condition) -> bool {
       // No item is left room for: a distribution that must hold cannot,
       // unless its guard is false wherever the constraints hold.
       const CircuitLiteral unguarded = choice.guard.Negated();
-      if (choice.soft) {
+      if (choice.soft.has_value()) {
         continue;
       }
       if (!sampler.Satisfiable(circuit_.And(condition, unguarded))) {
@@ -993,10 +1199,10 @@ auto ConstraintProblem::ChooseDistributions(CircuitLiteral& condition) -> bool {
       }
       taken = unguarded;
     }
-    if (choice.soft) {
-      const std::array roots{*taken};
-      soft_.push_back(
-          Soft{.condition = *taken, .support = circuit_.Support(roots)});
+    // A soft one's item is a soft constraint ranked where the distribution
+    // was stated (LRM 18.5.13.1), dropped where a disable drops it.
+    if (choice.soft.has_value()) {
+      soft_.push_back(Soft{.condition = *taken, .standing = *choice.soft});
     } else {
       condition = circuit_.And(condition, *taken);
       hard_.push_back(*taken);
@@ -1083,8 +1289,9 @@ auto ConstraintProblem::ChooseCycles(CircuitLiteral& condition) -> bool {
     }
     std::vector<CircuitLiteral> soft_on_it;
     for (const Soft& soft : soft_) {
-      if (!soft.disabled && reads_it(soft.condition)) {
-        soft_on_it.push_back(soft.condition);
+      const CircuitLiteral asked = Asked(soft);
+      if (reads_it(asked)) {
+        soft_on_it.push_back(asked);
       }
     }
     std::size_t signature =
@@ -1176,8 +1383,13 @@ auto ConstraintProblem::ChooseCycles(CircuitLiteral& condition) -> bool {
   return true;
 }
 
+void ConstraintProblem::WalkHandlesOf(const value::ObjectRef& container) {
+  walking_ = ObjectRootOf(container);
+}
+
 void ConstraintProblem::AddNested(const value::ObjectRef& nested) {
   GcObject* root = ObjectRootOf(nested);
+  reaches_[walking_].push_back(root);
   if (root == ObjectRootOf(object_)) {
     return;
   }
@@ -1189,8 +1401,36 @@ void ConstraintProblem::AddNested(const value::ObjectRef& nested) {
   nested_.push_back(nested);
 }
 
+auto ConstraintProblem::ConstrainingOrder() const -> std::vector<GcObject*> {
+  // From the highest ranked down: an object, then what its handles reach,
+  // the last declared first, each object where it is first met, which is
+  // where it ranks highest.
+  std::vector<GcObject*> order;
+  std::unordered_set<GcObject*> met;
+  std::vector<GcObject*> pending{ObjectRootOf(object_)};
+  while (!pending.empty()) {
+    GcObject* const at = pending.back();
+    pending.pop_back();
+    if (at == nullptr || !met.insert(at).second) {
+      continue;
+    }
+    order.push_back(at);
+    if (const auto it = reaches_.find(at); it != reaches_.end()) {
+      std::ranges::copy(it->second, std::back_inserter(pending));
+    }
+  }
+  std::ranges::reverse(order);
+  return order;
+}
+
 auto ConstraintProblem::Solve() -> bool {
   const base::SourceLocationScope bound(written_at_);
+  if (unplaced_.has_value()) {
+    throw SimulationError(
+        "'{}' names a part of a random variable at a position the call "
+        "chooses",
+        *unplaced_);
+  }
   answer_.assign(circuit_.InputCount(), false);
   cycled_.clear();
   CircuitLiteral everything = kTrueLiteral;
@@ -1240,13 +1480,52 @@ auto ConstraintProblem::Solve() -> bool {
     hard_support.push_back(circuit_.Support(roots));
     join(hard_support.back());
   }
+  std::vector<CircuitLiteral> soft_asked;
+  std::vector<std::vector<std::uint32_t>> soft_support;
   for (const Soft& soft : soft_) {
-    if (!soft.disabled) {
-      join(soft.support);
-    }
+    soft_asked.push_back(Asked(soft));
+    const std::array roots{soft_asked.back()};
+    soft_support.push_back(circuit_.Support(roots));
+    join(soft_support.back());
   }
+  // An ordering's two sides are drawn together.
   for (const auto& [before, after] : order_) {
-    group[find(before)] = find(after);
+    std::vector<std::uint32_t> both = before;
+    both.insert(both.end(), after.begin(), after.end());
+    join(both);
+  }
+  // How late each chosen bit is chosen: its height is the longest run of
+  // orderings from it to a bit nothing is ordered after, so a bit no ordering
+  // names, and one only ever ordered after, is chosen with the last set, and
+  // one ordered before others as late as every ordering it is in allows (LRM
+  // 18.5.9). A height can only grow by one ordering a round, so one still
+  // growing once every ordering has had a round is on a circle of them.
+  std::vector<std::size_t> height(circuit_.InputCount(), 0);
+  for (std::size_t round = 0;; ++round) {
+    bool grew = false;
+    for (const auto& [before, after] : order_) {
+      if (before.empty() || after.empty()) {
+        continue;
+      }
+      std::size_t above = 0;
+      for (const std::uint32_t input : after) {
+        above = std::max(above, height[input] + 1);
+      }
+      for (const std::uint32_t input : before) {
+        if (height[input] < above) {
+          height[input] = above;
+          grew = true;
+        }
+      }
+    }
+    if (!grew) {
+      break;
+    }
+    if (round == order_.size()) {
+      throw SimulationError(
+          "the 'solve ... before' orderings in force order a random variable "
+          "before itself");
+    }
   }
 
   // Independent groups are drawn apart: a uniform draw over a product is a
@@ -1278,6 +1557,13 @@ auto ConstraintProblem::Solve() -> bool {
     }
     condition_of[*g] = circuit_.And(condition_of[*g], hard_[c]);
   }
+  // A soft constraint stated later outranks one stated earlier (LRM
+  // 18.5.13.1), a soft distribution's included where it was stated.
+  std::vector<std::size_t> by_priority(soft_.size());
+  std::ranges::iota(by_priority, std::size_t{0});
+  std::ranges::sort(by_priority, [&](std::size_t a, std::size_t b) {
+    return soft_[a].standing.stated > soft_[b].standing.stated;
+  });
 
   for (std::size_t g = 0; g < variables_.size(); ++g) {
     const std::vector<std::size_t>& vars = members[g];
@@ -1287,64 +1573,56 @@ auto ConstraintProblem::Solve() -> bool {
     ConstraintSampler sampler(circuit_, runtime_->Randomize().NodeBudget());
     CircuitLiteral condition = condition_of[g];
 
-    for (std::size_t s = soft_.size(); s-- > 0;) {
-      const Soft& soft = soft_[s];
-      if (soft.disabled || group_of_support(soft.support) != g) {
+    // The soft constraints kept where they can be, the latest stated first.
+    for (const std::size_t s : by_priority) {
+      if (group_of_support(soft_support[s]) != g) {
         continue;
       }
-      const CircuitLiteral with = circuit_.And(condition, soft.condition);
+      const CircuitLiteral with = circuit_.And(condition, soft_asked[s]);
       if (sampler.Satisfiable(with)) {
         condition = with;
       }
     }
 
-    // Each variable's place in the ordering: how many orderings lead to it.
-    // One no ordering names is chosen with the last (LRM 18.5.9).
-    std::vector<std::size_t> depth(variables_.size(), 0);
-    bool ordered = false;
-    for (std::size_t pass = 0; pass < variables_.size(); ++pass) {
-      for (const auto& [before, after] : order_) {
-        if (find(before) != g) {
-          continue;
-        }
-        ordered = true;
-        depth[after] = std::max(depth[after], depth[before] + 1);
-      }
-    }
-    std::size_t last = 0;
+    // The sets are drawn from the highest bits to those of height zero.
+    std::size_t highest = 0;
     for (const std::size_t v : vars) {
-      last = std::max(last, depth[v]);
-    }
-    std::vector<bool> named(variables_.size(), false);
-    for (const auto& [before, after] : order_) {
-      named[before] = true;
-      named[after] = true;
-    }
-    for (std::size_t layer = 0; layer <= last; ++layer) {
-      // The layer's variables in the order they were declared, which is the
-      // order their bits are decided in.
-      std::vector<std::size_t> at_layer;
-      for (const std::size_t v : vars) {
-        const std::size_t at = ordered && named[v] ? depth[v] : last;
-        if (at == layer) {
-          at_layer.push_back(v);
-        }
+      for (const std::uint32_t input : variables_[v].inputs) {
+        highest = std::max(highest, height[input]);
       }
-      if (at_layer.empty()) {
-        continue;
-      }
+    }
+    for (std::size_t set = 0; set <= highest; ++set) {
+      // The set's bits of each variable, in the order the variables were
+      // declared, which is the order the bits are decided in; a variable's
+      // members are a value of every bit of it, so they are offered where the
+      // set holds all of them.
+      std::vector<std::vector<std::uint32_t>> parts;
       std::vector<std::vector<std::vector<bool>>> allowed;
-      allowed.reserve(at_layer.size());
+      parts.reserve(vars.size());
+      allowed.reserve(vars.size());
       std::vector<DrawnVariable> drawn;
       std::vector<std::uint32_t> inputs;
-      for (const std::size_t v : at_layer) {
-        allowed.push_back(MemberValues(variables_[v]));
+      for (const std::size_t v : vars) {
+        std::vector<std::uint32_t> part;
+        for (const std::uint32_t input : variables_[v].inputs) {
+          if (highest - height[input] == set) {
+            part.push_back(input);
+          }
+        }
+        if (part.empty()) {
+          continue;
+        }
+        allowed.push_back(
+            part.size() == variables_[v].inputs.size()
+                ? MemberValues(variables_[v])
+                : std::vector<std::vector<bool>>{});
+        inputs.insert(inputs.end(), part.begin(), part.end());
+        parts.push_back(std::move(part));
         drawn.push_back(
-            DrawnVariable{
-                .inputs = variables_[v].inputs, .members = allowed.back()});
-        inputs.insert(
-            inputs.end(), variables_[v].inputs.begin(),
-            variables_[v].inputs.end());
+            DrawnVariable{.inputs = parts.back(), .members = allowed.back()});
+      }
+      if (drawn.empty()) {
+        continue;
       }
       const std::optional<std::vector<bool>> value =
           sampler.Draw(condition, drawn, CallGenerator());

@@ -4,9 +4,12 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "lyra/base/source_location.hpp"
@@ -19,6 +22,7 @@
 #include "lyra/runtime/var.hpp"
 #include "lyra/support/random_qualifier.hpp"
 #include "lyra/value/enumeration.hpp"
+#include "lyra/value/integral_words.hpp"
 #include "lyra/value/object_ref.hpp"
 #include "lyra/value/value_type.hpp"
 
@@ -84,6 +88,32 @@ struct RandomWalk {
   std::vector<WalkedPart> parts;
 };
 
+// A primary an ordering or a `disable soft` names, and one a soft constraint's
+// own text names directly (LRM 18.5.9, 18.5.13.2): bits of the storage of its
+// own a name reaches, lying in the variable the source declares; the size of
+// an array; every part of a declared variable, where the text names it whole;
+// or a part of one at a position the call chooses, which stands for every part
+// of it until the answer places it. Each is identified by storage, never by
+// what the call chooses of it, so it names the same thing whether the variable
+// is chosen or held.
+struct BitsOfStorage {
+  const void* declared = nullptr;
+  const void* storage = nullptr;
+  value::BitPositions bits;
+};
+struct SizeOfArray {
+  const void* declared = nullptr;
+  const void* array = nullptr;
+};
+struct EveryPartOfVariable {
+  const void* declared = nullptr;
+};
+struct PartPlacedByCall {
+  const void* declared = nullptr;
+};
+using ConstraintPrimary = std::variant<
+    BitsOfStorage, SizeOfArray, EveryPartOfVariable, PartPlacedByCall>;
+
 // One question a `randomize()` asks (LRM 18.6.1, 18.12): which values the
 // variables it may choose take so that every constraint in force holds. Code
 // the compiler generated describes the question by calls -- each variable the
@@ -104,9 +134,10 @@ struct RandomWalk {
 // running thread's for `std::randomize()` (LRM 18.14.2) -- uniformly among the
 // assignments making every hard constraint true (LRM 18.5.9), after keeping
 // each soft constraint that can still hold, the latest stated first (LRM
-// 18.5.13.1), and choosing the variables an ordering names earlier first, each
-// among the values the later ones can complete (LRM 18.5.9). Nothing is written
-// until the answer is landed, and where there is none nothing is (LRM 18.6.3).
+// 18.5.13.1), and choosing the bits an ordering names before those it names
+// after them, each set as late as the orderings let it be and among the values
+// the later sets can complete (LRM 18.5.9). Nothing is written until the
+// answer is landed, and where there is none nothing is (LRM 18.6.3).
 class ConstraintProblem final : public GcObject {
  public:
   // A problem of a call made in `runtime` drawing from `generator`, for a call
@@ -154,8 +185,9 @@ class ConstraintProblem final : public GcObject {
       std::optional<value::BitPositions> chosen_bits);
   [[nodiscard]] auto ListArray(
       const ErasedReference& whole, ArrayResizer resize) -> std::int64_t;
-  // Once every variable is listed, each bit of a listed variable the call
-  // did not choose holds what it holds now (LRM 18.3: as two-state).
+  // Once every variable is listed, and before any constraint reads one, each
+  // bit of a listed variable the call did not choose holds what it holds now
+  // (LRM 18.3: as two-state), a constant to whatever reads it.
   void HoldWhatIsNotChosen();
 
   // The storage `lent` names, holding `value` now, of the integral type
@@ -254,14 +286,36 @@ class ConstraintProblem final : public GcObject {
   [[nodiscard]] auto Slice(
       std::int64_t a, std::int64_t offset, std::int64_t width) -> std::int64_t;
 
+  // A primary, answered as which one it is: the `count` bits from bit `first`
+  // of the storage `storage` names, lying in the variable `declared` names;
+  // the size of the array `array` names; or every part of the variable
+  // `declared` names. Naming a part chooses nothing of it: what the call
+  // chooses is what the variables' declarations and the constraints say.
+  [[nodiscard]] auto PrimaryBits(
+      std::int64_t first, std::int64_t count, const ErasedReference& declared,
+      const ErasedReference& storage) -> std::int64_t;
+  [[nodiscard]] auto PrimarySize(
+      const ErasedReference& declared, const ErasedReference& array)
+      -> std::int64_t;
+  [[nodiscard]] auto PrimaryEveryPart(const ErasedReference& declared)
+      -> std::int64_t;
+  // `position` is a position the primary `primary` is reached by; where the
+  // call chooses it, the primary is a part the call places, since which part
+  // it reaches is not settled until the answer is.
+  void PrimaryPlacedBy(std::int64_t primary, std::int64_t position);
+
   // A constraint every answer meets (LRM 18.5), and one an answer meets where
-  // it can (LRM 18.5.13); each holds where its term is nonzero.
+  // it can (LRM 18.5.13); each holds where its term is nonzero. A soft one
+  // names the primaries `named` directly in its own text, apart from any
+  // condition it is under.
   void Require(std::int64_t condition);
-  void Prefer(std::int64_t condition);
-  // Drops every soft constraint stated so far on the variable `variable` is
-  // (LRM 18.5.13.2).
-  void DisableSoft(std::int64_t variable);
-  // The variable `before` is chosen before `after` (LRM 18.5.9).
+  void Prefer(std::int64_t condition, std::span<const std::int64_t> named);
+  // Drops every soft constraint stated so far, a soft distribution included,
+  // whose own text names a part the primary `target` names (LRM 18.5.13.2),
+  // wherever `guard` holds.
+  void DisableSoft(std::int64_t target, std::int64_t guard);
+  // The bits the primary `before` names are chosen before those `after`
+  // names (LRM 18.5.9).
   void SolveBefore(std::int64_t before, std::int64_t after);
 
   // A distribution of the value of `subject` (LRM 18.5.3), holding where
@@ -270,11 +324,14 @@ class ConstraintProblem final : public GcObject {
   // an item of nonzero weight names, or any value at all where a default is
   // given, and which item's values it takes is chosen by weight among those
   // the constraints leave some value of; within it every value the
-  // constraints allow is equally likely. A `soft` one holds where the other
-  // constraints allow it (LRM 18.5.13).
+  // constraints allow is equally likely. A soft one holds where the other
+  // constraints allow it, a soft constraint stated where it is (LRM 18.5.13),
+  // whose own text names `named`.
   [[nodiscard]] auto Distribution(
-      std::int64_t subject, std::int64_t guard, bool is_signed, bool soft)
-      -> std::int64_t;
+      std::int64_t subject, std::int64_t guard, bool is_signed) -> std::int64_t;
+  [[nodiscard]] auto SoftDistribution(
+      std::int64_t subject, std::int64_t guard, bool is_signed,
+      std::span<const std::int64_t> named) -> std::int64_t;
   // An item of the distribution `distribution`: the values from `low` to
   // `high`, weighing `weight` each where `per_value` is set (`:=`) and
   // `weight` together otherwise (`:/`). The weight is a value the
@@ -299,8 +356,18 @@ class ConstraintProblem final : public GcObject {
   [[nodiscard]] auto Object() const -> const value::ObjectRef& {
     return object_;
   }
-  // Adds `nested` unless it is already one of the call's objects.
+  // The object whose random handles are walked next, which reaches each
+  // object they name.
+  void WalkHandlesOf(const value::ObjectRef& container);
+  // `nested` is named by a random handle of the object whose handles are
+  // being walked, and joins the call's objects unless it is one already.
   void AddNested(const value::ObjectRef& nested);
+  // The call's objects in the order their constraints are stated, the lowest
+  // ranked first, since one stated later outranks one stated earlier: below
+  // each object, the objects its handles reach, those of a later handle
+  // ranked higher, and an object two handles reach ranked with the higher
+  // (LRM 18.5.13.1).
+  [[nodiscard]] auto ConstrainingOrder() const -> std::vector<GcObject*>;
   // The walk of a random variable its type's code is making.
   [[nodiscard]] auto Walk() -> RandomWalk& {
     return walk_;
@@ -310,6 +377,8 @@ class ConstraintProblem final : public GcObject {
   }
 
   // Whether an answer exists; where one does it is drawn and kept for landing.
+  // A call whose orderings or disables in force still name a part it places
+  // fails here, where nothing is left to place it.
   [[nodiscard]] auto Solve() -> bool;
   // Writes the drawn answer into every chosen variable, each as an assignment
   // to it is written (LRM 18.6.1).
@@ -342,11 +411,22 @@ class ConstraintProblem final : public GcObject {
     std::vector<std::size_t> elements;
     std::optional<std::size_t> size;
   };
+  // Where a soft constraint stands among the others, which is its priority
+  // (LRM 18.5.13.1), what its own text names, and where a disable drops it:
+  // wherever the condition of some disable naming it holds.
+  struct SoftStanding {
+    std::size_t stated = 0;
+    std::vector<ConstraintPrimary> named;
+    CircuitLiteral dropped = kFalseLiteral;
+  };
   struct Soft {
     CircuitLiteral condition;
-    std::vector<std::uint32_t> support;
-    bool disabled = false;
+    SoftStanding standing;
   };
+
+  // What the soft constraint `soft` asks of an answer: its condition, except
+  // where a disable drops it.
+  [[nodiscard]] auto Asked(const Soft& soft) -> CircuitLiteral;
 
   // The bits of a term the description reads rather than chooses, least
   // significant first, which a weight's and a range's bounds are.
@@ -386,6 +466,24 @@ class ConstraintProblem final : public GcObject {
   [[nodiscard]] auto Truth(std::int64_t term) -> CircuitLiteral;
   [[nodiscard]] auto VariableOf(std::int64_t term) const
       -> std::optional<std::size_t>;
+  [[nodiscard]] auto PrimaryAt(std::int64_t primary) const
+      -> const ConstraintPrimary&;
+  // Where the next soft constraint stands, its own text naming the primaries
+  // `named` answer as.
+  [[nodiscard]] auto NextSoftStanding(std::span<const std::int64_t> named)
+      -> SoftStanding;
+  // Whether the primary an ordering or a disable names is a part the call
+  // places, which the construct cannot act on until the answer has placed it
+  // (LRM 18.5.9 orders variables, and such a part is none of them until then).
+  // The first construct naming one is kept for `Solve` to fail the call by;
+  // settling first can still place it, and the description is then stated
+  // again.
+  [[nodiscard]] auto Unplaced(std::int64_t primary, std::string_view construct)
+      -> bool;
+  // The inputs of the bits `primary` names that the call chooses, least
+  // significant first.
+  [[nodiscard]] auto InputsOf(const ConstraintPrimary& primary) const
+      -> std::vector<std::uint32_t>;
   [[nodiscard]] auto SameWidth(std::int64_t a, std::int64_t b) const
       -> const CircuitBits&;
 
@@ -401,6 +499,10 @@ class ConstraintProblem final : public GcObject {
   std::optional<DrawRng> call_generator_;
   value::ObjectRef object_;
   std::vector<value::ObjectRef> nested_;
+  // The objects each of the call's objects reaches by its random handles, in
+  // the order its handles are declared, and the object being walked.
+  std::unordered_map<GcObject*, std::vector<GcObject*>> reaches_;
+  GcObject* walking_ = nullptr;
   // The storage the call lists, where it lists any.
   std::optional<std::unordered_set<const void*>> listed_;
   ConstraintCircuit circuit_;
@@ -410,16 +512,26 @@ class ConstraintProblem final : public GcObject {
   std::unordered_map<const void*, value::Enumeration> members_;
   std::vector<CircuitLiteral> hard_;
   std::vector<Soft> soft_;
-  std::vector<std::pair<std::size_t, std::size_t>> order_;
+  // How many soft constraints and soft distributions are stated so far.
+  std::size_t softs_stated_ = 0;
+  std::vector<ConstraintPrimary> primaries_;
+  // Each ordering, as the inputs of the bits it names that the call chooses:
+  // what is chosen first, and what after it.
+  std::vector<std::pair<std::vector<std::uint32_t>, std::vector<std::uint32_t>>>
+      order_;
+  // The first ordering or disable stated that names a part the call places.
+  std::optional<std::string_view> unplaced_;
   struct WeightedValues {
     CircuitLiteral member;
     Natural weight;
   };
+  // A distribution, and where a soft one stands, which becomes the soft
+  // constraint of the item chosen.
   struct WeightedChoice {
     CircuitBits subject;
     CircuitLiteral guard;
     bool is_signed;
-    bool soft;
+    std::optional<SoftStanding> soft;
     std::vector<WeightedValues> items;
     std::optional<Natural> default_weight;
   };

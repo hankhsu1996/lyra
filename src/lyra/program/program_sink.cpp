@@ -1010,11 +1010,19 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_constraint_select", &lyra_rt_constraint_select);
   add("lyra_rt_constraint_resize", &lyra_rt_constraint_resize);
   add("lyra_rt_constraint_slice", &lyra_rt_constraint_slice);
+  add("lyra_rt_constraint_primary_bits", &lyra_rt_constraint_primary_bits);
+  add("lyra_rt_constraint_primary_size", &lyra_rt_constraint_primary_size);
+  add("lyra_rt_constraint_primary_every_part",
+      &lyra_rt_constraint_primary_every_part);
+  add("lyra_rt_constraint_primary_placed_by",
+      &lyra_rt_constraint_primary_placed_by);
   add("lyra_rt_constraint_require", &lyra_rt_constraint_require);
   add("lyra_rt_constraint_prefer", &lyra_rt_constraint_prefer);
   add("lyra_rt_constraint_disable_soft", &lyra_rt_constraint_disable_soft);
   add("lyra_rt_constraint_solve_before", &lyra_rt_constraint_solve_before);
   add("lyra_rt_constraint_distribution", &lyra_rt_constraint_distribution);
+  add("lyra_rt_constraint_soft_distribution",
+      &lyra_rt_constraint_soft_distribution);
   add("lyra_rt_constraint_distribution_item",
       &lyra_rt_constraint_distribution_item);
   add("lyra_rt_constraint_distribution_default",

@@ -180,11 +180,7 @@ struct PartOperands {
 auto OperandsOf(
     const mir::CompilationUnit& unit, mir::Builder block,
     const WatchedPart& part) -> PartOperands {
-  const mir::TypeId array = mir::MachineArrayOf(
-      unit.types, unit.builtins.machine_int64, part.steps.size());
-  const mir::ExprId steps = block.Add(
-      mir::Expr{
-          .data = mir::CompositeExpr{.parts = part.steps}, .type = array});
+  const mir::ExprId steps = mir::BuildMachineIntArray(unit, block, part.steps);
   if (!part.run.has_value()) {
     return PartOperands{
         .steps = steps,

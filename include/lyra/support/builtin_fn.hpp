@@ -1459,14 +1459,24 @@ enum class BuiltinFn : std::uint16_t {
   kConstraintSelect,
   kConstraintResize,
   kConstraintSlice,
+  // LRM 18.5.9 and 18.5.13.2: a primary an ordering, a `disable soft` or a
+  // soft constraint's own text names -- bits of a variable's storage, an
+  // array's size, or every part of a variable -- and a position it is reached
+  // by.
+  kConstraintPrimaryBits,
+  kConstraintPrimarySize,
+  kConstraintPrimaryEveryPart,
+  kConstraintPrimaryPlacedBy,
   kConstraintRequire,
   kConstraintPrefer,
   kConstraintDisableSoft,
   kConstraintSolveBefore,
-  // LRM 18.5.3: a distribution of a value, answered as which one it is, then
-  // its items and its default. LRM 18.5.4: a set of values that differ, its
-  // members, an array standing for each of its elements, and its requirement.
+  // LRM 18.5.3: a distribution of a value, answered as which one it is, and a
+  // soft one (LRM 18.5.13), then its items and its default. LRM 18.5.4: a set
+  // of values that differ, its members, an array standing for each of its
+  // elements, and its requirement.
   kConstraintDistribution,
+  kConstraintSoftDistribution,
   kConstraintDistributionItem,
   kConstraintDistributionDefault,
   kConstraintUniqueSet,

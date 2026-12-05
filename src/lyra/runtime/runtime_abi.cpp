@@ -2795,17 +2795,48 @@ auto lyra_rt_constraint_slice(
       Read<ObjectRef>(problem), a, offset, bits);
 }
 
+auto lyra_rt_constraint_primary_bits(
+    const void* problem, std::int64_t first, std::int64_t count,
+    const void* declared, const void* storage) -> std::int64_t {
+  return lyra::runtime::ConstraintPrimaryBitsErased(
+      Read<ObjectRef>(problem), first, count, ErasedAt(declared),
+      ErasedAt(storage));
+}
+
+auto lyra_rt_constraint_primary_size(
+    const void* problem, const void* declared, const void* array)
+    -> std::int64_t {
+  return lyra::runtime::ConstraintPrimarySizeErased(
+      Read<ObjectRef>(problem), ErasedAt(declared), ErasedAt(array));
+}
+
+auto lyra_rt_constraint_primary_every_part(
+    const void* problem, const void* declared) -> std::int64_t {
+  return lyra::runtime::ConstraintPrimaryEveryPartErased(
+      Read<ObjectRef>(problem), ErasedAt(declared));
+}
+
+void lyra_rt_constraint_primary_placed_by(
+    const void* problem, std::int64_t primary, std::int64_t position) {
+  lyra::runtime::ConstraintPrimaryPlacedBy(
+      Read<ObjectRef>(problem), primary, position);
+}
+
 void lyra_rt_constraint_require(const void* problem, std::int64_t condition) {
   lyra::runtime::ConstraintRequire(Read<ObjectRef>(problem), condition);
 }
 
-void lyra_rt_constraint_prefer(const void* problem, std::int64_t condition) {
-  lyra::runtime::ConstraintPrefer(Read<ObjectRef>(problem), condition);
+void lyra_rt_constraint_prefer(
+    const void* problem, std::int64_t condition, void* named,
+    std::uint64_t named_count) {
+  lyra::runtime::ConstraintPrefer(
+      Read<ObjectRef>(problem), condition,
+      SpanAt<const std::int64_t>(named, named_count));
 }
 
 void lyra_rt_constraint_disable_soft(
-    const void* problem, std::int64_t variable) {
-  lyra::runtime::ConstraintDisableSoft(Read<ObjectRef>(problem), variable);
+    const void* problem, std::int64_t target, std::int64_t guard) {
+  lyra::runtime::ConstraintDisableSoft(Read<ObjectRef>(problem), target, guard);
 }
 
 void lyra_rt_constraint_solve_before(
@@ -2815,9 +2846,17 @@ void lyra_rt_constraint_solve_before(
 
 auto lyra_rt_constraint_distribution(
     const void* problem, std::int64_t subject, std::int64_t guard,
-    bool is_signed, bool soft) -> std::int64_t {
+    bool is_signed) -> std::int64_t {
   return lyra::runtime::ConstraintDistribution(
-      Read<ObjectRef>(problem), subject, guard, is_signed, soft);
+      Read<ObjectRef>(problem), subject, guard, is_signed);
+}
+
+auto lyra_rt_constraint_soft_distribution(
+    const void* problem, std::int64_t subject, std::int64_t guard,
+    bool is_signed, void* named, std::uint64_t named_count) -> std::int64_t {
+  return lyra::runtime::ConstraintSoftDistribution(
+      Read<ObjectRef>(problem), subject, guard, is_signed,
+      SpanAt<const std::int64_t>(named, named_count));
 }
 
 void lyra_rt_constraint_distribution_item(

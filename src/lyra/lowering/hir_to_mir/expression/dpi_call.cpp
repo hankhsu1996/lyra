@@ -433,12 +433,7 @@ auto BuildOpenArrayBounds(
             unit, block, mir::BinaryOp::kSub, size, bound(1)));
     cursor = dynamic != nullptr ? dynamic->element_type : queue->element_type;
   }
-  const mir::TypeId type = mir::MachineArrayOf(
-      unit.types, unit.builtins.machine_int64, bounds.size());
-  return block.Add(
-      mir::Expr{
-          .data = mir::CompositeExpr{.parts = std::move(bounds)},
-          .type = type});
+  return mir::BuildMachineIntArray(unit, block, std::move(bounds));
 }
 
 // The initializer of one argument's boundary object, seeded from the actual's

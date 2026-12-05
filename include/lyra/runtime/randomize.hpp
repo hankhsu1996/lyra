@@ -288,14 +288,59 @@ template <value::LyraValue T>
     const value::ObjectRef& p, std::int64_t a, std::int64_t offset,
     std::int64_t width) -> std::int64_t;
 
+// A primary an ordering, a `disable soft` or a soft constraint's own text
+// names (LRM 18.5.9, 18.5.13.2), answered as which one it is: the `count` bits
+// from bit `first` of the storage `storage` names, lying in the random
+// variable `declared` names; the size of the array `array` names; or every
+// part of `declared`. A position the primary is reached by that the call
+// chooses makes it a part the call places.
+[[nodiscard]] auto ConstraintPrimaryBitsErased(
+    const value::ObjectRef& p, std::int64_t first, std::int64_t count,
+    const ErasedReference& declared, const ErasedReference& storage)
+    -> std::int64_t;
+template <value::LyraValue D, value::LyraValue S>
+[[nodiscard]] auto ConstraintPrimaryBits(
+    const value::ObjectRef& p, std::int64_t first, std::int64_t count,
+    const VariableRef<D>& declared, const VariableRef<S>& storage)
+    -> std::int64_t {
+  return ConstraintPrimaryBitsErased(
+      p, first, count, declared.Erased(), storage.Erased());
+}
+[[nodiscard]] auto ConstraintPrimarySizeErased(
+    const value::ObjectRef& p, const ErasedReference& declared,
+    const ErasedReference& array) -> std::int64_t;
+template <value::LyraValue D, value::LyraValue A>
+[[nodiscard]] auto ConstraintPrimarySize(
+    const value::ObjectRef& p, const VariableRef<D>& declared,
+    const VariableRef<A>& array) -> std::int64_t {
+  return ConstraintPrimarySizeErased(p, declared.Erased(), array.Erased());
+}
+[[nodiscard]] auto ConstraintPrimaryEveryPartErased(
+    const value::ObjectRef& p, const ErasedReference& declared) -> std::int64_t;
+template <value::LyraValue D>
+[[nodiscard]] auto ConstraintPrimaryEveryPart(
+    const value::ObjectRef& p, const VariableRef<D>& declared) -> std::int64_t {
+  return ConstraintPrimaryEveryPartErased(p, declared.Erased());
+}
+void ConstraintPrimaryPlacedBy(
+    const value::ObjectRef& p, std::int64_t primary, std::int64_t position);
+
 void ConstraintRequire(const value::ObjectRef& p, std::int64_t condition);
-void ConstraintPrefer(const value::ObjectRef& p, std::int64_t condition);
-void ConstraintDisableSoft(const value::ObjectRef& p, std::int64_t variable);
+// A soft constraint whose own text names the primaries `named`.
+void ConstraintPrefer(
+    const value::ObjectRef& p, std::int64_t condition,
+    std::span<const std::int64_t> named);
+void ConstraintDisableSoft(
+    const value::ObjectRef& p, std::int64_t target, std::int64_t guard);
 void ConstraintSolveBefore(
     const value::ObjectRef& p, std::int64_t before, std::int64_t after);
 [[nodiscard]] auto ConstraintDistribution(
     const value::ObjectRef& p, std::int64_t subject, std::int64_t guard,
-    bool is_signed, bool soft) -> std::int64_t;
+    bool is_signed) -> std::int64_t;
+// A soft distribution, whose own text names the primaries `named`.
+[[nodiscard]] auto ConstraintSoftDistribution(
+    const value::ObjectRef& p, std::int64_t subject, std::int64_t guard,
+    bool is_signed, std::span<const std::int64_t> named) -> std::int64_t;
 void ConstraintDistributionItem(
     const value::ObjectRef& p, std::int64_t distribution, std::int64_t low,
     std::int64_t high, std::int64_t weight, bool per_value);
