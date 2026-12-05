@@ -599,16 +599,16 @@ auto ArgumentEvaluatedEarlier(
       frame.bindings->EnsureCarrier(*origin), frame.Builder());
 }
 
-// The value a procedural concurrent assertion saved as `expr`, if it saved
-// one, where it lies in the body `frame` lowers: every use of the expression
-// names it, a reference formal binding it included (LRM 16.14.6.1).
-auto SavedPlace(
+// Where the value `expr` is bound to lies in the body `frame` lowers, if the
+// frame binds it: every use of the expression names it, a reference formal
+// binding it included (LRM 13.5.2).
+auto BoundPlace(
     const ProcessLowerer& lowerer, const hir::Expr& expr,
     const WalkFrame& frame) -> std::optional<mir::Expr> {
-  for (const SavedValue& saved : frame.saved_values) {
-    if (&lowerer.HirBody().exprs.Get(saved.expr) == &expr) {
+  for (const BoundExpr& bound : frame.bound_exprs) {
+    if (&lowerer.HirBody().exprs.Get(bound.expr) == &expr) {
       return frame.bindings->MakeBindingPlace(
-          frame.bindings->EnsureCarrier(saved.origin), frame.Builder());
+          frame.bindings->EnsureCarrier(bound.origin), frame.Builder());
     }
   }
   return std::nullopt;
@@ -618,22 +618,22 @@ auto SavedPlace(
 
 auto ProcessLowerer::SaveValues(
     std::span<const hir::ExprId> saved, const WalkFrame& statement)
-    -> diag::Result<std::vector<SavedValue>> {
-  std::vector<SavedValue> values;
+    -> diag::Result<std::vector<BoundExpr>> {
+  std::vector<BoundExpr> values;
   values.reserve(saved.size());
   for (const hir::ExprId expr : saved) {
     auto origin =
         EvaluatedAtStatement(*this, HirBody().exprs.Get(expr), statement);
     if (!origin) return std::unexpected(std::move(origin.error()));
-    values.push_back(SavedValue{.expr = expr, .origin = *origin});
+    values.push_back(BoundExpr{.expr = expr, .origin = *origin});
   }
   return values;
 }
 
 auto ProcessLowerer::LowerExpr(const hir::Expr& expr, WalkFrame frame)
     -> diag::Result<mir::Expr> {
-  if (std::optional<mir::Expr> saved = SavedPlace(*this, expr, frame)) {
-    return frame.Builder().AsValue(Owner().Unit().types, *std::move(saved));
+  if (std::optional<mir::Expr> bound = BoundPlace(*this, expr, frame)) {
+    return frame.Builder().AsValue(Owner().Unit().types, *std::move(bound));
   }
   if (IsArgumentEvaluatedEarlier(*this, expr, frame)) {
     auto place = ArgumentEvaluatedEarlier(*this, expr, frame);
@@ -645,8 +645,8 @@ auto ProcessLowerer::LowerExpr(const hir::Expr& expr, WalkFrame frame)
 
 auto ProcessLowerer::LowerAsPlace(const hir::Expr& expr, WalkFrame frame)
     -> diag::Result<mir::Expr> {
-  if (std::optional<mir::Expr> saved = SavedPlace(*this, expr, frame)) {
-    return *std::move(saved);
+  if (std::optional<mir::Expr> bound = BoundPlace(*this, expr, frame)) {
+    return *std::move(bound);
   }
   if (IsArgumentEvaluatedEarlier(*this, expr, frame)) {
     return ArgumentEvaluatedEarlier(*this, expr, frame);
@@ -661,16 +661,20 @@ auto ProcessLowerer::LowerIgnoredExpr(const hir::Expr& expr, WalkFrame frame)
 
 auto ProcessLowerer::LowerAccessPath(const hir::Expr& expr, WalkFrame frame)
     -> diag::Result<AccessPath> {
+  if (std::optional<mir::Expr> bound = BoundPlace(*this, expr, frame)) {
+    return AccessPath{
+        .owner = frame.Builder().Add(*std::move(bound)), .descent = {}};
+  }
   return LowerAccessPathImpl(*this, expr, frame);
 }
 
 auto ProcessLowerer::LowerLhsExpr(const hir::Expr& expr, WalkFrame frame)
     -> diag::Result<AccessPath> {
-  // A value the statement saved is named where the body reaches it, so a
-  // reference formal bound to it reaches that value (LRM 13.5.2, 16.14.6.1).
-  if (std::optional<mir::Expr> saved = SavedPlace(*this, expr, frame)) {
+  // A bound value is named where the body reaches it, so a reference formal
+  // bound to it reaches that value (LRM 13.5.2, 16.14.6.1).
+  if (std::optional<mir::Expr> bound = BoundPlace(*this, expr, frame)) {
     return AccessPath{
-        .owner = frame.Builder().Add(*std::move(saved)), .descent = {}};
+        .owner = frame.Builder().Add(*std::move(bound)), .descent = {}};
   }
   return LowerLhsExprImpl(*this, expr, frame);
 }

@@ -1009,7 +1009,7 @@ struct AttemptCode {
 // its instance was queued (LRM 16.14.6.1), read where the source wrote it.
 auto BuildAttemptClosure(
     ProcessLowerer& action, const WalkFrame& frame, const AttemptCode& code,
-    std::span<const SavedValue> saved) -> diag::Result<mir::Expr> {
+    std::span<const BoundExpr> saved) -> diag::Result<mir::Expr> {
   mir::CompilationUnit& unit = action.Owner().Unit();
   const mir::TypeId word_type = unit.builtins.machine_word;
   const mir::TypeId attempt_type =
@@ -1023,7 +1023,7 @@ auto BuildAttemptClosure(
   ClosureBuilder closure(unit, frame, support::ClosureKind::kFn);
   const mir::LocalId event = closure.AddParam(word_type);
   const mir::LocalId attempt_param = closure.AddParam(attempt_pointer);
-  const WalkFrame body_frame = closure.Frame().WithSavedValues(saved);
+  const WalkFrame body_frame = closure.Frame().WithBoundExprs(saved);
   mir::Builder body = body_frame.Builder();
   const mir::LocalId answer =
       DeclareLocal(body_frame, Word(body, word_type, 0));
@@ -1151,7 +1151,7 @@ auto BuildAttemptClosure(
 // open it now or at the next tick of its clock.
 auto AppendAttemptBecomingDue(
     ProcessLowerer& action, const WalkFrame& frame, const AttemptCode& code,
-    std::span<const SavedValue> saved, const StaticCellBinding& attempts)
+    std::span<const BoundExpr> saved, const StaticCellBinding& attempts)
     -> diag::Result<void> {
   mir::CompilationUnit& unit = action.Owner().Unit();
   auto made = BuildAttemptClosure(action, frame, code, saved);

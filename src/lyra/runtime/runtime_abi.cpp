@@ -2729,6 +2729,16 @@ auto lyra_rt_constraint_slice(
       Read<ObjectRef>(problem), a, offset, bits);
 }
 
+auto lyra_rt_constraint_chooses(const void* problem, std::int64_t term)
+    -> bool {
+  return lyra::runtime::ConstraintChooses(Read<ObjectRef>(problem), term);
+}
+
+auto lyra_rt_constraint_held_value(const void* problem, std::int64_t term)
+    -> std::int64_t {
+  return lyra::runtime::ConstraintHeldValue(Read<ObjectRef>(problem), term);
+}
+
 auto lyra_rt_constraint_primary_bits(
     const void* problem, std::int64_t first, std::int64_t count,
     const void* declared, const void* storage) -> std::int64_t {

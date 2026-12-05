@@ -503,6 +503,9 @@ auto lyra_rt_constraint_resize(
 auto lyra_rt_constraint_slice(
     const void* problem, std::int64_t a, std::int64_t offset, std::int64_t bits)
     -> std::int64_t;
+auto lyra_rt_constraint_chooses(const void* problem, std::int64_t term) -> bool;
+auto lyra_rt_constraint_held_value(const void* problem, std::int64_t term)
+    -> std::int64_t;
 auto lyra_rt_constraint_primary_bits(
     const void* problem, std::int64_t first, std::int64_t count,
     const void* declared, const void* storage) -> std::int64_t;

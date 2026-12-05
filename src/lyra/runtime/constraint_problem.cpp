@@ -919,11 +919,30 @@ auto ConstraintProblem::PrimaryEveryPart(const ErasedReference& declared)
   return static_cast<std::int64_t>(primaries_.size() - 1);
 }
 
+auto ConstraintProblem::Chooses(std::int64_t term) const -> bool {
+  return std::ranges::any_of(
+      Bits(term), [](CircuitLiteral bit) { return !bit.IsConstant(); });
+}
+
+auto ConstraintProblem::HeldValue(std::int64_t term) const -> std::int64_t {
+  const CircuitBits& bits = Bits(term);
+  std::uint64_t value = 0;
+  for (std::size_t i = 0; i < bits.size() && i < 64; ++i) {
+    if (!bits[i].IsConstant()) {
+      throw InternalError(
+          "ConstraintProblem: the value of a term the call chooses is asked "
+          "for -- please report this as a bug");
+    }
+    if (bits[i] == kTrueLiteral) {
+      value |= std::uint64_t{1} << i;
+    }
+  }
+  return static_cast<std::int64_t>(value);
+}
+
 void ConstraintProblem::PrimaryPlacedBy(
     std::int64_t primary, std::int64_t position) {
-  const bool chosen = std::ranges::any_of(
-      Bits(position), [](CircuitLiteral bit) { return !bit.IsConstant(); });
-  if (!chosen) {
+  if (!Chooses(position)) {
     return;
   }
   const void* declared = DeclaredOf(PrimaryAt(primary));

@@ -1455,6 +1455,11 @@ enum class BuiltinFn : std::uint16_t {
   kConstraintSelect,
   kConstraintResize,
   kConstraintSlice,
+  // LRM 18.4: whether the call chooses a term, and the value a term it does
+  // not choose holds, which decide what a select at a position the term
+  // gives stands for.
+  kConstraintChooses,
+  kConstraintHeldValue,
   // LRM 18.5.9 and 18.5.13.2: a primary an ordering, a `disable soft` or a
   // soft constraint's own text names -- bits of a variable's storage, an
   // array's size, or every part of a variable -- and a position it is reached

@@ -1,5 +1,7 @@
 #include "lyra/lowering/hir_to_mir/statement/foreach.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -18,14 +20,20 @@
 #include "lyra/hir/type.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
+#include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
+#include "lyra/lowering/hir_to_mir/condition.hpp"
+#include "lyra/lowering/hir_to_mir/container_bodies.hpp"
+#include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/expression/calls.hpp"
 #include "lyra/lowering/hir_to_mir/expression/references.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/statement/blocks.hpp"
 #include "lyra/lowering/hir_to_mir/statement/flow.hpp"
 #include "lyra/lowering/hir_to_mir/statement/loops.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/value_operations.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -161,17 +169,14 @@ auto ReadsTheArray(const IndexSet& indices) -> bool {
 }
 
 // One iterated dimension: how many dimensions of the array lie above it,
-// iterated or not, the type it is the outermost dimension of, the indices it
-// has, and its loop variable with the type of the value that variable holds.
-// `element_type` is the type of one element of the dimension, absent where the
-// iterated type names none.
+// iterated or not, the type it is the outermost dimension of, and its loop
+// variable. `element_type` is the type of one element of the dimension, absent
+// where the iterated type names none.
 struct Level {
   std::size_t position = 0;
   hir::TypeId container;
-  IndexSet indices;
   std::optional<mir::TypeId> element_type;
   hir::ProceduralVarId var;
-  mir::TypeId index_type;
 };
 
 // A `foreach` while its loops are built: the iterated dimensions outermost
@@ -244,8 +249,6 @@ auto IteratedValue(const Nest& nest, const WalkFrame& frame, std::size_t depth)
 auto BuildLevelLoopStmt(
     const Nest& nest, const WalkFrame& frame, std::size_t depth)
     -> diag::Result<mir::Stmt> {
-  ProcessLowerer& process = *nest.process;
-  mir::CompilationUnit& unit = process.Owner().Unit();
   mir::Builder block = frame.Builder();
 
   mir::Block pass;
@@ -264,49 +267,145 @@ auto BuildLevelLoopStmt(
       depth == 0 ? nest.leaves->Label() : std::nullopt;
 
   const Level& level = nest.levels[depth];
-  const auto require_int_index = [&] {
-    if (level.index_type != unit.builtins.int_type) {
-      throw InternalError(
-          "BuildLevelLoopStmt: the loop variable of a dimension indexed by "
-          "position is an int (LRM 12.7.3)");
-    }
+  return BuildDimensionLoopStmt(
+      nest.process->Owner(), frame, level.container,
+      [&](const WalkFrame& at) { return IteratedValue(nest, at, depth); },
+      [&](const WalkFrame& at) { return IndexPath(nest, at, level); },
+      body_scope, break_label);
+}
+
+}  // namespace
+
+auto IndexTypeOf(const UnitLowerer& unit_lowerer, hir::TypeId type)
+    -> std::optional<mir::TypeId> {
+  const auto* associative =
+      unit_lowerer.Hir().types.Get(type).As<hir::AssociativeArrayType>();
+  if (associative == nullptr) {
+    return unit_lowerer.Unit().builtins.int_type;
+  }
+  if (unit_lowerer.Hir()
+          .types.Get(associative->key_type)
+          .Is<hir::WildcardIndexType>()) {
+    return std::nullopt;
+  }
+  return unit_lowerer.TranslateType(associative->key_type);
+}
+
+auto BuildDimensionLoopStmt(
+    const UnitLowerer& unit_lowerer, const WalkFrame& frame, hir::TypeId type,
+    const std::function<mir::ExprId(const WalkFrame&)>& value,
+    const std::function<AccessPath(const WalkFrame&)>& index,
+    mir::BlockId body_scope, std::optional<mir::LabelId> break_label)
+    -> mir::Stmt {
+  const mir::CompilationUnit& unit = unit_lowerer.Unit();
+  mir::Builder block = frame.Builder();
+  return std::visit(
+      Overloaded{
+          [&](const DeclaredRange& range) {
+            return BuildRangeLoopStmt(
+                unit, block, index(frame), range.left, range.right, body_scope,
+                break_label);
+          },
+          [&](const CountedWhileRunning& counted) {
+            // The bound is read once, on entry to the dimension, the way a
+            // repeat-loop's count is (LRM 12.7.3).
+            const mir::ExprId count = block.Add(BuildBuiltinMethodCall(
+                unit, block, counted.count_entry, value(frame), {},
+                unit.builtins.int_type));
+            return BuildCountingLoopStmt(
+                unit, frame, block, count, index(frame), body_scope,
+                break_label);
+          },
+          // The key each step visits is left where `index` names, which the
+          // traversal writes (LRM 7.9.4).
+          [&](const KeysHeld&) {
+            const std::optional<mir::TypeId> key_type =
+                IndexTypeOf(unit_lowerer, type);
+            if (!key_type.has_value()) {
+              throw InternalError(
+                  "BuildDimensionLoopStmt: an array whose index is a wildcard "
+                  "has no indices a loop visits (LRM 7.8.1)");
+            }
+            return BuildKeyLoopStmt(
+                unit, frame, value, index, *key_type, body_scope, break_label);
+          }},
+      DimensionOf(unit_lowerer, type).indices);
+}
+
+auto BuildHoldsIndexExpr(
+    const UnitLowerer& unit_lowerer, const WalkFrame& frame, hir::TypeId type,
+    const AccessPath& array, mir::ExprId index) -> mir::ExprId {
+  const mir::CompilationUnit& unit = unit_lowerer.Unit();
+  mir::Builder block = frame.Builder();
+  const auto literal = [&](std::int64_t value) {
+    return mir::BuildMachineIntLiteral(unit, block, value);
   };
   return std::visit(
       Overloaded{
           [&](const DeclaredRange& range) {
-            require_int_index();
-            return BuildRangeLoopStmt(
-                unit, block, IndexPath(nest, frame, level), range.left,
-                range.right, body_scope, break_label);
+            return BuildPositionWithin(
+                unit, block, index, literal(std::min(range.left, range.right)),
+                literal(std::max(range.left, range.right) + 1));
           },
           [&](const CountedWhileRunning& counted) {
-            require_int_index();
-            // The bound is read once, on entry to the dimension, the way a
-            // repeat-loop's count is (LRM 12.7.3).
-            const mir::ExprId count = block.Add(BuildBuiltinMethodCall(
-                unit, block, counted.count_entry,
-                IteratedValue(nest, frame, depth), {}, unit.builtins.int_type));
-            return BuildCountingLoopStmt(
-                unit, frame, block, count, IndexPath(nest, frame, level),
-                body_scope, break_label);
+            return BuildPositionWithin(
+                unit, block, index, literal(0),
+                BuildToInt64Call(
+                    unit, block,
+                    block.Add(BuildBuiltinMethodCall(
+                        unit, block, counted.count_entry,
+                        PathValue(unit, block, array), {},
+                        unit.builtins.int_type))));
           },
-          // The key each step visits is left in the loop variable, which the
-          // traversal writes (LRM 7.9.4).
+          // The key asked is the index at the array's index type, as an
+          // element select converts it (LRM 7.8.4).
           [&](const KeysHeld&) {
-            const auto iterated = [&](const WalkFrame& at) {
-              return IteratedValue(nest, at, depth);
-            };
-            const auto index_path = [&](const WalkFrame& at) {
-              return IndexPath(nest, at, level);
-            };
-            return BuildKeyLoopStmt(
-                process.Owner().Unit(), frame, iterated, index_path,
-                level.index_type, body_scope, break_label);
+            const mir::ExprId held = PathValue(unit, block, array);
+            const mir::TypeId key =
+                unit.types.Get(block.Get(held).type).IndexType().value();
+            return ReduceToCondition(
+                unit, block,
+                block.Add(BuildBuiltinMethodCall(
+                    unit, block, support::BuiltinFn::kExists, held,
+                    {ConvertToType(unit, block, index, key)},
+                    unit.builtins.int_type)));
           }},
-      level.indices);
+      DimensionOf(unit_lowerer, type).indices);
 }
 
-}  // namespace
+auto BuildAbsentElementExpr(
+    const UnitLowerer& unit_lowerer, const WalkFrame& frame, hir::TypeId type,
+    const AccessPath& array, mir::TypeId element) -> mir::ExprId {
+  const mir::CompilationUnit& unit = unit_lowerer.Unit();
+  mir::Builder block = frame.Builder();
+  const mir::ExprId element_default =
+      block.Add(BuildDefaultValueExpr(unit, block, element));
+  return std::visit(
+      Overloaded{
+          [&](const DeclaredRange&) { return element_default; },
+          [&](const CountedWhileRunning&) { return element_default; },
+          [&](const KeysHeld&) {
+            const mir::TypeId pointer = mir::BorrowedPointerTo(
+                unit.types, element, support::Mutability::kReadOnly);
+            std::optional<mir::Expr> asked = ContainerOperationCall(
+                unit, block, support::BuiltinFn::kAssocStatedDefault,
+                PathAsPlace(unit, block, array), {}, pointer);
+            if (!asked.has_value()) {
+              throw InternalError(
+                  "BuildAbsentElementExpr: an associative array without the "
+                  "default a `default:` clause gives it");
+            }
+            const mir::ExprId stated =
+                EvaluatedOnce(frame, block.Add(*std::move(asked)));
+            const std::array given{SelectedValue{
+                .selected = BuildConditionNot(
+                    unit, block, BuildIsNull(unit, block, stated)),
+                .value = block.AsValue(
+                    unit.types, block.Deref(unit.types, stated, element))}};
+            return BuildSelectionChain(block, given, element_default, element);
+          }},
+      DimensionOf(unit_lowerer, type).indices);
+}
 
 auto LowerForeachStmt(
     ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
@@ -351,14 +450,11 @@ auto LowerForeachLoops(
         Level{
             .position = position,
             .container = container,
-            .indices = dimension.indices,
             .element_type = dimension.element.has_value()
                                 ? std::optional{unit_lowerer.TranslateType(
                                       *dimension.element)}
                                 : std::nullopt,
-            .var = var,
-            .index_type = unit_lowerer.TranslateType(
-                hir_body.procedural_vars.Get(var).type)});
+            .var = var});
   }
 
   mir::Block wrapper;
