@@ -5,11 +5,19 @@
 // `type_option` are the type's, over every instance (LRM 19.8, 19.11.3), and
 // a cross bin selecting `binsof` a bin of a coverpoint selects every bin that
 // one bin construct made, an array's elements and a transition's included,
-// whatever other bin shares the start of its name (LRM 19.6.1).
+// whatever other bin shares the start of its name (LRM 19.6.1). No expression
+// inside a covergroup sees the name of one of its coverpoints, crosses or bins,
+// so a bin's values and `with`, and a cross bin's `intersect` and `iff`, read
+// the module's names spelled the same (LRM 19.5, 19.6).
 module Top;
   int v;
   int w;
   bit u;
+
+  typedef enum int {LOAD, STORE, NOP} op_e;
+  op_e op;
+  localparam int ca = 1;
+  localparam int cb = 2;
 
   covergroup cg;
     // Three bins: fix[0] = {0,1}, fix[1] = {2,3}, and the transition t.
@@ -35,6 +43,29 @@ module Top;
     type_option.merge_instances = 1;
     p: coverpoint v { bins zero = {0}; bins one = {1}; }
     q: coverpoint v { bins zero = {0}; }
+  endgroup
+
+  covergroup unseen;
+    // LOAD in STORE's values is the constant 0, not the bin before it.
+    coverpoint op {
+      bins LOAD = {LOAD};
+      bins STORE = {STORE, LOAD};
+      ignore_bins NOP = {NOP};
+    }
+    cb: coverpoint w { bins two = {2}; bins rest = {[0:1]}; }
+    // ca and cb are 1 and 2 here, not this coverpoint and the one before it:
+    // one = {1}, two = {2}, odd[] = {1, 3}.
+    ca: coverpoint v {
+      bins one = {ca};
+      bins two = {cb};
+      bins odd[] = {[0:3]} with (item % cb == ca);
+    }
+    // binsof takes the coverpoints; intersect and iff take the parameters.
+    x: cross ca, cb {
+      option.cross_retain_auto_bins = 0;
+      bins at_one = binsof(ca) intersect {ca};
+      bins at_two = binsof(cb.two) iff (cb == 2);
+    }
   endgroup
 
   function automatic bit near(real got, real want);
@@ -94,6 +125,25 @@ module Top;
     if (!near(merged::get_coverage(), 100.0)) begin
       $fatal(1, "the merged type covered %0f with p weighed nothing, expected 100",
              merged::get_coverage());
+    end
+    begin
+      static unseen n = new;
+      op = LOAD;
+      v = 1;
+      w = 2;
+      n.sample();
+      // Both of op's bins hold 0; NOP is ignored.
+      if (!near(n.op.get_inst_coverage(), 100.0)) begin
+        $fatal(1, "op covered %0f, expected 100", n.op.get_inst_coverage());
+      end
+      // one and odd[1] of one, two, odd[1] and odd[3].
+      if (!near(n.ca.get_inst_coverage(), 50.0)) begin
+        $fatal(1, "ca covered %0f, expected 50", n.ca.get_inst_coverage());
+      end
+      // (one, two) and (odd[1], two) hit both cross bins.
+      if (!near(n.x.get_inst_coverage(), 100.0)) begin
+        $fatal(1, "the cross covered %0f, expected 100", n.x.get_inst_coverage());
+      end
     end
     $display("All checks passed");
   end
