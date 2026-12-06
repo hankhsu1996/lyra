@@ -1,7 +1,6 @@
 #pragma once
 
 #include <array>
-#include <coroutine>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -196,9 +195,8 @@ enum class OnResuming : std::uint8_t {
 // How one kind of wait waits -- a timing control, or the sensitivity of a
 // continuous process: what it watches, and where it places the execution that
 // stops at it and one stopped from outside that is started again (LRM 9.7). It
-// is the awaiter of the execution's `co_await`, in the C++ sense: the object
-// the suspension hands what suspends, which places it and answers whether it
-// suspends at all.
+// answers a stop as a C++ awaiter answers a `co_await`: handed what suspends,
+// it places it, and so answers whether it suspends at all.
 //
 // It names the activation parked on it only while one is.
 //
@@ -402,26 +400,16 @@ class Wait {
   // end, leaving a wait not yet built.
   void End() noexcept;
 
-  // A body stops here with `co_await`, which hands over the frame stopping, as
-  // a C++ awaiter is handed the coroutine suspending at it. Whether it gives
-  // up control is the awaiter's to say, so it is asked once the frame is
-  // stopping; coming back -- at once or once woken -- is a point the execution
-  // regains control, where a target it is inside may have been disabled (LRM
-  // 9.6.2).
-  [[nodiscard]] static auto await_ready() noexcept -> bool {
-    return false;
-  }
-  template <class Promise>
-  auto await_suspend(std::coroutine_handle<Promise> stopping) -> bool {
-    return Park(stopping.promise().activation);
-  }
-  static void await_resume();
-
- private:
-  // Out of line, because the parking is the library's and would otherwise be
-  // compiled again by each unit that stops.
+  // `stopping`, the frame that reached this wait, stops here, answering whether
+  // it gives up control, which the construct the wait was built for decides.
   auto Park(Activation& stopping) -> bool;
 
+  // Coming back from a stop -- at once or once woken -- is a point the
+  // execution regains control, where a target it is inside may have been
+  // disabled (LRM 9.6.2).
+  static void RegainControl();
+
+ private:
   // As large as the largest awaiter a construct builds. One holding more keeps
   // the rest elsewhere, so that every wait is not as large as the rarest.
   static constexpr std::size_t kCapacity = 88;

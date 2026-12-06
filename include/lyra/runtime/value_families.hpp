@@ -109,6 +109,19 @@ extern template class Coroutine<value::UnmanagedRef>;
 extern template class Coroutine<value::ObjectRef>;
 extern template class Coroutine<value::Tuple<>>;
 
+// Enabling a task is templated on the task's family as well as the enabling
+// frame's, which the statement of a class does not reach (C++ [temp.explicit]),
+// so each pair of families on this list that a design can join is stated too.
+// A frame that enables a task completes with nothing, as a process body or a
+// fork branch does, or with its outputs, as a task does; a task with none is
+// the one whose family is the library's.
+extern template auto Coroutine<void>::promise_type::await_transform(
+    const Coroutine<value::Tuple<>>&)
+    -> Coroutine<value::Tuple<>>::EnableAwaiter;
+extern template auto Coroutine<value::Tuple<>>::promise_type::await_transform(
+    const Coroutine<value::Tuple<>>&)
+    -> Coroutine<value::Tuple<>>::EnableAwaiter;
+
 // What a write keeps of the part it lands on.
 extern template class WriteOriginal<value::String>;
 extern template class WriteOriginal<value::Real>;

@@ -249,9 +249,10 @@ class CompletionSlot<void> {
 // full-expression. All scheduling lives on the non-templated `Activation` the
 // engine sees; nothing per-`T` reaches the scheduler.
 //
-// A `Coroutine` is lazy (suspends before its first statement) and is its own
-// awaiter, so a task is enabled with `co_await task(args)`. The awaiting
-// frame's receiver is a single consumer of the completion value.
+// A `Coroutine` is lazy (suspends before its first statement), and a frame
+// enables a task with `co_await task(args)`, which the frame's promise turns
+// into enabling the task from that frame. The awaiting frame's receiver is a
+// single consumer of the completion value.
 template <class T>
 class Coroutine {
  public:
@@ -289,6 +290,44 @@ class Coroutine {
     };
     auto final_suspend() noexcept -> FinalAwaiter;
 
+    // This frame stopping at a wait. The frame the language hands over is the
+    // one stopping, so its promise is where its activation is read, and whether
+    // it gives up control is the wait's to say once it is stopping.
+    class StopAwaiter {
+     public:
+      explicit StopAwaiter(Wait& wait) : wait_(&wait) {
+      }
+
+      [[nodiscard]] static auto await_ready() noexcept -> bool {
+        return false;
+      }
+      auto await_suspend(std::coroutine_handle<promise_type> stopping) -> bool {
+        return wait_->Park(stopping.promise().activation);
+      }
+      static void await_resume() {
+        Wait::RegainControl();
+      }
+
+     private:
+      Wait* wait_;
+    };
+
+    // Every `co_await` of this frame is handed here first, so what it awaits
+    // acts on this frame, as a promise hands each await its frame's context:
+    // a wait parks this activation, and an enabled task runs in its thread.
+    // A stop is then compiled with this family, and only enabling a task, which
+    // joins this family to the task's, is templated on a second type.
+    auto await_transform(Wait& wait) -> StopAwaiter {
+      return StopAwaiter{wait};
+    }
+    // The task stays its caller's to own until the end of the full-expression
+    // enabling it, so this only reads which frame it is.
+    template <class U>
+    auto await_transform(const Coroutine<U>& task) ->
+        typename Coroutine<U>::EnableAwaiter {
+      return typename Coroutine<U>::EnableAwaiter{task.Handle(), activation};
+    }
+
     Activation activation;
   };
 
@@ -312,24 +351,37 @@ class Coroutine {
     }
   }
 
-  // Awaiter surface: `co_await task(args)` enables the task. Starting it is a
-  // symmetric transfer to its handle; the task carries this enabler as its
-  // continuation and runs in the thread the enabler's promise names.
-  [[nodiscard]] auto await_ready() const noexcept -> bool {
-    return !handle_ || handle_.done();
-  }
-  template <class CallerPromise>
-  auto await_suspend(std::coroutine_handle<CallerPromise> caller)
-      -> std::coroutine_handle<promise_type> {
-    Activation& called = handle_.promise().activation;
-    called.continuation = caller;
-    EnterCalledActivation(called, caller.promise().activation);
-    return handle_;
-  }
-  auto await_resume() -> decltype(auto) {
-    LeaveActivation(handle_.promise().activation);
-    return handle_.promise().Take();
-  }
+  // This task enabled from the frame whose activation is `caller`. Starting it
+  // is a symmetric transfer to its handle; it carries the enabling frame as its
+  // continuation and runs in that frame's thread (LRM 9.5).
+  class EnableAwaiter {
+   public:
+    EnableAwaiter(
+        std::coroutine_handle<promise_type> called, Activation& caller)
+        : called_(called), caller_(&caller) {
+    }
+
+    // A task enabled here was just called, and a task stops before its first
+    // statement, so it has always yet to start.
+    [[nodiscard]] static auto await_ready() noexcept -> bool {
+      return false;
+    }
+    auto await_suspend(std::coroutine_handle<> enabling)
+        -> std::coroutine_handle<promise_type> {
+      Activation& called = called_.promise().activation;
+      called.continuation = enabling;
+      EnterCalledActivation(called, *caller_);
+      return called_;
+    }
+    auto await_resume() -> decltype(auto) {
+      LeaveActivation(called_.promise().activation);
+      return called_.promise().Take();
+    }
+
+   private:
+    std::coroutine_handle<promise_type> called_;
+    Activation* caller_;
+  };
 
   [[nodiscard]] auto Handle() const -> std::coroutine_handle<promise_type> {
     return handle_;
