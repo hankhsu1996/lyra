@@ -63,6 +63,13 @@ template class Coroutine<value::UnmanagedRef>;
 template class Coroutine<value::ObjectRef>;
 template class Coroutine<value::Tuple<>>;
 
+template auto Coroutine<void>::promise_type::await_transform(
+    const Coroutine<value::Tuple<>>&)
+    -> Coroutine<value::Tuple<>>::EnableAwaiter;
+template auto Coroutine<value::Tuple<>>::promise_type::await_transform(
+    const Coroutine<value::Tuple<>>&)
+    -> Coroutine<value::Tuple<>>::EnableAwaiter;
+
 template class WriteOriginal<value::String>;
 template class WriteOriginal<value::Real>;
 template class WriteOriginal<value::ShortReal>;

@@ -140,7 +140,7 @@ auto Wait::Park(Activation& stopping) -> bool {
   return ParkAt(current_runtime(), stopping, *this);
 }
 
-void Wait::await_resume() {
+void Wait::RegainControl() {
   TakeDepartureIfDue(current_runtime());
 }
 

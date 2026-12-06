@@ -110,6 +110,12 @@ operations it performs, and calls into the library.
   whose copy is its bytes, therefore gives its members no default value. Its default constructor,
   copy and destructor are then trivial and defined nowhere, and whatever builds one
   value-initializes it, which zeroes it ([dcl.init]).
+- **What joins two such families is stated for each pair of them a design can join.** A member
+  template over a second type is not reached by the statement of its class ([temp.explicit]), so an
+  operation one family performs on another -- a frame enabling a task -- is declared and compiled
+  for each such pair as well. An operation that needs only the family's own type is a plain member
+  of it, which the statement of the class does reach: a coroutine frame stops at a wait through its
+  promise rather than through an awaiter templated on whichever promise reaches it.
 - **A class the runtime publishes with a virtual function defines at least one of them in its own
   source file.** Under the Itanium C++ ABI a class's dispatch table and type information are emitted
   where its first non-inline virtual function is defined, and in every object that references them

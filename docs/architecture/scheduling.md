@@ -907,9 +907,9 @@ nodes: awaiting an execution, which ends when another body completes and hands b
 completed with (LRM 13.3), and stopping at a wait some construct built, which places the execution
 where its construct says it carries on (LRM 9.4). Each acts on the frame evaluating it, as a C++
 awaiter is handed the coroutine suspending at it: the C++ backend writes `co_await` of the execution
-or of the wait, whose awaiter surface is the library's, and the execution backend calls the
-library's entries for the same steps, handed the frame's promise. The decomposition into a call, a
-branch on its answer and a suspend edge is MIR-to-LIR's (`lir.md`).
+or of the wait, which the awaiting frame's promise hands to an awaiter of the library's, and the
+execution backend calls the library's entries for the same steps, handed the frame's promise. The
+decomposition into a call, a branch on its answer and a suspend edge is MIR-to-LIR's (`lir.md`).
 
 A value-change wait is ordinary calls: one builds the wait over the whole trigger set, the stop
 every timing control shares takes it, and starting a stopped process waits on it again. A trigger --
