@@ -530,6 +530,13 @@ struct StepPosition {
   std::optional<mir::ExprId> names_a_part;
 };
 
+// Whether `position` is one of the positions from `low` up to `end`, `end`
+// itself not among them, each a machine integer, as a machine boolean: none
+// where it has an unknown bit, which names no position (LRM 7.4.5, 11.5.1).
+[[nodiscard]] auto BuildPositionWithin(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId position,
+    mir::ExprId low, mir::ExprId end) -> mir::ExprId;
+
 // Where `step`, taken on a part of type `within`, moves the first position,
 // built in `block`, or why it lies at no position of a fixed numbering. A
 // position it selects by is read more than once, so it is a settled one.

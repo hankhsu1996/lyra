@@ -89,10 +89,11 @@ using EvaluationContext = std::variant<
     PotentiallyEvaluated, ReportingEvaluation, ConstantEvaluated,
     ImmediateFunctionContext>;
 
-// One value a procedural concurrent assertion saved where its statement was
-// reached (LRM 16.14.6.1): the expression the source wrote, and the binding
-// holding its value, which a body made later reaches by capture.
-struct SavedValue {
+// An expression the source wrote, bound to the binding holding the value it
+// stands for while a subtree is lowered, so every use of it there names that
+// value and none evaluates it, as clang's code generation binds an opaque
+// value to what it was evaluated to.
+struct BoundExpr {
   hir::ExprId expr;
   BindingOriginId origin;
 };
@@ -273,10 +274,9 @@ struct WalkFrame {
   // by-value arguments that statement evaluates. Null elsewhere.
   const ArgumentsEvaluatedEarlier* arguments_evaluated_earlier = nullptr;
 
-  // What a procedural concurrent assertion saved, for the bodies of its
-  // attempt, where each use of a saved expression names the saved value (LRM
-  // 16.14.6.1). Empty elsewhere.
-  std::span<const SavedValue> saved_values;
+  // The expressions bound to a value while this subtree is lowered, each use
+  // of one naming the value it is bound to. Empty where none is.
+  std::span<const BoundExpr> bound_exprs;
 
   // The sampled value functions whose operand the walk is in, outermost first,
   // each reading as of an earlier tick of its clock (LRM 16.9.3): a piece the
@@ -433,10 +433,10 @@ struct WalkFrame {
     return next;
   }
 
-  [[nodiscard]] auto WithSavedValues(std::span<const SavedValue> saved) const
+  [[nodiscard]] auto WithBoundExprs(std::span<const BoundExpr> bound) const
       -> WalkFrame {
     WalkFrame next = *this;
-    next.saved_values = saved;
+    next.bound_exprs = bound;
     return next;
   }
 

@@ -275,7 +275,7 @@ class ProcessLowerer {
   // reached (LRM 16.14.6.1).
   auto SaveValues(
       std::span<const hir::ExprId> saved, const WalkFrame& statement)
-      -> diag::Result<std::vector<SavedValue>>;
+      -> diag::Result<std::vector<BoundExpr>>;
 
   // Central statement dispatcher. One switch over `hir::Stmt::data` routing
   // each kind to its per-family handler.

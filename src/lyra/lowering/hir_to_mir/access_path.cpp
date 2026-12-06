@@ -415,28 +415,6 @@ void RequireSettled(
   }
 }
 
-// Whether `position` names an element of an array of `count` elements: none
-// where it has an unknown bit or lies outside the array (LRM 7.4.5).
-auto BuildNamesAnElement(
-    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId position,
-    std::int64_t count) -> mir::ExprId {
-  const std::array named{
-      BuildConditionNot(
-          unit, block,
-          BuildValueOperation(
-              unit, block, support::UnknownItem::kHasUnknown, position, {},
-              unit.builtins.machine_bool)),
-      mir::BuildMachineIntComparison(
-          unit, block, mir::BinaryOp::kGreaterEqual,
-          BuildToInt64Call(unit, block, position),
-          mir::BuildMachineIntLiteral(unit, block, 0)),
-      mir::BuildMachineIntComparison(
-          unit, block, mir::BinaryOp::kLessThan,
-          BuildToInt64Call(unit, block, position),
-          mir::BuildMachineIntLiteral(unit, block, count))};
-  return AllHold(unit, block, named);
-}
-
 // The positions the components of the product `within` before the one at
 // `position` take, the first component's first.
 auto PositionsBeforeComponent(
@@ -451,6 +429,24 @@ auto PositionsBeforeComponent(
 }
 
 }  // namespace
+
+auto BuildPositionWithin(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId position,
+    mir::ExprId low, mir::ExprId end) -> mir::ExprId {
+  const std::array within{
+      BuildConditionNot(
+          unit, block,
+          BuildValueOperation(
+              unit, block, support::UnknownItem::kHasUnknown, position, {},
+              unit.builtins.machine_bool)),
+      mir::BuildMachineIntComparison(
+          unit, block, mir::BinaryOp::kGreaterEqual,
+          BuildToInt64Call(unit, block, position), low),
+      mir::BuildMachineIntComparison(
+          unit, block, mir::BinaryOp::kLessThan,
+          BuildToInt64Call(unit, block, position), end)};
+  return AllHold(unit, block, within);
+}
 
 auto PositionOfStep(
     const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId within,
@@ -491,9 +487,11 @@ auto PositionOfStep(
                 .offset = parts_of(
                     element.position,
                     mir::PositionCountOf(unit, step.part_type)),
-                .names_a_part = BuildNamesAnElement(
+                .names_a_part = BuildPositionWithin(
                     unit, block, element.position,
-                    static_cast<std::int64_t>(array->count))};
+                    mir::BuildMachineIntLiteral(unit, block, 0),
+                    mir::BuildMachineIntLiteral(
+                        unit, block, static_cast<std::int64_t>(array->count)))};
           },
           [&](const StepToWindow& window) -> Moved {
             const auto* array =

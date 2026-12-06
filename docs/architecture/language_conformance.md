@@ -1131,6 +1131,31 @@ property written for others to assert means by taking its disable condition as a
 meaning the declaration's own default writes it as the formal's default instead of
 `$inferred_disable`.
 
+#### A member through a null handle at a position the call chooses
+
+```systemverilog
+class Item; rand bit [3:0] x; endclass
+class Holder;
+  rand Item items[4];
+  rand bit [2:0] k;
+  constraint c { items[k].x == 0; }
+endclass
+```
+
+18.4 lets an index read random variables, so `items[k]` is the element at whichever position the
+answer gives `k`. At a position past the end, 7.4.5 gives a read the element type's default, `null`
+for a handle, and an element inside the array may hold `null` too. 8.4 says of a member reached
+through `null` that "the result of an illegal access via a null object handle is indeterminate, and
+implementations may issue an error". 18.5.12 names the errors a constraint's evaluation may hit and
+how a guard keeps them from being reached, but a position the call itself chooses is not one a guard
+can test before the answer exists. Not settled.
+
+Lyra gives such a member the value zero, so an answer may take a position past the end, or one
+holding `null`, where the constraint holds of zero, as it may for an element that is a number, whose
+default is zero by 7.4.5. An error there would end every call whose index can reach such a position,
+whichever position its answer takes. Bound the index, `k < 4`, or guard on the handle,
+`items[k] != null -> items[k].x == 0`, where such a position is not meant.
+
 #### A randomization hook named through an interface class handle
 
 ```systemverilog

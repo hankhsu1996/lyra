@@ -288,6 +288,13 @@ template <value::LyraValue T>
     const value::ObjectRef& p, std::int64_t a, std::int64_t offset,
     std::int64_t width) -> std::int64_t;
 
+// Whether the call chooses some bit of `term`, and the value of a term it
+// chooses none of (LRM 18.4).
+[[nodiscard]] auto ConstraintChooses(
+    const value::ObjectRef& p, std::int64_t term) -> bool;
+[[nodiscard]] auto ConstraintHeldValue(
+    const value::ObjectRef& p, std::int64_t term) -> std::int64_t;
+
 // A primary an ordering, a `disable soft` or a soft constraint's own text
 // names (LRM 18.5.9, 18.5.13.2), answered as which one it is: the `count` bits
 // from bit `first` of the storage `storage` names, lying in the random

@@ -1005,6 +1005,8 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_constraint_select", &lyra_rt_constraint_select);
   add("lyra_rt_constraint_resize", &lyra_rt_constraint_resize);
   add("lyra_rt_constraint_slice", &lyra_rt_constraint_slice);
+  add("lyra_rt_constraint_chooses", &lyra_rt_constraint_chooses);
+  add("lyra_rt_constraint_held_value", &lyra_rt_constraint_held_value);
   add("lyra_rt_constraint_primary_bits", &lyra_rt_constraint_primary_bits);
   add("lyra_rt_constraint_primary_size", &lyra_rt_constraint_primary_size);
   add("lyra_rt_constraint_primary_every_part",

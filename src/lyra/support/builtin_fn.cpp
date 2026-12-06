@@ -2806,6 +2806,16 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "constraint_slice",
           .declaration = RuntimeFunction("ConstraintSlice"),
           .takes_the_location = false};
+    case BuiltinFn::kConstraintChooses:
+      return {
+          .name = "constraint_chooses",
+          .declaration = RuntimeFunction("ConstraintChooses"),
+          .takes_the_location = false};
+    case BuiltinFn::kConstraintHeldValue:
+      return {
+          .name = "constraint_held_value",
+          .declaration = RuntimeFunction("ConstraintHeldValue"),
+          .takes_the_location = false};
     case BuiltinFn::kConstraintPrimaryBits:
       return {
           .name = "constraint_primary_bits",

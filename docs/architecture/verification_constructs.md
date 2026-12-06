@@ -246,6 +246,34 @@ a library.
   element at its position by a reference formed from the array's as a write through it would form
   one. So the runtime is handed references and positions and never a type to walk, and a write the
   solver makes is told at the element it wrote.
+- **A select at a position a random variable decides stands for the part the answer's position
+  reaches** (LRM 18.4), as the element constraint of a constraint library does. Its term is a
+  choice, by the index's term, among the term at each position the selected value holds -- counted,
+  or its keys visited, as a `foreach` visits them, while the description is stated -- and, at a
+  position it does not hold, the term of what a read there gives, the element type's default, the
+  array's own, or 0 for a character of a string (LRM 6.16, 7.4.5, 7.8.6, 7.9.11). A member reached
+  through a handle that is null at a position the call may take holds zero, since a null handle
+  names no object (LRM 8.4), and a position the index's type cannot hold is one it never takes. Each
+  position's term is the same expression stated with the index standing for that position, so a
+  size, a reduction, a member or a further select past the element is carried with it, and a name
+  selecting at two such positions is a choice of choices, the one nearest its variable outermost.
+  Whether the call chooses the index is known only as the description is stated, by the object's
+  modes and the call's list, so the description asks the problem, and an index the call holds names
+  the one part at its value.
+- **A position the description holds names a part only where the selected value holds that
+  position**, as a C++ program reads a map by looking a key up rather than by indexing it, which
+  would add the entry. Elsewhere the select names no storage, so the constraint reads it as any read
+  does -- the element type's default or the array's own, with the warning a read of an associative
+  array gives (LRM 7.4.5, 7.8.6, 7.9.11) -- and the array is as it was, since only a write or a
+  reference argument adds an entry (LRM 7.8.7). Which positions a value holds is what a `foreach`
+  over it would visit. A soft constraint, an ordering or a `disable soft` naming such a part names a
+  run of no bits of the variable the array lies in, which only that variable named whole overlaps,
+  and a variable the call wants ahead is wanted only where the value holds its position; each does
+  the same where a handle on the way to the part is null (LRM 8.4). A position a function's argument
+  reaches, a part-select's included, is wanted ahead of the call (LRM 18.5.11), and so is one a
+  method call in the argument reaches the object or value it acts on by. What such a method reads of
+  a string, an array or an object -- characters, keys, a length, the object's state -- is never a
+  value the call chooses (LRM 18.4), so it reads them as they are.
 - **Every class object starts with the part the runtime library declares for it**, holding the
   object's generator beside the modes every object keeps, and its class's definition states five
   bodies: declare the random variables, state the constraints, name the random objects its handles

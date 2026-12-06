@@ -286,6 +286,13 @@ class ConstraintProblem final : public GcObject {
   [[nodiscard]] auto Slice(
       std::int64_t a, std::int64_t offset, std::int64_t width) -> std::int64_t;
 
+  // Whether the call chooses some bit of `term`, and the value of a term it
+  // chooses none of, its bits above 64 dropped. A select at a position such a
+  // term gives names the one part at that value, and one at a position the
+  // call chooses stands for whichever part the answer reaches.
+  [[nodiscard]] auto Chooses(std::int64_t term) const -> bool;
+  [[nodiscard]] auto HeldValue(std::int64_t term) const -> std::int64_t;
+
   // A primary, answered as which one it is: the `count` bits from bit `first`
   // of the storage `storage` names, lying in the variable `declared` names;
   // the size of the array `array` names; or every part of the variable

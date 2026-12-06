@@ -559,6 +559,13 @@ auto ConstraintSlice(
     std::int64_t width) -> std::int64_t {
   return ProblemOf(p).Slice(a, offset, width);
 }
+auto ConstraintChooses(const value::ObjectRef& p, std::int64_t term) -> bool {
+  return ProblemOf(p).Chooses(term);
+}
+auto ConstraintHeldValue(const value::ObjectRef& p, std::int64_t term)
+    -> std::int64_t {
+  return ProblemOf(p).HeldValue(term);
+}
 
 auto ConstraintPrimaryBitsErased(
     const value::ObjectRef& p, std::int64_t first, std::int64_t count,
