@@ -126,7 +126,9 @@ struct ConditionalExpr {
 // steps do not return: a construct whose answer depends on a test states that
 // answer as a value the steps settle, never as an exit from the middle. Every
 // consumer may therefore run the steps and take the value with no question of
-// control leaving from among them.
+// control leaving from among them. Each statement is a full-expression of its
+// own and ends what it makes, as each statement of a C++ statement-expression
+// does, so a value a later step uses is a local one of them declares.
 struct BlockExpr {
   BlockId scope;
   ExprId value;

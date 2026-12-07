@@ -17,8 +17,9 @@ struct CompilationUnit;
 // statement states, at a cost that follows the unit's size. What holds only
 // across a whole body or the unit -- the order a target runs operands in, a
 // computation reached once, a move as a local's last use, the bytes a frame
-// keeps together, what a block expression yields outliving it, a closure kept
-// past its frame -- is worked out again over all of it, so it is checked where
+// keeps together, what a block expression yields outliving it, what a declared
+// local refers to outliving the declaration, a closure kept past its frame --
+// is worked out again over all of it, so it is checked where
 // a run asks for every check, as rustc's validator makes the checks it calls
 // expensive only under `-Zvalidate-mir`, its dataflow checks are a pass of
 // their own under `-Zlint-mir`, and LLVM builds its expensive checks only

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <utility>
@@ -65,12 +66,6 @@ enum class TakenAs : std::uint8_t {
   kSuspendedOn,
   // An arm of a choice, which begins an evaluation of its own.
   kApart,
-  // What a borrow refers to. The reference may be carried past the step that
-  // forms it -- into a temporary a step declares, which a later step or the
-  // evaluation's value then reads -- so what it refers to has to last as long
-  // as the evaluation, as rustc makes a borrowed value a local of its
-  // statement and clang keeps it to the end of the full-expression.
-  kReferredTo,
 };
 
 // Every operand a target could run in the other order to another answer is
@@ -97,13 +92,6 @@ struct ForValuesKeptApart {
 // rewrite gives to keep the order its steps take.
 using TemporaryFor = std::variant<ForEvaluationOrder, ForValuesKeptApart>;
 
-// Where a value made here that a node is entered on is made: where the node
-// uses it, or materialized first in a temporary of the evaluation, as clang
-// materializes a prvalue a reference binds to, which a node held in a
-// temporary itself asks for so that a view it answers into the value lasts as
-// long as the node's own temporary does.
-enum class InPlaceOperand : std::uint8_t { kFormedWhereUsed, kMaterialized };
-
 // Where a temporary's value is kept: in the frame, or apart from it, in
 // storage of its own a box holds.
 enum class KeptBy : std::uint8_t { kTheFrame, kStorageOfItsOwn };
@@ -121,9 +109,6 @@ auto Taking(
       return TakenAs::kHandedOver;
     case mir::OperandMadeIn::kWhereTaken:
       break;
-  }
-  if (std::holds_alternative<mir::BorrowExpr>(node.data)) {
-    return TakenAs::kReferredTo;
   }
   if (std::holds_alternative<mir::ClosureExpr>(node.data)) {
     return TakenAs::kHandedOver;
@@ -184,19 +169,11 @@ auto IsCopyable(support::Movability movability) -> bool {
   throw InternalError("mir_transform: unknown movability");
 }
 
-// Whether `operand`, a node of `block` a borrow refers to, is part of a value
-// made here rather than of storage that is already there.
-auto PartOfAValueMadeHere(const mir::Block& block, mir::ExprId operand)
-    -> bool {
-  return !mir::WholeLiesInStorage(block, operand);
-}
-
 // Whether the operand `operand` of a node of `block`, taken as `taken`, is
-// taken whole into a temporary where it has to run before a later operand: a
-// value made here that a copy holds entire, which an operation entered on it
-// is entered on where the temporary holds it, and a value a borrow refers to
-// that the evaluation makes. Any other is formed where its node is, and what
-// of it has to run first is taken out of it instead.
+// taken whole into a temporary where it is held to run before a later operand:
+// a value made here that a copy holds entire, which an operation entered on it
+// is entered on where the temporary holds it. Any other is formed where its
+// node is, and what of it has to run first is taken out of it instead.
 auto CanBeTakenWhole(
     const mir::CompilationUnit& unit, const mir::Block& block,
     mir::ExprId operand, TakenAs taken) -> bool {
@@ -211,10 +188,6 @@ auto CanBeTakenWhole(
     // out of it, since the dereference reaches what it points to in place.
     case TakenAs::kAsItIs:
       return !mir::IsPlace(expr.data) && IsCopyable(type.ValueMovability());
-    // What a borrow refers to that the evaluation makes is made in a temporary
-    // the borrow then refers to, as rustc makes a borrowed value a local.
-    case TakenAs::kReferredTo:
-      return PartOfAValueMadeHere(block, operand);
     case TakenAs::kSuspendedOn:
     case TakenAs::kApart:
       return false;
@@ -558,10 +531,14 @@ class BodyTemporaries {
 
  private:
   // An evaluation being built: the block its steps and what they serve are
-  // built in, and the steps taken so far, in the order they run.
+  // built in, the steps taken so far, in the order they run, and the nodes
+  // whose value is held in a temporary of its own where it is built -- one a
+  // temporary of the evaluation depends on, or one a value taken ahead of a
+  // later operand is entered on.
   struct Evaluation {
     const BlockRebuild* in;
     std::vector<mir::StmtId> steps;
+    std::set<mir::ExprId> held_first;
   };
 
   // Whether the frame keeps apart the value `operand`, a node of `block`,
@@ -592,11 +569,6 @@ class BodyTemporaries {
       case TakenAs::kValue:
       case TakenAs::kInPlace:
         if (MakesAValueItHolds(block, operand)) {
-          return true;
-        }
-        break;
-      case TakenAs::kReferredTo:
-        if (PartOfAValueMadeHere(block, operand)) {
           return true;
         }
         break;
@@ -647,7 +619,8 @@ class BodyTemporaries {
   template <typename Build>
   auto InEvaluation(BlockRebuild& rebuild, Build build) -> mir::BlockId {
     BlockRebuild in = rebuild.Within(rebuild.From());
-    evaluations_.push_back(Evaluation{.in = &in, .steps = {}});
+    evaluations_.push_back(
+        Evaluation{.in = &in, .steps = {}, .held_first = {}});
     const std::optional<mir::StmtId> last = build(in);
     std::vector<mir::StmtId> stmts = std::move(evaluations_.back().steps);
     evaluations_.pop_back();
@@ -699,18 +672,36 @@ class BodyTemporaries {
             })};
   }
 
-  // The place of a temporary of `type` built from `value`, a node of the block
-  // `rebuild` builds, and declared by a step of the evaluation that block
-  // holds; the frame keeps it apart where it holds a value `kept` says the
-  // frame keeps apart.
+  // The place of a temporary holding what `build` makes of `held`, a node of
+  // the block `rebuild` builds from, declared by a step of the evaluation that
+  // block holds; the frame keeps it apart where it holds a value `kept` says
+  // the frame keeps apart. A step ends what its initializer makes, and the
+  // temporary is read after it, so every value made here that what it holds
+  // depends on -- the handle an object is reached through, the string a view
+  // is taken of -- is held first in a temporary of its own and lasts as long as
+  // the evaluation: what the source makes ends where its full-expression does,
+  // however the evaluation is cut into steps, as rustc's builder declares such
+  // a value with the temporary scope of the statement the source wrote
+  // (`as_temp`). One made only once a choice is made cannot run before it, and
+  // is left where it stands for the verification of the unit to refuse.
+  template <typename Build>
   auto Temporary(
-      BlockRebuild& rebuild, mir::TypeId type, mir::ExprId value,
+      BlockRebuild& rebuild, mir::ExprId held, Build build,
       KeptBy kept = KeptBy::kTheFrame) -> mir::ExprId {
     if (!IsEvaluating(rebuild)) {
       throw InternalError(
           "mir_transform: a temporary was made outside the evaluation it "
           "belongs to");
     }
+    const mir::Block& from = rebuild.From();
+    for (const mir::Retained& retained : mir::RetainedBy(*unit_, from, held)) {
+      const auto* made = std::get_if<mir::ValueMadeAt>(&retained.root);
+      if (made != nullptr && made->block == &from && !retained.chosen) {
+        evaluations_.back().held_first.insert(made->node);
+      }
+    }
+    const mir::TypeId type = from.exprs.Get(held).type;
+    const mir::ExprId value = build();
     const mir::LocalId id = locals_.Add(mir::LocalDecl{.type = type});
     if (auto* apart = std::get_if<ForValuesKeptApart>(&given_)) {
       switch (kept) {
@@ -738,32 +729,31 @@ class BodyTemporaries {
   // it is held: a value it makes that the rewrite holds in a temporary is made
   // in one, and what is carried is the temporary's place.
   auto Held(BlockRebuild& rebuild, mir::ExprId operand) -> mir::ExprId {
-    const mir::ExprId carried = rebuild.Expr(operand);
     if (!MakesAValueItHolds(rebuild.From(), operand)) {
-      return carried;
+      return rebuild.Expr(operand);
     }
     return Temporary(
-        rebuild, rebuild.From().exprs.Get(operand).type, carried,
+        rebuild, operand, [&] { return rebuild.Expr(operand); },
         KeptBy::kStorageOfItsOwn);
   }
 
-  // `operand`, a node of the block `rebuild` builds from that a borrow refers
-  // to, carried over where it lasts as long as the evaluation: a value made
-  // here is made in a temporary of the evaluation, and a place inside one is
-  // held as the value read from it, since nothing else refers into a value the
-  // evaluation makes.
-  auto Referred(BlockRebuild& rebuild, mir::ExprId operand) -> mir::ExprId {
-    const mir::ExprId carried = rebuild.Expr(operand);
-    if (!PartOfAValueMadeHere(rebuild.From(), operand)) {
-      return carried;
-    }
-    const mir::Expr& referent = rebuild.From().exprs.Get(operand);
-    return Temporary(
-        rebuild, referent.type,
-        mir::IsPlace(referent.data)
-            ? rebuild.Add(mir::MakeCopyExpr(carried, referent.type))
-            : carried,
+  // `operand`, a node of the block `rebuild` builds from whose value is held
+  // first -- one a temporary of the evaluation depends on, or one a value
+  // taken ahead of a later operand is entered on -- held in a temporary of its
+  // own, which its node, `taken` as it is, takes where it lies: what a part is
+  // taken on, what a borrow refers to, what a call is entered on, the owner a
+  // dereference opens. Only a pointer a dereference reads is read out of it.
+  auto HeldFirst(BlockRebuild& rebuild, mir::ExprId operand, TakenAs taken)
+      -> mir::ExprId {
+    const mir::ExprId kept = Temporary(
+        rebuild, operand, [&] { return rebuild.Expr(operand); },
         KeptAt(rebuild.From(), operand));
+    const mir::TypeId type = rebuild.From().exprs.Get(operand).type;
+    if (taken != TakenAs::kAsItIs ||
+        mir::DereferenceTakesStorage(unit_->types.Get(type))) {
+      return kept;
+    }
+    return rebuild.Add(mir::MakeCopyExpr(kept, type));
   }
 
   // `operand` carried over as a value read: one made in a temporary is read
@@ -806,22 +796,22 @@ class BodyTemporaries {
         if (before_a_step && TakenFirst(rebuild, operand)) {
           return rebuild.Add(
               mir::MakeCopyExpr(
-                  Temporary(rebuild, type, rebuild.Expr(operand)), type));
+                  Temporary(
+                      rebuild, operand, [&] { return rebuild.Expr(operand); }),
+                  type));
         }
         return Value(rebuild, operand);
       // What is bound where it lies is formed where it is used -- a place
       // keeps its own operands there, and the object a call is entered on may
       // be a reference to part of a value, which exists only where it is
       // taken -- so only a value made for it that the rewrite holds is held
-      // in a temporary here.
+      // in a temporary here; one a held value depends on is held by its node
+      // first.
       case TakenAs::kInPlace:
         return Held(rebuild, operand);
-      case TakenAs::kReferredTo:
-        return Referred(rebuild, operand);
       case TakenAs::kAsItIs:
-        return rebuild.Expr(operand);
       case TakenAs::kSuspendedOn:
-        return SuspendedOn(rebuild, operand);
+        return rebuild.Expr(operand);
       case TakenAs::kApart:
         return rebuild.Evaluation(operand);
     }
@@ -830,18 +820,37 @@ class BodyTemporaries {
 
   // What `read`, a node of the block `rebuild` builds from, makes, held in a
   // temporary the evaluation in progress declares and read out of it, as a
-  // copy where a copy holds the whole of it and moved out of it otherwise. A
-  // value made here that `read` is entered on is held first, in its turn among
-  // `read`'s operands, so a view `read` answers into it -- the C string of a
-  // string -- lasts as long as the evaluation's temporaries do, as a C++
-  // temporary lasts to the end of its full-expression.
+  // copy where a copy holds the whole of it and moved out of it otherwise. It
+  // is taken ahead of what a later operand does, so a value `read` is entered
+  // on is held first in its turn, even a read of a place: what `read` answers
+  // into it -- the C string of a string -- is then the value it had when taken,
+  // not storage a later operand writes.
   auto KeptInTemporary(BlockRebuild& rebuild, mir::ExprId read) -> mir::ExprId {
-    const mir::TypeId type = rebuild.From().exprs.Get(read).type;
-    std::optional<mir::Expr> made =
-        Node(rebuild, read, {}, InPlaceOperand::kMaterialized);
-    const mir::ExprId kept = Temporary(
-        rebuild, type,
-        made.has_value() ? rebuild.Add(*std::move(made)) : rebuild.Expr(read));
+    const mir::Block& from = rebuild.From();
+    if (IsEvaluating(rebuild)) {
+      for (const auto& [operand, taken] :
+           OperandsOf(*unit_, from.exprs.Get(read))) {
+        switch (taken) {
+          case TakenAs::kInPlace:
+            if (CanBeTakenWhole(*unit_, from, operand, taken)) {
+              evaluations_.back().held_first.insert(operand);
+            }
+            break;
+          case TakenAs::kValue:
+          case TakenAs::kHandedOver:
+          case TakenAs::kAsItIs:
+          case TakenAs::kSuspendedOn:
+          case TakenAs::kApart:
+            break;
+        }
+      }
+    }
+    const mir::TypeId type = from.exprs.Get(read).type;
+    const mir::ExprId kept = Temporary(rebuild, read, [&] {
+      std::optional<mir::Expr> made = Node(rebuild, read);
+      return made.has_value() ? rebuild.Add(*std::move(made))
+                              : rebuild.Expr(read);
+    });
     if (IsCopyable(unit_->types.Get(type).ValueMovability())) {
       return rebuild.Add(mir::MakeCopyExpr(kept, type));
     }
@@ -864,7 +873,6 @@ class BodyTemporaries {
   auto Hoisted(
       BlockRebuild& rebuild, mir::ExprId operand, TakenAs taken,
       const mir::OperandEffects& after) -> mir::ExprId {
-    const mir::Expr& node = rebuild.From().exprs.Get(operand);
     if (!CanBeTakenWhole(*unit_, rebuild.From(), operand, taken)) {
       std::optional<mir::Expr> formed = Node(rebuild, operand, after);
       return formed.has_value() ? rebuild.Add(*std::move(formed))
@@ -872,9 +880,8 @@ class BodyTemporaries {
     }
     switch (taken) {
       case TakenAs::kInPlace:
-        return Temporary(rebuild, node.type, rebuild.Expr(operand));
-      case TakenAs::kReferredTo:
-        return Referred(rebuild, operand);
+        return Temporary(
+            rebuild, operand, [&] { return rebuild.Expr(operand); });
       case TakenAs::kValue:
       case TakenAs::kHandedOver:
       case TakenAs::kAsItIs:
@@ -915,42 +922,6 @@ class BodyTemporaries {
         .type = expr.type};
   }
 
-  // `call`, the call a suspension waits on, carried over. A suspension stands
-  // at the top of its statement and none falls among a block expression's
-  // steps, so where an argument has to be taken before a later one runs, or
-  // what the call binds where it lies takes a step, the statement is put in an
-  // evaluation of its own and the call's operands are taken as any node's are;
-  // otherwise each argument is an evaluation of its own, which ends before the
-  // call is made. What a suspension waits on that is no call evaluates nothing
-  // to take a step for.
-  auto SuspendedOn(BlockRebuild& rebuild, mir::ExprId call) -> mir::ExprId {
-    const mir::Expr& expr = rebuild.From().exprs.Get(call);
-    if (!std::holds_alternative<mir::CallExpr>(expr.data)) {
-      return rebuild.Expr(call);
-    }
-    if (IsEvaluating(rebuild)) {
-      return rebuild.Add(*Node(rebuild, call));
-    }
-    return rebuild.Add(WithOperands(
-        rebuild, expr, [&](std::size_t, mir::ExprId operand, TakenAs taken) {
-          switch (taken) {
-            case TakenAs::kValue:
-            case TakenAs::kHandedOver:
-              return Evaluated(rebuild, operand, taken, [&](BlockRebuild& in) {
-                return Operand(in, taken, operand, false);
-              });
-            case TakenAs::kInPlace:
-            case TakenAs::kReferredTo:
-            case TakenAs::kAsItIs:
-            case TakenAs::kSuspendedOn:
-            case TakenAs::kApart:
-              return Operand(rebuild, taken, operand, false);
-          }
-          throw InternalError(
-              "mir_transform: an operand is taken in no known way");
-        }));
-  }
-
   // A node carried over with each operand taken as the rewrite takes it. A
   // conditional and a block expression are left to the rebuild, which begins
   // an evaluation at each arm and at the block's value: the arm a conditional
@@ -961,9 +932,7 @@ class BodyTemporaries {
   // tagged union checks the tag first.
   auto Node(
       BlockRebuild& rebuild, mir::ExprId id,
-      const mir::OperandEffects& after = {},
-      InPlaceOperand in_place = InPlaceOperand::kFormedWhereUsed)
-      -> std::optional<mir::Expr> {
+      const mir::OperandEffects& after = {}) -> std::optional<mir::Expr> {
     const mir::Expr& expr = rebuild.From().exprs.Get(id);
     if (std::holds_alternative<mir::BlockExpr>(expr.data) ||
         std::holds_alternative<mir::ConditionalExpr>(expr.data)) {
@@ -976,51 +945,29 @@ class BodyTemporaries {
     // One past the last operand taking a step: every operand before it is
     // taken before that step. An operand a target could run in the other
     // order to another answer is taken ahead, which is a step of its own, and
-    // so is a value made here that the node is entered on where it is held
-    // first.
+    // so is a value made here that is held first.
     std::size_t steps_until = 0;
     const std::vector<std::pair<mir::ExprId, TakenAs>> operands =
         OperandsOf(*unit_, expr);
     const std::vector<mir::OperandOrder> orders =
         OperandOrders(rebuild.From(), expr, operands, after, given_);
-    // Whether the operand at `at` is a value made here that the node is
-    // entered on, materialized in a temporary of its own in its turn.
-    const auto materialized = [&](std::size_t at) {
-      switch (in_place) {
-        case InPlaceOperand::kFormedWhereUsed:
-          return false;
-        case InPlaceOperand::kMaterialized:
-          break;
-      }
-      const auto& [operand, taken] = operands[at];
-      switch (taken) {
-        case TakenAs::kInPlace:
-          return CanBeTakenWhole(*unit_, rebuild.From(), operand, taken);
-        case TakenAs::kValue:
-        case TakenAs::kHandedOver:
-        case TakenAs::kAsItIs:
-        case TakenAs::kReferredTo:
-        case TakenAs::kSuspendedOn:
-        case TakenAs::kApart:
-          return false;
-      }
-      throw InternalError("mir_transform: an operand is taken in no known way");
+    const auto held_first = [&](std::size_t at) {
+      return IsEvaluating(rebuild) &&
+             evaluations_.back().held_first.contains(operands[at].first);
     };
     for (std::size_t at = 0; at < operands.size(); ++at) {
-      if (orders[at].needs_temporary || materialized(at) ||
+      if (orders[at].needs_temporary || held_first(at) ||
           TakesAStep(rebuild.From(), operands[at].second, operands[at].first)) {
         steps_until = at + 1;
       }
     }
     return WithOperands(
         rebuild, expr, [&](std::size_t at, mir::ExprId operand, TakenAs taken) {
+          if (held_first(at)) {
+            return HeldFirst(rebuild, operand, taken);
+          }
           if (orders[at].needs_temporary) {
             return Hoisted(rebuild, operand, taken, orders[at].after);
-          }
-          if (materialized(at)) {
-            return Temporary(
-                rebuild, rebuild.From().exprs.Get(operand).type,
-                rebuild.Expr(operand));
           }
           return Operand(rebuild, taken, operand, at + 1 < steps_until);
         });
@@ -1064,7 +1011,8 @@ class BodyTemporaries {
     }
     const mir::TypeId type = rebuild.From().exprs.Get(old).type;
     return rebuild.Add(
-        mir::MakeCopyExpr(Temporary(rebuild, type, rebuild.Expr(old)), type));
+        mir::MakeCopyExpr(
+            Temporary(rebuild, old, [&] { return rebuild.Expr(old); }), type));
   }
 
   // `old`, a node of the block `rebuild` builds from that a checked access
@@ -1083,7 +1031,7 @@ class BodyTemporaries {
       return rebuild.Expr(old);
     }
     if (!mir::IsPlace(node.data)) {
-      return Temporary(rebuild, node.type, rebuild.Expr(old));
+      return Temporary(rebuild, old, [&] { return rebuild.Expr(old); });
     }
     if (CheckedHere(from, node).has_value()) {
       return rebuild.Expr(old);
@@ -1225,53 +1173,26 @@ class BodyTemporaries {
         mir::MakeNewExpr(evaluated, mir::BoxOf(unit_->types, type)));
   }
 
-  // Whether the statement making the call `call` of `block`, which a
-  // suspension waits on, needs an evaluation of its own, because the call
-  // takes a step no evaluation of an argument's own can hold: it takes an
-  // operand into a temporary before a later one runs, or what it binds where
-  // it lies -- the object it is entered on, a reference it hands -- takes a
-  // step, as a check of a tagged union's tag does.
-  [[nodiscard]] auto NeedsAnEvaluationOfItsOwn(
-      const mir::Block& block, mir::ExprId call) -> bool {
-    const mir::Expr& node = block.exprs.Get(call);
-    if (NeedsATemporary(*unit_, block, node, given_)) {
-      return true;
-    }
-    return std::ranges::any_of(
-        OperandsOf(*unit_, node),
-        [&](const std::pair<mir::ExprId, TakenAs>& at) {
-          const auto& [operand, taken] = at;
-          switch (taken) {
-            case TakenAs::kValue:
-            case TakenAs::kHandedOver:
-            case TakenAs::kSuspendedOn:
-            case TakenAs::kApart:
-              return false;
-            case TakenAs::kInPlace:
-            case TakenAs::kReferredTo:
-            case TakenAs::kAsItIs:
-              return TakesAStep(block, taken, operand);
-          }
-          throw InternalError(
-              "mir_transform: an operand is taken in no known way");
-        });
-  }
-
-  // A statement a suspension stands at the top of, whose call takes a step no
-  // evaluation of an argument's own holds, in an evaluation of its own: the
-  // temporaries are declared by its steps and the statement runs after them.
-  // An execution's return, whose answer is read into its completion. Every
-  // other statement's expressions begin evaluations the rebuild asks for.
+  // A statement a suspension stands at the top of, whose call takes a step, in
+  // an evaluation of its own, since no suspension falls among a block
+  // expression's steps: the temporaries are declared by its steps, the
+  // statement runs after them, and
+  // they last until the call returns -- an argument may refer into what its
+  // evaluation makes, the lease keeping the object a property lies in -- as
+  // rustc keeps a statement's temporaries to its end. An execution's return,
+  // whose answer is read into its completion. Every other statement's
+  // expressions begin evaluations the rebuild asks for.
   auto Statement(BlockRebuild& rebuild, const mir::Stmt& stmt)
       -> std::optional<mir::StmtData> {
     if (const std::optional<mir::ExprId> call =
             CallWaitedOnAtTop(rebuild.From(), stmt);
-        call.has_value() && NeedsAnEvaluationOfItsOwn(rebuild.From(), *call)) {
+        call.has_value() && OperandsTakeAStep(rebuild.From(), *call)) {
       // A declaration names its local for the rest of its block, so a block
       // around it would end the name with it: its steps run just before it,
       // in its own block, and its temporaries last as long as that block.
       if (std::holds_alternative<mir::LocalDeclStmt>(stmt.data)) {
-        evaluations_.push_back(Evaluation{.in = &rebuild, .steps = {}});
+        evaluations_.push_back(
+            Evaluation{.in = &rebuild, .steps = {}, .held_first = {}});
         mir::StmtData declared = rebuild.WithOperandsCarried(stmt.data);
         for (const mir::StmtId step : evaluations_.back().steps) {
           rebuild.Precede(step);

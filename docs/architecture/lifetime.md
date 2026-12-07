@@ -56,10 +56,11 @@ times is one storage holding a fresh variable each time. The end is the block's 
 because a weak reference (LRM 8.30) makes an object's end observable, and a handle held to the end
 of the body would keep its object past the block. A value the lowering makes to carry out one
 evaluation is made in the frame of whoever made it and ends with the full-expression that made it,
-as a C++ temporary does; a value handed on to a variable, a callee or a closure is owned by where it
-went. An argument passed by value is the callee's own copy, which the body may write (LRM 13.5.1).
-When a frame's bytes for a value are in use is a separate statement from the value's end
-([`lir.md`](lir.md) invariant 9).
+as a C++ temporary does -- the source's full-expression, however a rewrite cuts it into the steps of
+a block expression ([`mir.md`](mir.md)); a value handed on to a variable, a callee or a closure is
+owned by where it went. An argument passed by value is the callee's own copy, which the body may
+write (LRM 13.5.1). When a frame's bytes for a value are in use is a separate statement from the
+value's end ([`lir.md`](lir.md) invariant 9).
 
 "Every exit" includes the one no statement of the body spells and no reader thinks of first: an
 execution that is parked and never resumed, because whoever drives it ended it instead. That is an

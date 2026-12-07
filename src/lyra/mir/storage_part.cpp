@@ -1,10 +1,14 @@
 #include "lyra/mir/storage_part.hpp"
 
 #include <algorithm>
+#include <functional>
 #include <optional>
+#include <utility>
 #include <variant>
+#include <vector>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/overloaded.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
@@ -310,6 +314,259 @@ auto ValueLiesInStorage(const Block& block, ExprId id) -> bool {
 
 auto WholeLiesInStorage(const Block& block, ExprId id) -> bool {
   return ValueLiesInStorage(block, CompleteObjectOf(block, id));
+}
+
+namespace {
+
+// A walk over one value, gathering each thing it depends on staying alive.
+class RetainedWalk {
+ public:
+  RetainedWalk(
+      const CompilationUnit& unit,
+      const std::function<std::optional<LocalDeclaration>(LocalId)>& declared)
+      : unit_(&unit), declared_(&declared) {
+  }
+
+  // What `id` of `in` depends on: the storage it names, where it is a place,
+  // and what its value refers into otherwise.
+  void Retains(const Block& in, ExprId id, bool chosen) {
+    if (IsPlace(in.exprs.Get(id).data)) {
+      LiesIn(in, id, chosen);
+    } else {
+      ValueOf(in, id, chosen);
+    }
+  }
+
+  auto Found() && -> std::vector<Retained> {
+    return std::move(found_);
+  }
+
+ private:
+  // What the storage the place `place` of `in` names lies in: a local, the
+  // whole a part is taken on, or what is reached through the pointer it
+  // opens. Every other name is of storage that is no value's to end.
+  void LiesIn(const Block& in, ExprId place, bool chosen) {
+    const ExprData& data = in.exprs.Get(place).data;
+    if (const std::optional<LocalId> local = ReferencedLocal(data)) {
+      found_.push_back(
+          Retained{.root = StorageOfLocal{.local = *local}, .chosen = chosen});
+      return;
+    }
+    if (const auto* field = std::get_if<FieldAccessExpr>(&data)) {
+      Within(in, field->receiver, chosen);
+    } else if (const auto* slice = std::get_if<SliceExpr>(&data)) {
+      Within(in, slice->receiver, chosen);
+    } else if (const auto* element = std::get_if<IndexExpr>(&data)) {
+      Within(in, element->receiver, chosen);
+    } else if (const auto* deref = std::get_if<DerefExpr>(&data)) {
+      Reached(in, deref->pointer, chosen);
+    }
+  }
+
+  // What `whole`, a node of `in` something lies in, is: storage where it is a
+  // place, and a value made here otherwise.
+  void Within(const Block& in, ExprId whole, bool chosen) {
+    if (IsPlace(in.exprs.Get(whole).data)) {
+      LiesIn(in, whole, chosen);
+    } else {
+      Made(in, whole, chosen);
+    }
+  }
+
+  // What is reached through `through`, a node of `in` that a dereference
+  // opens or a call is entered on: what a value referring without owning
+  // refers into, and what keeps what any other value holds -- an owning
+  // pointer what it points to, a managed reference its object while it is
+  // referenced, a value its own contents. An unmanaged reference names an
+  // object whose lifetime is its own, and a value naming storage kept
+  // elsewhere names what the run keeps, so nothing is reached through either.
+  void Reached(const Block& in, ExprId through, bool chosen) {
+    const Type& type = unit_->types.Get(in.exprs.Get(through).type);
+    if (type.RefersWithoutOwning()) {
+      Referent(in, through, chosen);
+    } else if (!type.Is<UnmanagedRefType>() && !type.NamesStorageElsewhere()) {
+      Keeper(in, through, chosen);
+    }
+  }
+
+  // What the value of `reference`, a node of `in` of a type referring without
+  // owning, refers into.
+  void Referent(const Block& in, ExprId reference, bool chosen) {
+    if (IsPlace(in.exprs.Get(reference).data)) {
+      ReadOut(in, reference, chosen);
+    } else {
+      ValueOf(in, reference, chosen);
+    }
+  }
+
+  // What keeps what `owner`, a node of `in`, holds: the storage it is read out
+  // of, through any cast it is made by, since a read takes the value as it
+  // lies there -- followed into what initialized a local whose declaration is
+  // answered -- and otherwise the value made here it is.
+  void Keeper(const Block& in, ExprId owner, bool chosen) {
+    ExprId under = owner;
+    while (const auto* cast =
+               std::get_if<CastExpr>(&in.exprs.Get(under).data)) {
+      under = cast->operand;
+    }
+    const ExprData& data = in.exprs.Get(under).data;
+    if (IsPlace(data)) {
+      LiesIn(in, under, chosen);
+      return;
+    }
+    const auto* read = std::get_if<CopyExpr>(&data);
+    if (read == nullptr) {
+      Made(in, owner, chosen);
+      return;
+    }
+    if (const std::optional<LocalId> local =
+            ReferencedLocal(in.exprs.Get(read->place).data)) {
+      if (const std::optional<LocalDeclaration> declaration =
+              (*declared_)(*local)) {
+        Keeper(*declaration->block, declaration->init, chosen);
+        return;
+      }
+    }
+    LiesIn(in, read->place, chosen);
+  }
+
+  // What a reference read out of the place `place` of `in` refers to: what
+  // initialized the local it is read out of, where that is followed.
+  void ReadOut(const Block& in, ExprId place, bool chosen) {
+    const std::optional<LocalId> local =
+        ReferencedLocal(in.exprs.Get(place).data);
+    if (!local.has_value()) {
+      return;
+    }
+    if (const std::optional<LocalDeclaration> declaration =
+            (*declared_)(*local)) {
+      Retains(*declaration->block, declaration->init, chosen);
+    }
+  }
+
+  // A value made by the node `node` of `in`. One that lies in storage already
+  // -- a read of a place taking the value as it lies, a constant, what an
+  // execution completed with -- is that storage's.
+  void Made(const Block& in, ExprId node, bool chosen) {
+    if (!ValueLiesInStorage(in, node)) {
+      found_.push_back(
+          Retained{
+              .root = ValueMadeAt{.block = &in, .node = node},
+              .chosen = chosen});
+      return;
+    }
+    if (const auto* read = std::get_if<CopyExpr>(&in.exprs.Get(node).data)) {
+      LiesIn(in, read->place, chosen);
+    }
+  }
+
+  // What the answer of `call`, a node of `in` answering a value that refers,
+  // refers into. One entered on nothing refers into what its arguments do,
+  // one answered into what it is entered on lies there, and any other refers
+  // into what is reached through what it is entered on, as Rust's elision
+  // ties a method's answer to `&self`.
+  void Answered(const Block& in, const CallExpr& call, bool chosen) {
+    const std::optional<ExprId> receiver = CalleeReceiver(call.callee);
+    if (!receiver.has_value()) {
+      for (const ExprId argument : call.arguments) {
+        Retains(in, argument, chosen);
+      }
+    } else if (AnswersReferenceIntoReceiver(call)) {
+      Within(in, *receiver, chosen);
+    } else {
+      Reached(in, *receiver, chosen);
+    }
+  }
+
+  // What the value `id` of `in` refers into. A value owning what it holds
+  // refers into nothing, so a read and a call stop there.
+  void ValueOf(const Block& in, ExprId id, bool chosen) {
+    const Expr& expr = in.exprs.Get(id);
+    const bool refers = unit_->types.Get(expr.type).RefersWithoutOwning();
+    const auto each = [&](const auto& operands, const auto& of) {
+      for (const auto& operand : operands) {
+        Retains(in, of(operand), chosen);
+      }
+    };
+    const auto itself = [](ExprId operand) { return operand; };
+    std::visit(
+        Overloaded{
+            [&](const BorrowExpr& borrow) {
+              Within(in, borrow.operand, chosen);
+            },
+            [&](const AddressOfExpr& address) {
+              LiesIn(in, address.operand, chosen);
+            },
+            [&](const CopyExpr& read) {
+              if (refers) {
+                ReadOut(in, read.place, chosen);
+              }
+            },
+            [&](const MoveExpr& move) {
+              if (refers) {
+                ReadOut(in, move.operand, chosen);
+              }
+            },
+            [&](const CallExpr& call) {
+              if (refers) {
+                Answered(in, call, chosen);
+              }
+            },
+            [&](const CastExpr& cast) { Retains(in, cast.operand, chosen); },
+            [&](const CompositeExpr& composite) {
+              each(composite.parts, itself);
+            },
+            [&](const TaggedUnionExpr& u) { Retains(in, u.value, chosen); },
+            [&](const ClosureExpr& closure) {
+              each(closure.field_inits, [](const FieldInit& init) {
+                return init.value;
+              });
+            },
+            [&](const ConditionalExpr& choice) {
+              Retains(in, choice.then_value, true);
+              Retains(in, choice.else_value, true);
+            },
+            [&](const BlockExpr& steps) {
+              Retains(in.child_scopes.Get(steps.scope), steps.value, true);
+            },
+            // What else a value can be refers into nothing: a literal, an
+            // operator's or a new-expression's result, a suspension's
+            // completion, a discriminant; a place is reached as storage.
+            [](const StringLiteral&) {},
+            [](const NullLiteral&) {},
+            [](const MachineBoolLiteral&) {},
+            [](const MachineIntLiteral&) {},
+            [](const FloatingLiteral&) {},
+            [](const ReferenceExpr&) {},
+            [](const UnaryExpr&) {},
+            [](const BinaryExpr&) {},
+            [](const AssignExpr&) {},
+            [](const NewExpr&) {},
+            [](const DerefExpr&) {},
+            [](const DiscriminantExpr&) {},
+            [](const FieldAccessExpr&) {},
+            [](const SliceExpr&) {},
+            [](const IndexExpr&) {},
+            [](const AwaitExpr&) {},
+            [](const WaitExpr&) {},
+        },
+        expr.data);
+  }
+
+  const CompilationUnit* unit_;
+  const std::function<std::optional<LocalDeclaration>(LocalId)>* declared_;
+  std::vector<Retained> found_;
+};
+
+}  // namespace
+
+auto RetainedBy(
+    const CompilationUnit& unit, const Block& in, ExprId value,
+    const std::function<std::optional<LocalDeclaration>(LocalId)>& declared)
+    -> std::vector<Retained> {
+  RetainedWalk walk(unit, declared);
+  walk.Retains(in, value, false);
+  return std::move(walk).Found();
 }
 
 }  // namespace lyra::mir

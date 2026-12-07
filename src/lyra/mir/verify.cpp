@@ -591,15 +591,6 @@ void VerifyMemberReceivers(
   }
 }
 
-// Whether `type` refers to storage without keeping it alive.
-auto RefersWithoutOwning(const TypePool& types, TypeId type) -> bool {
-  const Type& t = types.Get(type);
-  if (const auto* pointer = t.As<PointerType>()) {
-    return pointer->ownership == PointerOwnership::kBorrowed;
-  }
-  return t.Is<ReferenceType>() || t.Borrows();
-}
-
 // A reference is bound once, as it is created, and never re-seated; a
 // reference held as a member is bound after its object is built, and again,
 // only by the operations that bind one. So no store names a reference of
@@ -631,7 +622,7 @@ void VerifyReferenceBindings(
         refuse(id, "stores into a reference, which only a binding names");
       }
       if (ReferencedLocal(block.exprs.Get(assign->target).data).has_value() &&
-          RefersWithoutOwning(unit.types, target) &&
+          unit.types.Get(target).RefersWithoutOwning() &&
           std::ranges::find(advances, id) == advances.end()) {
         refuse(
             id,
@@ -656,13 +647,7 @@ void VerifyReferenceBindings(
   }
 }
 
-// Where `local` is declared within `scope` or a block inside it: the block
-// declaring it and what initializes it.
-struct LocalDeclaration {
-  const Block* block;
-  ExprId init;
-};
-
+// Where `local` is declared within `scope` or a block inside it.
 auto DeclarationWithin(const Block& scope, LocalId local)
     -> std::optional<LocalDeclaration> {
   for (const Stmt& stmt : scope.stmts) {
@@ -679,155 +664,32 @@ auto DeclarationWithin(const Block& scope, LocalId local)
   return std::nullopt;
 }
 
-auto RefersToStorageEndingWith(
-    const CompilationUnit& unit, const Block& scope, const Block& in,
-    ExprId value) -> bool;
-
-// Whether the storage the place `place` of `in` names ends with the block
-// `scope`, `in` being `scope` or a block inside it: a local declared there, a
-// part of one, or a part of a value made there and held for the place's sake.
-// A dereference of an owner held in a place reaches storage that ends with the
-// owner, and one of a pointer value reaches what that pointer refers to; a
-// class handle keeps its object by itself, so what it reaches is not followed.
-auto PlaceEndsWith(
-    const CompilationUnit& unit, const Block& scope, const Block& in,
-    ExprId place) -> bool {
-  const ExprData& data = in.exprs.Get(place).data;
-  if (const std::optional<LocalId> local = ReferencedLocal(data)) {
-    return DeclarationWithin(scope, *local).has_value();
-  }
-  if (const auto* field = std::get_if<FieldAccessExpr>(&data)) {
-    return !IsPlace(in.exprs.Get(field->receiver).data) ||
-           PlaceEndsWith(unit, scope, in, field->receiver);
-  }
-  if (const auto* slice = std::get_if<SliceExpr>(&data)) {
-    return !IsPlace(in.exprs.Get(slice->receiver).data) ||
-           PlaceEndsWith(unit, scope, in, slice->receiver);
-  }
-  if (const auto* element = std::get_if<IndexExpr>(&data)) {
-    return PlaceEndsWith(unit, scope, in, element->receiver);
-  }
-  if (const auto* deref = std::get_if<DerefExpr>(&data)) {
-    return IsPlace(in.exprs.Get(deref->pointer).data)
-               ? PlaceEndsWith(unit, scope, in, deref->pointer)
-               : RefersToStorageEndingWith(unit, scope, in, deref->pointer);
-  }
-  return false;
-}
-
-// Whether the value `value` of `in` refers to storage that ends with `scope`,
-// through a reference or a borrowed pointer it is or carries. A call
-// answering one is taken to refer into what it is entered on, or into its
-// operands where it is entered on nothing.
-auto RefersToStorageEndingWith(
-    const CompilationUnit& unit, const Block& scope, const Block& in,
-    ExprId value) -> bool {
-  const auto refers = [&](ExprId operand) {
-    return IsPlace(in.exprs.Get(operand).data)
-               ? PlaceEndsWith(unit, scope, in, operand)
-               : RefersToStorageEndingWith(unit, scope, in, operand);
-  };
-  const auto any_refers = [&](const auto& operands, const auto& of) {
-    return std::ranges::any_of(
-        operands, [&](const auto& operand) { return refers(of(operand)); });
-  };
-  const auto itself = [](ExprId operand) { return operand; };
-  const Expr& expr = in.exprs.Get(value);
-  // A reference a local holds, read or moved out of it, is what its
-  // declaration bound it to.
-  const auto held_reference = [&](ExprId place) {
-    if (!RefersWithoutOwning(unit.types, expr.type)) {
-      return false;
-    }
-    const std::optional<LocalId> local =
-        ReferencedLocal(in.exprs.Get(place).data);
-    if (!local.has_value()) {
-      return false;
-    }
-    const std::optional<LocalDeclaration> declared =
-        DeclarationWithin(scope, *local);
-    return declared.has_value() &&
-           RefersToStorageEndingWith(
-               unit, scope, *declared->block, declared->init);
-  };
-  return std::visit(
-      Overloaded{
-          [&](const BorrowExpr& borrow) {
-            return !IsPlace(in.exprs.Get(borrow.operand).data) ||
-                   PlaceEndsWith(unit, scope, in, borrow.operand);
-          },
-          [&](const AddressOfExpr& address) {
-            return PlaceEndsWith(unit, scope, in, address.operand);
-          },
-          [&](const CopyExpr& read) { return held_reference(read.place); },
-          [&](const MoveExpr& move) { return held_reference(move.operand); },
-          // A reference into what the call is entered on, where that is a
-          // value the block makes, ends with it.
-          [&](const CallExpr& call) {
-            if (!RefersWithoutOwning(unit.types, expr.type)) {
-              return false;
-            }
-            if (const std::optional<ExprId> receiver =
-                    CalleeReceiver(call.callee)) {
-              return (AnswersReferenceIntoReceiver(call) &&
-                      !IsPlace(in.exprs.Get(*receiver).data)) ||
-                     refers(*receiver);
-            }
-            return any_refers(call.arguments, itself);
-          },
-          [&](const CastExpr& cast) { return refers(cast.operand); },
-          [&](const CompositeExpr& composite) {
-            return any_refers(composite.parts, itself);
-          },
-          [&](const TaggedUnionExpr& u) { return refers(u.value); },
-          [&](const ClosureExpr& closure) {
-            return any_refers(closure.field_inits, [](const FieldInit& init) {
-              return init.value;
-            });
-          },
-          [&](const ConditionalExpr& choice) {
-            return refers(choice.then_value) || refers(choice.else_value);
-          },
-          [&](const BlockExpr& steps) {
-            const Block& inner = in.child_scopes.Get(steps.scope);
-            return RefersToStorageEndingWith(unit, scope, inner, steps.value);
-          },
-          // What else a value can be refers to nothing a block makes: a
-          // constant, a name of storage, an operator's or a new-expression's
-          // result, a suspension's completion.
-          [](const StringLiteral&) { return false; },
-          [](const NullLiteral&) { return false; },
-          [](const MachineBoolLiteral&) { return false; },
-          [](const MachineIntLiteral&) { return false; },
-          [](const FloatingLiteral&) { return false; },
-          [](const ReferenceExpr&) { return false; },
-          [](const UnaryExpr&) { return false; },
-          [](const BinaryExpr&) { return false; },
-          [](const AssignExpr&) { return false; },
-          [](const NewExpr&) { return false; },
-          [](const DerefExpr&) { return false; },
-          [](const DiscriminantExpr&) { return false; },
-          [](const FieldAccessExpr&) { return false; },
-          [](const SliceExpr&) { return false; },
-          [](const IndexExpr&) { return false; },
-          [](const AwaitExpr&) { return false; },
-          [](const WaitExpr&) { return false; },
-      },
-      expr.data);
-}
-
 // A block expression's scope ends when it yields, after what it yields is
-// taken out, so what it yields refers to nothing that ends there: no local it
-// declares and no value made among its nodes. The check follows the forms a
-// reference is built from and refuses those it sees reaching into the block;
-// it proves no lifetime, since MIR's references carry none.
+// taken out, so what it yields depends on nothing that ends there: no local it
+// declares and no value made among its nodes. The check follows what the value
+// retains and refuses what it sees reaching into the block; it proves no
+// lifetime, since MIR's references carry none.
 void VerifyYieldsOutliveTheirBlocks(
     const CompilationUnit& unit, const Block& block, const auto& describe) {
   for (const ExprId id : block.exprs.Ids()) {
     const auto* steps = std::get_if<BlockExpr>(&block.exprs.Get(id).data);
     if (steps == nullptr) continue;
     const Block& scope = block.child_scopes.Get(steps->scope);
-    if (RefersToStorageEndingWith(unit, scope, scope, steps->value)) {
+    const auto declared_in_scope = [&](LocalId local) {
+      return DeclarationWithin(scope, local);
+    };
+    const auto ends_with_scope = [&](const Retained& retained) {
+      return std::visit(
+          Overloaded{
+              [&](const StorageOfLocal& storage) {
+                return DeclarationWithin(scope, storage.local).has_value();
+              },
+              [](const ValueMadeAt&) { return true; }},
+          retained.root);
+    };
+    if (std::ranges::any_of(
+            RetainedBy(unit, scope, steps->value, declared_in_scope),
+            ends_with_scope)) {
       throw InternalError(
           std::format(
               "mir verify: {} yields, from the block expression at expression "
@@ -840,6 +702,42 @@ void VerifyYieldsOutliveTheirBlocks(
   }
   for (const BlockId id : block.child_scopes.Ids()) {
     VerifyYieldsOutliveTheirBlocks(unit, block.child_scopes.Get(id), describe);
+  }
+}
+
+// A declaration's initializer is a full-expression, so what it makes ends when
+// the declaration is done, while the local lives on to the end of its block: a
+// local depends on nothing its initializer makes. A rewrite cutting one
+// evaluation into steps keeps what a later step reaches in a step's local,
+// never inside another's initializer, as rustc refuses a borrow of a temporary
+// a later statement uses (E0716) and clang warns of a local bound into a
+// temporary that ends with its full-expression. The check follows what the
+// initializer retains, as the check of what a block expression yields does,
+// and proves no lifetime.
+void VerifyDeclarationsReferToNothingTheyMake(
+    const CompilationUnit& unit, const Block& block, const auto& describe) {
+  const auto made_here = [](const Retained& retained) {
+    return std::holds_alternative<ValueMadeAt>(retained.root);
+  };
+  for (const Stmt& stmt : block.stmts) {
+    const auto* declared = std::get_if<LocalDeclStmt>(&stmt.data);
+    if (declared == nullptr ||
+        std::ranges::none_of(
+            RetainedBy(unit, block, declared->init), made_here)) {
+      continue;
+    }
+    throw InternalError(
+        std::format(
+            "mir verify: {} declares local {} as {} of type {} referring to "
+            "storage that ends with that declaration -- please report this "
+            "as a bug",
+            describe(), declared->target.value,
+            Describe(block.exprs.Get(declared->init).data),
+            DumpType(unit, block.exprs.Get(declared->init).type)));
+  }
+  for (const BlockId id : block.child_scopes.Ids()) {
+    VerifyDeclarationsReferToNothingTheyMake(
+        unit, block.child_scopes.Get(id), describe);
   }
 }
 
@@ -3726,7 +3624,8 @@ void VerifyCallerLocationsStated(
 // each is a property a rewrite or the lowering established for the body, which
 // a check has to work out again over all of it -- the order a target runs
 // operands in, a computation reached once, a move as a local's last use, the
-// bytes a frame keeps together, what a block expression yields outliving it.
+// bytes a frame keeps together, what a block expression yields outliving it,
+// what a declared local refers to outliving the declaration.
 void VerifyAcrossTheBody(
     const CompilationUnit& unit, Phase phase, const CallableCode& code,
     const auto& describe) {
@@ -3746,6 +3645,7 @@ void VerifyAcrossTheBody(
   }
   VerifyNoRunEvaluatesTwice(unit, *code.body, {}, describe);
   VerifyYieldsOutliveTheirBlocks(unit, *code.body, describe);
+  VerifyDeclarationsReferToNothingTheyMake(unit, *code.body, describe);
   VerifyMovesRunOnce(
       unit.types, *code.body,
       std::set<LocalId>(code.params.begin(), code.params.end()), describe);
@@ -4180,7 +4080,7 @@ class HandedClosures {
     const Site& site = SiteOf(id);
     for (const FieldInit& init : site.closure->field_inits) {
       const TypeId type = closure.fields.Get(init.target).type;
-      if (!RefersWithoutOwning(unit_->types, type)) {
+      if (!unit_->types.Get(type).RefersWithoutOwning()) {
         continue;
       }
       std::visit(
@@ -4447,7 +4347,7 @@ class HandedClosures {
   auto ReachOfLocal(const CallableCode& code, LocalId local) -> Reached {
     const auto init = inits_.find(std::pair{&code, local});
     if (init != inits_.end() &&
-        RefersWithoutOwning(unit_->types, code.locals.Get(local).type)) {
+        unit_->types.Get(code.locals.Get(local).type).RefersWithoutOwning()) {
       return ReachOf(code, *init->second.first, init->second.second);
     }
     return LivesWithTheFrame{.local = local};
@@ -4458,7 +4358,8 @@ class HandedClosures {
   // value of its own lives only as long as that closure.
   auto ReachOfCapture(ClosureId owner, FieldId slot) -> Reached {
     const ClosureDecl& closure = unit_->GetClosure(owner);
-    if (!RefersWithoutOwning(unit_->types, closure.fields.Get(slot).type)) {
+    if (!unit_->types.Get(closure.fields.Get(slot).type)
+             .RefersWithoutOwning()) {
       return LivesWithTheFrame{};
     }
     const Site& site = SiteOf(owner);
