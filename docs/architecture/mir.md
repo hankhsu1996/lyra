@@ -133,24 +133,25 @@ what the construct means.
   builds) and the constructor a construction of one reaches, the type of the values it holds where
   it is storage holding them, which operations it defines and whether each reads or writes the
   storage it is or reaches or rebinds it, what a dereference of it reaches -- the storage it stands
-  for, the place a write lands, the object a write is into, or nothing -- whether it borrows what it
-  reaches, and which driver a net of it is given -- it reads off that declaration, which states it
-  once for every layer, and MIR holds no per-type answer of its own. The verification holds a
-  writing operation to what rustc's borrow check holds a mutable use to: made on a reference, that
-  reference may write (a `const ref` formal may not, LRM 13.5.2); made on storage itself, the place
-  it lies in may be written; a part a reference lends may be written no more than the lender may;
-  and rebinding a reference held as a member writes the object its handle owns, neither what it
-  refers to nor where the handle lies, so one that may not write through is rebound too. An argument
-  is read by the role its parameter plays, never by its position, and the verification refuses a
-  type named with arguments its declaration does not take. A structure of the library whose members
-  MIR reaches -- a dynamic array's core, a queue's core and the recycler its elements' storage comes
-  from, an associative array's core, a structure a unit states constants of -- stays the library's.
-  MIR names each member by its position, as it names a record's, and reads the member's type and
-  place off that declaration, which lays it out, as rustc projects a field of an `Adt` another crate
-  defines. A rule the language gives containers -- iterating by key or by position, leasing an
-  element a call binds, what a queue's bound admits -- is MIR's to state, and it reads the element
-  type, the index type and the bound as the arguments the declaration names them; a rule naming one
-  container asks whether a type is declared by that declaration.
+  for, the place a write lands, the object a write is into, or nothing -- whether it is a reference
+  to storage somebody else keeps, whether a value of it refers into what it is built from, and which
+  driver a net of it is given -- it reads off that declaration, which states it once for every
+  layer, and MIR holds no per-type answer of its own. The verification holds a writing operation to
+  what rustc's borrow check holds a mutable use to: made on a reference, that reference may write (a
+  `const ref` formal may not, LRM 13.5.2); made on storage itself, the place it lies in may be
+  written; a part a reference lends may be written no more than the lender may; and rebinding a
+  reference held as a member writes the object its handle owns, neither what it refers to nor where
+  the handle lies, so one that may not write through is rebound too. An argument is read by the role
+  its parameter plays, never by its position, and the verification refuses a type named with
+  arguments its declaration does not take. A structure of the library whose members MIR reaches -- a
+  dynamic array's core, a queue's core and the recycler its elements' storage comes from, an
+  associative array's core, a structure a unit states constants of -- stays the library's. MIR names
+  each member by its position, as it names a record's, and reads the member's type and place off
+  that declaration, which lays it out, as rustc projects a field of an `Adt` another crate defines.
+  A rule the language gives containers -- iterating by key or by position, leasing an element a call
+  binds, what a queue's bound admits -- is MIR's to state, and it reads the element type, the index
+  type and the bound as the arguments the declaration names them; a rule naming one container asks
+  whether a type is declared by that declaration.
 
 ### Records, packed aggregates and enumerations
 
@@ -463,10 +464,12 @@ what the construct means.
     evaluation of several steps stands where only an expression may. It is sequencing alone: it is
     not a callable boundary, so its steps belong to the enclosing body and capture nothing; it has
     no control-flow effect, so control never leaves from among its steps; and it always yields a
-    value, since a sequence that settles none is a statement. Its scope ends when it yields, once
-    the value is taken out, so what its steps declare and what its value makes end there and what it
-    yields refers to none of it. Any statement form gains a value by standing inside one, so no
-    control construct needs a value form of its own.
+    value, since a sequence that settles none is a statement. Each of its statements is a
+    full-expression of its own, ending what it makes, so what a later statement uses is a local one
+    of them declares. Its scope ends when it yields, once the value is taken out, so what its steps
+    declare and what its value makes end there and what it yields refers to none of it. Any
+    statement form gains a value by standing inside one, so no control construct needs a value form
+    of its own.
   - The **new-expression** allocates storage a pointer or a class handle owns and evaluates its
     initializer into that storage rather than handing it over as an argument -- for an object, its
     construction, which first creates the object whole and then enters its constructor on it, so the
@@ -545,14 +548,25 @@ what the construct means.
   then only deallocates. A borrow lends without owning, and a value it holds lives for the
   evaluation that made it. A local is owned by the block declaring it and ends on every way out of
   that block. What the lowering makes to carry one evaluation out -- a full-expression, a condition
-  each time it is tested, an operand before a suspension -- is a step of that evaluation, and ends
-  when the evaluation completes, as a C++ full-expression's temporaries do; what is wanted
-  afterwards is owned by where it went, a variable, a callee, or a deferred effect's closure. A
-  closure the runtime keeps past the frame that made it -- a deferred effect, a started body --
-  refers, without owning, only to storage that lives for the whole run, and the unit's verification
-  refuses any other where a build asks for every check. Every copy, transfer and end follows from
-  these by one rule, which the lowering to LIR and the C++ target both apply
-  ([lifetime.md](lifetime.md) owns when each ends).
+  each time it is tested, an operand before a suspension -- ends when the evaluation completes, as a
+  C++ full-expression's temporaries do, however a rewrite cuts the evaluation into the steps of a
+  block expression: beside what a later step uses, every value made that a step's local depends on
+  -- the handle an object is reached through, the string a view is taken of, the value a format
+  argument formats -- is declared by a step too, as rustc's builder declares each temporary with the
+  scope of the statement the source wrote. What a value depends on is found by following it through
+  every node that makes it, calls included, as clang follows an initializer to the temporaries it
+  must keep alive; one question about each type decides where the following goes on: whether a value
+  of it refers into what it is built from and may not outlive that, as a Rust type with a lifetime
+  parameter does, a fact of the type apart from whether ending one does anything. The rewrite and
+  the unit's verification read that one following, so a local refers into nothing its own
+  initializer makes, and the verification refuses one that does where a build asks for every check
+  -- among them one that depends on a value made only once a choice is made, which no step can make
+  before the choice. What is wanted afterwards is owned by where it went, a variable, a callee, or a
+  deferred effect's closure. A closure the runtime keeps past the frame that made it -- a deferred
+  effect, a started body -- refers, without owning, only to storage that lives for the whole run,
+  and the unit's verification refuses any other where a build asks for every check. Every copy,
+  transfer and end follows from these by one rule, which the lowering to LIR and the C++ target both
+  apply ([lifetime.md](lifetime.md) owns when each ends).
 
 ### Linkage and constants
 

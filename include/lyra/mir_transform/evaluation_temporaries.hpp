@@ -16,9 +16,11 @@ namespace lyra::mir_transform {
 // local of the body declared by a step of the evaluation it belongs to and
 // named where it is read, and each keeping the order the evaluation's nodes
 // evaluate their operands in: an operand that computes something and is
-// evaluated before one taking a step is taken into a temporary first, and a
-// value a borrow refers to that the evaluation makes is made in one, since a
-// step ends what it makes and the reference may be read after.
+// evaluated before one taking a step is taken into a temporary first. A step
+// ends what it makes while what it holds is read after, so every value the
+// evaluation makes that a held value depends on -- a value a borrow refers
+// to, the handle an object is reached through -- is made in a temporary of its
+// own too.
 
 // Makes the evaluation order explicit, whatever size any value is, so no node
 // keeps two operands a target could run in the other order to another answer

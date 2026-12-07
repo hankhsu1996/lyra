@@ -226,6 +226,32 @@ auto Type::Borrows() const -> bool {
   return library != nullptr && support::DeclarationOf(library->decl).borrows;
 }
 
+auto Type::RefersWithoutOwning() const -> bool {
+  if (Is<PointerType>()) {
+    return !OwnsPointee();
+  }
+  if (const auto* library = As<LibraryType>()) {
+    return support::DeclarationOf(library->decl).refers ==
+           support::Refers::kIntoWhatItIsBuiltFrom;
+  }
+  return Is<ReferenceType>() || Is<MachineCStringType>() ||
+         Is<MachineSpanType>();
+}
+
+auto Type::NamesStorageElsewhere() const -> bool {
+  const auto* library = As<LibraryType>();
+  if (library == nullptr) {
+    return false;
+  }
+  return std::visit(
+      Overloaded{
+          [](const support::DomainObject&) { return false; },
+          [](const support::LaidOutByType&) { return false; },
+          [](const support::OwnObject&) { return false; },
+          [](const support::StorageElsewhere&) { return true; }},
+      support::DeclarationOf(library->decl).holding);
+}
+
 auto Type::DereferenceReaches() const
     -> std::optional<support::DereferenceReaches> {
   const auto* library = As<LibraryType>();

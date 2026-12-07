@@ -428,10 +428,22 @@ class Type {
   // written any other way.
   [[nodiscard]] auto Driving() const -> std::optional<support::NetDriving>;
 
-  // Whether a value of this type refers to storage it does not own, as the
-  // declaration of a reference the library declares states, so that it may not
-  // outlive that storage.
+  // Whether a value of this type is a reference the library declares to
+  // storage somebody else keeps (LRM 13.5.2), reached through operations of
+  // its own.
   [[nodiscard]] auto Borrows() const -> bool;
+
+  // Whether a value of this type refers to something without keeping it
+  // alive, so that it may not outlive it: a reference, a borrowed pointer, a
+  // machine string or span, or a value of a type the library declares as
+  // referring into what it is built from.
+  [[nodiscard]] auto RefersWithoutOwning() const -> bool;
+
+  // Whether a value of this type names storage kept elsewhere -- the run's own
+  // state, a table it keeps, an object of a class of the runtime's -- as the
+  // declaration of a type the library declares states, so that it owns none
+  // of what it names and ending it ends none of it.
+  [[nodiscard]] auto NamesStorageElsewhere() const -> bool;
 
   // What a dereference through a value of this type reaches, as its
   // declaration states, and nothing for a type no declaration states one of.

@@ -1,8 +1,10 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <variant>
+#include <vector>
 
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -120,6 +122,50 @@ auto WholeValueAt(const TypePool& types, const Block& block, ExprId place)
 // storage the unit keeps it in, as a C++ `static const` object or a constant
 // rustc promotes to static memory does, so a borrow of it refers to it there.
 auto NamesAConstant(const ExprData& data) -> bool;
+
+// Where a local is declared: the block declaring it and what initializes it.
+struct LocalDeclaration {
+  const Block* block = nullptr;
+  ExprId init{};
+};
+
+// What a value depends on staying alive: storage a local holds, or a value a
+// node makes.
+struct StorageOfLocal {
+  LocalId local{};
+};
+struct ValueMadeAt {
+  const Block* block = nullptr;
+  ExprId node{};
+};
+
+// One thing a value depends on, and whether it is reached only through an arm
+// of a choice or the value a nested block yields, and so is made only once
+// that is chosen.
+struct Retained {
+  std::variant<StorageOfLocal, ValueMadeAt> root;
+  bool chosen = false;
+};
+
+// Each thing the value `value` of `in` depends on staying alive, as clang's
+// `visitLocalsRetainedByInitializer` hands its visitor each local and
+// temporary an initializer retains (CheckExprLifetime.cpp). A part lies in
+// what it is taken on; a borrow and an address refer into what they are taken
+// of; a cast, a composite, a tagged value and a closure refer into what they
+// are made of; a dereference reaches what a reference refers to or what an
+// owner keeps, and nothing through a reference to an object whose lifetime is
+// its own; and a call answering without owning refers into what it is entered
+// on, as Rust's elision ties a method's answer to `&self`, or into its
+// arguments where it is entered on nothing. A value read out of a place is
+// taken as it lies there, so what it keeps is that place's. A reference or an
+// owner read out of a local whose declaration `declared` answers is followed
+// into what initialized it; otherwise a reference refers to what it was bound
+// to elsewhere, and an owner's keeper is the local's storage.
+auto RetainedBy(
+    const CompilationUnit& unit, const Block& in, ExprId value,
+    const std::function<std::optional<LocalDeclaration>(LocalId)>& declared =
+        [](LocalId) { return std::optional<LocalDeclaration>{}; })
+    -> std::vector<Retained>;
 
 // Whether the value the node `id` of `block` stands for already lies in
 // storage -- a place, a read of one that takes the value as it lies, a
