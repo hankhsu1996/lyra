@@ -1,8 +1,10 @@
 #pragma once
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -34,6 +36,19 @@ struct MachineIntValue {
   std::int64_t value = 0;
 
   auto operator==(const MachineIntValue&) const -> bool = default;
+};
+
+// A floating-point value, as clang's `APValue` holds one: the IEEE 754 double
+// `value` is, which a type of single precision holds rounded to its width, as
+// a floating literal of that type does. Two are one value where their bits
+// are, so a NaN is the value it is and the zeros of two signs are two.
+struct FloatingValue {
+  double value = 0.0;
+
+  auto operator==(const FloatingValue& other) const -> bool {
+    return std::bit_cast<std::uint64_t>(value) ==
+           std::bit_cast<std::uint64_t>(other.value);
+  }
 };
 
 // How far into an object of its class the field `member` lies, in bytes from
@@ -72,8 +87,8 @@ struct PointerValue {
   auto operator==(const PointerValue&) const -> bool = default;
 };
 
-// A structure of the runtime library, a part per member it declares, in its
-// order.
+// A structure, a part per member its type declares, in that order: a structure
+// of the runtime library or one the source declares (LRM 7.2).
 struct RecordValue {
   std::vector<ConstantValue> parts;
 
@@ -81,7 +96,8 @@ struct RecordValue {
 };
 
 // Values of the element type, one after another, as many as the array's type
-// says.
+// says: a machine array or a fixed-size unpacked array (LRM 7.4), numbered
+// from the left.
 struct ArrayValue {
   std::vector<ConstantValue> elements;
 
@@ -103,8 +119,8 @@ struct SpanValue {
 // rustc's `ConstValue` carry none; what holds one states the type.
 struct ConstantValue {
   std::variant<
-      IntegralValue, MachineIntValue, OffsetOfValue, NullValue, CStringValue,
-      PointerValue, RecordValue, ArrayValue, SpanValue>
+      IntegralValue, MachineIntValue, FloatingValue, OffsetOfValue, NullValue,
+      CStringValue, PointerValue, RecordValue, ArrayValue, SpanValue>
       value;
 
   auto operator==(const ConstantValue&) const -> bool = default;
@@ -133,6 +149,16 @@ struct ConstantDecl {
 // keeps one unnamed global constant per type and value.
 using ConstantPool =
     base::Interner<ConstantDecl, ConstantId, ConstantDecl::Hash>;
+
+// The element type and the count of an array a constant of `type` is: a
+// machine array's or a fixed-size unpacked array's, and nothing for any other
+// type, which no array constant is a value of.
+struct ArrayShape {
+  TypeId element;
+  std::uint64_t count = 0;
+};
+[[nodiscard]] auto ArrayShapeOf(const TypePool& types, TypeId type)
+    -> std::optional<ArrayShape>;
 
 // Whether a pointer to what `to` names is that name's address taken -- data the
 // program holds before it runs: a constant of the unit, a class's definition,

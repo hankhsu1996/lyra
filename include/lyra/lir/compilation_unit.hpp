@@ -85,15 +85,21 @@ struct ConstantPointer {
   Referent to;
 };
 
-// A structure of the runtime library, its members given in the order the
-// library declares them, a member that is a structure of its own given as a
-// record of its own.
+// A floating-point value, which a type of single precision holds rounded to
+// its width.
+struct ConstantFloating {
+  double value = 0.0;
+};
+
+// A structure, a part per member its type declares, in that order -- a
+// structure of the runtime library or one the source declares -- a member that
+// is a structure of its own given as a record of its own.
 struct ConstantRecord {
-  support::LibraryDecl decl;
   std::vector<Constant> parts;
 };
 
-// Values of the array's element type, one after another.
+// Values of the array's element type, one after another: a machine array's or
+// a fixed-size unpacked array's.
 struct ConstantArray {
   std::vector<Constant> elements;
 };
@@ -111,8 +117,9 @@ struct ConstantSpan {
 // a value of, which says how it is laid out.
 struct Constant {
   std::variant<
-      ConstantInt, ConstantIntegral, ConstantOffsetOf, ConstantNull,
-      ConstantPointer, ConstantRecord, ConstantArray, ConstantSpan>
+      ConstantInt, ConstantIntegral, ConstantFloating, ConstantOffsetOf,
+      ConstantNull, ConstantPointer, ConstantRecord, ConstantArray,
+      ConstantSpan>
       value;
 };
 

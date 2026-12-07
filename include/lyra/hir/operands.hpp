@@ -279,7 +279,7 @@ void ForEachOperand(const ExprData& data, const auto& reach) {
           },
           [](const CalleeDefaultExpr&) {},
           [&](const ConversionExpr& e) { operand(e.operand); },
-          [&](const ConstantExpr& e) { operand(e.value); },
+          [](const ConstantExpr&) {},
           [&](const ValueRangeExpr& e) {
             optional_operand(e.lo);
             optional_operand(e.hi);

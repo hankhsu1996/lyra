@@ -700,6 +700,7 @@ class MirDumper {
         Overloaded{
             [](const IntegralValue& v) { return FormatBits(v.planes); },
             [](const MachineIntValue& v) { return std::format("{}", v.value); },
+            [](const FloatingValue& v) { return std::format("{}", v.value); },
             [](const OffsetOfValue& v) {
               return std::format("offset_of({})", FormatField(v.member));
             },

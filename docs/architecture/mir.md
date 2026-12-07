@@ -571,24 +571,29 @@ what the construct means.
   every body. A constant is data each body holds for its own code and its own definitions, and has
   no linkage of its own.
 - Every value settled before the program runs, as the value it is: an integral value's bits, a
-  machine integer, how far into an object a field the unit lays out lies -- named by the field, as
-  clang's `OffsetOfExpr` and rustc's `offset_of` name one, counted from the object's start, where
-  every class the object is of begins ([object_model.md](object_model.md) invariant 3), in the bytes
-  of the target's layout, which no node here states -- a null, a text, an address -- of another
-  constant, of a class's definition, of a variable of a namespace or a class, of code -- a structure
-  of the library a part per member, an array, and a view of an array. The unit holds each value once
-  with the type it is a value of, and a use names the entry, as clang states an evaluated constant
-  as an `APValue` and rustc as a `ConstValue`. A constant's identity is its value and its type
-  together, since the type decides how many bits are read, whether as signed and whether an unknown
-  plane exists; the bits are canonical before they are compared -- one word per 64 bits of the
-  width, those above it clear -- so two spellings of one value are one entry, and two tables holding
-  the same entries are one constant however many makers asked for it. Nothing in one runs, so no
-  consumer evaluates one, and none is a place: nothing writes through a constant. An enumeration's
-  member table, where an operation was written, and every table a class's definition points at are
-  such values, and a class's definition is one too, held by the class, since every unit names it by
-  the class. The table its objects dispatch through is not: the class states which body answers each
-  behavior, and the table is laid out below MIR, once for every target
-  ([object_model.md](object_model.md) invariant 8).
+  machine integer, a floating-point value, how far into an object a field the unit lays out lies --
+  named by the field, as clang's `OffsetOfExpr` and rustc's `offset_of` name one, counted from the
+  object's start, where every class the object is of begins ([object_model.md](object_model.md)
+  invariant 3), in the bytes of the target's layout, which no node here states -- a null, a text, an
+  address -- of another constant, of a class's definition, of a variable of a namespace or a class,
+  of code -- a structure of the library or one the source declares (LRM 7.2) a part per member, a
+  machine array or a fixed-size unpacked array (LRM 7.4) an element per position, and a view of an
+  array. A value the front end settles -- a parameter's, a member's default (LRM 7.2.2) -- of a
+  structure or a fixed-size array is such a value where every part is one -- an integral, a real, a
+  structure or an array again -- as the value of a `constexpr` variable is an `APValue` in clang;
+  one holding a part that owns storage, a string or a container, is built where it is read, since
+  its value is no data. The unit holds each value once with the type it is a value of, and a use
+  names the entry, as clang states an evaluated constant as an `APValue` and rustc as a
+  `ConstValue`. A constant's identity is its value and its type together, since the type decides how
+  many bits are read, whether as signed and whether an unknown plane exists; the bits are canonical
+  before they are compared -- one word per 64 bits of the width, those above it clear -- so two
+  spellings of one value are one entry, and two tables holding the same entries are one constant
+  however many makers asked for it. Nothing in one runs, so no consumer evaluates one, and none is a
+  place: nothing writes through a constant. An enumeration's member table, where an operation was
+  written, and every table a class's definition points at are such values, and a class's definition
+  is one too, held by the class, since every unit names it by the class. The table its objects
+  dispatch through is not: the class states which body answers each behavior, and the table is laid
+  out below MIR, once for every target ([object_model.md](object_model.md) invariant 8).
 
 ### Source spans, caller locations and the dump
 
@@ -1183,11 +1188,14 @@ as primitives that its optimizer can fold, propagate, and pattern-match across. 
 into MIR forces every backend to either re-implement the desugaring or emit a runtime helper call;
 in the LLVM path the helper appears as an opaque call through which constant folding, dead-arm
 elimination, and jump-table synthesis cannot reach, and which LTO mitigates but does not eliminate.
-For the same reason a value fixed before the program runs is a constant the unit states once and a
-use reaches by a read, never a construction performed wherever control reaches it: an optimizer
-recovers neither a construction through a dynamically initialized descriptor nor one in a body
-entered a thousand times. Backend-local readability of generated artifacts is a debug concern and is
-recovered through value-type C++ operator overloads in the runtime, not through sugar nodes in MIR.
+For the same reason a value the front end settled before the program runs -- a parameter the unit
+fixes -- is a constant the unit states once and a use reaches by a read, never a construction
+performed wherever control reaches it: an optimizer recovers neither a construction through a
+dynamically initialized descriptor nor one in a body entered a thousand times. A pattern the source
+writes in a body is an operation, as clang's `InitListExpr` and rustc's aggregate are, and whether
+one whose parts are all constants is emitted as data and a copy is the code generation's choice, as
+clang's is. Backend-local readability of generated artifacts is a debug concern and is recovered
+through value-type C++ operator overloads in the runtime, not through sugar nodes in MIR.
 
 ### Conditionals and short-circuit operators
 

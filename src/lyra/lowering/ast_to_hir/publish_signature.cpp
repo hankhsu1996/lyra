@@ -1360,11 +1360,14 @@ auto HolderOf(const slang::ast::ParameterSymbol& param) -> support::DefPath {
 auto UnitLowerer::ParameterValueOf(
     const slang::ast::ParameterSymbol& param, diag::SourceSpan span) const
     -> diag::Result<hir::ConstantValue> {
-  if (Owns(param)) return MakeConstantValue(param.getValue(), span);
+  if (Owns(param)) {
+    return MakeConstantValue(param.getValue(), param.getType(), span);
+  }
   // Another instance's parameter is the constant the environment says it
   // settled to; a namespace's is the value it published.
   if (StandsInAnotherInstance(*param.getParentScope())) {
-    return MakeConstantValue(environment_.SettledValueOf(param), span);
+    return MakeConstantValue(
+        environment_.SettledValueOf(param), param.getType(), span);
   }
   const std::string holding = LoweringHolding(param, Names());
   const hir::ConstantValue* published =
@@ -1384,7 +1387,8 @@ void UnitLowerer::PublishParameterValues() {
       return;
     }
     auto value = MakeConstantValue(
-        param->getValue(), frontend::PointSpanOf(param->location));
+        param->getValue(), param->getType(),
+        frontend::PointSpanOf(param->location));
     if (!value) return;
     values_.parameters.push_back(
         hir::PublishedParameter{

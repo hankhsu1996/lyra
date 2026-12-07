@@ -1,5 +1,6 @@
 #include "lyra/lowering/hir_to_mir/expression/references.hpp"
 
+#include <string>
 #include <string_view>
 #include <variant>
 
@@ -70,26 +71,33 @@ auto StringBytesToConstant(
   return held;
 }
 
-// An SV string literal is a packed bit-vector constant (LRM 5.9), so MIR
-// carries it as the integer constant of its bytes. A string-typed literal (a
-// string parameter's value) instead builds a `value::String` via the
-// constructor.
-auto LowerHirStringLiteral(
-    const UnitLowerer& unit_lowerer, const WalkFrame& frame,
-    const hir::StringLiteral& s, mir::TypeId type) -> mir::Expr {
-  const auto& ty = unit_lowerer.Unit().types.Get(type);
-  mir::Builder block = frame.Builder();
+}  // namespace
+
+auto BuildStringLiteral(
+    const mir::CompilationUnit& unit, mir::Builder block, std::string_view text,
+    mir::TypeId type) -> mir::Expr {
+  const auto& ty = unit.types.Get(type);
   if (ty.IsIntegral()) {
     return block.Get(
         mir::BuildIntegralLiteral(
-            unit_lowerer.Unit(), block, type,
-            StringBytesToConstant(s.value, ty.Integral())));
+            unit, block, type, StringBytesToConstant(text, ty.Integral())));
   }
   const mir::ExprId lit = block.Add(
-      mir::Expr{.data = mir::StringLiteral{.value = s.value}, .type = type});
+      mir::Expr{
+          .data = mir::StringLiteral{.value = std::string(text)},
+          .type = type});
   return mir::Expr{
       .data = mir::CallExpr{.callee = mir::Construct{}, .arguments = {lit}},
       .type = type};
+}
+
+namespace {
+
+auto LowerHirStringLiteral(
+    const UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    const hir::StringLiteral& s, mir::TypeId type) -> mir::Expr {
+  return BuildStringLiteral(
+      unit_lowerer.Unit(), frame.Builder(), s.value, type);
 }
 
 // The object a `randomize() with` call randomizes (LRM 18.7), which the call

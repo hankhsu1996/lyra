@@ -1,23 +1,18 @@
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
 
-#include <cstddef>
 #include <expected>
 #include <format>
 #include <optional>
 #include <span>
-#include <string>
 #include <string_view>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/hir/real_bits.hpp"
-#include "lyra/hir/type.hpp"
 #include "lyra/hir/type_definition.hpp"
+#include "lyra/lowering/hir_to_mir/constant_value.hpp"
 #include "lyra/lowering/hir_to_mir/container_construction.hpp"
-#include "lyra/lowering/hir_to_mir/expression/references.hpp"
 #include "lyra/lowering/hir_to_mir/real_literal.hpp"
 #include "lyra/lowering/hir_to_mir/value_operations.hpp"
 #include "lyra/mir/builder.hpp"
@@ -72,76 +67,6 @@ auto BuildFilledValue(
           unit.types.Get(positions).Get<mir::IntegralType>(), bit));
   return block.Add(BuildFromPositions(unit, block, filled, type));
 }
-
-namespace {
-
-// Materialize a folded member-default constant (LRM 7.2.2) as a MIR value of
-// its type. A scalar leaf becomes a literal (a string constructs the runtime
-// String); an unpacked struct is its recursively materialized components, and
-// an unpacked array is the construction that takes them, with the type
-// deciding which of the two a component list is.
-auto MaterializeConstant(
-    const UnitLowerer& unit_lowerer, mir::Builder block, hir::TypeId hir_type,
-    const hir::ConstantValue& value) -> mir::Expr {
-  const mir::TypeId mir_type = unit_lowerer.TranslateType(hir_type);
-  return std::visit(
-      Overloaded{
-          [&](const hir::IntegralConstant& c) -> mir::Expr {
-            return block.Get(
-                mir::BuildIntegralLiteral(
-                    unit_lowerer.Unit(), block, mir_type,
-                    LowerHirIntegralConstant(c)));
-          },
-          [&](hir::RealBits real) -> mir::Expr {
-            return block.Get(BuildRealLiteral(
-                unit_lowerer.Unit(), block, mir_type, real.Value()));
-          },
-          [&](const std::string& text) -> mir::Expr {
-            const mir::ExprId literal = block.Add(
-                mir::Expr{
-                    .data = mir::StringLiteral{.value = text},
-                    .type = mir_type});
-            return mir::Expr{
-                .data =
-                    mir::CallExpr{
-                        .callee = mir::Construct{}, .arguments = {literal}},
-                .type = mir_type};
-          },
-          [&](const std::vector<hir::ConstantValue>& components) -> mir::Expr {
-            const auto& hir_ty = unit_lowerer.Hir().types.Get(hir_type);
-            if (const auto* declared = hir_ty.As<hir::UnpackedStructType>()) {
-              const hir::UnpackedStructDefinition& structure =
-                  unit_lowerer.Hir().DefinitionOf(*declared);
-              std::vector<mir::ExprId> component_ids;
-              component_ids.reserve(components.size());
-              for (std::size_t i = 0; i < components.size(); ++i) {
-                component_ids.push_back(block.Add(MaterializeConstant(
-                    unit_lowerer, block, structure.fields[i].type,
-                    components[i])));
-              }
-              return mir::Expr{
-                  .data = mir::CompositeExpr{.parts = std::move(component_ids)},
-                  .type = mir_type};
-            }
-            if (const auto* ua = hir_ty.As<hir::UnpackedArrayType>()) {
-              std::vector<mir::ExprId> element_ids;
-              element_ids.reserve(components.size());
-              for (const auto& component : components) {
-                element_ids.push_back(block.Add(MaterializeConstant(
-                    unit_lowerer, block, ua->element_type, component)));
-              }
-              return BuildArrayConstructionCall(
-                  unit_lowerer.Unit(), block, mir_type, std::move(element_ids));
-            }
-            throw InternalError(
-                "MaterializeConstant: aggregate value for a non-aggregate "
-                "type");
-          },
-      },
-      value.data);
-}
-
-}  // namespace
 
 auto DefaultValueOf(
     const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId type)
@@ -358,12 +283,12 @@ auto BuildDeclaredStructValue(
   std::vector<mir::ExprId> components;
   components.reserve(source.fields.size());
   for (const auto& field : source.fields) {
-    components.push_back(
+    components.push_back(block.Add(
         field.default_init.has_value()
-            ? block.Add(MaterializeConstant(
-                  unit_lowerer, block, field.type, *field.default_init))
-            : block.Add(
-                  BuildDefaultValueFromHir(unit_lowerer, block, field.type)));
+            ? LowerHirConstantValue(
+                  unit_lowerer.Unit(), block, *field.default_init,
+                  unit_lowerer.TranslateType(field.type))
+            : BuildDefaultValueFromHir(unit_lowerer, block, field.type)));
   }
   return mir::Expr{
       .data = mir::CompositeExpr{.parts = std::move(components)},

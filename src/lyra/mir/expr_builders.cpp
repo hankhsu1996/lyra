@@ -68,18 +68,23 @@ auto BuildMachineCount(
   return BuildMachineIntLiteral(unit, block, static_cast<std::int64_t>(count));
 }
 
-auto MakeIntegralLiteral(
-    const CompilationUnit& unit, TypeId type, const IntegralConstant& value)
-    -> Expr {
+auto MakeConstantRef(
+    const CompilationUnit& unit, TypeId type, ConstantValue value) -> Expr {
   const ConstantId constant = unit.constants.Intern(
-      ConstantDecl{
-          .type = type,
-          .value = ConstantValue{IntegralValue{
-              .planes = CanonicalIntegralConstant(
-                  unit.types.Get(type).Integral(), value)}}});
+      ConstantDecl{.type = type, .value = std::move(value)});
   return Expr{
       .data = ReferenceExpr{.target = ConstantRef{.constant = constant}},
       .type = type};
+}
+
+auto MakeIntegralLiteral(
+    const CompilationUnit& unit, TypeId type, const IntegralConstant& value)
+    -> Expr {
+  return MakeConstantRef(
+      unit, type,
+      ConstantValue{IntegralValue{
+          .planes = CanonicalIntegralConstant(
+              unit.types.Get(type).Integral(), value)}});
 }
 
 auto PositionOf(const diag::SourceManager& sources, diag::SourceSpan span)

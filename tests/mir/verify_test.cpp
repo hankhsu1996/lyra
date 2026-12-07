@@ -2152,11 +2152,16 @@ TEST(MirVerifyTest, AnAddressMovesByACountAndYieldsWhatItPointsAt) {
 }
 
 // A composite is its parts and nothing more, so each part is a value of the
-// type of the position it lands in -- a product's component, an element list's
-// element -- and there is one part for each position. A type with no positions
-// is built some other way.
+// type of the position it lands in -- a product's component, a fixed-size
+// array's or an element list's element -- and there is one part for each
+// position. A type with no positions is built some other way.
 TEST(MirVerifyTest, ACompositesPartsAreOfTheirPositionsTypes) {
-  enum class Built : std::uint8_t { kProduct, kElementList, kNeither };
+  enum class Built : std::uint8_t {
+    kProduct,
+    kFixedArray,
+    kElementList,
+    kNeither
+  };
   const auto composing = [](Built built, std::vector<bool> of_position_type) {
     return UnitWithCode([=](CompilationUnit& u, CallableCode& code) {
       const TypeId held = u.builtins.int_type;
@@ -2165,6 +2170,10 @@ TEST(MirVerifyTest, ACompositesPartsAreOfTheirPositionsTypes) {
         case Built::kProduct:
           type = u.types.Intern(
               Type{TupleType{.elements = std::vector<TypeId>(2, held)}});
+          break;
+        case Built::kFixedArray:
+          type = u.types.Intern(
+              Type{UnpackedArrayType{.element_type = held, .count = 2}});
           break;
         case Built::kElementList:
           type = MachineArrayOf(u.types, held, 2);
@@ -2190,7 +2199,8 @@ TEST(MirVerifyTest, ACompositesPartsAreOfTheirPositionsTypes) {
     });
   };
 
-  for (const Built built : {Built::kProduct, Built::kElementList}) {
+  for (const Built built :
+       {Built::kProduct, Built::kFixedArray, Built::kElementList}) {
     EXPECT_NO_THROW(Verify(composing(built, {true, true})));
     ExpectRefused(
         composing(built, {true, false}), "hands a part of a composite");
@@ -2203,9 +2213,10 @@ TEST(MirVerifyTest, ACompositesPartsAreOfTheirPositionsTypes) {
 // A constant of the unit is a value of its type: each part of a structure of
 // the library is a value of the type the library declares its member at, a
 // structure has a part for each member, a view is of an array of its own
-// entries, an integral's bits are canonical for its width, an array is as long
-// as its type, and a constant is named, by a pointer or by a body, at its own
-// type.
+// entries, an integral's bits are canonical for its width, an array -- an
+// element list or a fixed-size unpacked array -- is as long as its type, a
+// floating-point value is of a real type, and a constant is named, by a
+// pointer or by a body, at its own type.
 TEST(MirVerifyTest, AConstantIsAValueOfItsType) {
   enum class Wrong : std::uint8_t {
     kNothing,
@@ -2215,6 +2226,8 @@ TEST(MirVerifyTest, AConstantIsAValueOfItsType) {
     kPointerAtOtherType,
     kBitsNotCanonical,
     kArrayOfOtherLength,
+    kFixedArrayOfOtherLength,
+    kFloatingNotAReal,
   };
   const auto stating = [](Wrong wrong) {
     return UnitWithBody([wrong](CompilationUnit& u, Builder) {
@@ -2282,6 +2295,25 @@ TEST(MirVerifyTest, AConstantIsAValueOfItsType) {
                     .elements = {
                         ConstantValue{MachineIntValue{.value = 1}}}}}});
       }
+      // `'{1, 2}` of an `int[2]`, or of an `int[3]` it does not fill.
+      const ConstantValue one{
+          IntegralValue{.planes = {.value_words = {1}, .state_words = {}}}};
+      const ConstantValue two{
+          IntegralValue{.planes = {.value_words = {2}, .state_words = {}}}};
+      u.constants.Intern(
+          ConstantDecl{
+              .type = u.types.Intern(
+                  Type{UnpackedArrayType{
+                      .element_type = u.builtins.int_type,
+                      .count =
+                          wrong == Wrong::kFixedArrayOfOtherLength ? 3U : 2U}}),
+              .value = ConstantValue{ArrayValue{.elements = {one, two}}}});
+      // `1.5`, held at a real or at an `int`.
+      u.constants.Intern(
+          ConstantDecl{
+              .type = wrong == Wrong::kFloatingNotAReal ? u.builtins.int_type
+                                                        : u.builtins.real,
+              .value = ConstantValue{FloatingValue{.value = 1.5}}});
     });
   };
   // A body naming a constant at another type than the constant's own.
@@ -2314,6 +2346,9 @@ TEST(MirVerifyTest, AConstantIsAValueOfItsType) {
       "the address of a constant at another type than its own");
   ExpectRefused(stating(Wrong::kBitsNotCanonical), "bits not canonical");
   ExpectRefused(stating(Wrong::kArrayOfOtherLength), "an array of 1 elements");
+  ExpectRefused(
+      stating(Wrong::kFixedArrayOfOtherLength), "an array of 2 elements");
+  ExpectRefused(stating(Wrong::kFloatingNotAReal), "a floating-point value");
   ExpectRefused(naming_at_other_type(), "hands a constant it names");
 }
 

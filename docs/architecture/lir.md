@@ -106,15 +106,16 @@ below LIR, at LIR-to-LLVM.
   back if the initialization departs, and only then owned. An object is created whole and owned from
   creation on, before its constructor runs, so a construction that departs ends its owner as any
   owned value is ended.
-- How a value built from parts takes each -- a product's components, a closure's captures, a tagged
-  union's member: by copy or by move, stated on the part, as rustc's aggregate takes `Operand::Copy`
-  or `Operand::Move`. A part the body owns moves in and its end goes with it, while the bytes it was
-  made in stay owed to the scope that made them, as rustc keeps a moved-from local's `StorageDead`;
-  one the body was lent is copied. Either is made where the part lies and never passes through a
-  value of its own, since a part may be larger than any frame. A sequence of machine values
-  collected for a span is read by the entry it is handed to, which takes each element as a callee
-  takes an argument: a value lying in storage is lent by its address and the body goes on owning it,
-  and one with no copy -- an execution a fork starts -- is handed over, and the entry takes it.
+- How a value built from parts takes each -- a product's components, a fixed-size array's elements,
+  a closure's captures, a tagged union's member: by copy or by move, stated on the part, as rustc's
+  aggregate takes `Operand::Copy` or `Operand::Move`. A part the body owns moves in and its end goes
+  with it, while the bytes it was made in stay owed to the scope that made them, as rustc keeps a
+  moved-from local's `StorageDead`; one the body was lent is copied. Either is made where the part
+  lies and never passes through a value of its own, since a part may be larger than any frame. A
+  sequence of machine values collected for a span is read by the entry it is handed to, which takes
+  each element as a callee takes an argument: a value lying in storage is lent by its address and
+  the body goes on owning it, and one with no copy -- an execution a fork starts -- is handed over,
+  and the entry takes it.
 - The transient-value vocabulary: a computed value with a pure dataflow origin, not backed by a
   named memory location.
 - Where every computed value goes, stated on the step that computes it as Rust's MIR states an

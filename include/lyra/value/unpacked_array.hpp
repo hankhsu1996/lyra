@@ -56,11 +56,11 @@ class UnpackedArray {
   }
 
   // The array `unit` fills when laid down again and again from the left:
-  // element `i` is a copy of `unit[i % unit.size()]`. Every element stated
-  // once (LRM 10.9), one element default (LRM Table 7-1) and the items of a
-  // `'{n{...}}` pattern (LRM 10.9.1) are each such a unit. How many elements
-  // the array has is the type's, so a unit that is empty, or of which no whole
-  // number fills the array, is a lowering defect.
+  // element `i` is a copy of `unit[i % unit.size()]`. One element default
+  // (LRM Table 7-1) and the items of a `'{n{...}}` pattern (LRM 10.9.1) are
+  // each such a unit. How many elements the array has is the type's, so a unit
+  // that is empty, or of which no whole number fills the array, is a lowering
+  // defect.
   explicit UnpackedArray(std::span<const T> unit) {
     if (unit.empty() || N % unit.size() != 0) {
       throw InternalError(
@@ -71,6 +71,12 @@ class UnpackedArray {
     for (std::size_t i = 0; i < N; ++i) {
       items_[i] = unit[i % unit.size()];
     }
+  }
+
+  // The array whose element at ordinal `i` is `items[i]`, every element stated
+  // (LRM 10.9).
+  constexpr explicit UnpackedArray(std::array<T, N> items)
+      : items_(std::move(items)) {
   }
 
   // An array whose element at ordinal `i` is a copy of what `element_at(i)`

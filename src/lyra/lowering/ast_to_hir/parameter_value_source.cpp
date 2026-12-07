@@ -287,7 +287,8 @@ void ParametersHeldAlike::MergeIn(const ParametersOfInstance& parameters) {
     }
     if (!param->location.valid()) continue;
     auto value = MakeConstantValue(
-        param->getValue(), frontend::PointSpanOf(param->location));
+        param->getValue(), param->getType(),
+        frontend::PointSpanOf(param->location));
     std::optional<hir::ConstantValue> held =
         value ? std::optional{*std::move(value)} : std::nullopt;
     const auto [kept, first] = values_.try_emplace(param->location, held);

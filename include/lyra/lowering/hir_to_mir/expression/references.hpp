@@ -4,6 +4,8 @@
 // string, time, real -- and every form of reference to a named value, which
 // `PrimaryExpr` is the sum over and which is dispatched here as one family.
 
+#include <string_view>
+
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/primary.hpp"
 #include "lyra/hir/procedural_var.hpp"
@@ -11,6 +13,8 @@
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
+#include "lyra/mir/builder.hpp"
+#include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/integral_constant.hpp"
 #include "lyra/mir/type_id.hpp"
@@ -48,6 +52,13 @@ auto LowerProceduralVarRefExpr(
 // primary-literal lowering and member-default materialization.
 auto LowerHirIntegralConstant(const hir::IntegralConstant& c)
     -> mir::IntegralConstant;
+
+// A string literal's text at `type`. At an integral type it is the integer
+// constant of its bytes, as every SV string literal is (LRM 5.9); at a string
+// type it is the string the text constructs.
+[[nodiscard]] auto BuildStringLiteral(
+    const mir::CompilationUnit& unit, mir::Builder block, std::string_view text,
+    mir::TypeId type) -> mir::Expr;
 
 // The cell a static class property is reached through (LRM 8.9). It belongs to
 // the type rather than to an object of it, so it is reached without a receiver,

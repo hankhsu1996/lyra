@@ -1616,7 +1616,6 @@ HIR_LOOKUPS_BELOW = {
     (HIR_TO_MIR + "covergroup_lowerer.cpp", "DefinitionOf"): FOUND_IN_TYPES,
     (HIR_TO_MIR + "declared_initial_value.cpp", "DefinitionOf"):
         FOUND_IN_TYPES,
-    (HIR_TO_MIR + "default_value.cpp", "DefinitionOf"): FOUND_IN_TYPES,
     (HIR_TO_MIR + "expression/selects.cpp", "DefinitionOf"): FOUND_IN_TYPES,
     (HIR_TO_MIR + "pattern.cpp", "DefinitionOf"): FOUND_IN_TYPES,
     (HIR_TO_MIR + "pattern_rendering.cpp", "DefinitionOf"): FOUND_IN_TYPES,

@@ -145,15 +145,15 @@ auto DimensionCount(const slang::ast::Type& operand, bool unpacked_only)
 // 20.7 types it or an associative dimension's index type forced to 4-state,
 // and LRM 20.6.1 types `$typename`'s as `string`.
 auto MakeQueryConstant(
-    UnitLowerer& unit_lowerer, WalkFrame frame,
-    const slang::ast::CallExpression& call, const slang::ConstantValue& value,
-    diag::SourceSpan span) -> diag::Result<hir::Expr> {
+    UnitLowerer& unit_lowerer, const slang::ast::CallExpression& call,
+    const slang::ConstantValue& value, diag::SourceSpan span)
+    -> diag::Result<hir::Expr> {
   auto type_id = unit_lowerer.InternExpressionType(call, span);
   if (!type_id) {
     return std::unexpected(std::move(type_id.error()));
   }
   return MakeConstantValueExpr(
-      unit_lowerer, frame, call.type->coerceValue(value), *type_id, span);
+      call.type->coerceValue(value), *call.type, *type_id, span);
 }
 
 auto QueryInt(std::int64_t value) -> slang::SVInt {
@@ -161,11 +161,10 @@ auto QueryInt(std::int64_t value) -> slang::SVInt {
 }
 
 auto MakeQueryInt(
-    UnitLowerer& unit_lowerer, WalkFrame frame,
-    const slang::ast::CallExpression& call, std::int64_t value,
-    diag::SourceSpan span) -> diag::Result<hir::Expr> {
+    UnitLowerer& unit_lowerer, const slang::ast::CallExpression& call,
+    std::int64_t value, diag::SourceSpan span) -> diag::Result<hir::Expr> {
   return MakeQueryConstant(
-      unit_lowerer, frame, call, slang::ConstantValue{QueryInt(value)}, span);
+      unit_lowerer, call, slang::ConstantValue{QueryInt(value)}, span);
 }
 
 // The number of elements the operand currently holds, as a value of the query's
@@ -329,7 +328,7 @@ auto LowerOrderedDynamicDimensionQuery(
       if (!count_or) {
         return std::unexpected(std::move(count_or.error()));
       }
-      auto one_or = MakeQueryInt(unit_lowerer, frame, call, 1, span);
+      auto one_or = MakeQueryInt(unit_lowerer, call, 1, span);
       if (!one_or) {
         return std::unexpected(std::move(one_or.error()));
       }
@@ -435,7 +434,7 @@ auto LowerBitsQuery(
     return LowerDynamicBitsQuery(lowerer, frame, call, span);
   }
   return MakeQueryConstant(
-      lowerer.Owner(), frame, call,
+      lowerer.Owner(), call,
       slang::ConstantValue{
           slang::SVInt(32, operand_type.getBitstreamWidth(), true)},
       span);
@@ -446,22 +445,19 @@ auto LowerBitsQuery(
 // default signing dropped, a user-defined name qualified by its declaring scope
 // -- are the frontend type printer's.
 auto LowerTypenameQuery(
-    UnitLowerer& unit_lowerer, WalkFrame frame,
-    const slang::ast::CallExpression& call, diag::SourceSpan span)
-    -> diag::Result<hir::Expr> {
+    UnitLowerer& unit_lowerer, const slang::ast::CallExpression& call,
+    diag::SourceSpan span) -> diag::Result<hir::Expr> {
   slang::ast::TypePrinter printer;
   printer.append(*call.arguments()[0]->type);
   return MakeQueryConstant(
-      unit_lowerer, frame, call, slang::ConstantValue{printer.toString()},
-      span);
+      unit_lowerer, call, slang::ConstantValue{printer.toString()}, span);
 }
 
 auto LowerDimensionCountQuery(
-    UnitLowerer& unit_lowerer, WalkFrame frame,
-    const slang::ast::CallExpression& call, bool unpacked_only,
-    diag::SourceSpan span) -> diag::Result<hir::Expr> {
+    UnitLowerer& unit_lowerer, const slang::ast::CallExpression& call,
+    bool unpacked_only, diag::SourceSpan span) -> diag::Result<hir::Expr> {
   return MakeQueryInt(
-      unit_lowerer, frame, call,
+      unit_lowerer, call,
       static_cast<std::int64_t>(
           DimensionCount(*call.arguments()[0]->type, unpacked_only)),
       span);
@@ -481,8 +477,7 @@ auto LowerDimensionResult(
   if (std::optional<slang::SVInt> fixed = AnswerTheTypeFixes(query, dimension);
       fixed.has_value()) {
     return MakeQueryConstant(
-        lowerer.Owner(), frame, call, slang::ConstantValue{*std::move(fixed)},
-        span);
+        lowerer.Owner(), call, slang::ConstantValue{*std::move(fixed)}, span);
   }
   if (dimension.isAssociativeArray()) {
     return LowerAssociativeDimensionQuery(lowerer, frame, call, query, span);
@@ -527,7 +522,7 @@ auto LowerComposedDimensionQuery(
     auto row_or =
         i != 1 && !dimension->hasFixedRange()
             ? MakeQueryConstant(
-                  unit_lowerer, frame, call,
+                  unit_lowerer, call,
                   slang::ConstantValue{slang::SVInt::createFillX(
                       call.type->getBitWidth(), call.type->isSigned())},
                   span)
@@ -599,11 +594,11 @@ auto LowerQueryExpr(
       case QueryKind::kBits:
         return LowerBitsQuery(lowerer, frame, call, span);
       case QueryKind::kTypename:
-        return LowerTypenameQuery(unit_lowerer, frame, call, span);
+        return LowerTypenameQuery(unit_lowerer, call, span);
       case QueryKind::kDimensions:
-        return LowerDimensionCountQuery(unit_lowerer, frame, call, false, span);
+        return LowerDimensionCountQuery(unit_lowerer, call, false, span);
       case QueryKind::kUnpackedDimensions:
-        return LowerDimensionCountQuery(unit_lowerer, frame, call, true, span);
+        return LowerDimensionCountQuery(unit_lowerer, call, true, span);
       // The rest ask about one dimension of the operand (LRM 20.7), and the
       // kind names which of its bounds or extents the answer is.
       case QueryKind::kLeft:

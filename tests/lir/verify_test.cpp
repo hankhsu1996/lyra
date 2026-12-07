@@ -1,5 +1,6 @@
 #include "lyra/lir/verify.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <gtest/gtest.h>
 #include <string>
@@ -99,7 +100,37 @@ TEST(LirVerifyTest, AValueMadeIntoAnEmptySlotInitializesIt) {
       Instr{
           .data = AssignInstr{
               .destination = PlaceOf(body.slot),
-              .value = ProductInstr{.components = {x, x}}}}));
+              .value = AggregateInstr{.parts = {x, x}}}}));
+}
+
+// An aggregate is built of every part its type places, a product's components
+// as a fixed-size array's elements, so a part too few or too many names
+// storage the type does not have.
+TEST(LirVerifyTest, AnAggregateIsBuiltOfEveryPartItsTypePlaces) {
+  const auto building = [](bool of_an_array, std::size_t count,
+                           const std::string& because) {
+    PairBody body;
+    const TypeId type = of_an_array
+                            ? body.unit.types.Intern(
+                                  Type{UnpackedArrayType{
+                                      .element_type = body.integer, .size = 2}})
+                            : body.pair;
+    const AggregateOperand x = MoveOperand{.value = Use{.value = body.x}};
+    const Instr built{
+        .data = AssignInstr{
+            .destination = body.Transient(type),
+            .value = AggregateInstr{
+                .parts = std::vector<AggregateOperand>(count, x)}}};
+    if (because.empty()) {
+      EXPECT_NO_THROW(body.VerifyRunning(built));
+    } else {
+      ExpectRefused(body, built, because);
+    }
+  };
+  building(false, 2, "");
+  building(false, 3, "every part its type places");
+  building(true, 2, "");
+  building(true, 1, "every part its type places");
 }
 
 // A read makes no value: what it answers is owned by the storage it read, so
@@ -174,7 +205,7 @@ TEST(LirVerifyTest, AValueIsBuiltWhereAParameterPointsOnlyInPlaceOfOne) {
           .data =
               AssignInstr{
                   .destination = into,
-                  .value = ProductInstr{.components = {x, x}}}},
+                  .value = AggregateInstr{.parts = {x, x}}}},
       "already holds one");
 
   PairBody replaced;
@@ -183,7 +214,7 @@ TEST(LirVerifyTest, AValueIsBuiltWhereAParameterPointsOnlyInPlaceOfOne) {
   EXPECT_NO_THROW(replaced.VerifyRunning(
       Instr{
           .data = EndAndReplaceInstr{
-              .place = over, .value = ProductInstr{.components = {y, y}}}}));
+              .place = over, .value = AggregateInstr{.parts = {y, y}}}}));
 }
 
 // A tagged union is built holding one of its own members, so a position past

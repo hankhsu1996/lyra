@@ -15,7 +15,6 @@
 #include <slang/ast/expressions/MiscExpressions.h>
 #include <slang/ast/symbols/CompilationUnitSymbols.h>
 #include <slang/ast/symbols/InstanceSymbols.h>
-#include <slang/numeric/ConstantValue.h>
 #include <slang/numeric/SVInt.h>
 #include <slang/numeric/Time.h>
 #include <slang/parsing/KnownSystemName.h>
@@ -27,9 +26,11 @@
 #include "lyra/base/time.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/hir/constant_value.hpp"
 #include "lyra/hir/subroutine_ref.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/lowering/ast_to_hir/constant_value.hpp"
+#include "lyra/lowering/ast_to_hir/integral_constant.hpp"
 #include "lyra/lowering/ast_to_hir/time_resolution.hpp"
 #include "lyra/support/system_subroutine.hpp"
 
@@ -154,9 +155,8 @@ auto TimeScaleNamedBy(
 // `$timeunit` or `$timeprecision` as the power of ten its element's declaration
 // states (Table 20-2), in every context alike (LRM 11.2.1).
 auto LowerTimescaleQuery(
-    UnitLowerer& unit_lowerer, WalkFrame frame,
-    const slang::ast::CallExpression& call, bool unit, diag::SourceSpan span)
-    -> diag::Result<hir::Expr> {
+    UnitLowerer& unit_lowerer, const slang::ast::CallExpression& call,
+    bool unit, diag::SourceSpan span) -> diag::Result<hir::Expr> {
   auto named = TimeScaleNamedBy(unit_lowerer, call, span);
   if (!named) return std::unexpected(std::move(named.error()));
   const TimeResolution resolution = ResolveTimeResolution(named->scale);
@@ -165,9 +165,9 @@ auto LowerTimescaleQuery(
   auto type_id = unit_lowerer.InternExpressionType(call, span);
   if (!type_id) return std::unexpected(std::move(type_id.error()));
   return MakeConstantValueExpr(
-      unit_lowerer, frame,
-      slang::ConstantValue{
-          slang::SVInt(32, static_cast<std::uint64_t>(power), true)},
+      hir::ConstantValue{
+          .data = LowerSVIntToIntegralConstant(
+              slang::SVInt(32, static_cast<std::uint64_t>(power), true))},
       *type_id, span);
 }
 
@@ -183,9 +183,8 @@ auto LowerPrintTimescale(
       "Time scale of ({}) is {}", named->name, named->scale.toString());
   const hir::TypeId string_type =
       unit_lowerer.Unit().types.Intern(hir::Type{hir::StringType{}});
-  auto line_expr = MakeConstantValueExpr(
-      unit_lowerer, frame, slang::ConstantValue{line}, string_type, span);
-  if (!line_expr) return std::unexpected(std::move(line_expr.error()));
+  hir::Expr line_expr = MakeConstantValueExpr(
+      hir::ConstantValue{.data = line}, string_type, span);
   auto type_id = unit_lowerer.InternExpressionType(call, span);
   if (!type_id) return std::unexpected(std::move(type_id.error()));
   const auto* desc = support::FindSystemSubroutine(call.getSubroutineName());
@@ -199,7 +198,7 @@ auto LowerPrintTimescale(
       .data =
           hir::CallExpr{
               .callee = hir::SystemSubroutineRef{.id = desc->id},
-              .arguments = {frame.Exprs().Add(*std::move(line_expr))}},
+              .arguments = {frame.Exprs().Add(std::move(line_expr))}},
       .span = span,
   };
 }
@@ -220,7 +219,7 @@ auto LowerTimescaleCall(
     return std::optional<hir::Expr>{};
   }
   auto lowered = queries ? LowerTimescaleQuery(
-                               unit_lowerer, frame, call,
+                               unit_lowerer, call,
                                known == KnownSystemName::TimeUnit, span)
                          : LowerPrintTimescale(unit_lowerer, frame, call, span);
   if (!lowered) return std::unexpected(std::move(lowered.error()));

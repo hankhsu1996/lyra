@@ -13,6 +13,7 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/mir/class_ref.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/constant_value.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_id.hpp"
 
@@ -98,6 +99,47 @@ struct CppConstructorName {
 };
 
 void WriteOne(TargetText& out, const CppConstructorName& constructor);
+
+// How C++ list-initializes a value of a type from every part in order, as
+// clang's `InitListExpr` builds one. A structure, a tuple and a machine array
+// take the parts in their braces, `T{a, b}`. A fixed-size unpacked array takes
+// the C++ array of its elements, `T{std::array<E, N>{a, b}}`: its class is
+// built through a constructor, whose parameters a C++ compiler bounds in
+// number, while a brace list initializes a C++ array of any length. Any other
+// type is not built of its parts and is refused.
+struct InitListOfParts {};
+
+struct InitListOfElementArray {
+  mir::ArrayShape elements;
+};
+
+using InitListSpelling = std::variant<InitListOfParts, InitListOfElementArray>;
+
+[[nodiscard]] auto InitListSpellingAsCpp(
+    const mir::CompilationUnit& unit, mir::TypeId type) -> InitListSpelling;
+
+// A value of `built` list-initialized from its parts, which `write_parts`
+// writes separated as a list.
+template <typename WriteParts>
+void WriteInitList(
+    TargetText& out, const CppType& built, WriteParts write_parts) {
+  std::visit(
+      Overloaded{
+          [&](InitListOfParts) {
+            Write(out, built, "{");
+            write_parts();
+            out += "}";
+          },
+          [&](const InitListOfElementArray& array) {
+            Write(
+                out, built, "{std::array<",
+                CppType(built.Unit(), array.elements.element), ", ",
+                array.elements.count, ">{");
+            write_parts();
+            out += "}}";
+          }},
+      InitListSpellingAsCpp(built.Unit(), built.Type()));
+}
 
 // What says which member a tagged union is built holding, ahead of that
 // member's value: `lyra::value::kMemberIndex<I>`, the position a union type's

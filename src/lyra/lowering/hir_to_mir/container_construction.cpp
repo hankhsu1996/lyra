@@ -28,17 +28,15 @@ namespace {
 auto BuildElementList(
     const mir::CompilationUnit& unit, mir::Builder block,
     mir::TypeId array_type, std::vector<mir::ExprId> elements) -> mir::ExprId {
-  const mir::TypeId element_type =
-      RequiredContainerElementType(unit, array_type);
-  // Each item is assigned to the element it lands in (LRM 10.8, 10.9.1).
-  for (mir::ExprId& element : elements) {
-    element = AtType(unit, block, element, element_type);
-  }
-  const mir::TypeId list_type =
-      mir::MachineArrayOf(unit.types, element_type, elements.size());
+  const mir::TypeId list_type = mir::MachineArrayOf(
+      unit.types, RequiredContainerElementType(unit, array_type),
+      elements.size());
   return block.Add(
       mir::Expr{
-          .data = mir::CompositeExpr{.parts = std::move(elements)},
+          .data =
+              mir::CompositeExpr{
+                  .parts =
+                      ItemsAt(unit, block, std::move(elements), array_type)},
           .type = list_type});
 }
 
@@ -78,6 +76,17 @@ auto RequiredContainerElementType(
   return *element;
 }
 
+auto ItemsAt(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    std::vector<mir::ExprId> items, mir::TypeId type)
+    -> std::vector<mir::ExprId> {
+  const mir::TypeId element = RequiredContainerElementType(unit, type);
+  for (mir::ExprId& item : items) {
+    item = AtType(unit, block, item, element);
+  }
+  return items;
+}
+
 auto BuildFixedArrayConstructionCall(
     const mir::CompilationUnit& unit, mir::Builder block,
     mir::TypeId array_type, std::vector<mir::ExprId> repeat_unit) -> mir::Expr {
@@ -103,8 +112,11 @@ auto BuildArrayConstructionCall(
     const mir::CompilationUnit& unit, mir::Builder block,
     mir::TypeId array_type, std::vector<mir::ExprId> elements) -> mir::Expr {
   if (unit.types.Get(array_type).Is<mir::UnpackedArrayType>()) {
-    return BuildFixedArrayConstructionCall(
-        unit, block, array_type, std::move(elements));
+    return mir::Expr{
+        .data =
+            mir::CompositeExpr{
+                .parts = ItemsAt(unit, block, std::move(elements), array_type)},
+        .type = array_type};
   }
   const mir::ExprId list_id =
       BuildElementList(unit, block, array_type, std::move(elements));

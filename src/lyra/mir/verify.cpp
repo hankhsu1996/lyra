@@ -1830,9 +1830,10 @@ auto CodeNamed(
 }
 
 // The type of each position a composite of `type` fills, in order: a
-// product's components, an untagged union's one storage, an element list's
-// elements, or the members of a structure of the library. Nothing for any
-// other type, whose positions no MIR type states.
+// product's components, an untagged union's one storage, a fixed-size
+// unpacked array's or an element list's elements, or the members of a
+// structure of the library. Nothing for any other type, whose positions no
+// MIR type states.
 auto PositionsOf(const CompilationUnit& unit, TypeId type)
     -> std::optional<std::vector<TypeId>> {
   if (const auto components = ProductElements(unit, type)) {
@@ -1841,11 +1842,10 @@ auto PositionsOf(const CompilationUnit& unit, TypeId type)
   if (const std::optional<TypeId> storage = UnionStorageOf(unit, type)) {
     return std::vector<TypeId>{*storage};
   }
-  const Type& composed = unit.types.Get(type);
-  if (const auto* elements = composed.As<MachineArrayType>()) {
-    return std::vector<TypeId>(elements->size, elements->element);
+  if (const std::optional<ArrayShape> array = ArrayShapeOf(unit.types, type)) {
+    return std::vector<TypeId>(array->count, array->element);
   }
-  if (const auto* record = composed.As<LibraryType>()) {
+  if (const auto* record = unit.types.Get(type).As<LibraryType>()) {
     return unit.LibraryRecordMembers(record->decl)
         .transform([](std::span<const TypeId> members) {
           return std::vector<TypeId>(members.begin(), members.end());
@@ -2185,12 +2185,13 @@ void VerifyValuesMeetTheirTypes(
 }
 
 // `value` is a value of `type`: an integral's bits canonical for it, a machine
-// integer or boolean as a number, a field's offset as a machine integer, of a
-// field of a class the unit lays out, a null where a pointer or code is held, a
-// text as a C string, a pointer whose own type is `type` or one a cast reads
-// as it, naming what it states, a structure of the library with a part of each
-// member's type, an array as long as its type with elements of its element
-// type, and a view of an array of the unit holding its element type.
+// integer or boolean as a number, a floating-point value as a real, a field's
+// offset as a machine integer, of a field of a class the unit lays out, a null
+// where a pointer or code is held, a text as a C string, a pointer whose own
+// type is `type` or one a cast reads as it, naming what it states, a structure
+// with a part of each member's type, an array as long as its type with
+// elements of its element type, and a view of an array of the unit holding its
+// element type.
 void VerifyConstantMeetsItsType(
     const CompilationUnit& unit, TypeId type, const ConstantValue& value,
     const auto& describe) {
@@ -2256,11 +2257,14 @@ void VerifyConstantMeetsItsType(
               refuse(std::format("a pointer of type {}", DumpType(unit, own)));
             }
           },
+          [&](const FloatingValue&) {
+            if (!held.Is<RealType>()) {
+              refuse("a floating-point value");
+            }
+          },
           [&](const RecordValue& v) {
-            const auto* library = held.As<LibraryType>();
             const std::optional<std::span<const TypeId>> members =
-                library == nullptr ? std::nullopt
-                                   : unit.LibraryRecordMembers(library->decl);
+                StructurePartTypes(unit, type);
             if (!members.has_value() || members->size() != v.parts.size()) {
               refuse(std::format("a structure of {} parts", v.parts.size()));
             }
@@ -2270,8 +2274,9 @@ void VerifyConstantMeetsItsType(
             }
           },
           [&](const ArrayValue& v) {
-            const auto* array = held.As<MachineArrayType>();
-            if (array == nullptr || array->size != v.elements.size()) {
+            const std::optional<ArrayShape> array =
+                ArrayShapeOf(unit.types, type);
+            if (!array.has_value() || array->count != v.elements.size()) {
               refuse(std::format("an array of {} elements", v.elements.size()));
             }
             for (const ConstantValue& element : v.elements) {

@@ -28,6 +28,7 @@
 #include <slang/numeric/SVInt.h>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/source_span.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
@@ -216,7 +217,7 @@ auto LowerMemberDefault(
             "a constant where its type was declared, and kept nothing",
             field.name));
   }
-  auto value_or = MakeConstantValue(*constant, span);
+  auto value_or = MakeConstantValue(*constant, field.getType(), span);
   if (!value_or) {
     return std::unexpected(std::move(value_or.error()));
   }

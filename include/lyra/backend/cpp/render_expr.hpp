@@ -79,6 +79,13 @@ void WriteNamedEntity(
     const mir::CompilationUnit& unit, const mir::ReferenceTarget& target,
     TargetText& out);
 
+// The floating-point value `value` at `type`, a machine float or a real, in a
+// position that needs at least `at_least` precedence: a machine float as the C
+// float of its width, and a real as the library's class built from that.
+void WriteFloatingValue(
+    const mir::CompilationUnit& unit, mir::TypeId type, double value,
+    Precedence at_least, TargetText& out);
+
 // The operands, in order, separated by commas, each as a whole expression.
 void WriteCommaSeparated(
     const ScopeView& view, TargetText& out,

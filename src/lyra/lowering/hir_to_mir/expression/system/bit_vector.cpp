@@ -25,8 +25,6 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/integral_constant.hpp"
-#include "lyra/mir/type.hpp"
-#include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_interface.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -68,23 +66,22 @@ auto AdmittedByControlArguments(
   AdmittedBitValues admitted = 0;
   for (const hir::ExprId control : controls) {
     // A control bit known before the run is a literal the source wrote or a
-    // constant the front end settled, which states its value the same way.
-    const hir::Expr* arg = &hir_exprs.Get(control);
-    if (const auto* constant = std::get_if<hir::ConstantExpr>(&arg->data)) {
-      arg = &hir_exprs.Get(constant->value);
+    // constant the front end settled.
+    const hir::ExprData& arg = hir_exprs.Get(control).data;
+    const hir::IntegralConstant* known = nullptr;
+    if (const auto* constant = std::get_if<hir::ConstantExpr>(&arg)) {
+      known = std::get_if<hir::IntegralConstant>(&constant->value.data);
+    } else if (const auto* primary = std::get_if<hir::PrimaryExpr>(&arg)) {
+      const auto* literal = std::get_if<hir::IntegerLiteral>(&primary->data);
+      known = literal == nullptr ? nullptr : &literal->value;
     }
-    const auto* primary = std::get_if<hir::PrimaryExpr>(&arg->data);
-    const auto* literal =
-        primary == nullptr ? nullptr
-                           : std::get_if<hir::IntegerLiteral>(&primary->data);
-    if (literal == nullptr) {
+    if (known == nullptr) {
       return diag::Fail(
           span, diag::DiagCode::kUnsupportedSubroutineArgument,
           "'$countbits' with a control bit the running simulation computes is "
           "not yet supported");
     }
-    admitted =
-        static_cast<AdmittedBitValues>(admitted | PlanesAt(literal->value, 0));
+    admitted = static_cast<AdmittedBitValues>(admitted | PlanesAt(*known, 0));
   }
   return admitted;
 }

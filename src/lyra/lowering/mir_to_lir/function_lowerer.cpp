@@ -3502,20 +3502,21 @@ auto FunctionLowerer::LowerRvalue(const mir::Block& block, mir::ExprId id)
             }
             // Which build assembles the value follows from the storage its
             // type names, which translating the type has just settled: a
-            // product's components each keep a type of their own and are its
-            // own, while an element list is one element type laid down a known
-            // number of times for an entry to read, which takes each element as
-            // a callee takes an argument. A type naming neither is a producer
-            // that built a composite of something not composed from parts.
+            // product's components and a fixed-size array's elements each lie
+            // where the type places them and are the value's own, while an
+            // element list is one element type laid down a known number of
+            // times for an entry to read, which takes each element as a callee
+            // takes an argument. A type naming none of them is a producer that
+            // built a composite of something not composed from parts.
             const lir::TypeId built = unit_->TranslateType(type);
-            if (lir::ProductElements(unit_->Lir(), built).has_value()) {
-              std::vector<lir::AggregateOperand> components;
-              components.reserve(parts->size());
+            if (lir::ProductElements(unit_->Lir(), built).has_value() ||
+                unit_->Types().Get(built).Is<lir::UnpackedArrayType>()) {
+              std::vector<lir::AggregateOperand> owned;
+              owned.reserve(parts->size());
               for (lir::Operand& part : *parts) {
-                components.push_back(ConsumeIntoStorage(std::move(part)));
+                owned.push_back(ConsumeIntoStorage(std::move(part)));
               }
-              return of_type(
-                  lir::ProductInstr{.components = std::move(components)});
+              return of_type(lir::AggregateInstr{.parts = std::move(owned)});
             }
             if (unit_->Types().Get(built).Is<lir::MachineArrayType>()) {
               for (lir::Operand& part : *parts) {

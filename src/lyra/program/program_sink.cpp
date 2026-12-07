@@ -1075,7 +1075,7 @@ void BindValueEntries(const auto& add) {
       &lyra_rt_assoc_written_at_an_invalid_index);
   add("lyra_rt_queue_unlink", &lyra_rt_queue_unlink);
   add("lyra_rt_queue_apply_order", &lyra_rt_queue_apply_order);
-  add("lyra_rt_laidout_from_elements", &lyra_rt_laidout_from_elements);
+  add("lyra_rt_laidout_repeat", &lyra_rt_laidout_repeat);
   add("lyra_rt_assoc_construct", &lyra_rt_assoc_construct);
   add("lyra_rt_assoc_find", &lyra_rt_assoc_find);
   add("lyra_rt_assoc_prepare", &lyra_rt_assoc_prepare);

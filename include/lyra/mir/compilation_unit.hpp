@@ -1279,6 +1279,23 @@ using ClassBodyReach = std::variant<
   throw InternalError("mir: unknown record kind");
 }
 
+// The type of each part a structure constant of `type` holds, in order: the
+// members a structure of the library declares, or those of a structure the
+// source declares. Nothing for any other type, which no structure constant is
+// a value of.
+[[nodiscard]] inline auto StructurePartTypes(
+    const CompilationUnit& unit, TypeId type)
+    -> std::optional<std::span<const TypeId>> {
+  const Type& held = unit.types.Get(type);
+  if (const auto* library = held.As<LibraryType>()) {
+    return unit.LibraryRecordMembers(library->decl);
+  }
+  if (RecordOf(held) == nullptr) {
+    return std::nullopt;
+  }
+  return ProductElements(unit, type);
+}
+
 [[nodiscard]] inline auto MakeStringLiteral(
     TypeId string_type, std::string text) -> Expr {
   return Expr{

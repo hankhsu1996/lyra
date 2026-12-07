@@ -191,6 +191,12 @@ class CodeGenModule {
   // address is where the value lies. The module defines the ones its code and
   // its definitions name.
   auto GetAddrOfConstant(lir::ConstantId constant) -> llvm::GlobalVariable*;
+  // `value`, a value of `type`, as new data of this module alone whose address
+  // is where the value lies, for a build to copy from: as clang's
+  // `createUnnamedGlobalFrom` lays out an aggregate whose every part is
+  // constant.
+  auto CreateUnnamedGlobalFrom(lir::TypeId type, const lir::Constant& value)
+      -> llvm::GlobalVariable*;
   // Whether every byte `constant` is laid out as is zero.
   auto IsZeroConstant(lir::ConstantId constant) -> bool;
   // The address of what `referent` names, wherever the address stands: an
@@ -355,9 +361,18 @@ class CodeGenModule {
   // An address a constant holds, as the data it is.
   auto AddressData(const lir::Constant& address) -> llvm::Constant*;
 
-  // A structure of the library as data, each member where the library's own
-  // declaration of the structure puts it.
-  auto RecordData(const lir::ConstantRecord& record) -> llvm::Constant*;
+  // A structure of the library, of type `type`, as data, each member where the
+  // library's own declaration of the structure puts it.
+  auto LibraryRecordData(lir::TypeId type, const lir::ConstantRecord& record)
+      -> llvm::Constant*;
+  // A structure the source declares, of type `type`, as data, each member where
+  // this backend lays a value of the type out.
+  auto ProductData(lir::TypeId type, const lir::ConstantRecord& record)
+      -> llvm::Constant*;
+  // A fixed-size unpacked array of type `type` as data, its elements one after
+  // another at the stride this backend lays a value of the type out at.
+  auto UnpackedArrayData(lir::TypeId type, const lir::ConstantArray& array)
+      -> llvm::Constant*;
   // A view of entries of a constant array as data.
   auto SpanData(const lir::ConstantSpan& span) -> llvm::Constant*;
   // The alignment data of `type` is laid out at.

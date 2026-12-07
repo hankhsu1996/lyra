@@ -25,18 +25,18 @@ class RealValue {
  public:
   using HostType = Host;
 
-  RealValue() = default;
-  explicit RealValue(Host v) : v_(v) {
+  constexpr RealValue() = default;
+  constexpr explicit RealValue(Host v) : v_(v) {
   }
 
   // LRM 6.12.1: a `shortreal` <-> `real` reshape is a host float-precision
   // cast. Explicit so the two precisions never convert implicitly.
   template <typename Other>
-  explicit RealValue(const RealValue<Other>& o)
+  constexpr explicit RealValue(const RealValue<Other>& o)
       : v_(static_cast<Host>(o.Value())) {
   }
 
-  [[nodiscard]] auto Value() const -> Host {
+  [[nodiscard]] constexpr auto Value() const -> Host {
     return v_;
   }
 
