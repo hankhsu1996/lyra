@@ -1,6 +1,7 @@
 // One module instantiated once per block of a generate loop, every instance
 // alike and each holding instances of another module (LRM 23.3). N is how many
 // of the outer instances there are.
+// @each-adds: members read
 module Leaf (input var bit c, input var int d, output int q);
   always @(posedge c) q <= d + 1;
 endmodule

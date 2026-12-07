@@ -1,6 +1,7 @@
 // A loop around a loop, the inner blocks choosing an alternative by the outer
 // index (LRM 27.5). Every outer block states the same construct with both
 // alternatives. N is how many blocks the outer loop counts out.
+// @each-adds: members read
 module Top #(parameter int N = 4);
   int sink [N][4];
   for (genvar g = 0; g < N; g += 1) begin : gg

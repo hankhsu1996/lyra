@@ -807,34 +807,81 @@ auto CompilationUnitName(
 
 namespace {
 
-// Whether `candidate` is the type the declaration `type` came from declares. A
-// type written in place of a name is one type for every data object its
-// declaration statement declares (LRM 6.22.1 c), while the front end elaborates
-// it once per object; what the objects share is the text that wrote it.
-auto DeclaredBySameText(
-    const slang::ast::Type& candidate, const slang::ast::Type& type) -> bool {
-  const slang::ast::Type& canonical = candidate.getCanonicalType();
-  return &canonical == &type || (type.getSyntax() != nullptr &&
-                                 canonical.getSyntax() == type.getSyntax());
+// The name the declaration whose text wrote `type` declares: the typedef's,
+// the nettype's or the type parameter's, or else the first data object, net,
+// parameter, port, member or loop variable's. A type written in place of a
+// name is one type for every object its declaration declares (LRM 6.22.1 c),
+// while the front end elaborates it once per object; what the objects share is
+// that text. A type written as what a subroutine returns, or as a parameter's
+// value, is named by no declaration.
+auto DeclaredNameOf(const slang::ast::Type& type)
+    -> std::optional<std::string_view> {
+  namespace syntax = slang::syntax;
+  const syntax::SyntaxNode* written = type.getSyntax();
+  if (written == nullptr) return std::nullopt;
+  const syntax::SyntaxNode* statement = written->parent;
+  // A port's type sits in its header, and a type parameter's default in the
+  // clause after its name.
+  if (statement != nullptr &&
+      (syntax::PortHeaderSyntax::isKind(statement->kind) ||
+       statement->kind == syntax::SyntaxKind::EqualsTypeClause)) {
+    statement = statement->parent;
+  }
+  if (statement == nullptr) return std::nullopt;
+  const auto first =
+      [](const auto& declarators) -> std::optional<std::string_view> {
+    if (declarators.empty()) return std::nullopt;
+    return declarators[0]->name.valueText();
+  };
+  if (const auto* typedef_decl =
+          statement->as_if<syntax::TypedefDeclarationSyntax>()) {
+    return typedef_decl->name.valueText();
+  }
+  if (const auto* nettype =
+          statement->as_if<syntax::NetTypeDeclarationSyntax>()) {
+    return nettype->name.valueText();
+  }
+  if (const auto* type_param =
+          statement->as_if<syntax::TypeAssignmentSyntax>()) {
+    return type_param->name.valueText();
+  }
+  if (const auto* member =
+          statement->as_if<syntax::StructUnionMemberSyntax>()) {
+    return first(member->declarators);
+  }
+  if (const auto* loop_var =
+          statement->as_if<syntax::ForVariableDeclarationSyntax>()) {
+    return loop_var->declarator->name.valueText();
+  }
+  if (const auto* data = statement->as_if<syntax::DataDeclarationSyntax>()) {
+    return first(data->declarators);
+  }
+  if (const auto* net = statement->as_if<syntax::NetDeclarationSyntax>()) {
+    return first(net->declarators);
+  }
+  if (const auto* param =
+          statement->as_if<syntax::ParameterDeclarationSyntax>()) {
+    return first(param->declarators);
+  }
+  if (const auto* port = statement->as_if<syntax::PortDeclarationSyntax>()) {
+    return first(port->declarators);
+  }
+  if (const auto* ansi = statement->as_if<syntax::ImplicitAnsiPortSyntax>()) {
+    return ansi->declarator->name.valueText();
+  }
+  if (const auto* formal = statement->as_if<syntax::FunctionPortSyntax>()) {
+    return formal->declarator->name.valueText();
+  }
+  return std::nullopt;
 }
 
-// The step a type is in the scope that declares it: under the name it answers
-// to there -- the typedef declaring it, or else the first data object its
-// declaration statement declares (LRM 6.22.1 c) -- and where nothing declares
-// it by name, by where it sits.
+// The step a type is in the scope that declares it: under the name its
+// declaration gives it, and where none does, by where it sits. Every unit
+// naming the type asks, so the name is read off the text that wrote the type,
+// whose cost does not follow what the scope declares.
 auto TypeStepOf(const slang::ast::Type& type) -> support::DefPathData {
-  for (const auto& member : type.getParentScope()->members()) {
-    if (const auto* alias = member.as_if<slang::ast::TypeAliasType>()) {
-      if (DeclaredBySameText(alias->targetType.getType(), type)) {
-        return support::TypeStep{.name = std::string{alias->name}};
-      }
-      continue;
-    }
-    if (const auto* value = member.as_if<slang::ast::ValueSymbol>()) {
-      if (DeclaredBySameText(value->getType(), type)) {
-        return support::TypeStep{.name = std::string{value->name}};
-      }
-    }
+  if (const std::optional<std::string_view> name = DeclaredNameOf(type)) {
+    return support::TypeStep{.name = std::string{*name}};
   }
   return support::UnnamedTypeStep{
       .position = static_cast<std::uint32_t>(type.getIndex())};

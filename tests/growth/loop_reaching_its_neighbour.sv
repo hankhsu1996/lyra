@@ -2,6 +2,7 @@
 // declares, by a hierarchical name indexed one below their own (LRM 23.6,
 // 27.4). Every block past the first is one text reaching a different block. N
 // is how many blocks the loop counts out.
+// @each-adds: members read
 module Top #(parameter int N = 4);
   logic [N-1:0] a;
   logic y;

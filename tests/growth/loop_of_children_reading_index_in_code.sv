@@ -14,6 +14,7 @@
 // @each-adds: lir.members,
 // @each-adds: lir.type steps, lir.types
 // @each-adds: mir.statements 81
+// @each-adds: members read
 module Child #(parameter int P = 0) (input logic [63:0] d, output logic [63:0] q);
   always_comb q = 64'(d[P:0]);
 endmodule

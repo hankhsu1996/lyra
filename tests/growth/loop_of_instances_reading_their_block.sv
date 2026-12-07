@@ -4,7 +4,7 @@
 //
 // The front end shares no elaborated body a name leaves upward, so each
 // instance is lowered to HIR on its own and found to come out as the one body.
-// @each-adds: lowerings 1
+// @each-adds: lowerings 1, members read
 module Leaf (input var bit c, output int o);
   always @(posedge c) o <= cell_block.seed;
 endmodule

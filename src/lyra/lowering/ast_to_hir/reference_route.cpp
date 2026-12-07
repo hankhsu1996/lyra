@@ -1575,7 +1575,8 @@ auto UnitLowerer::StartInEnclosing(const slang::ast::Scope& scope)
   // other instance, so where the search went is this instance's alone.
   hir::ScopesPassed passed;
   for (const slang::ast::Scope* level =
-           InstantiationOf(home_->as<slang::ast::InstanceBodySymbol>())
+           InstantiationOf(
+               home_->asSymbol().as<slang::ast::InstanceBodySymbol>())
                .getHierarchicalParent();
        level != nullptr && level != &scope;
        level = level->asSymbol().getHierarchicalParent()) {

@@ -174,7 +174,10 @@ smaller: what it left behind grown by what the design says its extra steps add.
 both. A test gives one answer for one tree, and those two are read off the machine running it as
 much as off the tree, so a busy executor moves them from one run of the same tree to the next. A
 stage whose time grows faster than its size is still a defect, and it is found only where the stage
-counts the work it does, which few stages do yet.
+counts the work it does, which few stages do yet. Where it does, a kind of work a design names
+without a count is held to at most twice the smaller run's. Work that grows with the size does at
+most twice as much at twice the size, since what both runs do alike is never less than nothing,
+while work that grows with the square of the size does more.
 
 A count the source text writes out -- the members of a structure or a union, the operands of a
 chain, the arguments of a call, the ports of an instance -- is no parameter the language can

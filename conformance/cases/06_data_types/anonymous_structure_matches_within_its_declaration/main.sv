@@ -6,8 +6,34 @@
 // another, in a function, as a class property, or as a member of another
 // structure -- and a typedef inside a generate loop declares a type of its own
 // for each iteration (LRM 6.22). Each is a structure type with every
-// whole-value operation (LRM 7.2, 11.4.5, 20.9).
+// whole-value operation (LRM 7.2, 11.4.5, 20.9). An enumeration written in
+// place is the same: two members of one structure, each written with its own,
+// have two types, two members declared together share one, and one may be
+// written as a loop variable's type or a type parameter's default (LRM 6.19,
+// 12.7.1, 6.20.3).
+module Defaulted #(type T = enum {kIdle, kBusy, kDone}) (output string named);
+  T state;
+  initial begin
+    state = state.last();
+    named = state.name();
+  end
+endmodule
+
 module Top;
+  struct packed {
+    enum logic [1:0] {kLow, kHigh} narrow;
+    enum logic [3:0] {kNone, kSome, kAll} wide;
+  } coded;
+
+  struct {
+    enum {kOff, kOn} near, far;
+  } switches;
+
+  string defaulted_named;
+  Defaulted defaulted(defaulted_named);
+
+  int loop_states;
+
   struct {
     int count;
     logic [3:0] tag;
@@ -53,6 +79,13 @@ module Top;
 
   initial begin
     Holder holder;
+
+    coded.wide = coded.wide.last();
+    switches.far = switches.far.last();
+    switches.near = switches.far;
+    for (enum {kFirst, kSecond, kThird} step = kFirst; step != kThird;
+         step = step.next())
+      loop_states++;
 
     first = '{5, 4'b0011};
     second = first;
@@ -112,6 +145,17 @@ module Top;
       $fatal(1, "each generate iteration did not keep its own entry");
     if ($isunknown(g[1].entry) !== 1'b1)
       $fatal(1, "a generate iteration's structure did not start with an x flag");
+    if ($bits(coded) !== 6 || coded.narrow.num() !== 2 || coded.wide.num() !== 3)
+      $fatal(1, "two members' own enumerations were not two types");
+    if (coded.wide.name() != "kAll")
+      $fatal(1, "coded.wide was named %s, expected kAll", coded.wide.name());
+    if (switches.near.name() != "kOn")
+      $fatal(1, "switches.near was named %s, expected kOn", switches.near.name());
+    if (defaulted_named != "kDone")
+      $fatal(1, "a type parameter's default enumeration was named %s",
+             defaulted_named);
+    if (loop_states !== 2)
+      $fatal(1, "loop_states was %0d, expected 2", loop_states);
     $display("All checks passed");
   end
 endmodule

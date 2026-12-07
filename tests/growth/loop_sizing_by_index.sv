@@ -3,6 +3,7 @@
 // is a procedure of its own over a type of its own. N is how many blocks the
 // loop counts out.
 // @each-adds: mir.callables 1, mir.types 1, lir.functions 1, lir.types 1, bytes
+// @each-adds: members read
 module Top #(parameter int N = 4);
   logic [N-1:0] a;
   logic [N-1:0] y;

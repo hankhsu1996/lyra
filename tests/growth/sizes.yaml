@@ -42,6 +42,7 @@ loop_selecting_by_index: 256
 loop_sizing_by_index: 64
 module_variables: 256
 named_blocks: 256
+package_class_specializations: 64
 packed_value_width: 4194304
 port_connections: 256
 procedures: 256

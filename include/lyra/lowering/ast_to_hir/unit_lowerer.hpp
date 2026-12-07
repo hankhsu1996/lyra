@@ -4,6 +4,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <span>
 #include <string>
@@ -790,18 +791,35 @@ class UnitLowerer {
   void DefineNamespaceVariable(
       const support::QualifiedName& name, hir::StructuralDataObjectId object);
 
-  // The slang scope this unit is lowered from -- a module instance body or a
-  // package. A constant expression the lowering must evaluate itself (an LRM
-  // 20.7 dimension index) is evaluated against its symbol.
+  // The slang scope this unit's root stands for -- a design element's body, a
+  // package or a `$unit` scope, which for a free-standing specialization is
+  // the one declaring its generic. A constant expression the
+  // lowering must evaluate itself (an LRM 20.7 dimension index) is evaluated
+  // against its symbol.
   [[nodiscard]] auto SourceScope() const -> const slang::ast::Scope& {
     return *scope_;
   }
 
-  // Whether this unit holds `decl`. Every walk of the scope this unit is
-  // lowered from asks it, since that scope may declare what another unit
-  // holds: a generic's specializations, or everything but the one
-  // specialization a unit of its own holds.
+  // Whether this unit holds `decl`. A scope of the unit may declare what
+  // another unit holds -- a generic's specializations, each a unit of its own
+  // -- so every walk of one asks it.
   [[nodiscard]] auto Owns(const slang::ast::Symbol& decl) const -> bool;
+
+  // The members of `scope` this unit holds, each member looked at counted as
+  // read. A unit whose home is not its root scope holds none of that scope's
+  // own members, so it looks at none of them, or each specialization would
+  // cost what that whole scope declares.
+  [[nodiscard]] auto OwnMembersOf(const slang::ast::Scope& scope) const {
+    auto members = scope.members();
+    if (&scope == scope_ && home_ != scope_) {
+      members = {members.end(), members.end()};
+    }
+    return members |
+           std::views::filter([this](const slang::ast::Symbol& member) {
+             CountMemberRead();
+             return Owns(member);
+           });
+  }
 
   // Lowers a slang type to a HIR TypeId. Identity is the pool's and is
   // structural, so what the frontend-keyed memo here adds is only a shortcut
@@ -2149,7 +2167,7 @@ class UnitLowerer {
       const slang::ast::ParameterSymbol& param) const -> bool;
 
   // Hands `visit` every declaration outside a body this unit holds, each before
-  // anything inside it.
+  // anything inside it: its home and what the home declares.
   template <typename Visit>
   auto WalkOwnDeclarations(Visit& visit)
       -> std::invoke_result_t<Visit&, const slang::ast::Symbol&>;
@@ -2165,9 +2183,13 @@ class UnitLowerer {
   auto LowerOwnScope() -> diag::Result<BuiltScope>;
 
   LoweringFacts facts_;
-  // The symbol whose declarations this unit holds.
-  const slang::ast::Symbol* home_;
-  // The scope `home_` is lowered and declared from.
+  // The scope whose declarations this unit holds.
+  const slang::ast::Scope* home_;
+  // The scope this unit's root stands for: `home_` itself, or for a
+  // free-standing specialization the package or `$unit` scope declaring its
+  // generic, under which its code is lowered so that its bodies reach that
+  // scope's names as the scope's own bodies do. Such a unit holds none of the
+  // scope's own members.
   const slang::ast::Scope* scope_;
   // What the body reaches outside itself, which is everything the lowering
   // learns of the instance it was elaborated for.
@@ -2305,7 +2327,18 @@ auto UnitLowerer::WalkOwnDeclarations(Visit& visit)
   const auto name_of = [&](const slang::ast::ClassType& cls) {
     return UnitName(cls, Names());
   };
-  return WalkDeclarationScopes(*scope_, owned, name_of);
+  const auto enters = [&](const slang::ast::ClassType& spec) {
+    return Owns(spec);
+  };
+  // The walk starts at the unit's home, which the unit holds by its being its
+  // home, so the home is visited before what is inside it without the test
+  // each declaration inside it takes.
+  if constexpr (std::is_void_v<Result>) {
+    visit(home_->asSymbol());
+  } else {
+    if (auto r = visit(home_->asSymbol()); !r) return r;
+  }
+  return WalkDeclarationScopes(*home_, owned, name_of, enters);
 }
 
 // Mints the identity of every procedural scope the bodies of `walked`
