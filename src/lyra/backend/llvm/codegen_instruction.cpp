@@ -108,16 +108,15 @@ auto AggregateAsData(
   std::vector<lir::Constant> data;
   data.reserve(parts.size());
   for (const lir::AggregateOperand& part : parts) {
-    const lir::Operand& value = std::visit(
+    std::optional<lir::Constant> constant = std::visit(
         Overloaded{
-            [](const lir::CopyOperand& copied) -> const lir::Operand& {
-              return copied.value;
+            [&](const lir::CopyOperand& copied) {
+              return ConstantNamedBy(unit, copied.value);
             },
-            [](const lir::MoveOperand& moved) -> const lir::Operand& {
-              return moved.value;
+            [&](const lir::MoveOperand& moved) {
+              return ConstantNamedBy(unit, moved.value);
             }},
         part);
-    std::optional<lir::Constant> constant = ConstantNamedBy(unit, value);
     if (!constant) {
       return std::nullopt;
     }
