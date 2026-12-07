@@ -5,6 +5,7 @@
 #include "lyra/hir/assertion.hpp"
 #include "lyra/hir/constraint.hpp"
 #include "lyra/hir/expr.hpp"
+#include "lyra/hir/operands.hpp"
 #include "lyra/hir/pattern.hpp"
 #include "lyra/hir/procedural_scope.hpp"
 #include "lyra/hir/procedural_var.hpp"
@@ -40,6 +41,15 @@ struct ProceduralBody {
   // declared by the scope it stands in.
   base::Arena<ControlledAssertionDecl, ControlledAssertionId>
       controlled_assertions;
+
+  // The arenas holding every tree this body's expressions name.
+  [[nodiscard]] auto Trees() const -> TreeArenas {
+    return TreeArenas{
+        .patterns = &patterns,
+        .properties = &property_exprs,
+        .sequences = &sequence_exprs,
+        .constraints = &constraints};
+  }
 
   auto operator==(const ProceduralBody&) const -> bool = default;
 };

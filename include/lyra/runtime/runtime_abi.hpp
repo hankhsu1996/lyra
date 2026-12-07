@@ -427,11 +427,12 @@ void lyra_rt_constraint_members(
 void lyra_rt_constraint_rand(const void* problem, const void* reference);
 void lyra_rt_constraint_randc(const void* problem, const void* reference);
 // A random variable walked by its own type's code (LRM 18.4), after a call
-// above begins the walk on the whole of it: each array it holds, one whose
-// size the program chooses by a reference to it and its type's record, each
+// above begins the walk on the whole of it: each array it holds by a reference
+// to it, one whose size the program chooses with its type's record too, each
 // value it holds by a reference and its type's record, and the position of
 // each element entered before it and left after it.
-void lyra_rt_random_walk_fixed_array(const void* problem);
+void lyra_rt_random_walk_fixed_array(
+    const void* problem, const void* reference);
 void lyra_rt_random_walk_resizable_array(
     const void* problem, const void* reference, const void* type);
 void lyra_rt_random_walk_enter(const void* problem, std::int64_t position);
@@ -514,8 +515,23 @@ auto lyra_rt_constraint_primary_size(
     -> std::int64_t;
 auto lyra_rt_constraint_primary_every_part(
     const void* problem, const void* declared) -> std::int64_t;
+auto lyra_rt_constraint_primary_no_part(const void* problem) -> std::int64_t;
 void lyra_rt_constraint_primary_placed_by(
     const void* problem, std::int64_t primary, std::int64_t position);
+auto lyra_rt_constraint_no_object(const void* problem, const void* location)
+    -> std::int64_t;
+auto lyra_rt_constraint_no_element(const void* problem, const void* location)
+    -> std::int64_t;
+auto lyra_rt_constraint_after_sizes(const void* problem) -> std::int64_t;
+auto lyra_rt_constraint_size_open(const void* problem, const void* reference)
+    -> bool;
+auto lyra_rt_constraint_chooses_elements_of(
+    const void* problem, const void* reference) -> bool;
+auto lyra_rt_constraint_admits(const void* problem, std::int64_t guard) -> bool;
+auto lyra_rt_constraint_held_as(
+    const void* problem, std::int64_t term, bool truth) -> bool;
+auto lyra_rt_constraint_unselected(
+    const void* problem, std::int64_t condition, bool truth) -> bool;
 void lyra_rt_constraint_require(const void* problem, std::int64_t condition);
 void lyra_rt_constraint_prefer(
     const void* problem, std::int64_t condition, void* named,

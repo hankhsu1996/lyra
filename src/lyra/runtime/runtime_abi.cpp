@@ -2569,8 +2569,10 @@ void lyra_rt_constraint_randc(const void* problem, const void* reference) {
       lyra::support::RandomQualifier::kRandc);
 }
 
-void lyra_rt_random_walk_fixed_array(const void* problem) {
-  lyra::runtime::RandomWalkFixedArray(Read<ObjectRef>(problem));
+void lyra_rt_random_walk_fixed_array(
+    const void* problem, const void* reference) {
+  lyra::runtime::RandomWalkFixedArray(
+      Read<ObjectRef>(problem), ErasedAt(reference));
 }
 void lyra_rt_random_walk_resizable_array(
     const void* problem, const void* reference, const void* type) {
@@ -2791,10 +2793,58 @@ auto lyra_rt_constraint_primary_every_part(
       Read<ObjectRef>(problem), ErasedAt(declared));
 }
 
+auto lyra_rt_constraint_primary_no_part(const void* problem) -> std::int64_t {
+  return lyra::runtime::ConstraintPrimaryNoPart(Read<ObjectRef>(problem));
+}
+
 void lyra_rt_constraint_primary_placed_by(
     const void* problem, std::int64_t primary, std::int64_t position) {
   lyra::runtime::ConstraintPrimaryPlacedBy(
       Read<ObjectRef>(problem), primary, position);
+}
+
+auto lyra_rt_constraint_no_object(const void* problem, const void* location)
+    -> std::int64_t {
+  return lyra::runtime::ConstraintNoObject(
+      Read<ObjectRef>(problem), SourceLocationAt(location));
+}
+
+auto lyra_rt_constraint_no_element(const void* problem, const void* location)
+    -> std::int64_t {
+  return lyra::runtime::ConstraintNoElement(
+      Read<ObjectRef>(problem), SourceLocationAt(location));
+}
+
+auto lyra_rt_constraint_after_sizes(const void* problem) -> std::int64_t {
+  return lyra::runtime::ConstraintAfterSizes(Read<ObjectRef>(problem));
+}
+
+auto lyra_rt_constraint_size_open(const void* problem, const void* reference)
+    -> bool {
+  return lyra::runtime::ConstraintSizeOpen(
+      Read<ObjectRef>(problem), ErasedAt(reference));
+}
+
+auto lyra_rt_constraint_chooses_elements_of(
+    const void* problem, const void* reference) -> bool {
+  return lyra::runtime::ConstraintChoosesElementsOf(
+      Read<ObjectRef>(problem), ErasedAt(reference));
+}
+
+auto lyra_rt_constraint_admits(const void* problem, std::int64_t guard)
+    -> bool {
+  return lyra::runtime::ConstraintAdmits(Read<ObjectRef>(problem), guard);
+}
+
+auto lyra_rt_constraint_held_as(
+    const void* problem, std::int64_t term, bool truth) -> bool {
+  return lyra::runtime::ConstraintHeldAs(Read<ObjectRef>(problem), term, truth);
+}
+
+auto lyra_rt_constraint_unselected(
+    const void* problem, std::int64_t condition, bool truth) -> bool {
+  return lyra::runtime::ConstraintUnselected(
+      Read<ObjectRef>(problem), condition, truth);
 }
 
 void lyra_rt_constraint_require(const void* problem, std::int64_t condition) {

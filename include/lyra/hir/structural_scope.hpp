@@ -26,6 +26,7 @@
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/foreign_export.hpp"
 #include "lyra/hir/foreign_import_id.hpp"
+#include "lyra/hir/operands.hpp"
 #include "lyra/hir/owned_child_step.hpp"
 #include "lyra/hir/pattern.hpp"
 #include "lyra/hir/procedural_scope.hpp"
@@ -775,6 +776,16 @@ struct StructuralScope {
   // value dump (LRM 21.7.1.2) among them. The scopes inside this one describe
   // their own.
   std::vector<DescribedDataObject> described;
+
+  // The arenas holding every tree this scope's expressions name: its patterns
+  // alone, since no property, sequence or constraint is written in a scope.
+  [[nodiscard]] auto Trees() const -> TreeArenas {
+    return TreeArenas{
+        .patterns = &patterns,
+        .properties = nullptr,
+        .sequences = nullptr,
+        .constraints = nullptr};
+  }
 
   // Two scopes are equal when everything they state is equal. Derived rather
   // than written. A field added to any node below is compared

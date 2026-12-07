@@ -247,33 +247,69 @@ a library.
   one. So the runtime is handed references and positions and never a type to walk, and a write the
   solver makes is told at the element it wrote.
 - **A select at a position a random variable decides stands for the part the answer's position
-  reaches** (LRM 18.4), as the element constraint of a constraint library does. Its term is a
-  choice, by the index's term, among the term at each position the selected value holds -- counted,
-  or its keys visited, as a `foreach` visits them, while the description is stated -- and, at a
-  position it does not hold, the term of what a read there gives, the element type's default, the
-  array's own, or 0 for a character of a string (LRM 6.16, 7.4.5, 7.8.6, 7.9.11). A member reached
-  through a handle that is null at a position the call may take holds zero, since a null handle
-  names no object (LRM 8.4), and a position the index's type cannot hold is one it never takes. Each
-  position's term is the same expression stated with the index standing for that position, so a
-  size, a reduction, a member or a further select past the element is carried with it, and a name
-  selecting at two such positions is a choice of choices, the one nearest its variable outermost.
-  Whether the call chooses the index is known only as the description is stated, by the object's
-  modes and the call's list, so the description asks the problem, and an index the call holds names
-  the one part at its value.
+  reaches**, as the element constraint of a constraint library does; LRM 18.4 and 18.5.7.1 list what
+  an index may read without naming a random variable or forbidding one, and the ruling is in
+  `language_conformance.md`. Its term is a choice, by the index's term, among the term at each
+  position the selected value holds -- counted, or its keys visited, as a `foreach` visits them,
+  while the description is stated -- and, at a position it does not hold, the term of what a read
+  there gives, the element type's default, the array's own, or 0 for a character of a string (LRM
+  6.16, 7.4.5, 7.8.6, 7.9.11). A member reached through a handle that is null at a position the call
+  may take holds zero, since a null handle names no object (LRM 8.4), and a position the index's
+  type cannot hold is one it never takes. Each position's term is the same expression stated with
+  the index standing for that position, so a size, a reduction, a member or a further select past
+  the element is carried with it, and a name selecting at two such positions is a choice of choices,
+  the one nearest its variable outermost. Whether the call chooses the index is known only as the
+  description is stated, by the object's modes and the call's list, so the description asks the
+  problem, and an index the call holds names the one part at its value.
 - **A position the description holds names a part only where the selected value holds that
   position**, as a C++ program reads a map by looking a key up rather than by indexing it, which
   would add the entry. Elsewhere the select names no storage, so the constraint reads it as any read
   does -- the element type's default or the array's own, with the warning a read of an associative
   array gives (LRM 7.4.5, 7.8.6, 7.9.11) -- and the array is as it was, since only a write or a
-  reference argument adds an entry (LRM 7.8.7). Which positions a value holds is what a `foreach`
-  over it would visit. A soft constraint, an ordering or a `disable soft` naming such a part names a
-  run of no bits of the variable the array lies in, which only that variable named whole overlaps,
-  and a variable the call wants ahead is wanted only where the value holds its position; each does
-  the same where a handle on the way to the part is null (LRM 8.4). A position a function's argument
-  reaches, a part-select's included, is wanted ahead of the call (LRM 18.5.11), and so is one a
-  method call in the argument reaches the object or value it acts on by. What such a method reads of
-  a string, an array or an object -- characters, keys, a length, the object's state -- is never a
-  value the call chooses (LRM 18.4), so it reads them as they are.
+  reference argument adds an entry (LRM 7.8.7); but where the call chooses the array's elements,
+  their values exist only at the positions it holds, so a read past them cannot be evaluated (LRM
+  18.5.12, below). Which positions a value holds is what a `foreach` over it would visit. A soft
+  constraint, an ordering or a `disable soft` naming such a part names a run of no bits of the
+  variable the array lies in, which only that variable named whole overlaps, and a variable the call
+  wants ahead is wanted only where the value holds its position. A name reached through a handle
+  that is null names no part at all, the handle naming no object (LRM 8.4), so an ordering or a
+  disable naming it does nothing, while a position it is selected at that cannot be evaluated fails
+  the call as a constraint's error does (the ruling is in `language_conformance.md`). A position a
+  function's argument reaches, a part-select's included, is wanted ahead of the call (LRM 18.5.11),
+  and so is one a method call in the argument reaches the object or value it acts on by. What such a
+  method reads of a string, an array or an object -- characters, keys, a length, the object's state
+  -- is never a value the call chooses (LRM 18.4), so it reads them as they are.
+- **A term is bits, an evaluation error, or a value over elements whose array's size is still to be
+  chosen**, and the operators combine them as Figure 18-3 combines a guard's values (LRM 18.5.12):
+  `&&`, `||`, `->` and `?:` whose deciding operand holds a value never look at the operand it makes
+  irrelevant, and any other operator with an operand that is no bits is no bits either. A member
+  read or a method called through a null handle, and an element a random array does not hold at a
+  position the description holds, is an evaluation error, placed where the source reads it.
+- **A value a constraint reads before anything is solved is evaluated where the description is
+  stated, and an evaluation that meets an error stops there**, as a Rust expression with `?` does:
+  what consumes the value -- an operator, an index, a function's argument, the object a method acts
+  on -- is never evaluated, and the constraint's term is the error. The right operand of `&&`, `||`
+  or `->` is evaluated only where the left one does not decide the operation, an operand of `?:`
+  only where its condition may select it, so neither where the condition has no value, and a
+  condition of `&&&` only where those before it may all be true (LRM 12.6.2); whether an operand
+  decides is asked of the problem as a guard is, so one reading a random variable decides nothing
+  before the solve. An operand that decides `&&`, `||` or `->` decides it from either side even
+  where the other is an error, by Figure 18-3 at every depth, the conjunction a hard constraint is
+  split into included (the rulings are in `language_conformance.md`). Each handle the value reads
+  through, a function's argument and an operand nested in one included, is evaluated once and
+  tested, and the read goes through the value tested. The random variables a function's argument is
+  written with are wanted by its text, wherever in it they stand, through the handles the call reads
+  through where those are still held; where they are not -- inside an operand of an operation that
+  may leave it unevaluated -- wanting reaches the handles again, as does naming the parts a soft
+  constraint reads and the operands a decided operation leaves out, since a function in a constraint
+  may run any number of times, at least once (LRM 18.5.11). A part wanting cannot reach is not
+  wanted, and the constraint reading it meets the error, if it reads it at all. A function's body
+  runs as procedural code, which a constraint does not reach into. A guard -- the condition of an
+  implication or an `if` -- is asked of the problem as the description is stated, so the constraints
+  under one that holds false are never stated and can generate no error, and those under one reading
+  a random variable hold where it does. An error that reaches a constraint, hard or soft, or a guard
+  is reported once and fails the call, which answers 0 and leaves every variable as it was (LRM
+  18.6.3); the run goes on.
 - **Every class object starts with the part the runtime library declares for it**, holding the
   object's generator beside the modes every object keeps, and its class's definition states five
   bodies: declare the random variables, state the constraints, name the random objects its handles
@@ -290,10 +326,16 @@ a library.
   positions its selects name, which the compiler states.
 - **A call of `randomize()`** runs `pre_randomize` on the object and each object a random handle
   reaches, has every object declare its variables before any states a constraint, adds the inline
-  constraints, settles what has to be chosen first, and solves. Settling chooses array sizes and the
-  variables functions are handed (LRM 18.5.11) by the constraints those reach, resizes and writes
-  them, and states the description again with them held. A call that fails puts back what settling
-  changed.
+  constraints, settles what has to be chosen first, and solves. A hard constraint whose expression
+  is a conjunction is stated as each of its operands, so a size and a constraint over the elements
+  joined by `&&` are two constraints, except where the description holds one operand false: then the
+  conjunction is false whatever the others give, as `&&` is. While the call still chooses an array's
+  size, a constraint over its elements -- an element at a position, a reduction, `unique`, a
+  `foreach` -- waits rather than holding of the elements the array has now (LRM 18.5.7.1). Settling
+  chooses array sizes and the variables functions are handed (LRM 18.5.11) by the constraints those
+  reach, resizes and writes them, and states the description again with them held, which a
+  constraint that waited asks for even where no constraint names a size. A call that fails puts back
+  what settling changed.
 - **The solver builds an and-inverter circuit of the terms**, and draws variables no constraint ties
   together apart. A group's bits are decided in one fixed order -- set by set where orderings name
   some of them (below), and within a set its variables as declared, each from its most significant

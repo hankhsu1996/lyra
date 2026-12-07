@@ -1679,8 +1679,9 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
 
   // LRM 18.4: an array of this type, named by the reference the first
   // parameter holds, walked for a call of `randomize()` whose problem the
-  // second holds: the array named to the problem, so one whose size the
-  // program chooses is declared before its elements, then each element entered
+  // second holds: the array named to the problem by that reference, so one
+  // whose size the program chooses is declared before its elements and the
+  // problem knows whose elements it chooses, then each element entered
   // at its position, named by a reference formed from the array's as a write
   // through it would form one, walked as its own type is, and left. The array
   // is only read here; what the call chooses is written later through the
@@ -1717,7 +1718,9 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
           std::visit(
               Overloaded{
                   [&](const FixedSizeKind&) {
-                    tell(block, support::BuiltinFn::kRandomWalkFixedArray, {});
+                    tell(
+                        block, support::BuiltinFn::kRandomWalkFixedArray,
+                        {reference(block)});
                   },
                   [&](const DynamicArrayKind&) { resizable(); },
                   [&](const QueueKind&) { resizable(); }},

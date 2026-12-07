@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -12,6 +13,7 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/base/diag_message.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/constraint_circuit.hpp"
 #include "lyra/runtime/constraint_cycle.hpp"
@@ -92,10 +94,11 @@ struct RandomWalk {
 // own text names directly (LRM 18.5.9, 18.5.13.2): bits of the storage of its
 // own a name reaches, lying in the variable the source declares; the size of
 // an array; every part of a declared variable, where the text names it whole;
-// or a part of one at a position the call chooses, which stands for every part
-// of it until the answer places it. Each is identified by storage, never by
-// what the call chooses of it, so it names the same thing whether the variable
-// is chosen or held.
+// a part of one at a position the call chooses, which stands for every part
+// of it until the answer places it; or no part, for a name reached through a
+// handle that is null, which names no object (LRM 8.4). Each is identified by
+// storage, never by what the call chooses of it, so it names the same thing
+// whether the variable is chosen or held.
 struct BitsOfStorage {
   const void* declared = nullptr;
   const void* storage = nullptr;
@@ -111,8 +114,21 @@ struct EveryPartOfVariable {
 struct PartPlacedByCall {
   const void* declared = nullptr;
 };
+struct NoPart {};
 using ConstraintPrimary = std::variant<
-    BitsOfStorage, SizeOfArray, EveryPartOfVariable, PartPlacedByCall>;
+    BitsOfStorage, SizeOfArray, EveryPartOfVariable, PartPlacedByCall, NoPart>;
+
+// What stating one value of the description gave (LRM 18.5.12): its bits, a
+// constant's or ones the solver decides; an evaluation error, as the call
+// reports it and where the design wrote what failed; or nothing yet, for a
+// value over the elements of an array whose size the call has still to
+// choose, which is stated once that size is (LRM 18.5.7.1).
+struct EvaluationError {
+  base::DiagMessage message;
+  base::SourceLocation at;
+};
+struct StatedAfterSizes {};
+using StatedTerm = std::variant<CircuitBits, EvaluationError, StatedAfterSizes>;
 
 // One question a `randomize()` asks (LRM 18.6.1, 18.12): which values the
 // variables it may choose take so that every constraint in force holds. Code
@@ -121,7 +137,14 @@ using ConstraintPrimary = std::variant<
 // for an answer and lands it, as a program using a constraint library would.
 //
 // Every value of the description is a term: a variable's bits, a constant's,
-// or an operation's over terms, numbered in the order made. A variable is
+// or an operation's over terms, numbered in the order made. Stating is the
+// evaluation, before anything is solved, of every value the call does not
+// choose (LRM 18.5.12), so a term may instead be an evaluation error, or a
+// value left until the sizes the call chooses are fixed (LRM 18.5.7.1); an
+// operation over such a term is that term, except where Figure 18-3 lets a
+// logical operation's other operand decide it, and a constraint reading one
+// is not stated: the call fails at the first error, reported, and the
+// description is otherwise stated again once the sizes are. A variable is
 // named by a reference to its storage, so two names of one storage are one
 // variable. Whether it is chosen or held at what it holds is the call's to
 // say: by the variables the call lists (LRM 18.11, 18.12), and otherwise by
@@ -217,18 +240,34 @@ class ConstraintProblem final : public GcObject {
   // its size is not yet settled, and the size it has otherwise.
   [[nodiscard]] auto ArraySize(const ErasedReference& whole, std::size_t count)
       -> std::int64_t;
+  // Whether the call may still choose the size of the array the storage
+  // `array` names, so that what it holds is not yet what an iteration over it
+  // visits (LRM 18.5.7.1).
+  [[nodiscard]] auto SizeOpen(const ErasedReference& array) const -> bool;
+  // The array the storage `array` names is walked as a part of a variable
+  // declared random as `declared` says, its elements chosen where `enabled`
+  // is set, or as a part of one the call lists; whether the call chooses its
+  // elements decides what reading one it does not hold is (LRM 18.5.12).
+  void DeclareElementsOf(
+      const ErasedReference& array, support::RandomQualifier declared,
+      bool enabled);
+  void ListElementsOf(const ErasedReference& array);
+  [[nodiscard]] auto ChoosesElementsOf(const ErasedReference& array) const
+      -> bool;
   // The variable `term` is one a function a constraint calls is handed, so
   // it is chosen before the constraints the call's answer enters (LRM
   // 18.5.11).
   void Want(std::int64_t term);
-  // Settles what has to be chosen first: the size of every random array a
-  // constraint sized, by the constraints that reach a size and no element of
-  // an array being sized (LRM 18.5.7.1), and every variable a function is
-  // handed, by the constraints reading no other random variable (LRM
-  // 18.5.11). Each array is resized and each variable written, held from then
-  // on, and the description is then stated again to a problem holding
-  // nothing. False where nothing had to be, which leaves the problem as it
-  // is, or where nothing could be, after which the call fails.
+  // Settles what has to be chosen first: the size of every random array, by
+  // the constraints stated so far that reach one (LRM 18.5.7.1), and every
+  // variable a function is handed, by the constraints reading no other random
+  // variable (LRM 18.5.11). An array is resized only where a hard constraint
+  // or a soft one the answer keeps reaches its size (LRM 18.4), and each
+  // variable is written, held from then on. The description is then stated
+  // again to a problem holding nothing, as it is where only a constraint over
+  // elements was left until the sizes were fixed. False where nothing had to
+  // be, which leaves the problem as it is, or where nothing could be, after
+  // which the call fails.
   [[nodiscard]] auto SettleFirst() -> bool;
   [[nodiscard]] auto Failed() const -> bool {
     return failed_;
@@ -244,6 +283,15 @@ class ConstraintProblem final : public GcObject {
   // The term for a value the description reads and does not choose.
   [[nodiscard]] auto Constant(const void* value, const value::ValueType& type)
       -> std::int64_t;
+  // A term with no value: a member or a method reached through a handle that
+  // is null, or
+  // an element of an array the call chooses the elements of that the array
+  // does not hold, each an evaluation error at `at` (LRM 18.5.12); and a value
+  // over the elements of an array whose size is still to be chosen (LRM
+  // 18.5.7.1).
+  [[nodiscard]] auto NoObject(base::SourceLocation at) -> std::int64_t;
+  [[nodiscard]] auto NoElement(base::SourceLocation at) -> std::int64_t;
+  [[nodiscard]] auto AfterSizes() -> std::int64_t;
 
   // Operations over terms (LRM 11.4), each as wide as its operands, which the
   // description has brought to one width; a comparison and a logical
@@ -289,14 +337,15 @@ class ConstraintProblem final : public GcObject {
   // Whether the call chooses some bit of `term`, and the value of a term it
   // chooses none of, its bits above 64 dropped. A select at a position such a
   // term gives names the one part at that value, and one at a position the
-  // call chooses stands for whichever part the answer reaches.
+  // call chooses stands for whichever part the answer reaches; so does one at
+  // a position with no value, where each part is then that position's outcome.
   [[nodiscard]] auto Chooses(std::int64_t term) const -> bool;
   [[nodiscard]] auto HeldValue(std::int64_t term) const -> std::int64_t;
 
   // A primary, answered as which one it is: the `count` bits from bit `first`
   // of the storage `storage` names, lying in the variable `declared` names;
-  // the size of the array `array` names; or every part of the variable
-  // `declared` names. Naming a part chooses nothing of it: what the call
+  // the size of the array `array` names; every part of the variable `declared`
+  // names; or no part. Naming a part chooses nothing of it: what the call
   // chooses is what the variables' declarations and the constraints say.
   [[nodiscard]] auto PrimaryBits(
       std::int64_t first, std::int64_t count, const ErasedReference& declared,
@@ -306,15 +355,28 @@ class ConstraintProblem final : public GcObject {
       -> std::int64_t;
   [[nodiscard]] auto PrimaryEveryPart(const ErasedReference& declared)
       -> std::int64_t;
+  [[nodiscard]] auto PrimaryNoPart() -> std::int64_t;
   // `position` is a position the primary `primary` is reached by; where the
   // call chooses it, the primary is a part the call places, since which part
   // it reaches is not settled until the answer is.
   void PrimaryPlacedBy(std::int64_t primary, std::int64_t position);
 
+  // Whether the constraints under the guard `guard` are stated (LRM 18.5.12):
+  // not where it is false, nor where it has no value, which fails the call or
+  // leaves them until the sizes are fixed; where it reads a random variable
+  // they hold where it does.
+  [[nodiscard]] auto Admits(std::int64_t guard) -> bool;
+  // Whether the description holds `term` at the truth `truth`, a value the
+  // call does not choose (LRM 18.5.12).
+  [[nodiscard]] auto HeldAs(std::int64_t term, bool truth) -> bool;
+  // Whether the condition `condition` leaves out what it selects where it
+  // holds `truth`: where the description holds it at the other truth, or
+  // where it has no value, which selects nothing (LRM 11.4.11, 18.5.12).
+  [[nodiscard]] auto Unselected(std::int64_t condition, bool truth) -> bool;
   // A constraint every answer meets (LRM 18.5), and one an answer meets where
-  // it can (LRM 18.5.13); each holds where its term is nonzero. A soft one
-  // names the primaries `named` directly in its own text, apart from any
-  // condition it is under.
+  // it can (LRM 18.5.13); each holds where its term is nonzero, and is not
+  // stated where the term has no value. A soft one names the primaries `named`
+  // directly in its own text, apart from any condition it is under.
   void Require(std::int64_t condition);
   void Prefer(std::int64_t condition, std::span<const std::int64_t> named);
   // Drops every soft constraint stated so far, a soft distribution included,
@@ -430,6 +492,14 @@ class ConstraintProblem final : public GcObject {
     CircuitLiteral condition;
     SoftStanding standing;
   };
+  // A condition every answer meets, and whether the program's constraints
+  // state it, rather than the problem keeping a variable to what it may take:
+  // an enumeration's members, a size's bound, a bit held, a cycle's position.
+  // Only a size one the program states reads is constrained (LRM 18.4).
+  struct Hard {
+    CircuitLiteral condition;
+    bool from_program = false;
+  };
 
   // What the soft constraint `soft` asks of an answer: its condition, except
   // where a disable drops it.
@@ -468,9 +538,31 @@ class ConstraintProblem final : public GcObject {
   // Chooses each `randc` variable's next value before anything else (LRM
   // 18.4.2), pinning it in `condition`; false where one has none left.
   [[nodiscard]] auto ChooseCycles(CircuitLiteral& condition) -> bool;
+  [[nodiscard]] auto Stated(std::int64_t term) const -> const StatedTerm&;
   [[nodiscard]] auto Bits(std::int64_t term) const -> const CircuitBits&;
-  [[nodiscard]] auto Make(CircuitBits bits) -> std::int64_t;
+  [[nodiscard]] auto Make(StatedTerm stated) -> std::int64_t;
   [[nodiscard]] auto Truth(std::int64_t term) -> CircuitLiteral;
+  // The first of `terms` that is an evaluation error, else the first left
+  // until the sizes are fixed, which an operation over them is; none where
+  // each has a value.
+  [[nodiscard]] auto Unevaluated(std::initializer_list<std::int64_t> terms)
+      const -> std::optional<std::int64_t>;
+  [[nodiscard]] auto Unevaluated(std::span<const std::int64_t> terms) const
+      -> std::optional<std::int64_t>;
+  // The first of `terms` left until the sizes are fixed, where one is.
+  [[nodiscard]] auto AfterSizesAmong(std::initializer_list<std::int64_t> terms)
+      const -> std::optional<std::int64_t>;
+  // A distribution over `subject`, hard or soft as `soft` says.
+  [[nodiscard]] auto StateDistribution(
+      std::int64_t subject, std::int64_t guard, bool is_signed,
+      std::optional<SoftStanding> soft) -> std::int64_t;
+  // Whether `term` is a truth the description holds false.
+  [[nodiscard]] auto HeldFalse(std::int64_t term) -> bool;
+  [[nodiscard]] auto HeldTrue(std::int64_t term) -> bool;
+  // A constraint reading `term`, which has no value, is not stated: the call
+  // fails where it is an evaluation error, and the description is stated
+  // again once the sizes are fixed where it waits for them.
+  void Unstated(std::int64_t term);
   [[nodiscard]] auto VariableOf(std::int64_t term) const
       -> std::optional<std::size_t>;
   [[nodiscard]] auto PrimaryAt(std::int64_t primary) const
@@ -513,11 +605,11 @@ class ConstraintProblem final : public GcObject {
   // The storage the call lists, where it lists any.
   std::optional<std::unordered_set<const void*>> listed_;
   ConstraintCircuit circuit_;
-  std::vector<CircuitBits> terms_;
+  std::vector<StatedTerm> terms_;
   std::vector<Variable> variables_;
   std::unordered_map<const void*, std::size_t> variable_at_;
   std::unordered_map<const void*, value::Enumeration> members_;
-  std::vector<CircuitLiteral> hard_;
+  std::vector<Hard> hard_;
   std::vector<Soft> soft_;
   // How many soft constraints and soft distributions are stated so far.
   std::size_t softs_stated_ = 0;
@@ -533,7 +625,8 @@ class ConstraintProblem final : public GcObject {
     Natural weight;
   };
   // A distribution, and where a soft one stands, which becomes the soft
-  // constraint of the item chosen.
+  // constraint of the item chosen. One something it reads has no value for is
+  // not stated, and nothing is chosen for it.
   struct WeightedChoice {
     CircuitBits subject;
     CircuitLiteral guard;
@@ -541,11 +634,18 @@ class ConstraintProblem final : public GcObject {
     std::optional<SoftStanding> soft;
     std::vector<WeightedValues> items;
     std::optional<Natural> default_weight;
+    bool stated = true;
   };
   std::vector<WeightedChoice> distributions_;
   std::vector<std::vector<std::int64_t>> unique_;
   std::vector<RandomArray> arrays_;
   std::unordered_map<const void*, std::size_t> array_at_;
+  // The arrays whose elements the call chooses.
+  std::unordered_set<const void*> chosen_elements_;
+  // Whether some constraint was left until the sizes are fixed.
+  bool after_sizes_ = false;
+  // Which soft constraints the last answer kept, by their place in `soft_`.
+  std::vector<bool> kept_;
   // The variables wanted first, by their index, until settled.
   std::unordered_set<std::size_t> wanted_;
   // The storage settled first, held from then on.

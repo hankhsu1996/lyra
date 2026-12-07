@@ -69,14 +69,7 @@ struct OperandWalk {
   }
   // The reach handing this walk what the holder it is given evaluates.
   [[nodiscard]] auto Evaluated() const -> hir::EvaluatedOperands<OperandWalk> {
-    return {
-        .trees =
-            hir::TreeArenas{
-                .patterns = &body->patterns,
-                .properties = &body->property_exprs,
-                .sequences = &body->sequence_exprs,
-                .constraints = &body->constraints},
-        .visit = this};
+    return {.trees = body->Trees(), .visit = this};
   }
 };
 

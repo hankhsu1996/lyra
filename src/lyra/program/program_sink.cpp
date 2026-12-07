@@ -1043,8 +1043,19 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_constraint_primary_size", &lyra_rt_constraint_primary_size);
   add("lyra_rt_constraint_primary_every_part",
       &lyra_rt_constraint_primary_every_part);
+  add("lyra_rt_constraint_primary_no_part",
+      &lyra_rt_constraint_primary_no_part);
   add("lyra_rt_constraint_primary_placed_by",
       &lyra_rt_constraint_primary_placed_by);
+  add("lyra_rt_constraint_no_object", &lyra_rt_constraint_no_object);
+  add("lyra_rt_constraint_no_element", &lyra_rt_constraint_no_element);
+  add("lyra_rt_constraint_after_sizes", &lyra_rt_constraint_after_sizes);
+  add("lyra_rt_constraint_size_open", &lyra_rt_constraint_size_open);
+  add("lyra_rt_constraint_chooses_elements_of",
+      &lyra_rt_constraint_chooses_elements_of);
+  add("lyra_rt_constraint_admits", &lyra_rt_constraint_admits);
+  add("lyra_rt_constraint_held_as", &lyra_rt_constraint_held_as);
+  add("lyra_rt_constraint_unselected", &lyra_rt_constraint_unselected);
   add("lyra_rt_constraint_require", &lyra_rt_constraint_require);
   add("lyra_rt_constraint_prefer", &lyra_rt_constraint_prefer);
   add("lyra_rt_constraint_disable_soft", &lyra_rt_constraint_disable_soft);
