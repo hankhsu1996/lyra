@@ -91,26 +91,47 @@ class PropertyEvaluation {
 };
 
 // The wait an expect statement stops at, holding its evaluation of a property
-// that starts at the positions `start` and woken by its answer alone, under
-// the statement's `control`. The leaves are read here and not kept, laid out
-// in one array or each where its builder left it.
+// and woken by its answer alone. LRM 12.4.2.1 names an event control and a
+// wait statement as the points a process flushes its violation reports at, and
+// an expect is neither.
+class PropertyEvaluationAwaiter final : public StateAwaiter {
+ public:
+  PropertyEvaluationAwaiter(
+      RuntimeEffects& effects, std::span<const Trigger* const> clock,
+      std::span<const Trigger* const> disable_reads,
+      std::span<const std::uint64_t> start, const AssertionControl* control);
+  PropertyEvaluationAwaiter(const PropertyEvaluationAwaiter&) = delete;
+  auto operator=(const PropertyEvaluationAwaiter&)
+      -> PropertyEvaluationAwaiter& = delete;
+  PropertyEvaluationAwaiter(PropertyEvaluationAwaiter&&) = delete;
+  auto operator=(PropertyEvaluationAwaiter&&)
+      -> PropertyEvaluationAwaiter& = delete;
+  ~PropertyEvaluationAwaiter() override;
+
+  // The attempt the evaluation holds.
+  [[nodiscard]] auto Attempts() -> EvaluationAttempts*;
+
+  // Hands the evaluation the tick it runs and the closure of its one attempt.
+  void Bind(OwnedCall step, EvaluationAttempt::Closure closure);
+
+ private:
+  [[nodiscard]] auto Holds() const -> bool override;
+
+  PropertyEvaluation evaluation_;
+};
+
+// The wait of an expect statement whose property starts at the positions
+// `start`, under the statement's `control`. The leaves are read here and not
+// kept, laid out in one array or each where its builder left it.
 auto WaitOnPropertyEvaluation(
     RuntimeEffects& effects, std::span<const Trigger> clock,
     std::span<const Trigger> disable_reads,
     std::span<const std::uint64_t> start, const AssertionControl* control)
-    -> Wait;
+    -> PropertyEvaluationAwaiter;
 auto WaitOnPropertyEvaluation(
     RuntimeEffects& effects, std::span<const Trigger* const> clock,
     std::span<const Trigger* const> disable_reads,
     std::span<const std::uint64_t> start, const AssertionControl* control)
-    -> Wait;
-
-// The attempt the wait an expect statement built holds.
-auto AttemptsOf(Wait* wait) -> EvaluationAttempts*;
-
-// Hands the wait the tick its evaluation runs and the closure of its one
-// attempt.
-void BindPropertyEvaluation(
-    Wait* wait, OwnedCall step, EvaluationAttempt::Closure closure);
+    -> PropertyEvaluationAwaiter;
 
 }  // namespace lyra::runtime

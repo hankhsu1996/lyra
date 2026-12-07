@@ -254,9 +254,6 @@ struct BuiltinMirTypes {
   // written, and the record that value holds the address of.
   TypeId source_location;
   TypeId source_location_record;
-  TypeId wait;
-  // What each stop at a wait is handed.
-  TypeId wait_ptr;
   // The keeper a region's deferred closure is emplaced in.
   TypeId deferred_effects_ptr;
   TypeId coroutine_void;
@@ -430,8 +427,6 @@ struct CompilationUnit {
                 LibraryTypeOf(types, support::LibraryDecl::kSourceLocation),
             .source_location_record = LibraryTypeOf(
                 types, support::LibraryDecl::kSourceLocationRecord),
-            .wait = LibraryTypeOf(types, support::LibraryDecl::kWait),
-            .wait_ptr = TypeId{},
             .deferred_effects_ptr = types.Intern(
                 Type{PointerType{
                     .pointee = LibraryTypeOf(types, support::LibraryDecl::kDeferredEffects),
@@ -440,11 +435,11 @@ struct CompilationUnit {
             .wildcard_index = LibraryTypeOf(types, support::LibraryDecl::kWildcardIndex),
         },
         library_records(DeclareLibraryRecords(types)) {
-    // `Coroutine<void>` is the completion type of a process or fork branch, a
-    // pointer to a read report is what a function is handed, and a pointer to a
-    // wait is what a stop is handed. Each is built in the constructor body
-    // because each reads back an already-interned type; their member-list
-    // entries above are unused placeholders overwritten here.
+    // `Coroutine<void>` is the completion type of a process or fork branch, and
+    // a pointer to a read report is what a function is handed. Each is built
+    // in the constructor body because each reads back an already-interned
+    // type; their member-list entries above are unused placeholders
+    // overwritten here.
     // The field is a convenience alias for the canonical instance, not a
     // deduplication mechanism -- interning `Coroutine<void>` anywhere returns
     // this same id.
@@ -453,10 +448,6 @@ struct CompilationUnit {
     builtins.read_report_ptr = types.Intern(
         mir::Type{mir::PointerType{
             .pointee = builtins.read_report,
-            .ownership = mir::PointerOwnership::kBorrowed}});
-    builtins.wait_ptr = types.Intern(
-        mir::Type{mir::PointerType{
-            .pointee = builtins.wait,
             .ownership = mir::PointerOwnership::kBorrowed}});
   }
 

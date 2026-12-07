@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -143,6 +144,19 @@ auto LibraryTypeOf(const TypePool& types, support::LibraryDecl decl) -> TypeId {
 auto LibraryTypeOf(
     const TypePool& types, support::LibraryDecl decl, TypeId value) -> TypeId {
   return types.Intern(Type{LibraryType{.decl = decl, .args = {value}}});
+}
+
+auto WaitBuiltBy(const TypePool& types, support::BuiltinFn maker) -> TypeId {
+  const std::optional<support::LibraryDecl> built =
+      support::RuntimeEntryOf(maker).builds_wait;
+  if (!built.has_value()) {
+    throw InternalError(
+        std::format(
+            "mir: the wait {} builds is asked for, and it builds none -- "
+            "please report this as a bug",
+            support::RuntimeEntryOf(maker).name));
+  }
+  return LibraryTypeOf(types, *built);
 }
 
 auto VariableReferenceTo(

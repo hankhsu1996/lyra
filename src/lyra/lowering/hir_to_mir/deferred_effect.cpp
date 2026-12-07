@@ -259,7 +259,8 @@ auto AppendArrivalAtDueRegion(
     const mir::ExprId region_wait_id = body.Add(
         mir::MakeCallExpr(
             mir::Direct{.target = support::BuiltinFn::kResumeInNbaRegion}, {},
-            unit.builtins.wait));
+            mir::WaitBuiltBy(
+                unit.types, support::BuiltinFn::kResumeInNbaRegion)));
     body.AppendStmt(
         BuildStopStmt(unit_lowerer, carrier.Frame(), region_wait_id));
   }

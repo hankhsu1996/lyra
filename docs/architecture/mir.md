@@ -411,8 +411,8 @@ what the construct means.
   reaches it, whether it acts on an object and as which class, whether it updates that object, what
   it answers and what it is told of the type it answers at, how it reads each operand, whether it
   takes the run's handle, the report of what the evaluation reached, or where it was called, whether
-  it returns and whether it can be unwound out of, whether it answers a wait -- is one row of the
-  entry's declaration, so a consumer reads the property it needs and none lists the entries that
+  it returns and whether it can be unwound out of, which construct's wait it builds -- is one row of
+  the entry's declaration, so a consumer reads the property it needs and none lists the entries that
   have it. The run's handle is an ordinary operand, the answer of a call of the library's entry for
   the running run, since the run is reached ambiently and never through a receiver or a parameter of
   the body ([runtime_model.md](runtime_model.md)). An effect whose source form omits an optional

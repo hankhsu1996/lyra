@@ -52,23 +52,27 @@ the call is made as the frame stops at it, on a stack of its own, and it waits f
 wait enrols on what it watches for its whole life, which is as short as its use allows: outside the
 innermost loop around its stop for a wait on storage that stays the same every time the body reaches
 the stop, so each pass stops at the one wait, and in a block of its own around the stop where no
-loop repeats it. One only the stop can name -- a delay's amount, a fork's branches, what an
-evaluation reached -- is built at the stop, and so is one that reads a variable the body declares,
-which exists only from its declaration on (LRM 6.21) and is reached in the frame that declared it. A
-stop only marks the activation as parked on it; an occurrence while one is parked wakes it, and any
-other occurrence wakes nothing. A reaction's wait stands for its whole life and tells the reaction
-itself, which holds whether it is blocked there, so the same rule is one test of its own state. That
-is the C++ and Rust shape of the same thing -- an awaitable is a local of the coroutine, declared
-where its inputs are known, and a stop only awaits it. The wait holds its construct's awaiter in
-place, as a C++ awaiter is a temporary of the frame and a Rust future a field of its task, so
-building one allocates nothing. The constructs are a closed set, so a wait is as large as the
-largest of their awaiters, as an enumeration is as large as its largest alternative, and the one
-construct far larger than the rest keeps its large part apart. The places an awaiter enrols on point
-at it, so a wait is formed where it is held and never moves: a reaction's setup builds its wait in
-the storage the reaction holds for one. A wait on a standing state is reached by each change on the
-way there and asked whether the state holds now: a `join` watches each branch's termination, which a
-killed branch reaches as surely as one that ran out (LRM 9.3.2), `wait fork` the process's children
-(LRM 9.6.1), an `await` its target's termination (LRM 9.7).
+loop repeats it. One only the stop can name -- a delay's amount, a fork's branches -- is built at
+the stop, and so is one that reads a variable the body declares, which exists only from its
+declaration on (LRM 6.21) and is reached in the frame that declared it. A wait on what an evaluation
+reached -- a `wait (cond)`, an event control whose expression the process decides -- is built empty
+where the same storage rule places it, and each stop hands it what that evaluation reached before
+parking, so a loop of such stops builds nothing per pass; what it watches then stands from one stop
+to the next rather than for its whole life. A stop only marks the activation as parked on it; an
+occurrence while one is parked wakes it, and any other occurrence wakes nothing. A reaction's wait
+stands for its whole life and tells the reaction itself, which holds whether it is blocked there, so
+the same rule is one test of its own state. That is the C++ and Rust shape of the same thing -- an
+awaitable is a local of the coroutine, declared where its inputs are known, and a stop only awaits
+it. A wait is its construct's own awaiter, a class of the library's at a type of its own, held by
+value where the body holds it, as a C++ awaiter is a temporary of the frame at its own type and a
+Rust future a field of its task at its own; building one allocates nothing, and a frame keeps only
+as much as the constructs it stops at take. The places an awaiter enrols on point at it, so a wait
+is formed where it is held and never moves: a reaction's setup builds its wait in storage the
+reaction holds for it, of the size and alignment its process's definition states for that construct,
+and hands it to the reaction, which ends it with itself. A wait on a standing state is reached by
+each change on the way there and asked whether the state holds now: a `join` watches each branch's
+termination, which a killed branch reaches as surely as one that ran out (LRM 9.3.2), `wait fork`
+the process's children (LRM 9.6.1), an `await` its target's termination (LRM 9.7).
 
 A procedure's timing control asks afresh at its next stop, since it waits only for what happens once
 it is reached (LRM 9.4.2); a continuous assignment or a procedural continuous assignment is

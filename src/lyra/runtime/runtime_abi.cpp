@@ -10,10 +10,12 @@
 #include <exception>
 #include <format>
 #include <memory>
+#include <new>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -1801,6 +1803,22 @@ auto SourceLocationAt(const void* location) -> base::SourceLocation {
       static_cast<const base::SourceLocation::Impl*>(location));
 }
 
+// Builds a wait of `Construct`'s class at `out` from what `make` answers, and
+// checks that its awaiter lies where the wait does, as everything reaching a
+// wait by its address takes it to. The comparison folds to a constant for each
+// class.
+template <typename Construct, typename Make>
+void BuildWait(void* out, Make&& make) {
+  static_assert(std::is_base_of_v<Awaiter, Construct>);
+  value::BuildFrom<Construct>(out, std::forward<Make>(make));
+  if (static_cast<void*>(static_cast<Awaiter*>(
+          std::launder(static_cast<Construct*>(out)))) != out) {
+    throw InternalError(
+        "a wait's awaiter does not lie where the wait does -- please report "
+        "this as a bug");
+  }
+}
+
 }  // namespace
 
 }  // namespace lyra::runtime
@@ -1819,8 +1837,7 @@ using lyra::runtime::ArrayTypeAt;
 using lyra::runtime::AssertionControl;
 using lyra::runtime::AssociativeCoreAt;
 using lyra::runtime::AttachedDriver;
-using lyra::runtime::AttemptsOf;
-using lyra::runtime::BindPropertyEvaluation;
+using lyra::runtime::AwaiterAt;
 using lyra::runtime::Bit16;
 using lyra::runtime::Bit32;
 using lyra::runtime::Bit64;
@@ -1831,6 +1848,7 @@ using lyra::runtime::BlockEntry;
 using lyra::runtime::BlockTable;
 using lyra::runtime::BuildAt;
 using lyra::runtime::BuildReference;
+using lyra::runtime::BuildWait;
 using lyra::runtime::CancellationTarget;
 using lyra::runtime::CellBeginTakeover;
 using lyra::runtime::CellDriveTakeover;
@@ -1840,6 +1858,7 @@ using lyra::runtime::ChannelCancellation;
 using lyra::runtime::ClassObject;
 using lyra::runtime::ClosureValue;
 using lyra::runtime::Compared;
+using lyra::runtime::ContinuousAwaiter;
 using lyra::runtime::ControlEffect;
 using lyra::runtime::Coroutine;
 using lyra::runtime::current_runtime;
@@ -1847,6 +1866,7 @@ using lyra::runtime::CurrentExportScope;
 using lyra::runtime::CurrentForeignThread;
 using lyra::runtime::DeferredEffects;
 using lyra::runtime::Delay;
+using lyra::runtime::DelayAwaiter;
 using lyra::runtime::DelayReal;
 using lyra::runtime::DelayTicks;
 using lyra::runtime::DelayTicksReal;
@@ -1889,6 +1909,7 @@ using lyra::runtime::EvaluationAttempts;
 using lyra::runtime::EventSourceOf;
 using lyra::runtime::FileTable;
 using lyra::runtime::FindExportEntry;
+using lyra::runtime::ForeignTaskCallAwaiter;
 using lyra::runtime::ForkWaitAll;
 using lyra::runtime::ForkWaitFirst;
 using lyra::runtime::GcObject;
@@ -1900,6 +1921,7 @@ using lyra::runtime::InstantiationEntry;
 using lyra::runtime::InstantiationTable;
 using lyra::runtime::IntegralTypeAt;
 using lyra::runtime::IntOf;
+using lyra::runtime::JoinAwaiter;
 using lyra::runtime::LaidOutRefSet;
 using lyra::runtime::LandDesignation;
 using lyra::runtime::LandLaidOutDesignation;
@@ -1907,6 +1929,7 @@ using lyra::runtime::LeasedReference;
 using lyra::runtime::LeaseObject;
 using lyra::runtime::LeaveActivation;
 using lyra::runtime::LeaveCancellationTarget;
+using lyra::runtime::LevelConditionAwaiter;
 using lyra::runtime::Logic16;
 using lyra::runtime::Logic32;
 using lyra::runtime::Logic64;
@@ -1915,6 +1938,8 @@ using lyra::runtime::LogicWide;
 using lyra::runtime::LoopBlocks;
 using lyra::runtime::MakeForeignExecution;
 using lyra::runtime::MakeSharedCell;
+using lyra::runtime::NamedRegionAwaiter;
+using lyra::runtime::NbaRegionAwaiter;
 using lyra::runtime::NetOf;
 using lyra::runtime::NetReportsTo;
 using lyra::runtime::NetShowsSource;
@@ -1930,6 +1955,7 @@ using lyra::runtime::OpenTailRefWrite;
 using lyra::runtime::OpenWrite;
 using lyra::runtime::OwnedLaidOutCopy;
 using lyra::runtime::ParkAt;
+using lyra::runtime::PerIntervalAwaiter;
 using lyra::runtime::PositionNamedAt;
 using lyra::runtime::ProcessAwait;
 using lyra::runtime::ProcessKill;
@@ -1937,13 +1963,16 @@ using lyra::runtime::ProcessResume;
 using lyra::runtime::ProcessSelf;
 using lyra::runtime::ProcessStatus;
 using lyra::runtime::ProcessSuspend;
+using lyra::runtime::ProcessTerminationAwaiter;
 using lyra::runtime::ProgramLifetime;
+using lyra::runtime::PropertyEvaluationAwaiter;
 using lyra::runtime::QueueStepAppends;
 using lyra::runtime::QueueTypeAt;
 using lyra::runtime::RaiseDeclinedDeparture;
 using lyra::runtime::Read;
 using lyra::runtime::ReadReport;
 using lyra::runtime::RealTimeInUnit;
+using lyra::runtime::RecollectingEventAwaiter;
 using lyra::runtime::RefArmSampling;
 using lyra::runtime::RefBeginTakeover;
 using lyra::runtime::RefDriveTakeover;
@@ -1981,6 +2010,7 @@ using lyra::runtime::SimTimeInUnit;
 using lyra::runtime::SourceLocationAt;
 using lyra::runtime::SpanAt;
 using lyra::runtime::SpawnAll;
+using lyra::runtime::StandingAwaiter;
 using lyra::runtime::STimeInUnit;
 using lyra::runtime::TailRefSampledGet;
 using lyra::runtime::TakeBranches;
@@ -1998,8 +2028,8 @@ using lyra::runtime::Var;
 using lyra::runtime::VariableAt;
 using lyra::runtime::VariableOf;
 using lyra::runtime::VectorPropagationDelay;
-using lyra::runtime::Wait;
 using lyra::runtime::WaitFork;
+using lyra::runtime::WaitForkAwaiter;
 using lyra::runtime::WaitOn;
 using lyra::runtime::WaitOnPropertyEvaluation;
 using lyra::runtime::WaitPerChangeOnImplicitList;
@@ -2333,7 +2363,7 @@ auto lyra_rt_fork_wait_all(
     -> void* {
   auto& svc = *static_cast<RuntimeEffects*>(runtime);
   std::vector<Coroutine<void>> taken = TakeBranches(branches, branches_count);
-  lyra::value::BuildFrom<Wait>(
+  BuildWait<JoinAwaiter>(
       out, [&] { return ForkWaitAll(svc, std::span<Coroutine<void>>{taken}); });
   return out;
 }
@@ -2343,14 +2373,14 @@ auto lyra_rt_fork_wait_first(
     -> void* {
   auto& svc = *static_cast<RuntimeEffects*>(runtime);
   std::vector<Coroutine<void>> taken = TakeBranches(branches, branches_count);
-  lyra::value::BuildFrom<Wait>(out, [&] {
+  BuildWait<JoinAwaiter>(out, [&] {
     return ForkWaitFirst(svc, std::span<Coroutine<void>>{taken});
   });
   return out;
 }
 
 auto lyra_rt_wait_fork(void* runtime, void* out) -> void* {
-  lyra::value::BuildFrom<Wait>(
+  BuildWait<WaitForkAwaiter>(
       out, [&] { return WaitFork(*static_cast<RuntimeEffects*>(runtime)); });
   return out;
 }
@@ -2394,7 +2424,7 @@ void lyra_rt_process_kill(
 
 auto lyra_rt_process_await(
     const void* self, void* runtime, const void* location, void* out) -> void* {
-  lyra::value::BuildFrom<Wait>(out, [&] {
+  BuildWait<ProcessTerminationAwaiter>(out, [&] {
     return ProcessAwait(
         Read<ObjectRef>(self), *static_cast<RuntimeEffects*>(runtime),
         SourceLocationAt(location));
@@ -3102,7 +3132,7 @@ auto lyra_rt_delay(
     std::int64_t unit_power, std::int64_t precision_power, void* out) -> void* {
   const lyra::value::LoadedWords amount = NumberAt(
       duration, duration_width, duration_is_signed, duration_is_four_state);
-  lyra::value::BuildFrom<Wait>(out, [&] {
+  BuildWait<DelayAwaiter>(out, [&] {
     return Delay(
         *static_cast<RuntimeEffects*>(runtime), amount.View(), unit_power,
         precision_power);
@@ -3113,7 +3143,7 @@ auto lyra_rt_delay(
 auto lyra_rt_delay_real(
     void* runtime, const void* duration, std::int64_t unit_power,
     std::int64_t precision_power, void* out) -> void* {
-  lyra::value::BuildFrom<Wait>(out, [&] {
+  BuildWait<DelayAwaiter>(out, [&] {
     return DelayReal(
         *static_cast<RuntimeEffects*>(runtime), Read<Real>(duration),
         unit_power, precision_power);
@@ -3210,28 +3240,33 @@ auto lyra_rt_observation_fires(const void* observation) -> std::int64_t {
   return static_cast<const Observation*>(observation)->Fires() ? 1 : 0;
 }
 
-auto lyra_rt_wait_recollecting(
-    void* reports, std::uint64_t reports_count, void* observations,
-    std::uint64_t observations_count, void* out) -> void* {
-  lyra::value::BuildFrom<Wait>(out, [&] {
-    return WaitRecollecting(
-        SpanAt<ReadReport* const>(reports, reports_count),
-        SpanAt<const Observation* const>(observations, observations_count));
-  });
+auto lyra_rt_wait_recollecting(void* out) -> void* {
+  BuildWait<RecollectingEventAwaiter>(out, [] { return WaitRecollecting(); });
   return out;
 }
 
-auto lyra_rt_wait_until(void* reports, std::uint64_t reports_count, void* out)
-    -> void* {
-  lyra::value::BuildFrom<Wait>(out, [&] {
-    return WaitUntil(SpanAt<ReadReport* const>(reports, reports_count));
-  });
+void lyra_rt_wait_recollecting_watch(
+    void* wait, void* reports, std::uint64_t reports_count, void* observations,
+    std::uint64_t observations_count) {
+  static_cast<RecollectingEventAwaiter*>(wait)->Watch(
+      SpanAt<ReadReport* const>(reports, reports_count),
+      SpanAt<const Observation* const>(observations, observations_count));
+}
+
+auto lyra_rt_wait_until(void* out) -> void* {
+  BuildWait<LevelConditionAwaiter>(out, [] { return WaitUntil(); });
   return out;
+}
+
+void lyra_rt_wait_until_watch(
+    void* wait, void* reports, std::uint64_t reports_count) {
+  static_cast<LevelConditionAwaiter*>(wait)->Watch(
+      SpanAt<ReadReport* const>(reports, reports_count));
 }
 
 auto lyra_rt_wait_on(void* triggers, std::uint64_t triggers_count, void* out)
     -> void* {
-  lyra::value::BuildFrom<Wait>(out, [&] {
+  BuildWait<StandingAwaiter>(out, [&] {
     return WaitOn(SpanAt<const Trigger* const>(triggers, triggers_count));
   });
   return out;
@@ -3239,7 +3274,7 @@ auto lyra_rt_wait_on(void* triggers, std::uint64_t triggers_count, void* out)
 
 auto lyra_rt_wait_per_change_on_implicit_list(const void* report, void* out)
     -> void* {
-  lyra::value::BuildFrom<Wait>(out, [&] {
+  BuildWait<StandingAwaiter>(out, [&] {
     return WaitPerChangeOnImplicitList(static_cast<const ReadReport*>(report));
   });
   return out;
@@ -3247,7 +3282,7 @@ auto lyra_rt_wait_per_change_on_implicit_list(const void* report, void* out)
 
 auto lyra_rt_wait_per_interval_on_implicit_list(const void* report, void* out)
     -> void* {
-  lyra::value::BuildFrom<Wait>(out, [&] {
+  BuildWait<PerIntervalAwaiter>(out, [&] {
     return WaitPerIntervalOnImplicitList(
         static_cast<const ReadReport*>(report));
   });
@@ -3256,7 +3291,7 @@ auto lyra_rt_wait_per_interval_on_implicit_list(const void* report, void* out)
 
 auto lyra_rt_wait_continuously_on(
     void* triggers, std::uint64_t triggers_count, void* out) -> void* {
-  lyra::value::BuildFrom<Wait>(out, [&] {
+  BuildWait<ContinuousAwaiter>(out, [&] {
     return WaitContinuouslyOn(
         SpanAt<const Trigger* const>(triggers, triggers_count));
   });
@@ -3267,7 +3302,7 @@ auto lyra_rt_wait_on_property_evaluation(
     void* runtime, void* clock, std::uint64_t clock_count, void* disable_reads,
     std::uint64_t disable_reads_count, void* start, std::uint64_t start_count,
     const void* control, void* out) -> void* {
-  lyra::value::BuildFrom<Wait>(out, [&] {
+  BuildWait<PropertyEvaluationAwaiter>(out, [&] {
     return WaitOnPropertyEvaluation(
         *static_cast<RuntimeEffects*>(runtime),
         SpanAt<const Trigger* const>(clock, clock_count),
@@ -3279,12 +3314,11 @@ auto lyra_rt_wait_on_property_evaluation(
 }
 
 auto lyra_rt_attempts_of(void* wait) -> void* {
-  return AttemptsOf(static_cast<Wait*>(wait));
+  return static_cast<PropertyEvaluationAwaiter*>(wait)->Attempts();
 }
 
 void lyra_rt_bind_property_evaluation(void* wait, void* step, void* closure) {
-  BindPropertyEvaluation(
-      static_cast<Wait*>(wait),
+  static_cast<PropertyEvaluationAwaiter*>(wait)->Bind(
       AdoptClosure<lyra::support::EffectSignature>(step),
       lyra::runtime::EvaluationAttempt::Closure(
           static_cast<lyra::runtime::ClosureValue*>(closure)));
@@ -3293,7 +3327,11 @@ void lyra_rt_bind_property_evaluation(void* wait, void* step, void* closure) {
 auto lyra_rt_park_coroutine(void* runtime, void* stopping, void* wait) -> bool {
   return ParkAt(
       *static_cast<RuntimeEffects*>(runtime),
-      lyra::runtime::PromiseAt(stopping).activation, *static_cast<Wait*>(wait));
+      lyra::runtime::PromiseAt(stopping).activation, AwaiterAt(wait));
+}
+
+void lyra_rt_reaction_wait_built(void* wait) {
+  lyra::runtime::ReactionWaitBuilt(wait);
 }
 
 auto lyra_rt_read_report_for_waited_evaluation(void* out) -> void* {
@@ -3374,12 +3412,16 @@ auto lyra_rt_evaluation_in_progress(void* runtime) -> void* {
       *static_cast<RuntimeEffects*>(runtime));
 }
 
+void lyra_rt_read_report_clear(void* report) noexcept {
+  static_cast<ReadReport*>(report)->Clear();
+}
+
 void lyra_rt_refuse_report(const void* why, const void* location) {
   RefuseReport(static_cast<const char*>(why), SourceLocationAt(location));
 }
 
 auto lyra_rt_resume_in_nba_region(void* out) -> void* {
-  lyra::value::BuildFrom<Wait>(out, [] { return ResumeInNbaRegion(); });
+  BuildWait<NbaRegionAwaiter>(out, [] { return ResumeInNbaRegion(); });
   return out;
 }
 
@@ -3390,7 +3432,7 @@ auto lyra_rt_resume_in_region_after(
     std::int64_t precision_power, void* out) -> void* {
   const lyra::value::LoadedWords amount = NumberAt(
       duration, duration_width, duration_is_signed, duration_is_four_state);
-  lyra::value::BuildFrom<Wait>(out, [&] {
+  BuildWait<NamedRegionAwaiter>(out, [&] {
     return ResumeInRegionAfter(
         *static_cast<RuntimeEffects*>(runtime), region, amount.View(),
         unit_power, precision_power);
@@ -3401,7 +3443,7 @@ auto lyra_rt_resume_in_region_after(
 auto lyra_rt_resume_in_region_after_real(
     void* runtime, std::int64_t region, const void* duration,
     std::int64_t unit_power, std::int64_t precision_power, void* out) -> void* {
-  lyra::value::BuildFrom<Wait>(out, [&] {
+  BuildWait<NamedRegionAwaiter>(out, [&] {
     return ResumeInRegionAfterReal(
         *static_cast<RuntimeEffects*>(runtime), region, Read<Real>(duration),
         unit_power, precision_power);
@@ -3946,7 +3988,7 @@ auto lyra_rt_find_export_entry(void* scope, const void* subroutine)
 
 auto lyra_rt_foreign_task_call(void* runtime, void* closure, void* out)
     -> void* {
-  lyra::value::BuildFrom<Wait>(out, [&] {
+  BuildWait<ForeignTaskCallAwaiter>(out, [&] {
     return lyra::runtime::ForeignTaskCall(
         *static_cast<RuntimeEffects*>(runtime),
         AdoptClosure<lyra::support::EffectSignature>(closure));
@@ -7161,8 +7203,44 @@ void lyra_rt_observation_destroy(void* object) {
 void lyra_rt_read_report_destroy(void* object) {
   std::destroy_at(static_cast<ReadReport*>(object));
 }
-void lyra_rt_wait_destroy(void* object) {
-  std::destroy_at(static_cast<Wait*>(object));
+void lyra_rt_delay_wait_destroy(void* object) {
+  std::destroy_at(static_cast<DelayAwaiter*>(object));
+}
+void lyra_rt_nba_region_wait_destroy(void* object) {
+  std::destroy_at(static_cast<NbaRegionAwaiter*>(object));
+}
+void lyra_rt_named_region_wait_destroy(void* object) {
+  std::destroy_at(static_cast<NamedRegionAwaiter*>(object));
+}
+void lyra_rt_join_wait_destroy(void* object) {
+  std::destroy_at(static_cast<JoinAwaiter*>(object));
+}
+void lyra_rt_wait_fork_wait_destroy(void* object) {
+  std::destroy_at(static_cast<WaitForkAwaiter*>(object));
+}
+void lyra_rt_standing_wait_destroy(void* object) {
+  std::destroy_at(static_cast<StandingAwaiter*>(object));
+}
+void lyra_rt_per_interval_wait_destroy(void* object) {
+  std::destroy_at(static_cast<PerIntervalAwaiter*>(object));
+}
+void lyra_rt_continuous_wait_destroy(void* object) {
+  std::destroy_at(static_cast<ContinuousAwaiter*>(object));
+}
+void lyra_rt_level_condition_wait_destroy(void* object) {
+  std::destroy_at(static_cast<LevelConditionAwaiter*>(object));
+}
+void lyra_rt_recollecting_event_wait_destroy(void* object) {
+  std::destroy_at(static_cast<RecollectingEventAwaiter*>(object));
+}
+void lyra_rt_process_termination_wait_destroy(void* object) {
+  std::destroy_at(static_cast<ProcessTerminationAwaiter*>(object));
+}
+void lyra_rt_foreign_task_call_wait_destroy(void* object) {
+  std::destroy_at(static_cast<ForeignTaskCallAwaiter*>(object));
+}
+void lyra_rt_property_evaluation_wait_destroy(void* object) {
+  std::destroy_at(static_cast<PropertyEvaluationAwaiter*>(object));
 }
 void lyra_rt_dpi_bit_buffer_destroy(void* object) {
   std::destroy_at(static_cast<DpiBitBuffer*>(object));

@@ -420,8 +420,9 @@ appear as explicit CFG edges that hand control back to the scheduler, each after
 that builds its wait; the wait is held in a local of the body, so a stop reached again stops at the
 same wait. The optimizer sees the suspend point as an edge it can reason about (does it
 post-dominate any node, what values does it demand) rather than as a convention buried inside a
-node's semantics. A level wait lowers to a re-check loop -- evaluate, continue if true, else build
-the wait on what the evaluation reached and stop at it, then evaluate again on resume.
+node's semantics. A level wait lowers to a re-check loop around a wait built once before it --
+evaluate, continue if true, else hand the wait what the evaluation reached and stop at it, then
+evaluate again on resume.
 
 A structured `if` with then and else blocks becomes a conditional branch to two basic blocks that
 rejoin at a merge block; a switch becomes one terminator naming the block for each value and the

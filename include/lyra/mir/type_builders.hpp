@@ -80,6 +80,10 @@ auto LibraryTypeOf(const TypePool& types, support::LibraryDecl decl) -> TypeId;
 auto LibraryTypeOf(
     const TypePool& types, support::LibraryDecl decl, TypeId value) -> TypeId;
 
+// The type of the wait the library's entry `maker` builds, the one its caller
+// then stops at; a caller's error for an entry building none.
+auto WaitBuiltBy(const TypePool& types, support::BuiltinFn maker) -> TypeId;
+
 // A reference the library declares by `decl` to storage holding `value`, bound
 // as it is created or held as a member and bound after, which may be written
 // through where `mutability` says (LRM 13.5.2, 23.3.3).

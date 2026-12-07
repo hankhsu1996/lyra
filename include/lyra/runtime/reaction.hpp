@@ -6,7 +6,6 @@
 #include <expected>
 #include <memory>
 #include <optional>
-#include <utility>
 #include <variant>
 #include <vector>
 
@@ -29,13 +28,14 @@ class RuntimeEffects;
 // queue, and no continuation, since it always carries on from the start of its
 // body; so it is no activation, and nothing of it is a frame. It holds what
 // never changes once its setup has run -- the code of its parts, the object
-// they run on, its region set, and the wait its setup builds, which stands for
-// its whole life and tells this process directly -- its generator (LRM
-// 18.14.1), and one disposition: blocked on that wait, runnable, executing,
-// stopped from outside, or terminated. Its first evaluation calls the setup,
-// and the first pass too where its loop runs before it stops; each one after
-// it calls a pass, a plain call returning before the evaluation does; the
-// evaluation is what stops it at its wait again.
+// they run on, its region set, and the wait its setup builds in the storage the
+// run keeps for it, which stands for its whole life and tells this process
+// directly -- its generator (LRM 18.14.1), and one disposition: blocked on
+// that wait, runnable, executing, stopped from outside, or terminated. Its
+// first evaluation calls the setup, and the first pass too where its loop runs
+// before it stops; each one after it calls a pass, a plain call returning
+// before the evaluation does; the evaluation is what stops it at its wait
+// again.
 //
 // What the language may ask of it as a process -- `process::self()`, the
 // parent of a process it forks, the pass its deferred reports belong to,
@@ -46,10 +46,11 @@ class RuntimeEffects;
 class Reaction final : public Schedulable, public ProcessExecution {
  public:
   // `woken_into` is the queue a wake places it in, as `context` places what is
-  // woken; none where a wake runs it at the occurrence instead.
+  // woken; none where a wake runs it at the occurrence instead. `wait_storage`
+  // is where its setup builds its wait, as large as the definition states.
   Reaction(
       const abi::ReactionDefinition& definition, void* object,
-      const ExecutionContext& context, DrawRng generator,
+      void* wait_storage, const ExecutionContext& context, DrawRng generator,
       RegionQueue* woken_into);
   Reaction(const Reaction&) = delete;
   auto operator=(const Reaction&) -> Reaction& = delete;
@@ -183,6 +184,12 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // procedure of a program is one of the program's roots (LRM 24.3).
   [[nodiscard]] auto MakeProcess() -> std::shared_ptr<RuntimeProcess>;
 
+  // Its setup has built its wait, which it holds from here on and ends with
+  // its execution.
+  void WaitBuilt(Awaiter& wait) noexcept {
+    wait_ = &wait;
+  }
+
   // Nothing of it runs again, and the wait it held ends.
   void ReleaseExecution() override;
   // Blocked, its wait is told it stops listening; runnable, it leaves its
@@ -277,9 +284,19 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // and an error that left it is reported once it has, under its procedure.
   void Land(RuntimeEffects& effects, const Unwound& unwound);
 
+  // Ends its wait, and every membership the wait made, where its setup built
+  // one.
+  void EndWait() noexcept;
+
+  // Its wait, which a reaction reaching its loop has built.
+  [[nodiscard]] auto Waited() const -> Awaiter&;
+
   const abi::ReactionDefinition* definition_;
   void* object_;
-  Wait wait_;
+  void* wait_storage_;
+  // The wait its setup built in that storage; none before the setup builds it,
+  // or once it has ended.
+  Awaiter* wait_ = nullptr;
   ExecutionContext context_;
   // The current slot's queue of the region its context wakes it into, which
   // lasts the whole run, so a wake writes there directly. None where it is
@@ -308,24 +325,43 @@ class Reaction final : public Schedulable, public ProcessExecution {
   bool reached_since_wait_began_ = true;
 };
 
-// Every reaction of the run, each in storage that never moves, made a page at
-// a time so that a design of millions of them makes no allocation for each.
-// They live for the run, as static processes do.
+// The running reaction's setup built its wait at `wait`, in the storage the run
+// keeps for it.
+void ReactionWaitBuilt(void* wait);
+
+// Every reaction of the run and the storage of each one's wait, each in
+// storage that never moves, made a page at a time so that a design of millions
+// of them makes no allocation for each. They live for the run, as static
+// processes do.
 class ReactionTable {
  public:
-  template <typename... Args>
-  auto Add(Args&&... args) -> Reaction& {
-    if (pages_.empty() || used_ == kPerPage) {
-      pages_.push_back(std::make_unique<Page>());
-      used_ = 0;
-    }
-    return pages_.back()->at(used_++).emplace(std::forward<Args>(args)...);
-  }
+  ReactionTable() = default;
+  ReactionTable(const ReactionTable&) = delete;
+  auto operator=(const ReactionTable&) -> ReactionTable& = delete;
+  ReactionTable(ReactionTable&&) = delete;
+  auto operator=(ReactionTable&&) -> ReactionTable& = delete;
+  ~ReactionTable();
+
+  auto Add(
+      const abi::ReactionDefinition& definition, void* object,
+      const ExecutionContext& context, DrawRng generator,
+      RegionQueue* woken_into) -> Reaction&;
 
  private:
   static constexpr std::size_t kPerPage = 256;
   using Page = std::array<std::optional<Reaction>, kPerPage>;
+  // The bytes a page of waits' storage holds, and the alignment it starts at,
+  // which no awaiter's exceeds.
+  static constexpr std::size_t kWaitPageBytes = 16384;
+  static constexpr std::size_t kWaitPageAlignment = 16;
 
+  // `size` bytes at a multiple of `alignment` for a wait, from the last page
+  // where they fit there.
+  auto WaitStorage(std::size_t size, std::size_t alignment) -> void*;
+
+  std::vector<void*> wait_pages_;
+  // How many bytes of the last page of waits' storage are taken.
+  std::size_t wait_page_used_ = 0;
   std::vector<std::unique_ptr<Page>> pages_;
   // How many reactions the last page holds.
   std::size_t used_ = 0;

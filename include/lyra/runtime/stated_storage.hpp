@@ -11,22 +11,28 @@
 #include "lyra/runtime/assertion_control.hpp"
 #include "lyra/runtime/cancellation.hpp"
 #include "lyra/runtime/coroutine.hpp"
+#include "lyra/runtime/delay.hpp"
 #include "lyra/runtime/evaluation_attempts.hpp"
 #include "lyra/runtime/file_table.hpp"
+#include "lyra/runtime/foreign_execution.hpp"
+#include "lyra/runtime/fork.hpp"
 #include "lyra/runtime/hierarchy_segment.hpp"
 #include "lyra/runtime/loop_blocks.hpp"
 #include "lyra/runtime/mem_file.hpp"
+#include "lyra/runtime/nba_region.hpp"
 #include "lyra/runtime/net.hpp"
 #include "lyra/runtime/object_change.hpp"
 #include "lyra/runtime/observation.hpp"
 #include "lyra/runtime/open_write.hpp"
+#include "lyra/runtime/process_control.hpp"
+#include "lyra/runtime/property_wait.hpp"
 #include "lyra/runtime/read_report.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/shared_pointer.hpp"
 #include "lyra/runtime/timer.hpp"
 #include "lyra/runtime/trigger.hpp"
+#include "lyra/runtime/value_change_wait.hpp"
 #include "lyra/runtime/var.hpp"
-#include "lyra/runtime/wait.hpp"
 #include "lyra/runtime/weak_reference.hpp"
 #include "lyra/support/layout.hpp"
 #include "lyra/support/library_decl.hpp"
@@ -94,7 +100,24 @@ constexpr void ForEachDeclaredObjectClass(const Visit& visit) {
   visit(LibraryDecl::kTrigger, BuiltIn<Trigger>{});
   visit(LibraryDecl::kObservation, BuiltIn<Observation>{});
   visit(LibraryDecl::kReadReport, BuiltIn<ReadReport>{});
-  visit(LibraryDecl::kWait, BuiltIn<Wait>{});
+  visit(LibraryDecl::kDelayWait, BuiltIn<DelayAwaiter>{});
+  visit(LibraryDecl::kNbaRegionWait, BuiltIn<NbaRegionAwaiter>{});
+  visit(LibraryDecl::kNamedRegionWait, BuiltIn<NamedRegionAwaiter>{});
+  visit(LibraryDecl::kJoinWait, BuiltIn<JoinAwaiter>{});
+  visit(LibraryDecl::kWaitForkWait, BuiltIn<WaitForkAwaiter>{});
+  visit(LibraryDecl::kStandingWait, BuiltIn<StandingAwaiter>{});
+  visit(LibraryDecl::kPerIntervalWait, BuiltIn<PerIntervalAwaiter>{});
+  visit(LibraryDecl::kContinuousWait, BuiltIn<ContinuousAwaiter>{});
+  visit(LibraryDecl::kLevelConditionWait, BuiltIn<LevelConditionAwaiter>{});
+  visit(
+      LibraryDecl::kRecollectingEventWait, BuiltIn<RecollectingEventAwaiter>{});
+  visit(
+      LibraryDecl::kProcessTerminationWait,
+      BuiltIn<ProcessTerminationAwaiter>{});
+  visit(LibraryDecl::kForeignTaskCallWait, BuiltIn<ForeignTaskCallAwaiter>{});
+  visit(
+      LibraryDecl::kPropertyEvaluationWait,
+      BuiltIn<PropertyEvaluationAwaiter>{});
   visit(LibraryDecl::kLeasedReference, BuiltIn<LeasedReference>{});
   visit(LibraryDecl::kHierarchySegment, BuiltIn<HierarchySegment>{});
   visit(LibraryDecl::kChannelCancellation, BuiltIn<ChannelCancellation>{});

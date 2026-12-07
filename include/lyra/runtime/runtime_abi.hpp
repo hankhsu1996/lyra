@@ -906,13 +906,18 @@ auto lyra_rt_observation_fires(const void* observation) -> std::int64_t;
 // the observations that decide it, and a `wait (cond)` whose loop tests the
 // condition (LRM 9.4.2, 9.4.3). The two part company where a stopped process is
 // started again: the condition is the loop's to read, while an event control
-// waits for the next occurrence (LRM 9.7). Each takes what its reports hold,
-// leaving them empty for the next evaluation.
-auto lyra_rt_wait_recollecting(
-    void* reports, std::uint64_t reports_count, void* observations,
-    std::uint64_t observations_count, void* out) -> void*;
-auto lyra_rt_wait_until(void* reports, std::uint64_t reports_count, void* out)
-    -> void*;
+// waits for the next occurrence (LRM 9.7). Each is built watching nothing,
+// once for the body holding it, and each stop at it first has it `watch` what
+// the evaluation just made reached, which leaves the reports empty for the
+// next evaluation; a stop never takes storage once the most places it watches
+// have been watched.
+auto lyra_rt_wait_recollecting(void* out) -> void*;
+void lyra_rt_wait_recollecting_watch(
+    void* wait, void* reports, std::uint64_t reports_count, void* observations,
+    std::uint64_t observations_count);
+auto lyra_rt_wait_until(void* out) -> void*;
+void lyra_rt_wait_until_watch(
+    void* wait, void* reports, std::uint64_t reports_count);
 
 // A wait for what happens at one of `triggers` to be an event for it (LRM
 // 9.4.2 / 9.4.2.2 / 15.5.2). An empty span means "never wake up".
@@ -947,11 +952,17 @@ auto lyra_rt_wait_on_property_evaluation(
 auto lyra_rt_attempts_of(void* wait) -> void*;
 void lyra_rt_bind_property_evaluation(void* wait, void* step, void* closure);
 
-// Every wait above is built in storage the caller gives, and every stop is
-// this, at one of them, answering whether the caller must give up control.
-// The frame stopping is handed over as its promise (`stopping`), as a C++
-// awaiter is handed the coroutine suspending at it.
+// Every wait above is built in storage the caller gives, as an object of its
+// own construct's class, and every stop is this, at one of them, answering
+// whether the caller must give up control. The frame stopping is handed over
+// as its promise (`stopping`), as a C++ awaiter is handed the coroutine
+// suspending at it.
 auto lyra_rt_park_coroutine(void* runtime, void* stopping, void* wait) -> bool;
+
+// The wait a reaction's setup has just built in the storage the reaction gave
+// it, which the reaction then stops at whenever it is not running, and ends
+// when it does.
+void lyra_rt_reaction_wait_built(void* wait);
 
 // What an evaluation states the places it reached in: the report a waited
 // evaluation hands on, one an implicit list is collected into, and one a
@@ -965,8 +976,9 @@ auto lyra_rt_park_coroutine(void* runtime, void* stopping, void* wait) -> bool;
 // function handed it runs, and for whether it runs the body a constant
 // function call runs; the bracket an evaluation takes around itself; and the
 // report of the evaluation in progress, which an exported function foreign
-// code calls is handed. A body reading something no wait can watch yet
-// refuses the report, and the design fails there.
+// code calls is handed; and emptying a waited evaluation's report as its
+// statement is left, so it holds no object past it. A body reading something
+// no wait can watch yet refuses the report, and the design fails there.
 auto lyra_rt_read_report_for_waited_evaluation(void* out) -> void*;
 auto lyra_rt_read_report_for_implicit_list(void* out) -> void*;
 auto lyra_rt_read_report_for_constant_evaluation(void* out) -> void*;
@@ -990,6 +1002,7 @@ auto lyra_rt_read_report_evaluates_as_constant(const void* report) noexcept
 void lyra_rt_read_report_begin_evaluation(void* report, void* runtime);
 void lyra_rt_read_report_end_evaluation(void* report, void* runtime) noexcept;
 auto lyra_rt_evaluation_in_progress(void* runtime) -> void*;
+void lyra_rt_read_report_clear(void* report) noexcept;
 void lyra_rt_refuse_report(const void* why, const void* location);
 
 // An event (LRM 15.5), which crosses as the address of its value, a reference
@@ -2701,7 +2714,19 @@ void lyra_rt_hierarchy_segment_destroy(void* object);
 void lyra_rt_trigger_destroy(void* object);
 void lyra_rt_observation_destroy(void* object);
 void lyra_rt_read_report_destroy(void* object);
-void lyra_rt_wait_destroy(void* object);
+void lyra_rt_delay_wait_destroy(void* object);
+void lyra_rt_nba_region_wait_destroy(void* object);
+void lyra_rt_named_region_wait_destroy(void* object);
+void lyra_rt_join_wait_destroy(void* object);
+void lyra_rt_wait_fork_wait_destroy(void* object);
+void lyra_rt_standing_wait_destroy(void* object);
+void lyra_rt_per_interval_wait_destroy(void* object);
+void lyra_rt_continuous_wait_destroy(void* object);
+void lyra_rt_level_condition_wait_destroy(void* object);
+void lyra_rt_recollecting_event_wait_destroy(void* object);
+void lyra_rt_process_termination_wait_destroy(void* object);
+void lyra_rt_foreign_task_call_wait_destroy(void* object);
+void lyra_rt_property_evaluation_wait_destroy(void* object);
 void lyra_rt_dpi_bit_buffer_destroy(void* object);
 void lyra_rt_dpi_logic_buffer_destroy(void* object);
 void lyra_rt_dpi_open_array_destroy(void* object);

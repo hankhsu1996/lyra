@@ -306,40 +306,32 @@ auto CurrentForeignThread() -> CoroutineThread& {
   return *ForeignThreadSlot();
 }
 
-namespace {
+ForeignTaskCallAwaiter::ForeignTaskCallAwaiter(
+    RuntimeEffects& effects,
+    OwnedClosure<support::EffectSignature> foreign_call)
+    : Awaiter(OnResuming::kKeepsPendingReports),
+      effects_(&effects),
+      foreign_call_(std::move(foreign_call)) {
+}
 
-class ForeignTaskCallAwaiter final : public Awaiter {
- public:
-  ForeignTaskCallAwaiter(
-      RuntimeEffects& effects,
-      OwnedClosure<support::EffectSignature> foreign_call)
-      : Awaiter(OnResuming::kKeepsPendingReports),
-        effects_(&effects),
-        foreign_call_(std::move(foreign_call)) {
+ForeignTaskCallAwaiter::~ForeignTaskCallAwaiter() = default;
+
+// The call runs on the thread of the process executing, which is the thread
+// the stopping frame is the innermost frame of.
+void ForeignTaskCallAwaiter::Stop(Stopping& stopping) {
+  if (effects_->RunningThread().EnterForeignExecution(
+          MakeForeignExecution(std::move(foreign_call_)))) {
+    stopping.CarriesOn();
+  } else {
+    stopping.UnderAForeignCall();
   }
-
-  // The call runs on the thread of the process executing, which is the thread
-  // the stopping frame is the innermost frame of.
-  void Stop(Stopping& stopping) override {
-    if (effects_->RunningThread().EnterForeignExecution(
-            MakeForeignExecution(std::move(foreign_call_)))) {
-      stopping.CarriesOn();
-    } else {
-      stopping.UnderAForeignCall();
-    }
-  }
-
- private:
-  RuntimeEffects* effects_;
-  OwnedClosure<support::EffectSignature> foreign_call_;
-};
-
-}  // namespace
+}
 
 auto ForeignTaskCall(
     RuntimeEffects& effects,
-    OwnedClosure<support::EffectSignature> foreign_call) -> Wait {
-  return MakeWait<ForeignTaskCallAwaiter>(effects, std::move(foreign_call));
+    OwnedClosure<support::EffectSignature> foreign_call)
+    -> ForeignTaskCallAwaiter {
+  return ForeignTaskCallAwaiter{effects, std::move(foreign_call)};
 }
 
 }  // namespace lyra::runtime

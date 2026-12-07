@@ -1242,7 +1242,9 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kAttemptsOf:
     case support::BuiltinFn::kBindPropertyEvaluation:
     case support::BuiltinFn::kWaitRecollecting:
+    case support::BuiltinFn::kWaitRecollectingWatch:
     case support::BuiltinFn::kWaitUntil:
+    case support::BuiltinFn::kWaitUntilWatch:
     case support::BuiltinFn::kReadReportForWaitedEvaluation:
     case support::BuiltinFn::kReadReportForImplicitList:
     case support::BuiltinFn::kReadReportForConstantEvaluation:
@@ -1257,6 +1259,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kReadReportEvaluatesAsConstant:
     case support::BuiltinFn::kReadReportBeginEvaluation:
     case support::BuiltinFn::kReadReportEndEvaluation:
+    case support::BuiltinFn::kReadReportClear:
     case support::BuiltinFn::kEvaluationInProgress:
     case support::BuiltinFn::kRefuseReport:
     case support::BuiltinFn::kSimTime:
@@ -1344,6 +1347,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kDisable:
     case support::BuiltinFn::kRegisterCoroutine:
     case support::BuiltinFn::kRegisterReaction:
+    case support::BuiltinFn::kReactionWaitBuilt:
     case support::BuiltinFn::kRegisterFinal:
     case support::BuiltinFn::kRunAssertionAction:
     case support::BuiltinFn::kEnterScopeStaticInit:

@@ -86,9 +86,28 @@ enum class LibraryDecl : std::uint8_t {
   // function it calls reports what it reads into; an `always_comb` or
   // `always_latch` collects its implicit list into one (LRM 9.2.2.2.1).
   kReadReport,
-  // LRM 9.4 a timing control as the body holds it, built so a stop reached
-  // again stops at the same wait.
-  kWait,
+  // The wait each construct a body stops at builds, which the body holds and
+  // stops at: a delay (LRM 9.4.1), the NBA region an event-controlled update
+  // waits for (LRM 9.4.5), a region a construct names itself, a fork's join
+  // (LRM 9.3.2), `wait fork` (LRM 9.6.1), the waits woken by what happens on
+  // storage -- one a change decides, the per-interval observer of an implicit
+  // list, a continuous process's sensitivity, a `wait` condition, and an event
+  // control its process decides (LRM 9.4.2, 9.4.3, 9.2.2.2.1, 4.9) -- awaiting
+  // another process (LRM 9.7), a DPI import task's foreign call (LRM 35.5.2),
+  // and an expect statement's property evaluation (LRM 16.17).
+  kDelayWait,
+  kNbaRegionWait,
+  kNamedRegionWait,
+  kJoinWait,
+  kWaitForkWait,
+  kStandingWait,
+  kPerIntervalWait,
+  kContinuousWait,
+  kLevelConditionWait,
+  kRecollectingEventWait,
+  kProcessTerminationWait,
+  kForeignTaskCallWait,
+  kPropertyEvaluationWait,
   // LRM 13.5.2 / 8.29 a reference a call binds where what it names lies in
   // something the program can let go of while the call runs, with a lease
   // keeping that thing in existence until at least the call returns.
@@ -490,6 +509,10 @@ struct LibraryDeclData {
   // A data type of the program (LRM 6.2): what a variable declaration names,
   // whose value answers every operation a value of the program does.
   bool is_a_data_type;
+  // The wait of a timing control (LRM 9.4), or of anything else a body stops
+  // at: what a stop is handed, as a Rust `.await` is handed a type
+  // implementing `Future`. Each construct's is a type of its own.
+  bool is_a_wait;
   Movability movability;
   // The entry building, out of no operands, the value one starts as (LRM
   // Table 6-7, Table 7-1), where one starts as a value rather than holding
@@ -804,6 +827,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .name = name,
         .params = {},
         .is_a_data_type = false,
+        .is_a_wait = false,
         .movability = Movability::kMovable,
         .default_value = std::nullopt,
         .constructor = std::nullopt,
@@ -833,6 +857,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .name = name,
         .params = {},
         .is_a_data_type = false,
+        .is_a_wait = false,
         .movability = Movability::kMovable,
         .default_value = std::nullopt,
         .constructor = std::nullopt,
@@ -874,6 +899,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .name = name,
         .params = {},
         .is_a_data_type = false,
+        .is_a_wait = false,
         .movability = Movability::kImmovable,
         .default_value = std::nullopt,
         .constructor = std::nullopt,
@@ -977,6 +1003,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .name = name,
         .params = params,
         .is_a_data_type = true,
+        .is_a_wait = false,
         .movability = Movability::kCopyable,
         .default_value = BuiltinFn::kDeclaredDefault,
         .constructor = std::nullopt,
@@ -1006,6 +1033,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .name = name,
         .params = params,
         .is_a_data_type = true,
+        .is_a_wait = false,
         .movability = Movability::kCopyable,
         .default_value = default_value,
         .constructor = std::nullopt,
@@ -1082,6 +1110,20 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .layout = {.size = size, .align = 8}, .needs_end = false};
   };
 
+  // The wait one construct builds, `size` bytes, held by value in the body
+  // that stops at it. The places it enrols on, and the execution parked on
+  // it, point at it, so it is formed where it is held and never moves.
+  static constexpr auto kWait = [](std::string_view name,
+                                   std::string_view entries, std::size_t size,
+                                   std::string_view cpp) -> LibraryDeclData {
+    LibraryDeclData declaration = kPayload(
+        name, entries, kWordsNeedingEnd(size), cpp,
+        Refers::kToNothingEndingFirst);
+    declaration.is_a_wait = true;
+    declaration.movability = Movability::kImmovable;
+    return declaration;
+  };
+
   switch (decl) {
     // LRM Table 6-7: a string starts empty, and a dynamic array, a queue and
     // an associative array start with no elements (LRM Table 7-1); a string
@@ -1147,6 +1189,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           .name = "wildcard index",
           .params = {},
           .is_a_data_type = false,
+          .is_a_wait = false,
           .movability = Movability::kCopyable,
           .default_value = std::nullopt,
           .constructor =
@@ -1258,17 +1301,81 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           "lyra::runtime::ReadReport", Refers::kIntoWhatItIsBuiltFrom);
       return &kReadReport;
     }
-    // A wait holds the awaiter of its construct in place, and the places
-    // that awaiter enrols on point at it, so it is formed where it is held.
-    case LibraryDecl::kWait: {
-      static constexpr LibraryDeclData kWait = [] {
-        LibraryDeclData declaration = kPayload(
-            "wait", "wait", kWordsNeedingEnd(96), "lyra::runtime::Wait",
-            Refers::kToNothingEndingFirst);
-        declaration.movability = Movability::kImmovable;
-        return declaration;
-      }();
-      return &kWait;
+    case LibraryDecl::kDelayWait: {
+      static constexpr LibraryDeclData kDelayWait =
+          kWait("delay wait", "delay_wait", 40, "lyra::runtime::DelayAwaiter");
+      return &kDelayWait;
+    }
+    case LibraryDecl::kNbaRegionWait: {
+      static constexpr LibraryDeclData kNbaRegionWait = kWait(
+          "NBA region wait", "nba_region_wait", 24,
+          "lyra::runtime::NbaRegionAwaiter");
+      return &kNbaRegionWait;
+    }
+    case LibraryDecl::kNamedRegionWait: {
+      static constexpr LibraryDeclData kNamedRegionWait = kWait(
+          "named region wait", "named_region_wait", 32,
+          "lyra::runtime::NamedRegionAwaiter");
+      return &kNamedRegionWait;
+    }
+    case LibraryDecl::kJoinWait: {
+      static constexpr LibraryDeclData kJoinWait =
+          kWait("join wait", "join_wait", 88, "lyra::runtime::JoinAwaiter");
+      return &kJoinWait;
+    }
+    case LibraryDecl::kWaitForkWait: {
+      static constexpr LibraryDeclData kWaitForkWait = kWait(
+          "wait fork wait", "wait_fork_wait", 64,
+          "lyra::runtime::WaitForkAwaiter");
+      return &kWaitForkWait;
+    }
+    case LibraryDecl::kStandingWait: {
+      static constexpr LibraryDeclData kStandingWait = kWait(
+          "standing wait", "standing_wait", 64,
+          "lyra::runtime::StandingAwaiter");
+      return &kStandingWait;
+    }
+    case LibraryDecl::kPerIntervalWait: {
+      static constexpr LibraryDeclData kPerIntervalWait = kWait(
+          "per-interval wait", "per_interval_wait", 64,
+          "lyra::runtime::PerIntervalAwaiter");
+      return &kPerIntervalWait;
+    }
+    case LibraryDecl::kContinuousWait: {
+      static constexpr LibraryDeclData kContinuousWait = kWait(
+          "continuous wait", "continuous_wait", 72,
+          "lyra::runtime::ContinuousAwaiter");
+      return &kContinuousWait;
+    }
+    case LibraryDecl::kLevelConditionWait: {
+      static constexpr LibraryDeclData kLevelConditionWait = kWait(
+          "level condition wait", "level_condition_wait", 56,
+          "lyra::runtime::LevelConditionAwaiter");
+      return &kLevelConditionWait;
+    }
+    case LibraryDecl::kRecollectingEventWait: {
+      static constexpr LibraryDeclData kRecollectingEventWait = kWait(
+          "recollecting event wait", "recollecting_event_wait", 80,
+          "lyra::runtime::RecollectingEventAwaiter");
+      return &kRecollectingEventWait;
+    }
+    case LibraryDecl::kProcessTerminationWait: {
+      static constexpr LibraryDeclData kProcessTerminationWait = kWait(
+          "process termination wait", "process_termination_wait", 72,
+          "lyra::runtime::ProcessTerminationAwaiter");
+      return &kProcessTerminationWait;
+    }
+    case LibraryDecl::kForeignTaskCallWait: {
+      static constexpr LibraryDeclData kForeignTaskCallWait = kWait(
+          "foreign task call wait", "foreign_task_call_wait", 40,
+          "lyra::runtime::ForeignTaskCallAwaiter");
+      return &kForeignTaskCallWait;
+    }
+    case LibraryDecl::kPropertyEvaluationWait: {
+      static constexpr LibraryDeclData kPropertyEvaluationWait = kWait(
+          "property evaluation wait", "property_evaluation_wait", 584,
+          "lyra::runtime::PropertyEvaluationAwaiter");
+      return &kPropertyEvaluationWait;
     }
     // A reference a call binds is copied together with the lease keeping
     // what it names, which a local of the frame keeps as the binding would

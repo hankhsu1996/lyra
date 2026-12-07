@@ -73,13 +73,13 @@ void Verify(const CompilationUnit& unit) {
 void AddAwaitingBody(CompilationUnit& unit, TypeId result) {
   CallableCode code = CallableCode::Defined(diag::SourceSpan{});
   code.result_type = result;
-  const LocalId held = code.locals.Add(LocalDecl{.type = unit.builtins.wait});
+  const TypeId delay = WaitBuiltBy(unit.types, support::BuiltinFn::kDelay);
+  const LocalId held = code.locals.Add(LocalDecl{.type = delay});
   Block inner;
   Builder inner_at(inner, diag::SourceSpan{});
   const ExprId wait = inner_at.Add(
       Expr{
-          .data =
-              WaitExpr{.wait = inner_at.LocalPlace(held, unit.builtins.wait)},
+          .data = WaitExpr{.wait = inner_at.LocalPlace(held, delay)},
           .type = unit.builtins.void_type});
   inner_at.AppendStmt(ExprStmt{.expr = wait});
   const BlockId scope = code.Body().child_scopes.Add(std::move(inner));
@@ -3869,16 +3869,14 @@ TEST(MirVerifyTest, ACleanupLeavesOnlyByRunningToItsEnd) {
       UnitWhoseCleanupHolds([](const CompilationUnit& u, CallableCode& code,
                                Builder cleanup) {
         code.result_type = u.builtins.coroutine_void;
-        const LocalId held =
-            code.locals.Add(LocalDecl{.type = u.builtins.wait});
+        const TypeId delay = WaitBuiltBy(u.types, support::BuiltinFn::kDelay);
+        const LocalId held = code.locals.Add(LocalDecl{.type = delay});
         cleanup.AppendStmt(
             ExprStmt{
                 .expr = cleanup.Add(
                     Expr{
                         .data =
-                            WaitExpr{
-                                .wait =
-                                    cleanup.LocalPlace(held, u.builtins.wait)},
+                            WaitExpr{.wait = cleanup.LocalPlace(held, delay)},
                         .type = u.builtins.void_type})});
       }),
       "a cleanup holds a wait, which is not stated not to leave it");

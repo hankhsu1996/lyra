@@ -1,31 +1,114 @@
 #include "lyra/runtime/reaction.hpp"
 
+#include <cstddef>
 #include <expected>
 #include <memory>
+#include <new>
+#include <span>
 #include <variant>
 
+#include "lyra/abi/records.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/runtime/cancellation.hpp"
 #include "lyra/runtime/region.hpp"
+#include "lyra/runtime/rng.hpp"
+#include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/runtime_process.hpp"
+#include "lyra/runtime/time_slot.hpp"
+#include "lyra/runtime/wait.hpp"
 #include "lyra/support/start_kind.hpp"
 
 namespace lyra::runtime {
 
 Reaction::Reaction(
-    const abi::ReactionDefinition& definition, void* object,
+    const abi::ReactionDefinition& definition, void* object, void* wait_storage,
     const ExecutionContext& context, DrawRng generator, RegionQueue* woken_into)
     : definition_(&definition),
       object_(object),
+      wait_storage_(wait_storage),
       context_(context),
       woken_into_(woken_into),
       process_(NotAskedFor{.seeded = generator}),
       running_(std::get<NotAskedFor>(process_).seeded, nullptr, nullptr) {
 }
 
-Reaction::~Reaction() = default;
+Reaction::~Reaction() {
+  EndWait();
+}
+
+void Reaction::EndWait() noexcept {
+  if (wait_ != nullptr) {
+    std::destroy_at(wait_);
+    wait_ = nullptr;
+  }
+}
+
+auto Reaction::Waited() const -> Awaiter& {
+  if (wait_ == nullptr) {
+    throw InternalError(
+        "Reaction: a reaction reached its loop with no wait built -- please "
+        "report this as a bug");
+  }
+  return *wait_;
+}
+
+void ReactionWaitBuilt(void* wait) {
+  Runner* const running = current_runtime().RunningExecution();
+  Reaction* const reaction =
+      running != nullptr ? running->ToldDirectly() : nullptr;
+  if (reaction == nullptr) {
+    throw InternalError(
+        "ReactionWaitBuilt: a reaction's wait is built by its setup, and no "
+        "reaction runs -- please report this as a bug");
+  }
+  reaction->WaitBuilt(AwaiterAt(wait));
+}
+
+ReactionTable::~ReactionTable() {
+  // Each reaction ends its wait, so the reactions end before the storage their
+  // waits were built in is let go.
+  pages_.clear();
+  for (void* page : wait_pages_) {
+    ::operator delete(page, std::align_val_t{kWaitPageAlignment});
+  }
+}
+
+auto ReactionTable::Add(
+    const abi::ReactionDefinition& definition, void* object,
+    const ExecutionContext& context, DrawRng generator, RegionQueue* woken_into)
+    -> Reaction& {
+  void* const wait_storage =
+      WaitStorage(definition.wait_size, definition.wait_alignment);
+  if (pages_.empty() || used_ == kPerPage) {
+    pages_.push_back(std::make_unique<Page>());
+    used_ = 0;
+  }
+  return pages_.back()->at(used_++).emplace(
+      definition, object, wait_storage, context, generator, woken_into);
+}
+
+auto ReactionTable::WaitStorage(std::size_t size, std::size_t alignment)
+    -> void* {
+  if (size > kWaitPageBytes || alignment > kWaitPageAlignment) {
+    throw InternalError(
+        "ReactionTable: a reaction's wait is larger or more strictly aligned "
+        "than any awaiter -- please report this as a bug");
+  }
+  std::size_t at = (wait_page_used_ + alignment - 1) / alignment * alignment;
+  if (wait_pages_.empty() || at + size > kWaitPageBytes) {
+    // Listed before it is taken, so a page taken is always one let go.
+    wait_pages_.push_back(nullptr);
+    wait_pages_.back() =
+        ::operator new(kWaitPageBytes, std::align_val_t{kWaitPageAlignment});
+    at = 0;
+  }
+  wait_page_used_ = at + size;
+  return std::span{static_cast<std::byte*>(wait_pages_.back()), kWaitPageBytes}
+      .subspan(at)
+      .data();
+}
 
 auto Reaction::Context() const noexcept -> const ExecutionContext& {
   return context_;
@@ -75,7 +158,7 @@ auto Reaction::Evaluate() -> std::expected<bool, Unwound> {
   if (!set_up_) {
     set_up_ = true;
     const std::expected<bool, Unwound> reaches_loop =
-        CatchUnwind(definition_->setup, object_, &wait_);
+        CatchUnwind(definition_->setup, object_, wait_storage_);
     if (!reaches_loop.has_value()) {
       return std::unexpected(reaches_loop.error());
     }
@@ -90,7 +173,7 @@ auto Reaction::Evaluate() -> std::expected<bool, Unwound> {
       case support::ReactionForm::kRunThenStop:
         break;
     }
-    resumes_at_flush_point_ = wait_.Awaited().IsReportFlushPoint();
+    resumes_at_flush_point_ = Waited().IsReportFlushPoint();
     switch (definition_->Form()) {
       case support::ReactionForm::kRunsOnce:
       case support::ReactionForm::kStopThenRun:
@@ -100,7 +183,7 @@ auto Reaction::Evaluate() -> std::expected<bool, Unwound> {
     }
   }
   const std::expected<void, Unwound> ran =
-      CatchUnwind(definition_->pass, object_, &wait_);
+      CatchUnwind(definition_->pass, object_, wait_storage_);
   if (!ran.has_value()) {
     return std::unexpected(ran.error());
   }
@@ -120,13 +203,13 @@ void Reaction::StopAtItsWait(RuntimeEffects& effects) {
   // Asked while this still executes, so what beginning the wait tells -- the
   // net change of an interval it ends -- is no event for it (LRM 9.4.2).
   Stopping stopping(effects, *this, context_.regions);
-  wait_.Awaited().Stop(stopping);
+  Waited().Stop(stopping);
   CarryOnAsPlaced(effects, stopping);
 }
 
 void Reaction::StopAgainAtItsWait(RuntimeEffects& effects) {
   Stopping stopping(effects, *this, context_.regions);
-  wait_.Awaited().StopAgain(stopping);
+  Waited().StopAgain(stopping);
   CarryOnAsPlaced(effects, stopping);
 }
 
@@ -163,7 +246,7 @@ void Reaction::ReachedWhileNotBlocked() {
     case Disposition::kSuspendedBlocked:
     case Disposition::kSuspendedRunnable:
       reached_since_wait_began_ = true;
-      wait_.Awaited().ReachedWhileNotWaiting();
+      Waited().ReachedWhileNotWaiting();
       return;
     case Disposition::kBlocked:
       throw InternalError(
@@ -272,7 +355,7 @@ void Reaction::Land(RuntimeEffects& effects, const Unwound& unwound) {
 void Reaction::ReleaseExecution() {
   queued.Unlink();
   disposition_ = Disposition::kTerminal;
-  wait_.End();
+  EndWait();
   process_ = Ended{};
   KeepWhetherPassAlone();
 }
@@ -282,7 +365,7 @@ void Reaction::StopFromOutside() {
     case Disposition::kBlocked:
       // Told while it still listens there, so whatever that wakes, it is
       // stopped as it then stands: woken, it is stopped runnable (LRM 9.7).
-      wait_.Awaited().Suspending();
+      Waited().Suspending();
       StopAsItStands();
       return;
     case Disposition::kRunnable:

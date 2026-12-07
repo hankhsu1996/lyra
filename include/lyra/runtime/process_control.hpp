@@ -58,6 +58,31 @@ void ProcessKill(
     const value::ObjectRef& self, RuntimeEffects& runtime,
     base::SourceLocation at);
 
+// Waiting for another process to terminate (LRM 9.7 `process::await`). It is
+// enrolled on the target's termination before the target's state is first
+// asked, so a termination landing between the two is the one the asking sees.
+class ProcessTerminationAwaiter final : public StateAwaiter {
+ public:
+  // Awaiting another process (LRM 9.7) is a method call, not an event control
+  // or a wait statement, so LRM 12.4.2.1 does not make resuming from it a
+  // violation report flush point.
+  explicit ProcessTerminationAwaiter(value::ObjectRef target);
+  ProcessTerminationAwaiter(const ProcessTerminationAwaiter&) = delete;
+  auto operator=(const ProcessTerminationAwaiter&)
+      -> ProcessTerminationAwaiter& = delete;
+  ProcessTerminationAwaiter(ProcessTerminationAwaiter&&) = delete;
+  auto operator=(ProcessTerminationAwaiter&&)
+      -> ProcessTerminationAwaiter& = delete;
+  ~ProcessTerminationAwaiter() override;
+
+ private:
+  [[nodiscard]] auto Holds() const -> bool override;
+
+  // Holds the target across the suspension: once it has ended, whoever started
+  // it releases it, and this wait still reads it after that.
+  value::ObjectRef target_;
+};
+
 // LRM 9.7 `process::await`: wait for another process to terminate, normally or
 // forcibly. Termination is monotonic -- the target terminates once -- so
 // waiting again after the caller was stopped is the same question asked afresh,
@@ -66,7 +91,7 @@ void ProcessKill(
 // termination.
 auto ProcessAwait(
     const value::ObjectRef& self, RuntimeEffects& runtime,
-    base::SourceLocation at) -> Wait;
+    base::SourceLocation at) -> ProcessTerminationAwaiter;
 
 // LRM 9.7 `process::suspend()`: pause a process. It is an error to suspend the
 // calling process (a function cannot suspend its own execution). Suspending a
