@@ -350,13 +350,13 @@ occurrence on its wait wakes it where it is blocked and the occurrence is an eve
 it as its context places what is woken, which is in its Active region or, for an observer such as a
 clocking block's sampling, at the occurrence itself. Otherwise the occurrence places nothing, since
 one already runnable reads the change as it runs and one stopped from outside listens for nothing
-(LRM 9.7), and the wait is told, which decides whether a change its own evaluation made calls for
-another (LRM 4.9.1) and that the next stop measures afresh (LRM 9.4.2). An evaluation after the
-first is a resumption from that wait, so it withdraws the process's pending deferred reports first
-where the wait is a flush point (LRM 12.4.2.1, 16.4.2). Its process identity is answered by a
-process object made the first time the language asks for one, and process control acts on it through
-what every execution answers: being stopped from outside and started again, and being taken off what
-would run it.
+(LRM 9.7); the reaction notes how it stood instead, and its next stop hands the note to the wait,
+which decides there whether a change made while it executed calls for another evaluation (LRM 4.9.1)
+and that the stop measures afresh (LRM 9.4.2). An evaluation after the first is a resumption from
+that wait, so it withdraws the process's pending deferred reports first where the wait is a flush
+point (LRM 12.4.2.1, 16.4.2). Its process identity is answered by a process object made the first
+time the language asks for one, and process control acts on it through what every execution answers:
+being stopped from outside and started again, and being taken off what would run it.
 
 The C++ backend realizes a frame's activation as a coroutine frame. Its activation token is a
 non-templated member of the coroutine promise (the scheduler holds a pointer to it); its completion

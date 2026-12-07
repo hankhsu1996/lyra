@@ -10,6 +10,7 @@
 
 namespace lyra::runtime {
 
+class ProcessExecution;
 class Runner;
 
 // The waits woken by what happens on storage: an event control (LRM 9.4.2,
@@ -17,7 +18,7 @@ class Runner;
 // statement (LRM 9.4.3), and the sensitivity of a continuous process (LRM
 // 4.9.1, 4.9.2). They part company in five places: what they watch is fixed
 // where the wait is built or known only once the process has evaluated,
-// whether a change made while the process runs is an occurrence for it,
+// whether a change made while the process executes is an occurrence for it,
 // whether each write is one or only the net change an interval leaves, whether
 // resuming from them is a report flush point (LRM 12.4.2.1, 16.4.2), and what
 // starting a stopped process again asks of them (LRM 9.7).
@@ -89,21 +90,26 @@ class PerIntervalAwaiter final : public StandingAwaiter {
 // expression. Its new value is an update of its own, and an update schedules an
 // evaluation of every process sensitive to what it changed (LRM 4.5), this one
 // included where its expression reads its own target. The process writes while
-// it runs, so the change reaches this wait while the process does not wait
+// it executes, so the change reaches this wait while the process does not wait
 // here; it is kept, and the stop that follows schedules the evaluation it calls
-// for. Only a change the process makes itself is one that follows its reading:
-// one made while it waits in a queue to run comes before the evaluation that
-// run makes, and that evaluation reads it. Where the process keeps changing
-// what it reads, the time slot keeps going round its regions, and its bound on
-// that is what ends the run. A flush point is a procedure's or a process's
-// resumption from an event control or a wait statement (LRM 12.4.2.1, 16.4.2);
-// a continuous process is no procedure and stops at neither.
+// for. Any change made while the process executes may follow its reading,
+// whoever makes it -- its own update, or what that update sets off at the
+// occurrence, which runs inside the execution -- while one made while it waits
+// in a queue to run comes before the evaluation that run makes, and that
+// evaluation reads it. Where the process
+// keeps changing what it reads, the time slot keeps going round its regions,
+// and its bound on that is what ends the run. A flush point is a procedure's or
+// a process's resumption from an event control or a wait statement
+// (LRM 12.4.2.1, 16.4.2); a continuous process is no procedure and stops at
+// neither.
 class ContinuousAwaiter final : public WatchingAwaiter {
  public:
   // `waiting` is the execution that waits on it, which builds it before its
   // first evaluation.
-  ContinuousAwaiter(Runner& waiting, std::span<const Trigger> triggers);
-  ContinuousAwaiter(Runner& waiting, std::span<const Trigger* const> triggers);
+  ContinuousAwaiter(
+      ProcessExecution& waiting, std::span<const Trigger> triggers);
+  ContinuousAwaiter(
+      ProcessExecution& waiting, std::span<const Trigger* const> triggers);
   ContinuousAwaiter(const ContinuousAwaiter&) = delete;
   auto operator=(const ContinuousAwaiter&) -> ContinuousAwaiter& = delete;
   ContinuousAwaiter(ContinuousAwaiter&&) = delete;
@@ -115,8 +121,8 @@ class ContinuousAwaiter final : public WatchingAwaiter {
  private:
   void ReachedWhileNotWaiting() override;
 
-  const Runner* waiting_;
-  bool changed_while_running_ = false;
+  const ProcessExecution* waiting_;
+  bool reached_while_executing_ = false;
 };
 
 // Waiting for one of the places an evaluation the process made reached to
@@ -230,8 +236,8 @@ class RecollectingEventAwaiter final : public ReachedPlacesAwaiter {
 // on one trigger per source element of its expression. Such a process is
 // sensitive to those elements whenever it executes, and its own update is a
 // change of one of them like any other (LRM 4.5, 4.9.1, 4.9.2): a change that
-// reaches the wait while the process runs is kept, and the process's next stop
-// evaluates it again in the active region of this time step instead of
+// reaches the wait while the process executes is kept, and the process's next
+// stop evaluates it again in the active region of this time step instead of
 // waiting.
 [[nodiscard]] auto WaitContinuouslyOn(std::span<const Trigger> triggers)
     -> ContinuousAwaiter;

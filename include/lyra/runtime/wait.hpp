@@ -22,6 +22,18 @@ struct ErasedReference;
 class RuntimeEffects;
 class Schedulable;
 
+// What reached a wait since it last began while what waits there was not
+// waiting: nothing, something while it waited in a queue or was stopped from
+// outside, or something while it executed. A procedure's timing control
+// measures afresh from what any of them left (LRM 9.4.2); a continuous process
+// runs again where a change reached it while it executed, which may have
+// followed its reading (LRM 4.9.1).
+enum class ReachSinceWaitBegan : std::uint8_t {
+  kNone,
+  kWhileNotExecuting,
+  kWhileExecuting,
+};
+
 // An execution stopping at a wait, and the scheduler's verbs that place it
 // where it carries on. The wait's awaiter calls the one its construct means:
 // each construct knows which it is, and only the scheduler knows the time it
@@ -36,10 +48,35 @@ class Stopping {
     kUnderAForeignCall,
   };
 
-  // `execution`, which runs in `regions`, stops.
+  // `execution`, which runs in `regions`, stops. `reached` is what reached the
+  // wait since it began, where the wait tells the execution and the execution
+  // saw it; a wait an activation parks on is told itself, and sees it there.
   Stopping(
-      RuntimeEffects& effects, Schedulable& execution,
-      RegionSet regions) noexcept;
+      RuntimeEffects& effects, Schedulable& execution, RegionSet regions,
+      ReachSinceWaitBegan reached = ReachSinceWaitBegan::kNone) noexcept;
+
+  // Whether anything reached the wait since it began.
+  [[nodiscard]] auto WasReached() const noexcept -> bool {
+    switch (reached_) {
+      case ReachSinceWaitBegan::kNone:
+        return false;
+      case ReachSinceWaitBegan::kWhileNotExecuting:
+      case ReachSinceWaitBegan::kWhileExecuting:
+        return true;
+    }
+    return true;
+  }
+  // Whether anything reached the wait while the execution executed.
+  [[nodiscard]] auto WasReachedWhileExecuting() const noexcept -> bool {
+    switch (reached_) {
+      case ReachSinceWaitBegan::kNone:
+      case ReachSinceWaitBegan::kWhileNotExecuting:
+        return false;
+      case ReachSinceWaitBegan::kWhileExecuting:
+        return true;
+    }
+    return true;
+  }
 
   // It does not stop: what it waits for has already happened.
   void CarriesOn() noexcept;
@@ -50,10 +87,11 @@ class Stopping {
   void UntilAnOccurrence() noexcept;
 
   // Later in the time step it stopped in, in `region` of its region set: a
-  // continuous process its own update changed is evaluated again in the Active
-  // or Reactive region (LRM 4.5, 4.9.1), a `#0` delay resumes in the Inactive
-  // or Re-Inactive region (LRM 4.4.2.3, 4.4.2.7), a nonblocking assignment's
-  // carrier in the NBA or Re-NBA region (LRM 4.4.2.4, 4.4.2.8).
+  // continuous process whose operand changed while it executed is evaluated
+  // again in the Active or Reactive region (LRM 4.5, 4.9.1), a `#0` delay
+  // resumes in the Inactive or Re-Inactive region (LRM 4.4.2.3, 4.4.2.7), a
+  // nonblocking assignment's carrier in the NBA or Re-NBA region
+  // (LRM 4.4.2.4, 4.4.2.8).
   void LaterInThisTimeStep(RegionInSet region);
 
   // At the time step `when`, in the Active or Reactive region of its region
@@ -80,6 +118,7 @@ class Stopping {
   RuntimeEffects* effects_;
   Schedulable* execution_;
   RegionSet regions_;
+  ReachSinceWaitBegan reached_;
   Placement placed_ = Placement::kCarriesOn;
 };
 
@@ -244,11 +283,11 @@ class Awaiter {
   }
 
   // An occurrence reached a membership while what waits here was not waiting:
-  // it runs, waits in a queue to run, or was stopped from outside. A
+  // it executes, waits in a queue to run, or was stopped from outside. A
   // procedure's timing control waits only for what happens once it is reached
   // (LRM 9.4.2), so it asks afresh at its next stop; a continuous process is
-  // sensitive while it runs too (LRM 4.9.1), so its wait keeps a change made
-  // then.
+  // sensitive while it executes too (LRM 4.9.1), so its wait keeps a change
+  // made then.
   virtual void ReachedWhileNotWaiting() {
   }
 

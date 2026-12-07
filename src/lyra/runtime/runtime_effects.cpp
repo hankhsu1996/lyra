@@ -38,7 +38,6 @@
 #include "lyra/runtime/vpi_callbacks.hpp"
 #include "lyra/runtime/wait.hpp"
 #include "lyra/support/assertion_control.hpp"
-#include "lyra/support/combinational_updates.hpp"
 #include "lyra/value/format.hpp"
 
 namespace lyra::runtime {
@@ -658,18 +657,6 @@ auto RuntimeEffects::StorageForEffects() -> EffectStorage& {
   return AsRuntime(*this).effect_storage_;
 }
 
-void RuntimeEffects::SetRunningCombinationalUpdates(
-    support::CombinationalUpdates updates) {
-  auto* const execution = dynamic_cast<ProcessExecution*>(RunningExecution());
-  if (execution == nullptr) {
-    throw InternalError(
-        "RuntimeEffects::SetRunningCombinationalUpdates: a combinational "
-        "procedure begins where no process runs -- please report this as a "
-        "bug");
-  }
-  execution->SetCombinationalUpdates(updates);
-}
-
 void RuntimeEffects::JoinInterval(IntervalAccumulator& accumulator) {
   AsRuntime(*this).interval_accumulators_.PushBack(accumulator);
 }
@@ -856,6 +843,16 @@ auto RuntimeEffects::RunningThread() -> CoroutineThread& {
         "frame stops or calls what may -- please report this as a bug");
   }
   return *thread;
+}
+
+auto RuntimeEffects::RunningProcessExecution() -> ProcessExecution& {
+  auto* const execution = dynamic_cast<ProcessExecution*>(RunningExecution());
+  if (execution == nullptr) {
+    throw InternalError(
+        "RuntimeEffects::RunningProcessExecution: a wait only a process has is "
+        "built where no process runs -- please report this as a bug");
+  }
+  return *execution;
 }
 
 auto RuntimeEffects::Running() -> RunningState& {

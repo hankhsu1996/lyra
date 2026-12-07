@@ -734,9 +734,9 @@ inline void Reaction::RunPassAlone(
     RuntimeEffects& effects, Reaction*& evaluating) {
   disposition_ = Disposition::kExecuting;
   evaluating = this;
-  definition_->pass(object_, &wait_);
+  definition_->pass(object_, wait_storage_);
   evaluating = nullptr;
-  if (reached_since_wait_began_) [[unlikely]] {
+  if (last_reached_while_.has_value()) [[unlikely]] {
     StopAtItsWait(effects);
   } else {
     disposition_ = Disposition::kBlocked;

@@ -191,18 +191,27 @@ auto Reaction::Evaluate() -> std::expected<bool, Unwound> {
 }
 
 void Reaction::StopAtItsWait(RuntimeEffects& effects) {
-  // A wait nothing reached since it began has nothing to say as it begins
-  // again, except where each evaluation is an interval, which beginning the
-  // wait ends.
-  if (!reached_since_wait_began_ &&
-      !context_.RunsCombinationalLogicPerInterval()) {
-    disposition_ = Disposition::kBlocked;
-    return;
+  const ReachSinceWaitBegan reached =
+      last_reached_while_.transform(ReachedWhile)
+          .value_or(ReachSinceWaitBegan::kNone);
+  last_reached_while_.reset();
+  switch (reached) {
+    case ReachSinceWaitBegan::kNone:
+      // A wait nothing reached since it began has nothing to say as it begins
+      // again, except where each evaluation is an interval, which beginning
+      // the wait ends.
+      if (!context_.RunsCombinationalLogicPerInterval()) {
+        disposition_ = Disposition::kBlocked;
+        return;
+      }
+      break;
+    case ReachSinceWaitBegan::kWhileNotExecuting:
+    case ReachSinceWaitBegan::kWhileExecuting:
+      break;
   }
-  reached_since_wait_began_ = false;
   // Asked while this still executes, so what beginning the wait tells -- the
   // net change of an interval it ends -- is no event for it (LRM 9.4.2).
-  Stopping stopping(effects, *this, context_.regions);
+  Stopping stopping(effects, *this, context_.regions, reached);
   Waited().Stop(stopping);
   CarryOnAsPlaced(effects, stopping);
 }
@@ -237,31 +246,6 @@ void Reaction::CarryOnAsPlaced(
 void Reaction::Wake(RuntimeEffects& effects) {
   disposition_ = Disposition::kRunnable;
   effects.PlaceWoken(*this, context_);
-}
-
-void Reaction::ReachedWhileNotBlocked() {
-  switch (disposition_) {
-    case Disposition::kRunnable:
-    case Disposition::kExecuting:
-    case Disposition::kSuspendedBlocked:
-    case Disposition::kSuspendedRunnable:
-      reached_since_wait_began_ = true;
-      Waited().ReachedWhileNotWaiting();
-      return;
-    case Disposition::kBlocked:
-      throw InternalError(
-          "Reaction::ReachedWhileNotBlocked: a blocked reaction was reached "
-          "without being woken");
-    case Disposition::kTerminal:
-      return;
-  }
-  UnknownDisposition();
-}
-
-void Reaction::UnknownDisposition() {
-  throw InternalError(
-      "Reaction: a disposition that is none of its own -- please report this "
-      "as a bug");
 }
 
 auto Reaction::ProcessIfMade() -> RuntimeProcess* {
@@ -415,7 +399,7 @@ void Reaction::StartAgain(RuntimeEffects& effects, bool departure_due) {
       // The wait is asked while this still listens for nothing, so what
       // asking it tells -- the net change of an interval it ends -- is no
       // event for this (LRM 9.4.2, 9.7).
-      reached_since_wait_began_ = false;
+      last_reached_while_.reset();
       StopAgainAtItsWait(effects);
       return;
     case Disposition::kBlocked:
@@ -466,7 +450,9 @@ auto Reaction::Activity() const -> ProcessExecutionState {
     case Disposition::kTerminal:
       return ProcessExecutionState::kTerminated;
   }
-  UnknownDisposition();
+  throw InternalError(
+      "Reaction::Activity: a disposition that is none of its own -- please "
+      "report this as a bug");
 }
 
 }  // namespace lyra::runtime

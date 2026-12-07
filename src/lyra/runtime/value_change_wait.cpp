@@ -10,6 +10,7 @@
 #include "lyra/runtime/region.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
+#include "lyra/runtime/runtime_process.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/wait.hpp"
 #include "lyra/support/combinational_updates.hpp"
@@ -72,7 +73,7 @@ StandingAwaiter::~StandingAwaiter() = default;
 // execution waits here moves that baseline as it is asked, so it is already
 // current unless something reached the wait while it did not.
 void StandingAwaiter::Stop(Stopping& stopping) {
-  if (reached_while_not_waiting_) {
+  if (reached_while_not_waiting_ || stopping.WasReached()) {
     ArmObservations();
     reached_while_not_waiting_ = false;
   }
@@ -111,7 +112,7 @@ void PerIntervalAwaiter::Suspending() {
 }
 
 ContinuousAwaiter::ContinuousAwaiter(
-    Runner& waiting, std::span<const Trigger> triggers)
+    ProcessExecution& waiting, std::span<const Trigger> triggers)
     : WatchingAwaiter(OnResuming::kKeepsPendingReports, triggers.size()),
       waiting_(&waiting) {
   const Observer told = ObserverOf(*this, waiting);
@@ -121,7 +122,7 @@ ContinuousAwaiter::ContinuousAwaiter(
 }
 
 ContinuousAwaiter::ContinuousAwaiter(
-    Runner& waiting, std::span<const Trigger* const> triggers)
+    ProcessExecution& waiting, std::span<const Trigger* const> triggers)
     : WatchingAwaiter(OnResuming::kKeepsPendingReports, triggers.size()),
       waiting_(&waiting) {
   const Observer told = ObserverOf(*this, waiting);
@@ -136,17 +137,20 @@ ContinuousAwaiter::~ContinuousAwaiter() = default;
 // just made read.
 void ContinuousAwaiter::Stop(Stopping& stopping) {
   ArmObservations();
-  if (changed_while_running_) {
-    changed_while_running_ = false;
+  if (reached_while_executing_ || stopping.WasReachedWhileExecuting()) {
+    reached_while_executing_ = false;
     stopping.LaterInThisTimeStep(RegionInSet::kActive);
   } else {
     stopping.UntilAnOccurrence();
   }
 }
 
+// A change made while the process executes may follow the evaluation's
+// reading whoever makes it, since what its update sets off at the occurrence
+// runs inside that execution (LRM 4.9.1, 19.3).
 void ContinuousAwaiter::ReachedWhileNotWaiting() {
-  if (current_runtime().RunningExecution() == waiting_) {
-    changed_while_running_ = true;
+  if (waiting_->IsExecuting()) {
+    reached_while_executing_ = true;
   }
 }
 
@@ -223,26 +227,29 @@ auto WaitOn(std::span<const Trigger* const> triggers) -> StandingAwaiter {
 // process the procedure runs as, which from then on runs combinational logic
 // in the dialect the wait states.
 auto WaitPerChangeOnImplicitList(const ReadReport* report) -> StandingAwaiter {
-  current_runtime().SetRunningCombinationalUpdates(
-      support::CombinationalUpdates::kPerChange);
-  return StandingAwaiter{WaitingExecution(), report->ImplicitList()};
+  ProcessExecution& execution = current_runtime().RunningProcessExecution();
+  execution.SetCombinationalUpdates(support::CombinationalUpdates::kPerChange);
+  return StandingAwaiter{execution, report->ImplicitList()};
 }
 
 auto WaitPerIntervalOnImplicitList(const ReadReport* report)
     -> PerIntervalAwaiter {
-  current_runtime().SetRunningCombinationalUpdates(
+  ProcessExecution& execution = current_runtime().RunningProcessExecution();
+  execution.SetCombinationalUpdates(
       support::CombinationalUpdates::kPerInterval);
-  return PerIntervalAwaiter{WaitingExecution(), report->ImplicitList()};
+  return PerIntervalAwaiter{execution, report->ImplicitList()};
 }
 
 auto WaitContinuouslyOn(std::span<const Trigger> triggers)
     -> ContinuousAwaiter {
-  return ContinuousAwaiter{WaitingExecution(), triggers};
+  return ContinuousAwaiter{
+      current_runtime().RunningProcessExecution(), triggers};
 }
 
 auto WaitContinuouslyOn(std::span<const Trigger* const> triggers)
     -> ContinuousAwaiter {
-  return ContinuousAwaiter{WaitingExecution(), triggers};
+  return ContinuousAwaiter{
+      current_runtime().RunningProcessExecution(), triggers};
 }
 
 auto WaitRecollecting() -> RecollectingEventAwaiter {

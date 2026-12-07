@@ -934,8 +934,7 @@ auto lyra_rt_wait_per_interval_on_implicit_list(const void* report, void* out)
     -> void*;
 
 // The wait of a continuous process on the source elements of its expression,
-// which a change it makes itself while it runs evaluates again (LRM 4.9.1,
-// 4.9.2).
+// which a change made while it executes evaluates again (LRM 4.9.1, 4.9.2).
 auto lyra_rt_wait_continuously_on(
     void* triggers, std::uint64_t triggers_count, void* out) -> void*;
 
