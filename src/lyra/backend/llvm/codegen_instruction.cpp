@@ -68,6 +68,84 @@ auto PrefixOf(const lir::Place& place, std::size_t kept) -> lir::Place {
           place.chain.begin() + static_cast<std::ptrdiff_t>(kept)}};
 }
 
+// The constant `operand` names, where the unit lays it out as data: one of the
+// unit's constants, or a real. Any other operand is built where it lies.
+auto ConstantNamedBy(
+    const lir::CompilationUnit& unit, const lir::Operand& operand)
+    -> std::optional<lir::Constant> {
+  using Answer = std::optional<lir::Constant>;
+  return std::visit(
+      Overloaded{
+          [&](const lir::ConstantRef& c) -> Answer {
+            return unit.constants.Get(c.constant).value;
+          },
+          [](const lir::FloatConst& c) -> Answer {
+            return lir::Constant{lir::ConstantFloating{.value = c.value}};
+          },
+          [](const lir::Use&) -> Answer { return std::nullopt; },
+          [](const lir::IntConst&) -> Answer { return std::nullopt; },
+          [](const lir::StrConst&) -> Answer { return std::nullopt; },
+          [](const lir::NullConst&) -> Answer { return std::nullopt; },
+          [](const lir::BoolConst&) -> Answer { return std::nullopt; },
+          [](const lir::VoidConst&) -> Answer { return std::nullopt; },
+          [](const lir::LayoutConst&) -> Answer { return std::nullopt; },
+          [](const lir::AddressConst&) -> Answer { return std::nullopt; },
+          [](const lir::PromiseAddress&) -> Answer { return std::nullopt; }},
+      operand);
+}
+
+// The value of `type` built of `parts` as data, where each part is a constant
+// the unit lays out and a copy of the value is its bytes: what clang requires
+// of an initializer it copies out of a constant (`CGExprAgg`).
+auto AggregateAsData(
+    const lir::CompilationUnit& unit, lir::TypeId type,
+    std::span<const lir::AggregateOperand> parts)
+    -> std::optional<lir::Constant> {
+  if (!std::holds_alternative<lir::TrivialStep>(
+          lir::StepOf(unit, type, support::ValueStep::kCopy))) {
+    return std::nullopt;
+  }
+  std::vector<lir::Constant> data;
+  data.reserve(parts.size());
+  for (const lir::AggregateOperand& part : parts) {
+    std::optional<lir::Constant> constant = std::visit(
+        Overloaded{
+            [&](const lir::CopyOperand& copied) {
+              return ConstantNamedBy(unit, copied.value);
+            },
+            [&](const lir::MoveOperand& moved) {
+              return ConstantNamedBy(unit, moved.value);
+            }},
+        part);
+    if (!constant) {
+      return std::nullopt;
+    }
+    data.push_back(*std::move(constant));
+  }
+  if (unit.types.Get(type).Is<lir::UnpackedArrayType>()) {
+    return lir::Constant{lir::ConstantArray{.elements = std::move(data)}};
+  }
+  return lir::Constant{lir::ConstantRecord{.parts = std::move(data)}};
+}
+
+// The type of the part at `index` of a value whose type places its parts as
+// `fields` says.
+auto PartTypeAt(const FieldsShape& fields, std::size_t index) -> lir::TypeId {
+  return std::visit(
+      Overloaded{
+          [&](const ProductLayout* product) {
+            return product->components[index];
+          },
+          [](const ArrayLayout* array) { return array->element; },
+          [](const TaggedUnionFields*) -> lir::TypeId {
+            throw InternalError(
+                "llvm codegen: an aggregate is built of a tagged union, whose "
+                "member only its own build names -- please report this as a "
+                "bug");
+          }},
+      fields);
+}
+
 }  // namespace
 
 namespace {
@@ -176,9 +254,9 @@ auto CodeGenFunction::LowerRvalue(
           [&](const lir::UseInstr& use) -> Lowered {
             return LowerUse(use, destination);
           },
-          [&](const lir::ProductInstr& product) -> Lowered {
-            return LowerProduct(
-                product, result_type, EnsureDestination(destination));
+          [&](const lir::AggregateInstr& built) -> Lowered {
+            return LowerAggregate(
+                built, result_type, EnsureDestination(destination));
           },
           [&](const lir::TaggedUnionInstr& built) -> Lowered {
             return LowerTaggedUnion(
@@ -2231,23 +2309,26 @@ auto CodeGenFunction::LowerArray(
   return ViewOver(storage, array.elements.size());
 }
 
-// A product value is laid out in place: each component is built where the
-// type's layout puts it, copied or moved as LIR says the product takes it.
-auto CodeGenFunction::LowerProduct(
-    const lir::ProductInstr& product, lir::TypeId result_type, llvm::Value* out)
+auto CodeGenFunction::LowerAggregate(
+    const lir::AggregateInstr& built, lir::TypeId result_type, llvm::Value* out)
     -> diag::Result<llvm::Value*> {
-  const ProductLayout& layout = module_->Types().LayoutOfProduct(result_type);
-  if (layout.components.size() != product.components.size()) {
-    throw InternalError(
-        "llvm codegen: a product's result type does not describe the "
-        "components it is built from");
+  if (std::optional<lir::Constant> data =
+          AggregateAsData(module_->Unit(), result_type, built.parts)) {
+    const support::ObjectLayout storage =
+        module_->Types().LayoutOf(result_type);
+    const llvm::Align align(storage.layout.align);
+    builder_.CreateMemCpy(
+        out, align, module_->CreateUnnamedGlobalFrom(result_type, *data), align,
+        storage.layout.size);
+    return out;
   }
-  for (std::size_t i = 0; i < product.components.size(); ++i) {
-    auto built = BuildPartInto(
-        layout.components[i], product.components[i],
+  const FieldsShape fields = module_->Types().FieldsOf(result_type);
+  for (std::size_t i = 0; i < built.parts.size(); ++i) {
+    auto part = BuildPartInto(
+        PartTypeAt(fields, i), built.parts[i],
         ComponentAddress(result_type, out, i));
-    if (!built) {
-      return std::unexpected(std::move(built.error()));
+    if (!part) {
+      return std::unexpected(std::move(part.error()));
     }
   }
   return out;

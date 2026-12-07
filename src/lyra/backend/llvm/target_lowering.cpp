@@ -609,11 +609,11 @@ auto TargetLowering::ConstructionOf(
                 "own, never by a construction -- please report this as a bug");
           },
           // A fixed-size unpacked array's type fixes how many elements it has,
-          // so its element list is all it is built over.
+          // so the unit it repeats is all it is built over; one built of every
+          // element is an aggregate, never a construction.
           [&](const lir::UnpackedArrayType&) -> Built {
             return entry_over(
-                support::ValueDomain::kLaidOut, result,
-                RuntimeOp::kFromElements);
+                support::ValueDomain::kLaidOut, result, RuntimeOp::kRepeat);
           },
           // A type the library declares is built by the constructor its
           // declaration names, where it names one; the rest come into

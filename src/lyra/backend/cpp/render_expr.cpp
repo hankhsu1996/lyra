@@ -560,14 +560,14 @@ void RenderClosureExpr(
   out += "}";
 }
 
-// `T{parts}`. The type is always written: a bare `{parts}` as an argument or
-// inside another literal would be read as whatever type that position expects.
-void RenderPartsAsBraceInit(
+// The type is always written: a bare `{parts}` as an argument or inside
+// another literal would be read as whatever type that position expects.
+void RenderComposite(
     const ScopeView& view, mir::TypeId type, std::span<const mir::ExprId> parts,
     TargetText& out) {
-  Write(view, out, type, "{");
-  WriteCommaSeparated(view, out, parts);
-  out += "}";
+  WriteInitList(out, CppType(view.Unit(), type), [&] {
+    WriteCommaSeparated(view, out, parts);
+  });
 }
 
 void RenderDerefExpr(
@@ -599,16 +599,16 @@ auto FloatSpellingOf(support::FloatWidth width) -> FloatSpelling {
 // A value with its sign bit set is written with a leading minus, which makes it
 // a prefix form rather than a literal.
 void RenderFloatingLiteral(
-    const mir::FloatingLiteral& f, support::FloatWidth width,
-    Precedence at_least, TargetText& out) {
+    double value, support::FloatWidth width, Precedence at_least,
+    TargetText& out) {
   const Enclosure enclosure(
-      out, std::signbit(f.value) ? Precedence::kPrefix : Precedence::kPostfix,
+      out, std::signbit(value) ? Precedence::kPrefix : Precedence::kPostfix,
       at_least);
   const FloatSpelling spelling = FloatSpellingOf(width);
   std::array<char, 64> room{};
   const std::to_chars_result converted = std::to_chars(
-      room.data(), room.data() + room.size(), f.value,
-      std::chars_format::general, spelling.digits);
+      room.data(), room.data() + room.size(), value, std::chars_format::general,
+      spelling.digits);
   if (converted.ec != std::errc{}) {
     throw InternalError(
         "RenderFloatingLiteral: a float did not fit the room kept for "
@@ -626,6 +626,20 @@ void RenderFloatingLiteral(
 }
 
 }  // namespace
+
+void WriteFloatingValue(
+    const mir::CompilationUnit& unit, mir::TypeId type, double value,
+    Precedence at_least, TargetText& out) {
+  const mir::Type& held = unit.types.Get(type);
+  if (const auto* machine = held.As<mir::MachineFloatType>()) {
+    RenderFloatingLiteral(value, machine->width, at_least, out);
+    return;
+  }
+  Write(out, CppConstructorName{.of = CppType(unit, type)}, "(");
+  RenderFloatingLiteral(
+      value, held.Get<mir::RealType>().width, Precedence::kAssignment, out);
+  out += ")";
+}
 
 void WriteType(const ScopeView& view, TargetText& out, mir::TypeId type) {
   Write(out, CppType(view.Unit(), type));
@@ -704,21 +718,8 @@ void RenderExpr(
           [&](const mir::MachineBoolLiteral& b) {
             out += b.value ? "true" : "false";
           },
-          // A real is the library's class built from the C float of its
-          // width, which is what a machine float of that width is written as.
           [&](const mir::FloatingLiteral& f) {
-            const mir::Type& type = view.Unit().types.Get(expr.type);
-            if (const auto* machine = type.As<mir::MachineFloatType>()) {
-              RenderFloatingLiteral(f, machine->width, at_least, out);
-              return;
-            }
-            Write(
-                out, CppConstructorName{.of = CppType(view.Unit(), expr.type)},
-                "(");
-            RenderFloatingLiteral(
-                f, type.Get<mir::RealType>().width, Precedence::kAssignment,
-                out);
-            out += ")";
+            WriteFloatingValue(view.Unit(), expr.type, f.value, at_least, out);
           },
           [&](const mir::MachineIntLiteral& h) {
             const CppMachineIntLiteral literal{
@@ -801,7 +802,7 @@ void RenderExpr(
           },
           [&](const mir::ClosureExpr& cl) { RenderClosureExpr(view, cl, out); },
           [&](const mir::CompositeExpr& c) {
-            RenderPartsAsBraceInit(view, expr.type, c.parts, out);
+            RenderComposite(view, expr.type, c.parts, out);
           },
           [&](const mir::TaggedUnionExpr& u) {
             Write(

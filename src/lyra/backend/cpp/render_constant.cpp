@@ -8,11 +8,14 @@
 #include <vector>
 
 #include "lyra/backend/cpp/naming.hpp"
+#include "lyra/backend/cpp/precedence.hpp"
 #include "lyra/backend/cpp/render_expr.hpp"
 #include "lyra/backend/cpp/render_type.hpp"
 #include "lyra/backend/cpp/string_literal.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/constant_value.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/type.hpp"
 
@@ -106,8 +109,8 @@ void AppendNamedBy(
             }
           },
           [](const mir::IntegralValue&) {}, [](const mir::MachineIntValue&) {},
-          [](const mir::OffsetOfValue&) {}, [](const mir::NullValue&) {},
-          [](const mir::CStringValue&) {}},
+          [](const mir::FloatingValue&) {}, [](const mir::OffsetOfValue&) {},
+          [](const mir::NullValue&) {}, [](const mir::CStringValue&) {}},
       value.value);
 }
 
@@ -199,6 +202,10 @@ void WriteValue(
                     .value = v.value,
                     .signedness = held.Get<mir::MachineIntType>().signedness});
           },
+          [&](const mir::FloatingValue& v) {
+            WriteFloatingValue(
+                unit, type, v.value, Precedence::kAssignment, out);
+          },
           // `offsetof(C, f)`, which the host compiler answers from how it lays
           // `C` out.
           [&](const mir::OffsetOfValue& v) {
@@ -230,25 +237,25 @@ void WriteValue(
           },
           [&](const mir::RecordValue& v) {
             const std::span<const mir::TypeId> members =
-                *unit.LibraryRecordMembers(held.Get<mir::LibraryType>().decl);
-            Write(out, CppType(unit, type), "{");
-            WriteSeparated(
-                out, std::views::zip(members, v.parts), ", ",
-                [&](const auto& member_and_part) {
-                  const auto& [member, part] = member_and_part;
-                  WriteValue(unit, naming, report, member, part, out);
-                });
-            out += "}";
+                *mir::StructurePartTypes(unit, type);
+            WriteInitList(out, CppType(unit, type), [&] {
+              WriteSeparated(
+                  out, std::views::zip(members, v.parts), ", ",
+                  [&](const auto& member_and_part) {
+                    const auto& [member, part] = member_and_part;
+                    WriteValue(unit, naming, report, member, part, out);
+                  });
+            });
           },
           [&](const mir::ArrayValue& v) {
             const mir::TypeId element =
-                held.Get<mir::MachineArrayType>().element;
-            Write(out, CppType(unit, type), "{");
-            WriteSeparated(
-                out, v.elements, ", ", [&](const mir::ConstantValue& part) {
-                  WriteValue(unit, naming, report, element, part, out);
-                });
-            out += "}";
+                mir::ArrayShapeOf(unit.types, type)->element;
+            WriteInitList(out, CppType(unit, type), [&] {
+              WriteSeparated(
+                  out, v.elements, ", ", [&](const mir::ConstantValue& part) {
+                    WriteValue(unit, naming, report, element, part, out);
+                  });
+            });
           },
           [&](const mir::SpanValue& v) {
             Write(out, CppConstructorName{.of = CppType(unit, type)}, "(&");

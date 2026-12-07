@@ -556,6 +556,57 @@ void WriteOne(TargetText& out, const CppTaggedUnionMemberTag& tag) {
   Write(out, "lyra::value::kMemberIndex<", tag.member.value, ">");
 }
 
+auto InitListSpellingAsCpp(const mir::CompilationUnit& unit, mir::TypeId type)
+    -> InitListSpelling {
+  const auto not_of_parts = []() -> InitListSpelling {
+    throw InternalError(
+        "backend::cpp: a value is built of its parts at a type that places "
+        "none -- please report this as a bug");
+  };
+  return unit.types.Get(type).Visit(
+      Overloaded{
+          [](const mir::TupleType&) -> InitListSpelling {
+            return InitListOfParts{};
+          },
+          [](const mir::RecordType&) -> InitListSpelling {
+            return InitListOfParts{};
+          },
+          [](const mir::MachineArrayType&) -> InitListSpelling {
+            return InitListOfParts{};
+          },
+          // A structure the library declares, a member per part; any other
+          // library type is no structure.
+          [&](const mir::LibraryType& t) -> InitListSpelling {
+            if (!unit.LibraryRecordMembers(t.decl).has_value()) {
+              return not_of_parts();
+            }
+            return InitListOfParts{};
+          },
+          [](const mir::UnpackedArrayType& a) -> InitListSpelling {
+            return InitListOfElementArray{
+                .elements = {.element = a.element_type, .count = a.Size()}};
+          },
+          [&](const mir::PointerType&) { return not_of_parts(); },
+          [&](const mir::ReferenceType&) { return not_of_parts(); },
+          [&](const mir::ManagedRefType&) { return not_of_parts(); },
+          [&](const mir::UnmanagedRefType&) { return not_of_parts(); },
+          [&](const mir::IntegralType&) { return not_of_parts(); },
+          [&](const mir::EnumType&) { return not_of_parts(); },
+          [&](const mir::MachineCStringType&) { return not_of_parts(); },
+          [&](const mir::MachineBoolType&) { return not_of_parts(); },
+          [&](const mir::MachineIntType&) { return not_of_parts(); },
+          [&](const mir::MachineFloatType&) { return not_of_parts(); },
+          [&](const mir::MachineSpanType&) { return not_of_parts(); },
+          [&](const mir::MachineFunctionType&) { return not_of_parts(); },
+          [&](const mir::RealType&) { return not_of_parts(); },
+          [&](const mir::VoidType&) { return not_of_parts(); },
+          [&](const mir::ObjectType&) { return not_of_parts(); },
+          [&](const mir::CoroutineType&) { return not_of_parts(); },
+          [&](const mir::ClosureType&) { return not_of_parts(); },
+          [&](const mir::ErasedCallableType&) { return not_of_parts(); },
+      });
+}
+
 void WriteOne(TargetText& out, const CppConstructorName& constructor) {
   const mir::CompilationUnit& unit = constructor.of.Unit();
   const mir::TypeId type_id = constructor.of.Type();

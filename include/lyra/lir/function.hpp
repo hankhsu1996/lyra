@@ -458,11 +458,13 @@ struct MoveOperand {
 };
 using AggregateOperand = std::variant<CopyOperand, MoveOperand>;
 
-// Builds a product value -- a tuple or a structure -- from its components, in
-// position order, each of which it owns from then on. Its result is the
-// product itself; the components keep their own types.
-struct ProductInstr {
-  std::vector<AggregateOperand> components;
+// Builds a value whose type places its parts by position -- a tuple, a
+// structure, or a fixed-size unpacked array, whose elements are numbered from
+// the left -- from every part in position order, each of which it owns from
+// then on, as rustc's aggregate builds a tuple, a structure or an array. Its
+// result is the value itself; each part is of the type its position has.
+struct AggregateInstr {
+  std::vector<AggregateOperand> parts;
 };
 
 // Builds a callable value from its captures, in the order its declaration lists
@@ -486,7 +488,7 @@ struct ArrayInstr {
 
 // Builds a tagged union holding member `member` as `value`, every other byte
 // of its storage zero, and the tag naming that member (LRM 7.3.2): the peer of
-// a product's build for a value whose type overlays its members, as rustc's
+// an aggregate's build for a value whose type overlays its members, as rustc's
 // MIR builds an enum's variant by an aggregate naming the variant. Its result
 // is the tagged union.
 struct TaggedUnionInstr {
@@ -758,7 +760,7 @@ struct SetDiscriminantInstr {
 // assignment: every instruction that yields one, a call to a callee answering
 // nothing included, whose value is the void one.
 using Rvalue = std::variant<
-    CallInstr, ProductInstr, TaggedUnionInstr, ClosureInstr, ArrayInstr,
+    CallInstr, AggregateInstr, TaggedUnionInstr, ClosureInstr, ArrayInstr,
     DiscriminantInstr, LoadInstr, AddrOfInstr, BinaryInstr, UnaryInstr,
     CastInstr, VariableStorageInstr, BeginVariableInstr, UseInstr>;
 

@@ -334,8 +334,13 @@ class CodeGenFunction {
   auto LowerArray(
       const lir::ArrayInstr& array, const DestinationRef& destination)
       -> diag::Result<llvm::Value*>;
-  auto LowerProduct(
-      const lir::ProductInstr& product, lir::TypeId result_type,
+  // A value whose type places its parts, laid out in place: copied out of data
+  // of the module where every part is a constant and a copy of the value is its
+  // bytes, as clang's aggregate build copies a constant initializer, and
+  // otherwise each part built where its position lies, copied or moved as LIR
+  // says the value takes it.
+  auto LowerAggregate(
+      const lir::AggregateInstr& built, lir::TypeId result_type,
       llvm::Value* out) -> diag::Result<llvm::Value*>;
   // A tagged union laid out in place: its storage zeroed, its tag stored after
   // its members, and the member it holds built at its start.

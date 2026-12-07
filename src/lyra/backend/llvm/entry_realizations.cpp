@@ -615,7 +615,7 @@ auto RealizationsOf(RuntimeOp op) -> std::span<const RealizedFor> {
       return kForCellsMade;
     case RuntimeOp::kDefault:
       return kForNullHandles;
-    case RuntimeOp::kFromElements:
+    case RuntimeOp::kRepeat:
       return kForValuesLaidOutByType;
     case RuntimeOp::kToBool:
       return kForHandlesReadAsConditions;

@@ -1847,10 +1847,10 @@ void lyra_rt_dynamic_array_free(void* array) noexcept;
 // a net, a driver and a value cell each hold one with its type, so reading what
 // one holds answers with the array's elements where they lie. Every access
 // names an element by its ordinal: the declared range is the static type's, and
-// a select has read it before any of these is reached. `from_elements` lays
-// copies of `unit` down one after another until the array is full (LRM 10.9.1):
-// how many times is the type's to say, since it fixes the element count.
-auto lyra_rt_laidout_from_elements(
+// a select has read it before any of these is reached. `repeat` lays copies of
+// `unit` down one after another until the array is full (LRM 10.9.1): how many
+// times is the type's to say, since it fixes the element count.
+auto lyra_rt_laidout_repeat(
     void* unit, std::uint64_t unit_count, const void* answer_type, void* out)
     -> void*;
 auto lyra_rt_laidout_size(const void* array, const void* array_type, void* out)

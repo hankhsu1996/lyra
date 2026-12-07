@@ -18,7 +18,6 @@
 #include "lyra/lir/type_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/def_path.hpp"
-#include "lyra/support/library_decl.hpp"
 #include "lyra/support/linkage.hpp"
 #include "lyra/support/value_operation.hpp"
 
@@ -251,10 +250,11 @@ class LirDumper {
             },
             [](const ConstantNull&) { return std::string{"null"}; },
             [](const ConstantPointer& c) { return FormatReferent(c.to); },
+            [](const ConstantFloating& c) {
+              return std::format("{}", c.value);
+            },
             [&](const ConstantRecord& c) {
-              return std::format(
-                  "{} {{{}}}", support::DeclarationOf(c.decl).name,
-                  list(c.parts));
+              return std::format("{{{}}}", list(c.parts));
             },
             [&](const ConstantArray& c) {
               return std::format("[{}]", list(c.elements));
@@ -381,9 +381,9 @@ class LirDumper {
             [&](const CallInstr& call) -> std::string {
               return FormatCall(call);
             },
-            [&](const ProductInstr& product) -> std::string {
+            [&](const AggregateInstr& built) -> std::string {
               return std::format(
-                  "product({})", FormatAggregateOperands(product.components));
+                  "aggregate({})", FormatAggregateOperands(built.parts));
             },
             [](const VariableStorageInstr&) -> std::string {
               return "variable storage";

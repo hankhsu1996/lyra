@@ -135,8 +135,8 @@ class Names {
             },
             [&](const OffsetOfValue& offset) { NameField(offset.member); },
             [](const IntegralValue&) {}, [](const MachineIntValue&) {},
-            [](const NullValue&) {}, [](const CStringValue&) {},
-            [](const SpanValue&) {}},
+            [](const FloatingValue&) {}, [](const NullValue&) {},
+            [](const CStringValue&) {}, [](const SpanValue&) {}},
         value.value);
   }
 

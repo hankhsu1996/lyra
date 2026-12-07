@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -47,6 +48,7 @@
 #include "lyra/runtime/closure.hpp"
 #include "lyra/runtime/object_layout.hpp"
 #include "lyra/support/callable_bounds.hpp"
+#include "lyra/support/float_width.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/runtime_object.hpp"
 #include "lyra/support/value_domain.hpp"
@@ -622,9 +624,12 @@ auto CodeGenModule::NameConstant(std::string_view name) -> llvm::Constant* {
   return strings.CreateGlobalString(name, "", 0, module_.get());
 }
 
-auto CodeGenModule::RecordData(const lir::ConstantRecord& record)
-    -> llvm::Constant* {
-  const LibraryRecordLayout layout = LayoutOfLibraryRecord(record.decl);
+auto CodeGenModule::LibraryRecordData(
+    lir::TypeId type, const lir::ConstantRecord& record) -> llvm::Constant* {
+  const LibraryRecordLayout layout = LayoutOfLibraryRecord(
+      unit_->types.Get(type).Get<lir::LibraryType>().decl);
+  const std::span<const lir::TypeId> members =
+      *lir::ComponentTypes(*unit_, type);
   if (layout.fields.size() != record.parts.size()) {
     throw InternalError(
         std::format(
@@ -668,7 +673,7 @@ auto CodeGenModule::RecordData(const lir::ConstantRecord& record)
               if (nested == nullptr) {
                 mismatch("a structure");
               }
-              out.Place(field.offset, RecordData(*nested));
+              out.Place(field.offset, LibraryRecordData(members[i], *nested));
             },
             [&](SpanField) {
               const auto* span = std::get_if<lir::ConstantSpan>(&part.value);
@@ -678,6 +683,41 @@ auto CodeGenModule::RecordData(const lir::ConstantRecord& record)
               out.Place(field.offset, SpanData(*span));
             }},
         field.kind);
+  }
+  return std::move(out).Build();
+}
+
+auto CodeGenModule::ProductData(
+    lir::TypeId type, const lir::ConstantRecord& record) -> llvm::Constant* {
+  const ProductLayout& layout = types_.LayoutOfProduct(type);
+  if (layout.components.size() != record.parts.size()) {
+    throw InternalError(
+        std::format(
+            "llvm codegen: a constant states {} members of a structure that "
+            "has {} -- please report this as a bug",
+            record.parts.size(), layout.components.size()));
+  }
+  ConstantRecord out(*context_, layout.storage.layout.size);
+  for (std::size_t i = 0; i < record.parts.size(); ++i) {
+    out.Place(
+        layout.offsets[i], ValueData(layout.components[i], record.parts[i]));
+  }
+  return std::move(out).Build();
+}
+
+auto CodeGenModule::UnpackedArrayData(
+    lir::TypeId type, const lir::ConstantArray& array) -> llvm::Constant* {
+  const ArrayLayout& layout = types_.LayoutOfArray(type);
+  if (layout.count != array.elements.size()) {
+    throw InternalError(
+        std::format(
+            "llvm codegen: a constant states {} elements of an array that has "
+            "{} -- please report this as a bug",
+            array.elements.size(), layout.count));
+  }
+  ConstantRecord out(*context_, layout.storage.layout.size);
+  for (std::size_t i = 0; i < array.elements.size(); ++i) {
+    out.Place(i * layout.stride, ValueData(layout.element, array.elements[i]));
   }
   return std::move(out).Build();
 }
@@ -719,8 +759,8 @@ auto CodeGenModule::DefineData(const lir::GlobalConstant& constant)
       LinkageOf(constant.linkage), llvm::Align(DataAlign(constant.type)));
 }
 
-// A structure of the library is laid out as the library's declaration of it
-// says, and an array of values one after another.
+// Each value is laid out as a value of its type is held, so the program reads
+// a constant as it reads any other value of the type.
 auto CodeGenModule::ValueData(lir::TypeId type, const lir::Constant& value)
     -> llvm::Constant* {
   return std::visit(
@@ -754,8 +794,33 @@ auto CodeGenModule::ValueData(lir::TypeId type, const lir::Constant& value)
             words.StoreTo(bytes.data());
             return llvm::ConstantDataArray::get(*context_, bytes);
           },
-          [&](const lir::ConstantRecord& c) { return RecordData(c); },
+          // A real as the bits of the IEEE 754 value of its width, which is
+          // what a value of it holds.
+          [&](const lir::ConstantFloating& c) -> llvm::Constant* {
+            switch (unit_->types.Get(type).Get<lir::RealType>().width) {
+              case support::FloatWidth::k32:
+                return Int(
+                    std::bit_cast<std::uint32_t>(static_cast<float>(c.value)),
+                    sizeof(float));
+              case support::FloatWidth::k64:
+                return Int(
+                    std::bit_cast<std::uint64_t>(c.value), sizeof(double));
+            }
+            throw InternalError("llvm codegen: unknown float width");
+          },
+          // A structure of the library is laid out as the library's own
+          // declaration of it says, and one the source declares as this
+          // backend lays out every value of its type.
+          [&](const lir::ConstantRecord& c) -> llvm::Constant* {
+            if (unit_->types.Get(type).Is<lir::LibraryType>()) {
+              return LibraryRecordData(type, c);
+            }
+            return ProductData(type, c);
+          },
           [&](const lir::ConstantArray& c) -> llvm::Constant* {
+            if (unit_->types.Get(type).Is<lir::UnpackedArrayType>()) {
+              return UnpackedArrayData(type, c);
+            }
             const lir::TypeId element_type =
                 unit_->types.Get(type).Get<lir::MachineArrayType>().element;
             std::vector<llvm::Constant*> elements;
@@ -798,6 +863,9 @@ auto CodeGenModule::AddressData(const lir::Constant& address)
           },
           [&](const lir::ConstantIntegral&) {
             return no_address("an integral value");
+          },
+          [&](const lir::ConstantFloating&) {
+            return no_address("a floating-point value");
           },
           [&](const lir::ConstantRecord&) { return no_address("a structure"); },
           [&](const lir::ConstantArray&) { return no_address("an array"); },
@@ -1508,6 +1576,19 @@ auto CodeGenModule::GetAddrOfConstant(lir::ConstantId constant)
       value, std::format("constant.{}", constant.value));
   defined->setAlignment(llvm::Align(DataAlign(decl.type)));
   constants_.emplace(constant, defined);
+  return defined;
+}
+
+// Nothing reads where the data lies but the copy out of it, so its address is
+// no one's to compare, and the optimizer may fold equal ones into one.
+auto CodeGenModule::CreateUnnamedGlobalFrom(
+    lir::TypeId type, const lir::Constant& value) -> llvm::GlobalVariable* {
+  llvm::Constant* const data = ValueData(type, value);
+  auto* defined = new llvm::GlobalVariable(
+      *module_, data->getType(), true, llvm::GlobalValue::PrivateLinkage, data,
+      "aggregate.data");
+  defined->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
+  defined->setAlignment(llvm::Align(DataAlign(type)));
   return defined;
 }
 

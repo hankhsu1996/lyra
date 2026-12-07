@@ -115,7 +115,7 @@ auto MakesValue(const Rvalue& value) -> bool {
                        load.place.chain.back());
           },
           [](const CastInstr&) { return false; },
-          [](const ProductInstr&) { return true; },
+          [](const AggregateInstr&) { return true; },
           [](const ClosureInstr&) { return true; },
           [](const TaggedUnionInstr&) { return true; },
           [](const DiscriminantInstr&) { return true; },

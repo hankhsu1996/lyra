@@ -16,6 +16,7 @@
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/clocking_block.hpp"
+#include "lyra/lowering/hir_to_mir/constant_value.hpp"
 #include "lyra/lowering/hir_to_mir/covergroup_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/aggregates.hpp"
 #include "lyra/lowering/hir_to_mir/expression/assignment.hpp"
@@ -174,9 +175,9 @@ auto LowerAsPlaceAt(L& lowerer, const hir::Expr& expr, WalkFrame frame)
           [&](const hir::ConversionExpr& cv) -> diag::Result<mir::Expr> {
             return LowerHirConversionExpr(lowerer, frame, cv, result_type);
           },
-          // A settled constant is the value that states it.
           [&](const hir::ConstantExpr& c) -> diag::Result<mir::Expr> {
-            return lowerer.LowerExpr(lowerer.HirExprs().Get(c.value), frame);
+            return LowerHirConstantValue(
+                lowerer.Owner().Unit(), frame.Builder(), c.value, result_type);
           },
           [&](const hir::CallExpr& c) -> diag::Result<mir::Expr> {
             return LowerHirCallExpr(lowerer, frame, c, expr.span, result_type);

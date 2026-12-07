@@ -575,7 +575,9 @@ struct IndexExpr {
 //
 // Which value is composed is `Expr::type`, the way a brace initializer's
 // meaning is the type it initializes -- a product from its components, a
-// contiguous element list from its elements. Each of those has exactly one way
+// fixed-size unpacked array or a contiguous element list from its elements,
+// every one stated, as rustc's aggregate of an array kind and clang's
+// `InitListExpr` of an array type state one. Each of those has exactly one way
 // to be built, so the type answers completely and nothing chooses. A value that
 // has more than one way to come into existence is not this node: a union is
 // built by the expression naming its member, and a library type through its own

@@ -10,6 +10,7 @@
 #include "lyra/diag/source_span.hpp"
 #include "lyra/hir/binary_op.hpp"
 #include "lyra/hir/class_ref.hpp"
+#include "lyra/hir/constant_value.hpp"
 #include "lyra/hir/constraint_id.hpp"
 #include "lyra/hir/conversion.hpp"
 #include "lyra/hir/covergroup_ref.hpp"
@@ -114,14 +115,15 @@ struct ConversionExpr {
 
 // A value the unit being compiled fixes, standing where the source named it --
 // a parameter of the unit's parameterization, a `$bits` of a type it holds --
-// with `value` the literal or pattern that states it. A value that differs
+// with `value` what it is. A value that differs
 // between the objects built from the unit is never one; it is read where it is
 // held. It stays apart from a literal the source wrote because the language
 // can treat the two differently: in a display list a string literal is a format
 // and a string parameter is a value (LRM 21.2.1). clang names the same node
-// `ConstantExpr`.
+// `ConstantExpr` and has it carry the value, as the front end's parameter
+// carries its own.
 struct ConstantExpr {
-  ExprId value;
+  ConstantValue value;
 
   auto operator==(const ConstantExpr&) const -> bool = default;
 };

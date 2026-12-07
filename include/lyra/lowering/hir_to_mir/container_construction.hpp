@@ -21,11 +21,18 @@ namespace lyra::lowering::hir_to_mir {
 [[nodiscard]] auto RequiredContainerElementType(
     const mir::CompilationUnit& unit, mir::TypeId container) -> mir::TypeId;
 
+// Each of `items` at the element type of the container `type`, the type each
+// is assigned to (LRM 10.8, 10.9.1).
+[[nodiscard]] auto ItemsAt(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    std::vector<mir::ExprId> items, mir::TypeId type)
+    -> std::vector<mir::ExprId>;
+
 // Builds a fixed-size unpacked array from `repeat_unit`, laid down again and
-// again until the array is full: every element of the array stated once (LRM
-// 10.9), one element default (LRM Table 7-1), or the items of a `'{n{...}}`
-// pattern (LRM 10.9.1). The array's type fixes how many elements it has, so
-// the construction's one argument is the unit, and the value's MIR stays
+// again until the array is full: one element default (LRM Table 7-1), or the
+// items of a `'{n{...}}` pattern (LRM 10.9.1), as rustc's `Rvalue::Repeat`
+// states `[x; N]`. The array's type fixes how many elements it has, so the
+// construction's one argument is the unit, and the value's MIR stays
 // O(repeat_unit) however large the array is. The unit holds at least one
 // element and a whole number of them fills the array.
 [[nodiscard]] auto BuildFixedArrayConstructionCall(
@@ -33,9 +40,9 @@ namespace lyra::lowering::hir_to_mir {
     mir::TypeId array_type, std::vector<mir::ExprId> repeat_unit) -> mir::Expr;
 
 // Builds an array-shaped container from an explicit element list, laid down
-// once. A fixed-size unpacked array is the construction above over the whole
-// list. A queue and a dynamic array have no size of their own, so their
-// arguments are `[elements, 1]`.
+// once. A fixed-size unpacked array states every element (LRM 10.9), so it is
+// those elements composed at its type. A queue and a dynamic array have no
+// size of their own, so their arguments are `[elements, 1]`.
 [[nodiscard]] auto BuildArrayConstructionCall(
     const mir::CompilationUnit& unit, mir::Builder block,
     mir::TypeId array_type, std::vector<mir::ExprId> elements) -> mir::Expr;

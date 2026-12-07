@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <format>
 #include <optional>
 #include <ranges>
@@ -475,7 +476,23 @@ void VerifyRvalue(
             RequireCallWellFormed(
                 unit, fn, call.target, call.args, result_type);
           },
-          [](const ProductInstr&) {},
+          [&](const AggregateInstr& built) {
+            const auto positions = [&]() -> std::optional<std::uint64_t> {
+              if (const auto* array =
+                      unit.types.Get(result_type).As<UnpackedArrayType>()) {
+                return array->size;
+              }
+              return ProductElements(unit, result_type)
+                  .transform([](std::span<const TypeId> components) {
+                    return static_cast<std::uint64_t>(components.size());
+                  });
+            }();
+            if (positions != built.parts.size()) {
+              throw InternalError(
+                  "lir verify: an aggregate is built of something other than "
+                  "every part its type places");
+            }
+          },
           [&](const ClosureInstr& built) {
             const auto* closure = unit.types.Get(result_type).As<ClosureType>();
             if (closure == nullptr ||

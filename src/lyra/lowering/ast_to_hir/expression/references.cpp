@@ -379,7 +379,7 @@ auto MakeEnumValueExpr(
 // holds. One of these that every object of this unit holds alike is folded
 // here too, each lowering folding its own value.
 auto MakeParameterConstantExpr(
-    UnitLowerer& unit_lowerer, WalkFrame frame, const slang::ast::Symbol& sym,
+    UnitLowerer& unit_lowerer, const slang::ast::Symbol& sym,
     const slang::ast::Type& type, diag::SourceSpan span)
     -> diag::Result<hir::Expr> {
   auto type_id = unit_lowerer.InternType(type, span);
@@ -387,7 +387,7 @@ auto MakeParameterConstantExpr(
   auto value = unit_lowerer.ParameterValueOf(
       sym.as<slang::ast::ParameterSymbol>(), span);
   if (!value) return std::unexpected(std::move(value.error()));
-  return MakeConstantValueExpr(unit_lowerer, frame, *value, *type_id, span);
+  return MakeConstantValueExpr(*std::move(value), *type_id, span);
 }
 
 // A member's value is part of what its enumeration declares (LRM 6.19), so it
@@ -567,7 +567,7 @@ auto LowerCurrentInstanceMember(
   // specialization the enclosing method belongs to, so the qualification names
   // a value already known and folds exactly as the bare name does.
   if (member.kind == slang::ast::SymbolKind::Parameter) {
-    return MakeParameterConstantExpr(unit_lowerer, frame, member, type, span);
+    return MakeParameterConstantExpr(unit_lowerer, member, type, span);
   }
   // LRM 8.11.
   return diag::Fail(
@@ -611,8 +611,7 @@ auto LowerNamedValueProc(
           "LowerNamedValueProc: a plain identifier does not reach a name a "
           "view offers");
     case Referent::kParameterConstant:
-      return MakeParameterConstantExpr(
-          unit_lowerer, frame, target, *named.type, span);
+      return MakeParameterConstantExpr(unit_lowerer, target, *named.type, span);
     case Referent::kEnumConstant:
       return MakeEnumConstantExpr(unit_lowerer, target, *named.type, span);
     // Inside an instance method, a class property named without an explicit
@@ -712,8 +711,7 @@ auto LowerHierarchicalValue(
         if (!reached) return std::unexpected(std::move(reached.error()));
         return hir::MakeValueTargetRefExpr(*reached, *type_id, span);
       }
-      return MakeParameterConstantExpr(
-          unit_lowerer, frame, target, *hve.type, span);
+      return MakeParameterConstantExpr(unit_lowerer, target, *hve.type, span);
     }
     case Referent::kEnumConstant:
       return MakeEnumConstantExpr(unit_lowerer, target, *hve.type, span);
@@ -779,8 +777,7 @@ auto LowerNamedValueStructural(
           "LowerNamedValueStructural: a plain identifier does not reach a name "
           "a view offers");
     case Referent::kParameterConstant:
-      return MakeParameterConstantExpr(
-          unit_lowerer, frame, target, *named.type, span);
+      return MakeParameterConstantExpr(unit_lowerer, target, *named.type, span);
     case Referent::kEnumConstant:
       return MakeEnumConstantExpr(unit_lowerer, target, *named.type, span);
     case Referent::kPatternBinding:

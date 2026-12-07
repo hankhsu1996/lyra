@@ -4,7 +4,8 @@
 // own; a member with no initial assignment takes the default initial value of
 // its type instead, so a 4-state member starts as x rather than as zero. The
 // initial assignment may itself be an aggregate, giving a structure or an
-// array member its value. An initializer written on the variable supplies
+// array member its value, and a real or a string member takes its initial
+// value the same way. An initializer written on the variable supplies
 // every member, and the type's own member initial assignments are then not
 // used for it. Where the variable is declared makes no difference: a
 // structure held in an array element, declared inside a procedure, or held in
@@ -23,13 +24,15 @@ module Top;
     logic [3:0] four_state_without_default;
     inner_t nested = '{offset: 11, tag: 4'hC};
     int filled [2] = '{20, 21};
+    real scale = 1.5;
+    string label = "go";
   } entry_t;
 
   entry_t declared;
   entry_t initialized = '{with_default: 1, without_default: 2,
                           four_state_without_default: 4'h3,
                           nested: '{offset: 7, tag: 4'h8},
-                          filled: '{30, 31}};
+                          filled: '{30, 31}, scale: 0.5, label: "set"};
   entry_t in_array [2];
 
   class Holder;
@@ -84,6 +87,10 @@ module Top;
     if (declared.filled[1] !== 21)
       $fatal(1, "declared.filled[1] was %0d, expected 21",
              declared.filled[1]);
+    if (declared.scale != 1.5)
+      $fatal(1, "declared.scale was %f, expected 1.5", declared.scale);
+    if (declared.label != "go")
+      $fatal(1, "declared.label was \"%s\", expected \"go\"", declared.label);
 
     if (initialized.with_default !== 1)
       $fatal(1, "initialized.with_default was %0d, expected 1",
@@ -94,6 +101,9 @@ module Top;
     if (initialized.filled[0] !== 30)
       $fatal(1, "initialized.filled[0] was %0d, expected 30",
              initialized.filled[0]);
+    if (initialized.scale != 0.5 || initialized.label != "set")
+      $fatal(1, "initialized held %f and \"%s\"", initialized.scale,
+             initialized.label);
 
     if (in_array[1].with_default !== 42)
       $fatal(1, "in_array[1].with_default was %0d, expected 42",
@@ -104,6 +114,9 @@ module Top;
     if (in_array[0].four_state_without_default !== 4'bxxxx)
       $fatal(1, "in_array[0].four_state_without_default was %0h, expected x",
              in_array[0].four_state_without_default);
+    if (in_array[1].label != "go")
+      $fatal(1, "in_array[1].label was \"%s\", expected \"go\"",
+             in_array[1].label);
 
     if (local_with_default !== 42)
       $fatal(1, "local_with_default was %0d, expected 42",

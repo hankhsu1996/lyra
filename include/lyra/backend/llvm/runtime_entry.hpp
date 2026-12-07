@@ -70,10 +70,10 @@ enum class RuntimeOp : std::uint8_t {
   // this target builds whose type the library does not declare: a null class
   // handle, and a reference to a value of any type referring to nothing.
   kDefault,
-  // A fixed-size unpacked array built from an element list, laid down as many
-  // times over as fill the array: how many elements there are is the type's
-  // to say.
-  kFromElements,
+  // A fixed-size unpacked array built of copies of a unit of elements, laid
+  // down as many times over as fill the array, as rustc's `Rvalue::Repeat`
+  // builds one: how many elements there are is the type's to say.
+  kRepeat,
   kSettleDeparture,
   // What a coroutine body asks of the promise its frame holds, under the names
   // a C++ coroutine's promise answers them by: that the body returned, and,

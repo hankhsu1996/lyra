@@ -19,6 +19,7 @@
 #include "lyra/hir/case_keyword.hpp"
 #include "lyra/hir/class_declaration.hpp"
 #include "lyra/hir/compilation_unit.hpp"
+#include "lyra/hir/constant_value.hpp"
 #include "lyra/hir/continuous_assign.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/foreign_import_id.hpp"
@@ -783,6 +784,24 @@ class HirDumper {
     }
     out += "}";
     return out;
+  }
+
+  static auto FormatConstantValue(const ConstantValue& v) -> std::string {
+    return std::visit(
+        Overloaded{
+            [](const IntegralConstant& c) { return FormatIntegralConstant(c); },
+            [](RealBits real) { return std::format("{}", real.Value()); },
+            [](const std::string& text) { return std::format("\"{}\"", text); },
+            [](const std::vector<ConstantValue>& parts) {
+              std::string out = "'{";
+              for (std::size_t i = 0; i < parts.size(); ++i) {
+                if (i != 0) out += ", ";
+                out += FormatConstantValue(parts[i]);
+              }
+              out += "}";
+              return out;
+            }},
+        v.data);
   }
 
   static auto FormatPrimary(const Primary& p) -> std::string {
@@ -1564,7 +1583,8 @@ class HirDumper {
                   FormatConversionKind(cv.kind), cv.operand.value);
             },
             [](const ConstantExpr& c) -> std::string {
-              return std::format("ConstantExpr value=Expr[{}]", c.value.value);
+              return std::format(
+                  "ConstantExpr value={}", FormatConstantValue(c.value));
             },
             [](const ValueRangeExpr& r) -> std::string {
               const auto bound = [](const std::optional<ExprId>& b) {

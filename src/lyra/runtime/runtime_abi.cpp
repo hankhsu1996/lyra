@@ -5562,11 +5562,11 @@ void lyra_rt_queue_apply_order(void* queue, const void* order) noexcept {
       *static_cast<const lyra::value::DynamicArrayCore*>(order));
 }
 
-// LRM 10.9.1: an enumerated element list is the unit laid down once, and a
-// replicated or uniform one the unit laid down until the array is full. The
-// array's type fixes how many elements that is, so a unit that does not fill
-// it a whole number of times is a call no lowering states.
-auto lyra_rt_laidout_from_elements(
+// LRM 10.9.1: a replicated or uniform element list is the unit laid down until
+// the array is full. The array's type fixes how many elements that is, so a
+// unit that does not fill it a whole number of times is a call no lowering
+// states.
+auto lyra_rt_laidout_repeat(
     void* unit, std::uint64_t unit_count, const void* answer_type, void* out)
     -> void* {
   const lyra::value::FixedArrayType& type = ArrayTypeAt(answer_type);

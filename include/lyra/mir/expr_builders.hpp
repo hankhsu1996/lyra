@@ -13,6 +13,7 @@
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/constant_id.hpp"
+#include "lyra/mir/constant_value.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/integral_constant.hpp"
@@ -109,6 +110,12 @@ template <std::ranges::sized_range Ranges>
 [[nodiscard]] auto CanonicalIntegralConstant(
     const IntegralType& integral, const IntegralConstant& value)
     -> IntegralConstant;
+
+// `value` at `type`, a value fixed before the program runs: the unit holds it
+// once, and an occurrence names that entry, which a read reads as any other
+// value of the type.
+[[nodiscard]] auto MakeConstantRef(
+    const CompilationUnit& unit, TypeId type, ConstantValue value) -> Expr;
 
 // An integral constant at `type`: the unit holds it once, among the constants
 // it was written with, and an occurrence names that entry. The bits are brought

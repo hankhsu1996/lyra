@@ -442,15 +442,14 @@ HIR-to-MIR emits the call, then render translates uniformly. The asymmetry betwe
 default-initialized, some need construction" is expressed in MIR's expression set, not in render's
 branch tables.
 
-A constant is the value it is -- an integral value's bits at its type, a structure of the library a
-part per member, an array, a view, an address. The unit holds each distinct one once and a use names
-which, and nothing in MIR builds one. How a target writes a value of a type is a question about the
-type, so type mapping answers it (invariant 3): a target with literals spells one, and a target that
-lays values out as data states the bytes, each by one function from the value and its type that
-knows no kind of constant. A backend defines the constants its own output names, each its own
-artifact's. The unit's set is where a value gets one identity, and it is not a list of what an
-artifact must contain, because an operation folded where it was built leaves its operands in the set
-with no use.
+A constant is the value it is -- an integral value's bits at its type, a structure a part per
+member, an array, a view, an address. The unit holds each distinct one once and a use names which,
+and nothing in MIR builds one. How a target writes a value of a type is a question about the type,
+so type mapping answers it (invariant 3): a target with literals spells one, and a target that lays
+values out as data states the bytes, each by one function from the value and its type that knows no
+kind of constant. A backend defines the constants its own output names, each its own artifact's. The
+unit's set is where a value gets one identity, and it is not a list of what an artifact must
+contain, because an operation folded where it was built leaves its operands in the set with no use.
 
 How a definition MIR states is linked -- every body of the unit alike, one body for others to name,
 or one body alone -- is one answer read off MIR's facts, and each backend spells it: a target's

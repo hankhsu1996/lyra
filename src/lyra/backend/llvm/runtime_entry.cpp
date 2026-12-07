@@ -61,8 +61,8 @@ auto RuntimeOpName(RuntimeOp op) -> std::string_view {
       return "to_bool";
     case RuntimeOp::kDefault:
       return "default";
-    case RuntimeOp::kFromElements:
-      return "from_elements";
+    case RuntimeOp::kRepeat:
+      return "repeat";
     case RuntimeOp::kSettleDeparture:
       return "settle_departure";
     case RuntimeOp::kReturnVoid:
@@ -305,7 +305,7 @@ auto OperandReadingsOf(RuntimeOp op) -> support::OperandReadings {
     case RuntimeOp::kFinalSuspend:
     case RuntimeOp::kStreamBuild:
     case RuntimeOp::kRunBuild:
-    case RuntimeOp::kFromElements:
+    case RuntimeOp::kRepeat:
     case RuntimeOp::kElementDefault:
     case RuntimeOp::kDiscardedWrite:
     case RuntimeOp::kConstruct:
@@ -351,7 +351,7 @@ auto AnswerToldOf(RuntimeOp op) -> support::AnswerTold {
     case RuntimeOp::kExtractBits:
     case RuntimeOp::kInsertBits:
     case RuntimeOp::kInsertDesignatedBits:
-    case RuntimeOp::kFromElements:
+    case RuntimeOp::kRepeat:
     case RuntimeOp::kValueCellLoad:
     case RuntimeOp::kValueCellStore:
     case RuntimeOp::kConstruct:

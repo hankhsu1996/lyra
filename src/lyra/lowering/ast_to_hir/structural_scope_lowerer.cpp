@@ -316,7 +316,8 @@ auto LowerParameterAssignments(
             [&](const GivenElsewhere&)
                 -> diag::Result<std::optional<hir::ExprId>> {
               auto constant = MakeConstantValueExpr(
-                  owner, frame, source.parameter->getValue(), type, span);
+                  source.parameter->getValue(), source.parameter->getType(),
+                  type, span);
               if (!constant) {
                 return std::unexpected(std::move(constant.error()));
               }

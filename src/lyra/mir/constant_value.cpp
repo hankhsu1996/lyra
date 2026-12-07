@@ -1,6 +1,8 @@
 #include "lyra/mir/constant_value.hpp"
 
+#include <bit>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <unordered_set>
 #include <variant>
@@ -67,6 +69,9 @@ void HashConstantValue(std::size_t& seed, const ConstantValue& value) {
       Overloaded{
           [&](const IntegralValue& v) { HashIntegralConstant(seed, v.planes); },
           [&](const MachineIntValue& v) { base::HashField(seed, v.value); },
+          [&](const FloatingValue& v) {
+            base::HashField(seed, std::bit_cast<std::uint64_t>(v.value));
+          },
           [&](const OffsetOfValue& v) {
             base::HashField(seed, v.member.owner.value);
             base::HashField(seed, v.member.slot.value);
@@ -99,6 +104,19 @@ auto ConstantDecl::Hash::operator()(const ConstantDecl& decl) const
   base::HashField(seed, decl.type.value);
   HashConstantValue(seed, decl.value);
   return seed;
+}
+
+auto ArrayShapeOf(const TypePool& types, TypeId type)
+    -> std::optional<ArrayShape> {
+  const Type& held = types.Get(type);
+  if (const auto* machine = held.As<MachineArrayType>()) {
+    return ArrayShape{.element = machine->element, .count = machine->size};
+  }
+  if (const auto* unpacked = held.As<UnpackedArrayType>()) {
+    return ArrayShape{
+        .element = unpacked->element_type, .count = unpacked->Size()};
+  }
+  return std::nullopt;
 }
 
 auto PointsAtData(const ReferenceTarget& to) -> bool {
@@ -167,8 +185,8 @@ void ForEachNameReached(
             },
             [&](const SpanValue& v) { reach(v.array); },
             [](const IntegralValue&) {}, [](const MachineIntValue&) {},
-            [](const OffsetOfValue&) {}, [](const NullValue&) {},
-            [](const CStringValue&) {}},
+            [](const FloatingValue&) {}, [](const OffsetOfValue&) {},
+            [](const NullValue&) {}, [](const CStringValue&) {}},
         at->value);
   }
 }

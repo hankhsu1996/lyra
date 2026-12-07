@@ -256,19 +256,6 @@ auto LowerHirReplicationExpr(
       .type = result_type};
 }
 
-// Each of `items` at the element type of the container `type` it is
-// assigned into (LRM 10.8, 10.9.1).
-auto ItemsAt(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    std::vector<mir::ExprId> items, mir::TypeId type)
-    -> std::vector<mir::ExprId> {
-  const mir::TypeId element = RequiredContainerElementType(unit, type);
-  for (mir::ExprId& item : items) {
-    item = AtType(unit, block, item, element);
-  }
-  return items;
-}
-
 auto BuildPositionalAggregate(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
     mir::TypeId result_type, std::vector<mir::ExprId> elements) -> mir::Expr {
@@ -305,10 +292,11 @@ auto BuildPositionalAggregate(
 // lowered from the keys themselves.
 //
 // The shapes differ only in how they package the positional elements: a packed
-// target joins them into one bit plane, because its members share one; an array
-// is built by its construction, which takes the element list as an argument;
-// and an unpacked struct -- whose members are independent value slots, not a
-// shared bit plane -- is those elements and nothing more.
+// target joins them into one bit plane, because its members share one; a
+// container with no size of its own is built by its construction, which takes
+// the element list as an argument; and an unpacked struct or a fixed-size
+// unpacked array -- whose members or elements are independent value slots,
+// not a shared bit plane -- is those elements and nothing more.
 template <ExprLowerer Lowerer>
 auto LowerHirAssignmentPatternExpr(
     Lowerer& lowerer, WalkFrame frame, const hir::AssignmentPatternExpr& a,

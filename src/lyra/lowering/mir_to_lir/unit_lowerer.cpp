@@ -28,6 +28,7 @@
 #include "lyra/mir/class_ref.hpp"
 #include "lyra/mir/closure_id.hpp"
 #include "lyra/mir/code_source.hpp"
+#include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/constant_id.hpp"
 #include "lyra/mir/constant_value.hpp"
 #include "lyra/mir/dispatch_table.hpp"
@@ -35,7 +36,6 @@
 #include "lyra/mir/linkage.hpp"
 #include "lyra/mir/record_decl.hpp"
 #include "lyra/mir/static_variable_id.hpp"
-#include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_declaration_ref.hpp"
 #include "lyra/mir/type_interface.hpp"
@@ -676,7 +676,6 @@ auto UnitLowerer::LowerDeclaredClass(mir::ClassId id, const mir::Class& cls)
 
 auto UnitLowerer::LowerConstant(
     mir::TypeId type, const mir::ConstantValue& value) -> lir::Constant {
-  const mir::Type& held = mir_->types.Get(type);
   return std::visit(
       Overloaded{
           [](const mir::IntegralValue& v) -> lir::Constant {
@@ -687,6 +686,9 @@ auto UnitLowerer::LowerConstant(
           },
           [](const mir::MachineIntValue& v) -> lir::Constant {
             return {lir::ConstantInt{.value = v.value}};
+          },
+          [](const mir::FloatingValue& v) -> lir::Constant {
+            return {lir::ConstantFloating{.value = v.value}};
           },
           [&](const mir::OffsetOfValue& v) -> lir::Constant {
             return {lir::ConstantOffsetOf{
@@ -704,13 +706,12 @@ auto UnitLowerer::LowerConstant(
           [&](const mir::PointerValue& v) -> lir::Constant {
             return {lir::ConstantPointer{.to = ReferentOf(v.to, v.type)}};
           },
-          // A structure's parts are of the types the library declares its
+          // A structure's parts are of the types its type declares its
           // members at.
           [&](const mir::RecordValue& v) -> lir::Constant {
-            const support::LibraryDecl decl = held.Get<mir::LibraryType>().decl;
             const std::span<const mir::TypeId> members =
-                *mir_->LibraryRecordMembers(decl);
-            lir::ConstantRecord record{.decl = decl, .parts = {}};
+                *mir::StructurePartTypes(*mir_, type);
+            lir::ConstantRecord record;
             record.parts.reserve(v.parts.size());
             for (std::size_t i = 0; i < v.parts.size(); ++i) {
               record.parts.push_back(LowerConstant(members[i], v.parts[i]));
@@ -719,7 +720,7 @@ auto UnitLowerer::LowerConstant(
           },
           [&](const mir::ArrayValue& v) -> lir::Constant {
             const mir::TypeId element =
-                held.Get<mir::MachineArrayType>().element;
+                mir::ArrayShapeOf(mir_->types, type)->element;
             lir::ConstantArray array;
             array.elements.reserve(v.elements.size());
             for (const mir::ConstantValue& part : v.elements) {
