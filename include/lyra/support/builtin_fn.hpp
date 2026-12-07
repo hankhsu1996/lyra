@@ -1450,9 +1450,9 @@ enum class BuiltinFn : std::uint16_t {
   // A random variable walked by its own type's code after a call above, or a
   // listing, a reach through handles or a uniqueness set, begins the walk on
   // the whole of it (LRM 18.4): an array of a fixed size it holds, one whose
-  // size the program chooses, and a value, the last two named by a reference
-  // and the type a record names, and each element's position entered before
-  // it and left after it, until the walk ends.
+  // size the program chooses, and a value, each named by a reference and the
+  // last two by the type a record names too, and each element's position
+  // entered before it and left after it, until the walk ends.
   kRandomWalkFixedArray,
   kRandomWalkResizableArray,
   kRandomWalkEnter,
@@ -1493,13 +1493,29 @@ enum class BuiltinFn : std::uint16_t {
   // gives stands for.
   kConstraintChooses,
   kConstraintHeldValue,
+  // LRM 18.5.12 and 18.5.7.1: the terms that have no value -- a member read
+  // through a null handle, an element a random array does not hold, a value
+  // over the elements of an array whose size is still to be chosen -- whether
+  // the call may still choose an array's size and whether it chooses its
+  // elements, whether a guard lets the constraints under it be stated,
+  // whether a term is held at a truth, and whether a condition leaves out what
+  // it selects at a truth (LRM 11.3.5, 11.4.11).
+  kConstraintNoObject,
+  kConstraintNoElement,
+  kConstraintAfterSizes,
+  kConstraintSizeOpen,
+  kConstraintChoosesElementsOf,
+  kConstraintAdmits,
+  kConstraintHeldAs,
+  kConstraintUnselected,
   // LRM 18.5.9 and 18.5.13.2: a primary an ordering, a `disable soft` or a
   // soft constraint's own text names -- bits of a variable's storage, an
-  // array's size, or every part of a variable -- and a position it is reached
-  // by.
+  // array's size, every part of a variable, or no part, past a null handle --
+  // and a position it is reached by.
   kConstraintPrimaryBits,
   kConstraintPrimarySize,
   kConstraintPrimaryEveryPart,
+  kConstraintPrimaryNoPart,
   kConstraintPrimaryPlacedBy,
   kConstraintRequire,
   kConstraintPrefer,

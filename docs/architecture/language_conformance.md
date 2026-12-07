@@ -1174,19 +1174,94 @@ class Holder;
 endclass
 ```
 
-18.4 lets an index read random variables, so `items[k]` is the element at whichever position the
-answer gives `k`. At a position past the end, 7.4.5 gives a read the element type's default, `null`
-for a handle, and an element inside the array may hold `null` too. 8.4 says of a member reached
-through `null` that "the result of an illegal access via a null object handle is indeterminate, and
-implementations may issue an error". 18.5.12 names the errors a constraint's evaluation may hit and
-how a guard keeps them from being reached, but a position the call itself chooses is not one a guard
-can test before the answer exists. Not settled.
+18.4 says an index "may include iterative constraint loop variables, constants, and state
+variables", and 18.5.7.1 says the same; neither names a random variable among them nor forbids one,
+and the front end accepts one. Lyra reads `items[k]` as the element at whichever position the answer
+gives `k`, the meaning a constraint library's element constraint has. At a position past the end,
+7.4.5 gives a read the element type's default, `null` for a handle, and an element inside the array
+may hold `null` too. 8.4 says of a member reached through `null` that "the result of an illegal
+access via a null object handle is indeterminate, and implementations may issue an error". 18.5.12
+names the errors a constraint's evaluation may hit and how a guard keeps them from being reached,
+but a position the call itself chooses is not one a guard can test before the answer exists. Not
+settled.
 
 Lyra gives such a member the value zero, so an answer may take a position past the end, or one
 holding `null`, where the constraint holds of zero, as it may for an element that is a number, whose
 default is zero by 7.4.5. An error there would end every call whose index can reach such a position,
-whichever position its answer takes. Bound the index, `k < 4`, or guard on the handle,
-`items[k] != null -> items[k].x == 0`, where such a position is not meant.
+whichever position its answer takes. At a position the description holds, a guard can test the
+handle, so the same read there is the evaluation error 18.5.12 names, and fails the call. Bound the
+index, `k < 4`, or guard on the handle, `items[k] != null -> items[k].x == 0`, where such a position
+is not meant.
+
+#### An operand a constraint's expression may not need
+
+```systemverilog
+class Item; int v; endclass
+class C;
+  Item g;
+  rand int x;
+  constraint c { x == f(g.v == 1 && 0); }
+endclass
+```
+
+18.5.12 gives the values a guard's subexpressions take, 0, 1, an error and a random value, and says
+how `&&`, `||` and `!` combine them: a false operand makes a conjunction false whatever the others
+give, an error included. It states this of "a predicate expression", the guard, and is silent on an
+operand anywhere else -- a function's argument, an index, an operand of the constraint relation
+itself. 11.4.7 evaluates a logical operator's left operand first and its right one only where the
+left does not decide, which would make an error on the left the operator's whatever the right gives.
+Not settled.
+
+Lyra combines every `&&`, `||` and `->` in a constraint by Figure 18-3, wherever it stands, so the
+argument above is 0 and the call succeeds, as a guard written the same way would. The figure is the
+standard's only account of a constraint meeting an error, and 18.5.12 says subexpressions are
+"evaluated in an arbitrary order", which leaves no order for 11.4.7 to impose. Where the left
+operand decides the operation as the constraint is stated, the right one is not evaluated at all, so
+a function it calls does not run. A `?:` evaluates the operand its condition selects, and both where
+the condition is unknown (11.4.11) or reads a random variable, so an error in the operand it does
+not select is never met; where the condition cannot be evaluated it selects neither, and the error
+is the operation's. The conditions of `&&&` are evaluated in order up to the first that is not true
+(12.6.2), so an error there is not combined with a later one by the figure.
+
+#### A part an ordering or a `disable soft` names through a null handle
+
+```systemverilog
+class Item; rand bit [3:0] x; endclass
+class C;
+  rand Item h;
+  rand bit [3:0] y;
+  constraint c { solve h.x before y; soft y == 2; disable soft h.x; }
+endclass
+```
+
+An ordering (18.5.9) and a `disable soft` (18.5.13.2) name parts of random variables and create no
+constraint, and 18.5.12's errors are those of evaluating one. 8.4 makes reaching a member through
+`null` illegal, with an indeterminate result. Not settled.
+
+Lyra reads the name as naming no part, since `null` names no object (8.4) and so nothing lies past
+it, and the ordering orders nothing and the disable discards nothing. A position the name selects at
+is a value read before anything is solved, so one that cannot be evaluated is the error 18.5.12
+names, and fails the call where the constraint applies.
+
+#### A non-virtual method called through a null handle
+
+```systemverilog
+class Item; function int k(); return 42; endfunction endclass
+class C;
+  Item g;
+  rand int x;
+  constraint c { x == g.k(); }
+endclass
+```
+
+8.4 makes illegal "accessing non-static members (see 8.9) or virtual methods (see 8.20) via a null
+object handle", and does not name a non-virtual method, whose body may read nothing of the object.
+Not settled.
+
+Lyra reads an instance method as acting on the object its handle names, virtual or not, as Java does
+(JLS 15.12.4.1), and a procedural call through `null` is a run-time error in Lyra. In a constraint
+the call cannot be evaluated, so it is the error 18.5.12 names and fails the call. A method meant to
+need no object is declared `static`.
 
 #### A randomization hook named through an interface class handle
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -468,6 +469,13 @@ struct WalkFrame {
     WalkFrame next = *this;
     next.bound_exprs = bound;
     return next;
+  }
+
+  // Whether `expr` is bound to a value here, so that a walk taking an
+  // expression apart stops at it, as it stops at any operand it does not take
+  // apart.
+  [[nodiscard]] auto Binds(hir::ExprId expr) const -> bool {
+    return std::ranges::contains(bound_exprs, expr, &BoundExpr::expr);
   }
 
   [[nodiscard]] auto WithPriorTicks(std::span<const hir::ExprId> through) const

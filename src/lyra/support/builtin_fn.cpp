@@ -2896,6 +2896,44 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "constraint_held_value",
           .declaration = RuntimeFunction("ConstraintHeldValue"),
           .takes_the_location = false};
+    case BuiltinFn::kConstraintNoObject:
+      return {
+          .name = "constraint_no_object",
+          .declaration = RuntimeFunction("ConstraintNoObject")};
+    case BuiltinFn::kConstraintNoElement:
+      return {
+          .name = "constraint_no_element",
+          .declaration = RuntimeFunction("ConstraintNoElement")};
+    case BuiltinFn::kConstraintAfterSizes:
+      return {
+          .name = "constraint_after_sizes",
+          .declaration = RuntimeFunction("ConstraintAfterSizes"),
+          .takes_the_location = false};
+    case BuiltinFn::kConstraintSizeOpen:
+      return {
+          .name = "constraint_size_open",
+          .declaration = RuntimeFunction("ConstraintSizeOpen"),
+          .takes_the_location = false};
+    case BuiltinFn::kConstraintChoosesElementsOf:
+      return {
+          .name = "constraint_chooses_elements_of",
+          .declaration = RuntimeFunction("ConstraintChoosesElementsOf"),
+          .takes_the_location = false};
+    case BuiltinFn::kConstraintAdmits:
+      return {
+          .name = "constraint_admits",
+          .declaration = RuntimeFunction("ConstraintAdmits"),
+          .takes_the_location = false};
+    case BuiltinFn::kConstraintHeldAs:
+      return {
+          .name = "constraint_held_as",
+          .declaration = RuntimeFunction("ConstraintHeldAs"),
+          .takes_the_location = false};
+    case BuiltinFn::kConstraintUnselected:
+      return {
+          .name = "constraint_unselected",
+          .declaration = RuntimeFunction("ConstraintUnselected"),
+          .takes_the_location = false};
     case BuiltinFn::kConstraintPrimaryBits:
       return {
           .name = "constraint_primary_bits",
@@ -2910,6 +2948,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "constraint_primary_every_part",
           .declaration = RuntimeFunction("ConstraintPrimaryEveryPart"),
+          .takes_the_location = false};
+    case BuiltinFn::kConstraintPrimaryNoPart:
+      return {
+          .name = "constraint_primary_no_part",
+          .declaration = RuntimeFunction("ConstraintPrimaryNoPart"),
           .takes_the_location = false};
     case BuiltinFn::kConstraintPrimaryPlacedBy:
       return {

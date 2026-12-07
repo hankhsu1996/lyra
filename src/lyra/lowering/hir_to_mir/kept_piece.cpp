@@ -44,7 +44,7 @@ auto IsKept(PastAnswer answer) -> bool {
 }
 
 // The arenas the expressions of one operand are in: a body's, or a scope's
-// own, which holds no constraint and no property.
+// own.
 struct OperandArenas {
   const base::Arena<hir::Expr, hir::ExprId>* exprs;
   hir::TreeArenas trees;
@@ -347,23 +347,11 @@ auto PiecesOf(const OperandArenas& arenas, hir::ExprId call)
 }
 
 auto BodyArenas(const hir::ProceduralBody& body) -> OperandArenas {
-  return OperandArenas{
-      .exprs = &body.exprs,
-      .trees = hir::TreeArenas{
-          .patterns = &body.patterns,
-          .properties = &body.property_exprs,
-          .sequences = &body.sequence_exprs,
-          .constraints = &body.constraints}};
+  return OperandArenas{.exprs = &body.exprs, .trees = body.Trees()};
 }
 
 auto ScopeArenas(const hir::StructuralScope& scope) -> OperandArenas {
-  return OperandArenas{
-      .exprs = &scope.exprs,
-      .trees = hir::TreeArenas{
-          .patterns = &scope.patterns,
-          .properties = nullptr,
-          .sequences = nullptr,
-          .constraints = nullptr}};
+  return OperandArenas{.exprs = &scope.exprs, .trees = scope.Trees()};
 }
 
 }  // namespace

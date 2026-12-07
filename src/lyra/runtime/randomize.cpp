@@ -280,20 +280,33 @@ void RandomWalkUnique(
 
 namespace {
 
-// The array the walk is at (LRM 18.4): its elements are chosen where its mode
-// and the array's own are both on, and lie within the arrays around it.
-auto EnterArrayPart(RandomWalk& walk) -> WalkedPart& {
+// The array the storage `array` names, which the walk is at (LRM 18.4): its
+// elements are chosen where its mode and the array's own are both on, and lie
+// within the arrays around it. The problem keeps whether the call chooses
+// them.
+auto EnterArrayPart(ConstraintProblem& p, const ErasedReference& array)
+    -> WalkedPart& {
+  RandomWalk& walk = p.Walk();
   WalkedPart& at = PartAt(walk);
   at.elements_chosen =
       at.part.enabled && ModesOf(walk.whole).RandEnabled(at.part.path);
   at.elements_within = at.part.within;
+  std::visit(
+      Overloaded{
+          [&](const DeclaringWalk& declaring) {
+            p.DeclareElementsOf(array, declaring.declared, at.elements_chosen);
+          },
+          [&](const ListingWalk&) { p.ListElementsOf(array); },
+          [](const NestingWalk&) {}, [](const UniqueWalk&) {}},
+      walk.purpose);
   return at;
 }
 
 }  // namespace
 
-void RandomWalkFixedArray(const value::ObjectRef& problem) {
-  EnterArrayPart(ProblemOf(problem).Walk());
+void RandomWalkFixedArray(
+    const value::ObjectRef& problem, const ErasedReference& array) {
+  EnterArrayPart(ProblemOf(problem), array);
 }
 
 // One whose size the program chooses is declared, or listed, before its
@@ -304,7 +317,7 @@ void RandomWalkResizableArray(
     const ArrayResizer& resize) {
   ConstraintProblem& p = ProblemOf(problem);
   RandomWalk& walk = p.Walk();
-  WalkedPart& at = EnterArrayPart(walk);
+  WalkedPart& at = EnterArrayPart(p, array);
   std::visit(
       Overloaded{
           [&](const DeclaringWalk&) {
@@ -419,6 +432,30 @@ auto ConstraintArraySize(
     const value::ObjectRef& problem, const ErasedReference& array,
     std::int64_t count) -> std::int64_t {
   return ProblemOf(problem).ArraySize(array, static_cast<std::size_t>(count));
+}
+
+auto ConstraintSizeOpen(
+    const value::ObjectRef& problem, const ErasedReference& array) -> bool {
+  return ProblemOf(problem).SizeOpen(array);
+}
+
+auto ConstraintChoosesElementsOf(
+    const value::ObjectRef& problem, const ErasedReference& array) -> bool {
+  return ProblemOf(problem).ChoosesElementsOf(array);
+}
+
+auto ConstraintNoObject(const value::ObjectRef& p, base::SourceLocation at)
+    -> std::int64_t {
+  return ProblemOf(p).NoObject(at);
+}
+
+auto ConstraintNoElement(const value::ObjectRef& p, base::SourceLocation at)
+    -> std::int64_t {
+  return ProblemOf(p).NoElement(at);
+}
+
+auto ConstraintAfterSizes(const value::ObjectRef& p) -> std::int64_t {
+  return ProblemOf(p).AfterSizes();
 }
 
 auto RandomizeSettleFirst(const value::ObjectRef& problem) -> bool {
@@ -583,11 +620,25 @@ auto ConstraintPrimaryEveryPartErased(
     -> std::int64_t {
   return ProblemOf(p).PrimaryEveryPart(declared);
 }
+auto ConstraintPrimaryNoPart(const value::ObjectRef& p) -> std::int64_t {
+  return ProblemOf(p).PrimaryNoPart();
+}
 void ConstraintPrimaryPlacedBy(
     const value::ObjectRef& p, std::int64_t primary, std::int64_t position) {
   ProblemOf(p).PrimaryPlacedBy(primary, position);
 }
 
+auto ConstraintAdmits(const value::ObjectRef& p, std::int64_t guard) -> bool {
+  return ProblemOf(p).Admits(guard);
+}
+auto ConstraintHeldAs(const value::ObjectRef& p, std::int64_t term, bool truth)
+    -> bool {
+  return ProblemOf(p).HeldAs(term, truth);
+}
+auto ConstraintUnselected(
+    const value::ObjectRef& p, std::int64_t condition, bool truth) -> bool {
+  return ProblemOf(p).Unselected(condition, truth);
+}
 void ConstraintRequire(const value::ObjectRef& p, std::int64_t condition) {
   ProblemOf(p).Require(condition);
 }

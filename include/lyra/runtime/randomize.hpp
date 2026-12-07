@@ -73,7 +73,8 @@ void RandomWalkNested(
 void RandomWalkUnique(
     const value::ObjectRef& problem, std::int64_t set,
     const ErasedReference& whole);
-void RandomWalkFixedArray(const value::ObjectRef& problem);
+void RandomWalkFixedArray(
+    const value::ObjectRef& problem, const ErasedReference& array);
 void RandomWalkResizableArray(
     const value::ObjectRef& problem, const ErasedReference& array,
     const ArrayResizer& resize);
@@ -108,6 +109,11 @@ template <value::LyraValue T>
   };
 }
 
+template <value::LyraValue T>
+void RandomWalkFixedArray(
+    const value::ObjectRef& problem, const VariableRef<T>& array) {
+  RandomWalkFixedArray(problem, array.Erased());
+}
 template <value::LyraValue T>
 void RandomWalkResizableArray(
     const value::ObjectRef& problem, const VariableRef<T>& array,
@@ -202,6 +208,37 @@ template <value::LyraValue T>
     std::int64_t count) -> std::int64_t {
   return ConstraintArraySize(problem, array.Erased(), count);
 }
+
+// Whether the call may still choose the size of the array `array` names, so
+// that a value over its elements is stated once that size is held (LRM
+// 18.5.7.1), and whether it chooses the elements, so that reading one the
+// array does not hold is an evaluation error (LRM 18.5.12).
+[[nodiscard]] auto ConstraintSizeOpen(
+    const value::ObjectRef& problem, const ErasedReference& array) -> bool;
+template <value::LyraValue T>
+[[nodiscard]] auto ConstraintSizeOpen(
+    const value::ObjectRef& problem, const VariableRef<T>& array) -> bool {
+  return ConstraintSizeOpen(problem, array.Erased());
+}
+[[nodiscard]] auto ConstraintChoosesElementsOf(
+    const value::ObjectRef& problem, const ErasedReference& array) -> bool;
+template <value::LyraValue T>
+[[nodiscard]] auto ConstraintChoosesElementsOf(
+    const value::ObjectRef& problem, const VariableRef<T>& array) -> bool {
+  return ConstraintChoosesElementsOf(problem, array.Erased());
+}
+
+// The terms with no value (LRM 18.5.12): a member read or a method called
+// through a null handle and an element a random array does not hold, each an
+// evaluation
+// error where the operation was written; and a value over the elements of an
+// array whose size the call has still to choose (LRM 18.5.7.1).
+[[nodiscard]] auto ConstraintNoObject(
+    const value::ObjectRef& p, base::SourceLocation at) -> std::int64_t;
+[[nodiscard]] auto ConstraintNoElement(
+    const value::ObjectRef& p, base::SourceLocation at) -> std::int64_t;
+[[nodiscard]] auto ConstraintAfterSizes(const value::ObjectRef& p)
+    -> std::int64_t;
 
 // Settles what is chosen first -- the size of every random array a constraint
 // sized (LRM 18.5.7.1), and every variable a function a constraint calls is
@@ -298,9 +335,10 @@ template <value::LyraValue T>
 // A primary an ordering, a `disable soft` or a soft constraint's own text
 // names (LRM 18.5.9, 18.5.13.2), answered as which one it is: the `count` bits
 // from bit `first` of the storage `storage` names, lying in the random
-// variable `declared` names; the size of the array `array` names; or every
-// part of `declared`. A position the primary is reached by that the call
-// chooses makes it a part the call places.
+// variable `declared` names; the size of the array `array` names; every part
+// of `declared`; or no part, for a name reached through a null handle. A
+// position the primary is reached by that the call chooses makes it a part the
+// call places.
 [[nodiscard]] auto ConstraintPrimaryBitsErased(
     const value::ObjectRef& p, std::int64_t first, std::int64_t count,
     const ErasedReference& declared, const ErasedReference& storage)
@@ -329,9 +367,21 @@ template <value::LyraValue D>
     const value::ObjectRef& p, const VariableRef<D>& declared) -> std::int64_t {
   return ConstraintPrimaryEveryPartErased(p, declared.Erased());
 }
+[[nodiscard]] auto ConstraintPrimaryNoPart(const value::ObjectRef& p)
+    -> std::int64_t;
 void ConstraintPrimaryPlacedBy(
     const value::ObjectRef& p, std::int64_t primary, std::int64_t position);
 
+// Whether the constraints under the guard `guard` are stated (LRM 18.5.12).
+[[nodiscard]] auto ConstraintAdmits(
+    const value::ObjectRef& p, std::int64_t guard) -> bool;
+// Whether the description holds the term `term` at the truth `truth`, and
+// whether the condition `condition` leaves out what it selects where it holds
+// `truth` (LRM 11.4.11, 18.5.12).
+[[nodiscard]] auto ConstraintHeldAs(
+    const value::ObjectRef& p, std::int64_t term, bool truth) -> bool;
+[[nodiscard]] auto ConstraintUnselected(
+    const value::ObjectRef& p, std::int64_t condition, bool truth) -> bool;
 void ConstraintRequire(const value::ObjectRef& p, std::int64_t condition);
 // A soft constraint whose own text names the primaries `named`.
 void ConstraintPrefer(

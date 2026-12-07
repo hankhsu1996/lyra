@@ -393,12 +393,13 @@ auto LowerHirUnaryExpr(
 }
 
 // The operands of the run `root` heads, in the order the source wrote them: an
-// operand that is the same operator stands for its own operands. Sound for an
-// operator whose answer and whose evaluated operands are the same however a
-// run of it is grouped, which `&&`, `||` and `<->` are (LRM 11.4.7) and `->`
-// is not.
+// operand that is the same operator stands for its own operands, unless
+// `frame` binds it to a value it was evaluated to. Sound for an operator whose
+// answer and whose evaluated operands are the same however a run of it is
+// grouped, which `&&`, `||` and `<->` are (LRM 11.4.7) and `->` is not.
 template <ExprLowerer Lowerer>
-auto RunOperands(Lowerer& lowerer, const hir::BinaryExpr& root)
+auto RunOperands(
+    Lowerer& lowerer, const WalkFrame& frame, const hir::BinaryExpr& root)
     -> std::vector<hir::ExprId> {
   std::vector<hir::ExprId> operands;
   std::vector<hir::ExprId> unvisited{root.rhs, root.lhs};
@@ -407,7 +408,7 @@ auto RunOperands(Lowerer& lowerer, const hir::BinaryExpr& root)
     unvisited.pop_back();
     const auto* same =
         std::get_if<hir::BinaryExpr>(&lowerer.HirExprs().Get(next).data);
-    if (same == nullptr || same->op != root.op) {
+    if (same == nullptr || same->op != root.op || frame.Binds(next)) {
       operands.push_back(next);
       continue;
     }
@@ -444,12 +445,14 @@ auto LowerHirBinaryExpr(
   };
   switch (b.op) {
     case hir::BinaryOp::kLogicalAnd:
-      return search(SettledBy::kFalseTerm, terms_of(RunOperands(lowerer, b)));
+      return search(
+          SettledBy::kFalseTerm, terms_of(RunOperands(lowerer, frame, b)));
     case hir::BinaryOp::kLogicalOr:
-      return search(SettledBy::kTrueTerm, terms_of(RunOperands(lowerer, b)));
+      return search(
+          SettledBy::kTrueTerm, terms_of(RunOperands(lowerer, frame, b)));
     // `a -> b` is `!a || b` (LRM 11.4.7), and a second operand that is itself
-    // an implication goes on with the same search, as the third operand of a
-    // conditional goes on with its selection.
+    // an implication, and not bound to a value, goes on with the same search,
+    // as the third operand of a conditional goes on with its selection.
     case hir::BinaryOp::kLogicalImplication: {
       std::vector<Predicate> terms;
       const hir::BinaryExpr* implication = &b;
@@ -458,7 +461,10 @@ auto LowerHirBinaryExpr(
             Negated(unit, ExpressionPredicate(lowerer, implication->lhs)));
         const auto* consequent = std::get_if<hir::BinaryExpr>(
             &lowerer.HirExprs().Get(implication->rhs).data);
-        if (consequent == nullptr || consequent->op != b.op) break;
+        if (consequent == nullptr || consequent->op != b.op ||
+            frame.Binds(implication->rhs)) {
+          break;
+        }
         implication = consequent;
       }
       terms.push_back(ExpressionPredicate(lowerer, implication->rhs));
@@ -467,7 +473,7 @@ auto LowerHirBinaryExpr(
     // A run is asked first operand to last, each answer the first operand of
     // the next question.
     case hir::BinaryOp::kLogicalEquivalence: {
-      const std::vector<hir::ExprId> operands = RunOperands(lowerer, b);
+      const std::vector<hir::ExprId> operands = RunOperands(lowerer, frame, b);
       auto answer_or = LowerAndAddOperand(lowerer, frame, operands.front());
       if (!answer_or) return std::unexpected(std::move(answer_or.error()));
       mir::ExprId answer = *answer_or;
@@ -541,13 +547,13 @@ auto LowerNullAt(
 
 // The conditional operator: a selection by its predicate, a series of clauses,
 // between its two expressions (LRM 11.4.11, 12.6.3). A third operand that is
-// itself a conditional of the same type goes on with the selection, so
-// `p ? a : q ? b : c` is one selection of two arms. Every value carries the
-// type the conditional yields whatever its own expression produced, because
-// what reads a conditional reads the type off the node. The identifiers a
-// clause's pattern introduces are declared in the block the whole selection
-// stands in, which encloses the clauses after it and its arm's expression, the
-// two things that may read them.
+// itself a conditional of the same type, and not bound to a value, goes on
+// with the selection, so `p ? a : q ? b : c` is one selection of two arms.
+// Every value carries the type the conditional yields whatever its own
+// expression produced, because what reads a conditional reads the type off the
+// node. The identifiers a clause's pattern introduces are declared in the block
+// the whole selection stands in, which encloses the clauses after it and its
+// arm's expression, the two things that may read them.
 template <ExprLowerer Lowerer>
 auto LowerHirConditionalExpr(
     Lowerer& lowerer, WalkFrame frame, const hir::ConditionalExpr& c,
@@ -578,7 +584,7 @@ auto LowerHirConditionalExpr(
     const hir::Expr& otherwise =
         lowerer.HirExprs().Get(conditional->else_value);
     const auto* nested = std::get_if<hir::ConditionalExpr>(&otherwise.data);
-    if (nested == nullptr ||
+    if (nested == nullptr || frame.Binds(conditional->else_value) ||
         (!IsOfNullType(lowerer, otherwise) &&
          lowerer.Owner().TranslateType(otherwise.type) != result_type)) {
       break;

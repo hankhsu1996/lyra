@@ -18,6 +18,7 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/base/diag_message.hpp"
 #include "lyra/base/hash.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
@@ -186,22 +187,36 @@ void WriteBits(
   WriteLaidOutThrough(lent, type, value.Address());
 }
 
-// The variable the source declares that a primary lies in.
-auto DeclaredOf(const ConstraintPrimary& primary) -> const void* {
+// The variable the source declares that a primary lies in, where it names a
+// part of one.
+auto DeclaredOf(const ConstraintPrimary& primary)
+    -> std::optional<const void*> {
   return std::visit(
       Overloaded{
-          [](const BitsOfStorage& s) { return s.declared; },
-          [](const SizeOfArray& s) { return s.declared; },
-          [](const EveryPartOfVariable& s) { return s.declared; },
-          [](const PartPlacedByCall& s) { return s.declared; }},
+          [](const BitsOfStorage& s) -> std::optional<const void*> {
+            return s.declared;
+          },
+          [](const SizeOfArray& s) -> std::optional<const void*> {
+            return s.declared;
+          },
+          [](const EveryPartOfVariable& s) -> std::optional<const void*> {
+            return s.declared;
+          },
+          [](const PartPlacedByCall& s) -> std::optional<const void*> {
+            return s.declared;
+          },
+          [](const NoPart&) -> std::optional<const void*> {
+            return std::nullopt;
+          }},
       primary);
 }
 
 // Whether two primaries share a part: bits of one storage that meet, the size
 // of one array, or anything of a declared variable every part of which one of
-// them stands for.
+// them stands for. No part is shared with anything.
 auto Overlaps(const ConstraintPrimary& a, const ConstraintPrimary& b) -> bool {
-  if (DeclaredOf(a) != DeclaredOf(b)) {
+  const std::optional<const void*> declared = DeclaredOf(a);
+  if (!declared.has_value() || declared != DeclaredOf(b)) {
     return false;
   }
   return std::visit(
@@ -216,7 +231,8 @@ auto Overlaps(const ConstraintPrimary& a, const ConstraintPrimary& b) -> bool {
                     },
                     [](const SizeOfArray&) { return false; },
                     [](const EveryPartOfVariable&) { return true; },
-                    [](const PartPlacedByCall&) { return true; }},
+                    [](const PartPlacedByCall&) { return true; },
+                    [](const NoPart&) { return false; }},
                 b);
           },
           [&](const SizeOfArray& x) {
@@ -225,11 +241,13 @@ auto Overlaps(const ConstraintPrimary& a, const ConstraintPrimary& b) -> bool {
                     [](const BitsOfStorage&) { return false; },
                     [&](const SizeOfArray& y) { return x.array == y.array; },
                     [](const EveryPartOfVariable&) { return true; },
-                    [](const PartPlacedByCall&) { return true; }},
+                    [](const PartPlacedByCall&) { return true; },
+                    [](const NoPart&) { return false; }},
                 b);
           },
           [](const EveryPartOfVariable&) { return true; },
-          [](const PartPlacedByCall&) { return true; }},
+          [](const PartPlacedByCall&) { return true; },
+          [](const NoPart&) { return false; }},
       a);
 }
 
@@ -253,7 +271,7 @@ ConstraintProblem::ConstraintProblem(
 
 ConstraintProblem::~ConstraintProblem() = default;
 
-auto ConstraintProblem::Bits(std::int64_t term) const -> const CircuitBits& {
+auto ConstraintProblem::Stated(std::int64_t term) const -> const StatedTerm& {
   if (term < 0 || static_cast<std::size_t>(term) >= terms_.size()) {
     throw InternalError(
         "ConstraintProblem: a term that was never made -- please report this "
@@ -262,9 +280,90 @@ auto ConstraintProblem::Bits(std::int64_t term) const -> const CircuitBits& {
   return terms_[static_cast<std::size_t>(term)];
 }
 
-auto ConstraintProblem::Make(CircuitBits bits) -> std::int64_t {
-  terms_.push_back(std::move(bits));
+auto ConstraintProblem::Bits(std::int64_t term) const -> const CircuitBits& {
+  const auto* bits = std::get_if<CircuitBits>(&Stated(term));
+  if (bits == nullptr) {
+    throw InternalError(
+        "ConstraintProblem: the bits of a term with no value are read -- "
+        "please report this as a bug");
+  }
+  return *bits;
+}
+
+auto ConstraintProblem::Make(StatedTerm stated) -> std::int64_t {
+  terms_.push_back(std::move(stated));
   return static_cast<std::int64_t>(terms_.size() - 1);
+}
+
+auto ConstraintProblem::Unevaluated(std::initializer_list<std::int64_t> terms)
+    const -> std::optional<std::int64_t> {
+  return Unevaluated(std::span<const std::int64_t>(terms.begin(), terms.end()));
+}
+
+auto ConstraintProblem::Unevaluated(std::span<const std::int64_t> terms) const
+    -> std::optional<std::int64_t> {
+  std::optional<std::int64_t> later;
+  for (const std::int64_t term : terms) {
+    const bool done = std::visit(
+        Overloaded{
+            [](const CircuitBits&) { return false; },
+            [](const EvaluationError&) { return true; },
+            [&](const StatedAfterSizes&) {
+              if (!later.has_value()) {
+                later = term;
+              }
+              return false;
+            }},
+        Stated(term));
+    if (done) {
+      return term;
+    }
+  }
+  return later;
+}
+
+auto ConstraintProblem::AfterSizesAmong(
+    std::initializer_list<std::int64_t> terms) const
+    -> std::optional<std::int64_t> {
+  const auto* found = std::ranges::find_if(terms, [&](std::int64_t term) {
+    return std::holds_alternative<StatedAfterSizes>(Stated(term));
+  });
+  if (found == terms.end()) {
+    return std::nullopt;
+  }
+  return *found;
+}
+
+auto ConstraintProblem::HeldFalse(std::int64_t term) -> bool {
+  return std::holds_alternative<CircuitBits>(Stated(term)) &&
+         Truth(term) == kFalseLiteral;
+}
+
+auto ConstraintProblem::HeldTrue(std::int64_t term) -> bool {
+  return std::holds_alternative<CircuitBits>(Stated(term)) &&
+         Truth(term) == kTrueLiteral;
+}
+
+void ConstraintProblem::Unstated(std::int64_t term) {
+  std::visit(
+      Overloaded{
+          [](const CircuitBits&) {
+            throw InternalError(
+                "ConstraintProblem: a term with a value is set aside -- please "
+                "report this as a bug");
+          },
+          // One error is reported, the first the call meets, which is all
+          // the clause asks of a guard that evaluates to one (LRM 18.5.12).
+          [&](const EvaluationError& error) {
+            if (failed_) {
+              return;
+            }
+            failed_ = true;
+            runtime_->Diagnostic().ReportAt(
+                error.at, Severity::kError, error.message);
+          },
+          [&](const StatedAfterSizes&) { after_sizes_ = true; }},
+      Stated(term));
 }
 
 auto ConstraintProblem::SameWidth(std::int64_t a, std::int64_t b) const
@@ -327,7 +426,7 @@ auto ConstraintProblem::AddVariable(
             any, circuit_.Equal(bits, ConstraintCircuit::Constant(*member)));
       }
     }
-    hard_.push_back(any);
+    hard_.push_back(Hard{.condition = any, .from_program = false});
   }
   const auto term = static_cast<std::uint32_t>(Make(std::move(bits)));
   variable_at_.emplace(lent.storage, variables_.size());
@@ -396,7 +495,7 @@ void ConstraintProblem::HoldWhatIsNotChosen() {
       continue;
     }
     const std::vector<bool> now = BitsOf(variable.lent.storage, *variable.type);
-    CircuitBits& bits = terms_[variable.term];
+    auto& bits = std::get<CircuitBits>(terms_[variable.term]);
     for (std::size_t at = 0; at < bits.size(); ++at) {
       if ((*variable.chosen)[at]) {
         continue;
@@ -404,7 +503,10 @@ void ConstraintProblem::HoldWhatIsNotChosen() {
       // Its input keeps the bit's value, and every constraint reads the bit
       // as the constant it holds, as it reads a variable held whole: what a
       // held bit decides is settled before the answer is.
-      hard_.push_back(now[at] ? bits[at] : bits[at].Negated());
+      hard_.push_back(
+          Hard{
+              .condition = now[at] ? bits[at] : bits[at].Negated(),
+              .from_program = false});
       bits[at] = now[at] ? kTrueLiteral : kFalseLiteral;
     }
   }
@@ -497,7 +599,9 @@ auto ConstraintProblem::ArraySize(
     bits.push_back(input);
     inputs.push_back(circuit_.InputIndex(input.Node()));
   }
-  hard_.push_back(bits.back().Negated());
+  // The bound every size meets, as a size is never negative (LRM 7.5.2).
+  hard_.push_back(
+      Hard{.condition = bits.back().Negated(), .from_program = false});
   const auto term = static_cast<std::uint32_t>(Make(std::move(bits)));
   array.size = variables_.size();
   variables_.push_back(
@@ -511,6 +615,28 @@ auto ConstraintProblem::ArraySize(
           .members = std::nullopt,
           .size_of = it->second});
   return term;
+}
+
+auto ConstraintProblem::SizeOpen(const ErasedReference& array) const -> bool {
+  const auto it = array_at_.find(array.storage);
+  return it != array_at_.end() && arrays_[it->second].enabled;
+}
+
+void ConstraintProblem::DeclareElementsOf(
+    const ErasedReference& array, support::RandomQualifier declared,
+    bool enabled) {
+  if (Chosen(declared, enabled, array.storage)) {
+    chosen_elements_.insert(array.storage);
+  }
+}
+
+void ConstraintProblem::ListElementsOf(const ErasedReference& array) {
+  chosen_elements_.insert(array.storage);
+}
+
+auto ConstraintProblem::ChoosesElementsOf(const ErasedReference& array) const
+    -> bool {
+  return chosen_elements_.contains(array.storage);
 }
 
 void ConstraintProblem::Restart() {
@@ -529,6 +655,9 @@ void ConstraintProblem::Restart() {
   unique_.clear();
   arrays_.clear();
   array_at_.clear();
+  chosen_elements_.clear();
+  after_sizes_ = false;
+  kept_.clear();
   answer_.clear();
   cycled_.clear();
 }
@@ -559,15 +688,15 @@ void Keep(std::vector<T>& items, const std::vector<bool>& taken) {
 }  // namespace
 
 auto ConstraintProblem::SettleFirst() -> bool {
-  if (settled_first_) {
+  if (settled_first_ || failed_) {
     return false;
   }
   settled_first_ = true;
   const std::uint32_t inputs = circuit_.InputCount();
-  // The inputs of what is chosen first, of the elements of an array being
-  // sized, and of every other random variable.
+  // The inputs of what is chosen first: a size, and what a constraint reaching
+  // one reads, and a variable a function is handed; and those of every random
+  // variable.
   std::vector<bool> sized(inputs, false);
-  std::vector<bool> element(inputs, false);
   std::vector<bool> first(inputs, false);
   std::vector<bool> random(inputs, false);
   bool any = !wanted_.empty();
@@ -579,14 +708,15 @@ auto ConstraintProblem::SettleFirst() -> bool {
     for (const std::uint32_t input : variables_[*array.size].inputs) {
       sized[input] = true;
     }
-    for (const std::size_t e : array.elements) {
-      for (const std::uint32_t input : variables_[e].inputs) {
-        element[input] = true;
-      }
-    }
   }
   if (!any) {
-    return false;
+    // Nothing is chosen first, and a constraint over the elements of an array
+    // whose size no constraint reaches is stated once that size is held.
+    if (!after_sizes_) {
+      return false;
+    }
+    Restart();
+    return true;
   }
   for (const std::size_t v : wanted_) {
     for (const std::uint32_t input : variables_[v].inputs) {
@@ -605,8 +735,8 @@ auto ConstraintProblem::SettleFirst() -> bool {
   };
   std::vector<std::vector<std::uint32_t>> hard_support;
   hard_support.reserve(hard_.size());
-  for (const CircuitLiteral condition : hard_) {
-    hard_support.push_back(support_of(condition));
+  for (const Hard& hard : hard_) {
+    hard_support.push_back(support_of(hard.condition));
   }
   std::vector<std::vector<std::uint32_t>> soft_support;
   soft_support.reserve(soft_.size());
@@ -628,9 +758,9 @@ auto ConstraintProblem::SettleFirst() -> bool {
         support, [&](std::uint32_t input) { return set[input]; });
   };
   // A constraint is solved first where it reaches a size through what it
-  // shares with others solved first, reading no element of an array being
-  // sized, or where every random variable it reads is one a function is
-  // handed.
+  // shares with others solved first, or where every random variable it reads
+  // is one a function is handed. None reads an element of an array being
+  // sized, which is left until the size is held (LRM 18.5.7.1).
   const auto first_only = [&](std::span<const std::uint32_t> support) {
     return any_of(support, first) &&
            std::ranges::all_of(support, [&](std::uint32_t input) {
@@ -649,7 +779,7 @@ auto ConstraintProblem::SettleFirst() -> bool {
       taken[at] = true;
       return false;
     }
-    if (any_of(support, element) || !any_of(support, sized)) {
+    if (!any_of(support, sized)) {
       return false;
     }
     taken[at] = true;
@@ -689,9 +819,32 @@ auto ConstraintProblem::SettleFirst() -> bool {
     }
     return bits;
   };
+  // A size is constrained where a hard constraint the program states reads it,
+  // or a soft one the answer kept; one constrained by nothing else, or only by
+  // soft constraints the answer discarded, keeps the length the array has (LRM
+  // 18.4).
+  std::vector<bool> constrained(inputs, false);
+  const auto mark = [&](CircuitLiteral condition) {
+    for (const std::uint32_t input : support_of(condition)) {
+      constrained[input] = true;
+    }
+  };
+  for (const Hard& hard : hard_) {
+    if (hard.from_program) {
+      mark(hard.condition);
+    }
+  }
+  for (std::size_t s = 0; s < soft_.size(); ++s) {
+    if (kept_[s]) {
+      mark(soft_[s].condition);
+    }
+  }
   std::vector<std::pair<std::size_t, std::size_t>> sizes;
   for (std::size_t a = 0; a < arrays_.size(); ++a) {
-    if (!arrays_[a].size.has_value()) {
+    if (!arrays_[a].size.has_value() ||
+        std::ranges::none_of(
+            variables_[*arrays_[a].size].inputs,
+            [&](std::uint32_t input) { return constrained[input]; })) {
       continue;
     }
     std::size_t count = 0;
@@ -753,115 +906,232 @@ auto ConstraintProblem::Constant(
   return Make(ConstraintCircuit::Constant(BitsOf(value, type)));
 }
 
+auto ConstraintProblem::NoObject(base::SourceLocation at) -> std::int64_t {
+  return Make(
+      EvaluationError{
+          .message = base::DiagMessage(
+              "a constraint reaches through a null object handle"),
+          .at = at});
+}
+
+auto ConstraintProblem::NoElement(base::SourceLocation at) -> std::int64_t {
+  return Make(
+      EvaluationError{
+          .message = base::DiagMessage(
+              "a constraint reads an element its random array does not hold"),
+          .at = at});
+}
+
+auto ConstraintProblem::AfterSizes() -> std::int64_t {
+  return Make(StatedAfterSizes{});
+}
+
 auto ConstraintProblem::Negate(std::int64_t a) -> std::int64_t {
+  if (const auto pending = Unevaluated({a})) {
+    return *pending;
+  }
   return Make(circuit_.Neg(Bits(a)));
 }
 
 auto ConstraintProblem::BitwiseNot(std::int64_t a) -> std::int64_t {
+  if (const auto pending = Unevaluated({a})) {
+    return *pending;
+  }
   return Make(ConstraintCircuit::Not(Bits(a)));
 }
 
 auto ConstraintProblem::ReduceAnd(std::int64_t a) -> std::int64_t {
-  return Make({circuit_.ReduceAnd(Bits(a))});
+  if (const auto pending = Unevaluated({a})) {
+    return *pending;
+  }
+  return Make(CircuitBits{circuit_.ReduceAnd(Bits(a))});
 }
 
 auto ConstraintProblem::ReduceOr(std::int64_t a) -> std::int64_t {
-  return Make({circuit_.ReduceOr(Bits(a))});
+  if (const auto pending = Unevaluated({a})) {
+    return *pending;
+  }
+  return Make(CircuitBits{circuit_.ReduceOr(Bits(a))});
 }
 
 auto ConstraintProblem::ReduceXor(std::int64_t a) -> std::int64_t {
-  return Make({circuit_.ReduceXor(Bits(a))});
+  if (const auto pending = Unevaluated({a})) {
+    return *pending;
+  }
+  return Make(CircuitBits{circuit_.ReduceXor(Bits(a))});
 }
 
 auto ConstraintProblem::LogicalNot(std::int64_t a) -> std::int64_t {
-  return Make({Truth(a).Negated()});
+  if (const auto pending = Unevaluated({a})) {
+    return *pending;
+  }
+  return Make(CircuitBits{Truth(a).Negated()});
 }
 
 auto ConstraintProblem::Add(std::int64_t a, std::int64_t b) -> std::int64_t {
+  if (const auto pending = Unevaluated({a, b})) {
+    return *pending;
+  }
   return Make(circuit_.Add(Bits(a), SameWidth(a, b)));
 }
 
 auto ConstraintProblem::Subtract(std::int64_t a, std::int64_t b)
     -> std::int64_t {
+  if (const auto pending = Unevaluated({a, b})) {
+    return *pending;
+  }
   return Make(circuit_.Sub(Bits(a), SameWidth(a, b)));
 }
 
 auto ConstraintProblem::Multiply(std::int64_t a, std::int64_t b)
     -> std::int64_t {
+  if (const auto pending = Unevaluated({a, b})) {
+    return *pending;
+  }
   return Make(circuit_.Mul(Bits(a), SameWidth(a, b)));
 }
 
 auto ConstraintProblem::Divide(std::int64_t a, std::int64_t b, bool is_signed)
     -> std::int64_t {
+  if (const auto pending = Unevaluated({a, b})) {
+    return *pending;
+  }
   return Make(circuit_.Div(Bits(a), SameWidth(a, b), is_signed));
 }
 
 auto ConstraintProblem::Remainder(
     std::int64_t a, std::int64_t b, bool is_signed) -> std::int64_t {
+  if (const auto pending = Unevaluated({a, b})) {
+    return *pending;
+  }
   return Make(circuit_.Rem(Bits(a), SameWidth(a, b), is_signed));
 }
 
 auto ConstraintProblem::BitwiseAnd(std::int64_t a, std::int64_t b)
     -> std::int64_t {
+  if (const auto pending = Unevaluated({a, b})) {
+    return *pending;
+  }
   return Make(circuit_.And(Bits(a), SameWidth(a, b)));
 }
 
 auto ConstraintProblem::BitwiseOr(std::int64_t a, std::int64_t b)
     -> std::int64_t {
+  if (const auto pending = Unevaluated({a, b})) {
+    return *pending;
+  }
   return Make(circuit_.Or(Bits(a), SameWidth(a, b)));
 }
 
 auto ConstraintProblem::BitwiseXor(std::int64_t a, std::int64_t b)
     -> std::int64_t {
+  if (const auto pending = Unevaluated({a, b})) {
+    return *pending;
+  }
   return Make(circuit_.Xor(Bits(a), SameWidth(a, b)));
 }
 
 auto ConstraintProblem::ShiftLeft(std::int64_t a, std::int64_t amount)
     -> std::int64_t {
+  if (const auto pending = Unevaluated({a, amount})) {
+    return *pending;
+  }
   return Make(circuit_.ShiftLeft(Bits(a), Bits(amount)));
 }
 
 auto ConstraintProblem::ShiftRight(
     std::int64_t a, std::int64_t amount, bool arithmetic) -> std::int64_t {
+  if (const auto pending = Unevaluated({a, amount})) {
+    return *pending;
+  }
   return Make(circuit_.ShiftRight(Bits(a), Bits(amount), arithmetic));
 }
 
 auto ConstraintProblem::Equal(std::int64_t a, std::int64_t b) -> std::int64_t {
-  return Make({circuit_.Equal(Bits(a), SameWidth(a, b))});
+  if (const auto pending = Unevaluated({a, b})) {
+    return *pending;
+  }
+  return Make(CircuitBits{circuit_.Equal(Bits(a), SameWidth(a, b))});
 }
 
 auto ConstraintProblem::Less(std::int64_t a, std::int64_t b, bool is_signed)
     -> std::int64_t {
-  return Make({circuit_.Less(Bits(a), SameWidth(a, b), is_signed)});
+  if (const auto pending = Unevaluated({a, b})) {
+    return *pending;
+  }
+  return Make(CircuitBits{circuit_.Less(Bits(a), SameWidth(a, b), is_signed)});
 }
 
+// An operand that is false decides `&&`, and one that is true decides `||`,
+// whatever the other would give, an evaluation error included. One left until
+// the sizes are fixed may yet decide it, so the operation waits with it;
+// otherwise an operand with no value is what the operation gives (LRM 18.5.12,
+// Figure 18-3).
 auto ConstraintProblem::LogicalAnd(std::int64_t a, std::int64_t b)
     -> std::int64_t {
-  return Make({circuit_.And(Truth(a), Truth(b))});
+  if (HeldFalse(a) || HeldFalse(b)) {
+    return Make(CircuitBits{kFalseLiteral});
+  }
+  if (const auto later = AfterSizesAmong({a, b})) {
+    return *later;
+  }
+  if (const auto pending = Unevaluated({a, b})) {
+    return *pending;
+  }
+  return Make(CircuitBits{circuit_.And(Truth(a), Truth(b))});
 }
 
 auto ConstraintProblem::LogicalOr(std::int64_t a, std::int64_t b)
     -> std::int64_t {
-  return Make({circuit_.Or(Truth(a), Truth(b))});
+  if (HeldTrue(a) || HeldTrue(b)) {
+    return Make(CircuitBits{kTrueLiteral});
+  }
+  if (const auto later = AfterSizesAmong({a, b})) {
+    return *later;
+  }
+  if (const auto pending = Unevaluated({a, b})) {
+    return *pending;
+  }
+  return Make(CircuitBits{circuit_.Or(Truth(a), Truth(b))});
 }
 
 auto ConstraintProblem::Concatenate(std::int64_t high, std::int64_t low)
     -> std::int64_t {
+  if (const auto pending = Unevaluated({high, low})) {
+    return *pending;
+  }
   CircuitBits bits = Bits(low);
   const CircuitBits& upper = Bits(high);
   bits.insert(bits.end(), upper.begin(), upper.end());
   return Make(std::move(bits));
 }
 
+// A condition that is held decides which operand the select gives, as a
+// guard's does (LRM 11.4.11, 18.5.12).
 auto ConstraintProblem::Select(
     std::int64_t condition, std::int64_t then_term, std::int64_t else_term)
     -> std::int64_t {
+  if (const auto pending = Unevaluated({condition})) {
+    return *pending;
+  }
+  if (HeldTrue(condition)) {
+    return then_term;
+  }
+  if (HeldFalse(condition)) {
+    return else_term;
+  }
+  if (const auto pending = Unevaluated({then_term, else_term})) {
+    return *pending;
+  }
   return Make(circuit_.Select(
       Truth(condition), Bits(then_term), SameWidth(then_term, else_term)));
 }
 
 auto ConstraintProblem::Resize(
     std::int64_t a, std::int64_t width, bool sign_extend) -> std::int64_t {
+  if (const auto pending = Unevaluated({a})) {
+    return *pending;
+  }
   return Make(
       ConstraintCircuit::Resize(
           Bits(a), static_cast<std::size_t>(width), sign_extend));
@@ -869,6 +1139,9 @@ auto ConstraintProblem::Resize(
 
 auto ConstraintProblem::Slice(
     std::int64_t a, std::int64_t offset, std::int64_t width) -> std::int64_t {
+  if (const auto pending = Unevaluated({a})) {
+    return *pending;
+  }
   const CircuitBits& bits = Bits(a);
   CircuitBits out;
   for (std::int64_t i = 0; i < width; ++i) {
@@ -878,8 +1151,29 @@ auto ConstraintProblem::Slice(
   return Make(std::move(out));
 }
 
+auto ConstraintProblem::Admits(std::int64_t guard) -> bool {
+  if (const auto pending = Unevaluated({guard})) {
+    Unstated(*pending);
+    return false;
+  }
+  return !HeldFalse(guard);
+}
+
+auto ConstraintProblem::HeldAs(std::int64_t term, bool truth) -> bool {
+  return truth ? HeldTrue(term) : HeldFalse(term);
+}
+
+auto ConstraintProblem::Unselected(std::int64_t condition, bool truth) -> bool {
+  return !std::holds_alternative<CircuitBits>(Stated(condition)) ||
+         HeldAs(condition, !truth);
+}
+
 void ConstraintProblem::Require(std::int64_t condition) {
-  hard_.push_back(Truth(condition));
+  if (const auto pending = Unevaluated({condition})) {
+    Unstated(*pending);
+    return;
+  }
+  hard_.push_back(Hard{.condition = Truth(condition), .from_program = true});
 }
 
 auto ConstraintProblem::PrimaryAt(std::int64_t primary) const
@@ -919,9 +1213,16 @@ auto ConstraintProblem::PrimaryEveryPart(const ErasedReference& declared)
   return static_cast<std::int64_t>(primaries_.size() - 1);
 }
 
+auto ConstraintProblem::PrimaryNoPart() -> std::int64_t {
+  primaries_.emplace_back(NoPart{});
+  return static_cast<std::int64_t>(primaries_.size() - 1);
+}
+
 auto ConstraintProblem::Chooses(std::int64_t term) const -> bool {
-  return std::ranges::any_of(
-      Bits(term), [](CircuitLiteral bit) { return !bit.IsConstant(); });
+  const auto* bits = std::get_if<CircuitBits>(&Stated(term));
+  return bits == nullptr || std::ranges::any_of(*bits, [](CircuitLiteral bit) {
+           return !bit.IsConstant();
+         });
 }
 
 auto ConstraintProblem::HeldValue(std::int64_t term) const -> std::int64_t {
@@ -945,9 +1246,14 @@ void ConstraintProblem::PrimaryPlacedBy(
   if (!Chooses(position)) {
     return;
   }
-  const void* declared = DeclaredOf(PrimaryAt(primary));
-  primaries_[static_cast<std::size_t>(primary)] =
-      PartPlacedByCall{.declared = declared};
+  // A name past a null handle lies in no variable, so no position the answer
+  // takes gives it a part (LRM 8.4).
+  if (const std::optional<const void*> declared =
+          DeclaredOf(PrimaryAt(primary));
+      declared.has_value()) {
+    primaries_[static_cast<std::size_t>(primary)] =
+        PartPlacedByCall{.declared = *declared};
+  }
 }
 
 auto ConstraintProblem::Unplaced(
@@ -957,7 +1263,8 @@ auto ConstraintProblem::Unplaced(
           [](const BitsOfStorage&) { return false; },
           [](const SizeOfArray&) { return false; },
           [](const EveryPartOfVariable&) { return false; },
-          [](const PartPlacedByCall&) { return true; }},
+          [](const PartPlacedByCall&) { return true; },
+          [](const NoPart&) { return false; }},
       PrimaryAt(primary));
   if (placed && !unplaced_.has_value()) {
     unplaced_ = construct;
@@ -1011,12 +1318,17 @@ auto ConstraintProblem::InputsOf(const ConstraintPrimary& primary) const
             throw InternalError(
                 "ConstraintProblem: an ordering names a part the call places "
                 "-- please report this as a bug");
-          }},
+          },
+          [](const NoPart&) -> std::vector<std::uint32_t> { return {}; }},
       primary);
 }
 
 void ConstraintProblem::Prefer(
     std::int64_t condition, std::span<const std::int64_t> named) {
+  if (const auto pending = Unevaluated({condition})) {
+    Unstated(*pending);
+    return;
+  }
   soft_.push_back(
       Soft{.condition = Truth(condition), .standing = NextSoftStanding(named)});
 }
@@ -1037,6 +1349,10 @@ auto ConstraintProblem::VariableOf(std::int64_t term) const
 
 void ConstraintProblem::DisableSoft(std::int64_t target, std::int64_t guard) {
   if (Unplaced(target, "disable soft")) {
+    return;
+  }
+  if (const auto pending = Unevaluated({guard})) {
+    Unstated(*pending);
     return;
   }
   const ConstraintPrimary& disabled = PrimaryAt(target);
@@ -1069,28 +1385,31 @@ void ConstraintProblem::SolveBefore(std::int64_t before, std::int64_t after) {
 
 auto ConstraintProblem::Distribution(
     std::int64_t subject, std::int64_t guard, bool is_signed) -> std::int64_t {
-  distributions_.push_back(
-      WeightedChoice{
-          .subject = Bits(subject),
-          .guard = Truth(guard),
-          .is_signed = is_signed,
-          .soft = std::nullopt,
-          .items = {},
-          .default_weight = std::nullopt});
-  return static_cast<std::int64_t>(distributions_.size() - 1);
+  return StateDistribution(subject, guard, is_signed, std::nullopt);
 }
 
 auto ConstraintProblem::SoftDistribution(
     std::int64_t subject, std::int64_t guard, bool is_signed,
     std::span<const std::int64_t> named) -> std::int64_t {
+  return StateDistribution(subject, guard, is_signed, NextSoftStanding(named));
+}
+
+auto ConstraintProblem::StateDistribution(
+    std::int64_t subject, std::int64_t guard, bool is_signed,
+    std::optional<SoftStanding> soft) -> std::int64_t {
+  const std::optional<std::int64_t> pending = Unevaluated({subject, guard});
+  if (pending.has_value()) {
+    Unstated(*pending);
+  }
   distributions_.push_back(
       WeightedChoice{
-          .subject = Bits(subject),
-          .guard = Truth(guard),
+          .subject = pending.has_value() ? CircuitBits{} : Bits(subject),
+          .guard = pending.has_value() ? kFalseLiteral : Truth(guard),
           .is_signed = is_signed,
-          .soft = NextSoftStanding(named),
+          .soft = std::move(soft),
           .items = {},
-          .default_weight = std::nullopt});
+          .default_weight = std::nullopt,
+          .stated = !pending.has_value()});
   return static_cast<std::int64_t>(distributions_.size() - 1);
 }
 
@@ -1115,6 +1434,14 @@ void ConstraintProblem::DistributionItem(
     std::int64_t weight, bool per_value) {
   WeightedChoice& choice =
       distributions_.at(static_cast<std::size_t>(distribution));
+  if (!choice.stated) {
+    return;
+  }
+  if (const auto pending = Unevaluated({low, high, weight})) {
+    Unstated(*pending);
+    choice.stated = false;
+    return;
+  }
   const CircuitBits& low_bits = Bits(low);
   const CircuitBits& high_bits = Bits(high);
   const CircuitLiteral member = circuit_.And(
@@ -1141,8 +1468,17 @@ void ConstraintProblem::DistributionItem(
 
 void ConstraintProblem::DistributionDefault(
     std::int64_t distribution, std::int64_t weight) {
-  distributions_.at(static_cast<std::size_t>(distribution)).default_weight =
-      Natural::FromBits(HeldBits(weight));
+  WeightedChoice& choice =
+      distributions_.at(static_cast<std::size_t>(distribution));
+  if (!choice.stated) {
+    return;
+  }
+  if (const auto pending = Unevaluated({weight})) {
+    Unstated(*pending);
+    choice.stated = false;
+    return;
+  }
+  choice.default_weight = Natural::FromBits(HeldBits(weight));
 }
 
 auto ConstraintProblem::UniqueSet() -> std::int64_t {
@@ -1157,12 +1493,21 @@ void ConstraintProblem::UniqueMember(std::int64_t set, std::int64_t term) {
 void ConstraintProblem::UniqueRequire(std::int64_t set, std::int64_t guard) {
   const std::vector<std::int64_t>& members =
       unique_.at(static_cast<std::size_t>(set));
+  std::vector<std::int64_t> read = members;
+  read.push_back(guard);
+  if (const auto pending = Unevaluated(read)) {
+    Unstated(*pending);
+    return;
+  }
   const CircuitLiteral holds = Truth(guard);
   for (std::size_t i = 0; i < members.size(); ++i) {
     for (std::size_t j = i + 1; j < members.size(); ++j) {
       const CircuitLiteral same =
           circuit_.Equal(Bits(members[i]), SameWidth(members[i], members[j]));
-      hard_.push_back(circuit_.Or(holds.Negated(), same.Negated()));
+      hard_.push_back(
+          Hard{
+              .condition = circuit_.Or(holds.Negated(), same.Negated()),
+              .from_program = true});
     }
   }
 }
@@ -1170,6 +1515,9 @@ void ConstraintProblem::UniqueRequire(std::int64_t set, std::int64_t guard) {
 auto ConstraintProblem::ChooseDistributions(CircuitLiteral& condition) -> bool {
   ConstraintSampler sampler(circuit_, runtime_->Randomize().NodeBudget());
   for (const WeightedChoice& choice : distributions_) {
+    if (!choice.stated) {
+      continue;
+    }
     // The values each item names, of nonzero weight, and those no item names
     // where a default weighs them.
     std::vector<WeightedValues> candidates;
@@ -1224,7 +1572,7 @@ auto ConstraintProblem::ChooseDistributions(CircuitLiteral& condition) -> bool {
       soft_.push_back(Soft{.condition = *taken, .standing = *choice.soft});
     } else {
       condition = circuit_.And(condition, *taken);
-      hard_.push_back(*taken);
+      hard_.push_back(Hard{.condition = *taken, .from_program = true});
     }
   }
   return true;
@@ -1301,9 +1649,9 @@ auto ConstraintProblem::ChooseCycles(CircuitLiteral& condition) -> bool {
           });
     };
     std::vector<CircuitLiteral> hard_on_it;
-    for (const CircuitLiteral hard : hard_) {
-      if (reads_it(hard)) {
-        hard_on_it.push_back(hard);
+    for (const Hard& hard : hard_) {
+      if (reads_it(hard.condition)) {
+        hard_on_it.push_back(hard.condition);
       }
     }
     std::vector<CircuitLiteral> soft_on_it;
@@ -1396,7 +1744,7 @@ auto ConstraintProblem::ChooseCycles(CircuitLiteral& condition) -> bool {
     }
     const CircuitLiteral pinned = Pin(variable, *bits_at(*value));
     condition = circuit_.And(condition, pinned);
-    hard_.push_back(pinned);
+    hard_.push_back(Hard{.condition = pinned, .from_program = false});
     cycled_.emplace_back(cycle, *value);
   }
   return true;
@@ -1453,8 +1801,8 @@ auto ConstraintProblem::Solve() -> bool {
   answer_.assign(circuit_.InputCount(), false);
   cycled_.clear();
   CircuitLiteral everything = kTrueLiteral;
-  for (const CircuitLiteral condition : hard_) {
-    everything = circuit_.And(everything, condition);
+  for (const Hard& hard : hard_) {
+    everything = circuit_.And(everything, hard.condition);
   }
   if (!ChooseCycles(everything)) {
     return false;
@@ -1462,6 +1810,7 @@ auto ConstraintProblem::Solve() -> bool {
   if (!ChooseDistributions(everything)) {
     return false;
   }
+  kept_.assign(soft_.size(), false);
 
   // Which chosen variable owns each input, to group what constrains what.
   std::vector<std::int64_t> owner(circuit_.InputCount(), -1);
@@ -1494,8 +1843,8 @@ auto ConstraintProblem::Solve() -> bool {
     }
   };
   std::vector<std::vector<std::uint32_t>> hard_support;
-  for (const CircuitLiteral condition : hard_) {
-    const std::array roots{condition};
+  for (const Hard& hard : hard_) {
+    const std::array roots{hard.condition};
     hard_support.push_back(circuit_.Support(roots));
     join(hard_support.back());
   }
@@ -1567,14 +1916,15 @@ auto ConstraintProblem::Solve() -> bool {
   std::vector<CircuitLiteral> condition_of(variables_.size(), kTrueLiteral);
   for (std::size_t c = 0; c < hard_.size(); ++c) {
     const std::optional<std::size_t> g = group_of_support(hard_support[c]);
+    const CircuitLiteral condition = hard_[c].condition;
     if (!g.has_value()) {
       // A constraint over held values alone is a check (LRM 18.11.1).
-      if (hard_[c] != kTrueLiteral && !circuit_.Evaluate(hard_[c], answer_)) {
+      if (condition != kTrueLiteral && !circuit_.Evaluate(condition, answer_)) {
         return false;
       }
       continue;
     }
-    condition_of[*g] = circuit_.And(condition_of[*g], hard_[c]);
+    condition_of[*g] = circuit_.And(condition_of[*g], condition);
   }
   // A soft constraint stated later outranks one stated earlier (LRM
   // 18.5.13.1), a soft distribution's included where it was stated.
@@ -1600,6 +1950,7 @@ auto ConstraintProblem::Solve() -> bool {
       const CircuitLiteral with = circuit_.And(condition, soft_asked[s]);
       if (sampler.Satisfiable(with)) {
         condition = with;
+        kept_[s] = true;
       }
     }
 
