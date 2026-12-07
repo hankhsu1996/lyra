@@ -116,13 +116,24 @@ struct UnnamedTypeStep {
       -> std::strong_ordering = default;
 };
 
+// The class of the object each run-time class of the class the path steps
+// through keeps its static properties in (LRM 8.9, 8.25), which the compiler
+// makes and the source declares nothing of, as rustc's `DefPathData` names an
+// item the compiler makes for one the source wrote. A class has at most one, so
+// nothing tells it from a sibling.
+struct StaticsStep {
+  auto operator==(const StaticsStep&) const -> bool = default;
+  auto operator<=>(const StaticsStep&) const -> std::strong_ordering = default;
+};
+
 // One scope on the way from a compilation unit down to a declaration: what
 // kind of scope it is, and what tells it from the others of that kind in the
 // scope holding it. The kind is part of the step because one scope may give a
 // type and a value the same name (LRM 6.22.1 c).
 using DefPathData = std::variant<
     GenerateBlockStep, ClassStep, SubroutineStep, NamedBlockStep,
-    ClockingBlockStep, UnnamedBlockStep, TypeStep, UnnamedTypeStep>;
+    ClockingBlockStep, UnnamedBlockStep, TypeStep, UnnamedTypeStep,
+    StaticsStep>;
 
 // Which declaration of a compilation unit one is, as the scopes the source
 // nests it in, outermost first, the declaration itself last. Every identifier
@@ -177,13 +188,14 @@ struct DefPath {
           [](const ClockingBlockStep&) { return false; },
           [](const UnnamedBlockStep&) { return false; },
           [](const TypeStep&) { return false; },
-          [](const UnnamedTypeStep&) { return false; }},
+          [](const UnnamedTypeStep&) { return false; },
+          [](const StaticsStep&) { return false; }},
       path.data.back());
 }
 
 // Whether a name the source writes can spell the path: whether it passes no
 // block and no type the source left unnamed, which no name reaches through
-// (LRM 6.21, 9.3.4).
+// (LRM 6.21, 9.3.4), and nothing the compiler made.
 [[nodiscard]] inline auto ReachedByName(const DefPath& path) -> bool {
   const auto spelled = [](const DefPathData& step) {
     return std::visit(
@@ -195,7 +207,8 @@ struct DefPath {
             [](const ClockingBlockStep&) { return true; },
             [](const UnnamedBlockStep&) { return false; },
             [](const TypeStep&) { return true; },
-            [](const UnnamedTypeStep&) { return false; }},
+            [](const UnnamedTypeStep&) { return false; },
+            [](const StaticsStep&) { return false; }},
         step);
   };
   return std::ranges::all_of(path.data, spelled);
@@ -241,7 +254,8 @@ struct DefPath {
             [](const TypeStep& type) { return type.name; },
             [](const UnnamedTypeStep& type) {
               return std::format("<type {}>", type.position);
-            }},
+            },
+            [](const StaticsStep&) { return std::string{"<statics>"}; }},
         step);
   }
   return text;
@@ -320,7 +334,8 @@ struct QualifiedName {
             [&](const TypeStep& type) { return named('t', type.name); },
             [&](const UnnamedTypeStep& type) {
               return placed('a', type.position);
-            }},
+            },
+            [](const StaticsStep&) { return std::string{"S;"}; }},
         step);
   }
   return out;
@@ -364,7 +379,8 @@ struct std::hash<lyra::support::DefPath> {
               },
               [&](const lyra::support::UnnamedTypeStep& type) {
                 HashField(seed, type.position);
-              }},
+              },
+              [](const lyra::support::StaticsStep&) {}},
           step);
     }
     return seed;

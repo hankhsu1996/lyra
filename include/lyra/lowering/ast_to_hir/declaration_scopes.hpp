@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <string>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -12,6 +13,8 @@
 #include <slang/ast/symbols/ClassSymbols.h>
 #include <slang/ast/symbols/MemberSymbols.h>
 #include <slang/ast/types/AllTypes.h>
+
+#include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -28,25 +31,47 @@ namespace lyra::lowering::ast_to_hir {
 //
 // The front end lists a generic's specializations in no order a second
 // compilation repeats, so they are visited in the order of what `name_of`
-// answers for each, which tells the specializations of one generic apart.
+// answers for each, which tells the specializations of one generic apart. Two
+// it names alike are one code for two types, which differ only in the
+// instances their parts belong to (LRM 6.22), so one stands for both: the one
+// whose instances' hierarchical names come first, which every compilation of
+// the design answers alike.
 template <typename Visit, typename NameOf>
 auto WalkDeclarationScopes(
     const slang::ast::Scope& scope, Visit& visit, const NameOf& name_of)
     -> std::invoke_result_t<Visit&, const slang::ast::Symbol&> {
   constexpr bool kCanFail =
       !std::is_void_v<std::invoke_result_t<Visit&, const slang::ast::Symbol&>>;
+  struct Specialization {
+    std::string name;
+    std::vector<std::string> instances;
+    const slang::ast::ClassType* cls = nullptr;
+  };
   for (const auto& member : scope.members()) {
     std::vector<const slang::ast::Scope*> inner;
     if (member.kind == slang::ast::SymbolKind::GenericClassDef) {
-      std::vector<std::pair<std::string, const slang::ast::ClassType*>>
-          specializations;
+      std::vector<Specialization> specializations;
       for (const auto& spec :
            member.as<slang::ast::GenericClassDefSymbol>().specializations()) {
         const auto& cls = spec.getCanonicalType().as<slang::ast::ClassType>();
-        specializations.emplace_back(name_of(cls), &cls);
+        std::vector<std::string> instances;
+        for (const slang::ast::Scope* instance : InstancesOf(cls)) {
+          instances.push_back(instance->asSymbol().getHierarchicalPath());
+        }
+        specializations.push_back(
+            Specialization{
+                .name = name_of(cls),
+                .instances = std::move(instances),
+                .cls = &cls});
       }
-      std::ranges::sort(specializations);
-      for (const auto& [_, cls] : specializations) {
+      std::ranges::sort(specializations, {}, [](const Specialization& spec) {
+        return std::tie(spec.name, spec.instances);
+      });
+      const auto duplicates =
+          std::ranges::unique(specializations, {}, &Specialization::name);
+      specializations.erase(duplicates.begin(), duplicates.end());
+      for (const Specialization& specialization : specializations) {
+        const slang::ast::ClassType* cls = specialization.cls;
         if constexpr (kCanFail) {
           if (auto r = visit(*cls); !r) return r;
         } else {

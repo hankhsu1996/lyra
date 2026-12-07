@@ -45,6 +45,12 @@ namespace lyra::mir {
     const CompilationUnit& unit, ClassId cls, support::LibraryCallback callback)
     -> std::optional<CallableId>;
 
+// The body the nearest class of the lineage of `cls`, starting at `cls`
+// itself, answers the run-time class an object was made of with, or none where
+// no class answers it.
+[[nodiscard]] auto RunTimeClassBodyOf(const CompilationUnit& unit, ClassId cls)
+    -> std::optional<CallableId>;
+
 // Every interface an object of `cls` is also an object of (LRM 8.26),
 // each once however many ways it is reached (LRM 8.26.6.3): those of the class
 // it extends first, then each the class names in the order it names them, each
@@ -58,18 +64,19 @@ namespace lyra::mir {
 [[nodiscard]] auto RequirementsOf(const CompilationUnit& unit, ClassId iface)
     -> std::vector<VirtualSlot>;
 
-// The body answering, of an object, the instance its class belongs to (LRM
-// 6.22), of which a class has at most one.
-struct DeclaringInstanceName {};
+// The body answering, of an object, the run-time class it was made of (LRM
+// 6.22, 8.25), which the first class of a lineage recording one declares and
+// every class extending that one enters as its own.
+struct RunTimeClassName {};
 
 // The name a method taking part in dispatch, or answering what the runtime
 // library calls on an object, is reached by in every unit naming it: the name
 // the source gave the method introducing its behavior, the library callback
-// it answers, or that it answers the instance its class belongs to. Every body
-// of a behavior is named alike, so each class's table names one behavior by
-// one name.
-using DispatchName = std::variant<
-    std::string_view, support::LibraryCallback, DeclaringInstanceName>;
+// it answers, or that it answers the object's run-time class. Every body of a
+// behavior is named alike, so each class's table names one behavior by one
+// name.
+using DispatchName =
+    std::variant<std::string_view, support::LibraryCallback, RunTimeClassName>;
 
 [[nodiscard]] auto DispatchNameOf(
     const CompilationUnit& unit, CallableId method) -> DispatchName;

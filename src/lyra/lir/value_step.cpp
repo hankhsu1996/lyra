@@ -204,7 +204,7 @@ auto StepOf(const CompilationUnit& unit, TypeId type, support::ValueStep step)
             }
             const Type& pointee = unit.types.Get(*stated.Pointee());
             if (pointee.Is<ObjectType>() ||
-                pointee.RuntimeClassOf().has_value() ||
+                pointee.LibraryClassOf().has_value() ||
                 pointee.Is<ErasedCallableType>()) {
               return VirtualStep{};
             }

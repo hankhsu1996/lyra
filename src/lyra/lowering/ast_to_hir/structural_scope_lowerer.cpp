@@ -735,8 +735,18 @@ auto StructuralScopeLowerer::PopulateMember(
 
     // A class the scope declares is one of the scopes it declares (LRM 37.12),
     // a parameterized one as much as any; its code is built where the design
-    // uses it.
-    case SymbolKind::ClassType:
+    // uses it. One of no parameters that is a type of this instance has its
+    // static properties initialized before any procedure starts whether or not
+    // anything names it (LRM 10.5), so the scope makes its run-time class.
+    case SymbolKind::ClassType: {
+      auto made = owner_->RunTimeClassOf(
+          member.as<slang::ast::ClassType>(), frame,
+          frontend::PointSpanOf(member.location));
+      if (!made) return std::unexpected(std::move(made.error()));
+      frame.current_structural_scope->declared_classes.push_back(
+          NameInAPath(member));
+      return {};
+    }
     case SymbolKind::GenericClassDef:
       frame.current_structural_scope->declared_classes.push_back(
           NameInAPath(member));

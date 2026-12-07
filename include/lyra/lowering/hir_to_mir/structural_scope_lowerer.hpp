@@ -293,6 +293,13 @@ class StructuralScopeLowerer {
       const WalkFrame& frame, hir::RoutedDisableTargetRefId id) const
       -> mir::ExprId;
 
+  // The run-time class at `slot`, one this scope's instance loaded as the
+  // design resolved (LRM 6.22, 8.25), read where the reader at `frame` stands
+  // on the instance. Appends to `frame.current_block`.
+  [[nodiscard]] auto ScopeRunTimeClass(
+      const WalkFrame& frame, hir::RunTimeClassSlotId slot) const
+      -> mir::ExprId;
+
   // Where the sampled value functions among this scope's own expressions keep
   // the pieces of their operands (LRM 16.9.3): fields of the instance, which
   // the reads and the scope's own activation reach with no hop, since the call
@@ -417,6 +424,9 @@ class StructuralScopeLowerer {
   base::Translation<hir::RoutedObjectRefId, RouteReach> object_reaches_;
   base::Translation<hir::RoutedDisableTargetRefId, RouteReach>
       disable_target_reaches_;
+  // The member of the instance keeping each run-time class it loads as the
+  // design resolves, which every body naming that class reads.
+  base::Translation<hir::RunTimeClassSlotId, mir::FieldId> run_time_classes_;
   // The member each generate construct holds what it built in: the block it
   // built, or for a loop its blocks by the value each one's index stood at.
   // Either holds the base every scope extends, because which body a block was

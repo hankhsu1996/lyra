@@ -251,15 +251,14 @@ struct ForeignImportRef {
 // Under inheritance, `Derived::inherited_static()` still names the base -- the
 // method lives on the base's arena -- mirroring the owner-qualified rule for
 // inherited instance access.
-// `declaring_instance` is how this body reaches the instance of the scope that
-// declares the class. A class a structural scope declares is a type of that
-// scope's instance (LRM 6.22), so what it keeps for itself is that instance's;
-// a receiver-less method reaching any of it is handed the instance, since it
-// has no object to reach one through. Present exactly where the class takes
-// the instance, which is the class's own declaration to say.
+// `run_time_class` is how this body reaches the type the class is where it is
+// a type of instances (LRM 6.22, 8.25): what it keeps for itself is that
+// type's, so a receiver-less method reaching any of it is handed the type,
+// since it has no object to reach one through. Present exactly where the class
+// is such a type, which is the class's own declaration to say.
 struct StaticMethodCallRef {
   ClassMethodTarget callee;
-  std::optional<DeclaringInstanceReach> declaring_instance;
+  std::optional<RunTimeClassReach> run_time_class;
 
   auto operator==(const StaticMethodCallRef&) const -> bool = default;
 };

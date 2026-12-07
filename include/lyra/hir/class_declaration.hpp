@@ -172,7 +172,7 @@ struct ClassDeclaration {
   std::optional<ClassId> base;
   // Whether this is an interface class (LRM 8.26), which holds no storage and
   // whose methods a class implementing it answers through a part of their own.
-  bool is_interface_class = false;
+  bool is_interface_class;
   // The interface classes its declaration names, in the order written (LRM
   // 8.26.2): what a class implements, or what an interface class extends.
   std::vector<ClassId> implements;
@@ -181,26 +181,29 @@ struct ClassDeclaration {
   // unit extending this one places its own properties after them all.
   DeclaredProperties properties;
   // Everything the class itself keeps rather than an object of it (LRM 8.9,
-  // 6.21). Where a namespace unit holds the class, each is a cell the class
-  // keeps, at its position here; where a design element holds it, each is a
-  // cell of the instance the class belongs to (LRM 6.22), which the scope
-  // replicating the class publishes among its members. A method's static is
-  // the class's in the same way, declared here and nowhere in the method's
-  // body, so every body and every unit naming it names this entry.
+  // 6.21). Where the class is a type of no instance, each is a cell the class
+  // keeps, at its position here; where it is a type of instances, each is a
+  // cell every run-time class of it keeps (LRM 6.22, 8.25), at the same
+  // position. A method's static is the class's in the same way, declared here
+  // and nowhere in the method's body, so every body and every unit naming it
+  // names this entry.
   DeclaredStaticProperties static_properties;
   // What a construction of the class is entered with (LRM 8.7). Absent for an
   // interface class, of which no object is constructed (LRM 8.26.5).
   std::optional<DeclaredConstructor> constructor;
   // Every method the class declares, as the class places them.
   DeclaredMethods methods;
-  // The scope of the design hierarchy whose instance the class belongs to
-  // (LRM 6.22): the one declaring it, or for a specialization of a generic
-  // class on a type of such a scope, that scope (LRM 8.25). A construction of
-  // the class and a call of a method of the class itself are handed that
-  // instance, and its code is the code of the body realizing the scope. An
-  // interface class belongs to one as any class does, and has neither a
-  // construction nor code (LRM 8.26). Absent where the class belongs to no
-  // instance.
+  // Whether the class is a type of instances of the design hierarchy (LRM
+  // 6.22, 8.25): one a structural scope declares, or a specialization on a type
+  // one declares. The run makes a type of it for each tuple of instances its
+  // parts belong to; a construction of the class and a call of a method of the
+  // class itself are handed that type, and an object records it. An interface
+  // class is one as any class is, and has neither a construction nor code (LRM
+  // 8.26).
+  bool of_instances;
+  // The scope of the design hierarchy declaring the class, where one does: the
+  // first instance each of its run-time classes is applied to, whose body's
+  // code is the class's code. Absent for a class a namespace holds.
   std::optional<support::DefPath> instance_scope;
   // Which behavior answers each behavior of every interface class a value of
   // the class is also a value of; none for an interface class.

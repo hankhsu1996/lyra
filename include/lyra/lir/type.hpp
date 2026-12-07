@@ -385,11 +385,11 @@ class Type {
   [[nodiscard]] auto MachineIntegerSignedness() const
       -> std::optional<Signedness>;
 
-  // The declaration of the class of the runtime's a value of this type is an
-  // object of, where it is one rather than a class some unit declares or no
+  // The declaration of the library class a value of this type is an object
+  // of, where it is one rather than a class some unit declares or no
   // object at all; and whether the type is the one the library declares as
   // `decl`.
-  [[nodiscard]] auto RuntimeClassOf() const
+  [[nodiscard]] auto LibraryClassOf() const
       -> std::optional<support::LibraryDecl>;
   [[nodiscard]] auto IsDeclaredBy(support::LibraryDecl decl) const -> bool;
 

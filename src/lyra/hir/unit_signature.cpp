@@ -341,6 +341,7 @@ auto ImportClassDeclaration(
             return imported;
           }),
       .methods = ImportMethods(importer, declared.methods),
+      .of_instances = declared.of_instances,
       .instance_scope = declared.instance_scope,
       .conforming = {}};
   for (const ClassId iface : declared.implements) {

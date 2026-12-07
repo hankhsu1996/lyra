@@ -40,6 +40,7 @@
 #include "lyra/runtime/reaction.hpp"
 #include "lyra/runtime/region.hpp"
 #include "lyra/runtime/rng.hpp"
+#include "lyra/runtime/run_time_class.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/sim_time.hpp"
@@ -312,6 +313,12 @@ class Runtime final : public RuntimeEffects {
   // with none of them taken.
   auto ClaimNamespaceInitialization(std::string_view name) -> bool;
 
+  // The run-time classes the run has loaded of the design's classes (LRM 6.22,
+  // 8.25).
+  [[nodiscard]] auto LoadedRunTimeClasses() -> RunTimeClassDictionary& {
+    return run_time_classes_;
+  }
+
  private:
   friend class RuntimeEffects;
   friend class CurrentRuntimeGuard;
@@ -491,6 +498,9 @@ class Runtime final : public RuntimeEffects {
   // outlives every slot and every place.
   EffectStorage effect_storage_;
   std::unique_ptr<Design> design_;
+  // The run-time classes loaded of the design's classes for its instances (LRM
+  // 6.22, 8.25), each loaded as a scope resolves and ended before any scope is.
+  RunTimeClassDictionary run_time_classes_;
   // The current slot and those of the later times something was placed at.
   // Naming a later time makes its slot, which is what lets a nonblocking
   // assignment carrying a delay reach the NBA region of a later slot (LRM

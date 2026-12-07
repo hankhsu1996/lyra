@@ -9,11 +9,13 @@
 #include <utility>
 #include <vector>
 
+#include "lyra/base/arena.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/symbol_table.hpp"
 #include "lyra/base/translation.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/source_manager.hpp"
+#include "lyra/hir/class_declaration.hpp"
 #include "lyra/hir/class_ref.hpp"
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/covergroup_ref.hpp"
@@ -30,6 +32,7 @@
 #include "lyra/lowering/hir_to_mir/part_bodies.hpp"
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/callable_ordinal.hpp"
+#include "lyra/mir/class.hpp"
 #include "lyra/mir/class_id.hpp"
 #include "lyra/mir/class_ref.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -142,13 +145,52 @@ struct PropertyField {
 
 // The fields of an object of a class, as the class this unit defines and every
 // unit declaring it lay them out: each property where the declaration places
-// it, then the instance the object belongs to (LRM 6.22) where the class takes
-// one. The instance comes after the properties, since what another unit counts
+// it, then, where the class keeps one, what the object records of where it was
+// made -- the run-time class, kept by the first class of a lineage that is a
+// type of instances (LRM 6.22, 8.25), or the instance a covergroup belongs to
+// (LRM 19.3). That comes after the properties, since what another unit counts
 // a property's position out of is the properties alone.
 struct ClassFields {
   std::vector<PropertyField> properties;
-  std::optional<mir::TypeId> declaring_instance;
+  std::optional<mir::TypeId> recorded;
 };
+
+// Places `fields` in the layout `slots` of an object, naming each property in
+// `named`, as every unit declaring the class places them, so the slot answered
+// for what the object records, where the class keeps something, is the one
+// each of those units gives it.
+auto LayOutClassFields(
+    ClassFields fields, base::Arena<mir::FieldDecl, mir::FieldId>& slots,
+    std::vector<mir::NamedField>& named) -> std::optional<mir::FieldId>;
+
+// Whether an object of the class records the run-time class it was made of
+// (LRM 6.22, 8.25), whose static properties an object of the class's statics
+// class holds: an interface class of instances has run-time classes too, but
+// no object of its own to record one in and no static property (LRM 8.26).
+[[nodiscard]] inline auto RecordsRunTimeClass(
+    const hir::ClassDeclaration& declared) -> bool {
+  return declared.of_instances && !declared.is_interface_class;
+}
+
+// Whether the class extends one that is a type of instances, which is then of
+// the same lineage of such classes, the object recording one run-time class for
+// all of them (LRM 6.22, 8.25).
+[[nodiscard]] inline auto ExtendsClassOfInstances(
+    const hir::ClassRegistry& classes, const hir::ClassDeclaration& declared)
+    -> bool {
+  return declared.base.has_value() &&
+         classes.Declaration(*declared.base).of_instances;
+}
+
+// Whether the class is the first of its lineage whose object records the
+// run-time class it was made of: it declares the member holding it, and the
+// body answering it, which every class extending it has by inheritance.
+[[nodiscard]] inline auto DeclaresRunTimeClassMember(
+    const hir::ClassRegistry& classes, const hir::ClassDeclaration& declared)
+    -> bool {
+  return RecordsRunTimeClass(declared) &&
+         !ExtendsClassOfInstances(classes, declared);
+}
 
 // The callables a class this unit declares has beyond the methods it
 // declares, each at the position the declaration fixes after them, so every
@@ -157,16 +199,16 @@ struct ClassFields {
 // interface class, which has no object (LRM 8.26); the form a waited
 // evaluation calls of each method with a body that a call hands a report (LRM
 // 9.4.2), in method order; the form a constant function call runs of each
-// static method one may call (LRM 13.4.3), in method order; the body
-// answering, of an object, the instance the class belongs to, where it keeps
-// one (LRM 6.22); and one reach for each name of an interface class of an
-// instance its declaration writes, in the order written (LRM 8.26.2).
+// static method one may call (LRM 13.4.3), in method order; and, for a class
+// that is a type of instances (LRM 6.22, 8.25), the two the run calls on each
+// run-time class of it -- linking it, and giving its static properties their
+// declared values (LRM 10.5), which an interface class has none of.
 struct ClassCallables {
   std::optional<RandomizationHooks> hooks;
   std::vector<std::pair<hir::MethodId, mir::CallableId>> reporting_forms;
   std::vector<std::pair<hir::MethodId, mir::CallableId>> constant_forms;
-  std::optional<mir::CallableId> declaring_instance;
-  std::vector<mir::InterfaceReach> reaches;
+  std::optional<mir::CallableId> link;
+  std::optional<mir::CallableId> initialize;
 };
 
 // The field of a scope's published class each thing the scope published
@@ -431,30 +473,51 @@ class UnitLowerer {
 
   // What every unit states of the class `cls` from its declaration alone into
   // `stated`: whether it is an interface class, what it extends and
-  // implements, and the fields of an object of it, answering the member that
-  // records the instance the object belongs to where it has one.
-  auto StateDeclaredLayout(hir::ClassId cls, mir::Class& stated) const
-      -> std::optional<DeclaringInstance>;
+  // implements, and the fields of an object of it.
+  void StateDeclaredLayout(hir::ClassId cls, mir::Class& stated) const;
+
+  // How an object of the class `cls`, one whose object records its run-time
+  // class, keeps the run-time class the class's code runs as: the member of
+  // the first class of its lineage that is a type of instances, which lays it
+  // out after its properties, and the super depth of `cls` below that class.
+  [[nodiscard]] auto RunTimeClassMemberOf(hir::ClassId cls) const
+      -> RunTimeClassThroughMember;
 
   // The fields of an object of the class `declared` describes.
   [[nodiscard]] auto ClassFieldsOf(const hir::ClassDeclaration& declared) const
       -> ClassFields;
 
-  // The field an object of the class `cls` keeps the instance its class
-  // belongs to in (LRM 6.22), for a class that takes one: recorded where the
-  // class is laid out, by this unit's own declaration or by the one it took of
-  // another unit's, and read wherever the instance is asked of an object.
-  void RecordDeclaringInstanceField(mir::ClassId cls, mir::FieldId field);
-  [[nodiscard]] auto DeclaringInstanceFieldOf(mir::ClassId cls) const
-      -> mir::FieldId;
-
-  // The body that writes that field of a new object, of the class `cls`, and
-  // hands each class the class extends the instance it belongs to, before
-  // anything else runs on the object: what creates an object of the class
-  // calls it, since every body run on the object may read the field (LRM 6.22,
-  // 8.17).
+  // The body that records, in a new object of the class `cls` a covergroup is
+  // written as, the instance the covergroup belongs to, and hands each class
+  // the class extends the instance that one belongs to, before anything else
+  // runs on the object: what creates an object of the class calls it, since
+  // every body run on the object may read it (LRM 8.17, 19.3).
   [[nodiscard]] auto DeclaringInstanceRecorderOf(mir::ClassId cls) const
       -> mir::CallableId;
+
+  // The body answering, of an object of the class `cls`, the run-time class it
+  // was made of (LRM 6.22, 8.25), where `cls` declares the member recording it:
+  // every unit naming the class with its declaration names it, so the
+  // definition of a class extending `cls` enters it as its own.
+  [[nodiscard]] auto RunTimeClassGetterOf(mir::ClassId cls) const
+      -> mir::CallableId;
+
+  // The class whose object a run-time class of the class `cls`, a type of
+  // instances, holds the class's static properties in (LRM 8.25): one cell
+  // for each, at the property's position, so every unit naming the class lays
+  // it out alike from the declaration.
+  [[nodiscard]] auto StaticsClassOf(hir::ClassId cls) const -> mir::ClassId;
+
+  // The field of that class holding the cell of `property`.
+  [[nodiscard]] auto StaticsFieldOf(
+      const hir::ClassStaticPropertyTarget& property) const
+      -> mir::ClassFieldTarget;
+
+  // The cell a static property is kept in, wherever it is kept: an observable
+  // one over the property's type, since any process may write it while another
+  // waits on it (LRM 8.9, 9.4.2).
+  [[nodiscard]] auto StaticCellTypeOf(
+      const hir::ClassStaticPropertyTarget& property) const -> mir::TypeId;
 
   // The fields of the class a scope publishes, in the order `signature`
   // states them: one per member, named as it was published, then one per
@@ -500,17 +563,17 @@ class UnitLowerer {
   [[nodiscard]] auto MethodRunBy(const hir::InstanceMethodCallee& callee) const
       -> std::optional<hir::ClassMethodTarget>;
 
-  // The pointee object type a managed handle to an imported runtime-library
-  // class names. Each imported class is a fixed library class, so its object
-  // type is a well-known type interned once on the unit.
-  [[nodiscard]] auto ImportedRuntimeObjectType(
-      support::ImportedRuntimeClass klass) const -> mir::TypeId {
+  // The pointee object type a managed handle to an imported library class
+  // names. Each imported class is a fixed library class, so its object type is
+  // a well-known type interned once on the unit.
+  [[nodiscard]] auto ImportedLibraryObjectType(
+      support::ImportedLibraryClass klass) const -> mir::TypeId {
     switch (klass) {
-      case support::ImportedRuntimeClass::kProcess:
+      case support::ImportedLibraryClass::kProcess:
         return unit_.builtins.process_object;
     }
     throw InternalError(
-        "UnitLowerer::ImportedRuntimeObjectType: unknown imported class");
+        "UnitLowerer::ImportedLibraryObjectType: unknown imported class");
   }
 
   // The class `cls` is, in MIR's terms, whichever unit defines it.
@@ -540,10 +603,9 @@ class UnitLowerer {
   auto TranslateClassPropertyTarget(
       const hir::ClassPropertyTarget& target) const -> mir::ClassFieldTarget;
 
-  // Where a static property of a class lies: where the class this unit
-  // declares placed its cell, which follows what replicates the class (LRM
-  // 6.22, 8.9), and for a class of another unit, the cell the class keeps at
-  // the position its declaration gives the property.
+  // Where a static property of a class of no instance lies: where the class
+  // this unit declares placed its cell, and for a class of another unit, the
+  // cell the class keeps at the position its declaration gives the property.
   auto TranslateStaticPropertyTarget(
       const hir::ClassStaticPropertyTarget& target) -> StaticStorageHome;
 
@@ -855,8 +917,13 @@ class UnitLowerer {
   // record of it.
   std::map<hir::ScopeClassId, ScopeClassLayout> scope_layouts_;
   std::map<mir::ClassId, PublishedScope> published_scopes_;
-  std::map<mir::ClassId, mir::FieldId> declaring_instance_fields_;
+  // The body recording, in a new object of a covergroup's class, the instance
+  // it belongs to; the body answering an object's run-time class, of each class
+  // declaring the member recording it; and the class holding the static
+  // properties of each class of instances the unit names with its declaration.
   std::map<mir::ClassId, mir::CallableId> declaring_instance_recorders_;
+  std::map<mir::ClassId, mir::CallableId> run_time_class_getters_;
+  std::map<hir::ClassId, mir::ClassId> statics_classes_;
   std::uint32_t next_synthesized_site_ = 0;
   std::uint32_t next_unnamed_class_ = 0;
   // What the declare stage settled about each class, read by every body that

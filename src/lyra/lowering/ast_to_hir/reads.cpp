@@ -41,7 +41,7 @@ auto IsRuntimeLibraryMethod(const slang::ast::SubroutineSymbol& method)
   const slang::ast::Scope* scope = method.getParentScope();
   if (scope == nullptr) return false;
   const auto* owner = scope->asSymbol().as_if<slang::ast::ClassType>();
-  return owner != nullptr && ImportedRuntimeClassOf(*owner).has_value();
+  return owner != nullptr && ImportedLibraryClassOf(*owner).has_value();
 }
 
 // Whether an implicit list follows `call` into the function it calls (LRM

@@ -1,6 +1,7 @@
 #include "lyra/mir/object_lifetime.hpp"
 
 #include <optional>
+#include <variant>
 
 #include "lyra/mir/class_id.hpp"
 #include "lyra/mir/class_ref.hpp"
@@ -19,9 +20,21 @@ auto ObjectLifetimeOf(const CompilationUnit& unit, TypeId pointee)
       return unit.GetClass(cls).base;
     });
   }
-  return reached.RuntimeClassOf().transform([](support::LibraryDecl decl) {
-    return support::DeclarationOf(decl).runtime_class->lifetime;
-  });
+  const auto* library = reached.As<LibraryType>();
+  if (library == nullptr) {
+    return std::nullopt;
+  }
+  const support::LibraryDeclData& declared =
+      support::DeclarationOf(library->decl);
+  if (declared.library_class.has_value()) {
+    return declared.library_class->lifetime;
+  }
+  const auto* elsewhere =
+      std::get_if<support::StorageElsewhere>(&declared.holding);
+  if (elsewhere == nullptr) {
+    return std::nullopt;
+  }
+  return elsewhere->lifetime;
 }
 
 }  // namespace lyra::mir

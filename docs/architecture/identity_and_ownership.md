@@ -8,9 +8,10 @@ every later one of its kind. The first two reach no other unit; a body's name re
 names and the design root's tables. None follows the construct that made it, as the invariant
 requires. And three containers AST-to-HIR keys on front-end pointers are iterated, against invariant
 10: the class bodies still pending when every scope is lowered, read to report the ones left over;
-the specializations placed under each generic, each list then put in order of its names; and the
-units grouping has met, then put in order of their hierarchical paths. None lets the allocator's
-order reach what is compiled, the first only reaching a report of a compiler fault.
+the specializations of each generic, then put in order of their names and of their instances'
+hierarchical paths; and the units grouping has met, then put in order of their hierarchical paths.
+None lets the allocator's order reach what is compiled, the first only reaching a report of a
+compiler fault.
 
 ## Purpose
 
@@ -65,18 +66,18 @@ builds, so nothing that outlives one lowering may shift when an unrelated entity
    A program-wide symbol is that last step, taken in one place: a category saying which kind of
    declaration it names, then parts that each carry their own extent and say whether they are an
    identifier the source wrote, the role of a body the compiler made in a class -- the callback of
-   the runtime library it answers, or answering or recording the instance the class belongs to -- or
-   a position counted where neither names it. A position is counted by one unit, which another has
-   no reason to count alike, so no body of another unit's class is spelled by one: each that a unit
-   calls has a role or a name, as an Itanium symbol names a base-object constructor by its kind
-   (`C2`) and never by where a compiler kept it. A SystemVerilog identifier admits every printable
-   character (LRM 5.6.1), so no character is free to separate parts and no word is free to mean
-   something the source did not write; with self-delimiting parts a declaration the source named
-   never composes the symbol of one it did not, and the unit emitting a declaration and every unit
-   reaching it compose the same string from the names each already holds, with no table between
-   them. A type enters a symbol as what it is -- its kind, what fixes it and the types it is made of
-   -- and a declaration it names enters as that declaration's own symbol, so every unit naming one
-   type composes one part for it.
+   the runtime library it answers, or answering or recording what an object of the class keeps, its
+   run-time class or the instance declaring a covergroup -- or a position counted where neither
+   names it. A position is counted by one unit, which another has no reason to count alike, so no
+   body of another unit's class is spelled by one: each that a unit calls has a role or a name, as
+   an Itanium symbol names a base-object constructor by its kind (`C2`) and never by where a
+   compiler kept it. A SystemVerilog identifier admits every printable character (LRM 5.6.1), so no
+   character is free to separate parts and no word is free to mean something the source did not
+   write; with self-delimiting parts a declaration the source named never composes the symbol of one
+   it did not, and the unit emitting a declaration and every unit reaching it compose the same
+   string from the names each already holds, with no table between them. A type enters a symbol as
+   what it is -- its kind, what fixes it and the types it is made of -- and a declaration it names
+   enters as that declaration's own symbol, so every unit naming one type composes one part for it.
 
 5. Side tables exist only as caches of directly owned state. A cache never becomes the authoritative
    source.
@@ -124,12 +125,13 @@ builds, so nothing that outlives one lowering may shift when an unrelated entity
     the unit, each step a kind and what tells it from its siblings: an application of a generate
     block by its label, which one it is among blocks of that label, and what distinguishes its
     instances where the naming needs it; a class by its name and, for a specialization, the digest
-    of its arguments; a subroutine, a named block or a clocking block by its name; an enumeration, a
-    structure or a union by the name it answers to in its scope (LRM 6.22.1); and a block or a type
-    the source left unnamed by its position among its scope's declarations. This is LRM 23.6's
-    hierarchical path rooted at the unit rather than the design, so it is the same for every
-    instance. The steps are never composed into one name, since an escaped identifier may hold any
-    character (LRM 5.6.1) and two paths would compose alike.
+    of its arguments; the class the compiler makes to hold a class's static properties by a step
+    naming that role, under the class's own path; a subroutine, a named block or a clocking block by
+    its name; an enumeration, a structure or a union by the name it answers to in its scope (LRM
+    6.22.1); and a block or a type the source left unnamed by its position among its scope's
+    declarations. This is LRM 23.6's hierarchical path rooted at the unit rather than the design, so
+    it is the same for every instance. The steps are never composed into one name, since an escaped
+    identifier may hold any character (LRM 5.6.1) and two paths would compose alike.
 12. An identity distinguishes exactly what the layer below distinguishes. A key standing for
     compiled artifacts separates two inputs wherever the layers below would compile them differently
     and is free to merge them otherwise, and that is the statement to check of it. A declared type

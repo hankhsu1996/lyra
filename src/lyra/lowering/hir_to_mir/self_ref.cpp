@@ -9,6 +9,8 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
+#include "lyra/lowering/hir_to_mir/class_definition.hpp"
+#include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/mir/builder.hpp"
@@ -17,6 +19,7 @@
 #include "lyra/mir/class_ref.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/object_lifetime.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
@@ -132,8 +135,9 @@ void HoldReceiverShare(
                   .type = share_type})});
 }
 
-// Writes the instance the body recording it in a new object is handed, of the
-// type `instance`, into `member`, which the object records it in.
+// Writes the instance the body recording it in a new object of a covergroup's
+// class is handed, of the type `instance`, into `member`, which the object
+// records it in.
 void RecordDeclaringInstance(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
     mir::TypeId instance, mir::FieldId member) {
@@ -164,16 +168,16 @@ auto BindImplicitParameters(
     const ClassShape& owner, CallableForm form) -> BoundImplicitParameters {
   struct Takes {
     bool object;
-    bool instance;
+    bool recorded;
   };
   const Takes takes = [&] {
     switch (form) {
       case CallableForm::kInstanceMember:
-        return Takes{.object = true, .instance = false};
+        return Takes{.object = true, .recorded = false};
       case CallableForm::kTypeAssociated:
-        return Takes{.object = false, .instance = true};
+        return Takes{.object = false, .recorded = true};
       case CallableForm::kRecordsDeclaringInstance:
-        return Takes{.object = true, .instance = true};
+        return Takes{.object = true, .recorded = true};
     }
     throw InternalError("BindImplicitParameters: unknown CallableForm");
   }();
@@ -195,19 +199,112 @@ auto BindImplicitParameters(
         break;
     }
   }
-  if (takes.instance && owner.declaring_instance.has_value()) {
+  if (takes.recorded && owner.declaring_instance.has_value()) {
     const DeclaringInstance& instance = *owner.declaring_instance;
     bound.params.push_back(
         bindings.Declare(DeclaringInstanceOrigin{}, instance.type));
     bound.frame = bound.frame.WithStructuralBase(ScopeThroughParameter{});
-    // An interface class belongs to an instance and has no object to record
-    // it in (LRM 8.26).
-    if (takes.object && instance.member.has_value()) {
+    if (takes.object) {
       RecordDeclaringInstance(
-          unit_lowerer.Unit(), bound.frame, instance.type, *instance.member);
+          unit_lowerer.Unit(), bound.frame, instance.type, instance.member);
     }
   }
+  // A body of a class of instances that no object records the run-time class
+  // for is handed it -- every such body of an interface class, which has no
+  // object -- and the instance the body counts from is reached through it.
+  if (takes.recorded && owner.of_instances) {
+    bound.params.push_back(bindings.Declare(
+        RunTimeClassOrigin{},
+        mir::RunTimeClassPointer(unit_lowerer.Unit().types)));
+    bound.frame =
+        bound.frame.WithOwnRunTimeClass(RunTimeClassThroughParameter{});
+  }
   return bound;
+}
+
+auto BuildOwnRunTimeClass(
+    const WalkFrame& frame, const mir::CompilationUnit& unit) -> mir::ExprId {
+  if (!frame.own_run_time_class.has_value()) {
+    throw InternalError(
+        "BuildOwnRunTimeClass: a body of a class that is a type of no "
+        "instance has no run-time class to read -- please report this as a "
+        "bug");
+  }
+  mir::Builder block = frame.Builder();
+  return std::visit(
+      Overloaded{
+          [&](const RunTimeClassThroughMember& held) {
+            return BuildPrimarySuperOfObject(
+                unit, block, block.Add(MakeSelfRefExpr(frame)), held.member,
+                held.super_depth);
+          },
+          [&](const RunTimeClassThroughParameter&) {
+            const BodyBindingRef handed =
+                frame.bindings->EnsureCarrier(RunTimeClassOrigin{});
+            return block.Read(
+                block.Add(frame.bindings->MakeBindingPlace(handed, block)));
+          }},
+      *frame.own_run_time_class);
+}
+
+auto BuildRunTimeClassMember(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId object,
+    const mir::ClassFieldTarget& member) -> mir::ExprId {
+  return block.Add(
+      mir::MakeFieldAccessExpr(
+          BuildObjectDeref(unit, block, object), member,
+          mir::RunTimeClassPointer(unit.types)));
+}
+
+auto BuildPrimarySuperOfObject(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId object,
+    const mir::ClassFieldTarget& member, std::uint32_t super_depth)
+    -> mir::ExprId {
+  return block.Add(
+      mir::MakeBuiltinCall(
+          unit, block.Body(), support::BuiltinFn::kRunTimeClassPrimarySuper,
+          std::nullopt,
+          {block.Read(BuildRunTimeClassMember(unit, block, object, member)),
+           mir::BuildMachineCount(unit, block, super_depth)},
+          mir::RunTimeClassPointer(unit.types)));
+}
+
+auto BuildLoadRunTimeClass(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ClassId cls,
+    std::vector<mir::ExprId> instances) -> mir::ExprId {
+  return block.Add(
+      mir::MakeBuiltinCall(
+          unit, block.Body(), support::BuiltinFn::kLoadRunTimeClass,
+          std::nullopt,
+          {block.Add(BuildCurrentRuntimeCallExpr(unit)),
+           BuildDefinitionRead(unit, block, cls),
+           mir::BuildMachineArray(
+               unit, block, unit.builtins.scope_ptr, std::move(instances))},
+          mir::RunTimeClassPointer(unit.types)));
+}
+
+auto BuildRunTimeClassInstance(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    mir::ExprId run_time_class, hir::InstancePosition position) -> mir::ExprId {
+  return block.Add(
+      mir::MakeBuiltinCall(
+          unit, block.Body(), support::BuiltinFn::kRunTimeClassInstance,
+          std::nullopt,
+          {run_time_class, mir::BuildMachineCount(unit, block, position.value)},
+          unit.builtins.scope_ptr));
+}
+
+auto BuildRunTimeClassResolvedClass(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    mir::ExprId run_time_class, hir::RunTimeClassReferenceId reference)
+    -> mir::ExprId {
+  return block.Add(
+      mir::MakeBuiltinCall(
+          unit, block.Body(), support::BuiltinFn::kRunTimeClassResolvedClass,
+          std::nullopt,
+          {run_time_class,
+           mir::BuildMachineCount(unit, block, reference.value)},
+          mir::RunTimeClassPointer(unit.types)));
 }
 
 auto BuildEnclosingScopeReceiver(
@@ -215,7 +312,8 @@ auto BuildEnclosingScopeReceiver(
     mir::EnclosingHops hops) -> mir::ExprId {
   mir::Builder block = frame.Builder();
   // Where the structural scope this body counts from sits: the body itself is
-  // that scope, or it was handed the instance its class belongs to.
+  // that scope, or it reaches the instance its class belongs to through what it
+  // holds or was handed.
   mir::ExprId nav = std::visit(
       Overloaded{
           [](const NoScope&) -> mir::ExprId {
@@ -226,6 +324,19 @@ auto BuildEnclosingScopeReceiver(
           },
           [&](const ScopeIsSelf&) {
             return block.Read(block.Add(MakeSelfRefExpr(frame)));
+          },
+          // The scope declaring the class is the first instance its run-time
+          // class is applied to, viewed as the scope's own class as below.
+          [&](const ScopeThroughRunTimeClass&) {
+            return block.Add(
+                mir::Expr{
+                    .data =
+                        mir::CastExpr{
+                            .operand = BuildRunTimeClassInstance(
+                                unit, block, BuildOwnRunTimeClass(frame, unit),
+                                hir::kDeclaringInstancePosition)},
+                    .type = frame.EnclosingClassAtHops(mir::EnclosingHops{0})
+                                .cls->self_pointer_type});
           },
           // The instance is held as the base every scope extends, and the
           // body viewing it is one of that scope's unit, which views it as the

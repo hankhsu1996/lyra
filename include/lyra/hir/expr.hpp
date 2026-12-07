@@ -200,7 +200,7 @@ struct MemberAccessExpr {
 
 // Class property access (LRM 8.4 / 8.13): `target` names the declaring
 // class and the slot within that class's property arena. Owner-qualified
-// because under inheritance the receiver's runtime class may not be the
+// because under inheritance the receiver's dynamic class may not be the
 // declaring class -- the receiver reaches the object through a handle to a
 // class that extends the property owner.
 struct ClassPropertyAccessExpr {
@@ -313,17 +313,17 @@ struct DynamicArrayNewExpr {
 // handle type. `arguments` are the constructor actuals (LRM 8.7), empty for
 // the default `new`.
 //
-// `declaring_instance` is how this body reaches the instance of the scope that
-// declares the class: a class declared in a structural scope is a type of that
-// scope's instance (LRM 6.22), so the object records which instance it belongs
-// to as it is created, before anything runs on it. How that instance is
-// reached is known only where the construction is written, which is why it
-// travels on the expression; it is present exactly where the class keeps the
-// instance, which is the class's own declaration to say.
+// `run_time_class` is how this body reaches the type the object is of where
+// the class is a type of instances (LRM 6.22, 8.25) -- one declared in a
+// structural scope, or a specialization on a type one declares -- which the
+// object records as it is created, before anything runs on it. Which instances
+// those are is known only where the construction is written, which is why it
+// travels on the expression; it is present exactly where the class is such a
+// type, which is the class's own declaration to say.
 struct ClassNewExpr {
   ClassId class_id;
   std::vector<ExprId> arguments;
-  std::optional<DeclaringInstanceReach> declaring_instance;
+  std::optional<RunTimeClassReach> run_time_class;
 
   auto operator==(const ClassNewExpr&) const -> bool = default;
 };
@@ -331,12 +331,14 @@ struct ClassNewExpr {
 // LRM 19.3 `new` of a covergroup: an instance made from `arguments`, one per
 // formal of the covergroup. One a class embeds (LRM 19.4) is made by an object
 // of that class, `embedding`; one a structural scope declares is a type of
-// that scope's instance, reached as `declaring_instance` is for a class.
+// that scope's instance (LRM 6.22), reached as `declaring_instance`. A
+// covergroup takes no type parameters (LRM 19.3), so that instance is the
+// whole of which type it is.
 struct CovergroupNewExpr {
   CovergroupId covergroup;
   std::vector<ExprId> arguments;
   std::optional<ExprId> embedding;
-  std::optional<DeclaringInstanceReach> declaring_instance;
+  std::optional<InstanceReach> declaring_instance;
 
   auto operator==(const CovergroupNewExpr&) const -> bool = default;
 };
@@ -352,7 +354,7 @@ struct CovergroupInstanceReceiver {
 };
 
 struct CovergroupTypeReceiver {
-  std::optional<DeclaringInstanceReach> declaring_instance;
+  std::optional<InstanceReach> declaring_instance;
 
   auto operator==(const CovergroupTypeReceiver&) const -> bool = default;
 };
@@ -457,17 +459,17 @@ using AssignmentValidity = std::variant<NoAssignmentAllowed, AssignmentAllowed>;
 // front end's to decide, and a run-time check standing where the types already
 // make the assignment invalid answers a question that was settled.
 //
-// `destination_instance` is present where the destination is a class or an
-// interface class a structural scope declares, which is a type of each instance
-// of that scope alone (LRM 6.22): an object is of it only where it is of the
-// class and is of that instance's copy, which this reaches from where the cast
-// stands, as a `new` written there reaches a class's instance.
+// `destination_run_time_class` is present where the destination is a class or
+// an interface class that is a type of instances (LRM 6.22, 8.25): an object is
+// of it only where it is of the type the run made of it for those instances,
+// which this reaches from where the cast stands, as a `new` written there
+// reaches the type of the object it makes.
 struct DynamicCastExpr {
   ExprId destination;
   ExprId source;
   AssignmentValidity validity;
   InvalidAssignmentHandling on_invalid;
-  std::optional<DeclaringInstanceReach> destination_instance;
+  std::optional<RunTimeClassReach> destination_run_time_class;
 
   auto operator==(const DynamicCastExpr&) const -> bool = default;
 };

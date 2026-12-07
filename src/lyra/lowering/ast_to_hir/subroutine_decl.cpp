@@ -668,7 +668,7 @@ auto EvaluatesItsOwnDefaults(const slang::ast::SubroutineSymbol& callee)
     return false;
   }
   const slang::ast::ClassType* cls = DeclaringClassOf(callee);
-  return cls == nullptr || !cls->isInterface || !BelongsToAnInstance(*cls);
+  return cls == nullptr || !cls->isInterface || !DeclaredInAnInstance(*cls);
 }
 
 auto TracksCaller(const slang::ast::SubroutineSymbol& callee) -> bool {

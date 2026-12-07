@@ -177,8 +177,9 @@ auto LibraryObjectDefinition() -> abi::ObjectDefinition {
       .end = &EndObjectOf<T>,
       .interfaces = {},
       .methods = nullptr,
-      .declaring_instance = nullptr,
-      .interface_reaches = {}};
+      .run_time_class = nullptr,
+      .link = nullptr,
+      .initialize = nullptr};
 }
 
 // Ends an object one owner holds alone, through its class's definition, so the

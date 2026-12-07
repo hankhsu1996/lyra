@@ -1274,34 +1274,6 @@ void AppendFinalRegistration(
                   unit.builtins.void_type))});
 }
 
-// A variable declaration assignment runs before any procedure starts (LRM
-// 10.5), so a randomization call inside one draws from the initialization RNG
-// of the instance the declaration sits in rather than from any process's (LRM
-// 18.14.1). That instance is the scope itself unless this one is a generate
-// scope, which keeps no seeds of its own, so it is reached over the distance
-// this walk already knows.
-void WrapInScopeStaticInitExtent(
-    const UnitLowerer& unit_lowerer, const WalkFrame& init_frame,
-    mir::CallableCode& code) {
-  mir::Block extent;
-  const WalkFrame in_extent = init_frame.WithBlock(&extent);
-  mir::Builder extent_builder = in_extent.Builder();
-  const mir::EnclosingHops hops = init_frame.HopsToUnitRoot();
-  const mir::ExprId receiver =
-      BuildEnclosingScopeReceiver(in_extent, unit_lowerer.Unit(), hops);
-  AppendRuntimeEffectStmt(
-      unit_lowerer, extent_builder, support::BuiltinFn::kEnterScopeStaticInit,
-      {receiver});
-
-  mir::Block cleanup;
-  AppendRuntimeEffectStmt(
-      unit_lowerer, extent_builder.Into(cleanup),
-      support::BuiltinFn::kLeaveStaticInit, {});
-
-  extent_builder.AppendFinally(std::move(code.Body()), std::move(cleanup));
-  code.Body() = std::move(extent);
-}
-
 // Composes the value a port member takes from the handles its connection
 // supplies: the handle itself where the member stands for one object, held the
 // way the member holds it, and the sequence of what the dimension below holds
@@ -2743,6 +2715,12 @@ void LocateDisableTargets(
                   "hir_to_mir: a block a scope of the hierarchy or a namespace "
                   "declares keeps its disable target in a class's cell -- "
                   "please report this as a bug");
+            },
+            [](const RunTimeClassStaticsHome&) -> mir::StorageLocation {
+              throw InternalError(
+                  "hir_to_mir: a block a scope of the hierarchy or a namespace "
+                  "declares keeps its disable target among a run-time class's "
+                  "static properties -- please report this as a bug");
             }},
         *home);
   }
@@ -2846,6 +2824,14 @@ auto StructuralScopeLowerer::RouteEnd(
       HirScope().routes.disable_targets.Get(id);
   const RouteReach& reach = ReachOf(id);
   return EndAlong(*this, frame, route, reach);
+}
+
+auto StructuralScopeLowerer::ScopeRunTimeClass(
+    const WalkFrame& frame, hir::RunTimeClassSlotId slot) const -> mir::ExprId {
+  mir::Builder block = frame.Builder();
+  return block.Read(block.Add(BuildStructuralFieldAccessExpr(
+      frame, owner_->Unit(), mir::EnclosingHops{0},
+      run_time_classes_.Get(slot))));
 }
 
 auto StructuralScopeLowerer::LoweringOf(
@@ -2955,10 +2941,6 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
       hir_scope.instance_members.size());
   std::vector<std::optional<mir::ClassFieldTarget>> interface_port_fields(
       hir_scope.interface_ports.size());
-  // The cells of the static properties of the classes this scope declares,
-  // keyed by the class, which takes them over: the scope publishes every one
-  // (LRM 8.9, 23.6), so each is where the publication put it.
-  std::map<hir::ClassId, std::vector<PlacedProperty>> placed_class_statics;
   std::map<hir::CovergroupId, mir::ClassFieldTarget> covergroup_events;
   // What each published generate construct built, and what each published
   // disable target ends.
@@ -2976,13 +2958,8 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
             [&](hir::StructuralDataObjectId id) {
               data_object_fields[id.value] = field;
             },
-            [&](const hir::ClassStaticPropertyTarget& property) {
-              placed_class_statics[property.owner].push_back(
-                  PlacedProperty{.property = property.prop, .field = field});
-            },
             // The event the blocks of the instance trigger for a covergroup's
-            // type is kept here, as a static property of a class it declares
-            // would be (LRM 19.3, 6.22).
+            // type is kept here (LRM 19.3, 6.22).
             [&](const hir::CovergroupBlockEvent& event) {
               covergroup_events.emplace(event.covergroup, field);
             },
@@ -3130,6 +3107,15 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
   disable_target_reaches_ = DeclareReaches(
       shape, routes.disable_targets,
       [&](const hir::DisableLeaf&) { return DisableTargetPointerType(types); });
+  // Each run-time class the instance loads is kept in a member of its own, as
+  // a route's end is, since it is loaded once the design is whole.
+  std::vector<mir::FieldId> run_time_classes;
+  run_time_classes.reserve(routes.run_time_classes.size());
+  for (std::size_t i = 0; i < routes.run_time_classes.size(); ++i) {
+    run_time_classes.push_back(shape.AddField(mir::RunTimeClassPointer(types)));
+  }
+  run_time_classes_ = {
+      routes.run_time_classes.size(), std::move(run_time_classes)};
 
   // Every generate construct is published, so what it built is held in the
   // field its publication was given.
@@ -3309,11 +3295,8 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
     class_lowerers_.emplace_back(
         unit_lowerer, replicated, identity, pointee, hir_scope, this);
   }
-  for (auto&& [class_lowerer, replicated] :
-       std::views::zip(class_lowerers_, hir_scope.replicated_classes)) {
-    if (auto r = class_lowerer.DeclareShape(
-            &shape, placed_class_statics[replicated.id]);
-        !r) {
+  for (ClassDeclLowerer& class_lowerer : class_lowerers_) {
+    if (auto r = class_lowerer.DeclareShape(&shape); !r) {
       return std::unexpected(std::move(r.error()));
     }
   }
@@ -3778,6 +3761,12 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
           initialize_block_builder, unit,
           mir::BringUpEntry::kInitializeStorage);
     }
+    // The static properties of the types of instances, which every scope made
+    // as it resolved, follow the namespaces an initializer of theirs may read
+    // and precede the instances whose initializers may read them.
+    AppendRuntimeEffectStmt(
+        unit_lowerer, initialize_block_builder,
+        support::BuiltinFn::kInitializeRunTimeClasses, {});
   }
 
   // The callable each subroutine lowered to, recorded where it is created so an
@@ -3986,6 +3975,34 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
   auto routes = InstallScopeRoutes(*this, resolve_frame);
   if (!routes) return std::unexpected(std::move(routes.error()));
 
+  // Each run-time class a body of the instance names is loaded once the routes
+  // reach every instance it is applied to (LRM 6.22, 8.25); the run links it
+  // once the whole design has resolved.
+  for (const hir::RunTimeClassSlotId slot :
+       hir_scope.routes.run_time_classes.Ids()) {
+    const hir::ScopeRunTimeClassSlot& named =
+        hir_scope.routes.run_time_classes.Get(slot);
+    mir::Builder block = resolve_frame.Builder();
+    std::vector<mir::ExprId> instances;
+    instances.reserve(named.instances.size());
+    for (const hir::InstanceReach& reach : named.instances) {
+      instances.push_back(
+          BuildImplicitInstanceArgument(*this, resolve_frame, reach));
+    }
+    const mir::ExprId loaded = BuildLoadRunTimeClass(
+        unit_lowerer.Unit(), block, unit_lowerer.ClassIdentity(named.cls),
+        std::move(instances));
+    block.AppendStmt(
+        mir::ExprStmt{
+            .expr = block.Add(
+                mir::MakeAssignExpr(
+                    unit_lowerer.Unit().builtins,
+                    block.Add(BuildStructuralFieldAccessExpr(
+                        resolve_frame, unit_lowerer.Unit(),
+                        mir::EnclosingHops{0}, run_time_classes_.Get(slot))),
+                    loaded))});
+  }
+
   // What this scope defines for an interface it reaches is handed to that
   // interface's object once the routes are bound (LRM 25.7).
   for (const hir::ExternDefinition& defined : hir_scope.extern_definitions) {
@@ -4189,7 +4206,7 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
   };
   add_body(
       resolve_code, resolve_self_id, support::LibraryCallback::kScopeResolve);
-  WrapInScopeStaticInitExtent(unit_lowerer, init_frame, initialize_code);
+  WrapInScopeStaticInitExtent(unit_lowerer, init_frame, initialize_code.Body());
   add_body(
       initialize_code, init_self_id,
       support::LibraryCallback::kScopeInitialize);

@@ -73,13 +73,9 @@ void WriteOne(TargetText& out, SourceName name) {
 namespace {
 
 // A digest as sixteen hex digits, so it has one width wherever it is written.
-struct DigestText {
-  std::uint64_t digest;
-};
-
-void WriteOne(TargetText& out, DigestText text) {
+void WriteDigest(TargetText& out, std::uint64_t digest) {
   for (int shift = 60; shift >= 0; shift -= 4) {
-    const char digit = kHexDigits[(text.digest >> shift) & 0xFU];
+    const char digit = kHexDigits[(digest >> shift) & 0xFU];
     out += std::string_view{&digit, 1};
   }
 }
@@ -114,7 +110,10 @@ void WriteSteps(TargetText& out, std::span<const support::DefPathData> steps) {
     Write(out, "_", kind, position);
   };
   const auto bound = [&](const std::optional<std::uint64_t>& arguments) {
-    if (arguments.has_value()) Write(out, "_h", DigestText{*arguments});
+    if (arguments.has_value()) {
+      Write(out, "_h");
+      WriteDigest(out, *arguments);
+    }
   };
   for (const support::DefPathData& step : steps) {
     std::visit(
@@ -145,7 +144,8 @@ void WriteSteps(TargetText& out, std::span<const support::DefPathData> steps) {
             [&](const support::TypeStep& type) { named("t", type.name); },
             [&](const support::UnnamedTypeStep& type) {
               placed("a", type.position);
-            }},
+            },
+            [&](const support::StaticsStep&) { Write(out, "_S"); }},
         step);
   }
 }
@@ -171,7 +171,8 @@ void WriteOne(TargetText& out, MintedStaticName name) {
 void WriteOne(TargetText& out, const MintedAppliedName& name) {
   Write(out, kMintedPrefix, name.what, "_");
   if (name.arguments.has_value()) {
-    Write(out, DigestText{*name.arguments}, "_");
+    WriteDigest(out, *name.arguments);
+    Write(out, "_");
   }
   if (name.disambiguator != 0) {
     Write(out, name.disambiguator, "_");

@@ -37,8 +37,7 @@ auto Joined(
       Overloaded{
           [&](const hir::NameBelowInstance& below) -> hir::FixedName {
             return hir::NameBelowInstance{
-                .text = JoinedText(below.text, separator, *part),
-                .scopes_out = below.scopes_out};
+                .text = JoinedText(below.text, separator, *part)};
           },
           [&](const hir::WholeName& whole) -> hir::FixedName {
             return hir::WholeName{

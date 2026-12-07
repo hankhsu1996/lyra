@@ -125,30 +125,30 @@ what the construct means.
   objects covers (LRM 23.3.2), the storage a scope, a timer or an assertion keeps, the storage of
   the design's own variables and nets and the drivers of a net, a reference to a variable's storage,
   a write in progress and the parts designated within it, the facilities the runtime holds, the
-  structures a unit states constants of, and the classes of the runtime's. Whatever MIR asks of one
-  -- whether a variable may be declared to hold one (LRM 6.2), which of its arguments is a
-  container's element type, its index type or a queue's bound, whether a temporary may stand in for
-  it, whether it is storage reached only where it lies, how large a frame holding one is, the entry
-  that builds what a declared variable of it starts as (taking no operands, called at the type it
-  builds) and the constructor a construction of one reaches, the type of the values it holds where
-  it is storage holding them, which operations it defines and whether each reads or writes the
-  storage it is or reaches or rebinds it, what a dereference of it reaches -- the storage it stands
-  for, the place a write lands, the object a write is into, or nothing -- whether it is a reference
-  to storage somebody else keeps, whether a value of it refers into what it is built from, and which
-  driver a net of it is given -- it reads off that declaration, which states it once for every
-  layer, and MIR holds no per-type answer of its own. The verification holds a writing operation to
-  what rustc's borrow check holds a mutable use to: made on a reference, that reference may write (a
-  `const ref` formal may not, LRM 13.5.2); made on storage itself, the place it lies in may be
-  written; a part a reference lends may be written no more than the lender may; and rebinding a
-  reference held as a member writes the object its handle owns, neither what it refers to nor where
-  the handle lies, so one that may not write through is rebound too. An argument is read by the role
-  its parameter plays, never by its position, and the verification refuses a type named with
-  arguments its declaration does not take. A structure of the library whose members MIR reaches -- a
-  dynamic array's core, a queue's core and the recycler its elements' storage comes from, an
-  associative array's core, a structure a unit states constants of -- stays the library's. MIR names
-  each member by its position, as it names a record's, and reads the member's type and place off
-  that declaration, which lays it out, as rustc projects a field of an `Adt` another crate defines.
-  A rule the language gives containers -- iterating by key or by position, leasing an element a call
+  structures a unit states constants of, and the library classes. Whatever MIR asks of one --
+  whether a variable may be declared to hold one (LRM 6.2), which of its arguments is a container's
+  element type, its index type or a queue's bound, whether a temporary may stand in for it, whether
+  it is storage reached only where it lies, how large a frame holding one is, the entry that builds
+  what a declared variable of it starts as (taking no operands, called at the type it builds) and
+  the constructor a construction of one reaches, the type of the values it holds where it is storage
+  holding them, which operations it defines and whether each reads or writes the storage it is or
+  reaches or rebinds it, what a dereference of it reaches -- the storage it stands for, the place a
+  write lands, the object a write is into, or nothing -- whether it is a reference to storage
+  somebody else keeps, whether a value of it refers into what it is built from, and which driver a
+  net of it is given -- it reads off that declaration, which states it once for every layer, and MIR
+  holds no per-type answer of its own. The verification holds a writing operation to what rustc's
+  borrow check holds a mutable use to: made on a reference, that reference may write (a `const ref`
+  formal may not, LRM 13.5.2); made on storage itself, the place it lies in may be written; a part a
+  reference lends may be written no more than the lender may; and rebinding a reference held as a
+  member writes the object its handle owns, neither what it refers to nor where the handle lies, so
+  one that may not write through is rebound too. An argument is read by the role its parameter
+  plays, never by its position, and the verification refuses a type named with arguments its
+  declaration does not take. A structure of the library whose members MIR reaches -- a dynamic
+  array's core, a queue's core and the recycler its elements' storage comes from, an associative
+  array's core, a structure a unit states constants of -- stays the library's. MIR names each member
+  by its position, as it names a record's, and reads the member's type and place off that
+  declaration, which lays it out, as rustc projects a field of an `Adt` another crate defines. A
+  rule the language gives containers -- iterating by key or by position, leasing an element a call
   binds, what a queue's bound admits -- is MIR's to state, and it reads the element type, the index
   type and the bound as the arguments the declaration names them; a rule naming one container asks
   whether a type is declared by that declaration.

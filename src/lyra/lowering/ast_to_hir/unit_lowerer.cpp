@@ -59,7 +59,6 @@
 #include "lyra/lowering/ast_to_hir/inferred_clocking.hpp"
 #include "lyra/lowering/ast_to_hir/instance_array_shape.hpp"
 #include "lyra/lowering/ast_to_hir/statement/assertions.hpp"
-#include "lyra/lowering/ast_to_hir/std_classes.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
 #include "lyra/lowering/ast_to_hir/time_resolution.hpp"
@@ -960,21 +959,6 @@ void UnitLowerer::DeclareProceduralStatics(
   }
 }
 
-void UnitLowerer::DeclareClassStatic(
-    const slang::ast::VariableSymbol& var, const slang::ast::ClassType& cls,
-    const slang::ast::Scope& replicating, support::QualifiedName name) {
-  const auto it = scope_publications_.find(&replicating);
-  if (it == scope_publications_.end()) {
-    throw InternalError(
-        "UnitLowerer::DeclareClassStatic: a class this unit holds is "
-        "replicated by a scope of this unit, which declared its identities "
-        "first");
-  }
-  it->second.members.emplace_back(
-      ScopePublicationRecord::ClassStatic{
-          .symbol = &var, .owner = &cls, .name = std::move(name)});
-}
-
 auto UnitLowerer::ValueSourceOf(const slang::ast::ParameterSymbol& param) const
     -> ParameterValueSource {
   const auto& sources = environment_.Parameters().sources;
@@ -1101,34 +1085,20 @@ auto UnitLowerer::DeclaringScopeChain(const slang::ast::Scope& scope) const
   return chain;
 }
 
-auto UnitLowerer::HeldByAnotherDesignElement(
-    const slang::ast::Symbol& type) const -> bool {
-  return BelongsToAnInstance(type) && !Owns(type);
+auto UnitLowerer::LaidOutByAnotherUnit(const slang::ast::Scope& scope) const
+    -> bool {
+  return &InstanceHolding(scope).body != home_;
 }
 
-auto UnitLowerer::TakesDeclaringInstance(
-    const slang::ast::ClassType& cls, diag::SourceSpan span)
-    -> diag::Result<bool> {
-  // A class the runtime library defines belongs to no instance, and no unit
-  // declares it.
-  if (ImportedRuntimeClassOf(cls).has_value()) {
-    return false;
-  }
-  auto id = ResolveClass(cls, span);
-  if (!id) return std::unexpected(std::move(id.error()));
-  return DeclarationOf(*id).instance_scope.has_value();
-}
-
-auto UnitLowerer::DeclaringScopeHopsFrom(
-    const slang::ast::Symbol& type, const WalkFrame& frame,
+auto UnitLowerer::HopsToInstance(
+    const slang::ast::Scope& scope, const WalkFrame& frame,
     diag::SourceSpan span) const -> diag::Result<hir::StructuralHops> {
-  if (!BelongsToAnInstance(type) || HeldByAnotherDesignElement(type)) {
+  if (LaidOutByAnotherUnit(scope)) {
     throw InternalError(
-        "UnitLowerer::DeclaringScopeHopsFrom: only a type one of this unit's "
-        "structural scopes replicates is counted out of this unit's scopes");
+        "UnitLowerer::HopsToInstance: only an instance this unit lays out is "
+        "counted out of this unit's scopes");
   }
-  const slang::ast::Scope& replicating = ReplicatingScope(type);
-  const auto hops = frame.HopsTo(LookupScopeFrame(replicating));
+  const auto hops = frame.HopsTo(LookupScopeFrame(scope));
   if (!hops.has_value()) {
     return diag::Fail(
         span, diag::DiagCode::kUnsupportedClassFeature,
@@ -1212,18 +1182,6 @@ auto UnitLowerer::TakePublication(const slang::ast::Scope& scope)
             Overloaded{
                 [](const ScopePublicationRecord::DataObject& data)
                     -> hir::PublishedDecl { return data.id; },
-                [&](const ScopePublicationRecord::ClassStatic& property)
-                    -> hir::PublishedDecl {
-                  const auto owner = class_cache_.find(property.owner);
-                  if (owner == class_cache_.end() ||
-                      !unit_.classes.IsOwn(owner->second)) {
-                    unbound("a class's static property");
-                  }
-                  return hir::ClassStaticPropertyTarget{
-                      .owner = owner->second,
-                      .prop = StaticPropertyPositionOf(
-                          owner->second, property.name)};
-                },
                 [&](const ScopePublicationRecord::CovergroupEvent& event)
                     -> hir::PublishedDecl {
                   const auto minted = covergroup_cache_.find(event.symbol);

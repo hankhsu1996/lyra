@@ -549,7 +549,7 @@ void ForEachClassRead(const Primary& primary, const auto& read) {
           [&](const StaticPropertyRef& r) {
             std::visit(
                 Overloaded{
-                    [&](const InstanceStaticPropertyTarget& t) {
+                    [&](const RunTimeClassStaticTarget& t) {
                       read(t.property.owner);
                     },
                     [&](const ClassStaticPropertyTarget& t) { read(t.owner); }},
@@ -589,7 +589,7 @@ void ForEachClassRead(const SubroutineRef& callee, const auto& read) {
 // a call of a hook a class has without declaring it reads that class, whose
 // lineage says which body runs (LRM 18.6.2); a property reads the class
 // declaring it; a construction reads the class it builds; and a cast to a class
-// of an instance reads the destination's class, which says whether it is an
+// of instances reads the destination's class, which says whether it is an
 // interface class (LRM 8.26.5). A handle's type only names its class.
 void ForEachClassRead(
     const CompilationUnit& unit, const base::Arena<Expr, ExprId>& exprs,
@@ -625,7 +625,7 @@ void ForEachClassRead(
           [](const AssignmentPatternKeyedExpr&) {},
           [](const TaggedUnionExpr&) {},
           [&](const DynamicCastExpr& e) {
-            if (!e.destination_instance.has_value()) return;
+            if (!e.destination_run_time_class.has_value()) return;
             const auto* handle = unit.types.Get(exprs.Get(e.destination).type)
                                      .As<ClassHandleType>();
             if (handle != nullptr) read(handle->class_id);

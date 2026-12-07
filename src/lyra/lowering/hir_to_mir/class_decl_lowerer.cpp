@@ -1,6 +1,6 @@
 #include "lyra/lowering/hir_to_mir/class_decl_lowerer.hpp"
 
-#include <algorithm>
+#include <cstdint>
 #include <expected>
 #include <optional>
 #include <span>
@@ -12,6 +12,7 @@
 
 #include "lyra/base/component_index.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/base/translation.hpp"
 #include "lyra/hir/class_decl.hpp"
 #include "lyra/hir/class_ref.hpp"
 #include "lyra/hir/param_direction.hpp"
@@ -36,8 +37,10 @@
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
+#include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/static_cell_binding.hpp"
 #include "lyra/lowering/hir_to_mir/static_cell_bring_up.hpp"
+#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/subroutine_call.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -47,6 +50,7 @@
 #include "lyra/mir/class.hpp"
 #include "lyra/mir/class_ref.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/field.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
@@ -230,55 +234,74 @@ struct BodyStatics {
   std::span<const StaticCellBinding> statics;
 };
 
-// Brings up the cells this class owns rather than an object of it (LRM 8.9),
-// into the bodies its owner brings its own storage up in (LRM 10.5). Which
-// owner that is was settled where the cells were declared; this only writes
-// where it was told.
-//
-// Every cell the class keeps -- its static properties and its methods' static
-// variables alike -- takes its declared representation and its type's value
-// where the owner constructs its storage, because the storage arrives with
-// none and an initializer of any instance may reach the cell before this
-// owner's own initializers run (LRM 10.5). A source-written value then stores
-// through the cell in the value phase, and the default case needs no statement
-// there. The values are written in the order the class lists them, because an
-// initializer may read a property declared before it. What the class's bodies
-// keep for themselves -- what a `disable` or an assertion control acts on --
-// follows, its cell being the class's for the same reason.
-auto LowerStaticStorageInto(
-    UnitLowerer& unit_lowerer, const StructuralScopeLowerer* declaring_scope,
-    const hir::ClassDecl& hir_class, const hir::ClassDeclaration& declared,
-    const ClassShape& shape, const DeclaredScopes& scopes,
-    std::span<const BodyStatics> body_statics, const StorageBringUp& bring_up)
-    -> diag::Result<void> {
-  mir::CompilationUnit& unit = unit_lowerer.Unit();
-  const WalkFrame& frame = bring_up.value;
-  mir::Builder block = frame.Builder();
-  mir::Builder construct_block = bring_up.construct.Builder();
-  ProcessLowerer lowerer(
-      unit_lowerer, declaring_scope, hir_class.static_init, std::nullopt, frame,
-      scopes, {});
+// Each body of `hir_class` -- its methods, by `method_statics`, and its
+// construction, by `ctor_statics` -- with the cells it keeps.
+auto BodyStaticsOf(
+    const hir::ClassDecl& hir_class,
+    const base::Translation<hir::MethodId, StaticCellBindings>& method_statics,
+    const StaticCellBindings& ctor_statics) -> std::vector<BodyStatics> {
+  std::vector<BodyStatics> bodies;
+  bodies.reserve(hir_class.methods.size() + 1);
+  for (const hir::MethodId method_id : hir_class.methods.Ids()) {
+    const auto& method = hir_class.methods.Get(method_id);
+    bodies.push_back(
+        BodyStatics{
+            .body = &method.body,
+            .name = method.name,
+            .statics = method_statics.Get(method_id)});
+  }
+  bodies.push_back(
+      BodyStatics{
+          .body = &hir_class.constructor.body,
+          .name = "<ctor>",
+          .statics = ctor_statics});
+  return bodies;
+}
 
-  const auto cell_type_of = [&](hir::StaticPropertyId property) {
-    return mir::ObservableCellOf(
-        unit.types, unit_lowerer.TranslateType(
-                        declared.static_properties.Get(property).type));
-  };
+// Gives every static property of the class `cls` -- its methods' static
+// variables among them (LRM 6.21, 8.9) -- its declared representation and its
+// type's value, in the body `frame` lowers where the owner of the cells
+// constructs its storage, because the storage arrives with none and an
+// initializer of any instance may reach the cell before the owner's own
+// initializers run (LRM 10.5).
+void InstallStaticProperties(
+    UnitLowerer& unit_lowerer, hir::ClassId cls, const ClassShape& shape,
+    const WalkFrame& frame) {
+  mir::CompilationUnit& unit = unit_lowerer.Unit();
+  const hir::ClassDeclaration& declared =
+      unit_lowerer.Hir().classes.Declaration(cls);
+  mir::Builder block = frame.Builder();
   for (const hir::StaticPropertyId prop_id : declared.static_properties.Ids()) {
-    const mir::ExprId installed = construct_block.Add(BuildStaticStorageAccess(
-        unit, bring_up.construct,
-        shape.static_property_translation.Get(prop_id), cell_type_of(prop_id),
+    const mir::ExprId installed = block.Add(BuildStaticStorageAccess(
+        unit, frame, shape.static_property_translation.Get(prop_id),
+        unit_lowerer.StaticCellTypeOf(
+            hir::ClassStaticPropertyTarget{.owner = cls, .prop = prop_id}),
         mir::EnclosingHops{}));
     const mir::ExprId prototype = BuildDeclaredInitialValue(
-        unit_lowerer, bring_up.construct,
-        declared.static_properties.Get(prop_id).type);
-    construct_block.AppendStmt(
+        unit_lowerer, frame, declared.static_properties.Get(prop_id).type);
+    block.AppendStmt(
         mir::ExprStmt{
-            .expr = construct_block.Add(
+            .expr = block.Add(
                 mir::MakeCapabilityInstallCallExpr(
                     installed, prototype, support::BuiltinFn::kInitialize,
                     unit.builtins.void_type))});
   }
+}
+
+// Stores, in the body `frame` lowers, the value the source wrote for each
+// static property that has one, through its cell. They are written in the
+// order the class lists them, because an initializer may read a property
+// declared before it; the default case needs no statement.
+auto InitializeStaticProperties(
+    UnitLowerer& unit_lowerer, const StructuralScopeLowerer* declaring_scope,
+    const hir::ClassDecl& hir_class, hir::ClassId cls, const ClassShape& shape,
+    const DeclaredScopes& scopes, const WalkFrame& frame)
+    -> diag::Result<void> {
+  mir::CompilationUnit& unit = unit_lowerer.Unit();
+  mir::Builder block = frame.Builder();
+  ProcessLowerer lowerer(
+      unit_lowerer, declaring_scope, hir_class.static_init, std::nullopt, frame,
+      scopes, {});
   for (const hir::StaticPropertyInit& init : hir_class.static_property_inits) {
     // The initializer is written in the class, or in the block or method of it
     // declaring the variable, whose name a construct in it reports (LRM
@@ -292,12 +315,41 @@ auto LowerStaticStorageInto(
     const mir::ExprId value_id = block.Add(*std::move(value_or));
     const mir::ExprId target = block.Add(BuildStaticStorageAccess(
         unit, frame, shape.static_property_translation.Get(init.target),
-        cell_type_of(init.target), mir::EnclosingHops{}));
+        unit_lowerer.StaticCellTypeOf(
+            hir::ClassStaticPropertyTarget{.owner = cls, .prop = init.target}),
+        mir::EnclosingHops{}));
     block.AppendStmt(
         mir::ExprStmt{
             .expr = block.Add(BuildStoreExpr(
                 unit, block, AccessPath{.owner = target, .descent = {}},
                 value_id))});
+  }
+  return {};
+}
+
+// Brings up the cells this class owns rather than an object of it (LRM 8.9),
+// into the bodies its owner brings its own storage up in (LRM 10.5). Which
+// owner that is was settled where the cells were declared; this only writes
+// where it was told. The static properties of a class of no instance are the
+// owner's to bring up; those of a class of instances each of its run-time
+// classes brings up instead (LRM 8.25). What the class's bodies keep for
+// themselves -- what a `disable` or an assertion control acts on -- follows,
+// its cell being the owner's for the same reason: an instance's, the class's,
+// or the run-time class's whose completion `bring_up` then lowers.
+auto LowerStaticStorageInto(
+    UnitLowerer& unit_lowerer, const StructuralScopeLowerer* declaring_scope,
+    const hir::ClassDecl& hir_class, hir::ClassId cls, const ClassShape& shape,
+    const DeclaredScopes& scopes, std::span<const BodyStatics> body_statics,
+    const StorageBringUp& bring_up) -> diag::Result<void> {
+  const WalkFrame& frame = bring_up.value;
+  if (!unit_lowerer.Hir().classes.Declaration(cls).of_instances) {
+    InstallStaticProperties(unit_lowerer, cls, shape, bring_up.construct);
+    if (auto initialized = InitializeStaticProperties(
+            unit_lowerer, declaring_scope, hir_class, cls, shape, scopes,
+            frame);
+        !initialized) {
+      return initialized;
+    }
   }
 
   // What a body keeps for itself comes up in the same phases. Each body is
@@ -320,8 +372,7 @@ auto ClassDeclLowerer::Declared() const -> const hir::ClassDeclaration& {
   return owner_->Hir().classes.Declaration(hir_class_id_);
 }
 
-auto ClassDeclLowerer::DeclareShape(
-    ClassShape* declaring_shape, std::span<const PlacedProperty> placed_statics)
+auto ClassDeclLowerer::DeclareShape(ClassShape* declaring_shape)
     -> diag::Result<void> {
   UnitLowerer& unit_lowerer = *owner_;
   const hir::ClassDecl& hir_class = *hir_class_;
@@ -353,7 +404,9 @@ auto ClassDeclLowerer::DeclareShape(
       .base = base_ref,
       .implements = std::move(implements),
       .self_pointer_type = self_pointer_type,
+      .of_instances = declared.of_instances,
       .declaring_instance = std::nullopt,
+      .run_time_class = std::nullopt,
       .scope_declarations = std::nullopt,
       .ctor_prefix_params = {},
       .fields = {},
@@ -367,38 +420,47 @@ auto ClassDeclLowerer::DeclareShape(
       .is_interface = declared.is_interface_class};
 
   // A property (LRM 8.4) becomes the field at its position, laid out as every
-  // unit declaring the class lays it out. The instance the class's objects
-  // belong to (LRM 6.22) is a borrow: it is built during elaboration and
-  // outlives every object of the class, so nothing here owns it.
-  ClassFields fields = unit_lowerer.ClassFieldsOf(declared);
-  for (PropertyField& property : fields.properties) {
-    shape.AddNamedField(std::move(property.name), property.type);
-  }
-  if (declared.instance_scope.has_value()) {
-    const std::optional<mir::FieldId> member =
-        fields.declaring_instance.transform(
-            [&](mir::TypeId type) { return shape.AddField(type); });
-    shape.declaring_instance = DeclaringInstance{
-        .type = unit_lowerer.Unit().builtins.scope_ptr, .member = member};
-    if (member.has_value()) {
-      unit_lowerer.RecordDeclaringInstanceField(class_id_, *member);
-    }
+  // unit declaring the class lays it out. The run-time class an object of a
+  // class of instances was made of (LRM 6.22, 8.25) is a borrow: the run makes
+  // it as the design resolves and it outlives every object, so nothing here
+  // owns it.
+  LayOutClassFields(
+      unit_lowerer.ClassFieldsOf(declared), shape.fields, shape.named_fields);
+  if (RecordsRunTimeClass(declared)) {
+    shape.run_time_class = unit_lowerer.RunTimeClassMemberOf(hir_class_id_);
   }
 
-  // Everything the class keeps for itself rather than per object goes to one
-  // pool, chosen by what replicates the class declaration (LRM 6.22, 8.9): a
-  // class a namespace unit declares owns its cells, and one a structural scope
-  // declares is replicated with that scope, so its cells are fields of the
-  // instance and each instance has its own. Static properties -- its methods'
-  // static variables among them -- and what a `disable` naming one of its
-  // blocks invalidates all take the same answer, because the question is the
-  // same one.
-  const StaticStorageOwner class_storage =
-      declaring_shape != nullptr
-          ? StaticStorageOwner{InstanceStorage{
-                .owner = declaring_scope_->ClassId(), .shape = declaring_shape}}
-          : StaticStorageOwner{
-                ClassStorage{.owner = class_id_, .shape = &shape}};
+  // What the class's bodies keep for themselves rather than per object goes to
+  // one pool, chosen by what replicates the class declaration (LRM 6.22, 8.9):
+  // one a structural scope declares is replicated with that scope, so its cells
+  // are fields of the instance and each instance has its own, and a class a
+  // namespace unit declares owns its cells. Static properties -- its methods'
+  // static variables among them -- take that pool's answer where the class is
+  // a type of no instance; a class of instances is a type for each tuple of
+  // instances its parts belong to (LRM 8.25), so each of its run-time classes
+  // keeps its own, in the object it holds them in. A namespace replicates
+  // nothing, so what the bodies of such a class keep is each run-time class's
+  // too, in that same object, made as this unit's extension of the class every
+  // unit lays the static properties out in. A class an instance declares has
+  // one run-time class in each instance declaring it, so the instance keeps
+  // them instead.
+  if (RecordsRunTimeClass(declared)) {
+    statics_class_ = declaring_scope_ != nullptr
+                         ? unit_lowerer.StaticsClassOf(hir_class_id_)
+                         : unit_lowerer.Unit().DeclareClass();
+  }
+  base::Arena<mir::FieldDecl, mir::FieldId> kept_by_run_time_class;
+  const StaticStorageOwner class_storage = [&]() -> StaticStorageOwner {
+    if (declaring_shape != nullptr) {
+      return InstanceStorage{
+          .owner = declaring_scope_->ClassId(), .shape = declaring_shape};
+    }
+    if (RunTimeClassKeepsBodyCells()) {
+      return RunTimeClassStorage{
+          .owner = *statics_class_, .fields = &kept_by_run_time_class};
+    }
+    return ClassStorage{.owner = class_id_, .shape = &shape};
+  }();
 
   // What the class keeps (LRM 8.9, 6.21) takes its cells in the order its list
   // places it, recorded as the loop goes. That pool also takes what the
@@ -416,19 +478,18 @@ auto ClassDeclLowerer::DeclareShape(
           declared.static_properties.size()};
   for (const hir::StaticPropertyId id : declared.static_properties.Ids()) {
     const hir::DeclaredStatic& sp = declared.static_properties.Get(id);
-    const mir::TypeId cell_type = mir::ObservableCellOf(
-        unit_lowerer.Unit().types, unit_lowerer.TranslateType(sp.type));
-    const auto placed =
-        std::ranges::find(placed_statics, id, &PlacedProperty::property);
+    const hir::ClassStaticPropertyTarget property{
+        .owner = hir_class_id_, .prop = id};
     const StaticStorageHome home =
-        placed != placed_statics.end()
-            ? StaticStorageHome{InstanceFieldHome{.field = placed->field}}
-            : DeclareStaticCell(class_storage, cell_type);
+        declared.of_instances
+            ? StaticStorageHome{RunTimeClassStaticsHome{
+                  .field = unit_lowerer.StaticsFieldOf(property)}}
+            : DeclareStaticCell(
+                  class_storage, unit_lowerer.StaticCellTypeOf(property));
     // The class answers the name the source reaches the cell by only where the
-    // class owns the cell. Where a structural scope replicates the class the
-    // cell is storage of that scope's instance, reached as the field it is, and
-    // the class-qualified name a source reference carries is resolved before
-    // this layer rather than spelled on the storage.
+    // class owns the cell. A run-time class's cell is reached through the
+    // run-time class, and the class-qualified name a source reference carries
+    // is resolved before this layer rather than spelled on the storage.
     std::visit(
         Overloaded{
             [&](const ClassCellHome& cell) {
@@ -436,11 +497,16 @@ auto ClassDeclLowerer::DeclareShape(
                   mir::NamedStaticProperty{
                       .name = sp.name, .slot = cell.property});
             },
-            [](const InstanceFieldHome&) {},
+            [](const RunTimeClassStaticsHome&) {},
+            [](const InstanceFieldHome&) {
+              throw InternalError(
+                  "DeclareShape: a class property took a field of an instance "
+                  "-- please report this as a bug");
+            },
             [](const UnitCellHome&) {
               throw InternalError(
-                  "DeclareStaticProperties: a class property took a cell of a "
-                  "unit's namespace");
+                  "DeclareShape: a class property took a cell of a unit's "
+                  "namespace -- please report this as a bug");
             }},
         home);
     shape.static_property_translation.Append(home);
@@ -491,10 +557,10 @@ auto ClassDeclLowerer::DeclareShape(
   // A class object is reached by member select rather than by scope name (LRM
   // 23.7), so no hierarchical path reaches a block inside a method through an
   // object. A `disable` written inside a method's block still names the block,
-  // and what such a target belongs to is the class:
-  // a method is automatic (LRM 8.6), and LRM 9.6.2 disables a block inside an
-  // automatic task for every concurrent execution of it, so one cell serves
-  // every object of the class.
+  // and what such a target belongs to is the type: a method is automatic (LRM
+  // 8.6), and LRM 9.6.2 disables a block inside an automatic task for every
+  // concurrent execution of it, so one cell serves every object of the type,
+  // kept in the pool above.
   //
   // A block of a method a covergroup the class embeds is sampled at triggers
   // the event of the record of each instance the object holds (LRM 19.3).
@@ -507,6 +573,16 @@ auto ClassDeclLowerer::DeclareShape(
           unit_lowerer.Unit().types, support::LibraryDecl::kCancellationTarget),
       block_events);
 
+  // Each run-time class of a class of instances holds its static properties in
+  // an object of a class this unit defines, which linking it makes.
+  if (statics_class_.has_value()) {
+    DefineStaticsClass(unit_lowerer, hir_class_id_);
+  }
+  if (RunTimeClassKeepsBodyCells()) {
+    DefineOwnStaticsClass(
+        unit_lowerer, hir_class_id_, *statics_class_,
+        std::move(kept_by_run_time_class));
+  }
   if (!unit_lowerer.HasClassShape(class_id_)) {
     unit_lowerer.DefineClassShape(class_id_, std::move(shape));
   }
@@ -524,14 +600,20 @@ auto ClassDeclLowerer::BodyFrame(
                                    .published = std::nullopt},
                                   link)
                               .WithScopeName(hir_class_->fixed_name);
-  const std::optional<DeclaringInstance>& instance =
-      owner_->GetClassShape(class_id_).declaring_instance;
-  // An interface class keeps no instance; what of its code runs is handed one.
-  if (!instance.has_value() || !instance->member.has_value()) {
-    return frame.WithStructuralBase(NoScope{});
+  // A class a namespace holds counts from no instance. One a scope declares
+  // counts from that scope's, the first its run-time class is applied to.
+  const WalkFrame based = frame.WithStructuralBase(
+      Declared().instance_scope.has_value()
+          ? StructuralBase{ScopeThroughRunTimeClass{}}
+          : StructuralBase{NoScope{}});
+  // An interface class records nothing; what of its code runs is handed its
+  // run-time class.
+  const std::optional<RunTimeClassThroughMember>& recorded =
+      owner_->GetClassShape(class_id_).run_time_class;
+  if (!recorded.has_value()) {
+    return based;
   }
-  return frame.WithStructuralBase(
-      ScopeThroughMember{.member = *instance->member});
+  return based.WithOwnRunTimeClass(*recorded);
 }
 
 // Each hook starts with what the class it extends does -- a source class by
@@ -787,54 +869,36 @@ void ClassDeclLowerer::DefineRandomizationHooks(
   calls_own(hooks.post_randomize);
 }
 
-void ClassDeclLowerer::DefineInstanceBodies(
+auto ClassDeclLowerer::DefineRunTimeClassBodies(
     const WalkFrame& declaring_frame, mir::Class& mir_class,
-    CompiledClassCode& compiled) const {
+    CompiledClassCode& compiled) const -> diag::Result<void> {
   UnitLowerer& unit_lowerer = *owner_;
+  mir::CompilationUnit& unit = unit_lowerer.Unit();
+  const hir::ClassDeclaration& declared = Declared();
   const ClassShape& shape = unit_lowerer.GetClassShape(class_id_);
   const ClassCallables& callables =
       unit_lowerer.ClassCallablesOf(hir_class_id_);
-  const mir::TypeId instance_type = unit_lowerer.Unit().builtins.scope_ptr;
-  const auto define = [&](mir::CallableId callable, mir::CallableCode code) {
-    compiled.callables.emplace(callable, std::move(code));
-  };
-  // What the object keeps reads the class's layout alone, which every body
-  // states the class with, so only what it takes is stated here; what records
-  // it in a new object climbs from this body's instance to the base's, so its
-  // code is this body's.
-  if (const std::optional<mir::CallableId> kept =
-          callables.declaring_instance) {
-    define(
-        *kept, ClassDeclaringInstancePrototype(
-                   shape.self_pointer_type, instance_type));
-    define(
-        unit_lowerer.DeclaringInstanceRecorderOf(class_id_),
-        DeclaringInstanceRecorderBody(declaring_frame, mir_class));
+  const mir::TypeId pointer = mir::RunTimeClassPointer(unit.types);
+
+  // A class a scope declares is stated, wherever its code is, with the body
+  // reading only its own layout; one a namespace holds is stated with the rest
+  // of what it compiled.
+  if (!declared.instance_scope.has_value() &&
+      DeclaresRunTimeClassMember(unit_lowerer.Hir().classes, declared)) {
+    const mir::CallableId getter = unit_lowerer.RunTimeClassGetterOf(class_id_);
+    mir_class.run_time_class = getter;
+    compiled.callables.emplace(
+        getter,
+        RunTimeClassBody(
+            unit, mir_class.self_pointer_type, shape.run_time_class->member));
   }
-  // The declaration took one reach for each name of an interface class of an
-  // instance it writes, in the order written, and the code states the way
-  // each one goes.
-  const std::vector<hir::InterfaceReach>& written =
-      hir_class_->interface_reaches;
-  const bool aligned =
-      written.size() == callables.reaches.size() &&
-      std::ranges::equal(
-          written, callables.reaches,
-          [&](const hir::InterfaceReach& named,
-              const mir::InterfaceReach& taken) {
-            return unit_lowerer.ClassIdentity(named.of) == taken.of;
-          });
-  if (!aligned) {
-    throw InternalError(
-        "ClassDeclLowerer::DefineInstanceBodies: the code of a class states "
-        "the way to an instance for other than the interface classes its "
-        "declaration names -- please report this as a bug");
-  }
-  for (std::size_t i = 0; i < written.size(); ++i) {
-    // Handed the instance the class belongs to, as a static method is (LRM
-    // 8.10), since the name reaches the same instance whatever object asks.
+
+  // Each is handed the run-time class it acts on, as a static method is (LRM
+  // 8.10), and runs on no object.
+  const auto define = [&](mir::CallableId callable,
+                          const auto& write) -> diag::Result<void> {
     mir::CallableCode code = mir::CallableCode::Defined(diag::SourceSpan{});
-    CallableBindings bindings(unit_lowerer.Unit(), code);
+    CallableBindings bindings(unit, code);
     ScopeChainNode link{};
     BoundImplicitParameters bound = BindImplicitParameters(
         unit_lowerer,
@@ -843,43 +907,143 @@ void ClassDeclLowerer::DefineInstanceBodies(
             .WithBindings(&bindings)
             .WithRunsAsFunctionCall(true),
         shape, CallableForm::kTypeAssociated);
-    const mir::ExprId instance = BuildImplicitInstanceArgument(
-        *declaring_scope_, bound.frame, written[i].reach);
-    bound.frame.Builder().AppendStmt(mir::ReturnStmt{.value = instance});
+    if (diag::Result<void> written = write(bound.frame); !written) {
+      return written;
+    }
     code.params = std::move(bound.params);
-    code.result_type = instance_type;
-    define(callables.reaches[i].reach, std::move(code));
-  }
-}
+    code.result_type = unit.builtins.void_type;
+    compiled.callables.emplace(callable, std::move(code));
+    return {};
+  };
 
-auto ClassDeclLowerer::DeclaringInstanceRecorderBody(
-    const WalkFrame& declaring_frame, mir::Class& mir_class) const
-    -> mir::CallableCode {
-  UnitLowerer& unit_lowerer = *owner_;
-  mir::CompilationUnit& unit = unit_lowerer.Unit();
-  mir::CallableCode code = mir::CallableCode::Defined(diag::SourceSpan{});
-  CallableBindings bindings(unit, code);
-  ScopeChainNode link{};
-  BoundImplicitParameters bound = BindImplicitParameters(
-      unit_lowerer,
-      BodyFrame(declaring_frame, mir_class, link)
-          .WithBlock(&code.Body())
-          .WithBindings(&bindings)
-          .WithRunsAsFunctionCall(true),
-      unit_lowerer.GetClassShape(class_id_),
-      CallableForm::kRecordsDeclaringInstance);
-  if (const std::optional<hir::DeclaringInstanceReach>& reach =
-          hir_class_->base_call.declaring_instance) {
-    mir::Builder block = bound.frame.Builder();
-    const mir::ExprId instance =
-        BuildImplicitInstanceArgument(*declaring_scope_, bound.frame, *reach);
-    AppendDeclaringInstanceRecord(
-        unit_lowerer, block, unit_lowerer.ClassIdentity(*Declared().base),
-        block.Add(MakeSelfRefExpr(bound.frame)), instance);
+  if (const std::optional<mir::CallableId> link = callables.link) {
+    mir_class.link = *link;
+    const auto write = [&](const WalkFrame& frame) -> diag::Result<void> {
+      mir::Builder block = frame.Builder();
+      const auto own = [&] { return BuildOwnRunTimeClass(frame, unit); };
+      const hir::RunTimeClassLinkage& linkage =
+          hir_class_->run_time_class_linkage;
+      // Each run-time class its bodies reference, of the class referenced
+      // applied to the instances at the positions it takes of this one's.
+      base::Translation<hir::RunTimeClassReferenceId, mir::LocalId> resolved(
+          linkage.references.size());
+      for (const hir::RunTimeClassReference& of : linkage.references) {
+        std::vector<mir::ExprId> instances;
+        instances.reserve(of.positions.size());
+        for (const hir::InstancePosition position : of.positions) {
+          instances.push_back(
+              BuildRunTimeClassInstance(unit, block, own(), position));
+        }
+        resolved.Append(DeclareLocal(
+            frame, BuildLoadRunTimeClass(
+                       unit, block, unit_lowerer.ClassIdentity(of.cls),
+                       std::move(instances))));
+      }
+      const auto reached = [&](const hir::RunTimeClassReach& reach) {
+        return std::visit(
+            Overloaded{
+                [&](const hir::ScopeRunTimeClass& made) -> mir::ExprId {
+                  if (declaring_scope_ == nullptr) {
+                    throw InternalError(
+                        "DefineRunTimeClassBodies: a class no scope declares "
+                        "names a run-time class of a scope -- please report "
+                        "this as a bug");
+                  }
+                  return declaring_scope_->ScopeRunTimeClass(frame, made.slot);
+                },
+                [&](const hir::ClassRunTimeClass& by) -> mir::ExprId {
+                  return block.ReadLocal(resolved.Get(by.reference), pointer);
+                }},
+            reach);
+      };
+      const mir::ExprId base =
+          linkage.base.has_value()
+              ? reached(*linkage.base)
+              : block.Add(
+                    mir::Expr{.data = mir::NullLiteral{}, .type = pointer});
+      std::vector<mir::ExprId> local_interfaces;
+      local_interfaces.reserve(linkage.local_interfaces.size());
+      for (const hir::RunTimeClassReach& reach : linkage.local_interfaces) {
+        local_interfaces.push_back(reached(reach));
+      }
+      std::vector<mir::ExprId> resolved_reads;
+      resolved_reads.reserve(resolved.size());
+      for (const mir::LocalId local : resolved) {
+        resolved_reads.push_back(block.ReadLocal(local, pointer));
+      }
+      const mir::TypeId statics_handle = unit.types.Intern(
+          mir::Type{mir::ManagedRefType{
+              .pointee =
+                  statics_class_.has_value()
+                      ? unit.types.Intern(
+                            mir::Type{mir::ObjectType{.of = *statics_class_}})
+                      : mir::LibraryTypeOf(
+                            unit.types, support::LibraryDecl::kObjectRoot)}});
+      const mir::ExprId held =
+          statics_class_.has_value()
+              ? BuildNewObject(
+                    unit_lowerer, frame, *statics_class_, statics_handle,
+                    std::nullopt, {})
+              : block.Add(
+                    mir::Expr{
+                        .data = mir::NullLiteral{}, .type = statics_handle});
+      block.AppendStmt(
+          mir::ExprStmt{
+              .expr = block.Add(
+                  mir::MakeBuiltinCall(
+                      unit, block.Body(), support::BuiltinFn::kLinkRunTimeClass,
+                      std::nullopt,
+                      {own(), base,
+                       mir::BuildMachineArray(
+                           unit, block, pointer, std::move(local_interfaces)),
+                       mir::BuildMachineArray(
+                           unit, block, pointer, std::move(resolved_reads)),
+                       held},
+                      unit.builtins.void_type))});
+      // Each cell then takes its declared representation and its type's value
+      // before any initializer of the design reads it (LRM 10.5), and so does
+      // what the class's bodies keep where this run-time class keeps it.
+      InstallStaticProperties(unit_lowerer, hir_class_id_, shape, frame);
+      if (!RunTimeClassKeepsBodyCells()) return {};
+      return LowerStaticStorageInto(
+          unit_lowerer, declaring_scope_, *hir_class_, hir_class_id_, shape,
+          scopes_,
+          BodyStaticsOf(*hir_class_, method_statics_, ctor_static_bindings_),
+          StorageBringUp{.construct = frame, .resolve = frame, .value = frame});
+    };
+    if (auto defined = define(*link, write); !defined) {
+      return defined;
+    }
   }
-  code.params = std::move(bound.params);
-  code.result_type = unit.builtins.void_type;
-  return code;
+
+  if (const std::optional<mir::CallableId> initialize = callables.initialize) {
+    mir_class.initialize = *initialize;
+    if (auto defined = define(
+            *initialize,
+            [&](const WalkFrame& frame) -> diag::Result<void> {
+              if (auto initialized = InitializeStaticProperties(
+                      unit_lowerer, declaring_scope_, *hir_class_,
+                      hir_class_id_, shape, scopes_, frame);
+                  !initialized) {
+                return initialized;
+              }
+              // The initializers are the class's declaration's, so they run
+              // as the declarations of where it is declared do: of the
+              // instance declaring it, or of the namespace whose unit it is.
+              if (declared.instance_scope.has_value()) {
+                WrapInScopeStaticInitExtent(
+                    unit_lowerer, frame, *frame.current_block);
+              } else {
+                WrapInNamespaceStaticInitExtent(
+                    unit_lowerer, *frame.current_block);
+              }
+              return {};
+            });
+        !defined) {
+      return defined;
+    }
+  }
+  return {};
 }
 
 auto ClassDeclLowerer::PopulateBodies(
@@ -899,8 +1063,8 @@ auto ClassDeclLowerer::PopulateBodies(
   CallableBindings ctor_bindings(unit_lowerer.Unit(), ctor_code);
   mir::Builder ctor_block(ctor_code.Body(), declaring_frame.span);
   ScopeChainNode scope_link{};
-  // The object it builds, which records from its creation the instance each
-  // class of its lineage belongs to.
+  // The object it builds, which records from its creation the run-time class
+  // it was made of, where its class is a type of instances.
   BoundImplicitParameters bound = BindImplicitParameters(
       unit_lowerer,
       BodyFrame(declaring_frame, mir_class, scope_link)
@@ -1128,7 +1292,11 @@ auto ClassDeclLowerer::PopulateBodies(
           unit_lowerer.ClassCallablesOf(hir_class_id_).hooks) {
     DefineRandomizationHooks(declaring_frame, mir_class, *hooks, compiled);
   }
-  DefineInstanceBodies(declaring_frame, mir_class, compiled);
+  if (auto defined =
+          DefineRunTimeClassBodies(declaring_frame, mir_class, compiled);
+      !defined) {
+    return defined;
+  }
 
   // The constructor body statements (LRM 8.7) run after base construction
   // and property initialization, so they follow both, already appended to the
@@ -1145,38 +1313,27 @@ auto ClassDeclLowerer::PopulateBodies(
         unit_lowerer.ClassConstructor(class_id_), std::move(ctor_code));
   }
 
-  std::vector<BodyStatics> body_statics;
-  body_statics.reserve(hir_class.methods.size() + 1);
-  for (const hir::MethodId method_id : hir_class.methods.Ids()) {
-    const auto& method = hir_class.methods.Get(method_id);
-    body_statics.push_back(
-        BodyStatics{
-            .body = &method.body,
-            .name = method.name,
-            .statics = method_statics_.Get(method_id)});
-  }
-  body_statics.push_back(
-      BodyStatics{
-          .body = &ctor.body,
-          .name = "<ctor>",
-          .statics = ctor_static_bindings_});
-
-  // The cells these initializers write go wherever what replicates the class
-  // declaration puts them, so the statements go wherever that owner is brought
-  // up: a class a structural scope declares has them as fields of the instance,
-  // brought up where that instance brings up its own, and one a namespace unit
-  // declares has them as its own, brought up where that namespace brings up the
-  // rest of what it owns. Either way once, each cell in place before any
+  // What the class's bodies keep for the whole class, and the static properties
+  // of a class that is a type of no instance, are brought up where their owner
+  // brings up its own: the declaring instance for a class a structural scope
+  // declares, the namespace unit otherwise. What a run-time class keeps -- the
+  // static properties of a class that is a type of instances, and what the
+  // bodies of one a namespace declares keep -- comes up as that run-time class
+  // is completed and initialized. Either way each cell is in place before any
   // initializer of the design runs (LRM 10.5).
-  if (auto r = LowerStaticStorageInto(
-          unit_lowerer, declaring_scope_, hir_class, declared, shape, scopes_,
-          body_statics, owner_bring_up);
-      !r) {
-    return std::unexpected(std::move(r.error()));
+  if (!RunTimeClassKeepsBodyCells()) {
+    if (auto r = LowerStaticStorageInto(
+            unit_lowerer, declaring_scope_, hir_class, hir_class_id_, shape,
+            scopes_,
+            BodyStaticsOf(hir_class, method_statics_, ctor_static_bindings_),
+            owner_bring_up);
+        !r) {
+      return std::unexpected(std::move(r.error()));
+    }
   }
 
   // A class a design element's unit declares keeps its code in the body
-  // realizing the scope its object's instance is, and is itself what every
+  // realizing the scope declaring it, and is itself what every
   // body of the unit states alike.
   if (hir::RootsAnObject(unit_lowerer.Hir().definition)) {
     MoveCodeIntoBody(

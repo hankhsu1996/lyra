@@ -9,13 +9,13 @@
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_scope.hpp"
-#include "lyra/hir/static_property_id.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/hir_to_mir/kept_piece.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/enclosing_hops.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/field.hpp"
 #include "lyra/mir/static_property_id.hpp"
 #include "lyra/mir/static_variable_id.hpp"
 #include "lyra/mir/type_id.hpp"
@@ -41,8 +41,9 @@ struct ClassShape;
 //
 // "One cell for the class" is one cell per class declaration, which is not the
 // same as one for the program: a class declared inside a structural scope is a
-// type of that scope's instance (LRM 6.22), so it is replicated with it and
-// each instance carries the class's cells as fields of its own.
+// type of that scope's instance (LRM 6.22), so each instance carries what the
+// class's bodies keep as fields of its own, and each run-time class of the
+// class keeps its static properties (LRM 8.25).
 //
 // The field is named with the class declaring it, because a cell a name can
 // reach is a field of the class the scope publishes, where its signature put
@@ -68,16 +69,20 @@ struct UnitCellHome {
   mir::StaticVariableId variable;
 };
 
-using StaticStorageHome =
-    std::variant<InstanceFieldHome, ClassCellHome, UnitCellHome>;
-
-// Where a static property of a class the scope declares was placed: a field of
-// the scope's instance, which the class takes rather than declaring a cell of
-// its own (LRM 6.22, 8.9).
-struct PlacedProperty {
-  hir::StaticPropertyId property;
+// A static property of a class that is a type of instances (LRM 6.22, 8.25):
+// one cell for each run-time class of it, since "each specialization of a
+// class has a separate set of static member variables" and each instance its
+// parts belong to makes the class another type. What the bodies of such a
+// class a namespace declares keep for themselves is one per run-time class as
+// well. The cells are the fields of an object the run-time class holds, of the
+// class the field names, so the home is reached through a run-time class --
+// the one a body of the class runs as, or the one a reference names.
+struct RunTimeClassStaticsHome {
   mir::ClassFieldTarget field;
 };
+
+using StaticStorageHome = std::variant<
+    InstanceFieldHome, ClassCellHome, UnitCellHome, RunTimeClassStaticsHome>;
 
 // The pool a declaration scope declares its bodies' static-lifetime cells in,
 // one per home above. Whoever lowers a declaration scope states its own, so
@@ -96,8 +101,19 @@ struct UnitStorage {
   base::Arena<mir::StaticVariableDecl, mir::StaticVariableId>* variables;
 };
 
-using StaticStorageOwner =
-    std::variant<InstanceStorage, ClassStorage, UnitStorage>;
+// The pool of a class of instances a namespace declares: what its bodies keep
+// is kept by each of its run-time classes, as its static properties are (LRM
+// 8.25), in the object holding those. `owner` is the class that object is made
+// as in the unit compiling the bodies, which extends the one every unit lays
+// the static properties out in by the cells only those bodies know of, and
+// `fields` is where its fields are declared.
+struct RunTimeClassStorage {
+  mir::ClassId owner;
+  base::Arena<mir::FieldDecl, mir::FieldId>* fields = nullptr;
+};
+
+using StaticStorageOwner = std::variant<
+    InstanceStorage, ClassStorage, UnitStorage, RunTimeClassStorage>;
 
 // The control the assertion control tasks set for one statement a body holds
 // (LRM 20.11), which lives as long as the statement's other static storage:
@@ -170,14 +186,22 @@ auto BindBodyCells(
 
 // The expression a body reaches one of these cells through. Each home is one
 // access from where the body stands: a field off the instance `hops` out from
-// the one this body counts from, the cell its class owns, or the cell the
-// unit's namespace owns. A body reaching its own declaration scope's cell
-// passes no hops; a body naming another scope's class passes the distance to
-// that scope, which is what the reference states.
+// the one this body counts from, the cell its class owns, the cell the unit's
+// namespace owns, or a field of what the run-time class the body runs as holds.
+// A body reaching its own declaration scope's cell passes no hops; a body
+// naming another scope's class passes the distance to that scope, which is what
+// the reference states.
 [[nodiscard]] auto BuildStaticStorageAccess(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
     const StaticStorageHome& home, mir::TypeId cell_type,
     mir::EnclosingHops hops) -> mir::Expr;
+
+// The cell `field`, of type `cell_type`, of the object the run-time class
+// `run_time_class` holds its static properties in, as a place added to `block`.
+[[nodiscard]] auto BuildRunTimeClassStaticAccess(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    mir::ExprId run_time_class, mir::ClassFieldTarget field,
+    mir::TypeId cell_type) -> mir::Expr;
 
 // A borrowed pointer to the cell of type `cell_type` at `home`, reached from
 // where `frame`'s body stands, for what holds the cell past the statement that

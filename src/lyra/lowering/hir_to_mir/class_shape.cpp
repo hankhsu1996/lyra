@@ -82,9 +82,10 @@ auto ClassShape::OpenClass() const -> mir::Class {
       .named_static_properties = named_static_properties,
       .named_callables = {},
       .library_callbacks = library_callbacks,
-      .declaring_instance = std::nullopt,
+      .run_time_class = std::nullopt,
       .declaring_instance_recorder = std::nullopt,
-      .interface_reaches = {},
+      .link = std::nullopt,
+      .initialize = std::nullopt,
       .exports = {},
       .definition = std::nullopt};
   return cls;

@@ -61,11 +61,13 @@ auto LowerHirIntegralConstant(const hir::IntegralConstant& c)
     mir::TypeId type) -> mir::Expr;
 
 // The cell a static class property is reached through (LRM 8.9). It belongs to
-// the type rather than to an object of it, so it is reached without a receiver,
-// and where it sits follows from what replicates the class declaration.
+// the type rather than to an object of it, so it is reached without a receiver:
+// in a run-time class `lowerer` reaches, where the class is a type of
+// instances (LRM 8.25), and otherwise in the cell the class keeps.
+template <typename Lowerer>
 auto LowerStaticPropertyRefExpr(
-    UnitLowerer& unit_lowerer, const WalkFrame& frame,
-    const hir::StaticPropertyRef& r) -> mir::Expr;
+    Lowerer& lowerer, const WalkFrame& frame, const hir::StaticPropertyRef& r)
+    -> mir::Expr;
 
 // The cell a variable of some unit's namespace is reached through (LRM 26.2).
 auto LowerNamespaceValueRefExpr(

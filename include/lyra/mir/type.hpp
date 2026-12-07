@@ -413,10 +413,10 @@ class Type {
   // True for a type the library declares by `decl`, whatever its arguments.
   [[nodiscard]] auto IsDeclaredBy(support::LibraryDecl decl) const -> bool;
 
-  // The declaration of the class of the runtime's a value of this type is an
-  // object of, where it is one rather than a class some unit declares or no
+  // The declaration of the library class a value of this type is an object
+  // of, where it is one rather than a class some unit declares or no
   // object at all.
-  [[nodiscard]] auto RuntimeClassOf() const
+  [[nodiscard]] auto LibraryClassOf() const
       -> std::optional<support::LibraryDecl>;
 
   // Whether a call may make a value of this type the receiver of `entry`, as
@@ -440,7 +440,7 @@ class Type {
   [[nodiscard]] auto RefersWithoutOwning() const -> bool;
 
   // Whether a value of this type names storage kept elsewhere -- the run's own
-  // state, a table it keeps, an object of a class of the runtime's -- as the
+  // state, a table it keeps, an object of a library class -- as the
   // declaration of a type the library declares states, so that it owns none
   // of what it names and ending it ends none of it.
   [[nodiscard]] auto NamesStorageElsewhere() const -> bool;

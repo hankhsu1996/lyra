@@ -18,7 +18,6 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diag_code.hpp"
-#include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/hir/range_bounds.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
@@ -447,12 +446,14 @@ auto LowerNewClassExpr(
   const auto& cls = nc.type->getCanonicalType().as<slang::ast::ClassType>();
   auto class_id = unit_lowerer.ResolveClass(cls, span);
   if (!class_id) return std::unexpected(std::move(class_id.error()));
+  // The construction is entered as the class's declaration states it, so the
+  // declaration is read.
+  unit_lowerer.ReadDeclarationLater(*class_id);
   auto type_id = unit_lowerer.InternExpressionType(nc, span);
   if (!type_id) return std::unexpected(std::move(type_id.error()));
-  auto declaring_instance =
-      unit_lowerer.DeclaringInstanceFrom(cls, frame, span);
-  if (!declaring_instance) {
-    return std::unexpected(std::move(declaring_instance.error()));
+  auto run_time_class = unit_lowerer.RunTimeClassOf(cls, frame, span);
+  if (!run_time_class) {
+    return std::unexpected(std::move(run_time_class.error()));
   }
   return hir::Expr{
       .type = *type_id,
@@ -460,7 +461,7 @@ auto LowerNewClassExpr(
           hir::ClassNewExpr{
               .class_id = *class_id,
               .arguments = std::move(arguments),
-              .declaring_instance = *std::move(declaring_instance)},
+              .run_time_class = *std::move(run_time_class)},
       .span = span,
   };
 }

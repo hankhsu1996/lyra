@@ -9,6 +9,7 @@
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/fixed_name.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
@@ -49,6 +50,50 @@ void AppendRuntimeEffectStmt(
                           .callee = mir::Direct{.target = entry},
                           .arguments = std::move(arguments)},
                   .type = unit_lowerer.Unit().builtins.void_type})});
+}
+
+namespace {
+
+// Makes `body` the protected part of an extent `extent_builder` has opened with
+// its entering statement, which leaving the static initialization ends.
+void CloseStaticInitExtent(
+    const UnitLowerer& unit_lowerer, mir::Block& extent,
+    mir::Builder extent_builder, mir::Block& body) {
+  mir::Block cleanup;
+  AppendRuntimeEffectStmt(
+      unit_lowerer, extent_builder.Into(cleanup),
+      support::BuiltinFn::kLeaveStaticInit, {});
+  extent_builder.AppendFinally(std::move(body), std::move(cleanup));
+  body = std::move(extent);
+}
+
+}  // namespace
+
+void WrapInScopeStaticInitExtent(
+    const UnitLowerer& unit_lowerer, const WalkFrame& init_frame,
+    mir::Block& body) {
+  mir::Block extent;
+  const WalkFrame in_extent = init_frame.WithBlock(&extent);
+  mir::Builder extent_builder = in_extent.Builder();
+  const mir::ExprId receiver = BuildEnclosingScopeReceiver(
+      in_extent, unit_lowerer.Unit(), init_frame.HopsToUnitRoot());
+  AppendRuntimeEffectStmt(
+      unit_lowerer, extent_builder, support::BuiltinFn::kEnterScopeStaticInit,
+      {receiver});
+  CloseStaticInitExtent(unit_lowerer, extent, extent_builder, body);
+}
+
+void WrapInNamespaceStaticInitExtent(
+    const UnitLowerer& unit_lowerer, mir::Block& body) {
+  const mir::CompilationUnit& unit = unit_lowerer.Unit();
+  mir::Block extent;
+  mir::Builder extent_builder(extent, diag::SourceSpan{});
+  const mir::ExprId name = extent_builder.Add(
+      mir::MakeStringLiteral(unit.builtins.machine_c_string, unit.name));
+  AppendRuntimeEffectStmt(
+      unit_lowerer, extent_builder,
+      support::BuiltinFn::kEnterNamespaceStaticInit, {name});
+  CloseStaticInitExtent(unit_lowerer, extent, extent_builder, body);
 }
 
 void AppendScheduleAfterReturnRequirement(
@@ -202,10 +247,11 @@ auto BuildDiagnosticCallExpr(
 }
 
 auto BuildNameBelowInstanceExpr(
-    const mir::CompilationUnit& unit, const WalkFrame& frame,
-    mir::EnclosingHops out, std::string below) -> mir::ExprId {
+    const mir::CompilationUnit& unit, const WalkFrame& frame, std::string below)
+    -> mir::ExprId {
   mir::Builder block = frame.Builder();
-  const mir::ExprId instance = BuildEnclosingScopeReceiver(frame, unit, out);
+  const mir::ExprId instance =
+      BuildEnclosingScopeReceiver(frame, unit, mir::EnclosingHops{});
   const mir::ExprId below_id =
       BuildStringValueExpr(unit, block, std::move(below));
   return block.Add(
@@ -233,8 +279,7 @@ auto BuildHierarchicalNameExpr(
             return BuildStringValueExpr(unit, frame.Builder(), name.text);
           },
           [&](const hir::NameBelowInstance& name) {
-            return BuildNameBelowInstanceExpr(
-                unit, frame, mir::EnclosingHops{name.scopes_out}, name.text);
+            return BuildNameBelowInstanceExpr(unit, frame, name.text);
           }},
       *frame.scope_name);
 }

@@ -36,8 +36,9 @@ constexpr abi::ObjectDefinition kProcessObjectDefinition{
     .end = &EndObjectOf<T>,
     .interfaces = {},
     .methods = nullptr,
-    .declaring_instance = nullptr,
-    .interface_reaches = {}};
+    .run_time_class = nullptr,
+    .link = nullptr,
+    .initialize = nullptr};
 
 }  // namespace
 

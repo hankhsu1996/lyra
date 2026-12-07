@@ -221,7 +221,7 @@ struct BuiltinMirTypes {
   TypeId time;
   TypeId effects;
   TypeId scope_ptr;
-  // The object type an imported runtime-library class handle (LRM 9.7
+  // The object type an imported library class handle (LRM 9.7
   // `process`) references, one of the classes the runtime library defines, as
   // the scope class is.
   TypeId process_object;
@@ -1067,14 +1067,14 @@ using NamespaceReach = std::variant<
 
 // What spells one body a class declares: being the entry of a method, which
 // every unit names by the method it enters; the callback of the runtime library
-// it answers; being the body that records, in an object being created, the
-// instance the class belongs to; the identifier the class answers for it (LRM
-// 8.3); or, where nothing names it, where it stands among the class's
-// callables. Each but the position is what the body is, so every unit reaching
-// the class spells it alike. The position is only where this unit holds it,
-// which another unit has no reason to count alike, so no body of a class
-// another unit defines is spelled by one, as an Itanium symbol is composed from
-// what it names and never from where a compiler kept it.
+// it answers; being the body that records, in an object being created of a
+// covergroup's class, the instance it belongs to (LRM 19.3); the identifier the
+// class answers for it (LRM 8.3); or, where nothing names it, where it stands
+// among the class's callables. Each but the position is what the body is, so
+// every unit reaching the class spells it alike. The position is only where
+// this unit holds it, which another unit has no reason to count alike, so no
+// body of a class another unit defines is spelled by one, as an Itanium symbol
+// is composed from what it names and never from where a compiler kept it.
 struct ReachedAsMethodEntry {
   CallableId method;
 };

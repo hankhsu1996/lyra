@@ -52,14 +52,12 @@ namespace {
 // The object of the caller's own scope, reached through this unit's own layout.
 struct OwnScopeReceiver {};
 
-// A scope of this unit, handed to a callee that dispatches on nothing: a
-// receiver-less callable of a class that scope declares reaches what the class
-// keeps for itself, which is that instance's, and has no object to reach it
-// through (LRM 6.22, 8.10). It is a scope's object, as the receiver above is,
-// and a different fact about the call, which is why it is a separate origin
-// rather than the same one read two ways.
-struct DeclaringScopeArgument {
-  hir::DeclaringInstanceReach reach;
+// The run-time class a callee that dispatches on nothing is handed: a
+// receiver-less callable of a class that is a type of instances reaches what
+// that type keeps for itself, and has no object to reach it through (LRM 6.22,
+// 8.10, 8.25).
+struct RunTimeClassArgument {
+  hir::RunTimeClassReach reach;
 };
 
 // The object the source named a method on (LRM 8.6), `this` where it named
@@ -88,12 +86,12 @@ struct HeldInterface {
 // which is settled after the callee is planned. A callee taking no such
 // parameter has none of these.
 using AmbientHandle = std::variant<
-    OwnScopeReceiver, DeclaringScopeArgument, CalledObject, SealedObject,
+    OwnScopeReceiver, RunTimeClassArgument, CalledObject, SealedObject,
     HeldInterface>;
 
 // Whether the value an origin names is the object the callee dispatches on. A
-// scope, a called object, and a sealed endpoint each name one; the declaring
-// scope handed to a callee with no object is an ordinary first argument.
+// scope, a called object, and a sealed endpoint each name one; the run-time
+// class handed to a callee with no object is an ordinary first argument.
 auto BindsAsReceiver(const AmbientHandle& handle) -> bool {
   return std::visit(
       Overloaded{
@@ -101,15 +99,15 @@ auto BindsAsReceiver(const AmbientHandle& handle) -> bool {
           [](const CalledObject&) { return true; },
           [](const SealedObject&) { return true; },
           [](const HeldInterface&) { return true; },
-          [](const DeclaringScopeArgument&) { return false; }},
+          [](const RunTimeClassArgument&) { return false; }},
       handle);
 }
 
 // The callee is named outright, and `handle`, where the callee takes one, names
 // what its first parameter binds -- the object it dispatches on, or the
-// instance its class belongs to. A subroutine of a namespace unit (LRM 26.3)
-// and a type-associated function of a class one declares (LRM 8.10) take
-// neither.
+// run-time class its class runs as. A subroutine of a namespace unit (LRM
+// 26.3) and a type-associated function of a class of no instance one declares
+// (LRM 8.10) take neither.
 struct NamedCallee {
   mir::Direct callee;
   std::optional<AmbientHandle> handle;
@@ -294,16 +292,16 @@ auto PlanInstanceMethodCall(
 }
 
 // Plans a call to a type-associated method (LRM 8.10), which has no object to
-// dispatch on. One of a class a structural scope declares leads with that
-// scope's instance: it reaches what the class keeps for itself, which is that
-// instance's, and has no object to reach it through (LRM 6.22).
+// dispatch on. One of a class that is a type of instances leads with the
+// run-time class the call names: it reaches what that type keeps for itself,
+// and has no object to reach it through (LRM 6.22, 8.25).
 auto PlanTypeAssociatedMethodCall(
     UnitLowerer& unit_lowerer, const hir::StaticMethodCallRef& ref,
     std::optional<mir::TypeId> result_type) -> SubroutineCallee {
   const MethodCalleeFacts facts = ReadMethodCallee(unit_lowerer, ref.callee);
-  const std::optional<AmbientHandle> handle = ref.declaring_instance.transform(
-      [](const hir::DeclaringInstanceReach& reach) {
-        return AmbientHandle{DeclaringScopeArgument{.reach = reach}};
+  const std::optional<AmbientHandle> handle =
+      ref.run_time_class.transform([](const hir::RunTimeClassReach& reach) {
+        return AmbientHandle{RunTimeClassArgument{.reach = reach}};
       });
   return PlanMethodBoundary(
       facts, result_type,
@@ -534,8 +532,8 @@ auto BuildAmbientHandle(
             return BuildEnclosingScopeReceiver(
                 frame, lowerer.Owner().Unit(), mir::EnclosingHops{.value = 0});
           },
-          [&](const DeclaringScopeArgument& a) -> diag::Result<mir::ExprId> {
-            return BuildImplicitInstanceArgument(lowerer, frame, a.reach);
+          [&](const RunTimeClassArgument& a) -> diag::Result<mir::ExprId> {
+            return BuildReachedRunTimeClass(lowerer, frame, a.reach);
           },
           [&](const CalledObject& o) -> diag::Result<mir::ExprId> {
             return BuildReceiverPointer(lowerer, frame, o.receiver);

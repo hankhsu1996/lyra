@@ -26,11 +26,20 @@ struct ReceiverShareOrigin {
   auto operator<=>(const ReceiverShareOrigin&) const = default;
 };
 
-// The instance of the structural scope that declares a class (LRM 6.22), a
-// role-tagged leading parameter of a body of the class that has no object
-// recording it -- a static method, or the body recording it in a new object.
+// The instance of the structural scope that declares a covergroup (LRM 19.3),
+// a role-tagged leading parameter of a body of its class that has no object
+// recording it -- a type-associated one, or the body recording it in a new
+// object.
 struct DeclaringInstanceOrigin {
   auto operator<=>(const DeclaringInstanceOrigin&) const = default;
+};
+
+// The run-time class of a class of instances (LRM 6.22, 8.25), a role-tagged
+// leading parameter of a body of the class that has no object recording it --
+// a static method, and the bodies the run completes and initializes the
+// run-time class with.
+struct RunTimeClassOrigin {
+  auto operator<=>(const RunTimeClassOrigin&) const = default;
 };
 
 // Where a body of the tool's own text was called, a role-tagged trailing
@@ -105,7 +114,8 @@ struct SynthesizedOrigin {
 // as it reaches any other.
 using BindingOriginId = std::variant<
     ReceiverOrigin, ReceiverShareOrigin, DeclaringInstanceOrigin,
-    CallerLocationOrigin, ConstructionTableOrigin, ProceduralOrigin,
-    IteratorOrigin, PatternOrigin, SubroutineStaticOrigin, SynthesizedOrigin>;
+    RunTimeClassOrigin, CallerLocationOrigin, ConstructionTableOrigin,
+    ProceduralOrigin, IteratorOrigin, PatternOrigin, SubroutineStaticOrigin,
+    SynthesizedOrigin>;
 
 }  // namespace lyra::lowering::hir_to_mir

@@ -32,6 +32,7 @@
 
 namespace lyra::runtime {
 class GcObject;
+struct RunTimeClass;
 class Scope;
 class Selection;
 class SelectionSettler;
@@ -365,16 +366,6 @@ struct InterfaceRow {
   const void* table = nullptr;
 };
 
-// One interface class a class's declaration names -- what a class implements
-// or an interface class extends (LRM 8.26.2) -- that is a type of an instance
-// (LRM 6.22), and the body answering which instance's: handed the instance the
-// declaring class belongs to, it answers the one the name reaches from there.
-// Two names of one interface class reaching two instances are two of these.
-struct InterfaceReach {
-  const ObjectDefinition* of = nullptr;
-  runtime::Scope* (*reach)(runtime::Scope*) = nullptr;
-};
-
 // What `randomize()` asks of an object of a class (LRM 18.6): to
 // declare its random variables (LRM 18.4) and state its constraints (LRM 18.5)
 // to the call's problem, to name the random objects its handles reach, and the
@@ -399,20 +390,19 @@ struct ClassObjectInfo {
 // The definition of one class: what it extends, what a class whose values
 // stand in the design hierarchy or are class objects (LRM 8.3) states of them,
 // how an object of it ends, the interface classes it implements, the body each
-// of its virtual methods runs (LRM 8.20), and, for a class that is a type of an
-// instance (LRM 6.22), which instance an object of it is of and which instance
-// each interface class its declaration names is of. Which body initializes a
-// value is settled where the value is asked for rather than by the class it is
-// of (LRM 8.7), so what a definition carries is what every value of the class
-// shares and nothing about any one of them.
+// of its virtual methods runs (LRM 8.20), and, for a class that is a type of
+// instances (LRM 6.22, 8.25), which of its run-time classes an object of it is
+// of and how one of those is linked and initialized. Which body initializes
+// a value is settled where the value is asked for rather than by the class it
+// is of (LRM 8.7), so what a definition carries is what every value of the
+// class shares and nothing about any one of them.
 //
 // Every entry is a body entered on an object whose class the caller does not
-// know, or on an instance. One driving or randomizing the object, or answering
-// the instance the class belongs to, is handed it as the root every object is
-// and views it as the class whose body it calls; the one ending it is handed
-// its storage, which is what the class's destructor takes; one answering the
-// instance an interface class is of is handed the instance the class belongs
-// to. The unit declaring the class emits the definition as one constant, which
+// know, on an instance, or on a run-time class of the class. One driving or
+// randomizing the object, or answering its run-time class, is handed it as the
+// root every object is and views it as the class whose body it calls; the one
+// ending it is handed its storage, which is what the class's destructor takes.
+// The unit declaring the class emits the definition as one constant, which
 // every unit naming the class reaches by the symbol it is linked under; nothing
 // is declared to the library while the program runs.
 struct ObjectDefinition {
@@ -435,13 +425,22 @@ struct ObjectDefinition {
   // 8.20), laid out by the code that dispatches on one and read by nothing
   // here. Absent for an interface class.
   const void* methods = nullptr;
-  // The instance of the design hierarchy the class belongs to (LRM 6.22), as an
-  // object of it keeps it. Absent where the class belongs to none, and for an
-  // interface class, which keeps nothing.
-  runtime::Scope* (*declaring_instance)(runtime::GcObject*) = nullptr;
-  // Each interface class of an instance the class's own declaration names, in
-  // the order written; what the class it extends names is that class's own.
-  value::ConstantSpan<InterfaceReach> interface_reaches;
+  // The run-time class an object of this class was made of (LRM 6.22, 8.25),
+  // as the object keeps it. Absent where the class is a type of no instance,
+  // its definition being the whole of what it is, and for an interface class,
+  // of which no object is made.
+  runtime::RunTimeClass* (*run_time_class)(runtime::GcObject*) = nullptr;
+  // Links a run-time class of this class once the run has loaded it: resolves
+  // the run-time classes of what it extends, of each interface class its
+  // declaration names and of each class its bodies name, and makes what it
+  // keeps (LRM 8.9) at the value each type starts with. What it extends and
+  // implements is linked first, since a run-time class holds what those hold
+  // of their supertypes. Absent where the class is a type of no instance.
+  void (*link)(runtime::RunTimeClass*) = nullptr;
+  // Gives what a run-time class of this class keeps the value its declaration
+  // assigns (LRM 10.5). Absent where the class is a type of no instance, or
+  // keeps nothing its declaration assigns.
+  void (*initialize)(runtime::RunTimeClass*) = nullptr;
 };
 
 // How the object at one place of a scope's construction is made: one object
@@ -690,13 +689,6 @@ constexpr void ForEachField(const InterfaceRow& record, const Visit& visit) {
 }
 
 template <typename Visit>
-constexpr void ForEachField(const InterfaceReach& record, const Visit& visit) {
-  const auto& [of, reach] = record;
-  visit(of);
-  visit(reach);
-}
-
-template <typename Visit>
 constexpr void ForEachField(const ClassObjectInfo& record, const Visit& visit) {
   const auto& [rand_variables, constrain, rand_objects, pre_randomize, post_randomize] =
       record;
@@ -710,7 +702,7 @@ constexpr void ForEachField(const ClassObjectInfo& record, const Visit& visit) {
 template <typename Visit>
 constexpr void ForEachField(
     const ObjectDefinition& record, const Visit& visit) {
-  const auto& [base, scope, class_object, end, interfaces, methods, declaring_instance, interface_reaches] =
+  const auto& [base, scope, class_object, end, interfaces, methods, run_time_class, link, initialize] =
       record;
   visit(base);
   visit(scope);
@@ -718,8 +710,9 @@ constexpr void ForEachField(
   visit(end);
   visit(interfaces);
   visit(methods);
-  visit(declaring_instance);
-  visit(interface_reaches);
+  visit(run_time_class);
+  visit(link);
+  visit(initialize);
 }
 
 template <typename Visit>

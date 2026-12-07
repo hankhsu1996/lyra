@@ -35,7 +35,7 @@ namespace {
 // definition.
 auto IsObjectOfTheRoot(const mir::TypePool& types, mir::TypeId type) -> bool {
   const mir::Type& t = types.Get(type);
-  return t.Is<mir::ObjectType>() || t.RuntimeClassOf().has_value();
+  return t.Is<mir::ObjectType>() || t.LibraryClassOf().has_value();
 }
 
 // The spelling the library's declaration of `decl` gives it.

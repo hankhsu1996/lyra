@@ -35,9 +35,9 @@ TEST(LibraryDeclTest, EachDeclarationStatesAConsistentType) {
     SCOPED_TRACE(d.name);
     EXPECT_TRUE(names.insert(d.name).second) << "two declarations share a name";
     EXPECT_FALSE(d.cpp_spelling.empty());
-    // An object of a class of the runtime's and a keeper are each kept where
+    // An object of a library class and a keeper are each kept where
     // they were made.
-    if (d.runtime_class.has_value() || d.keeper.has_value()) {
+    if (d.library_class.has_value() || d.keeper.has_value()) {
       EXPECT_TRUE(IsAddressOnly(decl));
     }
     // A spelling written over the arguments needs arguments to write.

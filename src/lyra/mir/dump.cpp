@@ -940,25 +940,18 @@ class MirDumper {
               "Callback: {} <- Callable[{}]",
               support::LibraryCallbackName(callback), body.value));
     }
-    if (s.declaring_instance.has_value()) {
-      Line(
-          std::format(
-              "DeclaringInstance: Callable[{}]", s.declaring_instance->value));
-    }
-    if (s.declaring_instance_recorder.has_value()) {
-      Line(
-          std::format(
-              "DeclaringInstanceRecorder: Callable[{}]",
-              s.declaring_instance_recorder->value));
-    }
+    const auto body = [&](std::string_view role,
+                          const std::optional<CallableId>& callable) {
+      if (callable.has_value()) {
+        Line(std::format("{}: Callable[{}]", role, callable->value));
+      }
+    };
+    body("RunTimeClass", s.run_time_class);
+    body("DeclaringInstanceRecorder", s.declaring_instance_recorder);
+    body("Link", s.link);
+    body("Initialize", s.initialize);
     if (s.scope_declarations.has_value()) {
       DumpScopeDeclarations(*s.scope_declarations);
-    }
-    for (const InterfaceReach& named : s.interface_reaches) {
-      Line(
-          std::format(
-              "InterfaceReach: {} <- Callable[{}]", FormatClassRef(named.of),
-              named.reach.value));
     }
     for (const DispatchedBehavior& dispatched : s.dispatch) {
       Line(

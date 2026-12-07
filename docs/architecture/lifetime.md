@@ -117,34 +117,46 @@ existing for the whole run and initialized once. Lyra takes the lifetime the fro
 which makes a bare declaration in a module's procedure static, and reads back no intent the front
 end discarded.
 
-| The declaration sits in               | Replicated by         | The cell is                             |
-| ------------------------------------- | --------------------- | --------------------------------------- |
-| the design hierarchy                  | the instance          | a variable of that instance's scope     |
-| a class a structural scope declares   | that scope's instance | one per instance of the declaring scope |
-| a class a package or `$unit` declares | nothing               | one cell the class keeps                |
-| a package (LRM 26.2)                  | nothing               | one cell of the package                 |
+| The declaration sits in               | Replicated by                          | The cell is                            |
+| ------------------------------------- | -------------------------------------- | -------------------------------------- |
+| the design hierarchy                  | the instance                           | a variable of that instance's scope    |
+| a class that is a type of instances   | each set of instances it is applied to | one per run-time class, which holds it |
+| a class that is a type of no instance | nothing                                | one cell the class keeps               |
+| a package (LRM 26.2)                  | nothing                                | one cell of the package                |
 
 A class object replicates nothing of the kind. A class method is automatic (LRM 8.6), and a static
 it declares is "roughly equivalent to C static variables declared within a function" (LRM 6.21): one
-cell for every object and every call. What does replicate a class is whatever replicates its
-declaration, since an instance with a type declared inside it has a type of its own (LRM 6.22), so
-the middle row is the first reached one step later. The same rule places all static state of a body,
-a `disable` target among it ([`nonlocal_control_flow.md`](nonlocal_control_flow.md)).
+cell for every object and every call. What does replicate a class is the instances it is a type of:
+an instance with a type declared inside it has a type of its own (LRM 6.22), and a specialization on
+a type of an instance is a type of each instance its parameters' types belong to (LRM 8.25), which
+may be several, none enclosing another. So the second row's cell is the type's, held by its run-time
+class ([`object_model.md`](object_model.md) invariant 14), and never any one instance's. The same
+rule places all static state of a body, a `disable` target among it
+([`nonlocal_control_flow.md`](nonlocal_control_flow.md)).
 
 A static a subroutine declares, the formals and result of a static subroutine (LRM 13.3.1, 13.4.1),
 and a class's static property are entries of whatever keeps the subroutine or the class, named by
 the path of scopes from it, and never variables of the body: another unit naming one has only the
 declarer's published declaration and no body ([`north_star.md`](north_star.md) invariant 5).
 
-Storage a type owns is brought up by whatever brings up the thing that replicates its declaration,
-in the same two eager phases as every other static: every cell installed with its type's default,
-then the written initializers run, all before any `initial` or `always` starts (LRM 10.5, which
-names static class members under that rule). SystemVerilog has no use-triggered initialization, so
-the JVM's lazy `<clinit>` is unavailable, and a unit compiled alone leaves no initializer list for a
-host runtime to walk, so C++'s dynamic initialization is too: what remains is Go's package
-initialization, two phases over every unit before the program starts. A mechanism of its own for a
-class's statics could not be ordered right against the namespace's, since an initializer of either
-may read the other.
+Storage a type owns is brought up in the same two eager phases as every other static: every cell
+installed with its type's default, then the written initializers run, all before any `initial` or
+`always` starts (LRM 10.5, which names static class members under that rule), whether or not
+anything names the type. SystemVerilog has no use-triggered initialization, so the JVM's lazy
+`<clinit>` is unavailable, and a unit compiled alone leaves no initializer list for a host runtime
+to walk, so C++'s dynamic initialization is too: what remains is Go's package initialization, two
+phases over every unit before the program starts. A type of instances is loaded as the scopes naming
+or declaring it resolve, its cells take their defaults as the run links it once every scope has, and
+its initializers run where the design's root places them, after every namespace's and before any
+instance's, and each type's after those of the types it extends and its bodies name
+([`elaboration_lifecycle.md`](elaboration_lifecycle.md)). The standard orders no static initializer
+against another, so that order is Lyra's, and it is the one under which an initializer reading a
+package's variable, one reading a static property its class inherits or another class's, and an
+instance's variable reading a class's static property each see the value its declaration assigns --
+as a JVM initializes a class's superclass before the class (JVMS 5.5) and a class before the code
+reading its static field runs. Where two types name each other, the one the run comes to first goes
+after the other, whose initializers read its properties at their defaults, as a recursive request
+returns at once under JLS 12.4.2.
 
 ## What a call's binding keeps
 
@@ -213,6 +225,7 @@ requires it.
 flowchart LR
   subgraph owned [owning lifetime -- built at time zero, torn down at the end]
     ST[Static instance tree<br/>modules, generate scopes]
+    RT[Run-time classes<br/>their static properties]
   end
   subgraph live [execution state -- lives while its execution does]
     AF[Activation frames]
@@ -222,6 +235,7 @@ flowchart LR
     MO[Managed objects<br/>graphs and cycles]
   end
   ST -- traced edge --> MO
+  RT -- traced edge --> MO
   AF -- traced edge --> MO
   SC -- traced edge --> MO
   MO -- traced edge --> MO
@@ -229,7 +243,8 @@ flowchart LR
 ```
 
 The left two groups are the **roots**: what the collector starts from, and never itself collects.
-Each is storage the compiler describes -- the static tree by each unit's member description, an
+Each is storage the compiler describes -- the static tree by each unit's member description, a
+run-time class by the description of the class whose object holds its static properties, an
 activation frame by a description of its slots for each callable, scheduled work by each closure's
 captures -- and walking those descriptions is the whole of root enumeration. The one-way boundary is
 the point to read off the picture: a managed object may refer back to the static tree, but only
@@ -297,11 +312,12 @@ the heap's.
    observably alive; an execution ended while parked leaves every open scope without running any
    statement, so an ending reached only through statements leaks there._
 
-2. **A static is one cell per thing that replicates its declaration, brought up with its declarer.**
-   Every cell is installed with its type's default before any written initializer runs, and both
-   phases finish before any process starts. _Serves LRM 6.21, 6.22 and 10.5; a cell per object
-   breaks the one cell a method's static is, and a cell left uninstalled where no initializer was
-   written is read before it holds a value._
+2. **A static is one cell per thing that replicates its declaration -- an instance, or a type of
+   instances -- and is brought up whether or not anything names it.** Every cell is installed with
+   its type's default before any written initializer runs, and both phases finish before any process
+   starts. _Serves LRM 6.21, 6.22, 8.25 and 10.5; a cell per object breaks the one cell a method's
+   static is, a cell per instance breaks the one cell of a type several instances share, and a cell
+   left uninstalled where no initializer was written is read before it holds a value._
 
 3. **A lease is taken where a reference is bound for a call, and only there, and is held by whatever
    holds the call, never by the reference.** A container never ends what a lease holds; the last
@@ -330,10 +346,10 @@ the heap's.
 7. **Every managed value that can be live at a safepoint lies in storage this compiler describes.**
    Collection may run at an allocation mid-execution, so this covers every managed value a running
    activation holds, its frame's slots as well as its variables, and not only those across a
-   suspension. Root enumeration walks the descriptions of the static tree, the activation frames and
-   the scheduled closures, and nothing else. _Serves invariant 4, on the premise that the backend
-   delegates the layout of suspended execution (The managed regime, above): what that layout holds
-   no compiler can enumerate._
+   suspension. Root enumeration walks the descriptions of the static tree, the run-time classes the
+   run made, the activation frames and the scheduled closures, and nothing else. _Serves invariant
+   4, on the premise that the backend delegates the layout of suspended execution (The managed
+   regime, above): what that layout holds no compiler can enumerate._
 
 8. **A body running on a managed object roots it.** Every body that takes a managed object as its
    receiver -- an instance method, a constructor -- holds a managed reference to that object in its

@@ -18,7 +18,7 @@
 #include "lyra/hir/scope_class_id.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/support/def_path.hpp"
-#include "lyra/support/imported_runtime_class.hpp"
+#include "lyra/support/imported_library_class.hpp"
 
 namespace lyra::hir {
 
@@ -242,12 +242,12 @@ struct CovergroupHandleType {
   auto operator==(const CovergroupHandleType&) const -> bool = default;
 };
 
-// LRM 8.3 class handle whose referenced class is an imported runtime-library
-// class rather than a unit-declared one. Managed and null-legal like
+// LRM 8.3 class handle whose referenced class is an imported library class
+// rather than a unit-declared one. Managed and null-legal like
 // ClassHandleType, but the class is named by its library identity, not a unit
 // class id.
 struct ImportedClassHandleType {
-  support::ImportedRuntimeClass klass;
+  support::ImportedLibraryClass klass;
 
   auto operator==(const ImportedClassHandleType&) const -> bool = default;
 };

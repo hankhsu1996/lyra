@@ -363,6 +363,11 @@ class ProcessLowerer {
       -> mir::ExprId {
     return EnclosingScopeLowerer().RouteEnd(frame, id);
   }
+  [[nodiscard]] auto ScopeRunTimeClass(
+      const WalkFrame& frame, hir::RunTimeClassSlotId slot) const
+      -> mir::ExprId {
+    return EnclosingScopeLowerer().ScopeRunTimeClass(frame, slot);
+  }
 
   // The time scope the body is declared in (LRM 3.14.2.2), which what it
   // waits for and reports is read in.

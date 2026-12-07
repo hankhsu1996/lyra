@@ -796,19 +796,6 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
             [&](const ScopePublicationRecord::DataObject& data) {
               return cell(*data.symbol, data.holder);
             },
-            [&](const ScopePublicationRecord::ClassStatic& property) {
-              const auto interned = class_cache_.find(property.owner);
-              if (interned == class_cache_.end() ||
-                  !unit_.classes.IsOwn(interned->second)) {
-                throw InternalError(
-                    "PublishSignature: every class a scope declares is "
-                    "interned before the scope's signature is published");
-              }
-              return cell(
-                  *property.symbol, support::Extended(
-                                        unit_.classes.PathOf(interned->second),
-                                        property.name.within.data));
-            },
             [&](const ScopePublicationRecord::CovergroupEvent& event)
                 -> diag::Result<hir::PublishedMember> {
               // Named by a space, which no identifier holds (LRM 5.6.1), so

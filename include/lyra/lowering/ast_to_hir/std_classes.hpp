@@ -9,7 +9,7 @@
 #include <slang/ast/symbols/SubroutineSymbols.h>
 
 #include "lyra/support/builtin_fn.hpp"
-#include "lyra/support/imported_runtime_class.hpp"
+#include "lyra/support/imported_library_class.hpp"
 
 // What a class of the built-in package `std` is to Lyra. The front end declares
 // each with its methods and no body, so something else carries each out: the
@@ -22,8 +22,8 @@
 namespace lyra::lowering::ast_to_hir {
 
 // The runtime library class `cls` is, where it is one.
-auto ImportedRuntimeClassOf(const slang::ast::ClassType& cls)
-    -> std::optional<support::ImportedRuntimeClass>;
+auto ImportedLibraryClassOf(const slang::ast::ClassType& cls)
+    -> std::optional<support::ImportedLibraryClass>;
 
 // The library entry carrying out `method`, a method the front end declares in
 // `std`, where the runtime carries it out rather than Lyra's definitions.

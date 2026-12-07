@@ -372,13 +372,13 @@ success apart). Lock keeps what it locks from every change until Unlock.
 
 **Every statement the tasks select owns a control, as static storage of the statement.** It is
 declared by the scope the statement stands in, as a static variable is, and lives where that
-statement's other static storage lives: one per instance of the declaring scope, one for a class or
-the program where a class method or a package subroutine declares it. A statement a loop or a
-reentrant task runs many times is one control, as LRM clause 39 gives each assertion one handle with
-the tasks' own enable, disable, reset and lock callbacks. One state per type and directive for the
-whole run fails LRM 20.11's naming of an instance, a block or an assertion; a control per scope
-inherited by its statements fails Lock, which would have to say which of an inherited state and an
-override it protects.
+statement's other static storage lives: one per instance of the declaring scope, one per replication
+of the class where a class method declares it ([`lifetime.md`](lifetime.md)), and one for the
+program where a package subroutine does. A statement a loop or a reentrant task runs many times is
+one control, as LRM clause 39 gives each assertion one handle with the tasks' own enable, disable,
+reset and lock callbacks. One state per type and directive for the whole run fails LRM 20.11's
+naming of an instance, a block or an assertion; a control per scope inherited by its statements
+fails Lock, which would have to say which of an inherited state and an override it protects.
 
 **Being that handle, a control also holds what its statement is and what it observed.** It is
 described with where the statement is written, which LRM 39.3.2 lists among an assertion's static

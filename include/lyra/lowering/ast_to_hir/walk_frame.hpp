@@ -13,6 +13,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/pool_id.hpp"
 #include "lyra/base/registry.hpp"
+#include "lyra/hir/class_decl.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/pattern_id.hpp"
 #include "lyra/hir/procedural_body.hpp"
@@ -20,6 +21,7 @@
 #include "lyra/hir/procedural_var.hpp"
 #include "lyra/hir/structural_hops.hpp"
 #include "lyra/hir/structural_scope.hpp"
+#include "lyra/hir/value_ref.hpp"
 #include "lyra/hir/with_clause_id.hpp"
 
 namespace lyra::hir {
@@ -242,6 +244,13 @@ struct WalkFrame {
   // object is the running method's own.
   const slang::ast::VariableSymbol* randomized_object = nullptr;
 
+  // Where a body of a class of instances a namespace holds keeps the run-time
+  // classes it references (LRM 6.22, 8.25), which the run-time class of its
+  // own class resolves as it is linked. Null for every other body, which
+  // stands in a scope of the design hierarchy that loads them instead.
+  base::Arena<hir::RunTimeClassReference, hir::RunTimeClassReferenceId>*
+      run_time_class_references = nullptr;
+
   // The lexical procedural scope whose contents are currently being walked.
   // Owned by the caller that opened it; null on a frame that is not inside a
   // procedural body, which is why a handler reached inside one dereferences it
@@ -328,6 +337,14 @@ struct WalkFrame {
     WalkFrame next = *this;
     next.procedural_scope_owner = owner;
     next.current_procedural_scopes = scopes;
+    return next;
+  }
+
+  [[nodiscard]] auto WithRunTimeClassReferences(
+      base::Arena<hir::RunTimeClassReference, hir::RunTimeClassReferenceId>*
+          references) const -> WalkFrame {
+    WalkFrame next = *this;
+    next.run_time_class_references = references;
     return next;
   }
 

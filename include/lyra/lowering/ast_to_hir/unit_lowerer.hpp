@@ -197,9 +197,9 @@ struct MintedProceduralScope {
 // lowering the scope reads its identities off them.
 //
 // An entry carries the identity minted for it where the walk minted one. What
-// takes its identity later -- a class's static property, once the class is
-// interned; a covergroup's block event, once the covergroup is; a named block,
-// once its body's scopes are -- carries the front end's symbol until then.
+// takes its identity later -- a covergroup's block event, once the covergroup
+// is interned; a named block, once its body's scopes are -- carries the front
+// end's symbol until then.
 struct ScopePublicationRecord {
   // A variable or net of the scope (LRM 6.5), or a static variable one of its
   // bodies writes (LRM 6.21) or a constant whose value differs between the
@@ -210,14 +210,6 @@ struct ScopePublicationRecord {
     const slang::ast::ValueSymbol* symbol = nullptr;
     hir::StructuralDataObjectId id;
     support::DefPath holder;
-  };
-  // What a class the scope declares keeps for itself (LRM 6.22, 8.9): a
-  // static property, or a static variable one of its methods declares (LRM
-  // 6.21), and the name the class reaches it by.
-  struct ClassStatic {
-    const slang::ast::VariableSymbol* symbol = nullptr;
-    const slang::ast::ClassType* owner = nullptr;
-    support::QualifiedName name;
   };
   // The block event of a covergroup the scope declares (LRM 19.3), whose
   // identity the covergroup is minted with.
@@ -253,8 +245,7 @@ struct ScopePublicationRecord {
     hir::StructuralDataObjectId id;
   };
   using Member = std::variant<
-      DataObject, ClassStatic, CovergroupEvent, Instance, InterfacePort,
-      ClockingVariable>;
+      DataObject, CovergroupEvent, Instance, InterfacePort, ClockingVariable>;
 
   // A subroutine the source declared on the scope (LRM 13).
   struct Subroutine {
@@ -639,46 +630,28 @@ struct ScopeDeclarations {
   base::Registry<hir::ClockingBlockDecl, hir::ClockingBlockId> clocking_blocks;
 };
 
-// The specializations of a generic class a namespace declares that a design
-// element holds, by the body of that element: each is specialized on a type an
-// instance of it replicates (LRM 6.22, 8.25), so the element's own walk, which
-// never reaches the namespace, is not where it finds them.
-using PlacedSpecializations = std::unordered_map<
-    const slang::ast::Symbol*, std::vector<const slang::ast::ClassType*>>;
-
 // What every unit's lowering reads and none of them changes: the shared
 // sensitivity analysis (one cache across the design), whether assertions are
 // elided rather than rejected and what a force takes over, what decides the
-// name of every unit, which every party naming one reads, the specializations
-// placed in a unit from a generic declared elsewhere, which only the design as
-// a whole lists, and the
-// class defining each class of `std` a design names and the coverage library's
+// name of every unit, which every party naming one reads, and the class
+// defining each class of `std` a design names and the coverage library's
 // classes where the design asks for coverage, which only the design as a whole
-// can make. The slang compilation itself is deliberately absent:
-// walking top instances is the driver's job, and a unit lowering that could
-// reach it would be able to read another unit.
+// can make. The slang compilation itself is deliberately absent: walking top
+// instances is the driver's job, and a unit lowering that could reach it would
+// be able to read another unit.
 class LoweringFacts {
  public:
   LoweringFacts(
       SensitivityAnalyzer& sensitivity_analyzer, support::LoweringPolicy policy,
       const InstanceNames& names, const ElaboratedInstances& instances,
-      const PlacedSpecializations& placed, const StdDefinitions& std_classes,
+      const StdDefinitions& std_classes,
       const std::optional<CoverageLibrary>& coverage)
       : sensitivity_analyzer_(&sensitivity_analyzer),
         policy_(std::move(policy)),
         names_(&names),
         instances_(&instances),
-        placed_(&placed),
         std_classes_(&std_classes),
         coverage_(&coverage) {
-  }
-
-  // The specializations placed in the unit `home` is the body of.
-  [[nodiscard]] auto PlacedIn(const slang::ast::Symbol& home) const
-      -> std::span<const slang::ast::ClassType* const> {
-    const auto it = placed_->find(&home);
-    if (it == placed_->end()) return {};
-    return it->second;
   }
 
   // The class Lyra defines for `cls`, a class `std` declares, or nothing where
@@ -727,7 +700,6 @@ class LoweringFacts {
   support::LoweringPolicy policy_;
   const InstanceNames* names_;
   const ElaboratedInstances* instances_;
-  const PlacedSpecializations* placed_;
   const StdDefinitions* std_classes_;
   const std::optional<CoverageLibrary>* coverage_;
 };
@@ -1511,42 +1483,43 @@ class UnitLowerer {
   [[nodiscard]] auto DeclaringScopeChain(const slang::ast::Scope& scope) const
       -> std::vector<ScopeFrameId>;
 
-  // Whether a design element other than this unit holds `type`, a class or a
-  // covergroup, so that an object of it belongs to an instance of that
-  // element, which no count of this unit's own scopes reaches.
-  [[nodiscard]] auto HeldByAnotherDesignElement(
-      const slang::ast::Symbol& type) const -> bool;
+  // Whether a design element other than this unit lays `scope` out, a scope of
+  // the design hierarchy, so that a body of this unit reaches it by a route
+  // rather than by counting this unit's own scopes.
+  [[nodiscard]] auto LaidOutByAnotherUnit(const slang::ast::Scope& scope) const
+      -> bool;
 
-  // Whether `cls` belongs to an instance (LRM 6.22), as its declaration states:
-  // where it does, a construction of it and a call of a method of the class
-  // itself are handed that instance, and an object is a value of that
-  // instance's copy of it.
-  auto TakesDeclaringInstance(
-      const slang::ast::ClassType& cls, diag::SourceSpan span)
-      -> diag::Result<bool>;
-
-  // How far out of `frame`'s own structural scope the instance an object of
-  // `type` belongs to sits, for a class or a covergroup one of this unit's
-  // structural scopes replicates.
-  [[nodiscard]] auto DeclaringScopeHopsFrom(
-      const slang::ast::Symbol& type, const WalkFrame& frame,
+  // How far out of `frame`'s own structural scope `scope`, one of this unit's,
+  // sits.
+  [[nodiscard]] auto HopsToInstance(
+      const slang::ast::Scope& scope, const WalkFrame& frame,
       diag::SourceSpan span) const -> diag::Result<hir::StructuralHops>;
 
-  // How a body at `frame` reaches the instance `cls` belongs to, for a
-  // construction, a call of a method of the class itself, a cast toward it, or
-  // a class declared there naming it, or nothing where it belongs to no
-  // instance: as above where this unit holds the class, and by a route to the
-  // replicating scope's object where another design element does (LRM 6.22).
-  [[nodiscard]] auto DeclaringInstanceFrom(
+  // How a body at `frame` reaches the instance `scope` is: by counting this
+  // unit's scopes out where this unit lays it out, and otherwise by a route to
+  // its object, which the standard gives only through an interface port bound
+  // to the instance (LRM 6.18, 25.10) or to a scope enclosing the reader.
+  [[nodiscard]] auto ReachInstance(
+      const slang::ast::Scope& scope, const WalkFrame& frame,
+      diag::SourceSpan span) -> diag::Result<hir::InstanceReach>;
+
+  // How a body at `frame` reaches the instance an object of `covergroup`
+  // belongs to (LRM 6.22, 19.3).
+  [[nodiscard]] auto ReachDeclaringInstance(
+      const slang::ast::CovergroupType& covergroup, const WalkFrame& frame,
+      diag::SourceSpan span) -> diag::Result<hir::InstanceReach>;
+
+  // How a body at `frame` reaches the type the run loads of `cls` for the
+  // instances its parts belong to (LRM 6.22, 8.25), for a construction, a call
+  // of a method of the class itself, a cast toward it, a static property of it,
+  // or a class declared there naming it; nothing where it is a type of no
+  // instance. A body standing in a scope of the design hierarchy names it as a
+  // run-time class that scope loads, and a body of a class of instances a
+  // namespace holds, as one that class's run-time class resolves.
+  [[nodiscard]] auto RunTimeClassOf(
       const slang::ast::ClassType& cls, const WalkFrame& frame,
       diag::SourceSpan span)
-      -> diag::Result<std::optional<hir::DeclaringInstanceReach>>;
-
-  // How a body at `frame` reaches the instance an object of `type` belongs to,
-  // for a class or a covergroup an instance replicates (LRM 6.22).
-  [[nodiscard]] auto ReachDeclaringInstance(
-      const slang::ast::Symbol& type, const WalkFrame& frame,
-      diag::SourceSpan span) -> diag::Result<hir::DeclaringInstanceReach>;
+      -> diag::Result<std::optional<hir::RunTimeClassReach>>;
 
   // What `scope` published, in this unit's own identities: asked once the walk
   // lowering the scope has given every declaration it published its identity.
@@ -1650,11 +1623,12 @@ class UnitLowerer {
   void RequireEveryClassBodyLowered() const;
 
   // Marks the class `cls` as one this unit reads, not only names: the
-  // declaration phase meets classes whose objects the unit makes and whose
-  // methods it calls -- the coverage library's -- and the classes its own
-  // extend and implement, off which what answers an interface class's
-  // behaviors is read (LRM 8.26.5), while other units' signatures are not yet
-  // reachable, so their declarations are read once every body has lowered.
+  // declaration phase meets classes whose objects the unit makes, whose
+  // run-time classes a cast asks about, and whose methods it calls -- the
+  // coverage library's -- and the classes its own extend and implement, off
+  // which what answers an interface class's behaviors is read (LRM 8.26.5),
+  // while other units' signatures are not yet reachable, so their declarations
+  // are read once every body has lowered.
   void ReadDeclarationLater(hir::ClassId cls);
   void ReadPendingDeclarations();
   // Takes what each declared type this unit names declares, which a later
@@ -1881,10 +1855,10 @@ class UnitLowerer {
   [[nodiscard]] auto StartInEnclosing(const slang::ast::Scope& scope)
       -> RouteStart;
 
-  // How this reader reaches the scope whose instance `type` belongs to (LRM
-  // 6.22), where another design element declares it.
-  [[nodiscard]] auto RouteToReplicatingScope(
-      const WalkFrame& frame, const slang::ast::Symbol& type)
+  // How this reader reaches `scope`, an instance another design element lays
+  // out, whose types this reader names (LRM 6.22).
+  [[nodiscard]] auto RouteToInstance(
+      const WalkFrame& frame, const slang::ast::Scope& scope)
       -> diag::Result<std::optional<ScopeRoute>>;
 
   // Whether `target`, a scope enclosing this reader that declares a subroutine
@@ -2154,12 +2128,6 @@ class UnitLowerer {
   void DeclareProceduralBlock(
       const slang::ast::ProceduralBlockSymbol& proc, ScopeDeclarations& decls,
       ScopePublicationRecord& published, ScopeFrameId frame);
-  // A class is a type of each instance of the scope replicating it (LRM 6.22,
-  // 8.25), so what `cls` keeps for itself (LRM 8.9, 6.21) is a cell that scope
-  // publishes: here `var`, which the class names `name`.
-  void DeclareClassStatic(
-      const slang::ast::VariableSymbol& var, const slang::ast::ClassType& cls,
-      const slang::ast::Scope& replicating, support::QualifiedName name);
 
   // The class `scope` is an object of, in this unit's own types: what it
   // declares, which every scope of that class declares alike.
@@ -2181,8 +2149,7 @@ class UnitLowerer {
       const slang::ast::ParameterSymbol& param) const -> bool;
 
   // Hands `visit` every declaration outside a body this unit holds, each before
-  // anything inside it: those its scope declares, then each specialization
-  // placed in it from a generic another unit declares.
+  // anything inside it.
   template <typename Visit>
   auto WalkOwnDeclarations(Visit& visit)
       -> std::invoke_result_t<Visit&, const slang::ast::Symbol&>;
@@ -2338,26 +2305,7 @@ auto UnitLowerer::WalkOwnDeclarations(Visit& visit)
   const auto name_of = [&](const slang::ast::ClassType& cls) {
     return UnitName(cls, Names());
   };
-  if constexpr (std::is_void_v<Result>) {
-    WalkDeclarationScopes(*scope_, owned, name_of);
-    for (const slang::ast::ClassType* spec :
-         facts_.PlacedIn(scope_->asSymbol())) {
-      owned(*spec);
-      WalkDeclarationScopes(*spec, owned, name_of);
-    }
-  } else {
-    if (auto r = WalkDeclarationScopes(*scope_, owned, name_of); !r) {
-      return r;
-    }
-    for (const slang::ast::ClassType* spec :
-         facts_.PlacedIn(scope_->asSymbol())) {
-      if (auto r = owned(*spec); !r) return r;
-      if (auto r = WalkDeclarationScopes(*spec, owned, name_of); !r) {
-        return r;
-      }
-    }
-    return {};
-  }
+  return WalkDeclarationScopes(*scope_, owned, name_of);
 }
 
 // Mints the identity of every procedural scope the bodies of `walked`

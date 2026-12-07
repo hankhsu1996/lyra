@@ -77,12 +77,7 @@ using PublishedStorage = std::variant<
 // `holder` is the scope of the unit the source declares it in, which together
 // with its name tells it from every other the unit declares (LRM 23.6): the
 // publishing scope itself, a subroutine or labelled block inside it for a
-// static variable a hierarchical name reaches through those (LRM 23.9), or a
-// class for a static property (LRM 8.9) of one each object of the scope has as
-// a type of its own (LRM 6.22). The holder need not lie inside the publishing
-// scope: the scope keeping a class's cell is the one replicating the class,
-// and a specialization bound to a type of an inner scope is replicated below
-// where its generic was declared (LRM 8.25).
+// static variable a hierarchical name reaches through those (LRM 23.9).
 struct PublishedMember {
   std::string name;
   support::DefPath holder;

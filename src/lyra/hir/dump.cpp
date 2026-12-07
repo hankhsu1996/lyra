@@ -301,14 +301,39 @@ auto FormatClassPropertyTarget(const ClassPropertyTarget& target)
   return std::format("Class[{}].{}", target.owner.value, target.field.value);
 }
 
+auto FormatInstanceReach(const InstanceReach& reach) -> std::string {
+  return std::visit(
+      Overloaded{
+          [](StructuralHops hops) {
+            return std::format("hops:{}", hops.value);
+          },
+          [](const RoutedObjectRef& routed) {
+            return std::format("RoutedObjectRef[{}]", routed.id.value);
+          }},
+      reach);
+}
+
+auto FormatRunTimeClass(const RunTimeClassReach& reach) -> std::string {
+  return std::visit(
+      Overloaded{
+          [](const ScopeRunTimeClass& r) {
+            return std::format("RunTimeClass[{}] of scope", r.slot.value);
+          },
+          [](const ClassRunTimeClass& r) {
+            return std::format(
+                "RunTimeClassReference[{}] of class", r.reference.value);
+          }},
+      reach);
+}
+
 auto FormatStaticPropertyTarget(const StaticPropertyTarget& target)
     -> std::string {
   return std::visit(
       Overloaded{
-          [](const InstanceStaticPropertyTarget& t) -> std::string {
+          [](const RunTimeClassStaticTarget& t) -> std::string {
             return std::format(
-                "Class[{}].{} of instance hops:{}", t.property.owner.value,
-                t.property.prop.value, t.hops.value);
+                "Class[{}].{} of {}", t.property.owner.value,
+                t.property.prop.value, FormatRunTimeClass(t.run_time_class));
           },
           [](const ClassStaticPropertyTarget& t) -> std::string {
             return std::format("Class[{}].{}", t.owner.value, t.prop.value);
@@ -628,7 +653,7 @@ class HirDumper {
             [](const ImportedClassHandleType& c) -> std::string {
               return std::format(
                   "ImportedClassHandleType(class={})",
-                  support::ImportedRuntimeClassName(c.klass));
+                  support::ImportedLibraryClassName(c.klass));
             },
             [](const WeakHandleType& w) -> std::string {
               return std::format(
@@ -1266,7 +1291,7 @@ class HirDumper {
             [](const StaticMethodCallRef& s) -> std::string {
               return std::format(
                   "StaticMethod target={} {}", FormatClassMethod(s.callee),
-                  FormatDeclaringInstance(s.declaring_instance));
+                  FormatRunTimeClassOf(s.run_time_class));
             },
             [](const SystemSubroutineRef& s) -> std::string {
               const auto& desc = support::LookupSystemSubroutine(s.id);
@@ -1744,7 +1769,7 @@ class HirDumper {
               }
               return std::format(
                   "ClassNewExpr class={} args=[{}] {}", FormatClass(n.class_id),
-                  args, FormatDeclaringInstance(n.declaring_instance));
+                  args, FormatRunTimeClassOf(n.run_time_class));
             },
             [](const AssociativeAssignmentPatternExpr& a) -> std::string {
               std::string entries;
@@ -1781,7 +1806,7 @@ class HirDumper {
                   c.destination.value, c.source.value,
                   FormatAssignmentValidity(c.validity),
                   FormatInvalidAssignmentHandling(c.on_invalid),
-                  FormatDeclaringInstance(c.destination_instance));
+                  FormatRunTimeClassOf(c.destination_run_time_class));
             },
             [](const CovergroupNewExpr& n) -> std::string {
               std::string args;
@@ -2298,10 +2323,13 @@ class HirDumper {
         declared.is_interface_class ? "interface class" : "class";
     Line(std::format("[{}] {} \"{}\"", id.value, kind, name));
     Indent();
+    if (declared.of_instances) {
+      Line("Of instances");
+    }
     if (declared.instance_scope.has_value()) {
       Line(
           std::format(
-              "Belongs to: the instance of {}",
+              "Declared in: the instance of {}",
               support::DisplayOf(*declared.instance_scope)));
     }
     if (declared.base.has_value()) {
@@ -2346,34 +2374,45 @@ class HirDumper {
         if (i != 0) args += ", ";
         args += std::format("Expr[{}]", c.base_call.arguments[i].value);
       }
-      Line(
-          std::format(
-              "BaseCall: {} ({})",
-              FormatDeclaringInstance(c.base_call.declaring_instance), args));
+      Line(std::format("BaseCall: ({})", args));
     }
-    for (const InterfaceReach& named : c.interface_reaches) {
+    const RunTimeClassLinkage& linkage = c.run_time_class_linkage;
+    if (linkage.base.has_value()) {
       Line(
           std::format(
-              "InterfaceReach: {} {}", FormatClass(named.of),
-              FormatDeclaringInstance(named.reach)));
+              "Base run-time class: {}", FormatRunTimeClass(*linkage.base)));
+    }
+    for (const RunTimeClassReach& iface : linkage.local_interfaces) {
+      Line(
+          std::format(
+              "Interface run-time class: {}", FormatRunTimeClass(iface)));
+    }
+    for (const RunTimeClassReferenceId id : linkage.references.Ids()) {
+      const RunTimeClassReference& referenced = linkage.references.Get(id);
+      std::string positions;
+      for (const InstancePosition position : referenced.positions) {
+        positions +=
+            std::format("{}{}", positions.empty() ? "" : ", ", position.value);
+      }
+      Line(
+          std::format(
+              "RunTimeClassReference[{}]: {} on instances ({})", id.value,
+              FormatClass(referenced.cls), positions));
     }
     Dedent();
     own_scope_ = outer;
   }
 
-  static auto FormatDeclaringInstance(
-      const std::optional<DeclaringInstanceReach>& reach) -> std::string {
+  static auto FormatDeclaringInstance(const std::optional<InstanceReach>& reach)
+      -> std::string {
     if (!reach.has_value()) return "declaring_instance=none";
-    return std::visit(
-        Overloaded{
-            [](StructuralHops hops) {
-              return std::format("declaring_instance=hops:{}", hops.value);
-            },
-            [](const RoutedObjectRef& routed) {
-              return std::format(
-                  "declaring_instance=RoutedObjectRef[{}]", routed.id.value);
-            }},
-        *reach);
+    return std::format("declaring_instance={}", FormatInstanceReach(*reach));
+  }
+
+  static auto FormatRunTimeClassOf(
+      const std::optional<RunTimeClassReach>& reach) -> std::string {
+    if (!reach.has_value()) return "run_time_class=none";
+    return std::format("run_time_class={}", FormatRunTimeClass(*reach));
   }
 
   // Where a covergroup member is reached: through an instance, or through the
@@ -2420,11 +2459,6 @@ class HirDumper {
           Overloaded{
               [](const StructuralDataObjectId& id) {
                 return std::format("StructuralDataObject[{}]", id.value);
-              },
-              [](const ClassStaticPropertyTarget& property) {
-                return std::format(
-                    "StaticProperty[{}] of Class[{}]", property.prop.value,
-                    property.owner.value);
               },
               [](const CovergroupBlockEvent& event) {
                 return std::format(
@@ -2783,6 +2817,18 @@ class HirDumper {
     DumpTable("RoutedViewValueRef", s.routes.view_values);
     DumpTable("RoutedObjectRef", s.routes.objects);
     DumpTable("RoutedDisableTargetRef", s.routes.disable_targets);
+    for (const RunTimeClassSlotId id : s.routes.run_time_classes.Ids()) {
+      const ScopeRunTimeClassSlot& slot = s.routes.run_time_classes.Get(id);
+      std::string instances;
+      for (const InstanceReach& reach : slot.instances) {
+        instances += std::format(
+            "{}{}", instances.empty() ? "" : ", ", FormatInstanceReach(reach));
+      }
+      Line(
+          std::format(
+              "RunTimeClass[{}]: {} on instances ({})", id.value,
+              FormatClass(slot.cls), instances));
+    }
     for (const PortConnectionId id : s.port_connections.Ids()) {
       const auto& pc = s.port_connections.Get(id);
       const std::string body = std::visit(

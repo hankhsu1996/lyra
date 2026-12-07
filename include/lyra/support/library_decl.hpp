@@ -182,7 +182,6 @@ enum class LibraryDecl : std::uint8_t {
   kReactionDefinition,
   kClassObjectInfo,
   kInterfaceRow,
-  kInterfaceReach,
   kConstructionTable,
   kInstantiation,
   kGeneratePlaces,
@@ -205,6 +204,11 @@ enum class LibraryDecl : std::uint8_t {
   // is told of its element type by, as Rust's `TypeId` names a type at run
   // time.
   kValueType,
+  // A class of the design applied to the instances its parts belong to, as
+  // the run made it (LRM 6.22, 8.25): what an object of a class that is a type
+  // of instances is of, and what keeps that type's static properties, as a
+  // JVM's run-time class is a class file applied to its loader.
+  kRunTimeClass,
 
   // The facilities the runtime holds for the whole run, each reached as a
   // live reference: the effects a body runs under, the open files, and the
@@ -261,8 +265,8 @@ enum class LibraryDecl : std::uint8_t {
   kDesignation,
   kObjectWrite,
 
-  // The classes of the runtime's whose objects generated code reaches but
-  // never lays out: the scope an instance of the design hierarchy is (LRM
+  // The library classes, whose objects generated code reaches but never
+  // lays out: the scope an instance of the design hierarchy is (LRM
   // 23.3), the root every object the program makes starts with, the part an
   // object of a class starts with beyond it, its own generator (LRM 8.3,
   // 18.14.1), a process (LRM 9.7), the object an event names (LRM 6.17), and
@@ -319,6 +323,14 @@ constexpr auto LibraryBoundOf(const QueueBound& bound) -> std::int64_t {
       bound);
 }
 
+// How long an object lives: for the whole run, as an instance of the design
+// hierarchy does, owned by the tree built at time zero (LRM 23.3), or while a
+// handle refers to it, as an object the program makes does (LRM 8.29). A
+// borrow of the first is what Rust writes `&'static T`, a borrow that is valid
+// at every use; a borrow of the second is valid only while something keeps the
+// object.
+enum class ObjectLifetime : std::uint8_t { kTheRun, kWhileReferenced };
+
 // How a holder holds a value of one, and the storage a holder gives it where
 // it gives it storage of its own. A value of the design is an object of the
 // value domain it is realized in, which the library builds there, copies and
@@ -347,7 +359,12 @@ struct OwnObject {
   std::optional<ObjectLayout> by_value;
   bool trivially_copyable = false;
 };
-struct StorageElsewhere {};
+// Storage elsewhere lives as `lifetime` says where the library itself keeps it
+// -- for the whole run, for storage made once for the run -- and otherwise as
+// long as whatever lent it.
+struct StorageElsewhere {
+  std::optional<ObjectLifetime> lifetime = std::nullopt;
+};
 using LibraryHolding =
     std::variant<DomainObject, LaidOutByType, OwnObject, StorageElsewhere>;
 
@@ -383,21 +400,13 @@ struct KeeperEntries {
   BuiltinFn commit;
 };
 
-// How long an object lives: for the whole run, as an instance of the design
-// hierarchy does, owned by the tree built at time zero (LRM 23.3), or while a
-// handle refers to it, as an object the program makes does (LRM 8.29). A
-// borrow of the first is what Rust writes `&'static T`, a borrow that is valid
-// at every use; a borrow of the second is valid only while something keeps the
-// object.
-enum class ObjectLifetime : std::uint8_t { kTheRun, kWhileReferenced };
-
-// A class of the runtime's whose objects generated code reaches but never lays
+// A library class, whose objects generated code reaches but never lays
 // out, which a class of the source may extend, placing its own storage after
 // it: each is an object of the root every object the library holds is, which
 // starts with its class's definition and is ended through it. Which one it is
 // is the whole of its identity, so its declaration names it; what the
 // declaration states besides is how long an object of it lives.
-struct RuntimeClass {
+struct LibraryClass {
   ObjectLifetime lifetime;
 };
 
@@ -512,7 +521,7 @@ struct LibraryDeclData {
   // The C spelling a DPI-C prototype names it by, where one does (LRM 35.5.6,
   // Annex H).
   std::optional<std::string_view> c_spelling;
-  std::optional<RuntimeClass> runtime_class;
+  std::optional<LibraryClass> library_class;
   std::optional<KeeperEntries> keeper;
   // Whether one was told the type of the value it holds where it was built,
   // so an entry over it laid out by that type is told nothing of it again.
@@ -808,7 +817,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .cpp_spelling = cpp,
         .cpp_spelling_takes_args = false,
         .c_spelling = std::nullopt,
-        .runtime_class = std::nullopt,
+        .library_class = std::nullopt,
         .keeper = std::nullopt,
         .value_type_told_where_built = false};
   };
@@ -837,7 +846,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .cpp_spelling = cpp,
         .cpp_spelling_takes_args = false,
         .c_spelling = std::nullopt,
-        .runtime_class = std::nullopt,
+        .library_class = std::nullopt,
         .keeper = std::nullopt,
         .value_type_told_where_built = false};
   };
@@ -878,7 +887,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .cpp_spelling = cpp,
         .cpp_spelling_takes_args = false,
         .c_spelling = std::nullopt,
-        .runtime_class = std::nullopt,
+        .library_class = std::nullopt,
         .keeper = std::nullopt,
         .value_type_told_where_built = false};
   };
@@ -894,13 +903,13 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     return declaration;
   };
 
-  // An object of a class of the runtime's, which is an object of the root and
+  // An object of a library class, which is an object of the root and
   // ended through its class's definition, so it is reached where it lies.
   static constexpr auto kObjectOfClass =
-      [](std::string_view name, RuntimeClass klass,
+      [](std::string_view name, LibraryClass klass,
          std::string_view cpp) -> LibraryDeclData {
     LibraryDeclData declaration = kKeptStorage(name, cpp);
-    declaration.runtime_class = klass;
+    declaration.library_class = klass;
     return declaration;
   };
 
@@ -981,7 +990,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .cpp_spelling = cpp,
         .cpp_spelling_takes_args = false,
         .c_spelling = std::nullopt,
-        .runtime_class = std::nullopt,
+        .library_class = std::nullopt,
         .keeper = std::nullopt,
         .value_type_told_where_built = false};
   };
@@ -1010,7 +1019,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .cpp_spelling = cpp,
         .cpp_spelling_takes_args = !params.empty(),
         .c_spelling = std::nullopt,
-        .runtime_class = std::nullopt,
+        .library_class = std::nullopt,
         .keeper = std::nullopt,
         .value_type_told_where_built = false};
   };
@@ -1155,7 +1164,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           .cpp_spelling = "lyra::value::AnyValue",
           .cpp_spelling_takes_args = false,
           .c_spelling = std::nullopt,
-          .runtime_class = std::nullopt,
+          .library_class = std::nullopt,
           .keeper = std::nullopt,
           .value_type_told_where_built = false};
       return &kWildcardIndex;
@@ -1524,12 +1533,6 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           Refers::kToNothingEndingFirst);
       return &kInterfaceRow;
     }
-    case LibraryDecl::kInterfaceReach: {
-      static constexpr LibraryDeclData kInterfaceReach = kNamedByAddress(
-          "interface reach", "lyra::abi::InterfaceReach",
-          Refers::kToNothingEndingFirst);
-      return &kInterfaceReach;
-    }
     case LibraryDecl::kConstructionTable: {
       static constexpr LibraryDeclData kConstructionTable = kNamedByAddress(
           "construction table", "lyra::abi::ConstructionTable",
@@ -1599,6 +1602,19 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           "value type", "lyra::value::ValueType",
           Refers::kToNothingEndingFirst);
       return &kValueType;
+    }
+    // Made once for the run and kept by it, so an object or a scope naming
+    // one holds the word pointing at it.
+    case LibraryDecl::kRunTimeClass: {
+      static constexpr LibraryDeclData kRunTimeClass = [] {
+        LibraryDeclData declaration = kNamedByAddress(
+            "run-time class", "lyra::runtime::RunTimeClass",
+            Refers::kToNothingEndingFirst, BorrowedMember{});
+        declaration.holding =
+            StorageElsewhere{.lifetime = ObjectLifetime::kTheRun};
+        return declaration;
+      }();
+      return &kRunTimeClass;
     }
     // One word, the address of the constant a unit states for the location,
     // which a copy holds whole and a member holds as that word.
@@ -1828,40 +1844,40 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
 
     case LibraryDecl::kScope: {
       static constexpr LibraryDeclData kScope = kObjectOfClass(
-          "scope", RuntimeClass{.lifetime = ObjectLifetime::kTheRun},
+          "scope", LibraryClass{.lifetime = ObjectLifetime::kTheRun},
           "lyra::runtime::Scope");
       return &kScope;
     }
     case LibraryDecl::kObjectRoot: {
       static constexpr LibraryDeclData kObjectRoot = kObjectOfClass(
-          "object", RuntimeClass{.lifetime = ObjectLifetime::kWhileReferenced},
+          "object", LibraryClass{.lifetime = ObjectLifetime::kWhileReferenced},
           "lyra::runtime::GcObject");
       return &kObjectRoot;
     }
     case LibraryDecl::kClassObject: {
       static constexpr LibraryDeclData kClassObject = kObjectOfClass(
           "class object",
-          RuntimeClass{.lifetime = ObjectLifetime::kWhileReferenced},
+          LibraryClass{.lifetime = ObjectLifetime::kWhileReferenced},
           "lyra::runtime::ClassObject");
       return &kClassObject;
     }
     case LibraryDecl::kProcess: {
       static constexpr LibraryDeclData kProcess = kObjectOfClass(
-          "process", RuntimeClass{.lifetime = ObjectLifetime::kWhileReferenced},
+          "process", LibraryClass{.lifetime = ObjectLifetime::kWhileReferenced},
           "lyra::runtime::RuntimeProcess");
       return &kProcess;
     }
     case LibraryDecl::kSynchronizationObject: {
       static constexpr LibraryDeclData kSynchronizationObject = kObjectOfClass(
           "synchronization object",
-          RuntimeClass{.lifetime = ObjectLifetime::kWhileReferenced},
+          LibraryClass{.lifetime = ObjectLifetime::kWhileReferenced},
           "lyra::runtime::SynchronizationObject");
       return &kSynchronizationObject;
     }
     case LibraryDecl::kConstraintProblem: {
       static constexpr LibraryDeclData kConstraintProblem = kObjectOfClass(
           "constraint problem",
-          RuntimeClass{.lifetime = ObjectLifetime::kWhileReferenced},
+          LibraryClass{.lifetime = ObjectLifetime::kWhileReferenced},
           "lyra::runtime::ConstraintProblem");
       return &kConstraintProblem;
     }

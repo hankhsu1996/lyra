@@ -31,7 +31,6 @@
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/integral_constant.hpp"
 #include "lyra/mir/type.hpp"
-#include "lyra/mir/type_builders.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/value/integral_words.hpp"
 
@@ -186,13 +185,13 @@ auto CallLocalOf(const WalkFrame& frame, const SubroutineStaticOrigin& origin)
       frame.bindings->EnsureCarrier(origin), frame.Builder());
 }
 
-// What the class keeps that a static property reference reaches, however far
-// out the instance replicating the class stands.
+// The static property a reference reaches, whichever run-time class it
+// reaches it in.
 auto StaticPropertyOf(const hir::StaticPropertyRef& reference)
     -> hir::ClassStaticPropertyTarget {
   return std::visit(
       Overloaded{
-          [](const hir::InstanceStaticPropertyTarget& t) { return t.property; },
+          [](const hir::RunTimeClassStaticTarget& t) { return t.property; },
           [](const hir::ClassStaticPropertyTarget& t) { return t; }},
       reference.target);
 }
@@ -298,36 +297,41 @@ auto LowerHirIntegralConstant(const hir::IntegralConstant& c)
 }
 
 // A static property (LRM 8.9) belongs to the type rather than to an object of
-// it, so it is reached without a receiver. Where its cell sits follows from
-// what replicates the class declaration, which the shape settled; the reference
-// states how far out of this body the instance replicating it sits, where one
-// does. The reference names the cell rather than the value it holds, so the
-// dispatcher reads through it the way it does any other cell.
+// it, so it is reached without a receiver: in the run-time class the reference
+// names, where the class is a type of instances (LRM 8.25), and otherwise in
+// the one cell the class keeps. The reference names the cell rather than the
+// value it holds, so the dispatcher reads through it the way it does any other
+// cell.
+template <typename Lowerer>
 auto LowerStaticPropertyRefExpr(
-    UnitLowerer& unit_lowerer, const WalkFrame& frame,
-    const hir::StaticPropertyRef& r) -> mir::Expr {
-  const auto cell = [&](const hir::ClassStaticPropertyTarget& property,
-                        mir::EnclosingHops hops) {
-    const hir::TypeId value_type = unit_lowerer.Hir()
-                                       .classes.Declaration(property.owner)
-                                       .static_properties.Get(property.prop)
-                                       .type;
-    const mir::TypeId cell_type = mir::ObservableCellOf(
-        unit_lowerer.Unit().types, unit_lowerer.TranslateType(value_type));
-    return BuildStaticStorageAccess(
-        unit_lowerer.Unit(), frame,
-        unit_lowerer.TranslateStaticPropertyTarget(property), cell_type, hops);
-  };
+    Lowerer& lowerer, const WalkFrame& frame, const hir::StaticPropertyRef& r)
+    -> mir::Expr {
+  UnitLowerer& unit_lowerer = lowerer.Owner();
+  const hir::ClassStaticPropertyTarget property = StaticPropertyOf(r);
+  const mir::TypeId cell_type = unit_lowerer.StaticCellTypeOf(property);
   return std::visit(
       Overloaded{
-          [&](const hir::InstanceStaticPropertyTarget& t) -> mir::Expr {
-            return cell(t.property, mir::EnclosingHops{t.hops.value});
+          [&](const hir::RunTimeClassStaticTarget& t) -> mir::Expr {
+            return BuildRunTimeClassStaticAccess(
+                unit_lowerer.Unit(), frame.Builder(),
+                BuildReachedRunTimeClass(lowerer, frame, t.run_time_class),
+                unit_lowerer.StaticsFieldOf(property), cell_type);
           },
           [&](const hir::ClassStaticPropertyTarget& t) -> mir::Expr {
-            return cell(t, mir::EnclosingHops{});
+            return BuildStaticStorageAccess(
+                unit_lowerer.Unit(), frame,
+                unit_lowerer.TranslateStaticPropertyTarget(t), cell_type,
+                mir::EnclosingHops{});
           }},
       r.target);
 }
+
+template auto LowerStaticPropertyRefExpr(
+    ProcessLowerer&, const WalkFrame&, const hir::StaticPropertyRef&)
+    -> mir::Expr;
+template auto LowerStaticPropertyRefExpr(
+    const StructuralScopeLowerer&, const WalkFrame&,
+    const hir::StaticPropertyRef&) -> mir::Expr;
 
 auto LowerHirPrimaryExprProc(
     ProcessLowerer& process, WalkFrame frame, const hir::Primary& p,
@@ -380,7 +384,7 @@ auto LowerHirPrimaryExprProc(
                     SubroutineStaticOrigin{.variable = StaticPropertyOf(r)})) {
               return *std::move(made);
             }
-            return LowerStaticPropertyRefExpr(process.Owner(), frame, r);
+            return LowerStaticPropertyRefExpr(process, frame, r);
           },
           [&](const hir::RoutedValueRef& c) -> mir::Expr {
             if (auto made = CallLocalOf(process, frame, c)) {
@@ -466,7 +470,7 @@ auto LowerHirPrimaryExprStructural(
                 "appear in structural expressions");
           },
           [&](const hir::StaticPropertyRef& r) -> mir::Expr {
-            return LowerStaticPropertyRefExpr(lowerer.Owner(), frame, r);
+            return LowerStaticPropertyRefExpr(lowerer, frame, r);
           },
           [&](const hir::RoutedValueRef& c) -> mir::Expr {
             return LowerRoutedValueRefExpr(lowerer, frame, c);

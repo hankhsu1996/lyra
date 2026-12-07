@@ -1,6 +1,6 @@
 #pragma once
 
-#include <span>
+#include <optional>
 
 #include "lyra/base/translation.hpp"
 #include "lyra/diag/diagnostic.hpp"
@@ -11,7 +11,6 @@
 #include "lyra/lowering/hir_to_mir/static_cell_binding.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
-#include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/class_id.hpp"
 #include "lyra/mir/type_id.hpp"
 
@@ -30,11 +29,12 @@ class StructuralScopeLowerer;
 // before type translation.
 //
 // A class declared in a structural scope is a type of that scope's instance
-// (LRM 6.22), so the object records which instance it belongs to and its bodies
-// name that scope's declarations the way a process of the scope does: the
-// lowering runs against `declaring_scope`, and the object's creation records
-// the instance. A class a namespace unit declares has no such scope, because
-// nothing replicates it.
+// (LRM 6.22), so the object records the run-time class it was made of, whose
+// first instance is that scope's, and its bodies name that scope's
+// declarations the way a process of the scope does: the lowering runs against
+// `declaring_scope`. A class a namespace unit declares has no such scope,
+// because nothing replicates it; where it is a specialization on a type of an
+// instance (LRM 8.25) its objects still record a run-time class.
 //
 // The lowering runs in two stages. `DeclareShape` publishes the class's
 // structural facts -- fields, method signatures, canonical dispatch role --
@@ -65,24 +65,21 @@ class ClassDeclLowerer {
   // method's dispatch role -- without waiting for any sibling class's body to
   // lower.
   // `declaring_shape` is the not-yet-published shape of the scope that declares
-  // the class, which takes everything the class keeps for itself once that
-  // scope replicates it. Null where no scope declares the class, which is a
-  // namespace unit's, since nothing replicates it and it keeps its own cells.
-  // `placed_statics` are the cells that scope's published class gives the
-  // static properties, alike in every body realizing it.
-  auto DeclareShape(
-      ClassShape* declaring_shape,
-      std::span<const PlacedProperty> placed_statics) -> diag::Result<void>;
+  // the class, which takes what the class's bodies keep for themselves once
+  // that scope replicates it. Null where no scope declares the class, which is
+  // a namespace unit's, since nothing replicates it and it keeps its own cells.
+  auto DeclareShape(ClassShape* declaring_shape) -> diag::Result<void>;
 
   // Composes the class from the already-published shape plus every body,
   // and commits it to the compilation unit. Any cross-class query the
   // bodies make resolves against the unit's declarations, never against
   // another class's still-in-progress state.
   // `owner_bring_up` is where whatever replicates this class's declaration
-  // brings its own storage up, which is where the class's type-associated cells
-  // come up too: a structural scope's instance, once per instance, or the
-  // namespace unit's two design-wide bodies -- either way each cell in place
-  // before any initializer of the design runs (LRM 8.9, 10.5).
+  // brings its own storage up, which is where what the class's bodies keep for
+  // the whole class comes up too, unless a run-time class keeps it: a
+  // structural scope's instance, once per instance, or the namespace unit's two
+  // design-wide bodies -- either way each cell in place before any initializer
+  // of the design runs (LRM 8.9, 10.5).
   auto PopulateBodies(WalkFrame declaring_frame, StorageBringUp owner_bring_up)
       -> diag::Result<void>;
 
@@ -91,10 +88,13 @@ class ClassDeclLowerer {
   [[nodiscard]] auto Declared() const -> const hir::ClassDeclaration&;
 
   // The frame a body of this class lowers under: the class as the write target,
-  // standing where the scope that declares it stands, and the member of the
-  // object holding the instance its outward references count from. A body the
-  // instance is handed to instead reaches it through that parameter, which
-  // binding its implicit parameters settles.
+  // standing where the scope that declares it stands, and, for a class of
+  // instances, the member of the object recording the run-time class it was
+  // made of and the class's depth in that one's lineage. At that depth the body
+  // finds the run-time class it runs as, and through it the instance its
+  // outward references count from. A body the run-time class is handed to
+  // instead holds that parameter, which binding its implicit parameters
+  // settles.
   [[nodiscard]] auto BodyFrame(
       const WalkFrame& declaring_frame, mir::Class& mir_class,
       ScopeChainNode& link) const -> WalkFrame;
@@ -105,25 +105,23 @@ class ClassDeclLowerer {
       const WalkFrame& declaring_frame, mir::Class& mir_class,
       const RandomizationHooks& hooks, CompiledClassCode& compiled) const;
 
-  // Compiles into `compiled` what answers which instances an object of the
-  // class is of (LRM 6.22, 8.26.2), each for the callable the class took for
-  // it: the instance each interface class the declaration names reaches, from
-  // the instance the class belongs to as the class's code reaches it, and the
-  // body recording in a new object the instance it belongs to.
-  void DefineInstanceBodies(
+  // Compiles into `compiled` what the run does to each run-time class of a
+  // class of instances (LRM 6.22, 8.25), each for the callable the class took
+  // for it. Linking one resolves each run-time class its own bodies name and
+  // what it extends and each interface class it names, and makes the object
+  // holding its static properties, each cell as its type starts (LRM 8.26.2,
+  // 8.9); initializing it gives each the value its declaration writes, before
+  // any procedure of the design starts (LRM 10.5).
+  [[nodiscard]] auto DefineRunTimeClassBodies(
       const WalkFrame& declaring_frame, mir::Class& mir_class,
-      CompiledClassCode& compiled) const;
+      CompiledClassCode& compiled) const -> diag::Result<void>;
 
-  // The body handed a new object and the instance its class belongs to, run
-  // before anything else on the object: it records the instance in the object
-  // and hands the class this one extends, where that class belongs to one, the
-  // instance it belongs to, reached from this class's as where the two are
-  // written decides (LRM 6.22, 23.9). Every body run on the object, a base's
-  // constructor's arguments and a default among them, may then read it (LRM
-  // 8.7, 8.17).
-  [[nodiscard]] auto DeclaringInstanceRecorderBody(
-      const WalkFrame& declaring_frame, mir::Class& mir_class) const
-      -> mir::CallableCode;
+  // Whether each run-time class keeps what the class's bodies keep for
+  // themselves, as it keeps the static properties: a class of instances no
+  // instance declares, since a namespace replicates nothing (LRM 8.25).
+  [[nodiscard]] auto RunTimeClassKeepsBodyCells() const -> bool {
+    return statics_class_.has_value() && declaring_scope_ == nullptr;
+  }
 
   UnitLowerer* owner_;
   hir::ClassId hir_class_id_;
@@ -138,6 +136,10 @@ class ClassDeclLowerer {
   base::Translation<hir::MethodId, StaticCellBindings> method_statics_;
   StaticCellBindings ctor_static_bindings_;
   DeclaredScopes scopes_;
+  // The class each run-time class makes the object holding its static
+  // properties as, none for a class of no instance and for an interface class,
+  // which has no static property (LRM 8.26).
+  std::optional<mir::ClassId> statics_class_;
 };
 
 }  // namespace lyra::lowering::hir_to_mir

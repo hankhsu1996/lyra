@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cstdint>
 #include <string>
 #include <variant>
 
@@ -17,15 +16,8 @@ namespace lyra::hir {
 // only a run knows, and the text is what follows it -- nothing, for the
 // instance's own scope. Elsewhere -- a package, `$unit`, a class declared in
 // either -- no instance holds the scope and the text is the whole name.
-//
-// A body reaches the instance it is replicated with, which for a class is
-// the scope declaring it or, for a specialization on a type a scope inside
-// that one declares (LRM 8.25), the inner scope; `scopes_out` is how many
-// scopes of the design hierarchy the instance the name begins with stands out
-// from that one.
 struct NameBelowInstance {
   std::string text;
-  std::uint32_t scopes_out = 0;
 
   auto operator==(const NameBelowInstance&) const -> bool = default;
 };

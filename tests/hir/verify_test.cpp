@@ -487,6 +487,7 @@ auto DeclarationOf(std::string name, std::optional<ClassId> extends)
       .static_properties = {},
       .constructor = std::nullopt,
       .methods = {},
+      .of_instances = false,
       .instance_scope = std::nullopt,
       .conforming = {}};
 }
@@ -558,7 +559,7 @@ TEST(HirVerifyTest, EveryReadOfAClassNeedsItsDeclaration) {
              StaticMethodCallRef{
                  .callee =
                      ClassMethodTarget{.owner = cls, .method = MethodId{0}},
-                 .declaring_instance = std::nullopt});
+                 .run_time_class = std::nullopt});
        }},
       {"a property reference",
        [&](CompilationUnit& u, ProceduralBody& b, ClassId cls) {
@@ -592,7 +593,7 @@ TEST(HirVerifyTest, EveryReadOfAClassNeedsItsDeclaration) {
              ClassNewExpr{
                  .class_id = cls,
                  .arguments = {},
-                 .declaring_instance = std::nullopt})};
+                 .run_time_class = std::nullopt})};
        }},
       {"a dynamic cast",
        [&](CompilationUnit& u, ProceduralBody& b, ClassId cls) {
@@ -610,7 +611,8 @@ TEST(HirVerifyTest, EveryReadOfAClassNeedsItsDeclaration) {
                      AssignmentAllowed{
                          .check = RunTimeCheck::kObjectIsOfTheDestinationClass},
                  .on_invalid = InvalidAssignmentHandling::kAnswered,
-                 .destination_instance = StructuralHops{0}})};
+                 .destination_run_time_class =
+                     ScopeRunTimeClass{.slot = RunTimeClassSlotId{0}}})};
        }},
       {"the declaration of class 'D'",
        [](CompilationUnit& u, ProceduralBody&, ClassId cls) {

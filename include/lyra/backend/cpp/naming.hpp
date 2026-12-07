@@ -236,7 +236,7 @@ struct MintedAppliedName {
 // The name a method that takes part in dispatch, or answers what the runtime
 // library asks of an object, is spelled by in every unit naming it: as the
 // source wrote it, as the library names the function it answers, for the body
-// answering the instance its class belongs to, `sv_declaring_instance`.
+// answering an object's run-time class, `sv_run_time_class`.
 using CppDispatchName = std::variant<SourceName, VerbatimName, MintedWord>;
 
 // The name of the entry of a method, made from the method's dispatch name:
@@ -426,8 +426,8 @@ inline void WriteOne(TargetText& out, NamespaceMemberScope scope) {
           [](support::LibraryCallback callback) -> CppDispatchName {
             return VerbatimName{.text = support::LibraryCallbackName(callback)};
           },
-          [](mir::DeclaringInstanceName) -> CppDispatchName {
-            return MintedWord{.word = "declaring_instance"};
+          [](mir::RunTimeClassName) -> CppDispatchName {
+            return MintedWord{.word = "run_time_class"};
           }},
       mir::DispatchNameOf(unit, method));
 }
@@ -452,10 +452,10 @@ inline void WriteOne(TargetText& out, NamespaceMemberScope scope) {
 // The name of a function a class owns -- a method, a process, a lifecycle
 // body, or the entry of a method -- spelled from what MIR says spells it: an
 // entry as the method it enters, a body answering a library callback as the
-// callback, the body recording the instance its class belongs to as
-// `sv_record_declaring_instance`, a named body by its name, and any other as
-// `sv_body_<n>`, `n` where it stands among the class's callables. The
-// declaration, the definition and every call take it from here.
+// callback, the body recording in a new object of a covergroup's class the
+// instance it belongs to as `sv_record_declaring_instance`, a named body by its
+// name, and any other as `sv_body_<n>`, `n` where it stands among the class's
+// callables. The declaration, the definition and every call take it from here.
 //
 // It spells only a body a class declares, because a function of a namespace can
 // also be reached by a foreign linkage name or as a fixed entry, which this
@@ -589,8 +589,9 @@ inline void WriteOne(TargetText& out, NamespaceMemberScope scope) {
 }
 
 // A path naming a class ends in a generate block, whose class realizes a scope
-// of the design hierarchy (LRM 23.6), or in a class the source declared (LRM
-// 8.3). One ending in anything else reached a class's name by a defect.
+// of the design hierarchy (LRM 23.6), in a class the source declared (LRM
+// 8.3), or in the class keeping a class's static properties. One ending in
+// anything else reached a class's name by a defect.
 [[noreturn]] inline void ThrowNamesNoClass() {
   throw InternalError(
       "backend::cpp: a class is named by a path ending in neither a generate "
@@ -638,8 +639,8 @@ inline void WriteOne(TargetText& out, NamespaceMemberScope scope) {
 // unit may extend it; it keeps its own name where the unit itself declares it
 // and that name is not the unit's, which the instance's class has taken; a
 // specialization of a generic class (LRM 8.25) declared so takes a name
-// carrying the digest of its bindings; and every other takes one made from its
-// whole path.
+// carrying the digest of its bindings; and every other, the class keeping a
+// class's static properties among them, takes one made from its whole path.
 [[nodiscard]] inline auto CppPublishedClassName(
     std::string_view unit_name, const support::DefPath& class_path) -> CppName {
   const std::span<const support::DefPathData> steps{class_path.data};
@@ -679,6 +680,9 @@ inline void WriteOne(TargetText& out, NamespaceMemberScope scope) {
           [](const support::TypeStep&) -> CppName { ThrowNamesNoClass(); },
           [](const support::UnnamedTypeStep&) -> CppName {
             ThrowNamesNoClass();
+          },
+          [&](const support::StaticsStep&) -> CppName {
+            return MintedPathName{.what = "class", .steps = steps};
           }},
       steps.back());
 }
@@ -825,7 +829,8 @@ inline void WriteOne(TargetText& out, const ClassPath& path) {
           [&](const support::SubroutineStep&) { return from_whole_path(); },
           [&](const support::NamedBlockStep&) { return from_whole_path(); },
           [&](const support::ClockingBlockStep&) { return from_whole_path(); },
-          [&](const support::UnnamedBlockStep&) { return from_whole_path(); }},
+          [&](const support::UnnamedBlockStep&) { return from_whole_path(); },
+          [&](const support::StaticsStep&) { return from_whole_path(); }},
       steps.front());
 }
 

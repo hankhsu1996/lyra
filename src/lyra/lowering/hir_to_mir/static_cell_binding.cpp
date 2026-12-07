@@ -8,11 +8,14 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
+#include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/support/assertion_control.hpp"
+#include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/library_decl.hpp"
+#include "lyra/support/mutability.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -37,6 +40,13 @@ auto DeclareStaticCell(const StaticStorageOwner& owner, mir::TypeId cell_type)
                 .variable = unit.variables->Add(
                     mir::StaticVariableDecl{
                         .type = cell_type, .defining_unit = std::nullopt})};
+          },
+          [&](const RunTimeClassStorage& run_time_class) -> StaticStorageHome {
+            return RunTimeClassStaticsHome{
+                .field = mir::ClassFieldTarget{
+                    .owner = run_time_class.owner,
+                    .slot = run_time_class.fields->Add(
+                        mir::FieldDecl{.type = cell_type})}};
           }},
       owner);
 }
@@ -156,8 +166,37 @@ auto BuildStaticStorageAccess(
                             mir::StaticVariableRef{
                                 .variable = namespace_cell.variable}},
                 .type = cell_type};
+          },
+          [&](const RunTimeClassStaticsHome& statics) {
+            return BuildRunTimeClassStaticAccess(
+                unit, frame.Builder(), BuildOwnRunTimeClass(frame, unit),
+                statics.field, cell_type);
           }},
       home);
+}
+
+auto BuildRunTimeClassStaticAccess(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    mir::ExprId run_time_class, mir::ClassFieldTarget field,
+    mir::TypeId cell_type) -> mir::Expr {
+  const mir::ExprId held = block.Add(
+      mir::MakeBuiltinCall(
+          unit, block.Body(), support::BuiltinFn::kRunTimeClassStatics,
+          std::nullopt, {run_time_class}, mir::ObjectRootPointer(unit.types)));
+  const mir::TypeId statics_pointer = unit.types.Intern(
+      mir::Type{mir::PointerType{
+          .pointee =
+              unit.types.Intern(mir::Type{mir::ObjectType{.of = field.owner}}),
+          .ownership = mir::PointerOwnership::kBorrowed,
+          .mutability = support::Mutability::kMutable}});
+  return mir::MakeFieldAccessExpr(
+      BuildObjectDeref(
+          unit, block,
+          block.Add(
+              mir::Expr{
+                  .data = mir::CastExpr{.operand = held},
+                  .type = statics_pointer})),
+      field, cell_type);
 }
 
 auto BuildStaticStorageAddress(

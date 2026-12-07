@@ -218,7 +218,7 @@ class DeclBuilder {
       }
       decl_.base = *base;
       const slang::ast::CovergroupType& extended = *lineage[lineage.size() - 2];
-      if (BelongsToAnInstance(extended)) {
+      if (DeclaredInAnInstance(extended)) {
         auto reach = owner_->ReachDeclaringInstance(extended, frame_, span_);
         if (!reach) return std::unexpected(std::move(reach.error()));
         decl_.base_declaring_instance = *std::move(reach);
@@ -824,7 +824,7 @@ auto UnitLowerer::InternOwnCovergroup(
   // a cell the instance keeps for the covergroup's type (LRM 19.3); one a class
   // embeds is told through the object holding it.
   const slang::ast::TimingControl* event = covergroup.getCoverageEvent();
-  if (EmbeddingOf(covergroup) == nullptr && BelongsToAnInstance(covergroup) &&
+  if (EmbeddingOf(covergroup) == nullptr && DeclaredInAnInstance(covergroup) &&
       event != nullptr &&
       event->kind == slang::ast::TimingControlKind::BlockEventList) {
     scope_publications_.at(&replicating)
@@ -927,7 +927,7 @@ auto UnitLowerer::PublishedCovergroupOf(
       .cross_count = 0,
       .base = std::nullopt,
       .instance_scope =
-          BelongsToAnInstance(covergroup)
+          DeclaredInAnInstance(covergroup)
               ? std::optional{scope_publications_
                                   .at(&ReplicatingScope(covergroup))
                                   .class_path}
