@@ -371,11 +371,14 @@ auto CollectSpecializationUnits(
   const auto name_of = [&](const slang::ast::ClassType& cls) {
     return UnitName(cls, names);
   };
+  // This is the one walk that finds every specialization that is a unit of its
+  // own, so it enters all of them.
+  const auto every = [](const slang::ast::ClassType&) { return true; };
   for (const auto* package : CollectPackages(facts)) {
-    WalkDeclarationScopes(*package, visit, name_of);
+    WalkDeclarationScopes(*package, visit, name_of, every);
   }
   for (const auto* cu : facts.Compilation().getRoot().compilationUnits) {
-    WalkDeclarationScopes(*cu, visit, name_of);
+    WalkDeclarationScopes(*cu, visit, name_of, every);
   }
   // Specializations of several generics meet in one list, so it is taken in
   // the order of their names.

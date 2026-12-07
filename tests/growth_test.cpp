@@ -238,11 +238,13 @@ auto Joined(const std::vector<std::string>& command) -> std::string {
   return out;
 }
 
-// What one compile left behind: its reading, and the bytes of each file it
-// wrote, by the file's name, which a report shows to say where bytes went.
+// What one compile left behind and did: its reading, the bytes of each file it
+// wrote, by the file's name, which a report shows to say where bytes went, and
+// which kinds of its reading are work it did.
 struct Left {
   Reading reading;
   std::map<std::string, std::uint64_t> file_bytes;
+  std::set<std::string> work;
 };
 
 auto Compile(
@@ -302,6 +304,7 @@ auto Compile(
   }
   for (const auto& [kind, count] : stats.at("work").items()) {
     reading[kind] += count.get<std::uint64_t>();
+    left.work.insert(kind);
   }
   return left;
 }
@@ -364,9 +367,17 @@ auto LeftOf(const Reading& reading, const std::string& kind) -> std::uint64_t {
 // size as named is a departure as much as one it does not name that did: a
 // statement nothing answers to would otherwise stand after the compiler
 // stopped making, or stopped reporting, what it speaks of.
+//
+// Work said to grow by some amount grows by the same amount each step, since
+// what a compile does follows the size and never its square: a run at twice
+// the size does more than the smaller run and at most twice as much, because
+// what both do alike is never less than nothing, while work growing faster
+// than the size does more than twice once the size is past what both do alike.
+// What a compile leaves need not hold to that, since a value past a width can
+// take another shape for every step at once.
 auto DepartedInWhatWasLeft(
     const GrowthCase& growth, Path path, const Reading& small,
-    const Reading& large) -> Departed {
+    const Reading& large, const std::set<std::string>& work) -> Departed {
   const Adds& each_adds = growth.each_adds.at(path);
   std::set<std::string> kinds;
   for (const auto& [kind, count] : small) {
@@ -421,6 +432,10 @@ auto DepartedInWhatWasLeft(
               if (after <= before) {
                 departed[kind] = std::format(
                     "{} -> {}, where a step is said to add", before, after);
+              } else if (work.contains(kind) && after > 2 * before) {
+                departed[kind] = std::format(
+                    "{} -> {}, more than twice the work at twice the size",
+                    before, after);
               }
             }},
         said->second);
@@ -453,8 +468,10 @@ auto CheckGrowth(
   if (!large.has_value()) {
     return large.error();
   }
+  std::set<std::string> work = small->work;
+  work.insert(large->work.begin(), large->work.end());
   const Departed departed =
-      DepartedInWhatWasLeft(growth, path, small->reading, large->reading);
+      DepartedInWhatWasLeft(growth, path, small->reading, large->reading, work);
 
   // The numbers behind a kind, so whoever edits the record reads what moved
   // rather than a verdict; for bytes, how much a step against the least a step

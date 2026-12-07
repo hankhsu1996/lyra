@@ -15,19 +15,32 @@
 #include <slang/ast/types/AllTypes.h>
 
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
+#include "lyra/statistics/statistics.hpp"
 
 namespace lyra::lowering::ast_to_hir {
+
+// Counts one member of a scope that lowering looked at, whichever unit holds
+// it, since what lowering looks at has to follow what the units hold.
+inline void CountMemberRead() {
+  statistics::RecordWork("members read");
+}
 
 // Hands `visit` every member of `scope`, and of each scope within it that a
 // declaration outside a body may stand in: a class (LRM 8.3 admits a class
 // declaration as a class item), each live specialization of a parameterized
-// one (LRM 8.25), each generate block this elaboration built (LRM 27), and
-// each anonymous program, whose items are the enclosing scope's (LRM 24.6). A
-// specialization is visited as the class it is, in place of the generic
-// declaration, since only a specialization is a type. A member is visited
-// before anything inside it. A visitor that can fail answers with a
-// `diag::Result<void>` and the walk stops at its first failure; one that cannot
-// answers with nothing, and so does the walk.
+// one (LRM 8.25) that `enters` answers for, each generate block this
+// elaboration built (LRM 27), and each anonymous program, whose items are the
+// enclosing scope's (LRM 24.6). A specialization is visited as the class it
+// is, in place of the generic declaration, since only a specialization is a
+// type. A member is visited before anything inside it. A visitor that can fail
+// answers with a `diag::Result<void>` and the walk stops at its first failure;
+// one that cannot answers with nothing, and so does the walk. Each member is
+// counted as read.
+//
+// A specialization is often a unit of its own, so a walk over what one unit
+// holds leaves out every specialization another holds, whole: reading one only
+// to pass it over would cost each unit every specialization its scope's
+// generics have.
 //
 // The front end lists a generic's specializations in no order a second
 // compilation repeats, so they are visited in the order of what `name_of`
@@ -36,9 +49,10 @@ namespace lyra::lowering::ast_to_hir {
 // instances their parts belong to (LRM 6.22), so one stands for both: the one
 // whose instances' hierarchical names come first, which every compilation of
 // the design answers alike.
-template <typename Visit, typename NameOf>
+template <typename Visit, typename NameOf, typename Enters>
 auto WalkDeclarationScopes(
-    const slang::ast::Scope& scope, Visit& visit, const NameOf& name_of)
+    const slang::ast::Scope& scope, Visit& visit, const NameOf& name_of,
+    const Enters& enters)
     -> std::invoke_result_t<Visit&, const slang::ast::Symbol&> {
   constexpr bool kCanFail =
       !std::is_void_v<std::invoke_result_t<Visit&, const slang::ast::Symbol&>>;
@@ -48,12 +62,14 @@ auto WalkDeclarationScopes(
     const slang::ast::ClassType* cls = nullptr;
   };
   for (const auto& member : scope.members()) {
+    CountMemberRead();
     std::vector<const slang::ast::Scope*> inner;
     if (member.kind == slang::ast::SymbolKind::GenericClassDef) {
       std::vector<Specialization> specializations;
       for (const auto& spec :
            member.as<slang::ast::GenericClassDefSymbol>().specializations()) {
         const auto& cls = spec.getCanonicalType().as<slang::ast::ClassType>();
+        if (!enters(cls)) continue;
         std::vector<std::string> instances;
         for (const slang::ast::Scope* instance : InstancesOf(cls)) {
           instances.push_back(instance->asSymbol().getHierarchicalPath());
@@ -101,11 +117,13 @@ auto WalkDeclarationScopes(
     }
     for (const slang::ast::Scope* scope_within : inner) {
       if constexpr (kCanFail) {
-        if (auto r = WalkDeclarationScopes(*scope_within, visit, name_of); !r) {
+        if (auto r =
+                WalkDeclarationScopes(*scope_within, visit, name_of, enters);
+            !r) {
           return r;
         }
       } else {
-        WalkDeclarationScopes(*scope_within, visit, name_of);
+        WalkDeclarationScopes(*scope_within, visit, name_of, enters);
       }
     }
   }

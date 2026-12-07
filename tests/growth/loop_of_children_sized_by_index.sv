@@ -9,6 +9,7 @@
 // @each-adds: mir.types, mir.referenced declarations 2, mir.declared classes 2,
 // @each-adds: lir.classes 1, lir.functions, lir.members, lir.types,
 // @each-adds: lir.declared classes 2, mir.constants 1
+// @each-adds: members read
 module Child #(parameter int W = 1) (input logic [W-1:0] d, output logic q);
   assign q = ^d;
 endmodule

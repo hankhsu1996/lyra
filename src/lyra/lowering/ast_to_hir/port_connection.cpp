@@ -683,7 +683,7 @@ auto StructuralScopeLowerer::PopulatePortConnections(
     return hir::OwnedChildStep{
         .names = owner_->InstanceMemberIdOf(member), .selects = {}};
   };
-  for (const auto& member : slang_scope.members()) {
+  for (const auto& member : owner_->OwnMembersOf(slang_scope)) {
     if (member.kind == slang::ast::SymbolKind::Instance) {
       // The instance member is bound in the pre-pass; a downward port reach
       // cannot miss it, so absence is a compiler-bug invariant.

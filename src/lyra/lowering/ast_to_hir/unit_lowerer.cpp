@@ -93,6 +93,13 @@ auto ScopeLoweredFor(const slang::ast::Symbol& home)
       "element's body, or a `$unit` scope");
 }
 
+// `home` as the scope it is: a specialization, or else the scope the unit is
+// lowered from, which is then `home` itself.
+auto HomeScopeOf(const slang::ast::Symbol& home) -> const slang::ast::Scope& {
+  if (const auto* cls = home.as_if<slang::ast::ClassType>()) return *cls;
+  return ScopeLoweredFor(home);
+}
+
 // The identifier the source declares `home` under. An instance body is one
 // elaboration of a definition and carries the definition's. A compilation
 // unit's scope is named `$unit` (LRM 3.12.1), and one read from a text of
@@ -115,7 +122,7 @@ UnitLowerer::UnitLowerer(
     LoweringFacts facts, const slang::ast::Symbol& home,
     Environment environment, hir::LoweringRef names)
     : facts_(std::move(facts)),
-      home_(&home),
+      home_(&HomeScopeOf(home)),
       scope_(&ScopeLoweredFor(home)),
       environment_(std::move(environment)),
       unit_{std::move(names.unit), {}},
@@ -128,7 +135,7 @@ UnitLowerer::UnitLowerer(
 }
 
 auto UnitLowerer::Owns(const slang::ast::Symbol& decl) const -> bool {
-  return &UnitHomeOf(decl) == home_;
+  return &UnitHomeOf(decl) == &home_->asSymbol();
 }
 
 auto UnitLowerer::Declare() -> diag::Result<void> {
@@ -265,7 +272,7 @@ auto UnitLowerer::LowerBodies(
 }
 
 auto UnitLowerer::BuildsObjects() const -> bool {
-  const auto* body = home_->as_if<slang::ast::InstanceBodySymbol>();
+  const auto* body = home_->asSymbol().as_if<slang::ast::InstanceBodySymbol>();
   return body == nullptr ||
          VirtualInterfaceStandInOf(InstantiationOf(*body)) == nullptr;
 }
@@ -353,8 +360,7 @@ void UnitLowerer::DeclareStructuralIdentities(
   ScopePublicationRecord& published = scope_publications_[&scope];
   published.class_path = std::move(class_path);
   publishing_scopes_.push_back(&scope);
-  for (const auto& member : scope.members()) {
-    if (!Owns(member)) continue;
+  for (const auto& member : OwnMembersOf(scope)) {
     DeclareMemberIdentities(member, decls, published, frame);
   }
   // A `disable` names a block or task by static identity (LRM 9.6.2), so it can
@@ -423,8 +429,8 @@ void UnitLowerer::DeclareMemberIdentities(
     // this one (LRM 24.6).
     case SymbolKind::AnonymousProgram:
       for (const auto& item :
-           member.as<slang::ast::AnonymousProgramSymbol>().members()) {
-        if (Owns(item)) DeclareMemberIdentities(item, decls, published, frame);
+           OwnMembersOf(member.as<slang::ast::AnonymousProgramSymbol>())) {
+        DeclareMemberIdentities(item, decls, published, frame);
       }
       return;
     case SymbolKind::Modport:
@@ -1087,7 +1093,7 @@ auto UnitLowerer::DeclaringScopeChain(const slang::ast::Scope& scope) const
 
 auto UnitLowerer::LaidOutByAnotherUnit(const slang::ast::Scope& scope) const
     -> bool {
-  return &InstanceHolding(scope).body != home_;
+  return &InstanceHolding(scope).body != &home_->asSymbol();
 }
 
 auto UnitLowerer::HopsToInstance(
@@ -1686,7 +1692,7 @@ void DeclareProceduralScopes(
   // them; reaching one from this loop would mint an identity for a block whose
   // process the design may not contain, and nothing would go on to fill it.
   std::unordered_set<const slang::ast::Symbol*> process_blocks;
-  for (const auto& member : walked.members()) {
+  for (const auto& member : owner.OwnMembersOf(walked)) {
     if (member.kind != slang::ast::SymbolKind::ProceduralBlock) {
       continue;
     }
@@ -1695,14 +1701,15 @@ void DeclareProceduralScopes(
       process_blocks.insert(block);
     }
   }
-  for (const auto& member : walked.members()) {
+  for (const auto& member : owner.OwnMembersOf(walked)) {
     // Slang lists a base class's members in the derived class's member list
     // too (LRM 8.13 inheritance), and this pass mints for one declaration
     // scope: a member declared elsewhere is that declaration's own to mint,
-    // and minting a second identity for it would leave one of them unfilled.
-    // So would minting one for a member another unit holds.
+    // and minting a second identity for it would leave one of them unfilled,
+    // as would minting one for a member another unit holds, which is why the
+    // pass reads only what this unit holds.
     if (member.getParentScope() != &walked ||
-        process_blocks.contains(&member) || !owner.Owns(member)) {
+        process_blocks.contains(&member)) {
       continue;
     }
     const ScopeContribution contribution = ContributionOf(member, owner);

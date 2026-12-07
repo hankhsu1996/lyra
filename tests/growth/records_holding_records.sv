@@ -10,6 +10,7 @@
 // @each-adds: lir.type steps 8, lir.types 11
 // @each-adds: files 1 along cpp
 // @each-adds: mir.statements 84
+// @each-adds: members read
 module Top #(parameter int N = 4);
   typedef struct {
     int leaf;

@@ -6,6 +6,7 @@
 // @each-adds: mir.callables 4, lir.functions 4, mir.fields 3, lir.members 3,
 // @each-adds: mir.constants 8, lir.constants 8
 // @each-adds: mir.statements 25
+// @each-adds: members read
 module Child #(parameter int N = 4) ([[output int p{i}|, ]]);
   [[assign p{i} = {i};| ]]
 endmodule

@@ -7,6 +7,7 @@
 // @each-adds: bytes,
 // @each-adds: mir.fields 1, lir.members 1, mir.statements 2,
 // @each-adds: mir.constants 2, lir.constants 2
+// @each-adds: members read
 module Top #(parameter int N = 4);
   int [[v{i}|, ]];
 

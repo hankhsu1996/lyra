@@ -431,9 +431,8 @@ auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
   // assigns, and the aliases that state which of this scope's nets are one
   // physical net), so such a member resolves a reference to a declaration it
   // textually precedes -- declarations are scope-wide (LRM 27).
-  for (const auto& member : slang_scope_->members()) {
-    if (!owner_->Owns(member) ||
-        member.kind == slang::ast::SymbolKind::ProceduralBlock ||
+  for (const auto& member : owner_->OwnMembersOf(*slang_scope_)) {
+    if (member.kind == slang::ast::SymbolKind::ProceduralBlock ||
         member.kind == slang::ast::SymbolKind::ContinuousAssign ||
         member.kind == slang::ast::SymbolKind::NetAlias) {
       continue;
@@ -444,9 +443,9 @@ auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
 
   // A definition reaches the interface through a port or an instance, either
   // of which the source may declare after it, so it is recorded once both are.
-  for (const auto& member : slang_scope_->members()) {
+  for (const auto& member : owner_->OwnMembersOf(*slang_scope_)) {
     const auto* subroutine = member.as_if<slang::ast::SubroutineSymbol>();
-    if (subroutine == nullptr || !owner_->Owns(member) ||
+    if (subroutine == nullptr ||
         !ExternDefinitionPrefix(*subroutine).has_value()) {
       continue;
     }
@@ -465,11 +464,10 @@ auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
   if (!covergroups) return std::unexpected(std::move(covergroups.error()));
   scope.replicated_covergroups = *std::move(covergroups);
 
-  for (const auto& member : slang_scope_->members()) {
-    if (!owner_->Owns(member) ||
-        (member.kind != slang::ast::SymbolKind::ProceduralBlock &&
-         member.kind != slang::ast::SymbolKind::ContinuousAssign &&
-         member.kind != slang::ast::SymbolKind::NetAlias)) {
+  for (const auto& member : owner_->OwnMembersOf(*slang_scope_)) {
+    if (member.kind != slang::ast::SymbolKind::ProceduralBlock &&
+        member.kind != slang::ast::SymbolKind::ContinuousAssign &&
+        member.kind != slang::ast::SymbolKind::NetAlias) {
       continue;
     }
     auto r = PopulateMember(member, frame);
@@ -515,7 +513,7 @@ auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
 // it was built at.
 auto StructuralScopeLowerer::DeclareDifferingParameters(
     hir::StructuralScope& scope, WalkFrame frame) -> diag::Result<void> {
-  for (const auto& member : slang_scope_->members()) {
+  for (const auto& member : owner_->OwnMembersOf(*slang_scope_)) {
     const auto* parameter = member.as_if<slang::ast::ParameterSymbol>();
     if (parameter == nullptr) continue;
     switch (owner_->ValueSourceOf(*parameter)) {
@@ -865,8 +863,7 @@ auto StructuralScopeLowerer::PopulateMember(
 auto StructuralScopeLowerer::PopulateTransparentScopeMembers(
     const slang::ast::Scope& transparent, WalkFrame frame)
     -> diag::Result<void> {
-  for (const auto& item : transparent.members()) {
-    if (!owner_->Owns(item)) continue;
+  for (const auto& item : owner_->OwnMembersOf(transparent)) {
     auto r = PopulateMember(item, frame);
     if (!r) return std::unexpected(std::move(r.error()));
   }
@@ -1590,9 +1587,9 @@ auto StructuralScopeLowerer::CollectDescribed(
     const DescribedPorts& ports, WalkFrame frame)
     -> diag::Result<std::vector<hir::DescribedDataObject>> {
   std::vector<hir::DescribedDataObject> described;
-  for (const slang::ast::Symbol& member : slang_scope_->members()) {
+  for (const slang::ast::Symbol& member : owner_->OwnMembersOf(*slang_scope_)) {
     const auto* value = member.as_if<slang::ast::ValueSymbol>();
-    if (value == nullptr || !owner_->Owns(member)) continue;
+    if (value == nullptr) continue;
     auto entry = DescribedEntryOf(*value, ports, frame);
     if (!entry) return std::unexpected(std::move(entry.error()));
     if (entry->has_value()) described.push_back(**std::move(entry));

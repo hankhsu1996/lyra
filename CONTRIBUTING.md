@@ -167,7 +167,9 @@ Labels say what kind of issue it is and which parts of Lyra it changes. Every is
 project board, where its **Tier** says how bad the problem is and its **Rank** is the order the work
 is taken in:
 
-- `crash or wrong answer` -- Lyra crashes, or a program it builds answers wrongly.
+- `crash or wrong answer` -- Lyra crashes, or a program it builds answers wrongly. A cost that grows
+  faster than the work a design asks for -- with the square of its size where that work grows with
+  the size -- is a wrong answer too, since no larger design can wait it out.
 - `cannot build` -- Lyra refuses legal SystemVerilog, or has not built what it asks for.
 - `cost` -- build time, run time or memory that stands between a design and its use.
 - `design` -- a debt in the architecture that no user meets.

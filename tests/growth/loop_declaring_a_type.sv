@@ -1,5 +1,6 @@
 // A generate loop whose blocks each declare a type and hold a variable of it
 // (LRM 27.3). N is how many blocks the loop counts out.
+// @each-adds: members read
 module Top #(parameter int N = 4);
   int sink [N];
   for (genvar i = 0; i < N; i += 1) begin : g

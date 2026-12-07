@@ -55,7 +55,11 @@ signature and from nothing else.
 2. A compilation unit's compile-time artifacts are class-level. They do not depend on any specific
    instance.
 3. All semantic information needed to compile a unit is owned by the unit itself. Compilation never
-   reaches outside the unit for semantic data.
+   reaches outside the unit for semantic data, and never walks what another unit holds. A
+   free-standing specialization's code is lowered under the package or `$unit` scope declaring its
+   generic, whose names its bodies reach as that scope's own do; the scope is read for those names
+   and never enumerated. So every declaration is read by one unit, and what compiling a design costs
+   is the sum of what its units hold.
 4. Cross-unit access is only through explicit import or external reference mechanisms. Implicit
    cross-unit access is not allowed.
 5. Parameters on a compilation unit are constructor or config inputs. They do not introduce

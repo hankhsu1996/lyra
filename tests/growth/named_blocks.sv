@@ -13,6 +13,7 @@
 // @each-adds: mir.constants 6, lir.constants 6,
 // @each-adds: mir.types 6, lir.types 7
 // @each-adds: mir.statements 33
+// @each-adds: members read
 module Top #(parameter int N = 4);
   logic clk;
   logic [7:0] [[q{i}|, ]];
