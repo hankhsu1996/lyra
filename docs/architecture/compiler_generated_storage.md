@@ -288,7 +288,7 @@ reference seen as another type carries is erased as a borrow:
 ```text
 deferred effect : C_k       --[ ::new (k) ]--> region's effects      // made where the region's keeper says, which takes it over, asks FnOnce
 watch           : Box<C_w>  --[ cast ]--> Box<dyn (bool) -> bool>    // the wait owns it, asks FnMut
-write-back      : &C_r      --[ cast ]--> &dyn () -> ()              // lent while its answer is held, asks Fn
+write-back      : &C_r      --[ cast ]--> &dyn () -> ()              // lent to an entry whose answer it outlives, asks Fn
 ```
 
 What each holder asks is stated by the entry it is handed to, and a closure serves it where its own

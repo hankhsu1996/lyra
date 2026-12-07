@@ -191,9 +191,9 @@ auto BindImplicitParameters(
         mir::ClassRef{frame.current_class.id},
         [&](mir::ClassId cls) { return unit_lowerer.BaseOf(cls); });
     switch (lifetime) {
-      case support::ObjectLifetime::kTheRun:
+      case support::ObjectLifetime::kStatic:
         break;
-      case support::ObjectLifetime::kWhileReferenced:
+      case support::ObjectLifetime::kManaged:
         HoldReceiverShare(
             unit_lowerer.Unit(), frame, receiver, owner.self_pointer_type);
         break;

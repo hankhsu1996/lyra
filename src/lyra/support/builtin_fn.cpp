@@ -49,42 +49,46 @@ constexpr MachineSignature kAttemptClosure =
 
 // The bounds of a callable an entry asks of: it calls it at one of the
 // signatures above, many times through a shared view (`Fn`), many times as its
-// only holder (`FnMut`) or once (`FnOnce`), or it starts it; and it keeps it
-// for the call, while what it answers is held, or past its caller.
-constexpr CallableBounds kEffectFnPastTheCaller{
+// only holder (`FnMut`) or once (`FnOnce`), or it starts it; and it outlives
+// the call, the entry's answer, the object the entry is entered on, or the
+// whole run.
+constexpr CallableBounds kEffectFnStatic{
     .trait = CalledClosure{.asks = ClosureKind::kFn, .signature = kEffect},
-    .kept = CallableHold::kPastTheCaller};
-constexpr CallableBounds kEffectFnWhileItsAnswerIsHeld{
+    .outlives = Outlives::kStatic};
+constexpr CallableBounds kEffectFnTheAnswer{
     .trait = CalledClosure{.asks = ClosureKind::kFn, .signature = kEffect},
-    .kept = CallableHold::kWhileItsAnswerIsHeld};
-constexpr CallableBounds kEffectFnOnceWhileItsAnswerIsHeld{
+    .outlives = Outlives::kTheAnswer};
+constexpr CallableBounds kEffectFnTheReceiver{
+    .trait = CalledClosure{.asks = ClosureKind::kFn, .signature = kEffect},
+    .outlives = Outlives::kTheReceiver};
+constexpr CallableBounds kEffectFnOnceTheAnswer{
     .trait = CalledClosure{.asks = ClosureKind::kFnOnce, .signature = kEffect},
-    .kept = CallableHold::kWhileItsAnswerIsHeld};
-constexpr CallableBounds kEffectFnOncePastTheCaller{
+    .outlives = Outlives::kTheAnswer};
+constexpr CallableBounds kEffectFnOnceStatic{
     .trait = CalledClosure{.asks = ClosureKind::kFnOnce, .signature = kEffect},
-    .kept = CallableHold::kPastTheCaller};
-constexpr CallableBounds kAttemptClosureFnMutWhileItsAnswerIsHeld{
+    .outlives = Outlives::kStatic};
+constexpr CallableBounds kAttemptClosureFnMutTheReceiver{
     .trait =
         CalledClosure{
             .asks = ClosureKind::kFnMut, .signature = kAttemptClosure},
-    .kept = CallableHold::kWhileItsAnswerIsHeld};
-constexpr CallableBounds kAttemptClosureFnMutPastTheCaller{
+    .outlives = Outlives::kTheReceiver};
+constexpr CallableBounds kAttemptClosureFnMutStatic{
     .trait =
         CalledClosure{
             .asks = ClosureKind::kFnMut, .signature = kAttemptClosure},
-    .kept = CallableHold::kPastTheCaller};
-constexpr CallableBounds kConditionFnWhileItsAnswerIsHeld{
+    .outlives = Outlives::kStatic};
+constexpr CallableBounds kConditionFnTheAnswer{
     .trait = CalledClosure{.asks = ClosureKind::kFn, .signature = kCondition},
-    .kept = CallableHold::kWhileItsAnswerIsHeld};
-constexpr CallableBounds kWatchFnMutWhileItsAnswerIsHeld{
+    .outlives = Outlives::kTheAnswer};
+constexpr CallableBounds kWatchFnMutTheAnswer{
     .trait = CalledClosure{.asks = ClosureKind::kFnMut, .signature = kWatch},
-    .kept = CallableHold::kWhileItsAnswerIsHeld};
-constexpr CallableBounds kStartedForTheCall{
-    .trait = StartedBody{}, .kept = CallableHold::kForTheCall};
-constexpr CallableBounds kStartedWhileItsAnswerIsHeld{
-    .trait = StartedBody{}, .kept = CallableHold::kWhileItsAnswerIsHeld};
-constexpr CallableBounds kStartedPastTheCaller{
-    .trait = StartedBody{}, .kept = CallableHold::kPastTheCaller};
+    .outlives = Outlives::kTheAnswer};
+constexpr CallableBounds kStartedTheCall{
+    .trait = StartedBody{}, .outlives = Outlives::kTheCall};
+constexpr CallableBounds kStartedTheAnswer{
+    .trait = StartedBody{}, .outlives = Outlives::kTheAnswer};
+constexpr CallableBounds kStartedStatic{
+    .trait = StartedBody{}, .outlives = Outlives::kStatic};
 
 // An entry of the core keeping an associative array's entries, a function of
 // the library named `identifier`, which runs no code of the design's.
@@ -658,7 +662,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "evaluation_attempts_install",
           .declaration = Method{"Install"},
           .takes_the_location = false,
-          .callables = {kEffectFnPastTheCaller}};
+          .callables = {kEffectFnStatic}};
     case BuiltinFn::kEvaluationAttemptsAllocate:
       return {
           .name = "evaluation_attempts_allocate",
@@ -669,7 +673,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "evaluation_attempts_commit",
           .declaration = Method{"Commit"},
           .takes_the_location = false,
-          .callables = {kAttemptClosureFnMutPastTheCaller}};
+          .callables = {kAttemptClosureFnMutStatic}};
     case BuiltinFn::kEvaluationAttemptsTick:
       return {
           .name = "evaluation_attempts_tick",
@@ -782,15 +786,13 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "bind_property_evaluation",
           .declaration = Method{"Bind"},
           .takes_the_location = false,
-          .callables = {
-              kEffectFnWhileItsAnswerIsHeld,
-              kAttemptClosureFnMutWhileItsAnswerIsHeld}};
+          .callables = {kEffectFnTheReceiver, kAttemptClosureFnMutTheReceiver}};
     case BuiltinFn::kTimerBind:
       return {
           .name = "timer_bind",
           .declaration = Method{"Bind"},
           .takes_the_location = false,
-          .callables = {kEffectFnPastTheCaller}};
+          .callables = {kEffectFnStatic}};
     case BuiltinFn::kTimerArm:
       return {
           .name = "timer_arm",
@@ -1267,14 +1269,14 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = Method{"RunDetached"},
           .takes_the_runtime_handle = true,
           .takes_the_location = false,
-          .callables = {kStartedPastTheCaller}};
+          .callables = {kStartedStatic}};
     case BuiltinFn::kRunObserving:
       return {
           .name = "run_observing",
           .declaration = Method{"RunObserving"},
           .takes_the_runtime_handle = true,
           .takes_the_location = false,
-          .callables = {kStartedPastTheCaller}};
+          .callables = {kStartedStatic}};
     case BuiltinFn::kResumeInNbaRegion:
       return {
           .name = "resume_in_nba_region",
@@ -1308,7 +1310,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = Method{"SubmitAtRunEnd"},
           .takes_the_runtime_handle = true,
           .takes_the_location = false,
-          .callables = {kEffectFnOncePastTheCaller}};
+          .callables = {kEffectFnOnceStatic}};
     case BuiltinFn::kObservedEffects:
       return {
           .name = "observed_effects",
@@ -1325,7 +1327,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "deferred_effects_commit",
           .declaration = Method{"Commit"},
           .takes_the_location = false,
-          .callables = {kEffectFnOncePastTheCaller}};
+          .callables = {kEffectFnOnceStatic}};
     case BuiltinFn::kAssertionControlAllocate:
       return {
           .name = "assertion_control_allocate",
@@ -1336,7 +1338,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "assertion_control_commit",
           .declaration = Method{"Commit"},
           .takes_the_location = false,
-          .callables = {kEffectFnOncePastTheCaller}};
+          .callables = {kEffectFnOnceStatic}};
     case BuiltinFn::kAssertionControlDescribe:
       return {
           .name = "assertion_control_describe",
@@ -1387,13 +1389,13 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "assertion_control_submit_observed",
           .declaration = Method{"SubmitObserved"},
           .takes_the_location = false,
-          .callables = {kStartedPastTheCaller}};
+          .callables = {kStartedStatic}};
     case BuiltinFn::kAssertionControlSubmitFinal:
       return {
           .name = "assertion_control_submit_final",
           .declaration = Method{"SubmitFinal"},
           .takes_the_location = false,
-          .callables = {kStartedPastTheCaller}};
+          .callables = {kStartedStatic}};
     case BuiltinFn::kAssertionControlRecordCoverage:
       return {
           .name = "assertion_control_record_coverage",
@@ -2000,21 +2002,19 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "observation_of_watch",
           .declaration = StaticFactory{"OfWatch"},
           .takes_the_location = false,
-          .callables = {kWatchFnMutWhileItsAnswerIsHeld}};
+          .callables = {kWatchFnMutTheAnswer}};
     case BuiltinFn::kObservationOfWatchQualified:
       return {
           .name = "observation_of_watch_qualified",
           .declaration = StaticFactory{"OfWatchQualified"},
           .takes_the_location = false,
-          .callables = {
-              kWatchFnMutWhileItsAnswerIsHeld,
-              kConditionFnWhileItsAnswerIsHeld}};
+          .callables = {kWatchFnMutTheAnswer, kConditionFnTheAnswer}};
     case BuiltinFn::kObservationOfPart:
       return {
           .name = "observation_of_part",
           .declaration = StaticFactory{"OfPart"},
           .takes_the_location = false,
-          .callables = {kWatchFnMutWhileItsAnswerIsHeld}};
+          .callables = {kWatchFnMutTheAnswer}};
     case BuiltinFn::kObservationFires:
       return {
           .name = "observation_fires",
@@ -2453,7 +2453,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .takes_the_location = false,
           .operands = {kMachine, kMachine, kMachine},
           .answer_told = AnswerTold::kTypeCalledAt,
-          .callables = {kEffectFnWhileItsAnswerIsHeld}};
+          .callables = {kEffectFnTheAnswer}};
     case BuiltinFn::kReceiveAny:
       return {
           .name = "receive_any",
@@ -2484,7 +2484,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .takes_the_runtime_handle = true,
           .builds_wait = LibraryDecl::kJoinWait,
           .takes_the_location = false,
-          .callables = {kStartedWhileItsAnswerIsHeld}};
+          .callables = {kStartedTheAnswer}};
     case BuiltinFn::kForkWaitFirst:
       return {
           .name = "fork_wait_first",
@@ -2492,14 +2492,14 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .takes_the_runtime_handle = true,
           .builds_wait = LibraryDecl::kJoinWait,
           .takes_the_location = false,
-          .callables = {kStartedPastTheCaller}};
+          .callables = {kStartedStatic}};
     case BuiltinFn::kSpawnAll:
       return {
           .name = "spawn_all",
           .declaration = RuntimeFunction("SpawnAll"),
           .takes_the_runtime_handle = true,
           .takes_the_location = false,
-          .callables = {kStartedPastTheCaller}};
+          .callables = {kStartedStatic}};
     case BuiltinFn::kWaitFork:
       return {
           .name = "wait_fork",
@@ -3036,7 +3036,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "register_coroutine",
           .declaration = RuntimeFunction("RegisterCoroutine"),
           .takes_the_location = false,
-          .callables = {kStartedPastTheCaller},
+          .callables = {kStartedStatic},
           .hands_the_run_a_body = HandsTheRunABody{
               .body_at = 4, .as_a_reaction = BuiltinFn::kRegisterReaction}};
     case BuiltinFn::kRegisterReaction:
@@ -3054,13 +3054,13 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "register_final",
           .declaration = RuntimeFunction("RegisterFinalProcedure"),
           .takes_the_location = false,
-          .callables = {kEffectFnOncePastTheCaller}};
+          .callables = {kEffectFnOnceStatic}};
     case BuiltinFn::kRunAssertionAction:
       return {
           .name = "run_assertion_action",
           .declaration = RuntimeFunction("RunAssertionAction"),
           .takes_the_location = false,
-          .callables = {kStartedPastTheCaller}};
+          .callables = {kStartedStatic}};
     case BuiltinFn::kEnterScopeStaticInit:
       return {
           .name = "enter_scope_static_init",
@@ -3251,13 +3251,13 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .takes_the_runtime_handle = true,
           .builds_wait = LibraryDecl::kForeignTaskCallWait,
           .takes_the_location = false,
-          .callables = {kEffectFnOnceWhileItsAnswerIsHeld}};
+          .callables = {kEffectFnOnceTheAnswer}};
     case BuiltinFn::kRunExportedTaskToCompletion:
       return {
           .name = "run_exported_task_to_completion",
           .declaration = RuntimeFunction("RunExportedTaskToCompletion"),
           .takes_the_location = false,
-          .callables = {kStartedForTheCall}};
+          .callables = {kStartedTheCall}};
     case BuiltinFn::kCurrentExportScope:
       return {
           .name = "current_export_scope",

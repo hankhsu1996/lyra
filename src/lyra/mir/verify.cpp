@@ -44,7 +44,6 @@
 #include "lyra/mir/keeper.hpp"
 #include "lyra/mir/linkage.hpp"
 #include "lyra/mir/local.hpp"
-#include "lyra/mir/object_lifetime.hpp"
 #include "lyra/mir/object_operand.hpp"
 #include "lyra/mir/operand_use.hpp"
 #include "lyra/mir/record_decl.hpp"
@@ -622,7 +621,7 @@ void VerifyReferenceBindings(
         refuse(id, "stores into a reference, which only a binding names");
       }
       if (ReferencedLocal(block.exprs.Get(assign->target).data).has_value() &&
-          unit.types.Get(target).RefersWithoutOwning() &&
+          unit.types.Get(target).IsReferenceOrPointerLike() &&
           std::ranges::find(advances, id) == advances.end()) {
         refuse(
             id,
@@ -678,13 +677,17 @@ void VerifyYieldsOutliveTheirBlocks(
     const auto declared_in_scope = [&](LocalId local) {
       return DeclarationWithin(scope, local);
     };
+    // An object lives as its class says and a reference bound outside the
+    // block refers to what was bound there, neither of which the block ends.
     const auto ends_with_scope = [&](const Retained& retained) {
       return std::visit(
           Overloaded{
-              [&](const StorageOfLocal& storage) {
+              [&](const Local& storage) {
                 return DeclarationWithin(scope, storage.local).has_value();
               },
-              [](const ValueMadeAt&) { return true; }},
+              [](const Temporary&) { return true; },
+              [](const ManagedObject&) { return false; },
+              [](const Universal&) { return false; }},
           retained.root);
     };
     if (std::ranges::any_of(
@@ -705,25 +708,33 @@ void VerifyYieldsOutliveTheirBlocks(
   }
 }
 
-// A declaration's initializer is a full-expression, so what it makes ends when
-// the declaration is done, while the local lives on to the end of its block: a
-// local depends on nothing its initializer makes. A rewrite cutting one
-// evaluation into steps keeps what a later step reaches in a step's local,
-// never inside another's initializer, as rustc refuses a borrow of a temporary
-// a later statement uses (E0716) and clang warns of a local bound into a
-// temporary that ends with its full-expression. The check follows what the
-// initializer retains, as the check of what a block expression yields does,
-// and proves no lifetime.
-void VerifyDeclarationsReferToNothingTheyMake(
+// A declaration's initializer and an assignment are each a full-expression, so
+// what they make ends when they are done, while what they store into lives on:
+// a local depends on nothing its initializer makes, and storage on nothing the
+// assignment writing it makes. A rewrite cutting one evaluation into steps
+// keeps what a later step reaches in a step's local, never inside another's
+// initializer, as rustc refuses a borrow of a temporary a later statement uses
+// (E0716) and clang warns of a local or an assigned variable bound into a
+// temporary that ends with its full-expression (`LK_Assignment`). The check
+// follows what the stored value retains, as the check of what a block
+// expression yields does, and proves no lifetime.
+void VerifyStoresReferToNothingTheyMake(
     const CompilationUnit& unit, const Block& block, const auto& describe) {
   const auto made_here = [](const Retained& retained) {
-    return std::holds_alternative<ValueMadeAt>(retained.root);
+    return std::visit(
+        Overloaded{
+            [](const Temporary&) { return true; },
+            [](const Local&) { return false; },
+            [](const ManagedObject&) { return false; },
+            [](const Universal&) { return false; }},
+        retained.root);
+  };
+  const auto refers_to_what_it_makes = [&](ExprId value) {
+    return std::ranges::any_of(RetainedBy(unit, block, value), made_here);
   };
   for (const Stmt& stmt : block.stmts) {
     const auto* declared = std::get_if<LocalDeclStmt>(&stmt.data);
-    if (declared == nullptr ||
-        std::ranges::none_of(
-            RetainedBy(unit, block, declared->init), made_here)) {
+    if (declared == nullptr || !refers_to_what_it_makes(declared->init)) {
       continue;
     }
     throw InternalError(
@@ -735,8 +746,21 @@ void VerifyDeclarationsReferToNothingTheyMake(
             Describe(block.exprs.Get(declared->init).data),
             DumpType(unit, block.exprs.Get(declared->init).type)));
   }
+  for (const ExprId id : block.exprs.Ids()) {
+    const auto* assign = std::get_if<AssignExpr>(&block.exprs.Get(id).data);
+    if (assign == nullptr || !refers_to_what_it_makes(assign->value)) {
+      continue;
+    }
+    throw InternalError(
+        std::format(
+            "mir verify: {} assigns {} of type {} referring to storage that "
+            "ends with that assignment (expression {} of its block) -- please "
+            "report this as a bug",
+            describe(), Describe(block.exprs.Get(assign->value).data),
+            DumpType(unit, block.exprs.Get(assign->value).type), id.value));
+  }
   for (const BlockId id : block.child_scopes.Ids()) {
-    VerifyDeclarationsReferToNothingTheyMake(
+    VerifyStoresReferToNothingTheyMake(
         unit, block.child_scopes.Get(id), describe);
   }
 }
@@ -2444,18 +2468,6 @@ void VerifyAllocations(
   }
 }
 
-// What `holder` holds, where it is a box, a pointer or a reference.
-auto Held(const TypePool& types, TypeId holder) -> std::optional<TypeId> {
-  const Type& type = types.Get(holder);
-  if (const auto* pointer = type.As<PointerType>()) {
-    return pointer->pointee;
-  }
-  if (const auto* reference = type.As<ReferenceType>()) {
-    return reference->referent;
-  }
-  return std::nullopt;
-}
-
 [[noreturn]] void RefuseErasure(
     ExprId id, std::string_view what, const auto& describe) {
   throw InternalError(
@@ -3645,7 +3657,7 @@ void VerifyAcrossTheBody(
   }
   VerifyNoRunEvaluatesTwice(unit, *code.body, {}, describe);
   VerifyYieldsOutliveTheirBlocks(unit, *code.body, describe);
-  VerifyDeclarationsReferToNothingTheyMake(unit, *code.body, describe);
+  VerifyStoresReferToNothingTheyMake(unit, *code.body, describe);
   VerifyMovesRunOnce(
       unit.types, *code.body,
       std::set<LocalId>(code.params.begin(), code.params.end()), describe);
@@ -3778,32 +3790,6 @@ void VerifyCode(
   }
 }
 
-// The closure a value of `type` hands over where it is a pointer owning nothing
-// to a closure of known type, as a placement answers for one made in storage
-// another owns, and nothing otherwise. Such a pointer is itself callable, as
-// Rust's `&F` is wherever `F` is, so whatever takes one takes a closure.
-auto MadeInPlace(const TypePool& types, TypeId type) -> const ClosureType* {
-  const auto* pointer = types.Get(type).As<PointerType>();
-  return pointer != nullptr && pointer->ownership == PointerOwnership::kBorrowed
-             ? types.Get(pointer->pointee).As<ClosureType>()
-             : nullptr;
-}
-
-// Whether a value of `type` hands closures or started bodies over: a box or a
-// borrow of a closure of no known type, a closure made in place, a started
-// body, or a run of them.
-auto HandsCallablesOver(const TypePool& types, TypeId type) -> bool {
-  const Type& t = types.Get(type);
-  if (const auto* run = t.As<MachineArrayType>()) {
-    return HandsCallablesOver(types, run->element);
-  }
-  if (t.Is<CoroutineType>() || MadeInPlace(types, type) != nullptr) {
-    return true;
-  }
-  const std::optional<TypeId> held = Held(types, type);
-  return held.has_value() && types.Get(*held).Is<ErasedCallableType>();
-}
-
 // Whether a value of `type` crosses to the library as `kind`.
 auto CrossesAs(
     const CompilationUnit& unit, TypeId type, support::MachineKind kind)
@@ -3879,18 +3865,15 @@ auto HandsOverAs(
       Overloaded{
           [&](const support::StartedBody&) { return t.Is<CoroutineType>(); },
           [&](const support::CalledClosure& called) {
-            if (const ClosureType* made = MadeInPlace(unit.types, type)) {
+            if (const ClosureType* made = BorrowedClosureOf(unit.types, type)) {
               const CallableCode& invoke =
                   unit.callables.Get(unit.BodyOf(made->closure_id)).code;
               return support::Extends(
                          ClosureKindOf(unit.types, invoke), called.asks) &&
                      IsCalledAt(unit, invoke, called.signature);
             }
-            const std::optional<TypeId> held = Held(unit.types, type);
-            const auto* erased =
-                held.has_value()
-                    ? unit.types.Get(*held).As<ErasedCallableType>()
-                    : nullptr;
+            const ErasedCallableType* erased =
+                ErasedCallableOf(unit.types, type);
             return erased != nullptr &&
                    support::Extends(erased->kind, called.asks) &&
                    IsCalledAt(unit, *erased, called.signature);
@@ -3898,27 +3881,21 @@ auto HandsOverAs(
       trait);
 }
 
-// How long the storage a closure's reference reaches lives, against the frame
-// that made the closure: for the whole run, as long as an object, or as long
-// as that frame -- reached from one of its locals, where it is.
-struct LivesForTheWholeRun {};
-struct LivesWithTheObject {};
-struct LivesWithTheFrame {
-  std::optional<LocalId> local;
-};
-using Reached =
-    std::variant<LivesForTheWholeRun, LivesWithTheObject, LivesWithTheFrame>;
-
 // A runtime entry states, for each operand handing it closures, what it asks
-// of them and how long it keeps them, so what is handed to it has a type that
+// of them and what they outlive, so what is handed to it has a type that
 // serves what it asks, at the signature it calls it at, since nothing below
 // this checks that signature where the closure is called. A closure it keeps
-// past the frame that handed it over can run once that frame has ended, so
-// every reference the closure holds without owning what it refers to reaches
-// storage that lives for the whole run; an object it reaches it holds a share
-// of, and reaches through that share. Followed through every closure a
-// reference was captured through, since a capture of a capture lives only as
-// long as the first one's referent.
+// for the whole run can run once the frame that handed it over has ended, so
+// everything the closure depends on lives for the whole run, as rustc proves a
+// callee's `F: 'static` at the call; an object it reaches it holds a share
+// of, and reaches through that share. What a reference read out of a capture
+// of the closure a body runs on depends on is asked where that closure is
+// made, as rustc proves a closure's requirements on the regions around it
+// where the closure is made. A closure the object an entry is entered on keeps
+// depends on nothing that ends before that object, as clang checks an
+// argument marked `[[clang::lifetime_capture_by(this)]]`; and one an entry
+// asks to outlive its answer is checked wherever the answer is, since the
+// answer depends on what the closure depends on.
 class HandedClosures {
  public:
   explicit HandedClosures(const CompilationUnit& unit) : unit_(&unit) {
@@ -3977,35 +3954,29 @@ class HandedClosures {
       if (call == nullptr) {
         continue;
       }
-      const std::optional<support::BuiltinFn> builtin = DirectBuiltinFn(*call);
-      if (!builtin.has_value()) {
-        continue;
-      }
-      const support::RuntimeEntry entry = support::RuntimeEntryOf(*builtin);
-      const std::span<const support::CallableBounds> declared =
-          entry.callables.All();
-      std::size_t next = 0;
-      for (const ExprId argument : call->arguments) {
-        if (!HandsCallablesOver(unit_->types, block.exprs.Get(argument).type)) {
-          continue;
-        }
-        if (next == declared.size()) {
-          RefuseEntry(*builtin, "more operands handing it closures", describe);
-        }
-        const support::CallableBounds bounds = declared[next];
-        ++next;
+      for (const CallableArgument& handed :
+           CallableArgumentsOf(unit_->types, block, *call)) {
+        const support::BuiltinFn entry = *DirectBuiltinFn(*call);
         if (!HandsOverAs(
-                *unit_, block.exprs.Get(argument).type, bounds.trait)) {
-          RefuseTrait(*builtin, describe);
+                *unit_, block.exprs.Get(handed.operand).type,
+                handed.bounds.trait)) {
+          RefuseTrait(entry, describe);
         }
-        if (support::OutlivesTheCaller(bounds.kept)) {
-          for (const ClosureId handed : Handed(code, block, argument)) {
-            CheckDetached(handed, describe);
-          }
+        switch (handed.bounds.outlives) {
+          case support::Outlives::kTheCall:
+          case support::Outlives::kTheAnswer:
+            break;
+          case support::Outlives::kTheReceiver:
+            CheckOutlivesTheReceiver(
+                code, block, *call, handed.operand, describe);
+            break;
+          case support::Outlives::kStatic:
+            for (const ClosureId closure :
+                 Handed(code, block, handed.operand)) {
+              CheckOutlivesTheRun(closure, describe);
+            }
+            break;
         }
-      }
-      if (next != declared.size()) {
-        RefuseEntry(*builtin, "fewer operands handing it closures", describe);
       }
     }
     for (const BlockId id : block.child_scopes.Ids()) {
@@ -4075,38 +4046,167 @@ class HandedClosures {
             unit_->name, id.value));
   }
 
-  void CheckDetached(ClosureId id, const auto& describe) {
-    const ClosureDecl& closure = unit_->GetClosure(id);
+  void CheckOutlivesTheRun(ClosureId id, const auto& describe) {
     const Site& site = SiteOf(id);
     for (const FieldInit& init : site.closure->field_inits) {
-      const TypeId type = closure.fields.Get(init.target).type;
-      if (!unit_->types.Get(type).RefersWithoutOwning()) {
-        continue;
+      const ClosureFieldTarget capture{.owner = id, .slot = init.target};
+      for (const Retained& retained :
+           RetainedIn(*site.body, *site.block, init.value)) {
+        CheckLastsTheRun(*site.body, retained, capture, describe);
       }
-      std::visit(
-          Overloaded{
-              [](const LivesForTheWholeRun&) {},
-              [&](const LivesWithTheObject&) {
-                Refuse(
-                    id,
-                    "is kept past its maker's end yet refers into an object "
-                    "it holds no share of",
-                    describe);
-              },
-              [&](const LivesWithTheFrame& reached) {
-                Refuse(
-                    id,
-                    std::format(
-                        "is kept past its maker's end yet captures in field {} "
-                        "a reference to storage of the frame that made it{}",
-                        init.target.value,
-                        reached.local.has_value()
-                            ? std::format(" (local {})", reached.local->value)
-                            : std::string()),
-                    describe);
-              }},
-          ReachOf(*site.body, *site.block, init.value));
     }
+  }
+
+  // What each closure `handed`, an operand of `call` in `block` of `code`,
+  // hands over depends on ends no sooner than the object `call` is entered on.
+  // A local of the frame ends with the block declaring it, so it lasts as long
+  // as a receiver declared in that block or one inside it; a value the
+  // closure's maker makes ends with that evaluation, before any receiver; and
+  // a parameter, a capture and an object the closure holds a share of last as
+  // long as the frame. A receiver that is no local of the frame lives as its
+  // storage does, which the frame does not bound, so what it keeps lasts the
+  // whole run.
+  void CheckOutlivesTheReceiver(
+      const CallableCode& code, const Block& block, const CallExpr& call,
+      ExprId handed, const auto& describe) {
+    const std::optional<ExprId> receiver = CalleeReceiver(call.callee);
+    const std::optional<LocalId> keeper =
+        receiver.has_value() ? ReferencedLocal(block.exprs.Get(*receiver).data)
+                             : std::nullopt;
+    if (!keeper.has_value()) {
+      for (const ClosureId closure : Handed(code, block, handed)) {
+        CheckOutlivesTheRun(closure, describe);
+      }
+      return;
+    }
+    const std::optional<LocalDeclaration> kept_from =
+        DeclarationWithin(*code.body, *keeper);
+    for (const ClosureId closure : Handed(code, block, handed)) {
+      const Site& site = SiteOf(closure);
+      const auto refuse = [&](std::string_view what) {
+        Refuse(
+            closure,
+            std::format(
+                "is kept by local {} yet depends on {}, which ends before it",
+                keeper->value, what),
+            describe);
+      };
+      for (const FieldInit& init : site.closure->field_inits) {
+        for (const Retained& retained :
+             RetainedIn(*site.body, *site.block, init.value)) {
+          std::visit(
+              Overloaded{
+                  [&](const Local& storage) {
+                    const std::optional<LocalDeclaration> declared =
+                        DeclarationWithin(*site.body->body, storage.local);
+                    const bool lasts =
+                        site.body == &code &&
+                        (!declared.has_value() ||
+                         (kept_from.has_value() &&
+                          DeclarationWithin(*declared->block, *keeper)
+                              .has_value()));
+                    if (!lasts) {
+                      refuse(std::format("local {}", storage.local.value));
+                    }
+                  },
+                  [&](const Temporary&) {
+                    refuse("a value its maker's evaluation makes");
+                  },
+                  [](const ManagedObject&) {}, [](const Universal&) {}},
+              retained.root);
+        }
+      }
+    }
+  }
+
+  // Each thing the value `value` of `block`, in `code`, depends on, following
+  // every reference a local of `code` was declared with.
+  auto RetainedIn(const CallableCode& code, const Block& block, ExprId value)
+      -> std::vector<Retained> {
+    return RetainedBy(
+        *unit_, block, value,
+        [&](LocalId local) -> std::optional<LocalDeclaration> {
+          const auto init = inits_.find(std::pair{&code, local});
+          if (init == inits_.end()) {
+            return std::nullopt;
+          }
+          return LocalDeclaration{
+              .block = init->second.first, .init = init->second.second};
+        });
+  }
+
+  // Whether `retained`, found in `code` by following the field `capture` of a
+  // closure kept for the whole run, lives for the whole run: a local's storage
+  // and a temporary end with the frame, an object living while it is
+  // referenced may end once the frame lets go of it, and a reference read out
+  // of a capture of the closure the body runs on refers to what that closure
+  // was made with, where a parameter's is known to outlive only the frame.
+  void CheckLastsTheRun(
+      const CallableCode& code, const Retained& retained,
+      const ClosureFieldTarget& capture, const auto& describe) {
+    std::visit(
+        Overloaded{
+            [&](const Local& storage) {
+              Refuse(
+                  capture.owner,
+                  std::format(
+                      "is kept past its maker's end yet captures in field {} a "
+                      "reference to storage of the frame that made it (local "
+                      "{})",
+                      capture.slot.value, storage.local.value),
+                  describe);
+            },
+            [&](const Temporary&) {
+              Refuse(
+                  capture.owner,
+                  std::format(
+                      "is kept past its maker's end yet captures in field {} a "
+                      "reference to a value its maker's evaluation makes",
+                      capture.slot.value),
+                  describe);
+            },
+            [&](const ManagedObject&) {
+              Refuse(
+                  capture.owner,
+                  std::format(
+                      "is kept past its maker's end yet captures in field {} a "
+                      "reference into an object it holds no share of",
+                      capture.slot.value),
+                  describe);
+            },
+            [&](const Universal& bound) {
+              const std::optional<ClosureFieldTarget> captured =
+                  CaptureOf(*bound.block, bound.place);
+              if (!captured.has_value()) {
+                for (const Retained& holder :
+                     RetainedIn(code, *bound.block, bound.place)) {
+                  CheckLastsTheRun(code, holder, capture, describe);
+                }
+                return;
+              }
+              const Site& maker = SiteOf(captured->owner);
+              for (const Retained& made :
+                   RetainedIn(*maker.body, *maker.block, InitOf(*captured))) {
+                CheckLastsTheRun(*maker.body, made, capture, describe);
+              }
+            }},
+        retained.root);
+  }
+
+  // What the capture `captured` was initialized with where its closure was
+  // made.
+  [[nodiscard]] auto InitOf(const ClosureFieldTarget& captured) const
+      -> ExprId {
+    for (const FieldInit& init : SiteOf(captured.owner).closure->field_inits) {
+      if (init.target == captured.slot) {
+        return init.value;
+      }
+    }
+    throw InternalError(
+        std::format(
+            "mir verify: closure {} of unit '{}' is made without a capture "
+            "its body reads -- please report this as a bug",
+            captured.owner.value, unit_->name));
   }
 
   [[noreturn]] void Refuse(
@@ -4116,15 +4216,6 @@ class HandedClosures {
             "mir verify: {} hands closure {} to the runtime, and the closure "
             "{} -- please report this as a bug",
             describe(), id.value, what));
-  }
-
-  [[noreturn]] static void RefuseEntry(
-      support::BuiltinFn entry, std::string_view what, const auto& describe) {
-    throw InternalError(
-        std::format(
-            "mir verify: {} calls '{}' with {} than it states -- please report "
-            "this as a bug",
-            describe(), support::RuntimeEntryOf(entry).name, what));
   }
 
   [[noreturn]] static void RefuseTrait(
@@ -4137,15 +4228,6 @@ class HandedClosures {
             describe(), support::RuntimeEntryOf(entry).name));
   }
 
-  [[noreturn]] void RefuseUnfollowed(ExprId id) const {
-    throw InternalError(
-        std::format(
-            "mir verify: a reference a closure of unit '{}' captures is "
-            "reached by a step the verifier does not follow (expression {}) "
-            "-- please report this as a bug",
-            unit_->name, id.value));
-  }
-
   [[nodiscard]] auto SiteOf(ClosureId id) const -> const Site& {
     const auto it = sites_.find(id);
     if (it == sites_.end()) {
@@ -4156,223 +4238,6 @@ class HandedClosures {
               id.value, unit_->name));
     }
     return it->second;
-  }
-
-  // How long the object `pointee` lives, where it is one.
-  [[nodiscard]] auto ReachOfObject(TypeId pointee) const
-      -> std::optional<Reached> {
-    const std::optional<support::ObjectLifetime> lifetime =
-        ObjectLifetimeOf(*unit_, pointee);
-    if (!lifetime.has_value()) {
-      return std::nullopt;
-    }
-    switch (*lifetime) {
-      case support::ObjectLifetime::kTheRun:
-        return LivesForTheWholeRun{};
-      case support::ObjectLifetime::kWhileReferenced:
-        return LivesWithTheObject{};
-    }
-    throw InternalError("mir verify: unknown ObjectLifetime");
-  }
-
-  // How long the object a value of type `reference` refers to lives, where the
-  // type says it refers to one: through a borrowed pointer, a managed reference
-  // or an unmanaged one. An owning pointer's referent ends with the owner.
-  [[nodiscard]] auto ReachThrough(TypeId reference) const
-      -> std::optional<Reached> {
-    const Type& type = unit_->types.Get(reference);
-    if (const auto* pointer = type.As<PointerType>()) {
-      return pointer->ownership == PointerOwnership::kBorrowed
-                 ? ReachOfObject(pointer->pointee)
-                 : std::nullopt;
-    }
-    if (const auto* managed = type.As<ManagedRefType>()) {
-      return ReachOfObject(managed->pointee);
-    }
-    if (const auto* unmanaged = type.As<UnmanagedRefType>()) {
-      return ReachOfObject(unmanaged->pointee);
-    }
-    return std::nullopt;
-  }
-
-  // Where the storage `id` refers to lies, followed back through the steps
-  // that reach it to the binding it starts from. A value referring to an object
-  // and a dereference of one reach the object, wherever the reference came
-  // from; a place holding such a reference is storage of whatever holds it, as
-  // a borrow of it refers to the reference rather than to the object.
-  auto ReachOf(const CallableCode& code, const Block& block, ExprId id)
-      -> Reached {
-    if (const Expr& expr = block.exprs.Get(id); !IsPlace(expr.data)) {
-      if (const std::optional<Reached> lives = ReachThrough(expr.type)) {
-        return *lives;
-      }
-    }
-    const auto from = [&](ExprId operand) {
-      return ReachOf(code, block, operand);
-    };
-    return std::visit(
-        Overloaded{
-            [&](const ReferenceExpr& named) {
-              return ReachOfName(code, named.target);
-            },
-            [&](const FieldAccessExpr& access) {
-              if (const auto* captured =
-                      std::get_if<ClosureFieldTarget>(&access.field)) {
-                return ReachOfCapture(captured->owner, captured->slot);
-              }
-              return from(access.receiver);
-            },
-            [&](const SliceExpr& slice) { return from(slice.receiver); },
-            [&](const IndexExpr& element) { return from(element.receiver); },
-            [&](const DerefExpr& deref) {
-              const std::optional<Reached> lives =
-                  ReachThrough(block.exprs.Get(deref.pointer).type);
-              return lives.has_value() ? *lives : from(deref.pointer);
-            },
-            [&](const CopyExpr& copied) { return from(copied.place); },
-            [&](const MoveExpr& moved) { return from(moved.operand); },
-            [&](const BorrowExpr& borrowed) { return from(borrowed.operand); },
-            [&](const AddressOfExpr& address) { return from(address.operand); },
-            [&](const CastExpr& cast) { return from(cast.operand); },
-            [&](const CallExpr& call) {
-              return ReachOfAnswer(code, block, id, call);
-            },
-            [&](const StringLiteral&) -> Reached { RefuseUnfollowed(id); },
-            [&](const NullLiteral&) -> Reached { RefuseUnfollowed(id); },
-            [&](const MachineBoolLiteral&) -> Reached { RefuseUnfollowed(id); },
-            [&](const MachineIntLiteral&) -> Reached { RefuseUnfollowed(id); },
-            [&](const FloatingLiteral&) -> Reached { RefuseUnfollowed(id); },
-            [&](const UnaryExpr&) -> Reached { RefuseUnfollowed(id); },
-            [&](const BinaryExpr&) -> Reached { RefuseUnfollowed(id); },
-            [&](const ConditionalExpr&) -> Reached { RefuseUnfollowed(id); },
-            [&](const BlockExpr&) -> Reached { RefuseUnfollowed(id); },
-            [&](const AssignExpr&) -> Reached { RefuseUnfollowed(id); },
-            [&](const NewExpr&) -> Reached { RefuseUnfollowed(id); },
-            [&](const DiscriminantExpr&) -> Reached { RefuseUnfollowed(id); },
-            [&](const ClosureExpr&) -> Reached { RefuseUnfollowed(id); },
-            [&](const CompositeExpr&) -> Reached { RefuseUnfollowed(id); },
-            [&](const TaggedUnionExpr&) -> Reached { RefuseUnfollowed(id); },
-            [&](const AwaitExpr&) -> Reached { RefuseUnfollowed(id); },
-            [&](const WaitExpr&) -> Reached { RefuseUnfollowed(id); }},
-        block.exprs.Get(id).data);
-  }
-
-  // What a name reaches: a local is followed to what it was bound to, and
-  // every other name reaches storage, a constant or code that exists for the
-  // whole run.
-  auto ReachOfName(const CallableCode& code, const ReferenceTarget& target)
-      -> Reached {
-    return std::visit(
-        Overloaded{
-            [&](const LocalRef& local) {
-              return ReachOfLocal(code, local.var);
-            },
-            [](const DefinitionRef&) -> Reached {
-              return LivesForTheWholeRun{};
-            },
-            [](const ConstantRef&) -> Reached { return LivesForTheWholeRun{}; },
-            [](const StaticPropertyRef&) -> Reached {
-              return LivesForTheWholeRun{};
-            },
-            [](const StaticVariableRef&) -> Reached {
-              return LivesForTheWholeRun{};
-            },
-            [](const FunctionRef&) -> Reached { return LivesForTheWholeRun{}; },
-            [](const DispatchEntryRef&) -> Reached {
-              return LivesForTheWholeRun{};
-            },
-            [](const DestructorRef&) -> Reached {
-              return LivesForTheWholeRun{};
-            },
-            [](const DispatchTableRef&) -> Reached {
-              return LivesForTheWholeRun{};
-            },
-            [](const InterfaceTableRef&) -> Reached {
-              return LivesForTheWholeRun{};
-            },
-            [](const ExternalObjectEntryRef&) -> Reached {
-              return LivesForTheWholeRun{};
-            }},
-        target);
-  }
-
-  // What a call's answer reaches, which the library entry it calls states: a
-  // reference into the object it acts on, or to what the wrapper it is taken on
-  // holds, reaches what that first operand reaches, as a closure made one of
-  // no known type does, and a construction of a reference what it is built
-  // over. Nothing else answers a reference a
-  // closure may capture -- a value the call builds is no storage, and a body
-  // the source wrote answers none.
-  auto ReachOfAnswer(
-      const CallableCode& code, const Block& block, ExprId id,
-      const CallExpr& call) -> Reached {
-    const auto first = [&]() -> Reached {
-      const std::optional<ExprId> operand = FirstOperand(call);
-      if (!operand.has_value()) {
-        RefuseUnfollowed(id);
-      }
-      return ReachOf(code, block, *operand);
-    };
-    return std::visit(
-        Overloaded{
-            [&](const Direct& direct) -> Reached {
-              const auto* entry =
-                  std::get_if<support::BuiltinFn>(&direct.target);
-              if (entry == nullptr) {
-                RefuseUnfollowed(id);
-              }
-              // A closure made one of no known type lies where it was made.
-              if (*entry == support::BuiltinFn::kUnsize) {
-                return first();
-              }
-              switch (support::RuntimeEntryOf(*entry).answer) {
-                case support::EntryAnswer::kReadOnlyReferenceIntoTheReceiver:
-                case support::EntryAnswer::kMutableReferenceIntoTheReceiver:
-                case support::EntryAnswer::kReferenceToContents:
-                case support::EntryAnswer::kReferenceToSampledContents:
-                  return first();
-                case support::EntryAnswer::kNewValue:
-                  RefuseUnfollowed(id);
-              }
-              throw InternalError("mir verify: unknown EntryAnswer");
-            },
-            [&](const Construct&) { return first(); },
-            [&](const Indirect&) -> Reached { RefuseUnfollowed(id); },
-            [&](const Virtual&) -> Reached { RefuseUnfollowed(id); }},
-        call.callee);
-  }
-
-  // A local of `code`: a reference the body keeps reaches what its
-  // declaration bound it to, and anything else is storage of the frame.
-  auto ReachOfLocal(const CallableCode& code, LocalId local) -> Reached {
-    const auto init = inits_.find(std::pair{&code, local});
-    if (init != inits_.end() &&
-        unit_->types.Get(code.locals.Get(local).type).RefersWithoutOwning()) {
-      return ReachOf(code, *init->second.first, init->second.second);
-    }
-    return LivesWithTheFrame{.local = local};
-  }
-
-  // A capture of the closure a body runs in: what it reaches is what its
-  // initializer reached where that closure was made, and a capture holding a
-  // value of its own lives only as long as that closure.
-  auto ReachOfCapture(ClosureId owner, FieldId slot) -> Reached {
-    const ClosureDecl& closure = unit_->GetClosure(owner);
-    if (!unit_->types.Get(closure.fields.Get(slot).type)
-             .RefersWithoutOwning()) {
-      return LivesWithTheFrame{};
-    }
-    const Site& site = SiteOf(owner);
-    for (const FieldInit& init : site.closure->field_inits) {
-      if (init.target == slot) {
-        return ReachOf(*site.body, *site.block, init.value);
-      }
-    }
-    throw InternalError(
-        std::format(
-            "mir verify: closure {} of unit '{}' is made without a capture "
-            "its body reads -- please report this as a bug",
-            owner.value, unit_->name));
   }
 
   const CompilationUnit* unit_;

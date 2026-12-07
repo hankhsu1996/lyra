@@ -342,13 +342,13 @@ constexpr auto LibraryBoundOf(const QueueBound& bound) -> std::int64_t {
       bound);
 }
 
-// How long an object lives: for the whole run, as an instance of the design
-// hierarchy does, owned by the tree built at time zero (LRM 23.3), or while a
-// handle refers to it, as an object the program makes does (LRM 8.29). A
-// borrow of the first is what Rust writes `&'static T`, a borrow that is valid
-// at every use; a borrow of the second is valid only while something keeps the
-// object.
-enum class ObjectLifetime : std::uint8_t { kTheRun, kWhileReferenced };
+// How long an object lives: static, for the whole run, as an instance of the
+// design hierarchy does, owned by the tree built at time zero (LRM 23.3), or
+// managed, while a handle refers to it, as an object the program makes does
+// (LRM 8.29). A borrow of the first is what Rust writes `&'static T`, a borrow
+// that is valid at every use; a borrow of the second is valid only while
+// something keeps the object, as a Java object lives while it is reachable.
+enum class ObjectLifetime : std::uint8_t { kStatic, kManaged };
 
 // How a holder holds a value of one, and the storage a holder gives it where
 // it gives it storage of its own. A value of the design is an object of the
@@ -440,17 +440,17 @@ enum class DereferenceReaches : std::uint8_t {
   kWrittenObject
 };
 
-// Whether a value of one refers into what it was built from -- a value it
-// formats, the storage a write lands in, an object it observes -- and so may
-// not outlive that, as a Rust type with a lifetime parameter may not outlive
-// what the lifetime names and a class clang knows as `[[gsl::Pointer]]` may
-// not outlive its owner; or refers to nothing that can end before it, owning
-// what it holds or naming only what lasts the run. It is a fact of the type
-// apart from whether ending one does anything, as a Rust type's lifetimes are
-// apart from whether it needs drop.
-enum class Refers : std::uint8_t {
-  kIntoWhatItIsBuiltFrom,
-  kToNothingEndingFirst,
+// Whether one is a pointer, as a class clang knows as `[[gsl::Pointer]]` is:
+// a value of it refers into what it was built from -- a value it formats, the
+// storage a write lands in, an object it observes -- and so may not outlive
+// that, as a Rust type with a lifetime parameter may not outlive what the
+// lifetime names. One that is not a pointer refers to nothing that can end
+// before it, owning what it holds or naming only what lasts the run. It is a
+// fact of the type apart from whether ending one does anything, as a Rust
+// type's lifetimes are apart from whether it needs drop.
+enum class LifetimeCategory : std::uint8_t {
+  kPointer,
+  kNotAPointer,
 };
 
 // What a drive of a net acquires (LRM 6.5): a driver of some of its positions,
@@ -529,8 +529,9 @@ struct LibraryDeclData {
   std::optional<DereferenceReaches> dereference;
   bool borrows;
   std::optional<NetDriving> driving;
-  // Whether a value of one refers into what it is built from.
-  Refers refers;
+  // Whether one is a pointer, a value of which refers into what it is built
+  // from.
+  LifetimeCategory category;
 
   LibraryHolding holding;
   LibraryMember member;
@@ -818,10 +819,10 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
 
   // A payload an entry builds for the one call that reads it, held by value in
   // the frame that makes it and ended there, which no member holds; it refers
-  // into what it was built from as `refers` says.
+  // into what it was built from as `category` says.
   static constexpr auto kPayload =
       [](std::string_view name, std::string_view entries, ObjectLayout storage,
-         std::string_view cpp, Refers refers,
+         std::string_view cpp, LifetimeCategory category,
          LibraryMember member = NoMember{}) -> LibraryDeclData {
     return LibraryDeclData{
         .name = name,
@@ -835,7 +836,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .dereference = std::nullopt,
         .borrows = false,
         .driving = std::nullopt,
-        .refers = refers,
+        .category = category,
         .holding = OwnObject{.entries = entries, .by_value = storage},
         .member = member,
         .cpp_spelling = cpp,
@@ -849,9 +850,9 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
   // Something named by where it lies -- a table the run keeps, a structure a
   // unit states as a constant, the run's own state, what another entry
   // answers with -- which is handed on by moving the address, and refers into
-  // what it was built from as `refers` says.
+  // what it was built from as `category` says.
   static constexpr auto kNamedByAddress =
-      [](std::string_view name, std::string_view cpp, Refers refers,
+      [](std::string_view name, std::string_view cpp, LifetimeCategory category,
          LibraryMember member = NoMember{}) -> LibraryDeclData {
     return LibraryDeclData{
         .name = name,
@@ -865,7 +866,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .dereference = std::nullopt,
         .borrows = false,
         .driving = std::nullopt,
-        .refers = refers,
+        .category = category,
         .holding = StorageElsewhere{},
         .member = member,
         .cpp_spelling = cpp,
@@ -883,7 +884,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
       [](std::string_view name, std::string_view cpp,
          LibraryMember member = NoMember{}) -> LibraryDeclData {
     LibraryDeclData declaration =
-        kNamedByAddress(name, cpp, Refers::kToNothingEndingFirst, member);
+        kNamedByAddress(name, cpp, LifetimeCategory::kNotAPointer, member);
     declaration.movability = Movability::kImmovable;
     return declaration;
   };
@@ -907,7 +908,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .dereference = std::nullopt,
         .borrows = false,
         .driving = std::nullopt,
-        .refers = Refers::kToNothingEndingFirst,
+        .category = LifetimeCategory::kNotAPointer,
         .holding = OwnObject{.entries = entries, .by_value = std::nullopt},
         .member = member,
         .cpp_spelling = cpp,
@@ -920,11 +921,11 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
 
   // A facility reached as a live reference any number of holders copy: one
   // the runtime holds for the whole run, or one a reader builds for the one
-  // call it is handed to, as `refers` says.
-  static constexpr auto kFacility = [](std::string_view name,
-                                       std::string_view cpp,
-                                       Refers refers) -> LibraryDeclData {
-    LibraryDeclData declaration = kNamedByAddress(name, cpp, refers);
+  // call it is handed to, as `category` says.
+  static constexpr auto kFacility =
+      [](std::string_view name, std::string_view cpp,
+         LifetimeCategory category) -> LibraryDeclData {
+    LibraryDeclData declaration = kNamedByAddress(name, cpp, category);
     declaration.movability = Movability::kCopyable;
     return declaration;
   };
@@ -1011,7 +1012,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .dereference = std::nullopt,
         .borrows = false,
         .driving = std::nullopt,
-        .refers = Refers::kToNothingEndingFirst,
+        .category = LifetimeCategory::kNotAPointer,
         .holding = LaidOutByType{.storage = storage, .implements = traits},
         .member = ValueMember{},
         .cpp_spelling = cpp,
@@ -1041,7 +1042,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .dereference = std::nullopt,
         .borrows = false,
         .driving = std::nullopt,
-        .refers = Refers::kToNothingEndingFirst,
+        .category = LifetimeCategory::kNotAPointer,
         .holding = DomainObject{.domain = domain, .storage = storage},
         .member = ValueMember{},
         .cpp_spelling = cpp,
@@ -1072,14 +1073,14 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
   // A handle on storage somebody else keeps, or on a write in progress, held
   // by value in `storage`, which its entries carrying `entries` build and end
   // and which an owner holds as a member where `member` says; it refers into
-  // what it was built from as `refers` says.
+  // what it was built from as `category` says.
   static constexpr auto kHandle =
       [](std::string_view name, std::string_view entries, ObjectLayout storage,
          std::string_view cpp, std::span<const LibraryParam> params,
-         std::span<const LibraryAccess> accesses, Refers refers,
+         std::span<const LibraryAccess> accesses, LifetimeCategory category,
          LibraryMember member) -> LibraryDeclData {
     LibraryDeclData declaration =
-        kPayload(name, entries, storage, cpp, refers, member);
+        kPayload(name, entries, storage, cpp, category, member);
     declaration.params = params;
     declaration.movability = Movability::kImmovable;
     declaration.accesses = accesses;
@@ -1089,11 +1090,11 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
 
   // What the C side of a DPI call names by address, spelled as it spells it:
   // a chunk a canonical buffer's pointer addresses, or the handle of an open
-  // array, which refers into it as `refers` says.
-  static constexpr auto kDpiNamed = [](std::string_view name,
-                                       std::string_view spelling,
-                                       Refers refers) -> LibraryDeclData {
-    LibraryDeclData declaration = kNamedByAddress(name, spelling, refers);
+  // array, which refers into it as `category` says.
+  static constexpr auto kDpiNamed =
+      [](std::string_view name, std::string_view spelling,
+         LifetimeCategory category) -> LibraryDeclData {
+    LibraryDeclData declaration = kNamedByAddress(name, spelling, category);
     declaration.c_spelling = spelling;
     return declaration;
   };
@@ -1118,7 +1119,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
                                    std::string_view cpp) -> LibraryDeclData {
     LibraryDeclData declaration = kPayload(
         name, entries, kWordsNeedingEnd(size), cpp,
-        Refers::kToNothingEndingFirst);
+        LifetimeCategory::kNotAPointer);
     declaration.is_a_wait = true;
     declaration.movability = Movability::kImmovable;
     return declaration;
@@ -1198,7 +1199,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           .dereference = std::nullopt,
           .borrows = false,
           .driving = std::nullopt,
-          .refers = Refers::kToNothingEndingFirst,
+          .category = LifetimeCategory::kNotAPointer,
           .holding =
               DomainObject{
                   .domain = ValueDomain::kWildcardIndex,
@@ -1219,7 +1220,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
       static constexpr LibraryDeclData kWeakReference = [] {
         LibraryDeclData declaration = kPayload(
             "weak reference", "weak_reference", kWordsNeedingEnd(16),
-            "lyra::runtime::WeakObjectRef", Refers::kToNothingEndingFirst,
+            "lyra::runtime::WeakObjectRef", LifetimeCategory::kNotAPointer,
             OwnObjectMember{});
         declaration.params = kOneType;
         declaration.movability = Movability::kCopyable;
@@ -1235,7 +1236,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
       static constexpr LibraryDeclData kPrintItem = kBuiltBy(
           kPayload(
               "print item", "print_item", kWordsNeedingNoEnd(72),
-              "lyra::value::PrintItem", Refers::kIntoWhatItIsBuiltFrom),
+              "lyra::value::PrintItem", LifetimeCategory::kPointer),
           LibraryConstructor{
               .entry = BuiltinFn::kPrintItemMake,
               .integral_entry = BuiltinFn::kIntegralPrintItemMake});
@@ -1247,7 +1248,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
               "format specification", "format_spec",
               ObjectLayout{
                   .layout = {.size = 20, .align = 4}, .needs_end = false},
-              "lyra::value::FormatSpec", Refers::kToNothingEndingFirst),
+              "lyra::value::FormatSpec", LifetimeCategory::kNotAPointer),
           LibraryConstructor{.entry = BuiltinFn::kFormatSpecMake});
       return &kFormatSpec;
     }
@@ -1255,7 +1256,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
       static constexpr LibraryDeclData kFormatArg = kBuiltBy(
           kPayload(
               "format argument", "format_arg", kWordsNeedingNoEnd(40),
-              "lyra::value::FormatArg", Refers::kIntoWhatItIsBuiltFrom),
+              "lyra::value::FormatArg", LifetimeCategory::kPointer),
           LibraryConstructor{
               .entry = BuiltinFn::kFormatArgMake,
               .integral_entry = BuiltinFn::kIntegralFormatArgMake});
@@ -1266,14 +1267,15 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     case LibraryDecl::kTimeFormat: {
       static constexpr LibraryDeclData kTimeFormat = kNamedByAddress(
           "time format", "lyra::value::TimeFormat",
-          Refers::kToNothingEndingFirst);
+          LifetimeCategory::kNotAPointer);
       return &kTimeFormat;
     }
     case LibraryDecl::kHierarchySegment: {
       static constexpr LibraryDeclData kHierarchySegment = kBuiltBy(
           kPayload(
               "hierarchy segment", "hierarchy_segment", kWordsNeedingEnd(32),
-              "lyra::runtime::HierarchySegment", Refers::kToNothingEndingFirst),
+              "lyra::runtime::HierarchySegment",
+              LifetimeCategory::kNotAPointer),
           LibraryConstructor{.entry = BuiltinFn::kHierarchySegmentMake});
       return &kHierarchySegment;
     }
@@ -1283,14 +1285,14 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
       static constexpr LibraryDeclData kTrigger = kBuiltBy(
           kPayload(
               "trigger", "trigger", kWordsNeedingEnd(88),
-              "lyra::runtime::Trigger", Refers::kIntoWhatItIsBuiltFrom),
+              "lyra::runtime::Trigger", LifetimeCategory::kPointer),
           LibraryConstructor{.entry = BuiltinFn::kTriggerMake});
       return &kTrigger;
     }
     case LibraryDecl::kObservation: {
       static constexpr LibraryDeclData kObservation = kPayload(
           "observation", "observation", kWordsNeedingEnd(16),
-          "lyra::runtime::Observation", Refers::kToNothingEndingFirst);
+          "lyra::runtime::Observation", LifetimeCategory::kNotAPointer);
       return &kObservation;
     }
     // A report of what a read reached refers to the places it was handed,
@@ -1298,7 +1300,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     case LibraryDecl::kReadReport: {
       static constexpr LibraryDeclData kReadReport = kPayload(
           "read report", "read_report", kWordsNeedingEnd(120),
-          "lyra::runtime::ReadReport", Refers::kIntoWhatItIsBuiltFrom);
+          "lyra::runtime::ReadReport", LifetimeCategory::kPointer);
       return &kReadReport;
     }
     case LibraryDecl::kDelayWait: {
@@ -1384,7 +1386,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
       static constexpr LibraryDeclData kLeasedReference = [] {
         LibraryDeclData declaration = kPayload(
             "leased reference", "leased_reference", kWordsNeedingEnd(112),
-            "lyra::runtime::LeasedReference", Refers::kToNothingEndingFirst);
+            "lyra::runtime::LeasedReference", LifetimeCategory::kNotAPointer);
         declaration.movability = Movability::kCopyable;
         return declaration;
       }();
@@ -1395,14 +1397,14 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     case LibraryDecl::kChannelCancellation: {
       static constexpr LibraryDeclData kChannelCancellation = kPayload(
           "channel cancellation", "channel_cancellation", kWordsNeedingEnd(24),
-          "lyra::runtime::ChannelCancellation", Refers::kToNothingEndingFirst,
+          "lyra::runtime::ChannelCancellation", LifetimeCategory::kNotAPointer,
           OwnObjectMember{});
       return &kChannelCancellation;
     }
     case LibraryDecl::kNoThreadContext: {
       static constexpr LibraryDeclData kNoThreadContext = kPayload(
           "no-thread context", "no_thread_context", kWordsNeedingNoEnd(88),
-          "lyra::runtime::NoThreadContext", Refers::kToNothingEndingFirst,
+          "lyra::runtime::NoThreadContext", LifetimeCategory::kNotAPointer,
           OwnObjectMember{});
       return &kNoThreadContext;
     }
@@ -1411,7 +1413,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           kPayload(
               "DPI canonical bit buffer", "dpi_bit_buffer",
               kWordsNeedingEnd(24), "lyra::value::DpiBitBuffer",
-              Refers::kToNothingEndingFirst),
+              LifetimeCategory::kNotAPointer),
           LibraryConstructor{.entry = BuiltinFn::kDpiBitBufferMake});
       return &kDpiBitBuffer;
     }
@@ -1420,7 +1422,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           kPayload(
               "DPI canonical logic buffer", "dpi_logic_buffer",
               kWordsNeedingEnd(24), "lyra::value::DpiLogicBuffer",
-              Refers::kToNothingEndingFirst),
+              LifetimeCategory::kNotAPointer),
           LibraryConstructor{.entry = BuiltinFn::kDpiLogicBufferMake});
       return &kDpiLogicBuffer;
     }
@@ -1428,14 +1430,14 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
       static constexpr LibraryDeclData kDpiOpenArray = kBuiltBy(
           kPayload(
               "DPI open array", "dpi_open_array", kWordsNeedingEnd(64),
-              "lyra::value::DpiOpenArray", Refers::kToNothingEndingFirst),
+              "lyra::value::DpiOpenArray", LifetimeCategory::kNotAPointer),
           LibraryConstructor{.entry = BuiltinFn::kDpiOpenArrayMake});
       return &kDpiOpenArray;
     }
     case LibraryDecl::kMemoryWords: {
       static constexpr LibraryDeclData kMemoryWords = kPayload(
           "memory task words", "memory_words", kWordsNeedingEnd(8),
-          "lyra::runtime::MemoryWords", Refers::kToNothingEndingFirst);
+          "lyra::runtime::MemoryWords", LifetimeCategory::kNotAPointer);
       return &kMemoryWords;
     }
     // A table a unit states as a constant, which outlives every reader, so a
@@ -1443,17 +1445,17 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     case LibraryDecl::kEnumeration: {
       static constexpr LibraryDeclData kEnumeration = kNamedByAddress(
           "enumeration", "lyra::value::Enumeration",
-          Refers::kToNothingEndingFirst, BorrowedMember{});
+          LifetimeCategory::kNotAPointer, BorrowedMember{});
       return &kEnumeration;
     }
     case LibraryDecl::kDpiBitChunk: {
       static constexpr LibraryDeclData kDpiBitChunk = kDpiNamed(
-          "DPI bit chunk", "svBitVecVal", Refers::kToNothingEndingFirst);
+          "DPI bit chunk", "svBitVecVal", LifetimeCategory::kNotAPointer);
       return &kDpiBitChunk;
     }
     case LibraryDecl::kDpiLogicChunk: {
       static constexpr LibraryDeclData kDpiLogicChunk = kDpiNamed(
-          "DPI logic chunk", "svLogicVecVal", Refers::kToNothingEndingFirst);
+          "DPI logic chunk", "svLogicVecVal", LifetimeCategory::kNotAPointer);
       return &kDpiLogicChunk;
     }
     // LRM Annex H.8.6: an open array is passed by handle in either direction,
@@ -1463,7 +1465,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     case LibraryDecl::kDpiOpenArrayHandle: {
       static constexpr LibraryDeclData kDpiOpenArrayHandle = kDpiNamed(
           "DPI open array handle", "const svOpenArrayHandle",
-          Refers::kIntoWhatItIsBuiltFrom);
+          LifetimeCategory::kPointer);
       return &kDpiOpenArrayHandle;
     }
     // One word, crossing to the library as that word, which a copy holds
@@ -1472,7 +1474,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
       static constexpr LibraryDeclData kWatchedPlace = [] {
         LibraryDeclData declaration = kNamedByAddress(
             "watched place", "lyra::runtime::WatchedPlace",
-            Refers::kIntoWhatItIsBuiltFrom);
+            LifetimeCategory::kPointer);
         declaration.movability = Movability::kCopyable;
         return declaration;
       }();
@@ -1483,7 +1485,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     case LibraryDecl::kControlEffect: {
       static constexpr LibraryDeclData kControlEffect = kNamedByAddress(
           "control effect", "lyra::runtime::ControlEffect",
-          Refers::kToNothingEndingFirst);
+          LifetimeCategory::kNotAPointer);
       return &kControlEffect;
     }
 
@@ -1560,7 +1562,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         LibraryDeclData declaration = kBuiltBy(
             kNamedByAddress(
                 "sequence", "lyra::runtime::Sequence",
-                Refers::kToNothingEndingFirst, BorrowedMember{}),
+                LifetimeCategory::kNotAPointer, BorrowedMember{}),
             LibraryConstructor{.entry = BuiltinFn::kSequenceMake});
         declaration.params = kOneType;
         declaration.default_value = BuiltinFn::kSequenceEmpty;
@@ -1576,138 +1578,138 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     case LibraryDecl::kObjectDefinition: {
       static constexpr LibraryDeclData kObjectDefinition = kNamedByAddress(
           "object definition", "lyra::abi::ObjectDefinition",
-          Refers::kToNothingEndingFirst, BorrowedMember{});
+          LifetimeCategory::kNotAPointer, BorrowedMember{});
       return &kObjectDefinition;
     }
     // The records the run is described by, which a unit states as constants
     // and which outlive every reader.
     case LibraryDecl::kScopeInfo: {
       static constexpr LibraryDeclData kScopeInfo = kNamedByAddress(
-          "scope info", "lyra::abi::ScopeInfo", Refers::kToNothingEndingFirst);
+          "scope info", "lyra::abi::ScopeInfo", LifetimeCategory::kNotAPointer);
       return &kScopeInfo;
     }
     case LibraryDecl::kDefinitionRecord: {
       static constexpr LibraryDeclData kDefinitionRecord = kNamedByAddress(
           "definition record", "lyra::abi::DefinitionRecord",
-          Refers::kToNothingEndingFirst);
+          LifetimeCategory::kNotAPointer);
       return &kDefinitionRecord;
     }
     case LibraryDecl::kElaboratedScopeRecord: {
       static constexpr LibraryDeclData kElaboratedScopeRecord = kNamedByAddress(
           "elaborated scope record", "lyra::abi::ElaboratedScopeRecord",
-          Refers::kToNothingEndingFirst);
+          LifetimeCategory::kNotAPointer);
       return &kElaboratedScopeRecord;
     }
     case LibraryDecl::kLexicalScopeRecord: {
       static constexpr LibraryDeclData kLexicalScopeRecord = kNamedByAddress(
           "lexical scope record", "lyra::abi::LexicalScopeRecord",
-          Refers::kToNothingEndingFirst);
+          LifetimeCategory::kNotAPointer);
       return &kLexicalScopeRecord;
     }
     case LibraryDecl::kScopeDeclarations: {
       static constexpr LibraryDeclData kScopeDeclarations = kNamedByAddress(
           "scope declarations", "lyra::abi::ScopeDeclarations",
-          Refers::kToNothingEndingFirst);
+          LifetimeCategory::kNotAPointer);
       return &kScopeDeclarations;
     }
     case LibraryDecl::kScopeCallable: {
       static constexpr LibraryDeclData kScopeCallable = kNamedByAddress(
           "scope callable", "lyra::abi::ScopeCallable",
-          Refers::kToNothingEndingFirst);
+          LifetimeCategory::kNotAPointer);
       return &kScopeCallable;
     }
     case LibraryDecl::kProcessDefinition: {
       static constexpr LibraryDeclData kProcessDefinition = kNamedByAddress(
           "process definition", "lyra::abi::ProcessDefinition",
-          Refers::kToNothingEndingFirst);
+          LifetimeCategory::kNotAPointer);
       return &kProcessDefinition;
     }
     case LibraryDecl::kReactionDefinition: {
       static constexpr LibraryDeclData kReactionDefinition = kNamedByAddress(
           "reaction definition", "lyra::abi::ReactionDefinition",
-          Refers::kToNothingEndingFirst);
+          LifetimeCategory::kNotAPointer);
       return &kReactionDefinition;
     }
     case LibraryDecl::kClassObjectInfo: {
       static constexpr LibraryDeclData kClassObjectInfo = kNamedByAddress(
           "class object info", "lyra::abi::ClassObjectInfo",
-          Refers::kToNothingEndingFirst);
+          LifetimeCategory::kNotAPointer);
       return &kClassObjectInfo;
     }
     case LibraryDecl::kInterfaceRow: {
       static constexpr LibraryDeclData kInterfaceRow = kNamedByAddress(
           "interface row", "lyra::abi::InterfaceRow",
-          Refers::kToNothingEndingFirst);
+          LifetimeCategory::kNotAPointer);
       return &kInterfaceRow;
     }
     case LibraryDecl::kConstructionTable: {
       static constexpr LibraryDeclData kConstructionTable = kNamedByAddress(
           "construction table", "lyra::abi::ConstructionTable",
-          Refers::kToNothingEndingFirst);
+          LifetimeCategory::kNotAPointer);
       return &kConstructionTable;
     }
     case LibraryDecl::kInstantiation: {
       static constexpr LibraryDeclData kInstantiation = kNamedByAddress(
           "instantiation", "lyra::abi::Instantiation",
-          Refers::kToNothingEndingFirst);
+          LifetimeCategory::kNotAPointer);
       return &kInstantiation;
     }
     case LibraryDecl::kGeneratePlaces: {
       static constexpr LibraryDeclData kGeneratePlaces = kNamedByAddress(
           "generate places", "lyra::abi::GeneratePlaces",
-          Refers::kToNothingEndingFirst);
+          LifetimeCategory::kNotAPointer);
       return &kGeneratePlaces;
     }
     case LibraryDecl::kTypespec: {
       static constexpr LibraryDeclData kTypespec = kNamedByAddress(
-          "typespec", "lyra::abi::Typespec", Refers::kToNothingEndingFirst);
+          "typespec", "lyra::abi::Typespec", LifetimeCategory::kNotAPointer);
       return &kTypespec;
     }
     case LibraryDecl::kTypespecMember: {
       static constexpr LibraryDeclData kTypespecMember = kNamedByAddress(
           "typespec member", "lyra::abi::TypespecMember",
-          Refers::kToNothingEndingFirst);
+          LifetimeCategory::kNotAPointer);
       return &kTypespecMember;
     }
     case LibraryDecl::kStorageLocation: {
       static constexpr LibraryDeclData kStorageLocation = kNamedByAddress(
           "storage location", "lyra::abi::StorageLocation",
-          Refers::kToNothingEndingFirst);
+          LifetimeCategory::kNotAPointer);
       return &kStorageLocation;
     }
     case LibraryDecl::kDataObjectOperations: {
       static constexpr LibraryDeclData kDataObjectOperations = kNamedByAddress(
           "data object operations", "lyra::abi::DataObjectOperations",
-          Refers::kToNothingEndingFirst);
+          LifetimeCategory::kNotAPointer);
       return &kDataObjectOperations;
     }
     case LibraryDecl::kDataObjectRecord: {
       static constexpr LibraryDeclData kDataObjectRecord = kNamedByAddress(
           "data object record", "lyra::abi::DataObjectRecord",
-          Refers::kToNothingEndingFirst);
+          LifetimeCategory::kNotAPointer);
       return &kDataObjectRecord;
     }
     case LibraryDecl::kDescribedPort: {
       static constexpr LibraryDeclData kDescribedPort = kNamedByAddress(
           "described port", "lyra::abi::DescribedPort",
-          Refers::kToNothingEndingFirst);
+          LifetimeCategory::kNotAPointer);
       return &kDescribedPort;
     }
     case LibraryDecl::kRecycler: {
       static constexpr LibraryDeclData kRecycler = kNamedByAddress(
-          "recycler", "lyra::value::Recycler", Refers::kToNothingEndingFirst);
+          "recycler", "lyra::value::Recycler", LifetimeCategory::kNotAPointer);
       return &kRecycler;
     }
     case LibraryDecl::kLeaseCount: {
       static constexpr LibraryDeclData kLeaseCount = kNamedByAddress(
           "lease count", "lyra::value::LeaseCount",
-          Refers::kToNothingEndingFirst);
+          LifetimeCategory::kNotAPointer);
       return &kLeaseCount;
     }
     case LibraryDecl::kValueType: {
       static constexpr LibraryDeclData kValueType = kNamedByAddress(
           "value type", "lyra::value::ValueType",
-          Refers::kToNothingEndingFirst);
+          LifetimeCategory::kNotAPointer);
       return &kValueType;
     }
     // Made once for the run and kept by it, so an object or a scope naming
@@ -1716,9 +1718,9 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
       static constexpr LibraryDeclData kRunTimeClass = [] {
         LibraryDeclData declaration = kNamedByAddress(
             "run-time class", "lyra::runtime::RunTimeClass",
-            Refers::kToNothingEndingFirst, BorrowedMember{});
+            LifetimeCategory::kNotAPointer, BorrowedMember{});
         declaration.holding =
-            StorageElsewhere{.lifetime = ObjectLifetime::kTheRun};
+            StorageElsewhere{.lifetime = ObjectLifetime::kStatic};
         return declaration;
       }();
       return &kRunTimeClass;
@@ -1729,7 +1731,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
       static constexpr LibraryDeclData kSourceLocation = [] {
         LibraryDeclData declaration = kNamedByAddress(
             "source location", "lyra::base::SourceLocation",
-            Refers::kToNothingEndingFirst, BorrowedMember{});
+            LifetimeCategory::kNotAPointer, BorrowedMember{});
         declaration.movability = Movability::kCopyable;
         return declaration;
       }();
@@ -1740,26 +1742,26 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     case LibraryDecl::kSourceLocationRecord: {
       static constexpr LibraryDeclData kSourceLocationRecord = kNamedByAddress(
           "source location record", "lyra::base::SourceLocation::Impl",
-          Refers::kToNothingEndingFirst);
+          LifetimeCategory::kNotAPointer);
       return &kSourceLocationRecord;
     }
 
     case LibraryDecl::kRuntimeEffects: {
       static constexpr LibraryDeclData kRuntimeEffects = kFacility(
           "runtime effects", "lyra::runtime::RuntimeEffects&",
-          Refers::kToNothingEndingFirst);
+          LifetimeCategory::kNotAPointer);
       return &kRuntimeEffects;
     }
     case LibraryDecl::kFileTable: {
       static constexpr LibraryDeclData kFileTable = kFacility(
           "file table", "lyra::runtime::FileTable&",
-          Refers::kToNothingEndingFirst);
+          LifetimeCategory::kNotAPointer);
       return &kFileTable;
     }
     case LibraryDecl::kDiagnosticDispatcher: {
       static constexpr LibraryDeclData kDiagnosticDispatcher = kFacility(
           "diagnostic dispatcher", "lyra::runtime::DiagnosticDispatcher&",
-          Refers::kToNothingEndingFirst);
+          LifetimeCategory::kNotAPointer);
       return &kDiagnosticDispatcher;
     }
     // What a reader builds for the one call it is handed to -- a walker over
@@ -1768,37 +1770,37 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     case LibraryDecl::kValueSerializer: {
       static constexpr LibraryDeclData kValueSerializer = kFacility(
           "value serializer", "lyra::runtime::ValueSerializer&",
-          Refers::kIntoWhatItIsBuiltFrom);
+          LifetimeCategory::kPointer);
       return &kValueSerializer;
     }
     case LibraryDecl::kSelectionSettler: {
       static constexpr LibraryDeclData kSelectionSettler = kFacility(
           "selection settler", "lyra::runtime::SelectionSettler&",
-          Refers::kIntoWhatItIsBuiltFrom);
+          LifetimeCategory::kPointer);
       return &kSelectionSettler;
     }
     case LibraryDecl::kValueDeserializer: {
       static constexpr LibraryDeclData kValueDeserializer = kFacility(
           "value deserializer", "lyra::runtime::ValueDeserializer&",
-          Refers::kIntoWhatItIsBuiltFrom);
+          LifetimeCategory::kPointer);
       return &kValueDeserializer;
     }
     case LibraryDecl::kSelection: {
       static constexpr LibraryDeclData kSelection = kFacility(
           "selection", "const lyra::runtime::Selection&",
-          Refers::kIntoWhatItIsBuiltFrom);
+          LifetimeCategory::kPointer);
       return &kSelection;
     }
     case LibraryDecl::kSubscriber: {
       static constexpr LibraryDeclData kSubscriber = kFacility(
           "subscriber", "lyra::runtime::Subscriber&",
-          Refers::kIntoWhatItIsBuiltFrom);
+          LifetimeCategory::kPointer);
       return &kSubscriber;
     }
     case LibraryDecl::kPositionsRead: {
       static constexpr LibraryDeclData kPositionsRead = kFacility(
           "positions read", "const lyra::value::ConstIntegralView&",
-          Refers::kIntoWhatItIsBuiltFrom);
+          LifetimeCategory::kPointer);
       return &kPositionsRead;
     }
 
@@ -1844,7 +1846,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
             "resolved net driver", "resolved_net_driver",
             kWordsNeedingNoEnd(16), "lyra::runtime::ResolvedNetDriver",
             kOneValue, kResolvedNetDriverAccesses,
-            Refers::kToNothingEndingFirst, OwnObjectMember{});
+            LifetimeCategory::kNotAPointer, OwnObjectMember{});
         std::get<OwnObject>(declaration.holding).trivially_copyable = true;
         declaration.value_type_told_where_built = true;
         return declaration;
@@ -1857,7 +1859,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
             "unresolved net driver", "unresolved_net_driver",
             kWordsNeedingNoEnd(8), "lyra::runtime::UnresolvedNetDriver",
             kOneValue, kUnresolvedNetDriverAccesses,
-            Refers::kToNothingEndingFirst, OwnObjectMember{});
+            LifetimeCategory::kNotAPointer, OwnObjectMember{});
         std::get<OwnObject>(declaration.holding).trivially_copyable = true;
         declaration.dereference = DereferenceReaches::kStorage;
         declaration.value_type_told_where_built = true;
@@ -1875,7 +1877,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         LibraryDeclData declaration = kHandle(
             "variable reference", "ref", kWordsNeedingNoEnd(72),
             "lyra::runtime::VariableRef", kRefersToAValue, kReferenceAccesses,
-            Refers::kIntoWhatItIsBuiltFrom, OwnObjectMember{});
+            LifetimeCategory::kPointer, OwnObjectMember{});
         declaration.movability = Movability::kCopyable;
         declaration.dereference = DereferenceReaches::kStorage;
         declaration.borrows = true;
@@ -1888,7 +1890,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         LibraryDeclData declaration = kHandle(
             "reference wrapper", "ref", kWordsNeedingNoEnd(72),
             "lyra::runtime::VariableRef", kRefersToAValue,
-            kReferenceWrapperAccesses, Refers::kIntoWhatItIsBuiltFrom,
+            kReferenceWrapperAccesses, LifetimeCategory::kPointer,
             OwnObjectMember{});
         declaration.dereference = DereferenceReaches::kStorage;
         declaration.borrows = true;
@@ -1902,7 +1904,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
             "reference to a value of any type", "any_reference",
             kWordsNeedingNoEnd(40), "lyra::runtime::AnyReference",
             kRefersToAnyValue, kAnyReferenceAccesses,
-            Refers::kIntoWhatItIsBuiltFrom, OwnObjectMember{});
+            LifetimeCategory::kPointer, OwnObjectMember{});
         declaration.movability = Movability::kCopyable;
         declaration.borrows = true;
         declaration.cpp_spelling_takes_args = false;
@@ -1921,7 +1923,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
       static constexpr LibraryDeclData kOpenWrite = kHandle(
           "open write", "open_write", kWordsNeedingEnd(456),
           "lyra::runtime::ScopedMutation", kReportsToASink, kOpenWriteAccesses,
-          Refers::kIntoWhatItIsBuiltFrom, NoMember{});
+          LifetimeCategory::kPointer, NoMember{});
       return &kOpenWrite;
     }
     case LibraryDecl::kDesignation: {
@@ -1929,7 +1931,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         LibraryDeclData declaration = kHandle(
             "designation", "designation", kWordsNeedingNoEnd(16),
             "lyra::runtime::Designation", kDesignatesAPart,
-            kDesignationAccesses, Refers::kIntoWhatItIsBuiltFrom, NoMember{});
+            kDesignationAccesses, LifetimeCategory::kPointer, NoMember{});
         declaration.dereference = DereferenceReaches::kLanding;
         return declaration;
       }();
@@ -1940,7 +1942,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         LibraryDeclData declaration = kHandle(
             "object write", "object_write", kWordsNeedingEnd(16),
             "lyra::runtime::ObjectWrite", kOneValue, kObjectWriteAccesses,
-            Refers::kIntoWhatItIsBuiltFrom, NoMember{});
+            LifetimeCategory::kPointer, NoMember{});
         declaration.constructor =
             LibraryConstructor{.entry = BuiltinFn::kOpenObjectWrite};
         declaration.dereference = DereferenceReaches::kWrittenObject;
@@ -1951,40 +1953,39 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
 
     case LibraryDecl::kScope: {
       static constexpr LibraryDeclData kScope = kObjectOfClass(
-          "scope", LibraryClass{.lifetime = ObjectLifetime::kTheRun},
+          "scope", LibraryClass{.lifetime = ObjectLifetime::kStatic},
           "lyra::runtime::Scope");
       return &kScope;
     }
     case LibraryDecl::kObjectRoot: {
       static constexpr LibraryDeclData kObjectRoot = kObjectOfClass(
-          "object", LibraryClass{.lifetime = ObjectLifetime::kWhileReferenced},
+          "object", LibraryClass{.lifetime = ObjectLifetime::kManaged},
           "lyra::runtime::GcObject");
       return &kObjectRoot;
     }
     case LibraryDecl::kClassObject: {
       static constexpr LibraryDeclData kClassObject = kObjectOfClass(
-          "class object",
-          LibraryClass{.lifetime = ObjectLifetime::kWhileReferenced},
+          "class object", LibraryClass{.lifetime = ObjectLifetime::kManaged},
           "lyra::runtime::ClassObject");
       return &kClassObject;
     }
     case LibraryDecl::kProcess: {
       static constexpr LibraryDeclData kProcess = kObjectOfClass(
-          "process", LibraryClass{.lifetime = ObjectLifetime::kWhileReferenced},
+          "process", LibraryClass{.lifetime = ObjectLifetime::kManaged},
           "lyra::runtime::RuntimeProcess");
       return &kProcess;
     }
     case LibraryDecl::kSynchronizationObject: {
       static constexpr LibraryDeclData kSynchronizationObject = kObjectOfClass(
           "synchronization object",
-          LibraryClass{.lifetime = ObjectLifetime::kWhileReferenced},
+          LibraryClass{.lifetime = ObjectLifetime::kManaged},
           "lyra::runtime::SynchronizationObject");
       return &kSynchronizationObject;
     }
     case LibraryDecl::kConstraintProblem: {
       static constexpr LibraryDeclData kConstraintProblem = kObjectOfClass(
           "constraint problem",
-          LibraryClass{.lifetime = ObjectLifetime::kWhileReferenced},
+          LibraryClass{.lifetime = ObjectLifetime::kManaged},
           "lyra::runtime::ConstraintProblem");
       return &kConstraintProblem;
     }

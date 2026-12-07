@@ -14,6 +14,7 @@
 
 #include "lyra/base/arena.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/overloaded.hpp"
 #include "lyra/diag/source_manager.hpp"
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/code_source.hpp"
@@ -695,10 +696,16 @@ class BodyTemporaries {
     }
     const mir::Block& from = rebuild.From();
     for (const mir::Retained& retained : mir::RetainedBy(*unit_, from, held)) {
-      const auto* made = std::get_if<mir::ValueMadeAt>(&retained.root);
-      if (made != nullptr && made->block == &from && !retained.chosen) {
-        evaluations_.back().held_first.insert(made->node);
-      }
+      std::visit(
+          Overloaded{
+              [&](const mir::Temporary& made) {
+                if (made.block == &from && !retained.chosen) {
+                  evaluations_.back().held_first.insert(made.node);
+                }
+              },
+              [](const mir::Local&) {}, [](const mir::ManagedObject&) {},
+              [](const mir::Universal&) {}},
+          retained.root);
     }
     const mir::TypeId type = from.exprs.Get(held).type;
     const mir::ExprId value = build();

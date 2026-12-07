@@ -1,16 +1,23 @@
 #include "lyra/mir/closure_signature.hpp"
 
+#include <cstddef>
+#include <format>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/closure_id.hpp"
+#include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/local.hpp"
+#include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/callable_bounds.hpp"
 
 namespace lyra::mir {
@@ -127,6 +134,71 @@ auto ClosureErasureOf(const TypePool& types, TypeId from, TypeId to)
     return std::nullopt;
   }
   return ClosureErasure{.closure = known->closure_id, .erased = *erased};
+}
+
+auto BorrowedClosureOf(const TypePool& types, TypeId type)
+    -> const ClosureType* {
+  const auto* pointer = types.Get(type).As<PointerType>();
+  return pointer != nullptr && pointer->ownership == PointerOwnership::kBorrowed
+             ? types.Get(pointer->pointee).As<ClosureType>()
+             : nullptr;
+}
+
+auto ErasedCallableOf(const TypePool& types, TypeId type)
+    -> const ErasedCallableType* {
+  const Type& holder = types.Get(type);
+  if (const auto* pointer = holder.As<PointerType>()) {
+    return types.Get(pointer->pointee).As<ErasedCallableType>();
+  }
+  if (const auto* reference = holder.As<ReferenceType>()) {
+    return types.Get(reference->referent).As<ErasedCallableType>();
+  }
+  return nullptr;
+}
+
+namespace {
+
+// Whether a value of `type` hands closures or started bodies over.
+auto HandsCallablesOver(const TypePool& types, TypeId type) -> bool {
+  const Type& t = types.Get(type);
+  if (const auto* run = t.As<MachineArrayType>()) {
+    return HandsCallablesOver(types, run->element);
+  }
+  return t.Is<CoroutineType>() || BorrowedClosureOf(types, type) != nullptr ||
+         ErasedCallableOf(types, type) != nullptr;
+}
+
+}  // namespace
+
+auto CallableArgumentsOf(
+    const TypePool& types, const Block& block, const CallExpr& call)
+    -> std::vector<CallableArgument> {
+  const std::optional<support::BuiltinFn> fn = DirectBuiltinFn(call);
+  if (!fn.has_value()) {
+    return {};
+  }
+  std::vector<ExprId> operands;
+  for (const ExprId argument : call.arguments) {
+    if (HandsCallablesOver(types, block.exprs.Get(argument).type)) {
+      operands.push_back(argument);
+    }
+  }
+  const support::RuntimeEntry entry = support::RuntimeEntryOf(*fn);
+  const std::span<const support::CallableBounds> bounds = entry.callables.All();
+  if (operands.size() != bounds.size()) {
+    throw InternalError(
+        std::format(
+            "mir: a call of '{}' hands it {} operands handing it closures "
+            "than it states -- please report this as a bug",
+            entry.name, operands.size() > bounds.size() ? "more" : "fewer"));
+  }
+  std::vector<CallableArgument> handed;
+  handed.reserve(operands.size());
+  for (std::size_t i = 0; i < operands.size(); ++i) {
+    handed.push_back(
+        CallableArgument{.operand = operands[i], .bounds = bounds[i]});
+  }
+  return handed;
 }
 
 }  // namespace lyra::mir

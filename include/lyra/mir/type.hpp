@@ -438,10 +438,11 @@ class Type {
   [[nodiscard]] auto IsAWait() const -> bool;
 
   // Whether a value of this type refers to something without keeping it
-  // alive, so that it may not outlive it: a reference, a borrowed pointer, a
-  // machine string or span, or a value of a type the library declares as
-  // referring into what it is built from.
-  [[nodiscard]] auto RefersWithoutOwning() const -> bool;
+  // alive, so that it may not outlive it, as clang's
+  // `isReferenceOrPointerLikeType` says of a C++ type: a reference, a borrowed
+  // pointer, a machine string or span, or a value of a type the library
+  // declares to be a pointer.
+  [[nodiscard]] auto IsReferenceOrPointerLike() const -> bool;
 
   // Whether a value of this type names storage kept elsewhere -- the run's own
   // state, a table it keeps, an object of a library class -- as the

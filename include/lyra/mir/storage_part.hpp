@@ -129,38 +129,69 @@ struct LocalDeclaration {
   ExprId init{};
 };
 
-// What a value depends on staying alive: storage a local holds, or a value a
-// node makes.
-struct StorageOfLocal {
+// What a value depends on staying alive, as clang's lifetime check names a
+// local variable and a temporary (`Local`, CheckExprLifetime.cpp): the
+// storage a local holds, which lives with its block; a temporary a node
+// makes, which lives with its full-expression; an object that lives while it
+// is referenced, which a reference reaches holding no share of it; or the
+// referent of a reference read out of a local whose binding the walk does not
+// follow -- a parameter, which its caller bound -- or out of a capture of the
+// closure the body runs on, which that closure's maker bound, as rustc gives
+// each a universal region (`universal_regions.rs`).
+struct Local {
   LocalId local{};
 };
-struct ValueMadeAt {
+struct Temporary {
   const Block* block = nullptr;
   ExprId node{};
+};
+struct ManagedObject {};
+struct Universal {
+  const Block* block = nullptr;
+  ExprId place{};
 };
 
 // One thing a value depends on, and whether it is reached only through an arm
 // of a choice or the value a nested block yields, and so is made only once
 // that is chosen.
 struct Retained {
-  std::variant<StorageOfLocal, ValueMadeAt> root;
+  std::variant<Local, Temporary, ManagedObject, Universal> root;
   bool chosen = false;
 };
+
+// The capture of the closure a body runs on that the place `place` of `block`
+// lies in, where it lies in one: a body reaches what its closure captured
+// through its receiver, however the receiver holds the closure, as rustc's
+// THIR names a captured variable apart from the receiver it is reached
+// through (`ExprKind::UpvarRef`).
+auto CaptureOf(const Block& block, ExprId place)
+    -> std::optional<ClosureFieldTarget>;
 
 // Each thing the value `value` of `in` depends on staying alive, as clang's
 // `visitLocalsRetainedByInitializer` hands its visitor each local and
 // temporary an initializer retains (CheckExprLifetime.cpp). A part lies in
 // what it is taken on; a borrow and an address refer into what they are taken
-// of; a cast, a composite, a tagged value and a closure refer into what they
-// are made of; a dereference reaches what a reference refers to or what an
-// owner keeps, and nothing through a reference to an object whose lifetime is
-// its own; and a call answering without owning refers into what it is entered
-// on, as Rust's elision ties a method's answer to `&self`, or into its
-// arguments where it is entered on nothing. A value read out of a place is
-// taken as it lies there, so what it keeps is that place's. A reference or an
-// owner read out of a local whose declaration `declared` answers is followed
-// into what initialized it; otherwise a reference refers to what it was bound
-// to elsewhere, and an owner's keeper is the local's storage.
+// of; a cast, a composite, a tagged value, a closure, a box and a closure made
+// one of no known type refer into what they are made of, as a Rust `Box<T>`
+// carries `T`'s lifetimes and its unsizing keeps them; a reference to an
+// object that lives for the whole run reaches nothing that ends, and one to an
+// object that lives while it is referenced, and a dereference of one, reach
+// the object and what keeps the reference; a dereference reaches what any
+// other reference refers to or what an owner keeps; a call answering a value
+// that holds a reference anywhere in it refers into what it is entered on, as
+// Rust's elision ties a method's answer to `&self`, or into its arguments
+// where it is entered on nothing; and a call's answer refers into every
+// operand its entry asks to outlive the answer, as clang reads a parameter
+// marked `[[clang::lifetimebound]]`, whatever the answer's type. A value read
+// out of a place is taken as it lies there, so what it keeps is that place's.
+// A value holding a reference anywhere in it -- a component, an element, a
+// capture, what a box holds -- read out of a local whose declaration
+// `declared` answers is followed into what initialized it; one read out of
+// any other storage that is no capture refers to what was stored there --
+// what the value made here, or the followed local, that the storage is part
+// of was made from -- and, stored beyond a pointer, to what outlives the
+// storage, as a Rust `&'a &'b T` implies `'b: 'a`, so it depends on what that
+// storage does; and an owner's keeper is the storage it is read out of.
 auto RetainedBy(
     const CompilationUnit& unit, const Block& in, ExprId value,
     const std::function<std::optional<LocalDeclaration>(LocalId)>& declared =

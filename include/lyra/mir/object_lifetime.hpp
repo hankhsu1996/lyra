@@ -26,25 +26,24 @@ template <typename BaseOf>
           [&](const ClassId& cls) {
             const std::optional<ClassRef> base = base_of(cls);
             return base.has_value() ? LifetimeOfLineage(*base, base_of)
-                                    : ObjectLifetime::kWhileReferenced;
+                                    : ObjectLifetime::kManaged;
           },
-          [](const ObjectTreeRootRef&) { return ObjectLifetime::kTheRun; },
-          [](const ClassObjectRootRef&) {
-            return ObjectLifetime::kWhileReferenced;
-          },
-          [](const ObjectRootRef&) {
-            return ObjectLifetime::kWhileReferenced;
-          }},
+          [](const ObjectTreeRootRef&) { return ObjectLifetime::kStatic; },
+          [](const ClassObjectRootRef&) { return ObjectLifetime::kManaged; },
+          [](const ObjectRootRef&) { return ObjectLifetime::kManaged; }},
       of);
 }
 
-// The lifetime of the object `pointee`, which a pointer or a reference reaches:
-// an object of a class the program declares, or one of a library class, whose
-// declaration states it. Neither states a lifetime of its own, so this is read
-// off what it reaches. Storage elsewhere lives as its declaration says where it
-// says. Absent otherwise, where the storage lives as long as whatever holds
-// it.
-[[nodiscard]] auto ObjectLifetimeOf(const CompilationUnit& unit, TypeId pointee)
+// The lifetime of the object a value of `reference` refers to, where its type
+// says it refers to one: through a borrowed pointer, a managed reference or an
+// unmanaged one, to an object of a class the program declares or of a library
+// class, whose declaration states it, or to storage elsewhere that lives as its
+// declaration says. A pointer or a reference states no lifetime of its own, so
+// this is read off what it reaches. An owning pointer's referent ends with its
+// owner, and any other storage lives as long as whatever holds it, so neither
+// names an object.
+[[nodiscard]] auto ReferentLifetime(
+    const CompilationUnit& unit, TypeId reference)
     -> std::optional<support::ObjectLifetime>;
 
 }  // namespace lyra::mir
