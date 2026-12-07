@@ -770,16 +770,17 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "wait_on_property_evaluation",
           .declaration = RuntimeFunction("WaitOnPropertyEvaluation"),
           .takes_the_runtime_handle = true,
+          .builds_wait = LibraryDecl::kPropertyEvaluationWait,
           .takes_the_location = false};
     case BuiltinFn::kAttemptsOf:
       return {
           .name = "attempts_of",
-          .declaration = RuntimeFunction("AttemptsOf"),
+          .declaration = Method{"Attempts"},
           .takes_the_location = false};
     case BuiltinFn::kBindPropertyEvaluation:
       return {
           .name = "bind_property_evaluation",
-          .declaration = RuntimeFunction("BindPropertyEvaluation"),
+          .declaration = Method{"Bind"},
           .takes_the_location = false,
           .callables = {
               kEffectFnWhileItsAnswerIsHeld,
@@ -1278,12 +1279,14 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "resume_in_nba_region",
           .declaration = RuntimeFunction("ResumeInNbaRegion"),
+          .builds_wait = LibraryDecl::kNbaRegionWait,
           .takes_the_location = false};
     case BuiltinFn::kResumeInRegionAfter:
       return {
           .name = "resume_in_region_after",
           .declaration = RuntimeFunction("ResumeInRegionAfter"),
           .takes_the_runtime_handle = true,
+          .builds_wait = LibraryDecl::kNamedRegionWait,
           .takes_the_location = false,
           .operands = {kMachine, kMachine, kNumber}};
     case BuiltinFn::kResumeInRegionAfterReal:
@@ -1291,6 +1294,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "resume_in_region_after_real",
           .declaration = RuntimeFunction("ResumeInRegionAfterReal"),
           .takes_the_runtime_handle = true,
+          .builds_wait = LibraryDecl::kNamedRegionWait,
           .takes_the_location = false};
     case BuiltinFn::kPostponedEffects:
       return {
@@ -1953,6 +1957,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "delay",
           .declaration = RuntimeFunction("Delay"),
           .takes_the_runtime_handle = true,
+          .builds_wait = LibraryDecl::kDelayWait,
           .takes_the_location = false,
           .operands = {kMachine, kNumber}};
     case BuiltinFn::kDelayReal:
@@ -1960,6 +1965,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "delay_real",
           .declaration = RuntimeFunction("DelayReal"),
           .takes_the_runtime_handle = true,
+          .builds_wait = LibraryDecl::kDelayWait,
           .takes_the_location = false};
     case BuiltinFn::kDelayTicks:
       return {
@@ -2018,31 +2024,47 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "wait_recollecting",
           .declaration = RuntimeFunction("WaitRecollecting"),
+          .builds_wait = LibraryDecl::kRecollectingEventWait,
+          .takes_the_location = false};
+    case BuiltinFn::kWaitRecollectingWatch:
+      return {
+          .name = "wait_recollecting_watch",
+          .declaration = Method{"Watch"},
           .takes_the_location = false};
     case BuiltinFn::kWaitUntil:
       return {
           .name = "wait_until",
           .declaration = RuntimeFunction("WaitUntil"),
+          .builds_wait = LibraryDecl::kLevelConditionWait,
+          .takes_the_location = false};
+    case BuiltinFn::kWaitUntilWatch:
+      return {
+          .name = "wait_until_watch",
+          .declaration = Method{"Watch"},
           .takes_the_location = false};
     case BuiltinFn::kWaitOn:
       return {
           .name = "wait_on",
           .declaration = RuntimeFunction("WaitOn"),
+          .builds_wait = LibraryDecl::kStandingWait,
           .takes_the_location = false};
     case BuiltinFn::kWaitPerChangeOnImplicitList:
       return {
           .name = "wait_per_change_on_implicit_list",
           .declaration = RuntimeFunction("WaitPerChangeOnImplicitList"),
+          .builds_wait = LibraryDecl::kStandingWait,
           .takes_the_location = false};
     case BuiltinFn::kWaitPerIntervalOnImplicitList:
       return {
           .name = "wait_per_interval_on_implicit_list",
           .declaration = RuntimeFunction("WaitPerIntervalOnImplicitList"),
+          .builds_wait = LibraryDecl::kPerIntervalWait,
           .takes_the_location = false};
     case BuiltinFn::kWaitContinuouslyOn:
       return {
           .name = "wait_continuously_on",
           .declaration = RuntimeFunction("WaitContinuouslyOn"),
+          .builds_wait = LibraryDecl::kContinuousWait,
           .takes_the_location = false};
     case BuiltinFn::kReadReportForWaitedEvaluation:
       return {
@@ -2123,6 +2145,12 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "read_report_end_evaluation",
           .declaration = Method{"EndEvaluation"},
           .takes_the_runtime_handle = true,
+          .takes_the_location = false,
+          .can_unwind = false};
+    case BuiltinFn::kReadReportClear:
+      return {
+          .name = "read_report_clear",
+          .declaration = Method{"Clear"},
           .takes_the_location = false,
           .can_unwind = false};
     case BuiltinFn::kEvaluationInProgress:
@@ -2454,6 +2482,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "fork_wait_all",
           .declaration = RuntimeFunction("ForkWaitAll"),
           .takes_the_runtime_handle = true,
+          .builds_wait = LibraryDecl::kJoinWait,
           .takes_the_location = false,
           .callables = {kStartedWhileItsAnswerIsHeld}};
     case BuiltinFn::kForkWaitFirst:
@@ -2461,6 +2490,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "fork_wait_first",
           .declaration = RuntimeFunction("ForkWaitFirst"),
           .takes_the_runtime_handle = true,
+          .builds_wait = LibraryDecl::kJoinWait,
           .takes_the_location = false,
           .callables = {kStartedPastTheCaller}};
     case BuiltinFn::kSpawnAll:
@@ -2475,6 +2505,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "wait_fork",
           .declaration = RuntimeFunction("WaitFork"),
           .takes_the_runtime_handle = true,
+          .builds_wait = LibraryDecl::kWaitForkWait,
           .takes_the_location = false};
     case BuiltinFn::kDisableFork:
       return {
@@ -2549,7 +2580,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "process_await",
           .declaration = RuntimeFunction("ProcessAwait"),
           .takes_the_runtime_handle = true,
-          .answers_a_wait = true};
+          .builds_wait = LibraryDecl::kProcessTerminationWait};
     case BuiltinFn::kProcessSuspend:
       return {
           .name = "process_suspend",
@@ -3013,6 +3044,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "register_reaction",
           .declaration = RuntimeFunction("RegisterReaction"),
           .takes_the_location = false};
+    case BuiltinFn::kReactionWaitBuilt:
+      return {
+          .name = "reaction_wait_built",
+          .declaration = RuntimeFunction("ReactionWaitBuilt"),
+          .takes_the_location = false};
     case BuiltinFn::kRegisterFinal:
       return {
           .name = "register_final",
@@ -3213,6 +3249,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "foreign_task_call",
           .declaration = RuntimeFunction("ForeignTaskCall"),
           .takes_the_runtime_handle = true,
+          .builds_wait = LibraryDecl::kForeignTaskCallWait,
           .takes_the_location = false,
           .callables = {kEffectFnOnceWhileItsAnswerIsHeld}};
     case BuiltinFn::kRunExportedTaskToCompletion:

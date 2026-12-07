@@ -365,24 +365,24 @@ of its own. Every `co_await` of a frame passes through its promise's `await_tran
 awaits acts on that frame, as a promise hands each await its frame's context. A task enable is
 `co_await` of the task's execution, whose awaiter the promise hands the frame's activation, with
 symmetric transfer realizing the continuation and `await_resume` consuming the terminal outcome.
-Each timing control is a wait the frame holds as a local, carrying what its construct needs to
-answer a stop there again -- a delay its absolute deadline, an event control its observables and
-edges -- a stop is `co_await` of that wait, whose awaiter is a member of the frame's own promise and
-parks the activation of the coroutine handed to it, and the activation names the one it is parked on
-for as long as it waits. The promise base, the `coroutine_handle`, and symmetric transfer are this
-realization's mechanics; the activation, completion slot, memberships, disposition, and what it
-waits for are the model they realize. The LIR / LLVM backend realizes the same model with coroutine
-intrinsics and explicit control edges instead, reaching the same object rather than re-entering the
-suspended body. There the generated frame holds the library's promise as its coroutine promise, laid
-out where the library's own coroutine handle finds it, so the scheduler resumes the generated body
-itself and one frame is one execution, as it is on the C++ backend. The body asks the promise what a
-C++ coroutine body asks it -- that it returned, and at its last suspension which frame control goes
-on in -- and a departure it leaves is settled into that promise. A stop at a wait and the await of a
-task are handed that promise, as the C++ awaiter is handed the coroutine, so each acts on the frame
-that reached it. A body that suspends states its answer as any body does, in its return place, which
-lies in its promise after the library's own, as `promise.return_value` puts it there in a C++
-coroutine. Its call answers its execution, which owns the frame and destroys it when it ends, and
-the awaiting frame keeps that execution until it has taken the answer from where `await_resume` says
-it lies, as a C++ awaiter keeps the task it awaits to the end of its full-expression. A frame
-released while awaiting ends the execution it holds as it ends any value, so the innermost frame
-goes first.
+Each timing control is a wait the frame holds as a local of its construct's own awaiter class,
+carrying what its construct needs to answer a stop there again -- a delay its absolute deadline, an
+event control its observables and edges -- a stop is `co_await` of that wait, whose awaiter is a
+member of the frame's own promise and parks the activation of the coroutine handed to it, and the
+activation names the one it is parked on for as long as it waits. The promise base, the
+`coroutine_handle`, and symmetric transfer are this realization's mechanics; the activation,
+completion slot, memberships, disposition, and what it waits for are the model they realize. The LIR
+/ LLVM backend realizes the same model with coroutine intrinsics and explicit control edges instead,
+reaching the same object rather than re-entering the suspended body. There the generated frame holds
+the library's promise as its coroutine promise, laid out where the library's own coroutine handle
+finds it, so the scheduler resumes the generated body itself and one frame is one execution, as it
+is on the C++ backend. The body asks the promise what a C++ coroutine body asks it -- that it
+returned, and at its last suspension which frame control goes on in -- and a departure it leaves is
+settled into that promise. A stop at a wait and the await of a task are handed that promise, as the
+C++ awaiter is handed the coroutine, so each acts on the frame that reached it. A body that suspends
+states its answer as any body does, in its return place, which lies in its promise after the
+library's own, as `promise.return_value` puts it there in a C++ coroutine. Its call answers its
+execution, which owns the frame and destroys it when it ends, and the awaiting frame keeps that
+execution until it has taken the answer from where `await_resume` says it lies, as a C++ awaiter
+keeps the task it awaits to the end of its full-expression. A frame released while awaiting ends the
+execution it holds as it ends any value, so the innermost frame goes first.

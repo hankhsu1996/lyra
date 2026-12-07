@@ -16,16 +16,6 @@ namespace lyra::runtime {
 class Observable;
 class RuntimeEffects;
 
-// What one evaluation reached, as a wait takes it: the places it watches, the
-// objects whose expiry it watches, and the objects all of those lie in, held
-// only until the wait has enrolled on them, since a wait watching an object
-// does not refer to it (LRM 8.29).
-struct ReachedPlaces {
-  std::vector<Trigger> triggers;
-  std::vector<IntrusiveList<WaitMembership>*> expiries;
-  std::vector<std::shared_ptr<void>> held;
-};
-
 // The places one evaluation of a waited expression reached (LRM 9.4.2), which
 // the process then waits on: reaching any of them is a candidacy, and the
 // process decides by evaluating again. Every function and construction the
@@ -143,9 +133,25 @@ class ReadReport {
   void BeginEvaluation(RuntimeEffects& effects);
   void EndEvaluation(RuntimeEffects& effects) noexcept;
 
-  // What was stated, handed to the wait that parks on it and leaving the
-  // report empty for the evaluation after.
-  [[nodiscard]] auto TakeReached() -> ReachedPlaces;
+  // Lists each place and each expiry a waited evaluation stated once, so the
+  // wait parking on what it reached enrols on each once.
+  void SettleAsReached();
+
+  // What a waited evaluation reached, once settled: the places it watches, and
+  // the objects whose expiry it watches.
+  [[nodiscard]] auto Reached() const -> std::span<const Trigger> {
+    return reached_;
+  }
+  [[nodiscard]] auto Expiries() const
+      -> std::span<IntrusiveList<WaitMembership>* const> {
+    return expiries_;
+  }
+
+  // Leaves the report empty for the evaluation after, keeping its storage. The
+  // objects what was reached lies in are held only until the wait has enrolled
+  // on it, since a wait watching an object does not refer to it (LRM 8.29), so
+  // this lets them go.
+  void Clear() noexcept;
 
   // The implicit list, once settled.
   [[nodiscard]] auto ImplicitList() const -> std::span<const Trigger> {

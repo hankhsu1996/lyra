@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <span>
 #include <utility>
 #include <vector>
@@ -118,53 +117,35 @@ void PropertyEvaluation::Settled() {
   }
 }
 
-namespace {
-
-// Waiting for the answer of the evaluation it holds. The evaluation is many
-// times the size of any other construct's awaiter, so it is held apart, and a
-// wait is as large as the others need.
-class PropertyEvaluationAwaiter final : public StateAwaiter {
- public:
-  // LRM 12.4.2.1 names an event control and a wait statement as the points a
-  // process flushes its violation reports at, and an expect is neither.
-  PropertyEvaluationAwaiter(
-      RuntimeEffects& effects, std::span<const Trigger* const> clock,
-      std::span<const Trigger* const> disable_reads,
-      std::span<const std::uint64_t> start, const AssertionControl* control)
-      : StateAwaiter(OnResuming::kKeepsPendingReports, 1),
-        evaluation_(
-            std::make_unique<PropertyEvaluation>(
-                effects, clock, disable_reads, start, control)) {
-    EnrolOn(evaluation_->Answers());
-  }
-
-  [[nodiscard]] auto Evaluation() -> PropertyEvaluation& {
-    return *evaluation_;
-  }
-
- private:
-  [[nodiscard]] auto Holds() const -> bool override {
-    return evaluation_->Answered();
-  }
-
-  std::unique_ptr<PropertyEvaluation> evaluation_;
-};
-
-auto EvaluationOf(Wait* wait) -> PropertyEvaluation& {
-  auto* awaiter = dynamic_cast<PropertyEvaluationAwaiter*>(&wait->Awaited());
-  if (awaiter == nullptr) {
-    throw InternalError("the wait was not built by an expect statement");
-  }
-  return awaiter->Evaluation();
+PropertyEvaluationAwaiter::PropertyEvaluationAwaiter(
+    RuntimeEffects& effects, std::span<const Trigger* const> clock,
+    std::span<const Trigger* const> disable_reads,
+    std::span<const std::uint64_t> start, const AssertionControl* control)
+    : StateAwaiter(OnResuming::kKeepsPendingReports, 1),
+      evaluation_(effects, clock, disable_reads, start, control) {
+  EnrolOn(evaluation_.Answers());
 }
 
-}  // namespace
+PropertyEvaluationAwaiter::~PropertyEvaluationAwaiter() = default;
+
+auto PropertyEvaluationAwaiter::Attempts() -> EvaluationAttempts* {
+  return &evaluation_.Attempts();
+}
+
+void PropertyEvaluationAwaiter::Bind(
+    OwnedCall step, EvaluationAttempt::Closure closure) {
+  evaluation_.Bind(std::move(step), std::move(closure));
+}
+
+auto PropertyEvaluationAwaiter::Holds() const -> bool {
+  return evaluation_.Answered();
+}
 
 auto WaitOnPropertyEvaluation(
     RuntimeEffects& effects, std::span<const Trigger> clock,
     std::span<const Trigger> disable_reads,
     std::span<const std::uint64_t> start, const AssertionControl* control)
-    -> Wait {
+    -> PropertyEvaluationAwaiter {
   std::vector<const Trigger*> clock_leaves;
   for (const Trigger& trigger : clock) {
     clock_leaves.push_back(&trigger);
@@ -181,18 +162,9 @@ auto WaitOnPropertyEvaluation(
     RuntimeEffects& effects, std::span<const Trigger* const> clock,
     std::span<const Trigger* const> disable_reads,
     std::span<const std::uint64_t> start, const AssertionControl* control)
-    -> Wait {
-  return MakeWait<PropertyEvaluationAwaiter>(
-      effects, clock, disable_reads, start, control);
-}
-
-auto AttemptsOf(Wait* wait) -> EvaluationAttempts* {
-  return &EvaluationOf(wait).Attempts();
-}
-
-void BindPropertyEvaluation(
-    Wait* wait, OwnedCall step, EvaluationAttempt::Closure closure) {
-  EvaluationOf(wait).Bind(std::move(step), std::move(closure));
+    -> PropertyEvaluationAwaiter {
+  return PropertyEvaluationAwaiter{
+      effects, clock, disable_reads, start, control};
 }
 
 }  // namespace lyra::runtime

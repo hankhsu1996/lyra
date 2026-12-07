@@ -117,26 +117,48 @@ auto VectorPropagationDelay(
 //
 // LRM 4.4.2.3: a delay of no steps is an explicit `#0`, which waits in the
 // inactive region of the current time slot so that active work already pending
-// finishes first. The engine does not know about delays as a category -- it
-// only sees an activation arriving in a region at the right time.
-//
+// finishes first, and started again after being stopped, its time has already
+// come. Which of the two a delay is, is known only once its amount is, so one
+// awaiter holds either. The engine does not know about delays as a category --
+// it only sees an activation arriving in a region at the right time.
+class DelayAwaiter final : public Awaiter {
+ public:
+  // A delay waits for time, not for a condition, so resuming from it is not a
+  // flush point (LRM 12.4.2.1): a report raised before the delay stays
+  // pending. Waiting for no time is still waiting for time.
+  explicit DelayAwaiter(DelayDue due)
+      : Awaiter(OnResuming::kKeepsPendingReports), due_(due) {
+  }
+  DelayAwaiter(const DelayAwaiter&) = delete;
+  auto operator=(const DelayAwaiter&) -> DelayAwaiter& = delete;
+  DelayAwaiter(DelayAwaiter&&) = delete;
+  auto operator=(DelayAwaiter&&) -> DelayAwaiter& = delete;
+  ~DelayAwaiter() override;
+
+  void Stop(Stopping& stopping) override;
+  void StopAgain(Stopping& stopping) override;
+
+ private:
+  DelayDue due_;
+};
+
 // The two entries differ only in how the amount the design wrote becomes a
 // count of steps. Each is built at its stop, where the amount is known, and
 // the moment is taken from when it is built. An integral amount of any type is
 // read through its planes.
 auto Delay(
     RuntimeEffects& runtime, const value::ConstIntegralView& duration,
-    std::int64_t unit_power, std::int64_t precision_power) -> Wait;
+    std::int64_t unit_power, std::int64_t precision_power) -> DelayAwaiter;
 
 template <value::IntegralValue T>
 auto Delay(
     RuntimeEffects& runtime, const T& duration, std::int64_t unit_power,
-    std::int64_t precision_power) -> Wait {
+    std::int64_t precision_power) -> DelayAwaiter {
   return Delay(runtime, duration.AsWords().View(), unit_power, precision_power);
 }
 
 auto DelayReal(
     RuntimeEffects& runtime, const value::Real& duration,
-    std::int64_t unit_power, std::int64_t precision_power) -> Wait;
+    std::int64_t unit_power, std::int64_t precision_power) -> DelayAwaiter;
 
 }  // namespace lyra::runtime

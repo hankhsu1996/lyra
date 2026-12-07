@@ -1553,25 +1553,24 @@ auto LowerExpectStmt(
   for (const std::uint64_t word : automaton.parts.front().start) {
     start.push_back(Word(scope_builder, word_type, word));
   }
-  const mir::LocalId wait = DeclareLocal(
-      inner,
-      scope_builder.Add(
-          mir::MakeCallExpr(
-              mir::Direct{
-                  .target = support::BuiltinFn::kWaitOnPropertyEvaluation},
-              {scope_builder.Add(
-                   BuildCurrentRuntimeCallExpr(process.Owner().Unit())),
-               *clock, *disable_reads,
-               WordsOf(unit, scope_builder, std::move(start)),
-               scope_builder.Add(BuildStaticStorageAddress(
-                   unit, scope_builder, inner,
-                   process.ControlCellOf(expect.control)))},
-              unit.builtins.wait)));
-  const mir::LocalId wait_pointer = DeclareLocal(
-      inner, scope_builder.Add(
-                 mir::MakeAddressOfExpr(
-                     scope_builder.LocalPlace(wait, unit.builtins.wait),
-                     unit.builtins.wait_ptr)));
+  const mir::TypeId wait_type = mir::WaitBuiltBy(
+      unit.types, support::BuiltinFn::kWaitOnPropertyEvaluation);
+  const HeldWait wait{
+      .local = DeclareLocal(
+          inner,
+          scope_builder.Add(
+              mir::MakeCallExpr(
+                  mir::Direct{
+                      .target = support::BuiltinFn::kWaitOnPropertyEvaluation},
+                  {scope_builder.Add(
+                       BuildCurrentRuntimeCallExpr(process.Owner().Unit())),
+                   *clock, *disable_reads,
+                   WordsOf(unit, scope_builder, std::move(start)),
+                   scope_builder.Add(BuildStaticStorageAddress(
+                       unit, scope_builder, inner,
+                       process.ControlCellOf(expect.control)))},
+                  wait_type))),
+      .type = wait_type};
 
   const mir::TypeId attempts_type =
       mir::LibraryTypeOf(unit.types, support::LibraryDecl::kEvaluationAttempts);
@@ -1585,9 +1584,10 @@ auto LowerExpectStmt(
       inner,
       scope_builder.Add(
           mir::MakeCallExpr(
-              mir::Direct{.target = support::BuiltinFn::kAttemptsOf},
-              {scope_builder.ReadLocal(wait_pointer, unit.builtins.wait_ptr)},
-              attempts_pointer)));
+              mir::Direct{
+                  .target = support::BuiltinFn::kAttemptsOf,
+                  .receiver = scope_builder.LocalPlace(wait.local, wait.type)},
+              {}, attempts_pointer)));
   // The attempt, through the local `pointer` holding its address.
   const auto attempts_at = [&](mir::LocalId pointer) -> ReceiverBuilder {
     return
@@ -1649,11 +1649,10 @@ auto LowerExpectStmt(
           .expr = scope_builder.Add(
               mir::MakeCallExpr(
                   mir::Direct{
-                      .target = support::BuiltinFn::kBindPropertyEvaluation},
-                  {scope_builder.ReadLocal(
-                       wait_pointer, unit.builtins.wait_ptr),
-                   step_closure, attempt_closure},
-                  void_type))});
+                      .target = support::BuiltinFn::kBindPropertyEvaluation,
+                      .receiver =
+                          scope_builder.LocalPlace(wait.local, wait.type)},
+                  {step_closure, attempt_closure}, void_type))});
   scope_builder.AppendStmt(BuildParkStmt(process.Owner(), scope_builder, wait));
 
   const auto answer_is = [&](mir::Builder block,

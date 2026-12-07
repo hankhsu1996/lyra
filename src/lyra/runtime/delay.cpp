@@ -41,47 +41,6 @@ auto DeadlineAfterSteps(
       runtime.Now(), runtime.TicksOf(steps, unit_power, precision_power));
 }
 
-// A delay of some time: the process resumes at the deadline it was given, and
-// started again after being stopped it still resumes there -- or at once, where
-// the deadline has passed meanwhile (LRM 9.7).
-class DelayAwaiter final : public Awaiter {
- public:
-  // A delay waits for time, not for a condition, so resuming from it is not a
-  // flush point (LRM 12.4.2.1): a report raised before the delay stays pending.
-  explicit DelayAwaiter(SimTime deadline)
-      : Awaiter(OnResuming::kKeepsPendingReports), deadline_(deadline) {
-  }
-
-  void Stop(Stopping& stopping) override {
-    stopping.At(deadline_);
-  }
-
- private:
-  SimTime deadline_;
-};
-
-// A `#0` delay: the process gives way to everything already active in this
-// time step and resumes later in it (LRM 4.4.2.3, 9.4.1). Started again after
-// being stopped, its time has already come.
-class ZeroDelayAwaiter final : public Awaiter {
- public:
-  // Waiting for no time is still waiting for time (LRM 12.4.2.1).
-  explicit ZeroDelayAwaiter(DueLaterInThisTimeStep due)
-      : Awaiter(OnResuming::kKeepsPendingReports), region_(due.region) {
-  }
-
-  void Stop(Stopping& stopping) override {
-    stopping.LaterInThisTimeStep(region_);
-  }
-
-  void StopAgain(Stopping& stopping) override {
-    stopping.CarriesOn();
-  }
-
- private:
-  RegionInSet region_;
-};
-
 // Where a delay of `steps` of 10^`unit_power` seconds from now is due, in a
 // scope whose precision is 10^`precision_power`.
 auto DueAfterSteps(
@@ -99,16 +58,9 @@ auto DueAfterSteps(
 // entries build.
 auto DelayFor(
     RuntimeEffects& runtime, SimDuration steps, std::int8_t unit_power,
-    std::int8_t precision_power) -> Wait {
-  return std::visit(
-      Overloaded{
-          [](DueLaterInThisTimeStep due) {
-            return MakeWait<ZeroDelayAwaiter>(due);
-          },
-          [](DueAtDeadline due) {
-            return MakeWait<DelayAwaiter>(due.deadline);
-          }},
-      DueAfterSteps(runtime, steps, unit_power, precision_power));
+    std::int8_t precision_power) -> DelayAwaiter {
+  return DelayAwaiter{
+      DueAfterSteps(runtime, steps, unit_power, precision_power)};
 }
 
 // The time units a delay written as an integral expression counts, read as
@@ -225,9 +177,34 @@ auto VectorPropagationDelay(
   return rise;
 }
 
+DelayAwaiter::~DelayAwaiter() = default;
+
+// A `#0` gives way to everything already active in this time step and resumes
+// later in it (LRM 4.4.2.3, 9.4.1); any other delay resumes at its deadline.
+void DelayAwaiter::Stop(Stopping& stopping) {
+  std::visit(
+      Overloaded{
+          [&](DueLaterInThisTimeStep due) {
+            stopping.LaterInThisTimeStep(due.region);
+          },
+          [&](DueAtDeadline due) { stopping.At(due.deadline); }},
+      due_);
+}
+
+// Started again after being stopped, a `#0` has had its time come, and any
+// other delay still resumes at its deadline -- or at once, where the deadline
+// has passed meanwhile (LRM 9.7).
+void DelayAwaiter::StopAgain(Stopping& stopping) {
+  std::visit(
+      Overloaded{
+          [&](DueLaterInThisTimeStep) { stopping.CarriesOn(); },
+          [&](DueAtDeadline due) { stopping.At(due.deadline); }},
+      due_);
+}
+
 auto Delay(
     RuntimeEffects& runtime, const value::ConstIntegralView& duration,
-    std::int64_t unit_power, std::int64_t precision_power) -> Wait {
+    std::int64_t unit_power, std::int64_t precision_power) -> DelayAwaiter {
   return DelayFor(
       runtime, UnitsOf(duration), static_cast<std::int8_t>(unit_power),
       static_cast<std::int8_t>(precision_power));
@@ -235,7 +212,7 @@ auto Delay(
 
 auto DelayReal(
     RuntimeEffects& runtime, const value::Real& duration,
-    std::int64_t unit_power, std::int64_t precision_power) -> Wait {
+    std::int64_t unit_power, std::int64_t precision_power) -> DelayAwaiter {
   const auto precision = static_cast<std::int8_t>(precision_power);
   return DelayFor(
       runtime, DelayTicksReal(duration, unit_power, precision_power), precision,

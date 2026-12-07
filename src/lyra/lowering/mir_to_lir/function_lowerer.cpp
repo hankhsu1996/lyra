@@ -3406,7 +3406,7 @@ auto FunctionLowerer::LowerExpr(const mir::Block& block, mir::ExprId id)
               return std::unexpected(std::move(held.error()));
             }
             const lir::TypeId held_type =
-                unit_->TranslateType(unit_->Mir().builtins.wait);
+                unit_->TranslateType(block.exprs.Get(wait.wait).type);
             auto parked = EmitCallTo(
                 lir::CoroutineTarget{.op = lir::CoroutineTarget::Op::kPark},
                 {CurrentRuntime(), Promise(),

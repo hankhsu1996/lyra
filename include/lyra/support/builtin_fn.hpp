@@ -351,8 +351,8 @@ enum class BuiltinFn : std::uint16_t {
   kEvaluationAttemptResolve,
   // LRM 16.17 the wait an expect statement stops at, which watches the clock
   // and the disable condition and holds the one attempt the statement began;
-  // that attempt, reached through the wait; and the tick the wait runs and the
-  // attempt's closure, closures of the waiting body and so handed to it
+  // that attempt, which the wait answers; and the tick the wait runs and the
+  // attempt's closure, closures of the waiting body and so handed to the wait
   // once it exists.
   kWaitOnPropertyEvaluation,
   kAttemptsOf,
@@ -1059,15 +1059,19 @@ enum class BuiltinFn : std::uint16_t {
   // again. Answers the wait.
   kWaitContinuouslyOn,
   // LRM 9.4.2 / 9.4.3 the waits on what an evaluation the process made
-  // reached, each taking one read report per expression evaluated and built at
-  // the stop. The process decides these by evaluating again, so an event
+  // reached. The process decides these by evaluating again, so an event
   // control resumes on every candidacy and asks its observations, which it
   // also hands over for a restart (LRM 9.7); a `wait (cond)` resumes for its
   // loop to test the condition, which is also what a restart does, since a
-  // condition is a state the body reads rather than an occurrence. Each takes
-  // what its reports hold.
+  // condition is a state the body reads rather than an occurrence. Each is
+  // built watching nothing, once for the body holding it, and each stop at it
+  // first has it watch what one read report per expression evaluated reached
+  // -- with the observations, for an event control -- which empties the
+  // reports.
   kWaitRecollecting,
+  kWaitRecollectingWatch,
   kWaitUntil,
+  kWaitUntilWatch,
   // What an evaluation states the places it reached in (LRM 9.4.2): the report
   // a waited evaluation hands on; one no evaluation makes, a procedure's
   // implicit list, whose calls state what they read and never run; one a
@@ -1084,8 +1088,9 @@ enum class BuiltinFn : std::uint16_t {
   // runs the body a constant function call runs; and the extent of the
   // evaluation itself, while which an exported function foreign code calls
   // reports into it, together with the report that exported function asks for
-  // (LRM 35.5.3). A body reading something no wait can watch yet refuses the
-  // report instead.
+  // (LRM 35.5.3); and emptying a waited evaluation's report as its statement
+  // is left, so what it was handed whole is not kept past the statement. A
+  // body reading something no wait can watch yet refuses the report instead.
   kReadReportForWaitedEvaluation,
   kReadReportForImplicitList,
   kReadReportForConstantEvaluation,
@@ -1100,6 +1105,7 @@ enum class BuiltinFn : std::uint16_t {
   kReadReportEvaluatesAsConstant,
   kReadReportBeginEvaluation,
   kReadReportEndEvaluation,
+  kReadReportClear,
   kEvaluationInProgress,
   kRefuseReport,
   // LRM 20.3 simulation-time read functions. Each takes the runtime handle
@@ -1540,6 +1546,10 @@ enum class BuiltinFn : std::uint16_t {
   // calls on the object it belongs to, erased.
   kRegisterCoroutine,
   kRegisterReaction,
+  // A reaction's setup has built its wait in the storage the reaction gave it,
+  // which the reaction stops at whenever it is not running and ends with
+  // itself.
+  kReactionWaitBuilt,
   // A final procedure is a function the run calls at the end of simulation
   // (LRM 9.2.3), so what registers it is a closure calling it on its scope.
   kRegisterFinal,
@@ -2169,10 +2179,11 @@ struct RuntimeEntry {
   // where there is none, so a call site composing the operands has to know
   // whether to supply it and only the entry knows.
   bool takes_the_runtime_handle = false;
-  // Whether the entry answers a wait its caller then stops at, whatever the
-  // source-level call it lowers yields (LRM 9.7 `await`, a void task). The
-  // entry builds what is waited for; the stop is the caller's.
-  bool answers_a_wait = false;
+  // The wait the entry builds, where it builds one its caller then stops at,
+  // whatever the source-level call it lowers yields (LRM 9.7 `await`, a void
+  // task): the declaration of that construct's own class. The entry builds
+  // what is waited for; the stop is the caller's.
+  std::optional<LibraryDecl> builds_wait = std::nullopt;
   // Whether the entry is handed the report the evaluation calling it states
   // what it reaches in (LRM 9.4.2), null where that evaluation makes none. It
   // rides after the engine handle and ahead of the operands the source wrote.

@@ -529,7 +529,7 @@ auto BuildDelayWaitStmt(
   const mir::ExprId wait_id = block.Add(
       mir::MakeCallExpr(
           mir::Direct{.target = read.entry}, std::move(read.operands),
-          unit.builtins.wait));
+          mir::WaitBuiltBy(unit.types, read.entry)));
   return BuildStopStmt(
       process.Owner(), frame.WithBlock(&block.Body()), wait_id);
 }
@@ -650,6 +650,55 @@ auto LocalsAsArray(
           .type = mir::MachineArrayOf(unit.types, element, locals.size())});
 }
 
+// The reports `count` waited evaluations state into, nothing stated yet, and
+// the wait `maker` builds on what they reach, which watches nothing until a
+// stop has it watch: each declared where `frame` reuses a wait, so a stop
+// reached again takes no storage once it has watched the most places it ever
+// does, and in `outer` where a statement the source wrote stops once.
+struct HeldRecollectingWait {
+  std::vector<mir::LocalId> reports;
+  HeldWait wait;
+};
+auto HoldRecollectingWait(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    mir::Builder outer, support::BuiltinFn maker, std::size_t count)
+    -> HeldRecollectingWait {
+  mir::Builder held = ReusedWaitBlock(frame, outer).value_or(outer);
+  const WalkFrame held_frame = frame.WithBlock(&held.Body());
+  std::vector<mir::LocalId> reports;
+  reports.reserve(count);
+  for (std::size_t i = 0; i < count; ++i) {
+    reports.push_back(DeclareReport(unit, held_frame));
+  }
+  const mir::TypeId wait_type = mir::WaitBuiltBy(unit.types, maker);
+  const mir::LocalId wait = DeclareLocal(
+      held_frame,
+      held.Add(mir::MakeCallExpr(mir::Direct{.target = maker}, {}, wait_type)));
+  return HeldRecollectingWait{
+      .reports = std::move(reports),
+      .wait = HeldWait{.local = wait, .type = wait_type}};
+}
+
+// Appends `body` to `outer`, after which every report of `reports` is emptied
+// on every way out, so nothing the last evaluation reached is held past the
+// statement that waited on it -- an object it was handed whole among them,
+// which a weak reference could otherwise still reach (LRM 8.30).
+void AppendLettingReportsGo(
+    const mir::CompilationUnit& unit, mir::Builder outer,
+    std::span<const mir::LocalId> reports, mir::Block body) {
+  mir::Block cleanup;
+  mir::Builder cleanup_builder = outer.Into(cleanup);
+  for (const mir::LocalId report : reports) {
+    cleanup_builder.AppendStmt(
+        mir::ExprStmt{
+            .expr = BuildReportCall(
+                unit, cleanup_builder, report,
+                support::BuiltinFn::kReadReportClear, {},
+                unit.builtins.void_type)});
+  }
+  outer.AppendFinally(std::move(body), std::move(cleanup));
+}
+
 // An event control its process decides (LRM 4.5, 9.4.2): a change to anything
 // an evaluation reached resumes the process, which evaluates every expression
 // of the control once more -- learning whether that was an event and what each
@@ -661,28 +710,32 @@ auto BuildProcessDecidedEventWaitStmt(
     Lowerer& lowerer, WalkFrame frame, mir::Builder block,
     const hir::EventControl& ec) -> diag::Result<mir::Stmt> {
   mir::CompilationUnit& unit = lowerer.Owner().Unit();
-  // The reports are the wait's own and end where the wait does, so nothing an
-  // evaluation read is held while the statement the control governs runs.
+  mir::Block outer;
+  mir::Builder outer_builder = block.Into(outer);
+  const HeldRecollectingWait held = HoldRecollectingWait(
+      unit, frame.WithBlock(&outer), outer_builder,
+      support::BuiltinFn::kWaitRecollecting, ec.entries.size());
+
+  // The observations are made where the control is reached, since each
+  // evaluates what it watches there -- a held event among them -- and end
+  // with the statement.
   mir::Block own;
   mir::Builder own_builder = block.Into(own);
   const WalkFrame own_frame = frame.WithBlock(&own);
-  std::vector<mir::LocalId> reports;
   std::vector<mir::LocalId> observations;
-  reports.reserve(ec.entries.size());
   observations.reserve(ec.entries.size());
-  for (const hir::EventEntry& entry : ec.entries) {
-    const mir::LocalId report = DeclareReport(unit, own_frame);
+  for (std::size_t i = 0; i < ec.entries.size(); ++i) {
     auto armed = ArmEntry(
-        lowerer, own_frame, entry, ReportingEvaluation{.report = report});
+        lowerer, own_frame, ec.entries[i],
+        ReportingEvaluation{.report = held.reports[i]});
     if (!armed) return std::unexpected(std::move(armed.error()));
-    reports.push_back(report);
     observations.push_back(armed->observation);
   }
 
   mir::Block waiting;
   mir::Builder waiting_builder = frame.Builder().Into(waiting);
   const mir::ExprId reports_id = LocalsAsArray(
-      unit, waiting_builder, unit.builtins.read_report_ptr, reports,
+      unit, waiting_builder, unit.builtins.read_report_ptr, held.reports,
       [&](mir::LocalId report) {
         return waiting_builder.ReadLocal(report, unit.builtins.read_report_ptr);
       });
@@ -700,17 +753,23 @@ auto BuildProcessDecidedEventWaitStmt(
                     observation, unit.builtins.observation),
                 observation_ptr));
       });
-  const mir::ExprId wait_id = waiting_builder.Add(
-      mir::MakeCallExpr(
-          mir::Direct{.target = support::BuiltinFn::kWaitRecollecting},
-          {reports_id, observations_id}, unit.builtins.wait));
   waiting_builder.AppendStmt(
-      BuildStopStmt(lowerer.Owner(), frame.WithBlock(&waiting), wait_id));
+      mir::ExprStmt{
+          .expr = waiting_builder.Add(
+              mir::MakeCallExpr(
+                  mir::Direct{
+                      .target = support::BuiltinFn::kWaitRecollectingWatch,
+                      .receiver = waiting_builder.LocalPlace(
+                          held.wait.local, held.wait.type)},
+                  {reports_id, observations_id}, unit.builtins.void_type))});
+  waiting_builder.AppendStmt(
+      BuildParkStmt(lowerer.Owner(), waiting_builder, held.wait));
   own_builder.AppendStmt(
       WaitUntilOneFires(unit, own_builder, observations, std::move(waiting)));
+  AppendLettingReportsGo(unit, outer_builder, held.reports, std::move(own));
   return mir::Stmt{
       .label = std::nullopt,
-      .data = mir::BlockStmt{.scope = block.AddScope(std::move(own))}};
+      .data = mir::BlockStmt{.scope = block.AddScope(std::move(outer))}};
 }
 
 // An event control a change decides (LRM 4.7, 9.4.2): one wait, built where
@@ -1064,15 +1123,20 @@ auto LowerWaitStmt(
   // getting to read it again -- which is also the rule LRM 9.7 gives a `wait`
   // that is started after being stopped, and why it is not the wait an event
   // control makes over the same reads. Each test states what it reached, and
-  // the loop waits on that.
-  const mir::LocalId report = DeclareReport(unit, wrapper_frame);
+  // the loop has the wait watch that.
+  const HeldRecollectingWait held = HoldRecollectingWait(
+      unit, wrapper_frame, wrapper_builder, support::BuiltinFn::kWaitUntil, 1);
+  const mir::LocalId report = held.reports.front();
+  mir::Block loop;
+  mir::Builder loop_builder = wrapper_builder.Into(loop);
+  const WalkFrame loop_frame = frame.WithBlock(&loop);
 
   // The loop runs while the condition is not true, and "not true" is decided
   // after the condition has been reduced to a predicate, never before. A
   // four-state `!` answers unknown for an unknown operand, and reducing that
   // answer yields false -- so negating first would run no iteration at all for
   // exactly the condition LRM 9.4.3 says must block.
-  BlockBuilder test(wrapper_frame);
+  BlockBuilder test(loop_frame);
   const WalkFrame test_frame =
       test.Frame().WithEvaluationContext(ReportingEvaluation{.report = report});
   auto cells = ReportCells(process, test_frame, report, w.cells);
@@ -1088,32 +1152,36 @@ auto LowerWaitStmt(
   mir::Builder test_block = test.Body();
   const mir::ExprId not_yet = BuildConditionNot(
       unit, test_block, ReduceToCondition(unit, test_block, *cond_id));
-  const mir::ExprId waiting_id = wrapper_builder.Add(test.Build(not_yet));
+  const mir::ExprId waiting_id = loop_builder.Add(test.Build(not_yet));
 
   mir::Block inner_block;
   mir::Builder inner_block_builder = test_block.Into(inner_block);
-  const std::array<mir::LocalId, 1> reports{report};
   const mir::ExprId reports_id = LocalsAsArray(
-      unit, inner_block_builder, unit.builtins.read_report_ptr, reports,
+      unit, inner_block_builder, unit.builtins.read_report_ptr, held.reports,
       [&](mir::LocalId reported) {
         return inner_block_builder.ReadLocal(
             reported, unit.builtins.read_report_ptr);
       });
-  const mir::ExprId wait_id = inner_block_builder.Add(
-      mir::MakeCallExpr(
-          mir::Direct{.target = support::BuiltinFn::kWaitUntil}, {reports_id},
-          unit.builtins.wait));
-  inner_block_builder.AppendStmt(BuildStopStmt(
-      process.Owner(), wrapper_frame.WithBlock(&inner_block), wait_id));
+  inner_block_builder.AppendStmt(
+      mir::ExprStmt{
+          .expr = inner_block_builder.Add(
+              mir::MakeCallExpr(
+                  mir::Direct{
+                      .target = support::BuiltinFn::kWaitUntilWatch,
+                      .receiver = inner_block_builder.LocalPlace(
+                          held.wait.local, held.wait.type)},
+                  {reports_id}, unit.builtins.void_type))});
+  inner_block_builder.AppendStmt(
+      BuildParkStmt(process.Owner(), inner_block_builder, held.wait));
 
   const mir::BlockId inner_scope_id =
-      wrapper_builder.AddScope(std::move(inner_block));
+      loop_builder.AddScope(std::move(inner_block));
 
-  wrapper_builder.AppendStmt(
+  loop_builder.AppendStmt(
       mir::WhileStmt{.condition = waiting_id, .scope = inner_scope_id});
 
-  // The report is the wait's and ends where the wait does, so nothing the last
-  // test read is held while the body runs.
+  // Nothing the last test read is held while the body runs.
+  AppendLettingReportsGo(unit, wrapper_builder, held.reports, std::move(loop));
   mir::Block whole;
   mir::Builder whole_builder(whole, frame.span);
   whole_builder.AppendStmt(

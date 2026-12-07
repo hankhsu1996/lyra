@@ -43,31 +43,19 @@ auto ControlledProcessOf(const value::ObjectRef& self, std::string_view method)
   return target;
 }
 
-// Waiting for another process to terminate (LRM 9.7 `process::await`). It is
-// enrolled on the target's termination before the target's state is first
-// asked, so a termination landing between the two is the one the asking sees.
-class ProcessTerminationAwaiter final : public StateAwaiter {
- public:
-  // Awaiting another process (LRM 9.7) is a method call, not an event control
-  // or a wait statement, so LRM 12.4.2.1 does not make resuming from it a
-  // violation report flush point.
-  explicit ProcessTerminationAwaiter(value::ObjectRef target)
-      : StateAwaiter(OnResuming::kKeepsPendingReports, 1),
-        target_(std::move(target)) {
-    EnrolOn(target_.Get<RuntimeProcess>()->Termination());
-  }
-
- private:
-  [[nodiscard]] auto Holds() const -> bool override {
-    return target_.Get<RuntimeProcess>()->IsTerminated();
-  }
-
-  // Holds the target across the suspension: once it has ended, whoever started
-  // it releases it, and this wait still reads it after that.
-  value::ObjectRef target_;
-};
-
 }  // namespace
+
+ProcessTerminationAwaiter::ProcessTerminationAwaiter(value::ObjectRef target)
+    : StateAwaiter(OnResuming::kKeepsPendingReports, 1),
+      target_(std::move(target)) {
+  EnrolOn(target_.Get<RuntimeProcess>()->Termination());
+}
+
+ProcessTerminationAwaiter::~ProcessTerminationAwaiter() = default;
+
+auto ProcessTerminationAwaiter::Holds() const -> bool {
+  return target_.Get<RuntimeProcess>()->IsTerminated();
+}
 
 auto ProcessSelf(RuntimeEffects& runtime) -> value::ObjectRef {
   RuntimeProcess* const running = runtime.RunningProcess();
@@ -118,7 +106,7 @@ void ProcessKill(
 
 auto ProcessAwait(
     const value::ObjectRef& self, RuntimeEffects& runtime,
-    base::SourceLocation at) -> Wait {
+    base::SourceLocation at) -> ProcessTerminationAwaiter {
   const base::SourceLocationScope bound(at);
   // The checks are here at the call, symmetric with `suspend`, so the wait
   // itself is pure readiness.
@@ -127,7 +115,7 @@ auto ProcessAwait(
     throw SimulationError(
         "'process::await' on the calling process is not allowed");
   }
-  return MakeWait<ProcessTerminationAwaiter>(self);
+  return ProcessTerminationAwaiter{self};
 }
 
 void ProcessSuspend(

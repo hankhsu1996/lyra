@@ -152,7 +152,10 @@ auto LowerForkStmt(
               mir::CallExpr{
                   .callee = mir::Direct{.target = dispatch.callee},
                   .arguments = {runtime_id, branches_id}},
-          .type = dispatch.parent_waits ? builtins.wait : builtins.void_type});
+          .type = dispatch.parent_waits
+                      ? mir::WaitBuiltBy(
+                            process.Owner().Unit().types, dispatch.callee)
+                      : builtins.void_type});
 
   if (dispatch.parent_waits) {
     fork_block_builder.AppendStmt(
@@ -183,9 +186,8 @@ auto LowerWaitForkStmt(
     ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label)
     -> diag::Result<mir::Stmt> {
   mir::Builder block = frame.Builder();
-  const auto& builtins = process.Owner().Unit().builtins;
-  const mir::ExprId runtime_id =
-      block.Add(BuildCurrentRuntimeCallExpr(process.Owner().Unit()));
+  const mir::CompilationUnit& unit = process.Owner().Unit();
+  const mir::ExprId runtime_id = block.Add(BuildCurrentRuntimeCallExpr(unit));
   const mir::ExprId wait_id = block.Add(
       mir::Expr{
           .data =
@@ -193,7 +195,7 @@ auto LowerWaitForkStmt(
                   .callee =
                       mir::Direct{.target = support::BuiltinFn::kWaitFork},
                   .arguments = {runtime_id}},
-          .type = builtins.wait});
+          .type = mir::WaitBuiltBy(unit.types, support::BuiltinFn::kWaitFork)});
   mir::Stmt waited = BuildStopStmt(process.Owner(), frame, wait_id);
   waited.label = std::move(label);
   return waited;

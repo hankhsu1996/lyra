@@ -261,18 +261,19 @@ void ReadReport::SettleAsImplicitList() {
   excluded_.clear();
 }
 
-auto ReadReport::TakeReached() -> ReachedPlaces {
-  ReachedPlaces reached{
-      .triggers = std::exchange(reached_, {}),
-      .expiries = std::exchange(expiries_, {}),
-      .held = std::exchange(held_, {})};
-  std::ranges::sort(reached.triggers, LeafBefore);
-  const auto repeated_leaves = std::ranges::unique(reached.triggers, SameLeaf);
-  reached.triggers.erase(repeated_leaves.begin(), repeated_leaves.end());
-  std::ranges::sort(reached.expiries);
-  const auto repeated_expiries = std::ranges::unique(reached.expiries);
-  reached.expiries.erase(repeated_expiries.begin(), repeated_expiries.end());
-  return reached;
+void ReadReport::SettleAsReached() {
+  std::ranges::sort(reached_, LeafBefore);
+  const auto repeated_leaves = std::ranges::unique(reached_, SameLeaf);
+  reached_.erase(repeated_leaves.begin(), repeated_leaves.end());
+  std::ranges::sort(expiries_);
+  const auto repeated_expiries = std::ranges::unique(expiries_);
+  expiries_.erase(repeated_expiries.begin(), repeated_expiries.end());
+}
+
+void ReadReport::Clear() noexcept {
+  reached_.clear();
+  expiries_.clear();
+  held_.clear();
 }
 
 auto ReadReport::Enter() -> std::int64_t {

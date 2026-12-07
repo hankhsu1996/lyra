@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <vector>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/time.hpp"
@@ -72,6 +73,23 @@ void WatchingAwaiter::EnrolOn(IntrusiveList<WaitMembership>& target) {
   target.PushBack(membership);
 }
 
+void WatchingAwaiter::WatchAfresh(std::size_t places) {
+  // Each membership enrolled on so far ends, which unlinks it, and a fresh one
+  // takes its place: an enrolment states only some of what a membership holds,
+  // so the rest is what a membership never enrolled holds, never what an
+  // earlier enrolment left there.
+  for (std::size_t i = 0; i < enrolled_; ++i) {
+    std::destroy_at(&memberships_[i]);
+    std::construct_at(&memberships_[i]);
+  }
+  enrolled_ = 0;
+  // A membership never moves, so a block too small is replaced, which none
+  // enrolled leaves free to do.
+  if (places > memberships_.size()) {
+    memberships_ = std::vector<WaitMembership>(places);
+  }
+}
+
 auto WatchingAwaiter::NextMembership() -> WaitMembership& {
   if (enrolled_ == memberships_.size()) {
     throw InternalError(
@@ -125,36 +143,24 @@ void StateAwaiter::Stop(Stopping& stopping) {
   }
 }
 
-Wait::~Wait() {
-  End();
+auto Park(Activation& stopping, Awaiter& waited) -> bool {
+  return ParkAt(current_runtime(), stopping, waited);
 }
 
-void Wait::End() noexcept {
-  if (awaiter_ != nullptr) {
-    std::destroy_at(awaiter_);
-    awaiter_ = nullptr;
-  }
-}
-
-auto Wait::Park(Activation& stopping) -> bool {
-  return ParkAt(current_runtime(), stopping, *this);
-}
-
-void Wait::RegainControl() {
+void RegainControl() {
   TakeDepartureIfDue(current_runtime());
 }
 
-auto ParkAt(RuntimeEffects& services, Activation& stopping, Wait& wait)
+auto ParkAt(RuntimeEffects& services, Activation& stopping, Awaiter& waited)
     -> bool {
-  Awaiter& awaiter = wait.Awaited();
   Stopping placing(services, stopping, stopping.Context().regions);
-  awaiter.Stop(placing);
+  waited.Stop(placing);
   switch (placing.Placed()) {
     case Stopping::Placement::kCarriesOn:
       return false;
     case Stopping::Placement::kInAQueue:
     case Stopping::Placement::kUntilAnOccurrence:
-      stopping.ParkOn(awaiter);
+      stopping.ParkOn(waited);
       return true;
     case Stopping::Placement::kUnderAForeignCall:
       return true;

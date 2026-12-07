@@ -97,9 +97,30 @@ void DriveOnForeignStack(Activation& frame);
 // executing. A call that returns without consuming time lets the frame carry on
 // at once; one that suspended leaves the frame under it, and what continues the
 // frame then is the vehicle rather than an occurrence, because the call is on a
-// stack of its own.
+// stack of its own. Returning from a foreign call is no point LRM 12.4.2.1
+// makes a flush point.
+class ForeignTaskCallAwaiter final : public Awaiter {
+ public:
+  ForeignTaskCallAwaiter(
+      RuntimeEffects& effects,
+      OwnedClosure<support::EffectSignature> foreign_call);
+  ForeignTaskCallAwaiter(const ForeignTaskCallAwaiter&) = delete;
+  auto operator=(const ForeignTaskCallAwaiter&)
+      -> ForeignTaskCallAwaiter& = delete;
+  ForeignTaskCallAwaiter(ForeignTaskCallAwaiter&&) = delete;
+  auto operator=(ForeignTaskCallAwaiter&&) -> ForeignTaskCallAwaiter& = delete;
+  ~ForeignTaskCallAwaiter() override;
+
+  void Stop(Stopping& stopping) override;
+
+ private:
+  RuntimeEffects* effects_;
+  OwnedClosure<support::EffectSignature> foreign_call_;
+};
+
 auto ForeignTaskCall(
     RuntimeEffects& effects,
-    OwnedClosure<support::EffectSignature> foreign_call) -> Wait;
+    OwnedClosure<support::EffectSignature> foreign_call)
+    -> ForeignTaskCallAwaiter;
 
 }  // namespace lyra::runtime

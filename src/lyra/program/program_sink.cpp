@@ -90,6 +90,7 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_await_suspend", &lyra_rt_await_suspend);
   add("lyra_rt_await_resume", &lyra_rt_await_resume);
   add("lyra_rt_park_coroutine", &lyra_rt_park_coroutine);
+  add("lyra_rt_reaction_wait_built", &lyra_rt_reaction_wait_built);
   add("lyra_rt_register_coroutine", &lyra_rt_register_coroutine);
   add("lyra_rt_register_reaction", &lyra_rt_register_reaction);
   add("lyra_rt_register_final", &lyra_rt_register_final);
@@ -221,7 +222,9 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_observation_of_part", &lyra_rt_observation_of_part);
   add("lyra_rt_observation_fires", &lyra_rt_observation_fires);
   add("lyra_rt_wait_recollecting", &lyra_rt_wait_recollecting);
+  add("lyra_rt_wait_recollecting_watch", &lyra_rt_wait_recollecting_watch);
   add("lyra_rt_wait_until", &lyra_rt_wait_until);
+  add("lyra_rt_wait_until_watch", &lyra_rt_wait_until_watch);
   add("lyra_rt_wait_on", &lyra_rt_wait_on);
   add("lyra_rt_wait_per_change_on_implicit_list",
       &lyra_rt_wait_per_change_on_implicit_list);
@@ -253,6 +256,7 @@ void BindEngineEntries(const auto& add) {
       &lyra_rt_read_report_begin_evaluation);
   add("lyra_rt_read_report_end_evaluation",
       &lyra_rt_read_report_end_evaluation);
+  add("lyra_rt_read_report_clear", &lyra_rt_read_report_clear);
   add("lyra_rt_evaluation_in_progress", &lyra_rt_evaluation_in_progress);
   add("lyra_rt_refuse_report", &lyra_rt_refuse_report);
   add("lyra_rt_event_new", &lyra_rt_event_new);
@@ -802,7 +806,24 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_trigger_destroy", &lyra_rt_trigger_destroy);
   add("lyra_rt_observation_destroy", &lyra_rt_observation_destroy);
   add("lyra_rt_read_report_destroy", &lyra_rt_read_report_destroy);
-  add("lyra_rt_wait_destroy", &lyra_rt_wait_destroy);
+  add("lyra_rt_delay_wait_destroy", &lyra_rt_delay_wait_destroy);
+  add("lyra_rt_nba_region_wait_destroy", &lyra_rt_nba_region_wait_destroy);
+  add("lyra_rt_named_region_wait_destroy", &lyra_rt_named_region_wait_destroy);
+  add("lyra_rt_join_wait_destroy", &lyra_rt_join_wait_destroy);
+  add("lyra_rt_wait_fork_wait_destroy", &lyra_rt_wait_fork_wait_destroy);
+  add("lyra_rt_standing_wait_destroy", &lyra_rt_standing_wait_destroy);
+  add("lyra_rt_per_interval_wait_destroy", &lyra_rt_per_interval_wait_destroy);
+  add("lyra_rt_continuous_wait_destroy", &lyra_rt_continuous_wait_destroy);
+  add("lyra_rt_level_condition_wait_destroy",
+      &lyra_rt_level_condition_wait_destroy);
+  add("lyra_rt_recollecting_event_wait_destroy",
+      &lyra_rt_recollecting_event_wait_destroy);
+  add("lyra_rt_process_termination_wait_destroy",
+      &lyra_rt_process_termination_wait_destroy);
+  add("lyra_rt_foreign_task_call_wait_destroy",
+      &lyra_rt_foreign_task_call_wait_destroy);
+  add("lyra_rt_property_evaluation_wait_destroy",
+      &lyra_rt_property_evaluation_wait_destroy);
   add("lyra_rt_dpi_bit_buffer_destroy", &lyra_rt_dpi_bit_buffer_destroy);
   add("lyra_rt_dpi_logic_buffer_destroy", &lyra_rt_dpi_logic_buffer_destroy);
   add("lyra_rt_dpi_open_array_destroy", &lyra_rt_dpi_open_array_destroy);

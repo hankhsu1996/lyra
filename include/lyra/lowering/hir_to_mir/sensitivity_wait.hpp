@@ -11,6 +11,7 @@
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/timing.hpp"
+#include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -153,17 +154,23 @@ auto ReportReads(
 // net change an interval leaves, and built so a stop reached again
 // stops at the same wait.
 
-// The block a wait is built in to be reused, where `cells` are what it watches,
-// `evaluated` the expressions of `exprs` its observations evaluate where a
-// change happens, and `evaluates_where_reached` whether it evaluates anything
-// once, where it is reached: the block holding the innermost loop around its
-// stop, so each pass stops at the one wait, or the top of a body the lowering
-// wrote, which is its own loop. None where a statement the source wrote stops
-// outside any loop, since a wait stopped at once costs the same wherever it is
-// built and stands only while it is used; where anything it watches or
-// evaluates at a change names something the body declares, which exists only
-// from its declaration on (LRM 6.21); and where it evaluates anything where it
-// is reached, which it does each time it is.
+// The block a wait built from nothing the body declares is built in to be
+// reused by the stop `stop_block` is writing: the block holding the innermost
+// loop around that stop, so each pass stops at the one wait, or the top of a
+// body the lowering wrote, which is its own loop. None where a statement the
+// source wrote stops outside any loop, since a wait stopped at once costs the
+// same wherever it is built and stands only while it is used.
+[[nodiscard]] auto ReusedWaitBlock(
+    const WalkFrame& frame, mir::Builder stop_block)
+    -> std::optional<mir::Builder>;
+
+// The same for a wait where `cells` are what it watches, `evaluated` the
+// expressions of `exprs` its observations evaluate where a change happens,
+// and `evaluates_where_reached` whether it evaluates anything once, where it
+// is reached. None, besides, where anything it watches or evaluates at a
+// change names something the body declares, which exists only from its
+// declaration on (LRM 6.21); and where it evaluates anything where it is
+// reached, which it does each time it is.
 [[nodiscard]] auto WaitReuseBlock(
     const WalkFrame& frame, mir::Builder stop_block,
     std::span<const hir::SensitivityEntry> cells,
@@ -267,9 +274,9 @@ auto BuildContinuousWaitStmt(
 // each call reporting what its function reads, writes and declares without
 // running, the report is settled as the list, and the wait is built on it.
 // Every statement lands in the block `frame` is writing; the answer is the
-// local holding the wait.
+// wait as the body holds it.
 auto HoldImplicitList(
     const WalkFrame& frame, ProcessLowerer& lowerer, const hir::Reads& reads)
-    -> diag::Result<mir::LocalId>;
+    -> diag::Result<HeldWait>;
 
 }  // namespace lyra::lowering::hir_to_mir

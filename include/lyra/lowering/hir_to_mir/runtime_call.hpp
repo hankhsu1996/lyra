@@ -78,11 +78,18 @@ void RunDeferredBodyOnNoThread(
     UnitLowerer& unit_lowerer, const WalkFrame& outer_frame,
     ClosureBuilder& closure);
 
-// The stop at the wait the local `wait` holds, in `block`. Every timing control
-// (LRM 9.4) and a foreign task's call (LRM 35.5.2) is a wait the body holds and
-// a stop at it, wherever the wait was built.
+// A wait a body holds: the local holding it, and the type of the wait, which
+// is the class of the construct that built it.
+struct HeldWait {
+  mir::LocalId local;
+  mir::TypeId type;
+};
+
+// The stop at the wait `wait`, in `block`. Every timing control (LRM 9.4) and
+// a foreign task's call (LRM 35.5.2) is a wait the body holds and a stop at
+// it, wherever the wait was built.
 [[nodiscard]] auto BuildParkStmt(
-    const UnitLowerer& unit_lowerer, mir::Builder block, mir::LocalId wait)
+    const UnitLowerer& unit_lowerer, mir::Builder block, HeldWait wait)
     -> mir::Stmt;
 
 // A wait built at its stop, because what it waits for is known only there --

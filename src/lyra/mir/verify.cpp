@@ -90,7 +90,7 @@ auto Suspends(
       }
     } else if (const auto* wait = std::get_if<WaitExpr>(&expr.data)) {
       suspends = true;
-      if (block.exprs.Get(wait->wait).type != unit.builtins.wait) {
+      if (!unit.types.Get(block.exprs.Get(wait->wait).type).IsAWait()) {
         throw InternalError(
             std::format(
                 "mir verify: {} stops at something that is not a wait",

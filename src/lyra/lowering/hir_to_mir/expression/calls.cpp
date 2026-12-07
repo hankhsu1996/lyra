@@ -627,7 +627,9 @@ auto BuildBuiltinMethodCall(
   // yields. The source type would say `void` for a task like LRM 9.7's
   // `await`, and nothing could be stopped at.
   const mir::TypeId answered =
-      entry.answers_a_wait ? unit.builtins.wait : result_type;
+      entry.builds_wait.has_value()
+          ? mir::LibraryTypeOf(unit.types, *entry.builds_wait)
+          : result_type;
   // A container's operation is the body its type has for it.
   if (receiver.has_value()) {
     if (std::optional<mir::Expr> own = ContainerOperationCall(

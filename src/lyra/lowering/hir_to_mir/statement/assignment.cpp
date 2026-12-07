@@ -259,7 +259,7 @@ auto LowerExprStmt(
       if (unit.types.Get(call_type).Is<mir::CoroutineType>()) {
         return BuildAwaitStmt(process.Owner(), block, call_id);
       }
-      if (call_type == unit.builtins.wait) {
+      if (unit.types.Get(call_type).IsAWait()) {
         return BuildStopStmt(process.Owner(), frame, call_id);
       }
       return mir::Stmt{

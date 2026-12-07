@@ -136,7 +136,7 @@ void RunDeferredBodyOnNoThread(
 }
 
 auto BuildParkStmt(
-    const UnitLowerer& unit_lowerer, mir::Builder block, mir::LocalId wait)
+    const UnitLowerer& unit_lowerer, mir::Builder block, HeldWait wait)
     -> mir::Stmt {
   const mir::CompilationUnit& unit = unit_lowerer.Unit();
   return mir::Stmt{
@@ -146,15 +146,17 @@ auto BuildParkStmt(
               mir::Expr{
                   .data =
                       mir::WaitExpr{
-                          .wait = block.LocalPlace(wait, unit.builtins.wait)},
+                          .wait = block.LocalPlace(wait.local, wait.type)},
                   .type = unit.builtins.void_type})}};
 }
 
 auto BuildStopStmt(
     const UnitLowerer& unit_lowerer, const WalkFrame& frame, mir::ExprId built)
     -> mir::Stmt {
+  const mir::TypeId type = frame.Builder().Get(built).type;
   return BuildParkStmt(
-      unit_lowerer, frame.Builder(), DeclareLocal(frame, built));
+      unit_lowerer, frame.Builder(),
+      HeldWait{.local = DeclareLocal(frame, built), .type = type});
 }
 
 auto BuildAwaitStmt(

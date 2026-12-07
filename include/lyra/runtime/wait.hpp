@@ -1,12 +1,8 @@
 #pragma once
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <optional>
-#include <type_traits>
-#include <utility>
 #include <variant>
 #include <vector>
 
@@ -123,9 +119,9 @@ enum class WritesTold : std::uint8_t {
 };
 
 // One place an observer watches: an observable, a join, a `wait fork`
-// condition, a process's termination. It stands for as long as the observer
-// does, so what an awaiter watches is enrolled on once however often the
-// execution stops there.
+// condition, a process's termination. It stands until its observer ends or is
+// set to watch other places, so a wait whose places are fixed enrols on each
+// once however often the execution stops there.
 struct WaitMembership : IntrusiveListNode<WaitMembership> {
   // A null awaiter on the sentinel a list embeds to close its ring.
   Observer observer = static_cast<WatchingAwaiter*>(nullptr);
@@ -275,12 +271,13 @@ class Awaiter {
 
 // An awaiter woken by what happens at places it watches -- a value change, a
 // trigger, a join, a termination -- rather than by time passing or a region
-// being reached. It owns its memberships, which stand for its whole life.
-// Reaching one asks it whether the activation parked on it, if any, is woken
-// -- so a change while the execution runs, or while it is stopped from
-// outside, wakes nothing, and nothing has to be withdrawn for that to hold. A
-// reaction's wait tells the reaction instead, which holds whether it waits,
-// and asks the wait only what its construct decides.
+// being reached. It owns its memberships, which stand for its whole life
+// unless it is set to watch other places. Reaching one asks it whether the
+// activation parked on it, if any, is woken -- so a change while the execution
+// runs, or while it is stopped from outside, wakes nothing, and nothing has to
+// be withdrawn for that to hold. A reaction's wait tells the reaction instead,
+// which holds whether it waits, and asks the wait only what its construct
+// decides.
 class WatchingAwaiter : public Awaiter {
  public:
   // The activation an occurrence reaching `membership` wakes: the one parked
@@ -301,12 +298,14 @@ class WatchingAwaiter : public Awaiter {
   }
 
  protected:
-  // An awaiter that watches up to `places` places. How many there are is
-  // settled by what it is built from -- the list an event control names, the
-  // branches of a fork -- so its memberships are made here, all at once.
+  // An awaiter that watches up to `places` places, its memberships made here
+  // all at once: how many is settled by what it is built from -- the list an
+  // event control names, the branches of a fork -- or, for one whose places an
+  // evaluation learns, is none until it is set to watch them.
   WatchingAwaiter(OnResuming on_resuming, std::size_t places);
 
-  // Enrols on the place `trigger` watches, for this awaiter's whole life.
+  // Enrols on the place `trigger` watches, until this awaiter ends or is set
+  // to watch other places.
   void EnrolOnLeaf(const Trigger& trigger);
   // The same, told as `observer` and of writes as `told` says: a wait that
   // stands for the whole life of what built it tells whatever that execution
@@ -314,8 +313,8 @@ class WatchingAwaiter : public Awaiter {
   void EnrolOnLeafAs(
       Observer observer, WritesTold told, const Trigger& trigger);
 
-  // Enrols on `target`, which fires unconditionally, for this awaiter's whole
-  // life.
+  // Enrols on `target`, which fires unconditionally, until this awaiter ends
+  // or is set to watch other places.
   void EnrolOn(IntrusiveList<WaitMembership>& target);
 
   // Takes what the observation of each leaf enrolled on watches now as what
@@ -325,6 +324,13 @@ class WatchingAwaiter : public Awaiter {
   // observation already, so that is what is armed, and a wait that never arms
   // holds nothing more for it.
   void ArmObservations();
+
+  // Sets it to watch other places: leaves every place enrolled on, each
+  // membership as it was before any enrolment, and makes room for up to
+  // `places` places to be enrolled on from here. The storage of the
+  // memberships is kept, so a wait whose places an evaluation learns takes
+  // storage only where more are watched than ever before.
+  void WatchAfresh(std::size_t places);
 
  private:
   // Whether what this waits for holds now, asked once an occurrence that is an
@@ -339,8 +345,8 @@ class WatchingAwaiter : public Awaiter {
   // The next of its memberships, unlinked until it is enrolled.
   [[nodiscard]] auto NextMembership() -> WaitMembership&;
 
-  // One block, of as many as the awaiter was built to watch and never resized,
-  // because the places enrolled on point at these.
+  // One block, of as many as the awaiter is to watch, resized only while none
+  // is enrolled, because the places enrolled on point at these.
   std::vector<WaitMembership> memberships_;
   std::size_t enrolled_ = 0;
 };
@@ -362,81 +368,36 @@ class StateAwaiter : public WatchingAwaiter {
   [[nodiscard]] auto Holds() const -> bool override = 0;
 };
 
-// What a body holds for one timing control -- in its frame, or a reaction in
-// itself: the awaiter its construct needs, held in place, as a C++ awaiter is
-// a temporary of the frame and a Rust future is a field of its task. The
-// constructs are a closed set, so the storage is the largest of their awaiters,
-// as an enumeration is as large as its largest alternative; an awaiter is built
-// where it is held and never moves, since the places it enrols on point at it.
-// It is built before the execution first stops at it and ends with the scope
-// that holds it, and ending it ends every membership the awaiter made, on every
-// way out of that scope.
-class Wait {
- public:
-  // A wait not yet built: storage held for one, which the body that builds the
-  // wait builds it in.
-  Wait() noexcept = default;
-
-  // The wait whose awaiter is the kind `kind` names, built from `arguments`.
-  template <class Kind, class... Arguments>
-  explicit Wait(std::type_identity<Kind> kind, Arguments&&... arguments)
-      : awaiter_(
-            std::construct_at(
-                Room<typename decltype(kind)::type>(),
-                std::forward<Arguments>(arguments)...)) {
-  }
-
-  Wait(const Wait&) = delete;
-  auto operator=(const Wait&) -> Wait& = delete;
-  Wait(Wait&&) = delete;
-  auto operator=(Wait&&) -> Wait& = delete;
-  ~Wait();
-
-  [[nodiscard]] auto Awaited() -> Awaiter& {
-    return *awaiter_;
-  }
-
-  // Ends the awaiter, and every membership it made, ahead of the holder's own
-  // end, leaving a wait not yet built.
-  void End() noexcept;
-
-  // `stopping`, the frame that reached this wait, stops here, answering whether
-  // it gives up control, which the construct the wait was built for decides.
-  auto Park(Activation& stopping) -> bool;
-
-  // Coming back from a stop -- at once or once woken -- is a point the
-  // execution regains control, where a target it is inside may have been
-  // disabled (LRM 9.6.2).
-  static void RegainControl();
-
- private:
-  // As large as the largest awaiter a construct builds. One holding more keeps
-  // the rest elsewhere, so that every wait is not as large as the rarest.
-  static constexpr std::size_t kCapacity = 88;
-
-  // The storage, as the room for an awaiter of the kind `Kind`.
-  template <class Kind>
-  auto Room() -> Kind* {
-    static_assert(sizeof(Kind) <= kCapacity && alignof(Kind) <= alignof(void*));
-    void* const room = storage_.data();
-    return static_cast<Kind*>(room);
-  }
-
-  alignas(void*) std::array<std::byte, kCapacity> storage_{};
-  // The awaiter built in the storage above; none in a wait not yet built.
-  Awaiter* awaiter_ = nullptr;
-};
-
-// The wait whose awaiter is a `Kind` built from `arguments`.
-template <class Kind, class... Arguments>
-[[nodiscard]] auto MakeWait(Arguments&&... arguments) -> Wait {
-  return Wait{
-      std::type_identity<Kind>{}, std::forward<Arguments>(arguments)...};
+// A body holds the wait of each timing control it reaches -- in its frame, or
+// a reaction in storage of its own -- as an object of the class of awaiter
+// its construct builds, laid out at that class's own size, as a C++ awaiter is
+// a temporary of the frame at its own type and a Rust future a field of its
+// task. Each is built where it is held and never moves, since the places it
+// enrols on point at it, and ending it ends every membership it made, on
+// every way out of the scope holding it.
+//
+// The awaiter a wait built in `storage` is. Every class of awaiter derives
+// from `Awaiter` alone, through classes deriving from nothing else, so the
+// `Awaiter` is the primary base of every one and lies at the start of it (the
+// Itanium C++ ABI, 2.4 II): code that knows only where a wait lies -- the
+// execution backend's frame, and a reaction's storage -- reaches its awaiter
+// here.
+[[nodiscard]] inline auto AwaiterAt(void* storage) -> Awaiter& {
+  return *static_cast<Awaiter*>(storage);
 }
 
-// Parks `stopping`, the frame that reached `wait`, there, answering whether
+// Parks `stopping`, the frame that reached `waited`, there, answering whether
 // that frame must give up control. This is the one way a body stops to wait.
-auto ParkAt(RuntimeEffects& services, Activation& stopping, Wait& wait) -> bool;
+auto ParkAt(RuntimeEffects& services, Activation& stopping, Awaiter& waited)
+    -> bool;
+
+// The same, under the run the calling thread runs.
+auto Park(Activation& stopping, Awaiter& waited) -> bool;
+
+// Coming back from a stop -- at once or once woken -- is a point the
+// execution regains control, where a target it is inside may have been
+// disabled (LRM 9.6.2).
+void RegainControl();
 
 // The dual of parking: `activation` is runnable now, so it is parked on no
 // awaiter and sits in no queue until its body stops again, and nothing it was

@@ -594,6 +594,11 @@ auto WaitReuseBlock(
       evaluates_where_reached) {
     return std::nullopt;
   }
+  return ReusedWaitBlock(frame, stop_block);
+}
+
+auto ReusedWaitBlock(const WalkFrame& frame, mir::Builder stop_block)
+    -> std::optional<mir::Builder> {
   if (frame.loop_preheader != nullptr) {
     return stop_block.Into(*frame.loop_preheader);
   }
@@ -670,12 +675,15 @@ auto BuildLeafWaitStmt(
   auto triggers =
       BuildTriggerArray(storage_block, storage_frame, lowerer, leaves);
   if (!triggers) return std::unexpected(std::move(triggers.error()));
+  const mir::TypeId wait_type =
+      mir::WaitBuiltBy(lowerer.Owner().Unit().types, entry);
   const mir::LocalId wait = DeclareLocal(
-      storage_frame, storage_block.Add(
-                         mir::MakeCallExpr(
-                             mir::Direct{.target = entry}, {*triggers},
-                             lowerer.Owner().Unit().builtins.wait)));
-  return BuildParkStmt(lowerer.Owner(), stop_block, wait);
+      storage_frame,
+      storage_block.Add(
+          mir::MakeCallExpr(
+              mir::Direct{.target = entry}, {*triggers}, wait_type)));
+  return BuildParkStmt(
+      lowerer.Owner(), stop_block, HeldWait{.local = wait, .type = wait_type});
 }
 
 }  // namespace
@@ -770,7 +778,7 @@ auto BuildContinuousWaitStmt(
 
 auto HoldImplicitList(
     const WalkFrame& frame, ProcessLowerer& lowerer, const hir::Reads& reads)
-    -> diag::Result<mir::LocalId> {
+    -> diag::Result<HeldWait> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
   // A report no evaluation makes, so a function called to report into it runs
@@ -799,12 +807,16 @@ auto HoldImplicitList(
     }
     throw InternalError("HoldImplicitList: unknown combinational updates");
   }();
-  return DeclareLocal(
-      frame, block.Add(
-                 mir::MakeCallExpr(
-                     mir::Direct{.target = waiting},
-                     {block.ReadLocal(pointer, unit.builtins.read_report_ptr)},
-                     unit.builtins.wait)));
+  const mir::TypeId wait_type = mir::WaitBuiltBy(unit.types, waiting);
+  return HeldWait{
+      .local = DeclareLocal(
+          frame,
+          block.Add(
+              mir::MakeCallExpr(
+                  mir::Direct{.target = waiting},
+                  {block.ReadLocal(pointer, unit.builtins.read_report_ptr)},
+                  wait_type))),
+      .type = wait_type};
 }
 
 // One instantiation per lowering a wait is built in.

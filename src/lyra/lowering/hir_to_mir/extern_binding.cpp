@@ -286,7 +286,8 @@ auto RunEveryDefinition(
                           mir::Direct{.target = support::BuiltinFn::kWaitFork},
                       .arguments = {start.Add(
                           BuildCurrentRuntimeCallExpr(unit))}},
-              .type = builtins.wait})));
+              .type = mir::WaitBuiltBy(
+                  unit.types, support::BuiltinFn::kWaitFork)})));
 
   const mir::ExprId branches = block.Add(
       mir::Expr{
@@ -304,7 +305,8 @@ auto RunEveryDefinition(
                           mir::Direct{
                               .target = support::BuiltinFn::kForkWaitAll},
                       .arguments = {runtime, branches}},
-              .type = builtins.wait})));
+              .type = mir::WaitBuiltBy(
+                  unit.types, support::BuiltinFn::kForkWaitAll)})));
   return {};
 }
 

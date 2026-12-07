@@ -515,7 +515,7 @@ auto LowerClockingLanding(
         const mir::ExprId resumed = body.Add(
             mir::MakeCallExpr(
                 mir::Direct{.target = entry}, std::move(arguments),
-                unit.builtins.wait));
+                mir::WaitBuiltBy(unit.types, entry)));
         body.AppendStmt(BuildStopStmt(unit_lowerer, frame, resumed));
         if (commit.has_value()) {
           auto committed = BuildPassCommitStmt(lowerer, frame, output, *commit);

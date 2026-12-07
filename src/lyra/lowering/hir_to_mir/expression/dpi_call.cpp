@@ -1111,7 +1111,8 @@ auto LowerForeignImportTask(
                       mir::Direct{
                           .target = support::BuiltinFn::kForeignTaskCall},
                   .arguments = {runtime_id, fiber_id}},
-          .type = unit.builtins.wait});
+          .type = mir::WaitBuiltBy(
+              unit.types, support::BuiltinFn::kForeignTaskCall)});
   body.AppendStmt(BuildStopStmt(unit_lowerer, stop_frame, call_id));
   if (import.is_context) {
     auto closed = CloseDpiScopeExtent(

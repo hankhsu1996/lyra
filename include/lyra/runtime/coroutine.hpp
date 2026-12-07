@@ -295,30 +295,31 @@ class Coroutine {
     // it gives up control is the wait's to say once it is stopping.
     class StopAwaiter {
      public:
-      explicit StopAwaiter(Wait& wait) : wait_(&wait) {
+      explicit StopAwaiter(Awaiter& waited) : waited_(&waited) {
       }
 
       [[nodiscard]] static auto await_ready() noexcept -> bool {
         return false;
       }
       auto await_suspend(std::coroutine_handle<promise_type> stopping) -> bool {
-        return wait_->Park(stopping.promise().activation);
+        return Park(stopping.promise().activation, *waited_);
       }
       static void await_resume() {
-        Wait::RegainControl();
+        RegainControl();
       }
 
      private:
-      Wait* wait_;
+      Awaiter* waited_;
     };
 
     // Every `co_await` of this frame is handed here first, so what it awaits
     // acts on this frame, as a promise hands each await its frame's context:
-    // a wait parks this activation, and an enabled task runs in its thread.
-    // A stop is then compiled with this family, and only enabling a task, which
-    // joins this family to the task's, is templated on a second type.
-    auto await_transform(Wait& wait) -> StopAwaiter {
-      return StopAwaiter{wait};
+    // a wait parks this activation, whichever class of awaiter its construct
+    // built, and an enabled task runs in its thread. A stop is then compiled
+    // with this family, and only enabling a task, which joins this family to
+    // the task's, is templated on a second type.
+    auto await_transform(Awaiter& waited) -> StopAwaiter {
+      return StopAwaiter{waited};
     }
     // The task stays its caller's to own until the end of the full-expression
     // enabling it, so this only reads which frame it is.

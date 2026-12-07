@@ -433,6 +433,10 @@ class Type {
   // its own.
   [[nodiscard]] auto Borrows() const -> bool;
 
+  // Whether a value of this type is a wait a stop is handed: the object of
+  // its own class that the construct a body stops at builds (LRM 9.4).
+  [[nodiscard]] auto IsAWait() const -> bool;
+
   // Whether a value of this type refers to something without keeping it
   // alive, so that it may not outlive it: a reference, a borrowed pointer, a
   // machine string or span, or a value of a type the library declares as
