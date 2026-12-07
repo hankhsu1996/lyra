@@ -27,6 +27,7 @@
 #include "lyra/mir/closure.hpp"
 #include "lyra/mir/closure_decl.hpp"
 #include "lyra/mir/closure_id.hpp"
+#include "lyra/mir/closure_signature.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/constant_id.hpp"
 #include "lyra/mir/constant_value.hpp"
@@ -2732,8 +2733,9 @@ TEST(MirVerifyTest, ACallOfADeclaredOperationHandsWhatItsDeclarationTakes) {
 // A block expression's scope ends when it yields, so what it yields refers to
 // nothing that ends there -- not a local its steps declare, not a value it
 // makes, not an element of a container it declares or makes, not what a
-// reference its steps hold was bound to there -- while it may refer to
-// storage that outlives it, reached by a position one of its locals holds.
+// reference its steps hold, in a local, a box or a tuple, was bound to there --
+// while it may refer to storage that outlives it, reached by a position one of
+// its locals holds.
 TEST(MirVerifyTest, ABlockExpressionYieldsNothingThatEndsWithIt) {
   // What a yield is built from: the steps, a local they declare and one the
   // body declares outside them, both arrays of `int`, and a position the steps
@@ -2828,6 +2830,36 @@ TEST(MirVerifyTest, ABlockExpressionYieldsNothingThatEndsWithIt) {
                        Expr{.data = MoveExpr{.operand = place}, .type = type})
                  : y.steps->Read(place);
   };
+  // A reference to `bound` put in a box a local of the steps holds, and read
+  // back out of the box, which refers to what was put there.
+  const auto boxed = [&](const Yielding& y, LocalId bound) {
+    const ExprId reference = borrow(y, y.steps->LocalPlace(bound, y.array));
+    const TypeId type = y.steps->Get(reference).type;
+    const TypeId box = BoxOf(y.unit->types, type);
+    const LocalId holder = y.code->locals.Add(LocalDecl{.type = box});
+    y.steps->AppendStmt(
+        LocalDeclStmt{
+            .target = holder,
+            .init = y.steps->Add(MakeNewExpr(reference, box))});
+    return y.steps->Read(
+        y.steps->Deref(y.unit->types, y.steps->LocalPlace(holder, box), type));
+  };
+  // A tuple holding a reference to `bound`, held by a local of the steps and
+  // read out of it whole.
+  const auto tupled = [&](const Yielding& y, LocalId bound) {
+    const ExprId reference = borrow(y, y.steps->LocalPlace(bound, y.array));
+    const TypeId type = y.unit->types.Intern(
+        Type{TupleType{.elements = {y.steps->Get(reference).type}}});
+    const LocalId holder = y.code->locals.Add(LocalDecl{.type = type});
+    y.steps->AppendStmt(
+        LocalDeclStmt{
+            .target = holder,
+            .init = y.steps->Add(
+                Expr{
+                    .data = CompositeExpr{.parts = {reference}},
+                    .type = type})});
+    return y.steps->ReadLocal(holder, type);
+  };
   constexpr std::string_view kWhy =
       "referring to storage that ends with that block";
 
@@ -2871,6 +2903,10 @@ TEST(MirVerifyTest, ABlockExpressionYieldsNothingThatEndsWithIt) {
       yielding([&](const Yielding& y) { return held(y, y.own, false); }), kWhy);
   ExpectRefused(
       yielding([&](const Yielding& y) { return held(y, y.own, true); }), kWhy);
+  ExpectRefused(
+      yielding([&](const Yielding& y) { return boxed(y, y.own); }), kWhy);
+  ExpectRefused(
+      yielding([&](const Yielding& y) { return tupled(y, y.own); }), kWhy);
 
   EXPECT_NO_THROW(Verify(yielding([&](const Yielding& y) {
     return borrow(y, y.steps->LocalPlace(y.outer, y.array));
@@ -2882,6 +2918,10 @@ TEST(MirVerifyTest, ABlockExpressionYieldsNothingThatEndsWithIt) {
       yielding([&](const Yielding& y) { return held(y, y.outer, false); })));
   EXPECT_NO_THROW(Verify(
       yielding([&](const Yielding& y) { return held(y, y.outer, true); })));
+  EXPECT_NO_THROW(
+      Verify(yielding([&](const Yielding& y) { return boxed(y, y.outer); })));
+  EXPECT_NO_THROW(
+      Verify(yielding([&](const Yielding& y) { return tupled(y, y.outer); })));
   EXPECT_NO_THROW(Verify(yielding(
       [&](const Yielding& y) { return y.steps->ReadLocal(y.own, y.array); })));
 }
@@ -2987,9 +3027,132 @@ TEST(MirVerifyTest, APlacementMakesItsValueInStorageItDoesNotOwn) {
       "reaches");
 }
 
-// A keeper runs the effect committed to it once the frame that made the effect
-// has gone on, so an effect made in a keeper's storage holds no reference to
-// storage of that frame, where a copy of the same value is what it may hold.
+// A closure capturing one field.
+struct OneFieldClosure {
+  ClosureId closure;
+  TypeId type;
+  FieldId field;
+};
+
+// A closure of kind `kind` capturing one field of type `captured`, whose body
+// takes values of the types `params` and returns at once, answering a value
+// of `result` where that is no void.
+auto DeclareAClosure(
+    CompilationUnit& u, TypeId captured, support::ClosureKind kind,
+    const std::vector<TypeId>& params, TypeId result) -> OneFieldClosure {
+  const ClosureId id = u.DeclareClosure();
+  const TypeId closure_type =
+      u.types.Intern(Type{ClosureType{.closure_id = id}});
+  ClosureDecl closure;
+  const FieldId field = closure.fields.Add(FieldDecl{.type = captured});
+  closure.field_order = {field};
+  CallableCode invoke = CallableCode::Defined(diag::SourceSpan{});
+  invoke.receiver = invoke.AddLocal(u.types.Intern(
+      Type{PointerType{
+          .pointee = closure_type,
+          .ownership = kind == support::ClosureKind::kFnOnce
+                           ? PointerOwnership::kUnique
+                           : PointerOwnership::kBorrowed,
+          .mutability = kind == support::ClosureKind::kFn
+                            ? support::Mutability::kReadOnly
+                            : support::Mutability::kMutable}}));
+  for (const TypeId param : params) {
+    invoke.params.push_back(invoke.AddLocal(param));
+  }
+  invoke.result_type = result;
+  Builder body(invoke.Body(), diag::SourceSpan{});
+  body.AppendStmt(
+      ReturnStmt{
+          .value = result == u.builtins.void_type
+                       ? std::nullopt
+                       : std::optional{body.Add(
+                             Expr{
+                                 .data = MachineIntLiteral{.value = 0},
+                                 .type = result})}});
+  u.AddClosureBody(id, std::move(invoke));
+  u.DefineClosure(id, std::move(closure));
+  return OneFieldClosure{.closure = id, .type = closure_type, .field = field};
+}
+
+// A closure run once, taking nothing and answering nothing, capturing one
+// field of type `captured`.
+auto DeclareAnEffect(CompilationUnit& u, TypeId captured) -> OneFieldClosure {
+  return DeclareAClosure(
+      u, captured, support::ClosureKind::kFnOnce, {}, u.builtins.void_type);
+}
+
+// `closure` made where `body` builds, its field initialized with `value`.
+auto MakeClosure(Builder body, const OneFieldClosure& closure, ExprId value)
+    -> ExprId {
+  return body.Add(
+      Expr{
+          .data =
+              ClosureExpr{
+                  .closure = closure.closure,
+                  .field_inits = {{.target = closure.field, .value = value}}},
+          .type = closure.type});
+}
+
+// `closure` made where `body` builds, its field initialized with `value`, and
+// handed over in a box as a closure of no known type.
+auto BoxedAndUnsized(
+    const CompilationUnit& u, Builder body, const OneFieldClosure& closure,
+    ExprId value) -> ExprId {
+  const TypeId erased =
+      ErasedTypeOf(u.types, u.callables.Get(u.BodyOf(closure.closure)).code);
+  const ExprId boxed = body.Add(MakeNewExpr(
+      MakeClosure(body, closure, value), BoxOf(u.types, closure.type)));
+  return body.Add(MakeCallExpr(
+      Direct{.target = support::BuiltinFn::kUnsize, .type_arguments = {erased}},
+      {boxed}, BoxOf(u.types, erased)));
+}
+
+// The body of `code` committing to a keeper an effect that captures one field,
+// of type `captured`, built by `capture` in the body.
+template <typename Capture>
+void CommitAnEffect(
+    CompilationUnit& u, CallableCode& code, TypeId captured,
+    const Capture& capture) {
+  const OneFieldClosure effect = DeclareAnEffect(u, captured);
+  Builder body(code.Body(), diag::SourceSpan{});
+  const TypeId keeper_pointer = u.builtins.deferred_effects_ptr;
+  const LocalId keeper = code.AddLocal(keeper_pointer);
+  body.AppendStmt(
+      LocalDeclStmt{
+          .target = keeper,
+          .init =
+              body.Add(Expr{.data = NullLiteral{}, .type = keeper_pointer})});
+  const ExprId value = capture(u, code, body, captured);
+  const ExprId made = body.Add(MakePlacementNewExpr(
+      MakeClosure(body, effect, value),
+      PlacementAllocation{
+          .allocate = support::BuiltinFn::kDeferredEffectsAllocate,
+          .arguments = {body.ReadLocal(keeper, keeper_pointer)}},
+      u.types.Intern(
+          Type{PointerType{
+              .pointee = effect.type,
+              .ownership = PointerOwnership::kBorrowed,
+              .mutability = support::Mutability::kMutable}})));
+  body.AppendStmt(
+      ExprStmt{
+          .expr = body.Add(
+              Expr{
+                  .data =
+                      CallExpr{
+                          .callee =
+                              Direct{
+                                  .target = support::BuiltinFn::
+                                      kDeferredEffectsCommit,
+                                  .receiver = body.Deref(
+                                      u.types,
+                                      body.LocalPlace(keeper, keeper_pointer),
+                                      u.types.Get(keeper_pointer)
+                                          .Get<PointerType>()
+                                          .pointee)},
+                          .arguments = {made}},
+                  .type = u.builtins.void_type})});
+}
+
 // A body committing to a keeper an effect that captures one field, of the type
 // `captured_type` answers, built by `capture` in the body.
 template <typename CapturedType, typename Capture>
@@ -2997,68 +3160,7 @@ auto UnitCommittingAnEffect(
     const CapturedType& captured_type, const Capture& capture)
     -> CompilationUnit {
   return UnitWithCode([&](CompilationUnit& u, CallableCode& code) {
-    const TypeId captured = captured_type(u);
-    const ClosureId id = u.DeclareClosure();
-    const TypeId effect_type =
-        u.types.Intern(Type{ClosureType{.closure_id = id}});
-    ClosureDecl effect;
-    const FieldId field = effect.fields.Add(FieldDecl{.type = captured});
-    effect.field_order = {field};
-    CallableCode invoke = CallableCode::Defined(diag::SourceSpan{});
-    invoke.receiver = invoke.AddLocal(u.types.Intern(
-        Type{PointerType{
-            .pointee = effect_type,
-            .ownership = PointerOwnership::kUnique,
-            .mutability = support::Mutability::kMutable}}));
-    invoke.result_type = u.builtins.void_type;
-    Builder(invoke.Body(), diag::SourceSpan{})
-        .AppendStmt(ReturnStmt{.value = std::nullopt});
-    u.AddClosureBody(id, std::move(invoke));
-    u.DefineClosure(id, std::move(effect));
-
-    Builder body(code.Body(), diag::SourceSpan{});
-    const TypeId keeper_pointer = u.builtins.deferred_effects_ptr;
-    const LocalId keeper = code.AddLocal(keeper_pointer);
-    body.AppendStmt(
-        LocalDeclStmt{
-            .target = keeper,
-            .init =
-                body.Add(Expr{.data = NullLiteral{}, .type = keeper_pointer})});
-    const ExprId value = capture(u, code, body, captured);
-    const ExprId made = body.Add(MakePlacementNewExpr(
-        body.Add(
-            Expr{
-                .data =
-                    ClosureExpr{
-                        .closure = id,
-                        .field_inits = {{.target = field, .value = value}}},
-                .type = effect_type}),
-        PlacementAllocation{
-            .allocate = support::BuiltinFn::kDeferredEffectsAllocate,
-            .arguments = {body.ReadLocal(keeper, keeper_pointer)}},
-        u.types.Intern(
-            Type{PointerType{
-                .pointee = effect_type,
-                .ownership = PointerOwnership::kBorrowed,
-                .mutability = support::Mutability::kMutable}})));
-    body.AppendStmt(
-        ExprStmt{
-            .expr = body.Add(
-                Expr{
-                    .data =
-                        CallExpr{
-                            .callee =
-                                Direct{
-                                    .target = support::BuiltinFn::
-                                        kDeferredEffectsCommit,
-                                    .receiver = body.Deref(
-                                        u.types,
-                                        body.LocalPlace(keeper, keeper_pointer),
-                                        u.types.Get(keeper_pointer)
-                                            .Get<PointerType>()
-                                            .pointee)},
-                            .arguments = {made}},
-                    .type = u.builtins.void_type})});
+    CommitAnEffect(u, code, captured_type(u), capture);
   });
 }
 
@@ -3066,6 +3168,63 @@ auto ReadOnlyReferenceTo(CompilationUnit& u, TypeId referent) -> TypeId {
   return u.types.Intern(
       Type{ReferenceType{
           .referent = referent, .mutability = support::Mutability::kReadOnly}});
+}
+
+// A closure whose body commits to a keeper an effect capturing what the
+// closure itself captured, a reference to a value of the type `referent`
+// answers; the closure is made in the unit's body, its capture initialized by
+// `made` there.
+template <typename Referent, typename Made>
+auto UnitPassingOnACapture(const Referent& referent, const Made& made)
+    -> CompilationUnit {
+  return UnitWithCode([&](CompilationUnit& u, CallableCode& code) {
+    const TypeId reference = ReadOnlyReferenceTo(u, referent(u));
+    const ClosureId outer = u.DeclareClosure();
+    const TypeId outer_type =
+        u.types.Intern(Type{ClosureType{.closure_id = outer}});
+    ClosureDecl closure;
+    const FieldId field = closure.fields.Add(FieldDecl{.type = reference});
+    closure.field_order = {field};
+    CallableCode invoke = CallableCode::Defined(diag::SourceSpan{});
+    const TypeId receiver_type = u.types.Intern(
+        Type{PointerType{
+            .pointee = outer_type,
+            .ownership = PointerOwnership::kUnique,
+            .mutability = support::Mutability::kMutable}});
+    const LocalId receiver = invoke.AddLocal(receiver_type);
+    invoke.receiver = receiver;
+    invoke.result_type = u.builtins.void_type;
+    CommitAnEffect(
+        u, invoke, reference,
+        [&](CompilationUnit& in, CallableCode&, Builder body, TypeId type) {
+          const ExprId self = body.Deref(
+              in.types, body.LocalPlace(receiver, receiver_type), outer_type);
+          return body.Read(body.Add(
+              Expr{
+                  .data =
+                      FieldAccessExpr{
+                          .receiver = self,
+                          .field =
+                              ClosureFieldTarget{
+                                  .owner = outer, .slot = field}},
+                  .type = type}));
+        });
+    Builder(invoke.Body(), diag::SourceSpan{})
+        .AppendStmt(ReturnStmt{.value = std::nullopt});
+    u.AddClosureBody(outer, std::move(invoke));
+    u.DefineClosure(outer, std::move(closure));
+    Builder body(code.Body(), diag::SourceSpan{});
+    const ExprId init = made(u, code, body, reference);
+    body.AppendStmt(
+        ExprStmt{
+            .expr = body.Add(
+                Expr{
+                    .data =
+                        ClosureExpr{
+                            .closure = outer,
+                            .field_inits = {{.target = field, .value = init}}},
+                    .type = outer_type})});
+  });
 }
 
 auto DeclaredNull(CallableCode& code, Builder body, TypeId type) -> LocalId {
@@ -3077,6 +3236,9 @@ auto DeclaredNull(CallableCode& code, Builder body, TypeId type) -> LocalId {
   return local;
 }
 
+// A keeper runs the effect committed to it once the frame that made the effect
+// has gone on, so an effect made in a keeper's storage holds no reference to
+// storage of that frame, where a copy of the same value is what it may hold.
 TEST(MirVerifyTest, AnEffectMadeInAKeeperRefersToNothingItsFrameEnds) {
   const auto a_value = [](CompilationUnit& u) { return u.builtins.int_type; };
   EXPECT_NO_THROW(Verify(UnitCommittingAnEffect(
@@ -3099,6 +3261,26 @@ TEST(MirVerifyTest, AnEffectMadeInAKeeperRefersToNothingItsFrameEnds) {
                             .operand = body.LocalPlace(
                                 DeclaredNull(code, body, value), value)},
                     .type = type});
+          }),
+      "is kept past its maker's end yet captures in field 0 a reference to "
+      "storage of the frame that made it");
+  // A capture owning what it holds depends on what that refers to.
+  ExpectRefused(
+      UnitCommittingAnEffect(
+          [&](CompilationUnit& u) {
+            return BoxOf(u.types, ReadOnlyReferenceTo(u, a_value(u)));
+          },
+          [&](CompilationUnit& u, CallableCode& code, Builder body,
+              TypeId type) {
+            const TypeId value = a_value(u);
+            const ExprId borrow = body.Add(
+                Expr{
+                    .data =
+                        BorrowExpr{
+                            .operand = body.LocalPlace(
+                                DeclaredNull(code, body, value), value)},
+                    .type = ReadOnlyReferenceTo(u, value)});
+            return body.Add(MakeNewExpr(borrow, type));
           }),
       "is kept past its maker's end yet captures in field 0 a reference to "
       "storage of the frame that made it");
@@ -3143,6 +3325,235 @@ TEST(MirVerifyTest, AnEffectMayReachAnObjectThroughALocalAndNotTheLocal) {
           }),
       "is kept past its maker's end yet captures in field 0 a reference to "
       "storage of the frame that made it");
+}
+
+// A borrow of a value its maker's evaluation makes, `-x`, refers to what ends
+// with that evaluation, before the effect is run.
+auto BorrowOfAMadeValue(
+    CallableCode& code, Builder body, TypeId value, TypeId reference)
+    -> ExprId {
+  const ExprId negated = body.Add(
+      Expr{
+          .data =
+              UnaryExpr{
+                  .op = UnaryOp::kMinus,
+                  .operand =
+                      body.ReadLocal(DeclaredNull(code, body, value), value)},
+          .type = value});
+  return body.Add(
+      Expr{.data = BorrowExpr{.operand = negated}, .type = reference});
+}
+
+TEST(MirVerifyTest, AnEffectRefersToNothingItsMakersEvaluationMakes) {
+  ExpectRefused(
+      UnitCommittingAnEffect(
+          [](CompilationUnit& u) {
+            return ReadOnlyReferenceTo(u, u.builtins.int_type);
+          },
+          [](CompilationUnit& u, CallableCode& code, Builder body,
+             TypeId type) {
+            return BorrowOfAMadeValue(code, body, u.builtins.int_type, type);
+          }),
+      "is kept past its maker's end yet captures in field 0 a reference to a "
+      "value its maker's evaluation makes");
+}
+
+// A reference parameter refers to what its caller bound it to, which is known
+// only to outlive the parameter, and so the frame holding it.
+TEST(MirVerifyTest, AnEffectRefersToNothingAParameterIsKnownToOutlive) {
+  ExpectRefused(
+      UnitCommittingAnEffect(
+          [](CompilationUnit& u) {
+            return ReadOnlyReferenceTo(u, u.builtins.int_type);
+          },
+          [](CompilationUnit&, CallableCode& code, Builder body, TypeId type) {
+            const LocalId param = code.AddLocal(type);
+            code.params.push_back(param);
+            return body.ReadLocal(param, type);
+          }),
+      "is kept past its maker's end yet captures in field 0 a reference to "
+      "storage of the frame that made it");
+}
+
+// A closure's body reaches what the closure captured as it reaches a
+// parameter, but the closure was made in a body of the same unit, so what the
+// capture refers to is what it was made with there: an object the run keeps,
+// or storage of the frame that made the closure.
+TEST(MirVerifyTest, AnEffectPassingOnACaptureRefersToWhatItWasMadeWith) {
+  const auto scope = [](CompilationUnit& u) {
+    return u.types.Get(u.builtins.scope_ptr).Get<PointerType>().pointee;
+  };
+  EXPECT_NO_THROW(Verify(UnitPassingOnACapture(
+      scope,
+      [&](CompilationUnit& u, CallableCode& code, Builder body, TypeId type) {
+        const TypeId held =
+            u.types.Intern(Type{UnmanagedRefType{.pointee = scope(u)}});
+        const LocalId local = DeclaredNull(code, body, held);
+        return body.Add(
+            Expr{
+                .data =
+                    BorrowExpr{
+                        .operand = body.Deref(
+                            u.types, body.LocalPlace(local, held), scope(u))},
+                .type = type});
+      })));
+  ExpectRefused(
+      UnitPassingOnACapture(
+          [](CompilationUnit& u) { return u.builtins.int_type; },
+          [](CompilationUnit& u, CallableCode& code, Builder body,
+             TypeId type) {
+            const TypeId value = u.builtins.int_type;
+            return body.Add(
+                Expr{
+                    .data =
+                        BorrowExpr{
+                            .operand = body.LocalPlace(
+                                DeclaredNull(code, body, value), value)},
+                    .type = type});
+          }),
+      "is kept past its maker's end yet captures in field 0 a reference to "
+      "storage of the frame that made it");
+}
+
+// An entry asking the effect it is handed to outlive its answer answers a
+// value depending on what the effect depends on, so neither a local declared
+// with that answer nor a local it is assigned to depends on anything the
+// declaration or the assignment makes.
+TEST(MirVerifyTest, AnAnswerDependsOnWhatItsEntryBoundsByIt) {
+  const auto storing_the_answer = [](bool borrows_a_made_value, bool assigned) {
+    return UnitWithCode([=](CompilationUnit& u, CallableCode& code) {
+      const TypeId value = u.builtins.int_type;
+      const TypeId reference = ReadOnlyReferenceTo(u, value);
+      Builder body(code.Body(), diag::SourceSpan{});
+      const ExprId captured =
+          borrows_a_made_value
+              ? BorrowOfAMadeValue(code, body, value, reference)
+              : body.Add(
+                    Expr{
+                        .data =
+                            BorrowExpr{
+                                .operand = body.LocalPlace(
+                                    DeclaredNull(code, body, value), value)},
+                        .type = reference});
+      const ExprId handed =
+          BoxedAndUnsized(u, body, DeclareAnEffect(u, reference), captured);
+      const TypeId wait =
+          WaitBuiltBy(u.types, support::BuiltinFn::kForeignTaskCall);
+      const ExprId answer = body.Add(MakeCallExpr(
+          Direct{.target = support::BuiltinFn::kForeignTaskCall}, {handed},
+          wait));
+      if (!assigned) {
+        body.AppendStmt(
+            LocalDeclStmt{.target = code.AddLocal(wait), .init = answer});
+        return;
+      }
+      const LocalId holder = DeclaredNull(code, body, wait);
+      body.AppendStmt(
+          ExprStmt{
+              .expr = body.Add(
+                  Expr{
+                      .data =
+                          AssignExpr{
+                              .target = body.LocalPlace(holder, wait),
+                              .value = answer},
+                      .type = u.builtins.void_type})});
+    });
+  };
+  EXPECT_NO_THROW(Verify(storing_the_answer(false, false)));
+  EXPECT_NO_THROW(Verify(storing_the_answer(false, true)));
+  ExpectRefused(
+      storing_the_answer(true, false),
+      "referring to storage that ends with that declaration");
+  ExpectRefused(
+      storing_the_answer(true, true),
+      "referring to storage that ends with that assignment");
+}
+
+// An entry asking the closures it is handed to outlive the object it is
+// entered on keeps them in that object, so they refer to nothing that ends
+// before it: not a local declared in a block the object outlives, not a value
+// the call's evaluation makes; while a local the object's own block, or one
+// around it, declares lasts as long as the object.
+TEST(MirVerifyTest, AClosureAnObjectKeepsRefersToNothingEndingBeforeIt) {
+  enum class Captures : std::uint8_t { kOuterLocal, kInnerLocal, kMadeValue };
+  const auto binding = [](Captures captures) {
+    return UnitWithCode([=](CompilationUnit& u, CallableCode& code) {
+      const TypeId value = u.builtins.int_type;
+      const TypeId reference = ReadOnlyReferenceTo(u, value);
+      const TypeId wait =
+          WaitBuiltBy(u.types, support::BuiltinFn::kWaitOnPropertyEvaluation);
+      Builder body(code.Body(), diag::SourceSpan{});
+      const LocalId outer = DeclaredNull(code, body, value);
+      const LocalId keeper = DeclaredNull(code, body, wait);
+      Block steps;
+      Builder steps_at(steps, diag::SourceSpan{});
+      const auto borrow_of = [&](LocalId local) {
+        return steps_at.Add(
+            Expr{
+                .data =
+                    BorrowExpr{.operand = steps_at.LocalPlace(local, value)},
+                .type = reference});
+      };
+      ExprId captured{};
+      switch (captures) {
+        case Captures::kOuterLocal:
+          captured = borrow_of(outer);
+          break;
+        case Captures::kInnerLocal:
+          captured = borrow_of(DeclaredNull(code, steps_at, value));
+          break;
+        case Captures::kMadeValue:
+          captured = BorrowOfAMadeValue(code, steps_at, value, reference);
+          break;
+      }
+      const TypeId int64 = u.builtins.machine_int64;
+      const OneFieldClosure step = DeclareAClosure(
+          u, reference, support::ClosureKind::kFn, {}, u.builtins.void_type);
+      const TypeId address = u.types.Intern(
+          Type{PointerType{
+              .pointee = value,
+              .ownership = PointerOwnership::kBorrowed,
+              .mutability = support::Mutability::kMutable}});
+      const OneFieldClosure attempt = DeclareAClosure(
+          u, value, support::ClosureKind::kFnMut, {int64, address}, int64);
+      // The attempt is held in a local and moved out of it, as the lowering
+      // holds one operand of two that each make a value.
+      const ExprId attempt_made = BoxedAndUnsized(
+          u, steps_at, attempt, steps_at.ReadLocal(outer, value));
+      const TypeId attempt_box = steps_at.Get(attempt_made).type;
+      const LocalId attempt_held = code.AddLocal(attempt_box);
+      steps_at.AppendStmt(
+          LocalDeclStmt{.target = attempt_held, .init = attempt_made});
+      const ExprId attempt_handed = steps_at.Add(
+          Expr{
+              .data =
+                  MoveExpr{
+                      .operand =
+                          steps_at.LocalPlace(attempt_held, attempt_box)},
+              .type = attempt_box});
+      const ExprId step_handed = BoxedAndUnsized(u, steps_at, step, captured);
+      steps_at.AppendStmt(
+          ExprStmt{
+              .expr = steps_at.Add(MakeCallExpr(
+                  Direct{
+                      .target = support::BuiltinFn::kBindPropertyEvaluation,
+                      .receiver = steps_at.LocalPlace(keeper, wait)},
+                  {step_handed, attempt_handed}, u.builtins.void_type))});
+      const ExprId yielded = steps_at.ReadLocal(outer, value);
+      const BlockId scope = body.AddScope(std::move(steps));
+      body.AppendStmt(
+          ExprStmt{
+              .expr = body.Add(
+                  Expr{
+                      .data = BlockExpr{.scope = scope, .value = yielded},
+                      .type = value})});
+    });
+  };
+  EXPECT_NO_THROW(Verify(binding(Captures::kOuterLocal)));
+  ExpectRefused(binding(Captures::kInnerLocal), "yet depends on local");
+  ExpectRefused(
+      binding(Captures::kMadeValue),
+      "yet depends on a value its maker's evaluation makes");
 }
 
 // An entry another unit defines is declared here and holds nothing this unit

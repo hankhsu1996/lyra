@@ -67,21 +67,28 @@ using ConditionSignature = bool();
 using WatchSignature = bool(bool);
 using AttemptClosureSignature = std::uint64_t(std::uint64_t, void*);
 
-// How long an entry of the runtime library keeps a closure, or a started body,
-// it is handed. This is what bounds how long the closure can run, so it is
-// what decides what the closure may refer to: storage of the frame calling the
-// entry, while the frame is sure to outlast it, and only storage that lives on
-// past the frame otherwise.
-enum class CallableHold : std::uint8_t {
-  // Lent for the call: the entry runs it, if at all, before returning.
-  kForTheCall,
-  // Kept by what the entry answers -- a wait the caller stops at, a reference
-  // the caller hands on -- and so ended with it, which the caller's frame
-  // outlasts.
-  kWhileItsAnswerIsHeld,
-  // Kept past the caller: the entry may run it after the frame that handed it
-  // over has ended.
-  kPastTheCaller,
+// What a closure, or a started body, an entry of the runtime library is handed
+// must outlive, as a Rust bound `F: 'a` names the lifetime `'a` everything `F`
+// refers to outlives (rustc's `GenericBound::Outlives`). It is how long the
+// entry keeps it, so it decides what the closure may refer to.
+enum class Outlives : std::uint8_t {
+  // The call: the entry runs it, if at all, before returning, as a Rust
+  // callee writing no lifetime bound only borrows its argument for the call.
+  kTheCall,
+  // What the entry answers -- a wait the caller stops at, a reference the
+  // caller hands on -- which keeps it and is ended before it, as a Rust callee
+  // ties `F: 'a` to an answer of lifetime `'a`, and a C++ parameter marked
+  // `[[clang::lifetimebound]]` is what the call's answer refers to. So the
+  // answer depends on what the closure depends on.
+  kTheAnswer,
+  // The object the entry is entered on, which keeps it until that object
+  // ends, as a C++ parameter marked `[[clang::lifetime_capture_by(this)]]` is
+  // stored in the object the call is made on. So nothing the closure depends
+  // on may end before that object.
+  kTheReceiver,
+  // The whole run: the entry may run it after the frame that handed it over
+  // has ended, as Rust's `thread::spawn` asks `F: 'static`.
+  kStatic,
 };
 
 // A body an entry starts rather than calls -- a fork's branch, a process --
@@ -102,25 +109,12 @@ struct CalledClosure {
 using CallableTrait = std::variant<StartedBody, CalledClosure>;
 
 // What an entry of the runtime library asks of one closure, or started body,
-// it is handed, and how long it keeps it: the bounds a Rust callee states on a
-// callable parameter, as `F: FnMut(bool) -> bool + 'static` asks a closure it
-// may call many times at that signature and keep past its caller.
+// it is handed: the bounds a Rust callee states on a callable parameter, a
+// trait and a lifetime, as `F: FnMut(bool) -> bool + 'static` asks a closure
+// it may call many times at that signature and keep for the whole run.
 struct CallableBounds {
   CallableTrait trait;
-  CallableHold kept;
+  Outlives outlives;
 };
-
-// Whether a closure kept so can run once the frame that handed it over has
-// ended, which is what limits it to storage that outlives that frame.
-[[nodiscard]] constexpr auto OutlivesTheCaller(CallableHold hold) -> bool {
-  switch (hold) {
-    case CallableHold::kForTheCall:
-    case CallableHold::kWhileItsAnswerIsHeld:
-      return false;
-    case CallableHold::kPastTheCaller:
-      return true;
-  }
-  throw InternalError("support::OutlivesTheCaller: unknown CallableHold");
-}
 
 }  // namespace lyra::support

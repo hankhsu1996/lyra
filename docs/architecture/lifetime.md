@@ -19,11 +19,11 @@ the other is the recurring design error this document exists to prevent.
 
 ## The regimes, and why there are three
 
-| Regime         | Holds                                         | Ends when                     | Who ends it                         | Its analogue                        |
-| -------------- | --------------------------------------------- | ----------------------------- | ----------------------------------- | ----------------------------------- |
-| **Automatic**  | a body's own locals and what it makes         | the declaring scope ends      | the compiler, by emitting the end   | a C++ or Ada local                  |
-| **Managed**    | class objects reached by handle               | nothing can reach it any more | a tracing collector, at a safepoint | a Java or C# object                 |
-| **Structural** | a module or scope's members, and every static | the design is torn down       | construction's own inverse          | a C++ member of a long-lived object |
+| Regime        | Holds                                         | Ends when                     | Who ends it                         | Its analogue                        |
+| ------------- | --------------------------------------------- | ----------------------------- | ----------------------------------- | ----------------------------------- |
+| **Automatic** | a body's own locals and what it makes         | the declaring scope ends      | the compiler, by emitting the end   | a C++ or Ada local                  |
+| **Managed**   | class objects reached by handle               | nothing can reach it any more | a tracing collector, at a safepoint | a Java or C# object                 |
+| **Static**    | a module or scope's members, and every static | the design is torn down       | construction's own inverse          | a C++ member of a long-lived object |
 
 The first two are the language's two halves and the split is forced, not chosen:
 

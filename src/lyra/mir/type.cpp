@@ -231,13 +231,13 @@ auto Type::IsAWait() const -> bool {
   return library != nullptr && support::DeclarationOf(library->decl).is_a_wait;
 }
 
-auto Type::RefersWithoutOwning() const -> bool {
+auto Type::IsReferenceOrPointerLike() const -> bool {
   if (Is<PointerType>()) {
     return !OwnsPointee();
   }
   if (const auto* library = As<LibraryType>()) {
-    return support::DeclarationOf(library->decl).refers ==
-           support::Refers::kIntoWhatItIsBuiltFrom;
+    return support::DeclarationOf(library->decl).category ==
+           support::LifetimeCategory::kPointer;
   }
   return Is<ReferenceType>() || Is<MachineCStringType>() ||
          Is<MachineSpanType>();

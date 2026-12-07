@@ -12,6 +12,9 @@
 
 namespace lyra::mir {
 
+namespace {
+
+// The lifetime of the object `pointee`, where it is one.
 auto ObjectLifetimeOf(const CompilationUnit& unit, TypeId pointee)
     -> std::optional<support::ObjectLifetime> {
   const Type& reached = unit.types.Get(pointee);
@@ -35,6 +38,25 @@ auto ObjectLifetimeOf(const CompilationUnit& unit, TypeId pointee)
     return std::nullopt;
   }
   return elsewhere->lifetime;
+}
+
+}  // namespace
+
+auto ReferentLifetime(const CompilationUnit& unit, TypeId reference)
+    -> std::optional<support::ObjectLifetime> {
+  const Type& type = unit.types.Get(reference);
+  if (const auto* pointer = type.As<PointerType>()) {
+    return pointer->ownership == PointerOwnership::kBorrowed
+               ? ObjectLifetimeOf(unit, pointer->pointee)
+               : std::nullopt;
+  }
+  if (const auto* managed = type.As<ManagedRefType>()) {
+    return ObjectLifetimeOf(unit, managed->pointee);
+  }
+  if (const auto* unmanaged = type.As<UnmanagedRefType>()) {
+    return ObjectLifetimeOf(unit, unmanaged->pointee);
+  }
+  return std::nullopt;
 }
 
 }  // namespace lyra::mir

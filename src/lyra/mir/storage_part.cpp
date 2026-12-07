@@ -1,6 +1,7 @@
 #include "lyra/mir/storage_part.hpp"
 
 #include <algorithm>
+#include <format>
 #include <functional>
 #include <optional>
 #include <utility>
@@ -9,13 +10,19 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/mir/closure_decl.hpp"
+#include "lyra/mir/closure_signature.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/local_ref.hpp"
+#include "lyra/mir/object_lifetime.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/mir/type_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/callable_bounds.hpp"
+#include "lyra/support/library_decl.hpp"
 
 namespace lyra::mir {
 
@@ -239,6 +246,23 @@ auto Borrow(const CompilationUnit& unit, Builder block, ExprId operand)
                   .mutability = support::Mutability::kReadOnly}})});
 }
 
+namespace {
+
+// The box the dereference `deref` of `block` opens, where it opens one: the
+// box where it lies, or the place it is read out of.
+auto BoxOpenedBy(
+    const TypePool& types, const Block& block, const DerefExpr& deref)
+    -> std::optional<ExprId> {
+  const Expr& pointer = block.exprs.Get(deref.pointer);
+  if (!IsBox(types, pointer.type)) {
+    return std::nullopt;
+  }
+  const auto* read = std::get_if<CopyExpr>(&pointer.data);
+  return read != nullptr ? read->place : deref.pointer;
+}
+
+}  // namespace
+
 auto BaseOfPlace(const TypePool& types, const Block& block, ExprId place)
     -> std::optional<PlaceBase> {
   const ExprData& data = block.exprs.Get(place).data;
@@ -259,14 +283,8 @@ auto BaseOfPlace(const TypePool& types, const Block& block, ExprId place)
     return std::nullopt;
   }
   if (const auto* deref = std::get_if<DerefExpr>(&data)) {
-    const Expr& pointer = block.exprs.Get(deref->pointer);
-    if (!IsBox(types, pointer.type)) {
-      return std::nullopt;
-    }
-    // The box opened where it lies, or read out of where it lies.
-    const auto* read = std::get_if<CopyExpr>(&pointer.data);
-    return BaseOfPlace(
-        types, block, read != nullptr ? read->place : deref->pointer);
+    const std::optional<ExprId> box = BoxOpenedBy(types, block, *deref);
+    return box.has_value() ? BaseOfPlace(types, block, *box) : std::nullopt;
   }
   if (const auto* named = std::get_if<ReferenceExpr>(&data)) {
     if (const auto* local = std::get_if<LocalRef>(&named->target)) {
@@ -275,6 +293,24 @@ auto BaseOfPlace(const TypePool& types, const Block& block, ExprId place)
     if (const auto* constant = std::get_if<ConstantRef>(&named->target)) {
       return constant->constant;
     }
+  }
+  return std::nullopt;
+}
+
+auto CaptureOf(const Block& block, ExprId place)
+    -> std::optional<ClosureFieldTarget> {
+  const ExprData& data = block.exprs.Get(place).data;
+  if (const auto* field = std::get_if<FieldAccessExpr>(&data)) {
+    if (const auto* captured = std::get_if<ClosureFieldTarget>(&field->field)) {
+      return *captured;
+    }
+    return CaptureOf(block, field->receiver);
+  }
+  if (const auto* slice = std::get_if<SliceExpr>(&data)) {
+    return CaptureOf(block, slice->receiver);
+  }
+  if (const auto* element = std::get_if<IndexExpr>(&data)) {
+    return CaptureOf(block, element->receiver);
   }
   return std::nullopt;
 }
@@ -318,6 +354,57 @@ auto WholeLiesInStorage(const Block& block, ExprId id) -> bool {
 
 namespace {
 
+// Whether a value of `type` holds, somewhere in it, a value referring without
+// owning -- itself, a component of a tuple, an element of a machine array, a
+// capture of a closure, what a box holds -- and so depends on what that refers
+// into, as a Rust type does that names a lifetime anywhere in it. A closure of
+// no known type may capture anything, so it is taken to.
+auto CarriesAReference(const CompilationUnit& unit, TypeId type) -> bool {
+  const Type& t = unit.types.Get(type);
+  if (t.IsReferenceOrPointerLike()) {
+    return true;
+  }
+  const auto carries = [&](TypeId part) {
+    return CarriesAReference(unit, part);
+  };
+  return t.Visit(
+      Overloaded{
+          [&](const TupleType& tuple) {
+            return std::ranges::any_of(tuple.elements, carries);
+          },
+          [&](const MachineArrayType& run) { return carries(run.element); },
+          [&](const PointerType& owner) { return carries(owner.pointee); },
+          [&](const ClosureType& closure) {
+            const ClosureDecl& declared = unit.GetClosure(closure.closure_id);
+            return std::ranges::any_of(declared.field_order, [&](FieldId f) {
+              return carries(declared.fields.Get(f).type);
+            });
+          },
+          [](const ErasedCallableType&) { return true; },
+          // Any other holds none: a value of the design holds a handle, which
+          // holds a share, or an address of what lives for its own reasons;
+          // and a reference, a view and a library type that is a pointer are
+          // answered above.
+          [](const IntegralType&) { return false; },
+          [](const EnumType&) { return false; },
+          [](const UnpackedArrayType&) { return false; },
+          [](const RecordType&) { return false; },
+          [](const RealType&) { return false; },
+          [](const ManagedRefType&) { return false; },
+          [](const UnmanagedRefType&) { return false; },
+          [](const ObjectType&) { return false; },
+          [](const LibraryType&) { return false; },
+          [](const CoroutineType&) { return false; },
+          [](const MachineCStringType&) { return false; },
+          [](const MachineBoolType&) { return false; },
+          [](const MachineIntType&) { return false; },
+          [](const MachineFloatType&) { return false; },
+          [](const MachineSpanType&) { return false; },
+          [](const MachineFunctionType&) { return false; },
+          [](const ReferenceType&) { return false; },
+          [](const VoidType&) { return false; }});
+}
+
 // A walk over one value, gathering each thing it depends on staying alive.
 class RetainedWalk {
  public:
@@ -328,11 +415,13 @@ class RetainedWalk {
   }
 
   // What `id` of `in` depends on: the storage it names, where it is a place,
-  // and what its value refers into otherwise.
+  // and what its value refers into otherwise -- the object a reference to one
+  // reaches first.
   void Retains(const Block& in, ExprId id, bool chosen) {
-    if (IsPlace(in.exprs.Get(id).data)) {
+    const Expr& expr = in.exprs.Get(id);
+    if (IsPlace(expr.data)) {
       LiesIn(in, id, chosen);
-    } else {
+    } else if (!ReachesStaticObject(expr.type, chosen)) {
       ValueOf(in, id, chosen);
     }
   }
@@ -349,7 +438,7 @@ class RetainedWalk {
     const ExprData& data = in.exprs.Get(place).data;
     if (const std::optional<LocalId> local = ReferencedLocal(data)) {
       found_.push_back(
-          Retained{.root = StorageOfLocal{.local = *local}, .chosen = chosen});
+          Retained{.root = Local{.local = *local}, .chosen = chosen});
       return;
     }
     if (const auto* field = std::get_if<FieldAccessExpr>(&data)) {
@@ -373,16 +462,44 @@ class RetainedWalk {
     }
   }
 
+  // Whether a value of `type` refers to an object that lives for the whole
+  // run, which is then all it depends on. One referring to an object that
+  // lives while it is referenced depends on whatever keeps the reference,
+  // which the walk goes on to; and on that object, recorded here, unless the
+  // reference is a managed one holding a share of it.
+  auto ReachesStaticObject(TypeId type, bool chosen) -> bool {
+    const std::optional<support::ObjectLifetime> lifetime =
+        ReferentLifetime(*unit_, type);
+    if (!lifetime.has_value()) {
+      return false;
+    }
+    switch (*lifetime) {
+      case support::ObjectLifetime::kStatic:
+        return true;
+      case support::ObjectLifetime::kManaged:
+        if (!unit_->types.Get(type).Is<ManagedRefType>()) {
+          found_.push_back(Retained{.root = ManagedObject{}, .chosen = chosen});
+        }
+        return false;
+    }
+    throw InternalError("mir::RetainedBy: unknown ObjectLifetime");
+  }
+
   // What is reached through `through`, a node of `in` that a dereference
-  // opens or a call is entered on: what a value referring without owning
-  // refers into, and what keeps what any other value holds -- an owning
-  // pointer what it points to, a managed reference its object while it is
-  // referenced, a value its own contents. An unmanaged reference names an
-  // object whose lifetime is its own, and a value naming storage kept
-  // elsewhere names what the run keeps, so nothing is reached through either.
+  // opens or a call is entered on: the object a reference to one reaches,
+  // and then what a value referring without owning refers into, and what
+  // keeps what any other value holds -- an owning pointer what it points to, a
+  // managed reference its object while it is referenced, a value its own
+  // contents. An unmanaged reference keeps nothing, and a value naming storage
+  // kept elsewhere names what the run keeps, so nothing more is reached
+  // through either.
   void Reached(const Block& in, ExprId through, bool chosen) {
-    const Type& type = unit_->types.Get(in.exprs.Get(through).type);
-    if (type.RefersWithoutOwning()) {
+    const TypeId reference = in.exprs.Get(through).type;
+    if (ReachesStaticObject(reference, chosen)) {
+      return;
+    }
+    const Type& type = unit_->types.Get(reference);
+    if (type.IsReferenceOrPointerLike()) {
       Referent(in, through, chosen);
     } else if (!type.Is<UnmanagedRefType>() && !type.NamesStorageElsewhere()) {
       Keeper(in, through, chosen);
@@ -430,17 +547,65 @@ class RetainedWalk {
     LiesIn(in, read->place, chosen);
   }
 
-  // What a reference read out of the place `place` of `in` refers to: what
-  // initialized the local it is read out of, where that is followed.
+  // What a value holding a reference, read out of the place `place` of `in`,
+  // refers to: what initialized the local it is read out of, where that is
+  // followed; whatever a caller or the maker of the closure the body runs on
+  // bound it to, read out of any other local or a capture; and otherwise what
+  // was stored where it is read.
   void ReadOut(const Block& in, ExprId place, bool chosen) {
-    const std::optional<LocalId> local =
-        ReferencedLocal(in.exprs.Get(place).data);
-    if (!local.has_value()) {
+    if (const std::optional<LocalId> local =
+            ReferencedLocal(in.exprs.Get(place).data)) {
+      if (const std::optional<LocalDeclaration> declaration =
+              (*declared_)(*local)) {
+        Retains(*declaration->block, declaration->init, chosen);
+        return;
+      }
+    } else if (!CaptureOf(in, place).has_value()) {
+      StoredIn(in, place, chosen);
       return;
     }
-    if (const std::optional<LocalDeclaration> declaration =
-            (*declared_)(*local)) {
-      Retains(*declaration->block, declaration->init, chosen);
+    found_.push_back(
+        Retained{
+            .root = Universal{.block = &in, .place = place}, .chosen = chosen});
+  }
+
+  // What a reference stored in the part `place` of `in` refers to: what the
+  // whole it is part of -- a box included, for what it holds -- was made
+  // from, where that is a value made here -- a call's answer referring into
+  // what the call does, whatever the answer's type -- or what initialized the
+  // local it is part of, where that is followed. A reference stored anywhere
+  // else is known only to outlive the storage holding it, as a Rust `&'a &'b T`
+  // implies `'b: 'a`, so it depends on what that storage does.
+  void StoredIn(const Block& in, ExprId place, bool chosen) {
+    const ExprData& data = in.exprs.Get(place).data;
+    std::optional<ExprId> whole;
+    if (const auto* field = std::get_if<FieldAccessExpr>(&data)) {
+      whole = field->receiver;
+    } else if (const auto* slice = std::get_if<SliceExpr>(&data)) {
+      whole = slice->receiver;
+    } else if (const auto* element = std::get_if<IndexExpr>(&data)) {
+      whole = element->receiver;
+    } else if (const auto* deref = std::get_if<DerefExpr>(&data)) {
+      whole = BoxOpenedBy(unit_->types, in, *deref);
+    } else if (const std::optional<LocalId> local = ReferencedLocal(data)) {
+      if (const std::optional<LocalDeclaration> declaration =
+              (*declared_)(*local)) {
+        Retains(*declaration->block, declaration->init, chosen);
+        return;
+      }
+    }
+    if (!whole.has_value()) {
+      LiesIn(in, place, chosen);
+      return;
+    }
+    const ExprData& made = in.exprs.Get(*whole).data;
+    if (IsPlace(made)) {
+      StoredIn(in, *whole, chosen);
+    } else if (const auto* call = std::get_if<CallExpr>(&made)) {
+      Answered(in, *call, chosen);
+      LifetimeBoundArguments(in, *call, chosen);
+    } else {
+      ValueOf(in, *whole, chosen);
     }
   }
 
@@ -451,8 +616,7 @@ class RetainedWalk {
     if (!ValueLiesInStorage(in, node)) {
       found_.push_back(
           Retained{
-              .root = ValueMadeAt{.block = &in, .node = node},
-              .chosen = chosen});
+              .root = Temporary{.block = &in, .node = node}, .chosen = chosen});
       return;
     }
     if (const auto* read = std::get_if<CopyExpr>(&in.exprs.Get(node).data)) {
@@ -478,11 +642,41 @@ class RetainedWalk {
     }
   }
 
-  // What the value `id` of `in` refers into. A value owning what it holds
-  // refers into nothing, so a read and a call stop there.
+  // What the answer of `call`, a node of `in`, refers into through the
+  // closures and started bodies its entry asks to outlive the answer, as clang
+  // reads a parameter marked `[[clang::lifetimebound]]`
+  // (`visitFunctionCallArguments`).
+  void LifetimeBoundArguments(
+      const Block& in, const CallExpr& call, bool chosen) {
+    for (const CallableArgument& handed :
+         CallableArgumentsOf(unit_->types, in, call)) {
+      switch (handed.bounds.outlives) {
+        case support::Outlives::kTheAnswer:
+          Retains(in, handed.operand, chosen);
+          break;
+        case support::Outlives::kTheCall:
+        case support::Outlives::kTheReceiver:
+        case support::Outlives::kStatic:
+          break;
+      }
+    }
+  }
+
+  [[noreturn]] static void RefuseUnfollowed(ExprId id) {
+    throw InternalError(
+        std::format(
+            "mir::RetainedBy: a value referring without owning is made by a "
+            "node the walk does not follow (expression {} of its block) -- "
+            "please report this as a bug",
+            id.value));
+  }
+
+  // What the value `id` of `in` refers into. A value holding no reference
+  // anywhere in it refers into nothing, so a read and a call stop there.
   void ValueOf(const Block& in, ExprId id, bool chosen) {
     const Expr& expr = in.exprs.Get(id);
-    const bool refers = unit_->types.Get(expr.type).RefersWithoutOwning();
+    const bool refers = unit_->types.Get(expr.type).IsReferenceOrPointerLike();
+    const bool carries = CarriesAReference(*unit_, expr.type);
     const auto each = [&](const auto& operands, const auto& of) {
       for (const auto& operand : operands) {
         Retains(in, of(operand), chosen);
@@ -498,18 +692,31 @@ class RetainedWalk {
               LiesIn(in, address.operand, chosen);
             },
             [&](const CopyExpr& read) {
-              if (refers) {
+              if (carries) {
                 ReadOut(in, read.place, chosen);
               }
             },
             [&](const MoveExpr& move) {
-              if (refers) {
+              if (carries) {
                 ReadOut(in, move.operand, chosen);
               }
             },
             [&](const CallExpr& call) {
-              if (refers) {
+              // A closure made one of no known type is the closure it was,
+              // as rustc's unsizing coercion leaves `Box<dyn Fn + 'a>`
+              // carrying the regions of what it was made from.
+              if (DirectBuiltinFn(call) == support::BuiltinFn::kUnsize) {
+                each(call.arguments, itself);
+                return;
+              }
+              if (carries) {
                 Answered(in, call, chosen);
+              }
+              LifetimeBoundArguments(in, call, chosen);
+            },
+            [&](const NewExpr& box) {
+              if (box.initializer.has_value()) {
+                Retains(in, *box.initializer, chosen);
               }
             },
             [&](const CastExpr& cast) { Retains(in, cast.operand, chosen); },
@@ -529,26 +736,50 @@ class RetainedWalk {
             [&](const BlockExpr& steps) {
               Retains(in.child_scopes.Get(steps.scope), steps.value, true);
             },
-            // What else a value can be refers into nothing: a literal, an
-            // operator's or a new-expression's result, a suspension's
-            // completion, a discriminant; a place is reached as storage.
+            // An operator's result referring without owning, as a pointer
+            // moved along by an offset does, refers into what its operands
+            // refer into; any other refers into nothing.
+            [&](const UnaryExpr& unary) {
+              if (refers) {
+                Retains(in, unary.operand, chosen);
+              }
+            },
+            [&](const BinaryExpr& binary) {
+              if (refers) {
+                Retains(in, binary.lhs, chosen);
+                Retains(in, binary.rhs, chosen);
+              }
+            },
+            [&](const AssignExpr& assign) {
+              if (refers) {
+                Retains(in, assign.value, chosen);
+              }
+            },
+            // A suspension completes with a value the execution it waits on
+            // made, where no walk of this body reaches what that refers into.
+            [&](const AwaitExpr&) {
+              if (refers) {
+                RefuseUnfollowed(id);
+              }
+            },
+            [&](const WaitExpr&) {
+              if (refers) {
+                RefuseUnfollowed(id);
+              }
+            },
+            // A literal and a discriminant refer into nothing, and a place is
+            // reached as storage.
             [](const StringLiteral&) {},
             [](const NullLiteral&) {},
             [](const MachineBoolLiteral&) {},
             [](const MachineIntLiteral&) {},
             [](const FloatingLiteral&) {},
             [](const ReferenceExpr&) {},
-            [](const UnaryExpr&) {},
-            [](const BinaryExpr&) {},
-            [](const AssignExpr&) {},
-            [](const NewExpr&) {},
             [](const DerefExpr&) {},
             [](const DiscriminantExpr&) {},
             [](const FieldAccessExpr&) {},
             [](const SliceExpr&) {},
             [](const IndexExpr&) {},
-            [](const AwaitExpr&) {},
-            [](const WaitExpr&) {},
         },
         expr.data);
   }

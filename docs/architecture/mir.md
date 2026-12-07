@@ -134,21 +134,21 @@ what the construct means.
   holding them, which operations it defines and whether each reads or writes the storage it is or
   reaches or rebinds it, what a dereference of it reaches -- the storage it stands for, the place a
   write lands, the object a write is into, or nothing -- whether it is a reference to storage
-  somebody else keeps, whether a value of it refers into what it is built from, and which driver a
-  net of it is given -- it reads off that declaration, which states it once for every layer, and MIR
-  holds no per-type answer of its own. The verification holds a writing operation to what rustc's
-  borrow check holds a mutable use to: made on a reference, that reference may write (a `const ref`
-  formal may not, LRM 13.5.2); made on storage itself, the place it lies in may be written; a part a
-  reference lends may be written no more than the lender may; and rebinding a reference held as a
-  member writes the object its handle owns, neither what it refers to nor where the handle lies, so
-  one that may not write through is rebound too. An argument is read by the role its parameter
-  plays, never by its position, and the verification refuses a type named with arguments its
-  declaration does not take. A structure of the library whose members MIR reaches -- a dynamic
-  array's core, a queue's core and the recycler its elements' storage comes from, an associative
-  array's core, a structure a unit states constants of -- stays the library's. MIR names each member
-  by its position, as it names a record's, and reads the member's type and place off that
-  declaration, which lays it out, as rustc projects a field of an `Adt` another crate defines. A
-  rule the language gives containers -- iterating by key or by position, leasing an element a call
+  somebody else keeps, whether it is a pointer, a value of which refers into what it is built from,
+  and which driver a net of it is given -- it reads off that declaration, which states it once for
+  every layer, and MIR holds no per-type answer of its own. The verification holds a writing
+  operation to what rustc's borrow check holds a mutable use to: made on a reference, that reference
+  may write (a `const ref` formal may not, LRM 13.5.2); made on storage itself, the place it lies in
+  may be written; a part a reference lends may be written no more than the lender may; and rebinding
+  a reference held as a member writes the object its handle owns, neither what it refers to nor
+  where the handle lies, so one that may not write through is rebound too. An argument is read by
+  the role its parameter plays, never by its position, and the verification refuses a type named
+  with arguments its declaration does not take. A structure of the library whose members MIR reaches
+  -- a dynamic array's core, a queue's core and the recycler its elements' storage comes from, an
+  associative array's core, a structure a unit states constants of -- stays the library's. MIR names
+  each member by its position, as it names a record's, and reads the member's type and place off
+  that declaration, which lays it out, as rustc projects a field of an `Adt` another crate defines.
+  A rule the language gives containers -- iterating by key or by position, leasing an element a call
   binds, what a queue's bound admits -- is MIR's to state, and it reads the element type, the index
   type and the bound as the arguments the declaration names them; a rule naming one container asks
   whether a type is declared by that declaration.
@@ -553,20 +553,35 @@ what the construct means.
   block expression: beside what a later step uses, every value made that a step's local depends on
   -- the handle an object is reached through, the string a view is taken of, the value a format
   argument formats -- is declared by a step too, as rustc's builder declares each temporary with the
-  scope of the statement the source wrote. What a value depends on is found by following it through
-  every node that makes it, calls included, as clang follows an initializer to the temporaries it
-  must keep alive; one question about each type decides where the following goes on: whether a value
-  of it refers into what it is built from and may not outlive that, as a Rust type with a lifetime
-  parameter does, a fact of the type apart from whether ending one does anything. The rewrite and
-  the unit's verification read that one following, so a local refers into nothing its own
-  initializer makes, and the verification refuses one that does where a build asks for every check
-  -- among them one that depends on a value made only once a choice is made, which no step can make
-  before the choice. What is wanted afterwards is owned by where it went, a variable, a callee, or a
-  deferred effect's closure. A closure the runtime keeps past the frame that made it -- a deferred
-  effect, a started body -- refers, without owning, only to storage that lives for the whole run,
-  and the unit's verification refuses any other where a build asks for every check. Every copy,
-  transfer and end follows from these by one rule, which the lowering to LIR and the C++ target both
-  apply ([lifetime.md](lifetime.md) owns when each ends).
+  scope of the statement the source wrote. What a value depends on is found by one walk following it
+  through every node that makes it, calls included, as clang follows an initializer to the locals
+  and temporaries it must keep alive. It finds four kinds of thing: a local's storage, a value made
+  here, an object that lives while it is referenced, reached by a reference holding no share of it,
+  and the referent of a reference read out of a parameter or a capture, which a caller or the maker
+  of the closure the body runs on bound, and which rustc gives a universal region. A reference read
+  out of any other storage refers to what was stored there: what the value made here that it is part
+  of was made from, and beyond a pointer what is only known to outlive that storage, as a Rust
+  `&'a &'b T` implies `'b: 'a`, so it depends on what that storage does. One question about each
+  type decides where the walk goes on: whether a value of it is a pointer, referring into what it is
+  built from and so not outliving that, as a Rust type with a lifetime parameter and a class clang
+  knows as `[[gsl::Pointer]]` are, a fact of the type apart from whether ending one does anything.
+  An entry of the library states, for each closure or started body it is handed, what that must
+  outlive: the call, the entry's answer, the object the entry is entered on, or the whole run. A
+  call's answer depends on every one its entry asks to outlive the answer, as clang reads a
+  parameter marked `lifetimebound`. Each holder compares what the walk found with how long it holds:
+  a local depends on no value its initializer makes, since it lives to the end of its block, and
+  storage on no value the assignment writing it makes; what a block expression yields depends on
+  nothing the block ends; a closure the object an entry is entered on keeps -- the step and the
+  attempt a property's wait is bound to -- depends on nothing that ends before that object, as clang
+  checks an argument marked `lifetime_capture_by(this)`; and a closure the runtime keeps for the
+  whole run -- a deferred effect, a started body -- depends only on what lives for the whole run, as
+  rustc proves a callee's `F: 'static` at the call, following a reference read out of a capture back
+  to what the closure was made with. The rewrite and the unit's verification read that one walk, and
+  the verification refuses what breaks one of these where a build asks for every check -- among them
+  a local depending on a value made only once a choice is made, which no step can make before the
+  choice. What is wanted afterwards is owned by where it went, a variable, a callee, or a deferred
+  effect's closure. Every copy, transfer and end follows from these by one rule, which the lowering
+  to LIR and the C++ target both apply ([lifetime.md](lifetime.md) owns when each ends).
 
 ### Linkage and constants
 

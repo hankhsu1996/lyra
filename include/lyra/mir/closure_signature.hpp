@@ -1,9 +1,13 @@
 #pragma once
 
 #include <optional>
+#include <vector>
 
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/closure_id.hpp"
+#include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_id.hpp"
+#include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/support/callable_bounds.hpp"
@@ -44,5 +48,34 @@ struct ClosureErasure {
 [[nodiscard]] auto ClosureErasureOf(
     const TypePool& types, TypeId from, TypeId to)
     -> std::optional<ClosureErasure>;
+
+// The closure a value of `type` hands over where it is a pointer owning nothing
+// to a closure of known type, as a placement answers for one made in storage
+// another owns, and nothing otherwise. Such a pointer is itself callable, as
+// Rust's `&F` is wherever `F` is, so whatever takes one takes a closure.
+[[nodiscard]] auto BorrowedClosureOf(const TypePool& types, TypeId type)
+    -> const ClosureType*;
+
+// The closure of no known type a value of `type` hands over where it is a
+// pointer or a reference to one, and nothing otherwise.
+[[nodiscard]] auto ErasedCallableOf(const TypePool& types, TypeId type)
+    -> const ErasedCallableType*;
+
+// An operand of a call that hands closures or started bodies over, and the
+// bounds the entry called states for it, as a Rust callee states bounds on
+// each callable parameter.
+struct CallableArgument {
+  ExprId operand;
+  support::CallableBounds bounds;
+};
+
+// The operands of `call`, a node of `block`, that hand closures or started
+// bodies over -- a box or a borrow of a closure of no known type, a closure
+// made in place, a started body, or a run of them -- in order, each with the
+// bounds its entry states for it; none for a call of anything but an entry of
+// the runtime library.
+[[nodiscard]] auto CallableArgumentsOf(
+    const TypePool& types, const Block& block, const CallExpr& call)
+    -> std::vector<CallableArgument>;
 
 }  // namespace lyra::mir
