@@ -2243,10 +2243,11 @@ TEST(LyraRun, AnOrderingOrADisableTheCallCannotCarryOutFailsThatCall) {
 // update lands (LRM 10.4.2), so it is checked against the tag the union holds
 // then. A stream's range is evaluated just before the member it selects is
 // streamed (LRM 11.4.14.4), so a range that changes the tag leaves that access
-// inconsistent with it; a stream target unpacks its range into the array as it
-// holds it, which it reads first, so that access is reported as a read. A
-// foreach reads the array it walks at each step (LRM 12.7.3), so the step
-// after a body that changes the tag reads a member the union no longer holds.
+// inconsistent with it; a stream target writes only the elements its range
+// names and leaves the rest of the array unread, so that access is reported
+// as a write. A foreach reads the array it walks at each step (LRM 12.7.3), so
+// the step after a body that changes the tag reads a member the union no longer
+// holds.
 TEST(LyraRun, AMemberTheTagDoesNotNameIsReportedAsTheAccessItIs) {
   const std::string& backend = ThePathName();
   const auto lyra = ResolveLyra();
@@ -2319,7 +2320,7 @@ TEST(LyraRun, AMemberTheTagDoesNotNameIsReportedAsTheAccessItIs) {
         std::tuple{11, 34, write}, std::tuple{12, 35, write},
         std::tuple{13, 36, read}, std::tuple{14, 37, write},
         std::tuple{15, 38, write}, std::tuple{16, 39, write},
-        std::tuple{17, 40, read}, std::tuple{18, 41, read},
+        std::tuple{17, 40, read}, std::tuple{18, 41, write},
         std::tuple{19, 42, read}}) {
     const auto run = RunLyraFrom(
         lyra, *tmp_or,

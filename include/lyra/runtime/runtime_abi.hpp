@@ -2338,11 +2338,6 @@ auto lyra_rt_bitvec_load(
 auto lyra_rt_bitvec_resized(
     const void* run, std::int64_t length, void* out) noexcept -> void*;
 
-// LRM 11.4.14.4 `with [...]`: the stream of `count` elements of an array from
-// `start`, and the array with those elements taking the values of another,
-// which crosses with its type. The stream is made by the operations of the
-// array's type, which a stream entry is told after its operands.
-
 // Builds one conversion's format specification, and the print item that pairs a
 // value with it. Each field arrives as a machine integer, like every runtime
 // scalar.

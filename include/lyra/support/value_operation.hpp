@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string_view>
 #include <variant>
 
@@ -146,6 +147,11 @@ using ValueOperation = std::variant<
 // as the entry it answers is: what a type's own body does can fail wherever
 // what it holds can.
 [[nodiscard]] auto TakesCallerLocation(ValueOperation operation) -> bool;
+
+// The run of the array it acts on that the operation declares it writes,
+// absent for one that writes none.
+[[nodiscard]] auto WrittenRunOf(ValueOperation operation)
+    -> std::optional<WrittenRun>;
 
 // The operation's stable spelling: the operator's token, or the entry's name.
 [[nodiscard]] auto ValueOperationName(ValueOperation operation)

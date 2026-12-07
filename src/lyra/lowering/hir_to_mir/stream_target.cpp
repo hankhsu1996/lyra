@@ -13,6 +13,8 @@
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/diag/diag_code.hpp"
+#include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/bitstream.hpp"
@@ -25,11 +27,9 @@
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
-#include "lyra/mir/storage_part.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/value_parts.hpp"
-#include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -45,10 +45,10 @@ struct Recipient {
 
 // The segment of the stream one operand takes, as a segment of an Erlang bit
 // pattern is (LRM 11.4.14.3, 11.4.14.4): as many bits as its type fixes; the
-// elements a `with` names on `array`, which the range says when its turn comes
-// and which are written where they are cut; or, where its width is the running
-// program's, the rest -- its empty width, and for the first such operand also
-// as many whole elements as the operands after it leave room for.
+// elements a `with` names on `array`, which the range says when its turn comes;
+// or, where its width is the running program's, the rest -- its empty width,
+// and for the first such operand also as many whole elements as the operands
+// after it leave room for.
 struct FixedSegment {
   mir::StreamShape shape;
   Recipient recipient;
@@ -383,35 +383,21 @@ auto DistributeRun(
                              unit, block,
                              BuildRunExtract(unit, block, run, at_now(), bits),
                              elements));
-              const mir::ExprId whole = PathValue(unit, block, windowed.array);
-              // An array whose elements a position names answers its window
-              // by its type's own body, handed each argument by reference.
-              const mir::ExprId filled =
-                  EvaluatedOnce(
-                      frame,
-                      block.Add(
-                          mir::Expr{
-                              .data =
-                                  mir::CallExpr{
-                                      .callee =
-                                          mir::Direct{
-                                              .target =
-                                                  mir::TypeOperationTarget{
-                                                      .type = windowed.type,
-                                                      .answers =
-                                                          support::BuiltinFn::
-                                                              kWithWindow},
-                                              .receiver = mir::Borrow(
-                                                  unit, block, whole)},
-                                      .arguments =
-                                          {mir::Borrow(
-                                               unit, block, window->start),
-                                           mir::Borrow(
-                                               unit, block, window->count),
-                                           mir::Borrow(unit, block, read)}},
-                              .type = windowed.type}));
               move_at(bits);
-              sink(Share{.place = windowed.array, .value = filled});
+              // The share is the range's elements alone, written where the
+              // assignment lands, so the rest of the array is left as it is
+              // then (LRM 11.4.14.4).
+              sink(
+                  Share{
+                      .place = DescendInto(
+                          windowed.array,
+                          DescentStep{
+                              .to =
+                                  StepToArrayRange{
+                                      .start = window->start,
+                                      .count = window->count},
+                              .part_type = elements}),
+                      .value = read});
               return {};
             },
             [&](const RestSegment& r) -> diag::Result<void> {
@@ -510,6 +496,18 @@ auto LowerStreamOperand(
   }
   auto place = lowerer.LowerLhsExpr(expr, frame);
   if (!place) return std::unexpected(std::move(place.error()));
+  // A net takes a value only through a driver of as many positions as the
+  // part it drives has by its type (LRM 10.3), and the elements a range names
+  // are as many as a value says, even where that value is a constant.
+  if (const auto* owner = std::get_if<mir::ExprId>(&place->owner);
+      owner != nullptr && unit_lowerer.Unit()
+                              .types.Get(frame.Builder().Get(*owner).type)
+                              .Driving()
+                              .has_value()) {
+    return diag::Fail(
+        expr.span, diag::DiagCode::kUnsupportedExpressionForm,
+        "a 'with' range on a net in a stream target is not yet supported");
+  }
   const mir::TypeId type = unit_lowerer.TranslateType(expr.type);
   const hir::TypeId array_type = expr.type;
   const hir::StreamRange range = *operand.with;
@@ -519,7 +517,6 @@ auto LowerStreamOperand(
       .form =
           WindowedPlace{
               .array = *std::move(place),
-              .type = type,
               .element =
                   *unit_lowerer.Unit().types.Get(type).ContainerElementType(),
               .window =

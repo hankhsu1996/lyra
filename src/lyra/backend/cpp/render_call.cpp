@@ -353,33 +353,14 @@ void WriteCallableCallee(
 // The name of a callee fixed at compile time: a callable of the unit, by who
 // declares it, an entry of the runtime library, or an operation of a type.
 void WriteDirectCallee(
-    const ScopeView& view, const mir::CallExpr& call, const mir::Direct& direct,
-    mir::TypeId result_type, CallWriter& callee) {
+    const ScopeView& view, const mir::Direct& direct, mir::TypeId result_type,
+    CallWriter& callee) {
   std::visit(
       Overloaded{
           [&](const mir::CallableTarget& t) {
             WriteCallableCallee(view.Unit(), t.callable, callee);
           },
-          // A run written within a write is the designation's own write,
-          // handed the function MIR builds for the array type's slice write:
-          // `d.AssignSlice<&sv_type_1a2b_...>(start, v)`.
           [&](const support::BuiltinFn& id) {
-            if (id == support::BuiltinFn::kAssignDesignatedRun) {
-              const mir::TypeOperationTarget run =
-                  mir::DesignatedRunWrite(view.Unit(), view.Block(), call);
-              if (!IsNonMemberBody(view.Unit(), run)) {
-                throw InternalError(
-                    "backend::cpp: a run written within a write is an "
-                    "operation MIR builds no function for -- please report "
-                    "this as a bug");
-              }
-              callee.Named(
-                  ReceiverPlacement::kIntoCalleeName,
-                  CppValueOperationMemberName(run.answers), "<&",
-                  VerbatimName{.text = TypeFunctionName(view.Unit(), run)},
-                  ">");
-              return;
-            }
             WriteEntryCallee(
                 view, support::RuntimeEntryOf(id), direct, result_type, callee);
           },
@@ -392,8 +373,25 @@ void WriteDirectCallee(
           // tuple's operations -- named by the types it is instantiated at:
           // `sv_type_1a2b_dynamic_array_from_array_3c4d(a)`, declared in
           // every code file that calls it; and otherwise the type's default,
-          // which its class declares, `S::DeclaredDefault()`.
+          // which its class declares, `S::DeclaredDefault()`. A run write
+          // called on a designation within a write is the designation's own
+          // write, handed that function: `d.AssignSlice<&sv_type_1a2b_...>(
+          // start, v)`.
           [&](const mir::TypeOperationTarget& t) {
+            if (mir::RunWrittenOnDesignation(
+                    view.Unit(), view.Block(), direct) != nullptr) {
+              if (!IsNonMemberBody(view.Unit(), t)) {
+                throw InternalError(
+                    "backend::cpp: a run written within a write is an "
+                    "operation MIR builds no function for -- please report "
+                    "this as a bug");
+              }
+              callee.Named(
+                  ReceiverPlacement::kIntoCalleeName,
+                  CppValueOperationMemberName(t.answers), "<&",
+                  VerbatimName{.text = TypeFunctionName(view.Unit(), t)}, ">");
+              return;
+            }
             if (IsImplItem(view.Unit(), t)) {
               callee.Named(
                   ReceiverPlacement::kIntoArgumentList,
@@ -430,7 +428,7 @@ void WriteCallee(
   std::visit(
       Overloaded{
           [&](const mir::Direct& d) {
-            WriteDirectCallee(view, call, d, result_type, callee);
+            WriteDirectCallee(view, d, result_type, callee);
           },
           [&](const mir::Indirect& i) { callee.Computed(i.code); },
           // The library's dispatch, told the introducer's table and the

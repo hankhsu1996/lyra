@@ -21,7 +21,6 @@
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/type_interface.hpp"
-#include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/value_operation.hpp"
 
 namespace lyra::backend::cpp {
@@ -172,12 +171,6 @@ class Collector {
       if (const auto* target =
               std::get_if<mir::TypeOperationTarget>(&direct->target)) {
         Need(*target, file);
-      }
-      // A run written within a write is the array type's own slice write,
-      // taken on the part the write designates.
-      if (mir::DirectBuiltinFn(*call) ==
-          support::BuiltinFn::kAssignDesignatedRun) {
-        Need(mir::DesignatedRunWrite(*unit_, block, *call), file);
       }
     }
     for (const mir::BlockId child : block.child_scopes.Ids()) {

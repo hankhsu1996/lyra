@@ -2666,12 +2666,17 @@ TEST(MirVerifyTest, ACallOfADeclaredOperationHandsWhatItsDeclarationTakes) {
       calling(fixed, operation(size, at_none), receiving),
       "which that type cannot have");
 
-  // A run written on a designation of a dynamic array within a write: where
-  // it starts, the run, of `run`'s type, and where it was written, answering
-  // the positions it changed.
-  const auto designated = [&](const auto& run_of) {
+  // A run written on a designation of an array within a write is the array
+  // type's own run write, called on the designation in place of the array:
+  // handed where it starts, the run, of `run`'s type, and where it was
+  // written, answering the positions it changed. The designation stands for
+  // a value of the operation's type alone, here `of(u)`, and only to an
+  // operation that declares the run it writes, here `answers`.
+  const auto designated = [&](const auto& run_of, const auto& of,
+                              support::BuiltinFn answers =
+                                  support::BuiltinFn::kAssignElementSlice) {
     return UnitWithCode([&](CompilationUnit& u, CallableCode& code) {
-      const TypeId array = dynamic(u);
+      const TypeId array = of(u);
       const TypeId designation = DesignationWithin(
           u.types,
           WriteSinkOf(
@@ -2692,11 +2697,13 @@ TEST(MirVerifyTest, ACallOfADeclaredOperationHandsWhatItsDeclarationTakes) {
                           CallExpr{
                               .callee =
                                   Direct{
-                                      .target = support::BuiltinFn::
-                                          kAssignDesignatedRun,
+                                      .target =
+                                          TypeOperationTarget{
+                                              .type = dynamic(u),
+                                              .answers = answers,
+                                              .arguments = {run_type(u)}},
                                       .receiver = body.LocalPlace(
-                                          designating, designation),
-                                      .type_arguments = {run_type(u)}},
+                                          designating, designation)},
                               .arguments =
                                   {Borrow(
                                        u, body,
@@ -2710,10 +2717,16 @@ TEST(MirVerifyTest, ACallOfADeclaredOperationHandsWhatItsDeclarationTakes) {
                       .type = ChangedRangeType(u.types)})});
     });
   };
-  EXPECT_NO_THROW(Verify(designated(run_type)));
+  EXPECT_NO_THROW(Verify(designated(run_type, dynamic)));
   ExpectRefused(
-      designated([](CompilationUnit& u) { return u.builtins.int_type; }),
+      designated(
+          [](CompilationUnit& u) { return u.builtins.int_type; }, dynamic),
       "operands of other types than its declaration takes");
+  ExpectRefused(
+      designated(run_type, fixed), "on a designation of a value of another");
+  ExpectRefused(
+      designated(run_type, dynamic, support::BuiltinFn::kElementSlice),
+      "declares no run it writes");
 }
 
 // A block expression's scope ends when it yields, so what it yields refers to

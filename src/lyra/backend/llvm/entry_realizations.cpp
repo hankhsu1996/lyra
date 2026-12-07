@@ -769,8 +769,9 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kDelete:
     case support::BuiltinFn::kUnpackedArrayFromArray:
     case support::BuiltinFn::kReverse:
-    case support::BuiltinFn::kWindowToBitVec:
-    case support::BuiltinFn::kWithWindow:
+    case support::BuiltinFn::kArrayRange:
+    case support::BuiltinFn::kAssignArrayRange:
+    case support::BuiltinFn::kWithArrayRange:
     case support::BuiltinFn::kFromBitVec:
     case support::BuiltinFn::kQueueFromArray:
     case support::BuiltinFn::kQueueSlice:
@@ -824,10 +825,6 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kDynamicArrayNew:
     case support::BuiltinFn::kDynamicArrayNewCopy:
     case support::BuiltinFn::kResized:
-      return NotRealized{.shape = kTheBodyOfItsType};
-    // The lowering opens the designation for the part, calls the array type's
-    // own slice write on it, and tells the write what moved.
-    case support::BuiltinFn::kAssignDesignatedRun:
       return NotRealized{.shape = kTheBodyOfItsType};
 
     // An element of a fixed-size unpacked array lies where arithmetic on its

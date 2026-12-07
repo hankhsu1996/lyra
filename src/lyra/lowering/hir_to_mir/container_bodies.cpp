@@ -726,142 +726,195 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         });
   }
 
-  // LRM 11.4.14.4: the stream of a window of an array of this type, the
-  // elements from a start, a position, as many as a machine count says, laid
-  // end to end, the one at the start most significant and each the element
-  // default where it lies outside the array.
-  auto WindowToBitVec() -> mir::CallableCode {
-    const mir::TypeId run = Unit().builtins.bit_vec;
-    const mir::TypeId machine = Unit().builtins.machine_int64;
-    const mir::TypeId position_type = mir::PositionType(Unit().types);
-    return Defined(
-        Declaration(support::BuiltinFn::kWindowToBitVec),
-        [&](mir::CallableCode& code, mir::Builder block,
-            const std::vector<mir::LocalId>& p) {
-          const auto taken = [&](mir::Builder at) {
-            return at.AsValue(Unit().types, Referent(at, p[2], machine));
-          };
-          const auto windowed = [&](mir::Builder at, mir::LocalId index) {
-            return Element(
-                at, Read(at, p[0]),
-                at.Add(
-                    mir::MakeBinary(
-                        Unit(), at.Body(), mir::BinaryOp::kAdd,
-                        at.AsValue(
-                            Unit().types, Referent(at, p[1], position_type)),
-                        PositionOf(at, index), position_type)));
-          };
-          const mir::LocalId width = Declared(
-              code, block, machine,
-              mir::BuildMachineIntLiteral(Unit(), block, 0));
-          ForEachIndex(
-              code, block, taken(block),
-              [&](mir::Builder body, mir::LocalId index) {
-                Statement(
-                    body,
-                    body.Add(
-                        mir::MakeAssignExpr(
-                            Unit().builtins, body.LocalPlace(width, machine),
-                            mir::BuildMachineIntBinary(
-                                Unit(), body, mir::BinaryOp::kAdd,
-                                body.ReadLocal(width, machine),
-                                BuildToInt64Call(
-                                    Unit(), body,
-                                    BuildBitWidth(
-                                        Unit(), body,
-                                        windowed(body, index)))))));
-              });
-          const mir::LocalId bits = Declared(
-              code, block, run,
-              BuildRunOfZeros(Unit(), block, block.ReadLocal(width, machine)));
-          const mir::LocalId at = Declared(
-              code, block, machine,
-              mir::BuildMachineIntLiteral(Unit(), block, 0));
-          ForEachIndex(
-              code, block, taken(block),
-              [&](mir::Builder body, mir::LocalId index) {
-                auto element =
-                    BuildToBitstream(Unit(), body, windowed(body, index), {});
-                if (!element) {
-                  throw InternalError(
-                      "hir_to_mir: an element of an array holding a stream "
-                      "has none -- please report this as a bug");
-                }
-                const mir::LocalId part = Declared(
-                    code, body, run,
-                    BuildRunOf(
-                        Unit(), body, body.AsValue(Unit().types, *element)));
-                InsertIntoRun(
-                    Unit(), body, bits, body.ReadLocal(at, machine),
-                    body.ReadLocal(part, run));
-                Statement(
-                    body, body.Add(
-                              mir::MakeAssignExpr(
-                                  Unit().builtins, body.LocalPlace(at, machine),
-                                  mir::BuildMachineIntBinary(
-                                      Unit(), body, mir::BinaryOp::kAdd,
-                                      body.ReadLocal(at, machine),
-                                      BuildRunLength(
-                                          Unit(), body,
-                                          body.ReadLocal(part, run))))));
-              });
-          block.AppendStmt(
-              mir::ReturnStmt{.value = block.ReadLocal(bits, run)});
-        });
-  }
-
-  // LRM 11.4.14.4: an array of this type with a window of its elements, from
-  // a start, a position, as many as a machine count says, taking the values a
-  // dynamic array of the element type holds, in order. A fixed-size array
-  // holds every position it has, so a window reaching outside it is the
-  // design's own error; a dynamic array or a queue is first grown to reach
-  // the window, each element it grows by the element default, and a queue is
-  // then held to its bound (LRM 7.10.5).
-  auto WithWindow() -> mir::CallableCode {
+  // LRM 11.4.14.4: the elements an array range names of an array of this
+  // type, from a start, a position, as many as a machine count says, read as
+  // a dynamic array of them, each the element default where it lies outside
+  // the array.
+  auto ArrayRange() -> mir::CallableCode {
     const mir::TypeId machine = Unit().builtins.machine_int64;
     const mir::TypeId position_type = mir::PositionType(Unit().types);
     const mir::TypeId values = mir::DynamicArrayOf(Unit().types, ElementType());
     return Defined(
-        Declaration(support::BuiltinFn::kWithWindow),
+        Declaration(support::BuiltinFn::kArrayRange),
+        [&](mir::CallableCode& code, mir::Builder block,
+            const std::vector<mir::LocalId>& p) {
+          ArrayBodies range(Unit(), values, ElementType());
+          const mir::LocalId shape =
+              Declared(code, block, values, range.Empty(block));
+          const mir::ExprId made = range.Built(
+              code, block, range.LocalArray(shape),
+              block.AsValue(Unit().types, Referent(block, p[2], machine)),
+              [&](mir::Builder body, mir::LocalId index) {
+                return body.AsValue(
+                    Unit().types,
+                    Element(
+                        body, Read(body, p[0]),
+                        PositionSum(
+                            body,
+                            body.AsValue(
+                                Unit().types,
+                                Referent(body, p[1], position_type)),
+                            PositionOf(body, index))));
+              });
+          block.AppendStmt(mir::ReturnStmt{.value = made});
+        });
+  }
+
+  // LRM 11.4.14.4: the elements an array range names of an array of this
+  // type, from a start, a position, as many as a machine count says, each
+  // taking the one at the same place of a dynamic array of as many, answering
+  // the positions it changed as a run write does (LRM 4.3). A dynamic array
+  // or a queue is first grown to reach them, each element it grows by the
+  // element default, which changes it from where it ended, and a queue is
+  // held to its bound before any is written (LRM 7.10.5), so an element past
+  // the bound is not written. A fixed-size array holds every position
+  // it has, so an element the range names outside it is not written, and a
+  // range reaching there is the design's own error once those inside are.
+  auto AssignArrayRange() -> mir::CallableCode {
+    const mir::TypeId machine = Unit().builtins.machine_int64;
+    const mir::TypeId position_type = mir::PositionType(Unit().types);
+    const mir::TypeId values = mir::DynamicArrayOf(Unit().types, ElementType());
+    return Defined(
+        Declaration(support::BuiltinFn::kAssignArrayRange),
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
           const auto start = [&](mir::Builder at) {
             return at.AsValue(Unit().types, Referent(at, p[1], position_type));
           };
           const auto taken = [&](mir::Builder at) {
-            return CountAsIntegral(
-                at, at.AsValue(Unit().types, Referent(at, p[2], machine)),
-                position_type);
+            return at.AsValue(Unit().types, Referent(at, p[2], machine));
           };
-          const auto compared = [&](mir::Builder at, mir::BinaryOp op,
-                                    mir::ExprId lhs, mir::ExprId rhs) {
-            return ReduceToCondition(
-                Unit(), at,
-                at.Add(
-                    mir::MakeBinary(
-                        Unit(), at.Body(), op, lhs, rhs,
-                        mir::OneBitAnswerType(
-                            Unit(), std::array{position_type}))));
+          const auto position = [&](mir::Builder at, mir::LocalId local) {
+            return at.ReadLocal(local, position_type);
           };
-          const auto reached = [&](mir::Builder at) {
-            return at.Add(
-                mir::MakeBinary(
-                    Unit(), at.Body(), mir::BinaryOp::kAdd, start(at),
-                    taken(at), position_type));
-          };
-          const auto checked = [&](const FixedSizeKind& fixed) {
-            const mir::ExprId held =
-                BuildConstantPosition(Unit(), block, fixed.size);
-            const std::array within{
-                compared(
+          const mir::LocalId reached = Declared(
+              code, block, position_type,
+              PositionSum(
+                  block, start(block),
+                  CountAsIntegral(block, taken(block), position_type)));
+          const mir::LocalId ended = Declared(
+              code, block, position_type, Count(block, Written(block, p[0])));
+          // A range of no elements names none, wherever it starts, so it
+          // grows nothing.
+          const auto grow = [&] {
+            mir::Block grows;
+            mir::Builder grows_builder = block.Into(grows);
+            Statement(
+                grows_builder,
+                grows_builder.Add(
+                    mir::MakeAssignExpr(
+                        Unit().builtins, Written(grows_builder, p[0]),
+                        KeptAndGrown(
+                            code, grows_builder,
+                            ParameterArray(p[0], support::Mutability::kMutable),
+                            BuildToInt64Call(
+                                Unit(), grows_builder,
+                                position(grows_builder, reached))))));
+            const std::array reaches_past{
+                mir::BuildMachineIntComparison(
+                    Unit(), block, mir::BinaryOp::kGreaterThan, taken(block),
+                    mir::BuildMachineIntLiteral(Unit(), block, 0)),
+                PositionCompare(
                     block, mir::BinaryOp::kGreaterEqual, start(block),
                     BuildConstantPosition(Unit(), block, 0)),
-                compared(
-                    block, mir::BinaryOp::kLessEqual, reached(block), held)};
-            const std::array allowed{
-                compared(
-                    block, mir::BinaryOp::kLessEqual, taken(block),
+                PositionCompare(
+                    block, mir::BinaryOp::kGreaterThan,
+                    position(block, reached), position(block, ended))};
+            block.AppendIfThen(
+                AllHold(Unit(), block, reaches_past), std::move(grows));
+          };
+          std::visit(
+              Overloaded{
+                  [](const FixedSizeKind&) {},
+                  [&](const DynamicArrayKind&) { grow(); },
+                  [&](const QueueKind&) {
+                    grow();
+                    HoldToBound(code, block, ParameterQueue(p[0]));
+                  }},
+              kind_);
+          const ChangedRange changed = NoneChanged(code, block);
+          const mir::LocalId held = Declared(
+              code, block, position_type, Count(block, Written(block, p[0])));
+          ForEachIndex(
+              code, block, taken(block),
+              [&](mir::Builder body, mir::LocalId index) {
+                const mir::LocalId target = Declared(
+                    code, body, position_type,
+                    PositionSum(body, start(body), PositionOf(body, index)));
+                mir::Block within;
+                mir::Builder within_builder = body.Into(within);
+                mir::Block below;
+                mir::Builder below_builder = within_builder.Into(below);
+                WrittenWhereItDiffers(
+                    code, below_builder, p[0], target,
+                    [&](mir::Builder in) {
+                      return GetUnchecked(
+                          in, Referent(in, p[3], values), index);
+                    },
+                    changed);
+                within_builder.AppendIfThen(
+                    PositionCompare(
+                        within_builder, mir::BinaryOp::kLessThan,
+                        position(within_builder, target),
+                        position(within_builder, held)),
+                    std::move(below));
+                body.AppendIfThen(
+                    PositionCompare(
+                        body, mir::BinaryOp::kGreaterEqual,
+                        position(body, target),
+                        BuildConstantPosition(Unit(), body, 0)),
+                    std::move(within));
+              });
+          // The elements an array grew by changed it from where it ended,
+          // whichever of them the range then wrote.
+          const auto told_grown = [&] {
+            mir::Block grew;
+            mir::Builder grew_builder = block.Into(grew);
+            const std::array none_before{
+                PositionCompare(
+                    grew_builder, mir::BinaryOp::kEquality,
+                    position(grew_builder, changed.end),
+                    BuildConstantPosition(Unit(), grew_builder, 0)),
+                PositionCompare(
+                    grew_builder, mir::BinaryOp::kGreaterThan,
+                    position(grew_builder, changed.begin),
+                    position(grew_builder, ended))};
+            const mir::ExprId begin = PositionChoice(
+                grew_builder, AnyHolds(Unit(), grew_builder, none_before),
+                position(grew_builder, ended),
+                position(grew_builder, changed.begin));
+            Statement(
+                grew_builder,
+                grew_builder.Add(
+                    mir::MakeAssignExpr(
+                        Unit().builtins,
+                        grew_builder.LocalPlace(changed.begin, position_type),
+                        begin)));
+            Statement(
+                grew_builder,
+                grew_builder.Add(
+                    mir::MakeAssignExpr(
+                        Unit().builtins,
+                        grew_builder.LocalPlace(changed.end, position_type),
+                        position(grew_builder, held))));
+            block.AppendIfThen(
+                PositionCompare(
+                    block, mir::BinaryOp::kGreaterThan, position(block, held),
+                    position(block, ended)),
+                std::move(grew));
+          };
+          const auto checked = [&](const FixedSizeKind& fixed) {
+            const std::array within{
+                PositionCompare(
+                    block, mir::BinaryOp::kGreaterEqual, start(block),
                     BuildConstantPosition(Unit(), block, 0)),
+                PositionCompare(
+                    block, mir::BinaryOp::kLessEqual, position(block, reached),
+                    BuildConstantPosition(Unit(), block, fixed.size))};
+            const std::array allowed{
+                mir::BuildMachineIntComparison(
+                    Unit(), block, mir::BinaryOp::kLessEqual, taken(block),
+                    mir::BuildMachineIntLiteral(Unit(), block, 0)),
                 AllHold(Unit(), block, within)};
             mir::AppendRunTimeCheck(
                 Unit(), block, AnyHolds(Unit(), block, allowed),
@@ -869,87 +922,41 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                     "the range a 'with' names reaches outside the array it "
                     "is unpacked into")
                     .TakeText());
-            return Declared(
-                code, block, WholeType(),
-                block.AsValue(Unit().types, Read(block, p[0])));
           };
-          const auto grown = [&] {
-            const mir::LocalId length = Declared(
-                code, block, position_type, Count(block, Read(block, p[0])));
-            mir::Block grows;
-            mir::Builder grows_builder = block.Into(grows);
-            Statement(
-                grows_builder,
-                grows_builder.Add(
-                    mir::MakeAssignExpr(
-                        Unit().builtins,
-                        grows_builder.LocalPlace(length, position_type),
-                        reached(grows_builder))));
-            // A window of no elements names none, wherever it starts, so it
-            // grows nothing.
-            const std::array reaches_past{
-                compared(
-                    block, mir::BinaryOp::kGreaterThan, taken(block),
-                    BuildConstantPosition(Unit(), block, 0)),
-                compared(
-                    block, mir::BinaryOp::kGreaterEqual, start(block),
-                    BuildConstantPosition(Unit(), block, 0)),
-                compared(
-                    block, mir::BinaryOp::kGreaterThan, reached(block),
-                    block.ReadLocal(length, position_type))};
-            block.AppendIfThen(
-                AllHold(Unit(), block, reaches_past), std::move(grows));
-            return Declared(
-                code, block, WholeType(),
-                KeptAndGrown(
-                    code, block, p[0],
-                    BuildToInt64Call(
-                        Unit(), block,
-                        block.ReadLocal(length, position_type))));
-          };
-          const mir::LocalId out = std::visit(
+          std::visit(
               Overloaded{
-                  checked, [&](const DynamicArrayKind&) { return grown(); },
-                  [&](const QueueKind&) { return grown(); }},
+                  checked, [&](const DynamicArrayKind&) { told_grown(); },
+                  [&](const QueueKind&) { told_grown(); }},
               kind_);
-          ForEachIndex(
-              code, block,
-              block.AsValue(Unit().types, Referent(block, p[2], machine)),
-              [&](mir::Builder body, mir::LocalId index) {
-                mir::Block named;
-                mir::Builder named_builder = body.Into(named);
-                Statement(
-                    named_builder,
-                    named_builder.Add(BuildStoreExpr(
-                        Unit(), named_builder,
-                        AccessPath{
-                            .owner = named_builder.LocalPlace(out, WholeType()),
-                            .descent = {DescentStep{
-                                .to =
-                                    StepToElement{
-                                        .position = named_builder.Add(
-                                            mir::MakeBinary(
-                                                Unit(), named_builder.Body(),
-                                                mir::BinaryOp::kAdd,
-                                                start(named_builder),
-                                                PositionOf(
-                                                    named_builder, index),
-                                                position_type))},
-                                .part_type = ElementType()}}},
-                        named_builder.AsValue(
-                            Unit().types,
-                            Element(
-                                named_builder,
-                                Referent(named_builder, p[3], values),
-                                PositionOf(named_builder, index))))));
-                body.AppendIfThen(
-                    compared(
-                        body, mir::BinaryOp::kGreaterEqual, start(body),
-                        BuildConstantPosition(Unit(), body, 0)),
-                    std::move(named));
-              });
           block.AppendStmt(
-              mir::ReturnStmt{.value = Answered(code, block, out)});
+              mir::ReturnStmt{.value = ChangedAnswer(block, changed)});
+        });
+  }
+
+  // LRM 11.4.14.4: a copy of an array of this type with the elements an array
+  // range names written as the in-place write writes them, for an array lying
+  // in a union's storage, which is no storage of its own to write in place
+  // (LRM 7.3).
+  auto WithArrayRange() -> mir::CallableCode {
+    const mir::TypeId machine = Unit().builtins.machine_int64;
+    const mir::TypeId position_type = mir::PositionType(Unit().types);
+    const mir::TypeId values = mir::DynamicArrayOf(Unit().types, ElementType());
+    return Defined(
+        Declaration(support::BuiltinFn::kWithArrayRange),
+        [&](mir::CallableCode& code, mir::Builder block,
+            const std::vector<mir::LocalId>& p) {
+          const mir::LocalId copy = Declared(
+              code, block, WholeType(),
+              block.AsValue(Unit().types, Read(block, p[0])));
+          Statement(
+              block, Own(block, support::BuiltinFn::kAssignArrayRange,
+                         block.LocalPlace(copy, WholeType()),
+                         {Referent(block, p[1], position_type),
+                          Referent(block, p[2], machine),
+                          Referent(block, p[3], values)},
+                         mir::ChangedRangeType(Unit().types)));
+          block.AppendStmt(
+              mir::ReturnStmt{.value = block.ReadLocal(copy, WholeType())});
         });
   }
 
@@ -3069,22 +3076,23 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
           block.AppendStmt(
               mir::ReturnStmt{
                   .value = KeptAndGrown(
-                      code, block, p[1], RequestedCount(block, p[0]))});
+                      code, block,
+                      ParameterArray(p[1], support::Mutability::kReadOnly),
+                      RequestedCount(block, p[0]))});
         });
   }
 
   // An array `count` elements long, a machine count, each one the element at
-  // the same index of the array the parameter `from` refers to as far as it
-  // reaches and the element default past it (LRM 7.5.1).
+  // the same index of the array `from(block)` names as far as it reaches and
+  // the element default past it (LRM 7.5.1).
   auto KeptAndGrown(
-      mir::CallableCode& code, mir::Builder block, mir::LocalId from,
+      mir::CallableCode& code, mir::Builder block, const PlaceAt& from,
       mir::ExprId count) -> mir::ExprId {
     return Built(
-        code, block, ParameterArray(from, support::Mutability::kReadOnly),
-        count, [&](mir::Builder body, mir::LocalId index) {
+        code, block, from, count, [&](mir::Builder body, mir::LocalId index) {
           const mir::ExprId kept = mir::BuildMachineIntComparison(
               Unit(), body, mir::BinaryOp::kLessThan, CountNow(body, index),
-              ElementCount(Unit(), body, WholeType(), Read(body, from)));
+              ElementCount(Unit(), body, WholeType(), from(body)));
           return body.Add(
               mir::Expr{
                   .data =
@@ -3092,7 +3100,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                           .condition = kept,
                           .then_value = body.AsValue(
                               Unit().types,
-                              GetUnchecked(body, Read(body, from), index)),
+                              GetUnchecked(body, from(body), index)),
                           .else_value = body.Add(BuildDefaultValueExpr(
                               Unit(), body, ElementType()))},
                   .type = ElementType()});
@@ -3113,7 +3121,11 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
           block.AppendStmt(
               mir::ReturnStmt{
                   .value = HeldToItsBound(
-                      code, block, KeptAndGrown(code, block, p[0], count))});
+                      code, block,
+                      KeptAndGrown(
+                          code, block,
+                          ParameterArray(p[0], support::Mutability::kReadOnly),
+                          count))});
         });
   }
 
@@ -4394,17 +4406,23 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
 struct ArrayOperationBodies {
   using OperationBody = ArrayBodies::OperationBody;
 
-  // The methods on a run of elements every kind whose elements a position
-  // names has, and those of an array whose elements lie one after another.
-  static constexpr OperationBody kWindowToBitVecBody{
-      .name = support::BuiltinFn::kWindowToBitVec,
+  // The elements an array range names, read and written, which every kind
+  // whose elements a position names has, and the copy with them written,
+  // which a fixed-size array has.
+  static constexpr OperationBody kArrayRangeBody{
+      .name = support::BuiltinFn::kArrayRange,
       .build = [](ArrayBodies& b, const mir::TypeOperationTarget&) {
-        return b.WindowToBitVec();
+        return b.ArrayRange();
       }};
-  static constexpr OperationBody kWithWindowBody{
-      .name = support::BuiltinFn::kWithWindow,
+  static constexpr OperationBody kAssignArrayRangeBody{
+      .name = support::BuiltinFn::kAssignArrayRange,
       .build = [](ArrayBodies& b, const mir::TypeOperationTarget&) {
-        return b.WithWindow();
+        return b.AssignArrayRange();
+      }};
+  static constexpr OperationBody kWithArrayRangeBody{
+      .name = support::BuiltinFn::kWithArrayRange,
+      .build = [](ArrayBodies& b, const mir::TypeOperationTarget&) {
+        return b.WithArrayRange();
       }};
 
   // The LRM 7.12.2 orderings, in the order MIR lists them.
@@ -4491,8 +4509,9 @@ struct ArrayOperationBodies {
   static constexpr auto kFixedArrayOwnBodies = std::to_array<OperationBody>({
       kElementSliceBody,
       kAssignElementSliceBody,
-      kWindowToBitVecBody,
-      kWithWindowBody,
+      kArrayRangeBody,
+      kAssignArrayRangeBody,
+      kWithArrayRangeBody,
       {.name = support::BuiltinFn::kUnpackedArrayFromArray,
        .build =
            [](ArrayBodies& b, const mir::TypeOperationTarget& s) {
@@ -4523,8 +4542,8 @@ struct ArrayOperationBodies {
            }},
       kElementSliceBody,
       kAssignElementSliceBody,
-      kWindowToBitVecBody,
-      kWithWindowBody,
+      kArrayRangeBody,
+      kAssignArrayRangeBody,
   });
 
   // A queue's own methods (LRM 7.10).
@@ -4588,8 +4607,8 @@ struct ArrayOperationBodies {
            [](ArrayBodies& b, const mir::TypeOperationTarget& s) {
              return b.FromArray(s.answers, s.arguments.at(0));
            }},
-      kWindowToBitVecBody,
-      kWithWindowBody,
+      kArrayRangeBody,
+      kAssignArrayRangeBody,
   });
 
   // Each kind's own methods, its orderings, the methods every kind has, then

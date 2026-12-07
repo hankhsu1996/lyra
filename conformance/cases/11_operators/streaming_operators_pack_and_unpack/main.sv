@@ -11,8 +11,8 @@
 // on the right, and one carrying more bits than its targets need is consumed
 // from its most significant end. A `with` clause names which elements of a
 // one-dimensional unpacked array take part, in any of the range forms a select
-// admits, on either side of the assignment (LRM 11.4.14, 11.4.14.1, 11.4.14.2,
-// 11.4.14.3, 11.4.14.4).
+// admits, on either side of the assignment, a continuous one included (LRM
+// 11.4.14, 11.4.14.1, 11.4.14.2, 11.4.14.3, 11.4.14.4).
 module Top;
   typedef struct {
     byte hi;
@@ -45,6 +45,13 @@ module Top;
   logic [7:0] ranged [4];
   bit [15:0] with_constant_range;
   bit [23:0] with_indexed_range;
+
+  // A continuous assignment unpacking into a `with` range of a variable array
+  // drives the elements the range names and no other, so a procedure may write
+  // the rest (LRM 6.5).
+  int continuously_ranged [4];
+  bit [63:0] range_driver = 64'h00000001_00000002;
+  assign {>>{continuously_ranged with [1 +: 2]}} = range_driver;
 
   // A stream many words long, holding x and z, re-ordered by blocks of a size
   // its width is a multiple of and of sizes that leave a short last block.
@@ -132,6 +139,7 @@ module Top;
     with_constant_range = {>>{ranged with [1:2]}};
     with_indexed_range = {>>{ranged with [1 +: 3]}};
     {>>{ranged with [2:3]}} = 16'hABCD;
+    continuously_ranged[0] = 7;
 
     wide_source = {10{30'h2A5C_3F1E}};
     wide_source[3] = 1'bx;
@@ -214,6 +222,10 @@ module Top;
         ranged[3] !== 8'hCD)
       $fatal(1, "ranged was %h %h %h %h, expected 11 22 ab cd",
              ranged[0], ranged[1], ranged[2], ranged[3]);
+    if (continuously_ranged[0] !== 7 || continuously_ranged[1] !== 1 ||
+        continuously_ranged[2] !== 2 || continuously_ranged[3] !== 0)
+      $fatal(1, "continuously_ranged was %p, expected '{7, 1, 2, 0}",
+             continuously_ranged);
     $display("All checks passed");
   end
 endmodule

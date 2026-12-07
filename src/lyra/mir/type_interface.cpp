@@ -522,15 +522,24 @@ constexpr auto kOperationDeclarations = [] {
       operation(
           BuiltinFn::kAssignElementSlice,
           Fn(RefMut(kSelf), Ref(kPosition), Ref(kA)).Returns(kChangedRange)),
-      // LRM 11.4.14.4: a window of the elements as a run of bits, and the
-      // array with the window's elements replaced.
+      // LRM 11.4.14.4: the elements an array range names, from a position, as
+      // many as a machine count says, read as a dynamic array of them, written
+      // in place answering the positions it changed, and written into a copy
+      // of the array, which it answers.
       operation(
-          BuiltinFn::kWindowToBitVec,
-          Fn(Ref(kSelf), Ref(kPosition), Ref(kMachineInt)).Returns(kBitRun)),
+          BuiltinFn::kArrayRange,
+          Fn(Ref(kSelf), Ref(kPosition), Ref(kMachineInt))
+              .Returns(DynamicArray(kT))),
       operation(
-          BuiltinFn::kWithWindow, Fn(Ref(kSelf), Ref(kPosition),
-                                     Ref(kMachineInt), Ref(DynamicArray(kT)))
-                                      .Returns(kSelf)),
+          BuiltinFn::kAssignArrayRange,
+          Fn(RefMut(kSelf), Ref(kPosition), Ref(kMachineInt),
+             Ref(DynamicArray(kT)))
+              .Returns(kChangedRange)),
+      operation(
+          BuiltinFn::kWithArrayRange,
+          Fn(Ref(kSelf), Ref(kPosition), Ref(kMachineInt),
+             Ref(DynamicArray(kT)))
+              .Returns(kSelf)),
       // LRM 7.12.2: the elements put in the order a sort built.
       operation(BuiltinFn::kApplyOrder, Fn(RefMut(kSelf), Ref(kSortOrder))),
       // LRM 7.12.2: the array sorted by its elements, or by the keys the

@@ -433,6 +433,18 @@ the call has returned. Forbidden. The front end Lyra pins refuses a constant fun
 reaches the statement; one that never reaches it is accepted, and the statement, which never runs,
 means nothing for the value. Write a blocking assignment.
 
+#### A `with` range on a dynamically sized array in a nonblocking stream target
+
+```systemverilog
+int q[$];
+initial {>> {q with [0 +: 2]}} <= 64'h1_2;
+```
+
+10.4.2: "It shall be illegal to make nonblocking assignments to automatic variables or to elements
+of dynamically sized array variables." 11.4.14.4: "only the specified items are unpacked into the
+designated array locations", so the assignment writes elements of `q`. Forbidden, and the front end
+Lyra pins refuses it as it refuses `q[0] <= 1`. Write a blocking assignment.
+
 #### A covergroup's options written whole where they hold an option only its definition may set
 
 ```systemverilog
@@ -690,6 +702,26 @@ initialization undefined; Lyra initializes a class's own properties in declarati
 starting at its type's value. So a property declared earlier is read with its initializer applied,
 one declared later with its type's start value, and a base's property with the base's construction
 complete. Write `a`, which 8.7's own example does (`int d2 = c2;`).
+
+#### A net in a stream target
+
+```systemverilog
+wire [7:0] w[4], a, b;
+assign {>> {a, b}} = 16'h12_34;
+assign {>> {w with [1 +: 2]}} = 16'hab_cd;
+```
+
+11.4.14: "When used in the left-hand side, the streaming operators perform the reverse operation,
+i.e., unpack a stream of bits into one or more variables." A.8.5 places `streaming_concatenation` in
+`variable_lvalue` alone, and `net_lvalue` has no form of it. Forbidden.
+
+The nearest text the standard allows is a concatenation of nets, `assign {a, b} = 16'h12_34`, whose
+every part is selected by constant expressions, as `net_lvalue` requires (A.8.5). So each operand is
+driven as that concatenation drives its part: an operand whole, and an array's `with` range as the
+elements it names, each a constant select. A range whose bounds the running program computes has no
+allowed text to lend it a meaning, and the front end Lyra pins refuses it as it refuses
+`assign w[i] = v`. Lyra carries out whole operands, and a range of constant bounds is not yet
+carried out. Write the concatenation, `assign {w[1], w[2]} = 16'hab_cd`.
 
 ### Forbidden or not settled, accepted by the front end, and refused by Lyra
 
@@ -1598,6 +1630,26 @@ Table 9-3 shows only constant delays.
 Lyra reads the right-hand side first, and for a nonblocking assignment the left-hand side's index as
 well, then evaluates the delay expression, so a delay expression that writes what the statement
 reads reaches neither; `b` above is 5.
+
+#### When a `with` range in a nonblocking stream target is evaluated
+
+```systemverilog
+int n = 1;
+int f[4];
+initial {>> {n, f with [0 +: n]}} <= {32'd2, 32'd10, 32'd11};   // f[0] alone, or f[0] and f[1]?
+```
+
+11.4.14.4: "The expression within the with is evaluated immediately before its corresponding array
+is streamed (i.e., packed or unpacked). Thus, the expression can refer to data that are unpacked by
+the same operator but before the array." 10.4.2: "If the variable_lvalue requires an evaluation,
+such as an index expression, class handle, or virtual interface reference, it shall be evaluated at
+the same time as the expression on the right-hand side." A nonblocking assignment unpacks when its
+update lands, so the two clauses name different moments, and neither names the other.
+
+Lyra takes the range as an evaluation the target requires, made with the right-hand side, as every
+other one is; the order 11.4.14.4 states follows from unpacking at once, which a nonblocking
+assignment does not do. `n` above is read as 1, and `f[0]` alone takes a value. Write the range from
+values the statement has when it is reached, or use a blocking assignment.
 
 #### What `%l` prints for text no module instance contains
 
