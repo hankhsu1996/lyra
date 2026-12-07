@@ -42,6 +42,7 @@
 #include "lyra/profiling/time_trace.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/library_decl.hpp"
+#include "lyra/support/value_operation.hpp"
 
 namespace lyra::lowering::mir_to_lir {
 
@@ -2803,6 +2804,18 @@ auto FunctionLowerer::LowerCallInto(
     return settled(LowerMutatingCall(block, call, *fn, type));
   }
 
+  // A run of elements written over within a write in progress is the array
+  // type's own run write, called on the part the designation answers, which
+  // then tells the write what moved.
+  if (const auto* direct = std::get_if<mir::Direct>(&call.callee);
+      direct != nullptr) {
+    if (const mir::TypeOperationTarget* run =
+            mir::RunWrittenOnDesignation(unit_->Mir(), block, *direct);
+        run != nullptr) {
+      return settled(LowerRunWrittenOnDesignation(block, call, *run, type));
+    }
+  }
+
   if (mir::AnswersReferenceIntoReceiver(call)) {
     return settled(LowerReferenceIntoReceiver(block, call, type));
   }
@@ -3074,20 +3087,46 @@ auto FunctionLowerer::LowerRunWrittenOnDesignation(
     }
     operands.push_back(*std::move(lowered));
   }
-  // The part is told the run written next, by where it starts -- the run
-  // write's first operand, the position it takes by reference -- and how many
-  // elements its type fixes it to take. A queue's slice keeps the whole queue,
-  // so a count its type fixes none of is never read.
+  // The part is told the run written next, by the operands the operation
+  // declares bound it, each taken by reference: where it starts, and how many
+  // elements it writes from there. The declaration numbers the array the
+  // operation acts on first, and the designation stands for it here. A queue's
+  // slice is written into a queue, whose size the write may change, so the
+  // write keeps the whole queue and reads no count.
+  const std::optional<support::WrittenRun> run =
+      support::WrittenRunOf(target.answers);
+  if (!run.has_value()) {
+    throw InternalError(
+        "mir_to_lir: an operation taken on a designation declares the run it "
+        "writes -- please report this as a bug");
+  }
+  const auto operand_at = [&](std::size_t declared) -> const lir::Operand& {
+    return operands.at(declared - 1);
+  };
   const lir::Operand first = Load(
-      StorageAt(operands.front()),
+      StorageAt(operand_at(run->first_at)),
       unit_->TranslateType(mir::PositionType(unit_->Mir().types)));
-  const lir::Operand count = lir::IntConst{
-      .value =
-          lir::IntegralConstant{
-              .value_words =
-                  {mir::RunWriteElementCount(unit_->Mir(), target).value_or(0)},
-              .state_words = {}},
-      .type = unit_->TranslateType(unit_->Mir().builtins.machine_int64)};
+  const lir::TypeId machine =
+      unit_->TranslateType(unit_->Mir().builtins.machine_int64);
+  const auto count_of = [&](std::uint64_t count) -> lir::Operand {
+    return lir::IntConst{
+        .value =
+            lir::IntegralConstant{.value_words = {count}, .state_words = {}},
+        .type = machine};
+  };
+  const lir::Operand count = std::visit(
+      Overloaded{
+          [&](const support::RunCountedBy& by) {
+            return Load(StorageAt(operand_at(by.operand)), machine);
+          },
+          [&](const support::RunOfItsType&) {
+            return count_of(unit_->Mir()
+                                .types.Get(target.arguments.front())
+                                .Get<mir::UnpackedArrayType>()
+                                .count);
+          },
+          [&](const support::RunBetweenPositions&) { return count_of(0); }},
+      run->count);
   const lir::TypeId part_type = unit_->TranslateType(unit_->Mir().types.Intern(
       mir::Type{mir::ReferenceType{
           .referent = value, .mutability = support::Mutability::kMutable}}));
@@ -3158,19 +3197,14 @@ auto FunctionLowerer::LowerMutatingCall(
         unit_->TranslateType(type));
   };
 
-  // A value a write in progress designates is changed only by a run of its
-  // elements written over (LRM 7.6, 7.10.1): the array type's own run write on
-  // the part the designation answers, which then tells the write what moved.
+  // A value a write in progress designates is changed only by its own type's
+  // run write, which is called on the designation as that type's operation.
   if (unit_->Mir()
           .types.Get(block.exprs.Get(*receiver).type)
           .DereferenceReaches() == support::DereferenceReaches::kLanding) {
-    if (fn != support::BuiltinFn::kAssignDesignatedRun) {
-      throw InternalError(
-          "mir_to_lir: what a write in progress designates is changed only by "
-          "a run of its elements written over -- please report this as a bug");
-    }
-    return LowerRunWrittenOnDesignation(
-        block, call, mir::DesignatedRunWrite(unit_->Mir(), block, call), type);
+    throw InternalError(
+        "mir_to_lir: what a write in progress designates is changed only by "
+        "its type's own run write -- please report this as a bug");
   }
   // The receiver is storage, changed where it lies.
   auto place = LowerPlace(block, *receiver);

@@ -898,21 +898,20 @@ void VerifyTypeArguments(
   }
 }
 
-// How a call reaches the operation it carries out: by naming it, handing it
-// the receiver its declaration takes; or as a run written on a designation,
-// which carries out the array type's slice write on the part the designation
-// answers.
-enum class CallOf : std::uint8_t { kTheOperation, kItsRunOnADesignation };
-
 // A call of an operation MIR declares hands it what the declaration takes:
 // the type arguments it is taken at, which the declaration itself checks; a
 // receiver exactly where it takes one; then each argument, of each parameter's
 // type in order, where it was called last where the declaration reports there
 // and the call already states it. A call handing another type's value to a
-// type's operation would run that type's body on it.
+// type's operation would run that type's body on it. The receiver may be the
+// designation a write in progress answers for a value of the operation's type,
+// which stands for that value as the place it writes, so the call is made on
+// the part the designation answers, after the write keeps what the run the
+// operation declares may change, and tells the write what the operation
+// answers (LRM 4.3).
 void VerifyCallOfDeclaredOperation(
     const CompilationUnit& unit, const Block& block, const CallExpr& call,
-    const TypeOperationTarget& target, CallOf call_of, const auto& describe) {
+    const TypeOperationTarget& target, const auto& describe) {
   const std::optional<CallableCode> declared =
       OperationDeclarationOf(unit, target);
   if (!declared.has_value()) {
@@ -932,26 +931,31 @@ void VerifyCallOfDeclaredOperation(
   }
   std::vector<TypeId> handed;
   const std::optional<ExprId> receiver = CalleeReceiver(call.callee);
-  switch (call_of) {
-    case CallOf::kTheOperation:
-      if (receiver.has_value() != declared->receiver.has_value()) {
-        refuse(
-            receiver.has_value()
-                ? "with a receiver, though its declaration takes none"
-                : "with no receiver, though its declaration takes one");
-      }
-      if (receiver.has_value()) {
-        handed.push_back(block.exprs.Get(*receiver).type);
-      }
-      break;
-    // The designation stands for the array the operation writes, so what the
-    // call hands is what the operation takes after it.
-    case CallOf::kItsRunOnADesignation:
-      if (takes.empty()) {
-        refuse("as a run's write, though its declaration takes no array");
-      }
+  if (receiver.has_value() != declared->receiver.has_value()) {
+    refuse(
+        receiver.has_value()
+            ? "with a receiver, though its declaration takes none"
+            : "with no receiver, though its declaration takes one");
+  }
+  const auto* direct = std::get_if<Direct>(&call.callee);
+  if (receiver.has_value()) {
+    const TypeId on = block.exprs.Get(*receiver).type;
+    if (direct == nullptr ||
+        RunWrittenOnDesignation(unit, block, *direct) == nullptr) {
+      handed.push_back(on);
+    } else if (unit.types.Get(on).ValueType() != target.type) {
+      refuse("on a designation of a value of another type");
+    } else if (!support::WrittenRunOf(target.answers).has_value()) {
+      refuse(
+          "on a designation, though it declares no run it writes for the "
+          "write to keep first");
+    } else if (declared->result_type != ChangedRangeType(unit.types)) {
+      refuse(
+          "on a designation, though it answers no positions it changed for "
+          "the write to be told");
+    } else {
       takes.erase(takes.begin());
-      break;
+    }
   }
   for (const ExprId argument : call.arguments) {
     handed.push_back(block.exprs.Get(argument).type);
@@ -1009,23 +1013,13 @@ void VerifyTypeOperationCalls(
               target->type.value, id.value));
     }
     if (target != nullptr) {
-      VerifyCallOfDeclaredOperation(
-          unit, block, *call, *target, CallOf::kTheOperation, [&] {
-            return std::format(
-                "{} calls the operation \"{}\" of type {} (expression {} of "
-                "its block)",
-                describe(), support::ValueOperationName(target->answers),
-                target->type.value, id.value);
-          });
-    }
-    if (DirectBuiltinFn(*call) == support::BuiltinFn::kAssignDesignatedRun) {
-      VerifyCallOfDeclaredOperation(
-          unit, block, *call, DesignatedRunWrite(unit, block, *call),
-          CallOf::kItsRunOnADesignation, [&] {
-            return std::format(
-                "{} writes a run on a designation (expression {} of its block)",
-                describe(), id.value);
-          });
+      VerifyCallOfDeclaredOperation(unit, block, *call, *target, [&] {
+        return std::format(
+            "{} calls the operation \"{}\" of type {} (expression {} of "
+            "its block)",
+            describe(), support::ValueOperationName(target->answers),
+            target->type.value, id.value);
+      });
     }
   }
   for (const BlockId id : block.child_scopes.Ids()) {

@@ -95,13 +95,15 @@ struct MemberView {};
 
 // A step read by an operation of the type of what it is taken on, answering
 // the part as a value of its own: a window of an array's elements, which the
-// array type's own body reads, handed the positions that bound the window, each
-// by reference (LRM 7.4.6, 7.10.1). A type the operation is taken at -- a
-// fixed window's, whose count it fixes -- is named on the callee.
+// array type's own body reads, handed the positions that bound the window and,
+// where the program computes it, how many elements it holds, each by reference
+// (LRM 7.4.6, 7.10.1, 11.4.14.4). A type the operation is taken at -- a fixed
+// window's, whose count it fixes -- is named on the callee.
 struct WindowRead {
   support::BuiltinFn answers;
   std::vector<mir::TypeId> type_arguments;
   std::vector<mir::ExprId> positions;
+  std::optional<mir::ExprId> count = std::nullopt;
 };
 
 // A run of bits of the value a step is taken on, starting at `start`, as wide
@@ -233,7 +235,10 @@ auto TaggedMemberStep(StepUse use, base::ComponentIndex position) -> StepTaken {
 // which the store builds rather than a step. An array's window starts at a
 // position and takes as many elements as its type holds, which is a type named
 // on the callee; a queue's lies between two positions the running program can
-// move, and is read as a queue declaring no bound.
+// move, and is read as a queue declaring no bound; the elements an array range
+// names start at a position and are as many as a count the program computes,
+// and are read as a dynamic array, the element default standing where the
+// range passes the array (LRM 11.4.14.4).
 auto WindowStepTaken(StepUse use, WindowRead read) -> StepTaken {
   switch (use) {
     case StepUse::kRead:
@@ -273,7 +278,7 @@ auto BitsStepTaken(const StepToBits& bits, StepUse use) -> StepTaken {
 // A step to bits is at the type the bits are read at, which no
 // operand states; a step to a component or a member names it by position, the
 // part having a type of its own; a window of elements is as many as its type
-// holds.
+// holds, or, named by an array range, as a count the program computes.
 auto StepTakenFor(const DescentStep& step, StepUse use) -> StepTaken {
   return std::visit(
       Overloaded{
@@ -309,6 +314,14 @@ auto StepTakenFor(const DescentStep& step, StepUse use) -> StepTaken {
                          .type_arguments = {},
                          .positions = {window.lowest, window.highest}});
           },
+          [&](const StepToArrayRange& range) -> StepTaken {
+            return WindowStepTaken(
+                use, WindowRead{
+                         .answers = support::BuiltinFn::kArrayRange,
+                         .type_arguments = {},
+                         .positions = {range.start},
+                         .count = range.count});
+          },
           [&](const StepToComponent& component) {
             return ComponentStep(use, component.position);
           },
@@ -333,6 +346,7 @@ auto LentByAReference(const DescentStep& step) -> bool {
           [](const StepToBits&) { return false; },
           [](const StepToWindow&) { return false; },
           [](const StepToQueueWindow&) { return false; },
+          [](const StepToArrayRange&) { return false; },
           [](const StepToCharacter&) { return false; }},
       step.to);
 }
@@ -531,6 +545,11 @@ auto PositionOfStep(
           },
           [](const StepToQueueWindow&) -> Moved {
             return std::unexpected(UnnumberedPart::kOfDynamicValue);
+          },
+          // An array range is a dynamic array of the elements it names, which
+          // the program counts (LRM 11.4.14.4).
+          [](const StepToArrayRange&) -> Moved {
+            return std::unexpected(UnnumberedPart::kOfDynamicValue);
           }},
       step.to);
 }
@@ -604,20 +623,24 @@ auto MemberRead(
   return BuildFromPositions(unit, block, held, member);
 }
 
-// A window of elements read as a value of `window_type` (LRM 7.4.6, 7.10.1):
-// the array type's own body, handed the array and the positions bounding the
-// window, each by reference.
+// A window of elements read as a value of `window_type` (LRM 7.4.6, 7.10.1,
+// 11.4.14.4): the array type's own body, handed the array, the positions
+// bounding the window and the count it holds where the program computes one,
+// each by reference.
 auto WindowReadExpr(
     const mir::CompilationUnit& unit, mir::Builder block, WindowRead read,
     mir::ExprId receiver, mir::TypeId window_type) -> mir::Expr {
   std::vector<mir::ExprId> positions;
-  positions.reserve(read.positions.size());
+  positions.reserve(read.positions.size() + 1);
   for (const mir::ExprId position : read.positions) {
     positions.push_back(
         mir::Borrow(
             unit, block,
             ConvertToType(
                 unit, block, position, mir::PositionType(unit.types))));
+  }
+  if (read.count.has_value()) {
+    positions.push_back(mir::Borrow(unit, block, *read.count));
   }
   return mir::Expr{
       .data =
@@ -799,9 +822,10 @@ auto ValueSelectedWithin(
 // Whether a step reaches storage a value of the part's type is laid out in: an
 // element, an entry of an associative array, a component, or a tagged union's
 // member, each one place a write lands on (LRM 7.2, 7.3.2, 7.4); which of them
-// a reference may name is the separate question of storage identity. Bits and
-// a window of elements are no one place, a character lies inside the string's
-// own value, and an untagged union's member is a view of the union's storage.
+// a reference may name is the separate question of storage identity. Bits, a
+// window of elements and an array range are no one place, a character lies
+// inside the string's own value, and an untagged union's member is a view of
+// the union's storage.
 auto ReachesStorage(const DescentStep& step) -> bool {
   return std::visit(
       Overloaded{
@@ -813,6 +837,7 @@ auto ReachesStorage(const DescentStep& step) -> bool {
           [](const StepToBits&) { return false; },
           [](const StepToWindow&) { return false; },
           [](const StepToQueueWindow&) { return false; },
+          [](const StepToArrayRange&) { return false; },
           [](const StepToCharacter&) { return false; }},
       step.to);
 }
@@ -1094,6 +1119,9 @@ auto ElementLeaseFor(const DescentStep& step, const mir::Type& container)
             return std::nullopt;
           },
           [](const StepToQueueWindow&) -> std::optional<ElementLease> {
+            return std::nullopt;
+          },
+          [](const StepToArrayRange&) -> std::optional<ElementLease> {
             return std::nullopt;
           },
           [](const StepToComponent&) -> std::optional<ElementLease> {
@@ -1667,6 +1695,9 @@ auto WatchedStepOf(
           },
           [](const StepToQueueWindow&) -> std::optional<SelectedPart> {
             return std::nullopt;
+          },
+          [](const StepToArrayRange&) -> std::optional<SelectedPart> {
+            return std::nullopt;
           }},
       step.to);
   if (!selected.has_value() || !support::FollowingOf(selected->kind).watched) {
@@ -1695,7 +1726,8 @@ auto PartsStatedAlong(
             [](const StepToUnionMember&) { return false; },
             [](const StepToTaggedMember&) { return false; },
             [](const StepToAssocElement&) { return false; },
-            [](const StepToQueueWindow&) { return false; }},
+            [](const StepToQueueWindow&) { return false; },
+            [](const StepToArrayRange&) { return false; }},
         step.to);
     if (!stated) {
       return false;
@@ -1811,18 +1843,20 @@ auto PutCharacterExpr(
       {character.position, put}, unit.builtins.void_type);
 }
 
-// LRM 7.6, 7.10.1: `value` written over a window of the array `written`
-// reaches: the array type's own window write, `answers` at `type_arguments`,
-// handed the array, the positions bounding the window and the value, each by
-// reference, answering the positions of the elements it changed; or, on the
-// array's designation within a write in progress, the designation's own write
-// of a window, stated at the value's type, which tells the write that answer.
+// LRM 7.6, 7.10.1, 11.4.14.4: `value` written over a window of the array
+// `written` reaches: the array type's own window write, `answers` at
+// `type_arguments`, handed the array, the positions bounding the window, the
+// count of elements it holds where the program computes one, and the value,
+// each by reference, answering the positions of the elements it changed. On
+// the array's designation within a write in progress it is called on the
+// designation, which stands for the array and tells the write that answer.
 auto WindowWriteExpr(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId written,
     support::BuiltinFn answers, std::vector<mir::TypeId> type_arguments,
-    const std::vector<mir::ExprId>& positions, mir::ExprId value) -> mir::Expr {
+    const std::vector<mir::ExprId>& positions, std::optional<mir::ExprId> count,
+    mir::ExprId value) -> mir::Expr {
   std::vector<mir::ExprId> arguments;
-  arguments.reserve(positions.size() + 1);
+  arguments.reserve(positions.size() + 2);
   for (const mir::ExprId position : positions) {
     arguments.push_back(
         mir::Borrow(
@@ -1830,22 +1864,24 @@ auto WindowWriteExpr(
             ConvertToType(
                 unit, block, position, mir::PositionType(unit.types))));
   }
-  arguments.push_back(mir::Borrow(unit, block, value));
-  const mir::TypeId changed = mir::ChangedRangeType(unit.types);
-  const mir::TypeId reached = block.Get(written).type;
-  if (unit.types.Get(reached).DereferenceReaches() ==
-      support::DereferenceReaches::kLanding) {
-    return mir::MakeBuiltinCall(
-        unit, block.Body(), support::BuiltinFn::kAssignDesignatedRun, written,
-        std::nullopt, {block.Get(value).type}, std::move(arguments), changed);
+  if (count.has_value()) {
+    arguments.push_back(mir::Borrow(unit, block, *count));
   }
-  const mir::ExprId array = block.Add(
-      mir::Expr{
-          .data = mir::BorrowExpr{.operand = written},
-          .type = unit.types.Intern(
-              mir::Type{mir::ReferenceType{
-                  .referent = reached,
-                  .mutability = support::Mutability::kMutable}})});
+  arguments.push_back(mir::Borrow(unit, block, value));
+  const mir::TypeId reached = block.Get(written).type;
+  const mir::Type& reached_type = unit.types.Get(reached);
+  const bool designated = reached_type.DereferenceReaches() ==
+                          support::DereferenceReaches::kLanding;
+  const mir::ExprId receiver =
+      designated
+          ? written
+          : block.Add(
+                mir::Expr{
+                    .data = mir::BorrowExpr{.operand = written},
+                    .type = unit.types.Intern(
+                        mir::Type{mir::ReferenceType{
+                            .referent = reached,
+                            .mutability = support::Mutability::kMutable}})});
   return mir::Expr{
       .data =
           mir::CallExpr{
@@ -1853,19 +1889,21 @@ auto WindowWriteExpr(
                   mir::Direct{
                       .target =
                           mir::TypeOperationTarget{
-                              .type = reached,
+                              .type = designated ? reached_type.ValueType()
+                                                 : reached,
                               .answers = answers,
                               .arguments = std::move(type_arguments)},
-                      .receiver = array},
+                      .receiver = receiver},
               .arguments = std::move(arguments)},
-      .type = changed};
+      .type = mir::ChangedRangeType(unit.types)};
 }
 
 // A write of `value` into the window of elements `path` ends in: the
 // container's own window write, the window being several elements rather than
 // one storage (LRM 7.4.6, 7.6) -- an array's from where it starts, as many as
-// the value holds, a queue's between the two positions it clamps (LRM 7.10.1).
-// Absent where the path ends in no window.
+// the value holds, a queue's between the two positions it clamps (LRM 7.10.1),
+// and an array range's from where it starts, as many as the program counts
+// (LRM 11.4.14.4). Absent where the path ends in no window.
 auto AssignWindowExpr(
     const mir::CompilationUnit& unit, mir::Builder block,
     const AccessPath& path, mir::ExprId value) -> std::optional<mir::Expr> {
@@ -1881,12 +1919,17 @@ auto AssignWindowExpr(
           [&](const StepToWindow& window) -> Write {
             return WindowWriteExpr(
                 unit, block, written(), support::BuiltinFn::kAssignElementSlice,
-                {block.Get(value).type}, {window.start}, value);
+                {block.Get(value).type}, {window.start}, std::nullopt, value);
           },
           [&](const StepToQueueWindow& window) -> Write {
             return WindowWriteExpr(
                 unit, block, written(), support::BuiltinFn::kAssignQueueSlice,
-                {}, {window.lowest, window.highest}, value);
+                {}, {window.lowest, window.highest}, std::nullopt, value);
+          },
+          [&](const StepToArrayRange& range) -> Write {
+            return WindowWriteExpr(
+                unit, block, written(), support::BuiltinFn::kAssignArrayRange,
+                {}, {range.start}, range.count, value);
           },
           [](const StepToBits&) -> Write { return std::nullopt; },
           [](const StepToElement&) -> Write { return std::nullopt; },
@@ -2075,6 +2118,42 @@ auto StoreIntoUnionStorage(
   return mir::MakeAssignExpr(unit.builtins, place, written);
 }
 
+// A write of `value` into the elements an array range names, where the array
+// lies in a union's storage and so is no storage of its own to be written in
+// place (LRM 7.3, 11.4.14.4): the array as it holds when the write lands, with
+// those elements replaced, written over the whole array.
+auto StoreArrayRangeIntoUnionStorage(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    const AccessPath& path, const StepToArrayRange& range, mir::ExprId value)
+    -> mir::Expr {
+  const AccessPath array = PrefixOf(path, path.descent.size() - 1);
+  const mir::ExprId held = PathValue(unit, block, array);
+  const mir::TypeId array_type = block.Get(held).type;
+  const mir::ExprId replaced =
+      block.Add(
+          mir::Expr{
+              .data =
+                  mir::CallExpr{
+                      .callee =
+                          mir::Direct{
+                              .target =
+                                  mir::TypeOperationTarget{
+                                      .type = array_type,
+                                      .answers =
+                                          support::BuiltinFn::kWithArrayRange},
+                              .receiver = mir::Borrow(unit, block, held)},
+                      .arguments =
+                          {mir::Borrow(
+                               unit, block,
+                               ConvertToType(
+                                   unit, block, range.start,
+                                   mir::PositionType(unit.types))),
+                           mir::Borrow(unit, block, range.count),
+                           mir::Borrow(unit, block, value)}},
+              .type = array_type});
+  return StoreIntoUnionStorage(unit, block, array, replaced);
+}
+
 }  // namespace
 
 auto WritesBitsOfACharacter(const AccessPath& path) -> bool {
@@ -2113,6 +2192,10 @@ auto BuildStoreExpr(
   // A write within the value storage holds lands as the first step into that
   // value decides.
   if (FirstStepWithinIs<StepToUnionMember>(path)) {
+    if (const auto* range =
+            std::get_if<StepToArrayRange>(&path.descent.back().to)) {
+      return StoreArrayRangeIntoUnionStorage(unit, block, path, *range, rhs_id);
+    }
     return StoreIntoUnionStorage(unit, block, path, rhs_id);
   }
   if (FirstStepWithinIs<StepToCharacter>(path)) {

@@ -243,10 +243,12 @@ refuse: an assignment operator on it, which LRM 11.4.12 makes meaningful by call
 a packed vector of bits. In `{i, a[i]} = v` the second operand is the element `i` named when the
 statement was reached. A stream target's operands are filled from the most significant end, and a
 `with` range on one is evaluated just before that operand is unpacked, so it may read an operand
-unpacked ahead of it (LRM 11.4.14.4); a dynamically sized operand takes what the operands after it
-leave. A select of a join is a node of the lowering rather than a view in the library, because a
-view generic over how many places a use joins is generic over the use, which only the compiler can
-spell out.
+unpacked ahead of it (LRM 11.4.14.4), except under a nonblocking assignment, which evaluates it with
+the right-hand side (LRM 10.4.2); either way the operand's share is the range's elements alone, so a
+write that lands later leaves the rest of the array as it is then. A dynamically sized operand takes
+what the operands after it leave. A select of a join is a node of the lowering rather than a view in
+the library, because a view generic over how many places a use joins is generic over the use, which
+only the compiler can spell out.
 
 The axis invariant 11 turns on, in one table:
 

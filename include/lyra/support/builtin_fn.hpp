@@ -58,12 +58,17 @@ enum class BuiltinFn : std::uint16_t {
   // The queue held to its bound, which drops what lies past it and says so
   // (LRM 7.10.5); a queue of no bound holds whatever it is given.
   kQueueHoldToBound,
-  // The same for the array a write in progress designates, taken on the
-  // designation, as `putc` writes a character: the array type's own slice
-  // write on the part the designation answers, whose answer -- the positions
-  // it changed -- the write is told and this answers (LRM 4.3). Its operands
-  // are what that slice write takes, each by reference, handed on unread.
-  kAssignDesignatedRun,
+  // LRM 11.4.14.4 `with [...]`: the elements an array range names, from a
+  // position, as many as a machine count the running program computes. They
+  // are read as a dynamic array of them, an element outside the array reading
+  // as the element default; written in place, a dynamic array or a queue
+  // grown first to hold them, a fixed-size one writing those inside it and
+  // refusing the rest, answering the positions it changed as a run write does
+  // (LRM 4.3); and, for an array lying in no storage of its own, the array
+  // with them replaced.
+  kArrayRange,
+  kAssignArrayRange,
+  kWithArrayRange,
   // LRM 11.5.1: an integral value with the bits a position names replaced,
   // which is how bits of a value lying in no storage are written.
   kWithSlice,
@@ -125,13 +130,6 @@ enum class BuiltinFn : std::uint16_t {
   kBitVecExtractBits,
   kBitVecLoad,
   kBitVecResized,
-  // LRM 11.4.14.4 `with [...]`: the stream of `count` elements of an array
-  // from a position, an element outside the array streaming as the element
-  // default; and the array with those elements taking the values of another,
-  // a dynamic array or a queue grown first to hold them and a fixed-size one
-  // refusing a range outside it.
-  kWindowToBitVec,
-  kWithWindow,
   // Reversing the order of the fixed-size blocks a vector divides into, from
   // its least significant bit up, leaving the bits inside each block where they
   // are (LRM 11.4.14.2). The last block is whatever is left over and is not
@@ -2080,6 +2078,26 @@ struct HandsTheRunABody {
   BuiltinFn as_a_reaction;
 };
 
+// The run of consecutive elements of the array it acts on that an entry writes
+// (LRM 7.6), by the operands bounding it, numbered as its operand readings
+// number them: it starts at the position operand `first_at` holds and is as
+// many elements as a count operand counts (LRM 11.4.14.4), as the type of the
+// run it is handed holds (LRM 7.4.6), or as lie between that position and the
+// one the next operand holds, a queue's slice, which the write may replace
+// with a run of another count (LRM 7.10.1). A write in progress into the array
+// keeps what the run may change before it is written and is told what changed
+// after (LRM 4.3), and the declaration is what says which operands those are,
+// as an allocation function's declaration says which parameter holds its size.
+struct RunCountedBy {
+  std::size_t operand;
+};
+struct RunOfItsType {};
+struct RunBetweenPositions {};
+struct WrittenRun {
+  std::size_t first_at;
+  std::variant<RunCountedBy, RunOfItsType, RunBetweenPositions> count;
+};
+
 // Every property of one runtime entry: what the library calls it, how code
 // reaches it, and what it does with the operands it is given. A consumer
 // asking any of those reads the field for it, never a list of its own, so an
@@ -2206,6 +2224,9 @@ struct RuntimeEntry {
   // How the entry hands the run a static process whose body it starts (LRM
   // Annex P), for an entry that hands it one.
   std::optional<HandsTheRunABody> hands_the_run_a_body = std::nullopt;
+  // Which elements of the array it acts on the entry writes, for an entry
+  // writing a run of them.
+  std::optional<WrittenRun> writes_a_run = std::nullopt;
 };
 
 // The one declaration of `id`. Total over the entry set, so an entry added

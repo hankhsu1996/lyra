@@ -199,14 +199,10 @@ auto LowerHirStreamingConcatExpr(
   std::vector<mir::ExprId> parts;
   parts.reserve(s.operands.size());
   for (const hir::StreamOperand& operand : s.operands) {
-    if (operand.with.has_value()) {
-      auto window = LowerStreamWindowRun(lowerer, frame, operand);
-      if (!window) return std::unexpected(std::move(window.error()));
-      parts.push_back(block.Add(*std::move(window)));
-      continue;
-    }
     const hir::Expr& value = lowerer.HirExprs().Get(operand.value);
-    auto lowered = lowerer.LowerAsPlace(value, frame);
+    auto lowered = operand.with.has_value()
+                       ? LowerArrayRange(lowerer, frame, operand)
+                       : lowerer.LowerAsPlace(value, frame);
     if (!lowered) return std::unexpected(std::move(lowered.error()));
     auto part = BuildToBitstream(
         unit, block, block.Add(*std::move(lowered)), value.span);

@@ -2078,7 +2078,8 @@ class Designation {
 
   // A run of the part's elements written over (LRM 7.6) by `kAssign`, the
   // part's own operation: a run of the run type's count from the position
-  // `start`, and a queue's slice from `lo` through `hi` (LRM 7.10.1), each
+  // `start`; the `count` elements from `start` an array range names (LRM
+  // 11.4.14.4); and a queue's slice from `lo` through `hi` (LRM 7.10.1), each
   // reporting where it was written, `at`. The assignment compares each element
   // before writing it and answers the positions it changed, and that answer is
   // what the write is told and what this answers. What it may change is
@@ -2090,6 +2091,13 @@ class Designation {
     BeforeModifySlice(
         value::ReadPosition(start), static_cast<std::int64_t>(Run::Count()));
     return Tell(kAssign(*part_, start, run, at));
+  }
+  template <auto kAssign, typename Start, typename Run>
+  auto AssignSlice(
+      const Start& start, const std::int64_t& count, const Run& run,
+      base::SourceLocation at) {
+    BeforeModifySlice(value::ReadPosition(start), count);
+    return Tell(kAssign(*part_, start, count, run, at));
   }
   template <auto kAssign, typename Position, typename Run>
   auto AssignSlice(

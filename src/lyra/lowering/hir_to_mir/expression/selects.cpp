@@ -35,10 +35,9 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/stmt.hpp"
-#include "lyra/mir/storage_part.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/value_parts.hpp"
-#include "lyra/support/builtin_fn.hpp"
 
 // HIR-to-MIR lowering for the three ways the source selects part of a value:
 // `a[i]`, `a[hi:lo]` with its `+:` and `-:` forms, and `s.member`.
@@ -598,7 +597,7 @@ auto LowerStreamWindow(
 }
 
 template <ExprLowerer Lowerer>
-auto LowerStreamWindowRun(
+auto LowerArrayRange(
     Lowerer& lowerer, const WalkFrame& frame, const hir::StreamOperand& operand)
     -> diag::Result<mir::Expr> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
@@ -618,24 +617,18 @@ auto LowerStreamWindowRun(
       lowerer, queue ? frame.WithSelectedQueue(&base->path) : frame, array.type,
       *operand.with);
   if (!window) return std::unexpected(std::move(window.error()));
-  const mir::ExprId streamed =
-      PathAsPlace(unit, block, NamedIn(unit, base->path, block));
-  // An array whose elements a position names streams a window by its type's
-  // own body, handed the array, the start and the count by reference.
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee =
-                  mir::Direct{
-                      .target =
-                          mir::TypeOperationTarget{
-                              .type = block.Get(streamed).type,
-                              .answers = support::BuiltinFn::kWindowToBitVec},
-                      .receiver = mir::Borrow(unit, block, streamed)},
-              .arguments =
-                  {mir::Borrow(unit, block, window->start),
-                   mir::Borrow(unit, block, window->count)}},
-      .type = unit.builtins.bit_vec};
+  const mir::TypeId elements = mir::DynamicArrayOf(
+      unit.types, *unit.types.Get(unit_lowerer.TranslateType(array.type))
+                       .ContainerElementType());
+  return PathAsPlaceExpr(
+      unit, block,
+      DescendInto(
+          NamedIn(unit, base->path, block),
+          DescentStep{
+              .to =
+                  StepToArrayRange{
+                      .start = window->start, .count = window->count},
+              .part_type = elements}));
 }
 
 auto MemberTypesOf(const UnitLowerer& unit_lowerer, const hir::Type& aggregate)
@@ -1260,10 +1253,10 @@ template auto LowerStreamWindow(
 template auto LowerStreamWindow(
     const StructuralScopeLowerer&, const WalkFrame&, hir::TypeId,
     const hir::StreamRange&) -> diag::Result<StreamWindow>;
-template auto LowerStreamWindowRun(
+template auto LowerArrayRange(
     ProcessLowerer&, const WalkFrame&, const hir::StreamOperand&)
     -> diag::Result<mir::Expr>;
-template auto LowerStreamWindowRun(
+template auto LowerArrayRange(
     const StructuralScopeLowerer&, const WalkFrame&, const hir::StreamOperand&)
     -> diag::Result<mir::Expr>;
 

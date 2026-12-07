@@ -62,16 +62,16 @@ struct LvalueSlice {
   mir::ExprId start;
 };
 
-// LRM 11.4.14.4: an array of `type` in a stream target, of `element`s, of
-// which only the elements a `with` range names are filled. The range is
-// evaluated when the array's turn comes, so that it reads what the stream
-// unpacked into the operands before it; `window` evaluates it then, as a select
-// of the array where it is located.
+// LRM 11.4.14.4: an array in a stream target, of `element`s, of which only the
+// elements a `with` range names are filled. The range is evaluated when the
+// array's turn comes, after the shares before it are handed on, so that a
+// write made at once reads what the stream unpacked into the operands before
+// it; `window` evaluates it then, as a select of the array where it is
+// located.
 //
 //   {>> {len, payload with [0 +: len]}} = v;
 struct WindowedPlace {
   AccessPath array;
-  mir::TypeId type;
   mir::TypeId element;
   std::function<diag::Result<StreamWindow>(
       const WalkFrame& at, const AccessPath& array)>

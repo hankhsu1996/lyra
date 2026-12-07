@@ -340,9 +340,16 @@ auto LowerIntraAssignmentStmt(
     ProcessLowerer& proc, WalkFrame frame,
     const slang::ast::AssignmentExpression& as, diag::SourceSpan span)
     -> diag::Result<hir::Stmt> {
-  auto type_or = proc.Owner().InternExpressionType(as, span);
-  if (!type_or) return std::unexpected(std::move(type_or.error()));
-  const hir::TypeId type = *type_or;
+  // The value held is the right-hand side's, which is what a stream target
+  // takes (LRM 11.4.14.3); any other target's right-hand side is already of
+  // the type the assignment has.
+  auto assignment_type_or = proc.Owner().InternExpressionType(as, span);
+  if (!assignment_type_or) {
+    return std::unexpected(std::move(assignment_type_or.error()));
+  }
+  auto held_type_or = proc.Owner().InternExpressionType(as.right(), span);
+  if (!held_type_or) return std::unexpected(std::move(held_type_or.error()));
+  const hir::TypeId held_type = *held_type_or;
 
   auto& body = *frame.current_procedural_body;
   OpenProceduralScope scope{
@@ -352,14 +359,15 @@ auto LowerIntraAssignmentStmt(
 
   const hir::ProceduralVarId held = body.procedural_vars.Declare();
   body.procedural_vars.Define(
-      held, hir::ProceduralVarDecl{.name = std::nullopt, .type = type});
+      held, hir::ProceduralVarDecl{.name = std::nullopt, .type = held_type});
   inner.OpenScope().declarations.push_back(held);
 
   const auto held_ref = [&] {
     return inner.Exprs().Add(
-        hir::MakeRefExpr(hir::ProceduralVarRef{.var = held}, type, span));
+        hir::MakeRefExpr(hir::ProceduralVarRef{.var = held}, held_type, span));
   };
-  const auto store = [&](hir::ExprId lhs, hir::ExprId rhs) -> hir::StmtId {
+  const auto store = [&](hir::ExprId lhs, hir::ExprId rhs,
+                         hir::TypeId type) -> hir::StmtId {
     const hir::ExprId assign = inner.Exprs().Add(
         hir::Expr{
             .type = type,
@@ -389,7 +397,7 @@ auto LowerIntraAssignmentStmt(
   if (!rhs_or) return std::unexpected(std::move(rhs_or.error()));
   const hir::ExprId held_lhs = held_ref();
   const hir::ExprId rhs = inner.Exprs().Add(*std::move(rhs_or));
-  statements.push_back(store(held_lhs, rhs));
+  statements.push_back(store(held_lhs, rhs, held_type));
 
   // The assignment itself runs under the control, which is what LRM 10.4.1 asks
   // for: a left side that needs evaluating -- an index, a class handle, a
@@ -399,7 +407,7 @@ auto LowerIntraAssignmentStmt(
   if (!lhs_or) return std::unexpected(std::move(lhs_or.error()));
   const hir::ExprId lhs = inner.Exprs().Add(*std::move(lhs_or));
   const hir::ExprId held_rhs = held_ref();
-  const hir::StmtId assign = store(lhs, held_rhs);
+  const hir::StmtId assign = store(lhs, held_rhs, *assignment_type_or);
 
   auto control = LowerDelayOrEventControl(proc, inner, *as.timingControl, span);
   if (!control) return std::unexpected(std::move(control.error()));

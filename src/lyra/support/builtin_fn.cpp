@@ -192,19 +192,37 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "assign_element_slice",
           .declaration = Method{"AssignSlice"},
           .mutates_receiver = true,
-          .operands = {kMachine, kPosition, kTyped}};
+          .operands = {kMachine, kPosition, kTyped},
+          .writes_a_run = WrittenRun{.first_at = 1, .count = RunOfItsType{}}};
     case BuiltinFn::kAssignQueueSlice:
       return {
           .name = "queue_assign_element_slice",
           .declaration = Method{"AssignSlice"},
           .mutates_receiver = true,
-          .operands = {kMachine, kPosition, kPosition, kTyped}};
-    case BuiltinFn::kAssignDesignatedRun:
+          .operands = {kMachine, kPosition, kPosition, kTyped},
+          .writes_a_run =
+              WrittenRun{.first_at = 1, .count = RunBetweenPositions{}}};
+    case BuiltinFn::kArrayRange:
       return {
-          .name = "assign_designated_run",
+          .name = "array_range",
+          .declaration = Method{"ArrayRange"},
+          .takes_the_location = false,
+          .selects = PartSelection::kSlice,
+          .operands = {kMachine, kPosition, kMachine},
+          .answer_told = AnswerTold::kBuiltArray};
+    case BuiltinFn::kAssignArrayRange:
+      return {
+          .name = "assign_array_range",
           .declaration = Method{"AssignSlice"},
-          .takes_a_type_argument = true,
-          .mutates_receiver = true};
+          .mutates_receiver = true,
+          .operands = {kMachine, kPosition, kMachine, kTyped},
+          .writes_a_run =
+              WrittenRun{.first_at = 1, .count = RunCountedBy{.operand = 2}}};
+    case BuiltinFn::kWithArrayRange:
+      return {
+          .name = "with_array_range",
+          .declaration = Method{"WithArrayRange"},
+          .operands = {kMachine, kPosition, kMachine, kTyped}};
     case BuiltinFn::kAssert:
       return {.name = "assert", .declaration = ValueFunction("Assert")};
     case BuiltinFn::kSize:
@@ -307,16 +325,6 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .takes_the_location = false,
           .can_unwind = false,
           .operands = {kMachine, kMachine}};
-    case BuiltinFn::kWindowToBitVec:
-      return {
-          .name = "window_to_bitvec",
-          .declaration = Method{"WindowToBitVec"},
-          .operands = {kMachine, kPosition, kMachine}};
-    case BuiltinFn::kWithWindow:
-      return {
-          .name = "with_window",
-          .declaration = Method{"WithWindow"},
-          .operands = {kMachine, kPosition, kMachine, kTyped}};
     case BuiltinFn::kDelete:
       return {
           .name = "delete",

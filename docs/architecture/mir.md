@@ -1332,38 +1332,42 @@ the owner outward, so no consumer walks a target back to find its owner. The own
 descent is a run of steps on it -- a field step where the part means the same for reading and
 writing, the write form of an element where it does not, a slice step for bits of a packed value,
 one for each part they are reached through -- and what it ends in may be no place: a window is
-written by its array's own operation or a queue's own slice write between the two positions it
-clamps (LRM 7.10.1), each taken on the place the value lies in. Where the owner is a capability
-wrapper, the write is opened on it, the whole of the wrapper's contents is designated within it, and
-each step into a part a write lands on (an element, or a component, a tagged union's member among
-them) is taken within the write in progress rather than on the storage. So the write hears what
-forming each part did -- an element made by being written, an index naming none -- and keeps only
-what it lands on ([storage.md](storage.md) invariant 13). It lands where what those steps designate
-is dereferenced; where the descent ends in bits, they are a slice step of the last designation, so
-storing them tells the write which bits moved; and where it ends in a window, the window's write is
-taken on the last designation. A union's member is no storage of its own, so the change the write
-reports is to the union, whose bits every member reads. The write and a place designated within it
-are two types: the write is held by the writer, ended with the full-expression or the evaluation
-whose local holds it, which is when it reports, and names no place itself, while a designation
-borrows the write and lives at least as long as anything written through it, since a backend may
-judge at its end what the write landed on. Whether a part is storage of its own is the language's
-fact about the type it is part of ([storage.md](storage.md)), and the place states it as its kind
-(invariant 16), so no layer below works it out. A construct that binds the designated part rather
-than writing it -- an output pack component, a nonblocking update -- binds the same statement of
-owner and descent; it is owner-relative, so it names no interior pointer and aliases nothing the
-owner does not already own. A position a deferred write freezes is one the program computed; a count
-is its type's and a constant position has no moment of evaluation, so the deferred body states each
-again, as a C++ lambda captures no variable usable in constant expressions. A reference actual binds
-the part for as long as the callee holds it, and each write through it is a write of the owner at
-the moment it lands (LRM 13.5.2, 4.3), which no write ended with the caller's full-expression can
-be; so a reference is formed over the owner and each step into a part is taken on the reference,
-answering a reference to that part that belongs to the same owner. What such a reference reaches
-through that the program can let go of while the callee runs -- the object a property lies in, an
-element of a queue or an associative array, a dynamic array's elements -- the binding leases, by a
-call answering the reference together with the lease; that answer is a value the call's
-full-expression makes, so it is held to that full-expression's end, or by a local of the frame where
-a closure built before the call captures the reference, and the callee is handed the reference it
-carries, which owns nothing (LRM 13.5.2, 8.29; [lifetime.md](lifetime.md) owns the lease).
+written by its array's own operation, a queue's own slice write between the two positions it clamps
+(LRM 7.10.1), or the write of the elements a `with` range names, which grows a dynamic array or a
+queue to reach them and leaves the rest of the array as it is when the write lands (LRM 11.4.14.4),
+each taken on the place the value lies in. Where the owner is a capability wrapper, the write is
+opened on it, the whole of the wrapper's contents is designated within it, and each step into a part
+a write lands on (an element, or a component, a tagged union's member among them) is taken within
+the write in progress rather than on the storage. So the write hears what forming each part did --
+an element made by being written, an index naming none -- and keeps only what it lands on
+([storage.md](storage.md) invariant 13). It lands where what those steps designate is dereferenced;
+where the descent ends in bits, they are a slice step of the last designation, so storing them tells
+the write which bits moved; and where it ends in a window, the window's write is taken on the last
+designation, and the operation declares which of its operands bound the run it writes, so the write
+keeps what the run may change before it and is told what changed after. A union's member is no
+storage of its own, so the change the write reports is to the union, whose bits every member reads.
+The write and a place designated within it are two types: the write is held by the writer, ended
+with the full-expression or the evaluation whose local holds it, which is when it reports, and names
+no place itself, while a designation borrows the write and lives at least as long as anything
+written through it, since a backend may judge at its end what the write landed on. Whether a part is
+storage of its own is the language's fact about the type it is part of ([storage.md](storage.md)),
+and the place states it as its kind (invariant 16), so no layer below works it out. A construct that
+binds the designated part rather than writing it -- an output pack component, a nonblocking update
+-- binds the same statement of owner and descent; it is owner-relative, so it names no interior
+pointer and aliases nothing the owner does not already own. A position or a count a deferred write
+freezes is one the program computed, a `with` range's count among them; a window's count is its
+type's and a constant position has no moment of evaluation, so the deferred body states each again,
+as a C++ lambda captures no variable usable in constant expressions. A reference actual binds the
+part for as long as the callee holds it, and each write through it is a write of the owner at the
+moment it lands (LRM 13.5.2, 4.3), which no write ended with the caller's full-expression can be; so
+a reference is formed over the owner and each step into a part is taken on the reference, answering
+a reference to that part that belongs to the same owner. What such a reference reaches through that
+the program can let go of while the callee runs -- the object a property lies in, an element of a
+queue or an associative array, a dynamic array's elements -- the binding leases, by a call answering
+the reference together with the lease; that answer is a value the call's full-expression makes, so
+it is held to that full-expression's end, or by a local of the frame where a closure built before
+the call captures the reference, and the callee is handed the reference it carries, which owns
+nothing (LRM 13.5.2, 8.29; [lifetime.md](lifetime.md) owns the lease).
 
 Where the owner is a property of an object (LRM 8.4), the object is what hears the write (LRM
 9.4.2), and it is reached once, as the source reaches it once. A write is a write-in-progress value

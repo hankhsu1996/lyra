@@ -48,15 +48,18 @@ inline constexpr std::array kOrderingMethods{
 };
 
 // A fixed-size array's methods (LRM 7.4): a run of its elements read and
-// written, a window of them as bits and the array with it replaced (LRM
-// 7.4.6, 11.4.14.4), and the array taking another's elements (LRM 7.6), then
-// its orderings and the methods of every kind.
+// written (LRM 7.4.6), the elements an array range names read and written and
+// the array with them replaced (LRM 11.4.14.4) -- the last for one lying in a
+// union's storage, which only a fixed-size array does (LRM 7.3) -- and the
+// array taking another's elements (LRM 7.6), then its orderings and the
+// methods of every kind.
 inline constexpr auto kFixedArrayMethods = Concatenated(
     std::array{
         support::BuiltinFn::kElementSlice,
         support::BuiltinFn::kAssignElementSlice,
-        support::BuiltinFn::kWindowToBitVec,
-        support::BuiltinFn::kWithWindow,
+        support::BuiltinFn::kArrayRange,
+        support::BuiltinFn::kAssignArrayRange,
+        support::BuiltinFn::kWithArrayRange,
         support::BuiltinFn::kUnpackedArrayFromArray,
     },
     kOrderingMethods, kArrayMethodsOfEveryKind);
@@ -73,8 +76,8 @@ inline constexpr auto kDynamicArrayMethods = Concatenated(
         support::BuiltinFn::kDynamicArrayFromArray,
         support::BuiltinFn::kElementSlice,
         support::BuiltinFn::kAssignElementSlice,
-        support::BuiltinFn::kWindowToBitVec,
-        support::BuiltinFn::kWithWindow,
+        support::BuiltinFn::kArrayRange,
+        support::BuiltinFn::kAssignArrayRange,
     },
     kOrderingMethods, kArrayMethodsOfEveryKind);
 
@@ -96,8 +99,8 @@ inline constexpr auto kQueueMethods = Concatenated(
         support::BuiltinFn::kQueueAllocate,
         support::BuiltinFn::kQueueHoldToBound,
         support::BuiltinFn::kQueueFromArray,
-        support::BuiltinFn::kWindowToBitVec,
-        support::BuiltinFn::kWithWindow,
+        support::BuiltinFn::kArrayRange,
+        support::BuiltinFn::kAssignArrayRange,
     },
     kOrderingMethods, kArrayMethodsOfEveryKind);
 

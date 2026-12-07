@@ -220,7 +220,9 @@ struct ConcatExpr {
 // operand takes, written `with [...]`: one element, or a run of them named by
 // its two ends or by a start and a width counted up or down. It is evaluated
 // immediately before its array is streamed, so in a target it may read what
-// the same stream unpacked into an operand before it.
+// the same stream unpacked into an operand before it, except in a nonblocking
+// assignment's target, which evaluates it with the right-hand side
+// (LRM 10.4.2).
 using StreamRange = std::variant<ExprId, RangeBounds>;
 
 // One operand of a stream: what is streamed, and the range of its elements a

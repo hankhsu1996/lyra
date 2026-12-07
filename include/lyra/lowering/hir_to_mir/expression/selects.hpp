@@ -98,11 +98,12 @@ template <ExprLowerer Lowerer>
     Lowerer& lowerer, const WalkFrame& frame, hir::TypeId array_type,
     const hir::StreamRange& range) -> diag::Result<StreamWindow>;
 
-// The stream of the elements `operand`'s `with` names of the array it streams,
-// as a run of bits, an element outside the array streaming as the element
-// default (LRM 11.4.14.4). The array and its range are evaluated once.
+// The elements `operand`'s `with` names of the array it streams, as a dynamic
+// array of them, an element outside the array being the element default (LRM
+// 11.4.14.4); the operand streams as that array does. The array and its range
+// are evaluated once.
 template <ExprLowerer Lowerer>
-[[nodiscard]] auto LowerStreamWindowRun(
+[[nodiscard]] auto LowerArrayRange(
     Lowerer& lowerer, const WalkFrame& frame, const hir::StreamOperand& operand)
     -> diag::Result<mir::Expr>;
 

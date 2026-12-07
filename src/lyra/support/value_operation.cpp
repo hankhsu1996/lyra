@@ -178,6 +178,11 @@ auto TakesCallerLocation(ValueOperation operation) -> bool {
       .value_or(false);
 }
 
+auto WrittenRunOf(ValueOperation operation) -> std::optional<WrittenRun> {
+  return EntryNaming(operation).and_then(
+      [](BuiltinFn fn) { return RuntimeEntryOf(fn).writes_a_run; });
+}
+
 auto ValueOperationName(ValueOperation operation) -> std::string_view {
   return std::visit(
       Overloaded{

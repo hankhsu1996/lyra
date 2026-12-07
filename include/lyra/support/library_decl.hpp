@@ -765,7 +765,6 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
       kWrites(BuiltinFn::kAssocDesignateElement),
       kWrites(BuiltinFn::kDesignateComponent),
       kWrites(BuiltinFn::kDesignateMember),
-      kWrites(BuiltinFn::kAssignDesignatedRun),
   });
   static constexpr auto kObjectWriteAccesses =
       std::to_array<LibraryAccess>({kWrites(BuiltinFn::kWrittenObject)});

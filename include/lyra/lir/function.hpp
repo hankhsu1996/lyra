@@ -294,7 +294,8 @@ struct ForeignTarget {
 // part lies. `kDesignated` answers where the part designated lies, for an
 // operation that writes a run of the part's elements itself and then tells
 // the write what it changed; it is handed where that run starts and how many
-// elements its type fixes, and keeps first what the run may change. `kMoved`
+// elements it writes, none where the run lies between two positions, and keeps
+// first what the run may change. `kMoved`
 // is that telling: the positions the operation answered it changed, from the
 // first to one past the last. `value` is what the part or the container
 // holds, and the domain it is realized in names the runtime entry. A LIR-only

@@ -1,6 +1,5 @@
 #include "lyra/mir/expr.hpp"
 
-#include <cstdint>
 #include <optional>
 #include <variant>
 
@@ -9,7 +8,7 @@
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
-#include "lyra/mir/type_interface.hpp"
+#include "lyra/support/library_decl.hpp"
 
 namespace lyra::mir {
 
@@ -128,47 +127,27 @@ auto CalleeReceiver(const Callee& callee) -> std::optional<ExprId> {
       callee);
 }
 
-auto DesignatedRunWrite(
-    const CompilationUnit& unit, const Block& block, const CallExpr& call)
-    -> TypeOperationTarget {
-  const std::optional<ExprId> receiver = CalleeReceiver(call.callee);
-  const Type* designated =
-      receiver.has_value() ? &unit.types.Get(block.exprs.Get(*receiver).type)
-                           : nullptr;
-  const auto* direct = std::get_if<Direct>(&call.callee);
-  if (designated == nullptr ||
-      designated->DereferenceReaches() !=
-          support::DereferenceReaches::kLanding ||
-      direct == nullptr || direct->type_arguments.size() != 1) {
-    throw InternalError(
-        "mir: a run written within a write is written on a designation, at "
-        "the run's type -- please report this as a bug");
+auto RunWrittenOnDesignation(
+    const CompilationUnit& unit, const Block& block, const Direct& direct)
+    -> const TypeOperationTarget* {
+  const auto* operation = std::get_if<TypeOperationTarget>(&direct.target);
+  if (operation == nullptr || !direct.receiver.has_value()) {
+    return nullptr;
   }
-  // The run write the designated array's type has: a queue's own, between two
-  // positions it clamps, whose value is a queue its type fixes (LRM 7.10.1);
-  // any other array's from a position, at the type of the value written.
-  const TypeId value = designated->ValueType();
-  const std::optional<TypeInterface> interface = TypeInterfaceOf(unit, value);
-  if (interface.has_value() &&
-      Declares(*interface, support::BuiltinFn::kAssignQueueSlice)) {
-    return TypeOperationTarget{
-        .type = value, .answers = support::BuiltinFn::kAssignQueueSlice};
+  const std::optional<support::DereferenceReaches> reaches =
+      unit.types.Get(block.exprs.Get(*direct.receiver).type)
+          .DereferenceReaches();
+  if (!reaches.has_value()) {
+    return nullptr;
   }
-  return TypeOperationTarget{
-      .type = value,
-      .answers = support::BuiltinFn::kAssignElementSlice,
-      .arguments = {direct->type_arguments.front()}};
-}
-
-auto RunWriteElementCount(
-    const CompilationUnit& unit, const TypeOperationTarget& run)
-    -> std::optional<std::uint64_t> {
-  // A run of a fixed count is taken at that run's type; a queue's slice at
-  // none.
-  if (run.arguments.empty()) {
-    return std::nullopt;
+  switch (*reaches) {
+    case support::DereferenceReaches::kLanding:
+      return operation;
+    case support::DereferenceReaches::kStorage:
+    case support::DereferenceReaches::kWrittenObject:
+      return nullptr;
   }
-  return unit.types.Get(run.arguments.front()).Get<UnpackedArrayType>().count;
+  throw InternalError("mir: unknown dereference reach");
 }
 
 }  // namespace lyra::mir

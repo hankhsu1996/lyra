@@ -67,6 +67,18 @@ struct StepToQueueWindow {
   mir::ExprId highest;
 };
 
+// The elements an array range of a stream names (LRM 11.4.14.4): where they
+// start in the array's own numbering, and how many, a machine count the
+// program computes. The part is a dynamic array of them. A position the array
+// holds no element at reads as the element default; a write grows an array
+// whose size changes to reach them and writes only those a fixed-size array
+// holds. A read builds the dynamic array and a write is the array's own range
+// write, so no step lands a write in them and no reference names them.
+struct StepToArrayRange {
+  mir::ExprId start;
+  mir::ExprId count;
+};
+
 // A component of a product by its declaration-order position (LRM 7.2): a
 // member of an unpacked structure, or a component of a tuple the lowering
 // composes. Each is storage of its own, so reading it and writing it are the
@@ -105,8 +117,8 @@ struct StepToTaggedMember {
 struct DescentStep {
   std::variant<
       StepToBits, StepToWindow, StepToElement, StepToAssocElement,
-      StepToCharacter, StepToQueueWindow, StepToComponent, StepToUnionMember,
-      StepToTaggedMember>
+      StepToCharacter, StepToQueueWindow, StepToArrayRange, StepToComponent,
+      StepToUnionMember, StepToTaggedMember>
       to;
   mir::TypeId part_type;
 };
@@ -194,6 +206,10 @@ void ForEachOperand(DescentStep& step, Visit visit) {
           [&](StepToQueueWindow& window) {
             visit(window.lowest);
             visit(window.highest);
+          },
+          [&](StepToArrayRange& range) {
+            visit(range.start);
+            visit(range.count);
           },
           [](StepToComponent&) {}, [](StepToUnionMember&) {},
           [](StepToTaggedMember&) {}},
