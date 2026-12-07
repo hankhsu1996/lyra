@@ -142,78 +142,30 @@ auto LowerHirDynamicCastExpr(
             unit.types, unit.types.Get(destination_type)
                             .Get<mir::ManagedRefType>()
                             .pointee);
-        bind_value(body.Add(
-            mir::MakeCallExpr(
-                mir::Direct{.target = support::BuiltinFn::kDynamicCast},
-                {source, BuildDefinitionRead(unit, body, destination_class)},
-                destination_type)));
-        if (!c.destination_instance.has_value()) return read_value(body);
-        // An object of the class is of this instance's type only where it
-        // belongs to this instance (LRM 6.22): the instance its creation
-        // recorded as the class's own, which the object keeps. A JVM class
-        // is likewise its name together with the loader that defined it. An
-        // interface class holds nothing, and an object may be a value of
-        // several instances' copies of one, so the library is asked whether
-        // this instance's copy is among them (LRM 8.26.5).
-        const mir::ExprId is_of_class =
-            ReduceToCondition(unit, body, read_value(body));
-        mir::Block belongs;
-        mir::Builder belongs_builder = body.Into(belongs);
-        const mir::ExprId expected = BuildImplicitInstanceArgument(
-            lowerer, steps.Frame().WithBlock(&belongs),
-            *c.destination_instance);
-        const hir::ClassId declared_class = owner.Hir()
-                                                .types.Get(declared)
-                                                .As<hir::ClassHandleType>()
-                                                ->class_id;
-        const mir::ExprId same = [&] {
-          if (owner.Hir()
-                  .classes.Declaration(declared_class)
-                  .is_interface_class) {
-            return belongs_builder.Add(
-                mir::MakeCallExpr(
-                    mir::Direct{.target = support::BuiltinFn::kIsOfInterfaceOf},
-                    {read_value(belongs_builder),
-                     BuildDefinitionRead(
-                         unit, belongs_builder, destination_class),
-                     expected},
-                    unit.builtins.machine_bool));
-          }
-          const mir::ExprId object = BuildObjectDeref(
-              unit, belongs_builder,
-              BuildObjectPointer(
-                  unit, belongs_builder, read_value(belongs_builder)));
-          const mir::ExprId kept = belongs_builder.Read(belongs_builder.Add(
-              mir::MakeFieldAccessExpr(
-                  object,
-                  mir::ClassFieldTarget{
-                      .owner = destination_class,
-                      .slot =
-                          owner.DeclaringInstanceFieldOf(destination_class)},
-                  unit.builtins.scope_ptr)));
-          return belongs_builder.Add(
-              mir::MakeBinary(
-                  unit, belongs_builder.Body(), mir::BinaryOp::kEquality, kept,
-                  expected, unit.builtins.machine_bool));
-        }();
-        const mir::ExprId belongs_answer = body.Add(
-            mir::Expr{
-                .data =
-                    mir::BlockExpr{
-                        .scope = body.AddScope(std::move(belongs)),
-                        .value = same},
-                .type = unit.builtins.machine_bool});
-        return body.Add(
-            mir::Expr{
-                .data =
-                    mir::ConditionalExpr{
-                        .condition = is_of_class,
-                        .then_value = belongs_answer,
-                        .else_value = body.Add(
-                            mir::Expr{
-                                .data = mir::MachineBoolLiteral{.value = false},
-                                .type = unit.builtins.machine_bool})},
-                .type = unit.builtins.machine_bool});
+        // A class that is a type of instances is a type for each tuple of the
+        // instances its parts belong to (LRM 6.22, 8.25), as a JVM class is its
+        // name together with the loader that defined it, so an object is of
+        // this type only where it is of the run-time class the run loaded of
+        // the class for these instances: the one its creation recorded, one
+        // that one extends, or an interface class one of those names (LRM
+        // 8.26.5). Any other class is one type, which its definition is.
+        if (c.destination_run_time_class.has_value()) {
+          bind_value(body.Add(
+              mir::MakeCallExpr(
+                  mir::Direct{
+                      .target = support::BuiltinFn::kDynamicCastToRunTimeClass},
+                  {source,
+                   BuildReachedRunTimeClass(
+                       lowerer, steps.Frame(), *c.destination_run_time_class)},
+                  destination_type)));
+        } else {
+          bind_value(body.Add(
+              mir::MakeCallExpr(
+                  mir::Direct{.target = support::BuiltinFn::kDynamicCast},
+                  {source, BuildDefinitionRead(unit, body, destination_class)},
+                  destination_type)));
+        }
+        return read_value(body);
       }
     }
     throw InternalError("LowerHirDynamicCastExpr: unknown run-time check");

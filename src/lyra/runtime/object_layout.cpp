@@ -101,7 +101,7 @@ auto ClassLayoutOf(support::LibraryDecl decl) -> ObjectLayout {
   return *found;
 }
 
-// Hands `visit` each class of the runtime's a class of the source extends,
+// Hands `visit` each library class a class of the source extends,
 // with its declaration: an instance of the design hierarchy extends a scope
 // (LRM 23.3), an object the program makes the root, and one of a class with a
 // generator a class object (LRM 8.3, 18.14.1).
@@ -113,12 +113,12 @@ constexpr void ForEachExtendedClass(const Visit& visit) {
   visit.template operator()<ClassObject>(LibraryDecl::kClassObject);
 }
 
-// Hands `visit` each declaration of a class of the runtime's, with that class:
+// Hands `visit` each declaration of a library class, with that class:
 // those a class of the source extends, and a process, an event's object and a
 // randomization's problem, which the library alone builds (LRM 9.7, 6.17,
 // 18.6).
 template <typename Visit>
-constexpr void ForEachRuntimeClass(const Visit& visit) {
+constexpr void ForEachLibraryClass(const Visit& visit) {
   using support::LibraryDecl;
   ForEachExtendedClass(visit);
   visit.template operator()<RuntimeProcess>(LibraryDecl::kProcess);
@@ -127,38 +127,38 @@ constexpr void ForEachRuntimeClass(const Visit& visit) {
   visit.template operator()<ConstraintProblem>(LibraryDecl::kConstraintProblem);
 }
 
-// Every declaration stating a class of the runtime's is listed with its class
+// Every declaration stating a library class is listed with its class
 // exactly once, and no other is.
-consteval auto EveryRuntimeClassIsListedOnce() -> bool {
+consteval auto EveryLibraryClassIsListedOnce() -> bool {
   bool listed_once = true;
   support::ForEachLibraryDecl([&](support::LibraryDecl decl) {
     std::size_t times = 0;
-    ForEachRuntimeClass([&]<typename T>(support::LibraryDecl listed) {
+    ForEachLibraryClass([&]<typename T>(support::LibraryDecl listed) {
       if (listed == decl) {
         ++times;
       }
     });
     const bool states_one =
-        support::DeclarationOf(decl).runtime_class.has_value();
+        support::DeclarationOf(decl).library_class.has_value();
     listed_once = listed_once && times == (states_one ? 1U : 0U);
   });
   return listed_once;
 }
 static_assert(
-    EveryRuntimeClassIsListedOnce(),
-    "a declaration stating a class of the runtime's is listed with its class "
+    EveryLibraryClassIsListedOnce(),
+    "a declaration stating a library class is listed with its class "
     "other than once, or one stating none is listed");
 
 // Every backend reads an object's class from the object's first word, which a
 // table pointer the host compiler gave a class of the library would take.
-consteval auto NoRuntimeClassIsPolymorphic() -> bool {
+consteval auto NoLibraryClassIsPolymorphic() -> bool {
   bool none = true;
-  ForEachRuntimeClass([&]<typename T>(support::LibraryDecl) {
+  ForEachLibraryClass([&]<typename T>(support::LibraryDecl) {
     none = none && !std::is_polymorphic_v<T>;
   });
   return none;
 }
-static_assert(NoRuntimeClassIsPolymorphic());
+static_assert(NoLibraryClassIsPolymorphic());
 
 template <typename Answer>
 [[noreturn]] auto NotRealized() -> Answer {
@@ -579,14 +579,14 @@ auto HeldContentsOf(support::DeclaredMemberStorage storage)
 
 auto LibraryPartLayoutOf(support::LibraryDecl decl) -> ObjectLayout {
   std::optional<ObjectLayout> found;
-  ForEachRuntimeClass([&]<typename T>(support::LibraryDecl listed) {
+  ForEachLibraryClass([&]<typename T>(support::LibraryDecl listed) {
     if (listed == decl) {
       found = Of<T>();
     }
   });
   if (!found.has_value()) {
     throw InternalError(
-        "object layout: a declaration states no class of the runtime's -- "
+        "object layout: a declaration states no library class -- "
         "please report this as a bug");
   }
   return *found;
@@ -604,8 +604,8 @@ auto ClosurePart() -> support::Layout {
 
 namespace {
 
-// Calls `f` with a pointer, at `at`, to the class of the runtime's `decl`
-// states, which a value of a source class extends.
+// Calls `f` with a pointer, at `at`, to the library class `decl` states, which
+// a value of a source class extends.
 template <typename F>
 void WithExtendedClass(support::LibraryDecl decl, void* at, F f) {
   bool found = false;

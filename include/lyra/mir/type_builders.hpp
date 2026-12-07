@@ -151,6 +151,10 @@ auto ObjectRootPointer(const TypePool& types) -> TypeId;
 // realizes, as the library and the code a unit compiles hand one over.
 auto ScopePointer(const TypePool& types) -> TypeId;
 
+// A pointer to a class of the design applied to the instances its parts belong
+// to, as the run made it (LRM 6.22, 8.25).
+auto RunTimeClassPointer(const TypePool& types) -> TypeId;
+
 // The address of the table a constructor of the design hierarchy is handed,
 // through which it is only read.
 auto ConstructionTablePointer(const TypePool& types) -> TypeId;

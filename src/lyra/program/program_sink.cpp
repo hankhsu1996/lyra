@@ -144,7 +144,18 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_object_of", &lyra_rt_object_of);
   add("lyra_rt_self_handle", &lyra_rt_self_handle);
   add("lyra_rt_dynamic_cast", &lyra_rt_dynamic_cast);
-  add("lyra_rt_is_of_interface_of", &lyra_rt_is_of_interface_of);
+  add("lyra_rt_dynamic_cast_to_run_time_class",
+      &lyra_rt_dynamic_cast_to_run_time_class);
+  add("lyra_rt_load_run_time_class", &lyra_rt_load_run_time_class);
+  add("lyra_rt_run_time_class_instance", &lyra_rt_run_time_class_instance);
+  add("lyra_rt_run_time_class_resolved_class",
+      &lyra_rt_run_time_class_resolved_class);
+  add("lyra_rt_run_time_class_primary_super",
+      &lyra_rt_run_time_class_primary_super);
+  add("lyra_rt_run_time_class_statics", &lyra_rt_run_time_class_statics);
+  add("lyra_rt_link_run_time_class", &lyra_rt_link_run_time_class);
+  add("lyra_rt_initialize_run_time_classes",
+      &lyra_rt_initialize_run_time_classes);
   add("lyra_rt_interface_table", &lyra_rt_interface_table);
   add("lyra_rt_begin_library_part", &lyra_rt_begin_library_part);
   add("lyra_rt_end_library_part", &lyra_rt_end_library_part);

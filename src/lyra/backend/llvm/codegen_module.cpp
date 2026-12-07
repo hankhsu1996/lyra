@@ -1071,7 +1071,7 @@ auto CodeGenModule::PlacedMembersOf(lir::TypeId type)
   }
   const lir::Type& named = unit_->types.Get(type);
   const std::optional<lir::TypeDeclaration> declaration = named.Declaration();
-  const std::optional<support::LibraryDecl> library = named.RuntimeClassOf();
+  const std::optional<support::LibraryDecl> library = named.LibraryClassOf();
   if (!library.has_value() && !declaration.has_value()) {
     throw InternalError(
         "llvm codegen: members are placed for a type that declares no storage "
@@ -1279,7 +1279,7 @@ auto CodeGenModule::ValueFunction(const std::string& symbol)
 void CodeGenModule::BeginParts(
     llvm::IRBuilderBase& builder, lir::TypeId cls, llvm::Value* value) {
   if (const std::optional<support::LibraryDecl> library =
-          unit_->types.Get(cls).RuntimeClassOf()) {
+          unit_->types.Get(cls).LibraryClassOf()) {
     llvm::Type* const result = types_.Void();
     llvm::Type* const kind = builder.getInt8Ty();
     llvm::Type* const object = types_.Ptr();
@@ -1301,7 +1301,7 @@ void CodeGenModule::BeginParts(
 void CodeGenModule::EndParts(
     llvm::IRBuilderBase& builder, lir::TypeId cls, llvm::Value* value) {
   if (const std::optional<support::LibraryDecl> library =
-          unit_->types.Get(cls).RuntimeClassOf()) {
+          unit_->types.Get(cls).LibraryClassOf()) {
     llvm::Type* const result = types_.Void();
     llvm::Type* const kind = builder.getInt8Ty();
     llvm::Type* const object = types_.Ptr();

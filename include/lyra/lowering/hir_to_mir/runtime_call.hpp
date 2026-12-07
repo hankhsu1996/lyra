@@ -10,7 +10,6 @@
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
-#include "lyra/mir/enclosing_hops.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/local.hpp"
@@ -44,6 +43,22 @@ namespace lyra::lowering::hir_to_mir {
 void AppendRuntimeEffectStmt(
     const UnitLowerer& unit_lowerer, mir::Builder block,
     support::BuiltinFn entry, std::vector<mir::ExprId> operands);
+
+// Wraps `body`, which gives static variables their declared values, in the
+// extent such an assignment runs in: before any procedure starts (LRM 10.5),
+// so a randomization call inside it draws from an initialization RNG rather
+// than from any process's (LRM 18.14.1). For a declaration an instance holds
+// -- a class's static property included -- that is the RNG of the instance
+// `init_frame` stands in: the scope itself unless it is a generate scope,
+// which keeps no seeds of its own, reached over the distance the frame knows.
+void WrapInScopeStaticInitExtent(
+    const UnitLowerer& unit_lowerer, const WalkFrame& init_frame,
+    mir::Block& body);
+
+// The same for a declaration a namespace holds (LRM 26.2). A namespace is not
+// instantiated, so its RNG is the one the run holds under the unit's name.
+void WrapInNamespaceStaticInitExtent(
+    const UnitLowerer& unit_lowerer, mir::Block& body);
 
 // What a statement that schedules past its function's return -- a nonblocking
 // assignment or event trigger in every form, a fork-join_none -- asks first,
@@ -153,14 +168,14 @@ struct DelayRead {
 [[nodiscard]] auto BuildDiagnosticCallExpr(
     const mir::CompilationUnit& unit, mir::Builder block) -> mir::Expr;
 
-// The hierarchical name of the instance `out` scopes out from where `frame`
-// stands, followed by `below`, the part of a name below that instance which
-// its text fixes (LRM 23.6). One compiled body serves every instance, so the
-// instance's own name is the instance's to answer, at run time. Built in the
-// block `frame` builds into.
+// The hierarchical name of the instance `frame` stands in, followed by
+// `below`, the part of a name below that instance which its text fixes (LRM
+// 23.6). One compiled body serves every instance, so the instance's own name
+// is the instance's to answer, at run time. Built in the block `frame` builds
+// into.
 [[nodiscard]] auto BuildNameBelowInstanceExpr(
-    const mir::CompilationUnit& unit, const WalkFrame& frame,
-    mir::EnclosingHops out, std::string below) -> mir::ExprId;
+    const mir::CompilationUnit& unit, const WalkFrame& frame, std::string below)
+    -> mir::ExprId;
 
 // The string LRM 21.2.1.5 `%m` names, and LRM 20.10 has a severity task's
 // report name: the hierarchical name of the scope `frame` lowers in -- the

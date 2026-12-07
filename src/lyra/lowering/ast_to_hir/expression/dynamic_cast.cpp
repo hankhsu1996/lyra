@@ -145,15 +145,23 @@ auto LowerDynamicCastExpr(
   auto type_id = lowerer.Owner().InternExpressionType(call, span);
   if (!type_id) return std::unexpected(std::move(type_id.error()));
 
-  // A class a structural scope declares is a type of each of its instances
-  // (LRM 6.22), so the cast is toward the one where it stands.
-  std::optional<hir::DeclaringInstanceReach> destination_instance;
+  // A class of instances is a type for each tuple of instances its parts
+  // belong to (LRM 6.22, 8.25), so the cast is toward the one named where it
+  // stands.
+  std::optional<hir::RunTimeClassReach> destination_run_time_class;
   const slang::ast::Type& destination_type =
       destination_actual.type->getCanonicalType();
   if (const auto* cls = destination_type.as_if<slang::ast::ClassType>()) {
-    auto reached = lowerer.Owner().DeclaringInstanceFrom(*cls, frame, span);
+    auto reached = lowerer.Owner().RunTimeClassOf(*cls, frame, span);
     if (!reached) return std::unexpected(std::move(reached.error()));
-    destination_instance = *std::move(reached);
+    destination_run_time_class = *std::move(reached);
+    // The type the cast asks about is one of the class's run-time classes,
+    // whose definition the class's declaration states.
+    if (destination_run_time_class.has_value()) {
+      auto id = lowerer.Owner().ResolveClass(*cls, span);
+      if (!id) return std::unexpected(std::move(id.error()));
+      lowerer.Owner().ReadDeclarationLater(*id);
+    }
   }
 
   return hir::Expr{
@@ -166,7 +174,8 @@ auto LowerDynamicCastExpr(
                   destination_type,
                   call.arguments()[1]->type->getCanonicalType()),
               .on_invalid = on_invalid,
-              .destination_instance = std::move(destination_instance)},
+              .destination_run_time_class =
+                  std::move(destination_run_time_class)},
       .span = span,
   };
 }

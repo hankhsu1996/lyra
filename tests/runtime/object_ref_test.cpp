@@ -41,8 +41,9 @@ constexpr auto DefinitionOf(
       .end = &EndObjectOf<T>,
       .interfaces = interfaces,
       .methods = methods,
-      .declaring_instance = nullptr,
-      .interface_reaches = {}};
+      .run_time_class = nullptr,
+      .link = nullptr,
+      .initialize = nullptr};
 }
 
 // Every object the runtime holds is one of a class extending the part every
@@ -195,7 +196,6 @@ TEST_F(ObjectRefTest, SelfReferentialAcyclicChainReclaims) {
 // it and implements `Ranked`, which extends `Named`, so `Named` is reached
 // along two paths and is one interface of `Heir` (LRM 8.26.6.3).
 struct Base : GcObject {
-  int tag = 1;
   [[nodiscard]] auto Myself() -> ObjectRef {
     return SelfHandle(this);
   }
@@ -211,8 +211,9 @@ constexpr ObjectDefinition kNamed{
     .end = nullptr,
     .interfaces = {},
     .methods = nullptr,
-    .declaring_instance = nullptr,
-    .interface_reaches = {}};
+    .run_time_class = nullptr,
+    .link = nullptr,
+    .initialize = nullptr};
 constexpr ObjectDefinition kRanked{
     .base = nullptr,
     .scope = nullptr,
@@ -220,8 +221,9 @@ constexpr ObjectDefinition kRanked{
     .end = nullptr,
     .interfaces = {},
     .methods = nullptr,
-    .declaring_instance = nullptr,
-    .interface_reaches = {}};
+    .run_time_class = nullptr,
+    .link = nullptr,
+    .initialize = nullptr};
 
 // The table type the class introducing a behavior declares, and the one a
 // class extending it declares over it, as generated code lays tables out: the
@@ -239,20 +241,30 @@ struct RankedTable {
   int (*rank)(GcObject*);
 };
 
-auto BaseLevel(GcObject*, int bias) -> int {
-  return 10 + bias;
+// Each body reads the object it was dispatched on, which is the object the
+// call was made on: how many classes deep its class is in its lineage.
+auto LineageDepthOf(const GcObject* self) -> int {
+  int depth = 0;
+  for (const ObjectDefinition* cls = self->definition; cls != nullptr;
+       cls = cls->base) {
+    ++depth;
+  }
+  return depth;
 }
-auto HeirLevel(GcObject*, int bias) -> int {
-  return 20 + bias;
+auto BaseLevel(GcObject* self, int bias) -> int {
+  return (10 * LineageDepthOf(self)) + bias;
 }
-auto HeirDepth(GcObject*) -> int {
-  return 2;
+auto HeirLevel(GcObject* self, int bias) -> int {
+  return (20 * LineageDepthOf(self)) + bias;
 }
-auto BaseName(GcObject*) -> int {
-  return 100;
+auto HeirDepth(GcObject* self) -> int {
+  return 2 * LineageDepthOf(self);
 }
-auto HeirRank(GcObject*) -> int {
-  return 300;
+auto BaseName(GcObject* self) -> int {
+  return 100 * LineageDepthOf(self);
+}
+auto HeirRank(GcObject* self) -> int {
+  return 300 * LineageDepthOf(self);
 }
 
 constexpr BaseTable kBaseMethods{.level = &BaseLevel};
@@ -307,7 +319,7 @@ TEST_F(ObjectRefTest, ADispatchRunsTheBodyOfTheObjectsClass) {
   EXPECT_EQ(
       (Dispatch<BaseTable, &BaseTable::level>(
           *heir.Object<GcObject>(kWrittenAt), 1)),
-      21);
+      41);
   EXPECT_EQ(
       (Dispatch<BaseTable, &BaseTable::level>(
           *base.Object<GcObject>(kWrittenAt), 1)),
@@ -315,7 +327,7 @@ TEST_F(ObjectRefTest, ADispatchRunsTheBodyOfTheObjectsClass) {
   EXPECT_EQ(
       (Dispatch<HeirTable, &HeirTable::depth>(
           *heir.Object<GcObject>(kWrittenAt))),
-      2);
+      4);
 }
 
 // A call through an interface class's handle reads the table the object's
@@ -326,11 +338,11 @@ TEST_F(ObjectRefTest, AnInterfaceCallRunsTheTableTheObjectsClassGives) {
   EXPECT_EQ(
       (InterfaceDispatch<NamedTable, &NamedTable::name, &kNamed>(
           *heir.Object<GcObject>(kWrittenAt))),
-      100);
+      200);
   EXPECT_EQ(
       (InterfaceDispatch<RankedTable, &RankedTable::rank, &kRanked>(
           *heir.Object<GcObject>(kWrittenAt))),
-      300);
+      600);
 }
 
 // `this` names the object its body runs on, the same object every handle to

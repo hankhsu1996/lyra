@@ -90,7 +90,7 @@ auto SymbolPart::LibraryCallback(support::LibraryCallback function)
   return SymbolPart{std::format("$l{}:{}", name.size(), name)};
 }
 
-auto SymbolPart::DeclaringInstance() -> SymbolPart {
+auto SymbolPart::RunTimeClass() -> SymbolPart {
   return SymbolPart{"$x;"};
 }
 

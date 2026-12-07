@@ -5,7 +5,6 @@
 #include <format>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -14,8 +13,6 @@
 #include "lyra/hir/class_declaration.hpp"
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/published_covergroup.hpp"
-#include "lyra/hir/type.hpp"
-#include "lyra/hir/type_definition.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -77,10 +74,6 @@ auto CoverageLibrary::ConstructorParamTypes(hir::ClassId cls) const
     types.push_back(param.type);
   }
   return types;
-}
-
-auto CoverageLibrary::KeepsDeclaringInstance(hir::ClassId cls) const -> bool {
-  return unit_->classes.Declaration(cls).instance_scope.has_value();
 }
 
 auto CovergroupLayoutOf(const hir::PublishedCovergroup& published)

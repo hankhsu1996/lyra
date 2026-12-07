@@ -126,7 +126,7 @@ auto BuildObservableCellExpr(
           },
           [&](const hir::StaticPropertyRef& property) -> mir::ExprId {
             return block.Add(
-                LowerStaticPropertyRefExpr(lowerer.Owner(), frame, property));
+                LowerStaticPropertyRefExpr(lowerer, frame, property));
           },
       },
       cell);

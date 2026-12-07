@@ -42,6 +42,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/frontend/library_texts.hpp"
+#include "lyra/lowering/ast_to_hir/connected_interface.hpp"
 #include "lyra/lowering/ast_to_hir/generate_construct.hpp"
 #include "lyra/lowering/ast_to_hir/library_cell.hpp"
 #include "lyra/lowering/ast_to_hir/outside_reach.hpp"
@@ -387,7 +388,11 @@ auto PathNames::BlockStepOf(const slang::ast::GenerateBlockSymbol& block) const
 
 auto ArgumentsDigest(const ClassKey& key) -> std::optional<std::uint64_t> {
   if (key.inputs.empty()) return std::nullopt;
-  return NameDigest(InputBytes(key.inputs));
+  std::string bytes = InputBytes(key.inputs);
+  for (const std::string& instance : key.instance_pattern) {
+    bytes += std::format("@{}", instance);
+  }
+  return NameDigest(bytes);
 }
 
 auto UnitName(const ClassKey& key) -> std::string {
@@ -401,13 +406,17 @@ namespace {
 auto ClassKeyUnder(
     std::string definition, const slang::ast::ClassType& cls,
     const InstanceNames& names) -> ClassKey {
-  ClassKey key{.definition = std::move(definition), .inputs = {}};
+  ClassKey key{
+      .definition = std::move(definition),
+      .inputs = {},
+      .instance_pattern = {}};
   if (cls.genericClass == nullptr) {
     return key;
   }
   for (const auto* sym : cls.genericParameters) {
     key.inputs.push_back(ParameterInput(*sym, names));
   }
+  key.instance_pattern = InstancePatternOf(cls);
   return key;
 }
 
@@ -459,6 +468,9 @@ auto ClassKeyOf(const slang::ast::ClassType& cls, const InstanceNames& names)
             },
             [](const support::UnnamedTypeStep&) -> std::string {
               ThrowClassDeclaredIn("a structure or a union");
+            },
+            [](const support::StaticsStep&) -> std::string {
+              ThrowClassDeclaredIn("what the compiler made");
             }},
         enclosing);
     definition += '_';
@@ -529,48 +541,68 @@ auto DeclaringCompilationUnit(const slang::ast::Symbol& decl)
 
 namespace {
 
-auto Encloses(const slang::ast::Scope& outer, const slang::ast::Scope& inner)
-    -> bool {
-  for (const slang::ast::Scope* level = &inner; level != nullptr;
-       level = level->asSymbol().getParentScope()) {
-    if (level == &outer) return true;
-  }
-  return false;
-}
+auto InstanceOccurrencesOf(const slang::ast::Symbol& type)
+    -> std::vector<const slang::ast::Scope*>;
 
-// Of two scopes replicating parts of one type, the one replicating the whole:
-// an instance's scope over a namespace's, and the inner of two instances'
-// scopes. Two instance scopes neither of which encloses the other cannot both
-// reach one type, since a type an instance declares is named only inside it
-// (LRM 6.22).
-auto Innermost(const slang::ast::Scope* held, const slang::ast::Scope* other)
-    -> const slang::ast::Scope* {
-  if (other == nullptr || !IsInstanceScope(*other)) return held;
-  if (!IsInstanceScope(*held) || Encloses(*held, *other)) return other;
-  if (Encloses(*other, *held)) return held;
-  throw InternalError(
-      "ReplicatingScope: two instance scopes neither enclosing the other "
-      "replicate parts of one type");
-}
-
-auto ReplicatingScopeOfType(const slang::ast::Type& type)
-    -> const slang::ast::Scope* {
+// The instances each part of a type argument belongs to, in the order its
+// parts are reached: a type its declaration identifies is of the instances
+// that declaration is, and a type built of others -- an array's elements, an
+// associative array's elements and then its index (LRM 7.8) -- is of theirs.
+auto InstanceOccurrencesOfType(const slang::ast::Type& type)
+    -> std::vector<const slang::ast::Scope*> {
   using slang::ast::SymbolKind;
   const slang::ast::Type& canonical = type.getCanonicalType();
-  if (IsIdentifiedByDeclaration(canonical)) return &ReplicatingScope(canonical);
+  if (IsIdentifiedByDeclaration(canonical)) {
+    return InstanceOccurrencesOf(canonical);
+  }
   if (canonical.kind == SymbolKind::AssociativeArrayType) {
     const auto& assoc = canonical.as<slang::ast::AssociativeArrayType>();
-    const slang::ast::Scope* element =
-        ReplicatingScopeOfType(assoc.elementType);
-    if (assoc.indexType == nullptr) return element;
-    const slang::ast::Scope* index = ReplicatingScopeOfType(*assoc.indexType);
-    if (element == nullptr) return index;
-    return Innermost(element, index);
+    std::vector<const slang::ast::Scope*> reached =
+        InstanceOccurrencesOfType(assoc.elementType);
+    if (assoc.indexType != nullptr) {
+      const std::vector<const slang::ast::Scope*> by_index =
+          InstanceOccurrencesOfType(*assoc.indexType);
+      reached.insert(reached.end(), by_index.begin(), by_index.end());
+    }
+    return reached;
   }
   if (const slang::ast::Type* element = canonical.getArrayElementType()) {
-    return ReplicatingScopeOfType(*element);
+    return InstanceOccurrencesOfType(*element);
   }
-  return nullptr;
+  return {};
+}
+
+// Every instance `type` is a type of, as often as something reaches it: the
+// one replicating its declaration, then each specialization's type arguments,
+// the outermost specialization first.
+auto InstanceOccurrencesOf(const slang::ast::Symbol& type)
+    -> std::vector<const slang::ast::Scope*> {
+  std::vector<const slang::ast::Scope*> reached;
+  const slang::ast::Scope& replicating = ReplicatingScope(type);
+  if (IsInstanceScope(replicating)) reached.push_back(&replicating);
+  std::vector<const slang::ast::ClassType*> specializations;
+  for (const slang::ast::Symbol* level = &type;
+       level != nullptr && level != &replicating.asSymbol();
+       level = level->getParentScope() == nullptr
+                   ? nullptr
+                   : &level->getParentScope()->asSymbol()) {
+    const auto* cls = level->as_if<slang::ast::ClassType>();
+    if (cls != nullptr && cls->genericClass != nullptr) {
+      specializations.push_back(cls);
+    }
+  }
+  for (const slang::ast::ClassType* spec :
+       std::ranges::reverse_view(specializations)) {
+    for (const auto* param : spec->genericParameters) {
+      if (const auto* type_param =
+              param->as_if<slang::ast::TypeParameterSymbol>()) {
+        const std::vector<const slang::ast::Scope*> by_argument =
+            InstanceOccurrencesOfType(type_param->targetType.getType());
+        reached.insert(reached.end(), by_argument.begin(), by_argument.end());
+      }
+    }
+  }
+  return reached;
 }
 
 // The innermost specialization of a generic class `decl` is or lies in, short
@@ -592,13 +624,7 @@ auto InnermostSpecialization(const slang::ast::Symbol& decl)
 
 auto ReplicatingScope(const slang::ast::Symbol& decl)
     -> const slang::ast::Scope& {
-  const slang::ast::Scope* replicating = nullptr;
-  std::vector<const slang::ast::ClassType*> specializations;
-  for (const slang::ast::Symbol* level = &decl; replicating == nullptr;) {
-    if (const auto* cls = level->as_if<slang::ast::ClassType>();
-        cls != nullptr && cls->genericClass != nullptr) {
-      specializations.push_back(cls);
-    }
+  for (const slang::ast::Symbol* level = &decl;;) {
     const slang::ast::Scope* parent = level->getParentScope();
     if (parent == nullptr) {
       throw InternalError(
@@ -610,22 +636,102 @@ auto ReplicatingScope(const slang::ast::Symbol& decl)
         kind == slang::ast::SymbolKind::GenerateBlock ||
         kind == slang::ast::SymbolKind::Package ||
         kind == slang::ast::SymbolKind::CompilationUnit) {
-      replicating = parent;
+      return *parent;
     }
     level = &parent->asSymbol();
   }
-  const slang::ast::Scope* innermost = replicating;
-  for (const slang::ast::ClassType* spec : specializations) {
-    for (const auto* param : spec->genericParameters) {
-      if (const auto* type_param =
-              param->as_if<slang::ast::TypeParameterSymbol>()) {
-        innermost = Innermost(
-            innermost,
-            ReplicatingScopeOfType(type_param->targetType.getType()));
-      }
+}
+
+auto DeclaredInAnInstance(const slang::ast::Symbol& decl) -> bool {
+  return IsInstanceScope(ReplicatingScope(decl));
+}
+
+auto InstancesOf(const slang::ast::Symbol& type)
+    -> std::vector<const slang::ast::Scope*> {
+  std::vector<const slang::ast::Scope*> instances;
+  for (const slang::ast::Scope* reached : InstanceOccurrencesOf(type)) {
+    if (!std::ranges::contains(instances, reached)) {
+      instances.push_back(reached);
     }
   }
-  return *innermost;
+  return instances;
+}
+
+namespace {
+
+// Where `scope` stands within the instance holding it: the generate blocks
+// from that instance's body down to it, none where it is the body.
+auto PathWithinInstance(const slang::ast::Scope& scope) -> std::string {
+  if (scope.asSymbol().kind == slang::ast::SymbolKind::InstanceBody) return {};
+  const std::string holder = InstanceHolding(scope).getHierarchicalPath();
+  return scope.asSymbol().getHierarchicalPath().substr(holder.size());
+}
+
+// How code of the instance whose body is `body` reaches `scope`, a scope of
+// the design hierarchy, as an identity, where it reaches it lexically: a scope
+// of that instance by its path within it; one standing in an instance an
+// interface port of it is bound to by the first such port in the order the
+// ports are declared, since two ports bound to one instance name one type of
+// it (LRM 6.22), and where among the instances bound there that one stands;
+// and one of an instance enclosing it by how many instances out. None where
+// it reaches `scope` in no such way.
+auto LexicalReach(
+    const slang::ast::InstanceBodySymbol& body, const slang::ast::Scope& scope)
+    -> std::optional<std::string> {
+  const slang::ast::InstanceBodySymbol& holder = InstanceBodyHolding(scope);
+  const std::string path = PathWithinInstance(scope);
+  if (&holder == &body) return std::format("here{}", path);
+  for (const slang::ast::Symbol* member : body.getPortList()) {
+    const auto* port = member->as_if<slang::ast::InterfacePortSymbol>();
+    if (port == nullptr) continue;
+    const ConnectedInterface connected =
+        ConnectedInterfaceOf(port->getConnection());
+    const auto found = std::ranges::find_if(
+        connected.instances, [&](const slang::ast::InstanceSymbol* instance) {
+          return &instance->body == &holder;
+        });
+    if (found != connected.instances.end()) {
+      return std::format(
+          "port {}[{}]{}", port->name,
+          std::distance(connected.instances.begin(), found), path);
+    }
+  }
+  std::uint32_t levels = 0;
+  for (const slang::ast::Scope* enclosing =
+           InstantiationOf(body).getParentScope();
+       enclosing != nullptr;
+       enclosing =
+           InstantiationOf(InstanceBodyHolding(*enclosing)).getParentScope()) {
+    if (!IsInstanceScope(*enclosing)) break;
+    ++levels;
+    if (&InstanceBodyHolding(*enclosing) == &holder) {
+      return std::format("up {}{}", levels, path);
+    }
+  }
+  return std::nullopt;
+}
+
+}  // namespace
+
+auto InstancePatternOf(const slang::ast::Symbol& type)
+    -> std::vector<std::string> {
+  const std::vector<const slang::ast::Scope*> instances = InstancesOf(type);
+  const slang::ast::Scope& declaring = ReplicatingScope(type);
+  std::vector<std::string> pattern;
+  for (const slang::ast::Scope* reached : InstanceOccurrencesOf(type)) {
+    if (IsInstanceScope(declaring)) {
+      if (std::optional<std::string> reach =
+              LexicalReach(InstanceBodyHolding(declaring), *reached)) {
+        pattern.push_back(*std::move(reach));
+        continue;
+      }
+    }
+    pattern.push_back(
+        std::format(
+            "at {}",
+            std::ranges::find(instances, reached) - instances.begin()));
+  }
+  return pattern;
 }
 
 auto UnitHomeOf(const slang::ast::Symbol& decl) -> const slang::ast::Symbol& {
@@ -641,8 +747,14 @@ auto IsDesignElement(const slang::ast::Symbol& unit) -> bool {
   return unit.kind == slang::ast::SymbolKind::InstanceBody;
 }
 
-auto BelongsToAnInstance(const slang::ast::Symbol& type) -> bool {
-  return IsInstanceScope(ReplicatingScope(type));
+auto OfInstances(const slang::ast::Symbol& type) -> bool {
+  const auto* unit =
+      DeclaringCompilationUnit(type).as_if<slang::ast::CompilationUnitSymbol>();
+  if (unit != nullptr &&
+      frontend::LibraryTextOf(*unit) == &frontend::kCoverageLibrary) {
+    return false;
+  }
+  return !InstanceOccurrencesOf(type).empty();
 }
 
 auto CompilationUnitName(

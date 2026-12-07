@@ -65,10 +65,10 @@ struct BodyBindingRef {
 };
 
 // The per-body capture policy: how this body views each origin it captures. The
-// receiver, the declaring instance, the construction table and where the body
-// was called are copied into the closure (snapshot), but a receiver that lives
-// while referenced is reached through a share of it, which is owning, as a
-// synthesized activation handle is; an origin in the
+// receiver, the declaring instance, the run-time class, the construction table
+// and where the body was called are copied into the closure (snapshot), but a
+// receiver that lives while referenced is reached through a share of it, which
+// is owning, as a synthesized activation handle is; an origin in the
 // construction-scope set -- a `fork` branch's own block-item declarations -- is
 // snapshotted; any other enclosing origin aliases the live cell. A non-fork
 // closure leaves the set empty, so every forwarded source binding aliases.
@@ -87,6 +87,7 @@ struct CapturePolicy {
             [](const DeclaringInstanceOrigin&) {
               return CaptureView::kSnapshot;
             },
+            [](const RunTimeClassOrigin&) { return CaptureView::kSnapshot; },
             [](const ConstructionTableOrigin&) {
               return CaptureView::kSnapshot;
             },

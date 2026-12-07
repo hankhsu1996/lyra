@@ -48,6 +48,7 @@
 #include "lyra/lowering/ast_to_hir/integral_constant.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/sensitivity.hpp"
+#include "lyra/lowering/ast_to_hir/std_classes.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
@@ -1657,10 +1658,9 @@ auto UnitLowerer::StartThroughPort(
   return std::nullopt;
 }
 
-auto UnitLowerer::RouteToReplicatingScope(
-    const WalkFrame& frame, const slang::ast::Symbol& type)
+auto UnitLowerer::RouteToInstance(
+    const WalkFrame& frame, const slang::ast::Scope& scope)
     -> diag::Result<std::optional<ScopeRoute>> {
-  const slang::ast::Scope& scope = ReplicatingScope(type);
   // The standard names a type of another design element only through an
   // interface port bound to the instance declaring it (LRM 6.18, 25.10), so
   // where a port of the reader is bound to that instance the route starts
@@ -1676,39 +1676,103 @@ auto UnitLowerer::RouteToReplicatingScope(
   return RouteToScope(frame, scope, *std::move(origin));
 }
 
-auto UnitLowerer::DeclaringInstanceFrom(
-    const slang::ast::ClassType& cls, const WalkFrame& frame,
-    diag::SourceSpan span)
-    -> diag::Result<std::optional<hir::DeclaringInstanceReach>> {
-  auto takes = TakesDeclaringInstance(cls, span);
-  if (!takes) return std::unexpected(std::move(takes.error()));
-  if (!*takes) return std::nullopt;
-  return ReachDeclaringInstance(cls, frame, span);
+auto UnitLowerer::ReachInstance(
+    const slang::ast::Scope& scope, const WalkFrame& frame,
+    diag::SourceSpan span) -> diag::Result<hir::InstanceReach> {
+  if (!LaidOutByAnotherUnit(scope)) {
+    auto hops = HopsToInstance(scope, frame, span);
+    if (!hops) return std::unexpected(std::move(hops.error()));
+    return hir::InstanceReach{*hops};
+  }
+  auto walked = RouteToInstance(frame, scope);
+  if (!walked) return std::unexpected(std::move(walked.error()));
+  std::optional<ScopeRoute> route = *std::move(walked);
+  const auto* on = route.has_value()
+                       ? std::get_if<InPublishedScope>(&route->place)
+                       : nullptr;
+  if (on == nullptr) {
+    return diag::Fail(
+        span, diag::DiagCode::kUnsupportedClassFeature,
+        "reaching, from here, the instance that holds a type another "
+        "instance declares is not yet supported");
+  }
+  const hir::TypeId object_type = ScopeClassTypeOf(on->scope_class);
+  return hir::InstanceReach{
+      MakeRoutedObjectRef(frame.Current(), *std::move(route), object_type)};
 }
 
 auto UnitLowerer::ReachDeclaringInstance(
-    const slang::ast::Symbol& type, const WalkFrame& frame,
-    diag::SourceSpan span) -> diag::Result<hir::DeclaringInstanceReach> {
-  if (HeldByAnotherDesignElement(type)) {
-    auto walked = RouteToReplicatingScope(frame, type);
-    if (!walked) return std::unexpected(std::move(walked.error()));
-    std::optional<ScopeRoute> route = *std::move(walked);
-    const auto* on = route.has_value()
-                         ? std::get_if<InPublishedScope>(&route->place)
-                         : nullptr;
-    if (on == nullptr) {
-      return diag::Fail(
-          span, diag::DiagCode::kUnsupportedClassFeature,
-          "reaching, from here, the instance that holds a type another "
-          "instance declares is not yet supported");
-    }
-    const hir::TypeId object_type = ScopeClassTypeOf(on->scope_class);
-    return hir::DeclaringInstanceReach{
-        MakeRoutedObjectRef(frame.Current(), *std::move(route), object_type)};
+    const slang::ast::CovergroupType& covergroup, const WalkFrame& frame,
+    diag::SourceSpan span) -> diag::Result<hir::InstanceReach> {
+  return ReachInstance(ReplicatingScope(covergroup), frame, span);
+}
+
+auto UnitLowerer::RunTimeClassOf(
+    const slang::ast::ClassType& cls, const WalkFrame& frame,
+    diag::SourceSpan span)
+    -> diag::Result<std::optional<hir::RunTimeClassReach>> {
+  // A class of no instance has no run-time class, and a class the runtime
+  // library defines is of none.
+  if (ImportedLibraryClassOf(cls).has_value() || !OfInstances(cls)) {
+    return std::nullopt;
   }
-  auto hops = DeclaringScopeHopsFrom(type, frame, span);
-  if (!hops) return std::unexpected(std::move(hops.error()));
-  return hir::DeclaringInstanceReach{*hops};
+  // A class a class declares is a type of the same instances, its static
+  // properties given their values whether or not anything names it (LRM 10.5),
+  // so it is made wherever the class declaring it is.
+  for (const slang::ast::ClassType& nested :
+       cls.membersOfType<slang::ast::ClassType>()) {
+    auto made = RunTimeClassOf(nested, frame, span);
+    if (!made) return std::unexpected(std::move(made.error()));
+  }
+  auto id = ResolveClass(cls, span);
+  if (!id) return std::unexpected(std::move(id.error()));
+  const std::vector<const slang::ast::Scope*> instances = InstancesOf(cls);
+
+  // A body standing in a scope of the design hierarchy names the run-time
+  // class as one that scope loads, from where it reaches each instance.
+  if (frame.run_time_class_references == nullptr) {
+    hir::ScopeRunTimeClassSlot slot{.cls = *id, .instances = {}};
+    for (const slang::ast::Scope* instance : instances) {
+      auto reached = ReachInstance(*instance, frame, span);
+      if (!reached) return std::unexpected(std::move(reached.error()));
+      slot.instances.push_back(*std::move(reached));
+    }
+    return hir::RunTimeClassReach{hir::ScopeRunTimeClass{
+        .slot = MapOrGetRoute(
+            RoutesOf(frame.Current()).run_time_classes, std::move(slot))}};
+  }
+
+  // A body of a class a namespace holds stands in no such scope; every
+  // instance a type it names belongs to is one its own class is applied to,
+  // since the namespace names no instance of its own (LRM 26.3), and its own
+  // run-time class resolves the run-time class from those.
+  const auto* own = frame.procedural_scope_owner == nullptr
+                        ? nullptr
+                        : frame.procedural_scope_owner->asSymbol()
+                              .as_if<slang::ast::ClassType>();
+  if (own == nullptr) {
+    throw InternalError(
+        "UnitLowerer::RunTimeClassOf: a body outside every scope of the design "
+        "hierarchy names a class of instances, and is no body of a class -- "
+        "please report this as a bug");
+  }
+  const std::vector<const slang::ast::Scope*> applied_to = InstancesOf(*own);
+  hir::RunTimeClassReference referenced{.cls = *id, .positions = {}};
+  for (const slang::ast::Scope* instance : instances) {
+    const auto found = std::ranges::find(applied_to, instance);
+    if (found == applied_to.end()) {
+      throw InternalError(
+          "UnitLowerer::RunTimeClassOf: a class a namespace holds names a type "
+          "of an instance its own class is not applied to -- please report "
+          "this as a bug");
+    }
+    referenced.positions.push_back(
+        hir::InstancePosition{
+            static_cast<std::uint32_t>(found - applied_to.begin())});
+  }
+  return hir::RunTimeClassReach{hir::ClassRunTimeClass{
+      .reference = MapOrGetRoute(
+          *frame.run_time_class_references, std::move(referenced))}};
 }
 
 auto UnitLowerer::ResolveStaticPropertyTarget(
@@ -1725,61 +1789,23 @@ auto UnitLowerer::ResolveClassStatic(
     -> diag::Result<hir::ValueTarget> {
   auto owner = ResolveClass(owner_class, span);
   if (!owner) return std::unexpected(std::move(owner.error()));
-
-  // A class a namespace unit declares, whichever unit that is, keeps one cell
-  // per variable it keeps, and a class one of this unit's structural scopes
-  // declares keeps one per instance of that scope (LRM 6.22). Either way the
-  // cell is named by the class and the variable's position in its declaration.
-  const auto class_cell = [&]() -> diag::Result<hir::ValueTarget> {
-    const hir::ClassStaticPropertyTarget property{
-        .owner = *owner, .prop = StaticPropertyPositionOf(*owner, name)};
-    if (!BelongsToAnInstance(owner_class)) {
-      return hir::ValueTarget{hir::StaticPropertyRef{.target = property}};
-    }
-    auto hops = DeclaringScopeHopsFrom(owner_class, frame, span);
-    if (!hops) return std::unexpected(std::move(hops.error()));
-    return hir::ValueTarget{hir::StaticPropertyRef{
-        .target = hir::InstanceStaticPropertyTarget{
-            .property = property, .hops = *hops}}};
-  };
-
-  // A class another design element declares inside one of its scopes is a
-  // type of that scope's instance (LRM 6.22), so what the class keeps for
-  // itself is a cell of the instance, which the scope published as that
-  // class's. It is reached the way any declaration of another instance is.
-  const auto other_instance_cell = [&]() -> diag::Result<hir::ValueTarget> {
-    const auto refuse = [&] {
-      return diag::Fail(
-          span, diag::DiagCode::kUnsupportedExpressionForm,
-          "reaching the static variable '{}' of a class another instance "
-          "declares is not yet supported from here",
-          support::DisplayOf(name));
-    };
-    auto walked = RouteToReplicatingScope(frame, owner_class);
-    if (!walked) return std::unexpected(std::move(walked.error()));
-    std::optional<ScopeRoute> route = *std::move(walked);
-    const auto* on = route.has_value()
-                         ? std::get_if<InPublishedScope>(&route->place)
-                         : nullptr;
-    if (on == nullptr) return refuse();
-    const auto member =
-        unit_.scope_classes.Get(on->scope_class)
-            .FindMember(
-                name.name, support::Extended(
-                               unit_.classes.PathOf(*owner), name.within.data));
-    if (!member.has_value()) return refuse();
-    hir::ScopeRoutes& routes = RoutesOf(frame.Current());
-    return hir::ValueTarget{hir::RoutedValueRef{
-        .id = MapOrGetRoute(
-            routes.values,
-            hir::ValueRoute{
-                .base = std::move(route->base),
-                .steps = std::move(route->steps),
-                .leaf = PublishedMemberLeafOf(on->scope_class, *member)})}};
-  };
-
-  return HeldByAnotherDesignElement(owner_class) ? other_instance_cell()
-                                                 : class_cell();
+  // The cell is named by the class and the variable's position in its
+  // declaration. A class of no instance keeps one, whichever unit declares
+  // it; a class of instances keeps one per run-time class (LRM 6.22, 8.25), so
+  // the reference names the run-time class too.
+  const hir::ClassStaticPropertyTarget property{
+      .owner = *owner, .prop = StaticPropertyPositionOf(*owner, name)};
+  auto run_time_class = RunTimeClassOf(owner_class, frame, span);
+  if (!run_time_class) {
+    return std::unexpected(std::move(run_time_class.error()));
+  }
+  if (!run_time_class->has_value()) {
+    return hir::ValueTarget{hir::StaticPropertyRef{.target = property}};
+  }
+  return hir::ValueTarget{hir::StaticPropertyRef{
+      .target = hir::RunTimeClassStaticTarget{
+          .property = property,
+          .run_time_class = **std::move(run_time_class)}}};
 }
 
 auto UnitLowerer::ObservedThroughModport(

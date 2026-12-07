@@ -49,13 +49,13 @@ namespace lyra::lowering::hir_to_mir {
 namespace {
 
 // `new` allocates an object and initializes it by its constructor, to which the
-// actuals flow; the handle owns it from there. A class declared in a structural
-// scope is a type of that scope's instance (LRM 6.22), so the object records,
-// as it is created, the instance each class of its lineage belongs to, before
-// anything runs on it. A default the call leaves to the class is evaluated on
-// the object, ahead of any of its constructors. Either runs on the object
-// between its creation and its constructor, so such a construction creates the
-// object apart from entering its constructor.
+// actuals flow; the handle owns it from there. A class that is a type of
+// instances (LRM 6.22, 8.25) is made of a run-time class, which the object
+// records as it is created, before anything runs on it, and in which the code
+// of each class of its lineage finds its own. A default the call leaves to
+// the class is evaluated on the object, ahead of any of its constructors.
+// Either runs on the object between its creation and its constructor, so such
+// a construction creates the object apart from entering its constructor.
 template <ExprLowerer Lowerer>
 auto LowerClassNew(
     Lowerer& lowerer, const WalkFrame& frame, const hir::ClassNewExpr& n,
@@ -63,7 +63,7 @@ auto LowerClassNew(
   UnitLowerer& unit_lowerer = lowerer.Owner();
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   const mir::TypeId object_type = *mir::AllocatedType(unit.types, result_type);
-  if (!n.declaring_instance.has_value() &&
+  if (!n.run_time_class.has_value() &&
       !OmitsAny(lowerer.HirExprs(), n.arguments)) {
     auto actuals = EmitConstructionActuals(
         lowerer, frame, n.class_id, n.arguments, []() -> mir::ExprId {
@@ -88,12 +88,21 @@ auto LowerClassNew(
     if (!created.has_value()) {
       created = DeclareLocal(
           inner, body.Add(mir::MakeCreatedObjectExpr(result_type)));
-      if (n.declaring_instance.has_value()) {
-        AppendDeclaringInstanceRecord(
-            unit_lowerer, body, unit_lowerer.ClassIdentity(n.class_id),
-            body.ReadLocal(*created, result_type),
-            BuildImplicitInstanceArgument(
-                lowerer, inner, *n.declaring_instance));
+      if (n.run_time_class.has_value()) {
+        // Recorded as the object is made, before its constructor runs, since
+        // every body run on the object reads it, the constructor's own and
+        // those of the classes it extends among them (LRM 8.17).
+        body.AppendStmt(
+            mir::ExprStmt{
+                .expr = body.Add(
+                    mir::MakeAssignExpr(
+                        unit.builtins,
+                        BuildRunTimeClassMember(
+                            unit, body, body.ReadLocal(*created, result_type),
+                            unit_lowerer.RunTimeClassMemberOf(n.class_id)
+                                .member),
+                        BuildReachedRunTimeClass(
+                            lowerer, inner, *n.run_time_class)))});
       }
     }
     return BuildObjectPointer(

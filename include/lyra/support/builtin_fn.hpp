@@ -1210,12 +1210,41 @@ enum class BuiltinFn : std::uint16_t {
   // toward a class it may not be (LRM 8.16), the class's definition answering
   // as clang's `__dynamic_cast` reads a class's type information.
   kDynamicCast,
-  // Whether the object its first operand refers to is a value of the copy of
-  // the interface class whose definition its second operand points at that
-  // belongs to the instance its third operand is: what `$cast` asks of an
-  // object toward an interface class an instance declares, once the object is
-  // of it (LRM 6.22, 8.26.5).
-  kIsOfInterfaceOf,
+  // Its first operand where the object that handle refers to is a value of the
+  // run-time class its second operand points at, and a handle referring to
+  // nothing otherwise: what `$cast` asks of a class handle toward a class that
+  // is a type of instances (LRM 6.22, 8.16, 8.25), compared as the type the run
+  // loaded of it rather than as the class's definition.
+  kDynamicCastToRunTimeClass,
+  // The run-time class of the class whose definition its operand points at,
+  // applied to the instances its machine array holds, loaded where the run has
+  // none yet (LRM 6.22, 8.25). A scope loads those its bodies name as it
+  // resolves, and a run-time class linking loads those it names.
+  kLoadRunTimeClass,
+  // The instance at the machine-integer position among those the run-time
+  // class its first operand points at is applied to.
+  kRunTimeClassInstance,
+  // The run-time class at the machine-integer position among those the bodies
+  // of the run-time class its first operand points at name.
+  kRunTimeClassResolvedClass,
+  // The run-time class, of the class of its lineage at the machine-integer
+  // depth among those that are types of instances, of the run-time class its
+  // first operand points at: what the code of a class shared by every type of
+  // it reads, at the depth of its own class, from the type an object is of.
+  kRunTimeClassPrimarySuper,
+  // The object holding the static properties of the run-time class its
+  // operand points at (LRM 8.9), as the root every object is.
+  kRunTimeClassStatics,
+  // Links the run-time class its first operand points at with what it extends
+  // (a null pointer where that is a type of no instance), the interface
+  // classes its declaration names and the run-time classes its bodies name,
+  // each a machine array of run-time classes, and the object holding its
+  // static properties.
+  kLinkRunTimeClass,
+  // Gives the static properties of every run-time class the run loaded the
+  // values their declarations assign (LRM 10.5), each after those of the
+  // classes it extends and names.
+  kInitializeRunTimeClasses,
   // A box or a borrow of a closure made one of a closure of no known type, the
   // one the type the call is at holds, as rustc's unsizing coercion makes a
   // `Box<dyn FnMut>` of a `Box<T>` and a `&dyn FnMut` of a `&T`. The closure

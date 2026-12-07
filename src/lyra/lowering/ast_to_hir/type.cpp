@@ -62,10 +62,10 @@ namespace lyra::lowering::ast_to_hir {
 
 namespace {
 
-// An enum nested in an imported runtime class (LRM 9.7 `process::state`) is a
+// An enum nested in an imported library class (LRM 9.7 `process::state`) is a
 // value the runtime returns and the program compares, with no unit-emitted enum
 // declaration behind it. It lowers to its underlying integral type.
-auto EnumBelongsToImportedRuntimeClass(const slang::ast::EnumType& enum_type)
+auto EnumBelongsToImportedLibraryClass(const slang::ast::EnumType& enum_type)
     -> bool {
   const slang::ast::Scope* scope = enum_type.getParentScope();
   if (scope == nullptr) {
@@ -75,7 +75,7 @@ auto EnumBelongsToImportedRuntimeClass(const slang::ast::EnumType& enum_type)
   if (owner.kind != slang::ast::SymbolKind::ClassType) {
     return false;
   }
-  return ImportedRuntimeClassOf(owner.as<slang::ast::ClassType>()).has_value();
+  return ImportedLibraryClassOf(owner.as<slang::ast::ClassType>()).has_value();
 }
 
 auto LowerScalarAtom(slang::ast::ScalarType::Kind k) -> hir::BitAtom {
@@ -473,7 +473,7 @@ auto TranslateType(
     }
     case slang::ast::SymbolKind::EnumType: {
       const auto& enum_type = canonical.as<slang::ast::EnumType>();
-      if (EnumBelongsToImportedRuntimeClass(enum_type)) {
+      if (EnumBelongsToImportedLibraryClass(enum_type)) {
         return TranslateType(unit_lowerer, enum_type.baseType, decl_span);
       }
       auto e = LowerEnum(enum_type, decl_span, unit_lowerer);
@@ -508,7 +508,7 @@ auto TranslateType(
       return hir::Type{hir::DynamicType{}};
     case slang::ast::SymbolKind::ClassType: {
       const auto& class_type = canonical.as<slang::ast::ClassType>();
-      if (const auto imported = ImportedRuntimeClassOf(class_type)) {
+      if (const auto imported = ImportedLibraryClassOf(class_type)) {
         return hir::Type{hir::ImportedClassHandleType{.klass = *imported}};
       }
       auto class_id = unit_lowerer.ResolveClass(class_type, decl_span);
@@ -1186,19 +1186,9 @@ auto UnitLowerer::InternOwnClass(
   decl.fixed_name = FixedNameOf(cls);
 
   // A class is the declaration scope that owns the lexical scopes of every
-  // body it declares, so that ownership is stated once here and each method,
-  // prototype, and property initializer below lowers under it.
-  //
-  // The frame descends from the structural scope that replicates the class,
-  // because a class is a scope of the name tree (LRM 23.9) and its bodies name
-  // what encloses it the same way a process of that scope does. That scope's
-  // instance is what they name it against: each instance has a type of its own
-  // (LRM 6.22), and a specialization on such a type is one too (LRM 8.25).
+  // body it declares, each method, prototype and property initializer among
+  // them.
   const slang::ast::Scope& replicating = ReplicatingScope(cls);
-  const WalkFrame class_frame =
-      WalkFrame{}
-          .WithDeclaringScope(DeclaringScopeChain(replicating), &replicating)
-          .WithProceduralScopeOwner(&cls, &decl.procedural_scopes);
   DeclareProceduralScopes(cls, cls, *this, decl.procedural_scopes);
 
   // The class this one extends (LRM 8.13), which may live in another unit. An
@@ -1272,8 +1262,7 @@ auto UnitLowerer::InternOwnClass(
           support::UnqualifiedName(std::string{prop.name});
       declared_statics.Add(
           hir::DeclaredStatic{
-              .name = name, .type = *prop_type, .random = *random});
-      DeclareClassStatic(prop, cls, replicating, std::move(name));
+              .name = std::move(name), .type = *prop_type, .random = *random});
       continue;
     }
     declared_properties.Add(
@@ -1307,10 +1296,9 @@ auto UnitLowerer::InternOwnClass(
       if (!var_type) return std::unexpected(std::move(var_type.error()));
       declared_statics.Add(
           hir::DeclaredStatic{
-              .name = local.name,
+              .name = std::move(local.name),
               .type = *var_type,
               .random = support::RandomQualifier::kNone});
-      DeclareClassStatic(*local.var, cls, replicating, std::move(local.name));
     }
   }
   // Take an identity for every method before any body lowers, so a body may
@@ -1347,8 +1335,9 @@ auto UnitLowerer::InternOwnClass(
       .static_properties = std::move(declared_statics),
       .constructor = std::nullopt,
       .methods = {},
+      .of_instances = OfInstances(cls),
       .instance_scope =
-          BelongsToAnInstance(cls)
+          DeclaredInAnInstance(cls)
               ? std::optional{scope_publications_.at(&replicating).class_path}
               : std::nullopt,
       .conforming = {}};
@@ -1682,12 +1671,19 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
   const auto& defined_methods = members.defined;
   const auto& pure_prototypes = members.pure_prototypes;
   const slang::ast::SubroutineSymbol* constructor_sym = members.constructor;
+  // A class a namespace holds stands in no scope of the design hierarchy, so
+  // the run-time classes its bodies name are its own run-time class's to
+  // resolve.
   const WalkFrame class_frame =
       WalkFrame{}
           .WithDeclaringScope(
               DeclaringScopeChain(*pending.replicating_scope),
               pending.replicating_scope)
-          .WithProceduralScopeOwner(&cls, &decl.procedural_scopes);
+          .WithProceduralScopeOwner(&cls, &decl.procedural_scopes)
+          .WithRunTimeClassReferences(
+              IsInstanceScope(*pending.replicating_scope)
+                  ? nullptr
+                  : &decl.run_time_class_linkage.references);
 
   for (const auto* method : defined_methods) {
     auto method_decl = LowerSubroutineDecl(*this, *method, class_frame);
@@ -1808,32 +1804,30 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
         base_arguments = *std::move(lowered);
       }
     }
-    // The base's instance is found from where this class is declared, the way
-    // a `new` of the base written there would find it.
-    auto base_instance = DeclaringInstanceFrom(
+    // The base's run-time class is found from where this class is declared,
+    // the way a `new` of the base written there would find it.
+    auto base_class = RunTimeClassOf(
         base_type->getCanonicalType().as<slang::ast::ClassType>(), class_frame,
         span);
-    if (!base_instance)
-      return std::unexpected(std::move(base_instance.error()));
+    if (!base_class) return std::unexpected(std::move(base_class.error()));
+    decl.run_time_class_linkage.base = *std::move(base_class);
     decl.base_call = hir::BaseCall{
-        .declaring_instance = *std::move(base_instance),
         .arguments = *std::move(base_arguments),
         .span =
             written != nullptr ? frontend::SpanOf(written->sourceRange) : span};
   }
-  // The instance of each interface class of an instance the declaration names
-  // is found from where this class is declared, as the base's is, one per such
-  // name in the order the declaration's own list takes them.
+  // So is the run-time class of each interface class of instances the
+  // declaration names, one per such name in the order the declaration's own
+  // list takes them.
   for (const slang::ast::Type* iface_type : cls.getDeclaredInterfaces()) {
-    const auto& iface =
-        iface_type->getCanonicalType().as<slang::ast::ClassType>();
-    auto reached = DeclaringInstanceFrom(iface, class_frame, span);
+    auto reached = RunTimeClassOf(
+        iface_type->getCanonicalType().as<slang::ast::ClassType>(), class_frame,
+        span);
     if (!reached) return std::unexpected(std::move(reached.error()));
-    if (!reached->has_value()) continue;
-    auto of = ResolveClass(iface, span);
-    if (!of) return std::unexpected(std::move(of.error()));
-    decl.interface_reaches.push_back(
-        hir::InterfaceReach{.of = *of, .reach = **std::move(reached)});
+    if (reached->has_value()) {
+      decl.run_time_class_linkage.local_interfaces.push_back(
+          **std::move(reached));
+    }
   }
   // A static property initializer (LRM 8.9 / 10.5) runs once for the cell
   // rather than once per instance constructed, so its expression lands in the

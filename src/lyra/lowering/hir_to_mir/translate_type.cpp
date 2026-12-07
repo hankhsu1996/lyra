@@ -351,10 +351,10 @@ auto UnitLowerer::TranslateType(const hir::Type& type)
           },
           [&](const hir::ImportedClassHandleType& src)
               -> std::optional<mir::Type> {
-            // A handle to an imported runtime-library class is the same managed
+            // A handle to an imported library class is the same managed
             // reference, its pointee the runtime-provided object type.
             return mir::Type{mir::ManagedRefType{
-                .pointee = ImportedRuntimeObjectType(src.klass)}};
+                .pointee = ImportedLibraryObjectType(src.klass)}};
           },
           // A handle held weakly refers to the object the handle names.
           [&](const hir::WeakHandleType& src) -> std::optional<mir::Type> {

@@ -14,9 +14,7 @@
 #include "lyra/hir/published_scope.hpp"
 #include "lyra/hir/scope_class_id.hpp"
 #include "lyra/hir/structural_hops.hpp"
-#include "lyra/hir/type_id.hpp"
 #include "lyra/hir/with_clause_id.hpp"
-#include "lyra/support/def_path.hpp"
 
 namespace lyra::hir {
 
@@ -92,11 +90,58 @@ struct RoutedObjectRef {
       -> std::strong_ordering = default;
 };
 
-// How a body reaches the instance a class belongs to (LRM 6.22), where a
-// structural scope declares the class: `hops` scopes out of the body's own,
-// where this unit lays the declaring scope out, and otherwise the route to that
-// scope's object in another instance.
-using DeclaringInstanceReach = std::variant<StructuralHops, RoutedObjectRef>;
+// How a body reaches an instance of the design hierarchy a type belongs to
+// (LRM 6.22): `hops` scopes out of the body's own, where this unit lays that
+// instance out, and otherwise the route to its object.
+using InstanceReach = std::variant<StructuralHops, RoutedObjectRef>;
+
+// A class that is a type of instances (LRM 6.22, 8.25), as the type the run
+// loads of it for the instances its parts belong to: its run-time class. Two
+// things load them, and each keeps those it loaded in a list the reach names a
+// position of. A structural scope loads, as it resolves, each one the bodies
+// standing in it name -- its own processes and subroutines, and the methods of
+// the classes it declares -- in its slots. A class of instances a namespace
+// holds has no scope to stand in, so its run-time class resolves, as it is
+// linked, each one its bodies reference, from the instances it is applied to,
+// as a JVM resolves a class's symbolic references to other classes.
+struct RunTimeClassSlotId {
+  std::uint32_t value = base::kUnassignedId;
+
+  auto operator<=>(const RunTimeClassSlotId&) const
+      -> std::strong_ordering = default;
+};
+
+struct RunTimeClassReferenceId {
+  std::uint32_t value = base::kUnassignedId;
+
+  auto operator<=>(const RunTimeClassReferenceId&) const
+      -> std::strong_ordering = default;
+};
+
+struct ScopeRunTimeClass {
+  RunTimeClassSlotId slot;
+
+  auto operator<=>(const ScopeRunTimeClass&) const
+      -> std::strong_ordering = default;
+};
+
+struct ClassRunTimeClass {
+  RunTimeClassReferenceId reference;
+
+  auto operator<=>(const ClassRunTimeClass&) const
+      -> std::strong_ordering = default;
+};
+
+using RunTimeClassReach = std::variant<ScopeRunTimeClass, ClassRunTimeClass>;
+
+// One run-time class a structural scope loads: the class, applied to the
+// instances each reach names from the scope, in the class's order of them.
+struct ScopeRunTimeClassSlot {
+  ClassId cls;
+  std::vector<InstanceReach> instances;
+
+  auto operator==(const ScopeRunTimeClassSlot&) const -> bool = default;
+};
 
 struct RoutedDisableTargetRefId {
   std::uint32_t value = base::kUnassignedId;
@@ -190,22 +235,20 @@ struct ClassPropertyRef {
   auto operator==(const ClassPropertyRef&) const -> bool = default;
 };
 
-// A static property (LRM 8.9) of a class a structural scope of this unit
-// declares: the property, and how far out of the body's own structural scope
-// the instance keeping its cell sits.
-struct InstanceStaticPropertyTarget {
+// A static property (LRM 8.9) of a class of instances (LRM 6.22, 8.25): the
+// property, and the run-time class keeping its cell, as the body reaches it.
+struct RunTimeClassStaticTarget {
   ClassStaticPropertyTarget property;
-  StructuralHops hops;
+  RunTimeClassReach run_time_class;
 
-  auto operator<=>(const InstanceStaticPropertyTarget&) const
+  auto operator<=>(const RunTimeClassStaticTarget&) const
       -> std::strong_ordering = default;
 };
 
-// A static property is a cell of an instance where a structural scope
-// replicates its class, and otherwise one cell the class keeps, whichever unit
-// declares the class.
+// A static property is a cell of each run-time class of a class of instances,
+// and otherwise one cell the class keeps, whichever unit declares the class.
 using StaticPropertyTarget =
-    std::variant<InstanceStaticPropertyTarget, ClassStaticPropertyTarget>;
+    std::variant<RunTimeClassStaticTarget, ClassStaticPropertyTarget>;
 
 // A reference to a class static property (LRM 8.9). `target` names the
 // declaring class and the slot within its static-property arena. A static
@@ -217,14 +260,12 @@ using StaticPropertyTarget =
 // `Derived::inherited_prop` still names the base class -- the property lives
 // on the base's arena.
 //
-// How many such cells exist follows from how many times the class declaration
-// is replicated, which is what the arms of `target` tell apart. A class a
-// namespace unit declares has one cell, the program's, named by the class,
-// whichever unit declares it. A class a structural scope of this unit declares
-// is a type of each instance of that scope (LRM 6.22), so each instance has
-// that type's cell of its own, reached through the instance. One another design
-// element declares is a cell of that element's instance, which a route reaches
-// rather than this reference. What the cell holds is what the class's
+// How many such cells exist follows from how many types the class is, which is
+// what the arms of `target` tell apart. A class of no instance has one cell,
+// the program's, named by the class, whichever unit declares it. A class of
+// instances is a type for each tuple of instances its parts belong to (LRM
+// 6.22, 8.25), so each of its run-time classes keeps a cell of its own,
+// reached through the run-time class. What the cell holds is what the class's
 // declaration states of the property.
 struct StaticPropertyRef {
   StaticPropertyTarget target;
@@ -274,13 +315,13 @@ struct NamespaceValueRef {
 // Where a value's cell is, as the reader reaches it: through a reader-relative
 // route to a cell on the design hierarchy, as a member of a namespace, whose
 // one program-global cell (LRM 26.2, 3.12.1) has no per-instance storage to
-// route to, or on whatever replicates a class
-// declaration, for a cell the type owns rather than any object of it (LRM 8.9).
-// One target serves every consumer of the reference -- value read, value write,
-// and change observation -- so the name is neutral to the consumer and owned by
-// none of them. A value with no cell at all has no target: a compile-time
-// constant folds where it is used, leaving nothing to read through and nothing
-// to observe.
+// route to, or as a static property, a cell the class -- or each of its
+// run-time classes, where it is a type of instances -- keeps rather than any
+// object of it (LRM 8.9). One target serves every consumer of the reference --
+// value read, value write, and change observation -- so the name is neutral to
+// the consumer and owned by none of them. A value with no cell at all has no
+// target: a compile-time constant folds where it is used, leaving nothing to
+// read through and nothing to observe.
 using ValueTarget =
     std::variant<RoutedValueRef, NamespaceValueRef, StaticPropertyRef>;
 

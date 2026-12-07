@@ -265,6 +265,13 @@ auto ScopePointer(const TypePool& types) -> TypeId {
           .ownership = PointerOwnership::kBorrowed}});
 }
 
+auto RunTimeClassPointer(const TypePool& types) -> TypeId {
+  return types.Intern(
+      Type{PointerType{
+          .pointee = LibraryTypeOf(types, support::LibraryDecl::kRunTimeClass),
+          .ownership = PointerOwnership::kBorrowed}});
+}
+
 auto ConstructionTablePointer(const TypePool& types) -> TypeId {
   return types.Intern(
       Type{PointerType{

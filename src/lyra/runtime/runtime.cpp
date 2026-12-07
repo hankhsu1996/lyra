@@ -211,8 +211,12 @@ void Runtime::BindDesign(std::unique_ptr<Design> design) {
   // the top-level units as its owned children, and each child built its
   // own subtree. Resolving is one top-down walk from the root that recurses
   // through the owned-children relation, so the design-wide barrier holds --
-  // every scope resolves before any initializes.
+  // every scope resolves before any initializes. Each scope loads the types of
+  // instances its bodies name as it resolves, and once every scope has, each is
+  // linked: what it extends and names is a type of instances the whole tree
+  // reaches.
   WalkResolve(design_->Root());
+  run_time_classes_.Link();
 }
 
 auto Runtime::DesignRoot() -> Scope& {

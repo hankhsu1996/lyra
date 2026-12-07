@@ -476,8 +476,8 @@ auto DispatchNamePart(const mir::DispatchName& name) -> lir::SymbolPart {
           [](support::LibraryCallback function) {
             return lir::SymbolPart::LibraryCallback(function);
           },
-          [](mir::DeclaringInstanceName) {
-            return lir::SymbolPart::DeclaringInstance();
+          [](mir::RunTimeClassName) {
+            return lir::SymbolPart::RunTimeClass();
           }},
       name);
 }

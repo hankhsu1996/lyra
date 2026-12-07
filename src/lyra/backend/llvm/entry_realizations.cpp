@@ -1296,7 +1296,17 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kObjectOf:
     case support::BuiltinFn::kSelfHandle:
     case support::BuiltinFn::kDynamicCast:
-    case support::BuiltinFn::kIsOfInterfaceOf:
+    case support::BuiltinFn::kDynamicCastToRunTimeClass:
+    // The types of instances a run loads of the design's classes, and what
+    // one holds. One table serves every class, so the operation's own name is
+    // the whole of what a symbol needs.
+    case support::BuiltinFn::kLoadRunTimeClass:
+    case support::BuiltinFn::kRunTimeClassInstance:
+    case support::BuiltinFn::kRunTimeClassResolvedClass:
+    case support::BuiltinFn::kRunTimeClassPrimarySuper:
+    case support::BuiltinFn::kRunTimeClassStatics:
+    case support::BuiltinFn::kLinkRunTimeClass:
+    case support::BuiltinFn::kInitializeRunTimeClasses:
     // What reports a change to an object's properties, one library function
     // each for every class.
     case support::BuiltinFn::kObjectEventSource:

@@ -267,7 +267,7 @@ void WriteOne(TargetText& out, const CppCallSignature& signature);
 
 // A class a reference names, as C++: its own name for a class this unit
 // defines, `::Unit::Name` for one another unit defines, and the runtime's name
-// for a runtime class. An object is reached through a pointer, so the name
+// for a library class. An object is reached through a pointer, so the name
 // needs the class declared and no more, which the text holding it declares
 // itself; a class nested in another is declared only inside that one, so its
 // name needs that one's file.

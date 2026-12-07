@@ -364,7 +364,7 @@ struct CovergroupDecl {
   base::Arena<Coverpoint, CoverpointId> coverpoints;
   base::Arena<Cross, CrossId> crosses;
   std::optional<CovergroupId> base;
-  std::optional<DeclaringInstanceReach> base_declaring_instance;
+  std::optional<InstanceReach> base_declaring_instance;
   ProceduralBody body;
   base::Registry<ProceduralScopeDecl, ProceduralScopeId> procedural_scopes;
   // The name of the scope declaring the covergroup, as far as its text fixes

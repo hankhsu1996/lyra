@@ -199,10 +199,10 @@ auto Type::IsDeclaredBy(support::LibraryDecl decl) const -> bool {
   return library != nullptr && library->decl == decl;
 }
 
-auto Type::RuntimeClassOf() const -> std::optional<support::LibraryDecl> {
+auto Type::LibraryClassOf() const -> std::optional<support::LibraryDecl> {
   const auto* library = As<LibraryType>();
   if (library == nullptr ||
-      !support::DeclarationOf(library->decl).runtime_class.has_value()) {
+      !support::DeclarationOf(library->decl).library_class.has_value()) {
     return std::nullopt;
   }
   return library->decl;

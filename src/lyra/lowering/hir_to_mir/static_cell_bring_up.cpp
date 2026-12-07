@@ -72,9 +72,9 @@ void DescribeAssertionControl(
 
 // Makes a statement's control one the assertion control tasks select (LRM
 // 20.11), before any initializer can run a task (LRM 10.5): held by the
-// instance whose storage it is or, for a class's or a package's, by none, and
-// within each named scope it stands in, which owns a disable target that a task
-// naming the scope reaches it through.
+// instance whose storage it is or, for a class's, a run-time class's or a
+// package's, by none, and within each named scope it stands in, which owns a
+// disable target that a task naming the scope reaches it through.
 void RegisterAssertionControl(
     ProcessLowerer& process, const WalkFrame& resolve_frame,
     const StaticCellBinding& binding, const AssertionControlCell& control) {
@@ -91,13 +91,19 @@ void RegisterAssertionControl(
                 support::BuiltinFn::kAssertionControlRegisterIn,
                 {runtime, instance});
           },
-          // One a class or the program holds stands on no instance.
+          // One a class, a run-time class or the program holds stands on no
+          // instance.
           [&](const ClassCellHome&) {
             CallOnControl(
                 unit, resolve_frame, binding,
                 support::BuiltinFn::kAssertionControlRegister, {runtime});
           },
           [&](const UnitCellHome&) {
+            CallOnControl(
+                unit, resolve_frame, binding,
+                support::BuiltinFn::kAssertionControlRegister, {runtime});
+          },
+          [&](const RunTimeClassStaticsHome&) {
             CallOnControl(
                 unit, resolve_frame, binding,
                 support::BuiltinFn::kAssertionControlRegister, {runtime});

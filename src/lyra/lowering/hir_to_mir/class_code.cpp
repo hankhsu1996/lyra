@@ -29,7 +29,9 @@
 #include "lyra/mir/class_ref.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/local.hpp"
+#include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/support/def_path.hpp"
 #include "lyra/support/library_callback.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -146,19 +148,23 @@ auto ClassMethodPrototype(
       unit_lowerer.SelfPointerTo(unit_lowerer.ClassIdentity(cls));
   const mir::CallableCode taken =
       PrototypeOf(unit_lowerer, stated.prototype, object);
-  const mir::TypeId scope = unit_lowerer.Unit().builtins.scope_ptr;
   const CallableForm form = CallableFormOf(stated.dispatch);
   std::vector<mir::TypeId> params;
   switch (form) {
     case CallableForm::kInstanceMember:
       params = {object};
       break;
+    // A method of a class of instances that runs on no object is handed the
+    // run-time class it runs for; one of any other class is handed nothing.
     case CallableForm::kTypeAssociated:
-      params = {scope};
+      if (unit_lowerer.Hir().classes.Declaration(cls).of_instances) {
+        params = {mir::RunTimeClassPointer(unit_lowerer.Unit().types)};
+      }
       break;
     case CallableForm::kRecordsDeclaringInstance:
-      params = {object, scope};
-      break;
+      throw InternalError(
+          "ClassMethodPrototype: a method of a class records a covergroup's "
+          "instance -- please report this as a bug");
   }
   for (const mir::LocalId param : taken.ParamsAfterReceiver()) {
     params.push_back(taken.locals.Get(param).type);
@@ -209,15 +215,19 @@ auto ClassHookPrototype(
       "-- please report this as a bug");
 }
 
-auto ClassInterfaceReachPrototype(UnitLowerer& unit_lowerer)
+auto RunTimeClassOperationPrototype(const mir::CompilationUnit& unit)
     -> mir::CallableCode {
-  const mir::TypeId instance = unit_lowerer.Unit().builtins.scope_ptr;
-  return ClassOperation(std::array{instance}, instance, false);
+  return ClassOperation(
+      std::array{mir::RunTimeClassPointer(unit.types)}, unit.builtins.void_type,
+      false);
 }
 
-auto ClassDeclaringInstancePrototype(
-    mir::TypeId self_pointer_type, mir::TypeId instance) -> mir::CallableCode {
-  return ClassOperation(std::array{self_pointer_type}, instance, true);
+auto ClassRunTimeClassPrototype(
+    const mir::CompilationUnit& unit, mir::TypeId self_pointer_type)
+    -> mir::CallableCode {
+  return ClassOperation(
+      std::array{self_pointer_type}, mir::RunTimeClassPointer(unit.types),
+      true);
 }
 
 auto ClassDeclaringInstanceRecorderPrototype(
@@ -227,45 +237,82 @@ auto ClassDeclaringInstanceRecorderPrototype(
       std::array{self_pointer_type, instance}, unit.builtins.void_type, true);
 }
 
-namespace {
-
-// The instance an object of class `id`, at the pointer `object`, keeps for the
-// class (LRM 6.22).
-auto ReadDeclaringInstance(
-    const mir::CompilationUnit& unit, mir::Builder block, mir::ClassId id,
-    const DeclaringInstance& instance, mir::ExprId object) -> mir::ExprId {
-  if (!instance.member.has_value()) {
-    throw InternalError(
-        "ReadDeclaringInstance: an object is read for the instance of a class "
-        "that keeps none -- please report this as a bug");
-  }
-  return block.Read(block.Add(
-      mir::MakeFieldAccessExpr(
-          BuildObjectDeref(unit, block, object),
-          mir::ClassFieldTarget{.owner = id, .slot = *instance.member},
-          instance.type)));
-}
-
-// The body answering, of an object of class `id`, stated as `cls`, the
-// instance the object keeps for it. It reads the class's own layout and
-// nothing a body compiled, so the class states it whole.
-auto DeclaringInstanceBody(
-    const mir::CompilationUnit& unit, mir::ClassId id, const mir::Class& cls,
-    const DeclaringInstance& instance) -> mir::CallableCode {
-  mir::CallableCode code =
-      ClassDeclaringInstancePrototype(cls.self_pointer_type, instance.type);
+auto RunTimeClassBody(
+    const mir::CompilationUnit& unit, mir::TypeId self_pointer_type,
+    const mir::ClassFieldTarget& member) -> mir::CallableCode {
+  mir::CallableCode code = ClassRunTimeClassPrototype(unit, self_pointer_type);
   code.body.emplace();
   const mir::LocalId self = *code.receiver;
   mir::Builder block(code.Body(), diag::SourceSpan{});
   block.AppendStmt(
       mir::ReturnStmt{
-          .value = ReadDeclaringInstance(
-              unit, block, id, instance,
-              block.ReadLocal(self, cls.self_pointer_type))});
+          .value = block.Read(BuildRunTimeClassMember(
+              unit, block, block.ReadLocal(self, self_pointer_type), member))});
   return code;
 }
 
+auto StaticsClassFromDeclaration(
+    const UnitLowerer& unit_lowerer, hir::ClassId cls,
+    std::optional<std::string> defining_unit) -> mir::Class {
+  const hir::ClassDeclaration& declared =
+      unit_lowerer.Hir().classes.Declaration(cls);
+  const mir::ClassId id = unit_lowerer.StaticsClassOf(cls);
+  mir::Class stated{};
+  stated.defining_unit = std::move(defining_unit);
+  stated.identity = support::Extended(
+      unit_lowerer.Hir().classes.PathOf(cls), support::StaticsStep{});
+  stated.base = mir::ClassRef{mir::ObjectRootRef{}};
+  stated.self_pointer_type = unit_lowerer.SelfPointerTo(id);
+  for (const hir::StaticPropertyId property :
+       declared.static_properties.Ids()) {
+    stated.fields.Add(
+        mir::FieldDecl{
+            .type = unit_lowerer.StaticCellTypeOf(
+                hir::ClassStaticPropertyTarget{
+                    .owner = cls, .prop = property})});
+  }
+  return stated;
+}
+
+namespace {
+
+// Defines `stated` as `id`, with a construction that leaves every cell as its
+// type starts, for the completion making the object to install.
+void DefineWithEmptyConstruction(
+    mir::CompilationUnit& unit, mir::ClassId id, mir::Class stated) {
+  mir::CallableCode constructor =
+      mir::CallableCode::Defined(diag::SourceSpan{});
+  const mir::LocalId self = constructor.AddLocal(stated.self_pointer_type);
+  constructor.params = {self};
+  constructor.receiver = self;
+  constructor.result_type = unit.builtins.void_type;
+  unit.AddClassConstructor(id, std::move(constructor));
+  unit.DefineClass(id, std::move(stated));
+}
+
 }  // namespace
+
+void DefineStaticsClass(UnitLowerer& unit_lowerer, hir::ClassId cls) {
+  mir::CompilationUnit& unit = unit_lowerer.Unit();
+  const mir::ClassId id = unit_lowerer.StaticsClassOf(cls);
+  if (unit.classes.IsDefined(id)) {
+    return;
+  }
+  DefineWithEmptyConstruction(
+      unit, id, StaticsClassFromDeclaration(unit_lowerer, cls, std::nullopt));
+}
+
+void DefineOwnStaticsClass(
+    UnitLowerer& unit_lowerer, hir::ClassId cls, mir::ClassId id,
+    base::Arena<mir::FieldDecl, mir::FieldId> kept) {
+  mir::Class stated{};
+  stated.identity = unit_lowerer.NameUnnamedClass();
+  stated.base = mir::ClassRef{unit_lowerer.StaticsClassOf(cls)};
+  stated.is_final = true;
+  stated.self_pointer_type = unit_lowerer.SelfPointerTo(id);
+  stated.fields = std::move(kept);
+  DefineWithEmptyConstruction(unit_lowerer.Unit(), id, std::move(stated));
+}
 
 auto SlotPrototype(const mir::CallableCode& operation, mir::TypeId self)
     -> mir::CallableCode {
@@ -286,12 +333,17 @@ auto SlotPrototype(const mir::CallableCode& operation, mir::TypeId self)
   return prototype;
 }
 
-auto EntryOf(
-    UnitLowerer& unit_lowerer, const DeclaringInstance& instance,
-    mir::CallableId operation_of, CallableForm form, mir::ClassId published)
+namespace {
+
+// The entry of `operation_of` into the code the body realizing the scope
+// `published` compiled for it: a call, on the instance `instance_of` reaches
+// from the entry's parameters, of the slot that code overrides.
+template <typename InstanceOf>
+auto EntryThrough(
+    UnitLowerer& unit_lowerer, mir::CallableId operation_of,
+    mir::ClassId published, const InstanceOf& instance_of)
     -> mir::CallableCode {
   mir::CompilationUnit& unit = unit_lowerer.Unit();
-  const mir::ClassId id = mir::DeclaringClassOf(unit, operation_of);
   const mir::CallableCode& operation =
       unit_lowerer.ClassCodePrototypeOf(published, operation_of);
   const mir::CallableId slot =
@@ -312,22 +364,7 @@ auto EntryOf(
   const auto read = [&](mir::LocalId param) {
     return block.ReadLocal(param, entry.locals.Get(param).type);
   };
-  // Whatever runs on an object reads the instance its creation recorded in it;
-  // the body recording it is handed it after the object, and one on no object
-  // first.
-  const auto instance_of = [&]() -> mir::ExprId {
-    switch (form) {
-      case CallableForm::kRecordsDeclaringInstance:
-        return read(entry.params[1]);
-      case CallableForm::kTypeAssociated:
-        return read(entry.params.front());
-      case CallableForm::kInstanceMember:
-        return ReadDeclaringInstance(
-            unit, block, id, instance, read(*entry.receiver));
-    }
-    throw InternalError("EntryOf: unknown CallableForm");
-  };
-  const mir::ExprId handed = instance_of();
+  const mir::ExprId handed = instance_of(block, entry, read);
   std::vector<mir::ExprId> arguments;
   arguments.reserve(entry.params.size());
   for (const mir::LocalId param : entry.params) {
@@ -353,29 +390,101 @@ auto EntryOf(
   return entry;
 }
 
+// What an entry of the form `form` reads first of what an object records: the
+// member of the object it runs on, or, for the body recording it, what that
+// body is handed after the object, and, for one on no object, what it is
+// handed first.
+template <typename Read, typename MemberOf>
+auto RecordedFor(
+    CallableForm form, const mir::CallableCode& entry, const Read& read,
+    const MemberOf& member_of) -> mir::ExprId {
+  switch (form) {
+    case CallableForm::kRecordsDeclaringInstance:
+      return read(entry.params[1]);
+    case CallableForm::kTypeAssociated:
+      return read(entry.params.front());
+    case CallableForm::kInstanceMember:
+      return member_of(read(*entry.receiver));
+  }
+  throw InternalError("RecordedFor: unknown CallableForm");
+}
+
+}  // namespace
+
+auto EntryOf(
+    UnitLowerer& unit_lowerer,
+    const std::optional<RunTimeClassThroughMember>& recorded,
+    mir::CallableId operation_of, CallableForm form, mir::ClassId published)
+    -> mir::CallableCode {
+  const mir::CompilationUnit& unit = unit_lowerer.Unit();
+  // The code is that of the first instance the run-time class is applied to.
+  // An object records the one it was made of, so a method finds its own class's
+  // at that class's super depth in it.
+  return EntryThrough(
+      unit_lowerer, operation_of, published,
+      [&](mir::Builder block, const mir::CallableCode& entry,
+          const auto& read) {
+        const mir::ExprId run_time_class =
+            RecordedFor(form, entry, read, [&](mir::ExprId object) {
+              if (!recorded.has_value()) {
+                throw InternalError(
+                    "EntryOf: an object is read for the run-time class of a "
+                    "class that records none -- please report this as a bug");
+              }
+              return BuildPrimarySuperOfObject(
+                  unit, block, object, recorded->member, recorded->super_depth);
+            });
+        return BuildRunTimeClassInstance(
+            unit, block, run_time_class, hir::kDeclaringInstancePosition);
+      });
+}
+
+auto EntryOf(
+    UnitLowerer& unit_lowerer, const DeclaringInstance& instance,
+    mir::CallableId operation_of, CallableForm form, mir::ClassId published)
+    -> mir::CallableCode {
+  const mir::CompilationUnit& unit = unit_lowerer.Unit();
+  const mir::ClassId id = mir::DeclaringClassOf(unit, operation_of);
+  return EntryThrough(
+      unit_lowerer, operation_of, published,
+      [&](mir::Builder block, const mir::CallableCode& entry,
+          const auto& read) {
+        return RecordedFor(form, entry, read, [&](mir::ExprId object) {
+          return block.Read(block.Add(
+              mir::MakeFieldAccessExpr(
+                  BuildObjectDeref(unit, block, object),
+                  mir::ClassFieldTarget{.owner = id, .slot = instance.member},
+                  instance.type)));
+        });
+      });
+}
+
 auto StateClassFromDeclaration(UnitLowerer& unit_lowerer, hir::ClassId cls)
     -> mir::Class {
   const hir::ClassRegistry& classes = unit_lowerer.Hir().classes;
   const hir::ClassDeclaration& declared = classes.Declaration(cls);
   const mir::ClassId id = unit_lowerer.ClassIdentity(cls);
 
+  if (!declared.of_instances) {
+    throw InternalError(
+        "StateClassFromDeclaration: a class stated in the body of a scope is "
+        "a type of no instance -- please report this as a bug");
+  }
   mir::Class stated{};
   stated.identity = classes.PathOf(cls);
   stated.self_pointer_type = unit_lowerer.SelfPointerTo(id);
-  const std::optional<DeclaringInstance> declaring =
-      unit_lowerer.StateDeclaredLayout(cls, stated);
-  if (!declaring.has_value()) {
-    throw InternalError(
-        "StateClassFromDeclaration: a class stated in the body of a scope "
-        "belongs to no instance -- please report this as a bug");
-  }
-  const DeclaringInstance& instance = *declaring;
+  unit_lowerer.StateDeclaredLayout(cls, stated);
+  // An interface class has no object to record its run-time class in, and
+  // none of its entries runs on one (LRM 8.26).
+  const std::optional<RunTimeClassThroughMember> recorded =
+      RecordsRunTimeClass(declared)
+          ? std::optional(unit_lowerer.RunTimeClassMemberOf(cls))
+          : std::nullopt;
   stated.conforming = unit_lowerer.ConformanceOf(cls);
-  // Only a class belonging to an instance has code in the body realizing its
-  // scope.
+  // Only a class a scope declares has code in the body realizing its scope.
   const auto entry = [&](mir::CallableId operation_of, CallableForm form) {
     return EntryOf(
-        unit_lowerer, instance, operation_of, form,
+        unit_lowerer, recorded, operation_of, form,
         unit_lowerer.PublishedClassOf(*declared.instance_scope));
   };
 
@@ -410,8 +519,9 @@ auto StateClassFromDeclaration(UnitLowerer& unit_lowerer, hir::ClassId cls)
   }
   // What `randomize()` asks of the class (LRM 18.6), the form a waited
   // evaluation calls of each function (LRM 9.4.2) and the form a constant
-  // function call runs (LRM 13.4.3), and which instances an object of it is of
-  // (LRM 6.22), with the body recording that in a new object.
+  // function call runs (LRM 13.4.3), the run-time class an object of it was
+  // made of (LRM 6.22, 8.25), where the class declares the member recording
+  // it, and what the run does to each run-time class of it.
   const auto define = [&](mir::CallableId callable, mir::CallableCode code) {
     unit.StateCallable(callable, std::move(code));
   };
@@ -430,18 +540,20 @@ auto StateClassFromDeclaration(UnitLowerer& unit_lowerer, hir::ClassId cls)
   for (const auto& [method, form] : callables.constant_forms) {
     define_entry(form, CallableFormOf(declared.methods.Get(method).dispatch));
   }
-  if (const std::optional<mir::CallableId> kept =
-          callables.declaring_instance) {
-    stated.declaring_instance = *kept;
-    define(*kept, DeclaringInstanceBody(unit, id, stated, instance));
-    const mir::CallableId recorder =
-        unit_lowerer.DeclaringInstanceRecorderOf(id);
-    stated.declaring_instance_recorder = recorder;
-    define_entry(recorder, CallableForm::kRecordsDeclaringInstance);
+  if (DeclaresRunTimeClassMember(classes, declared)) {
+    const mir::CallableId getter = unit_lowerer.RunTimeClassGetterOf(id);
+    stated.run_time_class = getter;
+    define(
+        getter,
+        RunTimeClassBody(unit, stated.self_pointer_type, recorded->member));
   }
-  stated.interface_reaches = callables.reaches;
-  for (const mir::InterfaceReach& named : callables.reaches) {
-    define_entry(named.reach, CallableForm::kTypeAssociated);
+  if (const std::optional<mir::CallableId> link = callables.link) {
+    stated.link = *link;
+    define_entry(*link, CallableForm::kTypeAssociated);
+  }
+  if (const std::optional<mir::CallableId> initialize = callables.initialize) {
+    stated.initialize = *initialize;
+    define_entry(*initialize, CallableForm::kTypeAssociated);
   }
   if (declared.constructor.has_value()) {
     define_entry(

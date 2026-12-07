@@ -1,8 +1,10 @@
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <vector>
 
+#include "lyra/base/arena.hpp"
 #include "lyra/base/registry.hpp"
 #include "lyra/diag/source_span.hpp"
 #include "lyra/hir/class_id.hpp"
@@ -60,34 +62,51 @@ struct StaticPropertyInit {
 // formal -- so an empty list means the base takes nothing rather than that
 // nobody computed one.
 //
-// The base's part of an object belongs to the instance the base was declared
-// in (LRM 6.22), which the object records as it is created, before anything
-// runs on it. `declaring_instance` is how this class's own declaring scope
-// reaches the base's, and a name in the base's bodies is searched outward from
-// there (LRM 23.9) whichever class extends it. Present exactly where the base
-// keeps that instance, which is the base's own declaration to say.
-//
 // `span` is where the source enters the base: the call it wrote, or the class
 // where it wrote none.
 struct BaseCall {
-  std::optional<DeclaringInstanceReach> declaring_instance;
   std::vector<ExprId> arguments;
   diag::SourceSpan span;
 
   auto operator==(const BaseCall&) const -> bool = default;
 };
 
-// One name of an interface class a declaration writes -- what a class
-// implements, or what an interface class extends (LRM 8.26.2) -- whose class
-// is a type of an instance (LRM 6.22): the interface class, and how the
-// declaring scope of the class writing the name reaches the instance whose
-// copy it means, as a `new` written there reaches the instance of a class it
-// names.
-struct InterfaceReach {
-  ClassId of;
-  DeclaringInstanceReach reach;
+// The position of one instance among those a run-time class is applied to
+// (LRM 6.22, 8.25), the instance declaring the class first where one does.
+struct InstancePosition {
+  std::uint32_t value = base::kUnassignedId;
 
-  auto operator==(const InterfaceReach&) const -> bool = default;
+  auto operator<=>(const InstancePosition&) const
+      -> std::strong_ordering = default;
+};
+
+inline constexpr InstancePosition kDeclaringInstancePosition{0};
+
+// A class a run-time class of a specialization a namespace holds resolves as
+// it is linked (LRM 8.25): `cls`, applied to the instances at `positions` among
+// those the specialization is applied to, in `cls`'s order of them.
+struct RunTimeClassReference {
+  ClassId cls;
+  std::vector<InstancePosition> positions;
+
+  auto operator==(const RunTimeClassReference&) const -> bool = default;
+};
+
+// What linking each run-time class of a class that is a type of instances
+// (LRM 6.22, 8.25) fills in from other run-time classes: what the class
+// extends, where that is such a type too, and each interface class of
+// instances its declaration names -- what it implements, or what an interface
+// class extends (LRM 8.26.2) -- in the order written, an object of the class
+// being of each. A class of instances a namespace holds also lists
+// `references`, every one its bodies and these name, which a reach of its own
+// names a position of; any other class reaches them as slots of the scope
+// declaring it.
+struct RunTimeClassLinkage {
+  std::optional<RunTimeClassReach> base;
+  std::vector<RunTimeClassReach> local_interfaces;
+  base::Arena<RunTimeClassReference, RunTimeClassReferenceId> references;
+
+  auto operator==(const RunTimeClassLinkage&) const -> bool = default;
 };
 
 // The bodies of a class this unit declares (LRM 8): what lowering the class
@@ -125,11 +144,8 @@ struct InterfaceReach {
 // base's construction, so "nobody computed the arguments" is not a state this
 // reaches.
 //
-// `interface_reaches` holds one entry for each name of an interface class of
-// an instance the declaration writes, in the order written; a name of one that
-// belongs to no instance has none. A value of the class is a value of the copy
-// each name reaches, and two names of one interface class may reach two
-// copies.
+// `run_time_class` is what the class names of the types the run makes, where
+// it is a type of instances, and empty otherwise.
 //
 // `field_inits` peers with `constructor` for the same reason: an initializer
 // executes as part of the class's construction protocol before the user
@@ -142,9 +158,9 @@ struct InterfaceReach {
 // expression tree (LRM 10.5), kept separate from the constructor body because
 // such an initializer runs once for the cell rather than once per instance
 // constructed. It is a bare `ProceduralBody` -- no `self`, no receiver --
-// because the code carries no per-instance context. Where those expressions
-// run is not stated here: it follows what replicates the class declaration,
-// which is the declaring scope's to answer.
+// because the code carries no per-instance context. They run once for the
+// class where it is a type of no instance, and once for each of its run-time
+// classes otherwise.
 //
 // `static_property_inits` pairs each source-written `= value` initializer
 // with what the class keeps that it sets -- its static properties in source
@@ -165,7 +181,7 @@ struct ClassDecl {
   base::Registry<SubroutineDecl, MethodId> methods;
   SubroutineDecl constructor;
   BaseCall base_call;
-  std::vector<InterfaceReach> interface_reaches;
+  RunTimeClassLinkage run_time_class_linkage;
   std::vector<FieldInit> field_inits;
   ProceduralBody static_init;
   std::vector<StaticPropertyInit> static_property_inits;

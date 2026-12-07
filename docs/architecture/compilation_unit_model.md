@@ -11,8 +11,8 @@ signature and from nothing else.
 - The identity of the compilation unit as the primary semantic boundary of the compiler.
 - The enumeration of compilation-unit kinds: module, interface, program, package, the scope of a
   compilation-unit input (`$unit`), a specialization of a package's or a `$unit` scope's generic
-  class that no instance replicates, the design's root, and a text of Lyra's own it reads in beside
-  the design (its definitions of the built-in package `std`'s classes, and the coverage library).
+  class, the design's root, and a text of Lyra's own it reads in beside the design (its definitions
+  of the built-in package `std`'s classes, and the coverage library).
 - The rule that a compilation unit compiles independently, given only its own contents and what the
   units it references publish: their signatures, and the parameter values of each lowering it
   reaches.
@@ -43,13 +43,15 @@ signature and from nothing else.
 
 1. A compilation unit is the primary unit of compilation. Kinds include module, interface, program,
    package, the scope of a compilation-unit input, a specialization of a package's or a `$unit`
-   scope's generic class that no instance replicates, whose parameters are written wherever it is
-   named and which the scope declaring the generic therefore cannot hold, and the design's root,
-   which no source declares and which builds each top-level instance
-   ([`runtime_model.md`](runtime_model.md)). A unit holds exactly the declarations its own source
-   fixes: a specialization is held by the scope that replicates it -- the innermost instance scope
-   among the one enclosing it and those replicating each of its type arguments (LRM 6.22, 8.25) --
-   and is a unit of its own where no instance replicates it.
+   scope's generic class, whose parameters are written wherever it is named and which the scope
+   declaring the generic therefore cannot hold, and the design's root, which no source declares and
+   which builds each top-level instance ([`runtime_model.md`](runtime_model.md)). A unit holds
+   exactly the declarations its own source fixes: a specialization of a generic a design element
+   declares is held by that element's unit, and a specialization of a package's or a `$unit` scope's
+   generic is a unit of its own, whatever instances its parameters' types belong to, since every
+   unit naming it only names it. Where a parameter's type belongs to an instance, the specialization
+   is written with that type as the declaration it is, of the unit declaring it, and the instance is
+   applied as the run makes the type ([`object_model.md`](object_model.md) invariant 14).
 2. A compilation unit's compile-time artifacts are class-level. They do not depend on any specific
    instance.
 3. All semantic information needed to compile a unit is owned by the unit itself. Compilation never
@@ -238,6 +240,10 @@ Each shape below fails a requirement of [`north_star.md`](north_star.md) or an i
   generic where its arguments come from another unit. It fails invariant 1: that scope's content
   would follow how other units use it, and two units would depend on each other where the program
   has one depending on the other.
+- A specialization of a package's or a `$unit` scope's generic held by the unit of an instance its
+  parameters' types belong to. It fails invariant 1: that unit would hold a declaration its own
+  source never writes, and a specialization on types of two instances neither enclosing the other
+  would have no one unit to hold it (LRM 8.25).
 
 ## Notes / Examples
 
@@ -315,6 +321,6 @@ That name is stable across edits to the scope's body, differs between inputs, an
 by the unit and by every referrer, with no table between them.
 
 The term "compilation unit" here is the compiler's own: a module, interface, program, package,
-`$unit` scope, free-standing specialization, the design's root, or a text of Lyra's own. It is not
-the LRM's "compilation unit" (LRM 3.12.1), which names the set of files whose `$unit` scope one such
-unit holds; the two meet only there.
+`$unit` scope, specialization of a package's or a `$unit` scope's generic, the design's root, or a
+text of Lyra's own. It is not the LRM's "compilation unit" (LRM 3.12.1), which names the set of
+files whose `$unit` scope one such unit holds; the two meet only there.

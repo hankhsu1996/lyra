@@ -385,13 +385,19 @@ auto BuildMachineIntMin(
   return BuildMachineIntChosen(unit, block, BinaryOp::kLessThan, lhs, rhs);
 }
 
+auto BuildMachineArray(
+    const CompilationUnit& unit, Builder block, TypeId element,
+    std::vector<ExprId> parts) -> ExprId {
+  const TypeId type = MachineArrayOf(unit.types, element, parts.size());
+  return block.Add(
+      Expr{.data = CompositeExpr{.parts = std::move(parts)}, .type = type});
+}
+
 auto BuildMachineIntArray(
     const CompilationUnit& unit, Builder block, std::vector<ExprId> numbers)
     -> ExprId {
-  const TypeId type =
-      MachineArrayOf(unit.types, unit.builtins.machine_int64, numbers.size());
-  return block.Add(
-      Expr{.data = CompositeExpr{.parts = std::move(numbers)}, .type = type});
+  return BuildMachineArray(
+      unit, block, unit.builtins.machine_int64, std::move(numbers));
 }
 
 auto BuildMachineIntConditional(

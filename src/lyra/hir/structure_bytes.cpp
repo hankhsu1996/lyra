@@ -25,7 +25,7 @@
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_definition.hpp"
 #include "lyra/support/def_path.hpp"
-#include "lyra/support/imported_runtime_class.hpp"
+#include "lyra/support/imported_library_class.hpp"
 
 namespace lyra::hir {
 
@@ -223,7 +223,7 @@ class Writer {
             },
             [&](const ImportedClassHandleType& t) {
               Mark('I');
-              Text(support::ImportedRuntimeClassName(t.klass));
+              Text(support::ImportedLibraryClassName(t.klass));
             },
             [&](const WeakHandleType& t) {
               Mark('w');
@@ -506,6 +506,7 @@ class Writer {
         Optional(method.replaces, [&](RandomizationHook hook) { Kind(hook); });
         Optional(method.makes, [&](CovergroupId id) { Covergroup(id); });
       });
+      Number(cls.of_instances ? 1 : 0);
       Optional(cls.instance_scope, [&](const support::DefPath& scope) {
         OwnPath(scope);
       });

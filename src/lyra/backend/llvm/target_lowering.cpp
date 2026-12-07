@@ -386,7 +386,7 @@ auto TargetLowering::StorageAt(const lir::Place& place) const
     -> diag::Result<std::optional<support::DeclaredMemberStorage>> {
   const lir::TypeId type = lir::PlaceType(*unit_, *fn_, place);
   const lir::Type& stated = unit_->types.Get(type);
-  if (stated.RuntimeClassOf().has_value() || stated.Is<lir::ObjectType>()) {
+  if (stated.LibraryClassOf().has_value() || stated.Is<lir::ObjectType>()) {
     return std::nullopt;
   }
   MemberSlotRole role = MemberSlotRole::kVariable;

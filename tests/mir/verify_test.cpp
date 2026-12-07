@@ -3278,13 +3278,9 @@ TEST(MirVerifyTest, WhatEveryBodyStatesReachesNoClassOneBodyHas) {
               LibraryTypeOf(u.types, abi::LibraryDeclOf<abi::InterfaceRow>()),
               std::move(rows)));
       definition.Set(&abi::ObjectDefinition::methods, null);
-      definition.Set(&abi::ObjectDefinition::declaring_instance, null);
-      definition.Set(
-          &abi::ObjectDefinition::interface_reaches,
-          ViewOf(
-              u,
-              LibraryTypeOf(u.types, abi::LibraryDeclOf<abi::InterfaceReach>()),
-              {}));
+      definition.Set(&abi::ObjectDefinition::run_time_class, null);
+      definition.Set(&abi::ObjectDefinition::link, null);
+      definition.Set(&abi::ObjectDefinition::initialize, null);
       stated.definition = std::move(definition).Build();
       u.DefineClass(shared, std::move(stated));
     });

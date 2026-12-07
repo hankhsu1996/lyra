@@ -107,14 +107,15 @@ struct ScopeDeclarations {
   auto operator==(const ScopeDeclarations&) const -> bool = default;
 };
 
-// A class static property (LRM 8.9): a named, mutable type-associated storage
-// cell the class owns, shared by every instance.
+// A class static property (LRM 8.9): a mutable type-associated storage cell
+// the class owns, shared by every object of it. Only a class that is a type of
+// no instance owns one; the static properties of a class that is a type of
+// instances are its run-time classes' (LRM 8.25).
 // What the cell starts out holding is a design-init fact (LRM 10.5) and is not
-// on this declaration: the assignment lands in whatever brings the cell's owner
-// up, which is the declaring instance's construction where a structural scope
-// replicates the class and the declaring unit's namespace bring-up where
-// nothing does. Initializer timing and per-cell identity are separate concerns,
-// and a statement list is the one home a backend reads for either.
+// on this declaration: the assignment lands in the bring-up of the namespace
+// unit declaring the class. Initializer timing and per-cell identity are
+// separate concerns, and a statement list is the one home a backend reads for
+// either.
 // It carries no name, for the reason a field carries none: the pool also takes
 // what a class's bodies keep for the whole class, and those cells the source
 // never declared.
@@ -151,17 +152,6 @@ struct NamedStaticProperty {
 struct ConformingBehavior {
   VirtualSlot interface_behavior;
   std::optional<VirtualSlot> answered_by;
-};
-
-// An interface class the class's own declaration names (LRM 8.26.2) that is a
-// type of an instance (LRM 6.22), and the callable of the class answering,
-// handed the instance the class belongs to, the instance that name reaches.
-// It takes no object: an interface class has none, and the name reaches the
-// same instance whatever object asks. The library follows these through the
-// definitions for a cast toward an interface class (LRM 8.26.5).
-struct InterfaceReach {
-  ClassId of;
-  CallableId reach;
 };
 
 // A method the class defines that something reaches without knowing the
@@ -276,20 +266,25 @@ struct Class {
   // it answers. A body answering one is no method of the source and takes no
   // part in dispatch; the library finds it through the class's definition.
   std::map<support::LibraryCallback, CallableId> library_callbacks;
-  // The body answering, of an object, the instance the class belongs to (LRM
-  // 6.22), as the object keeps it; none where the class belongs to none, for
-  // an interface class, which keeps nothing, and for a class another unit
-  // defines, whose definition that unit emits.
-  std::optional<CallableId> declaring_instance;
-  // The body recording that instance in an object being created, which
-  // whatever creates the object and every class extending this one call, from
-  // any unit; none where the class belongs to none, and for an interface
-  // class, which has no object to record it in.
+  // The body answering, of an object of a class that is a type of instances
+  // (LRM 6.22, 8.25), the run-time class it was made of, held by the first
+  // class of a lineage recording one, whichever unit defines it: the definition
+  // of every class extending that one enters it as its own. None for any other
+  // class.
+  std::optional<CallableId> run_time_class;
+  // The body recording in an object being created of a covergroup's class the
+  // instance the covergroup belongs to (LRM 19.3), which whatever creates the
+  // object and every class extending this one call, from any unit; none for
+  // any other class.
   std::optional<CallableId> declaring_instance_recorder;
-  // One for each name of an interface class of an instance the class's own
-  // declaration writes, in the order written; what the class it extends names
-  // is that class's.
-  std::vector<InterfaceReach> interface_reaches;
+  // The bodies the run calls on each run-time class of a class of instances:
+  // one linking it, once the run has loaded it, with the run-time classes it
+  // resolves and the object keeping its static properties, and one giving those
+  // the values their declarations assign (LRM 10.5). None for a class of no
+  // instance and for a class another unit defines; an interface class keeps
+  // no property and has only the first.
+  std::optional<CallableId> link;
+  std::optional<CallableId> initialize;
   // The DPI-C exports an instance of the class answers (LRM 35.5.3): the C
   // identifier the foreign side calls each by, and the body it reaches. Only a
   // class an instance of the design hierarchy is built of has any.

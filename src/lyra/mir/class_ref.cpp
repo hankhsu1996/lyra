@@ -62,8 +62,8 @@ auto ClassOfObject(const TypePool& types, TypeId object) -> ClassId {
           // A class the runtime library defines: a symbol is its whole
           // identity, so no declaration of this unit stands behind it.
           [&](const LibraryType& t) {
-            return support::DeclarationOf(t.decl).runtime_class.has_value()
-                       ? refers_to_no_class("an object of a runtime class")
+            return support::DeclarationOf(t.decl).library_class.has_value()
+                       ? refers_to_no_class("an object of a library class")
                        : not_an_object();
           },
           [&](const IntegralType&) { return not_an_object(); },

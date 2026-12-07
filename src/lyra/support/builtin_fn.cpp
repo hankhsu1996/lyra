@@ -2308,10 +2308,51 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "dynamic_cast",
           .declaration = RuntimeFunction("DynamicCast"),
           .takes_the_location = false};
-    case BuiltinFn::kIsOfInterfaceOf:
+    case BuiltinFn::kDynamicCastToRunTimeClass:
       return {
-          .name = "is_of_interface_of",
-          .declaration = RuntimeFunction("IsOfInterfaceOf"),
+          .name = "dynamic_cast_to_run_time_class",
+          .declaration = RuntimeFunction("DynamicCastToRunTimeClass"),
+          .takes_the_location = false};
+    case BuiltinFn::kLoadRunTimeClass:
+      return {
+          .name = "load_run_time_class",
+          .declaration = RuntimeFunction("LoadRunTimeClass"),
+          .takes_the_runtime_handle = true,
+          .takes_the_location = false};
+    case BuiltinFn::kRunTimeClassInstance:
+      return {
+          .name = "run_time_class_instance",
+          .declaration = RuntimeFunction("RunTimeClassInstance"),
+          .takes_the_location = false,
+          .can_unwind = false};
+    case BuiltinFn::kRunTimeClassResolvedClass:
+      return {
+          .name = "run_time_class_resolved_class",
+          .declaration = RuntimeFunction("RunTimeClassResolvedClass"),
+          .takes_the_location = false,
+          .can_unwind = false};
+    case BuiltinFn::kRunTimeClassPrimarySuper:
+      return {
+          .name = "run_time_class_primary_super",
+          .declaration = RuntimeFunction("RunTimeClassPrimarySuper"),
+          .takes_the_location = false,
+          .can_unwind = false};
+    case BuiltinFn::kRunTimeClassStatics:
+      return {
+          .name = "run_time_class_statics",
+          .declaration = RuntimeFunction("RunTimeClassStatics"),
+          .takes_the_location = false,
+          .can_unwind = false};
+    case BuiltinFn::kLinkRunTimeClass:
+      return {
+          .name = "link_run_time_class",
+          .declaration = RuntimeFunction("LinkRunTimeClass"),
+          .takes_the_location = false};
+    case BuiltinFn::kInitializeRunTimeClasses:
+      return {
+          .name = "initialize_run_time_classes",
+          .declaration = RuntimeFunction("InitializeRunTimeClasses"),
+          .takes_the_runtime_handle = true,
           .takes_the_location = false};
     case BuiltinFn::kPtrRead:
       return {

@@ -63,6 +63,21 @@ void AppendInterface(
   }
 }
 
+// The body the nearest class of the lineage of `cls`, starting at `cls`
+// itself, gives as `given` reads it off the class, or none where no class
+// gives one.
+template <typename Given>
+auto NearestGiven(const CompilationUnit& unit, ClassId cls, const Given& given)
+    -> std::optional<CallableId> {
+  for (std::optional<ClassId> at = cls; at.has_value();
+       at = DeclaredBase(unit.GetClass(*at))) {
+    if (const std::optional<CallableId> found = given(unit.GetClass(*at))) {
+      return found;
+    }
+  }
+  return std::nullopt;
+}
+
 }  // namespace
 
 auto DispatchTableOf(const CompilationUnit& unit, ClassId cls)
@@ -98,14 +113,14 @@ auto DispatchedBody(
 auto CallbackBodyOf(
     const CompilationUnit& unit, ClassId cls, support::LibraryCallback callback)
     -> std::optional<CallableId> {
-  for (std::optional<ClassId> at = cls; at.has_value();
-       at = DeclaredBase(unit.GetClass(*at))) {
-    if (const std::optional<CallableId> given =
-            unit.GetClass(*at).CallbackBody(callback)) {
-      return given;
-    }
-  }
-  return std::nullopt;
+  return NearestGiven(
+      unit, cls, [&](const Class& at) { return at.CallbackBody(callback); });
+}
+
+auto RunTimeClassBodyOf(const CompilationUnit& unit, ClassId cls)
+    -> std::optional<CallableId> {
+  return NearestGiven(
+      unit, cls, [](const Class& at) { return at.run_time_class; });
 }
 
 auto InterfacesOf(const CompilationUnit& unit, ClassId cls)
@@ -160,8 +175,8 @@ auto DispatchNameOf(const CompilationUnit& unit, CallableId method)
           cls.CallbackAnsweredBy(method)) {
     return *callback;
   }
-  if (cls.declaring_instance == method) {
-    return DeclaringInstanceName{};
+  if (cls.run_time_class == method) {
+    return RunTimeClassName{};
   }
   const std::optional<VirtualDispatchRole>& role =
       VirtualDispatchOf(unit.callables.Get(method));

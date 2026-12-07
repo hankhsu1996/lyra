@@ -106,12 +106,18 @@ struct ClassKeyInput {
   auto operator==(const ClassKeyInput&) const -> bool = default;
 };
 
-// What a class specialization is: the class it specializes, and what each of
-// its parameters was bound to. Equality is structural, so two keys agree or
-// differ on their parts and never on a rendering of them.
+// What a class specialization is: the class it specializes, what each of its
+// parameters was bound to, and how its code reaches each instance its parts
+// belong to (`InstancePatternOf`), since a parameter names a type by its
+// declaration, which two instances of one unit declare alike, while whether
+// two such types are the same type is what its code may compare (LRM 6.22,
+// 6.23). Each part is held as an identity, text two parts write alike only
+// where they are the same, so two keys agree or differ on their parts and
+// never on a rendering of them.
 struct ClassKey {
   std::string definition;
   std::vector<ClassKeyInput> inputs;
+  std::vector<std::string> instance_pattern;
 
   auto operator==(const ClassKey&) const -> bool = default;
 };
@@ -336,23 +342,45 @@ auto DeclaringCompilationUnit(const slang::ast::Symbol& decl)
 [[nodiscard]] auto DeclaredInLibraryText(const slang::ast::Symbol& decl)
     -> bool;
 
-// The structural scope whose instances each have their own copy of `decl`, a
-// declaration or a type (LRM 6.22): a type declared inside an instance is a
-// type of that instance. A specialization of a generic class is a type of its
-// own for each set of parameters (LRM 8.25), so one specialized on a type of an
-// instance is a type of that instance too, wherever the generic was declared.
-// So the answer is the innermost instance body or generate block among the one
-// enclosing `decl` and those replicating each type argument of a specialization
-// `decl` is or lies in; where none is, the package or `$unit` scope enclosing
-// `decl`, which no instance replicates. A class nested inside another class is
-// a type of the same instance the outer one is, since SystemVerilog gives it no
-// reach into the outer object.
+// The structural scope whose text holds `decl`, a declaration or a type, and
+// whose instances each have their own copy of it (LRM 6.22): the innermost
+// instance body or generate block enclosing it, or where none does, the package
+// or `$unit` scope, which no instance replicates. A class nested inside another
+// class is replicated with the outer one, since SystemVerilog gives it no reach
+// into the outer object.
 [[nodiscard]] auto ReplicatingScope(const slang::ast::Symbol& decl)
     -> const slang::ast::Scope&;
+
+// The instances `type`, a class or a covergroup, is a type of (LRM 6.22, 8.25),
+// as the scopes they are of: first the one replicating its declaration, where
+// that is an instance's, then those each type argument of a specialization it
+// is or lies in belongs to, outermost specialization first and in the order
+// its parameters are declared, each once. A specialization is a type of its
+// own for each set of parameters (LRM 8.25), so one on types of two instances
+// neither enclosing the other is a type of both. Empty where it is a type of
+// no instance.
+[[nodiscard]] auto InstancesOf(const slang::ast::Symbol& type)
+    -> std::vector<const slang::ast::Scope*>;
+
+// How the code of `type` reaches each instance it is a type of, in the order
+// `InstancesOf` reaches them, counting each as often as it is reached: where an
+// instance declares `type`, how that instance's code reaches it -- itself, an
+// instance an interface port of it is bound to, or one enclosing it -- and
+// otherwise where it stands among `InstancesOf(type)`, which is how a run-time
+// class of it holds it. Two specializations of one generic whose parameters
+// name types alike are one code exactly where these agree, since their code
+// differs only in how it reaches the instances, and which of their types are
+// the same type is what it can compare (LRM 6.23).
+[[nodiscard]] auto InstancePatternOf(const slang::ast::Symbol& type)
+    -> std::vector<std::string>;
 
 // Whether `scope` is a scope of the design hierarchy: a design element's body
 // or a generate block, each of which every instance has its own of.
 [[nodiscard]] auto IsInstanceScope(const slang::ast::Scope& scope) -> bool;
+
+// Whether each instance has its own copy of `decl`'s declaration: the scope
+// replicating it is one of the design hierarchy.
+[[nodiscard]] auto DeclaredInAnInstance(const slang::ast::Symbol& decl) -> bool;
 
 // The symbol whose compilation unit holds `decl`: the one whose own source
 // fixes everything `decl` is, so no unit's content follows from how another
@@ -360,8 +388,9 @@ auto DeclaringCompilationUnit(const slang::ast::Symbol& decl)
 // the design element's body that scope lies in. Otherwise, one that is or lies
 // in a specialization of a generic class belongs to that specialization, which
 // is a unit of its own, since its parameters are written wherever it is named
-// and the unit declaring the generic fixes none of them (LRM 8.25). Every other
-// declaration belongs to its declaring compilation unit.
+// and the unit declaring the generic fixes none of them (LRM 8.25) -- whatever
+// instances the types it is given belong to, which are the run's to supply.
+// Every other declaration belongs to its declaring compilation unit.
 [[nodiscard]] auto UnitHomeOf(const slang::ast::Symbol& decl)
     -> const slang::ast::Symbol&;
 
@@ -372,11 +401,12 @@ auto DeclaringCompilationUnit(const slang::ast::Symbol& decl)
 // the file-set scope are named once and declare once.
 [[nodiscard]] auto IsDesignElement(const slang::ast::Symbol& unit) -> bool;
 
-// Whether `type`, a class or a covergroup, belongs to an instance (LRM 6.22):
-// an instance replicates it, so each instance of that scope has a type of its
-// own. One a package or the `$unit` scope declares belongs to none, whichever
-// unit reaches it, unless it is a specialization on a type that does.
-[[nodiscard]] auto BelongsToAnInstance(const slang::ast::Symbol& type) -> bool;
+// Whether `type`, a class or a covergroup, is a type of instances (LRM 6.22,
+// 8.25): `InstancesOf` names at least one, and the coverage library, whose
+// classes count what a covergroup samples, does not declare it. No text of the
+// design names a class of that library, so no design observes which instances
+// one of its specializations belongs to.
+[[nodiscard]] auto OfInstances(const slang::ast::Symbol& type) -> bool;
 
 // The name a compilation unit publishes for itself, so a consumer reaching one
 // of its declarations and the unit emitting that declaration agree with no

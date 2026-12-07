@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <variant>
 #include <vector>
@@ -36,13 +37,15 @@ struct BoundImplicitParameters {
 
 // Binds what a body of `owner` of the given form takes ahead of its formals,
 // each under its own identity so a closure inside the body reaches it by
-// capture: the object for any body run on one, then, where the class belongs
-// to an instance, that instance for a body no object records it for -- a
-// type-associated one, or the one recording it in a new object, which writes
-// it first into the member the object records it in. A body handed the
-// instance reaches it through that parameter; any other keeps the way `frame`
-// reaches it. A body taking an object that lives while referenced also holds a
-// share of it from where it begins (LRM 8.29), which its closures capture to
+// capture: the object for any body run on one, then what the class keeps of
+// where an object was made, for a body no object records it for. A
+// covergroup's class keeps the instance it belongs to, which a type-associated
+// body and the one recording it in a new object are handed -- the latter
+// writing it first into the member the object records it in -- and reach it
+// through; a class that is a type of instances keeps its run-time class, which
+// a type-associated body is handed and holds. Any other keeps the way `frame`
+// reaches them. A body taking an object that lives while referenced also holds
+// a share of it from where it begins (LRM 8.29), which its closures capture to
 // keep the object.
 auto BindImplicitParameters(
     const UnitLowerer& unit_lowerer, const WalkFrame& frame,
@@ -117,14 +120,72 @@ auto BuildEnclosingScopeReceiver(
     const WalkFrame& frame, const mir::CompilationUnit& unit,
     mir::EnclosingHops hops) -> mir::ExprId;
 
-// The instance a new object of a class that belongs to one records, or a
+// The run-time class the body `frame` lowers runs as (LRM 6.22, 8.25), read
+// where the body holds it, added to the frame's block.
+auto BuildOwnRunTimeClass(
+    const WalkFrame& frame, const mir::CompilationUnit& unit) -> mir::ExprId;
+
+// The member `member` of the object `object` points at, in which the object
+// records the run-time class it was made of (LRM 6.22, 8.25), as a place; and
+// the run-time class the code of the class at `super_depth` among the classes
+// of the object's lineage that are types of instances runs as, read off the one
+// recorded there. Each added to `block`.
+auto BuildRunTimeClassMember(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId object,
+    const mir::ClassFieldTarget& member) -> mir::ExprId;
+auto BuildPrimarySuperOfObject(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId object,
+    const mir::ClassFieldTarget& member, std::uint32_t super_depth)
+    -> mir::ExprId;
+
+// The instance at `position` among those the run-time class `run_time_class`
+// is applied to, as the scope every instance is, and the run-time class at
+// `position` among those its bodies name, each added to `block`.
+auto BuildRunTimeClassInstance(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    mir::ExprId run_time_class, hir::InstancePosition position) -> mir::ExprId;
+auto BuildRunTimeClassResolvedClass(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    mir::ExprId run_time_class, hir::RunTimeClassReferenceId reference)
+    -> mir::ExprId;
+
+// The run-time class of the class `cls` applied to `instances`, each the scope
+// an instance is, in the class's order of them (LRM 6.22, 8.25): the one the
+// run already loaded of that pair, or a new one the run links before anything
+// runs. Added to `block`.
+auto BuildLoadRunTimeClass(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ClassId cls,
+    std::vector<mir::ExprId> instances) -> mir::ExprId;
+
+// The run-time class `reach` names from where `frame` stands: one the scope
+// the body counts from loaded as it resolved, which `lowerer` keeps a member
+// for, or one the run-time class the body runs as names.
+template <typename Lowerer>
+auto BuildReachedRunTimeClass(
+    const Lowerer& lowerer, const WalkFrame& frame,
+    const hir::RunTimeClassReach& reach) -> mir::ExprId {
+  const auto& unit = lowerer.Owner().Unit();
+  return std::visit(
+      Overloaded{
+          [&](const hir::ScopeRunTimeClass& made) {
+            return lowerer.ScopeRunTimeClass(frame, made.slot);
+          },
+          [&](const hir::ClassRunTimeClass& named) {
+            return BuildRunTimeClassResolvedClass(
+                unit, frame.Builder(), BuildOwnRunTimeClass(frame, unit),
+                named.reference);
+          }},
+      reach);
+}
+
+// The instance a new object of a covergroup's class records, or a
 // type-associated call hands the class, reached from where `frame` stands -- a
 // climb, or the end of a route `lowerer` holds -- and handed over as the scope
 // every instance is, which is how the class takes it.
 template <typename Lowerer>
 auto BuildImplicitInstanceArgument(
     const Lowerer& lowerer, const WalkFrame& frame,
-    const hir::DeclaringInstanceReach& reach) -> mir::ExprId {
+    const hir::InstanceReach& reach) -> mir::ExprId {
   const auto& unit = lowerer.Owner().Unit();
   const mir::ExprId reached = std::visit(
       Overloaded{
@@ -145,20 +206,20 @@ auto BuildImplicitInstanceArgument(
 }
 
 // Appends to `block` the recording, in the new object `reaches` designates -- a
-// handle or a pointer reaching an object of the class `cls` -- of `instance`,
-// the instance the class belongs to (LRM 6.22): a call of the body of the
-// class recording it, which hands each class the class extends the instance
-// that class belongs to.
+// handle or a pointer reaching an object of the covergroup's class `cls` -- of
+// `instance`, the instance the class belongs to (LRM 19.3). It is a call of
+// the body of the class recording it, which hands the class it extends the
+// instance that one belongs to.
 void AppendDeclaringInstanceRecord(
     const UnitLowerer& unit_lowerer, mir::Builder block, mir::ClassId cls,
     mir::ExprId reaches, mir::ExprId instance);
 
 // A new object of the class `cls`, held by a local of the block `frame` is
 // lowering, of the handle type `handle`, its constructor entered with
-// `arguments`. Where the class belongs to an instance (LRM 6.22), `instance`
-// is that instance, recorded in the object between its creation and its
-// constructor, so nothing runs on the object before it records the instance.
-// Answers a read of the local.
+// `arguments`. Where the class is a covergroup's that belongs to an instance
+// (LRM 19.3), `instance` is that instance, recorded in the object between its
+// creation and its constructor, so nothing runs on the object before it
+// records it. Answers a read of the local.
 auto BuildNewObject(
     const UnitLowerer& unit_lowerer, const WalkFrame& frame, mir::ClassId cls,
     mir::TypeId handle, std::optional<mir::ExprId> instance,

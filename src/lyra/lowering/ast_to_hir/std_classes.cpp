@@ -21,7 +21,7 @@
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
 #include "lyra/support/builtin_fn.hpp"
-#include "lyra/support/imported_runtime_class.hpp"
+#include "lyra/support/imported_library_class.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -80,12 +80,12 @@ auto DefinitionsUnit(slang::ast::Compilation& compilation)
 
 }  // namespace
 
-auto ImportedRuntimeClassOf(const slang::ast::ClassType& cls)
-    -> std::optional<support::ImportedRuntimeClass> {
+auto ImportedLibraryClassOf(const slang::ast::ClassType& cls)
+    -> std::optional<support::ImportedLibraryClass> {
   if (!IsDeclaredInStd(cls)) {
     return std::nullopt;
   }
-  return support::ImportedRuntimeClassNamed(cls.name);
+  return support::ImportedLibraryClassNamed(cls.name);
 }
 
 auto RuntimeCarriedMethodOf(const slang::ast::SubroutineSymbol& method)
@@ -93,12 +93,12 @@ auto RuntimeCarriedMethodOf(const slang::ast::SubroutineSymbol& method)
   const slang::ast::ClassType* declaring = DeclaringClassOf(method);
   if (declaring == nullptr) return std::nullopt;
   const slang::ast::ClassType& owner = *declaring;
-  if (const auto klass = ImportedRuntimeClassOf(owner)) {
+  if (const auto klass = ImportedLibraryClassOf(owner)) {
     switch (*klass) {
-      case support::ImportedRuntimeClass::kProcess:
+      case support::ImportedLibraryClass::kProcess:
         return LowerProcessMethodName(method.name);
     }
-    throw InternalError("RuntimeCarriedMethodOf: unknown runtime class");
+    throw InternalError("RuntimeCarriedMethodOf: unknown library class");
   }
   if (IsDeclaredInStd(owner) && owner.name == "weak_reference" &&
       method.name == "get_id") {

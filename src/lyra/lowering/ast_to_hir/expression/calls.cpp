@@ -1024,7 +1024,7 @@ auto LowerBuiltinClassMethodCall(
   // the call read the class, not only name it. A class the runtime library
   // defines has no lineage of the source's and is extended by none, so the
   // body is the one every object starts with, which does nothing.
-  if (hook.has_value() && !ImportedRuntimeClassOf(declaring).has_value()) {
+  if (hook.has_value() && !ImportedLibraryClassOf(declaring).has_value()) {
     auto cls = lowerer.Owner().ResolveClass(declaring, span);
     if (!cls) return std::unexpected(std::move(cls.error()));
     lowerer.Owner().DeclarationOf(*cls);
@@ -1168,10 +1168,10 @@ auto LowerSubroutineCall(
     if (!static_result_type) {
       return std::unexpected(std::move(static_result_type.error()));
     }
-    auto declaring_instance =
-        unit_lowerer.DeclaringInstanceFrom(declaring_class, frame, span);
-    if (!declaring_instance) {
-      return std::unexpected(std::move(declaring_instance.error()));
+    auto run_time_class =
+        unit_lowerer.RunTimeClassOf(declaring_class, frame, span);
+    if (!run_time_class) {
+      return std::unexpected(std::move(run_time_class.error()));
     }
     auto arguments = std::move(actuals).Through(
         MethodInterfaceOf(unit_lowerer, *callee), frame, span);
@@ -1182,7 +1182,7 @@ auto LowerSubroutineCall(
                 .callee =
                     hir::StaticMethodCallRef{
                         .callee = *std::move(callee),
-                        .declaring_instance = *std::move(declaring_instance)},
+                        .run_time_class = *std::move(run_time_class)},
                 .arguments = std::move(arguments),
             },
         .span = span,

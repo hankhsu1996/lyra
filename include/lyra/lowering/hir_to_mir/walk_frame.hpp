@@ -16,6 +16,7 @@
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/class_id.hpp"
 #include "lyra/mir/enclosing_hops.hpp"
+#include "lyra/mir/expr.hpp"
 #include "lyra/mir/field.hpp"
 #include "lyra/mir/stmt.hpp"
 
@@ -119,18 +120,22 @@ struct EnclosingClass {
 // references count from. A body of a namespace unit belongs to no instance,
 // since nothing replicates a namespace (LRM 26.2), and neither does a body of a
 // class one declares. A body of a structural scope is that instance. A body of
-// a class the scope declares belongs to one instance of it (LRM 6.22) and
-// reaches that instance through what it was handed: the member the object
-// records it in, or -- where no object records it, in a receiver-less callable
-// of such a class or in the constructor that is still building one -- the
-// parameter its callers supply, which is a binding of the body like any other
-// so a closure inside it reaches the instance by capture. Whoever declares the
-// body says which, because only it knows where the body was written; the four
-// are one closed set because they answer one question, and every consumer that
-// needs the instance asks it once.
+// a class the scope declares belongs to one instance of it (LRM 6.22): the
+// first its run-time class is applied to, which the body reaches through that
+// run-time class, however it holds it. A body of a covergroup the scope
+// declares belongs to one (LRM 19.3) and reaches it through what it was handed:
+// the member the object records it in, or -- where no object records it, in a
+// type-associated body or in the body recording it -- the parameter its
+// callers supply, which is a binding of the body like any other so a closure
+// inside it reaches the instance by capture. Whoever declares the body says
+// which, because only it knows where the body was written; these are one
+// closed set because they answer one question, and every consumer that needs
+// the instance asks it once.
 struct NoScope {};
 
 struct ScopeIsSelf {};
+
+struct ScopeThroughRunTimeClass {};
 
 struct ScopeThroughMember {
   mir::FieldId member;
@@ -139,7 +144,26 @@ struct ScopeThroughMember {
 struct ScopeThroughParameter {};
 
 using StructuralBase = std::variant<
-    NoScope, ScopeIsSelf, ScopeThroughMember, ScopeThroughParameter>;
+    NoScope, ScopeIsSelf, ScopeThroughRunTimeClass, ScopeThroughMember,
+    ScopeThroughParameter>;
+
+// How a body of a class that is a type of instances (LRM 6.22, 8.25) holds the
+// run-time class it runs as: through the member the object records the one it
+// was made of in -- declared by the first class of its lineage that is a type
+// of instances, so an object records one whatever its class extends -- read at
+// the super depth of the body's class, its position among the classes of that
+// lineage that are types of instances, as a JVM reads a class's primary super
+// display; or as the parameter a body no object records it for is handed, a
+// binding like any other so a closure inside the body reaches it by capture.
+struct RunTimeClassThroughMember {
+  mir::ClassFieldTarget member;
+  std::uint32_t super_depth = 0;
+};
+
+struct RunTimeClassThroughParameter {};
+
+using OwnRunTimeClass =
+    std::variant<RunTimeClassThroughMember, RunTimeClassThroughParameter>;
 
 // Singly-linked node carrying a class's parent chain so a leaf reference
 // can read the declared type of a member at `hops > 0`. Each node lives on
@@ -270,6 +294,11 @@ struct WalkFrame {
   // nothing that resolves a reference asks what kind of body it is in.
   StructuralBase structural_base;
 
+  // How this body holds the run-time class it runs as, where it is a body of a
+  // class that is a type of instances; settled where its frame is built, as
+  // the structural base is. Absent in any other body.
+  std::optional<OwnRunTimeClass> own_run_time_class;
+
   // The call being lowered into a body that runs after its statement, whose
   // by-value arguments that statement evaluates. Null elsewhere.
   const ArgumentsEvaluatedEarlier* arguments_evaluated_earlier = nullptr;
@@ -302,6 +331,7 @@ struct WalkFrame {
         Overloaded{
             [](const NoScope&) -> std::uint32_t { return 0; },
             [](const ScopeIsSelf&) -> std::uint32_t { return 0; },
+            [](const ScopeThroughRunTimeClass&) -> std::uint32_t { return 1; },
             [](const ScopeThroughMember&) -> std::uint32_t { return 1; },
             [](const ScopeThroughParameter&) -> std::uint32_t { return 1; }},
         structural_base);
@@ -552,6 +582,15 @@ struct WalkFrame {
       -> WalkFrame {
     WalkFrame next = *this;
     next.structural_base = std::move(base);
+    return next;
+  }
+
+  // Enters a body of a class that is a type of instances, stating how it holds
+  // the run-time class it runs as.
+  [[nodiscard]] auto WithOwnRunTimeClass(OwnRunTimeClass held) const
+      -> WalkFrame {
+    WalkFrame next = *this;
+    next.own_run_time_class = held;
     return next;
   }
 };

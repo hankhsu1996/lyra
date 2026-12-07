@@ -258,16 +258,6 @@ auto CollectCompilationUnits(const LowerCompilationFacts& facts)
   return units;
 }
 
-// Where each specialization of a generic class a namespace declares is held.
-// Its parameters are written wherever it is named (LRM 8.25), so the namespace
-// declaring the generic fixes none of them and holds none of its
-// specializations: one specialized on a type an instance replicates is held by
-// that instance's design element, and every other one is a unit of its own.
-struct SpecializationHomes {
-  std::vector<const slang::ast::ClassType*> own_units;
-  PlacedSpecializations placed;
-};
-
 // Binds the text one body writes, which is what its lowering translates; the
 // body of an instance inside it is one of the collected ones and is bound in
 // its turn.
@@ -362,19 +352,21 @@ void BindEveryDefinition(
   }
 }
 
-auto CollectSpecializationHomes(
+// Every specialization of a generic class a namespace declares, each a unit of
+// its own: its parameters are written wherever it is named (LRM 8.25), so the
+// namespace declaring the generic fixes none of them, and whichever instances
+// the types it is given belong to, its code is what its declarations make of
+// them, the instances being the run's to supply. Two whose types differ only
+// in the instances their parts belong to are named alike and are one unit,
+// which the walk visits once, as it does for the unit declaring them.
+auto CollectSpecializationUnits(
     const LowerCompilationFacts& facts, const InstanceNames& names)
-    -> SpecializationHomes {
-  SpecializationHomes homes;
+    -> std::vector<const slang::ast::ClassType*> {
+  std::vector<const slang::ast::ClassType*> units;
   const auto visit = [&](const slang::ast::Symbol& member) {
     const auto* cls = member.as_if<slang::ast::ClassType>();
     if (cls == nullptr || cls->genericClass == nullptr) return;
-    const slang::ast::Symbol& home = UnitHomeOf(*cls);
-    if (&home == cls) {
-      homes.own_units.push_back(cls);
-    } else if (IsDesignElement(home)) {
-      homes.placed[&home].push_back(cls);
-    }
+    if (&UnitHomeOf(*cls) == cls) units.push_back(cls);
   };
   const auto name_of = [&](const slang::ast::ClassType& cls) {
     return UnitName(cls, names);
@@ -385,16 +377,12 @@ auto CollectSpecializationHomes(
   for (const auto* cu : facts.Compilation().getRoot().compilationUnits) {
     WalkDeclarationScopes(*cu, visit, name_of);
   }
-  // Specializations of several generics meet in one list, so each list is
-  // taken in the order of its names.
-  const auto by_name = [&](const slang::ast::ClassType* cls) {
-    return CompilationUnitName(UnitHomeOf(*cls), names) + name_of(*cls);
-  };
-  std::ranges::sort(homes.own_units, {}, by_name);
-  for (auto& [_, placed] : homes.placed) {
-    std::ranges::sort(placed, {}, by_name);
-  }
-  return homes;
+  // Specializations of several generics meet in one list, so it is taken in
+  // the order of their names.
+  std::ranges::sort(units, {}, [&](const slang::ast::ClassType* cls) {
+    return CompilationUnitName(*cls, names);
+  });
+  return units;
 }
 
 // The two port kinds IEEE 1800 forbids leaving unconnected. Every other
@@ -580,7 +568,7 @@ struct DeclaredDesign::Units {
   ElaboratedInstances instances;
   StdDefinitions std_classes;
   std::optional<CoverageLibrary> coverage;
-  SpecializationHomes specialization_homes;
+  std::vector<const slang::ast::ClassType*> specialization_units;
   std::unique_ptr<UnitNames> unit_names;
   std::optional<LoweringFacts> facts;
   std::vector<TopLevelUnit> tops;
@@ -609,8 +597,7 @@ struct DeclaredDesign::Units {
       const slang::ast::InstanceSymbol& instance, const InstanceNames& names,
       diag::DiagnosticSink& sink) -> std::optional<hir::UnitSignature> {
     const LoweringFacts facts_in(
-        sensitivity, policy, names, instances, specialization_homes.placed,
-        std_classes, coverage);
+        sensitivity, policy, names, instances, std_classes, coverage);
     UnitLowerer lowerer(
         facts_in, instance.body, instances.EnvironmentOf(instance),
         hir::LoweringRef{
@@ -657,7 +644,7 @@ struct DeclaredDesign::Units {
               hir::LoweringRef::OfNamespace(
                   CompilationUnitName(*cu, *unit_names))));
     }
-    for (const slang::ast::ClassType* spec : specialization_homes.own_units) {
+    for (const slang::ast::ClassType* spec : specialization_units) {
       lowerers.push_back(
           std::make_unique<UnitLowerer>(
               *facts, *spec, Environment{},
@@ -728,8 +715,6 @@ auto DeclaredDesign::Declare(
   units->std_classes = DefineStdClasses(facts.Compilation());
   units->coverage = DefineCoverageClasses(facts.Compilation(), covergroups);
   BindEveryDefinition(units->std_classes, units->coverage);
-  units->specialization_homes = CollectSpecializationHomes(facts, PathNames{});
-
   const DeclareLowering declare =
       [&units, &sink](
           const slang::ast::InstanceSymbol& instance,
@@ -741,9 +726,11 @@ auto DeclaredDesign::Declare(
     return std::nullopt;
   }
   RequireOneUnitPerVirtualInterfaceType(lowered, *units->unit_names);
+  units->specialization_units =
+      CollectSpecializationUnits(facts, *units->unit_names);
   units->facts.emplace(
       units->sensitivity, policy, *units->unit_names, units->instances,
-      units->specialization_homes.placed, units->std_classes, units->coverage);
+      units->std_classes, units->coverage);
 
   units->DeclareEveryUnit(
       facts, LoweringsOfUnits(lowered, *units->unit_names), sink);

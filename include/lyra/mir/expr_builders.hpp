@@ -72,7 +72,11 @@ void AppendRunTimeCheck(
     const CompilationUnit& unit, Builder block, ExprId lhs, ExprId rhs)
     -> ExprId;
 
-// `numbers`, machine integers, as one array operand of an entry.
+// `parts`, each a value of `element`, as one array operand of an entry, and
+// `numbers`, machine integers, as one.
+[[nodiscard]] auto BuildMachineArray(
+    const CompilationUnit& unit, Builder block, TypeId element,
+    std::vector<ExprId> parts) -> ExprId;
 [[nodiscard]] auto BuildMachineIntArray(
     const CompilationUnit& unit, Builder block, std::vector<ExprId> numbers)
     -> ExprId;

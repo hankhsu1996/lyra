@@ -18,7 +18,6 @@
 #include "lyra/base/translation.hpp"
 #include "lyra/hir/class_decl.hpp"
 #include "lyra/hir/class_id.hpp"
-#include "lyra/hir/class_ref.hpp"
 #include "lyra/hir/clocking_block.hpp"
 #include "lyra/hir/continuous_assign.hpp"
 #include "lyra/hir/covergroup.hpp"
@@ -145,15 +144,15 @@ struct CovergroupBlockEvent {
 // A declaration a scope published, named the way the scope that holds it names
 // it. Which arena it lives in is what says how its storage is built: a data
 // object -- one the scope declares, or a static variable one of its bodies
-// writes (LRM 6.21) -- owns a cell the scope installs, a static property of a
-// class the scope declares owns one the scope holds for that class (LRM 6.22,
-// 8.9), an instance member stands for an object the scope builds and owns, and
-// an interface port stands for one the scope neither owns nor builds. The last
-// two publish the same thing -- a borrowed pointer to another unit's object --
-// and differ only in what this scope does with it.
+// writes (LRM 6.21) -- owns a cell the scope installs, and so does the event a
+// covergroup it declares keeps for its type, an instance member stands for an
+// object the scope builds and owns, and an interface port stands for one the
+// scope neither owns nor builds. The last two publish the same thing -- a
+// borrowed pointer to another unit's object -- and differ only in what this
+// scope does with it.
 using PublishedDecl = std::variant<
-    StructuralDataObjectId, ClassStaticPropertyTarget, CovergroupBlockEvent,
-    InstanceMemberId, InterfacePortId>;
+    StructuralDataObjectId, CovergroupBlockEvent, InstanceMemberId,
+    InterfacePortId>;
 
 // A callable a scope published: a subroutine of the scope, or what lands the
 // drives of an output of a clocking block it declares, which no subroutine the
@@ -294,13 +293,16 @@ struct ViewValueRoute {
 };
 
 // Every walk one scope's names take, gathered while its bodies are lowered and
-// handed to the scope whole, a table per use a name is put to.
+// handed to the scope whole, a table per use a name is put to; and the
+// run-time classes those bodies name (LRM 6.22, 8.25), each loaded once the
+// routes it reaches its instances by are bound, and kept by the scope.
 struct ScopeRoutes {
   base::Arena<ValueRoute, RoutedValueRefId> values;
   base::Arena<ViewPlaceRoute, RoutedViewPlaceRefId> view_places;
   base::Arena<ViewValueRoute, RoutedViewValueRefId> view_values;
   base::Arena<ObjectRoute, RoutedObjectRefId> objects;
   base::Arena<DisableTargetRoute, RoutedDisableTargetRefId> disable_targets;
+  base::Arena<ScopeRunTimeClassSlot, RunTimeClassSlotId> run_time_classes;
 
   auto operator==(const ScopeRoutes&) const -> bool = default;
 };
@@ -737,16 +739,15 @@ struct StructuralScope {
   // arena; the unit owns it, because its foreign symbol is program-global and
   // belongs to no scope (LRM 35.4).
   base::Registry<SubroutineDecl, StructuralSubroutineId> structural_subroutines;
-  // The classes that are types of this scope's instance: those it declares (LRM
-  // 23.9 lists a class among the elements that define a scope, and LRM 6.22
-  // makes one declared here a type of the instance), and the specializations of
-  // a generic on such a type (LRM 8.25). An object of one belongs to the one
-  // instance it was created in and its bodies reach that instance; stating the
-  // relation on the scope is what lets the instance be supplied where it is
-  // known. Every class declared in a scope the body's construction built is
-  // named by one of its scopes, the namespace unit's root scope included, with
-  // the code that body compiled; one declared in a block the construction did
-  // not build (LRM 27.5) is named by none of them and has no code in the body.
+  // The classes this scope declares (LRM 23.9 lists a class among the elements
+  // that define a scope, and LRM 6.22 makes one declared here a type of the
+  // instance), each specialization of a generic it declares among them (LRM
+  // 8.25). Their bodies stand in this scope and reach it as the first instance
+  // their run-time class is applied to. Every class declared in a scope the
+  // body's construction built is named by one of its scopes, the namespace
+  // unit's root scope included, with the code that body compiled; one declared
+  // in a block the construction did not build (LRM 27.5) is named by none of
+  // them and has no code in the body.
   std::vector<ReplicatedClass> replicated_classes;
   // The classes the scope declares (LRM 8.3), each by the name it declares as a
   // hierarchical name writes it (LRM 23.6), whether or not any code of it was

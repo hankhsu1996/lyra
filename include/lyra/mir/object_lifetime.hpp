@@ -39,10 +39,11 @@ template <typename BaseOf>
 }
 
 // The lifetime of the object `pointee`, which a pointer or a reference reaches:
-// an object of a class the program declares, or one of a class of the
-// runtime's, whose declaration states it. Neither states a lifetime of its own,
-// so this is read off what it reaches. Absent where `pointee` is no object,
-// whose storage lives as long as whatever holds it.
+// an object of a class the program declares, or one of a library class, whose
+// declaration states it. Neither states a lifetime of its own, so this is read
+// off what it reaches. Storage elsewhere lives as its declaration says where it
+// says. Absent otherwise, where the storage lives as long as whatever holds
+// it.
 [[nodiscard]] auto ObjectLifetimeOf(const CompilationUnit& unit, TypeId pointee)
     -> std::optional<support::ObjectLifetime>;
 

@@ -149,7 +149,7 @@ If you are looking for a concept, this table points to the canonical doc.
 | Receivers; completion payload; formal defaults; DPI-C callables                                                                          | `callable.md`                   |
 | Closure (`ClosureType`) vs lifted local (a cell held by `Shared<>`); captures                                                            | `compiler_generated_storage.md` |
 | Object model; nominal object types; inheritance; dispatch; handles                                                                       | `object_model.md`               |
-| Construction order; dispatch tables; class definition; `$cast`                                                                           | `object_model.md`               |
+| Construction order; dispatch tables; class definition; run-time class; `$cast`                                                           | `object_model.md`               |
 | Object identity vs a reference's static view                                                                                             | `object_model.md`               |
 | Access continuing past an object reference; upward-name anchors                                                                          | `reference_resolution.md`       |
 | Storage identity; what a reference may bind; access path vs retained identity                                                            | `storage.md`                    |

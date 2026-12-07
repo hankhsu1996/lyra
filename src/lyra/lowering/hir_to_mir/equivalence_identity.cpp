@@ -13,7 +13,7 @@
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/support/def_path.hpp"
-#include "lyra/support/imported_runtime_class.hpp"
+#include "lyra/support/imported_library_class.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -112,7 +112,7 @@ auto EquivalenceIdentityOf(const UnitLowerer& unit_lowerer, hir::TypeId type)
           },
           [](const hir::ImportedClassHandleType& t) {
             return std::format(
-                "class std::{}", support::ImportedRuntimeClassName(t.klass));
+                "class std::{}", support::ImportedLibraryClassName(t.klass));
           },
           [&](const hir::WeakHandleType&) {
             return no_value("a weakly held handle");

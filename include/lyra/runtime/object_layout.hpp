@@ -52,7 +52,7 @@ auto HeldContentsOf(support::DeclaredMemberStorage storage)
     -> std::optional<HeldContents>;
 
 // The same for the part of a value this library builds where a class of the
-// source extends the class of the runtime's `decl` states: what that part
+// source extends the library class `decl` states: what that part
 // occupies, which is where the class's own storage begins.
 auto LibraryPartLayoutOf(support::LibraryDecl decl) -> support::ObjectLayout;
 

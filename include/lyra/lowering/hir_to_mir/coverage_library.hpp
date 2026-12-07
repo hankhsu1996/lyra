@@ -58,10 +58,6 @@ class CoverageLibrary {
   [[nodiscard]] auto ConstructorParamTypes(hir::ClassId cls) const
       -> std::vector<hir::TypeId>;
 
-  // Whether a new object of `cls` records the instance it belongs to (LRM
-  // 6.22).
-  [[nodiscard]] auto KeepsDeclaringInstance(hir::ClassId cls) const -> bool;
-
  private:
   const hir::CompilationUnit* unit_;
   const hir::CoverageLibraryMembers* members_;

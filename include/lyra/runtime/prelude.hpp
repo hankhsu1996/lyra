@@ -67,6 +67,7 @@
 #include "lyra/runtime/reaction.hpp"                // IWYU pragma: keep
 #include "lyra/runtime/read_report.hpp"             // IWYU pragma: keep
 #include "lyra/runtime/reflection.hpp"              // IWYU pragma: keep
+#include "lyra/runtime/run_time_class.hpp"          // IWYU pragma: keep
 #include "lyra/runtime/runtime.hpp"                 // IWYU pragma: keep
 #include "lyra/runtime/runtime_effects.hpp"         // IWYU pragma: keep
 #include "lyra/runtime/runtime_process.hpp"         // IWYU pragma: keep

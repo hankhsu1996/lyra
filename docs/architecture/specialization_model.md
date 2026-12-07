@@ -327,7 +327,15 @@ compare unequal.
     it -- a class, an enumeration, a structure or a union, packed or not (LRM 8.3, 6.22.1) -- and by
     its form where it is built in or built of other types; which instance elaborated the declaration
     is no part of it. The spelling is this compiler's own, so the frontend's hash or rendering of a
-    type, which folds addresses and numbers types in the order it made them, never enters a name.
+    type, which folds addresses and numbers types in the order it made them, never enters a name. A
+    specialization of a generic class is spelled the same way, so two specializations of a package's
+    or a `$unit` scope's generic differing only in the instances their parameters' types belong to
+    are one name, with one addition: where each such instance stands among those the specialization
+    reaches, counting repeats, since which of its types are the same type is what its code can
+    compare (LRM 6.23). Specializations spelled alike are one unit, lowered once, and which of them
+    is lowered is settled by its instances' hierarchical paths rather than by where the frontend
+    allocated it, so every compilation of the design lowers the same one; the instances are applied
+    as the run makes each type ([`object_model.md`](object_model.md) invariant 14).
 12. **What a body states is lowered as the expression the source wrote, never as the answer the
     front end settled, whether or not the standard requires a constant there.** A clause requiring a
     constant expression says the value is known before the program runs, a fact about the source,
@@ -431,3 +439,11 @@ enumeration, a structure or a union, packed or not -- by its declaration (LRM 6.
 declared alike are two. Which instance of a design element a declaration was elaborated for is no
 part of it: the children every instance of a module hands a type the module declares are one unit
 and, where their code comes out alike, one body, whether or not the frontend found them alike.
+
+`lib::Pair #(p.narrow_e, p.narrow_e)` and `lib::Pair #(p.narrow_e, other.narrow_e)`, named in a
+module whose two ports are bound to two instances of one interface: both spell `Pair` on that
+interface's `narrow_e` twice, and they differ in where their instances stand -- the first reaches
+one instance twice, the second two instances once each -- so they are two units -- as they must be
+where `type(A) == type(B)` sizes a member. `lib::Pair #(p.narrow_e, p.narrow_e)` named by two
+instances whose ports are bound to different interface instances is one unit and one body, and two
+run-time classes.

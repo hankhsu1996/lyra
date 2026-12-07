@@ -518,16 +518,9 @@ auto NewLibraryObject(
   }
   arguments.push_back(BuildReportHandedOn(unit, e.Frame()));
   const mir::TypeId handle = HandleTo(e.Lowering(), cls);
-  // A class of this unit's, specialized on a type of an instance, is a type of
-  // that instance (LRM 6.22), which a new object of it records first.
   return BuildNewObject(
       e.Lowering(), e.Frame(), e.Lowering().ClassIdentity(cls), handle,
-      e.Library().KeepsDeclaringInstance(cls)
-          ? std::optional{BuildImplicitInstanceArgument(
-                e.Body(), e.Frame(),
-                hir::DeclaringInstanceReach{hir::StructuralHops{0}})}
-          : std::nullopt,
-      std::move(arguments));
+      std::nullopt, std::move(arguments));
 }
 
 // `entry` handed `closure`, a closure kept for the runtime, which runs it
@@ -619,10 +612,9 @@ auto CovergroupFieldsOf(UnitLowerer& unit_lowerer, const CovergroupClass& cls)
     -> ClassFields {
   ClassFields fields{
       .properties = {},
-      .declaring_instance =
-          TakesDeclaringInstance(unit_lowerer, cls.covergroup)
-              ? std::optional{unit_lowerer.Unit().builtins.scope_ptr}
-              : std::nullopt};
+      .recorded = TakesDeclaringInstance(unit_lowerer, cls.covergroup)
+                      ? std::optional{unit_lowerer.Unit().builtins.scope_ptr}
+                      : std::nullopt};
   for (std::size_t i = 0; i < cls.layout.properties.size(); ++i) {
     fields.properties.push_back(
         PropertyField{
@@ -631,6 +623,22 @@ auto CovergroupFieldsOf(UnitLowerer& unit_lowerer, const CovergroupClass& cls)
                 unit_lowerer, cls, static_cast<std::uint32_t>(i))});
   }
   return fields;
+}
+
+// Places the fields of an object of the class `cls` is written as in `slots`,
+// naming each property in `named`, answering the instance the class belongs
+// to and the member each object records it in, where it belongs to one.
+auto LayOutCovergroupFields(
+    UnitLowerer& unit_lowerer, const CovergroupClass& cls,
+    base::Arena<mir::FieldDecl, mir::FieldId>& slots,
+    std::vector<mir::NamedField>& named) -> std::optional<DeclaringInstance> {
+  ClassFields fields = CovergroupFieldsOf(unit_lowerer, cls);
+  const std::optional<mir::TypeId> recorded = fields.recorded;
+  const std::optional<mir::FieldId> member =
+      LayOutClassFields(std::move(fields), slots, named);
+  return recorded.transform([&](mir::TypeId type) {
+    return DeclaringInstance{.type = type, .member = *member};
+  });
 }
 
 // What every unit states of the class `cls` is written as from what its unit
@@ -644,18 +652,8 @@ auto StateCovergroupLayout(
                     ? mir::ClassRef{unit_lowerer.CovergroupClassIdentity(
                           *cls.published->base)}
                     : mir::ClassRef{mir::ClassObjectRootRef{}};
-  ClassFields fields = CovergroupFieldsOf(unit_lowerer, cls);
-  for (PropertyField& property : fields.properties) {
-    stated.named_fields.push_back(
-        mir::NamedField{
-            .name = std::move(property.name),
-            .slot = stated.fields.Add(mir::FieldDecl{.type = property.type})});
-  }
-  return fields.declaring_instance.transform([&](mir::TypeId type) {
-    return DeclaringInstance{
-        .type = type,
-        .member = stated.fields.Add(mir::FieldDecl{.type = type})};
-  });
+  return LayOutCovergroupFields(
+      unit_lowerer, cls, stated.fields, stated.named_fields);
 }
 
 }  // namespace
@@ -810,7 +808,7 @@ class ClassWriter {
         Overloaded{
             [&](const hir::NameBelowInstance& below) {
               return BuildNameBelowInstanceExpr(
-                  Unit(), e.Frame(), mir::EnclosingHops{below.scopes_out},
+                  Unit(), e.Frame(),
                   below.text.empty()
                       ? own_name
                       : std::format("{}.{}", below.text, own_name));
@@ -844,8 +842,7 @@ class ClassWriter {
       -> std::vector<mir::ExprId> {
     if (!Shape().declaring_instance.has_value()) return {};
     return {BuildImplicitInstanceArgument(
-        e.Body(), e.Frame(),
-        hir::DeclaringInstanceReach{hir::StructuralHops{0}})};
+        e.Body(), e.Frame(), hir::InstanceReach{hir::StructuralHops{0}})};
   }
 
   // The record of the type of the covergroup `of`, as its class answers it.
@@ -1629,7 +1626,7 @@ class ClassWriter {
   }
 
   // The recording, in a new object, of the instance the class belongs to (LRM
-  // 6.22), which also hands the class of the covergroup this one extends the
+  // 19.3), which also hands the class of the covergroup this one extends the
   // instance that one belongs to, reached from this one's.
   void WriteDeclaringInstanceRecorder() const {
     mir::CompilationUnit& unit = Unit();
@@ -1641,7 +1638,7 @@ class ClassWriter {
             .WithBindings(&bindings)
             .WithRunsAsFunctionCall(true),
         Shape(), CallableForm::kRecordsDeclaringInstance);
-    if (const std::optional<hir::DeclaringInstanceReach>& reach =
+    if (const std::optional<hir::InstanceReach>& reach =
             decl_->base_declaring_instance) {
       mir::Builder block = bound.frame.Builder();
       const mir::ExprId instance =
@@ -2042,7 +2039,7 @@ class ClassWriter {
       // The base's type belongs to the instance the base does, reached from
       // this covergroup's (LRM 6.22).
       std::vector<mir::ExprId> arguments;
-      if (const std::optional<hir::DeclaringInstanceReach>& reach =
+      if (const std::optional<hir::InstanceReach>& reach =
               decl_->base_declaring_instance) {
         arguments.push_back(
             BuildImplicitInstanceArgument(e.Body(), e.Frame(), *reach));
@@ -2166,7 +2163,9 @@ void CovergroupLowerer::DeclareShape(
                   : mir::ClassRef{mir::ClassObjectRootRef{}},
       .implements = {},
       .self_pointer_type = unit_lowerer.SelfPointerTo(class_id_),
+      .of_instances = false,
       .declaring_instance = std::nullopt,
+      .run_time_class = std::nullopt,
       .scope_declarations = std::nullopt,
       .ctor_prefix_params = {},
       .fields = {},
@@ -2181,14 +2180,8 @@ void CovergroupLowerer::DeclareShape(
   // Each field sits where every unit naming the class places it, so a
   // property's position is its index in the layout, and a class extending this
   // one lays out its own after them.
-  ClassFields fields = CovergroupFieldsOf(unit_lowerer, own);
-  for (PropertyField& property : fields.properties) {
-    shape.AddNamedField(std::move(property.name), property.type);
-  }
-  shape.declaring_instance =
-      fields.declaring_instance.transform([&](mir::TypeId type) {
-        return DeclaringInstance{.type = type, .member = shape.AddField(type)};
-      });
+  shape.declaring_instance = LayOutCovergroupFields(
+      unit_lowerer, own, shape.fields, shape.named_fields);
   // `sample` and the record of the object's type take part in dispatch; the
   // other two dispatch on nothing. The class states it once, whichever body
   // settles its shape first.
@@ -2247,7 +2240,7 @@ auto CovergroupLowerer::PopulateBodies(
   owner =
       shape.declaring_instance.has_value()
           ? owner.WithStructuralBase(
-                ScopeThroughMember{.member = *shape.declaring_instance->member})
+                ScopeThroughMember{.member = shape.declaring_instance->member})
           : owner.WithStructuralBase(NoScope{});
 
   // The event kept for the type names a synchronization object of its own from
@@ -2692,7 +2685,7 @@ auto BindCovergroupActuals(
 template <ExprLowerer Lowerer>
 auto TypeRecordCall(
     Lowerer& lowerer, const WalkFrame& frame, hir::CovergroupId covergroup,
-    const std::optional<hir::DeclaringInstanceReach>& reach) -> mir::ExprId {
+    const std::optional<hir::InstanceReach>& reach) -> mir::ExprId {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   std::vector<mir::ExprId> arguments;
   if (reach.has_value()) {
@@ -2861,7 +2854,7 @@ auto LowerCovergroupNewExpr(
   mir::Builder body = steps.Body();
   const std::optional<mir::ExprId> instance =
       created.declaring_instance.transform(
-          [&](const hir::DeclaringInstanceReach& reach) {
+          [&](const hir::InstanceReach& reach) {
             return BuildImplicitInstanceArgument(lowerer, inner, reach);
           });
   std::vector<mir::ExprId> arguments;

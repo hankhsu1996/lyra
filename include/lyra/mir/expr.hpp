@@ -629,7 +629,8 @@ struct WaitExpr {
 // The definition every object of one class carries, which the unit defining
 // the class emits as a constant. Only a class some unit declares has one, and
 // whichever unit defines it, it is reached the same way. `Expr::type` is the
-// runtime class definition itself, so a use wanting its address takes it.
+// library's class definition type itself, so a use wanting its address takes
+// it.
 struct DefinitionRef {
   ClassId of;
 

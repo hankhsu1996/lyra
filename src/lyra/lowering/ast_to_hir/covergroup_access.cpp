@@ -180,7 +180,7 @@ auto TypeReceiver(
     UnitLowerer& unit_lowerer, const slang::ast::CovergroupType& covergroup,
     const WalkFrame& frame, diag::SourceSpan span)
     -> diag::Result<hir::CovergroupReceiver> {
-  if (!BelongsToAnInstance(covergroup)) {
+  if (!DeclaredInAnInstance(covergroup)) {
     return hir::CovergroupTypeReceiver{.declaring_instance = std::nullopt};
   }
   auto reach = unit_lowerer.ReachDeclaringInstance(covergroup, frame, span);
@@ -368,7 +368,7 @@ auto LowerNewCovergroup(
     created.embedding = frame.Exprs().Add(
         hir::MakeRefExpr(hir::ThisHandle{}, *embedding_type, span));
   }
-  if (BelongsToAnInstance(covergroup)) {
+  if (DeclaredInAnInstance(covergroup)) {
     auto instance =
         unit_lowerer.ReachDeclaringInstance(covergroup, frame, span);
     if (!instance) return std::unexpected(std::move(instance.error()));
