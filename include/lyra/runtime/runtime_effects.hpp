@@ -39,6 +39,7 @@ class VariableCell;
 class EvaluationAttempts;
 class CoroutineThread;
 class Observable;
+class ProcessExecution;
 class RuntimeProcess;
 class Scope;
 class Timer;
@@ -170,9 +171,6 @@ class RuntimeEffects {
   // Whether what runs now is an execution of an `always_comb` or
   // `always_latch` whose updates coalesce, which is an interval.
   [[nodiscard]] auto IntervalOpen() const -> bool;
-  // The process running begins an `always_comb` or `always_latch` in the
-  // dialect `updates`, which its executions run in from then on.
-  void SetRunningCombinationalUpdates(support::CombinationalUpdates updates);
 
   // Where the run's deferred effects, and the originals an interval
   // keeps, get their bytes.
@@ -368,6 +366,11 @@ class RuntimeEffects {
   // forks (LRM 9.5, 35.5, 9.2.3, 9.6.1): only a body that can stop does those,
   // and such a body always runs as frames.
   [[nodiscard]] auto RunningThread() -> CoroutineThread&;
+  // The execution of the process running now, which is what builds the waits
+  // only a process has: a continuous process's sensitivity, and the implicit
+  // list of an `always_comb` or `always_latch`, whose dialect it takes on (LRM
+  // 4.9.1, 9.2.2.2).
+  [[nodiscard]] auto RunningProcessExecution() -> ProcessExecution&;
 
   // What is running: a thread of frames, a reaction's evaluation, or code on
   // no thread; none where nothing is.

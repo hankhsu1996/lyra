@@ -76,14 +76,18 @@ the process's children (LRM 9.6.1), an `await` its target's termination (LRM 9.7
 
 A procedure's timing control asks afresh at its next stop, since it waits only for what happens once
 it is reached (LRM 9.4.2); a continuous assignment or a procedural continuous assignment is
-sensitive whenever it executes, its own update included (LRM 4.9.1, 4.9.2), so its wait keeps a
-change the process makes itself while it runs, and its next stop places it again in the Active
-region of its set. Only a change the process makes itself is kept: one another process makes while
-this one waits in a queue is read by the evaluation that run makes. Stopping a process from outside
-takes it off its wait and keeps the wait; starting it again asks the wait afresh -- an event control
-measures from what its expression is worth then, a delay compares its deadline, and a `wait (cond)`
-answers "satisfied" so that the body's own loop reads the condition, which is why a level wait is
-built by a call of its own (LRM 9.7, `activation.md`).
+sensitive whenever it executes, its own update included (LRM 4.9.1, 4.9.2), so a change made while
+it executes is kept, and its next stop places it again in the Active region of its set. Such a
+change may follow the evaluation's reading whoever makes it -- the process's own update, or what
+that update sets off at the occurrence -- while one made while the process waits in a queue is read
+by the evaluation that run makes. The wait an activation parks on keeps what reaches it while
+nothing is parked there. A reaction is told instead and notes how it stood, and its next stop hands
+the note to the wait, which decides then what the note calls for, as a task an async runtime wakes
+while it runs is marked and rescheduled by its own poll. Stopping a process from outside takes it
+off its wait and keeps the wait; starting it again asks the wait afresh -- an event control measures
+from what its expression is worth then, a delay compares its deadline, and a `wait (cond)` answers
+"satisfied" so that the body's own loop reads the condition, which is why a level wait is built by a
+call of its own (LRM 9.7, `activation.md`).
 
 A task is enabled with `co_await`: enabling a time-consuming task suspends the enabling process
 until the task completes (LRM 13.3). The scheduler resumes the innermost suspended frame, and each

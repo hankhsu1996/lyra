@@ -6,6 +6,7 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -91,8 +92,8 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // woken where the occurrence is an event for that wait (LRM 9.4.2), and
   // placed as its context places what is woken. Otherwise nothing is placed --
   // one already runnable reads the change as it runs, and one stopped from
-  // outside listens for nothing (LRM 9.7) -- and the wait is told, which is
-  // what decides what the evaluation's own changes call for.
+  // outside listens for nothing (LRM 9.7) -- and how it stood is noted for its
+  // next stop, where its wait decides what the reach calls for.
   void Reached(RuntimeEffects& effects, const WaitMembership& membership) {
     switch (disposition_) {
       case Disposition::kBlocked:
@@ -105,17 +106,17 @@ class Reaction final : public Schedulable, public ProcessExecution {
       case Disposition::kSuspendedBlocked:
       case Disposition::kSuspendedRunnable:
       case Disposition::kTerminal:
-        break;
+        last_reached_while_ = disposition_;
+        return;
     }
-    ReachedWhileNotBlocked();
+    std::unreachable();
   }
 
   // The same through a membership that being reached alone wakes it through,
-  // which then asks nothing of the occurrence or of the runtime. Nearly every
-  // such reaction is blocked as it is reached, so that is all asked here. The
-  // reactions one occurrence wakes this way are woken into one queue, and are
-  // placed there through `woken` in turn; a blocked one is queued nowhere, so
-  // placing it asks nothing of where it sat. Answers whether it woke.
+  // which then asks nothing of the occurrence or of the runtime. The reactions
+  // one occurrence wakes this way are woken into one queue, and are placed
+  // there through `woken` in turn; a blocked one is queued nowhere, so placing
+  // it asks nothing of where it sat. Answers whether it woke.
   auto ReachedAlone(IntrusiveList<QueuePlace>::BackInserter& woken) -> bool {
     switch (disposition_) {
       case Disposition::kBlocked:
@@ -127,10 +128,10 @@ class Reaction final : public Schedulable, public ProcessExecution {
       case Disposition::kSuspendedBlocked:
       case Disposition::kSuspendedRunnable:
       case Disposition::kTerminal:
-        break;
+        last_reached_while_ = disposition_;
+        return false;
     }
-    ReachedWhileNotBlocked();
-    return false;
+    std::unreachable();
   }
 
   // The queue a wake places it in, of one a wake places in a queue.
@@ -163,7 +164,7 @@ class Reaction final : public Schedulable, public ProcessExecution {
       case Disposition::kTerminal:
         return false;
     }
-    UnknownDisposition();
+    std::unreachable();
   }
 
   // Asked only while it executes, which holds what is in force for the run.
@@ -233,19 +234,31 @@ class Reaction final : public Schedulable, public ProcessExecution {
   };
   struct Ended {};
 
-  // Reached while it is not blocked: where it is not waiting, its wait is
-  // told, and its next stop knows the wait has something to say as it begins.
-  // A disposition none of its own is reported here, so a reach asks only
-  // whether it is blocked; out of line, so a reach that wakes asks nothing
-  // more of it.
-  void ReachedWhileNotBlocked();
-  // A disposition none of its own, which only a reaction overwritten could
-  // hold. Out of line, so a reach that wakes builds nothing to report it.
-  [[noreturn]] static void UnknownDisposition();
+  // What a reach that did not wake it, made while it stood as `disposition`,
+  // calls for at its next stop: while it executes, the change may have followed
+  // its reading, whoever made it (LRM 4.9.1); queued or stopped from outside,
+  // it came before the evaluation that reads it. Blocked, it waits there and
+  // its wait measures the reach as it comes, and ended, it stops nowhere
+  // again, so neither calls for anything.
+  [[nodiscard]] static constexpr auto ReachedWhile(Disposition disposition)
+      -> ReachSinceWaitBegan {
+    switch (disposition) {
+      case Disposition::kExecuting:
+        return ReachSinceWaitBegan::kWhileExecuting;
+      case Disposition::kRunnable:
+      case Disposition::kSuspendedBlocked:
+      case Disposition::kSuspendedRunnable:
+        return ReachSinceWaitBegan::kWhileNotExecuting;
+      case Disposition::kBlocked:
+      case Disposition::kTerminal:
+        return ReachSinceWaitBegan::kNone;
+    }
+    std::unreachable();
+  }
 
   // Made runnable and placed as its context places what is woken: an event on
-  // its wait, its own update calling for another evaluation, or being started
-  // again (LRM 4.9.1, 9.7).
+  // its wait, a change made while it executed calling for another evaluation,
+  // or being started again (LRM 4.9.1, 9.7).
   void Wake(RuntimeEffects& effects);
 
   // Keeps whether an evaluation is a call of its pass and nothing else: its
@@ -261,8 +274,8 @@ class Reaction final : public Schedulable, public ProcessExecution {
   auto Evaluate() -> std::expected<bool, Unwound>;
 
   // Stops at its wait once its evaluation is over, as its body's loop stops
-  // at the head: blocked there, or queued again where its wait says its own
-  // update calls for another evaluation (LRM 4.9.1).
+  // at the head: blocked there, or queued again where its wait says a change
+  // made while it executed calls for another evaluation (LRM 4.9.1).
   void StopAtItsWait(RuntimeEffects& effects);
 
   // Stopped from outside as it stands now, blocked or runnable, keeping which.
@@ -318,11 +331,14 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // Fixed once the setup has built the wait. Whether resuming from it is a
   // report flush point (LRM 12.4.2.1, 16.4.2).
   bool resumes_at_flush_point_ = false;
-  // Whether an occurrence reached its wait since the wait last began, which
-  // this sees itself, being told directly, so a stop knows whether the wait
-  // has anything to say as it begins. Nothing has measured a baseline before
-  // the first stop.
-  bool reached_since_wait_began_ = true;
+  // How it stood the last time an occurrence reached its wait while it was not
+  // blocked there, since the wait began; none where nothing has. It is told
+  // directly, so the wait never is, and noting how it stood is all such a
+  // reach does; the wait is handed what the note calls for as it next stops.
+  // Within one wait it executes, if at all, last before it stops, so the last
+  // reach says the most. Nothing has measured a baseline before the first
+  // stop, which is as though something had reached it while it was queued.
+  std::optional<Disposition> last_reached_while_ = Disposition::kRunnable;
 };
 
 // The running reaction's setup built its wait at `wait`, in the storage the run

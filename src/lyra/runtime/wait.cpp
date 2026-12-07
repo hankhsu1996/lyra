@@ -100,8 +100,12 @@ auto WatchingAwaiter::NextMembership() -> WaitMembership& {
 }
 
 Stopping::Stopping(
-    RuntimeEffects& effects, Schedulable& execution, RegionSet regions) noexcept
-    : effects_(&effects), execution_(&execution), regions_(regions) {
+    RuntimeEffects& effects, Schedulable& execution, RegionSet regions,
+    ReachSinceWaitBegan reached) noexcept
+    : effects_(&effects),
+      execution_(&execution),
+      regions_(regions),
+      reached_(reached) {
 }
 
 void Stopping::CarriesOn() noexcept {

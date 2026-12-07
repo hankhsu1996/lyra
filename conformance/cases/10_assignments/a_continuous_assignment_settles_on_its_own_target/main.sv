@@ -5,7 +5,13 @@
 // an evaluation of every process sensitive to the object it updates (LRM 4.5,
 // 4.9.1). So an assignment whose expression reads its own target settles,
 // evaluation by evaluation, on the value that no longer changes it. Converting
-// a gray code to binary this way settles one bit per evaluation. A procedural
+// a gray code to binary this way settles one bit per evaluation. A change an
+// operand takes while the assignment executes follows its reading whatever
+// makes it, so the same holds where the update sets off something else that
+// changes an operand: here a covergroup sampled on the target's rising edge,
+// which samples the instant the edge takes place, as if the assignment had
+// called its sample() method, and whose coverpoint flips what the assignment
+// reads (LRM 19.3, 19.5). A procedural
 // continuous assignment, an `assign` or a `force`, is the same kind of process
 // (LRM 4.9.2), and so is the assignment a port connection makes (LRM 4.9.6),
 // and one in a program, whose processes run in the reactive region set (LRM
@@ -69,6 +75,29 @@ module Top;
   logic [3:0] procedural;
   wire [3:0] forced;
 
+  logic flipped_by_a_sample = 1'b0;
+  wire sets_off_a_sample;
+  assign sets_off_a_sample = ~flipped_by_a_sample;
+  function automatic bit flip_on_sampling();
+    flipped_by_a_sample = 1'b1;
+    return 1'b0;
+  endfunction
+  covergroup on_a_rising_edge @(posedge sets_off_a_sample);
+    coverpoint flip_on_sampling();
+  endgroup
+  on_a_rising_edge sampled = new;
+
+  logic procedural_flipped_by_a_sample = 1'b0;
+  logic procedural_sets_off_a_sample;
+  function automatic bit procedural_flip_on_sampling();
+    procedural_flipped_by_a_sample = 1'b1;
+    return 1'b0;
+  endfunction
+  covergroup on_a_procedural_rising_edge @(posedge procedural_sets_off_a_sample);
+    coverpoint procedural_flip_on_sampling();
+  endgroup
+  on_a_procedural_rising_edge procedural_sampled = new;
+
   logic [3:0] waits_at_an_event_control = 4'b0000;
   always @* waits_at_an_event_control = {1'b0, waits_at_an_event_control[3:1]} ^ g;
 
@@ -80,6 +109,7 @@ module Top;
   initial begin
     assign procedural = {1'b0, procedural[3:1]} ^ g;
     force forced = {1'b0, forced[3:1]} ^ g;
+    assign procedural_sets_off_a_sample = ~procedural_flipped_by_a_sample;
     #10;
     on_a_net_first = on_a_net;
     declared_first = declared;
@@ -145,6 +175,17 @@ module Top;
       $fatal(1, "forced was %b, expected 1111", forced);
     if (program_last !== 4'b1111)
       $fatal(1, "program_last was %b, expected 1111", program_last);
+
+    // Each rising edge was sampled, which flipped what made it rise, so each
+    // assignment was evaluated again and fell.
+    if (flipped_by_a_sample !== 1'b1 || sets_off_a_sample !== 1'b0)
+      $fatal(1, "flipped_by_a_sample %b, sets_off_a_sample %b, expected 1 0",
+             flipped_by_a_sample, sets_off_a_sample);
+    if (procedural_flipped_by_a_sample !== 1'b1 ||
+        procedural_sets_off_a_sample !== 1'b0)
+      $fatal(1,
+             "procedural_flipped_by_a_sample %b, procedural_sets_off_a_sample %b, expected 1 0",
+             procedural_flipped_by_a_sample, procedural_sets_off_a_sample);
 
     // The procedure ran once, when g changed, and its own write before it
     // reached the event control again woke nothing: one step of converting

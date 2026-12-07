@@ -1055,8 +1055,8 @@ enum class BuiltinFn : std::uint16_t {
   kWaitPerIntervalOnImplicitList,
   // LRM 4.9.1 / 4.9.2 the wait of a continuous assignment or a procedural
   // continuous assignment, on one trigger per source element of its
-  // expression: a change the process makes itself while it runs evaluates it
-  // again. Answers the wait.
+  // expression: a change made while the process executes evaluates it again.
+  // Answers the wait.
   kWaitContinuouslyOn,
   // LRM 9.4.2 / 9.4.3 the waits on what an evaluation the process made
   // reached. The process decides these by evaluating again, so an event

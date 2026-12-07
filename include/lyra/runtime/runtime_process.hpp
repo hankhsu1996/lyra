@@ -94,6 +94,21 @@ class ProcessExecution : public Runner {
   // ended (LRM 9.7).
   [[nodiscard]] virtual auto Activity() const -> ProcessExecutionState = 0;
 
+  // Whether it is under way now: from being resumed or evaluated until it
+  // hands control back, whatever runs inside an occurrence it makes included.
+  [[nodiscard]] auto IsExecuting() const -> bool {
+    switch (Activity()) {
+      case ProcessExecutionState::kRunning:
+        return true;
+      case ProcessExecutionState::kCreated:
+      case ProcessExecutionState::kWaiting:
+      case ProcessExecutionState::kSuspended:
+      case ProcessExecutionState::kTerminated:
+        return false;
+    }
+    return false;
+  }
+
   // Its innermost frame, which is what a process stopped or woken from outside
   // acts on. None for a reaction, which has no frame of its own.
   [[nodiscard]] virtual auto Leaf() -> Activation* = 0;
@@ -206,16 +221,7 @@ class RuntimeProcess : public ClassObject {
   // Whether its execution is under way now, which is never while it is
   // suspended or terminated.
   [[nodiscard]] auto IsExecuting() const -> bool {
-    switch (ExecutionState()) {
-      case ProcessExecutionState::kRunning:
-        return true;
-      case ProcessExecutionState::kCreated:
-      case ProcessExecutionState::kWaiting:
-      case ProcessExecutionState::kSuspended:
-      case ProcessExecutionState::kTerminated:
-        return false;
-    }
-    return false;
+    return !terminated_ && !suspended_ && execution_->IsExecuting();
   }
 
   // Why the process terminated -- meaningful only once `ExecutionState()` is
