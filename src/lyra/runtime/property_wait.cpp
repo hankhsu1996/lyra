@@ -108,8 +108,8 @@ void PropertyEvaluation::Settled() {
   // the process is never woken (LRM 16.12, 16.17).
   if (Disabled()) {
     pending_ticks_ = 0;
-    stepping_.Place().Unlink();
-    testing_.Place().Unlink();
+    stepping_.Unlink();
+    testing_.Unlink();
     return;
   }
   if (Answered()) {

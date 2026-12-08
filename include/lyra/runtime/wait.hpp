@@ -162,7 +162,6 @@ enum class WritesTold : std::uint8_t {
 // set to watch other places, so a wait whose places are fixed enrols on each
 // once however often the execution stops there.
 struct WaitMembership : IntrusiveListNode<WaitMembership> {
-  // A null awaiter on the sentinel a list embeds to close its ring.
   Observer observer = static_cast<WatchingAwaiter*>(nullptr);
 
   WritesTold told = WritesTold::kEach;

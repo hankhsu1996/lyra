@@ -12,7 +12,7 @@
 // @each-adds: mir.closures 2, lir.closures 2, mir.captures 4, lir.captures 4,
 // @each-adds: mir.constants 6, lir.constants 6,
 // @each-adds: mir.types 6, lir.types 7
-// @each-adds: mir.statements 33
+// @each-adds: mir.statements 32
 // @each-adds: members read
 module Top #(parameter int N = 4);
   logic clk;

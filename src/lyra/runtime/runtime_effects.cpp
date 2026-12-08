@@ -170,17 +170,17 @@ auto RuntimeEffects::CommandLine() -> runtime::CommandLine& {
 
 void RuntimeEffects::Schedule(
     SimTime when, support::Region region, Schedulable* scheduled) {
-  AsRuntime(*this).SlotAt(when)[region].Place(scheduled->queued);
+  AsRuntime(*this).SlotAt(when)[region].Place(*scheduled);
 }
 
 void RuntimeEffects::ScheduleLater(
     SimTime when, support::Region region, Schedulable* scheduled) {
-  AsRuntime(*this).event_queue_.Later(when)[region].Place(scheduled->queued);
+  AsRuntime(*this).event_queue_.Later(when)[region].Place(*scheduled);
 }
 
 void RuntimeEffects::Schedule(
     SimTime when, support::Region region, Timer& timer) {
-  AsRuntime(*this).SlotAt(when)[region].Place(timer.Place());
+  AsRuntime(*this).SlotAt(when)[region].Place(timer);
 }
 
 void RuntimeEffects::Wake(Activation* activation) {
@@ -194,7 +194,7 @@ void RuntimeEffects::PlaceWoken(
     ++TheKeptWork().counts.executions_woken;
   }
   if (RegionQueue* const queue = WokenQueueOf(context)) {
-    queue->Place(woken.queued);
+    queue->Place(woken);
     return;
   }
   RunExecutionAtTheOccurrence(woken);

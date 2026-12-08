@@ -763,8 +763,8 @@ auto Runtime::TimeQueues() const -> std::vector<SimTime> {
 }
 
 void Runtime::ScheduleAtNextSlot(Timer& timer) {
-  timer.Place().Unlink();
-  due_at_next_slot_.PushBack(timer.Place());
+  timer.Unlink();
+  due_at_next_slot_.PushBack(timer);
 }
 
 auto Runtime::Callbacks() -> VpiCallbacks& {
@@ -855,7 +855,7 @@ void Runtime::RunRegion(
   // effects. That is what puts a process resumed by a second `#0` behind the
   // Active work its first one woke (LRM 4.4.2.3), and what makes a pass of
   // Re-NBA one iteration of the reference loop through it (LRM 14.16.2).
-  IntrusiveList<QueuePlace>* runs_from = &queue.Executions();
+  IntrusiveList<Schedulable>* runs_from = &queue.Executions();
   if (region != executed) {
     pass_.executions.Append(queue.Executions());
     runs_from = &pass_.executions;
@@ -909,15 +909,14 @@ void Runtime::RunEffects(support::Region region) {
 // landing of its own too. One its owners share is kept until it has fired,
 // whatever it lets go of.
 void Runtime::FireTimers(support::Region region) {
-  while (TimerPlace* fired = pass_.timers.PopFront()) {
+  while (Timer* const fired = pass_.timers.PopFront()) {
     if constexpr (kKeepsStatistics) {
       ++TheKeptWork().WorkOf(region).timers_fired;
     }
     {
-      const std::shared_ptr<Timer> kept = fired->timer->KeepWhileFiring();
-      const RunningAnEffect running(
-          procedure_in_force_, fired->timer->BoundBy());
-      RunAsLanding(*this, [fired] { fired->timer->Fire(); });
+      const std::shared_ptr<Timer> kept = fired->KeepWhileFiring();
+      const RunningAnEffect running(procedure_in_force_, fired->BoundBy());
+      RunAsLanding(*this, [fired] { fired->Fire(); });
     }
     EndEventExecution();
   }
@@ -930,7 +929,7 @@ void Runtime::FireTimers(support::Region region) {
 // unwind leaves the loop, the reaction it left lands, and the loop is entered
 // again where it was.
 void Runtime::RunExecutions(
-    support::Region region, IntrusiveList<QueuePlace>& runs_from,
+    support::Region region, IntrusiveList<Schedulable>& runs_from,
     SlotPasses* noting) {
   if (noting != nullptr) {
     executions_before_checking_ = 1;
@@ -992,15 +991,14 @@ void Runtime::RunExecutions(
   // Once the count reaches zero it is held at one, so every execution after
   // it in the slot is checked, by the same test that counts.
   auto run_executions = [&] {
-    while (QueuePlace* const queued = runs_from.PopFront()) {
-      Schedulable& scheduled = *queued->scheduled;
+    while (Schedulable* const scheduled = runs_from.PopFront()) {
       if (--executions_before_checking_ == 0) [[unlikely]] {
         executions_before_checking_ = 1;
-        if (!runs_checked(scheduled)) {
+        if (!runs_checked(*scheduled)) {
           continue;
         }
       }
-      run_one(scheduled);
+      run_one(*scheduled);
     }
   };
   using Loop = decltype(run_executions);

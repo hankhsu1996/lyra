@@ -5,7 +5,7 @@ namespace lyra::runtime {
 // A link in an intrusive list: the list holds no storage of its own, and an
 // object is in one by being linked through this. `Node` derives from it and is
 // what the list holds -- a wait's membership on a target, a process's
-// membership on a disable target, an activation's place in a queue.
+// membership on a disable target, a schedulable in a queue.
 //
 // Whoever the node serves owns it, and the list only links it. So the relation
 // is recorded once and reached from both ends, and leaving the list is an
@@ -16,8 +16,8 @@ namespace lyra::runtime {
 // that direction reachable.
 template <class Node>
 struct IntrusiveListNode {
-  Node* prev = nullptr;
-  Node* next = nullptr;
+  IntrusiveListNode* prev = nullptr;
+  IntrusiveListNode* next = nullptr;
 
   IntrusiveListNode() = default;
   IntrusiveListNode(const IntrusiveListNode&) = delete;
@@ -47,8 +47,16 @@ struct IntrusiveListNode {
 // an embedded sentinel, so an unlink touches no list state -- that is what
 // keeps it constant-time and list-agnostic -- and moving a whole list onto
 // another is a constant-time relink rather than a walk.
+//
+// The sentinel is a link and no node, so a node can be a class with nothing a
+// sentinel could be built as -- an abstract one included -- and every other
+// link the ring holds is a node. The list hands out only those, each reached
+// from its link at the fixed offset of its base, as Boost.Intrusive reaches a
+// value from its base hook.
 template <class Node>
 class IntrusiveList {
+  using Link = IntrusiveListNode<Node>;
+
  public:
   IntrusiveList() {
     sentinel_.prev = &sentinel_;
@@ -71,7 +79,7 @@ class IntrusiveList {
 
   // The oldest node, of a list that holds one.
   [[nodiscard]] auto Front() noexcept -> Node& {
-    return *sentinel_.next;
+    return NodeOf(*sentinel_.next);
   }
 
   // Pushes nodes onto the back of a list one after another, as
@@ -94,34 +102,36 @@ class IntrusiveList {
     }
 
     void Push(Node& node) noexcept {
-      node.prev = last_;
-      last_->next = &node;
-      last_ = &node;
+      Link& link = node;
+      link.prev = last_;
+      last_->next = &link;
+      last_ = &link;
     }
 
    private:
     IntrusiveList* list_;
-    Node* last_;
+    Link* last_;
   };
 
   void PushBack(Node& node) noexcept {
-    node.prev = sentinel_.prev;
-    node.next = &sentinel_;
-    sentinel_.prev->next = &node;
-    sentinel_.prev = &node;
+    Link& link = node;
+    link.prev = sentinel_.prev;
+    link.next = &sentinel_;
+    sentinel_.prev->next = &link;
+    sentinel_.prev = &link;
   }
 
   // Takes the oldest node off the list, or null when there is none.
   auto PopFront() noexcept -> Node* {
-    Node* node = sentinel_.next;
-    if (node == &sentinel_) {
+    Link* link = sentinel_.next;
+    if (link == &sentinel_) {
       return nullptr;
     }
-    sentinel_.next = node->next;
-    node->next->prev = &sentinel_;
-    node->prev = nullptr;
-    node->next = nullptr;
-    return node;
+    sentinel_.next = link->next;
+    link->next->prev = &sentinel_;
+    link->prev = nullptr;
+    link->next = nullptr;
+    return &NodeOf(*link);
   }
 
   // Moves every node of `other` onto the back of this list, in order, leaving
@@ -130,8 +140,8 @@ class IntrusiveList {
     if (other.Empty()) {
       return;
     }
-    Node* first = other.sentinel_.next;
-    Node* last = other.sentinel_.prev;
+    Link* first = other.sentinel_.next;
+    Link* last = other.sentinel_.prev;
     first->prev = sentinel_.prev;
     last->next = &sentinel_;
     sentinel_.prev->next = first;
@@ -149,18 +159,13 @@ class IntrusiveList {
   // already stepped past it -- but must not unlink any other.
   template <class Fn>
   void ForEach(Fn fn) {
-    ForEachFrom(*sentinel_.next, fn);
+    WalkFrom(sentinel_.next, fn);
   }
 
   // The same from `from`, a node this list holds, to the last.
   template <class Fn>
   void ForEachFrom(Node& from, Fn fn) {
-    Node* node = &from;
-    while (node != &sentinel_) {
-      Node* next = node->next;
-      fn(*node);
-      node = next;
-    }
+    WalkFrom(&static_cast<Link&>(from), fn);
   }
 
   // The same until `fn` answers false of a node, which this answers; `fn`
@@ -168,19 +173,34 @@ class IntrusiveList {
   // answered true of every one.
   template <class Fn>
   auto ForEachWhile(Fn fn) -> Node* {
-    Node* node = sentinel_.next;
-    while (node != &sentinel_) {
-      Node* next = node->next;
-      if (!fn(*node)) {
-        return node;
+    Link* link = sentinel_.next;
+    while (link != &sentinel_) {
+      Link* next = link->next;
+      Node& node = NodeOf(*link);
+      if (!fn(node)) {
+        return &node;
       }
-      node = next;
+      link = next;
     }
     return nullptr;
   }
 
  private:
-  Node sentinel_;
+  // The node `link` is, which every link the ring holds but the sentinel is.
+  static auto NodeOf(Link& link) noexcept -> Node& {
+    return static_cast<Node&>(link);
+  }
+
+  template <class Fn>
+  void WalkFrom(Link* link, Fn& fn) {
+    while (link != &sentinel_) {
+      Link* next = link->next;
+      fn(NodeOf(*link));
+      link = next;
+    }
+  }
+
+  Link sentinel_;
 };
 
 }  // namespace lyra::runtime

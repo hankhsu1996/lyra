@@ -33,7 +33,6 @@ enum class MembershipOrigin : std::uint8_t {
 // target's list. The process's record of the target owns it, so it stands for
 // exactly as long as the process is inside.
 struct TargetMembership : IntrusiveListNode<TargetMembership> {
-  // Null on the sentinel a list embeds to close its ring.
   RuntimeProcess* process = nullptr;
   MembershipOrigin origin = MembershipOrigin::kEntered;
 };
@@ -317,15 +316,14 @@ struct Unwound {
 // place it settles without having returned.
 [[nodiscard]] auto ClassifyUnwind() -> Unwound;
 
-// Calls `part(receiver, wait)`, a part of a body that runs to its end each
-// time it is triggered, as a body is run: what the part answers, or, where it
-// was left by unwinding, what left it, received there as a frame's promise
-// receives what leaves the body it drives.
+// Calls `part`, a part of a body that runs to its end each time it is
+// triggered, as a body is run: what the part answers, or, where it was left by
+// unwinding, what left it, received there as a frame's promise receives what
+// leaves the body it drives.
 [[nodiscard]] auto CatchUnwind(
     abi::ReactionSetup part, void* receiver, void* wait)
     -> std::expected<bool, Unwound>;
-[[nodiscard]] auto CatchUnwind(
-    abi::ReactionPass part, void* receiver, void* wait)
+[[nodiscard]] auto CatchUnwind(abi::ReactionPass part, void* receiver)
     -> std::expected<void, Unwound>;
 
 // Runs `run`, a stretch of the engine's own that calls many parts, answering

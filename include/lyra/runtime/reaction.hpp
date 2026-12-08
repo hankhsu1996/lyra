@@ -44,7 +44,11 @@ class RuntimeEffects;
 // is made the first time it is asked for. Making it creates nothing the
 // language can see: it only gives an existing process its object, which from
 // then on holds its generator, and which process control acts on through it.
-class Reaction final : public Schedulable, public ProcessExecution {
+//
+// What runs is published as a runner, and the engine's loop publishes a
+// reaction as each evaluation of its pass alone begins, so its runner is its
+// first base: publishing it stores the address the loop holds.
+class Reaction final : public ProcessExecution, public Schedulable {
  public:
   // `woken_into` is the queue a wake places it in, as `context` places what is
   // woken; none where a wake runs it at the occurrence instead. `wait_storage`
@@ -117,11 +121,11 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // one occurrence wakes this way are woken into one queue, and are placed
   // there through `woken` in turn; a blocked one is queued nowhere, so placing
   // it asks nothing of where it sat. Answers whether it woke.
-  auto ReachedAlone(IntrusiveList<QueuePlace>::BackInserter& woken) -> bool {
+  auto ReachedAlone(IntrusiveList<Schedulable>::BackInserter& woken) -> bool {
     switch (disposition_) {
       case Disposition::kBlocked:
         disposition_ = Disposition::kRunnable;
-        woken.Push(queued);
+        woken.Push(*this);
         return true;
       case Disposition::kRunnable:
       case Disposition::kExecuting:
@@ -155,7 +159,7 @@ class Reaction final : public Schedulable, public ProcessExecution {
     switch (disposition_) {
       case Disposition::kBlocked:
         disposition_ = Disposition::kRunnable;
-        woken_into_->Place(queued);
+        woken_into_->Place(*this);
         return true;
       case Disposition::kRunnable:
       case Disposition::kExecuting:
@@ -305,6 +309,9 @@ class Reaction final : public Schedulable, public ProcessExecution {
   [[nodiscard]] auto Waited() const -> Awaiter&;
 
   const abi::ReactionDefinition* definition_;
+  // Its definition's pass, held beside the object it is called on, since every
+  // evaluation but the first calls it and nothing else of the definition.
+  abi::ReactionPass pass_;
   void* object_;
   void* wait_storage_;
   // The wait its setup built in that storage; none before the setup builds it,

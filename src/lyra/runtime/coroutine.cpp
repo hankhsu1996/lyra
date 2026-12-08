@@ -45,7 +45,7 @@ void Activation::ParkOn(Awaiter& stopped_at) noexcept {
 }
 
 void Activation::Withdraw() noexcept {
-  queued.Unlink();
+  Schedulable::Unlink();
   if (awaiter != nullptr) {
     awaiter->parked_ = nullptr;
   }

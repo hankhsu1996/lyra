@@ -184,7 +184,6 @@ struct BitsOriginalAt {
 // and keeps its room from one interval to the next, so an interval modifying
 // the place asks for no storage once one has.
 struct IntervalAccumulator : IntrusiveListNode<IntervalAccumulator> {
-  // Null on the sentinel a list embeds to close its ring.
   Observable* place = nullptr;
   std::vector<PartOriginalAt> parts;
   // The originals of bits of integral values, none lying in a part
