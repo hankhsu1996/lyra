@@ -1,13 +1,13 @@
 # Net Resolution
 
-The compiler does not yet carry out every net this model covers. It refuses a driver whose 0 and 1
-strengths differ (LRM 28.11), a delay on a net declaration that does not assign (LRM 10.3.3, 28.16),
-an `interconnect` net (LRM 6.6.8), a net of a user-defined nettype (LRM 6.6.7), a net holding a
-tagged union, a net of a dynamic array, queue, associative array or event type (LRM 23.2.2.3), a net
-a package declares, and a procedural continuous assignment to part of a string, a queue, a dynamic
-or associative array or to a member of a tagged union. It also refuses a join of nets whose types
-resolve differently, and an `inout` port connected to a net of a different width, where invariant 9
-takes the type Table 23-1 gives. The contract below binds each regardless.
+The compiler does not yet carry out every net this model covers. It refuses a delay on a net
+declaration that does not assign (LRM 10.3.3, 28.16), an `interconnect` net (LRM 6.6.8), a net of a
+user-defined nettype (LRM 6.6.7), a net holding a tagged union, a net of a dynamic array, queue,
+associative array or event type (LRM 23.2.2.3), a net a package declares, and a procedural
+continuous assignment to part of a string, a queue, a dynamic or associative array or to a member of
+a tagged union. It also refuses a join of nets whose types resolve differently, and an `inout` port
+connected to a net of a different width, where invariant 9 takes the type Table 23-1 gives. The
+contract below binds each regardless.
 
 ## Purpose
 
@@ -47,9 +47,10 @@ topology assembled as the design is built, never a list the net's unit gathers.
   published only when the value shown itself changes.
 - The rule that resolving is what several contributions need. Every fold leaves a lone contribution
   as it stands, its high-impedance positions included (LRM 6.6.1 Table 6-2, 6.6.3 Tables 6-3 and
-  6-4), and strength decides only between contributions (LRM 28.12.1), so positions one driver
-  decides have no value apart from that driver's contribution: they show the contribution and
-  nothing resolves them. Which positions one driver decides is a fact of the elaborated design.
+  6-4), and strength decides only between contributions (LRM 28.12.1) once a driver gives neither
+  value at high impedance, which makes that value a z (LRM 28.11), so positions one driver decides
+  have no value apart from that driver's contribution: they show the contribution and nothing
+  resolves them. Which positions one driver decides is a fact of the elaborated design.
 - The rule that a net type states two things and no more: the fold it performs, and the contribution
   it makes to the net's own resolution -- a value and the strength it holds that value at (LRM 6.7.1
   gives a net type a default value and strength, LRM 6.6.5 a `tri0` "a continuous 0 value of `pull`
@@ -58,9 +59,10 @@ topology assembled as the design is built, never a list the net's unit gathers.
   owns mutable state and is written directly (a procedural write, or a single continuous driver); a
   net owns a resolver and a driver set and is only ever driven. They share the read and observation
   protocol, the cross-unit route and the scheduler, and differ in the write capability.
-- The rule that a driver's contribution carries both a logic value and a drive strength, and that
-  resolution consumes both: strength decides between contributions of unequal strength, and the net
-  type's fold decides among those of equal strength (LRM 28.12.1, 28.12.4).
+- The rule that a driver's contribution carries both a logic value and a drive strength -- the
+  strength it gives a 0 at and the strength it gives a 1 at (LRM 28.11) -- and that resolution
+  consumes both: strength decides between contributions of unequal strength, and the net type's fold
+  decides among those of equal strength (LRM 28.12.1, 28.12.4).
 - What a position is, which the standard settles rather than this model: for a net of a built-in net
   type, resolution runs per bit, numbered for a net of an unpacked type as its type numbers them
   (Notes). LRM 6.7.1 makes a net "composed entirely of 4-state bits", each carrying its own
@@ -153,10 +155,11 @@ topology assembled as the design is built, never a list the net's unit gathers.
    stronger decides the positions it drives, and where they agree the net type's fold decides (LRM
    28.12.1, 28.12.4). A contribution at the high-impedance strength decides no position, which is
    what makes a net with no drivers resolve to its net type's own contribution rather than to a case
-   of its own. A contribution carries one strength per value, the one its source states or `strong`
-   where it states none; this holds while every driver has one strength for its 0 and its 1, since a
-   driver with two differing strengths whose value is unknown occupies a range of levels (LRM
-   28.12.2).
+   of its own, and a value given at it is a z (LRM 28.11). A contribution carries the strength of
+   its 0 and of its 1, each the one its source states or `strong` where it states none (LRM 10.3.4).
+   Where the two differ, an x the driver gives occupies every level between them (LRM 28.12.2), and
+   a position shows the range every combination of the levels its contributions occupy resolves to
+   (LRM 28.12.4) -- for every net type, wired or not (Notes).
 8. A net's resolved value carries no strength. This holds while no modelled construct makes one
    net's resolved value an input to another resolution; a switch and a gate primitive are the two
    that would, and both are outside this document's subject. A bidirectional connection is not one
@@ -170,22 +173,22 @@ topology assembled as the design is built, never a list the net's unit gathers.
    than answered. The check reads what the nets state, where the join is made.
 10. Positions one driver decides show that driver's contribution, and nothing resolves them: the
     driver's update is the net's change there, published as invariant 3 requires. One driver decides
-    the positions it drives where it is the only driver reaching them, the net type contributes
-    there at the high-impedance strength and keeps nothing, and no connection placed them in a
-    resolution another name reaches. Which positions a driver decides is settled per driver over the
-    elaborated design, once every driver has attached and every connection has joined, and never
-    where a unit is compiled. Under a procedural continuous assignment the driver's writes land in
-    its contribution, which the net resolves under the assignment as any net does, so the positions
-    it does not hold show the driver's value and the rest show it once released (LRM 10.6.2). Where
-    one driver decides the whole net and carries the whole of a variable, another net, or a port
-    declared as a variable, of the net's own type, unchanged, the contribution is that object's
-    value, so the net shows the object where it lies, a wait on the net is a wait on the object, and
-    nothing runs to carry it (LRM 23.3.3, 4.8). It shows its own undriven value until the driver's
-    turn at time zero, so the first value is a change as any driver's first value is; a procedural
-    continuous assignment puts it back on its own storage, which never reaches the object; and a net
-    that shows another net shows whatever that one comes to show. A net names what it shows the way
-    a port declared as a variable names its source, so the two follow binding and forcing by one
-    rule.
+    the positions it drives where it is the only driver reaching them and gives neither value at the
+    high-impedance strength, the net type contributes there at that strength and keeps nothing, and
+    no connection placed them in a resolution another name reaches. Which positions a driver decides
+    is settled per driver over the elaborated design, once every driver has attached and every
+    connection has joined, and never where a unit is compiled. Under a procedural continuous
+    assignment the driver's writes land in its contribution, which the net resolves under the
+    assignment as any net does, so the positions it does not hold show the driver's value and the
+    rest show it once released (LRM 10.6.2). Where one driver decides the whole net and carries the
+    whole of a variable, another net, or a port declared as a variable, of the net's own type,
+    unchanged, the contribution is that object's value, so the net shows the object where it lies, a
+    wait on the net is a wait on the object, and nothing runs to carry it (LRM 23.3.3, 4.8). It
+    shows its own undriven value until the driver's turn at time zero, so the first value is a
+    change as any driver's first value is; a procedural continuous assignment puts it back on its
+    own storage, which never reaches the object; and a net that shows another net shows whatever
+    that one comes to show. A net names what it shows the way a port declared as a variable names
+    its source, so the two follow binding and forcing by one rule.
 11. A driver's contribution starts at high impedance and the driver gives its first value at time
     zero, in its turn after every `always` procedure is waiting (`elaboration_lifecycle.md`), so the
     net's first value is a change a waiting procedure sees (LRM 4.9.1). Attaching is therefore not
@@ -408,6 +411,43 @@ pull, supply or charge net -- the loop runs its body once and is the plain fold.
 which gives `tri0` against two `strong` drivers, agrees in every cell, including the two that
 separate a strength model from a value-only one: `(1, z)` is 1, because the strong driver outranks
 the pull contribution, and `(z, z)` is 0, because nothing outranks it.
+
+### A driver whose 0 and 1 strengths differ
+
+`assign (weak0, strong1) w = e;` gives a 0 at `weak` and a 1 at `strong`, and an x it gives is
+neither: it occupies every level from `weak0` through high impedance to `strong1` (LRM 28.12.2).
+Meeting a `pull1`, the levels the pull outweighs disappear and `strong1` remains, so the position is
+a 1 (LRM 28.12.3); meeting a `supply0` it is a 0.
+
+The standard states the combination three ways, and they do not agree: 28.12.2 joins two ambiguous
+signals into one range, 28.12.3 gives rules for an ambiguous signal meeting an unambiguous one, and
+28.12.4 says how ambiguous signals combine on a wired net, where "it is necessary to consider the
+results of all combinations of each of the strength levels in the first signal with each of the
+strength levels in the second signal". The first two, read as an operation on two signals, depend on
+the order the drivers are taken in: `Su0, Su0, Su1` taken left to right is an x and right to left a
+0, because rule b removes the ambiguous signal's levels "smaller than or equal to" the unambiguous
+one. The third, taken for every net type, with a tie of a 0 and a 1 at one level an x across both on
+a wire, depends on no order, gives the combinations Figures 28-4 and 28-19 through 28-23 show, and
+for drivers each at one strength is exactly the level loop above. It departs from the first two at
+rule b's "or equal" for a component of the opposite value, and where two ranges lie on one side of
+the scale with one wholly above the other, which only a switch network produces. So a position shows
+the range those results span: z where it is high impedance alone, the value where it lies wholly on
+one side, and x otherwise, an L or an H included (LRM Table 21-5).
+
+The span needs no enumeration. Its low end is what every contribution's low end resolves to, a tie
+going to the 0, and its high end what every high end resolves to, a tie going to the 1; on a wired
+net both ends take its table's value at a tie. A driver's low end gives its x as its 0 and its high
+end gives it as its 1, so each end is the level loop over values with no x:
+
+```
+resolve(contributions):            # each contribution is a value, a 0 level and a 1 level
+  low  = level loop over each contribution's low end,  a tie folded as wired-and on a wire
+  high = level loop over each contribution's high end, a tie folded as wired-or  on a wire
+  return low where low == high, else x
+```
+
+A resolution where no name reaching it has a driver of differing strengths runs the loop once, as
+above, which is the same answer.
 
 The single-driver `uwire` net shows its driver's value as any other net with one driver does; what
 makes it single driver is that connecting a second one is an error (LRM 6.6.2), which is the same

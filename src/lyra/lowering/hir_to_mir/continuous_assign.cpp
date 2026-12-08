@@ -324,7 +324,7 @@ auto LowerContinuousDrive(
     const StructuralScopeLowerer& lowerer, const WalkFrame& ctor_frame,
     const WalkFrame& resolve_frame, const WalkFrame& init_frame,
     const DriveDestination& destination, const DriveSource& source,
-    support::StrengthLevel drive_strength,
+    support::DriveStrength drive_strength,
     const std::optional<DriveDelay>& delay,
     std::span<const hir::SensitivityEntry> sensitivity)
     -> diag::Result<mir::CallableCode> {
@@ -370,8 +370,10 @@ auto LowerContinuousDrive(
                   [&](const support::DrivenByPositions& positions) -> NetDrive {
                     const AccessPath settled =
                         Settled(unit, resolve_frame, place_path);
-                    const mir::ExprId strength = BuildStrengthOperand(
-                        unit, resolve_block, drive_strength);
+                    const mir::ExprId strength0 = BuildStrengthOperand(
+                        unit, resolve_block, drive_strength.strength0);
+                    const mir::ExprId strength1 = BuildStrengthOperand(
+                        unit, resolve_block, drive_strength.strength1);
                     const PositionsOfPart at =
                         PositionsWithinNet(unit, resolve_frame, settled);
                     const mir::TypeId part =
@@ -386,7 +388,7 @@ auto LowerContinuousDrive(
                             unit.types, positions.driver, given));
                     const mir::ExprId attach = resolve_block.Add(
                         mir::MakeNetAttachDriverCallExpr(
-                            OwnerPlace(settled), strength, at.first,
+                            OwnerPlace(settled), strength0, strength1, at.first,
                             at.reached_first, at.reached_count, given,
                             driver.type));
                     AppendAssign(

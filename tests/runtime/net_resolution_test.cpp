@@ -1,6 +1,8 @@
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <format>
 #include <functional>
 #include <gtest/gtest.h>
@@ -20,16 +22,21 @@
 #include "tests/base/written_at.hpp"
 
 // What a net shows is defined bit by bit (LRM 6.6.7: each element of a vector
-// net is resolved and updated independently): at each position, the strongest
-// level any contribution there drives decides, and the net type's table folds
-// the contributions at that level (LRM 28.12.1, 6.6.1, 6.6.3). A net groups
-// positions however it likes to compute that; this test holds every grouping
-// to the definition, written here position by position, over drivers of
-// random parts of either of two joined nets, at random strengths, writing
-// random values, under each net type, with part of one net forced.
+// net is resolved and updated independently): at each position, every
+// combination of the strengths its contributions could each be at resolves as
+// signals of one strength do -- the stronger decides, and the net type's table
+// a tie (LRM 28.12.1, 6.6.1, 6.6.3) -- and the position shows the range those
+// results span (LRM 28.12.2, 28.12.4). A net groups positions however it likes
+// to compute that; this test holds every grouping to the definition, written
+// here position by position, over drivers of random parts of either of two
+// joined nets, at random strengths, writing random values, under each net
+// type, with part of one net forced. Half the seeds give some drivers their 0
+// and their 1 at different strengths, high impedance among them.
 namespace {
 
 using lyra::runtime::ResolvedNet;
+using lyra::support::DriveBothAt;
+using lyra::support::DriveStrength;
 using lyra::support::StrengthLevel;
 using lyra::support::TakeoverLevel;
 using lyra::value::FourStateBit;
@@ -61,51 +68,96 @@ auto PhysicalOfOther(std::uint32_t position) -> std::uint32_t {
   return kWidth + position - (position < kJoinedThere ? 0 : kJoinedCount);
 }
 
-// The net types under test, as the table they fold under and what they
-// contribute themselves.
+// The net types under test, as the table they resolve a tie under and what
+// they contribute themselves.
 enum class NetKind : std::uint8_t { kWire, kWand, kWor, kTri0, kTrireg };
-
-auto Fold(NetKind kind, FourStateBit a, FourStateBit b) -> FourStateBit {
-  if (a == FourStateBit::kHighImpedance) return b;
-  if (b == FourStateBit::kHighImpedance) return a;
-  switch (kind) {
-    case NetKind::kWand:
-      if (a == FourStateBit::kZero || b == FourStateBit::kZero) {
-        return FourStateBit::kZero;
-      }
-      return a == b ? a : FourStateBit::kUnknown;
-    case NetKind::kWor:
-      if (a == FourStateBit::kOne || b == FourStateBit::kOne) {
-        return FourStateBit::kOne;
-      }
-      return a == b ? a : FourStateBit::kUnknown;
-    case NetKind::kWire:
-    case NetKind::kTri0:
-    case NetKind::kTrireg:
-      return a == b ? a : FourStateBit::kUnknown;
-  }
-  return FourStateBit::kUnknown;
-}
 
 struct Contribution {
   FourStateBit bit;
-  StrengthLevel strength;
+  DriveStrength strength;
 };
 
-// What one position resolves to from what reaches it (LRM 28.12.1): the
-// strongest level whose contributions fold to anything but z decides.
+// A signal at one position as LRM 28.12.2 describes it: the range of strengths
+// it occupies on the scale Figure 28-2 draws, from supply0 at -7 through high
+// impedance at 0 to supply1 at 7.
+struct Range {
+  int low;
+  int high;
+};
+
+auto RangeOf(const Contribution& c) -> Range {
+  const int zero = -static_cast<int>(c.strength.strength0);
+  const int one = static_cast<int>(c.strength.strength1);
+  switch (c.bit) {
+    case FourStateBit::kZero:
+      return {.low = zero, .high = zero};
+    case FourStateBit::kOne:
+      return {.low = one, .high = one};
+    case FourStateBit::kUnknown:
+      return {.low = zero, .high = one};
+    case FourStateBit::kHighImpedance:
+      break;
+  }
+  return {.low = 0, .high = 0};
+}
+
+// Two signals of one strength each meeting on a net of `kind` (LRM 28.12.1,
+// 6.6.1, 6.6.3): the stronger decides, and a tie of a 0 and a 1 is an x
+// across both on a wire, the 0 on a wand and the 1 on a wor.
+auto Meet(NetKind kind, int a, int b) -> Range {
+  if (std::abs(a) != std::abs(b)) {
+    const int stronger = std::abs(a) > std::abs(b) ? a : b;
+    return {.low = stronger, .high = stronger};
+  }
+  if (a == b) return {.low = a, .high = a};
+  const int level = std::abs(a);
+  switch (kind) {
+    case NetKind::kWand:
+      return {.low = -level, .high = -level};
+    case NetKind::kWor:
+      return {.low = level, .high = level};
+    case NetKind::kWire:
+    case NetKind::kTri0:
+    case NetKind::kTrireg:
+      break;
+  }
+  return {.low = -level, .high = level};
+}
+
+// Two signals of any range meeting (LRM 28.12.4): every combination of the
+// strengths each could be at, met, and the range the results span.
+auto Combine(NetKind kind, Range a, Range b) -> Range {
+  Range spanned{.low = 7, .high = -7};
+  for (int p = a.low; p <= a.high; ++p) {
+    for (int q = b.low; q <= b.high; ++q) {
+      const Range met = Meet(kind, p, q);
+      spanned.low = std::min(spanned.low, met.low);
+      spanned.high = std::max(spanned.high, met.high);
+    }
+  }
+  return spanned;
+}
+
+// The value a range shows (LRM 21.2.1.4 Table 21-5): high impedance alone is
+// z, a range of 0s alone a 0 and of 1s alone a 1, and anything else -- an x,
+// an L, an H -- is x.
+auto Shown(Range range) -> FourStateBit {
+  if (range.low == 0 && range.high == 0) return FourStateBit::kHighImpedance;
+  if (range.high < 0) return FourStateBit::kZero;
+  if (range.low > 0) return FourStateBit::kOne;
+  return FourStateBit::kUnknown;
+}
+
+// What one position resolves to from what reaches it. Meeting ranges is
+// associative, so taking them two at a time covers every combination of all
+// of them.
 auto Resolve(NetKind kind, const std::vector<Contribution>& reaching)
     -> FourStateBit {
-  for (std::size_t level = lyra::support::kStrengthLevelCount; level-- > 0;) {
-    FourStateBit folded = FourStateBit::kHighImpedance;
-    for (const Contribution& c : reaching) {
-      if (static_cast<std::size_t>(c.strength) == level) {
-        folded = Fold(kind, folded, c.bit);
-      }
-    }
-    if (folded != FourStateBit::kHighImpedance) return folded;
+  Range resolved{.low = 0, .high = 0};
+  for (const Contribution& c : reaching) {
+    resolved = Combine(kind, resolved, RangeOf(c));
   }
-  return FourStateBit::kHighImpedance;
+  return Shown(resolved);
 }
 
 template <std::size_t W>
@@ -128,10 +180,10 @@ auto BitOf(const lyra::value::LogicVector<W>& bus, std::uint32_t position)
 }
 
 // One driver as the definition sees it: the physical positions its part
-// lies at, how strongly it drives, and what it last gave at each.
+// lies at, how strongly it drives each value, and what it last gave at each.
 struct ModelDriver {
   std::vector<std::uint32_t> physical;
-  StrengthLevel strength;
+  DriveStrength strength;
   std::vector<FourStateBit> given;
 };
 
@@ -142,17 +194,25 @@ auto RandomBit(std::mt19937& random) -> FourStateBit {
 constexpr std::array<StrengthLevel, 3> kStrengths{
     StrengthLevel::kStrong, StrengthLevel::kPull, StrengthLevel::kWeak};
 
+// The levels a driver giving its two values at different strengths takes each
+// of them at; high impedance it may take for one of them but not both (LRM
+// 28.11).
+constexpr std::array<StrengthLevel, 4> kEitherStrengths{
+    StrengthLevel::kStrong, StrengthLevel::kPull, StrengthLevel::kWeak,
+    StrengthLevel::kHighImpedance};
+
 // Two nets of one kind joined over some of their positions, the drivers
 // attached to either, and what the definition says each shows. Each driver
 // gives a value of one of a few widths, which is the part of its net it
 // drives.
 class Harness {
  public:
-  Harness(NetKind kind, std::uint32_t seed) : kind_(kind), random_(seed) {
+  Harness(NetKind kind, std::uint32_t seed, bool strengths_differ)
+      : kind_(kind), strengths_differ_(strengths_differ), random_(seed) {
     own_.fill(
         Contribution{
             .bit = FourStateBit::kHighImpedance,
-            .strength = StrengthLevel::kHighImpedance});
+            .strength = DriveBothAt(StrengthLevel::kHighImpedance)});
     Initialize(net_);
     Initialize(other_);
     switch (kind) {
@@ -163,13 +223,14 @@ class Harness {
       case NetKind::kTri0:
         own_.fill(
             Contribution{
-                .bit = FourStateBit::kZero, .strength = StrengthLevel::kPull});
+                .bit = FourStateBit::kZero,
+                .strength = DriveBothAt(StrengthLevel::kPull)});
         break;
       case NetKind::kTrireg:
         own_.fill(
             Contribution{
                 .bit = FourStateBit::kUnknown,
-                .strength = StrengthLevel::kMedium});
+                .strength = DriveBothAt(StrengthLevel::kMedium)});
         break;
     }
   }
@@ -258,7 +319,7 @@ class Harness {
       ResolvedNet<lyra::value::LogicVector<N>>& net,
       std::uint32_t (*physical_of)(std::uint32_t)) {
     const auto first = static_cast<std::uint32_t>(random_() % (N - W + 1));
-    const StrengthLevel strength = kStrengths.at(random_() % kStrengths.size());
+    const DriveStrength strength = RandomStrength();
     std::vector<std::uint32_t> physical;
     for (std::uint32_t p = first; p < first + W; ++p) {
       physical.push_back(physical_of(p));
@@ -270,7 +331,8 @@ class Harness {
             .given =
                 std::vector<FourStateBit>(W, FourStateBit::kHighImpedance)});
     auto driver = net.template AttachDriver<lyra::value::LogicVector<W>>(
-        static_cast<std::int64_t>(strength), first, first, W,
+        static_cast<std::int64_t>(strength.strength0),
+        static_cast<std::int64_t>(strength.strength1), first, first, W,
         lyra::test::kWrittenAt);
     const std::size_t index = model_.size() - 1;
     writers_.push_back([this, driver, index] {
@@ -279,6 +341,21 @@ class Harness {
       model_[index].given.assign(bits.begin(), bits.end());
       driver.Set(ValueOf(bits));
     });
+  }
+
+  // One level for both values, or where strengths differ, each value's own,
+  // which may be high impedance for one of them.
+  auto RandomStrength() -> DriveStrength {
+    if (!strengths_differ_) {
+      return DriveBothAt(kStrengths.at(random_() % kStrengths.size()));
+    }
+    const StrengthLevel zero =
+        kEitherStrengths.at(random_() % kEitherStrengths.size());
+    const std::size_t ones = zero == StrengthLevel::kHighImpedance
+                                 ? kEitherStrengths.size() - 1
+                                 : kEitherStrengths.size();
+    return {
+        .strength0 = zero, .strength1 = kEitherStrengths.at(random_() % ones)};
   }
 
   void Force() {
@@ -346,6 +423,7 @@ class Harness {
   static constexpr std::uint32_t kForcedCount = 4;
 
   NetKind kind_;
+  bool strengths_differ_;
   std::mt19937 random_;
   lyra::runtime::Runtime run_;
   ResolvedNet<Bus> net_;
@@ -362,7 +440,7 @@ class NetResolution
 
 TEST_P(NetResolution, EveryPositionIsWhatItsDriversResolveTo) {
   const auto [kind, seed] = GetParam();
-  Harness harness(kind, seed);
+  Harness harness(kind, seed, seed % 2 == 1);
   harness.AttachRandomDrivers(2 + (seed % 6));
   harness.DriveAndCheck(60);
 }
@@ -374,6 +452,30 @@ INSTANTIATE_TEST_SUITE_P(
             NetKind::kWire, NetKind::kWand, NetKind::kWor, NetKind::kTri0,
             NetKind::kTrireg),
         ::testing::Range<std::uint32_t>(0, 12)));
+
+// A value a driver gives at high impedance is a z (LRM 28.11), so a net's one
+// driver giving its 0s there shows a z for each, and an x from high impedance
+// to its 1 strength shows an x, an H (LRM 28.12.2).
+TEST(NetStrength, AValueGivenAtHighImpedanceIsAZEvenFromTheOneDriver) {
+  lyra::runtime::Runtime run;
+  ResolvedNet<lyra::value::LogicVector<4>> net;
+  net.InitializeTriState(
+      static_cast<std::int64_t>(FourStateBit::kHighImpedance), 0);
+  auto driver = net.AttachDriver<lyra::value::LogicVector<4>>(
+      static_cast<std::int64_t>(StrengthLevel::kHighImpedance),
+      static_cast<std::int64_t>(StrengthLevel::kStrong), 0, 0, 4,
+      lyra::test::kWrittenAt);
+  driver.Set(ValueOf(
+      std::array<FourStateBit, 4>{
+          FourStateBit::kZero, FourStateBit::kOne, FourStateBit::kUnknown,
+          FourStateBit::kHighImpedance}));
+  const std::array<FourStateBit, 4> expected{
+      FourStateBit::kHighImpedance, FourStateBit::kOne, FourStateBit::kUnknown,
+      FourStateBit::kHighImpedance};
+  for (std::uint32_t p = 0; p < 4; ++p) {
+    EXPECT_EQ(BitOf(net.Get(), p), expected.at(p)) << "position " << p;
+  }
+}
 
 // A net narrower than the word its value is kept in holds no bit above its
 // positions, as every integral value holds none above its width, whichever

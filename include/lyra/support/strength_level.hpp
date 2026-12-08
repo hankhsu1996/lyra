@@ -30,4 +30,26 @@ enum class StrengthLevel : std::uint8_t {
 
 inline constexpr std::size_t kStrengthLevelCount = 8;
 
+// The drive strength a driver states (LRM 28.11): the level it gives a 0 at and
+// the level it gives a 1 at. The two may differ, and either may be high
+// impedance, which makes that value a z, though not both (LRM 28.11). A
+// driver giving an x then occupies every level from its 0
+// strength to its 1 strength (LRM 28.12.2), which is why a driver carries the
+// pair and not one level.
+struct DriveStrength {
+  StrengthLevel strength0;
+  StrengthLevel strength1;
+
+  auto operator==(const DriveStrength&) const -> bool = default;
+};
+
+// A drive strength giving a 0 and a 1 at one level.
+constexpr auto DriveBothAt(StrengthLevel level) -> DriveStrength {
+  return {.strength0 = level, .strength1 = level};
+}
+
+// What a driver stating no strength drives at (LRM 10.3.4).
+inline constexpr DriveStrength kStrongDrive =
+    DriveBothAt(StrengthLevel::kStrong);
+
 }  // namespace lyra::support

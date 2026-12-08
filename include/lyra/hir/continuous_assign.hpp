@@ -66,7 +66,7 @@ struct ContinuousAssign {
   diag::SourceSpan span;
   ExprId lhs;
   ExprId rhs;
-  support::StrengthLevel strength;
+  support::DriveStrength strength;
   std::optional<AssignmentDelay> delay;
   std::vector<SensitivityEntry> sensitivity_list;
 

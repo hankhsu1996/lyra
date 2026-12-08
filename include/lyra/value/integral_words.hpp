@@ -85,6 +85,11 @@ enum class Truthiness : std::uint8_t { kKnownZero, kKnownNonzero, kUnknown };
 // driver, so it is no table of its own.
 enum class NetResolution : std::uint8_t { kTriState, kWiredAnd, kWiredOr };
 
+// One end of the range of strengths a signal occupies (LRM 28.12.2): an x a
+// driver gives runs from its 0 strength to its 1 strength, so its low end is a
+// 0 and its high end a 1, while a 0, a 1 or a z is the same at both ends.
+enum class StrengthRangeEnd : std::uint8_t { kLow, kHigh };
+
 // LRM 11.4.9: the reduction of every position to one scalar.
 enum class ReductionOp : std::uint8_t { kAnd, kOr, kXor, kNand, kNor, kXnor };
 
@@ -1514,6 +1519,64 @@ constexpr void Dominate(
       SetWord(
           out.unknown, i,
           (su & ~undriven) | (WordOrZero(weaker.unknown, i) & undriven));
+    }
+  }
+}
+
+// What one end of the range a driver's value `in` occupies gives at one level
+// (LRM 28.12.2): its 0s where the level is the strength it gives a 0 at
+// (`zeros_here`), its 1s where it is the strength it gives a 1 at
+// (`ones_here`), and its xs as the 0 at the low end and as the 1 at the high
+// end. Every other position is z, so what the end gives is never x.
+template <
+    PlaneWord WrittenWord, std::size_t kWrittenValueWords,
+    std::size_t kWrittenUnknownWords>
+constexpr void TakeStrengthRangeEnd(
+    IntegralViewOf<WrittenWord, kWrittenValueWords, kWrittenUnknownWords> out,
+    AnyConstIntegralView auto in, bool zeros_here, bool ones_here,
+    StrengthRangeEnd end) {
+  for (std::size_t i = 0; i < out.value.size(); ++i) {
+    const std::uint64_t v = WordAt(in.value, i);
+    const std::uint64_t u = WordOrZero(in.unknown, i);
+    const std::uint64_t x = v & u;
+    std::uint64_t zeros = ~v & ~u;
+    std::uint64_t ones = v & ~u;
+    switch (end) {
+      case StrengthRangeEnd::kLow:
+        zeros |= x;
+        break;
+      case StrengthRangeEnd::kHigh:
+        ones |= x;
+        break;
+    }
+    zeros = zeros_here ? zeros : 0;
+    ones = ones_here ? ones : 0;
+    SetWord(out.value, i, ones);
+    if (!out.unknown.empty()) {
+      SetWord(out.unknown, i, ~(zeros | ones) & ValidBitsMask(i, out.width));
+    }
+  }
+}
+
+// The value a signal shows whose range of strengths runs from where its low
+// end resolved, `low`, to where its high end did, `high` (LRM 28.12.2, Table
+// 21-5): what both ends give, z included, and x where they differ -- an x, or a
+// value or z, which is an L or an H.
+template <
+    PlaneWord WrittenWord, std::size_t kWrittenValueWords,
+    std::size_t kWrittenUnknownWords>
+constexpr void ShowStrengthRange(
+    IntegralViewOf<WrittenWord, kWrittenValueWords, kWrittenUnknownWords> out,
+    AnyConstIntegralView auto low, AnyConstIntegralView auto high) {
+  for (std::size_t i = 0; i < out.value.size(); ++i) {
+    const std::uint64_t lv = WordAt(low.value, i);
+    const std::uint64_t lu = WordOrZero(low.unknown, i);
+    const std::uint64_t differ =
+        ((lv ^ WordAt(high.value, i)) | (lu ^ WordOrZero(high.unknown, i))) &
+        ValidBitsMask(i, out.width);
+    SetWord(out.value, i, lv | differ);
+    if (!out.unknown.empty()) {
+      SetWord(out.unknown, i, lu | differ);
     }
   }
 }

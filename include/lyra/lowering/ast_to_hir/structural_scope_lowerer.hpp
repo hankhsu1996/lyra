@@ -213,7 +213,7 @@ class StructuralScopeLowerer {
   auto BuildContinuousAssign(
       diag::SourceSpan span, hir::Expr lhs, hir::Expr rhs,
       const slang::ast::Expression& driving,
-      const slang::ast::Symbol& containing, support::StrengthLevel strength,
+      const slang::ast::Symbol& containing, support::DriveStrength strength,
       const slang::ast::TimingControl* delay, WalkFrame frame)
       -> diag::Result<hir::ContinuousAssign>;
   auto BuildGenerateFromArray(

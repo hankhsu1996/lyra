@@ -66,8 +66,9 @@ enum class OwnContribution : std::uint8_t { kFixed, kRetained };
 // value apart from what that driver last produced, because every table
 // contributions resolve under leaves a lone one as it stands, its
 // high-impedance positions included (LRM 6.6.1 Table 6-2, 6.6.3 Tables 6-3 and
-// 6-4), strength decides only between drivers (LRM 28.12.1), and a net with
-// no resolution function has its one driver's value (LRM 6.6.7). Where that one
+// 6-4), strength decides only between drivers (LRM 28.12.1) once the driver
+// gives neither value at high impedance (LRM 28.11), and a net with no
+// resolution function has its one driver's value (LRM 6.6.7). Where that one
 // driver carries the whole of another object of the net's own type unchanged,
 // the net's value is that object's, so the net shows it where it lies and
 // nothing runs to carry it (LRM 23.3.3 has a port connection be a continuous
@@ -151,10 +152,10 @@ template <class T>
 }
 
 // Whether any contribution sits at a given level, one bit per level, so a
-// resolution visits only the levels that exist. A contribution at high
-// impedance is never recorded, because it determines no position (LRM
-// 28.12.1) -- which is what leaves positions nobody drives resolving in no
-// passes at all.
+// resolution visits only the levels that exist. High impedance is never
+// recorded, because a value given there determines no position (LRM 28.12.1)
+// -- which is what leaves positions nobody drives resolving in no passes at
+// all.
 using OccupiedLevels = std::uint32_t;
 
 [[nodiscard]] auto LevelBit(support::StrengthLevel level) -> OccupiedLevels;
@@ -554,14 +555,16 @@ struct NetReach {
 
 // One contribution to a resolution -- a driver's, or the one a net type makes
 // to its own: the positions it drives, from `first`, the value it last gave
-// there, and the strength it drives at (LRM 28.11). A position a driver does
-// not drive is no input of its resolution there (LRM 6.6.7), so a contribution
-// holds no others. Strength rides the contribution rather than the resolved
-// value, because all it decides is which contribution determines a position,
-// and nothing that reads a net asks how strongly it got there.
+// there, and the strengths it gives a 0 and a 1 at (LRM 28.11), equal for a
+// net type's own. A position a driver does not drive is no input of its
+// resolution there (LRM 6.6.7), so a contribution holds no others. Strength
+// rides the contribution rather than the resolved value: the value it gives
+// and the strengths it gives it at are what the range of strengths it occupies
+// is made of (LRM 28.12.2), and nothing that reads a net asks how strongly it
+// got there.
 struct NetContribution {
   std::uint32_t first{};
-  support::StrengthLevel strength{};
+  support::DriveStrength strength{};
   NetPositions positions;
 };
 
@@ -592,7 +595,7 @@ class NetName {
 
   // Gives this name the physical net its declaration makes of its `count`
   // positions, which is the first it reaches: the scalar the net type
-  // contributes at each of them and the strength it is held at, how
+  // contributes at each of them and the one strength it is held at, how
   // contributions of equal strength fold, and whether resolution keeps that
   // contribution current. Answers what the positions resolve to before any
   // driver attaches.
@@ -605,7 +608,7 @@ class NetName {
   // `strength`, holding high impedance until its driver first gives, and
   // answers which it is. The reaches are cut where its positions end.
   auto Attach(
-      support::StrengthLevel strength, std::uint32_t first, std::uint32_t count)
+      support::DriveStrength strength, std::uint32_t first, std::uint32_t count)
       -> std::uint32_t;
 
   // The positions the contribution `index` holds, for its driver to give into.
@@ -617,10 +620,12 @@ class NetName {
   void SettleReaches();
 
   // Whether the contribution `index` alone decides every position it drives:
-  // nothing else drives them, no other name reaches them, and the net type
-  // contributes there at high impedance, which takes no part (LRM 28.12.1),
-  // and keeps nothing it was driven with (LRM 6.6.4). Every fold leaves a lone
-  // contribution as it stands, so such positions show it as it is.
+  // it gives neither value at high impedance, which would show that value as a
+  // z (LRM 28.11); nothing else drives them, no other name reaches them, and
+  // the net type contributes there at high impedance, which takes no part (LRM
+  // 28.12.1), and keeps nothing it was driven with (LRM 6.6.4). Every fold
+  // leaves a lone contribution as it stands, so such positions show it as it
+  // is.
   [[nodiscard]] auto DecidesAlone(std::uint32_t index) const -> bool;
 
   // How many contributions this name's drivers make.
@@ -684,18 +689,34 @@ class NetName {
   // leaves a driver attached after a connection needing nothing propagated, and
   // a connection made after one needing nothing rebuilt.
   OccupiedLevels occupied_{};
+  // Whether any of this net's own contributions gives a 0 and a 1 at
+  // different strengths, recorded per name for the same reason. Only then can
+  // a position occupy a range of strengths with a value at each end (LRM
+  // 28.12.2), so a resolution none of whose names records it folds each level
+  // once.
+  bool strengths_differ_ = false;
   std::vector<NameTakeover> takeovers_;
   std::uint32_t takeover_generation_ = 0;
   // Set once what reaches these positions is fixed, after which no driver
   // attaches.
   bool settled_ = false;
 
-  // Folds each of this name's contributions at `level` that drives the
-  // positions `group` holds into `group` under `fold`, those positions
-  // beginning at `offset` among this name's own.
+  // Folds each of this name's contributions giving both values at `level` that
+  // drives the positions `group` holds into `group` under `fold`, those
+  // positions beginning at `offset` among this name's own -- every one of them
+  // at some level, for a resolution no name reaching which records strengths
+  // that differ.
   void FoldContributions(
       support::StrengthLevel level, value::NetResolution fold,
       std::uint32_t offset, NetPositions& group) const;
+
+  // The same for one end of the range each of this name's contributions
+  // occupies: what that end gives at `level`, folded into `group` under
+  // `fold`.
+  void FoldContributionEnds(
+      support::StrengthLevel level, value::StrengthRangeEnd end,
+      value::NetResolution fold, std::uint32_t offset,
+      NetPositions& group) const;
 
   // Forgets each of this name's takeovers at `level` that holds no position of
   // any physical net any more: a later one at its level took them all, or a
@@ -778,6 +799,14 @@ class PhysicalNet {
   // every level starts from the all-`z` value every fold treats as its
   // identity, so a level nothing occupies and positions with no drivers are not
   // cases of their own.
+  //
+  // A contribution giving a 0 and a 1 at different strengths makes an x it
+  // gives occupy a range of strengths (LRM 28.12.2). A position then shows what
+  // every combination of the strengths its contributions could each be at
+  // resolves to, spanned (LRM 28.12.4), which is the range from what the
+  // contributions' low ends resolve to, a tie going to the 0, to what their
+  // high ends resolve to, a tie going to the 1 -- or both to the value a wired
+  // net's table picks.
   [[nodiscard]] auto Resolve() const -> NetPositions;
 
   // Recomputes these positions and gives every name reaching them what they
@@ -815,6 +844,17 @@ class PhysicalNet {
   // positions asks for: the part it reaches goes on to resolve with whatever it
   // is coupled to, and the rest of these positions is a resolution of its own.
   [[nodiscard]] auto Split(std::uint32_t cut) -> std::shared_ptr<PhysicalNet>;
+
+  // What these positions resolve to where every contribution gives both values
+  // at one strength, from the levels `occupied` holds.
+  [[nodiscard]] auto ResolveLevels(OccupiedLevels occupied) const
+      -> NetPositions;
+
+  // What one end of the range each contribution occupies resolves to, from
+  // the levels `occupied` holds.
+  [[nodiscard]] auto ResolveStrengthRangeEnd(
+      OccupiedLevels occupied, value::StrengthRangeEnd end) const
+      -> NetPositions;
 
   NetContribution own_;
   // The scalar the net type contributes at every position (LRM 6.6.5, 6.6.6),
@@ -913,23 +953,25 @@ class ConnectableNet : public Net {
   [[nodiscard]] auto Name() -> NetName&;
 
   // Attaches a new driver whose value lands on the net's positions from
-  // `first`, at the strength its source drives at. Only the positions of the
-  // value within the `reached_count` from `reached_first`, and in the net, are
-  // driven: the run of the part the driver names that the net has, which a
-  // select's position may leave short of the whole value (LRM 7.4.5, 11.5.1).
-  // The contribution starts at the non-driving one, so a driver that has not
-  // yet driven leaves the resolution exactly as it was -- attaching is not
-  // itself an act of driving. The positions are what a driver names of the
-  // net, whatever type its value is, so the net attaches one the same way
-  // whatever type its own value is.
+  // `first`, giving a 0 at `strength0` and a 1 at `strength1`, the strengths
+  // its source drives at. Only the positions of the value within the
+  // `reached_count` from `reached_first`, and in the net, are driven: the run
+  // of the part the driver names that the net has, which a select's position
+  // may leave short of the whole value (LRM 7.4.5, 11.5.1). The contribution
+  // starts at the non-driving one, so a driver that has not yet driven leaves
+  // the resolution exactly as it was -- attaching is not itself an act of
+  // driving. The positions are what a driver names of the net, whatever type
+  // its value is, so the net attaches one the same way whatever type its own
+  // value is.
   auto AttachDriverOfPositions(
-      std::int64_t strength, std::int64_t first, std::int64_t reached_first,
-      std::int64_t reached_count, base::SourceLocation at) -> AttachedDriver;
+      std::int64_t strength0, std::int64_t strength1, std::int64_t first,
+      std::int64_t reached_first, std::int64_t reached_count,
+      base::SourceLocation at) -> AttachedDriver;
 
   // States that `count` positions of this net from `here`, and the same many of
   // `other` from `there`, are one physical net (LRM 23.3.3.7, 10.11). Every
   // driver reaching either side becomes a contribution to the same fold, at the
-  // strength it drives at, which is what makes the connection
+  // strengths it drives at, which is what makes the connection
   // non-strength-reducing (LRM 23.3.3); no net's resolved value is ever an
   // input to another's resolution. Stating the same positions twice over is a
   // connection restating what another established, which is a shape a design
@@ -1076,11 +1118,11 @@ class PositionalNet : public ConnectableNet {
   // value.
   template <NetValue U>
   auto AttachDriver(
-      std::int64_t strength, std::int64_t first, std::int64_t reached_first,
-      std::int64_t reached_count, base::SourceLocation at)
-      -> ResolvedNetDriver<U> {
+      std::int64_t strength0, std::int64_t strength1, std::int64_t first,
+      std::int64_t reached_first, std::int64_t reached_count,
+      base::SourceLocation at) -> ResolvedNetDriver<U> {
     return ResolvedNetDriver<U>(AttachDriverOfPositions(
-        strength, first, reached_first, reached_count, at));
+        strength0, strength1, first, reached_first, reached_count, at));
   }
 
  protected:

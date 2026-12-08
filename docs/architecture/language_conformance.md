@@ -1892,6 +1892,34 @@ its own, and bits 7:4 have no driver. A whole union value drives every bit, and 
 answers what its bits resolved to. A variable of the type is held the same way, so nothing about the
 union changes with where it is declared.
 
+#### Drivers of ambiguous strength meeting on a net
+
+```systemverilog
+wire w, v;
+assign (supply0, supply1) w = 1'b0;
+assign (supply0, supply1) w = 1'b0;
+assign (supply0, supply1) w = 1'b1;   // x, or 0?
+assign (weak0, strong1) v = 1'bx;     // weak0 through strong1
+assign (pull0, pull1) v = 1'b1;       // 1
+```
+
+28.12.2 makes two signals of equal strength and opposite value "a value x, along with the strength
+levels of both signals and all the smaller strength levels", and 28.12.3 b) removes from an
+ambiguous signal "The strength levels ... that are smaller than or equal to the strength level of
+the unambiguous signal". Taken as an operation on two signals, those rules answer `w` by the order
+its drivers are combined in: the two 0s first and then the 1 is an x, the 1 with one 0 first and
+then the other 0 is a 0. No clause gives the order, and 6.6.1 Table 6-2 makes a 1 and an x of one
+strength an x where rule b makes it the 1. 28.12.4 states the one reading that needs no order, for
+wired nets: "consider the results of all combinations of each of the strength levels in the first
+signal with each of the strength levels in the second signal".
+
+Lyra resolves every net type by that reading: each signal is every level it occupies, the pairs
+resolve as 28.12.1 and 28.12.2 resolve signals of one strength -- a tie of opposite values is an x
+across both on a wire and the table's value on a wired net -- and a position shows the range the
+results span. `w` is an x; `v` meeting a `pull1` is a 1. For drivers each giving both values at one
+strength this is the strongest-level-first resolution 28.12.1 describes, so it changes no design
+that writes no differing strengths. `net_resolution.md` derives it.
+
 #### A `shortreal` operation whose value a `real` takes
 
 ```systemverilog

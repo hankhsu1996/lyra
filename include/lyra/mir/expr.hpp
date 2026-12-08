@@ -1117,15 +1117,17 @@ struct CompilationUnit;
       .type = void_type};
 }
 
-// Attaches a driver of a net's positions from `first`, contributing at
-// `strength` to their resolution, and yields the driver handle (the result
-// type is the driver type). The driver gives them as one integral value of
-// `part`, whose width says how many: the part of the net they are where it is
-// integral, and its positions otherwise; of them it drives those within the
-// `reached_count` from `reached_first`, the run the net has of the part.
+// Attaches a driver of a net's positions from `first`, contributing its 0s at
+// `strength0` and its 1s at `strength1` to their resolution, and yields the
+// driver handle (the result type is the driver type). The driver gives them as
+// one integral value of `part`, whose width says how many: the part of the net
+// they are where it is integral, and its positions otherwise; of them it
+// drives those within the `reached_count` from `reached_first`, the run the
+// net has of the part.
 [[nodiscard]] inline auto MakeNetAttachDriverCallExpr(
-    ExprId net, ExprId strength, ExprId first, ExprId reached_first,
-    ExprId reached_count, TypeId part, TypeId driver_type) -> Expr {
+    ExprId net, ExprId strength0, ExprId strength1, ExprId first,
+    ExprId reached_first, ExprId reached_count, TypeId part, TypeId driver_type)
+    -> Expr {
   return Expr{
       .data =
           CallExpr{
@@ -1134,7 +1136,8 @@ struct CompilationUnit;
                       .target = support::BuiltinFn::kAttachDriver,
                       .receiver = net,
                       .type_arguments = {part}},
-              .arguments = {strength, first, reached_first, reached_count}},
+              .arguments =
+                  {strength0, strength1, first, reached_first, reached_count}},
       .type = driver_type};
 }
 

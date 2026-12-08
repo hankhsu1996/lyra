@@ -79,7 +79,7 @@ auto LowerAssignmentDelay(
 auto StructuralScopeLowerer::BuildContinuousAssign(
     diag::SourceSpan span, hir::Expr lhs, hir::Expr rhs,
     const slang::ast::Expression& driving, const slang::ast::Symbol& containing,
-    support::StrengthLevel strength, const slang::ast::TimingControl* delay,
+    support::DriveStrength strength, const slang::ast::TimingControl* delay,
     WalkFrame frame) -> diag::Result<hir::ContinuousAssign> {
   std::optional<hir::AssignmentDelay> lowered_delay;
   if (delay != nullptr) {
@@ -109,9 +109,6 @@ auto StructuralScopeLowerer::LowerContinuousAssign(
     const slang::ast::ContinuousAssignSymbol& sym, WalkFrame frame)
     -> diag::Result<hir::ContinuousAssign> {
   const auto span = frontend::PointSpanOf(sym.location);
-
-  auto strength = TranslateDriveStrength(sym.getDriveStrength(), span);
-  if (!strength) return std::unexpected(std::move(strength.error()));
 
   const auto& assignment_expr = sym.getAssignment();
   if (assignment_expr.kind != slang::ast::ExpressionKind::Assignment) {
@@ -144,7 +141,7 @@ auto StructuralScopeLowerer::LowerContinuousAssign(
 
   return BuildContinuousAssign(
       span, *std::move(lhs_or), *std::move(rhs_or), assignment_expr, sym,
-      *strength, sym.getDelay(), frame);
+      TranslateDriveStrength(sym.getDriveStrength()), sym.getDelay(), frame);
 }
 
 }  // namespace lyra::lowering::ast_to_hir

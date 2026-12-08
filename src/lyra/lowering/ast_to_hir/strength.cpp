@@ -6,28 +6,14 @@
 #include <slang/ast/SemanticFacts.h>
 
 #include "lyra/base/internal_error.hpp"
-#include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/support/strength_level.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
-auto TranslateDriveStrength(
-    const std::pair<
-        std::optional<slang::ast::DriveStrength>,
-        std::optional<slang::ast::DriveStrength>>& strength,
-    diag::SourceSpan span) -> diag::Result<support::StrengthLevel> {
-  const auto& [zero, one] = strength;
-  if (!zero.has_value() && !one.has_value()) {
-    return support::StrengthLevel::kStrong;
-  }
-  if (zero != one) {
-    // LRM 28.11.
-    return diag::Fail(
-        span, diag::DiagCode::kUnsupportedContinuousAssignForm,
-        "a driver whose 0 and 1 strengths differ is not yet supported");
-  }
-  switch (*zero) {
+namespace {
+
+auto LevelOf(slang::ast::DriveStrength strength) -> support::StrengthLevel {
+  switch (strength) {
     case slang::ast::DriveStrength::Supply:
       return support::StrengthLevel::kSupply;
     case slang::ast::DriveStrength::Strong:
@@ -37,11 +23,22 @@ auto TranslateDriveStrength(
     case slang::ast::DriveStrength::Weak:
       return support::StrengthLevel::kWeak;
     case slang::ast::DriveStrength::HighZ:
-      break;
+      return support::StrengthLevel::kHighImpedance;
   }
-  // LRM 28.11 makes a specification of high impedance for both values illegal,
-  // so the front end has already refused every way of writing one.
-  throw InternalError("TranslateDriveStrength: a driver drives nothing at all");
+  throw InternalError("LevelOf: unknown drive strength");
+}
+
+}  // namespace
+
+auto TranslateDriveStrength(
+    const std::pair<
+        std::optional<slang::ast::DriveStrength>,
+        std::optional<slang::ast::DriveStrength>>& strength)
+    -> support::DriveStrength {
+  const auto& [zero, one] = strength;
+  return support::DriveStrength{
+      .strength0 = LevelOf(zero.value_or(slang::ast::DriveStrength::Strong)),
+      .strength1 = LevelOf(one.value_or(slang::ast::DriveStrength::Strong))};
 }
 
 auto TranslateChargeStrength(std::optional<slang::ast::ChargeStrength> charge)

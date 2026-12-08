@@ -1930,10 +1930,10 @@ auto lyra_rt_laidout_size(const void* array, const void* array_type, void* out)
 // through a driver.
 //
 // `attach_driver` issues a driver of some of a net's positions, at the
-// strength its source drives at, whatever type the net holds: a driver names
-// positions, which carry no type, so one entry attaches it to any net that
-// resolves them. `attach_whole_driver` issues the one driver of a net of a
-// nettype with no resolution function. Either builds the driver in the
+// strengths its source drives a 0 and a 1 at, whatever type the net holds: a
+// driver names positions, which carry no type, so one entry attaches it to any
+// net that resolves them. `attach_whole_driver` issues the one driver of a net
+// of a nettype with no resolution function. Either builds the driver in the
 // storage its source holds it in, and the net keeps for it only its
 // contribution.
 // `resolved_net_driver_set` gives a driver of positions the positions it
@@ -1970,8 +1970,8 @@ void lyra_rt_net_join(
     std::int64_t here_reached_count, std::int64_t there_reached_first,
     std::int64_t there_reached_count, const void* location);
 auto lyra_rt_attach_driver(
-    void* net, std::int64_t strength, std::int64_t first,
-    std::int64_t reached_first, std::int64_t reached_count,
+    void* net, std::int64_t strength0, std::int64_t strength1,
+    std::int64_t first, std::int64_t reached_first, std::int64_t reached_count,
     const void* location, void* out) -> void*;
 void lyra_rt_laidout_net_initialize_tri_state(
     void* net, std::int64_t fill, std::int64_t strength);

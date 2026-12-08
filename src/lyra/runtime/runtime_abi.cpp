@@ -6218,13 +6218,13 @@ void lyra_rt_net_join(
 }
 
 auto lyra_rt_attach_driver(
-    void* net, std::int64_t strength, std::int64_t first,
-    std::int64_t reached_first, std::int64_t reached_count,
+    void* net, std::int64_t strength0, std::int64_t strength1,
+    std::int64_t first, std::int64_t reached_first, std::int64_t reached_count,
     const void* location, void* out) -> void* {
   return Emplace(
       out,
       static_cast<lyra::runtime::ConnectableNet*>(net)->AttachDriverOfPositions(
-          strength, first, reached_first, reached_count,
+          strength0, strength1, first, reached_first, reached_count,
           SourceLocationAt(location)));
 }
 

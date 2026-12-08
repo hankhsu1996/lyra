@@ -994,8 +994,6 @@ auto StructuralScopeLowerer::PopulateNetMember(
   // equivalent continuous assignment here; it lands on the same driver path an
   // explicit `assign` does, with the net as the symbol holding it.
   if (init != nullptr) {
-    auto strength = TranslateDriveStrength(net.getDriveStrength(), span);
-    if (!strength) return std::unexpected(std::move(strength.error()));
     auto rhs_or = LowerExpr(*init, frame);
     if (!rhs_or) return std::unexpected(std::move(rhs_or.error()));
     // The net is this scope's own, so the driver reaches it over the route
@@ -1005,7 +1003,8 @@ auto StructuralScopeLowerer::PopulateNetMember(
     if (!net_ref) return std::unexpected(std::move(net_ref.error()));
     auto assign = BuildContinuousAssign(
         span, hir::MakeRefExpr(*net_ref, *type_id_or, span), *std::move(rhs_or),
-        *init, net, *strength, net.getDelay(), frame);
+        *init, net, TranslateDriveStrength(net.getDriveStrength()),
+        net.getDelay(), frame);
     if (!assign) return std::unexpected(std::move(assign.error()));
     frame.current_structural_scope->continuous_assigns.Add(*std::move(assign));
   }

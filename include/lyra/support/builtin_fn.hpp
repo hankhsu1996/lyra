@@ -597,17 +597,17 @@ enum class BuiltinFn : std::uint16_t {
   // storage a reference names (LRM 10.3), which decides what a variable shows
   // once nothing overrides it (LRM 10.6.2).
   kDrivesContinuously,
-  // Attaching a driver to a net (LRM 6.5), at the strength its source drives at
-  // (LRM 28.11): a net's method returning the driver handle the drive
-  // capability is reached through. The strength is fixed when the driver
-  // attaches rather than restated on every update, because it is a property of
-  // the source and not of the value it puts on the net. So are the positions
-  // it drives, which its target names by constant selects (LRM 10.3.2,
-  // A.8.5): they are operands of the attach, and the driver gives them as one
-  // integral value, its type the call's type argument: the part itself where it
-  // is integral, and its positions otherwise. So is the run of them the net
-  // has, which a select's position may leave short of the part (LRM 7.4.5,
-  // 11.5.1), and the driver drives only that.
+  // Attaching a driver to a net (LRM 6.5), at the strengths its source drives a
+  // 0 and a 1 at (LRM 28.11): a net's method returning the driver handle the
+  // drive capability is reached through. The strengths are fixed when the
+  // driver attaches rather than restated on every update, because they are a
+  // property of the source and not of the value it puts on the net. So are the
+  // positions it drives, which its target names by constant selects (LRM
+  // 10.3.2, A.8.5): they are operands of the attach, and the driver gives them
+  // as one integral value, its type the call's type argument: the part itself
+  // where it is integral, and its positions otherwise. So is the run of them
+  // the net has, which a select's position may leave short of the part (LRM
+  // 7.4.5, 11.5.1), and the driver drives only that.
   kAttachDriver,
   // Attaching the one driver of a net of a nettype with no resolution function
   // (LRM 6.6.7): an `UnresolvedNet` method returning the driver handle. Such a
@@ -627,7 +627,7 @@ enum class BuiltinFn : std::uint16_t {
   kShowSource,
   // Joining two nets into one resolution (LRM 23.3.3.7): a net's method taking
   // the other net, after which every driver of either is a contribution to the
-  // same fold at the strength it drives at, and both nets show what that fold
+  // same fold at the strengths it drives at, and both nets show what that fold
   // produces. It states no direction, because the connection it realizes has
   // none (LRM 23.3.3). Each side states the run of the part it names that its
   // net has, and only positions both sides have are joined.
