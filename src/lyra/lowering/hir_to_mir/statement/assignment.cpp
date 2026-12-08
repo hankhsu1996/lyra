@@ -18,6 +18,7 @@
 #include "lyra/lowering/hir_to_mir/expression/system/assertion_control.hpp"
 #include "lyra/lowering/hir_to_mir/expression/system/mem_file.hpp"
 #include "lyra/lowering/hir_to_mir/expression/system/sformat.hpp"
+#include "lyra/lowering/hir_to_mir/expression/system/stacktrace.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
@@ -34,12 +35,14 @@ namespace lyra::lowering::hir_to_mir {
 
 namespace {
 
-// The statement-position lowering a system subroutine needs when its effect
-// cannot be expressed as a bare value: a file write whose formatted output is
-// bound to an output argument, and the `$sformat` / `$swrite` family whose
-// result lands in an output variable. Nullopt for every family that lowers as
-// an ordinary expression. Exhaustive over the semantic families, so a new one
-// forces a decision about whether it has a statement form.
+// The statement-position lowering a system subroutine needs where a call
+// written as a statement does something other than evaluate the call as a
+// value: a task whose only form is a statement (LRM 20.11, 21.4, 21.5), the
+// `$sformat` / `$swrite` family whose result lands in an output variable, and
+// `$stacktrace`, which called as a task displays what it answers as a function
+// (LRM 20.17.2). Nullopt for every family that lowers as an ordinary
+// expression. Exhaustive over the semantic families, so a new one forces a
+// decision about whether it has a statement form.
 //
 // The label is borrowed rather than taken: this may decline, and a caller that
 // had handed its label over would carry on with an emptied one and silently
@@ -116,6 +119,15 @@ auto LowerSystemSubroutineCallStmtForm(
           [](const support::HostCommandSystemSubroutineInfo&)
               -> std::optional<diag::Result<mir::Stmt>> {
             return std::nullopt;
+          },
+          [&](const support::StacktraceSystemSubroutineInfo&)
+              -> std::optional<diag::Result<mir::Stmt>> {
+            // Called as a task it displays what the function form answers
+            // (LRM 20.17.2); a call feeding an assignment target is the
+            // function form, an ordinary expression there.
+            if (assign_target.has_value()) return std::nullopt;
+            return LowerStacktraceSystemSubroutineCallStmt(
+                process, frame, label);
           },
           [](const support::RandomSystemSubroutineInfo&)
               -> std::optional<diag::Result<mir::Stmt>> {

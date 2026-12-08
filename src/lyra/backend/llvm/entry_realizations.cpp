@@ -1223,6 +1223,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kDumpPortsFlush:
     case support::BuiltinFn::kRunHostCommand:
     case support::BuiltinFn::kRunNullHostCommand:
+    case support::BuiltinFn::kStacktrace:
     case support::BuiltinFn::kDelay:
     case support::BuiltinFn::kDelayReal:
     case support::BuiltinFn::kDelayTicks:

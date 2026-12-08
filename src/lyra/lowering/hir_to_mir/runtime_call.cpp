@@ -20,10 +20,12 @@
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/file_descriptor.hpp"
 #include "lyra/support/float_width.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -203,6 +205,25 @@ auto BuildFilesCallExpr(const UnitLowerer& unit_lowerer, mir::Builder block)
                       .receiver = runtime_id},
               .arguments = {}},
       .type = builtins.files};
+}
+
+auto BuildStdoutLineCallExpr(
+    const UnitLowerer& unit_lowerer, mir::Builder block, mir::ExprId text)
+    -> mir::Expr {
+  const mir::CompilationUnit& unit = unit_lowerer.Unit();
+  const mir::ExprId fd_id =
+      mir::BuildMachineIntLiteral(unit, block, support::kStdoutFd);
+  const mir::ExprId files_id =
+      block.Add(BuildFilesCallExpr(unit_lowerer, block));
+  return mir::Expr{
+      .data =
+          mir::CallExpr{
+              .callee =
+                  mir::Direct{
+                      .target = support::BuiltinFn::kWriteln,
+                      .receiver = files_id},
+              .arguments = {fd_id, text}},
+      .type = unit.builtins.void_type};
 }
 
 namespace {

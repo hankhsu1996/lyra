@@ -43,6 +43,7 @@
 #include "lyra/lowering/hir_to_mir/expression/system/sampled_value.hpp"
 #include "lyra/lowering/hir_to_mir/expression/system/scan.hpp"
 #include "lyra/lowering/hir_to_mir/expression/system/sformat.hpp"
+#include "lyra/lowering/hir_to_mir/expression/system/stacktrace.hpp"
 #include "lyra/lowering/hir_to_mir/expression/system/time.hpp"
 #include "lyra/lowering/hir_to_mir/expression/system/timescale.hpp"
 #include "lyra/lowering/hir_to_mir/expression/system/value_dump.hpp"
@@ -289,6 +290,13 @@ auto LowerSystemSubroutineCall(
             } else {
               return RejectStructuralEffect(span);
             }
+          },
+          [&](const support::StacktraceSystemSubroutineInfo&)
+              -> diag::Result<mir::Expr> {
+            // The task form is a statement of its own, lowered by the
+            // statement-form dispatch, so what reaches here is the function
+            // form.
+            return LowerStacktraceSystemSubroutineCall(lowerer, frame);
           },
           [&](const support::RandomSystemSubroutineInfo& random_info)
               -> diag::Result<mir::Expr> {

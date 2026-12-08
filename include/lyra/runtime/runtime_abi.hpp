@@ -1105,6 +1105,12 @@ auto lyra_rt_run_host_command(void* runtime, const void* command, void* out)
     -> void*;
 auto lyra_rt_run_null_host_command(void* out) -> void*;
 
+// Describes the frame a `$stacktrace` call is made in (LRM 20.17.2): the
+// hierarchical name of its scope, an opaque string, and where it is written,
+// into the string value laid out in `out`.
+auto lyra_rt_stacktrace(const void* scope, const void* location, void* out)
+    -> void*;
+
 // The run's value dump (LRM 21.7.1), acted on through the runtime handle: its
 // file named as an opaque string, an instance a `$dumpvars` names by its
 // address, and a variable by the trigger a wait for a change of it enrols.

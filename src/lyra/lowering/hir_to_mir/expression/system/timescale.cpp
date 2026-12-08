@@ -16,9 +16,7 @@
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
-#include "lyra/mir/expr_builders.hpp"
 #include "lyra/support/builtin_fn.hpp"
-#include "lyra/support/file_descriptor.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -68,7 +66,6 @@ auto LowerTimeFormatSystemSubroutineCall(
 auto LowerPrintTimescaleSystemSubroutineCall(
     ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call)
     -> diag::Result<mir::Expr> {
-  const auto& unit = process.Owner().Unit();
   mir::Builder body = frame.Builder();
   if (call.arguments.size() != 1 || !call.arguments.front().has_value()) {
     throw InternalError(
@@ -79,19 +76,7 @@ auto LowerPrintTimescaleSystemSubroutineCall(
       process.HirBody().exprs.Get(*call.arguments.front()), frame);
   if (!line) return std::unexpected(std::move(line.error()));
   const mir::ExprId text_id = body.Add(*std::move(line));
-  const mir::ExprId fd_id =
-      mir::BuildMachineIntLiteral(unit, body, support::kStdoutFd);
-  const mir::ExprId files_id =
-      body.Add(BuildFilesCallExpr(process.Owner(), body));
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee =
-                  mir::Direct{
-                      .target = support::BuiltinFn::kWriteln,
-                      .receiver = files_id},
-              .arguments = {fd_id, text_id}},
-      .type = unit.builtins.void_type};
+  return BuildStdoutLineCallExpr(process.Owner(), body, text_id);
 }
 
 }  // namespace lyra::lowering::hir_to_mir

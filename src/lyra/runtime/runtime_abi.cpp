@@ -69,6 +69,7 @@
 #include "lyra/runtime/shared_pointer.hpp"
 #include "lyra/runtime/sim_time.hpp"
 #include "lyra/runtime/simulation_entry.hpp"
+#include "lyra/runtime/stacktrace.hpp"
 #include "lyra/runtime/synchronization_object.hpp"
 #include "lyra/runtime/timer.hpp"
 #include "lyra/runtime/value_cell.hpp"
@@ -2010,6 +2011,7 @@ using lyra::runtime::SimTimeInUnit;
 using lyra::runtime::SourceLocationAt;
 using lyra::runtime::SpanAt;
 using lyra::runtime::SpawnAll;
+using lyra::runtime::Stacktrace;
 using lyra::runtime::StandingAwaiter;
 using lyra::runtime::STimeInUnit;
 using lyra::runtime::TailRefSampledGet;
@@ -3631,6 +3633,12 @@ auto lyra_rt_run_host_command(void* runtime, const void* command, void* out)
 
 auto lyra_rt_run_null_host_command(void* out) -> void* {
   return Emplace(out, RunNullHostCommand());
+}
+
+auto lyra_rt_stacktrace(const void* scope, const void* location, void* out)
+    -> void* {
+  return Emplace(
+      out, Stacktrace(Read<String>(scope), SourceLocationAt(location)));
 }
 
 void lyra_rt_dump_file(void* runtime, const void* name, const void* location) {
