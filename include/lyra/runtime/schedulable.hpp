@@ -6,15 +6,7 @@ namespace lyra::runtime {
 
 class Reaction;
 class RuntimeEffects;
-class Schedulable;
 struct ExecutionContext;
-
-// A schedulable's place in a queue the scheduler drains, as a node of that
-// queue's list.
-struct QueuePlace : IntrusiveListNode<QueuePlace> {
-  // Null on the sentinel a list embeds to close its ring.
-  Schedulable* scheduled = nullptr;
-};
 
 // What a region's queue holds and the engine runs once it takes it off: an
 // activation, resumed where it stopped, or a reaction, evaluated again from
@@ -24,7 +16,10 @@ struct QueuePlace : IntrusiveListNode<QueuePlace> {
 // call of its pass and nothing else -- nearly every evaluation there is --
 // which it makes itself, as a kernel calls a process that never suspends
 // directly and dispatches only those that do.
-class Schedulable {
+//
+// It is a node of the scheduler queue, delay slot or end-of-run list it sits
+// in, and it is in at most one at a time.
+class Schedulable : public IntrusiveListNode<Schedulable> {
  public:
   // Defined in this class's own source file, as an activation's members are:
   // every frame a unit states constructs and destroys one.
@@ -53,11 +48,7 @@ class Schedulable {
 
   // Puts it in `queue`, to run when the queue does, taking it out of the one
   // it sat in.
-  void Queue(IntrusiveList<QueuePlace>& queue) noexcept;
-
-  // Its place in the scheduler queue, delay slot or end-of-run list it sits
-  // in. It is in at most one at a time.
-  QueuePlace queued;
+  void Queue(IntrusiveList<Schedulable>& queue) noexcept;
 
   // The reaction this is, while an evaluation of it is a call of its pass
   // alone; none otherwise. Kept by the reaction as what decides it changes, so

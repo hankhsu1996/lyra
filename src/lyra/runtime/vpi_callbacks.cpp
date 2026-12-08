@@ -719,8 +719,8 @@ void VpiCallbacks::Remove(VpiCallback& callback) {
             DropFrom<const CancellationTarget*>(
                 disable_listeners_, disable.target, id);
           },
-          [](InSlot& slot) { slot.timer->Place().Unlink(); },
-          [](AtNextSlot& next) { next.timer->Place().Unlink(); },
+          [](InSlot& slot) { slot.timer->Unlink(); },
+          [](AtNextSlot& next) { next.timer->Unlink(); },
           [&](const AtAction& on) {
             DropFrom(action_listeners_, on.action, id);
           },

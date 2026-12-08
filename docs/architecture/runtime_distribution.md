@@ -65,7 +65,8 @@ compiler that compiles the design, so the runtime ships in a form each such comp
 
 - **The static library carries machine code and bitcode in each object.** The bitcode is that of the
   LLVM release Lyra links, because the one link that reads it is the execution backend's link under
-  `--lto`. Every other link reads the same objects as machine code.
+  `--lto`. Every other link reads the same objects as machine code. It keeps no frame pointer, as
+  the design's code it is linked with keeps none.
 - **Its sources ship beside it, with how each is compiled.** The C++ backend's design is compiled by
   the user's compiler, of any release or family, and source is the one form every such compiler
   reads. They are stated by the runtime's own build -- the translation units, their include
@@ -77,9 +78,10 @@ compiler that compiles the design, so the runtime ships in a form each such comp
   execution backend that is the LLVM release Lyra links, so a checked program links both. The
   library is checked as the design is, since a read of ended storage made inside the runtime as a
   design drives it is as much the program's defect as one in the design's code. It carries machine
-  code alone, since the release refuses to instrument a fat object's modules a second time. The
-  release's `llvm-symbolizer` ships beside its sanitizer runtime, which starts it to name the
-  functions in a report ([building_a_program.md](building_a_program.md)).
+  code alone, since the release refuses to instrument a fat object's modules a second time, and
+  keeps its frame pointers, since the sanitizer unwinds its reports by them. The release's
+  `llvm-symbolizer` ships beside its sanitizer runtime, which starts it to name the functions in a
+  report ([building_a_program.md](building_a_program.md)).
 - **A third build of the library, and of its sources, counts the runtime's own scheduling work**,
   for a program built with `--runtime-statistics` ([scheduling.md](scheduling.md)). It carries
   machine code and bitcode as the first does, and its headers are the first's, so a program asking

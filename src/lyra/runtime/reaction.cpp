@@ -26,6 +26,7 @@ Reaction::Reaction(
     const abi::ReactionDefinition& definition, void* object, void* wait_storage,
     const ExecutionContext& context, DrawRng generator, RegionQueue* woken_into)
     : definition_(&definition),
+      pass_(definition.pass),
       object_(object),
       wait_storage_(wait_storage),
       context_(context),
@@ -182,8 +183,7 @@ auto Reaction::Evaluate() -> std::expected<bool, Unwound> {
         break;
     }
   }
-  const std::expected<void, Unwound> ran =
-      CatchUnwind(definition_->pass, object_, wait_storage_);
+  const std::expected<void, Unwound> ran = CatchUnwind(pass_, object_);
   if (!ran.has_value()) {
     return std::unexpected(ran.error());
   }
@@ -337,7 +337,7 @@ void Reaction::Land(RuntimeEffects& effects, const Unwound& unwound) {
 }
 
 void Reaction::ReleaseExecution() {
-  queued.Unlink();
+  Schedulable::Unlink();
   disposition_ = Disposition::kTerminal;
   EndWait();
   process_ = Ended{};
@@ -372,7 +372,7 @@ void Reaction::StopAsItStands() {
       disposition_ = Disposition::kSuspendedBlocked;
       return;
     case Disposition::kRunnable:
-      queued.Unlink();
+      Schedulable::Unlink();
       disposition_ = Disposition::kSuspendedRunnable;
       return;
     case Disposition::kExecuting:
@@ -414,7 +414,7 @@ void Reaction::StartAgain(RuntimeEffects& effects, bool departure_due) {
 }
 
 void Reaction::TakeOffWhatRunsIt() noexcept {
-  queued.Unlink();
+  Schedulable::Unlink();
 }
 
 auto Reaction::HasLiveForeignCall() const -> bool {

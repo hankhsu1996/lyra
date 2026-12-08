@@ -15,9 +15,7 @@
 
 namespace lyra::runtime {
 
-Timer::Timer() {
-  place_.timer = this;
-}
+Timer::Timer() = default;
 
 Timer::~Timer() = default;
 
@@ -28,7 +26,7 @@ void Timer::Bind(OwnedCall fire) {
 
 void Timer::Arm(
     RuntimeEffects& effects, SimDuration ticks, std::int64_t precision_power) {
-  place_.Unlink();
+  Unlink();
   // Armed by the drive it propagates, so it fires in that drive's region set.
   const RegionSet regions = AsRuntime(effects).RunningContext().regions;
   std::visit(
@@ -43,7 +41,6 @@ void Timer::Arm(
 }
 
 void Timer::ArmNow(RuntimeEffects& effects, support::Region region) {
-  place_.Unlink();
   effects.Schedule(effects.Now(), region, *this);
 }
 

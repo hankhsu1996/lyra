@@ -1375,7 +1375,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     }
     case LibraryDecl::kPropertyEvaluationWait: {
       static constexpr LibraryDeclData kPropertyEvaluationWait = kWait(
-          "property evaluation wait", "property_evaluation_wait", 584,
+          "property evaluation wait", "property_evaluation_wait", 488,
           "lyra::runtime::PropertyEvaluationAwaiter");
       return &kPropertyEvaluationWait;
     }

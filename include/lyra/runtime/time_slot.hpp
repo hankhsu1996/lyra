@@ -21,10 +21,10 @@ namespace lyra::runtime {
 // can be. Processes of one region may run in any order (LRM 4.7), and
 // nonblocking updates run in the order they were placed (LRM 4.6), so each
 // kind is kept in the container that suits it: an execution -- an activation
-// or a reaction -- and a timer are each reached through the place in a
-// queue it owns, which is what keeps taking a queued one off a constant-time
-// unlink, and a deferred effect is made in the run's effect storage and held
-// in order until the region runs.
+// or a reaction -- and a timer are each a node of the queue it sits in, which
+// is what keeps taking a queued one off a constant-time unlink, and a deferred
+// effect is made in the run's effect storage and held in order until the
+// region runs.
 //
 // Whatever is placed here marks the region in its slot as holding work, which
 // is how the slot finds the regions with work without looking at the rest.
@@ -44,35 +44,35 @@ class RegionQueue {
     return executions_.Empty() && timers_.Empty() && effects_.Empty();
   }
 
-  // Places the execution `place` belongs to here, to run when the region does,
-  // taking it out of whatever queue it sat in.
-  void Place(QueuePlace& place) noexcept {
-    place.Unlink();
-    executions_.PushBack(place);
+  // Places an execution here, to run when the region does, taking it out of
+  // whatever queue it sat in.
+  void Place(Schedulable& execution) noexcept {
+    execution.Unlink();
+    executions_.PushBack(execution);
     Occupy();
   }
   // Places a timer here, to fire when the region runs.
-  void Place(TimerPlace& place) noexcept {
-    place.Unlink();
-    timers_.PushBack(place);
+  void Place(Timer& timer) noexcept {
+    timer.Unlink();
+    timers_.PushBack(timer);
     Occupy();
   }
   // What places executions here one after another, each in no queue, as long
   // as it stands. The region is marked as it is handed out, which holds until
   // the executions are placed because only the engine forgets a mark.
   [[nodiscard]] auto PlaceInOrder() noexcept
-      -> IntrusiveList<QueuePlace>::BackInserter {
+      -> IntrusiveList<Schedulable>::BackInserter {
     Occupy();
-    return IntrusiveList<QueuePlace>::BackInserter(executions_);
+    return IntrusiveList<Schedulable>::BackInserter(executions_);
   }
   // Places every execution, or every timer, `others` holds here, in order,
   // leaving `others` empty. Placing none marks nothing.
-  void PlaceAll(IntrusiveList<QueuePlace>& others) noexcept {
+  void PlaceAll(IntrusiveList<Schedulable>& others) noexcept {
     if (others.Empty()) return;
     executions_.Append(others);
     Occupy();
   }
-  void PlaceAll(IntrusiveList<TimerPlace>& others) noexcept {
+  void PlaceAll(IntrusiveList<Timer>& others) noexcept {
     if (others.Empty()) return;
     timers_.Append(others);
     Occupy();
@@ -90,7 +90,7 @@ class RegionQueue {
   // The executions placed here, in the order they were placed: what a pass of
   // a region run until it is empty runs from, and what a pass of any other
   // takes whole as it begins.
-  auto Executions() noexcept -> IntrusiveList<QueuePlace>& {
+  auto Executions() noexcept -> IntrusiveList<Schedulable>& {
     return executions_;
   }
   // Moves everything `other` holds onto the back of this queue, each kind in
@@ -108,7 +108,7 @@ class RegionQueue {
   // runs or takes every execution the region holds as well, so whatever is
   // placed here from then on marks it again.
   void BeginPass(
-      IntrusiveList<TimerPlace>& timers, DeferredEffects& effects) noexcept {
+      IntrusiveList<Timer>& timers, DeferredEffects& effects) noexcept {
     timers.Append(timers_);
     effects.Append(effects_);
     *occupied_ &= ~bit_;
@@ -119,8 +119,8 @@ class RegionQueue {
     *occupied_ |= bit_;
   }
 
-  IntrusiveList<QueuePlace> executions_;
-  IntrusiveList<TimerPlace> timers_;
+  IntrusiveList<Schedulable> executions_;
+  IntrusiveList<Timer> timers_;
   DeferredEffects effects_;
   std::uint32_t* occupied_;
   std::uint32_t bit_;
@@ -177,15 +177,15 @@ struct PassHoldings {
   }
 
   // The region's executions, where LRM 4.5 moves its events as a whole.
-  IntrusiveList<QueuePlace> executions;
+  IntrusiveList<Schedulable> executions;
   // The executions the pass runs: those moved here, or, for a region LRM 4.5
   // runs where it stands, the region's own, which it runs until it is empty.
-  const IntrusiveList<QueuePlace>* runs_from = &executions;
+  const IntrusiveList<Schedulable>* runs_from = &executions;
   // What a checked pass of a region run until it is empty met again after it
   // had run, which the region's next pass runs.
-  IntrusiveList<QueuePlace> held_for_next_pass;
+  IntrusiveList<Schedulable> held_for_next_pass;
   // The region's timers and deferred effects, taken as the pass begins.
-  IntrusiveList<TimerPlace> timers;
+  IntrusiveList<Timer> timers;
   DeferredEffects effects;
   // What runs once the pass has run all it held.
   DeferredEffects at_end;

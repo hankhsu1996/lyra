@@ -8,9 +8,7 @@
 
 namespace lyra::runtime {
 
-Schedulable::Schedulable() {
-  queued.scheduled = this;
-}
+Schedulable::Schedulable() = default;
 
 // One made later at the same address is another, which has not run in the
 // region's execution under way.
@@ -28,9 +26,9 @@ void Schedulable::RunAtTheOccurrence(RuntimeEffects& effects) {
   RaiseUnclaimableEffect();
 }
 
-void Schedulable::Queue(IntrusiveList<QueuePlace>& queue) noexcept {
-  queued.Unlink();
-  queue.PushBack(queued);
+void Schedulable::Queue(IntrusiveList<Schedulable>& queue) noexcept {
+  Unlink();
+  queue.PushBack(*this);
 }
 
 }  // namespace lyra::runtime

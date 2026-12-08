@@ -12,14 +12,6 @@
 namespace lyra::runtime {
 
 class RuntimeEffects;
-class Timer;
-
-// A timer's place in the queue of the region it is due in, as a node of that
-// queue's list.
-struct TimerPlace : IntrusiveListNode<TimerPlace> {
-  // Null on the sentinel a list embeds to close its ring.
-  Timer* timer = nullptr;
-};
 
 // One future event at most, which arming again replaces: what a continuous
 // assignment carrying a delay propagates through (LRM 10.3.3), what an expect
@@ -38,7 +30,8 @@ struct TimerPlace : IntrusiveListNode<TimerPlace> {
 // it does when it fires is bound once and reads its owner, which holds the
 // value of the one propagation pending -- every new value arms the timer again
 // -- so nothing is captured per change.
-class Timer : public std::enable_shared_from_this<Timer> {
+class Timer : public IntrusiveListNode<Timer>,
+              public std::enable_shared_from_this<Timer> {
  public:
   Timer();
   Timer(const Timer&) = delete;
@@ -71,10 +64,6 @@ class Timer : public std::enable_shared_from_this<Timer> {
     return bound_by_;
   }
 
-  [[nodiscard]] auto Place() -> TimerPlace& {
-    return place_;
-  }
-
   // What keeps it while it fires: a timer its owners share is kept by whoever
   // fires it, since what it does may let its last owner go; none for a timer
   // held by one owner, which outlives what it does.
@@ -83,7 +72,6 @@ class Timer : public std::enable_shared_from_this<Timer> {
   }
 
  private:
-  TimerPlace place_;
   OwnedCall fire_;
   ProcedureContext bound_by_;
 };

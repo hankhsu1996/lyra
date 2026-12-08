@@ -207,6 +207,23 @@ auto NamesOutsideLocals(
   });
 }
 
+// The block the loop runs, `loop`, running its statements but `stop`, the one
+// stopping at its head.
+auto LoopBodyWithoutItsStop(
+    const mir::CallableCode& process, const mir::Block& loop, mir::StmtId stop)
+    -> mir::Block {
+  const RebuildRules rules;
+  BlockRebuild rebuild(loop, rules, process.span);
+  std::vector<mir::StmtId> ran;
+  ran.reserve(loop.root_stmts.size());
+  for (const mir::StmtId id : loop.root_stmts) {
+    if (id != stop) {
+      ran.push_back(rebuild.Stmt(id));
+    }
+  }
+  return std::move(rebuild).Finish(std::move(ran));
+}
+
 // The block `block` holds and nothing else, where that is all it holds: a
 // scope that adds nothing to the one it opens.
 auto SoleNestedBlock(const mir::Block& block) -> std::optional<mir::BlockId> {
@@ -234,8 +251,8 @@ auto IsEnteredOnItsObjectAlone(
 // bare return; the loop's body stopping at its last statement, or at its first
 // where the statements before the loop never return, and nowhere else, and
 // never leaving the loop; that stop parked on a wait the statements before the
-// loop declared; and nothing else they declared named in the loop. `decl` is a
-// body entered on its object alone.
+// loop declared; and nothing else they declared named in the loop, the wait
+// named by the stop alone. `decl` is a body entered on its object alone.
 auto MatchReaction(
     const mir::CompilationUnit& unit, const mir::CallableDecl& decl)
     -> std::optional<ReactionShape> {
@@ -334,8 +351,15 @@ auto MatchReaction(
     }
     wait_local = decl->target;
   }
-  if (!wait_local.has_value() ||
-      NamesOutsideLocals(pass, std::array{*code.receiver, *wait_local})) {
+  if (!wait_local.has_value()) {
+    return std::nullopt;
+  }
+  // The pass is handed the object alone, so the statements it runs name
+  // nothing from outside them but the object; the stop it leaves out names the
+  // wait and nothing else.
+  if (NamesOutsideLocals(
+          LoopBodyWithoutItsStop(code, pass, stop),
+          std::array{*code.receiver})) {
     return std::nullopt;
   }
   // The run stops the process at the wait it keeps for it, which is the one
@@ -362,27 +386,16 @@ auto MatchReaction(
 // compiled.
 using RewrittenProcesses = std::unordered_map<mir::CallableId, mir::ConstantId>;
 
-// The machine function type of a part: the object and the wait, each erased,
-// in; `result` out -- whether the body reaches its loop, from a setup, and
-// nothing from a pass.
-auto PartType(const mir::CompilationUnit& unit, mir::TypeId result)
-    -> mir::TypeId {
-  const mir::TypeId erased = mir::ErasedPointer(unit.types);
-  return unit.types.Intern(
-      mir::Type{mir::MachineFunctionType{
-          .params = {erased, erased}, .result = result}});
-}
-
-// A part's signature and locals, without its body: the process's locals but
-// for the wait where it has one, which the part reaches through a pointer, and
-// the object and the wait it is handed erased.
-struct PartCode {
+// A setup's signature and locals, without its body: the process's locals but
+// for the wait where it has one, which the setup reaches through a pointer,
+// and the object and the storage of the wait it is handed erased.
+struct SetupCode {
   mir::CallableCode code;
   mir::LocalId object;
   mir::LocalId wait;
 };
 
-// What a part reaches the wait of `shape` through.
+// What the setup reaches the wait of `shape` through.
 auto PointerToWaitType(
     const mir::CompilationUnit& unit, const ReactionShape& shape)
     -> mir::TypeId {
@@ -392,9 +405,9 @@ auto PointerToWaitType(
           .ownership = mir::PointerOwnership::kBorrowed}});
 }
 
-auto PartCodeOf(
+auto SetupCodeOf(
     const mir::CompilationUnit& unit, const mir::CallableCode& process,
-    const ReactionShape* shape, mir::TypeId result) -> PartCode {
+    const ReactionShape* shape) -> SetupCode {
   mir::CallableCode code;
   for (const mir::LocalId id : process.locals.Ids()) {
     code.locals.Add(
@@ -405,10 +418,33 @@ auto PartCodeOf(
   const mir::LocalId object = code.AddLocal(mir::ErasedPointer(unit.types));
   const mir::LocalId wait = code.AddLocal(mir::ErasedPointer(unit.types));
   code.params = {object, wait};
-  code.result_type = result;
+  code.result_type = unit.builtins.machine_bool;
   code.named_locals = process.named_locals;
   code.span = process.span;
-  return PartCode{.code = std::move(code), .object = object, .wait = wait};
+  return SetupCode{.code = std::move(code), .object = object, .wait = wait};
+}
+
+// A pass's signature and locals, without its body: the process's locals, the
+// wait's among them though the pass names it nowhere, and the object it is
+// handed erased.
+struct PassCode {
+  mir::CallableCode code;
+  mir::LocalId object;
+};
+
+auto PassCodeOf(
+    const mir::CompilationUnit& unit, const mir::CallableCode& process)
+    -> PassCode {
+  mir::CallableCode code;
+  for (const mir::LocalId id : process.locals.Ids()) {
+    code.locals.Add(process.locals.Get(id));
+  }
+  const mir::LocalId object = code.AddLocal(mir::ErasedPointer(unit.types));
+  code.params = {object};
+  code.result_type = unit.builtins.void_type;
+  code.named_locals = process.named_locals;
+  code.span = process.span;
+  return PassCode{.code = std::move(code), .object = object};
 }
 
 // `to = (T)from;`, a parameter handed erased restored to its type.
@@ -424,22 +460,16 @@ auto RestoreErased(
   return rebuild.Add(mir::LocalDeclStmt{.target = to, .init = cast});
 }
 
-// `self = (Object*)object; wait_local = (W*)wait;`, the two statements opening
-// each part.
-auto RestoreErasedParameters(
+// `self = (Object*)object;`, the statement opening each part.
+auto RestoreSelf(
     const mir::CompilationUnit& unit, const mir::CallableCode& process,
-    const ReactionShape& shape, const PartCode& part, BlockRebuild& rebuild)
-    -> std::vector<mir::StmtId> {
+    mir::LocalId object, BlockRebuild& rebuild) -> mir::StmtId {
   const mir::LocalId self = *process.receiver;
-  return {
-      RestoreErased(
-          unit, rebuild, part.object, self, process.locals.Get(self).type),
-      RestoreErased(
-          unit, rebuild, part.wait, shape.wait_local,
-          PointerToWaitType(unit, shape))};
+  return RestoreErased(
+      unit, rebuild, object, self, process.locals.Get(self).type);
 }
 
-// `wait_local`, the pointer to the wait the part was handed.
+// `wait_local`, the pointer to the wait the setup was handed.
 auto PointerToWait(
     const mir::CompilationUnit& unit, BlockRebuild& rebuild,
     const ReactionShape& shape) -> mir::ExprId {
@@ -451,7 +481,7 @@ auto PointerToWait(
 }
 
 // Every name of `wait_local` becomes `*wait_local`: the wait, reached through
-// the pointer the part was handed.
+// the pointer the setup was handed.
 auto ReachWaitThroughPointer(
     const mir::CompilationUnit& unit, const ReactionShape& shape) {
   return
@@ -494,31 +524,15 @@ auto LoopBody(const mir::Block& body, const ReactionShape& shape)
   return *runs;
 }
 
-// The block the loop runs, running its statements but the stop.
-auto LoopBodyWithoutItsStop(
-    const mir::CompilationUnit& unit, const mir::CallableCode& process,
-    const mir::Block& loop, const ReactionShape& shape) -> mir::Block {
-  const RebuildRules rules{.expr = ReachWaitThroughPointer(unit, shape)};
-  BlockRebuild rebuild(loop, rules, process.span);
-  std::vector<mir::StmtId> ran;
-  ran.reserve(loop.root_stmts.size());
-  for (const mir::StmtId id : loop.root_stmts) {
-    if (id != shape.stop) {
-      ran.push_back(rebuild.Stmt(id));
-    }
-  }
-  return std::move(rebuild).Finish(std::move(ran));
-}
-
 // The statements before the loop: the wait is built by a placement new in the
-// storage the part was handed for it, since a wait is formed where it is held,
+// storage the setup was handed for it, since a wait is formed where it is held,
 // and the reaction is told it stands there, so the reaction ends it with
 // itself however the setup leaves. A return answers that the body never
 // reaches its loop, and reaching the loop answers that it does.
 auto SetupOf(
     const mir::CompilationUnit& unit, const mir::CallableCode& process,
     const ReactionShape& shape) -> mir::CallableCode {
-  PartCode part = PartCodeOf(unit, process, &shape, unit.builtins.machine_bool);
+  SetupCode part = SetupCodeOf(unit, process, &shape);
   const mir::Block& body = process.Body();
   const RebuildRules rules{
       .expr = ReachWaitThroughPointer(unit, shape),
@@ -552,8 +566,11 @@ auto SetupOf(
       }};
 
   BlockRebuild rebuild(body, rules, process.span);
-  std::vector<mir::StmtId> stmts =
-      RestoreErasedParameters(unit, process, shape, part, rebuild);
+  std::vector<mir::StmtId> stmts{
+      RestoreSelf(unit, process, part.object, rebuild),
+      RestoreErased(
+          unit, rebuild, part.wait, shape.wait_local,
+          PointerToWaitType(unit, shape))};
   std::ranges::copy(
       rebuild.Stmts(shape.before_loop), std::back_inserter(stmts));
   stmts.push_back(rebuild.Add(
@@ -568,18 +585,18 @@ auto SetupOf(
 auto PassOf(
     const mir::CompilationUnit& unit, const mir::CallableCode& process,
     const ReactionShape& shape) -> mir::CallableCode {
-  PartCode part = PartCodeOf(unit, process, &shape, unit.builtins.void_type);
+  PassCode part = PassCodeOf(unit, process);
   const mir::Block& loop = LoopBody(process.Body(), shape);
 
   const mir::Block empty;
   const RebuildRules rules;
   BlockRebuild rebuild(empty, rules, process.span);
-  std::vector<mir::StmtId> stmts =
-      RestoreErasedParameters(unit, process, shape, part, rebuild);
-  stmts.push_back(rebuild.Add(
-      mir::BlockStmt{
-          .scope = rebuild.Add(
-              LoopBodyWithoutItsStop(unit, process, loop, shape))}));
+  std::vector<mir::StmtId> stmts{
+      RestoreSelf(unit, process, part.object, rebuild),
+      rebuild.Add(
+          mir::BlockStmt{
+              .scope = rebuild.Add(
+                  LoopBodyWithoutItsStop(process, loop, shape.stop))})};
   part.code.body = std::move(rebuild).Finish(std::move(stmts));
   return std::move(part.code);
 }
@@ -590,17 +607,15 @@ auto PassOf(
 auto OnlySetupOf(
     const mir::CompilationUnit& unit, const mir::CallableCode& process)
     -> mir::CallableCode {
-  PartCode part =
-      PartCodeOf(unit, process, nullptr, unit.builtins.machine_bool);
+  SetupCode part = SetupCodeOf(unit, process, nullptr);
   const mir::Block& body = process.Body();
   const RebuildRules rules{
       .stmt = [&](BlockRebuild& rebuild, const mir::Stmt& stmt) {
         return AnswerAtBareReturn(unit, rebuild, stmt);
       }};
   BlockRebuild rebuild(body, rules, process.span);
-  const mir::LocalId self = *process.receiver;
-  std::vector<mir::StmtId> stmts{RestoreErased(
-      unit, rebuild, part.object, self, process.locals.Get(self).type)};
+  std::vector<mir::StmtId> stmts{
+      RestoreSelf(unit, process, part.object, rebuild)};
   std::ranges::copy(rebuild.Stmts(body.root_stmts), std::back_inserter(stmts));
   stmts.push_back(rebuild.Add(
       mir::ReturnStmt{.value = rebuild.Add(MachineBool(unit, false))}));
@@ -703,10 +718,9 @@ auto InternReactionDefinition(
     std::optional<mir::CallableId> pass, std::optional<mir::TypeId> wait,
     support::ReactionForm form) -> mir::ConstantId {
   using Record = abi::ReactionDefinition;
-  const auto code = [&](mir::CallableId callable, mir::TypeId result) {
+  const auto code = [](mir::CallableId callable, mir::TypeId type) {
     return mir::ConstantValue{mir::PointerValue{
-        .to = mir::FunctionRef{.callable = callable},
-        .type = PartType(unit, result)}};
+        .to = mir::FunctionRef{.callable = callable}, .type = type}};
   };
   const auto number = [](std::uint64_t value) {
     return mir::ConstantValue{
@@ -716,10 +730,11 @@ auto InternReactionDefinition(
                                       ? WaitStorageOf(unit, *wait)
                                       : support::Layout{.size = 0, .align = 1};
   mir::LibraryRecordBuilder<Record> record(unit);
-  record.Set(&Record::setup, code(setup, unit.builtins.machine_bool));
+  record.Set(&Record::setup, code(setup, record.TypeOf(&Record::setup)));
   record.Set(
-      &Record::pass, pass.has_value() ? code(*pass, unit.builtins.void_type)
-                                      : mir::ConstantValue{mir::NullValue{}});
+      &Record::pass, pass.has_value()
+                         ? code(*pass, record.TypeOf(&Record::pass))
+                         : mir::ConstantValue{mir::NullValue{}});
   record.Set(&Record::form, number(static_cast<std::uint64_t>(form)));
   record.Set(&Record::wait_size, number(storage.size));
   record.Set(&Record::wait_alignment, number(storage.align));

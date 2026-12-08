@@ -62,7 +62,7 @@ void Observable::WakeReachedAlone() {
   if constexpr (kKeepsStatistics) {
     ++TheKeptWork().counts.changes_told;
   }
-  IntrusiveList<QueuePlace>::BackInserter woken =
+  IntrusiveList<Schedulable>::BackInserter woken =
       reached_alone_.Front().woken_by_reaching->WokenInto().PlaceInOrder();
   reached_alone_.ForEach([&](WaitMembership& membership) {
     const bool was_woken = membership.woken_by_reaching->ReachedAlone(woken);

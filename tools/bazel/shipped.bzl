@@ -66,10 +66,16 @@ _ARTIFACT_SETTING_NAMES = _artifact_settings([], False, False).keys()
 # pipeline would instrument a module twice, which the release refuses, so that
 # library is machine code alone and a link optimizing the program whole links it
 # as it links any member carrying no bitcode.
+#
+# It keeps no frame pointer, as the design's code it is linked with keeps none:
+# the toolchain keeps one by default, which costs every call the library makes
+# on a simulation's path and lets no unwinder walk a stack the design's frames
+# are on anyway. A library built for a sanitizer keeps the default, which is
+# what its reports are unwound by.
 def _shipped_transition_impl(_settings, attr):
     sanitized = getattr(attr, "sanitizer", "") == "address"
     return _artifact_settings(
-        [] if sanitized else ["-flto=thin", "-ffat-lto-objects"],
+        [] if sanitized else ["-flto=thin", "-ffat-lto-objects", "-fomit-frame-pointer"],
         sanitized,
         getattr(attr, "statistics", False),
     )

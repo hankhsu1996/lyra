@@ -31,19 +31,20 @@ engine does not introspect. A body that stops only at the head of its loop is no
 it is a setup and a pass, plain bodies the run calls on the object they belong to, and it runs as a
 reaction, a static process that is no activation -- a lasting identity and an evaluation the
 scheduler queues, with no continuation, since each evaluation carries on from the start of its body
-(`activation.md`). Neither part stops: the loop's stop is no statement of the pass, and the
-evaluation stops the process at the wait its setup built once a part returns, as the loop would have
-at its head. A body that never stops is its setup alone. What a region's queue holds is an execution
-of either kind, in one queue, so the two kinds keep the order they were placed in. The engine runs
-each through one entry -- a frame resumed, a reaction evaluated -- except the evaluation nearly
-every reaction makes, a call of its pass and nothing else, which the engine's loop makes itself, as
-a kernel calls a process that never suspends directly and dispatches only those that do. What
-unwinds out of such a pass ends that reaction, and the region goes on, as for any evaluation. Such a
-process is still one (Annex P): its object, which `process::self()` returns and process control acts
-on, is made the first time the language asks for it, and its generator is drawn as it is created
-(LRM 18.14.1). The runtime holds one thing as running at a time -- a thread of frames, a reaction's
-evaluation, or code on no thread. The code running reads what is in force from it, and a stop parks
-it.
+(`activation.md`). The setup is called on the storage it builds the wait in as well, and the pass on
+nothing else, since only the stop names the wait. Neither part stops: the loop's stop is no
+statement of the pass, and the evaluation stops the process at the wait its setup built once a part
+returns, as the loop would have at its head. A body that never stops is its setup alone. What a
+region's queue holds is an execution of either kind, in one queue, so the two kinds keep the order
+they were placed in. The engine runs each through one entry -- a frame resumed, a reaction evaluated
+-- except the evaluation nearly every reaction makes, a call of its pass and nothing else, which the
+engine's loop makes itself, as a kernel calls a process that never suspends directly and dispatches
+only those that do. What unwinds out of such a pass ends that reaction, and the region goes on, as
+for any evaluation. Such a process is still one (Annex P): its object, which `process::self()`
+returns and process control acts on, is made the first time the language asks for it, and its
+generator is drawn as it is created (LRM 18.14.1). The runtime holds one thing as running at a time
+-- a thread of frames, a reaction's evaluation, or code on no thread. The code running reads what is
+in force from it, and a stop parks it.
 
 Every wait is part of that state too. A body stops in exactly one way, at a wait it holds, through
 the one entry every timing control shares, which is handed the frame stopping, as a C++ awaiter is
@@ -345,7 +346,7 @@ execution cancels can be told, and its reader run once more.
 
 One membership primitive serves every target a wait or a queue enrols on -- a cell, an object, a
 named event, a cancellation, a fork's parent, a process's termination, a region queue: an intrusive
-ring the target anchors with one member of its own closing the ring, whose member unlinks itself
+ring the target closes through a link of its own that is no member, whose member unlinks itself
 without naming the target, and whose fields mean what its target says. The ring is what lets a later
 slot's queue join the current one in constant time. What decides whether a change is an event is one
 object for each expression a wait watches, which every membership enrolled for it holds a share of,

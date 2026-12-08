@@ -406,7 +406,7 @@ class Runtime final : public RuntimeEffects {
   // each turn comes.
   struct StartingTurns {
     RegionSet regions;
-    std::array<IntrusiveList<QueuePlace>, kStartTurnCount> turns;
+    std::array<IntrusiveList<Schedulable>, kStartTurnCount> turns;
   };
 
   // Releases the processes of `turn` into the first slot, and each later turn
@@ -438,7 +438,7 @@ class Runtime final : public RuntimeEffects {
   void RunEffects(support::Region region);
   void FireTimers(support::Region region);
   void RunExecutions(
-      support::Region region, IntrusiveList<QueuePlace>& runs_from,
+      support::Region region, IntrusiveList<Schedulable>& runs_from,
       SlotPasses* noting);
   // Calls back each signal a callback traps that arrived since this was last
   // asked (LRM 38.36.3).
@@ -519,7 +519,7 @@ class Runtime final : public RuntimeEffects {
       woken_at_the_occurrence_;
   int occurrences_being_told_ = 0;
   // The timers due as the slot time next moves to begins (LRM 38.36.2).
-  IntrusiveList<TimerPlace> due_at_next_slot_;
+  IntrusiveList<Timer> due_at_next_slot_;
   // The design's processes start in the active region set, and a program's in
   // the reactive one once the design's have settled (LRM 24.3.1).
   StartingTurns design_starting_{.regions = kActiveRegionSet, .turns = {}};
@@ -734,7 +734,7 @@ inline void Reaction::RunPassAlone(
     RuntimeEffects& effects, Reaction*& evaluating) {
   disposition_ = Disposition::kExecuting;
   evaluating = this;
-  definition_->pass(object_, wait_storage_);
+  pass_(object_);
   evaluating = nullptr;
   if (last_reached_while_.has_value()) [[unlikely]] {
     StopAtItsWait(effects);
