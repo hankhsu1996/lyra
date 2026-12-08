@@ -25,6 +25,7 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/source_span.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
+#include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/sensitivity.hpp"
 #include "lyra/lowering/ast_to_hir/std_classes.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
@@ -269,7 +270,7 @@ auto ReadsOfConstruction(
   // hands the base.
   std::vector<const slang::ast::Expression*> evaluated_by_the_class;
   for (const auto& property :
-       cls.membersOfType<slang::ast::ClassPropertySymbol>()) {
+       MembersOfType<slang::ast::ClassPropertySymbol>(cls)) {
     if (property.getParentScope() != &cls ||
         property.lifetime == slang::ast::VariableLifetime::Static) {
       continue;

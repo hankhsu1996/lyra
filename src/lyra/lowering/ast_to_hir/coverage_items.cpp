@@ -9,43 +9,58 @@
 #include <slang/ast/symbols/CoverSymbols.h>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/lowering/ast_to_hir/scope_members.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
 namespace {
 
-template <typename Symbol>
-auto PlaceIn(const std::vector<const Symbol*>& items, const Symbol& item)
+auto PlaceIn(const CoverageItems& items, const slang::ast::Symbol& item)
     -> std::uint32_t {
-  for (std::size_t i = 0; i < items.size(); ++i) {
-    if (items[i] == &item) return static_cast<std::uint32_t>(i);
+  const auto at = items.places.find(&item);
+  if (at == items.places.end()) {
+    throw InternalError(
+        std::format(
+            "CoverageItems::PositionOf: '{}' is no item of the covergroup "
+            "declaring it -- please report this as a bug",
+            item.name));
   }
-  throw InternalError(
-      std::format(
-          "CoverageItems::PositionOf: '{}' is no item of the covergroup "
-          "declaring it -- please report this as a bug",
-          item.name));
+  return at->second;
 }
 
 }  // namespace
 
 auto CoverageItems::PositionOf(const slang::ast::CoverpointSymbol& point) const
     -> hir::CoverpointId {
-  return hir::CoverpointId{PlaceIn(coverpoints, point)};
+  return hir::CoverpointId{PlaceIn(*this, point)};
 }
 
 auto CoverageItems::PositionOf(const slang::ast::CoverCrossSymbol& cross) const
     -> hir::CrossId {
-  return hir::CrossId{PlaceIn(crosses, cross)};
+  return hir::CrossId{PlaceIn(*this, cross)};
+}
+
+auto CoverageItems::PositionOf(const slang::ast::CoverageBinSymbol& bin) const
+    -> hir::BinConstructId {
+  return hir::BinConstructId{PlaceIn(*this, bin)};
 }
 
 auto CoverageItemsOf(const slang::ast::CovergroupBodySymbol& body)
     -> CoverageItems {
   CoverageItems items;
-  for (const auto& point : body.membersOfType<slang::ast::CoverpointSymbol>()) {
+  for (const auto& point : MembersOfType<slang::ast::CoverpointSymbol>(body)) {
+    items.places.emplace(
+        &point, static_cast<std::uint32_t>(items.coverpoints.size()));
     items.coverpoints.push_back(&point);
+    std::uint32_t bins = 0;
+    for (const auto& bin :
+         MembersOfType<slang::ast::CoverageBinSymbol>(point)) {
+      items.places.emplace(&bin, bins++);
+    }
   }
-  for (const auto& cross : body.membersOfType<slang::ast::CoverCrossSymbol>()) {
+  for (const auto& cross : MembersOfType<slang::ast::CoverCrossSymbol>(body)) {
+    items.places.emplace(
+        &cross, static_cast<std::uint32_t>(items.crosses.size()));
     items.crosses.push_back(&cross);
   }
   return items;
@@ -66,23 +81,6 @@ auto ReportNamesOf(const CoverageItems& items, std::size_t unnamed_above)
     names.crosses.push_back(name_of(*cross, "cross"));
   }
   return names;
-}
-
-auto BinConstructOf(const slang::ast::CoverageBinSymbol& bin)
-    -> hir::BinConstructId {
-  const auto& point =
-      bin.getParentScope()->asSymbol().as<slang::ast::CoverpointSymbol>();
-  std::uint32_t place = 0;
-  for (const auto& construct :
-       point.membersOfType<slang::ast::CoverageBinSymbol>()) {
-    if (&construct == &bin) return hir::BinConstructId{place};
-    ++place;
-  }
-  throw InternalError(
-      std::format(
-          "BinConstructOf: '{}' is no bin construct of the coverpoint "
-          "declaring it -- please report this as a bug",
-          bin.name));
 }
 
 auto CovergroupDeclaring(const slang::ast::Symbol& item)

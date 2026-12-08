@@ -793,7 +793,7 @@ auto DisableTargetPointerType(mir::TypePool& types) -> mir::TypeId {
 // what lets a backend read off its own types whether it meets the form at all.
 template <typename Leaf, typename Id, typename SlotType>
 auto DeclareReaches(
-    ClassShape& shape, const base::Arena<hir::Route<Leaf>, Id>& routes,
+    ClassShape& shape, const hir::RouteTable<Leaf, Id>& routes,
     SlotType slot_type) -> base::Translation<Id, RouteReach> {
   std::vector<RouteReach> reaches;
   reaches.reserve(routes.size());
@@ -1120,7 +1120,7 @@ void FillScopeSlot(
 template <typename Leaf, typename Id>
 auto InstallStoredRoutes(
     const StructuralScopeLowerer& lowerer, const WalkFrame& resolve_frame,
-    const base::Arena<hir::Route<Leaf>, Id>& routes) -> diag::Result<void> {
+    const hir::RouteTable<Leaf, Id>& routes) -> diag::Result<void> {
   for (const Id hir_id : routes.Ids()) {
     const RouteReach& reach = lowerer.ReachOf(hir_id);
     auto installed = std::visit(
@@ -3773,6 +3773,7 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
   // export below names its own by identity, indexed by that subroutine's id.
   std::vector<mir::CallableId> subroutine_callables;
   subroutine_callables.reserve(hir_scope.structural_subroutines.size());
+  const SubroutineStatics kept_for_every_call(hir_scope);
   for (const hir::StructuralSubroutineId sub_id :
        hir_scope.structural_subroutines.Ids()) {
     const auto& src = hir_scope.structural_subroutines.Get(sub_id);
@@ -3813,8 +3814,8 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
     // A function a constant function call may call (LRM 13.4.3) has the form
     // such a call runs, on a variable of its own for each the subroutine keeps
     // for every call.
-    const std::vector<SubroutineStatic> made_anew = SubroutineStaticsOf(
-        hir_scope, src, [](hir::StructuralDataObjectId declaring) {
+    const std::vector<SubroutineStatic> made_anew =
+        kept_for_every_call.Of(src, [](hir::StructuralDataObjectId declaring) {
           return SubroutineStaticOrigin{.variable = declaring};
         });
     auto code_or = subroutine_lowerer.Run(

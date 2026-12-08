@@ -3,8 +3,8 @@
 #include <algorithm>
 #include <expected>
 #include <functional>
+#include <map>
 #include <optional>
-#include <set>
 #include <span>
 #include <utility>
 #include <variant>
@@ -844,21 +844,8 @@ auto AdmitsConstantCall(const hir::CalleeInterface& callee) -> bool {
   return AdmitsConstantCall(callee.kind, callee.params);
 }
 
-auto SubroutineStaticsOf(
-    const hir::StructuralScope& scope, const hir::SubroutineDecl& decl,
-    const std::function<SubroutineStaticOrigin(hir::StructuralDataObjectId)>&
-        origin_of) -> std::vector<SubroutineStatic> {
-  std::set<hir::ProceduralScopeId> own;
-  std::vector<hir::ProceduralScopeId> unvisited{decl.body.root_scope};
-  while (!unvisited.empty()) {
-    const hir::ProceduralScopeId at = unvisited.back();
-    unvisited.pop_back();
-    own.insert(at);
-    const hir::ProceduralScopeDecl& declared = scope.procedural_scopes.Get(at);
-    unvisited.insert(
-        unvisited.end(), declared.child_scopes.begin(),
-        declared.child_scopes.end());
-  }
+SubroutineStatics::SubroutineStatics(const hir::StructuralScope& scope)
+    : scope_(&scope) {
   // A call writes only a variable. A local parameter the subroutine declares is
   // a constant (LRM 6.20.4) settled once for the object, so every call, a
   // constant function call among them, reads the object's own.
@@ -875,15 +862,38 @@ auto SubroutineStaticsOf(
         },
         kind);
   };
-  std::vector<SubroutineStatic> kept;
   for (const hir::StructuralDataObjectId id :
        scope.structural_data_objects.Ids()) {
     const hir::StructuralDataObjectDecl& declared =
         scope.structural_data_objects.Get(id);
-    if (!declared.lexical_scope.has_value() ||
-        !own.contains(*declared.lexical_scope) || !is_variable(declared.kind)) {
-      continue;
+    if (declared.lexical_scope.has_value() && is_variable(declared.kind)) {
+      declared_in_[*declared.lexical_scope].push_back(id);
     }
+  }
+}
+
+auto SubroutineStatics::Of(
+    const hir::SubroutineDecl& decl,
+    const std::function<SubroutineStaticOrigin(hir::StructuralDataObjectId)>&
+        origin_of) const -> std::vector<SubroutineStatic> {
+  std::vector<hir::StructuralDataObjectId> own;
+  std::vector<hir::ProceduralScopeId> unvisited{decl.body.root_scope};
+  while (!unvisited.empty()) {
+    const hir::ProceduralScopeId at = unvisited.back();
+    unvisited.pop_back();
+    if (const auto declared = declared_in_.find(at);
+        declared != declared_in_.end()) {
+      own.insert(own.end(), declared->second.begin(), declared->second.end());
+    }
+    const hir::ProceduralScopeDecl& scope = scope_->procedural_scopes.Get(at);
+    unvisited.insert(
+        unvisited.end(), scope.child_scopes.begin(), scope.child_scopes.end());
+  }
+  std::ranges::sort(own);
+  std::vector<SubroutineStatic> kept;
+  for (const hir::StructuralDataObjectId id : own) {
+    const hir::StructuralDataObjectDecl& declared =
+        scope_->structural_data_objects.Get(id);
     kept.push_back(
         SubroutineStatic{
             .origin = origin_of(id),

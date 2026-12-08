@@ -1,7 +1,9 @@
 #pragma once
 
 #include <compare>
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 
 #include "lyra/base/pool_id.hpp"
 
@@ -14,3 +16,10 @@ struct ClassId {
 };
 
 }  // namespace lyra::hir
+
+template <>
+struct std::hash<lyra::hir::ClassId> {
+  auto operator()(lyra::hir::ClassId id) const noexcept -> std::size_t {
+    return std::hash<std::uint32_t>{}(id.value);
+  }
+};

@@ -6,9 +6,9 @@
 #include <string>
 #include <type_traits>
 #include <utility>
-#include <vector>
 
 #include "lyra/base/parallel.hpp"
+#include "lyra/base/work_counter.hpp"
 #include "lyra/compiler/compile.hpp"
 #include "lyra/compiler/design_root.hpp"
 #include "lyra/compiler/unit_pipeline.hpp"
@@ -126,9 +126,15 @@ auto LowerToSemantic(
   LowerToHir(
       design, sink, width,
       [&](const hir::Lowering& lowered) -> diag::Result<Lowered> {
+        // Reading what a lowering makes walks its HIR, so the walk is counted
+        // with the work making HIR.
         Lowered out{
             .lowering = lowered.name,
-            .made = lowering::hir_to_mir::LoweringMade::Of(lowered),
+            .made =
+                [&] {
+                  const base::WorkStage reading_hir("hir");
+                  return lowering::hir_to_mir::LoweringMade::Of(lowered);
+                }(),
             .produced = std::nullopt};
         if (!lowered.compiles_its_body) return out;
         auto unit = LowerUnitToSemantic(

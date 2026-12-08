@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "lyra/base/arena.hpp"
+#include "lyra/base/interner.hpp"
 #include "lyra/hir/class_registry.hpp"
 #include "lyra/hir/coverage_library.hpp"
 #include "lyra/hir/covergroup.hpp"
@@ -102,8 +103,9 @@ struct CompilationUnit {
   // in a name space of its own that no compilation-unit scope contains -- so a
   // call reaches it without depending on whichever unit spelled the
   // declaration, and one declaration read by several units yields one identical
-  // entry in each. One entry per declaration; a repeat is the same entry.
-  base::Arena<ForeignImportDecl, ForeignImportId> foreign_imports;
+  // entry in each. Two declarations stating the same import are one entry.
+  base::Interner<ForeignImportDecl, ForeignImportId, ForeignImportDecl::Hash>
+      foreign_imports;
 
   CompilationUnit(std::string name, std::string body_name)
       : name(std::move(name)),

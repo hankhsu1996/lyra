@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <optional>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -14,6 +15,7 @@ class CovergroupType;
 class FormalArgumentSymbol;
 class MethodPrototypeSymbol;
 class SubroutineSymbol;
+class Symbol;
 }  // namespace slang::ast
 
 namespace lyra::lowering::ast_to_hir {
@@ -37,11 +39,13 @@ struct ClassMethods {
       defaulted_formals;
   std::vector<const slang::ast::ConstraintBlockSymbol*> constraint_blocks;
   std::vector<const slang::ast::CovergroupType*> covergroups;
+  // The position of each member above holding one, found by its symbol; a
+  // pure prototype's is found by its subroutine.
+  std::unordered_map<const slang::ast::Symbol*, hir::MethodId> positions;
 
   // How many positions the class's methods take.
   [[nodiscard]] auto size() const -> std::size_t {
-    return defined.size() + pure_prototypes.size() + defaulted_formals.size() +
-           constraint_blocks.size() + covergroups.size();
+    return positions.size();
   }
 
   // The position of `method`, a method the class defines or a pure prototype's

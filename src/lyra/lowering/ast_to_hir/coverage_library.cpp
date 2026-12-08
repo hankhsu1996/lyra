@@ -19,6 +19,7 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/frontend/library_texts.hpp"
+#include "lyra/lowering/ast_to_hir/scope_members.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -132,7 +133,7 @@ auto DefineCoverageClasses(
                              ->as<slang::ast::GenericClassDefSymbol>();
   for (const slang::ast::CovergroupType* covergroup : covergroups) {
     for (const auto& point :
-         covergroup->getBody().membersOfType<slang::ast::CoverpointSymbol>()) {
+         MembersOfType<slang::ast::CoverpointSymbol>(covergroup->getBody())) {
       if (point.getType().isFloating()) continue;
       library.integral_coverpoints.emplace(
           &point, &SpecializeCoverpoint(integral, point));

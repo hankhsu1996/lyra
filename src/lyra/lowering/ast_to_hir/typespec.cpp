@@ -1,6 +1,5 @@
 #include "lyra/lowering/ast_to_hir/typespec.hpp"
 
-#include <cstdint>
 #include <expected>
 #include <optional>
 #include <span>
@@ -16,6 +15,7 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/source_span.hpp"
 #include "lyra/hir/typespec.hpp"
+#include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/support/data_object.hpp"
 
@@ -269,7 +269,7 @@ class TypespecBuilder {
       -> std::vector<const slang::ast::FieldSymbol*> {
     std::vector<const slang::ast::FieldSymbol*> fields;
     for (const slang::ast::FieldSymbol& field :
-         aggregate.template membersOfType<slang::ast::FieldSymbol>()) {
+         MembersOfType<slang::ast::FieldSymbol>(aggregate)) {
       fields.push_back(&field);
     }
     return fields;

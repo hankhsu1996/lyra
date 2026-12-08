@@ -4,13 +4,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <optional>
 #include <string>
-#include <string_view>
 #include <utility>
 
-#include "lyra/base/arena.hpp"
 #include "lyra/base/id_range.hpp"
+#include "lyra/base/indexed_arena.hpp"
 #include "lyra/base/pool_id.hpp"
 #include "lyra/base/registry.hpp"
 #include "lyra/base/translation.hpp"
@@ -76,30 +74,18 @@ using NamespaceSubroutine = DeclaredSubroutine<NamespaceSubroutineId>;
 // What a namespace declares, as every unit naming it reads it, the namespace's
 // own unit included: the subroutines another unit calls on no object (LRM
 // 26.3), and the variables it keeps, each at the position the namespace places
-// it. It is also what the namespace publishes.
+// it. It is also what the namespace publishes. Each is found by the name the
+// namespace knows it as.
 struct NamespaceDeclaration {
-  base::Arena<NamespaceSubroutine, NamespaceSubroutineId> subroutines;
-  base::Arena<NamespaceVariable, NamespaceVariableId> variables;
+  base::IndexedArena<
+      NamespaceSubroutine, NamespaceSubroutineId, ByPrototypeName>
+      subroutines;
+  base::IndexedArena<
+      NamespaceVariable, NamespaceVariableId,
+      base::ByName<support::QualifiedName>>
+      variables;
 
   auto operator==(const NamespaceDeclaration&) const -> bool = default;
-
-  // The variable the namespace knows as `name`, where it keeps one.
-  [[nodiscard]] auto FindVariable(const support::QualifiedName& name) const
-      -> std::optional<NamespaceVariableId> {
-    for (const NamespaceVariableId id : variables.Ids()) {
-      if (variables.Get(id).name == name) return id;
-    }
-    return std::nullopt;
-  }
-
-  // The subroutine the namespace declares as `name`, where it declares one.
-  [[nodiscard]] auto FindSubroutine(std::string_view name) const
-      -> std::optional<NamespaceSubroutineId> {
-    for (const NamespaceSubroutineId id : subroutines.Ids()) {
-      if (subroutines.Get(id).prototype.name == name) return id;
-    }
-    return std::nullopt;
-  }
 };
 
 // Every namespace one unit names, its own among them where the unit is one,

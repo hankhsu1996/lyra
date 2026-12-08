@@ -12,12 +12,6 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-// An input of one of a scope's clocking blocks.
-struct ClockingInputRef {
-  hir::ClockingBlockId block;
-  hir::ClockvarId clockvar;
-};
-
 // The input of a clocking block of `scope` itself that `expr` reads, where it
 // reads one by its name and nothing more. Absent for every other expression.
 [[nodiscard]] auto ClockingInputReadBy(

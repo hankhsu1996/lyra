@@ -1,16 +1,14 @@
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
-#include <iterator>
 #include <map>
 #include <optional>
 #include <ranges>
 #include <set>
 #include <span>
 #include <string>
-#include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -70,14 +68,13 @@ namespace lyra::lowering::ast_to_hir {
 
 namespace {
 
-// `published` as the scope publishing it lists it, among `callables`, the
-// scope's callables in the order it publishes them: with, at the position of
-// each formal of a subroutine that has a default, the position of the callable
-// evaluating it (LRM 13.5.3). Only a subroutine the source declared takes
-// formals a call may omit.
+// `published` as the scope publishing it lists it, among `record`'s callables:
+// with, at the position of each formal of a subroutine that has a default, the
+// position of the callable evaluating it (LRM 13.5.3). Only a subroutine the
+// source declared takes formals a call may omit.
 template <typename Id>
 auto DeclaredSubroutineOf(
-    std::span<const ScopePublicationRecord::Callable> callables,
+    const ScopePublicationRecord& record,
     const ScopePublicationRecord::Callable& callable,
     hir::SubroutinePrototype published) -> hir::DeclaredSubroutine<Id> {
   std::vector<std::optional<Id>> defaults(published.interface.params.size());
@@ -85,16 +82,10 @@ auto DeclaredSubroutineOf(
           std::get_if<ScopePublicationRecord::Subroutine>(&callable)) {
     const auto formals = subroutine->symbol->getArguments();
     for (std::size_t position = 0; position < formals.size(); ++position) {
-      const auto evaluator = std::ranges::find_if(
-          callables, [&](const ScopePublicationRecord::Callable& candidate) {
-            const auto* argument =
-                std::get_if<ScopePublicationRecord::ArgumentDefault>(
-                    &candidate);
-            return argument != nullptr && argument->formal == formals[position];
-          });
-      if (evaluator == callables.end()) continue;
-      defaults[position] = Id{static_cast<std::uint32_t>(
-          std::distance(callables.begin(), evaluator))};
+      const std::optional<hir::PublishedCallableId> evaluator =
+          record.callables.IdOf(formals[position]);
+      if (!evaluator.has_value()) continue;
+      defaults[position] = Id{evaluator->value};
     }
   }
   return hir::DeclaredSubroutine<Id>{
@@ -130,6 +121,7 @@ auto ObservedMembers(
     const slang::ast::Expression& expression, MemberOf member_of)
     -> diag::Result<std::vector<hir::PublishedMemberId>> {
   std::vector<hir::PublishedMemberId> observes;
+  std::unordered_set<hir::PublishedMemberId> listed;
   diag::Result<void> read_failure;
   expression.visitSymbolReferences(
       [&](const slang::ast::Expression&, const slang::ast::Symbol& symbol) {
@@ -139,7 +131,7 @@ auto ObservedMembers(
           read_failure = std::unexpected(std::move(id.error()));
           return;
         }
-        if (!std::ranges::contains(observes, *id)) observes.push_back(*id);
+        if (listed.insert(*id).second) observes.push_back(*id);
       });
   if (!read_failure) return std::unexpected(std::move(read_failure.error()));
   return observes;
@@ -271,7 +263,7 @@ auto UnitLowerer::PublishTypeSignatures() -> diag::Result<void> {
     // method's ordinal are counted out of these lists by the class that
     // declares them and by every unit that reaches one, and neither states a
     // position to the other.
-    signature_.classes.push_back(
+    signature_.classes.Add(
         hir::ImportClassDeclaration(importer, unit_.classes.Declaration(id)));
   };
   // A covergroup declared in a design element is one of each instance as a
@@ -284,7 +276,7 @@ auto UnitLowerer::PublishTypeSignatures() -> diag::Result<void> {
     if (!published_paths.insert(published->path).second) return {};
     hir::TypeImportMemo memo;
     hir::TypeImporter importer = PublishingImporter(memo);
-    signature_.covergroups.push_back(importer.Import(*published));
+    signature_.covergroups.Add(importer.Import(*published));
     return {};
   };
   // A parameterized class is one class per specialization the design uses
@@ -329,7 +321,7 @@ auto UnitLowerer::PublishNamespace() -> diag::Result<void> {
     if (!own) return std::unexpected(std::move(own.error()));
     namespace_unit.subroutines.Add(
         DeclaredSubroutineOf<hir::NamespaceSubroutineId>(
-            declared.callables, callable,
+            declared, callable,
             hir::ImportCallable(importer, *std::move(own))));
   }
   // What another unit reads and writes (LRM 26.3, 6.21): the namespace's own
@@ -510,7 +502,8 @@ auto UnitLowerer::PublishSignature() -> diag::Result<void> {
   }
 
   const auto member_of = [&](const slang::ast::Symbol& declared) {
-    const std::optional<hir::PublishedMemberId> id = root.MemberOf(declared);
+    const std::optional<hir::PublishedMemberId> id =
+        root.members.IdOf(&declared);
     if (!id.has_value()) {
       throw InternalError(
           std::format(
@@ -602,7 +595,7 @@ auto UnitLowerer::PublishSignature() -> diag::Result<void> {
           hir::PortDecl{
               .name = std::string{port->name},
               .parts = {*std::move(part)},
-              .default_value = root.CallableOf(*port)});
+              .default_value = root.callables.IdOf(port)});
       continue;
     }
     if (const auto* multi = member->as_if<slang::ast::MultiPortSymbol>()) {
@@ -672,7 +665,7 @@ auto UnitLowerer::PublishSignature() -> diag::Result<void> {
     if (at == instance_class) {
       element.instance_class = std::move(stated);
     } else {
-      element.blocks.push_back(std::move(stated));
+      element.blocks.Add(std::move(stated));
     }
   }
   PublishTypeDefinitions();
@@ -848,7 +841,7 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
     if (!own) return std::unexpected(std::move(own.error()));
     cls.callables.Add(
         DeclaredSubroutineOf<hir::PublishedCallableId>(
-            published.callables, callable, *std::move(own)));
+            published, callable, *std::move(own)));
   }
 
   // A construct is published as the source wrote it: how many blocks a loop
@@ -876,7 +869,7 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
 
   for (const ScopePublicationRecord::Extern& declared : published.externs) {
     const std::optional<hir::PublishedCallableId> callable =
-        published.CallableOf(*declared.symbol);
+        published.callables.IdOf(declared.symbol);
     if (!callable.has_value()) {
       throw InternalError(
           "PublishScopeClass: a subroutine the scope leaves to a connected "
@@ -892,7 +885,7 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
       [&](const slang::ast::Symbol& declared,
           diag::SourceSpan span) -> diag::Result<hir::PublishedMemberId> {
     const std::optional<hir::PublishedMemberId> id =
-        published.MemberOf(declared);
+        published.members.IdOf(&declared);
     if (!id.has_value()) {
       return diag::Fail(
           span, diag::DiagCode::kUnsupportedStructuralMember,
@@ -974,7 +967,7 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
             [&](const ScopePublicationRecord::ViewComputed&)
                 -> diag::Result<hir::PublishedModportPort> {
               const std::optional<hir::PublishedCallableId> evaluate =
-                  published.CallableOf(port);
+                  published.callables.IdOf(&port);
               if (!evaluate.has_value()) {
                 throw InternalError(
                     "PublishSignature: a name a view offers only for reading "
@@ -1001,9 +994,9 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
     for (const ScopePublicationRecord::ViewName& name : view.names) {
       auto port = view_name(name);
       if (!port) return std::unexpected(std::move(port.error()));
-      modport.ports.push_back(*std::move(port));
+      modport.ports.Add(*std::move(port));
     }
-    cls.modports.push_back(std::move(modport));
+    cls.modports.Add(std::move(modport));
   }
 
   // A clocking block's events name declarations of this scope, so each crosses
@@ -1030,7 +1023,7 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
           [&](const slang::ast::Symbol& symbol)
               -> diag::Result<hir::PublishedMemberId> {
             const std::optional<hir::PublishedMemberId> id =
-                published.MemberOf(symbol);
+                published.members.IdOf(&symbol);
             if (!id.has_value()) {
               return diag::Fail(
                   span, diag::DiagCode::kUnsupportedStructuralMember,
@@ -1050,7 +1043,7 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
                       .observes = *std::move(observes)},
               .condition = event.condition});
     }
-    cls.clocking_blocks.push_back(std::move(block));
+    cls.clocking_blocks.Add(std::move(block));
   }
   return cls;
 }
@@ -1252,7 +1245,7 @@ void UnitLowerer::DefineNamespaceVariable(
     const support::QualifiedName& name, hir::StructuralDataObjectId object) {
   hir::NamespaceDefinition& defined = *unit_.namespace_definition;
   const std::optional<hir::NamespaceVariableId> variable =
-      unit_.namespaces.Declaration(defined.entry).FindVariable(name);
+      unit_.namespaces.Declaration(defined.entry).variables.IdOf(name);
   if (!variable.has_value()) {
     throw InternalError(
         std::format(
@@ -1326,11 +1319,12 @@ namespace {
 // The lowering whose values `decl` is published among: the one of the
 // instance holding it, or, for a namespace or a class's specialization, the
 // unit itself, which is lowered one way only.
-auto LoweringHolding(const slang::ast::Symbol& decl, const InstanceNames& names)
-    -> std::string {
+auto LoweringHolding(
+    const slang::ast::Symbol& decl, const InstanceNames& names,
+    const GenerateConstructs& generates) -> std::string {
   const slang::ast::Symbol& home = UnitHomeOf(decl);
   if (const auto* body = home.as_if<slang::ast::InstanceBodySymbol>()) {
-    return LoweringNameOf(InstantiationOf(*body));
+    return LoweringNameOf(InstantiationOf(*body), generates);
   }
   return CompilationUnitName(home, names);
 }
@@ -1338,8 +1332,10 @@ auto LoweringHolding(const slang::ast::Symbol& decl, const InstanceNames& names)
 // The scope of its unit a parameter is published under, each block by where
 // it stands: blocks of one class may each settle a constant of their own (LRM
 // 27.4), so where each stands is what tells their values apart.
-auto HolderOf(const slang::ast::ParameterSymbol& param) -> support::DefPath {
-  return DefPathOf(param.getParentScope()->asSymbol(), PathNames{});
+auto HolderOf(
+    const slang::ast::ParameterSymbol& param,
+    const GenerateConstructs& generates) -> support::DefPath {
+  return DefPathOf(param.getParentScope()->asSymbol(), PathNames(generates));
 }
 
 }  // namespace
@@ -1356,15 +1352,18 @@ auto UnitLowerer::ParameterValueOf(
     return MakeConstantValue(
         environment_.SettledValueOf(param), param.getType(), span);
   }
-  const std::string holding = LoweringHolding(param, Names());
-  const hir::ConstantValue* published =
-      Signatures().ValuesOf(holding).FindParameter(param.name, HolderOf(param));
-  if (published == nullptr) {
+  const std::string holding = LoweringHolding(param, Names(), Generates());
+  const auto& published = Signatures().ValuesOf(holding).parameters;
+  const std::optional<hir::PublishedParameterId> found = published.IdOf(
+      support::QualifiedName{
+          .within = HolderOf(param, Generates()),
+          .name = std::string{param.name}});
+  if (!found.has_value()) {
     return diag::Fail(
         span, diag::DiagCode::kUnsupportedExpressionForm,
         "a constant of this type is not yet supported");
   }
-  return *published;
+  return published.Get(*found).value;
 }
 
 void UnitLowerer::PublishParameterValues() {
@@ -1377,10 +1376,10 @@ void UnitLowerer::PublishParameterValues() {
         param->getValue(), param->getType(),
         frontend::PointSpanOf(param->location));
     if (!value) return;
-    values_.parameters.push_back(
+    values_.parameters.Add(
         hir::PublishedParameter{
             .name = std::string{param->name},
-            .holder = HolderOf(*param),
+            .holder = HolderOf(*param, Generates()),
             .value = *std::move(value)});
   };
   WalkOwnDeclarations(publish);
@@ -1435,7 +1434,8 @@ auto UnitLowerer::NamespaceSubroutineOf(const slang::ast::SubroutineSymbol& sym)
   const slang::ast::Symbol& unit = *DeclaringNamespaceUnit(sym);
   const hir::NamespaceId owner = NamespaceOf(unit);
   const std::optional<hir::NamespaceSubroutineId> subroutine =
-      unit_.namespaces.Declaration(owner).FindSubroutine(sym.name);
+      unit_.namespaces.Declaration(owner).subroutines.IdOf(
+          std::string{sym.name});
   if (!subroutine.has_value()) {
     throw InternalError(
         std::format(

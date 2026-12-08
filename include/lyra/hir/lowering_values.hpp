@@ -1,9 +1,12 @@
 #pragma once
 
+#include <compare>
+#include <cstdint>
 #include <string>
-#include <string_view>
-#include <vector>
 
+#include "lyra/base/indexed_arena.hpp"
+#include "lyra/base/pool_id.hpp"
+#include "lyra/hir/by_declaration.hpp"
 #include "lyra/hir/constant_value.hpp"
 #include "lyra/support/def_path.hpp"
 
@@ -20,25 +23,21 @@ struct PublishedParameter {
   auto operator==(const PublishedParameter&) const -> bool = default;
 };
 
-// What a lowering holds that the unit it belongs to does not: the value
-// of each parameter it declares. Lowerings of one unit publish one
-// structure and may hold different values, so these are kept by the
-// lowering a reader reached rather than by the unit.
-struct LoweringValues {
-  std::vector<PublishedParameter> parameters;
+// Where a parameter's value sits among those its lowering published.
+struct PublishedParameterId {
+  std::uint32_t value = base::kUnassignedId;
 
-  // The value of the parameter `name` of the scope `holder`, or nothing where
-  // the lowering published none for it.
-  [[nodiscard]] auto FindParameter(
-      std::string_view name, const support::DefPath& holder) const
-      -> const ConstantValue* {
-    for (const PublishedParameter& parameter : parameters) {
-      if (parameter.name == name && parameter.holder == holder) {
-        return &parameter.value;
-      }
-    }
-    return nullptr;
-  }
+  auto operator<=>(const PublishedParameterId&) const
+      -> std::strong_ordering = default;
+};
+
+// What a lowering holds that the unit it belongs to does not: the value
+// of each parameter it declares, found by the declaration. Lowerings of one
+// unit publish one structure and may hold different values, so these are kept
+// by the lowering a reader reached rather than by the unit.
+struct LoweringValues {
+  base::IndexedArena<PublishedParameter, PublishedParameterId, ByDeclaration>
+      parameters;
 
   auto operator==(const LoweringValues&) const -> bool = default;
 };

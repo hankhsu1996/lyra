@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cstddef>
 #include <format>
 #include <map>
 #include <optional>
@@ -8,6 +7,7 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/base/id_range.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/hir/constant_value.hpp"
 #include "lyra/hir/integral_constant.hpp"
@@ -75,14 +75,13 @@ struct UnpackedUnionDefinition {
 using TypeDefinition = std::variant<
     EnumDefinition, UnpackedStructDefinition, UnpackedUnionDefinition>;
 
-// Hands `take` the declaration of every declared type `types` names, again
-// until a pass names none: what taking one reads may join the pool, and is
-// handed in turn.
+// Hands `take` the declaration of every declared type `types` names, once
+// each: what taking one reads may join the pool, and is handed in turn.
 template <typename Take>
 void ForEachNamedDeclaration(const TypePool& types, const Take& take) {
-  for (std::size_t named = 0; named != types.size();) {
-    named = types.size();
-    for (const TypeId id : types.Ids()) {
+  for (base::IdRange<TypeId> joined = types.Ids(); !joined.empty();
+       joined = joined.After(types.Ids())) {
+    for (const TypeId id : joined) {
       if (const TypeDeclarationRef* declaration =
               types.Get(id).NamedDeclaration()) {
         take(*declaration);

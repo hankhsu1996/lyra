@@ -2,6 +2,8 @@
 // position.
 // @each-adds: bytes, mir.constants 1, lir.constants 1
 // @each-adds: mir.statements 12
+// @each-adds: hir.entries walked, mir.entries walked, lir.entries walked,
+// @each-adds: llvm.entries walked, cpp.entries walked
 module Top #(parameter int N = 4);
   typedef union { [[int m{i};| ]] } u_t;
 

@@ -4123,14 +4123,15 @@ TEST(LyraBuild, ARunReportsWhereItsCostWent) {
       EXPECT_GT(child.at("cpu_us").get<std::uint64_t>(), 0U);
     }
 
-    // A lowering is counted where it is lowered, once for each time the trace
-    // times it.
+    // A lowering is counted where it is lowered, under the stage making HIR,
+    // once for each time the trace times it.
     const auto lowered = std::ranges::count_if(
         trace.at("traceEvents"), [](const nlohmann::json& event) {
           return event.value("name", "") == "lower to HIR";
         });
     EXPECT_GT(lowered, 0);
-    EXPECT_EQ(stats.at("work").at("lowerings").get<std::int64_t>(), lowered);
+    EXPECT_EQ(
+        stats.at("work").at("hir.lowerings").get<std::int64_t>(), lowered);
 
     ASSERT_TRUE(spans.contains("lower scope"));
     EXPECT_TRUE(

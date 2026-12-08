@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
@@ -187,7 +186,7 @@ auto StructuralScopeLowerer::BuildGenerateFromBlock(
   std::vector<hir::BlockConstruction> blocks;
   SelectionTree selection;
   std::vector<hir::GenerateBlockName> alternatives;
-  for (const auto* arm : AlternativesOfConstruct(block)) {
+  for (const auto* arm : owner_->Generates().AlternativesOf(block)) {
     auto placed = selection.Place(
         *this, frame, arm->selectionPath,
         static_cast<std::uint32_t>(alternatives.size()));

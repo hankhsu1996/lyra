@@ -16,7 +16,8 @@
 // defect and is reported as one.
 
 #include <optional>
-#include <utility>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <slang/numeric/ConstantValue.h>
@@ -36,19 +37,14 @@ class Symbol;
 
 namespace lyra::lowering::ast_to_hir {
 
-// The scope declaring a class or covergroup the body uses that stands in
-// another instance, and where the body starts reaching it, or nothing where it
-// cannot.
-struct ClassHome {
-  const slang::ast::Scope* scope = nullptr;
-  std::optional<ReachStart> start;
-};
+// Where the body starts reaching each scope declaring a class or covergroup it
+// uses that stands in another instance, nothing where it cannot.
+using ClassHomes =
+    std::unordered_map<const slang::ast::Scope*, std::optional<ReachStart>>;
 
-// An interface port of the body and what the instance's parent bound to it.
-struct PortBinding {
-  const slang::ast::Symbol* port = nullptr;
-  ConnectedInterface connected;
-};
+// What the instance's parent bound to each interface port of the body.
+using PortBindings =
+    std::unordered_map<const slang::ast::Symbol*, ConnectedInterface>;
 
 class Environment {
  public:
@@ -57,17 +53,13 @@ class Environment {
   // reaches nothing outside itself through an instance.
   Environment() = default;
 
+  // Each name of `names` written more than once is kept as it was first
+  // written, which is where every later one lands too.
   Environment(
-      std::vector<NameUse> names, ParametersOfInstance parameters,
-      std::vector<ClassHome> class_homes,
-      std::vector<const slang::ast::ParameterSymbol*> foreign_parameters,
-      std::vector<PortBinding> ports)
-      : names_(std::move(names)),
-        parameters_(std::move(parameters)),
-        class_homes_(std::move(class_homes)),
-        foreign_parameters_(std::move(foreign_parameters)),
-        ports_(std::move(ports)) {
-  }
+      const std::vector<NameUse>& names, ParametersOfInstance parameters,
+      ClassHomes class_homes,
+      const std::vector<const slang::ast::ParameterSymbol*>& foreign_parameters,
+      PortBindings ports);
 
   // Where the name `found`, reached by the path `written`, lands once it
   // leaves the instance, or nothing where it stays inside.
@@ -95,11 +87,12 @@ class Environment {
   }
 
  private:
-  std::vector<NameUse> names_;
+  std::unordered_map<WrittenName, std::optional<ClimbAnchor>, WrittenName::Hash>
+      landings_;
   ParametersOfInstance parameters_;
-  std::vector<ClassHome> class_homes_;
-  std::vector<const slang::ast::ParameterSymbol*> foreign_parameters_;
-  std::vector<PortBinding> ports_;
+  ClassHomes class_homes_;
+  std::unordered_set<const slang::ast::ParameterSymbol*> foreign_parameters_;
+  PortBindings ports_;
 };
 
 class ElaboratedInstances;

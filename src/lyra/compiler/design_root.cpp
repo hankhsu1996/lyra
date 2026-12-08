@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "lyra/base/work_counter.hpp"
 #include "lyra/compiler/unit_pipeline.hpp"
 #include "lyra/diag/source_span.hpp"
 #include "lyra/hir/compilation_unit.hpp"
@@ -57,7 +58,7 @@ void OmitEveryInput(
   const hir::OwnedChildStep step{.names = instance, .selects = {}};
   const auto onto_top = [&] {
     return hir::RoutedObjectRef{
-        .id = root.root_scope.routes.objects.Add(
+        .id = root.root_scope.routes.objects.Intern(
             hir::ObjectRoute{
                 .base = hir::InUnitBase{.hops = {}},
                 .steps = {hir::AsPathStep(step)},
@@ -89,7 +90,7 @@ void OmitEveryInput(
               .type = member.type}};
       const auto part_cell = [&] {
         const hir::RoutedValueRefId cell =
-            root.root_scope.routes.values.Add(route);
+            root.root_scope.routes.values.Intern(route);
         return root.root_scope.exprs.Add(
             lowering::ast_to_hir::ProjectPublishedPath(
                 root.root_scope.exprs, root.builtins.int_type, reached.path,
@@ -300,6 +301,7 @@ auto SynthesizeDesignRoot(
   // The root states every unit's construction table, so it is made from the
   // whole design and is built again whenever anything is: what it reads of the
   // published signatures decides nothing about whether it is.
+  const base::WorkStage building_hir("hir");
   const hir::SignatureReader signatures = hir::SignatureReader::Untracked(
       published, std::string{support::kDesignRootName});
   hir::Lowering root_hir = BuildDesignRootHir(tops, signatures);
@@ -311,6 +313,7 @@ auto SynthesizeDesignRoot(
       signatures, instantiations, root_unit.types, root_unit.classes,
       root_unit.covergroups, root_unit.scope_classes);
   ReadTypeDefinitions(root_unit, signatures);
+  const base::WorkStage building_mir("mir");
   lowering::hir_to_mir::UnitLowerer root_lowerer(
       root_unit, combinational_updates.Of(root_unit.definition.library),
       sources);

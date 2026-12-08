@@ -1,7 +1,5 @@
 #include "lyra/lowering/ast_to_hir/environment.hpp"
 
-#include <algorithm>
-#include <cstddef>
 #include <format>
 #include <optional>
 #include <utility>
@@ -26,25 +24,21 @@ auto EnvironmentOf(
     const ElaboratedInstances& instances) -> Environment {
   const slang::ast::InstanceBodySymbol& body = CanonicalBodyOf(inst);
   const OutsideReach& context = instances.OutsideReachOf(inst);
-  const std::vector<ClimbAnchor> climbs = context.Climbs();
+  const CarriedLandings carried = CarriedLandingsOf(context.Climbs());
 
-  std::vector<ClassHome> homes;
-  homes.reserve(context.class_scopes.size());
+  ClassHomes homes;
   for (const slang::ast::Scope* scope : context.class_scopes) {
-    homes.push_back(
-        ClassHome{.scope = scope, .start = StartOfReach(*scope, body, climbs)});
+    homes.try_emplace(scope, StartOfReach(*scope, body, carried));
   }
 
-  std::vector<PortBinding> ports;
+  PortBindings ports;
   for (const slang::ast::PortConnection* connection :
        inst.getPortConnections()) {
     if (connection->port.kind != slang::ast::SymbolKind::InterfacePort) {
       continue;
     }
-    ports.push_back(
-        PortBinding{
-            .port = &connection->port,
-            .connected = ConnectedInterfaceOf(connection->getIfaceConn())});
+    ports.try_emplace(
+        &connection->port, ConnectedInterfaceOf(connection->getIfaceConn()));
   }
 
   return {
@@ -52,19 +46,31 @@ auto EnvironmentOf(
       context.foreign_parameters, std::move(ports)};
 }
 
+Environment::Environment(
+    const std::vector<NameUse>& names, ParametersOfInstance parameters,
+    ClassHomes class_homes,
+    const std::vector<const slang::ast::ParameterSymbol*>& foreign_parameters,
+    PortBindings ports)
+    : parameters_(std::move(parameters)),
+      class_homes_(std::move(class_homes)),
+      foreign_parameters_(foreign_parameters.begin(), foreign_parameters.end()),
+      ports_(std::move(ports)) {
+  for (const NameUse& use : names) {
+    landings_.try_emplace(use.name, use.landing);
+  }
+}
+
 auto Environment::LandingOf(
     const slang::ast::Symbol& found,
     const slang::ast::HierarchicalReference& written) const
     -> const std::optional<ClimbAnchor>& {
-  const auto same_path = [&](const NameUse& use) {
-    if (use.path.size() != written.path.size()) return false;
-    for (std::size_t at = 0; at < use.path.size(); ++at) {
-      if (use.path[at] != written.path[at].symbol) return false;
-    }
-    return true;
-  };
-  for (const NameUse& use : names_) {
-    if (use.found == &found && same_path(use)) return use.landing;
+  WrittenName name{.found = &found, .path = {}};
+  name.path.reserve(written.path.size());
+  for (const auto& element : written.path) {
+    name.path.push_back(element.symbol);
+  }
+  if (const auto it = landings_.find(name); it != landings_.end()) {
+    return it->second;
   }
   throw InternalError(
       std::format(
@@ -76,8 +82,8 @@ auto Environment::LandingOf(
 
 auto Environment::ReachOf(const slang::ast::Scope& scope) const
     -> const std::optional<ReachStart>& {
-  for (const ClassHome& home : class_homes_) {
-    if (home.scope == &scope) return home.start;
+  if (const auto it = class_homes_.find(&scope); it != class_homes_.end()) {
+    return it->second;
   }
   throw InternalError(
       std::format(
@@ -94,7 +100,7 @@ auto Environment::SettledValueOf(const slang::ast::ParameterSymbol& parameter)
   // the constant elaboration settled it to wherever it reads it -- its object's
   // construction included, which runs before any route to another object
   // exists -- whatever that instance's objects store.
-  if (std::ranges::contains(foreign_parameters_, &parameter)) {
+  if (foreign_parameters_.contains(&parameter)) {
     return parameter.getValue();
   }
   throw InternalError(
@@ -107,8 +113,8 @@ auto Environment::SettledValueOf(const slang::ast::ParameterSymbol& parameter)
 
 auto Environment::BindingOf(const slang::ast::Symbol& port) const
     -> const ConnectedInterface& {
-  for (const PortBinding& binding : ports_) {
-    if (binding.port == &port) return binding.connected;
+  if (const auto it = ports_.find(&port); it != ports_.end()) {
+    return it->second;
   }
   throw InternalError(
       std::format(

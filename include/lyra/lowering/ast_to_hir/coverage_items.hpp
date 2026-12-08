@@ -1,7 +1,9 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "lyra/hir/covergroup_ref.hpp"
@@ -25,11 +27,17 @@ namespace lyra::lowering::ast_to_hir {
 struct CoverageItems {
   std::vector<const slang::ast::CoverpointSymbol*> coverpoints;
   std::vector<const slang::ast::CoverCrossSymbol*> crosses;
+  // The place of each coverpoint among the coverpoints, of each cross among
+  // the crosses, and of each bin construct among those of its coverpoint, in
+  // the order the source declares them, found by its symbol.
+  std::unordered_map<const slang::ast::Symbol*, std::uint32_t> places;
 
   [[nodiscard]] auto PositionOf(const slang::ast::CoverpointSymbol& point) const
       -> hir::CoverpointId;
   [[nodiscard]] auto PositionOf(const slang::ast::CoverCrossSymbol& cross) const
       -> hir::CrossId;
+  [[nodiscard]] auto PositionOf(const slang::ast::CoverageBinSymbol& bin) const
+      -> hir::BinConstructId;
 };
 
 auto CoverageItemsOf(const slang::ast::CovergroupBodySymbol& body)
@@ -48,11 +56,6 @@ struct ReportNames {
 };
 auto ReportNamesOf(const CoverageItems& items, std::size_t unnamed_above)
     -> ReportNames;
-
-// The place of `bin` among the bin constructs of its coverpoint, in the order
-// the source declares them.
-auto BinConstructOf(const slang::ast::CoverageBinSymbol& bin)
-    -> hir::BinConstructId;
 
 // The covergroup whose body declares `item`, a coverpoint or a cross.
 auto CovergroupDeclaring(const slang::ast::Symbol& item)

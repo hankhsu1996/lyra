@@ -1,11 +1,13 @@
 #pragma once
 
+#include <compare>
+#include <cstdint>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <variant>
 #include <vector>
 
+#include "lyra/base/pool_id.hpp"
 #include "lyra/hir/published_callable.hpp"
 #include "lyra/hir/published_member.hpp"
 #include "lyra/support/event_edge.hpp"
@@ -52,15 +54,12 @@ struct PublishedClockingBlock {
   auto operator==(const PublishedClockingBlock&) const -> bool = default;
 };
 
-// The clocking block published under `name`, or nothing when the scope
-// declares no such block.
-[[nodiscard]] inline auto FindClockingBlock(
-    const std::vector<PublishedClockingBlock>& blocks, std::string_view name)
-    -> const PublishedClockingBlock* {
-  for (const PublishedClockingBlock& block : blocks) {
-    if (block.name == name) return &block;
-  }
-  return nullptr;
-}
+// Which of the clocking blocks a scope published, by its position among them.
+struct PublishedClockingBlockId {
+  std::uint32_t value = base::kUnassignedId;
+
+  auto operator<=>(const PublishedClockingBlockId&) const
+      -> std::strong_ordering = default;
+};
 
 }  // namespace lyra::hir

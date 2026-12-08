@@ -6,6 +6,8 @@
 // @each-adds: bytes,
 // @each-adds: mir.constants 2, lir.constants 2
 // @each-adds: mir.statements
+// @each-adds: hir.entries walked, mir.entries walked, lir.entries walked,
+// @each-adds: llvm.entries walked, cpp.entries walked
 module Top #(parameter int N = 4);
   typedef struct { [[logic [7:0] m{i};| ]] } s_t;
   typedef logic [8*N-1:0] bits_t;

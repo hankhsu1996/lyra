@@ -71,16 +71,11 @@ class Writer {
     Reference(signature_->unit_name, path);
   }
 
-  template <typename T, typename Write>
-  void List(const std::vector<T>& items, Write write) {
+  // A list, or a pool walked in the order its ids were handed out.
+  template <typename Items, typename Write>
+  void List(const Items& items, Write write) {
     Number(static_cast<std::int64_t>(items.size()));
-    for (const T& item : items) write(item);
-  }
-
-  template <typename T, typename Id, typename Write>
-  void Arena(const base::Arena<T, Id>& items, Write write) {
-    Number(static_cast<std::int64_t>(items.size()));
-    for (const Id id : items.Ids()) write(items.Get(id));
+    for (const auto& item : items) write(item);
   }
 
   template <typename T, typename Write>
@@ -317,7 +312,7 @@ class Writer {
   }
 
   void Scope(const ScopeClassSignature& scope) {
-    Arena(scope.members, [&](const PublishedMember& m) {
+    List(scope.members, [&](const PublishedMember& m) {
       Text(m.name);
       OwnPath(m.holder);
       Type(m.type);
@@ -332,18 +327,18 @@ class Writer {
               [&](const BorrowedObjectStorage&) { Mark('b'); }},
           m.storage);
     });
-    Arena(scope.callables, [&](const ScopeCallable& callable) {
+    List(scope.callables, [&](const ScopeCallable& callable) {
       Prototype(callable.prototype);
       Defaults(callable.defaults);
     });
-    Arena(scope.loops, [&](const PublishedLoop& loop) { Text(loop.name); });
-    Arena(scope.choices, [&](const PublishedChoice& choice) {
+    List(scope.loops, [&](const PublishedLoop& loop) { Text(loop.name); });
+    List(scope.choices, [&](const PublishedChoice& choice) {
       Number(choice.construct);
     });
-    Arena(scope.disable_targets, [&](const PublishedDisableTarget& target) {
+    List(scope.disable_targets, [&](const PublishedDisableTarget& target) {
       OwnPath(target.path);
     });
-    Arena(scope.externs, [&](const PublishedExtern& published) {
+    List(scope.externs, [&](const PublishedExtern& published) {
       Number(published.callable.value);
       Kind(published.form);
     });
@@ -449,14 +444,14 @@ class Writer {
 
   void ClassDeclarations(const support::DefPath& declaring) {
     const auto properties = [&](const DeclaredProperties& of) {
-      Arena(of, [&](const DeclaredProperty& p) {
+      List(of, [&](const DeclaredProperty& p) {
         Text(p.name);
         Type(p.type);
         Kind(p.random);
       });
     };
     const auto statics = [&](const DeclaredStaticProperties& of) {
-      Arena(of, [&](const DeclaredStatic& p) {
+      List(of, [&](const DeclaredStatic& p) {
         Qualified(p.name);
         Type(p.type);
         Kind(p.random);
@@ -486,7 +481,7 @@ class Writer {
           Optional(d, named);
         });
       });
-      Arena(cls.methods, [&](const DeclaredMethod& method) {
+      List(cls.methods, [&](const DeclaredMethod& method) {
         Prototype(method.prototype);
         Defaults(method.defaults);
         std::visit(
@@ -536,7 +531,10 @@ class Writer {
       OwnPath(covergroup.path);
       formals(covergroup.formals);
       formals(covergroup.sample_formals);
-      Optional(covergroup.embedding, [&](ClassId id) { Class(id); });
+      Optional(covergroup.factory, [&](const ClassMethodTarget& factory) {
+        Class(factory.owner);
+        Number(factory.method.value);
+      });
       List(covergroup.coverpoints, [&](const PublishedCoverpoint& point) {
         Type(point.value_type);
         Class(point.library_class);
@@ -591,11 +589,11 @@ class Writer {
             },
             [&](const NamespaceDeclaration& space) {
               Mark('n');
-              Arena(space.subroutines, [&](const NamespaceSubroutine& p) {
+              List(space.subroutines, [&](const NamespaceSubroutine& p) {
                 Prototype(p.prototype);
                 Defaults(p.defaults);
               });
-              Arena(space.variables, [&](const NamespaceVariable& v) {
+              List(space.variables, [&](const NamespaceVariable& v) {
                 Qualified(v.name);
                 Type(v.type);
               });

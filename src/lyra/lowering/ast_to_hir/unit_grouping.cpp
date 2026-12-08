@@ -135,9 +135,7 @@ class GroupingNames final : public InstanceNames {
   }
 
   [[nodiscard]] auto BlockStepOf(const slang::ast::GenerateBlockSymbol& block)
-      const -> support::GenerateBlockStep override {
-    return PathStepOf(block);
-  }
+      const -> support::GenerateBlockStep override;
 
  private:
   // An instance outside the one described: by where it stands among what that
@@ -196,10 +194,10 @@ class Grouping {
   // so it cannot say what an instance's code says of the unit, such as which
   // parameters an object is handed.
   Grouping(
-      const ElaboratedInstances& instances,
+      const ElaboratedInstances& instances, const GenerateConstructs& generates,
       std::span<const slang::ast::InstanceSymbol* const> lowered,
       const DeclareLowering& declare)
-      : instances_(&instances), declare_(&declare) {
+      : instances_(&instances), generates_(&generates), declare_(&declare) {
     for (const slang::ast::InstanceSymbol* stand_in : lowered) {
       if (VirtualInterfaceStandInOf(*stand_in) != stand_in) continue;
       const auto of_the_type =
@@ -436,6 +434,10 @@ class Grouping {
     return serving_body_of_;
   }
 
+  [[nodiscard]] auto Generates() const -> const GenerateConstructs& {
+    return *generates_;
+  }
+
   // The instance of every lowering met, the ones grouping reached on its way
   // included, in the order of their places.
   [[nodiscard]] auto Classified() const
@@ -476,6 +478,7 @@ class Grouping {
   }
 
   const ElaboratedInstances* instances_;
+  const GenerateConstructs* generates_;
   const DeclareLowering* declare_;
   // The instance of the design serving each stand-in that has one.
   std::unordered_map<
@@ -516,6 +519,11 @@ auto GroupingNames::NameOf(const slang::ast::InstanceSymbol& inst) const
                : std::format("={};", OutsideNameOf(*target));
   }
   return out;
+}
+
+auto GroupingNames::BlockStepOf(const slang::ast::GenerateBlockSymbol& block)
+    const -> support::GenerateBlockStep {
+  return PathStepOf(block, grouping_->Generates());
 }
 
 auto GroupingNames::OutsideNameOf(const slang::ast::InstanceSymbol& inst) const
@@ -561,7 +569,7 @@ auto UnitNames::BlockStepOf(const slang::ast::GenerateBlockSymbol& block) const
   const slang::ast::Symbol* at = &block;
   while (at->kind != slang::ast::SymbolKind::InstanceBody) {
     if (const auto* enclosing = at->as_if<slang::ast::GenerateBlockSymbol>()) {
-      path.data.emplace_back(PathStepOf(*enclosing));
+      path.data.emplace_back(PathStepOf(*enclosing, *generates_));
     }
     at = &at->getParentScope()->asSymbol();
   }
@@ -584,10 +592,10 @@ auto UnitNames::BlockStepOf(const slang::ast::GenerateBlockSymbol& block) const
 }
 
 auto GroupLowerings(
-    const ElaboratedInstances& instances,
+    const ElaboratedInstances& instances, const GenerateConstructs& generates,
     const std::vector<const slang::ast::InstanceSymbol*>& lowered,
     const DeclareLowering& declare) -> std::unique_ptr<UnitNames> {
-  Grouping grouping(instances, lowered, declare);
+  Grouping grouping(instances, generates, lowered, declare);
   for (const slang::ast::InstanceSymbol* inst : lowered) {
     grouping.UnitOf(*inst);
   }
@@ -611,7 +619,8 @@ auto GroupLowerings(
     }
   }
   return std::make_unique<UnitNames>(
-      std::move(unit_of), grouping.Blocks(), grouping.ServingBodies());
+      std::move(unit_of), grouping.Blocks(), grouping.ServingBodies(),
+      generates);
 }
 
 }  // namespace lyra::lowering::ast_to_hir

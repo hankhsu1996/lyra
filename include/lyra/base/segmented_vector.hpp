@@ -6,6 +6,8 @@
 #include <utility>
 #include <vector>
 
+#include "lyra/base/work_counter.hpp"
+
 namespace lyra::base {
 
 // A sequence that never moves an element it holds: growing it adds a segment
@@ -120,13 +122,14 @@ class SegmentedVector {
     }
 
     auto operator++() -> Iterator& {
+      kEntriesWalked.Add(1);
       ++index_;
       return *this;
     }
 
     auto operator++(int) -> Iterator {
       Iterator before = *this;
-      ++index_;
+      ++*this;
       return before;
     }
 

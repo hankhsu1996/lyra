@@ -386,3 +386,13 @@ struct std::hash<lyra::support::DefPath> {
     return seed;
   }
 };
+
+template <>
+struct std::hash<lyra::support::QualifiedName> {
+  auto operator()(const lyra::support::QualifiedName& name) const noexcept
+      -> std::size_t {
+    std::size_t seed = std::hash<lyra::support::DefPath>{}(name.within);
+    lyra::base::HashField(seed, name.name);
+    return seed;
+  }
+};

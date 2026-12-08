@@ -21,7 +21,8 @@ namespace lyra::statistics {
 //
 // Nothing is recorded unless the run enables it, and every recording call is
 // then a single check. Bodies are recorded from whichever thread worked on
-// them.
+// them. How often each kind of work ran is counted by `base::WorkCounter`,
+// which enabling starts, and written with the rest.
 void Enable();
 
 // Whether the run records, for a caller whose record takes working out.
@@ -91,12 +92,6 @@ void RecordCounts(
 // things held: two bodies together nest no deeper than the deeper of them.
 void RecordNestingDepth(
     std::string_view body, std::string_view form, std::uint64_t depth);
-
-// One more of a kind of work the run did, counted where the work is done and
-// for the run as a whole, whichever unit it was done for, since one unit may
-// do it several times. A count says how often the work ran, which one tree
-// answers alike on every run, where its time does not.
-void RecordWork(std::string_view kind);
 
 // How long one tool the build ran took: on the clock, and of processor time as
 // the system charges it once the child has been reaped; and the most memory

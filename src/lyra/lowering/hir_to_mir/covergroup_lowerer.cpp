@@ -572,7 +572,7 @@ auto CovergroupPropertyType(
   return std::visit(
       Overloaded{
           [&](const EmbeddingProperty&) {
-            return HandleTo(unit_lowerer, *published.embedding);
+            return HandleTo(unit_lowerer, published.factory->owner);
           },
           [&](const FormalProperty& formal) {
             const hir::PublishedCovergroupFormal& declared =
@@ -1663,10 +1663,10 @@ class ClassWriter {
     hir::CovergroupId base = *decl_->base;
     const hir::PublishedCovergroup& published = PublishedOf(*u_, base);
     std::vector<mir::ExprId> arguments;
-    if (published.embedding.has_value()) {
+    if (published.factory.has_value()) {
       const mir::ExprId embedded =
           block.ReadLocal(embedding->first, embedding->second);
-      const mir::TypeId handle = HandleTo(*u_, *published.embedding);
+      const mir::TypeId handle = HandleTo(*u_, published.factory->owner);
       arguments.push_back(ConvertToType(unit, block, embedded, handle));
     }
     for (std::size_t i = 0; i < decl_->formals.size(); ++i) {
@@ -2460,18 +2460,14 @@ auto StateCovergroupClassFromDeclaration(
 
 auto FactorySlot(const UnitLowerer& unit_lowerer, hir::CovergroupId first)
     -> mir::VirtualSlot {
-  const hir::ClassId embedding = *PublishedOf(unit_lowerer, first).embedding;
-  const hir::ClassRegistry& classes = unit_lowerer.Hir().classes;
-  const hir::DeclaredMethods& methods = classes.Declaration(embedding).methods;
-  for (const hir::MethodId method : methods.Ids()) {
-    if (methods.Get(method).makes == first) {
-      return unit_lowerer.VirtualSlotOf(
-          hir::ClassMethodTarget{.owner = embedding, .method = method});
-    }
+  const std::optional<hir::ClassMethodTarget>& factory =
+      PublishedOf(unit_lowerer, first).factory;
+  if (!factory.has_value()) {
+    throw InternalError(
+        "FactorySlot: a covergroup made by a factory is one a class embeds -- "
+        "please report this as a bug");
   }
-  throw InternalError(
-      "the class embedding a covergroup declares no method making it -- "
-      "please report this as a bug");
+  return unit_lowerer.VirtualSlotOf(*factory);
 }
 
 namespace {
@@ -2525,7 +2521,7 @@ auto LowerCovergroupFactory(
   std::vector<mir::ExprId> arguments;
   const mir::ExprId this_handle = block.Add(BuildThisHandle(frame));
   const mir::TypeId embedding_handle =
-      HandleTo(unit_lowerer, *own.published->embedding);
+      HandleTo(unit_lowerer, own.published->factory->owner);
   arguments.push_back(
       ConvertToType(unit, block, this_handle, embedding_handle));
   for (const hir::CovergroupFormal& formal : decl.formals) {
@@ -2864,7 +2860,7 @@ auto LowerCovergroupNewExpr(
     const mir::ExprId handle =
         body.AsValue(unit.types, body.Add(*std::move(embedding)));
     const mir::TypeId embedding_handle =
-        HandleTo(unit_lowerer, *published.embedding);
+        HandleTo(unit_lowerer, published.factory->owner);
     arguments.push_back(ConvertToType(unit, body, handle, embedding_handle));
   }
   const hir::CovergroupId lineage_first =

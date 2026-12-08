@@ -2,6 +2,7 @@
 
 #include <optional>
 #include <span>
+#include <unordered_map>
 #include <variant>
 #include <vector>
 
@@ -64,12 +65,22 @@ struct FromScope {
 };
 using ReachStart = std::variant<FromReader, FromScope>;
 
-// Where `reader`, whose names land at `climbs`, starts reaching `target`. From
-// the reader where `target` stands in it; from `target` itself where the
-// reader stands in it, as a type handed down from there does (LRM 6.20.3);
-// from where the first of its names passing through that class landed once it
-// left the instance; or from the instance enclosing the reader that `target`
-// stands in. Nothing where none applies.
+// For each scope a name of a reader carries, where the first of its names
+// carrying it lands once it leaves the instance.
+using CarriedLandings =
+    std::unordered_map<const slang::ast::Scope*, const slang::ast::Scope*>;
+
+// The carried landings of `climbs`, given in the order the reader writes its
+// names.
+[[nodiscard]] auto CarriedLandingsOf(std::span<const ClimbAnchor> climbs)
+    -> CarriedLandings;
+
+// Where `reader`, whose names carry the scopes of `carried`, starts reaching
+// `target`. From the reader where `target` stands in it; from `target` itself
+// where the reader stands in it, as a type handed down from there does (LRM
+// 6.20.3); from where the first of its names passing through that class landed
+// once it left the instance; or from the instance enclosing the reader that
+// `target` stands in. Nothing where none applies.
 //
 // Each is chosen by what the source writes and by where its names land, both
 // of which the instances of one lowering share, so every instance of one
@@ -78,6 +89,6 @@ using ReachStart = std::variant<FromReader, FromScope>;
 [[nodiscard]] auto StartOfReach(
     const slang::ast::Scope& target,
     const slang::ast::InstanceBodySymbol& reader,
-    std::span<const ClimbAnchor> climbs) -> std::optional<ReachStart>;
+    const CarriedLandings& carried) -> std::optional<ReachStart>;
 
 }  // namespace lyra::lowering::ast_to_hir

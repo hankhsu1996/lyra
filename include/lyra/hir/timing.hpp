@@ -1,5 +1,6 @@
 #pragma once
 
+#include <compare>
 #include <optional>
 #include <string>
 #include <variant>
@@ -24,7 +25,7 @@ struct DelayControl {
 
 // A leaf reads the whole of its cell.
 struct WatchedWhole {
-  auto operator==(const WatchedWhole&) const -> bool = default;
+  auto operator<=>(const WatchedWhole&) const -> std::strong_ordering = default;
 };
 
 // A leaf reads the part of its cell the source selected: the longest static
@@ -44,7 +45,8 @@ struct WatchedSelect {
   ExprId prefix;
   base::ComponentIndex place;
 
-  auto operator==(const WatchedSelect&) const -> bool = default;
+  auto operator<=>(const WatchedSelect&) const
+      -> std::strong_ordering = default;
 };
 
 using WatchedPart = std::variant<WatchedWhole, WatchedSelect>;
@@ -61,7 +63,8 @@ struct SensitivityEntry {
   WatchedStorage cell;
   WatchedPart part;
 
-  auto operator==(const SensitivityEntry&) const -> bool = default;
+  auto operator<=>(const SensitivityEntry&) const
+      -> std::strong_ordering = default;
 };
 
 // Why what a body reads cannot be stated, and the part of it that cannot, which

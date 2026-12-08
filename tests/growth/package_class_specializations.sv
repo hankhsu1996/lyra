@@ -7,7 +7,9 @@
 // replicates it and it is a unit of its own (LRM 8.25), lowered on its own and
 // holding only what it declares; that unit, the class beside it, and the
 // members a compile reads to declare and lower the two are what each step adds.
-// @each-adds: bodies 1, files, bytes, lowerings 1, members read,
+// @each-adds: bodies 1, files, bytes, hir.lowerings 1, hir.members read,
+// @each-adds: hir.entries walked, mir.entries walked, lir.entries walked,
+// @each-adds: llvm.entries walked, cpp.entries walked,
 // @each-adds: mir.classes 2, mir.constructors 2, mir.declared classes 3,
 // @each-adds: mir.referenced declarations 1, mir.callables, mir.constants,
 // @each-adds: mir.fields, mir.static properties, mir.statements, mir.types,

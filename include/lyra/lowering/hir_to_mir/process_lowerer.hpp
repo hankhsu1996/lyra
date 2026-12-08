@@ -96,14 +96,28 @@ struct SubroutineStatic {
 [[nodiscard]] auto AdmitsConstantCall(const hir::CalleeInterface& callee)
     -> bool;
 
-// What `decl`, a subroutine `scope` declares, keeps for every call: each
-// variable of the scope declared inside the subroutine's own procedural scopes
-// -- its formals, its result and its statics, for a static one -- named as
-// `origin_of` says a reference names it.
-[[nodiscard]] auto SubroutineStaticsOf(
-    const hir::StructuralScope& scope, const hir::SubroutineDecl& decl,
-    const std::function<SubroutineStaticOrigin(hir::StructuralDataObjectId)>&
-        origin_of) -> std::vector<SubroutineStatic>;
+// The variables a structural scope declares inside its procedural scopes, by
+// the procedural scope each is written in (LRM 6.21). A variable records the
+// procedural scope it is written in and a procedural scope lists no variable of
+// the structural scope, so a subroutine finds its variables here.
+class SubroutineStatics {
+ public:
+  explicit SubroutineStatics(const hir::StructuralScope& scope);
+
+  // What `decl`, a subroutine of the scope, keeps for every call: each
+  // variable declared inside the subroutine's own procedural scopes -- its
+  // formals, its result and its statics, for a static one -- in the order the
+  // scope declares them, named as `origin_of` says a reference names it.
+  [[nodiscard]] auto Of(
+      const hir::SubroutineDecl& decl,
+      const std::function<SubroutineStaticOrigin(hir::StructuralDataObjectId)>&
+          origin_of) const -> std::vector<SubroutineStatic>;
+
+ private:
+  const hir::StructuralScope* scope_;
+  std::map<hir::ProceduralScopeId, std::vector<hir::StructuralDataObjectId>>
+      declared_in_;
+};
 
 // Where a form of a method goes besides its own, for a method whose class took
 // one: the callable the class took for it, and the code the class compiles,

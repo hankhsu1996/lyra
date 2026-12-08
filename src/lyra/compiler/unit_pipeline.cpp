@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/work_counter.hpp"
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/unit_definition.hpp"
 #include "lyra/lir/counts.hpp"
@@ -50,6 +51,7 @@ auto LowerUnitToSemantic(
     const diag::SourceManager& sources) -> diag::Result<mir::CompilationUnit> {
   const profiling::TimeTraceScope span(
       "lower to MIR", [&] { return unit.body_name; });
+  const base::WorkStage stage("mir");
   lowering::hir_to_mir::UnitLowerer lowerer(
       unit, combinational_updates, sources);
   auto semantic = [&] {
@@ -70,6 +72,7 @@ auto BuiltTypeOperationBody(
     const mir::CompilationUnit& unit, const mir::TypeOperationTarget& source,
     const mir_transform::PassOptions& passes,
     const diag::SourceManager& sources) -> std::optional<mir::CallableCode> {
+  const base::WorkStage stage("mir");
   std::optional<mir::CallableCode> built =
       lowering::hir_to_mir::MakeTypeOperationBody(unit, source);
   if (!built.has_value()) {
@@ -85,6 +88,7 @@ auto LowerUnitToExecutable(
     const diag::SourceManager& sources) -> diag::Result<lir::CompilationUnit> {
   const profiling::TimeTraceScope span(
       "lower to LIR", [&] { return unit.body_name; });
+  const base::WorkStage stage("lir");
   auto lowered = lowering::mir_to_lir::UnitLowerer::LowerUnit(unit);
   if (!lowered) {
     return std::unexpected(std::move(lowered.error()));

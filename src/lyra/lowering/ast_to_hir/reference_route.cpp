@@ -5,6 +5,7 @@
 #include <expected>
 #include <iterator>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <unordered_set>
@@ -47,6 +48,7 @@
 #include "lyra/lowering/ast_to_hir/instance_array_shape.hpp"
 #include "lyra/lowering/ast_to_hir/integral_constant.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
+#include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/sensitivity.hpp"
 #include "lyra/lowering/ast_to_hir/std_classes.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
@@ -208,30 +210,6 @@ auto AddCoordinate(DescentHop& hop, std::uint32_t position) -> bool {
       hop);
 }
 
-// Where a scope published the loop a name steps through, found by its name
-// (LRM 27.4).
-auto FindPublishedLoop(
-    const base::Arena<hir::PublishedLoop, hir::PublishedLoopId>& loops,
-    const LoopBlockHop& hop) -> std::optional<hir::PublishedLoopId> {
-  for (const hir::PublishedLoopId at : loops.Ids()) {
-    if (loops.Get(at).name == hop.block->getParentScope()->asSymbol().name) {
-      return at;
-    }
-  }
-  return std::nullopt;
-}
-
-// Where a scope published a construct building at most one block, found by
-// where the source wrote the construct (LRM 27.5).
-auto FindPublishedChoice(
-    const base::Arena<hir::PublishedChoice, hir::PublishedChoiceId>& choices,
-    const ChosenBlockHop& hop) -> std::optional<hir::PublishedChoiceId> {
-  for (const hir::PublishedChoiceId at : choices.Ids()) {
-    if (choices.Get(at).construct == hop.block->constructIndex) return at;
-  }
-  return std::nullopt;
-}
-
 // What a walk that found no route to a scope answers the name with.
 auto ScopeNotReached(diag::SourceSpan span) -> diag::Result<ScopeRoute> {
   return diag::Fail(
@@ -246,9 +224,7 @@ auto UnitLowerer::PublishedLoopOf(
     -> std::pair<hir::ScopeClassId, hir::PublishedLoopId> {
   const hir::ScopeClassId holder = PublishedClassOf(*loop.getParentScope());
   const auto& loops = unit_.scope_classes.Get(holder).loops;
-  for (const hir::PublishedLoopId at : loops.Ids()) {
-    if (loops.Get(at).name == loop.name) return {holder, at};
-  }
+  if (const auto at = loops.IdOf(std::string{loop.name})) return {holder, *at};
   throw InternalError(
       "UnitLowerer::PublishedLoopOf: a scope holding a named loop generate "
       "construct publishes it");
@@ -319,25 +295,6 @@ auto UnitLowerer::SelectsWritten(
       }};
 }
 
-namespace {
-
-// The id of `walk` in `table`, reusing one already there. Two walks that
-// navigate the same way to the same end are one; two that reach it differently
-// are two, and the walk is what says which. An object reached through a port
-// and the same object named hierarchically coincide only in the instance being
-// lowered -- the port reaches whatever it was bound to, the name reaches what
-// it names -- so sharing one between them would make the second follow the
-// first's binding.
-template <typename Walk, typename Id>
-auto MapOrGetRoute(base::Arena<Walk, Id>& table, Walk walk) -> Id {
-  for (const Id id : table.Ids()) {
-    if (table.Get(id) == walk) return id;
-  }
-  return table.Add(std::move(walk));
-}
-
-}  // namespace
-
 auto UnitLowerer::MakeRoutedMemberRef(
     ScopeFrameId owner_frame, hir::ValueRoute route, diag::SourceSpan span)
     -> hir::Expr {
@@ -349,7 +306,7 @@ auto UnitLowerer::MakeRoutedMemberRef(
 auto UnitLowerer::RoutedMemberCell(
     ScopeFrameId owner_frame, hir::ValueRoute route) -> hir::RoutedValueRef {
   return hir::RoutedValueRef{
-      .id = MapOrGetRoute(RoutesOf(owner_frame).values, std::move(route))};
+      .id = RoutesOf(owner_frame).values.Intern(std::move(route))};
 }
 
 auto UnitLowerer::PublishedMemberLeafOf(
@@ -424,23 +381,25 @@ auto UnitLowerer::MakeRoutedValueRef(
     ScopeRoute route) -> diag::Result<hir::RoutedValueRef> {
   auto leaf = ResolveRouteTarget(value, route);
   if (!leaf) return std::unexpected(std::move(leaf.error()));
-  const hir::RoutedValueRefId id = MapOrGetRoute(
-      RoutesOf(owner_frame).values, hir::ValueRoute{
-                                        .base = std::move(route.base),
-                                        .steps = std::move(route.steps),
-                                        .leaf = *std::move(leaf)});
+  const hir::RoutedValueRefId id = RoutesOf(owner_frame)
+                                       .values.Intern(
+                                           hir::ValueRoute{
+                                               .base = std::move(route.base),
+                                               .steps = std::move(route.steps),
+                                               .leaf = *std::move(leaf)});
   return hir::RoutedValueRef{.id = id};
 }
 
 auto UnitLowerer::MakeRoutedObjectRef(
     ScopeFrameId owner_frame, ScopeRoute route, hir::TypeId object_type)
     -> hir::RoutedObjectRef {
-  const hir::RoutedObjectRefId id = MapOrGetRoute(
-      RoutesOf(owner_frame).objects,
-      hir::ObjectRoute{
-          .base = std::move(route.base),
-          .steps = std::move(route.steps),
-          .leaf = hir::ScopeLeaf{.type = object_type}});
+  const hir::RoutedObjectRefId id =
+      RoutesOf(owner_frame)
+          .objects.Intern(
+              hir::ObjectRoute{
+                  .base = std::move(route.base),
+                  .steps = std::move(route.steps),
+                  .leaf = hir::ScopeLeaf{.type = object_type}});
   return hir::RoutedObjectRef{.id = id};
 }
 
@@ -459,11 +418,12 @@ auto UnitLowerer::MakeRoutedViewPlaceRef(
             .leaf = PublishedMemberLeafOf(scope_class, part.member)}));
   }
   return hir::RoutedViewPlaceRef{
-      .id = MapOrGetRoute(
-          RoutesOf(owner_frame).view_places, hir::ViewPlaceRoute{
-                                                 .scope_class = scope_class,
-                                                 .name = name,
-                                                 .parts = std::move(parts)})};
+      .id = RoutesOf(owner_frame)
+                .view_places.Intern(
+                    hir::ViewPlaceRoute{
+                        .scope_class = scope_class,
+                        .name = name,
+                        .parts = std::move(parts)})};
 }
 
 auto UnitLowerer::MakeRoutedViewValueRef(
@@ -471,13 +431,14 @@ auto UnitLowerer::MakeRoutedViewValueRef(
     hir::ScopeClassId scope_class, hir::PublishedViewNameId name)
     -> hir::RoutedViewValueRef {
   return hir::RoutedViewValueRef{
-      .id = MapOrGetRoute(
-          RoutesOf(owner_frame).view_values,
-          hir::ViewValueRoute{
-              .scope_class = scope_class,
-              .name = name,
-              .object = MakeRoutedObjectRef(
-                  owner_frame, route, ScopeClassTypeOf(scope_class))})};
+      .id =
+          RoutesOf(owner_frame)
+              .view_values.Intern(
+                  hir::ViewValueRoute{
+                      .scope_class = scope_class,
+                      .name = name,
+                      .object = MakeRoutedObjectRef(
+                          owner_frame, route, ScopeClassTypeOf(scope_class))})};
 }
 
 namespace {
@@ -614,7 +575,7 @@ auto UnitLowerer::DisableTargetFrom(
       const hir::ScopeClassSignature& signature =
           unit_.scope_classes.Get(on->scope_class);
       const std::optional<hir::PublishedDisableTargetId> published =
-          signature.FindDisableTarget(
+          signature.disable_targets.IdOf(
               support::Extended(signature.class_path, on->within));
       if (published.has_value()) {
         leaf = hir::PublishedDisableTargetLeaf{
@@ -623,12 +584,13 @@ auto UnitLowerer::DisableTargetFrom(
     }
   }
   if (!leaf.has_value()) return refuse();
-  const hir::RoutedDisableTargetRefId id = MapOrGetRoute(
-      RoutesOf(frame.Current()).disable_targets,
-      hir::DisableTargetRoute{
-          .base = std::move(route->base),
-          .steps = std::move(route->steps),
-          .leaf = *std::move(leaf)});
+  const hir::RoutedDisableTargetRefId id =
+      RoutesOf(frame.Current())
+          .disable_targets.Intern(
+              hir::DisableTargetRoute{
+                  .base = std::move(route->base),
+                  .steps = std::move(route->steps),
+                  .leaf = *std::move(leaf)});
   return hir::DisableTarget{hir::RoutedDisableTarget{
       .target = hir::RoutedDisableTargetRef{.id = id}}};
 }
@@ -1407,8 +1369,12 @@ auto UnitLowerer::DescendPublishedFrom(
             // of the blocks the object built that is (LRM 27.4).
             [&](const LoopBlockHop& block) {
               if (past_procedural) return false;
-              const auto found = FindPublishedLoop(
-                  unit_.scope_classes.Get(on->scope_class).loops, block);
+              // The loop is published under its name (LRM 27.4).
+              const auto found =
+                  unit_.scope_classes.Get(on->scope_class)
+                      .loops.IdOf(
+                          std::string{
+                              block.block->getParentScope()->asSymbol().name});
               if (!found.has_value()) return false;
               const hir::ScopeClassId result_class =
                   class_of_landing(*on, *block.block);
@@ -1424,8 +1390,10 @@ auto UnitLowerer::DescendPublishedFrom(
             // the member published for the construct holds (LRM 27.5).
             [&](const ChosenBlockHop& block) {
               if (past_procedural) return false;
-              const auto found = FindPublishedChoice(
-                  unit_.scope_classes.Get(on->scope_class).choices, block);
+              // The construct is published by where the source wrote it (LRM
+              // 27.5).
+              const auto found = unit_.scope_classes.Get(on->scope_class)
+                                     .choices.IdOf(block.block->constructIndex);
               if (!found.has_value()) return false;
               const hir::ScopeClassId result_class =
                   class_of_landing(*on, *block.block);
@@ -1541,7 +1509,7 @@ auto UnitLowerer::NamespaceValueRefOf(
   // from another unit and from the namespace's own bodies alike.
   const hir::NamespaceId owner = NamespaceOf(unit);
   const std::optional<hir::NamespaceVariableId> variable =
-      unit_.namespaces.Declaration(owner).FindVariable(name);
+      unit_.namespaces.Declaration(owner).variables.IdOf(name);
   if (!variable.has_value()) {
     throw InternalError(
         std::format(
@@ -1721,13 +1689,13 @@ auto UnitLowerer::RunTimeClassOf(
   // properties given their values whether or not anything names it (LRM 10.5),
   // so it is made wherever the class declaring it is.
   for (const slang::ast::ClassType& nested :
-       cls.membersOfType<slang::ast::ClassType>()) {
+       MembersOfType<slang::ast::ClassType>(cls)) {
     auto made = RunTimeClassOf(nested, frame, span);
     if (!made) return std::unexpected(std::move(made.error()));
   }
   auto id = ResolveClass(cls, span);
   if (!id) return std::unexpected(std::move(id.error()));
-  const std::vector<const slang::ast::Scope*> instances = InstancesOf(cls);
+  const TypeInstances instances = InstancesOf(cls);
 
   // A body standing in a scope of the design hierarchy names the run-time
   // class as one that scope loads, from where it reaches each instance.
@@ -1739,8 +1707,8 @@ auto UnitLowerer::RunTimeClassOf(
       slot.instances.push_back(*std::move(reached));
     }
     return hir::RunTimeClassReach{hir::ScopeRunTimeClass{
-        .slot = MapOrGetRoute(
-            RoutesOf(frame.Current()).run_time_classes, std::move(slot))}};
+        .slot = RoutesOf(frame.Current())
+                    .run_time_classes.Intern(std::move(slot))}};
   }
 
   // A body of a class a namespace holds stands in no such scope; every
@@ -1757,23 +1725,22 @@ auto UnitLowerer::RunTimeClassOf(
         "hierarchy names a class of instances, and is no body of a class -- "
         "please report this as a bug");
   }
-  const std::vector<const slang::ast::Scope*> applied_to = InstancesOf(*own);
+  const TypeInstances applied_to = InstancesOf(*own);
   hir::RunTimeClassReference referenced{.cls = *id, .positions = {}};
   for (const slang::ast::Scope* instance : instances) {
-    const auto found = std::ranges::find(applied_to, instance);
-    if (found == applied_to.end()) {
+    const std::optional<hir::InstancePosition> found =
+        applied_to.Find(instance);
+    if (!found.has_value()) {
       throw InternalError(
           "UnitLowerer::RunTimeClassOf: a class a namespace holds names a type "
           "of an instance its own class is not applied to -- please report "
           "this as a bug");
     }
-    referenced.positions.push_back(
-        hir::InstancePosition{
-            static_cast<std::uint32_t>(found - applied_to.begin())});
+    referenced.positions.push_back(*found);
   }
   return hir::RunTimeClassReach{hir::ClassRunTimeClass{
-      .reference = MapOrGetRoute(
-          *frame.run_time_class_references, std::move(referenced))}};
+      .reference =
+          frame.run_time_class_references->Intern(std::move(referenced))}};
 }
 
 auto UnitLowerer::ResolveStaticPropertyTarget(
@@ -1926,13 +1893,15 @@ auto UnitLowerer::PublishedClockingEntries(
   const hir::ScopeClassId scope_class = on->scope_class;
   const hir::ScopeClassSignature& declaring =
       unit_.scope_classes.Get(scope_class);
-  const hir::PublishedClockingBlock* block =
-      hir::FindClockingBlock(declaring.clocking_blocks, clock.block->name);
-  if (block == nullptr) {
+  const std::optional<hir::PublishedClockingBlockId> published =
+      declaring.clocking_blocks.IdOf(std::string{clock.block->name});
+  if (!published.has_value()) {
     throw InternalError(
         "UnitLowerer::PublishedClockingEntries: a scope publishes every named "
         "clocking block it declares");
   }
+  const hir::PublishedClockingBlock* block =
+      &declaring.clocking_blocks.Get(*published);
 
   // What the scope evaluates for the block, asked of the object the route
   // reaches.
@@ -1989,6 +1958,13 @@ auto UnitLowerer::WatchedEntriesOf(
     -> diag::Result<std::vector<hir::SensitivityEntry>> {
   std::vector<hir::SensitivityEntry> out;
   out.reserve(reads.size());
+  // The entries `out` holds, so that a name a view defines adds an entry only
+  // where it is not there already.
+  std::set<hir::SensitivityEntry> held;
+  const auto append = [&](hir::SensitivityEntry entry) {
+    held.insert(entry);
+    out.push_back(std::move(entry));
+  };
   // The part was read off the symbol the analyzed text names, and what is
   // watched is the storage that name reaches, which for a name through a port
   // or a view may be of another type. Where that storage has no statable
@@ -1998,7 +1974,7 @@ auto UnitLowerer::WatchedEntriesOf(
           const slang::ast::Type& read_type) -> diag::Result<void> {
     switch (PartAddressingOf(read_type)) {
       case PartAddressing::kWholeOnly:
-        out.push_back(
+        append(
             hir::SensitivityEntry{.cell = cell, .part = hir::WatchedWhole{}});
         return {};
       case PartAddressing::kBits:
@@ -2008,8 +1984,7 @@ auto UnitLowerer::WatchedEntriesOf(
     auto parts = parts_of(read);
     if (!parts) return std::unexpected(std::move(parts.error()));
     for (hir::WatchedPart& part : *parts) {
-      out.push_back(
-          hir::SensitivityEntry{.cell = cell, .part = std::move(part)});
+      append(hir::SensitivityEntry{.cell = cell, .part = std::move(part)});
     }
     return {};
   };
@@ -2041,7 +2016,7 @@ auto UnitLowerer::WatchedEntriesOf(
       auto parts = parts_of(named);
       if (!parts) return std::unexpected(std::move(parts.error()));
       for (hir::WatchedPart& part : *parts) {
-        out.push_back(
+        append(
             hir::SensitivityEntry{
                 .cell = hir::ProceduralVarRef{.var = *var},
                 .part = std::move(part)});
@@ -2079,10 +2054,8 @@ auto UnitLowerer::WatchedEntriesOf(
         }
         std::optional<std::vector<hir::WatchedPart>> stated;
         bool prefixes_watched = false;
-        const auto add = [&](hir::SensitivityEntry entry) {
-          if (!std::ranges::contains(out, entry)) {
-            out.push_back(std::move(entry));
-          }
+        const auto append_new = [&](const hir::SensitivityEntry& entry) {
+          if (!held.contains(entry)) append(entry);
         };
         for (RouteOrigin& origin : StartsOfNames(frame, read.reached_by)) {
           auto observed =
@@ -2090,7 +2063,7 @@ auto UnitLowerer::WatchedEntriesOf(
           if (!observed) return std::unexpected(std::move(observed.error()));
           if (!std::holds_alternative<hir::ViewDefinedPlace>(
                   *observed->meaning)) {
-            std::ranges::for_each(observed->members, add);
+            std::ranges::for_each(observed->members, append_new);
             continue;
           }
           if (!stated.has_value()) {
@@ -2101,18 +2074,19 @@ auto UnitLowerer::WatchedEntriesOf(
           for (const hir::WatchedPart& part : *stated) {
             const auto* select = std::get_if<hir::WatchedSelect>(&part);
             if (select == nullptr) {
-              std::ranges::for_each(observed->members, add);
+              std::ranges::for_each(observed->members, append_new);
               continue;
             }
             if (prefixes_watched) continue;
             const hir::ViewPlaceRoute& route =
                 ViewPlaceRouteOf(frame, select->prefix);
             for (std::uint32_t place = 0; place < route.parts.size(); ++place) {
-              add(hir::SensitivityEntry{
-                  .cell = hir::ValueTarget{route.parts[place]},
-                  .part = hir::WatchedSelect{
-                      .prefix = select->prefix,
-                      .place = base::ComponentIndex{place}}});
+              append_new(
+                  hir::SensitivityEntry{
+                      .cell = hir::ValueTarget{route.parts[place]},
+                      .part = hir::WatchedSelect{
+                          .prefix = select->prefix,
+                          .place = base::ComponentIndex{place}}});
             }
           }
           prefixes_watched = true;
@@ -2236,10 +2210,11 @@ auto UnitLowerer::CellsReachedBy(
     std::span<const slang::ast::Expression* const> names, diag::SourceSpan span)
     -> diag::Result<std::vector<hir::ValueTarget>> {
   std::vector<hir::ValueTarget> cells;
+  std::set<hir::ValueTarget> listed;
   for (RouteOrigin& origin : StartsOfNames(frame, names)) {
     auto cell = ResolveValueTarget(frame, target, std::move(origin), span);
     if (!cell) return std::unexpected(std::move(cell.error()));
-    if (!std::ranges::contains(cells, *cell)) cells.push_back(*cell);
+    if (listed.insert(*cell).second) cells.push_back(*cell);
   }
   return cells;
 }

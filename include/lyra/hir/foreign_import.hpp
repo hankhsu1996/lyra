@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -47,6 +49,15 @@ struct ForeignImportDecl {
   std::vector<DpiParamAbi> params;
 
   auto operator==(const ForeignImportDecl&) const -> bool = default;
+
+  // Every declaration of one C identifier agrees on the signature (LRM
+  // 35.5.4), so records stating one import share the identifier, and it alone
+  // is hashed.
+  struct Hash {
+    auto operator()(const ForeignImportDecl& decl) const -> std::size_t {
+      return std::hash<std::string>{}(decl.foreign_name);
+    }
+  };
 };
 
 }  // namespace lyra::hir

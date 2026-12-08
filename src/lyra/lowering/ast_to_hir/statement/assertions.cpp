@@ -4,6 +4,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -1037,20 +1038,20 @@ class OpenedBlocks : public slang::ast::ASTVisitor<
                          OpenedBlocks, slang::ast::VisitFlags::Statements> {
  public:
   explicit OpenedBlocks(
-      std::vector<const slang::ast::StatementBlockSymbol*>& blocks)
+      std::unordered_set<const slang::ast::StatementBlockSymbol*>& blocks)
       : blocks_(&blocks) {
   }
 
   void handle(const slang::ast::BlockStatement& block) {
     if (block.blockSymbol != nullptr) {
-      blocks_->push_back(block.blockSymbol);
+      blocks_->insert(block.blockSymbol);
       return;
     }
     visitDefault(block);
   }
 
  private:
-  std::vector<const slang::ast::StatementBlockSymbol*>* blocks_;
+  std::unordered_set<const slang::ast::StatementBlockSymbol*>* blocks_;
 };
 
 // The blocks each statement of a body the build leaves out opens.
@@ -1073,7 +1074,8 @@ class StatementsLeftOut
     Visit(stmt, support::ElidesAssertions(policy_));
   }
 
-  auto Take() && -> std::vector<const slang::ast::StatementBlockSymbol*> {
+  auto
+  Take() && -> std::unordered_set<const slang::ast::StatementBlockSymbol*> {
     return std::move(blocks_);
   }
 
@@ -1089,14 +1091,14 @@ class StatementsLeftOut
   }
 
   support::AssertionPolicy policy_;
-  std::vector<const slang::ast::StatementBlockSymbol*> blocks_;
+  std::unordered_set<const slang::ast::StatementBlockSymbol*> blocks_;
 };
 
 }  // namespace
 
 auto BlocksLeftOut(
     const slang::ast::Statement& body, support::AssertionPolicy policy)
-    -> std::vector<const slang::ast::StatementBlockSymbol*> {
+    -> std::unordered_set<const slang::ast::StatementBlockSymbol*> {
   StatementsLeftOut left_out(policy);
   body.visit(left_out);
   return std::move(left_out).Take();

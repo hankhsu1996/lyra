@@ -74,7 +74,7 @@ auto ImportScopeClass(TypeImporter& importer, ScopeClassSignature published)
       .choices = std::move(published.choices),
       .disable_targets = std::move(published.disable_targets),
       .externs = std::move(published.externs),
-      .modports = std::move(published.modports),
+      .modports = {},
       .clocking_blocks = std::move(published.clocking_blocks)};
   for (const PublishedMemberId id : published.members.Ids()) {
     PublishedMember member = published.members.Get(id);
@@ -89,8 +89,9 @@ auto ImportScopeClass(TypeImporter& importer, ScopeClassSignature published)
   }
   // A name a view defines by designating storage states the type each step of
   // its descent lands on, so those are types on the class like any other.
-  for (PublishedModport& view : imported.modports) {
-    for (PublishedModportPort& port : view.ports) {
+  for (const PublishedModport& view : published.modports) {
+    PublishedModport taken{.name = view.name, .ports = {}};
+    for (PublishedModportPort port : view.ports) {
       std::visit(
           Overloaded{
               [&](ViewDefinedPlace& place) {
@@ -103,7 +104,9 @@ auto ImportScopeClass(TypeImporter& importer, ScopeClassSignature published)
               // which are identities into the class itself.
               [](ViewComputedValue&) {}},
           port.meaning);
+      taken.ports.Add(std::move(port));
     }
+    imported.modports.Add(std::move(taken));
   }
   return imported;
 }
@@ -228,16 +231,14 @@ void PublishBlocksBuiltBy(UnitSignature& unit, const UnitSignature& later) {
     publish(
         unit.FindClass(declared.class_path),
         ImportClassDeclaration(importer, declared),
-        [&](ClassDeclaration taken) {
-          unit.classes.push_back(std::move(taken));
-        },
+        [&](ClassDeclaration taken) { unit.classes.Add(std::move(taken)); },
         declared.class_path);
   }
   for (const PublishedCovergroup& declared : later.covergroups) {
     publish(
         unit.FindCovergroup(declared.path), importer.Import(declared),
         [&](PublishedCovergroup taken) {
-          unit.covergroups.push_back(std::move(taken));
+          unit.covergroups.Add(std::move(taken));
         },
         declared.path);
   }
@@ -279,7 +280,7 @@ void PublishBlocksBuiltBy(UnitSignature& unit, const UnitSignature& later) {
         element->FindScopeClass(block.class_path),
         ImportScopeClass(importer, block),
         [&](ScopeClassSignature taken) {
-          element->blocks.push_back(std::move(taken));
+          element->blocks.Add(std::move(taken));
         },
         block.class_path);
   }

@@ -3,7 +3,7 @@
 // past that bound to the end, which every fourth outer block counts out none
 // of. Every outer block states the same two loops. N is how many blocks the
 // outer loop counts out.
-// @each-adds: members read
+// @each-adds: hir.members read, hir.entries walked
 module Top #(parameter int N = 4);
   int sink [N][4];
   for (genvar g = 0; g < N; g += 1) begin : gg

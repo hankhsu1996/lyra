@@ -35,6 +35,7 @@
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/base/work_counter.hpp"
 #include "lyra/cli/command_line.hpp"
 #include "lyra/cli/manifest.hpp"
 #include "lyra/compiler/compile.hpp"
@@ -326,6 +327,7 @@ auto RunDumpLir(const CommandContext& ctx) -> int {
 auto RunDumpLlvm(const CommandContext& ctx) -> int {
   const auto text =
       [](const lir::CompilationUnit& unit) -> diag::Result<std::string> {
+    const base::WorkStage stage("llvm");
     auto emitted = backend::llvm_backend::EmitModule(unit);
     if (!emitted) {
       return std::unexpected(std::move(emitted.error()));
