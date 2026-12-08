@@ -157,6 +157,14 @@ struct DelayRead {
 [[nodiscard]] auto BuildFilesCallExpr(
     const UnitLowerer& unit_lowerer, mir::Builder block) -> mir::Expr;
 
+// Builds the write of `text`, an SV `string` already interned into `block`, to
+// standard output as one line, the sink and the line ending `$display` writes
+// (LRM 21.2.1). Returns the void call detached; the descriptor and the file-IO
+// broker it is written through are interned into `block` as children.
+[[nodiscard]] auto BuildStdoutLineCallExpr(
+    const UnitLowerer& unit_lowerer, mir::Builder block, mir::ExprId text)
+    -> mir::Expr;
+
 // Builds `current_runtime().<entry>(arguments...)`, the keeper of deferred
 // effects `entry` answers, which a closure kept there is emplaced into. Returns
 // the call detached; the engine handle is interned into `block` as a child.

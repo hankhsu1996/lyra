@@ -194,10 +194,16 @@ struct BitVectorSystemSubroutineInfo {
 // processor as if it had been typed at the terminal and reports what the host
 // answered, or, called with no argument, reaches the host with the null
 // command, which runs nothing and reports whether a command processor exists.
-// The standard admits it as either a task or a function, which is why it is the
-// one subroutine here typed a task that still answers with a value; a call
-// written as a statement discards that value like any other.
+// The standard admits it as either a task or a function, and the front end
+// types it a task that still answers with a value, the one subroutine here of
+// that kind; a call written as a statement discards that value like any other.
 struct HostCommandSystemSubroutineInfo {};
+
+// LRM 20.17.2: `$stacktrace` describes the calls the calling context is inside,
+// out to its process. Called as a task it displays that description, and
+// called as a function it answers with it as a string; what it says is the
+// tool's.
+struct StacktraceSystemSubroutineInfo {};
 
 // LRM 18.13.1 -- 18.13.2 unconstrained random number functions. Both draw from
 // the calling process's own generator, which is what makes the values a process
@@ -348,11 +354,11 @@ using SystemSubroutineSemantic = std::variant<
     TimeSystemSubroutineInfo, TimeFormatSystemSubroutineInfo,
     PrintTimescaleSystemSubroutineInfo, PlusargsSystemSubroutineInfo,
     MemFileSystemSubroutineInfo, BitVectorSystemSubroutineInfo,
-    HostCommandSystemSubroutineInfo, RandomSystemSubroutineInfo,
-    DistributionSystemSubroutineInfo, SampledValueSystemSubroutineInfo,
-    ValueChangeSystemSubroutineInfo, PastValueSystemSubroutineInfo,
-    ValueDumpSystemSubroutineInfo, CoverageDatabaseSystemSubroutineInfo,
-    AssertionControlSystemSubroutineInfo>;
+    HostCommandSystemSubroutineInfo, StacktraceSystemSubroutineInfo,
+    RandomSystemSubroutineInfo, DistributionSystemSubroutineInfo,
+    SampledValueSystemSubroutineInfo, ValueChangeSystemSubroutineInfo,
+    PastValueSystemSubroutineInfo, ValueDumpSystemSubroutineInfo,
+    CoverageDatabaseSystemSubroutineInfo, AssertionControlSystemSubroutineInfo>;
 
 struct SystemSubroutineDesc {
   SystemSubroutineId id;
@@ -1396,6 +1402,13 @@ inline constexpr std::array kSystemSubroutines = {
         .semantic =
             AssertionControlSystemSubroutineInfo{
                 .form = AssertionControlFixed{.control = AssertionControlType::kVacuousOff, .types = kEveryAssertionAndExpect}},
+    },
+    SystemSubroutineDesc{
+        .id = SystemSubroutineId{110},
+        .name = "$stacktrace",
+        .kind = SystemSubroutineKind::kFunction,
+        .arg_policy = ArgCountPolicy{.min_args = 0, .max_args = 0},
+        .semantic = StacktraceSystemSubroutineInfo{},
     },
 };
 

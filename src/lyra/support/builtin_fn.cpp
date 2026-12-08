@@ -1821,6 +1821,9 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "run_null_host_command",
           .declaration = RuntimeFunction("RunNullHostCommand"),
           .takes_the_location = false};
+    case BuiltinFn::kStacktrace:
+      return {
+          .name = "stacktrace", .declaration = RuntimeFunction("Stacktrace")};
     case BuiltinFn::kReadMem:
       return {
           .name = "read_mem",

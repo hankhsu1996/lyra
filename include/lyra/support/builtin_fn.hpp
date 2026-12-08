@@ -951,6 +951,11 @@ enum class BuiltinFn : std::uint16_t {
   // return an SV `int` carrying what the host reported.
   kRunHostCommand,
   kRunNullHostCommand,
+  // LRM 20.17.2 $stacktrace. A free function on `lyra::runtime` taking the
+  // hierarchical name of the scope the call is written in and, as every entry
+  // does, where the call is written, and answering the SV `string` describing
+  // the frame the call is made in.
+  kStacktrace,
   // LRM 21.4 $readmemh / $readmemb and LRM 21.5 $writememh / $writememb. Free
   // functions on `lyra::runtime` taking the runtime handle, the file name, the
   // declared ranges of a memory of fixed size and none of any other, the digit

@@ -280,6 +280,7 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_exit", &lyra_rt_exit);
   add("lyra_rt_run_host_command", &lyra_rt_run_host_command);
   add("lyra_rt_run_null_host_command", &lyra_rt_run_null_host_command);
+  add("lyra_rt_stacktrace", &lyra_rt_stacktrace);
   add("lyra_rt_test_plusargs", &lyra_rt_test_plusargs);
   add("lyra_rt_dump_file", &lyra_rt_dump_file);
   add("lyra_rt_dump_vars_levels", &lyra_rt_dump_vars_levels);
