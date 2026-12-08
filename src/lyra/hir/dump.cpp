@@ -3237,9 +3237,10 @@ class HirDumper {
     }
     Line(
         std::format(
-            "ContinuousAssign lhs=Expr[{}] rhs=Expr[{}] strength={}{}",
-            ca.lhs.value, ca.rhs.value, StrengthLevelLabel(ca.strength),
-            delay));
+            "ContinuousAssign lhs=Expr[{}] rhs=Expr[{}] strength=({}0, {}1){}",
+            ca.lhs.value, ca.rhs.value,
+            StrengthLevelLabel(ca.strength.strength0),
+            StrengthLevelLabel(ca.strength.strength1), delay));
     Indent();
     if (!ca.sensitivity_list.empty()) {
       Line("SensitivityList:");

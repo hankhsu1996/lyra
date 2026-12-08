@@ -15,6 +15,7 @@
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/strength_level.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -65,7 +66,7 @@ auto LowerContinuousDrive(
     const StructuralScopeLowerer& lowerer, const WalkFrame& ctor_frame,
     const WalkFrame& resolve_frame, const WalkFrame& init_frame,
     const DriveDestination& destination, const DriveSource& source,
-    support::StrengthLevel drive_strength,
+    support::DriveStrength drive_strength,
     const std::optional<DriveDelay>& delay,
     std::span<const hir::SensitivityEntry> sensitivity)
     -> diag::Result<mir::CallableCode>;

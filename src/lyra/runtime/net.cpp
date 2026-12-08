@@ -66,6 +66,57 @@ auto LevelBit(support::StrengthLevel level) -> OccupiedLevels {
   return OccupiedLevels{1} << static_cast<unsigned>(level);
 }
 
+namespace {
+
+// The levels a contribution's two values sit at.
+auto LevelBits(support::DriveStrength strength) -> OccupiedLevels {
+  return LevelBit(strength.strength0) | LevelBit(strength.strength1);
+}
+
+// Folds what one end of the range `contribution` occupies gives at `level`
+// into `group` under `fold`, the positions `group` holds beginning at `from`
+// among the contribution's own.
+void FoldStrengthRangeEnd(
+    const NetContribution& contribution, std::uint32_t from,
+    support::StrengthLevel level, value::StrengthRangeEnd end,
+    value::NetResolution fold, NetPositions& group) {
+  const bool zeros_here = contribution.strength.strength0 == level;
+  const bool ones_here = contribution.strength.strength1 == level;
+  if (!zeros_here && !ones_here) {
+    return;
+  }
+  NetPositions given(group.Count(), value::FourStateBit::kHighImpedance);
+  value::Extract(given.MutableView(), contribution.positions.View(), from);
+  value::TakeStrengthRangeEnd(
+      given.MutableView(), given.View(), zeros_here, ones_here, end);
+  value::Resolve(group.MutableView(), group.View(), given.View(), fold);
+}
+
+// The fold one end of a range resolves a level under (LRM 28.12.4): a tie of a
+// 0 and a 1 is an x on a tri-state net, so the low end takes the 0 and the
+// high end the 1, as wired-and and wired-or take them; a wired net's own table
+// decides a tie at both ends.
+auto StrengthRangeEndFold(
+    value::NetResolution fold, value::StrengthRangeEnd end)
+    -> value::NetResolution {
+  switch (fold) {
+    case value::NetResolution::kTriState:
+      switch (end) {
+        case value::StrengthRangeEnd::kLow:
+          return value::NetResolution::kWiredAnd;
+        case value::StrengthRangeEnd::kHigh:
+          return value::NetResolution::kWiredOr;
+      }
+      break;
+    case value::NetResolution::kWiredAnd:
+    case value::NetResolution::kWiredOr:
+      return fold;
+  }
+  throw InternalError("StrengthRangeEndFold: unknown resolution or range end");
+}
+
+}  // namespace
+
 auto NetPositions::Part(std::uint32_t from, std::uint32_t count) const
     -> NetPositions {
   NetPositions part(count, value::FourStateBit::kHighImpedance);
@@ -92,8 +143,9 @@ ConnectableNet::ConnectableNet(NetName& name, DrivenNet& driven)
 }
 
 auto ConnectableNet::AttachDriverOfPositions(
-    std::int64_t strength, std::int64_t first, std::int64_t reached_first,
-    std::int64_t reached_count, base::SourceLocation at) -> AttachedDriver {
+    std::int64_t strength0, std::int64_t strength1, std::int64_t first,
+    std::int64_t reached_first, std::int64_t reached_count,
+    base::SourceLocation at) -> AttachedDriver {
   const base::SourceLocationScope bound(at);
   // The run reached lies within the part the driver gives, so only the net's
   // own positions bound it further.
@@ -101,7 +153,9 @@ auto ConnectableNet::AttachDriverOfPositions(
       {.first = reached_first, .count = reached_count},
       {.first = 0, .count = name_->Count()});
   const std::uint32_t contribution = name_->Attach(
-      static_cast<support::StrengthLevel>(strength),
+      support::DriveStrength{
+          .strength0 = static_cast<support::StrengthLevel>(strength0),
+          .strength1 = static_cast<support::StrengthLevel>(strength1)},
       static_cast<std::uint32_t>(driven.first),
       static_cast<std::uint32_t>(driven.count));
   return AttachedDriver{
@@ -167,7 +221,7 @@ void NetName::SettleReaches() {
 }
 
 auto NetName::Attach(
-    support::StrengthLevel strength, std::uint32_t first, std::uint32_t count)
+    support::DriveStrength strength, std::uint32_t first, std::uint32_t count)
     -> std::uint32_t {
   if (settled_) {
     throw InternalError(
@@ -181,7 +235,9 @@ auto NetName::Attach(
           .strength = strength,
           .positions =
               NetPositions(count, value::FourStateBit::kHighImpedance)});
-  occupied_ |= LevelBit(strength);
+  occupied_ |= LevelBits(strength);
+  strengths_differ_ =
+      strengths_differ_ || strength.strength0 != strength.strength1;
   std::uint32_t position = first;
   std::uint32_t remaining = count;
   while (remaining > 0) {
@@ -217,7 +273,8 @@ auto NetName::Count() const -> std::uint32_t {
 
 auto NetName::DecidesAlone(std::uint32_t index) const -> bool {
   const NetContribution& contribution = contributions_.at(index);
-  if (LevelBit(contribution.strength) == 0U) {
+  if (LevelBit(contribution.strength.strength0) == 0U ||
+      LevelBit(contribution.strength.strength1) == 0U) {
     return false;
   }
   const auto [begin, end] = ReachesWithin(
@@ -227,7 +284,7 @@ auto NetName::DecidesAlone(std::uint32_t index) const -> bool {
     const PhysicalNet& physical = *reach.physical;
     if (reach.covering.size() != 1 || physical.placements_.size() != 1 ||
         physical.own_kind_ != OwnContribution::kFixed ||
-        LevelBit(physical.own_.strength) != 0U) {
+        LevelBits(physical.own_.strength) != 0U) {
       return false;
     }
   }
@@ -262,13 +319,24 @@ void NetName::FoldContributions(
   NetPositions contribution(group.Count(), value::FourStateBit::kHighImpedance);
   for (const std::uint32_t index : reaches_[ReachHolding(offset)].covering) {
     const NetContribution& driver = contributions_[index];
-    if (driver.strength == level) {
+    if (driver.strength == support::DriveBothAt(level)) {
       value::Extract(
           contribution.MutableView(), driver.positions.View(),
           offset - driver.first);
       value::Resolve(
           group.MutableView(), group.View(), contribution.View(), fold);
     }
+  }
+}
+
+void NetName::FoldContributionEnds(
+    support::StrengthLevel level, value::StrengthRangeEnd end,
+    value::NetResolution fold, std::uint32_t offset,
+    NetPositions& group) const {
+  for (const std::uint32_t index : reaches_[ReachHolding(offset)].covering) {
+    const NetContribution& driver = contributions_[index];
+    FoldStrengthRangeEnd(
+        driver, offset - driver.first, level, end, fold, group);
   }
 }
 
@@ -414,10 +482,25 @@ void PhysicalNet::Admit(const NetPlacement& placement) {
 }
 
 auto PhysicalNet::Resolve() const -> NetPositions {
-  OccupiedLevels occupied = LevelBit(own_.strength);
+  OccupiedLevels occupied = LevelBits(own_.strength);
+  bool strengths_differ = false;
   for (const NetPlacement& placement : placements_) {
     occupied |= placement.net->occupied_;
+    strengths_differ = strengths_differ || placement.net->strengths_differ_;
   }
+  if (!strengths_differ) {
+    return ResolveLevels(occupied);
+  }
+  const NetPositions low =
+      ResolveStrengthRangeEnd(occupied, value::StrengthRangeEnd::kLow);
+  const NetPositions high =
+      ResolveStrengthRangeEnd(occupied, value::StrengthRangeEnd::kHigh);
+  NetPositions shown(Count(), value::FourStateBit::kHighImpedance);
+  value::ShowStrengthRange(shown.MutableView(), low.View(), high.View());
+  return shown;
+}
+
+auto PhysicalNet::ResolveLevels(OccupiedLevels occupied) const -> NetPositions {
   NetPositions resolved(Count(), value::FourStateBit::kHighImpedance);
   for (std::size_t level = support::kStrengthLevelCount; level-- > 0;) {
     const auto at = static_cast<support::StrengthLevel>(level);
@@ -425,11 +508,32 @@ auto PhysicalNet::Resolve() const -> NetPositions {
       continue;
     }
     NetPositions group =
-        own_.strength == at
+        own_.strength == support::DriveBothAt(at)
             ? own_.positions
             : NetPositions(Count(), value::FourStateBit::kHighImpedance);
     for (const NetPlacement& placement : placements_) {
       placement.net->FoldContributions(at, fold_, placement.net_offset, group);
+    }
+    value::Dominate(resolved.MutableView(), resolved.View(), group.View());
+  }
+  return resolved;
+}
+
+auto PhysicalNet::ResolveStrengthRangeEnd(
+    OccupiedLevels occupied, value::StrengthRangeEnd end) const
+    -> NetPositions {
+  const value::NetResolution fold = StrengthRangeEndFold(fold_, end);
+  NetPositions resolved(Count(), value::FourStateBit::kHighImpedance);
+  for (std::size_t level = support::kStrengthLevelCount; level-- > 0;) {
+    const auto at = static_cast<support::StrengthLevel>(level);
+    if ((occupied & LevelBit(at)) == 0U) {
+      continue;
+    }
+    NetPositions group(Count(), value::FourStateBit::kHighImpedance);
+    FoldStrengthRangeEnd(own_, 0, at, end, fold, group);
+    for (const NetPlacement& placement : placements_) {
+      placement.net->FoldContributionEnds(
+          at, end, fold, placement.net_offset, group);
     }
     value::Dominate(resolved.MutableView(), resolved.View(), group.View());
   }
@@ -518,7 +622,7 @@ auto NetName::Declare(
   auto physical = std::make_shared<PhysicalNet>(
       NetContribution{
           .first = 0,
-          .strength = strength,
+          .strength = support::DriveBothAt(strength),
           .positions = NetPositions(count, own_fill)},
       own_fill, fold, own_kind);
   physical->Admit(NetPlacement{.net = this, .net_offset = 0});

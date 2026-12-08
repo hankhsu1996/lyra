@@ -3,8 +3,9 @@
 // type's own resolution decide, which is why a wired-or net answers
 // differently for the same two values depending on how strongly each is driven
 // (LRM 28.12.1, 28.12.4). A continuous assignment drives at strong strength
-// unless it names another, and a strength written on a net declaration belongs
-// to the driver that declaration's own assignment creates (LRM 10.3.1).
+// unless it names another (LRM 10.3.4), and a strength written on a net
+// declaration belongs to the driver that declaration's own assignment creates
+// (LRM 10.3.1).
 module Top;
   wire (weak0, weak1) declared_weak = 1'b0;
   assign declared_weak = 1'b1;

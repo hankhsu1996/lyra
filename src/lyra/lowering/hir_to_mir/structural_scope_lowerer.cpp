@@ -1754,7 +1754,7 @@ auto BindInputPort(
             .source_type = member.type,
             .span = source.span};
       },
-      &source, support::StrengthLevel::kStrong, std::nullopt, data.sensitivity);
+      &source, support::kStrongDrive, std::nullopt, data.sensitivity);
   if (!drive) return std::unexpected(std::move(drive.error()));
   const mir::ExprId runs_as = CreatingInstance(unit_lowerer, activate_frame);
   const mir::CallableId body = unit.AddClassCallable(
@@ -1790,7 +1790,7 @@ auto InstallUnconnectedInputPart(
       BuiltDriveValue{[&](const WalkFrame& in) {
         return BuildFilledValue(unit, in.Builder(), part_type, *bit);
       }},
-      support::StrengthLevel::kPull, std::nullopt, {});
+      support::DriveBothAt(support::StrengthLevel::kPull), std::nullopt, {});
   if (!drive) return std::unexpected(std::move(drive.error()));
   const mir::CallableId body = unit.AddClassCallable(
       frame.current_class.id, std::nullopt, *std::move(drive));
@@ -1904,8 +1904,8 @@ auto InstallClockingBlocks(
                           std::as_const(lowerer),
                           hir_scope.exprs.Get(clockvar.signal), frame);
                     },
-                    &hir_scope.exprs.Get(nets.driving),
-                    support::StrengthLevel::kStrong, std::nullopt, nets.reads);
+                    &hir_scope.exprs.Get(nets.driving), support::kStrongDrive,
+                    std::nullopt, nets.reads);
                 if (!driver) return std::unexpected(std::move(driver.error()));
                 const mir::CallableId body = unit.AddClassCallable(
                     frames.ctor.current_class.id, std::nullopt,
@@ -2052,13 +2052,13 @@ auto InstallPortConnections(
     // the child cell; an output port's source is the child cell and its sink is
     // the parent target. The edge is the same continuous assignment either way,
     // written with no strength of its own and so driving at strong like any
-    // other (LRM 23.3.3, 10.3.1); the sink's own MIR type -- resolved-net cell
+    // other (LRM 23.3.3, 10.3.4); the sink's own MIR type -- resolved-net cell
     // or observable cell -- picks the write protocol.
     const hir::ContinuousAssign assign{
         .span = pc.span,
         .lhs = is_input ? cell.cell : peer,
         .rhs = is_input ? peer : cell.cell,
-        .strength = support::StrengthLevel::kStrong,
+        .strength = support::kStrongDrive,
         .delay = std::nullopt,
         .sensitivity_list = data.sensitivity};
     auto method_or = LowerContinuousAssign(

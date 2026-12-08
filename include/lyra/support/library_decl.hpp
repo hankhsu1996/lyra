@@ -454,9 +454,9 @@ enum class LifetimeCategory : std::uint8_t {
 };
 
 // What a drive of a net acquires (LRM 6.5): a driver of some of its positions,
-// at the strength its source drives at, for a net resolving them (LRM 6.6,
-// 28.11); or the one driver of the whole of a net of a nettype with no
-// resolution function, which has no strength levels (LRM 6.6.7, 28.12).
+// at the strengths its source drives a 0 and a 1 at, for a net resolving them
+// (LRM 6.6, 28.11); or the one driver of the whole of a net of a nettype with
+// no resolution function, which has no strength levels (LRM 6.6.7, 28.12).
 struct DrivenByPositions {
   LibraryDecl driver;
 };
@@ -1806,7 +1806,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
 
     // A variable's storage and a net's are kept by the scope declaring them;
     // a net resolving positions is driven by a driver of some of them, at a
-    // strength (LRM 6.6, 28.11), and one of a nettype with no resolution
+    // drive strength (LRM 6.6, 28.11), and one of a nettype with no resolution
     // function by its one driver of the whole (LRM 6.6.7).
     case LibraryDecl::kCell: {
       static constexpr LibraryDeclData kCell = kStorageOfTheDesign(

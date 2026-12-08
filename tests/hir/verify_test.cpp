@@ -89,7 +89,7 @@ void Assign(
           .span = {},
           .lhs = lhs,
           .rhs = rhs,
-          .strength = support::StrengthLevel::kStrong,
+          .strength = support::kStrongDrive,
           .delay = std::nullopt,
           .sensitivity_list = std::move(sensitivity)});
 }
