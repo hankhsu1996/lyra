@@ -2530,6 +2530,39 @@ TEST(LyraRun, ACoverGoalIsItsStatementInEachInstance) {
   EXPECT_EQ(run.stdout_text, expected) << backend;
 }
 
+// A bin no sample reached counts zero toward coverage (LRM 19.11.1), and the
+// coverage a run computes and the database it writes at its end read it so
+// with no warning, since the design did nothing wrong: here every bin of
+// `none[]` and all but one of `some[]`.
+TEST(LyraRun, BinsNoSampleReachedReportNothing) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  WriteFile(
+      *tmp_or / "unhit.sv",
+      "module Test;\n"
+      "  bit [2:0] v;\n"
+      "  covergroup cg;\n"
+      "    coverpoint v { bins none[] = {[0:3]}; bins some[] = {[4:7]}; }\n"
+      "  endgroup\n"
+      "  initial begin\n"
+      "    static cg g = new;\n"
+      "    v = 5; g.sample();\n"
+      "    $display(\"%0.1f\", g.get_inst_coverage());\n"
+      "  end\n"
+      "endmodule\n");
+
+  const auto run = RunLyraFrom(
+      lyra, *tmp_or,
+      std::format("run --backend {} --top Test unhit.sv", backend));
+  EXPECT_THAT(run, ExitedWithCode(0)) << backend << ": " << run.stderr_text;
+  EXPECT_EQ(run.stdout_text, "12.5\n") << backend;
+  EXPECT_EQ(run.stderr_text, "") << backend;
+}
+
 // An observed deferred assertion reached in the Postponed region, here from a
 // final deferred assertion's action, has no Observed region left to mature in
 // (LRM 16.4.1), and the failure names the statement where it is written.

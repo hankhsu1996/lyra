@@ -11,12 +11,11 @@
 #include <utility>
 #include <vector>
 
-#include <slang/ast/ASTVisitor.h>
 #include <slang/ast/Compilation.h>
 #include <slang/ast/Expression.h>
 #include <slang/ast/TimingControl.h>
 #include <slang/ast/expressions/AssignmentExpressions.h>
-#include <slang/ast/expressions/MiscExpressions.h>
+#include <slang/ast/expressions/OperatorExpressions.h>
 #include <slang/ast/symbols/BlockSymbols.h>
 #include <slang/ast/symbols/ClassSymbols.h>
 #include <slang/ast/symbols/CoverSymbols.h>
@@ -66,27 +65,6 @@ auto ReplicatorOf(const slang::ast::Symbol& symbol)
     scope = at.getParentScope();
   }
   return nullptr;
-}
-
-// The variable a `with` filter names its value by (LRM 19.5.1.1, 19.6.1.2),
-// which the front end declares for the filter's expression alone: every one
-// the expression names.
-auto IteratorsOf(const slang::ast::Expression& filter)
-    -> std::vector<const slang::ast::IteratorSymbol*> {
-  struct FindsIterators
-      : slang::ast::ASTVisitor<
-            FindsIterators, slang::ast::VisitFlags::Expressions> {
-    std::vector<const slang::ast::IteratorSymbol*> found;
-    void handle(const slang::ast::NamedValueExpression& named) {
-      if (const auto* iterator =
-              named.symbol.as_if<slang::ast::IteratorSymbol>()) {
-        found.push_back(iterator);
-      }
-    }
-  };
-  FindsIterators finder;
-  filter.visit(finder);
-  return finder.found;
 }
 
 // The covergroup `covergroup` extends, where it extends one (LRM 19.4.1).
@@ -473,14 +451,7 @@ class DeclBuilder {
     if (!set) return std::unexpected(std::move(set.error()));
     std::optional<hir::BinFilter> filter;
     if (const slang::ast::Expression* with = bin.getWithExpr()) {
-      const std::vector<const slang::ast::IteratorSymbol*> items =
-          IteratorsOf(*with);
-      if (items.empty()) {
-        throw InternalError(
-            "DeclBuilder::Form: a 'with' filter names its value, which the "
-            "front end binds whether or not the filter reads it");
-      }
-      auto item = Variable(*items.front());
+      auto item = Variable(*bin.getWithIterator());
       if (!item) return std::unexpected(std::move(item.error()));
       auto keeps = AddLowered(*with);
       if (!keeps) return std::unexpected(std::move(keeps.error()));
@@ -679,17 +650,11 @@ class DeclBuilder {
         }
         auto candidates = Select(cross, with.expr, selects);
         if (!candidates) return candidates;
-        const std::vector<const slang::ast::IteratorSymbol*> iterators =
-            IteratorsOf(with.filter);
-        std::vector<std::optional<hir::ProceduralVarId>> values(
-            cross.targets.size());
-        for (std::size_t d = 0; d < cross.targets.size(); ++d) {
-          for (const slang::ast::IteratorSymbol* iterator : iterators) {
-            if (iterator->name != cross.targets[d]->name) continue;
-            auto var = Variable(*iterator);
-            if (!var) return std::unexpected(std::move(var.error()));
-            values[d] = *var;
-          }
+        std::vector<hir::ProceduralVarId> values;
+        for (const slang::ast::IteratorSymbol* iterator : with.iterators) {
+          auto var = Variable(*iterator);
+          if (!var) return std::unexpected(std::move(var.error()));
+          values.push_back(*var);
         }
         auto filter = AddLowered(with.filter);
         if (!filter) return std::unexpected(std::move(filter.error()));

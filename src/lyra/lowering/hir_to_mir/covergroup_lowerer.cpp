@@ -1327,18 +1327,17 @@ class ClassWriter {
                           handle,
                           in.IntegralCoverpointClass(counted_by).values_in_bin,
                           {bin});
+                      const hir::ProceduralVarId var = with.values.at(d);
+                      const mir::TypeId type = u_->TranslateType(
+                          decl_->body.procedural_vars.Get(var).type);
                       return in.ForEach(
                           values,
                           [&](const Writer& inner,
                               mir::ExprId value) -> diag::Result<void> {
-                            if (const auto& var = with.values.at(d)) {
-                              const mir::TypeId type = u_->TranslateType(
-                                  decl_->body.procedural_vars.Get(*var).type);
-                              inner.Bind(
-                                  *var, type,
-                                  ConvertToType(
-                                      Unit(), inner.Block(), value, type));
-                            }
+                            inner.Bind(
+                                var, type,
+                                ConvertToType(
+                                    Unit(), inner.Block(), value, type));
                             return over(inner, d + 1);
                           });
                     };

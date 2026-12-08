@@ -250,11 +250,11 @@ using MatchesRequired = std::variant<OneMatch, EveryMatch, ExprId>;
 
 // `select with (filter) matches n` (LRM 19.6.1.2): the tuples of `candidates`
 // for which enough of the value combinations of their bins satisfy `filter`,
-// each coverpoint's value being its variable of `values` -- in the order of
-// the cross's targets, absent for one the filter does not name.
+// each coverpoint's value being its variable of `values`, one for each of the
+// cross's targets, in their order.
 struct SelectWith {
   CrossSelectId candidates;
-  std::vector<std::optional<ProceduralVarId>> values;
+  std::vector<ProceduralVarId> values;
   ExprId filter;
   MatchesRequired matches;
 
@@ -345,8 +345,8 @@ struct CovergroupFormal {
 // 19.8.1); how it is sampled; its options; its coverpoints and crosses. Every
 // expression it holds lives in `body`, and every variable those expressions
 // read that the source did not declare outside the covergroup -- a formal, a
-// formal of `sample`, the object embedding it, the `item` of a filter -- is a
-// variable of `body`.
+// formal of `sample`, the object embedding it, a value a `with` filter
+// declares -- is a variable of `body`.
 //
 // A covergroup a class embeds (LRM 19.4) reads the embedding object's members
 // through `embedding`, the object it is made by. One extending another (LRM
