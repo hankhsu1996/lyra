@@ -517,7 +517,7 @@ auto LowerObjectSubroutineCall(
   const hir::RoutedObjectRef receiver = on->receiver;
   const hir::ScopeClassSignature& published =
       unit_lowerer.Unit().scope_classes.Get(scope_class);
-  const auto callable = published.FindCallable(sym.name);
+  const auto callable = published.callables.IdOf(std::string{sym.name});
   if (!callable.has_value()) {
     return refuse(
         "a subroutine of another instance reached this way is not yet "
@@ -566,7 +566,7 @@ auto ReachImportScope(
             formals.size())};
     for (const std::size_t position : omitted) {
       space.defaults[position] =
-          declared.FindSubroutine(evaluator_name(position));
+          declared.subroutines.IdOf(evaluator_name(position));
       if (!space.defaults[position].has_value()) {
         throw InternalError(
             "ReachImportScope: a namespace declaring an import with a default "
@@ -606,7 +606,7 @@ auto ReachImportScope(
   const hir::ScopeClassSignature& signature =
       unit_lowerer.Unit().scope_classes.Get(on->scope_class);
   for (const std::size_t position : omitted) {
-    const auto callable = signature.FindCallable(evaluator_name(position));
+    const auto callable = signature.callables.IdOf(evaluator_name(position));
     if (!callable.has_value()) {
       throw InternalError(
           "ReachImportScope: a scope publishes the function evaluating a "
@@ -638,7 +638,7 @@ auto LowerHeldInterfaceCall(
   if (!descent) return std::unexpected(std::move(descent.error()));
   const hir::ScopeClassSignature& published =
       unit_lowerer.Unit().scope_classes.Get(descent->place.scope_class);
-  const auto callable = published.FindCallable(sym.name);
+  const auto callable = published.callables.IdOf(std::string{sym.name});
   if (!callable.has_value()) {
     throw InternalError(
         "LowerHeldInterfaceCall: a scope publishes every subroutine it "

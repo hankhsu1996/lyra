@@ -26,6 +26,7 @@
 
 #include "lyra/base/component_index.hpp"
 #include "lyra/base/diag_message.hpp"
+#include "lyra/base/id_range.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
@@ -37,6 +38,7 @@
 #include "lyra/lowering/ast_to_hir/fixed_name.hpp"
 #include "lyra/lowering/ast_to_hir/integral_constant.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
+#include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/statement/timing.hpp"
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
@@ -92,7 +94,7 @@ auto SampleFormalsOf(const slang::ast::CovergroupType& first)
     -> std::vector<const slang::ast::FormalArgumentSymbol*> {
   std::vector<const slang::ast::FormalArgumentSymbol*> formals;
   for (const auto& formal :
-       first.membersOfType<slang::ast::FormalArgumentSymbol>()) {
+       MembersOfType<slang::ast::FormalArgumentSymbol>(first)) {
     if (formal.flags.has(slang::ast::VariableFlags::CoverageSampleFormal)) {
       formals.push_back(&formal);
     }
@@ -482,14 +484,13 @@ class DeclBuilder {
   // nearest it along the lineage, which this one's item replaces in the count
   // (LRM 19.4.1); nothing for an item with no name the source can write.
   template <typename Item>
-  auto ReplacedItem(
-      const Item& item, std::vector<const Item*> CoverageItems::* of)
-      -> const Item* {
+  auto ReplacedItem(const Item& item) -> const Item* {
     if (item.name.empty()) return nullptr;
     for (const slang::ast::CovergroupType* base = BaseOf(*covergroup_);
          base != nullptr; base = BaseOf(*base)) {
-      for (const Item* candidate : owner_->ItemsOf(base->getBody()).*of) {
-        if (candidate->name == item.name) return candidate;
+      const slang::ast::Symbol* named = base->getBody().find(item.name);
+      if (named != nullptr && named->kind == item.kind) {
+        return &named->as<Item>();
       }
     }
     return nullptr;
@@ -505,14 +506,13 @@ class DeclBuilder {
     if (!options) return std::unexpected(std::move(options.error()));
     std::vector<hir::BinConstruct> bins;
     for (const auto& bin :
-         point.membersOfType<slang::ast::CoverageBinSymbol>()) {
+         MembersOfType<slang::ast::CoverageBinSymbol>(point)) {
       auto construct = Construct(bin);
       if (!construct) return std::unexpected(std::move(construct.error()));
       bins.push_back(*std::move(construct));
     }
     std::optional<hir::CoverpointRef> replaces;
-    if (const auto* replaced =
-            ReplacedItem(point, &CoverageItems::coverpoints)) {
+    if (const auto* replaced = ReplacedItem(point)) {
       auto ref = owner_->CoverpointRefOf(*replaced, span_);
       if (!ref) return std::unexpected(std::move(ref.error()));
       replaces = *ref;
@@ -565,8 +565,9 @@ class DeclBuilder {
         }
         std::optional<hir::BinConstructId> construct;
         if (const auto* bin = target->as_if<slang::ast::CoverageBinSymbol>()) {
-          construct = BinConstructOf(*bin);
           target = &target->getParentScope()->asSymbol();
+          construct = owner_->ItemsOf(CovergroupDeclaring(*target).getBody())
+                          .PositionOf(*bin);
         }
         const auto& selected = target->as<slang::ast::CoverpointSymbol>();
         // A cross's bins are sets of its tuples, which no bin of a coverpoint
@@ -690,7 +691,7 @@ class DeclBuilder {
       if (!point) return std::unexpected(std::move(point.error()));
       lowered.targets.push_back(*point);
     }
-    if (const auto* replaced = ReplacedItem(cross, &CoverageItems::crosses)) {
+    if (const auto* replaced = ReplacedItem(cross)) {
       auto ref = owner_->CrossRefOf(*replaced, span_);
       if (!ref) return std::unexpected(std::move(ref.error()));
       lowered.replaces = *ref;
@@ -702,9 +703,9 @@ class DeclBuilder {
     if (!options) return std::unexpected(std::move(options.error()));
     lowered.options = *std::move(options);
     for (const auto& body :
-         cross.membersOfType<slang::ast::CoverCrossBodySymbol>()) {
+         MembersOfType<slang::ast::CoverCrossBodySymbol>(cross)) {
       for (const auto& bin :
-           body.membersOfType<slang::ast::CoverageBinSymbol>()) {
+           MembersOfType<slang::ast::CoverageBinSymbol>(body)) {
         const slang::ast::BinsSelectExpr* select = bin.getCrossSelectExpr();
         if (select == nullptr) {
           throw InternalError(
@@ -793,7 +794,7 @@ auto UnitLowerer::InternOwnCovergroup(
       event != nullptr &&
       event->kind == slang::ast::TimingControlKind::BlockEventList) {
     scope_publications_.at(&replicating)
-        .members.emplace_back(
+        .members.Add(
             ScopePublicationRecord::CovergroupEvent{.symbol = &covergroup});
   }
   pending_covergroups_[&replicating].push_back(
@@ -836,7 +837,7 @@ auto UnitLowerer::CovergroupDeclarationOf(hir::CovergroupId covergroup)
       DeclarationOf(cls);
     }
   };
-  if (record.embedding.has_value()) read_class(*record.embedding);
+  if (record.factory.has_value()) read_class(record.factory->owner);
   for (const hir::PublishedCoverpoint& point : record.coverpoints) {
     read_class(point.library_class);
   }
@@ -851,16 +852,15 @@ auto UnitLowerer::ReadSignaturesOfNamedCovergroups() -> diag::Result<void> {
   // of it and so states no type (LRM 19.8). Reading one can take in more, so
   // the walk runs until it meets none it has not read. A unit naming one is
   // laid out over the coverage library as the declaring unit is.
-  for (std::size_t read = 0; read != unit_.covergroups.size();) {
-    const std::size_t reached = unit_.covergroups.size();
-    for (const hir::CovergroupId id : unit_.covergroups.Ids()) {
-      if (id.value < read || unit_.covergroups.IsOwn(id)) continue;
-      if (auto named = NameCoverageLibrary(diag::SourceSpan{}); !named) {
-        return std::unexpected(std::move(named.error()));
+  for (base::IdRange<hir::CovergroupId> named = unit_.covergroups.Ids();
+       !named.empty(); named = named.After(unit_.covergroups.Ids())) {
+    for (const hir::CovergroupId id : named) {
+      if (unit_.covergroups.IsOwn(id)) continue;
+      if (auto library = NameCoverageLibrary(diag::SourceSpan{}); !library) {
+        return std::unexpected(std::move(library.error()));
       }
       CovergroupDeclarationOf(id);
     }
-    read = reached;
   }
   return {};
 }
@@ -887,7 +887,7 @@ auto UnitLowerer::PublishedCovergroupOf(
       .path = DefPathOf(covergroup, Names()),
       .formals = {},
       .sample_formals = {},
-      .embedding = std::nullopt,
+      .factory = std::nullopt,
       .coverpoints = {},
       .cross_count = 0,
       .base = std::nullopt,
@@ -908,11 +908,9 @@ auto UnitLowerer::PublishedCovergroupOf(
     if (!lowered) return std::unexpected(std::move(lowered.error()));
     published.sample_formals.push_back(*std::move(lowered));
   }
-  if (const slang::ast::ClassType* embedding = EmbeddingOf(covergroup)) {
-    auto embedding_id = ResolveClass(*embedding, span);
-    if (!embedding_id) return std::unexpected(std::move(embedding_id.error()));
-    published.embedding = *embedding_id;
-  }
+  auto factory = FactoryTargetOf(covergroup, span);
+  if (!factory) return std::unexpected(std::move(factory.error()));
+  published.factory = *factory;
   const CoverageItems& items = ItemsOf(covergroup.getBody());
   for (const slang::ast::CoverpointSymbol* point : items.coverpoints) {
     const slang::ast::ClassType& counted_by =
@@ -942,13 +940,12 @@ auto UnitLowerer::PublishedCovergroupOf(
 
 auto UnitLowerer::PopulateCovergroupsReplicatedBy(
     const slang::ast::Scope& scope)
-    -> diag::Result<std::vector<hir::ReplicatedCovergroup>> {
+    -> diag::Result<hir::ReplicatedCovergroups> {
   const auto pending = pending_covergroups_.find(&scope);
   if (pending == pending_covergroups_.end()) return {};
   std::vector<PendingCovergroup> batch = std::move(pending->second);
   pending_covergroups_.erase(pending);
-  std::vector<hir::ReplicatedCovergroup> replicated;
-  replicated.reserve(batch.size());
+  hir::ReplicatedCovergroups replicated;
   for (const PendingCovergroup& covergroup : batch) {
     const WalkFrame frame = WalkFrame{}.WithDeclaringScope(
         DeclaringScopeChain(*covergroup.replicating_scope),
@@ -956,7 +953,7 @@ auto UnitLowerer::PopulateCovergroupsReplicatedBy(
     auto decl = LowerCovergroupDecl(
         *this, *covergroup.covergroup, frame, covergroup.span);
     if (!decl) return std::unexpected(std::move(decl.error()));
-    replicated.push_back(
+    replicated.Add(
         hir::ReplicatedCovergroup{
             .id = covergroup.id, .code = *std::move(decl)});
     if (unit_.covergroups.IsPublished(covergroup.id)) continue;
@@ -965,6 +962,17 @@ auto UnitLowerer::PopulateCovergroupsReplicatedBy(
     if (!published) return std::unexpected(std::move(published.error()));
   }
   return replicated;
+}
+
+auto UnitLowerer::FactoryTargetOf(
+    const slang::ast::CovergroupType& covergroup, diag::SourceSpan span)
+    -> diag::Result<std::optional<hir::ClassMethodTarget>> {
+  const slang::ast::ClassType* embedding = EmbeddingOf(covergroup);
+  if (embedding == nullptr) return std::nullopt;
+  auto owner = ResolveClass(*embedding, span);
+  if (!owner) return std::unexpected(std::move(owner.error()));
+  return hir::ClassMethodTarget{
+      .owner = *owner, .method = MethodsOf(*embedding).PositionOf(covergroup)};
 }
 
 auto UnitLowerer::PublishedFactoryOf(
@@ -988,14 +996,16 @@ auto UnitLowerer::PublishedFactoryOf(
   // covergroup of the lineage introduced, the method making that covergroup.
   hir::MethodDispatch dispatch = hir::IntroducesVirtual{};
   if (BaseOf(covergroup) != nullptr) {
-    const slang::ast::ClassType& embedding = *EmbeddingOf(first);
-    auto introducer = ResolveClass(embedding, span);
-    if (!introducer) return std::unexpected(std::move(introducer.error()));
-    dispatch = hir::OverridesVirtual{
-        .is_pure = false,
-        .overridden = hir::ClassMethodTarget{
-            .owner = *introducer,
-            .method = MethodsOf(embedding).PositionOf(first)}};
+    auto introduced = FactoryTargetOf(first, span);
+    if (!introduced) return std::unexpected(std::move(introduced.error()));
+    if (!introduced->has_value()) {
+      throw InternalError(
+          "PublishedFactoryOf: a covergroup extending another is declared in a "
+          "class, as the one it extends is (LRM 19.4.1) -- please report this "
+          "as a bug");
+    }
+    dispatch =
+        hir::OverridesVirtual{.is_pure = false, .overridden = **introduced};
   }
   std::vector<std::optional<hir::MethodId>> defaults(interface.params.size());
   return hir::DeclaredMethod{
@@ -1030,12 +1040,9 @@ auto UnitLowerer::NameCoverageLibrary(diag::SourceSpan span)
 
 void UnitLowerer::NameCoverpointClass(
     const slang::ast::ClassType& counting, hir::ClassId id) {
-  if (std::ranges::contains(
-          coverpoint_classes_, &counting,
-          [](const auto& named) { return named.first; })) {
-    return;
+  if (coverpoint_classes_named_.insert(&counting).second) {
+    coverpoint_classes_.emplace_back(&counting, id);
   }
-  coverpoint_classes_.emplace_back(&counting, id);
 }
 
 void UnitLowerer::ResolveCoverageLibrary() {

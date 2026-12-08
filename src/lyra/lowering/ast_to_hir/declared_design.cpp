@@ -30,6 +30,7 @@
 
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/work_counter.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/sink.hpp"
@@ -44,6 +45,7 @@
 #include "lyra/lowering/ast_to_hir/name_in_a_path.hpp"
 #include "lyra/lowering/ast_to_hir/parameter_value_source.hpp"
 #include "lyra/lowering/ast_to_hir/pattern_visitor.hpp"
+#include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/sensitivity.hpp"
 #include "lyra/lowering/ast_to_hir/std_classes.hpp"
 #include "lyra/lowering/ast_to_hir/unconnected_input.hpp"
@@ -219,7 +221,7 @@ auto CollectPackages(const LowerCompilationFacts& facts)
 // to become a unit for that name to reach a definition. So is what an
 // anonymous program declares, since it opens no scope of its own (LRM 24.6).
 auto HasUnitScopeContent(const slang::ast::Scope& scope) -> bool {
-  for (const auto& member : scope.members()) {
+  for (const auto& member : MembersOf(scope)) {
     switch (member.kind) {
       case slang::ast::SymbolKind::Variable:
       case slang::ast::SymbolKind::Net:
@@ -505,8 +507,8 @@ auto TopsStandAlone(const LowerCompilationFacts& facts) -> diag::Result<void> {
 // The design's tops, each by the unit it is an object of and the lowering it
 // is built from.
 auto TopLevelUnits(
-    const LowerCompilationFacts& facts, const InstanceNames& names)
-    -> std::vector<TopLevelUnit> {
+    const LowerCompilationFacts& facts, const InstanceNames& names,
+    const GenerateConstructs& generates) -> std::vector<TopLevelUnit> {
   std::vector<TopLevelUnit> tops;
   for (const auto* inst : facts.Compilation().getRoot().topInstances) {
     tops.emplace_back(
@@ -516,7 +518,7 @@ auto TopLevelUnits(
             .instantiated =
                 DesignElementKindOf(inst->getDefinition().definitionKind),
             .unit_name = names.NameOf(*inst),
-            .lowering = LoweringNameOf(*inst),
+            .lowering = LoweringNameOf(*inst, generates),
             .span = frontend::PointSpanOf(inst->getDefinition().location)});
   }
   return tops;
@@ -569,6 +571,7 @@ struct DeclaredDesign::Units {
   SensitivityAnalyzer sensitivity;
   support::LoweringPolicy policy;
   ElaboratedInstances instances;
+  GenerateConstructs generates;
   StdDefinitions std_classes;
   std::optional<CoverageLibrary> coverage;
   std::vector<const slang::ast::ClassType*> specialization_units;
@@ -600,12 +603,13 @@ struct DeclaredDesign::Units {
       const slang::ast::InstanceSymbol& instance, const InstanceNames& names,
       diag::DiagnosticSink& sink) -> std::optional<hir::UnitSignature> {
     const LoweringFacts facts_in(
-        sensitivity, policy, names, instances, std_classes, coverage);
+        sensitivity, policy, names, instances, generates, std_classes,
+        coverage);
     UnitLowerer lowerer(
         facts_in, instance.body, instances.EnvironmentOf(instance),
         hir::LoweringRef{
             .unit = names.NameOf(instance),
-            .lowering = LoweringNameOf(instance)});
+            .lowering = LoweringNameOf(instance, generates)});
     if (auto declared = lowerer.DescribeForGrouping(); !declared) {
       sink.Report(std::move(declared.error()));
       return std::nullopt;
@@ -621,7 +625,7 @@ struct DeclaredDesign::Units {
         *facts, lowered.body, instances.EnvironmentOf(lowered),
         hir::LoweringRef{
             .unit = unit_names->NameOf(lowered),
-            .lowering = LoweringNameOf(lowered)});
+            .lowering = LoweringNameOf(lowered, generates)});
   }
 
   // Declares every unit the design has in the units grouping found. Every
@@ -704,6 +708,7 @@ auto DeclaredDesign::Declare(
     std::unique_ptr<slang::ast::Compilation> front_end,
     support::LoweringPolicy policy, diag::DiagnosticSink& sink)
     -> std::optional<DeclaredDesign> {
+  const base::WorkStage stage("hir");
   auto units = std::make_unique<Units>(std::move(front_end), policy);
   const LowerCompilationFacts facts(*units->front_end, policy.assertions);
 
@@ -724,7 +729,8 @@ auto DeclaredDesign::Declare(
           const InstanceNames& names) {
         return units->DeclaredIn(instance, names, sink);
       };
-  units->unit_names = GroupLowerings(units->instances, lowered, declare);
+  units->unit_names =
+      GroupLowerings(units->instances, units->generates, lowered, declare);
   if (sink.HasErrors()) {
     return std::nullopt;
   }
@@ -733,14 +739,14 @@ auto DeclaredDesign::Declare(
       CollectSpecializationUnits(facts, *units->unit_names);
   units->facts.emplace(
       units->sensitivity, policy, *units->unit_names, units->instances,
-      units->std_classes, units->coverage);
+      units->generates, units->std_classes, units->coverage);
 
   units->DeclareEveryUnit(
       facts, LoweringsOfUnits(lowered, *units->unit_names), sink);
   if (sink.HasErrors()) {
     return std::nullopt;
   }
-  units->tops = TopLevelUnits(facts, *units->unit_names);
+  units->tops = TopLevelUnits(facts, *units->unit_names, units->generates);
   return DeclaredDesign(std::move(units));
 }
 
@@ -765,6 +771,7 @@ auto DeclaredDesign::LoweringCount() const -> std::size_t {
 // in advance, and whether a name is on a signature does not depend on who
 // asked.
 auto DeclaredDesign::LowerAt(std::size_t index) -> diag::Result<hir::Lowering> {
+  const base::WorkStage stage("hir");
   const IndexOrder::Turn reading(units_->reading_front_end, index);
   std::unique_ptr<UnitLowerer> lowerer = std::move(units_->lowerers[index]);
   if (lowerer == nullptr) {

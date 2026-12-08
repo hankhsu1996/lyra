@@ -213,16 +213,24 @@ auto ClimbOutOf(
       .carries = ClassScopesAlong(found, written)};
 }
 
+auto CarriedLandingsOf(std::span<const ClimbAnchor> climbs) -> CarriedLandings {
+  CarriedLandings carried;
+  for (const ClimbAnchor& climb : climbs) {
+    for (const slang::ast::Scope* scope : climb.carries) {
+      carried.try_emplace(scope, climb.scope);
+    }
+  }
+  return carried;
+}
+
 auto StartOfReach(
     const slang::ast::Scope& target,
     const slang::ast::InstanceBodySymbol& reader,
-    std::span<const ClimbAnchor> climbs) -> std::optional<ReachStart> {
+    const CarriedLandings& carried) -> std::optional<ReachStart> {
   if (StandsIn(target, reader)) return FromReader{};
   if (StandsIn(reader, target)) return FromScope{.scope = &target};
-  for (const ClimbAnchor& climb : climbs) {
-    if (std::ranges::find(climb.carries, &target) != climb.carries.end()) {
-      return FromScope{.scope = climb.scope};
-    }
+  if (const auto landing = carried.find(&target); landing != carried.end()) {
+    return FromScope{.scope = landing->second};
   }
   const slang::ast::InstanceBodySymbol* holder = InstanceBodyAround(&target);
   if (holder != nullptr && Encloses(*holder, reader)) {

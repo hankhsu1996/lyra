@@ -1159,8 +1159,8 @@ void VerifyClassReadsOfDeclarations(
       return std::format(
           "covergroup '{}'", support::DisplayOf(unit.covergroups.PathOf(id)));
     };
-    if (published.embedding.has_value()) {
-      RequireDeclaration(unit, *published.embedding, by, lines);
+    if (published.factory.has_value()) {
+      RequireDeclaration(unit, published.factory->owner, by, lines);
     }
     for (const PublishedCoverpoint& point : published.coverpoints) {
       RequireDeclaration(unit, point.library_class, by, lines);

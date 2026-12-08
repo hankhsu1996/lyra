@@ -1,10 +1,14 @@
 #pragma once
 
+#include <compare>
+#include <cstdint>
 #include <string>
 #include <variant>
 #include <vector>
 
+#include "lyra/base/indexed_arena.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/base/pool_id.hpp"
 #include "lyra/hir/published_callable.hpp"
 #include "lyra/hir/published_member.hpp"
 #include "lyra/hir/published_target.hpp"
@@ -88,15 +92,45 @@ struct PublishedModportPort {
   auto operator==(const PublishedModportPort&) const -> bool = default;
 };
 
+// Where a port identifier sits among those its modport defined for itself.
+struct PublishedModportPortId {
+  std::uint32_t value = base::kUnassignedId;
+
+  auto operator<=>(const PublishedModportPortId&) const
+      -> std::strong_ordering = default;
+};
+
 // A named view of what an interface publishes (LRM 25.5). It narrows which
 // names a module written against it may use, and it names things of its own, so
 // the view itself is part of the publication rather than something a referrer
-// derives from the members.
+// derives from the members. Each name it defines is found by its spelling.
 struct PublishedModport {
   std::string name;
-  std::vector<PublishedModportPort> ports;
+  base::IndexedArena<
+      PublishedModportPort, PublishedModportPortId, base::ByName<std::string>>
+      ports;
 
   auto operator==(const PublishedModport&) const -> bool = default;
+};
+
+// Where a modport sits among those its interface published.
+struct PublishedModportId {
+  std::uint32_t value = base::kUnassignedId;
+
+  auto operator<=>(const PublishedModportId&) const
+      -> std::strong_ordering = default;
+};
+
+// Where a name a view defines sits among what its scope published: the view,
+// then the name within it. Two views may each define a name of the same
+// spelling and mean different storage (LRM 25.5.4), so a reference names the
+// position and not the spelling.
+struct PublishedViewNameId {
+  PublishedModportId modport;
+  PublishedModportPortId port;
+
+  auto operator<=>(const PublishedViewNameId&) const
+      -> std::strong_ordering = default;
 };
 
 }  // namespace lyra::hir

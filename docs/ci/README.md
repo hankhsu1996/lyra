@@ -166,18 +166,27 @@ under test.
 
 The corpus cannot say what a compile costs: a compiler that writes a file per repetition, or
 declares a loop in the square of its count, passes every case and is fast on each. Nor can one
-compile, at any size. So `growth_tests` compiles each design under `tests/growth/` at one size and
-at twice that, on both backends, each run asked for its statistics, and holds the larger run to the
-smaller: what it left behind grown by what the design says its extra steps add.
+compile, at any size. So `growth_tests` compiles each design under `tests/growth/` at one size N, at
+one and a half times it and at twice it, on both backends, each run asked for its statistics, and
+holds the largest run to the smallest: what it left behind grown by what the design says its extra
+steps add.
 
 **What a compile spent -- a stage's time, its peak memory -- is not held**, though the runs report
 both. A test gives one answer for one tree, and those two are read off the machine running it as
 much as off the tree, so a busy executor moves them from one run of the same tree to the next. A
-stage whose time grows faster than its size is still a defect, and it is found only where the stage
-counts the work it does, which few stages do yet. Where it does, a kind of work a design names
-without a count is held to at most twice the smaller run's. Work that grows with the size does at
-most twice as much at twice the size, since what both runs do alike is never less than nothing,
-while work that grows with the square of the size does more.
+stage whose time grows faster than its size is still a defect, and it is found through the work it
+counts instead: every walk of an arena or a pool of Lyra's own is counted where it steps, and so is
+each read of a scope's members out of the front end, each under the stage doing it, named
+`stage.kind` -- `hir.entries walked`, `mir.entries walked` -- so a square in one stage is not buried
+under the others' linear work. A search through a container of the standard library is counted by
+nothing, so such a scan is found by reading the code, never by this test, and a lowering asks for
+one of many things by its key, through a map or a keyed pool.
+
+A kind of work a design names without a count is held to its later steps doing no more than its
+earlier ones: what each step from 1.5N to 2N added is no more than what each step from N to 1.5N
+added. Work that grows with the size passes this however much work every size shares, where a ratio
+of two runs lets a large shared part hide a square; work that grows with the square of the size
+fails it.
 
 A count the source text writes out -- the members of a structure or a union, the operands of a
 chain, the arguments of a call, the ports of an instance -- is no parameter the language can

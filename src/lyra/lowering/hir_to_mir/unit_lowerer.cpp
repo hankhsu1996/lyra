@@ -1320,6 +1320,7 @@ auto UnitLowerer::RunNamespace() -> diag::Result<mir::CompilationUnit> {
     }
   }
 
+  const SubroutineStatics kept_for_every_call(scope);
   for (const hir::StructuralSubroutineId id :
        scope.structural_subroutines.Ids()) {
     const hir::SubroutineDecl& src = scope.structural_subroutines.Get(id);
@@ -1330,8 +1331,8 @@ auto UnitLowerer::RunNamespace() -> diag::Result<mir::CompilationUnit> {
     // such a call runs, on a variable of its own for each the subroutine keeps
     // for every call -- one of the namespace's, which a reference names as
     // such.
-    const std::vector<SubroutineStatic> made_anew = SubroutineStaticsOf(
-        scope, src, [&](hir::StructuralDataObjectId declared) {
+    const std::vector<SubroutineStatic> made_anew =
+        kept_for_every_call.Of(src, [&](hir::StructuralDataObjectId declared) {
           return SubroutineStaticOrigin{
               .variable = hir::NamespaceValueRef{
                   .owner = defined.entry,

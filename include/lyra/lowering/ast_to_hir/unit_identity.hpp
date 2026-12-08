@@ -13,12 +13,15 @@
 // it must reach the same answer with no shared table.
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <variant>
 #include <vector>
 
+#include "lyra/base/interner.hpp"
+#include "lyra/hir/class_decl.hpp"
 #include "lyra/support/def_path.hpp"
 
 namespace slang {
@@ -43,6 +46,8 @@ class VariableSymbol;
 }  // namespace slang::ast
 
 namespace lyra::lowering::ast_to_hir {
+
+class GenerateConstructs;
 
 // The instantiation a body was elaborated for. A body is what one application
 // of a definition produced and states no bindings apart from that application,
@@ -171,20 +176,28 @@ class InstanceNames {
 // The step `block` is in the scope holding it, by where it stands in its
 // instance: its label, which one it is among the blocks sharing the label (LRM
 // 27.5), and in a loop the value its index stood at (LRM 27.4).
-[[nodiscard]] auto PathStepOf(const slang::ast::GenerateBlockSymbol& block)
-    -> support::GenerateBlockStep;
+[[nodiscard]] auto PathStepOf(
+    const slang::ast::GenerateBlockSymbol& block,
+    const GenerateConstructs& generates) -> support::GenerateBlockStep;
 
 // The naming before any unit is found: an instance by its hierarchical path
 // (LRM 23.6), and a block by `PathStepOf`. Nothing compiled carries a name of
 // this naming; it tells apart what is found before the units are.
 class PathNames final : public InstanceNames {
  public:
+  explicit PathNames(const GenerateConstructs& generates)
+      : generates_(&generates) {
+  }
+
   [[nodiscard]] auto NameOf(const slang::ast::InstanceSymbol& inst) const
       -> std::string override;
   [[nodiscard]] auto InterfaceNameOf(
       const slang::ast::InstanceSymbol& iface) const -> std::string override;
   [[nodiscard]] auto BlockStepOf(const slang::ast::GenerateBlockSymbol& block)
       const -> support::GenerateBlockStep override;
+
+ private:
+  const GenerateConstructs* generates_;
 };
 
 // The key of a SystemVerilog class specialization (LRM 8.25). Two
@@ -351,6 +364,10 @@ auto DeclaringCompilationUnit(const slang::ast::Symbol& decl)
 [[nodiscard]] auto ReplicatingScope(const slang::ast::Symbol& decl)
     -> const slang::ast::Scope&;
 
+using TypeInstances = base::Interner<
+    const slang::ast::Scope*, hir::InstancePosition,
+    std::hash<const slang::ast::Scope*>>;
+
 // The instances `type`, a class or a covergroup, is a type of (LRM 6.22, 8.25),
 // as the scopes they are of: first the one replicating its declaration, where
 // that is an instance's, then those each type argument of a specialization it
@@ -359,8 +376,7 @@ auto DeclaringCompilationUnit(const slang::ast::Symbol& decl)
 // own for each set of parameters (LRM 8.25), so one on types of two instances
 // neither enclosing the other is a type of both. Empty where it is a type of
 // no instance.
-[[nodiscard]] auto InstancesOf(const slang::ast::Symbol& type)
-    -> std::vector<const slang::ast::Scope*>;
+[[nodiscard]] auto InstancesOf(const slang::ast::Symbol& type) -> TypeInstances;
 
 // How the code of `type` reaches each instance it is a type of, in the order
 // `InstancesOf` reaches them, counting each as often as it is reached: where an

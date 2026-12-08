@@ -40,6 +40,7 @@
 
 #include "lyra/hir/unit_signature.hpp"
 #include "lyra/lowering/ast_to_hir/elaborated_instances.hpp"
+#include "lyra/lowering/ast_to_hir/generate_construct.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/support/def_path.hpp"
 
@@ -70,10 +71,12 @@ class UnitNames final : public InstanceNames {
       std::unordered_map<
           const slang::ast::InstanceBodySymbol*,
           const slang::ast::InstanceBodySymbol*>
-          serving_body_of)
+          serving_body_of,
+      const GenerateConstructs& generates)
       : unit_of_(std::move(unit_of)),
         block_class_of_(std::move(block_class_of)),
-        serving_body_of_(std::move(serving_body_of)) {
+        serving_body_of_(std::move(serving_body_of)),
+        generates_(&generates) {
   }
 
   [[nodiscard]] auto NameOf(const slang::ast::InstanceSymbol& inst) const
@@ -104,12 +107,13 @@ class UnitNames final : public InstanceNames {
       const slang::ast::InstanceBodySymbol*,
       const slang::ast::InstanceBodySymbol*>
       serving_body_of_;
+  const GenerateConstructs* generates_;
 };
 
 // The units of the lowerings `lowered` holds -- the instance each is lowered
 // for -- each declared through `declare`.
 [[nodiscard]] auto GroupLowerings(
-    const ElaboratedInstances& instances,
+    const ElaboratedInstances& instances, const GenerateConstructs& generates,
     const std::vector<const slang::ast::InstanceSymbol*>& lowered,
     const DeclareLowering& declare) -> std::unique_ptr<UnitNames>;
 

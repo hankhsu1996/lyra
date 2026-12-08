@@ -1,10 +1,8 @@
 #include "lyra/lowering/ast_to_hir/class_methods.hpp"
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <format>
-#include <iterator>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -16,6 +14,7 @@
 #include <slang/ast/types/AllTypes.h>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
 
 namespace lyra::lowering::ast_to_hir {
@@ -30,69 +29,45 @@ namespace {
           what));
 }
 
-auto At(std::size_t position) -> hir::MethodId {
-  return hir::MethodId{static_cast<std::uint32_t>(position)};
+auto PositionIn(
+    const ClassMethods& methods, const slang::ast::Symbol& member,
+    std::string_view what) -> hir::MethodId {
+  const auto at = methods.positions.find(&member);
+  if (at == methods.positions.end()) NotAMethodOf(what);
+  return at->second;
 }
 
 }  // namespace
 
 auto ClassMethods::PositionOf(const slang::ast::SubroutineSymbol& method) const
     -> hir::MethodId {
-  if (const auto at = std::ranges::find(defined, &method);
-      at != defined.end()) {
-    return At(static_cast<std::size_t>(std::distance(defined.begin(), at)));
-  }
-  const auto pure = std::ranges::find_if(
-      pure_prototypes, [&](const slang::ast::MethodPrototypeSymbol* proto) {
-        return proto->getSubroutine() == &method;
-      });
-  if (pure == pure_prototypes.end()) NotAMethodOf("subroutine");
-  return At(
-      defined.size() +
-      static_cast<std::size_t>(std::distance(pure_prototypes.begin(), pure)));
+  return PositionIn(*this, method, "subroutine");
 }
 
 auto ClassMethods::PositionOf(
     const slang::ast::FormalArgumentSymbol& formal) const -> hir::MethodId {
-  const auto at = std::ranges::find_if(
-      defaulted_formals,
-      [&](const auto& defaulted) { return defaulted.second == &formal; });
-  if (at == defaulted_formals.end()) NotAMethodOf("formal's default");
-  return At(
-      defined.size() + pure_prototypes.size() +
-      static_cast<std::size_t>(std::distance(defaulted_formals.begin(), at)));
+  return PositionIn(*this, formal, "formal's default");
 }
 
 auto ClassMethods::DefaultsOf(const slang::ast::SubroutineSymbol& method) const
     -> std::vector<std::optional<hir::MethodId>> {
   std::vector<std::optional<hir::MethodId>> defaults;
   for (const slang::ast::FormalArgumentSymbol* formal : method.getArguments()) {
-    const bool evaluated = std::ranges::any_of(
-        defaulted_formals,
-        [&](const auto& defaulted) { return defaulted.second == formal; });
+    const auto at = positions.find(formal);
     defaults.push_back(
-        evaluated ? std::optional{PositionOf(*formal)} : std::nullopt);
+        at != positions.end() ? std::optional{at->second} : std::nullopt);
   }
   return defaults;
 }
 
 auto ClassMethods::PositionOf(
     const slang::ast::ConstraintBlockSymbol& block) const -> hir::MethodId {
-  const auto at = std::ranges::find(constraint_blocks, &block);
-  if (at == constraint_blocks.end()) NotAMethodOf("constraint block");
-  return At(
-      defined.size() + pure_prototypes.size() + defaulted_formals.size() +
-      static_cast<std::size_t>(std::distance(constraint_blocks.begin(), at)));
+  return PositionIn(*this, block, "constraint block");
 }
 
 auto ClassMethods::PositionOf(
     const slang::ast::CovergroupType& covergroup) const -> hir::MethodId {
-  const auto at = std::ranges::find(covergroups, &covergroup);
-  if (at == covergroups.end()) NotAMethodOf("covergroup");
-  return At(
-      defined.size() + pure_prototypes.size() + defaulted_formals.size() +
-      constraint_blocks.size() +
-      static_cast<std::size_t>(std::distance(covergroups.begin(), at)));
+  return PositionIn(*this, covergroup, "covergroup");
 }
 
 auto ClassMethodsOf(const slang::ast::ClassType& cls) -> ClassMethods {
@@ -102,7 +77,7 @@ auto ClassMethodsOf(const slang::ast::ClassType& cls) -> ClassMethods {
   // declared `extern`, the class scope holds a prototype and the definition
   // sits outside the class body (LRM 8.24). A pure virtual prototype (LRM
   // 8.21) is the one form with no definition behind it.
-  for (const auto& method : cls.membersOfType<slang::ast::SubroutineSymbol>()) {
+  for (const auto& method : MembersOfType<slang::ast::SubroutineSymbol>(cls)) {
     if (method.getParentScope() != &cls) continue;
     // Every class carries methods the front end supplies itself, for its
     // generator and its constraints (LRM 18.6, 18.8, 18.9, 18.13.3 --
@@ -118,7 +93,7 @@ auto ClassMethodsOf(const slang::ast::ClassType& cls) -> ClassMethods {
     methods.defined.push_back(&method);
   }
   for (const auto& proto :
-       cls.membersOfType<slang::ast::MethodPrototypeSymbol>()) {
+       MembersOfType<slang::ast::MethodPrototypeSymbol>(cls)) {
     if (proto.getParentScope() != &cls) continue;
     const auto* subroutine = proto.getSubroutine();
     if (subroutine == nullptr) {
@@ -161,14 +136,29 @@ auto ClassMethodsOf(const slang::ast::ClassType& cls) -> ClassMethods {
   if (methods.constructor != nullptr) take_defaults(*methods.constructor);
 
   for (const auto& block :
-       cls.membersOfType<slang::ast::ConstraintBlockSymbol>()) {
+       MembersOfType<slang::ast::ConstraintBlockSymbol>(cls)) {
     if (block.getParentScope() != &cls) continue;
     methods.constraint_blocks.push_back(&block);
   }
   for (const auto& covergroup :
-       cls.membersOfType<slang::ast::CovergroupType>()) {
+       MembersOfType<slang::ast::CovergroupType>(cls)) {
     methods.covergroups.push_back(&covergroup);
   }
+
+  const auto place = [&](const slang::ast::Symbol& member) {
+    const hir::MethodId position{
+        static_cast<std::uint32_t>(methods.positions.size())};
+    methods.positions.emplace(&member, position);
+  };
+  for (const auto* method : methods.defined) place(*method);
+  for (const auto* proto : methods.pure_prototypes) {
+    place(*proto->getSubroutine());
+  }
+  for (const auto& defaulted : methods.defaulted_formals) {
+    place(*defaulted.second);
+  }
+  for (const auto* block : methods.constraint_blocks) place(*block);
+  for (const auto* covergroup : methods.covergroups) place(*covergroup);
   return methods;
 }
 

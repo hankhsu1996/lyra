@@ -153,16 +153,17 @@ stage, per unit within each stage, per scope a unit lowers and per function lowe
 LLVM's own spans in the same lanes. `--stats-file <file>` writes what a span cannot: how many units
 ran at once, each stage that runs alone with its peak resident memory, each body with every file it
 left behind and whether this run made it or took it from the store, each body's count of each kind
-of thing in each form it passed through, how many times each kind of work ran over the whole run,
-and each tool the build ran with its wall and processor time. A count of work is taken where the
-work is done, as LLVM's `STATISTIC` is, because a span says how long, which moves with the machine.
-A reading of the two files -- a table, a slowest unit, a comparison of two runs -- is a tool's,
-never the compiler's, as clang's trace is read by Perfetto; the project keeps
-`tools/trace/report.py`, which compares counts exactly, sizes and peaks past a margin, and no time.
-Stages of different units run at once on one heap, so they are measured together and a unit's size
-is what it left behind; a tool the build runs is timed and its peak memory is not recorded, because
-the only figure the system offers starts at the parent's high-water mark; and where the platform
-offers no reading, the number is absent. Nothing is recorded unless asked.
+of thing in each form it passed through, how many times each kind of work ran in each stage, and
+each tool the build ran with its wall and processor time. A count of work is taken where the work is
+done, as LLVM's `STATISTIC` is, because a span says how long, which moves with the machine; a run
+not asked for its statistics pays one check where it would have counted. A reading of the two files
+-- a table, a slowest unit, a comparison of two runs -- is a tool's, never the compiler's, as
+clang's trace is read by Perfetto; the project keeps `tools/trace/report.py`, which compares counts
+exactly, sizes and peaks past a margin, and no time. Stages of different units run at once on one
+heap, so they are measured together and a unit's size is what it left behind; a tool the build runs
+is timed and its peak memory is not recorded, because the only figure the system offers starts at
+the parent's high-water mark; and where the platform offers no reading, the number is absent.
+Nothing is recorded unless asked.
 
 ## Which layer of another compiler each layer corresponds to
 

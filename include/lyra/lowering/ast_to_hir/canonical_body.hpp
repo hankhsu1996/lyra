@@ -15,6 +15,8 @@ class InstanceSymbol;
 
 namespace lyra::lowering::ast_to_hir {
 
+class GenerateConstructs;
+
 // The elaborated body `inst` is read through: its own, or the earlier
 // instance's body the front end found it alike and left it pointing at, or,
 // where `inst` stands below such an instance, the body at the same place under
@@ -48,7 +50,8 @@ namespace lyra::lowering::ast_to_hir {
 // instance its body was elaborated for (LRM 23.6), or, at or inside an
 // instance standing for a virtual interface's type, that type's interface and
 // parameters followed by the path below it.
-[[nodiscard]] auto LoweringNameOf(const slang::ast::InstanceSymbol& inst)
+[[nodiscard]] auto LoweringNameOf(
+    const slang::ast::InstanceSymbol& inst, const GenerateConstructs& generates)
     -> std::string;
 
 }  // namespace lyra::lowering::ast_to_hir

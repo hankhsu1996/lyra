@@ -11,6 +11,7 @@
 #include <string_view>
 #include <type_traits>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -24,6 +25,7 @@
 #include <slang/ast/symbols/VariableSymbols.h>
 #include <slang/ast/types/Type.h>
 
+#include "lyra/base/indexed_arena.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/source_span.hpp"
@@ -36,6 +38,8 @@
 #include "lyra/hir/method_id.hpp"
 #include "lyra/hir/pattern_id.hpp"
 #include "lyra/hir/published_callable.hpp"
+#include "lyra/hir/published_clocking.hpp"
+#include "lyra/hir/published_member.hpp"
 #include "lyra/hir/structural_data_object.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/subroutine_prototype.hpp"
@@ -51,8 +55,10 @@
 #include "lyra/lowering/ast_to_hir/declaration_scopes.hpp"
 #include "lyra/lowering/ast_to_hir/elaborated_instances.hpp"
 #include "lyra/lowering/ast_to_hir/evaluator_answer.hpp"
+#include "lyra/lowering/ast_to_hir/generate_construct.hpp"
 #include "lyra/lowering/ast_to_hir/instance_array_shape.hpp"
 #include "lyra/lowering/ast_to_hir/parameter_value_source.hpp"
+#include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/sensitivity.hpp"
 #include "lyra/lowering/ast_to_hir/std_classes.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
@@ -247,6 +253,14 @@ struct ScopePublicationRecord {
   };
   using Member = std::variant<
       DataObject, CovergroupEvent, Instance, InterfacePort, ClockingVariable>;
+  // Finds a member by the declaration it stands for. What no declaration of
+  // the source is, a clocking block's event or driving variable, is found by
+  // none.
+  struct BySymbol {
+    using Key = const slang::ast::Symbol*;
+    using Hash = std::hash<Key>;
+    auto operator()(const Member& member) const -> Key;
+  };
 
   // A subroutine the source declared on the scope (LRM 13).
   struct Subroutine {
@@ -295,6 +309,15 @@ struct ScopePublicationRecord {
   using Callable = std::variant<
       Subroutine, PortDefault, ViewRead, ArgumentDefault, ClockingExpression,
       ClockingLanding>;
+  // Finds a callable by the declaration holding the expression it evaluates,
+  // or the subroutine it is. A clocking block's evaluators are found through
+  // the block's events, and what lands a clocking output's drives by the name
+  // its block and clockvar give it, so neither is found by a declaration.
+  struct ByHolder {
+    using Key = const slang::ast::Symbol*;
+    using Hash = std::hash<Key>;
+    auto operator()(const Callable& callable) const -> Key;
+  };
 
   // A loop generate, with whatever blocks it counted out (LRM 27.4).
   struct Loop {
@@ -350,28 +373,26 @@ struct ScopePublicationRecord {
     const slang::ast::ClockingBlockSymbol* block = nullptr;
     std::vector<ClockingEntry> events;
   };
+  struct ByBlock {
+    using Key = const slang::ast::ClockingBlockSymbol*;
+    using Hash = std::hash<Key>;
+    auto operator()(const Clocking& clocking) const -> Key {
+      return clocking.block;
+    }
+  };
 
   // Which class of the unit an object of the scope is: each generate block
   // down to this scope as the application of its definition it is, and no step
   // for the unit's own scope.
   support::DefPath class_path;
-  std::vector<Member> members;
-  std::vector<Callable> callables;
+  base::IndexedArena<Member, hir::PublishedMemberId, BySymbol> members;
+  base::IndexedArena<Callable, hir::PublishedCallableId, ByHolder> callables;
   std::vector<Construct> generates;
   std::vector<DisableTarget> disable_targets;
   std::vector<Extern> externs;
   std::vector<View> views;
-  std::vector<Clocking> clockings;
-
-  // Where the member standing for `declared` sits among the members, or
-  // nothing where the scope publishes no member for it.
-  [[nodiscard]] auto MemberOf(const slang::ast::Symbol& declared) const
-      -> std::optional<hir::PublishedMemberId>;
-
-  // Where the callable evaluating the expression `holder` holds sits among
-  // the callables, or nothing where the scope publishes none for it.
-  [[nodiscard]] auto CallableOf(const slang::ast::Symbol& holder) const
-      -> std::optional<hir::PublishedCallableId>;
+  base::IndexedArena<Clocking, hir::PublishedClockingBlockId, ByBlock>
+      clockings;
 };
 
 // Adjacent positions kept out of one dimension, counted the way that
@@ -645,12 +666,13 @@ class LoweringFacts {
   LoweringFacts(
       SensitivityAnalyzer& sensitivity_analyzer, support::LoweringPolicy policy,
       const InstanceNames& names, const ElaboratedInstances& instances,
-      const StdDefinitions& std_classes,
+      const GenerateConstructs& generates, const StdDefinitions& std_classes,
       const std::optional<CoverageLibrary>& coverage)
       : sensitivity_analyzer_(&sensitivity_analyzer),
         policy_(std::move(policy)),
         names_(&names),
         instances_(&instances),
+        generates_(&generates),
         std_classes_(&std_classes),
         coverage_(&coverage) {
   }
@@ -696,11 +718,17 @@ class LoweringFacts {
     return *instances_;
   }
 
+  // What every scope's generate constructs are, kept once for the design.
+  [[nodiscard]] auto Generates() const -> const GenerateConstructs& {
+    return *generates_;
+  }
+
  private:
   SensitivityAnalyzer* sensitivity_analyzer_;
   support::LoweringPolicy policy_;
   const InstanceNames* names_;
   const ElaboratedInstances* instances_;
+  const GenerateConstructs* generates_;
   const StdDefinitions* std_classes_;
   const std::optional<CoverageLibrary>* coverage_;
 };
@@ -805,18 +833,15 @@ class UnitLowerer {
   // -- so every walk of one asks it.
   [[nodiscard]] auto Owns(const slang::ast::Symbol& decl) const -> bool;
 
-  // The members of `scope` this unit holds, each member looked at counted as
-  // read. A unit whose home is not its root scope holds none of that scope's
-  // own members, so it looks at none of them, or each specialization would
-  // cost what that whole scope declares.
+  // The members of `scope` this unit holds. A unit whose home is not its root
+  // scope holds none of that scope's own members, so it reads none of them, or
+  // each specialization would cost what that whole scope declares.
   [[nodiscard]] auto OwnMembersOf(const slang::ast::Scope& scope) const {
-    auto members = scope.members();
-    if (&scope == scope_ && home_ != scope_) {
-      members = {members.end(), members.end()};
-    }
-    return members |
+    const bool holds_any = &scope != scope_ || home_ == scope_;
+    return MembersOf(scope) |
+           std::views::take_while(
+               [holds_any](const slang::ast::Symbol&) { return holds_any; }) |
            std::views::filter([this](const slang::ast::Symbol& member) {
-             CountMemberRead();
              return Owns(member);
            });
   }
@@ -1075,6 +1100,12 @@ class UnitLowerer {
       const slang::ast::CovergroupType& covergroup, diag::SourceSpan span)
       -> diag::Result<hir::DeclaredMethod>;
 
+  // The method of the class embedding `covergroup` that makes it (LRM 19.4.1),
+  // none where no class embeds `covergroup`.
+  auto FactoryTargetOf(
+      const slang::ast::CovergroupType& covergroup, diag::SourceSpan span)
+      -> diag::Result<std::optional<hir::ClassMethodTarget>>;
+
   // Records what each other unit published about every covergroup of its that
   // this unit names, once the bodies have lowered, and names the coverage
   // library those covergroups are written over.
@@ -1089,7 +1120,7 @@ class UnitLowerer {
   // is lowered, so its expressions reach what a body of the scope reaches, and
   // hands the scope each with its code.
   auto PopulateCovergroupsReplicatedBy(const slang::ast::Scope& scope)
-      -> diag::Result<std::vector<hir::ReplicatedCovergroup>>;
+      -> diag::Result<hir::ReplicatedCovergroups>;
 
   // The classes of the coverage library this unit names, recorded once
   // anything of this unit is a covergroup or reads one's coverage (LRM 19).
@@ -1272,6 +1303,12 @@ class UnitLowerer {
   // procedure's, a subroutine's or a class method's, of any unit.
   [[nodiscard]] auto InBlockLeftOut(const slang::ast::Symbol& symbol) const
       -> bool;
+  // The procedure among `holder`'s members that lists `block` as one of its
+  // outermost blocks, or null where none does.
+  [[nodiscard]] auto ProcedureListing(
+      const slang::ast::Scope& holder,
+      const slang::ast::StatementBlockSymbol& block) const
+      -> const slang::ast::ProceduralBlockSymbol*;
   // The statics of a class's or a namespace's subroutine that the design
   // holds: every one but those a statement the build leaves out declares.
   [[nodiscard]] auto StaticsInTheDesign(
@@ -1301,6 +1338,10 @@ class UnitLowerer {
 
   [[nodiscard]] auto Instances() const -> const ElaboratedInstances& {
     return facts_.Instances();
+  }
+
+  [[nodiscard]] auto Generates() const -> const GenerateConstructs& {
+    return facts_.Generates();
   }
 
   // Where the value of a parameter this unit's scopes declare comes from, for
@@ -1630,7 +1671,7 @@ class UnitLowerer {
   // class with its code. Called while that scope is lowered, so a class body
   // has the reach a process of the scope has.
   auto PopulateClassBodiesReplicatedBy(const slang::ast::Scope& scope)
-      -> diag::Result<std::vector<hir::ReplicatedClass>>;
+      -> diag::Result<hir::ReplicatedClasses>;
   auto PopulateClassBody(PendingClassBody& pending)
       -> diag::Result<hir::ClassDecl>;
 
@@ -2251,6 +2292,7 @@ class UnitLowerer {
   bool names_coverage_library_ = false;
   std::vector<std::pair<const slang::ast::ClassType*, hir::ClassId>>
       coverpoint_classes_;
+  std::unordered_set<const slang::ast::ClassType*> coverpoint_classes_named_;
   // The identity of every class this unit's lowering has resolved, so the walk
   // up slang's parent chain finding the unit declaring a class runs once per
   // class.
@@ -2299,8 +2341,16 @@ class UnitLowerer {
   // statement: the answer a body always has, kept once it is first asked.
   mutable std::unordered_map<
       const slang::ast::Statement*,
-      std::vector<const slang::ast::StatementBlockSymbol*>>
+      std::unordered_set<const slang::ast::StatementBlockSymbol*>>
       blocks_left_out_;
+  // The procedure listing each outermost block of each scope asked about, by
+  // the block: read off the scope's members once, the first time a block of
+  // it is asked about.
+  mutable std::unordered_map<
+      const slang::ast::Scope*, std::unordered_map<
+                                    const slang::ast::StatementBlockSymbol*,
+                                    const slang::ast::ProceduralBlockSymbol*>>
+      procedures_listing_;
   std::unordered_map<const slang::ast::Scope*, ScopeDeclarations>
       scope_declarations_;
   std::unordered_map<const slang::ast::PatternVarSymbol*, hir::PatternId>

@@ -1659,7 +1659,8 @@ class HirDumper {
                       },
                       [](PublishedViewNameId id) {
                         return std::format(
-                            "view[{}].name[{}]", id.modport, id.port);
+                            "view[{}].name[{}]", id.modport.value,
+                            id.port.value);
                       }},
                   sel.component);
               return std::format(
@@ -2630,17 +2631,19 @@ class HirDumper {
     }
     return std::format(
         "ScopeClass[{}].view[{}].name[{}]{}", r.scope_class.value,
-        r.name.modport, r.name.port, routes);
+        r.name.modport.value, r.name.port.value, routes);
   }
 
   static auto FormatRoute(const ViewValueRoute& r) -> std::string {
     return std::format(
         "ScopeClass[{}].view[{}].name[{}] RoutedObjectRef[{}]",
-        r.scope_class.value, r.name.modport, r.name.port, r.object.id.value);
+        r.scope_class.value, r.name.modport.value, r.name.port.value,
+        r.object.id.value);
   }
 
-  template <typename Walk, typename Id>
-  void DumpTable(std::string_view label, const base::Arena<Walk, Id>& table) {
+  template <typename Walk, typename Id, typename Hash>
+  void DumpTable(
+      std::string_view label, const base::Interner<Walk, Id, Hash>& table) {
     for (const Id id : table.Ids()) {
       Line(
           std::format(

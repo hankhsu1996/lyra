@@ -19,6 +19,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/frontend/library_texts.hpp"
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
+#include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/imported_library_class.hpp"
@@ -133,7 +134,7 @@ auto DefineStdClasses(slang::ast::Compilation& compilation) -> StdDefinitions {
       &DefinitionsUnit(compilation);
   StdDefinitions defined;
   for (const slang::ast::Symbol& member :
-       compilation.getStdPackage().members()) {
+       MembersOf(compilation.getStdPackage())) {
     const slang::ast::Symbol* definition = definitions->find(member.name);
     if (definition == nullptr) continue;
     if (const auto* cls = member.as_if<slang::ast::ClassType>()) {

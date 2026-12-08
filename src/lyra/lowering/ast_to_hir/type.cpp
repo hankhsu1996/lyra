@@ -51,6 +51,7 @@
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/random_qualifier.hpp"
 #include "lyra/lowering/ast_to_hir/reads.hpp"
+#include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/std_classes.hpp"
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
@@ -154,7 +155,7 @@ auto LowerPackedStruct(
     UnitLowerer& unit_lowerer) -> diag::Result<hir::PackedStructType> {
   std::vector<hir::PackedAggregateField> fields;
   for (const auto& field :
-       struct_type.membersOfType<slang::ast::FieldSymbol>()) {
+       MembersOfType<slang::ast::FieldSymbol>(struct_type)) {
     auto field_type_or = unit_lowerer.InternType(field.getType(), decl_span);
     if (!field_type_or) {
       return std::unexpected(std::move(field_type_or.error()));
@@ -176,8 +177,7 @@ auto LowerPackedUnion(
     const slang::ast::PackedUnionType& union_type, diag::SourceSpan decl_span,
     UnitLowerer& unit_lowerer) -> diag::Result<hir::PackedUnionType> {
   std::vector<hir::PackedAggregateField> fields;
-  for (const auto& field :
-       union_type.membersOfType<slang::ast::FieldSymbol>()) {
+  for (const auto& field : MembersOfType<slang::ast::FieldSymbol>(union_type)) {
     auto field_type_or = unit_lowerer.InternType(field.getType(), decl_span);
     if (!field_type_or) {
       return std::unexpected(std::move(field_type_or.error()));
@@ -992,7 +992,7 @@ auto UnitLowerer::ConstructorDefaultsOf(
 auto UnitLowerer::PropertyPositionOf(hir::ClassId cls, std::string_view name)
     -> hir::FieldId {
   return Positioned(
-      cls, name, hir::FindProperty(DeclarationOf(cls).properties, name));
+      cls, name, DeclarationOf(cls).properties.IdOf(std::string{name}));
 }
 
 auto UnitLowerer::StaticPropertyPositionOf(
@@ -1000,7 +1000,7 @@ auto UnitLowerer::StaticPropertyPositionOf(
     -> hir::StaticPropertyId {
   return Positioned(
       cls, support::DisplayOf(name),
-      hir::FindStatic(DeclarationOf(cls).static_properties, name));
+      DeclarationOf(cls).static_properties.IdOf(name));
 }
 
 auto UnitLowerer::MakeClassMethodTarget(
@@ -1020,7 +1020,7 @@ auto UnitLowerer::DeclaredMethodOf(
   if (!declaring) return std::unexpected(std::move(declaring.error()));
   const hir::DeclaredMethods& methods = DeclarationOf(*declaring).methods;
   if (const std::optional<hir::MethodId> declared =
-          hir::FindMethod(methods, method.name)) {
+          methods.IdOf(std::string{method.name})) {
     return std::optional{methods.Get(*declared)};
   }
   return std::nullopt;
@@ -1232,7 +1232,7 @@ auto UnitLowerer::InternOwnClass(
   std::vector<const slang::ast::ClassPropertySymbol*> properties;
   for (const bool published : {true, false}) {
     for (const auto& prop :
-         cls.membersOfType<slang::ast::ClassPropertySymbol>()) {
+         MembersOfType<slang::ast::ClassPropertySymbol>(cls)) {
       if (prop.getParentScope() == &cls &&
           (prop.visibility != slang::ast::Visibility::Local) == published) {
         properties.push_back(&prop);
@@ -1402,7 +1402,7 @@ auto UnitLowerer::InternOwnClass(
   }
   for (const slang::ast::ClassType* iface : interfaces) {
     for (const auto& proto :
-         iface->membersOfType<slang::ast::MethodPrototypeSymbol>()) {
+         MembersOfType<slang::ast::MethodPrototypeSymbol>(*iface)) {
       const slang::ast::SubroutineSymbol* behavior = proto.getSubroutine();
       if (behavior == nullptr ||
           IntroducingMethod(*iface, *behavior) != nullptr) {
@@ -1608,8 +1608,7 @@ auto UnitLowerer::InternOwnClass(
 }
 
 auto UnitLowerer::PopulateClassBodiesReplicatedBy(
-    const slang::ast::Scope& scope)
-    -> diag::Result<std::vector<hir::ReplicatedClass>> {
+    const slang::ast::Scope& scope) -> diag::Result<hir::ReplicatedClasses> {
   // A class body reaches the declarations of the scope that replicates it and
   // records its routes against that scope's frame, so it lowers while that
   // scope is being lowered -- with the same reach a process of the scope has,
@@ -1618,13 +1617,12 @@ auto UnitLowerer::PopulateClassBodiesReplicatedBy(
   if (pending == pending_class_bodies_.end()) return {};
   std::vector<PendingClassBody> batch = std::move(pending->second);
   pending_class_bodies_.erase(pending);
-  std::vector<hir::ReplicatedClass> replicated;
-  replicated.reserve(batch.size());
+  hir::ReplicatedClasses replicated;
   for (PendingClassBody& body : batch) {
     auto code = PopulateClassBody(body);
     if (!code) return std::unexpected(std::move(code.error()));
     classes_with_code_.insert(body.id);
-    replicated.push_back(
+    replicated.Add(
         hir::ReplicatedClass{.id = body.id, .code = *std::move(code)});
   }
   return replicated;
@@ -1838,8 +1836,7 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
   // `StaticPropertyRef`), never through the constructor's receiver.
   const WalkFrame static_init_frame =
       class_frame.WithProceduralBody(&decl.static_init);
-  for (const auto& prop :
-       cls.membersOfType<slang::ast::ClassPropertySymbol>()) {
+  for (const auto& prop : MembersOfType<slang::ast::ClassPropertySymbol>(cls)) {
     if (prop.getParentScope() != &cls) continue;
     const auto* init = prop.getInitializer();
     if (init == nullptr) continue;

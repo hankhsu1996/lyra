@@ -2,13 +2,14 @@
 
 #include <compare>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <vector>
 
-#include "lyra/base/arena.hpp"
+#include "lyra/base/indexed_arena.hpp"
 #include "lyra/base/pool_id.hpp"
+#include "lyra/hir/by_declaration.hpp"
 #include "lyra/hir/published_callable.hpp"
 #include "lyra/hir/published_clocking.hpp"
 #include "lyra/hir/published_member.hpp"
@@ -49,6 +50,16 @@ struct PublishedChoice {
   auto operator==(const PublishedChoice&) const -> bool = default;
 };
 
+// Finds a published choice by where the source wrote its construct.
+struct ByConstruct {
+  using Key = std::uint32_t;
+  using Hash = std::hash<std::uint32_t>;
+
+  auto operator()(const PublishedChoice& choice) const -> std::uint32_t {
+    return choice.construct;
+  }
+};
+
 // Which of the loops a scope published, by its position among them.
 struct PublishedLoopId {
   std::uint32_t value = base::kUnassignedId;
@@ -72,6 +83,30 @@ struct PublishedDisableTarget {
   support::DefPath path;
 
   auto operator==(const PublishedDisableTarget&) const -> bool = default;
+};
+
+// Finds a declaration by its `path` within the unit: a disable target by which
+// block or task it is, a covergroup by where it is declared.
+struct ByPath {
+  using Key = support::DefPath;
+  using Hash = std::hash<support::DefPath>;
+
+  template <typename T>
+  auto operator()(const T& declared) const -> const support::DefPath& {
+    return declared.path;
+  }
+};
+
+// Finds a class -- of the source language, or of a scope -- by the path it is
+// published under.
+struct ByClassPath {
+  using Key = support::DefPath;
+  using Hash = std::hash<support::DefPath>;
+
+  template <typename T>
+  auto operator()(const T& declared) const -> const support::DefPath& {
+    return declared.class_path;
+  }
 };
 
 // Which of the disable targets a scope published, by its position among them.
@@ -101,6 +136,18 @@ struct PublishedExtern {
   ExternForm form = ExternForm::kExtern;
 
   auto operator==(const PublishedExtern&) const -> bool = default;
+};
+
+// Finds a subroutine the scope leaves to a connected module by which of the
+// scope's published subroutines it is.
+struct ByDefinedCallable {
+  using Key = PublishedCallableId;
+  using Hash = std::hash<PublishedCallableId>;
+
+  auto operator()(const PublishedExtern& published) const
+      -> const PublishedCallableId& {
+    return published.callable;
+  }
 };
 
 // Which of the subroutines a scope leaves to a connected module, by its
@@ -144,25 +191,31 @@ using ScopeCallable = DeclaredSubroutine<PublishedCallableId>;
 // is the path of no steps.
 struct ScopeClassSignature {
   support::DefPath class_path;
-  base::Arena<PublishedMember, PublishedMemberId> members;
-  base::Arena<ScopeCallable, PublishedCallableId> callables;
-  base::Arena<PublishedLoop, PublishedLoopId> loops;
-  base::Arena<PublishedChoice, PublishedChoiceId> choices;
-  base::Arena<PublishedDisableTarget, PublishedDisableTargetId> disable_targets;
-  base::Arena<PublishedExtern, PublishedExternId> externs;
-  std::vector<PublishedModport> modports;
-  std::vector<PublishedClockingBlock> clocking_blocks;
+  base::IndexedArena<PublishedMember, PublishedMemberId, ByDeclaration> members;
+  base::IndexedArena<ScopeCallable, PublishedCallableId, ByPrototypeName>
+      callables;
+  base::IndexedArena<PublishedLoop, PublishedLoopId, base::ByName<std::string>>
+      loops;
+  base::IndexedArena<PublishedChoice, PublishedChoiceId, ByConstruct> choices;
+  base::IndexedArena<PublishedDisableTarget, PublishedDisableTargetId, ByPath>
+      disable_targets;
+  base::IndexedArena<PublishedExtern, PublishedExternId, ByDefinedCallable>
+      externs;
+  base::IndexedArena<
+      PublishedModport, PublishedModportId, base::ByName<std::string>>
+      modports;
+  base::IndexedArena<
+      PublishedClockingBlock, PublishedClockingBlockId,
+      base::ByName<std::string>>
+      clocking_blocks;
 
   // The member the scope published for the declaration `name` of the scope
   // `holder` of the unit, or nothing when it published none.
   [[nodiscard]] auto FindMember(
       std::string_view name, const support::DefPath& holder) const
       -> std::optional<PublishedMemberId> {
-    for (const PublishedMemberId id : members.Ids()) {
-      const PublishedMember& member = members.Get(id);
-      if (member.name == name && member.holder == holder) return id;
-    }
-    return std::nullopt;
+    return members.IdOf(
+        support::QualifiedName{.within = holder, .name = std::string{name}});
   }
 
   // Where the view `modport` published the name `name`, or nothing when it
@@ -171,21 +224,18 @@ struct ScopeClassSignature {
   [[nodiscard]] auto FindViewName(
       std::string_view modport, std::string_view name) const
       -> std::optional<PublishedViewNameId> {
-    for (std::uint32_t view = 0; view < modports.size(); ++view) {
-      if (modports[view].name != modport) continue;
-      const std::vector<PublishedModportPort>& ports = modports[view].ports;
-      for (std::uint32_t port = 0; port < ports.size(); ++port) {
-        if (ports[port].name == name) {
-          return PublishedViewNameId{.modport = view, .port = port};
-        }
-      }
-    }
-    return std::nullopt;
+    const std::optional<PublishedModportId> view =
+        modports.IdOf(std::string{modport});
+    if (!view.has_value()) return std::nullopt;
+    const std::optional<PublishedModportPortId> port =
+        modports.Get(*view).ports.IdOf(std::string{name});
+    if (!port.has_value()) return std::nullopt;
+    return PublishedViewNameId{.modport = *view, .port = *port};
   }
 
   [[nodiscard]] auto ViewName(PublishedViewNameId id) const
       -> const ViewDefinedName& {
-    return modports[id.modport].ports[id.port].meaning;
+    return modports.Get(id.modport).ports.Get(id.port).meaning;
   }
 
   // Whether `place` is one place rather than a join. Joining is what gives a
@@ -195,37 +245,6 @@ struct ScopeClassSignature {
     if (place.parts.size() != 1) return false;
     const MemberProjection& part = place.parts.front();
     return part.TypeWithin(members.Get(part.member).type) == place.type;
-  }
-
-  // Which of the scope's disable targets the block or task `path` of the unit
-  // is, or nothing where the scope published none for it.
-  [[nodiscard]] auto FindDisableTarget(const support::DefPath& path) const
-      -> std::optional<PublishedDisableTargetId> {
-    for (const PublishedDisableTargetId id : disable_targets.Ids()) {
-      if (disable_targets.Get(id).path == path) return id;
-    }
-    return std::nullopt;
-  }
-
-  // The callable published under `name`, or nothing when the scope published no
-  // such name, which leaves a call on it nothing to compile against.
-  [[nodiscard]] auto FindCallable(std::string_view name) const
-      -> std::optional<PublishedCallableId> {
-    for (const PublishedCallableId id : callables.Ids()) {
-      if (callables.Get(id).prototype.name == name) return id;
-    }
-    return std::nullopt;
-  }
-
-  // Which of the subroutines the scope leaves to a connected module the
-  // published subroutine `callable` is, or nothing where the scope defines it
-  // itself.
-  [[nodiscard]] auto FindExtern(PublishedCallableId callable) const
-      -> std::optional<PublishedExternId> {
-    for (const PublishedExternId id : externs.Ids()) {
-      if (externs.Get(id).callable == callable) return id;
-    }
-    return std::nullopt;
   }
 
   auto operator==(const ScopeClassSignature&) const -> bool = default;

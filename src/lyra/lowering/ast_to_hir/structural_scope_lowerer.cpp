@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <iterator>
@@ -9,6 +10,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -35,6 +37,7 @@
 #include <slang/numeric/Time.h>
 #include <slang/syntax/AllSyntax.h>
 
+#include "lyra/base/hash.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
@@ -64,6 +67,7 @@
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/reads.hpp"
 #include "lyra/lowering/ast_to_hir/sampled_reads.hpp"
+#include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/statement/assertions.hpp"
 #include "lyra/lowering/ast_to_hir/statement/timing.hpp"
 #include "lyra/lowering/ast_to_hir/strength.hpp"
@@ -225,9 +229,11 @@ struct GivenElsewhere {
 struct LeftToDefault {
   auto operator==(const LeftToDefault&) const -> bool = default;
 };
+using ArgumentFrom =
+    std::variant<WrittenAtInstantiation, GivenElsewhere, LeftToDefault>;
 struct ArgumentSource {
   const slang::ast::ParameterSymbol* parameter;
-  std::variant<WrittenAtInstantiation, GivenElsewhere, LeftToDefault> from;
+  ArgumentFrom from;
 };
 
 // How one instance is built: the unit and the lowering it is made as, and
@@ -240,12 +246,13 @@ struct InstanceConstruction {
 
 auto ConstructionOf(
     const slang::ast::InstanceSymbol& instance, const InstanceNames& names,
-    const ElaboratedInstances& instances) -> InstanceConstruction {
+    const ElaboratedInstances& instances, const GenerateConstructs& generates)
+    -> InstanceConstruction {
   InstanceConstruction built{
       .made =
           hir::LoweringRef{
               .unit = names.NameOf(instance),
-              .lowering = LoweringNameOf(instance)},
+              .lowering = LoweringNameOf(instance, generates)},
       .arguments = {}};
   for (const slang::ast::ParameterSymbol* param :
        instances.SuppliedParametersOf(instance)) {
@@ -260,17 +267,39 @@ auto ConstructionOf(
   return built;
 }
 
-// Whether the code building two elements of one instantiation is the same: an
-// object of one unit, handed its values from the same places. Which
-// specialization each makes is the object's construction and no part of that
-// code. Each element has parameters of its own, so the arguments are compared
-// by where each gets its value.
-auto BuiltAlike(const InstanceConstruction& a, const InstanceConstruction& b)
-    -> bool {
-  return a.made.unit == b.made.unit &&
-         std::ranges::equal(
-             a.arguments, b.arguments, {}, &ArgumentSource::from,
-             &ArgumentSource::from);
+// What the code building an element of one instantiation is: an object of one
+// unit, handed its values from these places. Which specialization an element
+// makes is the object's construction and no part of that code. Each element
+// has parameters of its own, so its arguments are told by where each gets its
+// value, and two elements with equal code are built by one alternative.
+struct AlternativeKey {
+  std::string unit;
+  std::vector<ArgumentFrom> sources;
+
+  auto operator==(const AlternativeKey&) const -> bool = default;
+
+  struct Hash {
+    auto operator()(const AlternativeKey& code) const -> std::size_t {
+      std::size_t seed = 0;
+      base::HashField(seed, code.unit);
+      for (const ArgumentFrom& from : code.sources) {
+        base::HashField(seed, from.index());
+        if (const auto* given = std::get_if<GivenElsewhere>(&from)) {
+          base::HashField(seed, given->settled);
+        }
+      }
+      return seed;
+    }
+  };
+};
+
+auto AlternativeKeyOf(const InstanceConstruction& built) -> AlternativeKey {
+  AlternativeKey code{.unit = built.made.unit, .sources = {}};
+  code.sources.reserve(built.arguments.size());
+  for (const ArgumentSource& argument : built.arguments) {
+    code.sources.push_back(argument.from);
+  }
+  return code;
 }
 
 // What `child`'s instantiation says of each parameter it takes at
@@ -365,29 +394,23 @@ auto StructuralScopeLowerer::BuildInstanceMember(
       .made = {}};
   hir::InstanceMemberDecl& member = built_member.member;
   member.taken.reserve(elements.size());
-  std::vector<InstanceConstruction> distinct;
+  std::unordered_map<AlternativeKey, std::uint32_t, AlternativeKey::Hash>
+      alternative_of;
   for (const slang::ast::InstanceSymbol* element : elements) {
-    InstanceConstruction built =
-        ConstructionOf(*element, owner_->Names(), owner_->Instances());
+    InstanceConstruction built = ConstructionOf(
+        *element, owner_->Names(), owner_->Instances(), owner_->Generates());
     built_member.made.push_back(built.made);
-    const auto known =
-        std::ranges::find_if(distinct, [&](const InstanceConstruction& other) {
-          return BuiltAlike(other, built);
-        });
-    if (known != distinct.end()) {
-      member.taken.push_back(
-          static_cast<std::uint32_t>(known - distinct.begin()));
-      continue;
-    }
+    const auto [known, first] = alternative_of.try_emplace(
+        AlternativeKeyOf(built),
+        static_cast<std::uint32_t>(member.alternatives.size()));
+    member.taken.push_back(known->second);
+    if (!first) continue;
     auto assignments = LowerParameterAssignments(*this, built, *element, frame);
     if (!assignments) return std::unexpected(std::move(assignments.error()));
-    member.taken.push_back(
-        static_cast<std::uint32_t>(member.alternatives.size()));
     member.alternatives.push_back(
         hir::InstanceAlternative{
             .scope_class = owner_->ScopeClassOf(built.made.unit),
             .assignments = *std::move(assignments)});
-    distinct.push_back(std::move(built));
   }
   return built_member;
 }
@@ -1036,7 +1059,7 @@ auto StructuralScopeLowerer::DefineEvaluator(
 auto StructuralScopeLowerer::PopulateModportMember(
     const slang::ast::ModportSymbol& modport, WalkFrame frame)
     -> diag::Result<void> {
-  for (const auto& item : modport.members()) {
+  for (const auto& item : MembersOf(modport)) {
     const auto* port = item.as_if<slang::ast::ModportPortSymbol>();
     if (port == nullptr || !ViewDefinesTheName(*port)) continue;
     if (ViewNameDesignatesStorage(*port)) continue;
@@ -1269,7 +1292,7 @@ auto StructuralScopeLowerer::PopulateClockingMember(
   std::vector<hir::Clockvar> clockvars;
   clockvars.reserve(declared.clockvars.size());
   for (const auto& clockvar :
-       block.membersOfType<slang::ast::ClockVarSymbol>()) {
+       MembersOfType<slang::ast::ClockVarSymbol>(block)) {
     const auto at = frontend::PointSpanOf(clockvar.location);
     const DeclaredClockvar& parts = declared.clockvars.at(&clockvar);
     auto type = owner_->InternType(clockvar.getType(), at);
@@ -1370,9 +1393,9 @@ auto StructuralScopeLowerer::RecordExternDefinition(
   const hir::ScopeClassSignature& published =
       owner_->Unit().scope_classes.Get(scope_class);
   const std::optional<hir::PublishedCallableId> callable =
-      published.FindCallable(defined.name);
+      published.callables.IdOf(std::string{defined.name});
   const std::optional<hir::PublishedExternId> extern_id =
-      callable.has_value() ? published.FindExtern(*callable) : std::nullopt;
+      callable.has_value() ? published.externs.IdOf(*callable) : std::nullopt;
   if (!extern_id.has_value()) {
     throw InternalError(
         "RecordExternDefinition: the interface publishes no subroutine it "
@@ -1657,7 +1680,7 @@ auto StructuralScopeLowerer::PopulateGenerateBlockMember(
   // A conditional generate is one construct however many alternatives it holds
   // (LRM 27.5), so it is built once, where the first of them stands; a block
   // no conditional produced is its own construct and the same rule reaches it.
-  if (!OpensItsConstruct(block)) return {};
+  if (!owner_->Generates().OpensItsConstruct(block)) return {};
   auto g = BuildGenerateFromBlock(block, frame);
   if (!g) return std::unexpected(std::move(g.error()));
   const hir::GenerateId id = owner_->GenerateIdOf(block);

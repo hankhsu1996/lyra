@@ -1,10 +1,12 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <vector>
 
-#include "lyra/base/arena.hpp"
+#include "lyra/base/hash.hpp"
+#include "lyra/base/interner.hpp"
 #include "lyra/base/registry.hpp"
 #include "lyra/diag/source_span.hpp"
 #include "lyra/hir/class_id.hpp"
@@ -90,7 +92,24 @@ struct RunTimeClassReference {
   std::vector<InstancePosition> positions;
 
   auto operator==(const RunTimeClassReference&) const -> bool = default;
+
+  struct Hash {
+    auto operator()(const RunTimeClassReference& reference) const
+        -> std::size_t {
+      std::size_t seed = reference.cls.value;
+      for (const InstancePosition position : reference.positions) {
+        base::HashCombine(seed, position.value);
+      }
+      return seed;
+    }
+  };
 };
+
+// The run-time classes a class of instances a namespace holds references, each
+// kept once however many of its bodies name it.
+using RunTimeClassReferences = base::Interner<
+    RunTimeClassReference, RunTimeClassReferenceId,
+    RunTimeClassReference::Hash>;
 
 // What linking each run-time class of a class that is a type of instances
 // (LRM 6.22, 8.25) fills in from other run-time classes: what the class
@@ -104,7 +123,7 @@ struct RunTimeClassReference {
 struct RunTimeClassLinkage {
   std::optional<RunTimeClassReach> base;
   std::vector<RunTimeClassReach> local_interfaces;
-  base::Arena<RunTimeClassReference, RunTimeClassReferenceId> references;
+  RunTimeClassReferences references;
 
   auto operator==(const RunTimeClassLinkage&) const -> bool = default;
 };

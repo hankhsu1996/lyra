@@ -446,7 +446,7 @@ TEST(HirVerifyTest, AConstructionBuildsWhatEachGenerateCountsOut) {
 TEST(HirVerifyTest, ARouteNamesAnotherScopesDeclarationByItsPublication) {
   const auto with_route = [](std::uint32_t hops) {
     CompilationUnit unit("U", "U");
-    unit.root_scope.routes.values.Add(
+    unit.root_scope.routes.values.Intern(
         ValueRoute{
             .base = InUnitBase{.hops = StructuralHops{hops}},
             .steps = {},
@@ -499,7 +499,9 @@ auto CovergroupReading(
       .path = ClassPath("G"),
       .formals = {},
       .sample_formals = {},
-      .embedding = embedding,
+      .factory = embedding.transform([](ClassId cls) {
+        return ClassMethodTarget{.owner = cls, .method = MethodId{0}};
+      }),
       .coverpoints = {},
       .cross_count = 0,
       .base = std::nullopt,
@@ -866,7 +868,7 @@ TEST(HirVerifyTest, ACoverageItemIsNamedThroughACovergroupTheUnitHolds) {
                       .path = {},
                       .formals = {},
                       .sample_formals = {},
-                      .embedding = std::nullopt,
+                      .factory = std::nullopt,
                       .coverpoints = {PublishedCoverpoint{
                           .value_type = u.builtins.int_type,
                           .library_class = counting}},
@@ -937,7 +939,7 @@ TEST(HirVerifyTest, AnItemReplacesOneOfACovergroupItExtends) {
           .path = {},
           .formals = {},
           .sample_formals = {},
-          .embedding = std::nullopt,
+          .factory = std::nullopt,
           .coverpoints = {PublishedCoverpoint{
               .value_type = u.builtins.int_type, .library_class = counting}},
           .cross_count = 0,
@@ -966,7 +968,7 @@ TEST(HirVerifyTest, AnItemReplacesOneOfACovergroupItExtends) {
             .replaces = CoverpointRef{
                 .covergroup = own ? g : h, .coverpoint = CoverpointId{0}}});
     if (extends) decl.base = h;
-    u.root_scope.replicated_covergroups.push_back(
+    u.root_scope.replicated_covergroups.Add(
         ReplicatedCovergroup{.id = g, .code = std::move(decl)});
     return u;
   };

@@ -1,9 +1,11 @@
 #include "lyra/lowering/ast_to_hir/sensitivity.hpp"
 
-#include <algorithm>
+#include <cstddef>
 #include <optional>
 #include <span>
 #include <type_traits>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -33,6 +35,7 @@
 #include "lyra/hir/param_direction.hpp"
 #include "lyra/lowering/ast_to_hir/expression/query_reads_its_operand.hpp"
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
+#include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 
@@ -348,10 +351,16 @@ class NameCollector : public slang::ast::ASTVisitor<
 // What a node brings into being itself: the scopes it opens, whose
 // declarations are its own, and the variables it introduces for its own
 // evaluation -- an array method's iterator (LRM 7.12) and a pattern's binding
-// (LRM 12.6) -- which belong to no scope it opens.
+// (LRM 12.6) -- which belong to no scope it opens. The scopes are in the order
+// the text opens them, and `opened` finds one among them.
 struct NodeDeclarations {
   std::vector<const slang::ast::Scope*> scopes;
-  std::vector<const slang::ast::ValueSymbol*> temporaries;
+  std::unordered_set<const slang::ast::Scope*> opened;
+  std::unordered_set<const slang::ast::ValueSymbol*> temporaries;
+
+  void Open(const slang::ast::Scope& scope) {
+    if (opened.insert(&scope).second) scopes.push_back(&scope);
+  }
 };
 
 class DeclarationsCollector
@@ -364,7 +373,7 @@ class DeclarationsCollector
 
   void handle(const slang::ast::BlockStatement& block) {
     if (block.blockSymbol != nullptr) {
-      declarations_->scopes.push_back(block.blockSymbol);
+      declarations_->Open(*block.blockSymbol);
     }
     visitDefault(block);
   }
@@ -376,14 +385,14 @@ class DeclarationsCollector
       if (const slang::ast::ValueSymbol* iterator =
               system->getIteratorInfo().second;
           iterator != nullptr) {
-        declarations_->temporaries.push_back(iterator);
+        declarations_->temporaries.insert(iterator);
       }
     }
     visitDefault(call);
   }
 
   void handle(const slang::ast::VariablePattern& pattern) {
-    declarations_->temporaries.push_back(&pattern.variable);
+    declarations_->temporaries.insert(&pattern.variable);
   }
 
  private:
@@ -403,7 +412,7 @@ auto DeclarationsOf(const Node& node) -> NodeDeclarations {
 auto DeclarationsOfSubroutine(const slang::ast::SubroutineSymbol& subroutine)
     -> NodeDeclarations {
   NodeDeclarations declarations = DeclarationsOf(subroutine.getBody());
-  declarations.scopes.push_back(&subroutine);
+  declarations.Open(subroutine);
   return declarations;
 }
 
@@ -417,12 +426,12 @@ auto IsDeclaredStatic(const slang::ast::VariableSymbol& variable) -> bool {
 // Whether the node brings `symbol` into being: a temporary it introduces, or a
 // declaration of a scope it opens.
 auto IsDeclaredInside(
-    const slang::ast::Symbol& symbol, const NodeDeclarations& declarations)
+    const slang::ast::ValueSymbol& symbol, const NodeDeclarations& declarations)
     -> bool {
-  if (std::ranges::contains(declarations.temporaries, &symbol)) return true;
+  if (declarations.temporaries.contains(&symbol)) return true;
   for (const slang::ast::Scope* scope = symbol.getParentScope();
        scope != nullptr; scope = scope->asSymbol().getParentScope()) {
-    if (std::ranges::contains(declarations.scopes, scope)) return true;
+    if (declarations.opened.contains(scope)) return true;
   }
   return false;
 }
@@ -434,9 +443,9 @@ auto IsDeclaredInside(
 // entered, a formal holds what each call binds to it, and a temporary holds
 // only what the node puts in it.
 auto IsStateOutside(
-    const slang::ast::Symbol& symbol, const NodeDeclarations& declarations)
+    const slang::ast::ValueSymbol& symbol, const NodeDeclarations& declarations)
     -> bool {
-  if (std::ranges::contains(declarations.temporaries, &symbol)) return false;
+  if (declarations.temporaries.contains(&symbol)) return false;
   if (!IsDeclaredInside(symbol, declarations)) return true;
   if (symbol.kind != slang::ast::SymbolKind::Variable) return false;
   return IsDeclaredStatic(symbol.as<slang::ast::VariableSymbol>());
@@ -467,36 +476,42 @@ auto PartNamed(const NameInText& name) -> std::optional<StatedPart> {
 auto AccessesOf(std::span<const NameInText> names, bool written)
     -> std::vector<AccessedPart> {
   std::vector<AccessedPart> out;
+  // Where each declaration's access stands in `out`. A prefix and the start
+  // of a name are expressions of one name, which names one declaration, so
+  // each is kept once by its own address.
+  std::unordered_map<const slang::ast::ValueSymbol*, std::size_t> access_of;
+  std::unordered_set<const slang::ast::Expression*> prefixes_kept;
   for (const NameInText& name : names) {
     if (name.written != written) continue;
     std::optional<StatedPart> part = PartNamed(name);
     if (!part.has_value()) continue;
-    auto it = std::ranges::find(out, name.symbol, &AccessedPart::symbol);
-    if (it == out.end()) {
+    const auto [at, first] = access_of.try_emplace(name.symbol, out.size());
+    if (first) {
+      if (const auto* selected = std::get_if<SelectedParts>(&*part)) {
+        prefixes_kept.insert(selected->prefixes.front());
+      }
       out.push_back(
           {.symbol = name.symbol, .part = *std::move(part), .reached_by = {}});
       continue;
     }
-    auto* named = std::get_if<SelectedParts>(&it->part);
+    AccessedPart& access = out[at->second];
+    auto* named = std::get_if<SelectedParts>(&access.part);
     if (named == nullptr) continue;
     if (std::holds_alternative<WholePart>(*part)) {
-      it->part = WholePart{};
+      access.part = WholePart{};
       continue;
     }
     const slang::ast::Expression* prefix =
         std::get<SelectedParts>(*part).prefixes.front();
-    if (!std::ranges::contains(named->prefixes, prefix)) {
-      named->prefixes.push_back(prefix);
-    }
+    if (prefixes_kept.insert(prefix).second) named->prefixes.push_back(prefix);
   }
   // Every name the text reaches a declaration by, read or written, is one it
   // is reached by from another instance too.
-  for (AccessedPart& access : out) {
-    for (const NameInText& name : names) {
-      if (name.symbol == access.symbol &&
-          !std::ranges::contains(access.reached_by, name.start)) {
-        access.reached_by.push_back(name.start);
-      }
+  std::unordered_set<const slang::ast::Expression*> starts_kept;
+  for (const NameInText& name : names) {
+    const auto at = access_of.find(name.symbol);
+    if (at != access_of.end() && starts_kept.insert(name.start).second) {
+      out[at->second].reached_by.push_back(name.start);
     }
   }
   return out;
@@ -556,35 +571,31 @@ class LoopControlCollector
         value->visit(*this);
       }
     }
+    controls_.insert(controlled.begin(), controlled.end());
     for (const slang::ast::Symbol* symbol : controlled) {
-      if (!std::ranges::contains(controls_, symbol)) {
-        controls_.push_back(symbol);
-      }
+      ++under_control_[symbol];
     }
-    under_control_.insert(
-        under_control_.end(), controlled.begin(), controlled.end());
     if (loop.stopExpr != nullptr) loop.stopExpr->visit(*this);
     for (const slang::ast::Expression* step : loop.steps) {
       step->visit(*this);
     }
     loop.body.visit(*this);
-    under_control_.resize(under_control_.size() - controlled.size());
+    for (const slang::ast::Symbol* symbol : controlled) {
+      if (--under_control_[symbol] == 0) under_control_.erase(symbol);
+    }
   }
 
   void handle(const slang::ast::NamedValueExpression& name) {
-    if (!std::ranges::contains(under_control_, &name.symbol) &&
-        !std::ranges::contains(named_outside_, &name.symbol)) {
-      named_outside_.push_back(&name.symbol);
+    if (!under_control_.contains(&name.symbol)) {
+      named_outside_.insert(&name.symbol);
     }
   }
 
   [[nodiscard]] auto OnlyLoopControls() const
-      -> std::vector<const slang::ast::Symbol*> {
-    std::vector<const slang::ast::Symbol*> only;
+      -> std::unordered_set<const slang::ast::Symbol*> {
+    std::unordered_set<const slang::ast::Symbol*> only;
     for (const slang::ast::Symbol* symbol : controls_) {
-      if (!std::ranges::contains(named_outside_, symbol)) {
-        only.push_back(symbol);
-      }
+      if (!named_outside_.contains(symbol)) only.insert(symbol);
     }
     return only;
   }
@@ -602,9 +613,10 @@ class LoopControlCollector
     return &target.as<slang::ast::NamedValueExpression>().symbol;
   }
 
-  std::vector<const slang::ast::Symbol*> controls_;
-  std::vector<const slang::ast::Symbol*> under_control_;
-  std::vector<const slang::ast::Symbol*> named_outside_;
+  std::unordered_set<const slang::ast::Symbol*> controls_;
+  // How many loops enclosing what is visited control each variable.
+  std::unordered_map<const slang::ast::Symbol*, std::size_t> under_control_;
+  std::unordered_set<const slang::ast::Symbol*> named_outside_;
 };
 
 }  // namespace
@@ -617,7 +629,7 @@ auto StaticsIn(const NodeDeclarations& declarations)
   std::vector<AccessedPart> statics;
   for (const slang::ast::Scope* scope : declarations.scopes) {
     for (const auto& variable :
-         scope->membersOfType<slang::ast::VariableSymbol>()) {
+         MembersOfType<slang::ast::VariableSymbol>(*scope)) {
       if (!IsDeclaredStatic(variable)) continue;
       statics.push_back(
           {.symbol = &variable, .part = WholePart{}, .reached_by = {}});
@@ -713,10 +725,10 @@ auto SensitivityAnalyzer::AnalyzeImplicitEventList(
       AccessesOfNode(containing_symbol, stmt, DeclarationsOf(stmt)).reads;
   LoopControlCollector collector;
   stmt.visit(collector);
-  const std::vector<const slang::ast::Symbol*> left_out =
+  const std::unordered_set<const slang::ast::Symbol*> left_out =
       collector.OnlyLoopControls();
   std::erase_if(reads, [&](const AccessedPart& read) {
-    return std::ranges::contains(left_out, read.symbol);
+    return left_out.contains(read.symbol);
   });
   auto [inserted_it, _] = statement_cache_.emplace(&stmt, std::move(reads));
   return inserted_it->second;

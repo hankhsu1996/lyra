@@ -6,7 +6,7 @@
 // is made. Each body is a compiled unit of its own, holding its own code and
 // stating the class the unit published, and reads the unit's signature once.
 // N is how many blocks the loop counts out.
-// @each-adds: bodies 1, files, bytes, lowerings 1,
+// @each-adds: bodies 1, files, bytes, hir.lowerings 1,
 // @each-adds: mir.classes, mir.constructors, mir.callables, mir.fields,
 // @each-adds: mir.constants, mir.types,
 // @each-adds: mir.referenced declarations 1,
@@ -14,7 +14,8 @@
 // @each-adds: lir.members,
 // @each-adds: lir.type steps, lir.types
 // @each-adds: mir.statements 80
-// @each-adds: members read
+// @each-adds: hir.members read, hir.entries walked, mir.entries walked,
+// @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked
 module Child #(parameter int P = 0) (input logic [63:0] d, output logic [63:0] q);
   always_comb q = 64'(d[P:0]);
 endmodule

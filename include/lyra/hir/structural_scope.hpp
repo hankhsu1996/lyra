@@ -1,7 +1,7 @@
 #pragma once
 
-#include <algorithm>
 #include <compare>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -10,7 +10,10 @@
 #include <vector>
 
 #include "lyra/base/arena.hpp"
+#include "lyra/base/hash.hpp"
+#include "lyra/base/indexed_arena.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/interner.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/pool_id.hpp"
 #include "lyra/base/registry.hpp"
@@ -252,6 +255,96 @@ struct PublishedDisableTargetLeaf {
 
 using DisableLeaf = std::variant<DisableTargetLeaf, PublishedDisableTargetLeaf>;
 
+// What a route ends at, as a hash of what tells two ends apart.
+[[nodiscard]] inline auto HashOf(const DataLeaf& leaf) -> std::size_t {
+  std::size_t seed = leaf.index();
+  std::visit(
+      Overloaded{
+          [&](const StructuralDataObjectLeaf& l) {
+            base::HashCombine(seed, l.object.value);
+          },
+          [&](const PublishedMemberLeaf& l) {
+            base::HashCombine(seed, l.scope_class.value);
+            base::HashCombine(seed, l.member.value);
+          }},
+      leaf);
+  return seed;
+}
+
+[[nodiscard]] inline auto HashOf(const ScopeLeaf& leaf) -> std::size_t {
+  return leaf.type.value;
+}
+
+[[nodiscard]] inline auto HashOf(const DisableLeaf& leaf) -> std::size_t {
+  std::size_t seed = leaf.index();
+  std::visit(
+      Overloaded{
+          [&](const DisableTargetLeaf& l) {
+            base::HashCombine(seed, l.scope.value);
+          },
+          [&](const PublishedDisableTargetLeaf& l) {
+            base::HashCombine(seed, l.scope_class.value);
+            base::HashCombine(seed, l.target.value);
+          }},
+      leaf);
+  return seed;
+}
+
+// Where a route starts, as a hash of what tells two starts apart.
+[[nodiscard]] inline auto HashOf(const RouteBase& start) -> std::size_t {
+  std::size_t seed = start.index();
+  std::visit(
+      Overloaded{
+          [&](const InUnitBase& b) { base::HashCombine(seed, b.hops.value); },
+          [&](const EnclosingScopeBase& b) {
+            base::HashCombine(seed, b.scope_class.value);
+            base::HashCombine(seed, b.passed.value);
+          }},
+      start);
+  return seed;
+}
+
+// What a path element names on a published scope class, as a hash of what
+// tells two apart.
+[[nodiscard]] inline auto HashOf(const PublishedScopeRef& ref) -> std::size_t {
+  std::size_t seed = ref.index();
+  std::visit(
+      Overloaded{
+          [&](const PublishedMemberRef& r) {
+            base::HashCombine(seed, r.scope_class.value);
+            base::HashCombine(seed, r.member.value);
+          },
+          [&](const PublishedGenerateLoopRef& r) {
+            base::HashCombine(seed, r.scope_class.value);
+            base::HashCombine(seed, r.loop.value);
+            base::HashCombine(seed, r.position.value);
+            base::HashCombine(seed, r.result_class.value);
+          },
+          [&](const PublishedGenerateBlockRef& r) {
+            base::HashCombine(seed, r.scope_class.value);
+            base::HashCombine(seed, r.choice.value);
+            base::HashCombine(seed, r.result_class.value);
+          }},
+      ref);
+  return seed;
+}
+
+// What one element of a route names, as a hash of what tells two apart.
+[[nodiscard]] inline auto HashOf(const StepTarget& target) -> std::size_t {
+  std::size_t seed = target.index();
+  std::visit(
+      Overloaded{
+          [&](const InstanceMemberId& id) {
+            base::HashCombine(seed, id.value);
+          },
+          [&](const InterfacePortId& id) { base::HashCombine(seed, id.value); },
+          [&](const PublishedScopeRef& ref) {
+            base::HashCombine(seed, HashOf(ref));
+          }},
+      target);
+  return seed;
+}
+
 // How to navigate from a scope to what a name reaches: `base` is where
 // navigation starts, `steps` carries the descent from there, and `leaf` is
 // what it ends at, of the kinds the name's use allows. The path is one shape
@@ -265,11 +358,35 @@ struct Route {
   Leaf leaf;
 
   auto operator==(const Route&) const -> bool = default;
+
+  struct Hash {
+    auto operator()(const Route& route) const -> std::size_t {
+      std::size_t seed = HashOf(route.base);
+      for (const PathStep& step : route.steps) {
+        base::HashCombine(seed, HashOf(step.names));
+        for (const std::uint32_t select : step.selects) {
+          base::HashCombine(seed, select);
+        }
+      }
+      base::HashCombine(seed, HashOf(route.leaf));
+      return seed;
+    }
+  };
 };
 
 using ValueRoute = Route<DataLeaf>;
 using ObjectRoute = Route<ScopeLeaf>;
 using DisableTargetRoute = Route<DisableLeaf>;
+
+// The routes one scope's names take to ends of one kind. Two walks that
+// navigate the same way to the same end are one, and are kept once; two that
+// reach it differently are two, and the walk is what says which. An object
+// reached through a port and the same object named hierarchically coincide only
+// in the instance being lowered -- the port reaches whatever it was bound to,
+// the name reaches what it names -- so sharing one between them would make the
+// second follow the first's binding.
+template <typename Leaf, typename Id>
+using RouteTable = base::Interner<Route<Leaf>, Id, typename Route<Leaf>::Hash>;
 
 // How a scope reaches what a name a view defines as storage stands for (LRM
 // 25.5.4): the name, by where the interface published it, and one route per
@@ -281,6 +398,18 @@ struct ViewPlaceRoute {
   std::vector<RoutedValueRef> parts;
 
   auto operator==(const ViewPlaceRoute&) const -> bool = default;
+
+  struct Hash {
+    auto operator()(const ViewPlaceRoute& route) const -> std::size_t {
+      std::size_t seed = route.scope_class.value;
+      base::HashCombine(seed, route.name.modport.value);
+      base::HashCombine(seed, route.name.port.value);
+      for (const RoutedValueRef& part : route.parts) {
+        base::HashCombine(seed, part.id.value);
+      }
+      return seed;
+    }
+  };
 };
 
 // How a scope reaches a name a view offers as a value: the name, and the route
@@ -291,6 +420,16 @@ struct ViewValueRoute {
   RoutedObjectRef object;
 
   auto operator==(const ViewValueRoute&) const -> bool = default;
+
+  struct Hash {
+    auto operator()(const ViewValueRoute& route) const -> std::size_t {
+      std::size_t seed = route.scope_class.value;
+      base::HashCombine(seed, route.name.modport.value);
+      base::HashCombine(seed, route.name.port.value);
+      base::HashCombine(seed, route.object.id.value);
+      return seed;
+    }
+  };
 };
 
 // Every walk one scope's names take, gathered while its bodies are lowered and
@@ -298,12 +437,16 @@ struct ViewValueRoute {
 // run-time classes those bodies name (LRM 6.22, 8.25), each loaded once the
 // routes it reaches its instances by are bound, and kept by the scope.
 struct ScopeRoutes {
-  base::Arena<ValueRoute, RoutedValueRefId> values;
-  base::Arena<ViewPlaceRoute, RoutedViewPlaceRefId> view_places;
-  base::Arena<ViewValueRoute, RoutedViewValueRefId> view_values;
-  base::Arena<ObjectRoute, RoutedObjectRefId> objects;
-  base::Arena<DisableTargetRoute, RoutedDisableTargetRefId> disable_targets;
-  base::Arena<ScopeRunTimeClassSlot, RunTimeClassSlotId> run_time_classes;
+  RouteTable<DataLeaf, RoutedValueRefId> values;
+  base::Interner<ViewPlaceRoute, RoutedViewPlaceRefId, ViewPlaceRoute::Hash>
+      view_places;
+  base::Interner<ViewValueRoute, RoutedViewValueRefId, ViewValueRoute::Hash>
+      view_values;
+  RouteTable<ScopeLeaf, RoutedObjectRefId> objects;
+  RouteTable<DisableLeaf, RoutedDisableTargetRefId> disable_targets;
+  base::Interner<
+      ScopeRunTimeClassSlot, RunTimeClassSlotId, ScopeRunTimeClassSlot::Hash>
+      run_time_classes;
 
   auto operator==(const ScopeRoutes&) const -> bool = default;
 };
@@ -668,6 +811,17 @@ struct ReplicatedClass {
   auto operator==(const ReplicatedClass&) const -> bool = default;
 };
 
+// Where a replicated class stands among those its scope replicates.
+struct ReplicatedClassId {
+  std::uint32_t value = base::kUnassignedId;
+
+  auto operator<=>(const ReplicatedClassId&) const
+      -> std::strong_ordering = default;
+};
+
+using ReplicatedClasses =
+    base::IndexedArena<ReplicatedClass, ReplicatedClassId, base::ById<ClassId>>;
+
 // A covergroup a scope replicates, with the code this scope compiles for it,
 // as a class is.
 struct ReplicatedCovergroup {
@@ -676,6 +830,17 @@ struct ReplicatedCovergroup {
 
   auto operator==(const ReplicatedCovergroup&) const -> bool = default;
 };
+
+// Where a replicated covergroup stands among those its scope replicates.
+struct ReplicatedCovergroupId {
+  std::uint32_t value = base::kUnassignedId;
+
+  auto operator<=>(const ReplicatedCovergroupId&) const
+      -> std::strong_ordering = default;
+};
+
+using ReplicatedCovergroups = base::IndexedArena<
+    ReplicatedCovergroup, ReplicatedCovergroupId, base::ById<CovergroupId>>;
 
 // A subroutine this scope defines for an interface instance it reaches (LRM
 // 25.7): which of this scope's subroutines is the definition, the object of the
@@ -749,7 +914,7 @@ struct StructuralScope {
   // unit's root scope included, with the code that body compiled; one declared
   // in a block the construction did not build (LRM 27.5) is named by none of
   // them and has no code in the body.
-  std::vector<ReplicatedClass> replicated_classes;
+  ReplicatedClasses replicated_classes;
   // The classes the scope declares (LRM 8.3), each by the name it declares as a
   // hierarchical name writes it (LRM 23.6), whether or not any code of it was
   // built here: a parameterized class is one declaration however many of its
@@ -763,7 +928,7 @@ struct StructuralScope {
   // (LRM 19.3), a class's embedded ones among them (LRM 19.4): each is made
   // into a class replicated with this scope, and one declared in a block the
   // construction did not build is named by none.
-  std::vector<ReplicatedCovergroup> replicated_covergroups;
+  ReplicatedCovergroups replicated_covergroups;
   std::vector<ForeignExportDecl> foreign_exports;
   std::vector<ExternDefinition> extern_definitions;
   // Every scope's identity is minted before any body is lowered, so a `disable`
@@ -809,27 +974,27 @@ struct BlockBody {
 // The code `scope` compiles for the class `id` it replicates.
 [[nodiscard]] inline auto CodeOf(const StructuralScope& scope, ClassId id)
     -> const ClassDecl& {
-  const auto found =
-      std::ranges::find(scope.replicated_classes, id, &ReplicatedClass::id);
-  if (found == scope.replicated_classes.end()) {
+  const std::optional<ReplicatedClassId> found =
+      scope.replicated_classes.IdOf(id);
+  if (!found.has_value()) {
     throw InternalError(
         "hir::CodeOf: the scope replicates no such class -- please report "
         "this as a bug");
   }
-  return found->code;
+  return scope.replicated_classes.Get(*found).code;
 }
 
 // The code `scope` compiles for the covergroup `id` it replicates.
 [[nodiscard]] inline auto CodeOf(const StructuralScope& scope, CovergroupId id)
     -> const CovergroupDecl& {
-  const auto found = std::ranges::find(
-      scope.replicated_covergroups, id, &ReplicatedCovergroup::id);
-  if (found == scope.replicated_covergroups.end()) {
+  const std::optional<ReplicatedCovergroupId> found =
+      scope.replicated_covergroups.IdOf(id);
+  if (!found.has_value()) {
     throw InternalError(
         "hir::CodeOf: the scope replicates no such covergroup -- please "
         "report this as a bug");
   }
-  return found->code;
+  return scope.replicated_covergroups.Get(*found).code;
 }
 
 }  // namespace lyra::hir

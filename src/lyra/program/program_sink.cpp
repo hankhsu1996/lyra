@@ -24,6 +24,7 @@
 #include "lyra/backend/llvm/runtime_entry.hpp"
 #include "lyra/backend/llvm/type_operation_collector.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/work_counter.hpp"
 #include "lyra/compiler/unit_pipeline.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/dpi/abi_header.hpp"
@@ -2335,6 +2336,7 @@ auto ArtifactOf(const driver::ActionResult& object)
 auto BuildUnit(
     const mir::CompilationUnit& unit, const ObjectBuild& build,
     driver::ActionCache& actions) -> diag::Result<BuiltUnit> {
+  const base::WorkStage stage("llvm");
   auto emitted = EmitUnitModule(unit, build);
   if (!emitted) {
     return std::unexpected(std::move(emitted.error()));
@@ -2360,6 +2362,7 @@ auto BuildUnit(
 }
 
 void ProgramSink::Collect(BuiltUnit unit) {
+  const base::WorkStage stage("llvm");
   program_.objects.push_back(std::move(unit.object));
   if (unit.dpi_fragment.has_value()) {
     dpi::AddAbiFragment(program_.dpi_fragments, *std::move(unit.dpi_fragment));
@@ -2370,6 +2373,7 @@ auto ProgramSink::Finish(
     const mir::CompilationUnit& root, std::string_view notices,
     const ObjectBuild& build,
     driver::ActionCache& actions) && -> diag::Result<ProgramObjects> {
+  const base::WorkStage stage("llvm");
   auto emitted = EmitUnitModule(root, build);
   if (!emitted) {
     return std::unexpected(std::move(emitted.error()));

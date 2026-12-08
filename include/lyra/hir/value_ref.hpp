@@ -1,10 +1,13 @@
 #pragma once
 
 #include <compare>
+#include <cstddef>
 #include <cstdint>
 #include <variant>
 #include <vector>
 
+#include "lyra/base/hash.hpp"
+#include "lyra/base/overloaded.hpp"
 #include "lyra/base/pool_id.hpp"
 #include "lyra/hir/class_ref.hpp"
 #include "lyra/hir/namespace.hpp"
@@ -141,6 +144,25 @@ struct ScopeRunTimeClassSlot {
   std::vector<InstanceReach> instances;
 
   auto operator==(const ScopeRunTimeClassSlot&) const -> bool = default;
+
+  struct Hash {
+    auto operator()(const ScopeRunTimeClassSlot& slot) const -> std::size_t {
+      std::size_t seed = slot.cls.value;
+      for (const InstanceReach& instance : slot.instances) {
+        base::HashCombine(seed, instance.index());
+        std::visit(
+            Overloaded{
+                [&](const StructuralHops& hops) {
+                  base::HashCombine(seed, hops.value);
+                },
+                [&](const RoutedObjectRef& object) {
+                  base::HashCombine(seed, object.id.value);
+                }},
+            instance);
+      }
+      return seed;
+    }
+  };
 };
 
 struct RoutedDisableTargetRefId {

@@ -84,7 +84,7 @@ auto CovergroupLayoutOf(const hir::PublishedCovergroup& published)
         CovergroupProperty{.name = std::move(name), .role = role});
     return static_cast<std::uint32_t>(layout.properties.size() - 1);
   };
-  if (published.embedding.has_value()) {
+  if (published.factory.has_value()) {
     layout.embedding = add("__embedding", EmbeddingProperty{});
   }
   if (!published.base.has_value()) {

@@ -33,6 +33,7 @@
 #include "lyra/lowering/ast_to_hir/constant_value.hpp"
 #include "lyra/lowering/ast_to_hir/hierarchy_override.hpp"
 #include "lyra/lowering/ast_to_hir/pattern_visitor.hpp"
+#include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 
 namespace lyra::lowering::ast_to_hir {
@@ -47,7 +48,7 @@ using ParameterSet = std::unordered_set<const slang::ast::ParameterSymbol*>;
 // one, so its parameters, which are its own, are not reached.
 auto ValueParametersOf(const slang::ast::Scope& scope) -> ParameterSet {
   ParameterSet out;
-  for (const auto& member : scope.members()) {
+  for (const auto& member : MembersOf(scope)) {
     if (const auto* value = member.as_if<slang::ast::ParameterSymbol>()) {
       out.insert(value);
     } else if (const auto* inner = member.as_if<slang::ast::Scope>()) {

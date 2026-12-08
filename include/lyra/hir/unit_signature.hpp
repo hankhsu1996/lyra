@@ -1,13 +1,17 @@
 #pragma once
 
+#include <compare>
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
 #include <variant>
 #include <vector>
 
+#include "lyra/base/indexed_arena.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/interner.hpp"
+#include "lyra/base/pool_id.hpp"
 #include "lyra/hir/class_declaration.hpp"
 #include "lyra/hir/class_id.hpp"
 #include "lyra/hir/class_ref.hpp"
@@ -83,6 +87,14 @@ struct PortDecl {
   auto operator==(const PortDecl&) const -> bool = default;
 };
 
+// Where the class of a generate block sits among those its unit published.
+struct PublishedBlockId {
+  std::uint32_t value = base::kUnassignedId;
+
+  auto operator<=>(const PublishedBlockId&) const
+      -> std::strong_ordering = default;
+};
+
 // What a design element (LRM 23.2.1) publishes beside its classes, which exists
 // to be instantiated and wired: its ports and what an input an instance leaves
 // unconnected is pulled to, what an instance is handed when it is built, the
@@ -105,7 +117,7 @@ struct PublishedDesignElement {
   std::vector<TypeId> handed;
   ScopeClassSignature instance_class;
   // However deep (LRM 27), each reached from the scope holding its construct.
-  std::vector<ScopeClassSignature> blocks;
+  base::IndexedArena<ScopeClassSignature, PublishedBlockId, ByClassPath> blocks;
 
   auto operator==(const PublishedDesignElement&) const -> bool = default;
 
@@ -114,11 +126,25 @@ struct PublishedDesignElement {
   [[nodiscard]] auto FindScopeClass(const support::DefPath& class_path) const
       -> const ScopeClassSignature* {
     if (instance_class.class_path == class_path) return &instance_class;
-    for (const ScopeClassSignature& block : blocks) {
-      if (block.class_path == class_path) return &block;
-    }
-    return nullptr;
+    const std::optional<PublishedBlockId> block = blocks.IdOf(class_path);
+    return block.has_value() ? &blocks.Get(*block) : nullptr;
   }
+};
+
+// Where a class of the source language sits among those its unit published.
+struct PublishedClassDeclarationId {
+  std::uint32_t value = base::kUnassignedId;
+
+  auto operator<=>(const PublishedClassDeclarationId&) const
+      -> std::strong_ordering = default;
+};
+
+// Where a covergroup sits among those its unit published.
+struct PublishedCovergroupId {
+  std::uint32_t value = base::kUnassignedId;
+
+  auto operator<=>(const PublishedCovergroupId&) const
+      -> std::strong_ordering = default;
 };
 
 // What a unit publishes: the declarations another unit may name. Derived by the
@@ -152,10 +178,12 @@ struct UnitSignature {
   // The classes of the source language this unit declares and other units may
   // name (LRM 26.2), each reached by its own name rather than through any
   // instance.
-  std::vector<ClassDeclaration> classes;
+  base::IndexedArena<ClassDeclaration, PublishedClassDeclarationId, ByClassPath>
+      classes;
   // The covergroups this unit declares and other units may name (LRM 19.3,
   // 26.2), each by its own path, as a class is.
-  std::vector<PublishedCovergroup> covergroups;
+  base::IndexedArena<PublishedCovergroup, PublishedCovergroupId, ByPath>
+      covergroups;
   std::variant<PublishedDesignElement, NamespaceDeclaration> unit;
 
   auto operator==(const UnitSignature&) const -> bool = default;
@@ -164,10 +192,8 @@ struct UnitSignature {
   // no such covergroup.
   [[nodiscard]] auto FindCovergroup(const support::DefPath& path) const
       -> const PublishedCovergroup* {
-    for (const PublishedCovergroup& published : covergroups) {
-      if (published.path == path) return &published;
-    }
-    return nullptr;
+    const std::optional<PublishedCovergroupId> found = covergroups.IdOf(path);
+    return found.has_value() ? &covergroups.Get(*found) : nullptr;
   }
 
   // The pair the scope class named `id` here is named by everywhere.
@@ -206,10 +232,9 @@ struct UnitSignature {
   // no such class.
   [[nodiscard]] auto FindClass(const support::DefPath& class_path) const
       -> const ClassDeclaration* {
-    for (const ClassDeclaration& published : classes) {
-      if (published.class_path == class_path) return &published;
-    }
-    return nullptr;
+    const std::optional<PublishedClassDeclarationId> found =
+        classes.IdOf(class_path);
+    return found.has_value() ? &classes.Get(*found) : nullptr;
   }
 };
 

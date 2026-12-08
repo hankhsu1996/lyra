@@ -10,6 +10,7 @@
 // instance states, for the one holding it, every name below it that leaves
 // that one too.
 
+#include <cstddef>
 #include <optional>
 #include <unordered_map>
 #include <vector>
@@ -25,12 +26,23 @@ class Symbol;
 
 namespace lyra::lowering::ast_to_hir {
 
-// One name the instance's own body writes: the declaration the front end found,
-// the symbol each step of the path written to it names, and where it lands once
-// it leaves the instance, nothing where it stays inside.
-struct NameUse {
+// A name as a body writes it: the declaration the front end found, and the
+// symbol each step of the path written to it names.
+struct WrittenName {
   const slang::ast::Symbol* found = nullptr;
   std::vector<const slang::ast::Symbol*> path;
+
+  auto operator==(const WrittenName&) const -> bool = default;
+
+  struct Hash {
+    auto operator()(const WrittenName& name) const -> std::size_t;
+  };
+};
+
+// One name the instance's own body writes, and where it lands once it leaves
+// the instance, nothing where it stays inside.
+struct NameUse {
+  WrittenName name;
   std::optional<ClimbAnchor> landing;
 };
 

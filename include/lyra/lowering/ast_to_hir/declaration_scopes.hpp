@@ -14,16 +14,10 @@
 #include <slang/ast/symbols/MemberSymbols.h>
 #include <slang/ast/types/AllTypes.h>
 
+#include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
-#include "lyra/statistics/statistics.hpp"
 
 namespace lyra::lowering::ast_to_hir {
-
-// Counts one member of a scope that lowering looked at, whichever unit holds
-// it, since what lowering looks at has to follow what the units hold.
-inline void CountMemberRead() {
-  statistics::RecordWork("members read");
-}
 
 // Hands `visit` every member of `scope`, and of each scope within it that a
 // declaration outside a body may stand in: a class (LRM 8.3 admits a class
@@ -34,8 +28,7 @@ inline void CountMemberRead() {
 // is, in place of the generic declaration, since only a specialization is a
 // type. A member is visited before anything inside it. A visitor that can fail
 // answers with a `diag::Result<void>` and the walk stops at its first failure;
-// one that cannot answers with nothing, and so does the walk. Each member is
-// counted as read.
+// one that cannot answers with nothing, and so does the walk.
 //
 // A specialization is often a unit of its own, so a walk over what one unit
 // holds leaves out every specialization another holds, whole: reading one only
@@ -61,8 +54,7 @@ auto WalkDeclarationScopes(
     std::vector<std::string> instances;
     const slang::ast::ClassType* cls = nullptr;
   };
-  for (const auto& member : scope.members()) {
-    CountMemberRead();
+  for (const auto& member : MembersOf(scope)) {
     std::vector<const slang::ast::Scope*> inner;
     if (member.kind == slang::ast::SymbolKind::GenericClassDef) {
       std::vector<Specialization> specializations;

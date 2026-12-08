@@ -2,6 +2,7 @@
 
 #include <string_view>
 
+#include <slang/ast/Symbol.h>
 #include <slang/ast/symbols/ClassSymbols.h>
 #include <slang/ast/types/Type.h>
 
@@ -14,10 +15,12 @@ auto OverriddenConstraintBlock(
   while (base != nullptr) {
     const auto& base_class =
         base->getCanonicalType().as<slang::ast::ClassType>();
-    for (const auto& block :
-         base_class.membersOfType<slang::ast::ConstraintBlockSymbol>()) {
-      if (block.getParentScope() == &base_class && block.name == name) {
-        return &block;
+    // A class's own members share one name space (LRM 8.3), so the member of
+    // the name is the constraint or nothing of that kind is.
+    if (const slang::ast::Symbol* member = base_class.find(name)) {
+      if (const auto* block =
+              member->as_if<slang::ast::ConstraintBlockSymbol>()) {
+        if (block->getParentScope() == &base_class) return block;
       }
     }
     base = base_class.getBaseClass();

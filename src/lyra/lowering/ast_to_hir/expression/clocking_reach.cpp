@@ -256,8 +256,9 @@ auto LandingOf(
   const auto published =
       [&](hir::ScopeClassId scope_class,
           hir::LandingReceiver receiver) -> diag::Result<hir::ClockingLanding> {
-    const auto callable =
-        unit_lowerer.Unit().scope_classes.Get(scope_class).FindCallable(name);
+    const auto callable = unit_lowerer.Unit()
+                              .scope_classes.Get(scope_class)
+                              .callables.IdOf(std::string{name});
     if (!callable.has_value()) return NotReached(span);
     return hir::PublishedLanding{
         .scope_class = scope_class,

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -105,6 +106,19 @@ struct ClockingFields {
   base::Translation<hir::ClockvarId, ClockvarFields> clockvars;
 };
 
+// An input of one of a scope's clocking blocks.
+struct ClockingInputRef {
+  hir::ClockingBlockId block;
+  hir::ClockvarId clockvar;
+};
+
+// For each signal of `scope` an input of one of its clocking blocks samples
+// (LRM 14.13), that input, the first the scope declares where several do. A
+// clockvar names the signal it samples and a signal names no clockvar, so a
+// read of a signal finds its input here.
+[[nodiscard]] auto ClockingInputsBySignal(const hir::StructuralScope& scope)
+    -> std::map<hir::StructuralDataObjectId, ClockingInputRef>;
+
 // `frame` where a data object's initializer is written: the scope's own, or
 // the block or subroutine of `scopes` a body writes it in, whose name a
 // construct in the initializer reports (LRM 21.2.1.5).
@@ -131,6 +145,7 @@ class StructuralScopeLowerer {
       std::optional<DesignRootInputs> design_root = std::nullopt)
       : owner_(&unit_lowerer),
         hir_scope_(&hir_scope),
+        clocking_inputs_by_signal_(ClockingInputsBySignal(hir_scope)),
         design_root_(std::move(design_root)) {
   }
 
@@ -315,6 +330,15 @@ class StructuralScopeLowerer {
     return clocking_fields_.Get(id);
   }
 
+  // The input of a clocking block this scope declares that samples `signal`,
+  // where one does.
+  [[nodiscard]] auto ClockingInputSampling(hir::StructuralDataObjectId signal)
+      const -> std::optional<ClockingInputRef> {
+    const auto found = clocking_inputs_by_signal_.find(signal);
+    if (found == clocking_inputs_by_signal_.end()) return std::nullopt;
+    return found->second;
+  }
+
   // The method landing the drives of one clocking output this scope declares
   // (LRM 14.16), and the call naming it on this scope's own object.
   [[nodiscard]] auto ClockingLandingCallable(
@@ -405,6 +429,8 @@ class StructuralScopeLowerer {
 
   UnitLowerer* owner_;
   const hir::StructuralScope* hir_scope_;
+  std::map<hir::StructuralDataObjectId, ClockingInputRef>
+      clocking_inputs_by_signal_;
   // The classes the unit published of the scopes standing around this one,
   // outermost first: none for the unit's own scope.
   std::vector<mir::ClassId> published_around_;

@@ -94,8 +94,11 @@ auto TypeImporter::Import(const PublishedCovergroup& published)
       .path = published.path,
       .formals = formals(published.formals),
       .sample_formals = formals(published.sample_formals),
-      .embedding = published.embedding.transform(
-          [&](ClassId cls) { return ImportClass(cls); }),
+      .factory =
+          published.factory.transform([&](const ClassMethodTarget& factory) {
+            return ClassMethodTarget{
+                .owner = ImportClass(factory.owner), .method = factory.method};
+          }),
       .coverpoints = std::move(coverpoints),
       .cross_count = published.cross_count,
       .base = published.base.transform(

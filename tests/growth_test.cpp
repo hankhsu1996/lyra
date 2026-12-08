@@ -3,9 +3,11 @@
 // writes a file per repetition, or declares a loop in the square of its count,
 // is correct at every size and fast at a small one. So each design here states
 // one thing and takes N steps of it, and is compiled at N and at twice N, both
-// runs asked to report on themselves. A step that repeats what is stated once
-// adds nothing to what a compile leaves behind; a step unlike the others adds
-// what its own statements are worth, which the design says kind by kind.
+// runs asked to report on themselves, and at a size between them, which holds
+// what the later steps did to what the earlier ones did. A step that repeats
+// what is stated once adds nothing to what a compile leaves behind; a step
+// unlike the others adds what its own statements are worth, which the design
+// says kind by kind.
 //
 // What is held of what a compile leaves is every kind of thing the run reports
 // holding, and of what it did every kind of work it reports counting,
@@ -359,6 +361,30 @@ auto LeftOf(const Reading& reading, const std::string& kind) -> std::uint64_t {
   return found == reading.end() ? 0 : found->second;
 }
 
+// The size between N and twice N a third run is compiled at, so that what the
+// later steps add can be held to what the earlier ones did.
+auto MiddleSizeOf(std::uint64_t size) -> std::uint64_t {
+  return size + (size / 2);
+}
+
+// Whether the steps from the middle size to twice `size` each did more of some
+// work than the steps from `size` to the middle, given what the three runs
+// counted. Each side is what its steps did times how many the other side took,
+// so no division rounds a step away.
+auto LaterStepsDoMore(
+    std::uint64_t size, std::uint64_t at_size, std::uint64_t at_middle,
+    std::uint64_t at_twice) -> bool {
+  const auto earlier_steps =
+      static_cast<std::int64_t>(MiddleSizeOf(size) - size);
+  const auto later_steps =
+      static_cast<std::int64_t>((2 * size) - MiddleSizeOf(size));
+  const std::int64_t earlier =
+      static_cast<std::int64_t>(at_middle) - static_cast<std::int64_t>(at_size);
+  const std::int64_t later = static_cast<std::int64_t>(at_twice) -
+                             static_cast<std::int64_t>(at_middle);
+  return later * earlier_steps > earlier * later_steps;
+}
+
 // Where what the larger run left departs from what the design says its extra
 // steps add. The difference of two runs holds nothing that does not follow the
 // size.
@@ -369,15 +395,16 @@ auto LeftOf(const Reading& reading, const std::string& kind) -> std::uint64_t {
 // stopped making, or stopped reporting, what it speaks of.
 //
 // Work said to grow by some amount grows by the same amount each step, since
-// what a compile does follows the size and never its square: a run at twice
-// the size does more than the smaller run and at most twice as much, because
-// what both do alike is never less than nothing, while work growing faster
-// than the size does more than twice once the size is past what both do alike.
-// What a compile leaves need not hold to that, since a value past a width can
-// take another shape for every step at once.
+// what a compile does follows the size and never its square: the steps from
+// the middle size to twice the size add, each, no more work than the steps from
+// the size to the middle did. That holds to the count however much work every
+// size does alike, where a ratio of two runs misses a square that work shared
+// by every size outweighs. What a compile leaves need not hold to it, since a
+// value past a width can take another shape for every step at once.
 auto DepartedInWhatWasLeft(
     const GrowthCase& growth, Path path, const Reading& small,
-    const Reading& large, const std::set<std::string>& work) -> Departed {
+    const Reading& middle, const Reading& large,
+    const std::set<std::string>& work) -> Departed {
   const Adds& each_adds = growth.each_adds.at(path);
   std::set<std::string> kinds;
   for (const auto& [kind, count] : small) {
@@ -432,10 +459,15 @@ auto DepartedInWhatWasLeft(
               if (after <= before) {
                 departed[kind] = std::format(
                     "{} -> {}, where a step is said to add", before, after);
-              } else if (work.contains(kind) && after > 2 * before) {
+              } else if (
+                  work.contains(kind) &&
+                  LaterStepsDoMore(
+                      growth.size, before, LeftOf(middle, kind), after)) {
                 departed[kind] = std::format(
-                    "{} -> {}, more than twice the work at twice the size",
-                    before, after);
+                    "{} -> {} -> {} at N={}, {}, {}, a later step doing more "
+                    "work than an earlier one",
+                    before, LeftOf(middle, kind), after, growth.size,
+                    MiddleSizeOf(growth.size), 2 * growth.size);
               }
             }},
         said->second);
@@ -456,6 +488,10 @@ auto CheckGrowth(
   const std::vector<std::string> small_command = CommandFor(
       path, WrittenAt(growth.design, growth.size, *scratch / "small.sv"),
       growth.size, *scratch / "small");
+  const std::uint64_t middle_size = MiddleSizeOf(growth.size);
+  const std::vector<std::string> middle_command = CommandFor(
+      path, WrittenAt(growth.design, middle_size, *scratch / "middle.sv"),
+      middle_size, *scratch / "middle");
   const std::vector<std::string> large_command = CommandFor(
       path, WrittenAt(growth.design, 2 * growth.size, *scratch / "large.sv"),
       2 * growth.size, *scratch / "large");
@@ -464,14 +500,19 @@ auto CheckGrowth(
   if (!small.has_value()) {
     return small.error();
   }
+  auto middle = Compile(lyra, middle_command, *scratch / "middle");
+  if (!middle.has_value()) {
+    return middle.error();
+  }
   auto large = Compile(lyra, large_command, *scratch / "large");
   if (!large.has_value()) {
     return large.error();
   }
   std::set<std::string> work = small->work;
+  work.insert(middle->work.begin(), middle->work.end());
   work.insert(large->work.begin(), large->work.end());
-  const Departed departed =
-      DepartedInWhatWasLeft(growth, path, small->reading, large->reading, work);
+  const Departed departed = DepartedInWhatWasLeft(
+      growth, path, small->reading, middle->reading, large->reading, work);
 
   // The numbers behind a kind, so whoever edits the record reads what moved
   // rather than a verdict; for bytes, how much a step against the least a step
@@ -526,10 +567,11 @@ auto CheckGrowth(
     return std::nullopt;
   }
   return std::format(
-      "'{}' along the {} path, compiled at N={} and N={}:\n{}"
-      "  the two runs:\n    {}\n    {}\n",
-      growth.name, NameOf(path), growth.size, 2 * growth.size, differs,
-      Joined(small_command), Joined(large_command));
+      "'{}' along the {} path, compiled at N={}, N={} and N={}:\n{}"
+      "  the three runs:\n    {}\n    {}\n    {}\n",
+      growth.name, NameOf(path), growth.size, middle_size, 2 * growth.size,
+      differs, Joined(small_command), Joined(middle_command),
+      Joined(large_command));
 }
 
 auto Trimmed(std::string_view text) -> std::string_view {
@@ -684,6 +726,11 @@ auto LoadGrowthCases(
   for (auto& [name, growth] : cases) {
     if (growth.size == 0) {
       problems.push_back(std::format("design '{}' is given no size", name));
+    } else if (MiddleSizeOf(growth.size) == growth.size) {
+      problems.push_back(
+          std::format(
+              "design '{}' is given a size with none between it and twice it",
+              name));
     } else {
       loaded.push_back(std::move(growth));
     }

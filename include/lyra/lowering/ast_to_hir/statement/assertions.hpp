@@ -5,6 +5,8 @@
 //   - Concurrent assert / assume / cover (LRM 16.14)
 //   - expect (LRM 16.17)
 
+#include <unordered_set>
+
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/source_span.hpp"
 #include "lyra/hir/stmt.hpp"
@@ -68,7 +70,7 @@ struct StaticConcurrentAssertion {
 // since the body around it still runs it.
 [[nodiscard]] auto BlocksLeftOut(
     const slang::ast::Statement& body, support::AssertionPolicy policy)
-    -> std::vector<const slang::ast::StatementBlockSymbol*>;
+    -> std::unordered_set<const slang::ast::StatementBlockSymbol*>;
 
 // Declares the statement being lowered, written at `span`, as one the
 // assertion control tasks select (LRM 20.11), in the scope it stands in.

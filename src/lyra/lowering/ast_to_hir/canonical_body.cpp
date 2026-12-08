@@ -11,6 +11,7 @@
 #include <slang/ast/symbols/InstanceSymbols.h>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 
 namespace lyra::lowering::ast_to_hir {
@@ -57,7 +58,7 @@ auto CounterpartUnder(
   }
   const slang::ast::Symbol* found = &body;
   for (const MemberSite& site : std::views::reverse(sites)) {
-    const auto members = ScopeOf(*found).members();
+    const CountedMembers members = MembersOf(ScopeOf(*found));
     const auto member =
         std::ranges::find_if(members, [&](const slang::ast::Symbol& candidate) {
           return candidate.getIndex() == site.index &&
@@ -129,7 +130,9 @@ auto VirtualInterfaceStandInOf(const slang::ast::InstanceSymbol& inst)
   return nullptr;
 }
 
-auto LoweringNameOf(const slang::ast::InstanceSymbol& inst) -> std::string {
+auto LoweringNameOf(
+    const slang::ast::InstanceSymbol& inst, const GenerateConstructs& generates)
+    -> std::string {
   const slang::ast::InstanceSymbol& lowered_for = CanonicalInstanceOf(inst);
   // A stand-in for a virtual interface's type stands nowhere in the hierarchy,
   // whatever path it was given, and is the interface under the type's
@@ -140,7 +143,8 @@ auto LoweringNameOf(const slang::ast::InstanceSymbol& inst) -> std::string {
   if (stand_in == nullptr) return lowered_for.getHierarchicalPath();
   std::string below = lowered_for.getHierarchicalPath();
   below.erase(0, stand_in->getHierarchicalPath().size());
-  return "virtual " + InterfaceIdentity(*stand_in, PathNames{}) + below;
+  return "virtual " + InterfaceIdentity(*stand_in, PathNames(generates)) +
+         below;
 }
 
 }  // namespace lyra::lowering::ast_to_hir

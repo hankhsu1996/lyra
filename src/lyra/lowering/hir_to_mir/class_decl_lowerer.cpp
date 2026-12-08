@@ -2,6 +2,8 @@
 
 #include <cstdint>
 #include <expected>
+#include <functional>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -1182,6 +1184,27 @@ auto ClassDeclLowerer::PopulateBodies(
   // its MIR record still carries the signature -- receiver, named parameters,
   // and result type -- so the backend can emit the class's declaration, but
   // no body is produced, and the absence of one is what states the shape.
+  //
+  // A method is automatic (LRM 8.6), so its formals and its result are its
+  // body's own already; what it keeps for every call is a static variable it
+  // declares, which the class keeps under the method's name. A static property
+  // names the method declaring it and a method lists none, so they are gathered
+  // by method here.
+  std::map<std::string, std::vector<hir::StaticPropertyId>, std::less<>>
+      kept_by_method;
+  for (const hir::SubroutineDecl& method : hir_class.methods) {
+    kept_by_method.try_emplace(method.name);
+  }
+  for (const hir::StaticPropertyId property :
+       declared.static_properties.Ids()) {
+    const std::vector<support::DefPathData>& within =
+        declared.static_properties.Get(property).name.within.data;
+    if (within.empty()) continue;
+    if (const auto* method =
+            std::get_if<support::SubroutineStep>(&within.front())) {
+      kept_by_method[method->name].push_back(property);
+    }
+  }
   const auto lower_method =
       [&](const hir::SubroutineDecl& method, CallableForm form,
           hir::MethodId method_id,
@@ -1216,21 +1239,11 @@ auto ClassDeclLowerer::PopulateBodies(
       }
       return std::nullopt;
     };
-    // A method is automatic (LRM 8.6), so its formals and its result are its
-    // body's own already; what it keeps for every call is a static variable it
-    // declares, which the class keeps under the method's name.
     std::vector<SubroutineStatic> kept;
     for (const hir::StaticPropertyId property :
-         declared.static_properties.Ids()) {
+         kept_by_method.find(method.name)->second) {
       const hir::DeclaredStatic& variable =
           declared.static_properties.Get(property);
-      const std::vector<support::DefPathData>& within =
-          variable.name.within.data;
-      if (within.empty() ||
-          within.front() != support::DefPathData{
-                                support::SubroutineStep{.name = method.name}}) {
-        continue;
-      }
       kept.push_back(
           SubroutineStatic{
               .origin =

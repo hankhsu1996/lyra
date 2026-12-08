@@ -4,7 +4,8 @@
 // anywhere but for its clock. N is how many blocks the loop counts out.
 // @each-adds: mir.callables 1, mir.types 1, lir.functions 1, lir.types 1, bytes,
 // @each-adds: lir.type steps 2
-// @each-adds: members read
+// @each-adds: hir.members read, hir.entries walked, mir.entries walked,
+// @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked
 module Top #(parameter int N = 4);
   logic clk;
   logic [N-1:0] d;

@@ -24,6 +24,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/parallel.hpp"
+#include "lyra/base/work_counter.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/dpi/abi_header.hpp"
 #include "lyra/driver/action_cache.hpp"
@@ -1189,6 +1190,7 @@ auto CppProjectSink::Write(const mir::CompilationUnit& unit) const
     -> diag::Result<EmittedUnit> {
   const profiling::TimeTraceScope span(
       "emit C++", [&] { return unit.body_name; });
+  const base::WorkStage stage("cpp");
   diag::DiagnosticSink refused;
   const backend::cpp::CppUnitArtifacts artifacts = backend::cpp::EmitCppUnit(
       unit, backend::cpp::TypeOperationBodiesOf(unit, body_builder_for_(unit)),
@@ -1282,6 +1284,7 @@ void CppProjectSink::WriteDeclarations(WrittenUnit& written) {
 }
 
 void CppProjectSink::Collect(EmittedUnit unit) {
+  const base::WorkStage stage("cpp");
   std::visit(
       Overloaded{
           [&](WrittenUnit& written) {
@@ -1307,6 +1310,7 @@ void CppProjectSink::Collect(EmittedUnit unit) {
 auto CppProjectSink::Finish(
     const mir::CompilationUnit& root, std::string_view notices)
     -> diag::Result<void> {
+  const base::WorkStage stage("cpp");
   auto written = Write(root);
   if (!written) {
     return std::unexpected(std::move(written.error()));
@@ -1338,6 +1342,7 @@ auto CppProjectSink::Finish(
 }
 
 auto CppProjectSink::TakeSources() -> EmittedCppSources {
+  const base::WorkStage stage("cpp");
   for (TranslationUnit& unit : translation_units_) {
     std::set<std::string> reached;
     std::vector<std::string> pending = std::move(unit.includes);

@@ -95,3 +95,10 @@ enum class CovergroupMethod : std::uint8_t {
 };
 
 }  // namespace lyra::hir
+
+template <>
+struct std::hash<lyra::hir::CovergroupId> {
+  auto operator()(lyra::hir::CovergroupId id) const noexcept -> std::size_t {
+    return std::hash<std::uint32_t>{}(id.value);
+  }
+};

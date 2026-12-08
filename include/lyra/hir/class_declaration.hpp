@@ -2,10 +2,9 @@
 
 #include <optional>
 #include <string>
-#include <string_view>
 #include <vector>
 
-#include "lyra/base/arena.hpp"
+#include "lyra/base/indexed_arena.hpp"
 #include "lyra/hir/callee_interface.hpp"
 #include "lyra/hir/class_id.hpp"
 #include "lyra/hir/class_ref.hpp"
@@ -32,8 +31,10 @@ struct DeclaredProperty {
 // The properties of an object of a class, each at the position the class
 // places it: the ones another unit may name first, in the order the class
 // declares them, then the `local` ones, so adding a `local` property moves no
-// position a referrer counted.
-using DeclaredProperties = base::Arena<DeclaredProperty, FieldId>;
+// position a referrer counted. A class declares at most one member under a
+// name, and a property is found by it.
+using DeclaredProperties =
+    base::IndexedArena<DeclaredProperty, FieldId, base::ByName<std::string>>;
 
 // One variable the class itself keeps rather than an object of it: a static
 // property (LRM 8.9), or a static variable a method or the constructor
@@ -52,46 +53,17 @@ struct DeclaredStatic {
 // as its other properties are, then the static variables of its methods and
 // its constructor, subroutine by subroutine in the order the class places its
 // methods, the constructor last, and each one's in the order it declares them.
-using DeclaredStaticProperties = base::Arena<DeclaredStatic, StaticPropertyId>;
+// Each is found by the name the class names it by.
+using DeclaredStaticProperties = base::IndexedArena<
+    DeclaredStatic, StaticPropertyId, base::ByName<support::QualifiedName>>;
 
 // The methods a class declares, each at the position the class places it: the
 // ones it defines, then its pure virtual prototypes (LRM 8.21), then its
 // constraint blocks (LRM 18.5), then the method making each covergroup it
-// embeds (LRM 19.4.1), so a position counted here is the method's own.
-using DeclaredMethods = base::Arena<DeclaredMethod, MethodId>;
-
-// Where the property named `name` sits among `properties`, or nothing where
-// none carries that name. A class declares at most one member under a name.
-[[nodiscard]] inline auto FindProperty(
-    const DeclaredProperties& properties, std::string_view name)
-    -> std::optional<FieldId> {
-  for (const FieldId id : properties.Ids()) {
-    if (properties.Get(id).name == name) return id;
-  }
-  return std::nullopt;
-}
-
-// Where the class keeps what it names `name` among `statics`, or nothing where
-// it keeps nothing under that name.
-[[nodiscard]] inline auto FindStatic(
-    const DeclaredStaticProperties& statics, const support::QualifiedName& name)
-    -> std::optional<StaticPropertyId> {
-  for (const StaticPropertyId id : statics.Ids()) {
-    if (statics.Get(id).name == name) return id;
-  }
-  return std::nullopt;
-}
-
-// The method declared under `name` among `methods`, or nothing where the class
-// declares none such. A class declares at most one method under a name.
-[[nodiscard]] inline auto FindMethod(
-    const DeclaredMethods& methods, std::string_view name)
-    -> std::optional<MethodId> {
-  for (const MethodId id : methods.Ids()) {
-    if (methods.Get(id).prototype.name == name) return id;
-  }
-  return std::nullopt;
-}
+// embeds (LRM 19.4.1), so a position counted here is the method's own. A class
+// declares at most one method under a name, and a method is found by it.
+using DeclaredMethods =
+    base::IndexedArena<DeclaredMethod, MethodId, ByPrototypeName>;
 
 // The method among `methods` that `randomize()` calls in place of `hook` on an
 // object of the class (LRM 18.6.2), or nothing where the class declares none.

@@ -46,6 +46,7 @@
 #include "lyra/lowering/ast_to_hir/generate_construct.hpp"
 #include "lyra/lowering/ast_to_hir/library_cell.hpp"
 #include "lyra/lowering/ast_to_hir/outside_reach.hpp"
+#include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/stable_hash/fingerprint.hpp"
 #include "lyra/support/def_path.hpp"
 
@@ -359,15 +360,16 @@ auto DefinitionNameOf(const slang::ast::InstanceSymbol& inst) -> std::string {
       definition.name);
 }
 
-auto PathStepOf(const slang::ast::GenerateBlockSymbol& block)
-    -> support::GenerateBlockStep {
+auto PathStepOf(
+    const slang::ast::GenerateBlockSymbol& block,
+    const GenerateConstructs& generates) -> support::GenerateBlockStep {
   const std::optional<std::uint64_t> index =
       block.getArrayIndex() == nullptr
           ? std::nullopt
           : std::optional{static_cast<std::uint64_t>(LoopIndexOf(block))};
   return support::GenerateBlockStep{
       .label = GenerateBlockLabel(block),
-      .disambiguator = LabelDisambiguatorOf(block),
+      .disambiguator = generates.LabelDisambiguatorOf(block),
       .distinguisher = index};
 }
 
@@ -383,7 +385,7 @@ auto PathNames::InterfaceNameOf(const slang::ast::InstanceSymbol& iface) const
 
 auto PathNames::BlockStepOf(const slang::ast::GenerateBlockSymbol& block) const
     -> support::GenerateBlockStep {
-  return PathStepOf(block);
+  return PathStepOf(block, *generates_);
 }
 
 auto ArgumentsDigest(const ClassKey& key) -> std::optional<std::uint64_t> {
@@ -646,13 +648,10 @@ auto DeclaredInAnInstance(const slang::ast::Symbol& decl) -> bool {
   return IsInstanceScope(ReplicatingScope(decl));
 }
 
-auto InstancesOf(const slang::ast::Symbol& type)
-    -> std::vector<const slang::ast::Scope*> {
-  std::vector<const slang::ast::Scope*> instances;
+auto InstancesOf(const slang::ast::Symbol& type) -> TypeInstances {
+  TypeInstances instances;
   for (const slang::ast::Scope* reached : InstanceOccurrencesOf(type)) {
-    if (!std::ranges::contains(instances, reached)) {
-      instances.push_back(reached);
-    }
+    instances.Intern(reached);
   }
   return instances;
 }
@@ -715,7 +714,7 @@ auto LexicalReach(
 
 auto InstancePatternOf(const slang::ast::Symbol& type)
     -> std::vector<std::string> {
-  const std::vector<const slang::ast::Scope*> instances = InstancesOf(type);
+  const TypeInstances instances = InstancesOf(type);
   const slang::ast::Scope& declaring = ReplicatingScope(type);
   std::vector<std::string> pattern;
   for (const slang::ast::Scope* reached : InstanceOccurrencesOf(type)) {
@@ -726,10 +725,7 @@ auto InstancePatternOf(const slang::ast::Symbol& type)
         continue;
       }
     }
-    pattern.push_back(
-        std::format(
-            "at {}",
-            std::ranges::find(instances, reached) - instances.begin()));
+    pattern.push_back(std::format("at {}", instances.Find(reached)->value));
   }
   return pattern;
 }
@@ -1044,7 +1040,7 @@ auto QualifiedStaticsOf(const slang::ast::SubroutineSymbol& subroutine)
   std::vector<QualifiedStatic> statics;
   const auto collect = [&](const auto& self,
                            const slang::ast::Scope& scope) -> void {
-    for (const slang::ast::Symbol& member : scope.members()) {
+    for (const slang::ast::Symbol& member : MembersOf(scope)) {
       if (const auto* block =
               member.as_if<slang::ast::StatementBlockSymbol>()) {
         self(self, *block);
@@ -1065,17 +1061,16 @@ auto QualifiedStaticsOf(const slang::ast::SubroutineSymbol& subroutine)
 auto CovergroupNameOf(const slang::ast::CovergroupType& covergroup)
     -> std::string_view {
   if (!covergroup.name.empty()) return covergroup.name;
-  const auto& embedding =
-      covergroup.getParentScope()->asSymbol().as<slang::ast::ClassType>();
-  for (const auto& property :
-       embedding.membersOfType<slang::ast::ClassPropertySymbol>()) {
-    if (&property.getType().getCanonicalType() == &covergroup) {
-      return property.name;
-    }
+  // A covergroup a class embeds is anonymous, and the name its declaration
+  // writes declares the property of its type (LRM 19.4).
+  const slang::syntax::SyntaxNode* declaration = covergroup.getSyntax();
+  if (declaration == nullptr) {
+    throw InternalError(
+        "CovergroupNameOf: a covergroup a class embeds is declared in its "
+        "text");
   }
-  throw InternalError(
-      "CovergroupNameOf: a covergroup a class embeds is the type of one of its "
-      "properties");
+  return declaration->as<slang::syntax::CovergroupDeclarationSyntax>()
+      .name.valueText();
 }
 
 auto DefPathOf(

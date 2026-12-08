@@ -21,6 +21,7 @@
 
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/work_counter.hpp"
 
 namespace lyra::statistics {
 
@@ -64,7 +65,6 @@ struct State {
   // threads took them, so the name is both what joins a body's records and
   // what makes two runs of one design list their bodies alike.
   std::map<std::string, BodyRecord, std::less<>> bodies;
-  std::map<std::string, std::uint64_t, std::less<>> work;
   std::vector<ChildRecord> children;
   // The most memory a tool reaped since the running stage began held.
   std::uint64_t tools_peak_rss_bytes = 0;
@@ -131,6 +131,7 @@ auto BodyNamed(State& state, std::string_view body) -> BodyRecord& {
 
 void Enable() {
   TheState().enabled = true;
+  base::StartCountingWork();
 }
 
 auto Enabled() -> bool {
@@ -213,20 +214,6 @@ void RecordNestingDepth(
       .depths.push_back(FormDepth{.form = std::string(form), .depth = depth});
 }
 
-void RecordWork(std::string_view kind) {
-  if (!Enabled()) {
-    return;
-  }
-  State& state = TheState();
-  const std::scoped_lock lock(state.lock);
-  const auto found = state.work.find(kind);
-  if (found != state.work.end()) {
-    ++found->second;
-  } else {
-    state.work.emplace(std::string(kind), 1);
-  }
-}
-
 void RecordChild(std::string command, ChildUsage usage) {
   if (!Enabled()) {
     return;
@@ -281,7 +268,7 @@ auto Write(const std::filesystem::path& path)
          {"nesting_depth", std::move(nesting_depth)}});
   }
   nlohmann::ordered_json work = nlohmann::ordered_json::object();
-  for (const auto& [kind, count] : state.work) {
+  for (const auto& [kind, count] : base::CountedWork()) {
     work[kind] = count;
   }
   nlohmann::ordered_json children = nlohmann::ordered_json::array();

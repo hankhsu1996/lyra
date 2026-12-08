@@ -298,11 +298,11 @@ Rules:
         Scope: include/lyra/hir/*.hpp.
 
   A030  Below AST-to-HIR nothing finds a declaration by name through HIR's
-        lookups, or through HIR-to-MIR's helpers that find one by its key's
-        text or its path: a call of one is in HIR_LOOKUPS_BELOW, listed with
-        what still finds that way, which only shrinks. The lists of helpers
-        are the ones known; a new kind of lookup joins them where it is
-        found.
+        lookups -- a helper, or a keyed pool's `IdOf` -- or through
+        HIR-to-MIR's helpers that find one by its key's text or its path: a
+        call of one is in HIR_LOOKUPS_BELOW, listed with what still finds
+        that way, which only shrinks. The lists of helpers are the ones known;
+        a new kind of lookup joins them where it is found.
         Scope: HIR-to-MIR, MIR, MIR-to-LIR, LIR and the backends, sources
         and headers.
 
@@ -359,6 +359,17 @@ Rules:
         A width read from a constant of the test's own is not seen.
         Scope: tests/; every BUILD file and .bzl file, except
         tools/bazel/compiles_at_once.bzl.
+
+  A035  Lowering to HIR reads a front-end scope's members only through
+        `MembersOf` or `MembersOfType`, which count each member read. What a
+        unit's lowering reads has to follow what the unit holds, and a
+        question about one member answered by reading its siblings is work
+        growing with the square of the scope; the count is how a growth test
+        sees that, and a read made around the counted entry is a read no test
+        can see. The front end's own `members()`, `membersOfType<T>()` and
+        sibling chain are therefore read in one place.
+        Scope: src/lyra/lowering/ast_to_hir/, include/lyra/lowering/ast_to_hir/,
+        except include/lyra/lowering/ast_to_hir/scope_members.hpp.
 
 When a rule fires, the printed message includes a fixed reminder that the
 fix is to change the ownership boundary, NOT to rename the function.
@@ -1593,7 +1604,7 @@ def check_a029(repo_root: Path) -> list[str]:
 A030_LOOKUP_PATTERN = re.compile(
     r"\b(Find(?:Method|Property|Static|Callable|Member|ViewName|"
     r"DisableTarget|ClockingBlock|Parameter|Variable|Subroutine|Class|"
-    r"Covergroup|ScopeClass|Extern))\s*\(")
+    r"Covergroup|ScopeClass|Extern)|IdOf)\s*\(")
 A030_SCOPE = (
     "src/lyra/lowering/hir_to_mir", "include/lyra/lowering/hir_to_mir",
     "src/lyra/mir", "include/lyra/mir", "src/lyra/mir_transform",
@@ -1869,6 +1880,28 @@ def check_a034(repo_root: Path) -> list[str]:
                     f"  {rel}:{lineno}: A034 reserves cores or states a count "
                     f"of compiles outside {A034_MACRO}; declare the target a "
                     f"parallel_cc_test, so the two are one number")
+    return errors
+
+
+# Rule A035
+A035_HOME = "include/lyra/lowering/ast_to_hir/scope_members.hpp"
+A035_ROOTS = ("src/lyra/lowering/ast_to_hir", "include/lyra/lowering/ast_to_hir")
+A035_PATTERN = re.compile(
+    r"(?:\.|->)\s*(?:members\s*\(|(?:template\s+)?membersOfType\s*<"
+    r"|getFirstMember\s*\(|getNextSibling\s*\(|nextInScope\b)")
+
+
+def check_a035(repo_root: Path) -> list[str]:
+    errors = []
+    for path, rel in iter_files(repo_root, *A035_ROOTS):
+        if str(rel) == A035_HOME:
+            continue
+        for lineno, line in enumerate(path.read_text().splitlines(), 1):
+            if A035_PATTERN.search(strip_comment(line)):
+                errors.append(
+                    f"  {rel}:{lineno}: A035 reads a scope's members around "
+                    f"the counted entry; read them with MembersOf or "
+                    f"MembersOfType, so a growth test sees the read")
     return errors
 
 
@@ -2475,6 +2508,12 @@ def run_self_tests() -> bool:
                  "A030 lookup")
     ok &= expect(not A030_LOOKUP_PATTERN.search("FindEvaluator(e)"),
                  "A030 false-pos")
+    ok &= expect(
+        A030_LOOKUP_PATTERN.search("declared.methods.IdOf(name)"),
+        "A030 a keyed pool's lookup by name is reported")
+    ok &= expect(
+        not A030_LOOKUP_PATTERN.search("signature.ClassIdOf(key)"),
+        "A030 an identity interned for a key is no lookup by name")
     # A031
     ok &= expect(
         A031_PATTERN.search("mir::TypeInterfaceOf(unit, type)"),
@@ -2584,6 +2623,24 @@ def run_self_tests() -> bool:
                      f"A034 reserves outside the macro: {reserving}")
     ok &= expect(not A034_RESERVATION_PATTERN.search(
         '    tags = ["nightly"],'), "A034 keeps an unrelated tag")
+
+    # A035
+    for read in (
+            "  for (const auto& member : scope.members()) {",
+            "  for (const auto& member : scope->members()) {",
+            "       cls.membersOfType<slang::ast::ClassType>()) {",
+            "       aggregate.template membersOfType<slang::ast::FieldSymbol>()",
+            "  const slang::ast::Symbol* at = scope.getFirstMember();",
+            "    at = at->getNextSibling();",
+            "    at = at->nextInScope;"):
+        ok &= expect(A035_PATTERN.search(read), f"A035 reads around: {read}")
+    for kept in (
+            "  for (const auto& member : MembersOf(scope)) {",
+            "       MembersOfType<slang::ast::ClassType>(cls)) {",
+            "  const auto members = MembersOf(ScopeOf(*found));",
+            "  return hir::StructType{.members = std::move(members)};",
+            "  for (const auto& field : type.members) {"):
+        ok &= expect(not A035_PATTERN.search(kept), f"A035 keeps: {kept}")
     return ok
 
 
@@ -2624,6 +2681,7 @@ CHECKS = [
     ("A032 library reads a composed type", check_a032),
     ("A033 read set put together outside its home", check_a033),
     ("A034 test runs more at once than it reserves", check_a034),
+    ("A035 scope's members read around the counted entry", check_a035),
 ]
 
 

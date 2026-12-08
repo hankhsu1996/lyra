@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <expected>
+#include <map>
 #include <optional>
 #include <span>
 #include <utility>
@@ -280,17 +281,24 @@ auto ClockingInputReadBy(
       leaf == nullptr) {
     return std::nullopt;
   }
-  for (const hir::ClockingBlockId block : hir_scope.clocking_blocks.Ids()) {
-    const hir::ClockingBlockDecl& decl = hir_scope.clocking_blocks.Get(block);
+  return scope.ClockingInputSampling(leaf->object);
+}
+
+auto ClockingInputsBySignal(const hir::StructuralScope& scope)
+    -> std::map<hir::StructuralDataObjectId, ClockingInputRef> {
+  std::map<hir::StructuralDataObjectId, ClockingInputRef> by_signal;
+  for (const hir::ClockingBlockId block : scope.clocking_blocks.Ids()) {
+    const hir::ClockingBlockDecl& decl = scope.clocking_blocks.Get(block);
     for (const hir::ClockvarId at : decl.clockvars.Ids()) {
       const hir::Clockvar& clockvar = decl.clockvars.Get(at);
-      if (clockvar.input.has_value() &&
-          clockvar.input->sample == leaf->object) {
-        return ClockingInputRef{.block = block, .clockvar = at};
+      if (clockvar.input.has_value()) {
+        by_signal.try_emplace(
+            clockvar.input->sample,
+            ClockingInputRef{.block = block, .clockvar = at});
       }
     }
   }
-  return std::nullopt;
+  return by_signal;
 }
 
 auto LowerClockingSample(

@@ -1,10 +1,11 @@
 #pragma once
 
 #include <cstdint>
-#include <format>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include <slang/ast/HierarchicalReference.h>
@@ -15,6 +16,7 @@
 #include <slang/numeric/SVInt.h>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/lowering/ast_to_hir/scope_members.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -48,25 +50,62 @@ namespace lyra::lowering::ast_to_hir {
   return false;
 }
 
-// Every block one construct produced, in the order the source wrote them,
-// whether or not this elaboration selected each. The ones no elaboration
-// selected are present and marked rather than dropped, which is what lets a
-// construct state every alternative wherever it stands.
-[[nodiscard]] inline auto AlternativesOfConstruct(
-    const slang::ast::GenerateBlockSymbol& first)
-    -> std::vector<const slang::ast::GenerateBlockSymbol*> {
-  std::vector<const slang::ast::GenerateBlockSymbol*> alternatives;
-  const slang::ast::Scope* scope = first.getParentScope();
-  if (scope == nullptr) return {&first};
-  for (const auto& member : scope->members()) {
-    const auto* block = member.as_if<slang::ast::GenerateBlockSymbol>();
-    if (block == nullptr || block->constructIndex != first.constructIndex) {
-      continue;
-    }
-    alternatives.push_back(block);
-  }
-  return alternatives;
-}
+// What each scope's generate constructs are, read off the scope's members in
+// one walk the first time anything about one of them is asked: which blocks
+// each construct produced, and where each block stands among those sharing its
+// label. Asking about one block then costs that block, never
+// the scope's other members. The answers are the front end's, the same
+// whichever unit asks, so one is kept for the run; it fills as it is read, and
+// it is read only while the front end is, one unit at a time.
+class GenerateConstructs {
+ public:
+  GenerateConstructs() = default;
+  GenerateConstructs(const GenerateConstructs&) = delete;
+  auto operator=(const GenerateConstructs&) -> GenerateConstructs& = delete;
+  GenerateConstructs(GenerateConstructs&&) = delete;
+  auto operator=(GenerateConstructs&&) -> GenerateConstructs& = delete;
+  ~GenerateConstructs() = default;
+
+  // Every block the construct of `block` produced, in the order the source
+  // wrote them, whether or not this elaboration selected each. The ones no
+  // elaboration selected are present and marked rather than dropped, which is
+  // what lets a construct state every alternative wherever it stands.
+  [[nodiscard]] auto AlternativesOf(
+      const slang::ast::GenerateBlockSymbol& block) const
+      -> std::span<const slang::ast::GenerateBlockSymbol* const>;
+
+  // Whether the visit at this block is the visit that handles its construct,
+  // which is the first block the construct produced. A block no conditional
+  // produced is a construct of one and always answers yes.
+  [[nodiscard]] auto OpensItsConstruct(
+      const slang::ast::GenerateBlockSymbol& block) const -> bool;
+
+  // Which one `block` is among the generate blocks of its scope that carry its
+  // label, counted in the order the source wrote them: zero for the first, and
+  // so for a label nothing shares. Alternatives may share a label, those of
+  // one conditional and those of two of which a scope builds only one (LRM
+  // 27.5), and the count runs over every alternative the source wrote, built or
+  // not, so every elaboration of the scope reaches the same number. The blocks
+  // of a loop are one definition (LRM 27.4) and take the loop's count.
+  [[nodiscard]] auto LabelDisambiguatorOf(
+      const slang::ast::GenerateBlockSymbol& block) const -> std::uint32_t;
+
+ private:
+  // One scope's constructs: the blocks of each, by the index the front end
+  // gave the construct, and the count of each generate member, block or loop,
+  // among those before it sharing its label.
+  struct Listing {
+    std::unordered_map<
+        std::uint32_t, std::vector<const slang::ast::GenerateBlockSymbol*>>
+        constructs;
+    std::unordered_map<const slang::ast::Symbol*, std::uint32_t> disambiguators;
+  };
+
+  [[nodiscard]] auto ListingOf(const slang::ast::Scope& scope) const
+      -> const Listing&;
+
+  mutable std::unordered_map<const slang::ast::Scope*, Listing> listings_;
+};
 
 // The value a loop's index stood at for `block`, one of the blocks the loop
 // counted out, which is how a name selects it (LRM 27.4). A genvar holds an
@@ -104,7 +143,7 @@ namespace lyra::lowering::ast_to_hir {
 [[nodiscard]] inline auto LoopIndexParameterOf(
     const slang::ast::GenerateBlockSymbol& block)
     -> const slang::ast::ParameterSymbol* {
-  for (const auto& member : block.members()) {
+  for (const auto& member : MembersOf(block)) {
     const auto* parameter = member.as_if<slang::ast::ParameterSymbol>();
     if (parameter != nullptr && parameter->isFromGenvar()) {
       return parameter;
@@ -140,51 +179,6 @@ namespace lyra::lowering::ast_to_hir {
     return loop->getExternalName();
   }
   return std::nullopt;
-}
-
-// Which one `block` is among the generate blocks of its scope that carry its
-// label, counted in the order the source wrote them: zero for the first, and
-// so for a label nothing shares. Alternatives may share a label, those of one
-// conditional and those of two of which a scope builds only one (LRM 27.5), and
-// the count runs over every alternative the source wrote, built or not, so
-// every elaboration of the scope reaches the same number. The blocks of a loop
-// are one definition (LRM 27.4) and take the loop's count.
-[[nodiscard]] inline auto LabelDisambiguatorOf(
-    const slang::ast::GenerateBlockSymbol& block) -> std::uint32_t {
-  const slang::ast::Symbol* written = &block;
-  if (block.getArrayIndex() != nullptr) {
-    const slang::ast::Scope* loop = block.getParentScope();
-    if (loop == nullptr) return 0;
-    written = &loop->asSymbol();
-  }
-  const slang::ast::Scope* scope = written->getParentScope();
-  if (scope == nullptr) return 0;
-  const std::optional<std::string> label = ExternalNameOfGenerate(*written);
-  std::uint32_t earlier = 0;
-  for (const auto& member : scope->members()) {
-    if (&member == written) return earlier;
-    if (ExternalNameOfGenerate(member) == label) ++earlier;
-  }
-  throw InternalError(
-      "LabelDisambiguatorOf: a generate block is a member of the scope "
-      "holding it");
-}
-
-// Whether the visit at this block is the visit that handles its construct,
-// which is the first block the construct produced. A block no conditional
-// produced is a construct of one and always answers yes.
-[[nodiscard]] inline auto OpensItsConstruct(
-    const slang::ast::GenerateBlockSymbol& block) -> bool {
-  const slang::ast::Scope* scope = block.getParentScope();
-  if (scope == nullptr) return true;
-  for (const auto& member : scope->members()) {
-    const auto* other = member.as_if<slang::ast::GenerateBlockSymbol>();
-    if (other == nullptr || other->constructIndex != block.constructIndex) {
-      continue;
-    }
-    return other == &block;
-  }
-  return true;
 }
 
 }  // namespace lyra::lowering::ast_to_hir

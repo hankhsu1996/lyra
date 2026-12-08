@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -38,6 +39,17 @@ struct DeclaredSubroutine {
   std::vector<std::optional<Id>> defaults;
 
   auto operator==(const DeclaredSubroutine&) const -> bool = default;
+};
+
+// Finds a subroutine a scope declares by the name it was declared under.
+struct ByPrototypeName {
+  using Key = std::string;
+  using Hash = std::hash<std::string>;
+
+  template <typename Subroutine>
+  auto operator()(const Subroutine& subroutine) const -> const std::string& {
+    return subroutine.prototype.name;
+  }
 };
 
 }  // namespace lyra::hir

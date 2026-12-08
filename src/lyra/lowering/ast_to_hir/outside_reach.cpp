@@ -1,6 +1,7 @@
 #include "lyra/lowering/ast_to_hir/outside_reach.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -20,9 +21,11 @@
 #include <slang/ast/symbols/SubroutineSymbols.h>
 #include <slang/ast/types/AllTypes.h>
 
+#include "lyra/base/hash.hpp"
 #include "lyra/lowering/ast_to_hir/canonical_body.hpp"
 #include "lyra/lowering/ast_to_hir/climb.hpp"
 #include "lyra/lowering/ast_to_hir/pattern_visitor.hpp"
+#include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/profiling/time_trace.hpp"
 
@@ -45,6 +48,9 @@ struct ReachedOutside : PatternVisitor<ReachedOutside> {
   std::vector<const slang::ast::Scope*> class_scopes;
   std::vector<const slang::ast::ParameterSymbol*> foreign_parameters;
   std::unordered_set<const slang::ast::ClassType*> classes_noted;
+  std::unordered_set<const slang::ast::Scope*> class_scopes_noted;
+  std::unordered_set<const slang::ast::ParameterSymbol*>
+      foreign_parameters_noted;
 
   using PatternVisitor::handle;
 
@@ -127,8 +133,7 @@ struct ReachedOutside : PatternVisitor<ReachedOutside> {
     }
     uses.push_back(
         NameUse{
-            .found = &found,
-            .path = std::move(path),
+            .name = {.found = &found, .path = std::move(path)},
             .landing = ClimbOutOf(found, written, *body)});
   }
 
@@ -139,7 +144,7 @@ struct ReachedOutside : PatternVisitor<ReachedOutside> {
     if (holder == nullptr) return;
     if (const auto* param = found.as_if<slang::ast::ParameterSymbol>();
         param != nullptr && InAnotherInstance(*holder) &&
-        !std::ranges::contains(foreign_parameters, param)) {
+        foreign_parameters_noted.insert(param).second) {
       foreign_parameters.push_back(param);
     }
     if (const auto* cls = holder->asSymbol().as_if<slang::ast::ClassType>()) {
@@ -152,7 +157,7 @@ struct ReachedOutside : PatternVisitor<ReachedOutside> {
     if (canonical.isClass() || canonical.isCovergroup()) {
       const slang::ast::Scope& scope = ReplicatingScope(canonical);
       if (InAnotherInstance(scope) &&
-          !std::ranges::contains(class_scopes, &scope)) {
+          class_scopes_noted.insert(&scope).second) {
         class_scopes.push_back(&scope);
       }
       // A class reaches the instance of what it extends and of each interface
@@ -197,10 +202,20 @@ struct ReachedOutside : PatternVisitor<ReachedOutside> {
 
 }  // namespace
 
+auto WrittenName::Hash::operator()(const WrittenName& name) const
+    -> std::size_t {
+  std::size_t seed = 0;
+  base::HashField(seed, name.found);
+  for (const slang::ast::Symbol* step : name.path) {
+    base::HashField(seed, step);
+  }
+  return seed;
+}
+
 auto InstancesHeldIn(const slang::ast::Scope& scope)
     -> std::vector<const slang::ast::InstanceSymbol*> {
   std::vector<const slang::ast::InstanceSymbol*> held;
-  for (const slang::ast::Symbol& member : scope.members()) {
+  for (const slang::ast::Symbol& member : MembersOf(scope)) {
     if (const auto* inst = member.as_if<slang::ast::InstanceSymbol>()) {
       held.push_back(inst);
     } else if (

@@ -4,6 +4,8 @@
 // @each-adds: bytes,
 // @each-adds: mir.constants 3, lir.constants 3
 // @each-adds: mir.statements
+// @each-adds: hir.entries walked, mir.entries walked, lir.entries walked,
+// @each-adds: llvm.entries walked, cpp.entries walked
 module Top #(parameter int N = 4);
   typedef union tagged { [[int m{i};| ]] string text; } u_t;
 
