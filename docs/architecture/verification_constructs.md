@@ -146,9 +146,11 @@ function the declaring unit lays its own out with, from that same published form
 **Bin membership is data built at `new`, and matching is a library operation over it.** A bin's
 values are handed to the coverpoint's library object one range list element at a time; a `with`
 filter is a compiled loop over the values the library lists, and a cross's over each candidate
-tuple. The library takes no callable. A coverpoint of an integral expression is the library's
-integral coverpoint specialized at the coverpoint's type (LRM 19.5.7), and a real one is the real
-coverpoint.
+tuple. The library takes no callable. The variables a filter declares for its value -- `item`, or
+one per crossed coverpoint -- are the filter's own, bound for every candidate whether or not its
+expression reads them, as a lambda's parameters are, and the front end states them on the filter. A
+coverpoint of an integral expression is the library's integral coverpoint specialized at the
+coverpoint's type (LRM 19.5.7), and a real one is the real coverpoint.
 
 **The record outlives the instance, and the options are fields of it.** The library keeps each
 instance's record, items and counts, and each type's record with every instance ever made of it. A

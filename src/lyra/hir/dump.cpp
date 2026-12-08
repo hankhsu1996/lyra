@@ -2204,9 +2204,14 @@ class HirDumper {
                   "Select[{}] || Select[{}]", o.left.value, o.right.value);
             },
             [](const SelectWith& w) -> std::string {
+              std::string values;
+              for (const ProceduralVarId var : w.values) {
+                if (!values.empty()) values += ", ";
+                values += std::format("ProceduralVar[{}]", var.value);
+              }
               return std::format(
-                  "Select[{}] with Expr[{}]", w.candidates.value,
-                  w.filter.value);
+                  "Select[{}] with values=({}) Expr[{}]", w.candidates.value,
+                  values, w.filter.value);
             },
             [](const SelectSet& s) -> std::string {
               return std::format("set Expr[{}]", s.tuples.value);

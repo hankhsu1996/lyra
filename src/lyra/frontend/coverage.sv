@@ -1192,7 +1192,8 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
         for (size_t w = 0; w < width; w++) begin
           key_t key = key_at(value_bins[i].spans, w);
           string bin_name = $sformatf("%s[%s]", value_bins[i].name, spell(key));
-          longint count = per_value_counts[i].exists(key) ? per_value_counts[i][key] : 0;
+          longint count = per_value_counts.exists(i) && per_value_counts[i].exists(key) ?
+              per_value_counts[i][key] : 0;
           counts[bin_name] = counts.exists(bin_name) ? counts[bin_name] + count : count;
         end
       end else if (value_bins[i].spans.size() > 0) begin
