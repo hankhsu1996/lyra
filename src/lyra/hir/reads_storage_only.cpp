@@ -6,6 +6,7 @@
 #include <variant>
 
 #include "lyra/base/overloaded.hpp"
+#include "lyra/hir/operands.hpp"
 #include "lyra/hir/pattern.hpp"
 #include "lyra/hir/range_bounds.hpp"
 #include "lyra/hir/value_ref.hpp"
@@ -63,7 +64,10 @@ auto ReadsOnly(
           [&](const ConversionExpr& e) { return reads(e.operand); },
           [](const ConstantExpr&) { return true; },
           [&](const ValueRangeExpr& e) {
-            return reads_if_present(e.lo) && reads_if_present(e.hi);
+            bool only = true;
+            ReachValueRange(
+                e, [&](ExprId operand) { only = only && reads(operand); });
+            return only;
           },
           [&](const InsideExpr& e) {
             return reads(e.lhs) && all_read(e.items);

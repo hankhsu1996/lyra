@@ -1457,6 +1457,30 @@ class HirDumper {
     }
   }
 
+  static auto FormatValueRangeForm(const ValueRangeForm& form) -> std::string {
+    return std::visit(
+        Overloaded{
+            [](const SimpleValueRange& r) -> std::string {
+              const auto bound = [](const std::optional<ExprId>& b) {
+                return b.has_value() ? std::format("Expr[{}]", b->value)
+                                     : std::string{"$"};
+              };
+              const std::string lo = bound(r.lo);
+              const std::string hi = bound(r.hi);
+              return std::format("[{}:{}]", lo, hi);
+            },
+            [](const AbsoluteToleranceRange& r) -> std::string {
+              return std::format(
+                  "[Expr[{}] +/- Expr[{}]]", r.center.value, r.tolerance.value);
+            },
+            [](const RelativeToleranceRange& r) -> std::string {
+              return std::format(
+                  "[Expr[{}] +%- Expr[{}]] product=Type[{}]", r.center.value,
+                  r.tolerance.value, r.product_type.value);
+            }},
+        form);
+  }
+
   static auto FormatInsideExprNode(const InsideExpr& in) -> std::string {
     std::string items;
     for (std::size_t i = 0; i < in.items.size(); ++i) {
@@ -1612,13 +1636,8 @@ class HirDumper {
                   "ConstantExpr value={}", FormatConstantValue(c.value));
             },
             [](const ValueRangeExpr& r) -> std::string {
-              const auto bound = [](const std::optional<ExprId>& b) {
-                return b.has_value() ? std::format("Expr[{}]", b->value)
-                                     : std::string{"$"};
-              };
-              const std::string lo = bound(r.lo);
-              const std::string hi = bound(r.hi);
-              return std::format("ValueRangeExpr lo={} hi={}", lo, hi);
+              return std::format(
+                  "ValueRangeExpr {}", FormatValueRangeForm(r.form));
             },
             [](const InsideExpr& in) -> std::string {
               return FormatInsideExprNode(in);
@@ -2072,38 +2091,6 @@ class HirDumper {
     Dedent();
   }
 
-  static auto FormatBinElement(const BinElement& element) -> std::string {
-    const auto end = [](const std::optional<ExprId>& e) -> std::string {
-      return e.has_value() ? std::format("Expr[{}]", e->value) : "$";
-    };
-    return std::visit(
-        Overloaded{
-            [](const BinValue& v) -> std::string {
-              return std::format("Expr[{}]", v.value.value);
-            },
-            [&](const BinRange& r) -> std::string {
-              const std::string low = end(r.low);
-              const std::string high = end(r.high);
-              return std::format("[{}:{}]", low, high);
-            },
-            [](const BinTolerance& r) -> std::string {
-              return std::format(
-                  "[Expr[{}] {} Expr[{}]]", r.center.value,
-                  r.in_percent ? "+%-" : "+/-", r.tolerance.value);
-            }},
-        element);
-  }
-
-  static auto FormatBinElements(const std::vector<BinElement>& elements)
-      -> std::string {
-    std::string text;
-    for (const BinElement& element : elements) {
-      if (!text.empty()) text += ", ";
-      text += FormatBinElement(element);
-    }
-    return text;
-  }
-
   static auto BinKindLabel(BinKind kind) -> std::string_view {
     switch (kind) {
       case BinKind::kBins:
@@ -2144,7 +2131,7 @@ class HirDumper {
                   v.array);
               std::string text = std::format(
                   "values{}{} {{{}}}", array, v.wildcard ? " wildcard" : "",
-                  FormatBinElements(v.elements));
+                  FormatExprIds(v.elements));
               if (v.set.has_value()) {
                 text += std::format(" set=Expr[{}]", v.set->value);
               }
@@ -2163,7 +2150,7 @@ class HirDumper {
                 text += " (";
                 for (std::size_t s = 0; s < sequence.size(); ++s) {
                   if (s != 0) text += " => ";
-                  text += FormatBinElements(sequence[s].values);
+                  text += FormatExprIds(sequence[s].values);
                 }
                 text += ")";
               }
@@ -2194,7 +2181,7 @@ class HirDumper {
                       : std::string{});
               if (!b.intersect.empty()) {
                 text += std::format(
-                    " intersect {{{}}}", FormatBinElements(b.intersect));
+                    " intersect {{{}}}", FormatExprIds(b.intersect));
               }
               return text;
             },
@@ -3969,10 +3956,7 @@ class HirDumper {
               for (const DistItem& item : d.items) {
                 Line(
                     std::format(
-                        "item low=Expr[{}]{}{}", item.low.value,
-                        item.high.has_value()
-                            ? std::format(" high=Expr[{}]", item.high->value)
-                            : std::string{},
+                        "item value=Expr[{}]{}", item.value.value,
                         item.weight.has_value()
                             ? std::format(
                                   " weight{}=Expr[{}]",

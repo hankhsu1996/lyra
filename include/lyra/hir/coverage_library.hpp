@@ -149,7 +149,6 @@ struct CoverpointClassMembers {
   ClassMethodTarget add_range;
   ClassMethodTarget add_range_from_least;
   ClassMethodTarget add_range_to_greatest;
-  ClassMethodTarget add_tolerance;
   ClassMethodTarget add_default_bin;
   ClassMethodTarget begin_bins;
   ClassMethodTarget end_bins;

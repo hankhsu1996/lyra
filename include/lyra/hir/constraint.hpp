@@ -1,7 +1,6 @@
 #pragma once
 
 #include <optional>
-#include <string>
 #include <variant>
 #include <vector>
 
@@ -33,12 +32,11 @@ struct ExpressionConstraint {
   auto operator==(const ExpressionConstraint&) const -> bool = default;
 };
 
-// One item of a distribution (LRM 18.5.3): a value or a range `[low:high]`,
-// and its weight, which `:=` gives each value and `:/` shares across the
-// range. An item written with no weight weighs 1 per value.
+// One item of a distribution (LRM 18.5.3): a value or a value range, and its
+// weight, which `:=` gives each value and `:/` shares across the range. An
+// item written with no weight weighs 1 per value.
 struct DistItem {
-  ExprId low;
-  std::optional<ExprId> high;
+  ExprId value;
   std::optional<ExprId> weight;
   bool weight_per_range = false;
 

@@ -5,13 +5,16 @@
 #include <string>
 #include <utility>
 
+#include <slang/ast/Compilation.h>
 #include <slang/ast/Expression.h>
+#include <slang/ast/Scope.h>
 #include <slang/ast/SemanticFacts.h>
 #include <slang/ast/expressions/AssignmentExpressions.h>
 #include <slang/ast/expressions/CallExpression.h>
 #include <slang/ast/expressions/ConversionExpression.h>
 #include <slang/ast/expressions/LiteralExpressions.h>
 #include <slang/ast/expressions/MiscExpressions.h>
+#include <slang/ast/expressions/Operator.h>
 #include <slang/ast/expressions/OperatorExpressions.h>
 #include <slang/ast/expressions/SelectExpressions.h>
 #include <slang/ast/symbols/VariableSymbols.h>
@@ -100,6 +103,75 @@ auto MakeNullLiteralExpr(hir::TypeId type, diag::SourceSpan span) -> hir::Expr {
       .data = hir::PrimaryExpr{.data = hir::NullLiteral{}},
       .span = span,
   };
+}
+
+// The form of the value range `range` (LRM 11.4.13), its operands lowered. A
+// `$` the range is written with is the lowest or highest value of the type,
+// never the last index of a queue a select around the range names, so the
+// operands are lowered outside such a select, and a bound written `$` is
+// stated as absent. The front end has already brought a tolerance range's
+// center to the type the range is compared at, and the tolerance stands at its
+// own; a relative tolerance multiplies the two at the type the front end fixes
+// for a binary operator over them, which is how it reads the range itself.
+template <ExprLowerer Lowerer>
+auto LowerValueRangeForm(
+    Lowerer& lowerer, WalkFrame frame,
+    const slang::ast::ValueRangeExpression& range, diag::SourceSpan span)
+    -> diag::Result<hir::ValueRangeForm> {
+  const WalkFrame operand_frame = frame.OutsideQueueSelect();
+  const auto operand =
+      [&](const slang::ast::Expression& written) -> diag::Result<hir::ExprId> {
+    auto lowered = lowerer.LowerExpr(written, operand_frame);
+    if (!lowered) return std::unexpected(std::move(lowered.error()));
+    return frame.Exprs().Add(*std::move(lowered));
+  };
+  const auto bound = [&](const slang::ast::Expression& written)
+      -> diag::Result<std::optional<hir::ExprId>> {
+    if (written.unwrapImplicitConversions().type->isUnbounded()) {
+      return std::nullopt;
+    }
+    return operand(written);
+  };
+  switch (range.rangeKind) {
+    case slang::ast::ValueRangeKind::Simple: {
+      auto lo = bound(range.left());
+      if (!lo) return std::unexpected(std::move(lo.error()));
+      auto hi = bound(range.right());
+      if (!hi) return std::unexpected(std::move(hi.error()));
+      return hir::SimpleValueRange{.lo = *lo, .hi = *hi};
+    }
+    case slang::ast::ValueRangeKind::AbsoluteTolerance: {
+      auto center = operand(range.left());
+      if (!center) return std::unexpected(std::move(center.error()));
+      auto tolerance = operand(range.right());
+      if (!tolerance) return std::unexpected(std::move(tolerance.error()));
+      return hir::AbsoluteToleranceRange{
+          .center = *center, .tolerance = *tolerance};
+    }
+    case slang::ast::ValueRangeKind::RelativeTolerance: {
+      auto center = operand(range.left());
+      if (!center) return std::unexpected(std::move(center.error()));
+      auto tolerance = operand(range.right());
+      if (!tolerance) return std::unexpected(std::move(tolerance.error()));
+      if (frame.reader_scope == nullptr) {
+        throw InternalError(
+            "LowerValueRangeForm: a value range is lowered outside every "
+            "scope");
+      }
+      const slang::ast::Type* product = slang::ast::OpInfo::binaryType(
+          frame.reader_scope->getCompilation(), range.left().type,
+          range.right().type, false);
+      auto product_type = lowerer.Owner().InternResultType(*product, span);
+      if (!product_type) {
+        return std::unexpected(std::move(product_type.error()));
+      }
+      return hir::RelativeToleranceRange{
+          .center = *center,
+          .tolerance = *tolerance,
+          .product_type = *product_type};
+    }
+  }
+  throw InternalError("LowerValueRangeForm: unknown kind of value range");
 }
 
 // The one expression dispatcher, shared by both pass classes. An expression's
@@ -222,35 +294,14 @@ auto LowerExprImpl(
           lowerer, frame, expr.as<slang::ast::AssignmentExpression>(), span);
 
     case slang::ast::ExpressionKind::ValueRange: {
-      const auto& vr = expr.as<slang::ast::ValueRangeExpression>();
-      if (vr.rangeKind != slang::ast::ValueRangeKind::Simple) {
-        // LRM 11.4.13.
-        return diag::Fail(
-            span, diag::DiagCode::kUnsupportedExpressionForm,
-            "a value range with a tolerance is not yet supported");
-      }
-      // LRM 11.4.13: `$` as a bound of a value range is the lowest or highest
-      // value of the type, never a queue's last index, whatever select the
-      // range stands under. Such a bound is stated as absent.
-      const WalkFrame bound_frame = frame.OutsideQueueSelect();
-      const auto bound = [&](const slang::ast::Expression& written)
-          -> diag::Result<std::optional<hir::ExprId>> {
-        if (written.unwrapImplicitConversions().type->isUnbounded()) {
-          return std::nullopt;
-        }
-        auto lowered = lowerer.LowerExpr(written, bound_frame);
-        if (!lowered) return std::unexpected(std::move(lowered.error()));
-        return frame.Exprs().Add(*std::move(lowered));
-      };
-      auto lo = bound(vr.left());
-      if (!lo) return std::unexpected(std::move(lo.error()));
-      auto hi = bound(vr.right());
-      if (!hi) return std::unexpected(std::move(hi.error()));
+      auto form = LowerValueRangeForm(
+          lowerer, frame, expr.as<slang::ast::ValueRangeExpression>(), span);
+      if (!form) return std::unexpected(std::move(form.error()));
       auto type_id = unit_lowerer.InternExpressionType(expr, span);
       if (!type_id) return std::unexpected(std::move(type_id.error()));
       return hir::Expr{
           .type = *type_id,
-          .data = hir::ValueRangeExpr{.lo = *lo, .hi = *hi},
+          .data = hir::ValueRangeExpr{.form = *std::move(form)},
           .span = span};
     }
 

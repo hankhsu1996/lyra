@@ -1315,24 +1315,9 @@ void VerifyClass(
       lines);
 }
 
-void ReachBinElements(std::span<const BinElement> elements, const auto& reach) {
-  for (const BinElement& element : elements) {
-    std::visit(
-        Overloaded{
-            [&](const BinValue& value) {
-              reach(value.value, OperandSlot::kOperand);
-            },
-            [&](const BinRange& range) {
-              if (range.low.has_value())
-                reach(*range.low, OperandSlot::kOperand);
-              if (range.high.has_value())
-                reach(*range.high, OperandSlot::kOperand);
-            },
-            [&](const BinTolerance& tolerance) {
-              reach(tolerance.center, OperandSlot::kOperand);
-              reach(tolerance.tolerance, OperandSlot::kOperand);
-            }},
-        element);
+void ReachBinElements(std::span<const ExprId> elements, const auto& reach) {
+  for (const ExprId element : elements) {
+    reach(element, OperandSlot::kOperand);
   }
 }
 

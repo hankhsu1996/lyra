@@ -151,17 +151,49 @@ struct CallExpr {
   auto operator==(const CallExpr&) const -> bool = default;
 };
 
-// LRM 11.4.13 value range `[lo:hi]`. slang models it as an ordinary
-// expression, and so does HIR: it is only meaningful as an operand of a
-// membership test, but that is a rule about where it may appear, not a reason
-// to give it a shape outside the expression set. Keeping it here is what lets
-// every membership operand -- an `inside` item, a case-inside label -- be a
-// plain `ExprId`. A bound the source wrote as `$` is absent: it stands for the
-// lowest or the highest value the type of the left operand has, so that side of
-// the range leaves nothing out.
-struct ValueRangeExpr {
+// `[lo:hi]` (LRM 11.4.13). A bound the source wrote as `$` is absent: it
+// stands for the lowest or the highest value the type of the left operand has,
+// so that side of the range leaves nothing out.
+struct SimpleValueRange {
   std::optional<ExprId> lo;
   std::optional<ExprId> hi;
+
+  auto operator==(const SimpleValueRange&) const -> bool = default;
+};
+
+// `[center +/- tolerance]` (LRM 11.4.13): the range from `center` less the
+// tolerance to `center` plus it, the tolerance taken at the center's type.
+struct AbsoluteToleranceRange {
+  ExprId center;
+  ExprId tolerance;
+
+  auto operator==(const AbsoluteToleranceRange&) const -> bool = default;
+};
+
+// `[center +%- tolerance]` (LRM 11.4.13): as an absolute tolerance range, of
+// `center * tolerance / 100.0`. The product is formed at `product_type`, the
+// type the two operands fix between them as a multiplication's would: the
+// division is real, so its integral operand is self-determined and converted
+// to real only once it is formed (LRM 11.8.2).
+struct RelativeToleranceRange {
+  ExprId center;
+  ExprId tolerance;
+  TypeId product_type;
+
+  auto operator==(const RelativeToleranceRange&) const -> bool = default;
+};
+
+using ValueRangeForm = std::variant<
+    SimpleValueRange, AbsoluteToleranceRange, RelativeToleranceRange>;
+
+// A value range (LRM 11.4.13), wherever the grammar writes one: an `inside`
+// item, a case-inside label, a distribution item, a bin's values. slang models
+// it as an ordinary expression, and so does HIR: it is only meaningful as a
+// member of a set, but that is a rule about where it may appear, not a reason
+// to give it a shape outside the expression set, and it is what lets every
+// member of a set be a plain `ExprId`.
+struct ValueRangeExpr {
+  ValueRangeForm form;
 
   auto operator==(const ValueRangeExpr&) const -> bool = default;
 };
