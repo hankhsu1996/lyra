@@ -280,6 +280,10 @@ void SpellType(const CompilationUnit& unit, TypeId type, std::string& out) {
             number(t.size);
             of(t.element);
           },
+          [&](const MachineStructType& t) {
+            kind('s');
+            all(t.elements);
+          },
           [&](const MachineSpanType& t) {
             kind('z');
             of(t.element);

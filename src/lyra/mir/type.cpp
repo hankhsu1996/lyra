@@ -253,7 +253,8 @@ auto Type::NamesStorageElsewhere() const -> bool {
           [](const support::DomainObject&) { return false; },
           [](const support::LaidOutByType&) { return false; },
           [](const support::OwnObject&) { return false; },
-          [](const support::StorageElsewhere&) { return true; }},
+          [](const support::StorageElsewhere&) { return true; },
+          [](const support::ForeignData&) { return false; }},
       support::DeclarationOf(library->decl).holding);
 }
 

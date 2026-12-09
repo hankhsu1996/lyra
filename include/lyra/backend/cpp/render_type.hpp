@@ -118,6 +118,22 @@ using InitListSpelling = std::variant<InitListOfParts, InitListOfElementArray>;
 [[nodiscard]] auto InitListSpellingAsCpp(
     const mir::CompilationUnit& unit, mir::TypeId type) -> InitListSpelling;
 
+// How C++ names a component of a product by its position, as the product's
+// C++ type declares it. A tuple, a record of the language's own values and a
+// structure the library declares are the library's product class, whose
+// member template `Component<N>()` reaches one. A structure C code reads is a
+// plain aggregate whose members are named by their positions. Any other type
+// has no components and is refused.
+struct ComponentByAccessor {};
+
+struct ComponentByMemberName {};
+
+using ComponentSpelling =
+    std::variant<ComponentByAccessor, ComponentByMemberName>;
+
+[[nodiscard]] auto ComponentSpellingAsCpp(
+    const mir::CompilationUnit& unit, mir::TypeId type) -> ComponentSpelling;
+
 // A value of `built` list-initialized from its parts, which `write_parts`
 // writes separated as a list.
 template <typename WriteParts>

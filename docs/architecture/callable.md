@@ -276,12 +276,13 @@ Each entry names the requirement it fails.
   render path.
 - **An imported callable owned by a class.** It fails LRM 35.4: its name belongs to the DPI-C name
   space, which no class contains, and a package, which has no class, may declare one.
-- **Marshaling realized by each backend from the foreign signature.** It fails
+- **A conversion to what C reads realized by each backend from the foreign signature.** It fails
   [backend_contract.md](backend_contract.md)'s mechanical translation: the conversion would be
   written twice, against two runtime ABIs, and drift.
-- **A carrier type in the SystemVerilog value set, or a MIR expression form for crossing the
-  boundary.** It fails the closed value and expression sets of [mir.md](mir.md): a carrier is a
-  machine or library type and the conversion an ordinary call.
+- **A type of the SystemVerilog value set standing for what crosses, or a MIR expression form for
+  crossing the boundary.** It fails the closed value and expression sets of [mir.md](mir.md): what
+  crosses is a machine type, a machine array, a C-layout record or a type the library declares for C
+  -- a canonical group, an open array's handle -- and the conversion ordinary statements and calls.
 - **An `extern` subroutine stated as a node or field of its own.** It fails [mir.md](mir.md)'s
   generic vocabulary: an interface, a virtual call and a handle already say it.
 
@@ -342,15 +343,14 @@ cgo enters C through one wrapper per C function, so no shape a call takes can en
 with the design's output still held. A pure import does no file operation (LRM 35.5.2), and its
 calls reach the symbol.
 
-Marshaling is ordinary MIR calls of runtime conversion entries, expanded at each call site because
-an open array's shape is the actual's (LRM 35.5.6.1): marshal each input to its carrier, call the
-import, marshal each output back. A carrier is a machine type for a value Table H.1 passes in a
-register and a library type for a canonical vector or an open array's image; on the calling side it
-never outlives that one lowered statement and is never a user variable's type. A string an export
-hands back is kept by the run until the import call that let the foreign caller in returns, as the
-Java Native Interface keeps a local reference; an `inout` is written back only where its bits
-changed, since SystemVerilog writes an address into an `inout` string only to effect a change (LRM
-Annex H.8.10).
+Converting a value to and from what C reads is ordinary MIR, expanded at each call site because an
+open array's shape is the actual's (LRM 35.5.6.1): convert each actual to the C representation of
+its formal, call the import, convert each written one back. A representation is a machine type, a
+machine array, or a record laid out as C lays out a structure (Annex H.7), held for the one call in
+storage the call frame owns and never a user variable's type. A string an export hands back is kept
+by the run until the import call that let the foreign caller in returns, as the Java Native
+Interface keeps a local reference; an `inout` is written back only where its bits changed, since
+SystemVerilog writes an address into an `inout` string only to effect a change (LRM Annex H.8.10).
 
 An export is an ordinary callable plus an entry point with the foreign linkage. A scope publishes an
 entry taking the scope it runs against ahead of the C formals, and the symbol resolves the scope the

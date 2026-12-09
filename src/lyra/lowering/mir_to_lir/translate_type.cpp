@@ -9,6 +9,8 @@
 #include "lyra/lir/type.hpp"
 #include "lyra/lir/type_id.hpp"
 #include "lyra/lowering/mir_to_lir/unit_lowerer.hpp"
+#include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/record_decl.hpp"
 #include "lyra/mir/record_id.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_id.hpp"
@@ -207,9 +209,22 @@ auto UnitLowerer::TranslateType(const mir::Type& ty) -> lir::Type {
             return lir::Type{
                 lir::TupleType{.elements = TranslateTypes(t.elements)}};
           },
+          // A record of the language's own values is the declaration it
+          // names; one C code reads is plain machine data, which only how its
+          // members lie distinguishes, and which has no operations of its own.
           [&](const mir::RecordType& r) -> lir::Type {
-            return lir::Type{lir::RecordType{
-                .declaration = RecordDeclaration(r.declaration)}};
+            const mir::RecordDecl& decl = mir_->GetRecord(r.declaration);
+            return std::visit(
+                Overloaded{
+                    [&](const mir::LanguageLayout&) {
+                      return lir::Type{lir::RecordType{
+                          .declaration = RecordDeclaration(r.declaration)}};
+                    },
+                    [&](const mir::CLayout&) {
+                      return lir::Type{lir::MachineStructType{
+                          .elements = TranslateTypes(mir::ComponentsOf(decl))}};
+                    }},
+                decl.layout);
           },
           [&](const mir::ClosureType& c) -> lir::Type {
             return lir::Type{lir::ClosureType{

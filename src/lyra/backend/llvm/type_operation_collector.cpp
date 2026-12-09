@@ -260,7 +260,10 @@ void TypeOperationCollector::VisitCall(
           // what an element of that type is made with.
           [&](const TypeRecordAddress& record) {
             VisitElementTypeUse(record.type);
-          }},
+          },
+          // A size and an alignment are constants of the layout, which no
+          // operation of the type is needed to answer.
+          [](const TypeSize&) {}, [](const TypeAlignment&) {}},
       lowering.CallFormOf(call, result_type));
 }
 

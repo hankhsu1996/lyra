@@ -9,6 +9,17 @@
 
 namespace lyra::value {
 
+// How many bytes a value of `T` takes, and the alignment its address keeps, as
+// generated code asks them of a type it names.
+template <typename T>
+[[nodiscard]] constexpr auto SizeOf() -> std::int64_t {
+  return static_cast<std::int64_t>(sizeof(T));
+}
+template <typename T>
+[[nodiscard]] constexpr auto AlignOf() -> std::int64_t {
+  return static_cast<std::int64_t>(alignof(T));
+}
+
 // `size` rounded up to the next multiple of `align`, as LLVM's `alignTo` names
 // it.
 [[nodiscard]] constexpr auto AlignTo(std::size_t size, std::size_t align)

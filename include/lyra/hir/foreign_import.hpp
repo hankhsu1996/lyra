@@ -10,15 +10,17 @@
 
 namespace lyra::hir {
 
-// One argument of a DPI-C import's ABI projection (LRM 35.5.6): the SV type
-// whose values the boundary marshals, the C ABI carrier it crosses as, and its
-// direction (LRM 35.5.1.2), which decides whether the boundary copies the value
-// in, back, or both. For an open array `sv_type` is the element type, since the
-// declaration fixes nothing else about the actual's shape (LRM 35.6.1.1).
+// One formal of a DPI-C subroutine as the boundary presents it (LRM 35.5.6,
+// Annex H): the SV type whose values cross, what a value of it is presented to
+// C as, how it is handed over, and its direction (LRM 35.5.1.2), which decides
+// whether the boundary copies the value in, back, or both. For an open array
+// `sv_type` and `representation` are the element's, since the declaration
+// fixes nothing else about the actual's shape (LRM 35.6.1.1).
 struct DpiParamAbi {
   TypeId sv_type{};
-  support::DpiCarrier carrier =
-      support::ScalarCarrier{support::DpiScalarAbi::kVoid};
+  support::DpiRepresentation representation{
+      .dimensions = {}, .element = support::DpiScalarAbi::kVoid};
+  support::DpiPassing passing = support::DpiByValue{};
   support::DpiDirection direction = support::DpiDirection::kInput;
 
   auto operator==(const DpiParamAbi&) const -> bool = default;

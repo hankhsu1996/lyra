@@ -28,6 +28,12 @@ auto SnapshotExprToLocal(
 [[nodiscard]] auto DeclareLocal(const WalkFrame& frame, mir::ExprId init)
     -> mir::LocalId;
 
+// A local of `type`, machine data, declared in the block `frame` is lowering
+// with no value, which the code writes before it reads, as a C variable
+// declared without an initializer.
+[[nodiscard]] auto DeclareLocalWithNoValue(
+    const WalkFrame& frame, mir::TypeId type) -> mir::LocalId;
+
 // `value` held where a place is needed: a local of the block `frame` is
 // lowering, started as `value`, named as the place it lies in and ending where
 // that block does, as C++ materializes a temporary for a value an object is

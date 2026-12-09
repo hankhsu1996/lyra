@@ -28,15 +28,6 @@ inline constexpr auto kMemoryWordsRequirements =
 inline constexpr LanguageTrait kMemoryWords{
     .requirements = kMemoryWordsRequirements};
 
-// An actual's side of a DPI-C open array formal (LRM 35.5.6.1): the image the
-// foreign side reads filled from the actual, and the actual read back out of
-// it. A single packed value, which is the image's one element, implements
-// none of it.
-inline constexpr auto kOpenArrayImageRequirements =
-    std::to_array<BuiltinFn>({BuiltinFn::kToImage, BuiltinFn::kFromImage});
-inline constexpr LanguageTrait kOpenArrayImage{
-    .requirements = kOpenArrayImageRequirements};
-
 // A random variable's side of a call of `randomize()` (LRM 18.4): the variable
 // a reference names, walked part by part for the problem the call is solving.
 // A variable of a type implementing none of it is one part, which the library

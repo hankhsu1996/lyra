@@ -908,8 +908,7 @@ auto EvaluateImportDefault(
   std::vector<mir::ExprId> earlier;
   const std::span<const mir::ExprId> before = held.Before(position);
   for (std::size_t j = 0; j < before.size(); ++j) {
-    if (!std::holds_alternative<support::OpenArrayCarrier>(
-            import.params[j].carrier)) {
+    if (support::CrossesAtFormalType(import.params[j].passing)) {
       earlier.push_back(before[j]);
     }
   }
@@ -1580,11 +1579,10 @@ auto EmitReportingImportCall(
   HeldActuals held(
       unit_lowerer.Unit(), operands.size(),
       OmitsAny(lowerer.HirExprs(), operands));
-  // An open array has no type of its own to start at, its shape being the
-  // actual's (LRM 35.6.1.1), and no default's function takes it.
+  // An open array has no type of its own to start at, and no default's
+  // function takes it.
   for (std::size_t i = 0; i < operands.size(); ++i) {
-    if (!std::holds_alternative<support::OpenArrayCarrier>(
-            import.params[i].carrier)) {
+    if (support::CrossesAtFormalType(import.params[i].passing)) {
       held.HoldStartValue(
           frame, i, unit_lowerer.TranslateType(import.params[i].sv_type));
     }

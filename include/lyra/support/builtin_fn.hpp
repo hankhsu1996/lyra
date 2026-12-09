@@ -1005,11 +1005,6 @@ enum class BuiltinFn : std::uint16_t {
   // its words handed to a dump in the order the dump writes them.
   kLoadWords,
   kStoreWords,
-  // An array's own code for a DPI-C open array (LRM 35.5.6.1, Annex H.12): its
-  // elements written into the image in the image's order before the foreign
-  // call, and read back out of it after.
-  kToImage,
-  kFromImage,
   // An array's own code walking it for a call of `randomize()` (LRM 18.4),
   // after the call began the walk on the variable it is or lies in.
   kWalkRandom,
@@ -1297,6 +1292,11 @@ enum class BuiltinFn : std::uint16_t {
   // a container's core is told its element type by, as Rust's `type_id::<T>()`
   // answers the type it is called at.
   kTypeRecordOf,
+  // How many bytes a value of the type the call is at takes, and the alignment
+  // its address keeps, as machine integers, which each target answers from the
+  // layout it gives the type, as C's `sizeof` and `alignof` do.
+  kSizeOf,
+  kAlignOf,
   // Where a write through a position into a run-time-sized array lands, and
   // whether the write made the element there (LRM 7.10.1): the address of the
   // element the position names, or none where it names none, and whether the
@@ -1666,7 +1666,7 @@ enum class BuiltinFn : std::uint16_t {
   kTruncate,
   kToBits,
   kFromBits,
-  // The machine-value accessor DPI-C marshaling reads a string through (LRM
+  // The accessor a DPI-C conversion reads a string through (LRM
   // 35.5.6): it borrows a `String` as a NUL-terminated C string valid for the
   // owning string's lifetime, and takes that string as its receiver.
   kStringCStr,
@@ -1676,45 +1676,30 @@ enum class BuiltinFn : std::uint16_t {
   // since the value the entry holds ends with the entry and the foreign side
   // reads the text after it.
   kHandStringToForeignCaller,
-  // Canonical DPI-C packed and 1-bit-4-state marshaling (LRM Annex H.10.1).
+  // Converting a packed value to and from canonical groups, and a 1-bit 4-state
+  // value to and from `svLogic` (LRM Annex H.7.7, H.10.1).
   // `kToSvLogic` reads a 1-bit 4-state value out as its `svLogic` scalar
   // encoding (`value | unknown << 1`); `kFromSvLogic` builds it back in the
   // destination's declared representation, which is the type the call answers
   // with (`args[0]` the byte). The `kReadCanonical*` helpers build an SV value
-  // of the type the call answers with from a canonical buffer (`args[0]` the
-  // buffer pointer); the `kWriteCanonical*` helpers are their inverse, writing
-  // an SV value out into a canonical buffer (`args[0]` the buffer pointer,
-  // `args[1]` the SV value), as an export's C entry point does through the
-  // foreign caller's pointer. An import's packed copy-in is not a builtin: the
-  // boundary buffer is a `DpiBitBuffer` / `DpiLogicBuffer` value constructed
-  // from the SV value, and the `kDpi*BufferData` pair reads its writable chunk
-  // pointer for the foreign call and the copy-back read, taking that buffer as
-  // its receiver. `Bit` carries a 2-state (aval-only) buffer, `Logic` a
-  // 4-state buffer whose `aval` is the value plane and `bval` the unknown
-  // plane. The two are separate library types the foreign side reaches through
-  // separate C pointer types (Annex H.10.2), so which of them a read is on is
-  // named here.
+  // of the type the call answers with from canonical groups (`args[0]` the
+  // address of the first); the `kWriteCanonical*` helpers are their inverse,
+  // writing an SV value out into canonical groups (`args[0]` the address of
+  // the first, `args[1]` the SV value). `Bit` reads and writes 2-state
+  // (aval-only) groups, `Logic` 4-state groups whose `aval` is the value plane
+  // and `bval` the unknown plane, which the foreign side reaches through
+  // separate C types (Annex H.10.2).
   kToSvLogic,
   kFromSvLogic,
   kReadCanonicalBitVec,
   kReadCanonicalLogicVec,
   kWriteCanonicalBitVec,
   kWriteCanonicalLogicVec,
-  kDpiBitBufferData,
-  kDpiLogicBufferData,
-  // The open-array boundary image (LRM 35.5.6.1, Annex H.12).
-  // `kDpiOpenArrayHandle` reads the opaque handle the foreign side receives in
-  // place of the actual. The rest are what the actual's own code asks of the
-  // image as it fills it before the foreign call and reads it back after: how
-  // many elements it holds, the ordinal in the actual's unpacked dimension
-  // where its element at a position lies, and that element written from a
-  // value and read back at the type of the actual's elements. Each takes the
-  // image as its receiver.
+  // The storage an open array's actual is presented to C in (Annex H.12),
+  // each taking it as its receiver: where its first element lies, a pointer
+  // to the storage's type argument, and the handle the foreign side receives.
+  kDpiOpenArrayData,
   kDpiOpenArrayHandle,
-  kDpiOpenArrayElementCount,
-  kDpiOpenArrayOrdinal,
-  kDpiOpenArrayPut,
-  kDpiOpenArrayWord,
   // The wait for a DPI-C import task's foreign call (LRM 35.5.2), made as the
   // import's caller stops at it, on a fiber whose native stack can be parked
   // while simulation time advances. The call itself is `args[1]`, a closure of
@@ -1825,8 +1810,8 @@ enum class BuiltinFn : std::uint16_t {
   // the identity a child of the hierarchy carries (LRM 23.3.3.5), a leaf of a
   // value-change wait (LRM 9.4.2), a format specification, a print item and a
   // format argument over a value each reads (LRM 21.2.1), the last two with an
-  // entry of their own serving every integral value, and the images of a value
-  // in the form the C side reads (LRM 35.5.6.1, Annex H.7.7).
+  // entry of their own serving every integral value, and the storage an
+  // open array's actual is presented to C in (LRM 35.5.6.1, Annex H.12).
   kHierarchySegmentMake,
   kTriggerMake,
   kFormatSpecMake,
@@ -1834,8 +1819,6 @@ enum class BuiltinFn : std::uint16_t {
   kIntegralPrintItemMake,
   kFormatArgMake,
   kIntegralFormatArgMake,
-  kDpiBitBufferMake,
-  kDpiLogicBufferMake,
   kDpiOpenArrayMake,
   // LRM 11.4.12.2 concatenation of strings: every part the source lists, one
   // list of strings, joined in order into one string sized once.

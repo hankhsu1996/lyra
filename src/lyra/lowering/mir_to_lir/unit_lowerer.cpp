@@ -125,12 +125,24 @@ auto UnitLowerer::Populate() -> diag::Result<void> {
   class_identities_ = {mir_->classes.size(), std::move(classes)};
   ordinals_ = {mir_->callables.size(), std::move(ordinals)};
 
-  // So is every record this unit names, since what another unit published
-  // may hold one -- a specialization of its generic on this unit's record.
-  std::vector<lir::RecordId> records;
+  // So is every record of the language's own values this unit names, since
+  // what another unit published may hold one -- a specialization of its
+  // generic on this unit's record. A structure C code reads is machine data,
+  // which no declaration of LIR stands behind.
+  std::vector<std::optional<lir::RecordId>> records;
   records.reserve(mir_->records.size());
-  for (std::size_t i = 0; i < mir_->records.size(); ++i) {
-    records.push_back(out_.records.Declare());
+  for (const mir::RecordId id : mir_->records.Ids()) {
+    records.push_back(
+        std::visit(
+            Overloaded{
+                [&](const mir::LanguageLayout&)
+                    -> std::optional<lir::RecordId> {
+                  return out_.records.Declare();
+                },
+                [](const mir::CLayout&) -> std::optional<lir::RecordId> {
+                  return std::nullopt;
+                }},
+            mir_->GetRecord(id).layout));
   }
   record_identities_ = {mir_->records.size(), std::move(records)};
 
@@ -151,22 +163,29 @@ auto UnitLowerer::Populate() -> diag::Result<void> {
   // function.
   for (const mir::RecordId id : mir_->records.Ids()) {
     const mir::RecordDecl& decl = mir_->GetRecord(id);
-    lir::RecordDecl lowered{
-        .defining_unit = decl.defining_unit,
-        .path = decl.path,
-        .linkage = mir::LinkageOf(*mir_, id),
-        .kind = TranslateRecordKind(mir::KindOf(decl)),
-        .elements = TranslateTypes(mir::ComponentsOf(decl)),
-        .methods = {}};
-    if (!decl.defining_unit.has_value()) {
-      for (const mir::CallableId method : mir_->RecordMethodsOf(id)) {
-        lowered.methods.push_back(
-            lir::RecordMethod{
-                .answers = mir::AnsweredOperationOf(*mir_, method),
-                .function = FunctionOf(method)});
-      }
-    }
-    out_.records.Define(RecordDeclaration(id), std::move(lowered));
+    std::visit(
+        Overloaded{
+            [&](const mir::LanguageLayout&) {
+              lir::RecordDecl lowered{
+                  .defining_unit = decl.defining_unit,
+                  .path = decl.path,
+                  .linkage = mir::LinkageOf(*mir_, id),
+                  .kind = TranslateRecordKind(mir::KindOf(decl)),
+                  .elements = TranslateTypes(mir::ComponentsOf(decl)),
+                  .methods = {}};
+              if (!decl.defining_unit.has_value()) {
+                for (const mir::CallableId method : mir_->RecordMethodsOf(id)) {
+                  lowered.methods.push_back(
+                      lir::RecordMethod{
+                          .answers = mir::AnsweredOperationOf(*mir_, method),
+                          .function = FunctionOf(method)});
+                }
+              }
+              out_.records.Define(RecordDeclaration(id), std::move(lowered));
+            },
+            // Its members are its machine type's, which states them whole.
+            [](const mir::CLayout&) {}},
+        decl.layout);
   }
   // A variable the unit's namespace owns -- a package's (LRM 26.2), a
   // `$unit` scope's (LRM 3.12.1) -- is one cell for the whole program that no
@@ -235,9 +254,7 @@ auto UnitLowerer::Populate() -> diag::Result<void> {
   // A record's method is a function under a symbol composed from the record
   // and the operation it answers, which is how every unit reaching it names it.
   for (const mir::RecordId id : mir_->records.Ids()) {
-    const mir::RecordDecl& decl = mir_->GetRecord(id);
-    if (decl.defining_unit.has_value()) continue;
-    const lir::RecordDecl& lowered = out_.records.Get(RecordDeclaration(id));
+    if (mir_->GetRecord(id).defining_unit.has_value()) continue;
     for (const mir::CallableId method : mir_->RecordMethodsOf(id)) {
       auto fn = FunctionLowerer(
                     *this, mir_->callables.Get(method).code,
@@ -246,7 +263,7 @@ auto UnitLowerer::Populate() -> diag::Result<void> {
       if (!fn) {
         return std::unexpected(std::move(fn.error()));
       }
-      fn->linkage = lowered.linkage;
+      fn->linkage = mir::LinkageOf(*mir_, id);
       out_.functions.Define(FunctionOf(method), *std::move(fn));
     }
   }
@@ -998,7 +1015,14 @@ auto UnitLowerer::ClosureDeclaration(mir::ClosureId closure) const
 
 auto UnitLowerer::RecordDeclaration(mir::RecordId record) const
     -> lir::RecordId {
-  return record_identities_.Get(record);
+  const std::optional<lir::RecordId> declaration =
+      record_identities_.Get(record);
+  if (!declaration.has_value()) {
+    throw InternalError(
+        "RecordDeclaration: a structure C code reads is machine data, which no "
+        "record declaration stands behind -- please report this as a bug");
+  }
+  return *declaration;
 }
 
 auto UnitLowerer::TypeOperationFunction(const mir::TypeOperationTarget& target)

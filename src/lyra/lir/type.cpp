@@ -100,6 +100,7 @@ auto Type::Hash::operator()(const Type& type) const -> std::size_t {
             Combine(seed, t.element);
             Combine(seed, t.size);
           },
+          [&](const MachineStructType& t) { Combine(seed, t.elements); },
           [&](const MachineSpanType& t) { Combine(seed, t.element); },
           [&](const MachineFunctionType& t) {
             for (const TypeId param : t.params) {
@@ -161,6 +162,7 @@ auto Type::KindName() const -> std::string_view {
           [](const MachineIntType&) -> Name { return "machine integer"; },
           [](const MachineFloatType&) -> Name { return "machine float"; },
           [](const MachineArrayType&) -> Name { return "machine array"; },
+          [](const MachineStructType&) -> Name { return "machine structure"; },
           [](const MachineSpanType&) -> Name { return "machine span"; },
           [](const MachineFunctionType&) -> Name { return "machine function"; },
           [](const RealType& t) -> Name {
@@ -215,6 +217,7 @@ auto Type::Declaration() const -> std::optional<TypeDeclaration> {
           [&](const MachineIntType&) { return names_none(); },
           [&](const MachineFloatType&) { return names_none(); },
           [&](const MachineArrayType&) { return names_none(); },
+          [&](const MachineStructType&) { return names_none(); },
           [&](const MachineSpanType&) { return names_none(); },
           [&](const MachineFunctionType&) { return names_none(); },
           [&](const ErasedCallableType&) { return names_none(); },
@@ -257,6 +260,7 @@ auto Type::ContainerElementType() const -> std::optional<TypeId> {
           // one type.
           [](const TupleType&) -> Element { return std::nullopt; },
           [](const RecordType&) -> Element { return std::nullopt; },
+          [](const MachineStructType&) -> Element { return std::nullopt; },
 
           // A single quantity or a single token.
           [](const MachineCStringType&) -> Element { return std::nullopt; },
@@ -419,12 +423,14 @@ auto Type::HeldAs() const -> std::optional<Holding> {
             return support::ObjectOf(library.decl);
           },
 
-          // Machine data is held as itself: a scalar, an array, a code address.
+          // Machine data is held as itself: a scalar, an array, a structure, a
+          // code address.
           [](const MachineCStringType&) -> Held { return std::nullopt; },
           [](const MachineBoolType&) -> Held { return std::nullopt; },
           [](const MachineIntType&) -> Held { return std::nullopt; },
           [](const MachineFloatType&) -> Held { return std::nullopt; },
           [](const MachineArrayType&) -> Held { return std::nullopt; },
+          [](const MachineStructType&) -> Held { return std::nullopt; },
           [](const MachineSpanType&) -> Held { return std::nullopt; },
           [](const MachineFunctionType&) -> Held { return std::nullopt; },
           // Only ever behind a box or a borrow, never held as itself.

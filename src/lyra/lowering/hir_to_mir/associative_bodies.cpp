@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "lyra/base/concatenated.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/lowering/hir_to_mir/array_method_bodies.hpp"

@@ -216,6 +216,7 @@ auto DeclaredStorageOf(
           [&](const lir::MachineBoolType& t) { return none(t); },
           [&](const lir::MachineFloatType& t) { return none(t); },
           [&](const lir::MachineArrayType& t) { return none(t); },
+          [&](const lir::MachineStructType& t) { return none(t); },
           [&](const lir::MachineSpanType& t) { return none(t); },
           [&](const lir::VoidType& t) { return none(t); },
           [&](const lir::ObjectType& t) { return none(t); },

@@ -164,10 +164,13 @@ below LIR, at LIR-to-LLVM.
   link under, since this layer declares neither.
 - Symbols a call reaches by name: a body of this program that another artifact holds, and a foreign
   symbol -- the linkage name of a callable defined outside the program. LIR states the name and the
-  machine types the call crosses on; how the name is resolved -- a link line, an execution session
-  -- is below LIR. The two are kept apart because the second is entered by another language's
-  convention and no departure comes out of it, though the release of a stack waiting beneath it
-  unwinds through it, so both are called as calls that can be unwound out of.
+  machine types the call crosses on -- scalars, arrays, and structures of them, a structure being
+  its members as C lays them out (LRM Annex H.7.8), named by what it holds as LLVM's literal
+  structure type is, and apart from a record of the language's own values, which has operations of
+  its own; how the name is resolved -- a link line, an execution session -- is below LIR. The two
+  are kept apart because the second is entered by another language's convention and no departure
+  comes out of it, though the release of a stack waiting beneath it unwinds through it, so both are
+  called as calls that can be unwound out of.
 - What each function of the unit is said to be where it is declared, before its body exists: whether
   a call of it can be unwound out of, as LLVM's `nounwind` is an attribute of a function's
   declaration and rustc's `FnAbi::can_unwind` a fact of a callee apart from its body. A function

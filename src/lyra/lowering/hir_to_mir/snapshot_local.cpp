@@ -40,6 +40,14 @@ auto DeclareLocal(const WalkFrame& frame, mir::ExprId init) -> mir::LocalId {
   return local;
 }
 
+auto DeclareLocalWithNoValue(const WalkFrame& frame, mir::TypeId type)
+    -> mir::LocalId {
+  const mir::LocalId local = frame.bindings->DeclareAnonymous(type);
+  frame.Builder().AppendStmt(
+      mir::LocalDeclStmt{.target = local, .init = std::nullopt});
+  return local;
+}
+
 auto MaterializedTemporary(const WalkFrame& frame, mir::ExprId value)
     -> mir::ExprId {
   mir::Builder block = frame.Builder();

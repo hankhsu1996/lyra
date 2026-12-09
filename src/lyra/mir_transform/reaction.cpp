@@ -546,9 +546,14 @@ auto SetupOf(
         if (decl == nullptr || decl->target != shape.wait_local) {
           return std::nullopt;
         }
+        if (!decl->init.has_value()) {
+          throw InternalError(
+              "mir_transform: a reaction's wait is declared with no wait "
+              "built in it -- please report this as a bug");
+        }
         const mir::ExprId built = rebuild.Add(
             mir::MakePlacementNewExpr(
-                rebuild.Expr(decl->init),
+                rebuild.Expr(*decl->init),
                 mir::PlacementAllocation{
                     .allocate = support::BuiltinFn::kDefaultPlacementNew,
                     .arguments = {PointerToWait(unit, rebuild, shape)}},

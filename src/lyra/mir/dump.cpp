@@ -1287,9 +1287,14 @@ class MirDumper {
             "Stmt[{}] LocalDeclStmt target=LocalRef[var={}]{}", id.value,
             s.target.value, FormatName(NameOf(code_->named_locals, s.target))));
     Indent();
-    Line(
-        std::format(
-            "init: Expr[{}] {}", s.init.value, FormatExpr(enclosing, s.init)));
+    if (s.init.has_value()) {
+      Line(
+          std::format(
+              "init: Expr[{}] {}", s.init->value,
+              FormatExpr(enclosing, *s.init)));
+    } else {
+      Line("init: none");
+    }
     Dedent();
   }
 

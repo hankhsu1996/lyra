@@ -15,6 +15,7 @@
 #include "lyra/mir/class_id.hpp"
 #include "lyra/mir/class_ref.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/record_decl.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_declaration_ref.hpp"
@@ -604,6 +605,60 @@ auto InitListSpellingAsCpp(const mir::CompilationUnit& unit, mir::TypeId type)
           [&](const mir::CoroutineType&) { return not_of_parts(); },
           [&](const mir::ClosureType&) { return not_of_parts(); },
           [&](const mir::ErasedCallableType&) { return not_of_parts(); },
+      });
+}
+
+auto ComponentSpellingAsCpp(const mir::CompilationUnit& unit, mir::TypeId type)
+    -> ComponentSpelling {
+  const auto has_no_components = []() -> ComponentSpelling {
+    throw InternalError(
+        "backend::cpp: a component is reached in a type that has none -- "
+        "please report this as a bug");
+  };
+  return unit.types.Get(type).Visit(
+      Overloaded{
+          [](const mir::TupleType&) -> ComponentSpelling {
+            return ComponentByAccessor{};
+          },
+          [&](const mir::RecordType& r) {
+            return std::visit(
+                Overloaded{
+                    [](const mir::LanguageLayout&) -> ComponentSpelling {
+                      return ComponentByAccessor{};
+                    },
+                    [](const mir::CLayout&) -> ComponentSpelling {
+                      return ComponentByMemberName{};
+                    }},
+                unit.GetRecord(r.declaration).layout);
+          },
+          // A structure the library declares; any other library type has no
+          // components.
+          [&](const mir::LibraryType& t) -> ComponentSpelling {
+            if (!unit.LibraryRecordMembers(t.decl).has_value()) {
+              return has_no_components();
+            }
+            return ComponentByAccessor{};
+          },
+          [&](const mir::MachineArrayType&) { return has_no_components(); },
+          [&](const mir::UnpackedArrayType&) { return has_no_components(); },
+          [&](const mir::PointerType&) { return has_no_components(); },
+          [&](const mir::ReferenceType&) { return has_no_components(); },
+          [&](const mir::ManagedRefType&) { return has_no_components(); },
+          [&](const mir::UnmanagedRefType&) { return has_no_components(); },
+          [&](const mir::IntegralType&) { return has_no_components(); },
+          [&](const mir::EnumType&) { return has_no_components(); },
+          [&](const mir::MachineCStringType&) { return has_no_components(); },
+          [&](const mir::MachineBoolType&) { return has_no_components(); },
+          [&](const mir::MachineIntType&) { return has_no_components(); },
+          [&](const mir::MachineFloatType&) { return has_no_components(); },
+          [&](const mir::MachineSpanType&) { return has_no_components(); },
+          [&](const mir::MachineFunctionType&) { return has_no_components(); },
+          [&](const mir::RealType&) { return has_no_components(); },
+          [&](const mir::VoidType&) { return has_no_components(); },
+          [&](const mir::ObjectType&) { return has_no_components(); },
+          [&](const mir::CoroutineType&) { return has_no_components(); },
+          [&](const mir::ClosureType&) { return has_no_components(); },
+          [&](const mir::ErasedCallableType&) { return has_no_components(); },
       });
 }
 

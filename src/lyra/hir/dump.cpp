@@ -2706,9 +2706,11 @@ class HirDumper {
       for (std::size_t i = 0; i < exported.params.size(); ++i) {
         Line(
             std::format(
-                "Param[{}] {} {} : Type[{}]", i,
+                "Param[{}] {} {} {} : Type[{}]", i,
                 support::DpiDirectionName(exported.params[i].direction),
-                support::DpiCarrierName(exported.params[i].carrier),
+                support::DpiRepresentationName(
+                    exported.params[i].representation),
+                support::DpiPassingName(exported.params[i].passing),
                 exported.params[i].sv_type.value));
       }
       Dedent();
@@ -2986,9 +2988,10 @@ class HirDumper {
     for (std::size_t i = 0; i < fi.params.size(); ++i) {
       Line(
           std::format(
-              "Param[{}] {} {} : Type[{}]", i,
+              "Param[{}] {} {} {} : Type[{}]", i,
               support::DpiDirectionName(fi.params[i].direction),
-              support::DpiCarrierName(fi.params[i].carrier),
+              support::DpiRepresentationName(fi.params[i].representation),
+              support::DpiPassingName(fi.params[i].passing),
               fi.params[i].sv_type.value));
     }
     Dedent();

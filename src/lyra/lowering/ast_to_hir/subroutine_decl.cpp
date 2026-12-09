@@ -39,6 +39,7 @@
 #include "lyra/lowering/ast_to_hir/name_in_a_path.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/reads.hpp"
+#include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/std_classes.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
@@ -184,40 +185,29 @@ auto DefaultEvaluatorOf(
   return unit_lowerer.FindEvaluator(*default_value);
 }
 
-// The ABI projection of one DPI-C type: the carrier it crosses as, and the SV
-// type whose values the boundary marshals. The two differ for an open array,
-// whose extent is the actual's (LRM 35.6.1.1) -- the declaration fixes only the
-// element type, so that is what the boundary marshals values of.
-struct DpiTypeAbi {
-  support::DpiCarrier carrier;
-  const slang::ast::Type* marshaled_type = nullptr;
-};
-
-auto ClassifyDpiType(const slang::ast::Type& type, diag::SourceSpan span)
-    -> diag::Result<DpiTypeAbi>;
-
-// Classifies one SV value type into its DPI-C carrier (LRM 35.5.6, Annex H.7.3,
-// H.7.4, Table H.1). The dispatch is on the declared type shape, not the bit
-// width -- WYSIWYG (LRM 35.6.1.1) makes `int` (by-value C `int`) and
-// `bit [31:0]` (canonical `svBitVecVal*`) different DPI ABIs even though both
-// are 32-bit 2-state.
+// What a value of `type` is presented to C as, alone or as a member of an
+// aggregate (LRM 35.5.6, Annex H.7, Table H.1). The dispatch is on the declared
+// type shape, not the bit width -- WYSIWYG (LRM 35.6.1.1) makes `int` (a C
+// `int`) and `bit [31:0]` (canonical `svBitVecVal`) different representations
+// though both are 32-bit 2-state.
 //
-//   `void`, `string`, `chandle`, a real    -> by-value C scalar
-//   an enumeration                         -> what its base type crosses as
-//   scalar `bit` / `logic` (1 bit)         -> by-value `svBit` / `svLogic`
-//   predefined `byte`/`shortint`/`int`/`longint` (2-state) -> by-value C int
-//   every other packed type                -> canonical vector of its width
+//   `void`, `string`, `chandle`, a real    -> the C scalar
+//   an enumeration                         -> what its base type is
+//   scalar `bit` / `logic` (1 bit)         -> `svBit` / `svLogic`
+//   predefined `byte`/`shortint`/`int`/`longint` (2-state) -> the C integer
+//   every other packed type                -> canonical form of its width
+//   a fixed-size unpacked array            -> a C array of its element
+//   an unpacked structure                  -> a C structure of its members
 //
-// The last arm is the standard's own rule: every packed type is equivalent to
-// a one-dimensional packed array, and that is how the foreign side sees it
+// The packed arm is the standard's own rule: every packed type is equivalent
+// to a one-dimensional packed array, and that is how the foreign side sees it
 // (LRM 35.5.6) -- a packed array, a packed structure or union, a tagged one
-// with its tag above its members, and `integer` and `time`. The value already
-// is that array here, so crossing it needs nothing a packed array does not.
-auto ClassifyDpiCarrier(const slang::ast::Type& type, diag::SourceSpan span)
-    -> diag::Result<support::DpiCarrier> {
+// with its tag above its members, and `integer` and `time`.
+auto RepresentationOf(const slang::ast::Type& type, diag::SourceSpan span)
+    -> diag::Result<support::DpiRepresentation> {
   const auto& t = type.getCanonicalType();
-  const auto scalar = [](support::DpiScalarAbi abi) -> support::DpiCarrier {
-    return support::ScalarCarrier{abi};
+  const auto scalar = [](support::DpiScalarAbi abi) {
+    return support::DpiRepresentation{.dimensions = {}, .element = abi};
   };
   if (t.isVoid()) return scalar(support::DpiScalarAbi::kVoid);
   if (t.isString()) return scalar(support::DpiScalarAbi::kString);
@@ -231,15 +221,38 @@ auto ClassifyDpiCarrier(const slang::ast::Type& type, diag::SourceSpan span)
       case slang::ast::FloatingType::ShortReal:
         return scalar(support::DpiScalarAbi::kShortReal);
     }
-    throw InternalError("ClassifyDpiCarrier: unknown floating type");
+    throw InternalError("RepresentationOf: unknown floating type");
   }
   if (t.isEnum()) {
-    return ClassifyDpiCarrier(t.as<slang::ast::EnumType>().baseType, span);
+    return RepresentationOf(t.as<slang::ast::EnumType>().baseType, span);
+  }
+  if (const auto* fixed = t.as_if<slang::ast::FixedSizeUnpackedArrayType>()) {
+    auto element = RepresentationOf(fixed->elementType, span);
+    if (!element) return element;
+    element->dimensions.insert(
+        element->dimensions.begin(),
+        support::DpiRange{
+            .left = fixed->range.left, .right = fixed->range.right});
+    return element;
+  }
+  if (const auto* structure = t.as_if<slang::ast::UnpackedStructType>()) {
+    support::DpiStruct c_struct{
+        .name = type.isAlias() ? std::optional{std::string{type.name}}
+                               : std::nullopt,
+        .members = {}};
+    for (const auto& field :
+         MembersOfType<slang::ast::FieldSymbol>(*structure)) {
+      auto member = RepresentationOf(field.getType(), span);
+      if (!member) return member;
+      c_struct.members.push_back(*std::move(member));
+    }
+    return support::DpiRepresentation{
+        .dimensions = {}, .element = std::move(c_struct)};
   }
   if (!t.isIntegral()) {
     return diag::Fail(
         span, diag::DiagCode::kUnsupportedDpi,
-        "passing an unpacked structure through DPI-C is not yet supported");
+        "passing an unpacked union through DPI-C is not yet supported");
   }
   if (t.isScalar()) {
     return scalar(
@@ -261,121 +274,100 @@ auto ClassifyDpiCarrier(const slang::ast::Type& type, diag::SourceSpan span)
         break;
     }
   }
-  return support::VectorCarrier{.four_state = t.isFourState()};
+  return support::DpiRepresentation{
+      .dimensions = {},
+      .element = support::DpiCanonical{
+          .width = static_cast<std::uint32_t>(t.getBitWidth()),
+          .four_state = t.isFourState()}};
 }
 
-// LRM 35.5.6.1: a formal leaving at least one dimension unsized crosses as an
-// open array. Walks the declared dimensions outermost-first -- a sized one is a
-// fixed unpacked layer, an unsized one an open layer -- to the element type,
-// recording per dimension the range the declaration fixes or nothing where the
-// actual supplies it (Annex H.7.6).
-//
-// An array with no unsized dimension is not an open array and is rejected:
-// Annex H.11.4 requires it to have C-compiler layout, which an SV value does
-// not have. An element type Annex H.7.3 puts in C-compatible rather than
-// canonical form is rejected for the same reason -- the LRM permits it, Lyra
-// cannot yet represent it.
-auto ClassifyOpenArray(const slang::ast::Type& type, diag::SourceSpan span)
-    -> diag::Result<DpiTypeAbi> {
-  support::OpenArrayCarrier open;
+// A formal's type as an open array (LRM 35.5.6.1): its unpacked dimensions
+// outermost first, each the range it declares or nothing where it is unsized
+// and the actual supplies it (Annex H.7.6), and the type of one element under
+// all of them, whose packed dimension `packed_unsized` says the actual's
+// element supplies.
+struct OpenArrayShape {
+  std::vector<std::optional<support::DpiRange>> unpacked;
+  bool packed_unsized = false;
+  const slang::ast::Type* element = nullptr;
+};
+
+// The shape of `type` where it leaves any dimension unsized, which is what
+// makes a formal an open array; nothing where it sizes every one.
+auto OpenArrayShapeOf(const slang::ast::Type& type)
+    -> std::optional<OpenArrayShape> {
+  if (!HoldsOpenArray(type)) return std::nullopt;
+  OpenArrayShape shape;
   const slang::ast::Type* cursor = &type;
   while (true) {
     const auto& layer = cursor->getCanonicalType();
-    if (layer.kind == slang::ast::SymbolKind::FixedSizeUnpackedArrayType) {
-      const auto& fixed = layer.as<slang::ast::FixedSizeUnpackedArrayType>();
-      open.unpacked.emplace_back(
+    if (const auto* fixed =
+            layer.as_if<slang::ast::FixedSizeUnpackedArrayType>()) {
+      shape.unpacked.emplace_back(
           support::DpiRange{
-              .left = static_cast<std::int64_t>(fixed.range.left),
-              .right = static_cast<std::int64_t>(fixed.range.right)});
-      cursor = &fixed.elementType;
+              .left = fixed->range.left, .right = fixed->range.right});
+      cursor = &fixed->elementType;
       continue;
     }
-    if (layer.kind != slang::ast::SymbolKind::DPIOpenArrayType) {
+    const auto* open = layer.as_if<slang::ast::DPIOpenArrayType>();
+    if (open == nullptr) break;
+    cursor = &open->elementType;
+    if (open->isPacked) {
+      shape.packed_unsized = true;
       break;
     }
-    const auto& unsized = layer.as<slang::ast::DPIOpenArrayType>();
-    cursor = &unsized.elementType;
-    if (unsized.isPacked) {
-      open.packed_unsized = true;
-      break;
-    }
-    open.unpacked.emplace_back();
+    shape.unpacked.emplace_back();
   }
-
-  const auto dimension_is_unsized =
-      [](const std::optional<support::DpiRange>& declared) {
-        return !declared.has_value();
-      };
-  if (!open.packed_unsized &&
-      !std::ranges::any_of(open.unpacked, dimension_is_unsized)) {
-    return std::unexpected(
-        diag::Make(
-            span, diag::DiagCode::kUnsupportedDpi,
-            "passing a sized unpacked array through DPI-C is not yet supported")
-            .WithNote("leave a dimension unsized to pass it as an open array"));
-  }
-  // The foreign side reaches an element through the indexing entries Annex
-  // H.12.3 specializes for one, two, and three indices. Its variable-argument
-  // forms, which an array of more dimensions would need, are not published.
-  if (open.unpacked.size() > 3) {
-    return diag::Fail(
-        span, diag::DiagCode::kUnsupportedDpi,
-        "an open array of more than three unpacked dimensions is not yet "
-        "supported");
-  }
-
-  auto element = ClassifyDpiType(*cursor, span);
-  if (!element) return std::unexpected(std::move(element.error()));
-  if (const auto* scalar =
-          std::get_if<support::ScalarCarrier>(&element->carrier);
-      scalar != nullptr && !DpiScalarAbiIsIntegral(scalar->abi)) {
-    return diag::Fail(
-        span, diag::DiagCode::kUnsupportedDpi,
-        "an open array of this element type is not yet supported; only 2- and "
-        "4-state scalar and packed element types are");
-  }
-  // An unsized packed dimension makes every element a packed vector of the
-  // actual's own width, which the foreign side reaches through the canonical
-  // representation whatever the declared element atom is (LRM Annex H.12.1).
-  // With the packed dimension sized, the element's own ABI family decides.
-  open.element_crosses_as_canonical_vector =
-      open.packed_unsized ||
-      std::holds_alternative<support::VectorCarrier>(element->carrier);
-  return DpiTypeAbi{
-      .carrier = std::move(open), .marshaled_type = element->marshaled_type};
+  shape.element = cursor;
+  return shape;
 }
 
-// Whether a formal of `type` crosses the boundary as an open array, as the
-// classification of the formal states it.
-auto CrossesAsOpenArray(const slang::ast::Type& type) -> bool {
-  const diag::Result<DpiTypeAbi> abi = ClassifyDpiType(type, {});
-  return abi.has_value() &&
-         std::holds_alternative<support::OpenArrayCarrier>(abi->carrier);
-}
-
-auto ClassifyDpiType(const slang::ast::Type& type, diag::SourceSpan span)
-    -> diag::Result<DpiTypeAbi> {
-  const slang::ast::SymbolKind kind = type.getCanonicalType().kind;
-  if (kind == slang::ast::SymbolKind::DPIOpenArrayType ||
-      kind == slang::ast::SymbolKind::FixedSizeUnpackedArrayType) {
-    return ClassifyOpenArray(type, span);
+// What one element of an open array is held as (LRM Annex H.7.3): a 2- or
+// 4-state scalar or packed element in canonical form, of the actual's width
+// where the packed dimension is unsized, and every other element as an
+// individual value of its type is. An element is addressable where it is held
+// as that individual value is (Annex H.12.4) -- every element but a scalar
+// `bit` / `logic` and a predefined integer, whose individual value is a C
+// scalar.
+auto OpenArrayElementOf(const OpenArrayShape& shape, diag::SourceSpan span)
+    -> diag::Result<std::pair<support::DpiRepresentation, bool>> {
+  const slang::ast::Type& element = shape.element->getCanonicalType();
+  if (shape.packed_unsized) {
+    return std::pair{
+        support::DpiRepresentation{
+            .dimensions = {},
+            .element =
+                support::DpiCanonical{
+                    .width = std::nullopt,
+                    .four_state = element.isFourState()}},
+        true};
   }
-  auto carrier = ClassifyDpiCarrier(type, span);
-  if (!carrier) return std::unexpected(std::move(carrier.error()));
-  return DpiTypeAbi{.carrier = *std::move(carrier), .marshaled_type = &type};
+  auto individual = RepresentationOf(*shape.element, span);
+  if (!individual) return std::unexpected(std::move(individual.error()));
+  if (!support::CScalarOf(*individual).has_value() || !element.isIntegral()) {
+    return std::pair{*std::move(individual), true};
+  }
+  return std::pair{
+      support::DpiRepresentation{
+          .dimensions = {},
+          .element =
+              support::DpiCanonical{
+                  .width = static_cast<std::uint32_t>(element.getBitWidth()),
+                  .four_state = element.isFourState()}},
+      false};
 }
 
 // Classifies a DPI-C function result. LRM 35.5.5 restricts a result to a small
-// value -- a by-value scalar; a canonical vector (a packed value, `integer`, or
-// `time`) and an open array cannot be returned, and the front end refuses a
-// subroutine that returns one. So every result here has a scalar carrier.
+// value, a C scalar; the front end refuses a subroutine that returns anything
+// else.
 auto ClassifyDpiScalarResult(
     const slang::ast::Type& type, diag::SourceSpan span)
     -> diag::Result<support::DpiScalarAbi> {
-  auto abi = ClassifyDpiType(type, span);
-  if (!abi) return std::unexpected(std::move(abi.error()));
-  if (const auto* scalar = std::get_if<support::ScalarCarrier>(&abi->carrier)) {
-    return scalar->abi;
+  auto rep = RepresentationOf(type, span);
+  if (!rep) return std::unexpected(std::move(rep.error()));
+  if (const std::optional<support::DpiScalarAbi> scalar =
+          support::CScalarOf(*rep)) {
+    return *scalar;
   }
   throw InternalError("a DPI-C result reached lowering that is no small value");
 }
@@ -705,7 +697,7 @@ auto EvaluatorParametersOf(
   for (const slang::ast::FormalArgumentSymbol* before :
        FormalsNamedByDefaults(subroutine)
            .first(static_cast<std::size_t>(it - declared.begin()))) {
-    if (!imported || !CrossesAsOpenArray(before->getType())) {
+    if (!imported || !HoldsOpenArray(before->getType())) {
       parameters.push_back(before);
     }
   }
@@ -962,12 +954,13 @@ auto LowerMethodPrototypeDecl(
   };
 }
 
-// Classifies each formal argument's ABI projection (LRM 35.5.6): its direction,
-// C ABI carrier, and the SV type the boundary marshals values of. Import and
-// export declarations build their parameter list here alike -- the forms they
-// admit differ (an export cannot take an open array, LRM 35.5.6.1), but the
-// frontend rejects such a declaration before it reaches this classification, so
-// no arm here is direction-specific.
+// Classifies each formal as the boundary presents it (LRM 35.5.6, Annex H.8):
+// its direction, what its value is presented as, and how it is handed over. A
+// small input scalar passes by value (Annex H.8.3, H.8.7), an open array by
+// handle (H.8.6), and everything else by the address of its representation
+// (H.8.7, H.8.8). Import and export declarations build their parameter list
+// here alike -- an export cannot take an open array (LRM 35.5.6.1), and the
+// front end rejects such a declaration before it reaches this classification.
 auto ClassifyDpiParams(
     UnitLowerer& unit_lowerer, const slang::ast::SubroutineSymbol& sym)
     -> diag::Result<std::vector<hir::DpiParamAbi>> {
@@ -976,14 +969,36 @@ auto ClassifyDpiParams(
   for (const auto* formal : sym.getArguments()) {
     const auto floc = frontend::PointSpanOf(formal->location);
     const support::DpiDirection direction = ClassifyDpiDirection(*formal);
-    auto abi = ClassifyDpiType(formal->getType(), floc);
-    if (!abi) return std::unexpected(std::move(abi.error()));
-    auto param_type = unit_lowerer.InternType(*abi->marshaled_type, floc);
+    const std::optional<OpenArrayShape> open =
+        OpenArrayShapeOf(formal->getType());
+    const slang::ast::Type& crossing =
+        open.has_value() ? *open->element : formal->getType();
+    auto param_type = unit_lowerer.InternType(crossing, floc);
     if (!param_type) return std::unexpected(std::move(param_type.error()));
+    if (open.has_value()) {
+      auto element = OpenArrayElementOf(*open, floc);
+      if (!element) return std::unexpected(std::move(element.error()));
+      abi_params.push_back(
+          hir::DpiParamAbi{
+              .sv_type = *param_type,
+              .representation = std::move(element->first),
+              .passing =
+                  support::DpiByHandle{
+                      .unpacked = open->unpacked,
+                      .addressable = element->second},
+              .direction = direction});
+      continue;
+    }
+    auto rep = RepresentationOf(crossing, floc);
+    if (!rep) return std::unexpected(std::move(rep.error()));
+    const bool small = support::CScalarOf(*rep).has_value();
     abi_params.push_back(
         hir::DpiParamAbi{
             .sv_type = *param_type,
-            .carrier = std::move(abi->carrier),
+            .representation = *std::move(rep),
+            .passing = small && direction == support::DpiDirection::kInput
+                           ? support::DpiPassing{support::DpiByValue{}}
+                           : support::DpiPassing{support::DpiByReference{}},
             .direction = direction});
   }
   return abi_params;

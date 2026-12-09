@@ -39,14 +39,15 @@ using conformance::framework::RunChildProcess;
 // memory loaded from a file as text and as bytes, a change waited on, a value
 // forced and released, its sampled value, an element of a net of an array
 // forced and released, a net no net type resolves forced whole and released,
-// one a loop's step discards, and one a dump reads -- each checked against what
-// it must hold. A list of arguments longer than a frame keeps is checked beside
-// them, and so are locals each as large as a frame keeps one and together many
-// times the stack: in a function, which hands one by reference and a value made
-// of them by value, in a method, in a process that is done with them before it
-// first waits, in a branch it forks, and in a process that waits on one and
-// forks a branch reading them; beside a function declaring as many as a frame
-// keeps together and one discarding as many values of that size.
+// one a loop's step discards, one a dump reads, and an array handed to C by
+// reference in each direction -- each checked against what it must hold. A list
+// of arguments longer than a frame keeps is checked beside them, and so are
+// locals each as large as a frame keeps one and together many times the stack:
+// in a function, which hands one by reference and a value made of them by
+// value, in a method, in a process that is done with them before it first
+// waits, in a branch it forks, and in a process that waits on one and forks a
+// branch reading them; beside a function declaring as many as a frame keeps
+// together and one discarding as many values of that size.
 constexpr int kManyArguments = 200;
 constexpr int kManyLocals = 600;
 constexpr int kLocalsAFrameKeeps = 16;
@@ -76,6 +77,9 @@ module Test;
   typedef logic [4194303:0] wide_t;
   typedef int arr_t [262144];
   typedef struct { int head; arr_t body; } rec_t;
+
+  import "DPI-C" function void fill_many(output arr_t d);
+  import "DPI-C" function void double_many(inout arr_t d);
 
   function automatic wide_t twice(wide_t w);
     return w + w;
@@ -253,7 +257,7 @@ module Test;
   assign un = u;
   logic [8388607:0] cat;
   logic [8388639:0] rbits;
-  arr_t x, y;
+  arr_t x, y, crossed;
   rec_t r, s;
   rec_t rs [2];
   wide_t m [2];
@@ -337,6 +341,10 @@ module Test;
     cat = {>>{x}};
     y = {>>{cat}};
     if (y != x) $fatal(1, "the stream");
+    fill_many(crossed);
+    double_many(crossed);
+    if (crossed[1] != 2 || crossed[262143] != 524286)
+      $fatal(1, "the array handed to C by reference");
 
     r.head = 7;
     r.body = x;
@@ -384,6 +392,17 @@ module Test;
     if ($sampled(a) !== 1) $fatal(1, "the sampled value");
   end
 endmodule
+)";
+
+// The C side of the array handed by reference, which fills it with each
+// element's index and doubles what it is handed.
+constexpr std::string_view kForeignArrays = R"(
+void fill_many(int* d) {
+  for (int i = 0; i < 262144; ++i) d[i] = i;
+}
+void double_many(int* d) {
+  for (int i = 0; i < 262144; ++i) d[i] *= 2;
+}
 )";
 
 }  // namespace
@@ -440,17 +459,22 @@ auto ExpectValuesKeptOffTheStack(std::span<const std::string> build_options)
   replace("FEW_ENDS", few_ends);
   const auto src = *tmp_or / "test.sv";
   std::ofstream(src) << design;
+  const auto foreign = *tmp_or / "foreign.c";
+  std::ofstream(foreign) << kForeignArrays;
   auto sh_or = lyra::driver::FindOnPath("sh");
   ASSERT_TRUE(sh_or.has_value());
 
   const auto program = *tmp_or / "program";
-  std::vector<std::string> build = {"build",
-                                    "--top",
-                                    "Test",
-                                    "--cache-dir",
-                                    (*tmp_or / "cache").string(),
-                                    "-o",
-                                    program.string()};
+  std::vector<std::string> build = {
+      "build",
+      "--top",
+      "Test",
+      "--cache-dir",
+      (*tmp_or / "cache").string(),
+      "-o",
+      program.string(),
+      "--dpi-link",
+      foreign.string()};
   build.insert(build.end(), build_options.begin(), build_options.end());
   build.push_back(src.string());
   const auto built = RunChildProcess(lyra, build);

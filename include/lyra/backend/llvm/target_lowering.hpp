@@ -58,17 +58,27 @@ struct NoElementAnswer {
 struct TypeRecordAddress {
   lir::TypeId type;
 };
+// How many bytes a value of `type` takes, and the alignment its address keeps,
+// which this target answers from the layout it gives the type, as clang folds
+// `sizeof` and `alignof` to constants.
+struct TypeSize {
+  lir::TypeId type;
+};
+struct TypeAlignment {
+  lir::TypeId type;
+};
 
 // How a call of the layer above is carried out, the role of clang's `CGCallee`:
 // on the entry or the body it names; as the operand it was handed, where a
 // unique pointer is the address of the storage it takes over, as a Rust `Box`
 // is; where a dynamic array's new storage places an element; where a position
-// naming no element reaches; or where a type's record lies.
+// naming no element reaches; where a type's record lies; or how large or how
+// aligned a type is.
 struct OrdinaryCall {};
 struct ForwardedOperand {};
 using CallForm = std::variant<
     OrdinaryCall, ForwardedOperand, GenerationElementAddress, NoElementAnswer,
-    TypeRecordAddress>;
+    TypeRecordAddress, TypeSize, TypeAlignment>;
 
 // How an operator is carried out on operands of a type: by the machine, on
 // addresses or machine integers; an address moved by a count of the values it

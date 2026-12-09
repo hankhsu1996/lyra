@@ -51,7 +51,7 @@
 // 7-1). One built out of an array of its own kind keeps that array's element
 // type. An entry whose answer
 // nothing it is handed states the type of -- a value read out of a stream of
-// bits or out of an open array's image (Annex H.12), a reduction, an index an
+// bits, a reduction, an index an
 // associative array may not hold -- is told that type as `answer_type` just
 // before `out`.
 // An entry asking what an element type answers for an index naming no element
@@ -2461,30 +2461,13 @@ auto lyra_rt_unmanagedref_format_arg_make(const void* value, void* out)
     -> void*;
 auto lyra_rt_managedref_format_arg_make(const void* value, void* out) -> void*;
 
-// The DPI-C boundary temporaries (LRM 35.5.6, Annex H.7.7, H.10). None of these
-// is an SV value: each exists inside one lowered call window, holding an image
-// of an actual in the canonical form the C side reads and writes. So each entry
-// is one function rather than a family -- what a canonical buffer, an `svLogic`
-// scalar and an open-array image hold is fixed by the C ABI, and the SV value
-// on the far side of a buffer or a scalar is always an integral value.
-//
-// A buffer sizes itself from the value it images and hands the foreign side the
-// writable chunk pointer; rebuilding an SV value from what the call left there
-// is an operation answering an integral value, stated among those. `bit`
-// carries the value plane only, `logic` both planes. What the foreign side
-// writes through points into the buffer, so it stays writable for exactly as
-// long as the buffer does.
-auto lyra_rt_dpi_bit_buffer_make(
-    const void* sv, std::int64_t sv_width, bool sv_is_four_state, void* out)
-    -> void*;
-auto lyra_rt_dpi_logic_buffer_make(
-    const void* sv, std::int64_t sv_width, bool sv_is_four_state, void* out)
-    -> void*;
-auto lyra_rt_dpi_bit_buffer_data(void* buffer) -> void*;
-auto lyra_rt_dpi_logic_buffer_data(void* buffer) -> void*;
-// The other direction, where the buffer is the foreign side's and an SV value
-// is written out into it: the argument an exported subroutine hands back
-// through a pointer its caller owns (LRM 35.5.1.2).
+// The DPI-C boundary (LRM 35.5.6, Annex H.7.7, H.10). A packed value is
+// written into the canonical groups at `dst` -- `bit` the value plane only,
+// `logic` both -- wherever they lie: in the storage a call presents an
+// argument to C in, or in a foreign caller's own storage an exported
+// subroutine hands an argument back through (LRM 35.5.1.2). Reading a value
+// back out of groups is an operation answering an integral value, stated
+// among those.
 void lyra_rt_write_canonical_bit_vec(
     void* dst, const void* sv, std::int64_t sv_width, bool sv_is_four_state);
 void lyra_rt_write_canonical_logic_vec(
@@ -2496,30 +2479,21 @@ auto lyra_rt_to_sv_logic(
     const void* sv, std::int64_t sv_width, bool sv_is_four_state)
     -> std::uint8_t;
 
-// The open-array image (LRM 35.5.6.1, Annex H.12), built clear: `bounds` is the
-// declared `(left, right)` pair of each unpacked dimension, outermost first,
-// each element `element_width` bits in the canonical form of its state
-// domain, and `addressable_elements` says an individual value of the element
-// type crosses in the same canonical form the image holds it in (Annex
-// H.12.4). The handle is what the foreign side receives in place of the
-// actual. The actual's own code fills the image and reads it back, element by
-// element: how many there are, the ordinal in the actual's unpacked dimension
-// `dimension` where the element `k` lies, and that element written from a
-// value of the element's type and read back at `answer_type`.
+// The storage an open array is presented to C in for one call (Annex H.7,
+// H.12), built clear: `bounds` is the
+// `(left, right)` pair of each unpacked dimension, outermost first, each
+// element `element_size` bytes at `element_align`, in canonical form of
+// `canonical_width` bits in the state domain `four_state` names where that
+// width is not 0, and `addressable` says an element is held as an individual
+// value of its type is presented (Annex H.12.4). The call site fills it at
+// its first element, hands the foreign side that element or the handle, and
+// reads it back at the first element.
 auto lyra_rt_dpi_open_array_make(
-    void* bounds, std::uint64_t bounds_count, std::int64_t element_width,
-    bool four_state, bool addressable_elements, void* out) -> void*;
-auto lyra_rt_dpi_open_array_handle(void* image) -> void*;
-auto lyra_rt_dpi_open_array_element_count(const void* image) noexcept
-    -> std::int64_t;
-auto lyra_rt_dpi_open_array_ordinal(
-    const void* image, std::int64_t k, std::int64_t dimension) noexcept
-    -> std::int64_t;
-void lyra_rt_dpi_open_array_put(
-    void* image, std::int64_t k, const void* element, const void* element_type);
-auto lyra_rt_dpi_open_array_word(
-    const void* image, std::int64_t k, const void* answer_type, void* out)
-    -> void*;
+    void* bounds, std::uint64_t bounds_count, std::int64_t element_size,
+    std::int64_t element_align, std::int64_t canonical_width, bool four_state,
+    bool addressable, void* out) -> void*;
+auto lyra_rt_dpi_open_array_data(void* array) noexcept -> void*;
+auto lyra_rt_dpi_open_array_handle(void* array) -> void*;
 
 // A write into the storage a wrapper stands for (LRM 11.5.1), opened in storage
 // the writing body gives. The body designates the wrapper's contents within
@@ -2753,8 +2727,6 @@ void lyra_rt_recollecting_event_wait_destroy(void* object);
 void lyra_rt_process_termination_wait_destroy(void* object);
 void lyra_rt_foreign_task_call_wait_destroy(void* object);
 void lyra_rt_property_evaluation_wait_destroy(void* object);
-void lyra_rt_dpi_bit_buffer_destroy(void* object);
-void lyra_rt_dpi_logic_buffer_destroy(void* object);
 void lyra_rt_dpi_open_array_destroy(void* object);
 void lyra_rt_memory_words_destroy(void* object);
 void lyra_rt_channel_cancellation_destroy(void* object);
@@ -2774,8 +2746,6 @@ auto lyra_rt_format_arg_copy(const void* value, void* out) -> void*;
 auto lyra_rt_hierarchy_segment_copy(const void* value, void* out) -> void*;
 auto lyra_rt_trigger_copy(const void* value, void* out) -> void*;
 auto lyra_rt_observation_copy(const void* value, void* out) -> void*;
-auto lyra_rt_dpi_bit_buffer_copy(const void* value, void* out) -> void*;
-auto lyra_rt_dpi_logic_buffer_copy(const void* value, void* out) -> void*;
 auto lyra_rt_dpi_open_array_copy(const void* value, void* out) -> void*;
 auto lyra_rt_channel_cancellation_copy(const void* value, void* out) -> void*;
 auto lyra_rt_no_thread_context_copy(const void* value, void* out) -> void*;
@@ -2793,8 +2763,6 @@ auto lyra_rt_hierarchy_segment_relocate(void* value, void* out) -> void*;
 auto lyra_rt_trigger_relocate(void* value, void* out) -> void*;
 auto lyra_rt_observation_relocate(void* value, void* out) -> void*;
 auto lyra_rt_read_report_relocate(void* value, void* out) -> void*;
-auto lyra_rt_dpi_bit_buffer_relocate(void* value, void* out) -> void*;
-auto lyra_rt_dpi_logic_buffer_relocate(void* value, void* out) -> void*;
 auto lyra_rt_dpi_open_array_relocate(void* value, void* out) -> void*;
 auto lyra_rt_channel_cancellation_relocate(void* value, void* out) -> void*;
 auto lyra_rt_no_thread_context_relocate(void* value, void* out) -> void*;

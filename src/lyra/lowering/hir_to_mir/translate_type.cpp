@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstdint>
 #include <optional>
 #include <utility>
 #include <variant>
@@ -20,6 +21,8 @@
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_interface.hpp"
 #include "lyra/mir/value_parts.hpp"
+#include "lyra/support/def_path.hpp"
+#include "lyra/support/dpi_abi.hpp"
 #include "lyra/support/float_width.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/value_operation.hpp"
@@ -122,7 +125,8 @@ void UnitLowerer::DefineRecord(const hir::Type& source, mir::RecordId id) {
             .defining_unit =
                 is_own ? std::nullopt : std::optional{declaration.unit_name},
             .path = declaration.path,
-            .shape = std::move(shape)};
+            .shape = std::move(shape),
+            .layout = mir::LanguageLayout{}};
       };
   if (const auto* structure = source.As<hir::UnpackedStructType>()) {
     const hir::UnpackedStructDefinition& product =
@@ -173,6 +177,28 @@ void UnitLowerer::DefineRecordsWithin(hir::TypeId type) {
   if (const auto* array = held.As<hir::UnpackedArrayType>()) {
     DefineRecordsWithin(array->element_type);
   }
+}
+
+auto UnitLowerer::CStructureOf(
+    const support::DpiStruct& structure, std::vector<mir::TypeId> members)
+    -> mir::TypeId {
+  for (const auto& [presented, type] : c_structures_) {
+    if (presented == structure) return type;
+  }
+  const auto position = static_cast<std::uint32_t>(c_structures_.size());
+  const mir::RecordType record = DeclareRecord();
+  unit_.records.Define(
+      record.declaration,
+      mir::RecordDecl{
+          .defining_unit = std::nullopt,
+          .path =
+              support::DefPath{
+                  .data = {support::ForeignLayoutStep{.position = position}}},
+          .shape = mir::StructRecord{.members = std::move(members)},
+          .layout = mir::CLayout{.declared_name = structure.name}});
+  const mir::TypeId type = unit_.types.Intern(mir::Type{record});
+  c_structures_.emplace_back(structure, type);
+  return type;
 }
 
 namespace {

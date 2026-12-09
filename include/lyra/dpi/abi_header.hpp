@@ -22,8 +22,9 @@ struct AbiFragment {
 // What `unit` states of the program's foreign name space (LRM 35), as the text
 // of its fragment, or nothing where it states none: a prototype for every
 // foreign-linkage callable the unit declares -- the imports the C side must
-// define, and the exports it may call. It reads the unit alone, so several
-// units' fragments may be written at once.
+// define, and the exports it may call -- and, for one passing a structure the
+// source named no type for, a note in its place. It reads the unit alone, so
+// several units' fragments may be written at once.
 //
 // A foreign name is program-global and lives in its own name space rather than
 // any unit's (LRM 35.4, 35.7), so several units may each declare one name and

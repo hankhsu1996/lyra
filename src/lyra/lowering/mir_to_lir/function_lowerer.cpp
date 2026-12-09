@@ -1017,8 +1017,8 @@ auto FunctionLowerer::OpenLocalSlot(mir::LocalId local, lir::TypeId type)
 }
 
 auto FunctionLowerer::DeclareLocal(
-    const mir::Block& block, mir::LocalId local, mir::ExprId init)
-    -> diag::Result<void> {
+    const mir::Block& block, mir::LocalId local,
+    std::optional<mir::ExprId> init) -> diag::Result<void> {
   // A cell MIR declared begins where its declaration is reached, so each entry
   // to the declaration is a fresh variable in the one storage, and takes what
   // it holds from the initialization that follows.
@@ -1031,8 +1031,13 @@ auto FunctionLowerer::DeclareLocal(
   // that never moves -- a closure -- is a local like any other.
   const lir::TypeId type = unit_->TranslateType(code_->locals.Get(local).type);
   const lir::ValueId slot = OpenLocalSlot(local, type);
+  // A local declared with no value is machine data the code writes before it
+  // reads, as a C variable declared without an initializer is.
+  if (!init.has_value()) {
+    return {};
+  }
   const std::size_t depth = scopes_.size();
-  auto made = LowerExprInto(block, init, LocalPlace(slot));
+  auto made = LowerExprInto(block, *init, LocalPlace(slot));
   if (!made) {
     return made;
   }
@@ -2492,11 +2497,20 @@ auto FunctionLowerer::LowerNew(
     const mir::Block& block, const mir::NewExpr& allocation, mir::TypeId owner)
     -> diag::Result<lir::Operand> {
   if (!allocation.initializer.has_value()) {
-    auto created = EmitObjectCreation(
-        unit_->TranslateType(*mir::AllocatedType(unit_->Mir().types, owner)),
-        owner);
-    if (!created) return std::unexpected(std::move(created.error()));
-    return created->held;
+    const mir::TypeId allocated =
+        *mir::AllocatedType(unit_->Mir().types, owner);
+    if (unit_->Mir().types.Get(allocated).Is<mir::ObjectType>()) {
+      auto created = EmitObjectCreation(unit_->TranslateType(allocated), owner);
+      if (!created) return std::unexpected(std::move(created.error()));
+      return created->held;
+    }
+    // Machine data allocated with no value is the storage alone, as C++'s
+    // `new T` leaves a scalar or an array of scalars, so nothing is written
+    // and nothing can raise before the owner holds it.
+    return EmitCallTo(
+        lir::ConstructTarget{},
+        {AllocateStorage(unit_->TranslateType(allocated))},
+        unit_->TranslateType(owner));
   }
   const mir::Expr& initializer = block.exprs.Get(*allocation.initializer);
   if (unit_->Mir().types.Get(initializer.type).Is<mir::ObjectType>()) {
@@ -2515,13 +2529,7 @@ auto FunctionLowerer::LowerNew(
   // `operator new` allocates, as clang emits an initializer into it, so a way
   // out before it is made gives the storage back; only once it holds the value
   // is the owner made, as `std::unique_ptr` is given what a C++ `new` built.
-  const lir::Operand storage = Emit(
-      AddressType(held),
-      lir::CallInstr{
-          .target =
-              lir::DynamicStorageTarget{
-                  .op = lir::DynamicStorageTarget::Op::kAllocate},
-          .args = {}});
+  const lir::Operand storage = AllocateStorage(held);
   const std::size_t released_at = scopes_.size();
   OpenScope(ReleaseStorage{.storage = storage});
   if (auto made =
@@ -2589,6 +2597,16 @@ auto FunctionLowerer::Allocated(
       std::move(arguments), AddressType(held));
 }
 
+auto FunctionLowerer::AllocateStorage(lir::TypeId held) -> lir::Operand {
+  return Emit(
+      AddressType(held),
+      lir::CallInstr{
+          .target =
+              lir::DynamicStorageTarget{
+                  .op = lir::DynamicStorageTarget::Op::kAllocate},
+          .args = {}});
+}
+
 auto FunctionLowerer::LowerCellNew(
     const mir::Expr& initializer, mir::TypeId owner)
     -> diag::Result<lir::Operand> {
@@ -2600,13 +2618,8 @@ auto FunctionLowerer::LowerCellNew(
       !construction->arguments.empty()) {
     return Unsupported("a cell is made only empty, as a variable is declared");
   }
-  const lir::Operand storage = Emit(
-      AddressType(unit_->TranslateType(initializer.type)),
-      lir::CallInstr{
-          .target =
-              lir::DynamicStorageTarget{
-                  .op = lir::DynamicStorageTarget::Op::kAllocate},
-          .args = {}});
+  const lir::Operand storage =
+      AllocateStorage(unit_->TranslateType(initializer.type));
   Emit(
       unit_->TranslateType(unit_->Mir().builtins.void_type),
       lir::CallInstr{.target = lir::BuildCellTarget{}, .args = {storage}});

@@ -54,12 +54,18 @@ void RenderForInit(
       init);
 }
 
+// `T x = init;`, or `T x;` for a local declared with no value, which leaves
+// machine data with none ([dcl.init]).
 void RenderLocalDeclStmt(
     const ScopeView& view, const mir::LocalDeclStmt& s, TargetText& out) {
   const auto& lv = view.Code().locals.Get(s.target);
   Write(
-      view, out, lv.type, " ", CppLocalName(view.Code().named_locals, s.target),
-      " = ", s.init, ";\n");
+      view, out, lv.type, " ",
+      CppLocalName(view.Code().named_locals, s.target));
+  if (s.init.has_value()) {
+    Write(view, out, " = ", *s.init);
+  }
+  out += ";\n";
 }
 
 void RenderExprStmt(

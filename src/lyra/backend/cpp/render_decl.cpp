@@ -842,14 +842,35 @@ void RenderFreeCallable(
   out += "\n";
 }
 
-// A struct or a union the unit declares: the library type holding its members,
-// as a type of its own so that two declarations with the same members stay two
-// types (LRM 6.22.1), whose member functions are its methods -- declared in it,
-// and defined apart from it once every one of the unit is declared.
-void RenderRecord(
+// A record C code reads: the C structure of its members, a plain aggregate the
+// host compiler lays out under the C rule, each member named by its position.
+void RenderCStructure(
+    const mir::CompilationUnit& unit, const mir::RecordDecl& decl,
+    TargetText& declared) {
+  Write(declared, "struct ", CppRecordName(decl), " {\n");
+  declared.Indent();
+  std::uint32_t position = 0;
+  for (const mir::TypeId member : mir::ComponentsOf(decl)) {
+    WriteDeclaration(
+        declared, VariableDeclaration{
+                      .form = VariableForm::kNonStaticDataMember,
+                      .constness = Constness::kMutable,
+                      .type = CppType(unit, member),
+                      .name = CppCStructMemberName(position++)});
+  }
+  declared.Outdent();
+  declared += "};\n";
+}
+
+// A struct or a union of the language's own values: the library type holding
+// its members, as a type of its own so that two declarations with the same
+// members stay two types (LRM 6.22.1), whose member functions are its methods
+// -- declared in it, and defined apart from it once every one of the unit is
+// declared.
+void RenderLanguageRecord(
     const mir::CompilationUnit& unit, UnitRenderReport& report,
-    mir::RecordId id, TargetText& declared, TargetText& defined) {
-  const mir::RecordDecl& decl = unit.GetRecord(id);
+    mir::RecordId id, const mir::RecordDecl& decl, TargetText& declared,
+    TargetText& defined) {
   const CppName name = CppRecordName(decl);
   // Every body's code file defines the methods, and another unit calls them
   // with only the declaration in hand, so each is defined in the code file:
@@ -877,6 +898,20 @@ void RenderRecord(
   }
   declared.Outdent();
   declared += "};\n";
+}
+
+// A struct or a union the unit declares, laid out as its layout says.
+void RenderRecord(
+    const mir::CompilationUnit& unit, UnitRenderReport& report,
+    mir::RecordId id, TargetText& declared, TargetText& defined) {
+  const mir::RecordDecl& decl = unit.GetRecord(id);
+  std::visit(
+      Overloaded{
+          [&](const mir::LanguageLayout&) {
+            RenderLanguageRecord(unit, report, id, decl, declared, defined);
+          },
+          [&](const mir::CLayout&) { RenderCStructure(unit, decl, declared); }},
+      decl.layout);
 }
 
 }  // namespace

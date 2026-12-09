@@ -24,7 +24,9 @@ auto ObjectOf(LibraryDecl decl) -> std::optional<RuntimeObject> {
             }
             return decl;
           },
-          [](const StorageElsewhere&) -> Object { return std::nullopt; }},
+          [](const StorageElsewhere&) -> Object { return std::nullopt; },
+          // C data is held as itself, as a machine value is.
+          [](const ForeignData&) -> Object { return std::nullopt; }},
       DeclarationOf(decl).holding);
 }
 

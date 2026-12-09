@@ -175,10 +175,11 @@ class LoopReading {
                          !induction.object.through_pointer &&
                          induction.object.members.empty();
     if (const auto* decl = std::get_if<mir::LocalDeclStmt>(&before->data)) {
-      if (!a_local || decl->target != induction.object.root) {
+      if (!a_local || decl->target != induction.object.root ||
+          !decl->init.has_value()) {
         return std::nullopt;
       }
-      return Node{.block = &holding, .id = decl->init};
+      return Node{.block = &holding, .id = *decl->init};
     }
     const auto* evaluated = std::get_if<mir::ExprStmt>(&before->data);
     if (evaluated == nullptr) {
@@ -320,8 +321,11 @@ class LoopReading {
     for (const mir::StmtId id : block.root_stmts) {
       const mir::Stmt& stmt = block.stmts.Get(id);
       if (const auto* decl = std::get_if<mir::LocalDeclStmt>(&stmt.data)) {
+        if (!decl->init.has_value()) {
+          return false;
+        }
         found_.locals.insert_or_assign(
-            decl->target, Node{.block = &block, .id = decl->init});
+            decl->target, Node{.block = &block, .id = *decl->init});
         continue;
       }
       if (const auto* nested = std::get_if<mir::BlockStmt>(&stmt.data)) {
@@ -419,11 +423,13 @@ class LoopReading {
     return true;
   }
 
-  // Records what `steps` declares, which is all it does.
+  // Records what `steps` declares, each local with the value it holds, which
+  // is all it does.
   auto Declares(const mir::Block& steps) -> bool {
     const auto declares = [&](mir::StmtId id) {
-      return std::holds_alternative<mir::LocalDeclStmt>(
-          steps.stmts.Get(id).data);
+      const auto* decl =
+          std::get_if<mir::LocalDeclStmt>(&steps.stmts.Get(id).data);
+      return decl != nullptr && decl->init.has_value();
     };
     if (!std::ranges::all_of(steps.root_stmts, declares)) {
       return false;
@@ -431,7 +437,7 @@ class LoopReading {
     for (const mir::StmtId id : steps.root_stmts) {
       const auto& decl = std::get<mir::LocalDeclStmt>(steps.stmts.Get(id).data);
       found_.locals.insert_or_assign(
-          decl.target, Node{.block = &steps, .id = decl.init});
+          decl.target, Node{.block = &steps, .id = *decl.init});
     }
     return true;
   }
@@ -442,8 +448,11 @@ class LoopReading {
   auto Scan(const mir::Block& block) -> bool {
     const auto admitted_stmt = [&](const mir::Stmt& stmt) {
       if (const auto* decl = std::get_if<mir::LocalDeclStmt>(&stmt.data)) {
+        if (!decl->init.has_value()) {
+          return false;
+        }
         found_.locals.try_emplace(
-            decl->target, Node{.block = &block, .id = decl->init});
+            decl->target, Node{.block = &block, .id = *decl->init});
         return true;
       }
       const auto* nested = std::get_if<mir::BlockStmt>(&stmt.data);

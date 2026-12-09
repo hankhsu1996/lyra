@@ -129,17 +129,14 @@ inline constexpr auto kAssociativeArrayMethods = Concatenated(
     kArrayMethodsOfEveryKind);
 
 // The language traits an array whose elements a position names implements:
-// it is a memory a memory task loads and dumps (LRM 21.4, 21.5), an actual a
-// DPI-C open array formal takes (LRM 35.5.6.1), and a random variable (LRM
-// 18.4).
+// it is a memory a memory task loads and dumps (LRM 21.4, 21.5), and a random
+// variable (LRM 18.4).
 inline constexpr auto kPositionedArrayTraits =
     std::to_array<const support::LanguageTrait*>(
-        {&support::kMemoryWords, &support::kOpenArrayImage,
-         &support::kRandomWalk});
+        {&support::kMemoryWords, &support::kRandomWalk});
 
-// An associative array's: it is a memory, addressed by its keys (LRM 21.4.1),
-// and no open array formal takes one (LRM 35.5.6.1). It is a random variable
-// too (LRM 18.4), whose walk is not yet carried out.
+// An associative array's: it is a memory, addressed by its keys (LRM 21.4.1).
+// It is a random variable too (LRM 18.4), whose walk is not yet carried out.
 inline constexpr auto kAssociativeArrayTraits =
     std::to_array<const support::LanguageTrait*>({&support::kMemoryWords});
 

@@ -53,6 +53,7 @@
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/type_interface.hpp"
+#include "lyra/mir/value_parts.hpp"
 #include "lyra/mir/wide_integral_operator.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/callable_bounds.hpp"
@@ -109,7 +110,9 @@ void ForEachExpr(const StmtData& data, const auto& reach) {
   std::visit(
       Overloaded{
           [](const EmptyStmt&) {},
-          [&](const LocalDeclStmt& s) { reach(s.init); },
+          [&](const LocalDeclStmt& s) {
+            if (s.init.has_value()) reach(*s.init);
+          },
           [&](const ExprStmt& s) { reach(s.expr); }, [](const BlockStmt&) {},
           [](const TryStmt&) {}, [&](const RaiseStmt& s) { reach(s.effect); },
           [](const FinallyStmt&) {},
@@ -734,7 +737,8 @@ void VerifyStoresReferToNothingTheyMake(
   };
   for (const Stmt& stmt : block.stmts) {
     const auto* declared = std::get_if<LocalDeclStmt>(&stmt.data);
-    if (declared == nullptr || !refers_to_what_it_makes(declared->init)) {
+    if (declared == nullptr || !declared->init.has_value() ||
+        !refers_to_what_it_makes(*declared->init)) {
       continue;
     }
     throw InternalError(
@@ -743,8 +747,8 @@ void VerifyStoresReferToNothingTheyMake(
             "storage that ends with that declaration -- please report this "
             "as a bug",
             describe(), declared->target.value,
-            Describe(block.exprs.Get(declared->init).data),
-            DumpType(unit, block.exprs.Get(declared->init).type)));
+            Describe(block.exprs.Get(*declared->init).data),
+            DumpType(unit, block.exprs.Get(*declared->init).type)));
   }
   for (const ExprId id : block.exprs.Ids()) {
     const auto* assign = std::get_if<AssignExpr>(&block.exprs.Get(id).data);
@@ -2046,6 +2050,9 @@ void VerifyExprsMeetTheirTypes(
 // (LRM 10.8): what each expression hands over, a local's initializer, and what
 // a body answers. A value only alike in representation is converted where it
 // is built, so one handed over as it is is a value the program never stated.
+// A local declared with no value is of machine data, the only kind of type
+// whose storage may hold none, and not of an address, which only its
+// declaration binds and so would never come to hold one.
 void VerifyValuesMeetTheirTypes(
     const CompilationUnit& unit, Phase phase, const CallableCode& code,
     const Block& block, const auto& describe) {
@@ -2056,9 +2063,19 @@ void VerifyValuesMeetTheirTypes(
   for (const Stmt& stmt : block.stmts) {
     if (const auto* decl = std::get_if<LocalDeclStmt>(&stmt.data)) {
       const TypeId declared = code.locals.Get(decl->target).type;
-      if (TypeOf(block, decl->init) != declared) {
+      if (!decl->init.has_value()) {
+        if (!IsMachineData(unit, declared) ||
+            unit.types.Get(declared).IsReferenceOrPointerLike()) {
+          throw InternalError(
+              std::format(
+                  "mir verify: {} declares a local of type {} with no value, "
+                  "which only machine data written after its declaration may "
+                  "be -- please report this as a bug",
+                  describe(), DumpType(unit, declared)));
+        }
+      } else if (TypeOf(block, *decl->init) != declared) {
         RefuseValueOfType(
-            unit, "a local's initializer", declared, TypeOf(block, decl->init),
+            unit, "a local's initializer", declared, TypeOf(block, *decl->init),
             describe);
       }
     }
@@ -2355,8 +2372,9 @@ void VerifyConstantsAreFolded(
 // Storage a uniquely owning pointer or a class handle owns comes into existence
 // only by a new-expression, whose initializer has the type allocated -- a value
 // evaluated into that storage, or an object's construction, entered on the
-// object once it is created whole -- or, for an object, none, where the code
-// then enters its constructor by name. A placement new-expression's storage is
+// object once it is created whole -- or none, for an object, where the code
+// then enters its constructor by name, and for machine data, which the code
+// writes before it reads. A placement new-expression's storage is
 // its allocation function's instead, found by the types of its arguments.
 void VerifyAllocations(
     const CompilationUnit& unit, const Block& block, const auto& describe) {
@@ -2446,8 +2464,9 @@ void VerifyAllocations(
       refuse(id, "yields a type that owns no storage it allocates");
     }
     if (!allocation->initializer.has_value()) {
-      if (!unit.types.Get(*allocated).Is<ObjectType>()) {
-        refuse(id, "leaves what it allocates without a value");
+      if (!unit.types.Get(*allocated).Is<ObjectType>() &&
+          !IsMachineData(unit, *allocated)) {
+        refuse(id, "leaves a value of the design it allocates without a value");
       }
       continue;
     }
@@ -3128,9 +3147,9 @@ class UseCollector {
 
   void Statement(const Walk& at, const Stmt& stmt, UsesOfLocals& uses) {
     if (const auto* decl = std::get_if<LocalDeclStmt>(&stmt.data);
-        decl != nullptr &&
+        decl != nullptr && decl->init.has_value() &&
         HoldsAnAddress(*types_, code_->locals.Get(decl->target).type)) {
-      AddressesIn(*at.block, decl->init, decl->init, at.depth, uses);
+      AddressesIn(*at.block, *decl->init, *decl->init, at.depth, uses);
     }
     ForEachExpr(stmt.data, [&](ExprId id) { Node(at, id, uses); });
     ForEachBlockRun(stmt.data, [&](BlockId id) { AddBlock(at, id, uses); });
@@ -3936,10 +3955,11 @@ class HandedClosures {
       }
     }
     for (const Stmt& stmt : block.stmts) {
-      if (const auto* declared = std::get_if<LocalDeclStmt>(&stmt.data)) {
+      if (const auto* declared = std::get_if<LocalDeclStmt>(&stmt.data);
+          declared != nullptr && declared->init.has_value()) {
         inits_.insert_or_assign(
             std::pair{&code, declared->target},
-            std::pair{&block, declared->init});
+            std::pair{&block, *declared->init});
       }
     }
     for (const BlockId id : block.child_scopes.Ids()) {

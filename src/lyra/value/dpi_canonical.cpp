@@ -8,28 +8,6 @@
 #include "lyra/value/integral_words.hpp"
 #include "svdpi.h"
 
-namespace lyra::value {
-
-DpiBitBuffer::DpiBitBuffer(const ConstIntegralView& sv)
-    : groups_(CanonicalGroups(sv.width)) {
-  WriteCanonicalBitVec(groups_.data(), sv);
-}
-
-auto DpiBitBuffer::Data() -> svBitVecVal* {
-  return groups_.data();
-}
-
-DpiLogicBuffer::DpiLogicBuffer(const ConstIntegralView& sv)
-    : groups_(CanonicalGroups(sv.width)) {
-  WriteCanonicalLogicVec(groups_.data(), sv);
-}
-
-auto DpiLogicBuffer::Data() -> svLogicVecVal* {
-  return groups_.data();
-}
-
-}  // namespace lyra::value
-
 namespace {
 
 constexpr std::uint32_t kGroupBits = 32;

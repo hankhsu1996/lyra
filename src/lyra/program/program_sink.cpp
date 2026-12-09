@@ -788,20 +788,12 @@ void BindValueEntries(const auto& add) {
       &lyra_rt_unmanagedref_format_arg_make);
   add("lyra_rt_managedref_format_arg_make",
       &lyra_rt_managedref_format_arg_make);
-  add("lyra_rt_dpi_bit_buffer_make", &lyra_rt_dpi_bit_buffer_make);
-  add("lyra_rt_dpi_logic_buffer_make", &lyra_rt_dpi_logic_buffer_make);
-  add("lyra_rt_dpi_bit_buffer_data", &lyra_rt_dpi_bit_buffer_data);
-  add("lyra_rt_dpi_logic_buffer_data", &lyra_rt_dpi_logic_buffer_data);
   add("lyra_rt_write_canonical_bit_vec", &lyra_rt_write_canonical_bit_vec);
   add("lyra_rt_write_canonical_logic_vec", &lyra_rt_write_canonical_logic_vec);
   add("lyra_rt_to_sv_logic", &lyra_rt_to_sv_logic);
   add("lyra_rt_dpi_open_array_make", &lyra_rt_dpi_open_array_make);
+  add("lyra_rt_dpi_open_array_data", &lyra_rt_dpi_open_array_data);
   add("lyra_rt_dpi_open_array_handle", &lyra_rt_dpi_open_array_handle);
-  add("lyra_rt_dpi_open_array_element_count",
-      &lyra_rt_dpi_open_array_element_count);
-  add("lyra_rt_dpi_open_array_ordinal", &lyra_rt_dpi_open_array_ordinal);
-  add("lyra_rt_dpi_open_array_put", &lyra_rt_dpi_open_array_put);
-  add("lyra_rt_dpi_open_array_word", &lyra_rt_dpi_open_array_word);
   add("lyra_rt_string_destroy", &lyra_rt_string_destroy);
   add("lyra_rt_bitvec_destroy", &lyra_rt_bitvec_destroy);
   add("lyra_rt_managedref_destroy", &lyra_rt_managedref_destroy);
@@ -827,8 +819,6 @@ void BindValueEntries(const auto& add) {
       &lyra_rt_foreign_task_call_wait_destroy);
   add("lyra_rt_property_evaluation_wait_destroy",
       &lyra_rt_property_evaluation_wait_destroy);
-  add("lyra_rt_dpi_bit_buffer_destroy", &lyra_rt_dpi_bit_buffer_destroy);
-  add("lyra_rt_dpi_logic_buffer_destroy", &lyra_rt_dpi_logic_buffer_destroy);
   add("lyra_rt_dpi_open_array_destroy", &lyra_rt_dpi_open_array_destroy);
   add("lyra_rt_memory_words_destroy", &lyra_rt_memory_words_destroy);
   add("lyra_rt_channel_cancellation_destroy",
@@ -857,8 +847,6 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_hierarchy_segment_copy", &lyra_rt_hierarchy_segment_copy);
   add("lyra_rt_trigger_copy", &lyra_rt_trigger_copy);
   add("lyra_rt_observation_copy", &lyra_rt_observation_copy);
-  add("lyra_rt_dpi_bit_buffer_copy", &lyra_rt_dpi_bit_buffer_copy);
-  add("lyra_rt_dpi_logic_buffer_copy", &lyra_rt_dpi_logic_buffer_copy);
   add("lyra_rt_dpi_open_array_copy", &lyra_rt_dpi_open_array_copy);
   add("lyra_rt_channel_cancellation_copy", &lyra_rt_channel_cancellation_copy);
   add("lyra_rt_no_thread_context_copy", &lyra_rt_no_thread_context_copy);
@@ -877,8 +865,6 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_trigger_relocate", &lyra_rt_trigger_relocate);
   add("lyra_rt_observation_relocate", &lyra_rt_observation_relocate);
   add("lyra_rt_read_report_relocate", &lyra_rt_read_report_relocate);
-  add("lyra_rt_dpi_bit_buffer_relocate", &lyra_rt_dpi_bit_buffer_relocate);
-  add("lyra_rt_dpi_logic_buffer_relocate", &lyra_rt_dpi_logic_buffer_relocate);
   add("lyra_rt_dpi_open_array_relocate", &lyra_rt_dpi_open_array_relocate);
   add("lyra_rt_channel_cancellation_relocate",
       &lyra_rt_channel_cancellation_relocate);

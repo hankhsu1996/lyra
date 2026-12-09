@@ -30,7 +30,8 @@ namespace lyra::mir_transform {
 
 namespace {
 
-auto BoxBuiltFrom(BlockRebuild& rebuild, mir::TypeId box, mir::ExprId value)
+auto BoxBuiltFrom(
+    BlockRebuild& rebuild, mir::TypeId box, std::optional<mir::ExprId> value)
     -> mir::ExprId {
   return rebuild.Add(mir::MakeNewExpr(value, box));
 }
@@ -281,7 +282,8 @@ class BodyBoxing {
     return std::nullopt;
   }
 
-  // A boxed local is declared as the box its value is built in.
+  // A boxed local is declared as the box its value is built in, and one
+  // declared with no value as a box holding none.
   auto Statement(BlockRebuild& rebuild, const mir::Stmt& stmt)
       -> std::optional<mir::StmtData> {
     const auto* decl = std::get_if<mir::LocalDeclStmt>(&stmt.data);
@@ -292,7 +294,8 @@ class BodyBoxing {
         .target = decl->target,
         .init = BoxBuiltFrom(
             rebuild, *local_boxes_.at(decl->target.value),
-            rebuild.Expr(decl->init))};
+            decl->init.transform(
+                [&](mir::ExprId init) { return rebuild.Expr(init); }))};
   }
 
   const mir::CompilationUnit* unit_;

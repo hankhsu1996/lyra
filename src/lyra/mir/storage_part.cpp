@@ -539,8 +539,8 @@ class RetainedWalk {
     if (const std::optional<LocalId> local =
             ReferencedLocal(in.exprs.Get(read->place).data)) {
       if (const std::optional<LocalDeclaration> declaration =
-              (*declared_)(*local)) {
-        Keeper(*declaration->block, declaration->init, chosen);
+              Initialized(*local)) {
+        Keeper(*declaration->block, *declaration->init, chosen);
         return;
       }
     }
@@ -556,8 +556,8 @@ class RetainedWalk {
     if (const std::optional<LocalId> local =
             ReferencedLocal(in.exprs.Get(place).data)) {
       if (const std::optional<LocalDeclaration> declaration =
-              (*declared_)(*local)) {
-        Retains(*declaration->block, declaration->init, chosen);
+              Initialized(*local)) {
+        Retains(*declaration->block, *declaration->init, chosen);
         return;
       }
     } else if (!CaptureOf(in, place).has_value()) {
@@ -589,8 +589,8 @@ class RetainedWalk {
       whole = BoxOpenedBy(unit_->types, in, *deref);
     } else if (const std::optional<LocalId> local = ReferencedLocal(data)) {
       if (const std::optional<LocalDeclaration> declaration =
-              (*declared_)(*local)) {
-        Retains(*declaration->block, declaration->init, chosen);
+              Initialized(*local)) {
+        Retains(*declaration->block, *declaration->init, chosen);
         return;
       }
     }
@@ -782,6 +782,18 @@ class RetainedWalk {
             [](const IndexExpr&) {},
         },
         expr.data);
+  }
+
+  // The declaration of `local` where it is followed and gives the local a
+  // value. A local declared with no value holds only what is later written
+  // into it, so there is no initializer to follow.
+  [[nodiscard]] auto Initialized(LocalId local) const
+      -> std::optional<LocalDeclaration> {
+    std::optional<LocalDeclaration> declaration = (*declared_)(local);
+    if (!declaration.has_value() || !declaration->init.has_value()) {
+      return std::nullopt;
+    }
+    return declaration;
   }
 
   const CompilationUnit* unit_;

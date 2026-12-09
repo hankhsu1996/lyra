@@ -145,6 +145,18 @@ auto TargetLowering::CallFormOf(
       }
       return TypeRecordAddress{.type = *builtin->type_argument};
     }
+    if (builtin->fn == support::BuiltinFn::kSizeOf ||
+        builtin->fn == support::BuiltinFn::kAlignOf) {
+      if (!builtin->type_argument.has_value()) {
+        throw InternalError(
+            "llvm codegen: a type's size is asked at no type -- please report "
+            "this as a bug");
+      }
+      if (builtin->fn == support::BuiltinFn::kSizeOf) {
+        return TypeSize{.type = *builtin->type_argument};
+      }
+      return TypeAlignment{.type = *builtin->type_argument};
+    }
     if (builtin->fn == support::BuiltinFn::kElementDefault ||
         builtin->fn == support::BuiltinFn::kDiscardedWrite) {
       if (!builtin->type_argument.has_value()) {
@@ -692,6 +704,9 @@ auto TargetLowering::ConstructionOf(
           // Aggregates this layer lays out itself, and the code address of a
           // body.
           [&](const lir::MachineArrayType&) -> Built { return no_construct(); },
+          [&](const lir::MachineStructType&) -> Built {
+            return no_construct();
+          },
           [&](const lir::MachineSpanType&) -> Built { return no_construct(); },
           [&](const lir::TupleType&) -> Built { return no_construct(); },
           // A record's value is made by the instruction that composes it --

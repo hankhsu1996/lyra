@@ -197,7 +197,9 @@ auto BlockRebuild::WithOperandsCarried(const mir::StmtData& data)
       Overloaded{
           [](const mir::EmptyStmt& s) -> mir::StmtData { return s; },
           [&](mir::LocalDeclStmt s) -> mir::StmtData {
-            s.init = Evaluation(s.init);
+            if (s.init.has_value()) {
+              s.init = Evaluation(*s.init);
+            }
             return s;
           },
           [&](mir::ExprStmt s) -> mir::StmtData {
