@@ -245,15 +245,6 @@ struct ChangedObject {
   std::optional<AccessPath> written_back;
 };
 
-// Where the object a method changes lies. A method is called on whatever an
-// expression yields (LRM 7.12, Syntax 7-5): where the object names storage it
-// lies there, and where it is a value -- what a call returns, a cast, a part
-// of either -- in a temporary holding it, which nothing reads afterwards.
-template <ExprLowerer Lowerer>
-auto LowerChangedPath(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::Expr& object)
-    -> diag::Result<AccessPath>;
-
 // The object a method changes that lies at `object`: changed where it lies,
 // and where that is a view of storage -- a member of an untagged union, a run
 // of elements (LRM 7.3, 7.4.6) -- in a copy read out of it and written back

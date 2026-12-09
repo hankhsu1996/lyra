@@ -11,7 +11,8 @@
 // its new value as an assignment of that element, so a reference into an
 // element that is itself a dynamic array is outdated, as LRM 13.5.2 says of
 // an assignment: it reads what it read before, and what is written through it
-// is not seen in the array.
+// is not seen in the array. A shuffle is held to the same choice, whatever
+// order it draws.
 module Top;
   int fixed_array [3];
   int dynamic_array [];
@@ -84,6 +85,36 @@ module Top;
     text = "written";
   endtask
 
+  task automatic shuffle_fixed(ref int element);
+    fixed_array.shuffle();
+    seen = element;
+    element = 99;
+  endtask
+
+  task automatic shuffle_dynamic(ref int element);
+    dynamic_array.shuffle();
+    seen = element;
+    element = 99;
+  endtask
+
+  task automatic shuffle_queue(ref int element);
+    queue.shuffle();
+    seen = element;
+    element = 99;
+  endtask
+
+  // Whether `got` holds the 99 written through the reference at the position
+  // `at` and, at the others, the elements of '{3, 1, 2} but `gone`, the one
+  // the write replaced.
+  function automatic bit shuffled_holds(int got [$], int at, int gone);
+    int rest [$];
+    if (got.size() != 3 || got[at] !== 99) return 0;
+    foreach (got[i]) if (i != at) rest.push_back(got[i]);
+    rest.push_back(gone);
+    rest.sort();
+    return rest[0] === 1 && rest[1] === 2 && rest[2] === 3;
+  endfunction
+
   // Whether `got` holds what `method` leaves, with what was written through
   // the reference at the position `at`.
   function automatic bit holds(int got [$], int method, int at);
@@ -139,6 +170,28 @@ module Top;
         texts[2] != "the third string, long enough to own its storage")
       $fatal(1, "a dynamic array of strings sorted: the reference read '%s', the array held %p",
              seen_text, texts);
+
+    fixed_array = '{3, 1, 2};
+    shuffle_fixed(fixed_array[0]);
+    if (!shuffled_holds(fixed_array, 0, seen))
+      $fatal(1, "a fixed-size array's shuffle: the reference read %0d, the array held %p",
+             seen, fixed_array);
+
+    dynamic_array = '{3, 1, 2};
+    shuffle_dynamic(dynamic_array[0]);
+    if (!shuffled_holds(dynamic_array, 0, seen))
+      $fatal(1, "a dynamic array's shuffle: the reference read %0d, the array held %p",
+             seen, dynamic_array);
+
+    queue = '{3, 1, 2};
+    shuffle_queue(queue[0]);
+    begin
+      int written_at [$];
+      written_at = queue.find_first_index(x) with (x == 99);
+      if (seen !== 3 || written_at.size() != 1 || !shuffled_holds(queue, written_at[0], 3))
+        $fatal(1, "a queue's shuffle: the reference read %0d, the queue held %p", seen,
+               queue);
+    end
 
     $display("All checks passed");
   end

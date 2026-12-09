@@ -510,7 +510,7 @@ auto LowerBuiltinMethodCall(
   if (b.receiver.has_value()) {
     const hir::Expr& object = hir_exprs.Get(*b.receiver);
     if (entry.mutates_receiver) {
-      auto path = LowerChangedPath(lowerer, frame, object);
+      auto path = lowerer.LowerLhsExpr(object, frame);
       if (!path) return std::unexpected(std::move(path.error()));
       // A view of storage keeps the count its selection fixes (LRM 7.3, 7.4.6,
       // 7.10.1), so of the methods changing an array only an ordering, which

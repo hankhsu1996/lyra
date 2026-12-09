@@ -386,12 +386,12 @@ auto StorageFoundBy(Lowerer& lowerer, const hir::Expr& expr) -> StorageFound {
 
 }  // namespace
 
-// A value lying in storage
-// is named where it lies -- in an object a function's handle reaches too, which
-// the handle the steps hold keeps alive while they run -- so only what is
-// computed on the way to it is evaluated and the value itself is not copied; a
-// value that lies nowhere -- a function's result, a sampled value, a part of
-// either -- is kept in a local, which is then the place it lies in.
+// A value lying in storage is named where it lies -- in an object a function's
+// handle reaches too, which the handle the steps hold keeps alive while they
+// run -- so only what is computed on the way to it is evaluated and the value
+// itself is not copied; a value that lies nowhere -- a function's result, a
+// sampled value, a part of either -- is kept in a local, which is then the
+// place it lies in.
 template <ExprLowerer Lowerer>
 auto EvaluateSelectedBase(
     Lowerer& lowerer, const WalkFrame& at, const hir::Expr& base)
@@ -428,21 +428,6 @@ auto EvaluateSelectedBase(
               .owner = MaterializedTemporary(at, block.Add(*std::move(value))),
               .descent = {}},
       .outlives_the_steps = false};
-}
-
-template <ExprLowerer Lowerer>
-auto LowerChangedPath(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::Expr& object)
-    -> diag::Result<AccessPath> {
-  if (StorageFoundBy(lowerer, object) == StorageFound::kNone) {
-    auto value = lowerer.LowerExpr(object, frame);
-    if (!value) return std::unexpected(std::move(value.error()));
-    return AccessPath{
-        .owner = MaterializedTemporary(
-            frame, frame.Builder().Add(*std::move(value))),
-        .descent = {}};
-  }
-  return lowerer.LowerLhsExpr(object, frame);
 }
 
 auto ChangedAt(
@@ -1220,12 +1205,6 @@ template auto EvaluateSelectedBase(
 template auto EvaluateSelectedBase(
     const StructuralScopeLowerer&, const WalkFrame&, const hir::Expr&)
     -> diag::Result<SelectedBase>;
-template auto LowerChangedPath(
-    ProcessLowerer&, const WalkFrame&, const hir::Expr&)
-    -> diag::Result<AccessPath>;
-template auto LowerChangedPath(
-    const StructuralScopeLowerer&, const WalkFrame&, const hir::Expr&)
-    -> diag::Result<AccessPath>;
 template auto PropertyPath(
     const StructuralScopeLowerer&, const WalkFrame&, mir::ExprId,
     const hir::ClassPropertyTarget&, mir::TypeId) -> AccessPath;

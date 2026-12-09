@@ -2,13 +2,13 @@
 // and none of them is among the operations that outdate a reference to an
 // element of a dynamic array or a queue (LRM 13.5.2, 7.10.3); an element of a
 // fixed-size array is never outdated. So a reference bound to an element
-// before `reverse`, or `sort` or `rsort` with or without a with clause, still
-// names an element of the array after it: it reads that element, and what is
-// written through it is seen in the array. Which element the standard does not
-// say -- the one the order put at the position the reference was bound to, or
-// the one it was bound to, wherever the order moved it -- so either passes
-// here, for a fixed-size array, a dynamic array of integers and of strings,
-// and a queue.
+// before `reverse`, `shuffle`, or `sort` or `rsort` with or without a with
+// clause, still names an element of the array after it: it reads that element,
+// and what is written through it is seen in the array. Which element the
+// standard does not say -- the one the order put at the position the reference
+// was bound to, or the one it was bound to, wherever the order moved it -- so
+// either passes here, for a fixed-size array, a dynamic array of integers and
+// of strings, and a queue, and a shuffle passes whatever order it draws.
 module Top;
   int fixed_array [3];
   int dynamic_array [];
@@ -65,6 +65,40 @@ module Top;
     text = "written";
   endtask
 
+  task automatic shuffle_fixed(ref int element);
+    fixed_array.shuffle();
+    seen = element;
+    element = 99;
+  endtask
+
+  task automatic shuffle_dynamic(ref int element);
+    dynamic_array.shuffle();
+    seen = element;
+    element = 99;
+  endtask
+
+  task automatic shuffle_queue(ref int element);
+    queue.shuffle();
+    seen = element;
+    element = 99;
+  endtask
+
+  // Whether the reference read one element of `got` and then wrote 99 over
+  // it: `got` holds one 99 and, with what the reference read, the elements of
+  // '{3, 1, 2}.
+  function automatic bit shuffled_one_element(int got [$]);
+    int rest [$];
+    int written = 0;
+    if (got.size() != 3) return 0;
+    foreach (got[i]) begin
+      if (got[i] === 99) written++;
+      else rest.push_back(got[i]);
+    end
+    rest.push_back(seen);
+    rest.sort();
+    return written == 1 && rest[0] === 1 && rest[1] === 2 && rest[2] === 3;
+  endfunction
+
   // Whether `got` holds what `method` leaves, with what was written through
   // the reference at the position `at`.
   function automatic bit holds(int got [$], int method, int at);
@@ -116,6 +150,26 @@ module Top;
           texts[2] == "written"))
       $fatal(1, "a dynamic array of strings sorted: the reference read '%s', the array held %p",
              seen_text, texts);
+
+    fixed_array = '{3, 1, 2};
+    seen = 0;
+    shuffle_fixed(fixed_array[0]);
+    if (!shuffled_one_element(fixed_array))
+      $fatal(1, "a fixed-size array's shuffle: the reference read %0d, the array held %p",
+             seen, fixed_array);
+
+    dynamic_array = '{3, 1, 2};
+    seen = 0;
+    shuffle_dynamic(dynamic_array[0]);
+    if (!shuffled_one_element(dynamic_array))
+      $fatal(1, "a dynamic array's shuffle: the reference read %0d, the array held %p",
+             seen, dynamic_array);
+
+    queue = '{3, 1, 2};
+    seen = 0;
+    shuffle_queue(queue[0]);
+    if (!shuffled_one_element(queue))
+      $fatal(1, "a queue's shuffle: the reference read %0d, the queue held %p", seen, queue);
 
     $display("All checks passed");
   end

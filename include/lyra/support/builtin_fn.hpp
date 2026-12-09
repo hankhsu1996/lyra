@@ -144,13 +144,16 @@ enum class BuiltinFn : std::uint16_t {
   kDeleteIndex,
   // LRM 7.12.2 reverse: the array's elements in the opposite order.
   kReverse,
+  // LRM 7.12.2 shuffle: the array's elements in an order drawn from the
+  // generator of whatever runs (LRM 18.14.2).
+  kShuffle,
   // LRM 7.12.2 `sort` / `rsort`: the array's elements in ascending or
   // descending order of their keys -- the elements themselves, or what a
   // `with` clause answers for each, its closure the type the form with a clause
   // is taken at -- compared by the key type's own operators, integral, real or
   // string, the only types the relational operators order (LRM 11.4.4, 6.16);
   // and the elements put in an order of positions where they lie, which both
-  // forms end in.
+  // forms and `shuffle` end in.
   kSort,
   kRsort,
   kSortWith,
@@ -1133,6 +1136,10 @@ enum class BuiltinFn : std::uint16_t {
   kUrandom,
   kUrandomSeeded,
   kUrandomRange,
+  // The positions a dynamic array of positions holds, its receiver, put in an
+  // order drawn from that same generator: the order `shuffle` applies (LRM
+  // 7.12.2). Only positions move, so one function serves every array.
+  kShufflePositions,
   // `$random` called with no seed (LRM 20.14.1): the same process draw as
   // `kUrandom`, read as a signed 32-bit value.
   kRandom,

@@ -1,6 +1,6 @@
-// An array method is called on whatever an expression yields (LRM 7.12,
-// Syntax 7-5), so the array it reads may be a value a function returns rather
-// than a variable. Each locator, reduction and mapping method (LRM 7.12.1,
+// An array method that only reads its array is called on whatever an
+// expression yields (LRM 7.12, Syntax 7-5), so the array it reads may be a
+// value a function returns rather than a variable. Each locator, reduction and mapping method (LRM 7.12.1,
 // 7.12.3, 7.12.5), with and without a `with` clause, reads such a value of
 // every kind of unpacked array, evaluates the function once, and answers what
 // it answers for a variable holding the same value. A fixed-size array's index

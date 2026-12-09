@@ -39,12 +39,13 @@ inline constexpr std::array kArrayMethodsOfEveryKind{
 };
 
 // The LRM 7.12.2 orderings every kind but an associative array has: its
-// elements reversed, sorted and reverse sorted with and without a `with`
-// clause, and put in the order a sort built.
+// elements reversed, shuffled, sorted and reverse sorted with and without a
+// `with` clause, and put in the order a sort or a shuffle built.
 inline constexpr std::array kOrderingMethods{
-    support::BuiltinFn::kReverse,   support::BuiltinFn::kSort,
-    support::BuiltinFn::kRsort,     support::BuiltinFn::kSortWith,
-    support::BuiltinFn::kRsortWith, support::BuiltinFn::kApplyOrder,
+    support::BuiltinFn::kReverse,    support::BuiltinFn::kShuffle,
+    support::BuiltinFn::kSort,       support::BuiltinFn::kRsort,
+    support::BuiltinFn::kSortWith,   support::BuiltinFn::kRsortWith,
+    support::BuiltinFn::kApplyOrder,
 };
 
 // A fixed-size array's methods (LRM 7.4): a run of its elements read and

@@ -769,6 +769,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kDelete:
     case support::BuiltinFn::kUnpackedArrayFromArray:
     case support::BuiltinFn::kReverse:
+    case support::BuiltinFn::kShuffle:
     case support::BuiltinFn::kArrayRange:
     case support::BuiltinFn::kAssignArrayRange:
     case support::BuiltinFn::kWithArrayRange:
@@ -1269,6 +1270,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kUrandom:
     case support::BuiltinFn::kUrandomSeeded:
     case support::BuiltinFn::kUrandomRange:
+    case support::BuiltinFn::kShufflePositions:
     case support::BuiltinFn::kRandom:
     case support::BuiltinFn::kDistUniform:
     case support::BuiltinFn::kDistNormal:

@@ -1204,6 +1204,11 @@ auto lyra_rt_urandom_range(
     void* runtime, std::int64_t maxval, std::int64_t minval, void* out)
     -> void*;
 
+// The positions a dynamic array of 64-bit two-state positions holds put in an
+// order drawn from the calling process's generator, the order `shuffle`
+// applies (LRM 7.12.2).
+void lyra_rt_shuffle_positions(void* order, void* runtime);
+
 // `$random` with no seed (LRM 20.14.1): the same process draw, read signed.
 auto lyra_rt_random(void* runtime, void* out) -> void*;
 

@@ -1,11 +1,15 @@
 #include "lyra/runtime/random.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <span>
+#include <utility>
 
 #include "lyra/runtime/distribution.hpp"
 #include "lyra/runtime/rng.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
+#include "lyra/value/container_core.hpp"
 #include "lyra/value/integral.hpp"
 
 namespace lyra::runtime {
@@ -32,6 +36,15 @@ auto UrandomRange(
   return value::IntUnsigned::FromInt(
       static_cast<std::uint32_t>(
           lower + DrawBelow(*runtime.Running().generator, span)));
+}
+
+void ShufflePositions(value::DynamicArrayCore& order, RuntimeEffects& runtime) {
+  const std::span positions(
+      static_cast<std::uint64_t*>(order.data), order.count);
+  DrawRng& rng = *runtime.Running().generator;
+  for (std::size_t i = 0; i < positions.size(); ++i) {
+    std::swap(positions[i], positions[DrawBelow(rng, i + 1)]);
+  }
 }
 
 auto Random(RuntimeEffects& runtime) -> value::Int {

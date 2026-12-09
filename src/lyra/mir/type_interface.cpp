@@ -216,7 +216,8 @@ enum class SignatureBase : std::uint8_t {
   kBitRun,
   kBitCountControl,
   kChangedRange,
-  kSortOrder,
+  // The order an ordering method builds and applies (LRM 7.12.2).
+  kOrder,
   // The library's view of positions a net resolved (LRM 6.7.1).
   kPositionsRead,
   // The words a memory task moves (LRM 21.4, 21.5), and a DPI-C open array's
@@ -243,7 +244,7 @@ constexpr auto IsTheTypeArgument(SignatureBase base) -> bool {
     case SignatureBase::kBitRun:
     case SignatureBase::kBitCountControl:
     case SignatureBase::kChangedRange:
-    case SignatureBase::kSortOrder:
+    case SignatureBase::kOrder:
     case SignatureBase::kPositionsRead:
     case SignatureBase::kMemoryWords:
     case SignatureBase::kDpiOpenArray:
@@ -319,7 +320,7 @@ constexpr SignatureType kBitRun = Named(SignatureBase::kBitRun);
 constexpr SignatureType kBitCountControl =
     Named(SignatureBase::kBitCountControl);
 constexpr SignatureType kChangedRange = Named(SignatureBase::kChangedRange);
-constexpr SignatureType kSortOrder = Named(SignatureBase::kSortOrder);
+constexpr SignatureType kOrder = Named(SignatureBase::kOrder);
 constexpr SignatureType kPositionsRead = Named(SignatureBase::kPositionsRead);
 constexpr SignatureType kMemoryWords = Named(SignatureBase::kMemoryWords);
 constexpr SignatureType kDpiOpenArray = Named(SignatureBase::kDpiOpenArray);
@@ -450,6 +451,7 @@ constexpr auto kOperationDeclarations = [] {
           Fn(Ref(kMachineInt), Ref(kSelf)).Returns(kSelf)),
       operation(BuiltinFn::kDelete, Fn(RefMut(kSelf))),
       operation(BuiltinFn::kReverse, Fn(RefMut(kSelf))),
+      operation(BuiltinFn::kShuffle, Fn(RefMut(kSelf))),
       operation(BuiltinFn::kSize, Fn(Ref(kSelf)).Returns(kInt)),
       // LRM 7.9.3: 1 where an entry the index names exists, and 0 otherwise.
       operation(
@@ -540,8 +542,8 @@ constexpr auto kOperationDeclarations = [] {
           Fn(Ref(kSelf), Ref(kPosition), Ref(kMachineInt),
              Ref(DynamicArray(kT)))
               .Returns(kSelf)),
-      // LRM 7.12.2: the elements put in the order a sort built.
-      operation(BuiltinFn::kApplyOrder, Fn(RefMut(kSelf), Ref(kSortOrder))),
+      // LRM 7.12.2: the elements put in the order a sort or a shuffle built.
+      operation(BuiltinFn::kApplyOrder, Fn(RefMut(kSelf), Ref(kOrder))),
       // LRM 7.12.2: the array sorted by its elements, or by the keys the
       // closure of a `with` clause answers, which it calls as it compares.
       operation(BuiltinFn::kSort, Fn(RefMut(kSelf))),
@@ -939,8 +941,8 @@ auto BaseNamed(
       return BitCountControlType(types);
     case SignatureBase::kChangedRange:
       return ChangedRangeType(types);
-    case SignatureBase::kSortOrder:
-      return SortOrderType(types);
+    case SignatureBase::kOrder:
+      return OrderType(types);
     case SignatureBase::kPositionsRead:
       return LibraryTypeOf(types, support::LibraryDecl::kPositionsRead);
     case SignatureBase::kMemoryWords:
@@ -1503,7 +1505,7 @@ auto SeenIndexType(const CompilationUnit& unit, TypeId array) -> TypeId {
   return unit.types.Get(array).IndexType().value_or(unit.builtins.int_type);
 }
 
-auto SortOrderType(const TypePool& types) -> TypeId {
+auto OrderType(const TypePool& types) -> TypeId {
   return DynamicArrayOf(
       types, types.Intern(
                  Type{IntegralType{

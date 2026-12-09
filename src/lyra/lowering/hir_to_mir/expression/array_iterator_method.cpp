@@ -346,7 +346,7 @@ auto LowerArrayIteratorMethod(
   std::optional<ChangedObject> changed;
   mir::ExprId receiver{};
   if (changes_it) {
-    auto path = LowerChangedPath(lowerer, steps.Frame(), operand);
+    auto path = lowerer.LowerLhsExpr(operand, steps.Frame());
     if (!path) return std::unexpected(std::move(path.error()));
     changed = kept_for_the_call
                   ? KeptForTheCall(unit, steps.Frame(), *std::move(path))
