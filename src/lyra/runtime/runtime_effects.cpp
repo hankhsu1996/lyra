@@ -535,46 +535,32 @@ void Reach(RuntimeEffects& effects, WaitMembership& membership) {
 // A wait told an occurrence whatever it was.
 void CountReached() {
   if constexpr (kKeepsStatistics) {
-    TheKeptWork().Reached(false);
+    ++TheKeptWork().counts.memberships_reached;
   }
 }
 
-// Whether `change` is known to be no event for `membership`, `reaches_nothing`
-// being whether it reached nothing at all.
-auto Unaffected(
-    const WaitMembership& membership, const Change& change,
-    bool reaches_nothing) -> bool {
-  const bool unaffected =
-      membership.reads.has_value()
-          ? change.PassesOver(*membership.reads, membership.edge)
-          : reaches_nothing;
-  if constexpr (kKeepsStatistics) {
-    TheKeptWork().Reached(unaffected);
-  }
-  return unaffected;
-}
-
-// Reaches each wait `for_each` visits that `change` may be an event for and
-// that `told` answers true of.
+// Reaches each wait `for_each` visits that `told` answers true of.
 template <class ForEach, class Told>
-void TellEach(
-    RuntimeEffects& effects, ForEach for_each, const Change& change,
-    Told told) {
-  const bool reaches_nothing = change.ReachesNothing();
+void TellEach(RuntimeEffects& effects, ForEach for_each, Told told) {
   for_each([&](WaitMembership& membership) {
-    if (Unaffected(membership, change, reaches_nothing) || !told(membership)) {
-      return;
+    CountReached();
+    if (told(membership)) {
+      Reach(effects, membership);
     }
-    Reach(effects, membership);
   });
 }
 
-// Visits the waits of `enrolled`, the waits on one part, that `change` may be
-// an event for: the waits for an edge only where some bit made it.
-auto MaybeAffected(PartWaits& enrolled, const Change& change) {
-  return [&enrolled, &change](auto fn) {
+// Visits the waits of `enrolled`, the waits on one part `change` may have
+// changed, whose least significant bit is at `lowest`, that the change may be
+// an event for: each wait for any change of the part, and each wait for an edge
+// that bit made (LRM 9.4.2).
+auto MaybeAffected(
+    PartWaits& enrolled, std::int64_t lowest, const Change& change) {
+  return [&enrolled, lowest, &change](auto fn) {
     enrolled.ForEach(
-        [&](support::EventEdge edge) { return change.MayBeAnEventFor(edge); },
+        [&](support::EventEdge edge) {
+          return change.MadeEdgeAt(lowest, edge);
+        },
         fn);
   };
 }
@@ -595,15 +581,15 @@ auto ToldOfWrite(bool accumulated) {
 }  // namespace
 
 void RuntimeEffects::TellChange(
-    PartWaits& enrolled, const Change& change, bool accumulated) {
+    PartWaits& enrolled, std::int64_t lowest, const Change& change,
+    bool accumulated) {
   TellEach(
-      *this, MaybeAffected(enrolled, change), change, ToldOfWrite(accumulated));
+      *this, MaybeAffected(enrolled, lowest, change), ToldOfWrite(accumulated));
 }
 
 void RuntimeEffects::TellChange(
-    IntrusiveList<WaitMembership>& enrolled, const Change& change,
-    bool accumulated) {
-  TellEach(*this, Every(enrolled), change, ToldOfWrite(accumulated));
+    IntrusiveList<WaitMembership>& enrolled, bool accumulated) {
+  TellEach(*this, Every(enrolled), ToldOfWrite(accumulated));
 }
 
 // The reactions woken by being reached alone are woken in the walk itself,
@@ -676,13 +662,13 @@ void RuntimeEffects::WakeParkedOn(
 }
 
 void RuntimeEffects::TellIntervalChange(
-    PartWaits& enrolled, const Change& change) {
-  TellEach(*this, MaybeAffected(enrolled, change), change, ToldPerInterval);
+    PartWaits& enrolled, std::int64_t lowest, const Change& change) {
+  TellEach(*this, MaybeAffected(enrolled, lowest, change), ToldPerInterval);
 }
 
 void RuntimeEffects::TellIntervalChange(
-    IntrusiveList<WaitMembership>& enrolled, const Change& change) {
-  TellEach(*this, Every(enrolled), change, ToldPerInterval);
+    IntrusiveList<WaitMembership>& enrolled) {
+  TellEach(*this, Every(enrolled), ToldPerInterval);
 }
 
 // What runs on no thread -- a deferred effect, a timer -- or nothing at all

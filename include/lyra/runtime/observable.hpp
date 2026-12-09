@@ -54,9 +54,20 @@ class RareWriteState {
 // assign two of them). The place keeps those waits as a tree shaped like its
 // parts: the waits on the whole are at the root, and the waits on a part are
 // at the node the part's path leads to, each node made when a wait first
-// needs it. A write then tells the waits at the node it wrote, at every node
-// above it and at every node below it, and visits no other; at each, a wait for
-// an edge the write did not make is not visited either.
+// needs it. A node holds the waits on all of the value there and, apart, the
+// waits on each run of its positions some wait reads -- bits of a packed value,
+// elements of an array read as a slice (LRM 7.4.5) -- since such a run is a
+// part as much as a member is. A write tells the waits at the node it wrote,
+// at every node above it and at every node below it, and visits no other; at
+// each, it visits the runs holding a position it moved and no other run, and
+// in each part it reaches, a wait for an edge the part's least significant bit
+// did not make is not visited either. Its cost so follows the parts it changed
+// and the waits on them, however many other waits the place has.
+//
+// A write tells part by part -- each part holding the one written, that part,
+// its runs, the parts inside it -- and the waits on one part in the order they
+// were enrolled, whatever each waits for; the order across parts is the
+// tool's to choose (LRM 4.7).
 //
 // Nearly every wait is a reaction that any change of the whole place wakes
 // into a queue with nothing asked, and where those are every wait the
@@ -66,8 +77,7 @@ class RareWriteState {
 // consult and walks that list asking nothing; the tree, the originals a
 // per-interval observer is told from, and what the place's kind keeps are made
 // the first time one is needed. Once any other wait enrols, those reactions
-// join it at the root, ahead of it, so every wait is told in the order it was
-// enrolled.
+// join it at the root, ahead of it, so they keep their place before it.
 //
 // Deriving from this has to leave the derived cell's own address equal to the
 // address of what waits on it: generated code hands a cell's address across a C
@@ -130,17 +140,16 @@ class Observable {
            (extension_ != nullptr && extension_->HoldsWaits());
   }
 
-  // Whether a wait has been enrolled at a part inside the part at `at`, or at
-  // that part reading some of its positions rather than all of it -- a slice of
-  // an array (LRM 7.4.5) -- which a write replacing that part keeps what it
-  // replaced for, so each such wait is told whether what it reads changed.
+  // Whether a wait has been enrolled at a part inside the part at `at`, at a
+  // run of its positions, or on an edge of it, which a write replacing that
+  // part keeps what it replaced for, so each such wait is told whether what it
+  // reads changed.
   [[nodiscard]] auto WatchedInside(const PartPath& at) const -> bool;
 
-  // Enrols `membership` at the part `path` leads to, the whole of this place
-  // where the path is empty, for its awaiter's whole life. A per-interval
-  // observer's membership has the place keep, from then on, the original of
-  // each part an interval modifies.
-  void Enrol(const PartPath& path, WaitMembership& membership);
+  // Enrols `membership` at `part`, for its awaiter's whole life. A
+  // per-interval observer's membership has the place keep, from then on, the
+  // original of each part an interval modifies.
+  void Enrol(const VariablePart& part, WaitMembership& membership);
 
   // Tells the waits a write to the part at `written` reached, `change` being
   // what the write did to that part. The waits on the part itself are told the
@@ -206,9 +215,9 @@ class Observable {
       const PartPath& at, value::IntegralView live, value::BitPositions bits)
       -> bool;
 
-  // One wait enrolled here, with the path of the part it is enrolled at.
+  // One wait enrolled here, with the part it is enrolled at.
   struct Enrolled {
-    PartPath path{};
+    VariablePart part{};
     WaitMembership* membership = nullptr;
   };
   // Every wait enrolled on this place and on any part of it.
@@ -224,16 +233,16 @@ class Observable {
   void InstallRare(std::unique_ptr<RareWriteState> rare);
 
  private:
+  struct Runs;
   struct Children;
   // One part some wait is enrolled at or under, the whole place at the root:
-  // the waits on it, the nodes of the parts inside it, none until a wait is
-  // enrolled on one, and whether a wait on it reads some of its positions
-  // rather than all of it, so a write replacing it keeps what it held for that
-  // wait.
+  // the waits on all of it, the waits on runs of its positions, and the nodes
+  // of the parts inside it, none of the last two until a wait is enrolled on
+  // one.
   struct Node {
-    PartWaits enrolled;
+    PartWaits whole;
+    std::unique_ptr<Runs> runs;
     std::unique_ptr<Children> children;
-    bool positions_read = false;
   };
 
   // Everything a write of the place consults beyond the reactions it wakes
@@ -248,24 +257,24 @@ class Observable {
     std::unique_ptr<RareWriteState> rare;
 
     // Whether any wait is kept here, which is then where every wait of the
-    // place is kept, in the order it was enrolled.
+    // place is kept.
     [[nodiscard]] auto HoldsWaits() const noexcept -> bool {
-      return !root.enrolled.Empty() || root.children != nullptr;
+      return !root.whole.Empty() || root.runs != nullptr ||
+             root.children != nullptr;
     }
   };
 
   [[nodiscard]] auto TheExtension() -> Extension&;
 
-  // The memberships at the part `path` leads to, the node made if no wait has
-  // needed it yet, noted from then on as one some of whose positions a wait
-  // reads where `reads_positions` says so.
-  [[nodiscard]] auto EnrolledAt(const PartPath& path, bool reads_positions)
-      -> PartWaits&;
+  // The memberships at `part`, its node made if no wait has needed it yet.
+  [[nodiscard]] auto EnrolledAt(const VariablePart& part) -> PartWaits&;
 
   template <class Tell>
-  void TellAround(const PartPath& at, const Change& change, Tell tell);
+  void TellAround(const PartPath& at, const Change& change, const Tell& tell);
   template <class Tell>
-  void TellInside(Node& holding, const Change& change, Tell tell);
+  static void TellNode(Node& node, const Change& change, const Tell& tell);
+  template <class Tell>
+  static void TellInside(Node& holding, const Change& change, const Tell& tell);
 
   [[nodiscard]] auto Accumulate(const PartPath& at, CopyOriginal copy) -> bool;
 

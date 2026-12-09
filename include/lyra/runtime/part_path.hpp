@@ -91,6 +91,8 @@ class PartPath {
 struct PositionRun {
   std::int64_t first = 0;
   std::int64_t count = 0;
+
+  auto operator<=>(const PositionRun&) const = default;
 };
 
 // The position one past the last of `run`, or the last position there is where

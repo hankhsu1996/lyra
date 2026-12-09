@@ -2,14 +2,12 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <variant>
 #include <vector>
 
 #include "lyra/base/time.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/observation.hpp"
-#include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/region.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/support/event_edge.hpp"
@@ -173,17 +171,12 @@ struct WaitMembership : IntrusiveListNode<WaitMembership> {
   // is then enrolled there.
   const ErasedReference* through = nullptr;
 
-  // Which positions the wait reads of the storage it is enrolled on. It bounds
-  // what a change to that storage could do to the wait, so a change confined
-  // outside it needs no further question asked; none is the whole of it, which
-  // bounds nothing.
-  std::optional<PositionRun> reads;
-
-  // The edge of the bit `reads` names that the wait is for (LRM 9.4.2), or
-  // any change of what it reads. A part keeps its waits apart by it, so a
-  // change visits only those it can be an event for. The write decides an
-  // edge from what the bit held before and after it, so a wait on one is
-  // visited only where the bit made it, and its observation compares nothing.
+  // The edge of the least significant bit of the part it is enrolled on that
+  // the wait is for (LRM 9.4.2), or any change of the part. A part keeps its
+  // waits apart by it, so a change visits only those it can be an event for.
+  // The write decides an edge from what the bit held before and after it, so a
+  // wait on one is visited only where the bit made it, and its observation
+  // compares nothing.
   support::EventEdge edge = support::EventEdge::kAnyChange;
 
   // When it was enrolled, as a count no earlier enrolment in the run reached:
@@ -239,9 +232,9 @@ inline void ArmItsObservation(const WaitMembership& membership) {
 }
 
 // Links `membership`, for `observer` told of writes as `told` says, on the
-// place `watched` names: reached through what the place was reached through,
-// reading the bits it reads, and an event where what decides it for `watched`
-// says so. Storage that belongs to nothing has no place to link it on.
+// part of the place `watched` names: reached through what the place was
+// reached through, and an event where what decides it for `watched` says so.
+// Storage that belongs to nothing has no place to link it on.
 void EnrolOnPlace(
     WaitMembership& membership, Observer observer, WritesTold told,
     const Trigger& watched);

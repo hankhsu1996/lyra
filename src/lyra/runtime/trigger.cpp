@@ -1,6 +1,7 @@
 #include "lyra/runtime/trigger.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -119,10 +120,17 @@ Trigger::Trigger(
     std::int64_t edge)
     : Trigger(place, std::move(observation), steps, first, count) {
   const support::EventEdge named = EventEdgeOf(edge);
-  // Where the path names no bit, no write can say what the bit did, so the
-  // leaf's observation decides.
-  if (part.run.has_value()) {
-    this->edge = named;
+  // Where the path cannot name the part, no write can say what its bit did,
+  // so the leaf's observation decides.
+  if (part.path.IsInexact()) {
+    return;
+  }
+  this->edge = named;
+  // An edge is of the part's least significant bit (LRM 9.4.2), which a select
+  // reaching below the storage leaves outside it, where no write moves it
+  // (LRM 11.5.1); a change of the part is a change of any bit it holds there.
+  if (support::IsAnEdge(named) && first < 0) {
+    part.run = PositionRun{};
   }
 }
 
@@ -242,37 +250,42 @@ void Change::SetAfterInWord(std::uint64_t value, std::uint64_t unknown) {
   std::get<BitWords>(shape_).Classify(0, value, unknown);
 }
 
-auto Change::BitWords::MadeAnEvent(
-    PositionRun at, support::EventEdge edge) const -> bool {
+auto Change::BitWords::FirstEvent(PositionRun at, support::EventEdge edge) const
+    -> std::optional<std::int64_t> {
   const std::span<const std::uint64_t> moved = WordsOf(kMoved);
   const std::span<const std::uint64_t> rose = WordsOf(kRose);
   const std::span<const std::uint64_t> fell = WordsOf(kFell);
-  const std::uint64_t from =
-      static_cast<std::uint64_t>(at.first) - (std::uint64_t{first_word} * 64U);
+  const std::uint64_t base = std::uint64_t{first_word} * 64U;
+  const std::uint64_t from = static_cast<std::uint64_t>(at.first) - base;
   const std::uint64_t to = from + static_cast<std::uint64_t>(at.count);
   for (std::uint64_t position = from; position < to;) {
     const auto word = static_cast<std::size_t>(position / 64U);
     const std::uint64_t offset = position % 64U;
     const std::uint64_t count =
         std::min<std::uint64_t>(64U - offset, to - position);
-    const std::uint64_t events = EventBits(
-        WordTransitions{
-            .moved = moved[word], .rose = rose[word], .fell = fell[word]},
-        edge);
-    if ((events & (value::LowBits(count) << offset)) != 0U) {
-      return true;
+    const std::uint64_t events =
+        EventBits(
+            WordTransitions{
+                .moved = moved[word], .rose = rose[word], .fell = fell[word]},
+            edge) &
+        (value::LowBits(count) << offset);
+    if (events != 0U) {
+      return static_cast<std::int64_t>(
+          base + (word * 64U) +
+          static_cast<std::uint64_t>(std::countr_zero(events)));
     }
     position += count;
   }
-  return false;
+  return std::nullopt;
 }
 
 auto Change::Unmoved() const -> bool {
   return std::visit(
       Overloaded{
           [](const BitWords& bits) {
-            return !bits.MadeAnEvent(
-                bits.reached, support::EventEdge::kAnyChange);
+            return !bits.FirstEvent(
+                            bits.reached, support::EventEdge::kAnyChange)
+                        .has_value();
           },
           [](const Unknown&) { return false; },
           [](const ElementRun&) { return false; },
@@ -310,74 +323,54 @@ auto Change::ReachesNothing() const -> bool {
       shape_);
 }
 
-auto Change::PassesOver(PositionRun reads, support::EventEdge edge) const
-    -> bool {
-  // A wait on an edge is decided here, from the bit's before and after.
-  const auto told_no_bits = [&] {
-    if (support::IsAnEdge(edge)) {
-      throw InternalError(
-          "Change::PassesOver: a write reached a wait on an edge without "
-          "saying what the bit held -- please report this as a bug");
+auto Change::FirstMovedIn(PositionRun within) const
+    -> std::optional<std::int64_t> {
+  const auto first_of = [](PositionRun run) -> std::optional<std::int64_t> {
+    if (run.count == 0) {
+      return std::nullopt;
     }
-  };
-  // A change of a value reads the parts it is asked of.
-  const auto every_part_unmoved = [&] {
-    for (std::int64_t step = reads.first; step < EndOf(reads); ++step) {
-      if (Inside(static_cast<std::uint32_t>(step)).has_value()) {
-        return false;
-      }
-    }
-    return true;
+    return run.first;
   };
   return std::visit(
       Overloaded{
-          [&](const Unknown&) {
-            told_no_bits();
-            return false;
-          },
+          [&](const Unknown&) { return first_of(within); },
           [&](const ElementRun& run) {
-            told_no_bits();
-            return Within(run.reached, reads).count == 0;
+            return first_of(Within(run.reached, within));
           },
           [&](const BitWords& bits) {
-            const PositionRun shared = Within(bits.reached, reads);
-            if (shared.count == 0) {
-              return true;
-            }
-            // A change is told only where what it reached moved, so a read of
-            // all of it is moved; which way a bit of it moved is still to ask.
-            const bool reads_all = shared.first == bits.reached.first &&
-                                   shared.count == bits.reached.count;
-            if (reads_all && !support::IsAnEdge(edge)) {
-              return false;
-            }
-            return !bits.MadeAnEvent(shared, edge);
+            return bits.FirstEvent(
+                Within(bits.reached, within), support::EventEdge::kAnyChange);
           },
-          [&](const ReplacedValue&) {
-            told_no_bits();
-            return every_part_unmoved();
+          [&](const ReplacedValue&) -> std::optional<std::int64_t> {
+            for (std::int64_t step = within.first; step < EndOf(within);
+                 ++step) {
+              if (Inside(static_cast<std::uint32_t>(step)).has_value()) {
+                return step;
+              }
+            }
+            return std::nullopt;
           },
       },
       shape_);
 }
 
-auto Change::MayBeAnEventFor(support::EventEdge edge) const -> bool {
-  return std::visit(
-      Overloaded{
-          [&](const BitWords& bits) {
-            return bits.MadeAnEvent(bits.reached, edge);
-          },
-          [](const Unknown&) { return true; },
-          [](const ElementRun&) { return true; },
-          [](const ReplacedValue&) { return true; },
-      },
-      shape_);
+auto Change::MadeEdgeAt(std::int64_t position, support::EventEdge edge) const
+    -> bool {
+  const auto* bits = std::get_if<BitWords>(&shape_);
+  if (bits == nullptr) {
+    throw InternalError(
+        "Change::MadeEdgeAt: a write reached a wait on an edge without saying "
+        "what the bit held -- please report this as a bug");
+  }
+  const PositionRun bit =
+      Within(PositionRun{.first = position, .count = 1}, bits->reached);
+  return bit.count != 0 && bits->FirstEvent(bit, edge).has_value();
 }
 
 auto Change::Inside(std::uint32_t step) const -> std::optional<Change> {
   const PositionRun only{.first = step, .count = 1};
   const auto by_reach = [&]() -> std::optional<Change> {
-    if (PassesOver(only, support::EventEdge::kAnyChange)) {
+    if (!FirstMovedIn(only).has_value()) {
       return std::nullopt;
     }
     return Whole();
