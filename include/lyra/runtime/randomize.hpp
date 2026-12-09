@@ -335,10 +335,10 @@ template <value::LyraValue T>
 // A primary an ordering, a `disable soft` or a soft constraint's own text
 // names (LRM 18.5.9, 18.5.13.2), answered as which one it is: the `count` bits
 // from bit `first` of the storage `storage` names, lying in the random
-// variable `declared` names; the size of the array `array` names; every part
-// of `declared`; or no part, for a name reached through a null handle. A
-// position the primary is reached by that the call chooses makes it a part the
-// call places.
+// variable `declared` names; the size of the array `array` names, or each
+// element it holds; every part of `declared`; or no part, for a name reached
+// through a null handle. A position the primary is reached by that the call
+// chooses makes it a part the call places.
 [[nodiscard]] auto ConstraintPrimaryBitsErased(
     const value::ObjectRef& p, std::int64_t first, std::int64_t count,
     const ErasedReference& declared, const ErasedReference& storage)
@@ -359,6 +359,15 @@ template <value::LyraValue D, value::LyraValue A>
     const value::ObjectRef& p, const VariableRef<D>& declared,
     const VariableRef<A>& array) -> std::int64_t {
   return ConstraintPrimarySizeErased(p, declared.Erased(), array.Erased());
+}
+[[nodiscard]] auto ConstraintPrimaryElementsErased(
+    const value::ObjectRef& p, const ErasedReference& declared,
+    const ErasedReference& array) -> std::int64_t;
+template <value::LyraValue D, value::LyraValue A>
+[[nodiscard]] auto ConstraintPrimaryElements(
+    const value::ObjectRef& p, const VariableRef<D>& declared,
+    const VariableRef<A>& array) -> std::int64_t {
+  return ConstraintPrimaryElementsErased(p, declared.Erased(), array.Erased());
 }
 [[nodiscard]] auto ConstraintPrimaryEveryPartErased(
     const value::ObjectRef& p, const ErasedReference& declared) -> std::int64_t;

@@ -2209,8 +2209,9 @@ TEST(LyraRun, AQueueSliceOfAnotherCountFailsWhereItWasWritten) {
 // which only the call knows of, since which blocks are on is decided per
 // object as the program runs (LRM 18.9); and an ordering or a disable naming a
 // part at a position the call chooses names no variable until the answer
-// places it. Each fails the call that has it in force, placed at the call,
-// after calls without it have solved.
+// places it, a whole array a tolerant reading orders included. Each fails the
+// call that has it in force, placed at the call, after calls without it have
+// solved.
 TEST(LyraRun, AnOrderingOrADisableTheCallCannotCarryOutFailsThatCall) {
   const std::string& backend = ThePathName();
   const auto lyra = ResolveLyra();
@@ -2266,6 +2267,10 @@ TEST(LyraRun, AnOrderingOrADisableTheCallCannotCarryOutFailsThatCall) {
   WriteFile(*tmp_or / "disabled.sv", chosen("soft d == 1; disable soft v[k];"));
   WriteFile(*tmp_or / "sized.sv", chosen("solve lists[k].size() before d;"));
   WriteFile(*tmp_or / "handle.sv", chosen("solve items[k].x before d;"));
+  WriteFile(*tmp_or / "whole.sv", chosen("solve lists[k] before d;"));
+  WriteFile(
+      *tmp_or / "whole_disabled.sv",
+      chosen("soft d == 1; disable soft lists[k];"));
   const auto placed = [](std::string_view file, std::string_view construct) {
     return std::format(
         "{}:21:11: error: '{}' names a part of a random variable at a "
@@ -2280,15 +2285,161 @@ TEST(LyraRun, AnOrderingOrADisableTheCallCannotCarryOutFailsThatCall) {
         {"ordered.sv", placed("ordered.sv", "solve ... before")},
         {"disabled.sv", placed("disabled.sv", "disable soft")},
         {"sized.sv", placed("sized.sv", "solve ... before")},
-        {"handle.sv", placed("handle.sv", "solve ... before")}}) {
+        {"handle.sv", placed("handle.sv", "solve ... before")},
+        {"whole.sv", placed("whole.sv", "solve ... before")},
+        {"whole_disabled.sv", placed("whole_disabled.sv", "disable soft")}}) {
     const auto run = RunLyraFrom(
         lyra, *tmp_or,
-        std::format("run --backend {} --top Test {}", backend, file));
+        std::format(
+            "run --backend {} --compat all --top Test {}", backend, file));
     EXPECT_THAT(run, ExitedWithCode(Ne(0)))
         << backend << ": " << run.stderr_text;
     EXPECT_NE(run.stderr_text.find(expected), std::string::npos)
         << backend << ": " << run.stderr_text;
   }
+}
+
+// Under a tolerant reading, a whole dynamic array or queue of integral values
+// named by an ordering orders its size and each element it holds, as the
+// nearest allowed text would name them, on either side of `before` (LRM
+// 18.5.9). Where kind implies every element of `data` is zero, kind is set
+// half the time; under `flag -> pair[0] == 0 && pair[1] == 0` so is flag, and
+// so is both over an array whose size nothing constrains, which keeps its
+// length (LRM 18.4). With the queue first, tail needs a size of one and a zero
+// element, each half the time, and is then set half of that. An element of a
+// fixed array that is a queue orders that queue alone, so `lists[1]` is chosen
+// with head, which is set in one of three answers. An array whose mode is off
+// orders nothing, and a queue past a null handle names nothing. A static
+// member reached through an object is ordered as any other name of it.
+TEST(LyraRun, AWholeDynamicArrayOrQueueIsOrderedWhenAsked) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  WriteFile(
+      *tmp_or / "whole.sv",
+      "class After;\n"
+      "  rand bit kind;\n"
+      "  rand bit [1:0] data[];\n"
+      "  rand bit flag;\n"
+      "  rand bit [1:0] pair[$];\n"
+      "  constraint sizes { data.size() inside {[0:3]}; pair.size() == 2; }\n"
+      "  constraint rules {\n"
+      "    foreach (data[i]) kind -> data[i] == 0;\n"
+      "    flag -> (pair[0] == 0 && pair[1] == 0);\n"
+      "  }\n"
+      "  constraint order { solve kind before data; solve flag before pair; }\n"
+      "endclass\n"
+      "class Unsized;\n"
+      "  rand bit both;\n"
+      "  rand bit [1:0] v[];\n"
+      "  constraint rule { both -> (v[0] == 0 && v[1] == 0); }\n"
+      "  constraint order { solve both before v; }\n"
+      "  function new();\n"
+      "    v = new[2];\n"
+      "  endfunction\n"
+      "endclass\n"
+      "class Before;\n"
+      "  rand bit q[$];\n"
+      "  rand bit tail;\n"
+      "  constraint sizes { q.size() inside {[1:2]}; }\n"
+      "  constraint rule { tail -> (q.size() == 1 && q[0] == 0); }\n"
+      "  constraint order { solve q before tail; }\n"
+      "endclass\n"
+      "class OneOfTwo;\n"
+      "  rand bit lists[2][$];\n"
+      "  rand bit head;\n"
+      "  constraint sizes { foreach (lists[i]) lists[i].size() == 1; }\n"
+      "  constraint rule { head -> lists[1][0] == 0; }\n"
+      "  constraint order { solve lists[0] before head; }\n"
+      "endclass\n"
+      "class Holder;\n"
+      "  rand bit [3:0] q[$];\n"
+      "endclass\n"
+      "class ThroughNull;\n"
+      "  rand Holder h;\n"
+      "  rand bit [3:0] y;\n"
+      "  constraint c { solve h.q before y; y < 8; }\n"
+      "endclass\n"
+      "class Store;\n"
+      "  rand static bit [1:0] sq[];\n"
+      "endclass\n"
+      "class ThroughStatic;\n"
+      "  rand Store h;\n"
+      "  rand bit k;\n"
+      "  constraint c { solve k before h.sq; }\n"
+      "  function new();\n"
+      "    h = new;\n"
+      "  endfunction\n"
+      "endclass\n"
+      "module Test;\n"
+      "  initial begin\n"
+      "    static After a = new;\n"
+      "    static Unsized u = new;\n"
+      "    static Before b = new;\n"
+      "    static OneOfTwo o = new;\n"
+      "    static After held = new;\n"
+      "    static ThroughNull t = new;\n"
+      "    static ThroughStatic s = new;\n"
+      "    int kinds = 0;\n"
+      "    int flags = 0;\n"
+      "    int boths = 0;\n"
+      "    int tails = 0;\n"
+      "    int heads = 0;\n"
+      "    for (int n = 0; n < 4000; n++) begin\n"
+      "      if (!a.randomize() || !u.randomize() || !b.randomize() ||\n"
+      "          !o.randomize())\n"
+      "        $fatal(1, \"a call failed\");\n"
+      "      foreach (a.data[i])\n"
+      "        if (a.kind && a.data[i] != 0) $fatal(1, \"kind with %p\", "
+      "a.data);\n"
+      "      if (a.flag && (a.pair[0] != 0 || a.pair[1] != 0))\n"
+      "        $fatal(1, \"flag with %p\", a.pair);\n"
+      "      if (u.v.size() != 2 || (u.both && (u.v[0] != 0 || u.v[1] != 0)))\n"
+      "        $fatal(1, \"both with %p\", u.v);\n"
+      "      if (b.tail && (b.q.size() != 1 || b.q[0] != 0))\n"
+      "        $fatal(1, \"tail with %p\", b.q);\n"
+      "      if (o.head && o.lists[1][0] != 0) $fatal(1, \"head with %p\", "
+      "o.lists);\n"
+      "      kinds += a.kind;\n"
+      "      flags += a.flag;\n"
+      "      boths += u.both;\n"
+      "      tails += b.tail;\n"
+      "      heads += o.head;\n"
+      "    end\n"
+      "    if (kinds < 1850 || kinds > 2150) $fatal(1, \"kind set %0d\", "
+      "kinds);\n"
+      "    if (flags < 1850 || flags > 2150) $fatal(1, \"flag set %0d\", "
+      "flags);\n"
+      "    if (boths < 1850 || boths > 2150) $fatal(1, \"both set %0d\", "
+      "boths);\n"
+      "    if (tails < 420 || tails > 580) $fatal(1, \"tail set %0d\", "
+      "tails);\n"
+      "    if (heads < 1180 || heads > 1480) $fatal(1, \"head set %0d\", "
+      "heads);\n"
+      "    held.data.rand_mode(0);\n"
+      "    held.data = '{1, 2};\n"
+      "    if (!held.randomize() || held.data.size() != 2 || held.data[0] != "
+      "1 ||\n"
+      "        held.data[1] != 2 || held.kind)\n"
+      "      $fatal(1, \"a held array was chosen: %p\", held.data);\n"
+      "    if (!t.randomize() || t.y >= 8) $fatal(1, \"through a null "
+      "handle\");\n"
+      "    if (!s.randomize()) $fatal(1, \"through an object\");\n"
+      "    $display(\"All checks passed\");\n"
+      "  end\n"
+      "endmodule\n");
+  const auto ordered = RunLyraFrom(
+      lyra, *tmp_or,
+      std::format(
+          "run --backend {} --compat all --top Test whole.sv", backend));
+  ASSERT_THAT(ordered, ExitedWithCode(0)) << backend << "\n"
+                                          << ordered.stderr_text;
+  EXPECT_NE(ordered.stdout_text.find("All checks passed"), std::string::npos)
+      << backend << "\n"
+      << ordered.stdout_text;
 }
 
 // A read or a write of a tagged union's member the tag does not name is an

@@ -615,6 +615,11 @@ auto ConstraintPrimarySizeErased(
     const ErasedReference& array) -> std::int64_t {
   return ProblemOf(p).PrimarySize(declared, array);
 }
+auto ConstraintPrimaryElementsErased(
+    const value::ObjectRef& p, const ErasedReference& declared,
+    const ErasedReference& array) -> std::int64_t {
+  return ProblemOf(p).PrimaryElements(declared, array);
+}
 auto ConstraintPrimaryEveryPartErased(
     const value::ObjectRef& p, const ErasedReference& declared)
     -> std::int64_t {

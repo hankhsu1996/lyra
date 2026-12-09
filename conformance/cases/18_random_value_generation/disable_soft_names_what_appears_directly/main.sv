@@ -9,11 +9,13 @@
 // each element; and so does an index a part is reached at, whether the part is
 // an element, an array whose size or sum is read, or a member of the object a
 // handle at that index names. A whole array or structure is every element or
-// member of it. A disable under a condition discards only where the condition
-// holds, as any constraint under one holds only there (LRM 18.5.5, 18.5.6). A
-// soft `dist` is a soft constraint (LRM 18.5.13): it is discarded the same
-// way, and it ranks among the others where it is written, so a later soft
-// constraint outranks it (LRM 18.5.13.1).
+// member of it, and the size of a dynamic array or a queue besides (LRM 18.4);
+// an array that is an element of another is that element alone, so a soft
+// constraint on its neighbour is kept. A disable under a condition discards
+// only where the condition holds, as any constraint under one holds only there
+// (LRM 18.5.5, 18.5.6). A soft `dist` is a soft constraint (LRM 18.5.13): it is
+// discarded the same way, and it ranks among the others where it is written, so
+// a later soft constraint outranks it (LRM 18.5.13.1).
 module Top;
   class Guarded;
     rand bit p;
@@ -44,15 +46,27 @@ module Top;
     rand pair_t pair;
     rand bit [3:0] mask;
     rand bit [3:0] w[3];
+    rand bit [3:0] list[];
+    rand bit [3:0] rows[2][$];
+    constraint shape {
+      list.size() inside {[1:3]};
+      foreach (rows[i]) rows[i].size() == 1;
+    }
     constraint kept {
       soft items[0] == 7;
       soft pair.b == 9;
       soft w.sum() with (int'(mask[item.index])) == 3;
+      soft list[0] == 7;
+      soft list.size() == 3;
+      soft rows[0][0] == 7;
+      soft rows[1][0] == 7;
     }
     constraint dropped {
       disable soft items;
       disable soft pair;
       disable soft mask;
+      disable soft list;
+      disable soft rows[0];
     }
   endclass
 
@@ -106,6 +120,10 @@ module Top;
   int item_seven;
   int member_nine;
   int mask_full;
+  int list_seven;
+  int list_three;
+  int row_seven;
+  int neighbour_seven;
   int row_zero;
   int size_one;
   int x_one;
@@ -135,6 +153,10 @@ module Top;
     item_seven = -1;
     member_nine = -1;
     mask_full = -1;
+    list_seven = -1;
+    list_three = -1;
+    row_seven = -1;
+    neighbour_seven = -1;
     row_zero = -1;
     size_one = -1;
     x_one = -1;
@@ -151,6 +173,10 @@ module Top;
     item_seven = 0;
     member_nine = 0;
     mask_full = 0;
+    list_seven = 0;
+    list_three = 0;
+    row_seven = 0;
+    neighbour_seven = 0;
     row_zero = 0;
     size_one = 0;
     x_one = 0;
@@ -170,6 +196,10 @@ module Top;
       if (h.items[0] == 7) item_seven++;
       if (h.pair.b == 9) member_nine++;
       if (h.mask[2:0] == 3'b111) mask_full++;
+      if (h.list[0] == 7) list_seven++;
+      if (h.list.size() == 3) list_three++;
+      if (h.rows[0][0] == 7) row_seven++;
+      if (h.rows[1][0] == 7) neighbour_seven++;
       calls += e.randomize();
       if (e.grid[e.row].sum() with (int'(item)) == 0) row_zero++;
       if (e.lists[e.row].size() == 1) size_one++;
@@ -191,13 +221,24 @@ module Top;
     if (s_same > 60) $fatal(1, "s was 5 %0d times in 320", s_same);
     if (t_same > 60) $fatal(1, "t was 5 %0d times in 320", t_same);
     // Each soft constraint of Wholes names a part of what a disable names
-    // whole; the sum of three of mask's bits is 3 one time in eight.
+    // whole; the sum of three of mask's bits is 3 one time in eight, and a
+    // size among three is 3 about a third of the time.
     if (item_seven > 60)
       $fatal(1, "items[0] was 7 %0d times in 320", item_seven);
     if (member_nine > 60)
       $fatal(1, "pair.b was 9 %0d times in 320", member_nine);
     if (mask_full > 100)
       $fatal(1, "mask's low bits were all set %0d times in 320", mask_full);
+    if (list_seven > 60)
+      $fatal(1, "list[0] was 7 %0d times in 320", list_seven);
+    if (list_three > 200)
+      $fatal(1, "list's size was 3 %0d times in 320", list_three);
+    // Disabling rows[0] discards the soft constraint on its own element and
+    // keeps the one on rows[1].
+    if (row_seven > 60)
+      $fatal(1, "rows[0][0] was 7 %0d times in 320", row_seven);
+    if (neighbour_seven !== 320)
+      $fatal(1, "rows[1][0] was 7 %0d times in 320", neighbour_seven);
     // Each soft constraint of Reached names row, where a part is reached, so
     // each is discarded: a row of three is all zero almost never, and a size
     // among three is 1 about a third of the time.

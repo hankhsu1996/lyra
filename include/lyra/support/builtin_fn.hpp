@@ -1522,10 +1522,11 @@ enum class BuiltinFn : std::uint16_t {
   kConstraintUnselected,
   // LRM 18.5.9 and 18.5.13.2: a primary an ordering, a `disable soft` or a
   // soft constraint's own text names -- bits of a variable's storage, an
-  // array's size, every part of a variable, or no part, past a null handle --
-  // and a position it is reached by.
+  // array's size, each element an array holds, every part of a variable, or no
+  // part, past a null handle -- and a position it is reached by.
   kConstraintPrimaryBits,
   kConstraintPrimarySize,
+  kConstraintPrimaryElements,
   kConstraintPrimaryEveryPart,
   kConstraintPrimaryNoPart,
   kConstraintPrimaryPlacedBy,
