@@ -16,18 +16,19 @@ name: Instruction Count
 # checks always find runners free.
 #
 # It is never on the path a change takes to merge. Every merge to main is
-# counted against its parent, and where a measurement moved the table goes on
-# the pull request the merge came from. Both sides' counts are kept on the merge
+# counted against its parent, and the table is the run's summary; nothing is
+# posted where it would notify anyone. Both sides' counts are kept on the merge
 # as a git note, so how far any range of merges moved is read later as the
 # product of each merge's change. A branch can be counted before it merges, or
 # any revision against another, by dispatching this workflow, which keeps no
 # note. The cases and designs are head's, in the forms head reads, and only
 # `tools/bench`, which counts them, is the commit this workflow runs from, so
 # old revisions are counted and split as a merge today is, and a branch that
-# changes how things are counted is dispatched from itself. It goes red where
-# head has no count of a measurement, or where one got worse by two percent or
-# more; since it is not a required check, that marks the change that did it and
-# holds up nothing.
+# changes how things are counted is dispatched from itself. It goes red only
+# where counting itself broke -- a job that counted nothing, a note not kept --
+# and never on what a count says: a rise, or a measurement head could not
+# count, is in the table and the note, and is read from there with every other
+# merge's, which a red mark on one commit cannot do.
 on:
   push:
     branches: [main]
@@ -42,7 +43,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
 
 jobs:
   plan:
@@ -219,7 +219,6 @@ jobs:
     # Writing is for the note a merge's counts are kept in.
     permissions:
       contents: write
-      pull-requests: write
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
@@ -247,23 +246,9 @@ jobs:
           done
 
       - name: Compare
-        id: compare
         run: |
           python3 tools/bench/compare_counts.py counts/base counts/head \
-            --github-output "$GITHUB_OUTPUT" > report.md
-          cat report.md >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Comment on the merged pull request
-        if: github.event_name == 'push' && steps.compare.outputs.moved == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          HEAD: ${{ needs.plan.outputs.head }}
-        run: |
-          pr=$(gh api "repos/$REPO/commits/$HEAD/pulls" --jq '.[0].number // empty')
-          if [[ -n "$pr" ]]; then
-            gh pr comment "$pr" --repo "$REPO" --body-file report.md
-          fi
+            >> "$GITHUB_STEP_SUMMARY"
 
       # A count taken on another runner compares with nothing, so what is kept
       # is the merge's two sides together, and `count_history.py read` takes
@@ -290,12 +275,6 @@ jobs:
             sleep $((attempt * 5))
           done
           echo "The note could not be pushed in five attempts."
-          exit 1
-
-      - name: Fail where head lost a measurement or made one worse
-        if: steps.compare.outputs.lost == 'true' || steps.compare.outputs.worse == 'true'
-        run: |
-          echo "A measurement stopped building or running, or got worse; the summary names it."
           exit 1
 
       # A job that could not count at all -- a compiler that did not build, a

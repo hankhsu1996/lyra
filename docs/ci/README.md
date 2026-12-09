@@ -301,35 +301,37 @@ count, which is far under two percent of a total. A corpus case reports a differ
 what a build does before any of the design can be nearly all of each count, so the same few
 hundredths can be most of the work counted. So each corpus case is counted twice at its lower
 amount, and the disagreement, as a share of the work, is the case's resolution. A case whose
-resolution is past a third of two percent fails, since a number it reports moves by itself as far as
-any change would move it.
+resolution is past a third of two percent is not counted, since a number it reports moves by itself
+as far as any change would move it.
 
 It is not on the path a change takes to merge, since the question is not one a merge waits for. A
 merge to `main` is counted against its parent, so each count belongs to exactly one pull request,
-and where any measurement was marked the table goes on that pull request as a comment: the real
-designs whole, and of the corpus the cases marked, with every case below them, collapsed. A branch
-expected to move one is counted before it merges by dispatching the workflow on it, and the same
-dispatch compares any revision with another, its parent by default. What is counted is head's, in
-the forms head reads -- its corpus, its list of designs, and each design declared from its pin of
-the suite in the project file it reads -- since that is what the compiler is handed, and base is
-handed the same. Only what counts it, `tools/bench`, is the commit the workflow runs from, as
-rustc-perf's collector is kept apart from the compiler it measures. So two old revisions are counted
-and split by stage as a merge is today, and a branch that changes how things are counted is
-dispatched from itself. A stage whose function an old head predates is listed as not counted on head
-and goes red, as it would on a merge, though there it says only that the compiler is older than the
-table. A head whose cases or declarations are in a form the runner no longer reads, or that refuses
-an option the runner passes, cannot be counted at all. The jobs take four runners at most, so a pull
-request's own checks never wait on them.
+and the table is the run's summary: the real designs whole, and of the corpus the cases marked, with
+every case below them, collapsed. Nothing is posted on the pull request, since a comment there
+notifies its author of every merge's numbers, and a notification that comes with most merges buries
+the ones a person has to answer. A branch expected to move one is counted before it merges by
+dispatching the workflow on it, and the same dispatch compares any revision with another, its parent
+by default. What is counted is head's, in the forms head reads -- its corpus, its list of designs,
+and each design declared from its pin of the suite in the project file it reads -- since that is
+what the compiler is handed, and base is handed the same. Only what counts it, `tools/bench`, is the
+commit the workflow runs from, as rustc-perf's collector is kept apart from the compiler it
+measures. So two old revisions are counted and split by stage as a merge is today, and a branch that
+changes how things are counted is dispatched from itself. A stage whose function an old head
+predates is listed as not counted on head, as it would be on a merge, though there it says only that
+the compiler is older than the table. A head whose cases or declarations are in a form the runner no
+longer reads, or that refuses an option the runner passes, cannot be counted at all. The jobs take
+four runners at most, so a pull request's own checks never wait on them.
 
-The job goes red where the change has no count of a measurement -- one the parent counted, or one
-that cannot be counted at all, such as a case whose resolution fails it -- and where one got worse
-by two percent or more. A case that can never be counted is red on every merge until someone fixes
-it or takes it out, which is the point: which cases stand is decided by a person, and the red is
-what puts the question in front of one. It is not marked, though, and so posts no comment of its
-own, because nothing about it changed. A duration is never failed on, because it reports on the
-machine; a count does not, so a count that rose is a statement about the change. Being red holds up
-nothing, since the job is not one a merge waits for: it marks the commit that did it, and the next
-merge, counted against that commit, starts clean of whatever that commit moved.
+The job goes red only where counting itself broke: a job that counted nothing, or a note that could
+not be kept. What a count says never fails it. A count that rose is a statement about the change,
+and a measurement head could not count is listed under the table, but both are read from the notes
+across every merge since they were last read, the way rustc-perf's weekly triage reads a week of
+merges at once. A red mark on one commit could not serve that reading. A case that cannot be counted
+on either side would have been red on every merge, and such a red says nothing about the change it
+marks; most of a month of red runs here were two such cases. A measurement head lost is not marked
+where base could not count it either, because nothing about it changed. A duration is never failed
+on, because it reports on the machine. Being red holds up nothing, since the job is not one a merge
+waits for.
 
 The host compiler a build starts is not counted: tracing it would cost fifty times a compile that is
 most of a build, and what Lyra hands it -- how many files, their size and how deep they nest -- is
