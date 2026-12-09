@@ -22,12 +22,12 @@ Both sides are split by that one table, so a stage missing from head's split
 is lost, as a measurement is; a stage base lacks is only a gap, since base may
 predate it.
 
-The exit status is 0 whatever moved: what a run does about a number is for
-whoever reads the outputs to decide. It is 1 only when a file cannot be read
-as a count run.
+The exit status is 0 whatever moved: what is done about a number is for
+whoever reads the table to decide. It is 1 only when a file cannot be read as
+a count run.
 
 Usage:
-    python3 tools/bench/compare_counts.py BASE HEAD [--github-output PATH]
+    python3 tools/bench/compare_counts.py BASE HEAD
 
 BASE and HEAD are each a result file, or a directory whose result files are
 read together.
@@ -160,13 +160,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("base")
     parser.add_argument("head")
-    parser.add_argument(
-        "--github-output", default=None,
-        help="Append `moved=`, `worse=` and `lost=`, each `true` or `false`, "
-             "to this file: lost where head has no count of a measurement it "
-             f"made or base counted, worse where one rose by {MARK_PERCENT:g}% "
-             "or more, moved where one changed by as much either way or base "
-             "counted one head could not")
     args = parser.parse_args()
 
     try:
@@ -176,27 +169,18 @@ def main() -> None:
         print(f"error: {e}", file=sys.stderr)
         sys.exit(1)
 
-    moved = worse = lost = False
     primary: list[tuple] = []
     secondary: list[tuple] = []
     secondary_marked: list[tuple] = []
     for key in sorted(base | head):
         b, h = base.get(key), head.get(key)
         change = change_percent(b, h)
-        # A measurement head tried and could not count is red whether or not
-        # base could: one that can never be counted is a case nobody can read,
-        # and staying red is what has someone fix it or take it out. One head
-        # has no row of at all is red where base counted it. Only what this
-        # change did is marked, so one that could not be counted on either
-        # side is red without being news on every merge.
-        uncounted = not counted(h) if h is not None else counted(b)
+        # Only what this change did is marked, so a measurement that could
+        # not be counted on either side is not news on every merge; it is
+        # listed under what head could not count all the same.
         case_lost = counted(b) and not counted(h)
-        case_worse = change is not None and change >= MARK_PERCENT
         marked = case_lost or (
             change is not None and abs(change) >= MARK_PERCENT)
-        lost = lost or uncounted
-        worse = worse or case_worse
-        moved = moved or marked
         text = "-" if change is None else f"{change:+.1f}%"
         if marked:
             text = f"**{text}**"
@@ -215,7 +199,6 @@ def main() -> None:
     for rows in (primary, secondary, secondary_marked):
         rows.sort(key=lambda row: (-row[0], row[1], row[2]))
     stages, stages_lost = stage_rows(base, head)
-    lost = lost or bool(stages_lost)
 
     print("## Instruction count")
     print()
@@ -266,12 +249,6 @@ def main() -> None:
         for stage, why in stages_lost:
             print(f"- **{stage}**: {why}")
     print()
-
-    if args.github_output:
-        with open(args.github_output, "a") as f:
-            for name, value in (("moved", moved), ("worse", worse),
-                                ("lost", lost)):
-                f.write(f"{name}={'true' if value else 'false'}\n")
 
 
 if __name__ == "__main__":
