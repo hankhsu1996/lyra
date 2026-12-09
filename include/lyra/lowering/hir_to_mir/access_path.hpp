@@ -496,10 +496,11 @@ struct ReadThenWritten {
 // that reads the part and writes it back (LRM 11.4.1, 11.4.2), begun only
 // once whatever the operator applies has run: the part is reached as a
 // write reaches it, so an entry it names is made before it is read (LRM
-// 7.8.7), and what reached it is held for the rest of the evaluation `frame`
-// lowers, whose end ends the access and is where a write it opened reports.
-// The value going in is read where the part lies, and the write lands through
-// what is held.
+// 7.8.7), and what reaching it computed is held for the rest of the
+// evaluation `frame` lowers, whose end ends the access and is where a write it
+// opened reports. The value going in is read where the part lies, and the
+// write lands through what is held, or, where reaching the part computed
+// nothing, is the write an assignment of the part makes.
 [[nodiscard]] auto ReadModifyWrite(
     const mir::CompilationUnit& unit, const WalkFrame& frame, AccessPath place)
     -> ReadThenWritten;

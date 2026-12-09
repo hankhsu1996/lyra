@@ -140,8 +140,9 @@ struct BlockExpr {
 // consumer works out what a write yields.
 //
 // `value` is already typed to match `target`. An assignment operator (LRM
-// 11.4.1) is the operator applied to what the target held and then this write,
-// which the lowering states as those two steps.
+// 11.4.1) is the operator applied to what the target held and then the write
+// an assignment of the target makes, which the lowering states as those two
+// steps.
 //
 // `target` is a place -- a variable, a dereference, or a field step on a place
 // -- and the write stores into it. What settles that a write is meant is this

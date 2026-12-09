@@ -262,9 +262,9 @@ auto PlacesNamed(L& lowerer, const hir::Expr& expr, WalkFrame frame)
     -> diag::Result<LvalueReadThenWritten>;
 
 // `lvalue` as the target of an assignment operator or an increment (LRM
-// 11.4.1, 11.4.2, 11.4.12): every place reached once as a write reaches it and
-// held for the rest of the evaluation `frame` lowers, and the value they hold
-// going in, joined as above.
+// 11.4.1, 11.4.2, 11.4.12): every place reached once as a write reaches it,
+// what reaching it computed held for the rest of the evaluation `frame`
+// lowers, and the value they hold going in, joined as above.
 [[nodiscard]] auto ReadModifyWrite(
     const mir::CompilationUnit& unit, const WalkFrame& frame, Lvalue lvalue)
     -> diag::Result<LvalueReadThenWritten>;

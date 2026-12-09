@@ -1526,12 +1526,27 @@ auto ReadThenWrite(
 auto ReadModifyWrite(
     const mir::CompilationUnit& unit, const WalkFrame& frame, AccessPath place)
     -> ReadThenWritten {
+  // A place is reached by naming it, so where no step reaches storage nothing
+  // is computed to reach the part and nothing is held: it is read where it
+  // lies and written as an assignment of it writes it. A step to storage
+  // evaluates a position and may make an entry (LRM 7.8.7), and a property is
+  // reached through a write opened on its object.
+  const bool reaching_computes =
+      !place.descent.ToStorage().empty() ||
+      std::visit(
+          Overloaded{
+              [](mir::ExprId) { return false; },
+              [](const ObjectProperty&) { return true; }},
+          place.owner);
+  if (!reaching_computes) {
+    return ReadThenWrite(unit, frame, std::move(place));
+  }
   mir::Builder block = frame.Builder();
   AccessPath settled = Settled(unit, frame, std::move(place));
   // The access is begun by reaching the part as a write does, which makes an
-  // entry it names (LRM 7.8.7), through every step to storage,
-  // each of which a write designates within itself. A write that opens is held
-  // by a local of the evaluation, whose end is where it reports.
+  // entry it names (LRM 7.8.7), through every step to storage, each of which a
+  // write designates within itself. A write that opens is held by a local of
+  // the evaluation, whose end is where it reports.
   const auto held_by_a_local = [&](mir::ExprId opened) {
     return MaterializedTemporary(frame, opened);
   };
