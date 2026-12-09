@@ -52,11 +52,7 @@ auto GenerateBlockObject(
   const auto& block = named.symbol->as<slang::ast::GenerateBlockSymbol>();
   const RouteOrigin origin =
       unit_lowerer.StartOf(frame, *named.symbol, named.hierRef);
-  // A loop's block named with no path wrote its select on the block itself.
-  auto route =
-      named.hierRef.path.empty() && block.getArrayIndex() != nullptr
-          ? unit_lowerer.RouteToLoopBlockByItsIndex(frame, block, origin, span)
-          : unit_lowerer.RouteToScopeOrRefuse(frame, block, origin, span);
+  auto route = unit_lowerer.RouteToScopeOrRefuse(frame, block, origin, span);
   if (!route) return std::unexpected(std::move(route.error()));
   const hir::TypeId object_type =
       unit_lowerer.ScopeClassTypeOf(unit_lowerer.PublishedClassOf(block));

@@ -10,6 +10,7 @@
 
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/hir/operands.hpp"
 #include "lyra/lowering/hir_to_mir/assertion_control.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
@@ -157,11 +158,14 @@ auto LowerDeferredCallInto(
     hir::StmtId action) -> diag::Result<void> {
   const hir::Stmt& call_stmt = process.HirBody().stmts.Get(action);
   const auto* call_expr = std::get_if<hir::ExprStmt>(&call_stmt.data);
-  const auto* call =
-      call_expr == nullptr
-          ? nullptr
-          : std::get_if<hir::CallExpr>(
-                &process.HirBody().exprs.Get(call_expr->expr).data);
+  // A static method called through an object is that call, the base evaluated
+  // as the call runs, as a method's receiver is.
+  const auto* call = call_expr == nullptr
+                         ? nullptr
+                         : std::get_if<hir::CallExpr>(
+                               &hir::IgnoreStaticMemberBase(
+                                    process.HirBody().exprs, call_expr->expr)
+                                    .data);
   if (call == nullptr) {
     throw InternalError(
         "LowerDeferredCallInto: a deferred assertion's action is one "

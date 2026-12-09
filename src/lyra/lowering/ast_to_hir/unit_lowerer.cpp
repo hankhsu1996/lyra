@@ -1111,24 +1111,6 @@ auto UnitLowerer::LaidOutByAnotherUnit(const slang::ast::Scope& scope) const
   return &InstanceHolding(scope).body != &home_->asSymbol();
 }
 
-auto UnitLowerer::HopsToInstance(
-    const slang::ast::Scope& scope, const WalkFrame& frame,
-    diag::SourceSpan span) const -> diag::Result<hir::StructuralHops> {
-  if (LaidOutByAnotherUnit(scope)) {
-    throw InternalError(
-        "UnitLowerer::HopsToInstance: only an instance this unit lays out is "
-        "counted out of this unit's scopes");
-  }
-  const auto hops = frame.HopsTo(LookupScopeFrame(scope));
-  if (!hops.has_value()) {
-    return diag::Fail(
-        span, diag::DiagCode::kUnsupportedClassFeature,
-        "a class whose static members belong to an instance not reachable "
-        "from here is not yet supported");
-  }
-  return *hops;
-}
-
 void UnitLowerer::MapStructuralDataObjectBinding(
     const slang::ast::ValueSymbol& var, ScopeFrameId home_frame,
     hir::StructuralDataObjectId local) {

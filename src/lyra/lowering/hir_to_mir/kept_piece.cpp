@@ -277,6 +277,9 @@ struct PieceWalk {
             [&](const hir::ClassPropertyAccessExpr&) {
               return AnswerOfParts(expr);
             },
+            [&](const hir::StaticMemberAccessExpr&) {
+              return AnswerOfParts(expr);
+            },
             [&](const hir::InterfaceMemberAccessExpr&) {
               return AnswerOfParts(expr);
             },

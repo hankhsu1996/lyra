@@ -46,6 +46,15 @@ namespace lyra::hir {
       .type = type, .data = PrimaryExpr{.data = std::move(ref)}, .span = span};
 }
 
+// A static member named through `base`, typed as the member is.
+[[nodiscard]] inline auto MakeStaticMemberAccessExpr(
+    ExprId base, ExprId member, TypeId type, diag::SourceSpan span) -> Expr {
+  return Expr{
+      .type = type,
+      .data = StaticMemberAccessExpr{.base_value = base, .member = member},
+      .span = span};
+}
+
 // The same for a resolved value target. Every way of reaching a cell -- a route
 // through the design hierarchy, a namespace unit's cell named across the
 // boundary, a static property's cell -- is a reference primary, so one wrap

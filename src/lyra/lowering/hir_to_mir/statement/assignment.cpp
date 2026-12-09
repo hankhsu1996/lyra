@@ -10,6 +10,7 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/procedural_body.hpp"
+#include "lyra/hir/reads_storage_only.hpp"
 #include "lyra/hir/stmt.hpp"
 #include "lyra/hir/subroutine_ref.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
@@ -211,6 +212,33 @@ auto LowerExprStmt(
   const hir::ProceduralBody& hir_proc = process.HirBody();
   mir::Builder block = frame.Builder();
   const hir::Expr& inner = hir_proc.exprs.Get(e.expr);
+
+  // A static member, named or called through an object, is two statements: the
+  // base, evaluated and let go where its evaluation does more than read
+  // storage, then the member as the statement it makes alone -- a task enable
+  // among them (LRM 11.3.5).
+  if (const auto* access =
+          std::get_if<hir::StaticMemberAccessExpr>(&inner.data)) {
+    BlockBuilder steps(frame);
+    const auto append = [&](hir::ExprId part) -> diag::Result<void> {
+      auto stmt = LowerExprStmt(
+          process, steps.Frame(), std::nullopt, hir::ExprStmt{.expr = part});
+      if (!stmt) return std::unexpected(std::move(stmt.error()));
+      steps.Body().AppendStmt(*std::move(stmt));
+      return {};
+    };
+    if (!hir::ReadsStorageOnly(hir_proc.exprs, access->base_value)) {
+      if (auto base = append(access->base_value); !base) {
+        return std::unexpected(std::move(base.error()));
+      }
+    }
+    if (auto member = append(access->member); !member) {
+      return std::unexpected(std::move(member.error()));
+    }
+    mir::Stmt stmt = steps.BuildStatement();
+    stmt.label = std::move(label);
+    return stmt;
+  }
 
   // A constant function call ignores every system task call within it (LRM
   // 13.4.3). The elaboration severity tasks, the clause's exception, report as

@@ -95,13 +95,14 @@ auto FailOnUnsupportedReferent(Referent referent, diag::SourceSpan span)
 // reference as storage reaches for a cell that does not exist.
 auto NamesCurrentInstance(const slang::ast::Expression& expr) -> bool;
 
-// A member of the current instance reached through `this` (LRM 8.11). The
-// keyword qualifies what an unqualified name already reaches -- a property of
-// the invoking object, or a value parameter of its specialization -- so the
-// qualified spelling lowers to whatever the unqualified one lowers to and no
-// handle is formed. A method is not reached here: a call states its receiver
-// rather than evaluating one.
-auto LowerCurrentInstanceMember(
+// A member of a class as its unqualified name reaches it inside the class, as
+// clang's implicit member expression does: a property of the invoking object or
+// the class's static property, or a value parameter of its specialization.
+// `this` qualifies exactly what the unqualified name reaches (LRM 8.11), so
+// `this.m` is this and forms no handle; a static member written through some
+// other object is this too beside that object's evaluation. A method is not
+// reached here: a call states its receiver rather than evaluating one.
+auto LowerImplicitMemberExpr(
     UnitLowerer& unit_lowerer, WalkFrame frame,
     const slang::ast::Symbol& member, const slang::ast::Type& type,
     diag::SourceSpan span) -> diag::Result<hir::Expr>;

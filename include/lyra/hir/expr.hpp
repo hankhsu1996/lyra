@@ -210,6 +210,19 @@ struct ClassPropertyAccessExpr {
   auto operator==(const ClassPropertyAccessExpr&) const -> bool = default;
 };
 
+// A static member -- a value parameter (LRM 8.5), a static property (LRM 8.9),
+// a call of a static method (LRM 8.10) -- named through an object. `member` is
+// what the class-scope form `C::m` of the base's type names, and `base_value`
+// is still an operand, evaluated before it and its value discarded (LRM
+// 11.3.5), as clang's `MemberExpr` naming a static member keeps its base and
+// evaluates it ignored.
+struct StaticMemberAccessExpr {
+  ExprId base_value;
+  ExprId member;
+
+  auto operator==(const StaticMemberAccessExpr&) const -> bool = default;
+};
+
 struct ConcatExpr {
   std::vector<ExprId> operands;
 
@@ -650,7 +663,7 @@ using ExprData = std::variant<
     PrimaryExpr, UnaryExpr, BinaryExpr, ConditionalExpr, AssignExpr, IncDecExpr,
     CallExpr, CalleeDefaultExpr, ConversionExpr, ConstantExpr, ValueRangeExpr,
     InsideExpr, ElementSelectExpr, RangeSelectExpr, MemberAccessExpr,
-    ClassPropertyAccessExpr, InterfaceMemberAccessExpr,
+    ClassPropertyAccessExpr, StaticMemberAccessExpr, InterfaceMemberAccessExpr,
     InterfaceInstanceAccessExpr, ConcatExpr, StreamingConcatExpr,
     ReplicationExpr, AssignmentPatternExpr, AssignmentPatternReplicationExpr,
     DynamicArrayNewExpr, ClassNewExpr, AssociativeAssignmentPatternExpr,

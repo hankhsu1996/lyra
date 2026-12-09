@@ -123,8 +123,7 @@ auto DescendThroughHandle(
   // member it lands on and keeps no select it was written with, so a loop's
   // block on the way is selected by the value its index stood at.
   const LoopSelectOf select_of =
-      [&](const slang::ast::GenerateBlockSymbol& block)
-      -> std::optional<hir::ExprId> {
+      [&](const slang::ast::GenerateBlockSymbol& block) -> hir::ExprId {
     return frame.Exprs().Add(
         hir::MakeIntLiteral(
             LoopIndexOf(block), unit_lowerer.Unit().builtins.int_type, span));

@@ -1643,6 +1643,11 @@ class HirDumper {
                   "ClassPropertyAccessExpr base=Expr[{}] target={}",
                   sel.base_value.value, FormatClassPropertyTarget(sel.target));
             },
+            [](const StaticMemberAccessExpr& sel) -> std::string {
+              return std::format(
+                  "StaticMemberAccessExpr base=Expr[{}] member=Expr[{}]",
+                  sel.base_value.value, sel.member.value);
+            },
             [this](const InterfaceInstanceAccessExpr& sel) -> std::string {
               return std::format(
                   "InterfaceInstanceAccessExpr handle=Expr[{}] interface={} "
