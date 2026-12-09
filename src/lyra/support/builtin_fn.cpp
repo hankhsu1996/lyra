@@ -355,6 +355,12 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = Method{"Reverse"},
           .takes_the_location = false,
           .mutates_receiver = true};
+    case BuiltinFn::kShuffle:
+      return {
+          .name = "shuffle",
+          .declaration = Method{"Shuffle"},
+          .takes_the_location = false,
+          .mutates_receiver = true};
     case BuiltinFn::kSort:
       return ArrayMethodEntry("sort", "Sort", ChangesTheArray::kYes);
     case BuiltinFn::kRsort:
@@ -2200,6 +2206,12 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "urandom_range",
           .declaration = RuntimeFunction("UrandomRange"),
+          .takes_the_runtime_handle = true,
+          .takes_the_location = false};
+    case BuiltinFn::kShufflePositions:
+      return {
+          .name = "shuffle_positions",
+          .declaration = RuntimeFunction("ShufflePositions"),
           .takes_the_runtime_handle = true,
           .takes_the_location = false};
     case BuiltinFn::kRandom:

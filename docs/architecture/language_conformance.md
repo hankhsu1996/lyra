@@ -468,6 +468,38 @@ included. Forbidden, and the front end Lyra pins refuses it naming the first suc
 other members one at a time. A coverpoint's or a cross's `type_option` holds none of them and is
 written whole.
 
+#### A method that changes its object, called on what is not a variable
+
+```systemverilog
+typedef int queue_t[$];
+queue_t q;
+string s;
+wire [7:0] w [4];
+localparam int P [3] = '{1, 2, 3};
+function automatic queue_t gq(); return q; endfunction
+function automatic string gs(); return s; endfunction
+initial begin
+  void'(gq().pop_front());   // what a call returns
+  queue_t'(q).sort();        // a cast
+  gs().putc(0, "z");         // a string a call returns
+  w.reverse();               // a net array
+  P.reverse();               // a parameter
+end
+```
+
+The grammar takes any primary before the dot (A.8.2, and Syntax 7-5 writes `expression .`), which is
+what makes `gq().size()` legal; what a method that changes its object may be called on is said by
+each method. 6.16.2 says "The putc method assignment `str.putc(j, x)` is semantically equivalent to
+`str[j] = x`", and 10.4 requires the left-hand side of a procedural assignment to be a variable.
+6.16.11 to 6.16.15 store their result "into str". 7.10.4 states each queue method by the assignment
+to "the queue variable" it matches, and 7.10.5 bounds "any operation that writes to a bounded queue
+variable". A method that changes its object writes a variable, and what a call returns, a cast, a
+conditional, a net, a parameter and a `const` variable are not one. Forbidden, and the front end
+Lyra pins refuses each as it refuses an assignment to it. No allowed text lends a value a meaning,
+since a change to a value that nothing holds is a write nothing can read. A property of the object a
+returned handle reaches is a variable (8.4), so `go().q.push_back(1)` is allowed and changes the
+object. Assign the value to a variable and call the method on that.
+
 ### Forbidden, run as an extension when asked
 
 Refused by default and run when the caller asks for it by name, with the meaning stated here. The

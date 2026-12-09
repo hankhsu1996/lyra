@@ -331,6 +331,7 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_urandom", &lyra_rt_urandom);
   add("lyra_rt_urandom_seeded", &lyra_rt_urandom_seeded);
   add("lyra_rt_urandom_range", &lyra_rt_urandom_range);
+  add("lyra_rt_shuffle_positions", &lyra_rt_shuffle_positions);
   add("lyra_rt_random", &lyra_rt_random);
   add("lyra_rt_dist_uniform", &lyra_rt_dist_uniform);
   add("lyra_rt_dist_normal", &lyra_rt_dist_normal);

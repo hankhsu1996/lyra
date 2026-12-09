@@ -3867,6 +3867,12 @@ auto lyra_rt_urandom_range(
                *static_cast<RuntimeEffects*>(runtime), maxval, minval));
 }
 
+void lyra_rt_shuffle_positions(void* order, void* runtime) {
+  lyra::runtime::ShufflePositions(
+      *static_cast<lyra::value::DynamicArrayCore*>(order),
+      *static_cast<RuntimeEffects*>(runtime));
+}
+
 auto lyra_rt_random(void* runtime, void* out) -> void* {
   return Emplace(
       out, lyra::runtime::Random(*static_cast<RuntimeEffects*>(runtime)));

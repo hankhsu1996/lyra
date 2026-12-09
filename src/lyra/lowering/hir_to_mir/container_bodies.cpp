@@ -962,14 +962,14 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
 
   // LRM 7.12.2: the elements of an array of this type put in an order, the
   // one at each position becoming the one that was at the position a dynamic
-  // array of positions, the order a sort built, holds there. A fixed-size or
-  // dynamic array keeps its positions and takes the values into them from a
-  // copy of itself, so every value is read before any is written and a
-  // reference to an element reads what its position now holds; a queue's core
-  // reorders where its elements lie, so none moves.
+  // array of positions, the order a sort or a shuffle built, holds there. A
+  // fixed-size or dynamic array keeps its positions and takes the values into
+  // them from a copy of itself, so every value is read before any is written
+  // and a reference to an element reads what its position now holds; a
+  // queue's core reorders where its elements lie, so none moves.
   auto ApplyOrder() -> mir::CallableCode {
     const mir::TypeId position_type = mir::PositionType(Unit().types);
-    const mir::TypeId order = mir::SortOrderType(Unit().types);
+    const mir::TypeId order = mir::OrderType(Unit().types);
     return Defined(
         Declaration(support::BuiltinFn::kApplyOrder),
         [&](mir::CallableCode& code, mir::Builder block,
@@ -1157,7 +1157,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                                  const std::vector<mir::LocalId>& p) {
           const std::optional<KeyClosure> key = KeyClosureOf(source, p);
           const mir::TypeId key_type = KeyTypeOf(key);
-          const mir::TypeId order_type = mir::SortOrderType(Unit().types);
+          const mir::TypeId order_type = mir::OrderType(Unit().types);
           const mir::LocalId count = DeclaredCount(
               code, block,
               ElementCount(Unit(), block, WholeType(), Written(block, p[0])));
@@ -1186,11 +1186,8 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                     mir::OneBitAnswerType(
                         Unit(), std::array{key_type, key_type}))));
           };
-          ArrayBodies positions(
-              Unit(), order_type,
-              Unit().types.Get(order_type).ContainerElementType().value());
           const mir::LocalId order =
-              positions.OrderOf(code, block, count, comes_first);
+              OrderBodies().OrderOf(code, block, count, comes_first);
           mir::Block applied;
           mir::Builder applied_builder = block.Into(applied);
           Statement(
@@ -1225,18 +1222,8 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
       ComesFirst positions_compared) -> mir::LocalId {
     const mir::TypeId machine = Unit().builtins.machine_int64;
     const mir::LocalId shape = Declared(code, block, WholeType(), Empty(block));
-    const auto each_position = [&]() {
-      return Declared(
-          code, block, WholeType(),
-          Built(
-              code, block, LocalArray(shape), CountNow(block, count),
-              [&](mir::Builder body, mir::LocalId index) {
-                return CountAsIntegral(
-                    body, CountNow(body, index), ElementType());
-              }));
-    };
-    const mir::LocalId order = each_position();
-    const mir::LocalId merged = each_position();
+    const mir::LocalId order = PositionsBelow(code, block, shape, count);
+    const mir::LocalId merged = PositionsBelow(code, block, shape, count);
     const auto in = [&](mir::Builder at, mir::LocalId array) {
       return at.LocalPlace(array, WholeType());
     };
@@ -1352,6 +1339,41 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
               });
         });
     return order;
+  }
+
+  // The positions below `count`, a local of `code` holding a machine count,
+  // as a dynamic array of this type, of positions, in an order drawn from the
+  // generator of whatever runs (LRM 18.14.2), every order equally likely;
+  // built after what `block` holds, in a local. The runtime draws the order,
+  // since it moves positions alone and is the same for every array.
+  auto ShuffledOrder(
+      mir::CallableCode& code, mir::Builder block, mir::LocalId count)
+      -> mir::LocalId {
+    const mir::LocalId shape = Declared(code, block, WholeType(), Empty(block));
+    const mir::LocalId order = PositionsBelow(code, block, shape, count);
+    Statement(
+        block, Core(
+                   block, support::BuiltinFn::kShufflePositions,
+                   block.LocalPlace(order, WholeType()),
+                   {block.Add(BuildCurrentRuntimeCallExpr(Unit()))},
+                   Unit().builtins.void_type));
+    return order;
+  }
+
+  // The positions below `count`, a local of `code` holding a machine count, in
+  // ascending order, as an array of this type shaped as the empty array the
+  // local `shape` holds; built after what `block` holds, in a local.
+  auto PositionsBelow(
+      mir::CallableCode& code, mir::Builder block, mir::LocalId shape,
+      mir::LocalId count) -> mir::LocalId {
+    return Declared(
+        code, block, WholeType(),
+        Built(
+            code, block, LocalArray(shape), CountNow(block, count),
+            [&](mir::Builder body, mir::LocalId index) {
+              return CountAsIntegral(
+                  body, CountNow(body, index), ElementType());
+            }));
   }
 
   // One step of a merge: the position at `placed` of `merged` taken from the
@@ -1811,7 +1833,38 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         });
   }
 
+  // LRM 7.12.2 `shuffle`: the elements of an array of this type in an order
+  // of their positions drawn at random, then applied where the elements lie,
+  // as a sort's order is.
+  auto Shuffle() -> mir::CallableCode {
+    return Defined(
+        Declaration(support::BuiltinFn::kShuffle),
+        [&](mir::CallableCode& code, mir::Builder block,
+            const std::vector<mir::LocalId>& p) {
+          const mir::TypeId order_type = mir::OrderType(Unit().types);
+          const mir::LocalId count = DeclaredCount(
+              code, block,
+              ElementCount(Unit(), block, WholeType(), Written(block, p[0])));
+          const mir::LocalId order =
+              OrderBodies().ShuffledOrder(code, block, count);
+          Statement(
+              block,
+              Own(block, support::BuiltinFn::kApplyOrder, Written(block, p[0]),
+                  {block.LocalPlace(order, order_type)},
+                  Unit().builtins.void_type));
+          block.AppendStmt(mir::ReturnStmt{.value = std::nullopt});
+        });
+  }
+
  private:
+  // The bodies of the order an ordering method builds and applies, a dynamic
+  // array of positions, which build that order.
+  auto OrderBodies() -> ArrayBodies {
+    const mir::TypeId order = mir::OrderType(Unit().types);
+    return {
+        Unit(), order, Unit().types.Get(order).ContainerElementType().value()};
+  }
+
   // How many elements an array of this type holds, where its type fixes it,
   // which only a fixed-size array's own operations ask (LRM 7.4).
   [[nodiscard]] auto FixedCount() const -> std::uint64_t {
@@ -4433,6 +4486,9 @@ struct ArrayOperationBodies {
       {.name = support::BuiltinFn::kReverse,
        .build = [](ArrayBodies& b,
                    const mir::TypeOperationTarget&) { return b.Reverse(); }},
+      {.name = support::BuiltinFn::kShuffle,
+       .build = [](ArrayBodies& b,
+                   const mir::TypeOperationTarget&) { return b.Shuffle(); }},
       {.name = support::BuiltinFn::kSort,
        .build =
            [](ArrayBodies& b, const mir::TypeOperationTarget& s) {

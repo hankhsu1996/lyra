@@ -232,6 +232,7 @@ auto LowerArrayMethodName(std::string_view name)
   if (name == "size") return support::BuiltinFn::kSize;
   if (name == "delete") return support::BuiltinFn::kDelete;
   if (name == "reverse") return support::BuiltinFn::kReverse;
+  if (name == "shuffle") return support::BuiltinFn::kShuffle;
   return std::nullopt;
 }
 

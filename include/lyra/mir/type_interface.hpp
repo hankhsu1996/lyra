@@ -160,9 +160,9 @@ struct PassedOperands {
 [[nodiscard]] auto SeenIndexType(const CompilationUnit& unit, TypeId array)
     -> TypeId;
 
-// The type of the order a sort builds, a dynamic array of longint positions
-// (LRM 7.12.2).
-[[nodiscard]] auto SortOrderType(const TypePool& types) -> TypeId;
+// The type of the order an ordering method builds and applies, a dynamic array
+// of longint positions (LRM 7.12.2).
+[[nodiscard]] auto OrderType(const TypePool& types) -> TypeId;
 
 // The type a queue's slice is read as: a queue of `element` declaring no
 // bound, whatever the bound of the queue it was taken from (LRM 7.10.1).
