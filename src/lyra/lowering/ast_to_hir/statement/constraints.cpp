@@ -169,14 +169,25 @@ auto ProcessLowerer::LowerConstraint(
       return make(hir::DisableSoftConstraint{.target = *target});
     }
     // LRM 18.5.9: a variable an ordering names is integral or real. The front
-    // end refuses any other unless a tolerant reading relaxed that, which lends
-    // the item nothing to order either, while its elements or its size, which
-    // an ordering may name, say what it would.
+    // end refuses any other unless a tolerant reading relaxed that. A whole
+    // dynamic array or queue of such values then orders its size and each of
+    // its elements, which no allowed text can list, since the call chooses how
+    // many there are and an ordering is never inside a `foreach`. Any other
+    // value stays refused, as the standard says: a fixed array's elements and a
+    // structure's members can be named instead, and a handle names an object
+    // rather than a value.
     case slang::ast::ConstraintKind::SolveBefore: {
       const auto& c = constraint.as<slang::ast::SolveBeforeConstraint>();
+      const auto orderable = [](const slang::ast::Type& type) {
+        if (type.isNumeric()) return true;
+        const slang::ast::Type& held = type.getCanonicalType();
+        return (held.isQueue() ||
+                held.kind == slang::ast::SymbolKind::DynamicArrayType) &&
+               held.getArrayElementType()->isNumeric();
+      };
       for (const auto items : {c.solve, c.after}) {
         for (const slang::ast::Expression* item : items) {
-          if (item->type->isNumeric()) continue;
+          if (orderable(*item->type)) continue;
           return std::unexpected(
               diag::Make(
                   frontend::SpanOf(item->sourceRange),
@@ -185,8 +196,7 @@ auto ProcessLowerer::LowerConstraint(
                       "a 'solve before' constraint cannot order a value that "
                       "is neither integral nor real"))
                   .WithNote(
-                      "name its elements instead, or its size if it is a "
-                      "dynamic array or a queue"));
+                      "name the integral or real values it holds instead"));
         }
       }
       auto solve = exprs(c.solve);

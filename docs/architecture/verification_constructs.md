@@ -362,23 +362,24 @@ a library.
 - **An ordering and a `disable soft` name a primary**: bits of the storage of its own a name
   reaches, lying in the variable the source declares, or an array's size -- the part the text names,
   never the whole variable it lies in, which would weigh the rest of it too (LRM 18.5.9) -- or, for
-  a name of no such bits, every part of each variable it reaches: a whole array, each member of a
-  structure. A chosen bit's height is the longest run of orderings from it to a bit nothing is
-  ordered after, and a group is drawn in sets from its highest bits down, so a bit no ordering names
-  is chosen with the last set and one ordered before others as late as every ordering it is in
-  allows. Orderings that lead back to a bit are an error of the call that has them in force, the one
-  place which blocks are on is known. A soft constraint is handed the primaries its own expression
-  names, apart from the condition it is under, and a disable drops each of lower priority, a soft
-  distribution included, that names a part of what the disable names, wherever the condition the
-  disable is under holds (LRM 18.5.13.2). Priority is the order constraints are stated in, the later
-  higher: within a class, as written, a soft distribution where it was written; and the objects
-  random handles reach are stated before the object holding the handles, those of a later handle
-  after an earlier's, and an object two handles reach where its higher ranks it (LRM 18.5.13.1). A
-  part reached at a position the call chooses names every part of its variable in a soft constraint,
-  as a part a reduction's `with` clause selects per element names what it is selected from, and
-  fails an ordering or a disable naming it, since it is no variable until the answer places it; a
-  position the call settles first, or reads from bits a listing leaves unchosen, is held by then, so
-  what it reaches is ordered or disabled.
+  a dynamic array or a queue of integral or real values, its size and each element it holds, however
+  many the call makes it hold; or, for any other name of no such bits, every part of each variable
+  it reaches: a whole array, each member of a structure. A chosen bit's height is the longest run of
+  orderings from it to a bit nothing is ordered after, and a group is drawn in sets from its highest
+  bits down, so a bit no ordering names is chosen with the last set and one ordered before others as
+  late as every ordering it is in allows. Orderings that lead back to a bit are an error of the call
+  that has them in force, the one place which blocks are on is known. A soft constraint is handed
+  the primaries its own expression names, apart from the condition it is under, and a disable drops
+  each of lower priority, a soft distribution included, that names a part of what the disable names,
+  wherever the condition the disable is under holds (LRM 18.5.13.2). Priority is the order
+  constraints are stated in, the later higher: within a class, as written, a soft distribution where
+  it was written; and the objects random handles reach are stated before the object holding the
+  handles, those of a later handle after an earlier's, and an object two handles reach where its
+  higher ranks it (LRM 18.5.13.1). A part reached at a position the call chooses names every part of
+  its variable in a soft constraint, as a part a reduction's `with` clause selects per element names
+  what it is selected from, and fails an ordering or a disable naming it, since it is no variable
+  until the answer places it; a position the call settles first, or reads from bits a listing leaves
+  unchosen, is held by then, so what it reaches is ordered or disabled.
 
 Two conditions decide the solver. A built program runs with nothing installed beside it, so the
 runtime links its solvers -- CUDD and CaDiCaL, built from source by the repository's own build

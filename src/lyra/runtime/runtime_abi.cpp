@@ -2787,6 +2787,13 @@ auto lyra_rt_constraint_primary_size(
       Read<ObjectRef>(problem), ErasedAt(declared), ErasedAt(array));
 }
 
+auto lyra_rt_constraint_primary_elements(
+    const void* problem, const void* declared, const void* array)
+    -> std::int64_t {
+  return lyra::runtime::ConstraintPrimaryElementsErased(
+      Read<ObjectRef>(problem), ErasedAt(declared), ErasedAt(array));
+}
+
 auto lyra_rt_constraint_primary_every_part(
     const void* problem, const void* declared) -> std::int64_t {
   return lyra::runtime::ConstraintPrimaryEveryPartErased(

@@ -2964,6 +2964,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "constraint_primary_size",
           .declaration = RuntimeFunction("ConstraintPrimarySize"),
           .takes_the_location = false};
+    case BuiltinFn::kConstraintPrimaryElements:
+      return {
+          .name = "constraint_primary_elements",
+          .declaration = RuntimeFunction("ConstraintPrimaryElements"),
+          .takes_the_location = false};
     case BuiltinFn::kConstraintPrimaryEveryPart:
       return {
           .name = "constraint_primary_every_part",

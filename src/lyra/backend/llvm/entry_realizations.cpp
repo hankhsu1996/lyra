@@ -1464,6 +1464,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kConstraintUnselected:
     case support::BuiltinFn::kConstraintPrimaryBits:
     case support::BuiltinFn::kConstraintPrimarySize:
+    case support::BuiltinFn::kConstraintPrimaryElements:
     case support::BuiltinFn::kConstraintPrimaryEveryPart:
     case support::BuiltinFn::kConstraintPrimaryNoPart:
     case support::BuiltinFn::kConstraintPrimaryPlacedBy:

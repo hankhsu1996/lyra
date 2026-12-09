@@ -1557,10 +1557,12 @@ TEST(LyraCheck, RefusesAPureVirtualMethodCalledWithoutDispatch) {
 }
 
 // A variable a `solve ... before` orders is integral or real (LRM 18.5.9), so a
-// whole array names nothing to order; its elements, or a queue's size, do. The
-// front end refuses it, and a tolerant reading that relaxes the error lends the
-// ordering no meaning either, so the compiler refuses it in its own words, on
-// either side of `before`.
+// whole fixed array, a structure, a handle, an associative array and an array
+// of any of these or of arrays name nothing to order; a fixed array's
+// elements, or the members, do. The front end refuses each, and a tolerant
+// reading that relaxes the error lends the ordering no meaning either, so the
+// compiler refuses it in its own words, on either side of `before`. Only a
+// whole dynamic array or queue of integral or real values is ordered then.
 TEST(LyraCheck, RefusesASolveBeforeItemThatIsNeitherIntegralNorReal) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
@@ -1581,20 +1583,34 @@ TEST(LyraCheck, RefusesASolveBeforeItemThatIsNeitherIntegralNorReal) {
       "    void'(d.randomize());\n"
       "  end\n"
       "endmodule\n");
-  WriteFile(
-      *tmp_or / "before.sv",
-      "class Delays;\n"
-      "  rand int lo;\n"
-      "  rand int q[$];\n"
-      "  constraint c { solve q before lo; }\n"
-      "endclass\n"
-      "module Test;\n"
-      "  Delays d;\n"
-      "  initial begin\n"
-      "    d = new;\n"
-      "    void'(d.randomize());\n"
-      "  end\n"
-      "endmodule\n");
+  const auto before = [&](std::string_view name, std::string_view type,
+                          std::string_view dimensions) {
+    WriteFile(
+        *tmp_or / name, std::format(
+                            "class Item;\n"
+                            "  rand int v;\n"
+                            "endclass\n"
+                            "class Delays;\n"
+                            "  typedef struct {{ rand int a; }} pair_t;\n"
+                            "  rand int lo;\n"
+                            "  rand {} named{};\n"
+                            "  constraint c {{ solve named before lo; }}\n"
+                            "endclass\n"
+                            "module Test;\n"
+                            "  Delays d;\n"
+                            "  initial begin\n"
+                            "    d = new;\n"
+                            "    void'(d.randomize());\n"
+                            "  end\n"
+                            "endmodule\n",
+                            type, dimensions));
+  };
+  before("structure.sv", "pair_t", "");
+  before("handle.sv", "Item", "");
+  before("by_key.sv", "int", "[int]");
+  before("structures.sv", "pair_t", "[]");
+  before("handles.sv", "Item", "[$]");
+  before("rows.sv", "int", "[][]");
 
   const auto strict = RunLyraFrom(lyra, *tmp_or, "check --top Test after.sv");
   EXPECT_THAT(strict, ExitedWithCode(1)) << strict.stderr_text;
@@ -1611,7 +1627,12 @@ TEST(LyraCheck, RefusesASolveBeforeItemThatIsNeitherIntegralNorReal) {
   };
   for (const Refused& refused : {
            Refused{.file = "after.sv", .at = "after.sv:4:34: "},
-           Refused{.file = "before.sv", .at = "before.sv:4:24: "},
+           Refused{.file = "structure.sv", .at = "structure.sv:8:24: "},
+           Refused{.file = "handle.sv", .at = "handle.sv:8:24: "},
+           Refused{.file = "by_key.sv", .at = "by_key.sv:8:24: "},
+           Refused{.file = "structures.sv", .at = "structures.sv:8:24: "},
+           Refused{.file = "handles.sv", .at = "handles.sv:8:24: "},
+           Refused{.file = "rows.sv", .at = "rows.sv:8:24: "},
        }) {
     const auto lowered = RunLyraFrom(
         lyra, *tmp_or,

@@ -93,18 +93,23 @@ struct RandomWalk {
 // A primary an ordering or a `disable soft` names, and one a soft constraint's
 // own text names directly (LRM 18.5.9, 18.5.13.2): bits of the storage of its
 // own a name reaches, lying in the variable the source declares; the size of
-// an array; every part of a declared variable, where the text names it whole;
-// a part of one at a position the call chooses, which stands for every part
-// of it until the answer places it; or no part, for a name reached through a
-// handle that is null, which names no object (LRM 8.4). Each is identified by
-// storage, never by what the call chooses of it, so it names the same thing
-// whether the variable is chosen or held.
+// an array; each element an array holds, however many the call makes it hold;
+// every part of a declared variable, where the text names it whole; a part of
+// one at a position the call chooses, which stands for every part of it until
+// the answer places it; or no part, for a name reached through a handle that
+// is null, which names no object (LRM 8.4). Each is identified by storage,
+// never by what the call chooses of it, so it names the same thing whether the
+// variable is chosen or held.
 struct BitsOfStorage {
   const void* declared = nullptr;
   const void* storage = nullptr;
   value::BitPositions bits;
 };
 struct SizeOfArray {
+  const void* declared = nullptr;
+  const void* array = nullptr;
+};
+struct ElementsOfArray {
   const void* declared = nullptr;
   const void* array = nullptr;
 };
@@ -116,7 +121,8 @@ struct PartPlacedByCall {
 };
 struct NoPart {};
 using ConstraintPrimary = std::variant<
-    BitsOfStorage, SizeOfArray, EveryPartOfVariable, PartPlacedByCall, NoPart>;
+    BitsOfStorage, SizeOfArray, ElementsOfArray, EveryPartOfVariable,
+    PartPlacedByCall, NoPart>;
 
 // What stating one value of the description gave (LRM 18.5.12): its bits, a
 // constant's or ones the solver decides; an evaluation error, as the call
@@ -284,11 +290,10 @@ class ConstraintProblem final : public GcObject {
   [[nodiscard]] auto Constant(const void* value, const value::ValueType& type)
       -> std::int64_t;
   // A term with no value: a member or a method reached through a handle that
-  // is null, or
-  // an element of an array the call chooses the elements of that the array
-  // does not hold, each an evaluation error at `at` (LRM 18.5.12); and a value
-  // over the elements of an array whose size is still to be chosen (LRM
-  // 18.5.7.1).
+  // is null, or an element of an array the call chooses the elements of that
+  // the array does not hold, each an evaluation error at `at` (LRM 18.5.12);
+  // and a value over the elements of an array whose size is still to be
+  // chosen (LRM 18.5.7.1).
   [[nodiscard]] auto NoObject(base::SourceLocation at) -> std::int64_t;
   [[nodiscard]] auto NoElement(base::SourceLocation at) -> std::int64_t;
   [[nodiscard]] auto AfterSizes() -> std::int64_t;
@@ -344,13 +349,17 @@ class ConstraintProblem final : public GcObject {
 
   // A primary, answered as which one it is: the `count` bits from bit `first`
   // of the storage `storage` names, lying in the variable `declared` names;
-  // the size of the array `array` names; every part of the variable `declared`
-  // names; or no part. Naming a part chooses nothing of it: what the call
-  // chooses is what the variables' declarations and the constraints say.
+  // the size of the array `array` names, or each element it holds; every part
+  // of the variable `declared` names; or no part. Naming a part chooses
+  // nothing of it: what the call chooses is what the variables' declarations
+  // and the constraints say.
   [[nodiscard]] auto PrimaryBits(
       std::int64_t first, std::int64_t count, const ErasedReference& declared,
       const ErasedReference& storage) -> std::int64_t;
   [[nodiscard]] auto PrimarySize(
+      const ErasedReference& declared, const ErasedReference& array)
+      -> std::int64_t;
+  [[nodiscard]] auto PrimaryElements(
       const ErasedReference& declared, const ErasedReference& array)
       -> std::int64_t;
   [[nodiscard]] auto PrimaryEveryPart(const ErasedReference& declared)
@@ -583,6 +592,15 @@ class ConstraintProblem final : public GcObject {
   // significant first.
   [[nodiscard]] auto InputsOf(const ConstraintPrimary& primary) const
       -> std::vector<std::uint32_t>;
+  // Whether two primaries share a part: bits of one storage that meet, the
+  // size of one array or the elements it holds, an element one names and the
+  // other holds, or anything of a declared variable every part of which one
+  // of them stands for. No part is shared with anything.
+  [[nodiscard]] auto Overlaps(
+      const ConstraintPrimary& a, const ConstraintPrimary& b) const -> bool;
+  // Whether the storage `storage` is an element the array `array` holds.
+  [[nodiscard]] auto HoldsElement(const void* array, const void* storage) const
+      -> bool;
   [[nodiscard]] auto SameWidth(std::int64_t a, std::int64_t b) const
       -> const CircuitBits&;
 

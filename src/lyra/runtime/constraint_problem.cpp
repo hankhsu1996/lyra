@@ -199,6 +199,9 @@ auto DeclaredOf(const ConstraintPrimary& primary)
           [](const SizeOfArray& s) -> std::optional<const void*> {
             return s.declared;
           },
+          [](const ElementsOfArray& s) -> std::optional<const void*> {
+            return s.declared;
+          },
           [](const EveryPartOfVariable& s) -> std::optional<const void*> {
             return s.declared;
           },
@@ -211,10 +214,10 @@ auto DeclaredOf(const ConstraintPrimary& primary)
       primary);
 }
 
-// Whether two primaries share a part: bits of one storage that meet, the size
-// of one array, or anything of a declared variable every part of which one of
-// them stands for. No part is shared with anything.
-auto Overlaps(const ConstraintPrimary& a, const ConstraintPrimary& b) -> bool {
+}  // namespace
+
+auto ConstraintProblem::Overlaps(
+    const ConstraintPrimary& a, const ConstraintPrimary& b) const -> bool {
   const std::optional<const void*> declared = DeclaredOf(a);
   if (!declared.has_value() || declared != DeclaredOf(b)) {
     return false;
@@ -230,6 +233,9 @@ auto Overlaps(const ConstraintPrimary& a, const ConstraintPrimary& b) -> bool {
                              y.bits.lsb < x.bits.lsb + x.bits.width;
                     },
                     [](const SizeOfArray&) { return false; },
+                    [&](const ElementsOfArray& y) {
+                      return HoldsElement(y.array, x.storage);
+                    },
                     [](const EveryPartOfVariable&) { return true; },
                     [](const PartPlacedByCall&) { return true; },
                     [](const NoPart&) { return false; }},
@@ -240,6 +246,22 @@ auto Overlaps(const ConstraintPrimary& a, const ConstraintPrimary& b) -> bool {
                 Overloaded{
                     [](const BitsOfStorage&) { return false; },
                     [&](const SizeOfArray& y) { return x.array == y.array; },
+                    [](const ElementsOfArray&) { return false; },
+                    [](const EveryPartOfVariable&) { return true; },
+                    [](const PartPlacedByCall&) { return true; },
+                    [](const NoPart&) { return false; }},
+                b);
+          },
+          [&](const ElementsOfArray& x) {
+            return std::visit(
+                Overloaded{
+                    [&](const BitsOfStorage& y) {
+                      return HoldsElement(x.array, y.storage);
+                    },
+                    [](const SizeOfArray&) { return false; },
+                    [&](const ElementsOfArray& y) {
+                      return x.array == y.array;
+                    },
                     [](const EveryPartOfVariable&) { return true; },
                     [](const PartPlacedByCall&) { return true; },
                     [](const NoPart&) { return false; }},
@@ -251,7 +273,14 @@ auto Overlaps(const ConstraintPrimary& a, const ConstraintPrimary& b) -> bool {
       a);
 }
 
-}  // namespace
+auto ConstraintProblem::HoldsElement(
+    const void* array, const void* storage) const -> bool {
+  const auto it = array_at_.find(array);
+  return it != array_at_.end() &&
+         std::ranges::any_of(arrays_[it->second].elements, [&](std::size_t v) {
+           return variables_[v].lent.storage == storage;
+         });
+}
 
 const abi::ObjectDefinition ConstraintProblem::kDefinition =
     LibraryObjectDefinition<ConstraintProblem>();
@@ -1207,6 +1236,14 @@ auto ConstraintProblem::PrimarySize(
   return static_cast<std::int64_t>(primaries_.size() - 1);
 }
 
+auto ConstraintProblem::PrimaryElements(
+    const ErasedReference& declared, const ErasedReference& array)
+    -> std::int64_t {
+  primaries_.emplace_back(
+      ElementsOfArray{.declared = declared.storage, .array = array.storage});
+  return static_cast<std::int64_t>(primaries_.size() - 1);
+}
+
 auto ConstraintProblem::PrimaryEveryPart(const ErasedReference& declared)
     -> std::int64_t {
   primaries_.emplace_back(EveryPartOfVariable{.declared = declared.storage});
@@ -1262,6 +1299,7 @@ auto ConstraintProblem::Unplaced(
       Overloaded{
           [](const BitsOfStorage&) { return false; },
           [](const SizeOfArray&) { return false; },
+          [](const ElementsOfArray&) { return false; },
           [](const EveryPartOfVariable&) { return false; },
           [](const PartPlacedByCall&) { return true; },
           [](const NoPart&) { return false; }},
@@ -1308,6 +1346,20 @@ auto ConstraintProblem::InputsOf(const ConstraintPrimary& primary) const
               return {};
             }
             return variables_[*arrays_[it->second].size].inputs;
+          },
+          [&](const ElementsOfArray& s) -> std::vector<std::uint32_t> {
+            const auto it = array_at_.find(s.array);
+            if (it == array_at_.end()) {
+              return {};
+            }
+            std::vector<std::uint32_t> inputs;
+            for (const std::size_t v : arrays_[it->second].elements) {
+              if (variables_[v].random) {
+                std::ranges::copy(
+                    variables_[v].inputs, std::back_inserter(inputs));
+              }
+            }
+            return inputs;
           },
           [](const EveryPartOfVariable&) -> std::vector<std::uint32_t> {
             throw InternalError(

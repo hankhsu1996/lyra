@@ -380,12 +380,15 @@ a queue, an unpacked structure and a class handle are none of these, while the g
 admits an element, so `mid_delay[0], mid_delay[1]` names what the text means. Forbidden. The front
 end Lyra pins refuses it beside its rules that the variable be `rand` and not `randc`.
 
-It is not run as an extension. A tool that takes it has one obvious answer for a fixed array, every
-element in turn, but an allowed text says the same, so the author is told of that; a structure or a
-handle has no allowed text near enough to lend it an order. `-Wno-error=solve-before-type` and
-`--compat all` make a warning, and a tolerant reading lends the item nothing to order, so Lyra then
-refuses it where it reads the constraint. Name the elements, or the size of a dynamic array or
-queue.
+It is not run as an extension, except for a whole dynamic array or queue of integral or real values
+(see _A whole dynamic array or queue named by `solve ... before`_ below). A tool that takes it has
+one obvious answer for a fixed array or a structure, every element or member in turn, but an allowed
+text says the same, so the author is told of that. A handle names an object rather than a value, and
+an array of arrays, structures or handles would name elements an ordering may not, so neither has an
+allowed text near enough to lend it an order. An associative array named this way has not been shown
+in common use. `-Wno-error=solve-before-type` and `--compat all` make a warning, and a tolerant
+reading lends such an item nothing to order, so Lyra then refuses it where it reads the constraint.
+Name the elements or the members.
 
 #### A `ref` argument named in a `join_any` or `join_none` branch
 
@@ -606,6 +609,37 @@ holds a query function such as `$bits` used as a constant to the same rule, whic
 `--allow-hierarchical-const` relaxes.
 
 `--allow-virtual-iface-hier-refs` asks for it, and so does `--compat all`.
+
+#### A whole dynamic array or queue named by `solve ... before`
+
+```systemverilog
+class Transfer;
+  rand bit [1:0] access_type;
+  rand bit [7:0] data[];
+  constraint c_size { data.size() inside {[1:16]}; }
+  constraint c_order { solve access_type before data; }
+endclass
+```
+
+18.5.9 allows an ordering to name integral or real variables and an array's size, as _A whole array,
+or another value that is not a number_ above says, so an unpacked array named whole is forbidden.
+
+All three conditions hold. The front end relaxes the refusal under `--compat all`, and tvip-axi, an
+open AXI verification IP, orders a transfer's kind before its data this way eleven times. No allowed
+text says the same. An ordering is a constraint block item and never stands inside `foreach`, so no
+allowed text names each element of an array whose length the call chooses, and `data.size()` names
+the size alone.
+
+The meaning Lyra gives it is that of the nearest allowed text,
+`solve access_type before data.size(), data[0], ..., data[n-1]`, where n is the size the call
+chooses. The size and each element the array then holds are ordered as 18.5.9 orders the variables
+it names, so the ordering means exactly what naming the size and every element would. The extension
+covers a dynamic array or a queue whose elements are integral or real, however the name reaches it,
+and one reached at a position the call chooses fails the call, as for any variable an ordering
+names. An array whose elements are arrays, structures or handles stays refused, since the nearest
+text would name what an ordering may not.
+
+`-Wno-error=solve-before-type` asks for it, and so does `--compat all`.
 
 ### Forbidden, accepted by the front end
 

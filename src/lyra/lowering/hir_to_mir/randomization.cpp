@@ -281,6 +281,23 @@ auto MayHoldChosenValue(const ConstraintWriter& w, hir::TypeId type) -> bool {
          held.Is<hir::RealTimeType>() || PartsMayBeRandom(w, type);
 }
 
+// Whether the HIR type `type` is a dynamic array or a queue whose elements are
+// integral or real values, each a variable an ordering may name (LRM 18.5.9).
+auto IsDynamicArrayOrQueueOfNumbers(const ConstraintWriter& w, hir::TypeId type)
+    -> bool {
+  const hir::Type& held = w.Lowerer().Owner().Hir().types.Get(type);
+  const auto number = [&](hir::TypeId element) {
+    return MayHoldChosenValue(w, element) && !PartsMayBeRandom(w, element);
+  };
+  if (const auto* array = held.As<hir::DynamicArrayType>()) {
+    return number(array->element_type);
+  }
+  if (const auto* queue = held.As<hir::QueueType>()) {
+    return number(queue->element_type);
+  }
+  return false;
+}
+
 // Whether the expression names storage a variable of the problem is: a name,
 // a property, or an element or member of a variable whose parts are its own.
 // Bits of an integral value are not; they are that value's. An expression the
@@ -2326,12 +2343,14 @@ auto SelectedPerElement(const ConstraintWriter& w, hir::ExprId id)
 // soft constraint's own text (LRM 18.5.9, 18.5.13.2), each held in a local:
 // the size of an array, which an ordering may name as a variable (LRM 18.5.9);
 // the bits of integral storage of its own the name reaches, within the
-// variable the source declares; and otherwise every part of each declared
-// variable it reaches -- a whole array, each member of a structure -- or of
-// the one it lies in. Where a position a select reaches bits or an array by is
-// one a variable of the problem decides, the problem is told of it, since the
-// part is settled only once the call's answer is; a value that is not integral
-// is never chosen (LRM 18.4). A name reached through a handle that is null
+// variable the source declares; for a whole dynamic array or queue of integral
+// or real values, its size and each element it holds, however many the call
+// makes it hold; and otherwise every part of each declared variable it
+// reaches -- a whole array, each member of a structure -- or of the one it
+// lies in. Where a position a select reaches bits or an array by is one a
+// variable of the problem decides, the problem is told of it, since the part
+// is settled only once the call's answer is; a value that is not integral is
+// never chosen (LRM 18.4). A name reached through a handle that is null
 // names no part, and where a position it is reached at cannot be evaluated,
 // `cannot` is handed the error (LRM 18.5.12).
 auto PrimariesOf(
@@ -2440,6 +2459,15 @@ auto PrimariesReached(
   const auto lent = [](const AccessPath& storage) {
     return LendableSteps(storage) == storage.descent.size();
   };
+  // The part `part` of the array `array` names, placed by the positions the
+  // name `reached` is reached at.
+  const auto array_part = [&](const StorageNamed& array, hir::ExprId reached,
+                              BuiltinFn part) {
+    return placed_by(
+        add(part,
+            {bind(DeclaredVariableOf(array.settled)), bind(array.settled)}),
+        reached);
+  };
   if (const std::optional<hir::ExprId> array = SizedArray(w, id)) {
     auto named = NameStorage(w, *array);
     if (!named) return std::unexpected(std::move(named.error()));
@@ -2447,13 +2475,18 @@ auto PrimariesReached(
       every_part(named->settled);
       return {};
     }
-    return placed_by(
-        add(BuiltinFn::kConstraintPrimarySize,
-            {bind(DeclaredVariableOf(named->settled)), bind(named->settled)}),
-        *array);
+    return array_part(*named, *array, BuiltinFn::kConstraintPrimarySize);
   }
   auto named = NameStorage(w, id);
   if (!named) return std::unexpected(std::move(named.error()));
+  if (lent(named->storage) &&
+      IsDynamicArrayOrQueueOfNumbers(w, HirExpr(w, id).type)) {
+    if (auto size = array_part(*named, id, BuiltinFn::kConstraintPrimarySize);
+        !size) {
+      return size;
+    }
+    return array_part(*named, id, BuiltinFn::kConstraintPrimaryElements);
+  }
   if (!IsIntegral(w, id)) {
     for (const AccessPath& at :
          VariablesNamed(w, named->settled, HirExpr(w, id).type)) {
@@ -3887,20 +3920,23 @@ auto LowerConstraintInto(
             return {};
           },
           // LRM 18.5.13.2: a whole array or structure names every part of
-          // it. An element that is itself an array or a structure lies at
-          // positions no primary keeps apart from the rest of its array. A
-          // disable under a condition drops only where the condition holds. A
-          // part reached through a null handle names nothing, and one whose
-          // position cannot be evaluated fails the call there (LRM 8.4,
-          // 18.5.12).
+          // it. An element that is a dynamic array or queue of integral or
+          // real values is its size and the elements it holds; any other that
+          // is not integral lies at positions no primary keeps apart from the
+          // rest of its array. A disable under a condition drops only where
+          // the condition holds. A part reached through a null handle names
+          // nothing, and one whose position cannot be evaluated fails the
+          // call there (LRM 8.4, 18.5.12).
           [&](const hir::DisableSoftConstraint& c) -> diag::Result<void> {
             if (!IsIntegral(w, c.target) &&
+                !IsDynamicArrayOrQueueOfNumbers(w, HirExpr(w, c.target).type) &&
                 !SelectPositions(w, c.target).empty()) {
               return diag::Fail(
                   HirExpr(w, c.target).span,
                   diag::DiagCode::kUnsupportedExpressionForm,
-                  "'disable soft' naming an element that is an array or a "
-                  "structure is not yet supported");
+                  "'disable soft' naming an element that is neither integral "
+                  "nor a dynamic array or queue of integral or real values is "
+                  "not yet supported");
             }
             std::vector<mir::LocalId> targets;
             if (auto r = PrimariesOf(w, c.target, targets, Failing(guard));
