@@ -7,7 +7,7 @@
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
 // @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked
 // @each-adds: bytes, mir.callables 6, mir.constants 6, mir.coroutines 1,
-// @each-adds: mir.fields 5, mir.statements 50, lir.functions 5,
+// @each-adds: mir.fields 5, mir.statements 48, lir.functions 5,
 // @each-adds: lir.constants 6, lir.coroutines 1, lir.members 5
 module Child #(parameter int N = 4);
 [[  int v{i};

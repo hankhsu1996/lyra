@@ -7,7 +7,7 @@
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
 // @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked
 // @each-adds: bytes, mir.callables 5, mir.constants 3, mir.fields 5,
-// @each-adds: mir.statements 42, lir.functions 4, lir.constants 3,
+// @each-adds: mir.statements 40, lir.functions 4, lir.constants 3,
 // @each-adds: lir.members 5
 interface bus(input logic clk);
   logic [7:0] [[d{i}|, ]];

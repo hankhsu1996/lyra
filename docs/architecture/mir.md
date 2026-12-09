@@ -1322,21 +1322,25 @@ A write yields nothing, as an assignment does in Rust's MIR: what an assignment 
 source reads it (LRM 11.3.6) is what it stored, which the lowering holds in a local and reads, so no
 backend's own rule for the value of an assignment -- C++'s is the target itself -- decides it. An
 assignment operator and an increment (LRM 11.4.1, 11.4.2) are no write of their own: each is the
-operator applied to what the target held and then that write, so a write names no operator. The two
-are one access to the target, reached only after the operand has run, as rustc forms a built-in
-assign-op's place after evaluating its operand: the target's indices run first, as written, by
-Lyra's own operand order, then what the operator applies, and only then is the target reached, as a
-write reaches it, so an associative entry it names is made before it is read (LRM 7.8.7). A write
-that reaching it opens, and the place designated within that write, are held by locals of the
-evaluation, whose end ends the access and is where the write reports; nothing of the design runs
-inside it, so nothing can end what it reached. The read is of what the target holds where it lies,
-and the write lands through what is held. An `inout` argument is not this: it is a read at the call
-and an assignment at the return (LRM 13.5), two accesses with the subroutine's own work between
-them. A value-build primitive spells a value rather than operating on values that already exist -- a
-structured literal is one, and so is every peer language's array or aggregate literal. Select
-expressions are access primitives. Each of these stays in MIR for the same reason: removing it would
-require expanding into a statement-form rewrite that does not fit the expression context. Composing
-values that already exist is not this, and no peer spells a concatenation as a node.
+operator applied to what the target held and then the write an assignment of that target makes, so a
+write names no operator. The two are one access to the target, reached only after the operand has
+run, as rustc forms a built-in assign-op's place after evaluating its operand: the target's indices
+run first, as written, by Lyra's own operand order, then what the operator applies, and only then is
+the target reached, as a write reaches it, so an associative entry it names is made before it is
+read (LRM 7.8.7). What reaching it computed -- a write it opened, and the place designated within
+that write -- is held by locals of the evaluation, whose end ends the access and is where the write
+reports; nothing of the design runs inside it, so nothing can end what it reached. A place named
+outright, with no step to storage, computes nothing in being reached, so nothing is held and the
+write is made as an assignment of the target makes it, as clang's compound assignment stores through
+the lvalue a plain assignment stores through; a property is reached through a write opened on its
+object, which is held as any other. The read is of what the target holds where it lies, and the
+write lands through what is held, where anything is. An `inout` argument is not this: it is a read
+at the call and an assignment at the return (LRM 13.5), two accesses with the subroutine's own work
+between them. A value-build primitive spells a value rather than operating on values that already
+exist -- a structured literal is one, and so is every peer language's array or aggregate literal.
+Select expressions are access primitives. Each of these stays in MIR for the same reason: removing
+it would require expanding into a statement-form rewrite that does not fit the expression context.
+Composing values that already exist is not this, and no peer spells a concatenation as a node.
 
 ### Capability wrappers
 
