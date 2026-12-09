@@ -1950,6 +1950,16 @@ class UnitLowerer {
       const WalkFrame& frame)
       -> diag::Result<std::vector<hir::SensitivityEntry>>;
 
+  // The same for the reads of `operand`, the expression a wait is on, which
+  // lowering already added as `signal`: a part whose select is `operand`
+  // itself is named by `signal` rather than by a second lowering, so a reader
+  // can tell the part is the operand.
+  template <typename Lowerer>
+  [[nodiscard]] auto SensitivityEntriesOf(
+      Lowerer& lowerer, const std::vector<AccessedPart>& reads,
+      const WalkFrame& frame, const slang::ast::Expression& operand,
+      hir::ExprId signal) -> diag::Result<std::vector<hir::SensitivityEntry>>;
+
   // The cells a set of reads names, whatever part of each it reads: what a
   // sampled value arms is the whole cell (LRM 16.5.1). A read naming no cell
   // this scope can reach contributes none, which the caller counts.

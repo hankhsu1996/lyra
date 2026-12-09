@@ -9,6 +9,7 @@
 #include "lyra/base/fixed_array.hpp"
 #include "lyra/runtime/observation.hpp"
 #include "lyra/runtime/part_path.hpp"
+#include "lyra/support/event_edge.hpp"
 #include "lyra/value/integral_words.hpp"
 #include "lyra/value/value_type.hpp"
 
@@ -70,7 +71,11 @@ class WatchedPlace {
 // -- and what decides whether what happens there is an event. A part with no
 // run reads the whole of its storage, which is what a part with no bits to
 // address has -- a named event among them, since the event itself carries no
-// bits.
+// bits. A leaf for an edge of one stored bit (LRM 9.4.2) reads that bit and
+// says which edge, so a write that holds what the bit held before and after
+// passes it by unless the bit made that edge, and of an edge it is told only
+// its observation's qualifier is read (LRM 9.4.2.3); where the path cannot
+// name the bit, the observation is the whole decision.
 //
 // Several leaves in one wait are an event list `@(a or posedge b[3])` or one
 // expression over several variables `@({clk_a, clk_b})`; the wait resumes when
@@ -89,6 +94,9 @@ struct Trigger {
   // empty and there is no run.
   VariablePart part;
   Observation observation;
+  // The edge of the bit the run names that the leaf waits for, or any change
+  // of what the run names.
+  support::EventEdge edge = support::EventEdge::kAnyChange;
 
   Trigger();
   Trigger(const Trigger&);
@@ -103,19 +111,28 @@ struct Trigger {
       WatchedPlace place, Observation observation,
       std::span<const std::int64_t> steps, std::int64_t first,
       std::int64_t count);
+  // The same for `edge` of the bit the run names, as the compiler names the
+  // edge; where the path cannot name the bit, for any change of what it
+  // reaches.
+  Trigger(
+      WatchedPlace place, Observation observation,
+      std::span<const std::int64_t> steps, std::int64_t first,
+      std::int64_t count, std::int64_t edge);
 };
 
 // What a write that changed a part of an observable did to that part, as far
 // as a wait on the part, or on a part inside it, can be told (LRM 4.3). The
 // write is what holds the value it replaced and the value it left, so it
 // answers for every wait at once. Where the part is a packed value, the change
-// is which bits the write reached and the
-// words they lie in before and after it: a leaf reading none of those bits is
-// passed over without a comparison, and a leaf reading some compares only the
-// bits it shares with the write. Where the part is any other value whose type
-// names its parts, the change is the value before and after the write, read
-// where each lies while the waits are told, so a wait on a part inside it is
-// told whether that part changed. Where neither is known, every wait on it is
+// is which bits the write reached and, for the words they lie in, which of
+// them moved and which of those rose or fell, worked out once as the write
+// lands: a leaf reading none of those bits is passed over without a
+// comparison, a leaf reading some asks only of the bits it shares with the
+// write, and a leaf for an edge of one bit asks whether that bit made the
+// edge. Where the part is any other value whose type names its parts, the
+// change is the value before and after the write, read where each lies while
+// the waits are told, so a wait on a part inside it is told whether that part
+// changed. Where neither is known, every wait on it is
 // asked. Which part it was is told beside the change, by the part's path.
 //
 // It is only ever told where what it reached moved -- by a write, or by an
@@ -168,7 +185,8 @@ class Change {
       const value::ConstIntegralView& storage, value::BitPositions reached)
       -> Change;
 
-  // The same words of the storage once the write has landed.
+  // The same words of the storage once the write has landed, from which what
+  // became of each bit is worked out.
   void SetAfter(const value::ConstIntegralView& storage);
 
   // The same two for storage that is one word in each plane, which is handed
@@ -189,11 +207,22 @@ class Change {
   // many waits read the whole.
   [[nodiscard]] auto ReachesNothing() const -> bool;
 
-  // Whether the bits, or the elements, at `reads` are known to be as they
-  // were. `true` means a wait reading only those need not be asked; `false`
-  // only that it may have been affected, which is all a change known only to
-  // have happened can say.
-  [[nodiscard]] auto KnownUnchanged(PositionRun reads) const -> bool;
+  // Whether a wait reading the bits, or the elements, at `reads` for `edge` of
+  // them is known not to be reached by an event: what it reads is as it was,
+  // or for an edge, the bit it reads made no such edge (LRM 9.4.2). For any
+  // change, `true` means the wait need not be asked and `false` only that it
+  // may have been affected, so the wait's own observation decides. For an
+  // edge the answer is the decision, which only a change saying what the bit
+  // held before and after can give, and every write reaching such a bit is
+  // one.
+  [[nodiscard]] auto PassesOver(
+      PositionRun reads, support::EventEdge edge) const -> bool;
+
+  // Whether this change may be an event for some wait for `edge` of a bit it
+  // reached: some bit moved so, where the change says what each held before
+  // and after, and otherwise any. A part's waits for an edge no bit made are
+  // not visited at all.
+  [[nodiscard]] auto MayBeAnEventFor(support::EventEdge edge) const -> bool;
 
   // What became of the part `step` names inside the part this change is of
   // (LRM 7.2, 7.4): nothing where it is known to be as it was, and otherwise
@@ -207,22 +236,32 @@ class Change {
   struct ElementRun {
     PositionRun reached;
   };
-  // The storage's words the bits reached lie in, `count` of each plane from
-  // `first_word` on, as four runs one after another: the value plane and the
-  // unknown plane as they stood before the write, then both as they stand
-  // after it. A word a plane does not reach is clear. Bits lying in one word
-  // need no buffer.
+  // The storage's words the bits reached lie in, `count` from `first_word` on,
+  // as three runs one after another. Until the write lands the first two are
+  // the value plane and the unknown plane as they stood before it; once it
+  // has, the three are the transitions of those words, the bits that moved,
+  // rose and fell. A word a plane does not reach is clear. Bits lying in one
+  // word need no buffer.
   struct BitWords {
     static constexpr std::size_t kBeforeValue = 0;
     static constexpr std::size_t kBeforeUnknown = 1;
-    static constexpr std::size_t kAfterValue = 2;
-    static constexpr std::size_t kAfterUnknown = 3;
+    static constexpr std::size_t kMoved = 0;
+    static constexpr std::size_t kRose = 1;
+    static constexpr std::size_t kFell = 2;
+    static constexpr std::size_t kRuns = 3;
 
     [[nodiscard]] auto WordsOf(std::size_t run) -> std::span<std::uint64_t>;
     [[nodiscard]] auto WordsOf(std::size_t run) const
         -> std::span<const std::uint64_t>;
-    // Whether the bits at `at` read the same before and after.
-    [[nodiscard]] auto Unmoved(PositionRun at) const -> bool;
+    // Works out the transitions of the word `word` of the run, from what it
+    // held before and the planes `value_after` and `unknown_after` it holds
+    // now.
+    void Classify(
+        std::size_t word, std::uint64_t value_after,
+        std::uint64_t unknown_after);
+    // Whether a bit at `at` moved as an event for a wait on `edge` of it.
+    [[nodiscard]] auto MadeAnEvent(
+        PositionRun at, support::EventEdge edge) const -> bool;
 
     PositionRun reached;
     std::size_t first_word = 0;

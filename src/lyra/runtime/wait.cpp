@@ -33,6 +33,7 @@ void EnrolOnPlace(
   membership.told = told;
   membership.through = watched.through;
   membership.reads = watched.part.run;
+  membership.edge = watched.edge;
   membership.observation = watched.observation;
   Reaction* const* const reaction = std::get_if<Reaction*>(&observer);
   membership.woken_by_reaching =
@@ -60,10 +61,7 @@ void WatchingAwaiter::EnrolOnLeafAs(
 
 void WatchingAwaiter::ArmObservations() {
   for (std::size_t i = 0; i < enrolled_; ++i) {
-    const Observation& observation = memberships_[i].observation;
-    if (!observation.DecidesNothing()) {
-      observation.Arm();
-    }
+    ArmItsObservation(memberships_[i]);
   }
 }
 

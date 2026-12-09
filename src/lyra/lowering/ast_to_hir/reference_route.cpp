@@ -2134,6 +2134,50 @@ auto UnitLowerer::WatchedEntriesOf(
   return out;
 }
 
+namespace {
+
+// The parts of a bit vector `read` watches: the whole of it, or the part each
+// select names, the select's prefix named by `name_prefix`.
+template <typename NamePrefix>
+auto WatchedPartsOf(const AccessedPart& read, NamePrefix name_prefix)
+    -> diag::Result<std::vector<hir::WatchedPart>> {
+  return std::visit(
+      Overloaded{
+          [](const WholePart&) -> diag::Result<std::vector<hir::WatchedPart>> {
+            return std::vector<hir::WatchedPart>{hir::WatchedWhole{}};
+          },
+          [&](const SelectedParts& named)
+              -> diag::Result<std::vector<hir::WatchedPart>> {
+            std::vector<hir::WatchedPart> parts;
+            parts.reserve(named.prefixes.size());
+            for (const slang::ast::Expression* prefix : named.prefixes) {
+              diag::Result<hir::ExprId> named_by = name_prefix(*prefix);
+              if (!named_by) {
+                return std::unexpected(std::move(named_by.error()));
+              }
+              parts.emplace_back(
+                  hir::WatchedSelect{
+                      .prefix = *named_by, .place = base::ComponentIndex{0}});
+            }
+            return parts;
+          }},
+      read.part);
+}
+
+// The variable of the procedure `lowerer` lowers that `symbol` names; none
+// where `lowerer` lowers no procedure.
+template <typename Lowerer>
+auto ProceduralVarNamed(Lowerer& lowerer, const slang::ast::ValueSymbol& symbol)
+    -> std::optional<hir::ProceduralVarId> {
+  if constexpr (std::same_as<Lowerer, ProcessLowerer>) {
+    return lowerer.LookupProceduralVar(symbol);
+  } else {
+    return std::nullopt;
+  }
+}
+
+}  // namespace
+
 template <typename Lowerer>
 auto UnitLowerer::SensitivityEntriesOf(
     Lowerer& lowerer, const std::vector<AccessedPart>& reads,
@@ -2141,39 +2185,41 @@ auto UnitLowerer::SensitivityEntriesOf(
     -> diag::Result<std::vector<hir::SensitivityEntry>> {
   return WatchedEntriesOf(
       reads, frame,
-      [&](const AccessedPart& read)
-          -> diag::Result<std::vector<hir::WatchedPart>> {
-        return std::visit(
-            Overloaded{
-                [](const WholePart&)
-                    -> diag::Result<std::vector<hir::WatchedPart>> {
-                  return std::vector<hir::WatchedPart>{hir::WatchedWhole{}};
-                },
-                [&](const SelectedParts& named)
-                    -> diag::Result<std::vector<hir::WatchedPart>> {
-                  std::vector<hir::WatchedPart> parts;
-                  parts.reserve(named.prefixes.size());
-                  for (const slang::ast::Expression* prefix : named.prefixes) {
-                    auto lowered = lowerer.LowerExpr(*prefix, frame);
-                    if (!lowered) {
-                      return std::unexpected(std::move(lowered.error()));
-                    }
-                    parts.emplace_back(
-                        hir::WatchedSelect{
-                            .prefix = frame.Exprs().Add(*std::move(lowered)),
-                            .place = base::ComponentIndex{0}});
-                  }
-                  return parts;
-                }},
-            read.part);
+      [&](const AccessedPart& read) {
+        return WatchedPartsOf(
+            read,
+            [&](const slang::ast::Expression& prefix)
+                -> diag::Result<hir::ExprId> {
+              auto lowered = lowerer.LowerExpr(prefix, frame);
+              if (!lowered) return std::unexpected(std::move(lowered.error()));
+              return frame.Exprs().Add(*std::move(lowered));
+            });
       },
-      [&](const slang::ast::ValueSymbol& symbol)
-          -> std::optional<hir::ProceduralVarId> {
-        if constexpr (std::same_as<Lowerer, ProcessLowerer>) {
-          return lowerer.LookupProceduralVar(symbol);
-        } else {
-          return std::nullopt;
-        }
+      [&](const slang::ast::ValueSymbol& symbol) {
+        return ProceduralVarNamed(lowerer, symbol);
+      });
+}
+
+template <typename Lowerer>
+auto UnitLowerer::SensitivityEntriesOf(
+    Lowerer& lowerer, const std::vector<AccessedPart>& reads,
+    const WalkFrame& frame, const slang::ast::Expression& operand,
+    hir::ExprId signal) -> diag::Result<std::vector<hir::SensitivityEntry>> {
+  return WatchedEntriesOf(
+      reads, frame,
+      [&](const AccessedPart& read) {
+        return WatchedPartsOf(
+            read,
+            [&](const slang::ast::Expression& prefix)
+                -> diag::Result<hir::ExprId> {
+              if (&prefix == &operand) return signal;
+              auto lowered = lowerer.LowerExpr(prefix, frame);
+              if (!lowered) return std::unexpected(std::move(lowered.error()));
+              return frame.Exprs().Add(*std::move(lowered));
+            });
+      },
+      [&](const slang::ast::ValueSymbol& symbol) {
+        return ProceduralVarNamed(lowerer, symbol);
       });
 }
 
@@ -2182,6 +2228,14 @@ template auto UnitLowerer::SensitivityEntriesOf(
     -> diag::Result<std::vector<hir::SensitivityEntry>>;
 template auto UnitLowerer::SensitivityEntriesOf(
     StructuralScopeLowerer&, const std::vector<AccessedPart>&, const WalkFrame&)
+    -> diag::Result<std::vector<hir::SensitivityEntry>>;
+template auto UnitLowerer::SensitivityEntriesOf(
+    ProcessLowerer&, const std::vector<AccessedPart>&, const WalkFrame&,
+    const slang::ast::Expression&, hir::ExprId)
+    -> diag::Result<std::vector<hir::SensitivityEntry>>;
+template auto UnitLowerer::SensitivityEntriesOf(
+    StructuralScopeLowerer&, const std::vector<AccessedPart>&, const WalkFrame&,
+    const slang::ast::Expression&, hir::ExprId)
     -> diag::Result<std::vector<hir::SensitivityEntry>>;
 
 auto UnitLowerer::CellsReachedBy(

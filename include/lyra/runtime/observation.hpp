@@ -88,7 +88,13 @@ class ArmedObservation {
       Arm();
       return false;
     }
-    return Watch(false) && (!condition_.has_value() || (*condition_)());
+    return Watch(false) && QualifierHolds();
+  }
+
+  // Whether the qualifier holds, read once what is watched has made the
+  // event (LRM 9.4.2.3); with none, it always does.
+  [[nodiscard]] auto QualifierHolds() -> bool {
+    return !condition_.has_value() || (*condition_)();
   }
 
  private:
@@ -160,6 +166,11 @@ class Observation {
   // where the evaluation is its own (LRM 4.5). Being reached is the whole
   // condition where nothing is held.
   [[nodiscard]] auto Fires() const -> bool;
+
+  // Whether the qualifier lets through a candidacy the change has already found
+  // to be the event. The watch is not asked, since the change compared what it
+  // would have; only the qualifier is read (LRM 9.4.2.3).
+  [[nodiscard]] auto QualifierHolds() const -> bool;
 
   // Whether being reached is the whole condition, so a candidacy is an event
   // with nothing asked.

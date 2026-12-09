@@ -5,6 +5,7 @@
 
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/structural_scope.hpp"
+#include "lyra/hir/timing.hpp"
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -46,13 +47,11 @@ using MemberPlace = std::variant<MemberAtHops, MemberThroughSlot>;
     const UnitLowerer& owner, const hir::StructuralScope& scope,
     const hir::Expr& expr) -> std::optional<hir::RoutedValueRef>;
 
-// The variable `expr` names whole, wherever its cell lives: one a route
-// reaches, a modport's name standing for one whole variable among them (LRM
-// 25.5.4), one a namespace keeps, or a static property. None for a part of
-// one, and for anything else.
-[[nodiscard]] auto WholeVariableTarget(
-    const UnitLowerer& owner, const hir::StructuralScope& scope,
-    const hir::Expr& expr) -> std::optional<hir::ValueTarget>;
+// The storage `expr` is the name of, whole: a declaration a route reaches, one
+// a namespace keeps, a static property, or a variable of the body it is in.
+// None for a part of one, a name a view defines, and anything else.
+[[nodiscard]] auto WholeWatchedStorage(const hir::Expr& expr)
+    -> std::optional<hir::WatchedStorage>;
 
 // Resolves a value reference to the member it ends at. Pure: it reads
 // identities and types and mutates no block.

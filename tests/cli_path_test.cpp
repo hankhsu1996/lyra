@@ -3054,6 +3054,26 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
       "    #0;\n"
       "  end\n"
       "endmodule\n");
+  // A change of a clock is an event only for the waits on the edge it is (LRM
+  // 9.4.2), so it reaches those and no other: `a` has waits on both of its
+  // edges, `b` only on its rise.
+  WriteFile(
+      dir / "clocked.sv",
+      "module Test;\n"
+      "  logic a = 0;\n"
+      "  logic b = 0;\n"
+      "  int q [8];\n"
+      "  int r [4];\n"
+      "  int falls = 0;\n"
+      "  for (genvar i = 0; i < 8; i++) begin : on_a\n"
+      "    always @(posedge a) q[i] <= q[i] + i;\n"
+      "  end\n"
+      "  always @(negedge a) falls <= falls + 1;\n"
+      "  for (genvar i = 0; i < 4; i++) begin : on_b\n"
+      "    always @(posedge b) r[i] <= r[i] + i;\n"
+      "  end\n"
+      "  initial repeat (20) #1 {a, b} = ~{a, b};\n"
+      "endmodule\n");
 
   const auto run_on = [&](std::string_view path, std::string_view source,
                           const std::string& stats,
@@ -3112,6 +3132,18 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
       << moved_work.dump(2);
   EXPECT_EQ(moved_work.value("Active executions run again", -1), 1)
       << moved_work.dump(2);
+
+  // Ten rises of each clock and ten falls of `a`.
+  const std::filesystem::path clocked_file = dir / "clocked.json";
+  const auto clocked = run("clocked.sv", clocked_file.string());
+  ASSERT_THAT(clocked, ExitedWithCode(0))
+      << clocked.stdout_text << clocked.stderr_text;
+  const nlohmann::json clocked_stats = ReadJson(clocked_file);
+  const nlohmann::json& clocked_work = clocked_stats["work"];
+  EXPECT_EQ(clocked_work.value("executions woken", -1), 130)
+      << clocked_work.dump(2);
+  EXPECT_EQ(clocked_work.value("memberships reached", -1), 130)
+      << clocked_work.dump(2);
 
   // A file the run cannot write is the tool's failure, and fails the run.
   const auto refused = run("chain.sv", "/dev/full");

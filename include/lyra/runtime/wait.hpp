@@ -12,6 +12,7 @@
 #include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/region.hpp"
 #include "lyra/runtime/trigger.hpp"
+#include "lyra/support/event_edge.hpp"
 #include "lyra/support/region.hpp"
 
 namespace lyra::runtime {
@@ -178,6 +179,17 @@ struct WaitMembership : IntrusiveListNode<WaitMembership> {
   // bounds nothing.
   std::optional<PositionRun> reads;
 
+  // The edge of the bit `reads` names that the wait is for (LRM 9.4.2), or
+  // any change of what it reads. A part keeps its waits apart by it, so a
+  // change visits only those it can be an event for. The write decides an
+  // edge from what the bit held before and after it, so a wait on one is
+  // visited only where the bit made it, and its observation compares nothing.
+  support::EventEdge edge = support::EventEdge::kAnyChange;
+
+  // When it was enrolled, as a count no earlier enrolment in the run reached:
+  // a part's waits, kept apart by edge, are told in this order.
+  std::uint64_t enrolled_as = 0;
+
   // What decides whether reaching this membership is an event for the wait
   // (LRM 9.4.2): reaching it is a candidacy, and this decides. It holds nothing
   // where it decides nothing -- an implicit sensitivity on a part a write tells
@@ -193,6 +205,25 @@ struct WaitMembership : IntrusiveListNode<WaitMembership> {
   // enrolled, so this is answered then, and an occurrence asks it alone.
   Reaction* woken_by_reaching = nullptr;
 };
+
+// Whether the occurrence that reached `membership` is an event for its wait
+// (LRM 9.4.2): of a wait on an edge, the write found the edge already and only
+// the qualifier is still to read (LRM 9.4.2.3); of any other, its observation
+// decides.
+[[nodiscard]] inline auto ReachingIsAnEvent(const WaitMembership& membership)
+    -> bool {
+  return support::IsAnEdge(membership.edge)
+             ? membership.observation.QualifierHolds()
+             : membership.observation.Fires();
+}
+
+// Arms what decides `membership` where the wait begins, where it compares
+// anything: a wait on an edge compares nothing of its own.
+inline void ArmItsObservation(const WaitMembership& membership) {
+  if (!support::IsAnEdge(membership.edge)) {
+    membership.observation.Arm();
+  }
+}
 
 // Whether `membership` is told of a write an interval accumulated only by the
 // net change the interval leaves.
@@ -329,7 +360,7 @@ class WatchingAwaiter : public Awaiter {
       ReachedWhileNotWaiting();
       return nullptr;
     }
-    if (!membership.observation.Fires() || !Holds()) {
+    if (!ReachingIsAnEvent(membership) || !Holds()) {
       return nullptr;
     }
     return parked;

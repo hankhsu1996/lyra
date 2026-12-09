@@ -1305,7 +1305,9 @@ auto StructuralScopeLowerer::PopulateClockingMember(
     }
     auto lowered = LowerExpr(*signal, frame);
     if (!lowered) return std::unexpected(std::move(lowered.error()));
-    auto signal_reads = CellsOfWaitedExpression(*this, frame, *signal);
+    const hir::ExprId signal_expr = frame.Exprs().Add(*std::move(lowered));
+    auto signal_reads =
+        CellsOfWaitedExpression(*this, frame, *signal, signal_expr);
     if (!signal_reads) return std::unexpected(std::move(signal_reads.error()));
     const TypedClockvar typed{.symbol = &clockvar, .type = *type, .at = at};
     std::optional<hir::ClockingInput> input;
@@ -1324,7 +1326,7 @@ auto StructuralScopeLowerer::PopulateClockingMember(
         hir::Clockvar{
             .name = std::string{clockvar.name},
             .span = at,
-            .signal = frame.Exprs().Add(*std::move(lowered)),
+            .signal = signal_expr,
             .signal_reads = *std::move(signal_reads),
             .input = std::move(input),
             .output = std::move(output)});

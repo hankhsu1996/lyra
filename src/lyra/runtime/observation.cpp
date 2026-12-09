@@ -82,6 +82,10 @@ auto Observation::Fires() const -> bool {
   return held_ == nullptr || held_->Fires();
 }
 
+auto Observation::QualifierHolds() const -> bool {
+  return held_ == nullptr || held_->QualifierHolds();
+}
+
 Observation::Observation(std::shared_ptr<ArmedObservation> held)
     : held_(std::move(held)) {
 }

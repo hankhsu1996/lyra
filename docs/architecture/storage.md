@@ -209,20 +209,23 @@ actual; an unpacked array element is both. Every rule below follows from taking 
     the write what forming did -- an associative entry made by being written (LRM 7.8.7), a queue
     element appended one past the end (LRM 7.10.1), an index naming nothing, which makes the write
     one that is ignored (LRM 7.4.5) -- since the part cannot tell an element it was from one the
-    write made. A slice write answers the positions it changed; bits of a packed value are
-    designated within the write, which keeps only the words they lie in; a whole-value store
-    compares the new value with the old before writing and keeps a copy only where a wait watches a
-    part inside it. A write tells each wait on a part inside the part it reached whether that part
-    changed, stepping through the type's own description of its parts; where it kept no value to
-    compare there -- inside a part it replaced, an element made or ended, an element of an array
-    whose size the run sets written through a reference naming no position, a union's member, an
-    associative array's entry -- it says the part may have changed. Every observer the write may
-    have affected is told, since one left untold is never asked. What a write tells is which
-    observers it may affect, never that a value is another, so an observer that answers for a change
-    of value compares what it reads itself: an event control its expression (LRM 9.4.2), a wait on a
-    size or on which object a class variable names what it last read, a foreign value-change
-    callback what it last read (LRM 38.36.1), and an implicit sensitivity the value of a part a
-    write could say only may have changed. How the telling reaches each wait is
+    write made. A slice write answers the positions it changed, except over a fixed-size array a
+    wait watches inside, which it keeps and compares as a whole-value store does, since the
+    positions say nothing of what an element held; bits of a packed value are designated within the
+    write, which keeps only the words they lie in; a whole-value store compares the new value with
+    the old before writing and keeps a copy only where a wait watches a part inside it. A write
+    tells each wait on a part inside the part it reached whether that part changed, stepping through
+    the type's own description of its parts; where it kept no value to compare there -- inside a
+    part it replaced, an element made or ended, an element of an array whose size the run sets
+    written through a reference naming no position, a union's member, an associative array's entry
+    -- it says the part may have changed. Every observer the write may have affected is told, since
+    one left untold is never asked. What a write tells is which observers it may affect, never that
+    a value is another, so an observer that answers for a change of value compares what it reads
+    itself: an event control its expression (LRM 9.4.2), a wait on a size or on which object a class
+    variable names what it last read, a foreign value-change callback what it last read (LRM
+    38.36.1), and an implicit sensitivity the value of a part a write could say only may have
+    changed. An event control on an edge of a bit of storage is the exception and compares nothing,
+    since the write decides the edge from the bit it kept. How the telling reaches each wait is
     [`scheduling.md`](scheduling.md)'s. _Serves LRM 4.3, which an implicit sensitivity depends on
     exactly wherever a write says whether its part changed (LRM 9.2.2.2.1), and the bound that a
     write costs the part it reaches, not the variable._

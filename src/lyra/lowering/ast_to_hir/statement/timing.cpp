@@ -86,11 +86,12 @@ auto LowerValueChange(
 
   // What the expression reads is what makes the wait a candidate; the edge
   // belongs to the expression, whose value decides.
-  auto cells = CellsOfWaitedExpression(lowerer, frame, sig.expr);
+  const hir::ExprId signal = frame.Exprs().Add(*std::move(expr_or));
+  auto cells = CellsOfWaitedExpression(lowerer, frame, sig.expr, signal);
   if (!cells) return std::unexpected(std::move(cells.error()));
 
   return hir::ValueChange{
-      .signal = frame.Exprs().Add(*std::move(expr_or)),
+      .signal = signal,
       .edge = LowerEventEdge(sig.edge),
       .cells = *std::move(cells),
   };
@@ -504,7 +505,7 @@ auto LowerWaitStmt(
   if (!body_or) return std::unexpected(std::move(body_or.error()));
   const hir::StmtId body_id =
       frame.current_procedural_body->stmts.Add(*std::move(body_or));
-  auto cells = CellsOfWaitedExpression(proc, frame, w.cond);
+  auto cells = CellsOfWaitedExpression(proc, frame, w.cond, cond_id);
   if (!cells) return std::unexpected(std::move(cells.error()));
   return hir::Stmt{
       .label = std::nullopt,

@@ -26,11 +26,12 @@ class SubroutineSymbol;
 namespace lyra::lowering::ast_to_hir {
 
 // The storage elaboration sealed that `expr` reads, which a wait on it watches
-// for as long as it lasts.
+// for as long as it lasts. `lowered` is what lowering `expr` added, which
+// names the part `expr` reads where `expr` is that part's select.
 template <typename Lowerer>
 auto CellsOfWaitedExpression(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::Expression& expr)
-    -> diag::Result<std::vector<hir::SensitivityEntry>>;
+    Lowerer& lowerer, WalkFrame frame, const slang::ast::Expression& expr,
+    hir::ExprId lowered) -> diag::Result<std::vector<hir::SensitivityEntry>>;
 
 // The cells a call of `function` reads, what an implicit list excludes of
 // them -- what it writes and every static variable it declares -- and the

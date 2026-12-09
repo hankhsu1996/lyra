@@ -14,6 +14,7 @@
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/part_path.hpp"
+#include "lyra/runtime/part_waits.hpp"
 #include "lyra/runtime/reaction.hpp"
 #include "lyra/runtime/run_work.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
@@ -22,6 +23,7 @@
 #include "lyra/runtime/time_slot.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/wait.hpp"
+#include "lyra/support/event_edge.hpp"
 #include "lyra/value/integral_words.hpp"
 
 namespace lyra::runtime {
@@ -37,6 +39,13 @@ namespace {
 // The one element or member `step` reaches, as a change names positions.
 auto Only(std::uint32_t step) -> PositionRun {
   return {.first = step, .count = 1};
+}
+
+// What the next wait to enrol is enrolled as. A run is the thread running it,
+// and every count this hands out is above every one it handed out before.
+auto NextEnrolment() -> std::uint64_t {
+  thread_local std::uint64_t enrolled = 0;
+  return ++enrolled;
 }
 
 }  // namespace
@@ -77,7 +86,7 @@ void Observable::WakeReachedAlone() {
 }
 
 auto Observable::EnrolledAt(const PartPath& path, bool reads_positions)
-    -> IntrusiveList<WaitMembership>& {
+    -> PartWaits& {
   Node* node = &TheExtension().root;
   for (const std::uint32_t step : path.Steps()) {
     if (node->children == nullptr) {
@@ -158,8 +167,7 @@ auto Observable::WatchedInside(const PartPath& at) const -> bool {
 void Observable::TellChange(
     RuntimeEffects& effects, const PartPath& written, const Change& change,
     bool accumulated) {
-  const auto tell = [&](IntrusiveList<WaitMembership>& enrolled,
-                        const Change& there) {
+  const auto tell = [&](auto& enrolled, const Change& there) {
     effects.TellChange(enrolled, there, accumulated);
   };
   // A path that ends inexactly says only that the write landed somewhere
@@ -179,19 +187,20 @@ auto Observable::WaitsAllReadingTheWhole() noexcept
       extension.accumulator != nullptr) {
     return nullptr;
   }
-  return root.enrolled.Empty() ? &reached_alone_ : &root.enrolled;
+  // A wait for an edge reads a position, so every wait here is for any change.
+  IntrusiveList<WaitMembership>& enrolled = root.enrolled.ForAnyChange();
+  return enrolled.Empty() ? &reached_alone_ : &enrolled;
 }
 
 void Observable::TellIntervalChange(
     RuntimeEffects& effects, const PartPath& at, const Change& change) {
-  TellAround(
-      at, change,
-      [&](IntrusiveList<WaitMembership>& enrolled, const Change& there) {
-        effects.TellIntervalChange(enrolled, there);
-      });
+  TellAround(at, change, [&](auto& enrolled, const Change& there) {
+    effects.TellIntervalChange(enrolled, there);
+  });
 }
 
 void Observable::Enrol(const PartPath& path, WaitMembership& membership) {
+  membership.enrolled_as = NextEnrolment();
   const bool reached_alone =
       membership.woken_by_reaching != nullptr && path.IsWhole() &&
       !membership.reads.has_value() && !ToldPerInterval(membership) &&
@@ -206,7 +215,7 @@ void Observable::Enrol(const PartPath& path, WaitMembership& membership) {
   // reactions reached alone while a wait enrols, since walking them runs
   // nothing that could enrol one.
   Extension& extension = TheExtension();
-  extension.root.enrolled.Append(reached_alone_);
+  extension.root.enrolled.ForAnyChange().Append(reached_alone_);
   EnrolledAt(path, membership.reads.has_value()).PushBack(membership);
   if (ToldPerInterval(membership) && extension.accumulator == nullptr) {
     extension.accumulator = std::make_unique<IntervalAccumulator>();
@@ -330,11 +339,13 @@ auto Observable::BeforeModifyBits(
 
 auto Observable::EveryEnrolled() -> std::vector<Enrolled> {
   std::vector<Enrolled> enrolled;
-  const auto collect = [&](const PartPath& path,
-                           IntrusiveList<WaitMembership>& waits) {
-    waits.ForEach([&](WaitMembership& membership) {
+  const auto collect_one = [&](const PartPath& path) {
+    return [&enrolled, path](WaitMembership& membership) {
       enrolled.push_back({.path = path, .membership = &membership});
-    });
+    };
+  };
+  const auto collect = [&](const PartPath& path, PartWaits& waits) {
+    waits.ForEach([](support::EventEdge) { return true; }, collect_one(path));
   };
   const auto collect_under = [&](const auto& self, const PartPath& parent,
                                  Children* children) -> void {
@@ -348,7 +359,7 @@ auto Observable::EveryEnrolled() -> std::vector<Enrolled> {
     }
   };
   const PartPath whole{};
-  collect(whole, reached_alone_);
+  reached_alone_.ForEach(collect_one(whole));
   if (extension_ != nullptr) {
     collect(whole, extension_->root.enrolled);
     collect_under(collect_under, whole, extension_->root.children.get());

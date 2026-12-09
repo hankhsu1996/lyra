@@ -8,7 +8,6 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/runtime/evaluation_attempts.hpp"
-#include "lyra/runtime/observation.hpp"
 #include "lyra/runtime/owned_call.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/trigger.hpp"
@@ -37,7 +36,7 @@ PropertyEvaluation::PropertyEvaluation(
   // the evaluation begins (LRM 9.4.2), and so is a change of a part the
   // disable condition reads whose value its leaf compares (LRM 16.12).
   for (const WaitMembership& membership : memberships_) {
-    membership.observation.Arm();
+    ArmItsObservation(membership);
   }
   stepping_.Bind([this] { Step(); });
   testing_.Bind([this] { Test(); });
@@ -71,7 +70,7 @@ auto PropertyEvaluation::Disabled() const -> bool {
 }
 
 void PropertyEvaluation::Reached(const WaitMembership& membership) {
-  if (Disabled() || Answered() || !membership.observation.Fires()) {
+  if (Disabled() || Answered() || !ReachingIsAnEvent(membership)) {
     return;
   }
   const auto position =
