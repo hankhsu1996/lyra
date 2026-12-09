@@ -6,6 +6,7 @@
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
+#include "lyra/mir/type.hpp"
 #include "lyra/mir/type_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -43,7 +44,7 @@ class BlockBuilder {
   [[nodiscard]] auto Frame() const -> const WalkFrame& {
     return frame_;
   }
-  [[nodiscard]] auto Body() const -> mir::Builder {
+  [[nodiscard]] auto Body() -> mir::Builder {
     return frame_.Builder();
   }
   // The enclosing callable's binding context, for a caller that declares a
@@ -59,6 +60,12 @@ class BlockBuilder {
   // Attaches the block to the enclosing one and yields the expression, typed as
   // the value it ends with. Single-use.
   [[nodiscard]] auto Build(mir::ExprId value) -> mir::Expr;
+  // The same for steps that end with a place, yielding that place rather than
+  // its value: its address is what the block yields, dereferenced where the
+  // block stands, as C++'s comma operator is an lvalue when its right operand
+  // is one. Single-use.
+  [[nodiscard]] auto BuildPlace(const mir::TypePool& types, mir::ExprId place)
+      -> mir::Expr;
   // The same for steps that settle no value, which are a statement rather than
   // an expression: only a value standing where the grammar admits one needs the
   // expression form. Single-use.

@@ -160,6 +160,20 @@ auto LowerRangeSelectExpr(
   };
 }
 
+namespace {
+
+// Whether `member` is one the class holds rather than each object: a static
+// property (LRM 8.9) or a value parameter of its specialization (LRM 8.5,
+// 8.25).
+auto IsStaticMember(const slang::ast::Symbol& member) -> bool {
+  if (member.kind == slang::ast::SymbolKind::Parameter) return true;
+  const auto* prop = member.as_if<slang::ast::ClassPropertySymbol>();
+  return prop != nullptr &&
+         prop->lifetime == slang::ast::VariableLifetime::Static;
+}
+
+}  // namespace
+
 template <ExprLowerer Lowerer>
 auto LowerMemberAccessExpr(
     Lowerer& lowerer, WalkFrame frame,
@@ -169,7 +183,7 @@ auto LowerMemberAccessExpr(
   // reaches, so it resolves against the enclosing method's own receiver rather
   // than by evaluating a base -- there is no handle to evaluate.
   if (NamesCurrentInstance(sel.value())) {
-    return LowerCurrentInstanceMember(
+    return LowerImplicitMemberExpr(
         lowerer.Owner(), frame, sel.member, *sel.type, span);
   }
   // A covergroup's options, or a member of them (LRM 19.7, 19.10).
@@ -189,6 +203,14 @@ auto LowerMemberAccessExpr(
     return LowerVirtualInterfaceMember(
         lowerer.Owner(), frame, base_id, *handle_type, sel.member, span);
   }
+  if (IsStaticMember(sel.member)) {
+    auto member = LowerImplicitMemberExpr(
+        lowerer.Owner(), frame, sel.member, *sel.type, span);
+    if (!member) return std::unexpected(std::move(member.error()));
+    const hir::TypeId member_type = member->type;
+    return hir::MakeStaticMemberAccessExpr(
+        base_id, frame.Exprs().Add(*std::move(member)), member_type, span);
+  }
   auto type_id = lowerer.Owner().InternExpressionType(sel, span);
   if (!type_id) return std::unexpected(std::move(type_id.error()));
   if (sel.member.kind == slang::ast::SymbolKind::Field) {
@@ -205,20 +227,6 @@ auto LowerMemberAccessExpr(
   }
   if (sel.member.kind == slang::ast::SymbolKind::ClassProperty) {
     const auto& prop = sel.member.as<slang::ast::ClassPropertySymbol>();
-    // LRM 8.9 permits reaching a static property through a handle
-    // (`p.static_prop`), and LRM 8.3 says accessing a static member through a
-    // null handle is legal because no per-instance dereference is required.
-    // The lowered reference form carries no receiver -- a type-associated
-    // property has no per-instance context to reach -- so the base handle
-    // expression `p` is not retained here; nothing downstream would consume
-    // it, and fabricating a receiver to stand in for "no instance" would
-    // conflict with the receiver-of-instance-methods-only rule.
-    if (prop.lifetime == slang::ast::VariableLifetime::Static) {
-      auto property =
-          lowerer.Owner().ResolveStaticPropertyTarget(frame, prop, span);
-      if (!property) return std::unexpected(std::move(property.error()));
-      return hir::MakeValueTargetRefExpr(*property, *type_id, span);
-    }
     const auto& declaring_class =
         prop.getParentScope()->asSymbol().as<slang::ast::ClassType>();
     auto target =

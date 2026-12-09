@@ -36,6 +36,18 @@ enum class OperandSlot : std::uint8_t {
   kHistory
 };
 
+// The expression `id` names, with the base a static member is named through
+// set aside, as clang's `IgnoreParens` sets aside what does not change which
+// entity an expression names.
+inline auto IgnoreStaticMemberBase(
+    const base::Arena<Expr, ExprId>& exprs, ExprId id) -> const Expr& {
+  const Expr& expr = exprs.Get(id);
+  if (const auto* access = std::get_if<StaticMemberAccessExpr>(&expr.data)) {
+    return exprs.Get(access->member);
+  }
+  return expr;
+}
+
 void ReachSensitivityEntry(const SensitivityEntry& entry, const auto& reach) {
   std::visit(
       Overloaded{
@@ -298,6 +310,10 @@ void ForEachOperand(const ExprData& data, const auto& reach) {
           },
           [&](const MemberAccessExpr& e) { operand(e.base_value); },
           [&](const ClassPropertyAccessExpr& e) { operand(e.base_value); },
+          [&](const StaticMemberAccessExpr& e) {
+            operand(e.base_value);
+            operand(e.member);
+          },
           [&](const InterfaceMemberAccessExpr& e) {
             ReachInstanceAccess(e.instance, reach);
           },

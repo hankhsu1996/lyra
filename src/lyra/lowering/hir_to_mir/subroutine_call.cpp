@@ -16,6 +16,7 @@
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/foreign_import.hpp"
+#include "lyra/hir/operands.hpp"
 #include "lyra/hir/subroutine.hpp"
 #include "lyra/hir/subroutine_prototype.hpp"
 #include "lyra/hir/subroutine_ref.hpp"
@@ -1610,7 +1611,10 @@ template <ExprLowerer Lowerer>
 auto EmitReportingCall(
     Lowerer& lowerer, const WalkFrame& frame, hir::ExprId call_id,
     mir::LocalId report) -> diag::Result<void> {
-  const hir::Expr& hir_call = lowerer.HirExprs().Get(call_id);
+  // What the base a static method is called through reads is the list's own,
+  // from the text; the call is what the list follows.
+  const hir::Expr& hir_call =
+      hir::IgnoreStaticMemberBase(lowerer.HirExprs(), call_id);
   const auto* call = std::get_if<hir::CallExpr>(&hir_call.data);
   if (call == nullptr) {
     throw InternalError(

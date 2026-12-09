@@ -46,7 +46,6 @@
 #include "lyra/lowering/ast_to_hir/generate_construct.hpp"
 #include "lyra/lowering/ast_to_hir/inferred_clocking.hpp"
 #include "lyra/lowering/ast_to_hir/instance_array_shape.hpp"
-#include "lyra/lowering/ast_to_hir/integral_constant.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/sensitivity.hpp"
@@ -93,8 +92,7 @@ auto NarrowOutermost(
 // The hop a name takes into `symbol` where this unit declares nothing about
 // it, as the front end resolved the name: an instance or a set of them, a
 // generate block, or a procedural scope. Nothing for anything else a path can
-// pass, which no route yet walks, and for a loop's block no select is given
-// for.
+// pass, which no route yet walks.
 auto NamedHopInto(
     const slang::ast::Symbol& symbol, const LoopSelectOf& select_of)
     -> std::optional<NamedHop> {
@@ -104,12 +102,10 @@ auto NamedHopInto(
     return InstanceHop{.name = name, .indices = {}};
   }
   if (const auto* block = symbol.as_if<slang::ast::GenerateBlockSymbol>()) {
-    // A loop's block is named by its construct, and the select the name wrote
-    // picks it out (LRM 27.4).
+    // A loop's block is named by its construct, and a select picks it out
+    // (LRM 27.4).
     if (block->getArrayIndex() != nullptr) {
-      const std::optional<hir::ExprId> position = select_of(*block);
-      if (!position.has_value()) return std::nullopt;
-      return LoopBlockHop{.block = block, .position = *position};
+      return LoopBlockHop{.block = block, .position = select_of(*block)};
     }
     return ChosenBlockHop{.block = block};
   }
@@ -169,8 +165,7 @@ auto SettledDimensions(
 
 // The hops a name takes from `from` down to `to`, which stands in it, each
 // resolved against what the scope above it published. Nothing where `to` does
-// not stand in `from`, or the way down passes a scope no route walks or a
-// loop's block `select_of` gives no select for.
+// not stand in `from`, or the way down passes a scope no route walks.
 auto NamedHopsDown(
     const slang::ast::Scope& from, const slang::ast::Scope& to,
     const LoopSelectOf& select_of) -> std::optional<std::vector<NamedHop>> {
@@ -264,7 +259,7 @@ auto UnitLowerer::RouteHolderOf(const WalkFrame& frame) const
   return it->second;
 }
 
-auto UnitLowerer::SelectsWritten(
+auto UnitLowerer::LoopSelects(
     const WalkFrame& frame,
     std::span<const slang::ast::HierarchicalReference::Element> written) const
     -> diag::Result<LoopSelectOf> {
@@ -272,11 +267,11 @@ auto UnitLowerer::SelectsWritten(
   // object the route is walked from, so the select goes where the route is
   // held, beside it, lowered by the scope holding it as it is read from
   // `frame`.
+  const ScopeUnderConstruction& holder = RouteHolderOf(frame);
   std::vector<std::pair<const slang::ast::Symbol*, hir::ExprId>> lowered;
   for (const slang::ast::HierarchicalReference::Element& element : written) {
     const slang::ast::Expression* select = LoopBlockSelectOf(element);
     if (select == nullptr) continue;
-    const ScopeUnderConstruction& holder = RouteHolderOf(frame);
     WalkFrame in_holder = frame;
     in_holder.current_exprs = &holder.scope->exprs;
     auto expr = holder.lowerer->LowerExpr(*select, in_holder);
@@ -285,13 +280,16 @@ auto UnitLowerer::SelectsWritten(
         element.symbol, holder.scope->exprs.Add(*std::move(expr)));
   }
   return LoopSelectOf{
-      [lowered =
-           std::move(lowered)](const slang::ast::GenerateBlockSymbol& block)
-          -> std::optional<hir::ExprId> {
+      [lowered = std::move(lowered), exprs = &holder.scope->exprs,
+       int_type = unit_.builtins.int_type](
+          const slang::ast::GenerateBlockSymbol& block) -> hir::ExprId {
         for (const auto& [picked, position] : lowered) {
           if (picked == &block) return position;
         }
-        return std::nullopt;
+        // No source text writes this select, so it stands at no place.
+        return exprs->Add(
+            hir::MakeIntLiteral(
+                LoopIndexOf(block), int_type, diag::SourceSpan{}));
       }};
 }
 
@@ -830,7 +828,7 @@ auto UnitLowerer::ReachThroughInterfacePort(
   // ended on.
   std::optional<KeptPositions> part;
 
-  auto selects = SelectsWritten(frame, path);
+  auto selects = LoopSelects(frame, path);
   if (!selects) return std::unexpected(std::move(selects.error()));
   const LoopSelectOf& select_of = *selects;
   for (std::size_t hop = 1; hop < path.size(); ++hop) {
@@ -968,32 +966,9 @@ auto UnitLowerer::RouteToScopeOrRefuse(
 auto UnitLowerer::RouteToScope(
     const WalkFrame& frame, const slang::ast::Scope& target, RouteOrigin origin)
     -> diag::Result<std::optional<ScopeRoute>> {
-  auto selects = SelectsWritten(frame, origin.written);
+  auto selects = LoopSelects(frame, origin.written);
   if (!selects) return std::unexpected(std::move(selects.error()));
   return RouteSelecting(frame, target, std::move(origin), *selects);
-}
-
-auto UnitLowerer::RouteToLoopBlockByItsIndex(
-    const WalkFrame& frame, const slang::ast::GenerateBlockSymbol& block,
-    RouteOrigin origin, diag::SourceSpan span) -> diag::Result<ScopeRoute> {
-  auto selects = SelectsWritten(frame, origin.written);
-  if (!selects) return std::unexpected(std::move(selects.error()));
-  const ScopeUnderConstruction& holder = RouteHolderOf(frame);
-  const hir::ExprId position = holder.scope->exprs.Add(MakeIntegralLiteralExpr(
-      *block.getArrayIndex(), unit_.builtins.int_type, span));
-  const LoopSelectOf select_of =
-      [written = *std::move(selects), &block,
-       position](const slang::ast::GenerateBlockSymbol& passed)
-      -> std::optional<hir::ExprId> {
-    if (&passed == &block) return position;
-    return written(passed);
-  };
-  auto walked = RouteSelecting(frame, block, std::move(origin), select_of);
-  if (!walked) return std::unexpected(std::move(walked.error()));
-  if (!walked->has_value()) {
-    return ScopeNotReached(span);
-  }
-  return **std::move(walked);
 }
 
 auto UnitLowerer::RouteSelecting(
@@ -1638,8 +1613,12 @@ auto UnitLowerer::RouteToInstance(
   // passing through one of that instance's classes lands there too, and a
   // route starting where it lands would read differently in each instance
   // bound differently. A type of the reader's own instance, or of a scope
-  // enclosing it, is reached the way a name written there is.
-  auto origin = StartThroughPort(frame, scope);
+  // enclosing it, is reached the way a name written there is: from the reader
+  // where this unit lays the scope out.
+  std::optional<RouteOrigin> origin =
+      LaidOutByAnotherUnit(scope)
+          ? StartThroughPort(frame, scope)
+          : RouteOrigin{.start = FromReader{}, .written = {}};
   if (!origin.has_value()) origin = StartReaching(scope);
   if (!origin.has_value()) return std::nullopt;
   return RouteToScope(frame, scope, *std::move(origin));
@@ -1649,9 +1628,9 @@ auto UnitLowerer::ReachInstance(
     const slang::ast::Scope& scope, const WalkFrame& frame,
     diag::SourceSpan span) -> diag::Result<hir::InstanceReach> {
   if (!LaidOutByAnotherUnit(scope)) {
-    auto hops = HopsToInstance(scope, frame, span);
-    if (!hops) return std::unexpected(std::move(hops.error()));
-    return hir::InstanceReach{*hops};
+    if (const auto hops = frame.HopsTo(LookupScopeFrame(scope))) {
+      return hir::InstanceReach{*hops};
+    }
   }
   auto walked = RouteToInstance(frame, scope);
   if (!walked) return std::unexpected(std::move(walked.error()));

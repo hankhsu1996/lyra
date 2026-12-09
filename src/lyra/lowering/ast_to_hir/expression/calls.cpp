@@ -186,6 +186,25 @@ auto ObjectOfMethodCall(
   return ObjectOfCall(lowerer, frame, this_class, span);
 }
 
+// A call of a static method (LRM 8.10) as the source wrote it: where it is
+// written through an object, that object is still an operand, evaluated before
+// the call and its value discarded (LRM 11.3.5).
+template <ExprLowerer Lowerer>
+auto BuildStaticMemberCall(
+    Lowerer& lowerer, const WalkFrame& frame,
+    const slang::ast::CallExpression& call, hir::Expr called)
+    -> diag::Result<hir::Expr> {
+  const slang::ast::Expression* base = call.thisClass();
+  if (base == nullptr || NamesCurrentInstance(*base)) return called;
+  auto lowered = lowerer.LowerExpr(*base, frame);
+  if (!lowered) return std::unexpected(std::move(lowered.error()));
+  const hir::ExprId base_id = frame.Exprs().Add(*std::move(lowered));
+  const hir::TypeId type = called.type;
+  const diag::SourceSpan span = called.span;
+  return hir::MakeStaticMemberAccessExpr(
+      base_id, frame.Exprs().Add(std::move(called)), type, span);
+}
+
 // How a call made on `receiver` finds the method that runs. A name qualified by
 // a superclass of the object, through `super` or `::`, reaches that class's
 // member, and the call runs it (LRM 8.15, 8.23); one qualified by the object's
@@ -1100,19 +1119,20 @@ auto LowerSubroutineCall(
   const slang::ast::ClassType* declaring = DeclaringClassOf(*sym);
 
   // A method the runtime carries out routes to the library entry. A static
-  // method acts on no object, whatever handle the call is written through (LRM
-  // 8.10); an instance method acts on the object the call reaches, or on the
-  // running method's own where it names none.
+  // method acts on no object, though a handle the call is written through is
+  // still evaluated (LRM 8.10, 11.3.5); an instance method acts on the object
+  // the call reaches, or on the running method's own where it names none.
   if (const auto carried = RuntimeCarriedMethodOf(*sym)) {
     auto result_type = unit_lowerer.InternExpressionType(call, span);
     if (!result_type) return std::unexpected(std::move(result_type.error()));
+    const bool is_static = sym->flags.has(slang::ast::MethodFlags::Static);
     std::optional<hir::ExprId> receiver;
-    if (!sym->flags.has(slang::ast::MethodFlags::Static)) {
+    if (!is_static) {
       auto object = ObjectOfCall(lowerer, frame, call.thisClass(), span);
       if (!object) return std::unexpected(std::move(object.error()));
       receiver = *object;
     }
-    return hir::Expr{
+    hir::Expr called{
         .type = *result_type,
         .data =
             hir::CallExpr{
@@ -1123,6 +1143,8 @@ auto LowerSubroutineCall(
             },
         .span = span,
     };
+    if (!is_static) return called;
+    return BuildStaticMemberCall(lowerer, frame, call, std::move(called));
   }
 
   // A covergroup's, a coverpoint's or a cross's built-in method (LRM 19.8).
@@ -1147,12 +1169,10 @@ auto LowerSubroutineCall(
   }
 
   // A static class method call (LRM 8.10): the target has no receiver, so it
-  // lowers to `StaticMethodCallRef` rather than `MethodCallRef` -- a `handle`-
-  // qualified call to a static method still discards the handle because the
-  // callee never observes it (LRM 8.10 "no access to non-static members").
-  // The declaring class comes from slang's resolved callee, so an inherited
-  // static call reaches the base's arena the same way an instance-method
-  // call does under LRM 8.13.
+  // lowers to `StaticMethodCallRef` rather than `MethodCallRef`. The declaring
+  // class comes from slang's resolved callee, so an inherited static call
+  // reaches the base's arena the same way an instance-method call does under
+  // LRM 8.13.
   bool is_type_associated = false;
   if (declaring != nullptr) {
     auto answered = unit_lowerer.IsTypeAssociatedMethod(*sym, span);
@@ -1175,18 +1195,20 @@ auto LowerSubroutineCall(
     }
     auto arguments = std::move(actuals).Through(
         MethodInterfaceOf(unit_lowerer, *callee), frame, span);
-    return hir::Expr{
-        .type = *static_result_type,
-        .data =
-            hir::CallExpr{
-                .callee =
-                    hir::StaticMethodCallRef{
-                        .callee = *std::move(callee),
-                        .run_time_class = *std::move(run_time_class)},
-                .arguments = std::move(arguments),
-            },
-        .span = span,
-    };
+    return BuildStaticMemberCall(
+        lowerer, frame, call,
+        hir::Expr{
+            .type = *static_result_type,
+            .data =
+                hir::CallExpr{
+                    .callee =
+                        hir::StaticMethodCallRef{
+                            .callee = *std::move(callee),
+                            .run_time_class = *std::move(run_time_class)},
+                    .arguments = std::move(arguments),
+                },
+            .span = span,
+        });
   }
 
   if (const slang::ast::Expression* this_class = call.thisClass();

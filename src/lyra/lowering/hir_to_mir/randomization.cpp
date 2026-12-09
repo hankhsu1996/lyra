@@ -344,6 +344,7 @@ auto NamesVariable(const ConstraintWriter& w, hir::ExprId id) -> bool {
                    NamesVariable(w, e.base_value);
           },
           [](const hir::ClassPropertyAccessExpr&) { return true; },
+          [](const hir::StaticMemberAccessExpr&) { return false; },
           [](const hir::InterfaceMemberAccessExpr&) { return false; },
           [](const hir::InterfaceInstanceAccessExpr&) { return false; },
           [](const hir::ConcatExpr&) { return false; },
@@ -411,6 +412,7 @@ auto SelectReadsAVariable(const ConstraintWriter& w, hir::ExprId id) -> bool {
           [&](const hir::ClassPropertyAccessExpr& e) {
             return base_reads(e.base_value);
           },
+          [&](const hir::StaticMemberAccessExpr&) { return computed(); },
           [&](const hir::UnaryExpr&) { return computed(); },
           [&](const hir::BinaryExpr&) { return computed(); },
           [&](const hir::ConditionalExpr&) { return computed(); },
@@ -669,6 +671,9 @@ auto Operands(const ConstraintWriter& w, hir::ExprId id)
           },
           [](const hir::ClassPropertyAccessExpr&) -> std::vector<hir::ExprId> {
             return {};
+          },
+          [](const hir::StaticMemberAccessExpr& e) -> std::vector<hir::ExprId> {
+            return {e.base_value, e.member};
           },
           [](const hir::InterfaceMemberAccessExpr&)
               -> std::vector<hir::ExprId> { return {}; },
@@ -3170,6 +3175,11 @@ auto Term(const ConstraintWriter& w, hir::ExprId id)
             throw InternalError(
                 "Term: a leaf that is neither a variable nor a value -- please "
                 "report this as a bug");
+          },
+          // A static member is the same whichever object names it, and
+          // nothing a constraint calls has an effect to keep (LRM 18.5.11).
+          [&](const hir::StaticMemberAccessExpr& e) {
+            return Term(w, e.member);
           },
           [&](const hir::InterfaceMemberAccessExpr&)
               -> diag::Result<mir::ExprId> {

@@ -75,6 +75,9 @@ auto ReadsOnly(
             return reads(e.base_value) && bounds_read(e.bounds);
           },
           [&](const MemberAccessExpr& e) { return reads(e.base_value); },
+          [&](const StaticMemberAccessExpr& e) {
+            return reads(e.base_value) && reads(e.member);
+          },
           [&](const ConcatExpr& e) { return all_read(e.operands); },
           [&](const StreamingConcatExpr& e) {
             return std::ranges::all_of(

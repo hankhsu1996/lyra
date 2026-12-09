@@ -11,6 +11,7 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/hir/expr.hpp"
+#include "lyra/hir/reads_storage_only.hpp"
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
@@ -127,6 +128,73 @@ auto LowerClassNew(
   return steps.Build(body.ReadLocal(*created, result_type));
 }
 
+// The base a static member is named through, as an expression evaluated for its
+// effect and its value let go (LRM 11.3.5), as clang emits a static member's
+// base ignored before the member. Nothing where the base only reads storage,
+// which leaves nothing to observe, as clang loads no lvalue it ignores.
+template <ExprLowerer Lowerer>
+auto LowerIgnoredBase(
+    Lowerer& lowerer, const WalkFrame& frame,
+    const hir::StaticMemberAccessExpr& e)
+    -> diag::Result<std::optional<mir::Expr>> {
+  if (hir::ReadsStorageOnly(lowerer.HirExprs(), e.base_value)) {
+    return std::nullopt;
+  }
+  auto base =
+      lowerer.LowerIgnoredExpr(lowerer.HirExprs().Get(e.base_value), frame);
+  if (!base) return std::unexpected(std::move(base.error()));
+  return *std::move(base);
+}
+
+// What a static member named through an object gives: the base evaluated, then
+// the member's value.
+template <ExprLowerer Lowerer>
+auto LowerHirStaticMemberAccessExpr(
+    Lowerer& lowerer, const WalkFrame& frame,
+    const hir::StaticMemberAccessExpr& e) -> diag::Result<mir::Expr> {
+  BlockBuilder steps(frame);
+  auto base = LowerIgnoredBase(lowerer, steps.Frame(), e);
+  if (!base) return std::unexpected(std::move(base.error()));
+  if (base->has_value()) {
+    mir::Builder body = steps.Body();
+    body.AppendStmt(mir::ExprStmt{.expr = body.Add(**std::move(base))});
+  }
+  auto member =
+      lowerer.LowerExpr(lowerer.HirExprs().Get(e.member), steps.Frame());
+  if (!member) return member;
+  return steps.Build(steps.Body().Add(*std::move(member)));
+}
+
+// The storage such a member is, named as a part: the base evaluated, then the
+// member's place, so a write through the expression lands in the class's
+// storage.
+template <ExprLowerer Lowerer>
+auto LowerHirStaticMemberAccessExprPath(
+    Lowerer& lowerer, const WalkFrame& frame,
+    const hir::StaticMemberAccessExpr& e) -> diag::Result<AccessPath> {
+  BlockBuilder steps(frame);
+  auto base = LowerIgnoredBase(lowerer, steps.Frame(), e);
+  if (!base) return std::unexpected(std::move(base.error()));
+  if (base->has_value()) {
+    mir::Builder body = steps.Body();
+    body.AppendStmt(mir::ExprStmt{.expr = body.Add(**std::move(base))});
+  }
+  auto member =
+      lowerer.LowerAccessPath(lowerer.HirExprs().Get(e.member), steps.Frame());
+  if (!member) return std::unexpected(std::move(member.error()));
+  // A static member is a name, which descends into no part and is storage of
+  // the class, never a property of an object.
+  if (!member->descent.empty()) {
+    throw InternalError(
+        "LowerHirStaticMemberAccessExprPath: a static member names a part of "
+        "it -- please report this as a bug");
+  }
+  return AccessPath{
+      .owner = frame.Builder().Add(
+          steps.BuildPlace(lowerer.Owner().Unit().types, OwnerPlace(*member))),
+      .descent = {}};
+}
+
 // Whether `expr`, read as of the Preponed region, answers with a value its cell
 // kept. A variable a body declares is automatic -- a `ref` formal among them --
 // and keeps none, its sampled value being its current one (LRM 16.5.1).
@@ -223,6 +291,10 @@ auto LowerAsPlaceAt(L& lowerer, const hir::Expr& expr, WalkFrame frame)
               -> diag::Result<mir::Expr> {
             return LowerHirClassPropertyAccessExpr(
                 lowerer, frame, sel, result_type);
+          },
+          [&](const hir::StaticMemberAccessExpr& sel)
+              -> diag::Result<mir::Expr> {
+            return LowerHirStaticMemberAccessExpr(lowerer, frame, sel);
           },
           [&](const hir::InterfaceMemberAccessExpr& sel)
               -> diag::Result<mir::Expr> {
@@ -458,6 +530,10 @@ auto LowerAccessPathAt(L& lowerer, const hir::Expr& expr, WalkFrame frame)
               -> diag::Result<AccessPath> {
             return LowerHirClassPropertyAccessExprPath(
                 lowerer, frame, sel, result_type);
+          },
+          [&](const hir::StaticMemberAccessExpr& sel)
+              -> diag::Result<AccessPath> {
+            return LowerHirStaticMemberAccessExprPath(lowerer, frame, sel);
           },
           [&](const hir::InterfaceMemberAccessExpr& sel)
               -> diag::Result<AccessPath> {

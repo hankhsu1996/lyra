@@ -205,6 +205,9 @@ auto Describe(const ExprData& data) -> std::string {
           [](const ClassPropertyAccessExpr&) -> std::string {
             return "a property access";
           },
+          [](const StaticMemberAccessExpr&) -> std::string {
+            return "a static member access";
+          },
           [](const InterfaceMemberAccessExpr&) -> std::string {
             return "an interface member access";
           },
@@ -612,6 +615,7 @@ void ForEachClassRead(
           [](const RangeSelectExpr&) {},
           [](const MemberAccessExpr&) {},
           [&](const ClassPropertyAccessExpr& e) { read(e.target.owner); },
+          [](const StaticMemberAccessExpr&) {},
           [](const InterfaceMemberAccessExpr&) {},
           [](const InterfaceInstanceAccessExpr&) {},
           [](const ConcatExpr&) {},

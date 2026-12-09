@@ -556,7 +556,7 @@ auto NamesCurrentInstance(const slang::ast::Expression& expr) -> bool {
   return named != nullptr && IsCurrentInstanceHandle(named->symbol);
 }
 
-auto LowerCurrentInstanceMember(
+auto LowerImplicitMemberExpr(
     UnitLowerer& unit_lowerer, WalkFrame frame,
     const slang::ast::Symbol& member, const slang::ast::Type& type,
     diag::SourceSpan span) -> diag::Result<hir::Expr> {
@@ -564,8 +564,8 @@ auto LowerCurrentInstanceMember(
     return MakeClassPropertyRefExpr(unit_lowerer, frame, member, type, span);
   }
   // A value parameter of a parameterized class (LRM 8.25) is fixed by the
-  // specialization the enclosing method belongs to, so the qualification names
-  // a value already known and folds exactly as the bare name does.
+  // specialization the class is, so it names a value already known and folds
+  // exactly as the bare name does.
   if (member.kind == slang::ast::SymbolKind::Parameter) {
     return MakeParameterConstantExpr(unit_lowerer, member, type, span);
   }

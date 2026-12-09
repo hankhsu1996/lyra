@@ -592,10 +592,10 @@ struct RouteStart {
   std::optional<DeclaredHop> leading;
 };
 
-// The select a name wrote for a loop's block its route passes, lowered beside
-// the route. Nothing where the name wrote none.
-using LoopSelectOf = std::function<std::optional<hir::ExprId>(
-    const slang::ast::GenerateBlockSymbol&)>;
+// The select a route takes for a loop's block it passes, lowered beside the
+// route.
+using LoopSelectOf =
+    std::function<hir::ExprId(const slang::ast::GenerateBlockSymbol&)>;
 
 // A scope while it is built: the lowerer building it and what it builds.
 struct ScopeUnderConstruction {
@@ -1496,10 +1496,13 @@ class UnitLowerer {
       RouteOrigin origin, const LoopSelectOf& select_of)
       -> diag::Result<std::optional<ScopeRoute>>;
 
-  // The selects `written`, a path a name read where `frame` stands wrote,
-  // gives each loop's block it passes, each lowered once and stored beside the
-  // routes it belongs to.
-  [[nodiscard]] auto SelectsWritten(
+  // The select a route takes for each loop's block it passes: the one
+  // `written`, a path a name read where `frame` stands, wrote for it, lowered
+  // once; and for a block it wrote none for, the value the loop's index stood
+  // at there -- a block the front end resolved a name to, spending the select
+  // doing so, or one a type was declared in, which fixes the block (LRM 23.6,
+  // 27.4). Each is stored beside the routes it belongs to.
+  [[nodiscard]] auto LoopSelects(
       const WalkFrame& frame,
       std::span<const slang::ast::HierarchicalReference::Element> written) const
       -> diag::Result<LoopSelectOf>;
@@ -1548,16 +1551,11 @@ class UnitLowerer {
   [[nodiscard]] auto LaidOutByAnotherUnit(const slang::ast::Scope& scope) const
       -> bool;
 
-  // How far out of `frame`'s own structural scope `scope`, one of this unit's,
-  // sits.
-  [[nodiscard]] auto HopsToInstance(
-      const slang::ast::Scope& scope, const WalkFrame& frame,
-      diag::SourceSpan span) const -> diag::Result<hir::StructuralHops>;
-
   // How a body at `frame` reaches the instance `scope` is: by counting this
-  // unit's scopes out where this unit lays it out, and otherwise by a route to
-  // its object, which the standard gives only through an interface port bound
-  // to the instance (LRM 6.18, 25.10) or to a scope enclosing the reader.
+  // unit's scopes out where this unit lays it out around the body, and
+  // otherwise by a route to its object -- from the body to a scope beside it in
+  // this unit's instance, and to another instance only through an interface
+  // port bound to it (LRM 6.18, 25.10) or to a scope enclosing the reader.
   [[nodiscard]] auto ReachInstance(
       const slang::ast::Scope& scope, const WalkFrame& frame,
       diag::SourceSpan span) -> diag::Result<hir::InstanceReach>;
@@ -1843,14 +1841,6 @@ class UnitLowerer {
       const WalkFrame& frame, const slang::ast::Scope& target,
       RouteOrigin origin) -> diag::Result<std::optional<ScopeRoute>>;
 
-  // How this reader reaches a loop's block a name wrote with no path -- `g[1]`
-  // where the loop is declared -- whose select the front end spent resolving
-  // the name to the block, so the select is the block's own index (LRM 23.6,
-  // 27.4).
-  [[nodiscard]] auto RouteToLoopBlockByItsIndex(
-      const WalkFrame& frame, const slang::ast::GenerateBlockSymbol& block,
-      RouteOrigin origin, diag::SourceSpan span) -> diag::Result<ScopeRoute>;
-
   // Where a name written in this unit starts: through an interface port or
   // upward at the enclosing scope it landed in, where it leaves the unit's
   // instance, and at the reader for a name that never leaves and for every
@@ -1914,8 +1904,8 @@ class UnitLowerer {
   [[nodiscard]] auto StartInEnclosing(const slang::ast::Scope& scope)
       -> RouteStart;
 
-  // How this reader reaches `scope`, an instance another design element lays
-  // out, whose types this reader names (LRM 6.22).
+  // How this reader reaches `scope`, an instance whose types it names (LRM
+  // 6.22), by a route to its object.
   [[nodiscard]] auto RouteToInstance(
       const WalkFrame& frame, const slang::ast::Scope& scope)
       -> diag::Result<std::optional<ScopeRoute>>;

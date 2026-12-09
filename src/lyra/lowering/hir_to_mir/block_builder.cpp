@@ -3,8 +3,12 @@
 #include <optional>
 #include <utility>
 
+#include "lyra/base/internal_error.hpp"
+#include "lyra/mir/builder.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/stmt.hpp"
+#include "lyra/mir/type_builders.hpp"
+#include "lyra/support/mutability.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -29,6 +33,23 @@ auto BlockBuilder::Build(mir::ExprId value) -> mir::Expr {
   const mir::TypeId type = body_.exprs.Get(value).type;
   return mir::Expr{
       .data = mir::BlockExpr{.scope = Attach(), .value = value}, .type = type};
+}
+
+auto BlockBuilder::BuildPlace(const mir::TypePool& types, mir::ExprId place)
+    -> mir::Expr {
+  const mir::Expr& ended = body_.exprs.Get(place);
+  if (!mir::IsPlace(ended.data)) {
+    throw InternalError(
+        "BlockBuilder::BuildPlace: the steps end with a value, not a place");
+  }
+  const mir::TypeId place_type = ended.type;
+  const mir::ExprId address = Body().Add(
+      mir::MakeAddressOfExpr(
+          place, mir::BorrowedPointerTo(
+                     types, place_type, support::Mutability::kMutable)));
+  mir::Builder enclosing = Body().Into(*outer_);
+  const mir::ExprId block = enclosing.Add(Build(address));
+  return mir::MakeDerefExpr(block, place_type);
 }
 
 auto BlockBuilder::BuildStatement() -> mir::Stmt {

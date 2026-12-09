@@ -30,6 +30,9 @@ concept ExprLowerer = requires(
     lowerer.LowerAsPlace(expr, frame)
   } -> std::same_as<diag::Result<mir::Expr>>;
   {
+    lowerer.LowerIgnoredExpr(expr, frame)
+  } -> std::same_as<diag::Result<mir::Expr>>;
+  {
     lowerer.LowerAccessPath(expr, frame)
   } -> std::same_as<diag::Result<AccessPath>>;
   {
