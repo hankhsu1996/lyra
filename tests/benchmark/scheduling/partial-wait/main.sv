@@ -2,10 +2,9 @@
 // @work: cycle
 //
 // Sixty-four processes each waiting on its own byte of one 512-bit value, and
-// one byte written per cycle. A write reaches every waiter of the value, and
-// each has to ask whether the bits it reads are among the ones that changed,
-// so a cycle here is that question asked sixty-four times and answered yes
-// once: what a design pays wherever a wide bus is read a field at a time.
+// one byte written per cycle. A write has to find the waiter on the byte it
+// changed among the sixty-four, and wake it alone: what a design pays
+// wherever a wide bus is read a field at a time.
 module Top;
   localparam int NUM_FIELDS = 64;
 

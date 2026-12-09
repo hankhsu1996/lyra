@@ -32,7 +32,6 @@ void EnrolOnPlace(
   membership.observer = observer;
   membership.told = told;
   membership.through = watched.through;
-  membership.reads = watched.part.run;
   membership.edge = watched.edge;
   membership.observation = watched.observation;
   Reaction* const* const reaction = std::get_if<Reaction*>(&observer);
@@ -41,7 +40,7 @@ void EnrolOnPlace(
               (*reaction)->WokenByReachingAlone(membership.observation)
           ? *reaction
           : nullptr;
-  watched.observable->Enrol(watched.part.path, membership);
+  watched.observable->Enrol(watched.part, membership);
 }
 
 Awaiter::~Awaiter() = default;

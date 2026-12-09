@@ -278,16 +278,23 @@ where its path is exact. No layer states where a part lies: HIR states the selec
 MIR a variable and its steps.
 
 A variable keeps its waits on a tree shaped like its parts, each node made when a wait first needs
-it. A write that changed something tells the waits on the part it reached what it did there, the
-waits on what that part lies in which element or member of theirs it went into, and the waits inside
-it whether their part changed; waits anywhere else are not visited. The requirement is twofold: a
-process waiting on part of a variable is woken by a write exactly when the write reached some of it,
-which an implicit sensitivity is owed because its list is stated part by part (LRM 9.2.2.2.1); and a
-write costs what it wrote and the waits on what it wrote. Where writing a part changes more than the
-part, the written path stops sooner than a watched one: every member of a union is one storage (LRM
-7.3), so a member's write reports the union, and a character's write reports the string. A written
-path is therefore a prefix of every watched path it can change, and the walk reaches every wait the
-write can affect.
+it. A range of bits or of elements is a part as much as a member is, so a node keeps, beside the
+waits on all of its value, the waits on each range of its positions some wait reads, one set of
+waits per range. A write that changed something tells the waits on the part it reached what it did
+there, the waits on what that part lies in which element or member of theirs it went into, and the
+waits inside it whether their part changed; at each node it visits the ranges holding a position it
+moved, and waits anywhere else are not visited. The requirement is twofold: a process waiting on
+part of a variable is woken by a write exactly when the write reached some of it, which an implicit
+sensitivity is owed because its list is stated part by part (LRM 9.2.2.2.1); and a write costs what
+it wrote and the waits on what it wrote, never the other waits on the same value. The ranges at a
+node are found as a split interval map finds them: the positions are cut into pieces at both ends of
+every range, and from each moved position the write goes to its piece, tells the ranges covering it,
+and goes on from the piece's end. A range read for the first time splits only the pieces holding its
+two ends, so adding it costs the pieces it covers. Where writing a part changes more than the part,
+the written path stops sooner than a watched one: every member of a union is one storage (LRM 7.3),
+so a member's write reports the union, and a character's write reports the string. A written path is
+therefore a prefix of every watched path it can change, and the walk reaches every wait the write
+can affect.
 
 Nearly every wait is a reaction that any change of the whole variable wakes into a queue with
 nothing asked, so where those are every wait a place has, all woken into one queue, the place keeps
@@ -298,11 +305,14 @@ placing each blocked reaction and asking nothing, as an async runtime's change n
 and writes in place and notifies with no value. The walk links the reactions it wakes onto the back
 of that queue one after another and closes the queue once, at its end. The tree and the rest are
 made the first time one is needed, and once any other wait enrols, the reactions join it at the root
-ahead of it. A part keeps its waits apart by what each waits for -- any change of what it reads, or
-a posedge, a negedge or either edge of the bit it reads -- as a signal keeps an event for each, and
-a change visits the waits for an edge only where some bit it reached made that edge. Each wait keeps
-when it enrolled, and the waits a change visits at one part are told in that order, so every wait is
-told in the order it was enrolled.
+ahead of it. A part keeps its waits apart by what each waits for -- any change of the part, or a
+posedge, a negedge or either edge of its least significant bit (LRM 9.4.2) -- as a signal keeps an
+event for each, and a change visits the waits for an edge only where that bit made it. An edge wait
+is enrolled on the part its control names, and the rule that it reads that part's least significant
+bit is applied once per part, as a change is told to it. A write tells part by part -- each part
+holding the one written, that part, its ranges, the parts inside it -- and each wait keeps when it
+enrolled, so the waits a change visits at one part are told in that order whatever each waits for.
+The order across parts is the tool's to choose (LRM 4.7).
 
 What the write compares, and where it can say only that a part may have changed, is
 [`storage.md`](storage.md) invariant 13; a write of bits of a packed value tells each wait which of
@@ -419,14 +429,15 @@ how a covergroup is sampled on its event (LRM 19.3). It is held beside the regio
 the execution is started and passed on to nothing it starts, and read by the one verb that wakes; an
 asynchronous runtime holds the same choice in the same place, as the dispatcher of a coroutine's
 context, one of which resumes a coroutine in whatever resumed it. The executions an occurrence wakes
-there run in the order their waits enrolled on it, which stopping at a wait again never changes, and
-a wait first made from inside the occurrence enrols behind every one already there, so executions
-that began to wait in some order keep that order across every occurrence they wait out; the
-placements they then make into one region of one slot run in the order made. A clocking block's
-drives rely on exactly this to land, of those maturing together, in the order they were made (LRM
-14.16.2; [verification_constructs.md](verification_constructs.md)). Running it only once the waits
-have all been asked is what an event library does when it copies its listeners before calling them:
-no code of the design runs while the list it was reached through is walked.
+there run, of those waiting on one part, in the order their waits enrolled on it, which stopping at
+a wait again never changes, and a wait first made from inside the occurrence enrols behind every one
+already there, so executions that began to wait in some order keep that order across every
+occurrence they wait out; the placements they then make into one region of one slot run in the order
+made. A clocking block's drives rely on exactly this to land, of those maturing together, in the
+order they were made (LRM 14.16.2; [verification_constructs.md](verification_constructs.md)).
+Running it only once the waits have all been asked is what an event library does when it copies its
+listeners before calling them: no code of the design runs while the list it was reached through is
+walked.
 
 ## Deferred work is a closure submit, not a suspension
 
@@ -846,10 +857,10 @@ evaluated -- those run again in the same execution of a region (LRM 4.5's `execu
 begins with a pass of a region other than the one last executed, or with a move of another region's
 events into it, and the region's own passes after that continue it), the deferred effects it ran and
 the timers it fired; the executions run at an occurrence; and the changes told, the memberships they
-reached, those a change passed over as unaffected, and the executions woken. Run with
-`+lyra+stats=<file>`, it writes them as it ends, as a JSON object whose `work` maps each kind to its
-count, the shape of the compiler's own `--stats-file`, and `tools/trace/report.py` reads and
-compares either. A file it cannot write fails the run as the tool's failure.
+reached, and the executions woken. Run with `+lyra+stats=<file>`, it writes them as it ends, as a
+JSON object whose `work` maps each kind to its count, the shape of the compiler's own
+`--stats-file`, and `tools/trace/report.py` reads and compares either. A file it cannot write fails
+the run as the tool's failure.
 
 Only a program built to count carries any counting, because a count is work on every event
 ([building_a_program.md](building_a_program.md)). The counts are kept by region, never by the

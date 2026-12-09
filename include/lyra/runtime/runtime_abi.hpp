@@ -886,11 +886,11 @@ void lyra_rt_timer_arm(
 // element's ordinal, a member's index; none for the whole place), and which
 // positions of that part it reads -- bits of a packed value, elements of an
 // array -- as a `(first, count)` pair, a count of zero being the
-// whole of it and what a named event's leaf carries; and the edge of that one
-// bit the leaf waits for, or any change of what it reads (LRM 9.4.2), as the
-// position of `support::EventEdge`. The steps, the pair and the edge cross as
-// machine integers, like every runtime scalar. The leaf is built in storage
-// the caller gives.
+// whole of it and what a named event's leaf carries; and the edge of the
+// part's least significant bit the leaf waits for, or any change of the part
+// (LRM 9.4.2), as the position of `support::EventEdge`. The steps, the pair
+// and the edge cross as machine integers, like every runtime scalar. The leaf
+// is built in storage the caller gives.
 auto lyra_rt_trigger_make(
     void* place, const void* observation, void* steps,
     std::uint64_t steps_count, std::int64_t first, std::int64_t count,

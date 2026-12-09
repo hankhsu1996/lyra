@@ -41,8 +41,6 @@ struct RunWork {
   // triggered, an object expiring, the net change an interval left.
   std::uint64_t changes_told = 0;
   std::uint64_t memberships_reached = 0;
-  // Memberships a change reached whose part the change shows unaffected.
-  std::uint64_t memberships_passed_over = 0;
   std::uint64_t executions_woken = 0;
 };
 
@@ -65,8 +63,6 @@ struct KeptWork {
   // `scheduled` runs in the pass under way, answering whether it already ran
   // in this execution of the region.
   auto RunsAgain(const Schedulable& scheduled) -> bool;
-  // A membership a change reached, which the change may show unaffected.
-  void Reached(bool unaffected);
   [[nodiscard]] auto WorkOf(support::Region region) -> RegionWork&;
 };
 

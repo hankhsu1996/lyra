@@ -84,9 +84,6 @@ auto CountsOf(const RunWork& work) -> std::vector<Count> {
   counts.push_back(
       {.kind = "memberships reached", .count = work.memberships_reached});
   counts.push_back(
-      {.kind = "memberships passed over",
-       .count = work.memberships_passed_over});
-  counts.push_back(
       {.kind = "executions woken", .count = work.executions_woken});
   return counts;
 }
@@ -109,13 +106,6 @@ void KeptWork::PassBegins(support::Region region, support::Region executed) {
 
 auto KeptWork::RunsAgain(const Schedulable& scheduled) -> bool {
   return !ran_in_execution.insert(&scheduled).second;
-}
-
-void KeptWork::Reached(bool unaffected) {
-  ++counts.memberships_reached;
-  if (unaffected) {
-    ++counts.memberships_passed_over;
-  }
 }
 
 auto KeptWork::WorkOf(support::Region region) -> RegionWork& {

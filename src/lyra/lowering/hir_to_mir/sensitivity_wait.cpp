@@ -178,38 +178,26 @@ struct PartOperands {
   mir::ExprId count;
 };
 
-// The operands of `count` positions of `part` from its first, fewer than it
-// holds where a leaf reads only its least significant bit.
 auto OperandsOf(
     const mir::CompilationUnit& unit, mir::Builder block,
-    const WatchedPart& part, std::uint64_t count) -> PartOperands {
+    const WatchedPart& part) -> PartOperands {
   return PartOperands{
       .steps = mir::BuildMachineIntArray(unit, block, part.steps),
       .first = part.run.has_value()
                    ? BuildToInt64Call(unit, block, part.run->first)
                    : mir::BuildMachineCount(unit, block, 0),
-      .count = mir::BuildMachineCount(unit, block, count)};
-}
-
-// The operands of all of `part`.
-auto OperandsOf(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    const WatchedPart& part) -> PartOperands {
-  return OperandsOf(
-      unit, block, part, part.run.has_value() ? part.run->count : 0);
+      .count = mir::BuildMachineCount(
+          unit, block, part.run.has_value() ? part.run->count : 0)};
 }
 
 // The trigger a wait enrols on the part `part` of what `place` reports to,
 // reaching which is an event as `observation` says, and that waits for `edge`
-// of the part's least significant bit (LRM 9.4.2), the one bit a leaf for an
-// edge then reads.
+// of the part's least significant bit (LRM 9.4.2).
 auto ConstructTrigger(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId place,
     mir::LocalId observation, const WatchedPart& part, support::EventEdge edge)
     -> mir::ExprId {
-  const PartOperands operands = support::IsAnEdge(edge)
-                                    ? OperandsOf(unit, block, part, 1)
-                                    : OperandsOf(unit, block, part);
+  const PartOperands operands = OperandsOf(unit, block, part);
   return block.Add(
       mir::Expr{
           .data =

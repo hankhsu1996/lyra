@@ -10,15 +10,19 @@
 namespace lyra::runtime {
 
 // The waits enrolled at one part of a place, kept apart by what each waits
-// for -- any change of what it reads, or a posedge, a negedge or either edge of
-// the bit it reads (LRM 9.4.2) -- as a signal keeps an event for each. A change
-// visits the waits for an edge only where it may be that edge, and visits the
-// ones it does in the order they were enrolled, whatever each waits for.
+// for -- any change of the part, or a posedge, a negedge or either edge of its
+// least significant bit (LRM 9.4.2) -- as a signal keeps an event for each. A
+// change visits the waits for an edge only where that bit made it, and visits
+// the ones it does in the order they were enrolled, whatever each waits for.
 class PartWaits {
  public:
   [[nodiscard]] auto Empty() const noexcept -> bool {
     return any_change_.Empty() && posedge_.Empty() && negedge_.Empty() &&
            both_edges_.Empty();
+  }
+
+  [[nodiscard]] auto WaitsForAnEdge() const noexcept -> bool {
+    return !posedge_.Empty() || !negedge_.Empty() || !both_edges_.Empty();
   }
 
   // The waits for any change of what each reads.

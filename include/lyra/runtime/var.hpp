@@ -390,7 +390,7 @@ CellRareState<HeldAs>::~CellRareState() = default;
 // `inside_watched` says a wait reads only part of it, what it held is kept
 // until the waits are told, so each is told whether its own part changed: of a
 // bit-addressed value its words from before, so a wait reading bits the new
-// value leaves as they were is passed over, and of any other value the value
+// value leaves as they were is not visited, and of any other value the value
 // replaced, kept aside, a large one never in this frame, which costs the
 // value's size. Where no such wait is enrolled every wait reads the whole,
 // which a change of it reaches whatever moved, so nothing is kept.
@@ -657,7 +657,7 @@ class Cell : public VariableCell {
   // or what the cell keeps once it is sampled or taken over. The value arriving
   // is compared with the one it would replace before anything is written, so
   // telling whoever waits keeps no copy of the old value, except the old words
-  // a packed value's waits are passed over by and the old value where a wait
+  // a packed value's moved bits are found from and the old value where a wait
   // watches a part inside it. Never folded into the stores that consult
   // nothing, which stay the size of the write and its compare.
   template <class AlreadyHeld, class Overwrite>

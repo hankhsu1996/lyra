@@ -3137,9 +3137,7 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
 
   // `d` reads `a` and, through two assignments, `a` again, so a change of `a`
   // runs it once before `c` has settled and once after. A nonblocking write,
-  // a `#0`, a program's procedure and an event put work in other regions, and
-  // a write of the half of `wide` that a wait does not read reaches its
-  // membership and passes it over.
+  // a `#0`, a program's procedure and an event put work in other regions.
   WriteFile(
       dir / "work.sv",
       "program prog;\n"
@@ -3152,18 +3150,33 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
       "  assign c = b + 1;\n"
       "  assign d = a + c;\n"
       "  logic [3:0] q;\n"
-      "  logic [7:0] wide = 0;\n"
       "  event e;\n"
       "  always @(d) q <= d;\n"
       "  always @(e) #0 q = 0;\n"
-      "  always @(wide[7:4]) q = 1;\n"
       "  prog p();\n"
       "  initial begin\n"
       "    #1 a = 1;\n"
       "    #1 -> e;\n"
-      "    #1 wide[3:0] = 4'h5;\n"
       "    #1 a = 2;\n"
       "  end\n"
+      "endmodule\n");
+  // Nineteen waits on bits of one variable, and ten writes of one nibble: a
+  // write reaches the waits whose bits it moved -- the nibble's own, one on
+  // bits holding it and one on bits overlapping it -- and no other, so the
+  // waits on the other nibbles and on the edge of a bit it never moves are
+  // never visited.
+  WriteFile(
+      dir / "bits.sv",
+      "module Test;\n"
+      "  logic [63:0] wide = 0;\n"
+      "  int runs [19];\n"
+      "  for (genvar i = 0; i < 16; i++) begin : per_nibble\n"
+      "    always @(wide[i*4 +: 4]) runs[i]++;\n"
+      "  end\n"
+      "  always @(wide[15:0]) runs[16]++;\n"
+      "  always @(wide[11:6]) runs[17]++;\n"
+      "  always @(posedge wide[0]) runs[18]++;\n"
+      "  initial repeat (10) #1 wide[8 +: 4] = wide[8 +: 4] + 1;\n"
       "endmodule\n");
   // Each assignment reads only the one before it.
   WriteFile(
@@ -3246,15 +3259,14 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   const nlohmann::json stats = ReadJson(file);
   ASSERT_TRUE(stats.contains("work")) << stats.dump(2);
   const nlohmann::json& work = stats["work"];
-  // Time zero, the four steps of the initial procedure, and the program's
+  // Time zero, the three steps of the initial procedure, and the program's
   // step, whose end ends the run (LRM 24.3).
-  EXPECT_EQ(work.value("time slots", 0), 6) << work.dump(2);
+  EXPECT_EQ(work.value("time slots", 0), 5) << work.dump(2);
   EXPECT_GE(work.value("Active executions run again", 0), 1) << work.dump(2);
   EXPECT_GE(work.value("NBA deferred effects run", 0), 1) << work.dump(2);
   EXPECT_GE(work.value("Inactive executions run", 0), 1) << work.dump(2);
   EXPECT_GE(work.value("Reactive executions run", 0), 1) << work.dump(2);
   EXPECT_GE(work.value("changes told", 0), 1) << work.dump(2);
-  EXPECT_GE(work.value("memberships passed over", 0), 1) << work.dump(2);
   EXPECT_GE(work.value("executions woken", 0), 1) << work.dump(2);
   const std::filesystem::path shipped_file = dir / "work_shipped.json";
   const auto shipped = run_on("llvm", "work.sv", shipped_file.string());
@@ -3295,6 +3307,16 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
       << clocked_work.dump(2);
   EXPECT_EQ(clocked_work.value("memberships reached", -1), 130)
       << clocked_work.dump(2);
+
+  // Three waits reached by each of the ten writes.
+  const std::filesystem::path bits_file = dir / "bits.json";
+  const auto bits = run("bits.sv", bits_file.string());
+  ASSERT_THAT(bits, ExitedWithCode(0)) << bits.stdout_text << bits.stderr_text;
+  const nlohmann::json bits_stats = ReadJson(bits_file);
+  const nlohmann::json& bits_work = bits_stats["work"];
+  EXPECT_EQ(bits_work.value("memberships reached", -1), 30)
+      << bits_work.dump(2);
+  EXPECT_EQ(bits_work.value("executions woken", -1), 30) << bits_work.dump(2);
 
   // A file the run cannot write is the tool's failure, and fails the run.
   const auto refused = run("chain.sv", "/dev/full");

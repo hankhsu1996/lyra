@@ -71,11 +71,12 @@ class WatchedPlace {
 // -- and what decides whether what happens there is an event. A part with no
 // run reads the whole of its storage, which is what a part with no bits to
 // address has -- a named event among them, since the event itself carries no
-// bits. A leaf for an edge of one stored bit (LRM 9.4.2) reads that bit and
-// says which edge, so a write that holds what the bit held before and after
-// passes it by unless the bit made that edge, and of an edge it is told only
-// its observation's qualifier is read (LRM 9.4.2.3); where the path cannot
-// name the bit, the observation is the whole decision.
+// bits. A leaf for an edge watches the part its control names and says which
+// edge of the part's least significant bit it waits for (LRM 9.4.2), so a
+// write that holds what that bit held before and after passes it by unless the
+// bit made that edge, and of an edge it is told only its observation's
+// qualifier is read (LRM 9.4.2.3); where the path cannot name the part, the
+// observation is the whole decision.
 //
 // Several leaves in one wait are an event list `@(a or posedge b[3])` or one
 // expression over several variables `@({clk_a, clk_b})`; the wait resumes when
@@ -94,8 +95,8 @@ struct Trigger {
   // empty and there is no run.
   VariablePart part;
   Observation observation;
-  // The edge of the bit the run names that the leaf waits for, or any change
-  // of what the run names.
+  // The edge of the part's least significant bit that the leaf waits for, or
+  // any change of the part.
   support::EventEdge edge = support::EventEdge::kAnyChange;
 
   Trigger();
@@ -111,9 +112,9 @@ struct Trigger {
       WatchedPlace place, Observation observation,
       std::span<const std::int64_t> steps, std::int64_t first,
       std::int64_t count);
-  // The same for `edge` of the bit the run names, as the compiler names the
-  // edge; where the path cannot name the bit, for any change of what it
-  // reaches.
+  // The same for `edge` of the part's least significant bit, as the compiler
+  // names the edge; where the path cannot name the part, for any change of
+  // what it reaches.
   Trigger(
       WatchedPlace place, Observation observation,
       std::span<const std::int64_t> steps, std::int64_t first,
@@ -126,14 +127,14 @@ struct Trigger {
 // answers for every wait at once. Where the part is a packed value, the change
 // is which bits the write reached and, for the words they lie in, which of
 // them moved and which of those rose or fell, worked out once as the write
-// lands: a leaf reading none of those bits is passed over without a
-// comparison, a leaf reading some asks only of the bits it shares with the
-// write, and a leaf for an edge of one bit asks whether that bit made the
-// edge. Where the part is any other value whose type names its parts, the
-// change is the value before and after the write, read where each lies while
-// the waits are told, so a wait on a part inside it is told whether that part
-// changed. Where neither is known, every wait on it is
-// asked. Which part it was is told beside the change, by the part's path.
+// lands: the parts holding a bit that moved are found from those bits, a part
+// holding none is never visited, and a wait for an edge asks whether its
+// part's least significant bit made the edge. Where the part is any other
+// value whose type names its parts, the change is the value before and after
+// the write, read where each lies while the waits are told, so a wait on a
+// part inside it is told whether that part changed. Where neither is known,
+// every wait on it is asked. Which part it was is told beside the change, by
+// the part's path.
 //
 // It is only ever told where what it reached moved -- by a write, or by an
 // interval, measured from the part's original -- so a leaf reading all of it
@@ -207,22 +208,18 @@ class Change {
   // many waits read the whole.
   [[nodiscard]] auto ReachesNothing() const -> bool;
 
-  // Whether a wait reading the bits, or the elements, at `reads` for `edge` of
-  // them is known not to be reached by an event: what it reads is as it was,
-  // or for an edge, the bit it reads made no such edge (LRM 9.4.2). For any
-  // change, `true` means the wait need not be asked and `false` only that it
-  // may have been affected, so the wait's own observation decides. For an
-  // edge the answer is the decision, which only a change saying what the bit
-  // held before and after can give, and every write reaching such a bit is
-  // one.
-  [[nodiscard]] auto PassesOver(
-      PositionRun reads, support::EventEdge edge) const -> bool;
+  // The first of the bits, or the elements, at `within` that this change may
+  // have changed, none where it shows every one of them as it was. A wait on
+  // any change of a run of them is reached exactly where there is one, and its
+  // own observation then decides.
+  [[nodiscard]] auto FirstMovedIn(PositionRun within) const
+      -> std::optional<std::int64_t>;
 
-  // Whether this change may be an event for some wait for `edge` of a bit it
-  // reached: some bit moved so, where the change says what each held before
-  // and after, and otherwise any. A part's waits for an edge no bit made are
-  // not visited at all.
-  [[nodiscard]] auto MayBeAnEventFor(support::EventEdge edge) const -> bool;
+  // Whether the bit at `position` made `edge` (LRM 9.4.2, Table 9-2), which
+  // decides a wait for that edge of it. Only a change saying what the bit held
+  // before and after can answer, and every write reaching such a bit is one.
+  [[nodiscard]] auto MadeEdgeAt(
+      std::int64_t position, support::EventEdge edge) const -> bool;
 
   // What became of the part `step` names inside the part this change is of
   // (LRM 7.2, 7.4): nothing where it is known to be as it was, and otherwise
@@ -259,9 +256,10 @@ class Change {
     void Classify(
         std::size_t word, std::uint64_t value_after,
         std::uint64_t unknown_after);
-    // Whether a bit at `at` moved as an event for a wait on `edge` of it.
-    [[nodiscard]] auto MadeAnEvent(
-        PositionRun at, support::EventEdge edge) const -> bool;
+    // The first bit at `at`, which lies within the bits reached, that moved as
+    // an event for a wait on `edge` of it; none where no bit there did.
+    [[nodiscard]] auto FirstEvent(PositionRun at, support::EventEdge edge) const
+        -> std::optional<std::int64_t>;
 
     PositionRun reached;
     std::size_t first_word = 0;

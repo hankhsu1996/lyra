@@ -129,10 +129,13 @@ void BoundMembers::Move(
         current_runtime().EndInterval();
       }
       const PartPath watched =
-          enrolled.path.StripPrefix(membership.through->path);
+          enrolled.part.path.StripPrefix(membership.through->path);
       membership.Unlink();
       if (to != nullptr) {
-        to->Enrol(names.path.Join(watched), membership);
+        to->Enrol(
+            VariablePart{
+                .path = names.path.Join(watched), .run = enrolled.part.run},
+            membership);
       }
     }
   }
