@@ -39,6 +39,7 @@ class VariableCell;
 class EvaluationAttempts;
 class CoroutineThread;
 class Observable;
+class PartWaits;
 class ProcessExecution;
 class RuntimeProcess;
 class Scope;
@@ -137,11 +138,14 @@ class RuntimeEffects {
       Observable& place, const PartPath& written, const Change& change);
 
   // Asks each wait on `enrolled`, the waits on one part of a place a write
-  // reached, whether `change` was an event for it, and runs nothing woken.
-  // `accumulated` says whether the open interval accumulated the write,
-  // which a per-interval observer is then told of only by the interval's net
-  // change when it ends. Asked only inside the extent of telling an
-  // occurrence, which the caller holds for every part it tells.
+  // reached, whether `change` was an event for it, and runs nothing woken; a
+  // wait for an edge no bit made is not visited. `accumulated` says whether
+  // the open interval accumulated the write, which a per-interval observer is
+  // then told of only by the interval's net change when it ends. Asked only
+  // inside the extent of telling an occurrence, which the caller holds for
+  // every part it tells.
+  void TellChange(PartWaits& enrolled, const Change& change, bool accumulated);
+  // The same of waits each reading the whole place for any change of it.
   void TellChange(
       IntrusiveList<WaitMembership>& enrolled, const Change& change,
       bool accumulated);
@@ -151,6 +155,8 @@ class RuntimeEffects {
   // per-interval observer is told. The procedure making the execution is not
   // parked on its own wait while the interval is open, since it is running,
   // and a change it makes while running is no event for it (LRM 9.4.2).
+  void TellIntervalChange(PartWaits& enrolled, const Change& change);
+  // The same of waits each reading the whole place for any change of it.
   void TellIntervalChange(
       IntrusiveList<WaitMembership>& enrolled, const Change& change);
 

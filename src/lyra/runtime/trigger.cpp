@@ -9,13 +9,76 @@
 #include <variant>
 
 #include "lyra/base/fixed_array.hpp"
+#include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/runtime/observation.hpp"
+#include "lyra/support/event_edge.hpp"
 #include "lyra/value/integral_value_type.hpp"
 #include "lyra/value/integral_words.hpp"
 #include "lyra/value/value_type.hpp"
 
 namespace lyra::runtime {
+
+namespace {
+
+// The edge a machine number names, as compiled code hands an edge to the
+// library. Compiled code hands only a number it took from an edge, so any other
+// is a compiler bug.
+auto EventEdgeOf(std::int64_t number) -> support::EventEdge {
+  if (number < 0 ||
+      number > std::to_underlying(support::EventEdge::kBothEdges)) {
+    throw InternalError(
+        "EventEdgeOf: compiled code handed a number naming no edge -- please "
+        "report this as a bug");
+  }
+  return static_cast<support::EventEdge>(number);
+}
+
+// What became of the bits of one word of an integral value from one value to
+// the next: those that moved, and of those the ones whose move is a posedge
+// and the ones whose move is a negedge (LRM 9.4.2, Table 9-2) -- a posedge
+// from 0 to x, z or 1 and from x or z to 1, a negedge from 1 to x, z or 0 and
+// from x or z to 0, and a move between x and z neither.
+struct WordTransitions {
+  std::uint64_t moved = 0;
+  std::uint64_t rose = 0;
+  std::uint64_t fell = 0;
+};
+
+// The transitions of the bits of a word from the value and unknown planes it
+// held before to the ones it holds after; a plane a two-state value does not
+// carry is clear.
+auto TransitionsOf(
+    std::uint64_t value_before, std::uint64_t unknown_before,
+    std::uint64_t value_after, std::uint64_t unknown_after) -> WordTransitions {
+  const std::uint64_t zero_before = ~value_before & ~unknown_before;
+  const std::uint64_t one_before = value_before & ~unknown_before;
+  const std::uint64_t zero_after = ~value_after & ~unknown_after;
+  const std::uint64_t one_after = value_after & ~unknown_after;
+  return WordTransitions{
+      .moved = (value_before ^ value_after) | (unknown_before ^ unknown_after),
+      .rose = (zero_before & ~zero_after) | (unknown_before & one_after),
+      .fell = (one_before & ~one_after) | (unknown_before & zero_after)};
+}
+
+// The bits among `transitions` whose move is an event for a wait on `edge` of
+// them: any move, a posedge, a negedge, or either edge (LRM 9.4.2).
+auto EventBits(const WordTransitions& transitions, support::EventEdge edge)
+    -> std::uint64_t {
+  switch (edge) {
+    case support::EventEdge::kAnyChange:
+      return transitions.moved;
+    case support::EventEdge::kPosedge:
+      return transitions.rose;
+    case support::EventEdge::kNegedge:
+      return transitions.fell;
+    case support::EventEdge::kBothEdges:
+      return transitions.rose | transitions.fell;
+  }
+  std::unreachable();
+}
+
+}  // namespace
 
 Trigger::Trigger() = default;
 Trigger::Trigger(const Trigger&) = default;
@@ -47,6 +110,19 @@ Trigger::Trigger(
   // the positions given are the part's and not that.
   if (!part.path.IsInexact()) {
     part.run = RunInPart(first, count);
+  }
+}
+
+Trigger::Trigger(
+    WatchedPlace place, Observation observation,
+    std::span<const std::int64_t> steps, std::int64_t first, std::int64_t count,
+    std::int64_t edge)
+    : Trigger(place, std::move(observation), steps, first, count) {
+  const support::EventEdge named = EventEdgeOf(edge);
+  // Where the path names no bit, no write can say what the bit did, so the
+  // leaf's observation decides.
+  if (part.run.has_value()) {
+    this->edge = named;
   }
 }
 
@@ -84,6 +160,16 @@ auto Change::BitWords::WordsOf(std::size_t run) const
   return std::span<const std::uint64_t>(words).subspan(run * count, count);
 }
 
+void Change::BitWords::Classify(
+    std::size_t word, std::uint64_t value_after, std::uint64_t unknown_after) {
+  const WordTransitions transitions = TransitionsOf(
+      WordsOf(kBeforeValue)[word], WordsOf(kBeforeUnknown)[word], value_after,
+      unknown_after);
+  WordsOf(kMoved)[word] = transitions.moved;
+  WordsOf(kRose)[word] = transitions.rose;
+  WordsOf(kFell)[word] = transitions.fell;
+}
+
 namespace {
 
 // The words of `plane` from `first` on copied into `kept`, as far as the plane
@@ -95,6 +181,12 @@ void KeepWords(
   const std::span<const std::uint64_t> words =
       plane.subspan(from, std::min(kept.size(), plane.size() - from));
   std::ranges::copy(words, kept.begin());
+}
+
+// The word at `index` of `plane`, clear where the plane does not reach it.
+auto WordAt(std::span<const std::uint64_t> plane, std::size_t index)
+    -> std::uint64_t {
+  return index < plane.size() ? plane[index] : 0U;
 }
 
 // The bits `bits` names, as a run of their positions.
@@ -116,7 +208,7 @@ auto Change::Reaching(
       .reached = RunOf(reached),
       .first_word = first_word,
       .count = count,
-      .words = base::FixedArray<std::uint64_t, 4>(4 * count)};
+      .words = base::FixedArray<std::uint64_t, 4>(BitWords::kRuns * count)};
   KeepWords(
       storage.value, bits.first_word, bits.WordsOf(BitWords::kBeforeValue));
   KeepWords(
@@ -126,10 +218,11 @@ auto Change::Reaching(
 
 void Change::SetAfter(const value::ConstIntegralView& storage) {
   auto& bits = std::get<BitWords>(shape_);
-  KeepWords(
-      storage.value, bits.first_word, bits.WordsOf(BitWords::kAfterValue));
-  KeepWords(
-      storage.unknown, bits.first_word, bits.WordsOf(BitWords::kAfterUnknown));
+  for (std::size_t word = 0; word < bits.count; ++word) {
+    bits.Classify(
+        word, WordAt(storage.value, bits.first_word + word),
+        WordAt(storage.unknown, bits.first_word + word));
+  }
 }
 
 auto Change::ReachingInWord(
@@ -139,23 +232,21 @@ auto Change::ReachingInWord(
       .reached = RunOf(reached),
       .first_word = 0,
       .count = 1,
-      .words = base::FixedArray<std::uint64_t, 4>(4)};
+      .words = base::FixedArray<std::uint64_t, 4>(BitWords::kRuns)};
   bits.words[BitWords::kBeforeValue] = value;
   bits.words[BitWords::kBeforeUnknown] = unknown;
   return Change(std::move(bits));
 }
 
 void Change::SetAfterInWord(std::uint64_t value, std::uint64_t unknown) {
-  auto& bits = std::get<BitWords>(shape_);
-  bits.words[BitWords::kAfterValue] = value;
-  bits.words[BitWords::kAfterUnknown] = unknown;
+  std::get<BitWords>(shape_).Classify(0, value, unknown);
 }
 
-auto Change::BitWords::Unmoved(PositionRun at) const -> bool {
-  const std::span<const std::uint64_t> before_value = WordsOf(kBeforeValue);
-  const std::span<const std::uint64_t> before_unknown = WordsOf(kBeforeUnknown);
-  const std::span<const std::uint64_t> after_value = WordsOf(kAfterValue);
-  const std::span<const std::uint64_t> after_unknown = WordsOf(kAfterUnknown);
+auto Change::BitWords::MadeAnEvent(
+    PositionRun at, support::EventEdge edge) const -> bool {
+  const std::span<const std::uint64_t> moved = WordsOf(kMoved);
+  const std::span<const std::uint64_t> rose = WordsOf(kRose);
+  const std::span<const std::uint64_t> fell = WordsOf(kFell);
   const std::uint64_t from =
       static_cast<std::uint64_t>(at.first) - (std::uint64_t{first_word} * 64U);
   const std::uint64_t to = from + static_cast<std::uint64_t>(at.count);
@@ -164,21 +255,25 @@ auto Change::BitWords::Unmoved(PositionRun at) const -> bool {
     const std::uint64_t offset = position % 64U;
     const std::uint64_t count =
         std::min<std::uint64_t>(64U - offset, to - position);
-    const std::uint64_t moved = (before_value[word] ^ after_value[word]) |
-                                (before_unknown[word] ^ after_unknown[word]);
-    const std::uint64_t compared = value::LowBits(count) << offset;
-    if ((moved & compared) != 0U) {
-      return false;
+    const std::uint64_t events = EventBits(
+        WordTransitions{
+            .moved = moved[word], .rose = rose[word], .fell = fell[word]},
+        edge);
+    if ((events & (value::LowBits(count) << offset)) != 0U) {
+      return true;
     }
     position += count;
   }
-  return true;
+  return false;
 }
 
 auto Change::Unmoved() const -> bool {
   return std::visit(
       Overloaded{
-          [](const BitWords& bits) { return bits.Unmoved(bits.reached); },
+          [](const BitWords& bits) {
+            return !bits.MadeAnEvent(
+                bits.reached, support::EventEdge::kAnyChange);
+          },
           [](const Unknown&) { return false; },
           [](const ElementRun&) { return false; },
           [](const ReplacedValue&) { return false; },
@@ -215,7 +310,16 @@ auto Change::ReachesNothing() const -> bool {
       shape_);
 }
 
-auto Change::KnownUnchanged(PositionRun reads) const -> bool {
+auto Change::PassesOver(PositionRun reads, support::EventEdge edge) const
+    -> bool {
+  // A wait on an edge is decided here, from the bit's before and after.
+  const auto told_no_bits = [&] {
+    if (support::IsAnEdge(edge)) {
+      throw InternalError(
+          "Change::PassesOver: a write reached a wait on an edge without "
+          "saying what the bit held -- please report this as a bug");
+    }
+  };
   // A change of a value reads the parts it is asked of.
   const auto every_part_unmoved = [&] {
     for (std::int64_t step = reads.first; step < EndOf(reads); ++step) {
@@ -227,8 +331,12 @@ auto Change::KnownUnchanged(PositionRun reads) const -> bool {
   };
   return std::visit(
       Overloaded{
-          [](const Unknown&) { return false; },
+          [&](const Unknown&) {
+            told_no_bits();
+            return false;
+          },
           [&](const ElementRun& run) {
+            told_no_bits();
             return Within(run.reached, reads).count == 0;
           },
           [&](const BitWords& bits) {
@@ -237,12 +345,31 @@ auto Change::KnownUnchanged(PositionRun reads) const -> bool {
               return true;
             }
             // A change is told only where what it reached moved, so a read of
-            // all of it is moved.
+            // all of it is moved; which way a bit of it moved is still to ask.
             const bool reads_all = shared.first == bits.reached.first &&
                                    shared.count == bits.reached.count;
-            return !reads_all && bits.Unmoved(shared);
+            if (reads_all && !support::IsAnEdge(edge)) {
+              return false;
+            }
+            return !bits.MadeAnEvent(shared, edge);
           },
-          [&](const ReplacedValue&) { return every_part_unmoved(); },
+          [&](const ReplacedValue&) {
+            told_no_bits();
+            return every_part_unmoved();
+          },
+      },
+      shape_);
+}
+
+auto Change::MayBeAnEventFor(support::EventEdge edge) const -> bool {
+  return std::visit(
+      Overloaded{
+          [&](const BitWords& bits) {
+            return bits.MadeAnEvent(bits.reached, edge);
+          },
+          [](const Unknown&) { return true; },
+          [](const ElementRun&) { return true; },
+          [](const ReplacedValue&) { return true; },
       },
       shape_);
 }
@@ -250,7 +377,7 @@ auto Change::KnownUnchanged(PositionRun reads) const -> bool {
 auto Change::Inside(std::uint32_t step) const -> std::optional<Change> {
   const PositionRun only{.first = step, .count = 1};
   const auto by_reach = [&]() -> std::optional<Change> {
-    if (KnownUnchanged(only)) {
+    if (PassesOver(only, support::EventEdge::kAnyChange)) {
       return std::nullopt;
     }
     return Whole();

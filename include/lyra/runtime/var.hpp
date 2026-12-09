@@ -111,7 +111,7 @@ void KeepAfter(Change& change, const T& storage) {
 
 // What a write into part of an owner's storage writes through (LRM 11.5.1).
 // The write reaches the owner's storage and lands its part there directly; the
-// owner is told once, when the write is over, whether it changed. Four things
+// owner is told once, when the write is over, whether it changed. Five things
 // that takes, named for the role rather than for either owner's vocabulary.
 //
 // `MutationStorage` is the storage itself, so a write reaches the part it
@@ -129,6 +129,11 @@ void KeepAfter(Change& change, const T& storage) {
 // `AfterModify` tells the owner the write changed it: which part of the
 // owner's storage the write reached, what can be said about which bits of that
 // part moved, and whether the open interval accumulated the write.
+//
+// `WatchedInside` is whether a wait on the owner watches a part inside the
+// part of its storage the write reached. A write landing on several parts of
+// that part at once -- a run of an array's elements -- then keeps the whole of
+// it from before, so each such wait is told whether its own part changed.
 //
 // `WrittenPart` is where each modification the write makes is announced,
 // immediately before it: the variable `MutationStorage` is a part of, at the
@@ -151,6 +156,7 @@ concept MutationSink = requires(
   { sink.MutationStorage() } -> std::same_as<typename S::ValueType&>;
   { sink.Watched() } -> std::same_as<bool>;
   sink.AfterModify(reached, change, accumulated);
+  { sink.WatchedInside(reached) } -> std::same_as<bool>;
   { sink.WrittenPart() } -> std::same_as<WrittenPart>;
 };
 
@@ -1107,10 +1113,11 @@ struct ErasedReference {
   void AfterModify(
       const PartPath& within, const Change& change, bool accumulated) const;
 
-  // Whether a wait on the variable watches a part inside the part the
-  // reference names, which a write replacing that part keeps what it replaced
-  // for. Only a variable's waits are told which part a write changed.
-  [[nodiscard]] auto WatchedInside() const -> bool;
+  // Whether a wait on the variable watches a part inside the part `within`
+  // leads to from the part the reference names, which a write replacing that
+  // part keeps what it replaced for. Only a variable's waits are told which
+  // part a write changed.
+  [[nodiscard]] auto WatchedInside(const PartPath& within) const -> bool;
 
   // A step can form what it reaches, which is a write into the variable, so
   // the variable admits it first.
@@ -1157,13 +1164,6 @@ struct WrittenPart {
   // opens.
   [[nodiscard]] auto WatchedPerInterval() const -> bool {
     return place != nullptr && place->WatchedPerInterval();
-  }
-
-  // Whether a wait watches a part inside the part `within` of what the write
-  // names, which a write landing on several parts of it keeps each of, so that
-  // each wait is told whether its own changed.
-  [[nodiscard]] auto WatchedInside(const PartPath& within) const -> bool {
-    return place != nullptr && place->WatchedInside(path.Join(within));
   }
 
   // Announces that the part `within` of what the write names, which `copy`
@@ -1356,7 +1356,8 @@ class VariableRef {
         [&] { return Storage().IsBitIdentical(new_val); },
         [&] { return BeforeModifyWhole(); },
         [&](const auto& tell) {
-          ReplaceWhole(Storage(), erased_.WatchedInside(), assign, tell);
+          ReplaceWhole(
+              Storage(), erased_.WatchedInside(PartPath{}), assign, tell);
         });
   }
 
@@ -1498,6 +1499,9 @@ class VariableRef {
   void AfterModify(
       const PartPath& within, const Change& change, bool accumulated) const {
     erased_.AfterModify(within, change, accumulated);
+  }
+  [[nodiscard]] auto WatchedInside(const PartPath& within) const -> bool {
+    return erased_.WatchedInside(within);
   }
 
   [[nodiscard]] auto WrittenPart() const -> runtime::WrittenPart {
@@ -1760,7 +1764,8 @@ void Cell<HeldAs>::Reevaluate() {
 //     part of it at all, where an invalid index makes the write ignored
 //     (LRM 7.4.5), and either answers the question whatever is written;
 //   - a slice write compares each element before writing it, so it says
-//     which of them it changed;
+//     which of them it changed, except that where a wait watches inside a
+//     fixed-size array the array is kept and compared whole, as below;
 //   - otherwise the part landed on is compared with its value from before the
 //     write, kept only while something reads the answer.
 //
@@ -1835,6 +1840,13 @@ class WriteBracket {
   // something reads the answer, and no step has given it already.
   [[nodiscard]] auto Tells() const -> bool {
     return watched_ && Open();
+  }
+
+  // Whether, where the write is still to tell what it did, a wait watches a
+  // part inside the part the steps so far reached: a write landing on several
+  // of that part's parts at once then keeps the whole of it from before.
+  [[nodiscard]] auto WatchedInside() const -> bool {
+    return Tells() && sink_.WatchedInside(reached_);
   }
 
   // Whether a modification this write is still to make has to be announced:
@@ -2081,15 +2093,16 @@ class Designation {
   // `start`; the `count` elements from `start` an array range names (LRM
   // 11.4.14.4); and a queue's slice from `lo` through `hi` (LRM 7.10.1), each
   // reporting where it was written, `at`. The assignment compares each element
-  // before writing it and answers the positions it changed, and that answer is
-  // what the write is told and what this answers. What it may change is
-  // announced first, so a run written and written back leaves the part
-  // unchanged (LRM 9.2.2.2).
+  // before writing it and answers the positions it changed, which is what this
+  // answers and, unless a wait watches inside a fixed-size part, what the write
+  // is told. What it may change is announced first, so a run written and
+  // written back leaves the part unchanged (LRM 9.2.2.2).
   template <auto kAssign, typename Start, typename Run>
   auto AssignSlice(
       const Start& start, const Run& run, base::SourceLocation at) {
     BeforeModifySlice(
         value::ReadPosition(start), static_cast<std::int64_t>(Run::Count()));
+    KeepWhereWatchedInside();
     return Tell(kAssign(*part_, start, run, at));
   }
   template <auto kAssign, typename Start, typename Run>
@@ -2097,6 +2110,7 @@ class Designation {
       const Start& start, const std::int64_t& count, const Run& run,
       base::SourceLocation at) {
     BeforeModifySlice(value::ReadPosition(start), count);
+    KeepWhereWatchedInside();
     return Tell(kAssign(*part_, start, count, run, at));
   }
   template <auto kAssign, typename Position, typename Run>
@@ -2104,6 +2118,7 @@ class Designation {
       const Position& lo, const Position& hi, const Run& run,
       base::SourceLocation at) {
     BeforeModifySlice(value::ReadPosition(lo), 0);
+    KeepWhereWatchedInside();
     return Tell(kAssign(*part_, lo, hi, run, at));
   }
 
@@ -2142,12 +2157,28 @@ class Designation {
     }
   }
 
-  // The positions a run write answers it changed, told to the write.
+  // Keeps a fixed-size array a run is about to be written over, where a wait
+  // watches inside it: the positions the run changed say nothing of what an
+  // element held, so the write tells each element what became of it instead.
+  // An array whose size changes moves its elements, so no wait is told of one
+  // of them by its position.
+  void KeepWhereWatchedInside() {
+    if constexpr (!detail::ChangesSizeByKind<Part>) {
+      if (write_->WatchedInside()) {
+        kept_.emplace(*part_);
+      }
+    }
+  }
+
+  // The positions a run write answers it changed, told to the write, unless
+  // the write kept the array and tells what it finds comparing.
   template <typename Changed>
   auto Tell(const Changed& changed) -> Changed {
-    write_->Moved(
-        *value::ReadPosition(changed.template Component<0>()),
-        *value::ReadPosition(changed.template Component<1>()));
+    if (!kept_.has_value()) {
+      write_->Moved(
+          *value::ReadPosition(changed.template Component<0>()),
+          *value::ReadPosition(changed.template Component<1>()));
+    }
     return changed;
   }
 

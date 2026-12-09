@@ -221,10 +221,10 @@ auto IsTheDesignsOwn(
 
 // What the runtime writes in its headers on purpose: the write path asks it on
 // every store, and the library's own writes fold it. A unit writing a cell of a
-// type its design shaped therefore carries these; each is a single comparison.
+// type its design shaped therefore carries these; each is a few comparisons.
 // The list is what makes that a decision rather than a drift: an entry is added
 // only with the reason it has to be read where it is used.
-constexpr std::array<std::string_view, 12> kFoldedByTheWritePath = {
+constexpr std::array<std::string_view, 13> kFoldedByTheWritePath = {
     // Asked by every store of a cell or a net as it opens, whether the write
     // has anything to consult beyond the reactions it wakes with nothing
     // asked; where it has not, which is nearly every write, the second is all
@@ -233,9 +233,11 @@ constexpr std::array<std::string_view, 12> kFoldedByTheWritePath = {
     "lyra::runtime::Observable::HasReachedAlone() const",
     // Asked by every write of a net and every write through a reference as it
     // opens, whether any wait is enrolled; and what that question reads of a
-    // place that has anything else to consult.
+    // place that has anything else to consult, the waits on the whole of it
+    // kept apart by the edge each waits for.
     "lyra::runtime::Observable::HasEnrolled() const",
     "lyra::runtime::Observable::Extension::HoldsWaits() const",
+    "lyra::runtime::PartWaits::Empty() const",
     // What a cell's question whether a procedural continuous assignment
     // overrides its writes reads, which every write through a reference asks.
     "lyra::runtime::Observable::Rare() const",

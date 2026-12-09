@@ -24,6 +24,7 @@
 #include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/loop_blocks.hpp"
 #include "lyra/runtime/observable.hpp"
+#include "lyra/runtime/part_waits.hpp"
 #include "lyra/runtime/program_threads.hpp"
 #include "lyra/runtime/property_wait.hpp"
 #include "lyra/runtime/reaction.hpp"
@@ -38,6 +39,7 @@
 #include "lyra/runtime/vpi_callbacks.hpp"
 #include "lyra/runtime/wait.hpp"
 #include "lyra/support/assertion_control.hpp"
+#include "lyra/support/event_edge.hpp"
 #include "lyra/value/format.hpp"
 
 namespace lyra::runtime {
@@ -537,26 +539,71 @@ void CountReached() {
   }
 }
 
+// Whether `change` is known to be no event for `membership`, `reaches_nothing`
+// being whether it reached nothing at all.
+auto Unaffected(
+    const WaitMembership& membership, const Change& change,
+    bool reaches_nothing) -> bool {
+  const bool unaffected =
+      membership.reads.has_value()
+          ? change.PassesOver(*membership.reads, membership.edge)
+          : reaches_nothing;
+  if constexpr (kKeepsStatistics) {
+    TheKeptWork().Reached(unaffected);
+  }
+  return unaffected;
+}
+
+// Reaches each wait `for_each` visits that `change` may be an event for and
+// that `told` answers true of.
+template <class ForEach, class Told>
+void TellEach(
+    RuntimeEffects& effects, ForEach for_each, const Change& change,
+    Told told) {
+  const bool reaches_nothing = change.ReachesNothing();
+  for_each([&](WaitMembership& membership) {
+    if (Unaffected(membership, change, reaches_nothing) || !told(membership)) {
+      return;
+    }
+    Reach(effects, membership);
+  });
+}
+
+// Visits the waits of `enrolled`, the waits on one part, that `change` may be
+// an event for: the waits for an edge only where some bit made it.
+auto MaybeAffected(PartWaits& enrolled, const Change& change) {
+  return [&enrolled, &change](auto fn) {
+    enrolled.ForEach(
+        [&](support::EventEdge edge) { return change.MayBeAnEventFor(edge); },
+        fn);
+  };
+}
+
+// Visits every wait of `enrolled`.
+auto Every(IntrusiveList<WaitMembership>& enrolled) {
+  return [&enrolled](auto fn) { enrolled.ForEach(fn); };
+}
+
+// A write the open interval accumulated reaches a per-interval observer only
+// as the interval's net change, when the interval ends.
+auto ToldOfWrite(bool accumulated) {
+  return [accumulated](const WaitMembership& membership) {
+    return !accumulated || !ToldPerInterval(membership);
+  };
+}
+
 }  // namespace
+
+void RuntimeEffects::TellChange(
+    PartWaits& enrolled, const Change& change, bool accumulated) {
+  TellEach(
+      *this, MaybeAffected(enrolled, change), change, ToldOfWrite(accumulated));
+}
 
 void RuntimeEffects::TellChange(
     IntrusiveList<WaitMembership>& enrolled, const Change& change,
     bool accumulated) {
-  const bool reaches_nothing = change.ReachesNothing();
-  enrolled.ForEach([&](WaitMembership& membership) {
-    const bool unaffected = membership.reads.has_value()
-                                ? change.KnownUnchanged(*membership.reads)
-                                : reaches_nothing;
-    if constexpr (kKeepsStatistics) {
-      TheKeptWork().Reached(unaffected);
-    }
-    // A write the open interval accumulated reaches a per-interval observer
-    // only as the interval's net change, when the interval ends.
-    if (unaffected || (accumulated && ToldPerInterval(membership))) {
-      return;
-    }
-    Reach(*this, membership);
-  });
+  TellEach(*this, Every(enrolled), change, ToldOfWrite(accumulated));
 }
 
 // The reactions woken by being reached alone are woken in the walk itself,
@@ -629,20 +676,13 @@ void RuntimeEffects::WakeParkedOn(
 }
 
 void RuntimeEffects::TellIntervalChange(
+    PartWaits& enrolled, const Change& change) {
+  TellEach(*this, MaybeAffected(enrolled, change), change, ToldPerInterval);
+}
+
+void RuntimeEffects::TellIntervalChange(
     IntrusiveList<WaitMembership>& enrolled, const Change& change) {
-  const bool reaches_nothing = change.ReachesNothing();
-  enrolled.ForEach([&](WaitMembership& membership) {
-    const bool unaffected = membership.reads.has_value()
-                                ? change.KnownUnchanged(*membership.reads)
-                                : reaches_nothing;
-    if constexpr (kKeepsStatistics) {
-      TheKeptWork().Reached(unaffected);
-    }
-    if (unaffected || !ToldPerInterval(membership)) {
-      return;
-    }
-    Reach(*this, membership);
-  });
+  TellEach(*this, Every(enrolled), change, ToldPerInterval);
 }
 
 // What runs on no thread -- a deferred effect, a timer -- or nothing at all

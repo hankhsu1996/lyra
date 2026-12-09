@@ -95,18 +95,14 @@ auto FileNameOperand(
 // namespace or a class, or a variable of the running body.
 auto WatchedVariable(const ProcessLowerer& process, const hir::Expr& named)
     -> std::optional<hir::WatchedStorage> {
-  if (std::optional<hir::ValueTarget> cell = WholeVariableTarget(
+  if (std::optional<hir::WatchedStorage> storage = WholeWatchedStorage(named)) {
+    return storage;
+  }
+  if (const std::optional<hir::RoutedValueRef> view_named = WholeRoutedTarget(
           process.Owner(), process.EnclosingScopeLowerer().HirScope(), named)) {
-    return hir::WatchedStorage{*std::move(cell)};
+    return hir::ValueTarget{*view_named};
   }
-  const auto* primary = std::get_if<hir::PrimaryExpr>(&named.data);
-  const auto* local = primary != nullptr
-                          ? std::get_if<hir::ProceduralVarRef>(&primary->data)
-                          : nullptr;
-  if (local == nullptr) {
-    return std::nullopt;
-  }
-  return *local;
+  return std::nullopt;
 }
 
 // One item a `$dumpvars` names after its levels (LRM 21.7.1.2): an instance,

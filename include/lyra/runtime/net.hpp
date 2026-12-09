@@ -2144,6 +2144,15 @@ class UnresolvedNetDriver {
     }
     Driven().DriverWrote(current_runtime(), reached, change);
   }
+  // A net showing the driver's value tells its waits what the write did to
+  // each part; one resolving it keeps what it showed and compares that itself.
+  [[nodiscard]] auto WatchedInside(const PartPath& reached) const -> bool {
+    return std::visit(
+        Overloaded{
+            [](const Contributing<T>&) { return false; },
+            [&](const Showing<T>&) { return Driven().WatchedInside(reached); }},
+        Landing());
+  }
   // A net keeps no original of what it shows: it is resolved by the
   // scheduler, never modified by an interval.
   static auto WrittenPart() -> runtime::WrittenPart {

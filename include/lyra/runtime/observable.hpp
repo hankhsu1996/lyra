@@ -7,6 +7,7 @@
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/owned_call.hpp"
 #include "lyra/runtime/part_path.hpp"
+#include "lyra/runtime/part_waits.hpp"
 #include "lyra/runtime/wait.hpp"
 #include "lyra/value/integral_words.hpp"
 
@@ -54,7 +55,8 @@ class RareWriteState {
 // parts: the waits on the whole are at the root, and the waits on a part are
 // at the node the part's path leads to, each node made when a wait first
 // needs it. A write then tells the waits at the node it wrote, at every node
-// above it and at every node below it, and visits no other.
+// above it and at every node below it, and visits no other; at each, a wait for
+// an edge the write did not make is not visited either.
 //
 // Nearly every wait is a reaction that any change of the whole place wakes
 // into a queue with nothing asked, and where those are every wait the
@@ -229,7 +231,7 @@ class Observable {
   // rather than all of it, so a write replacing it keeps what it held for that
   // wait.
   struct Node {
-    IntrusiveList<WaitMembership> enrolled;
+    PartWaits enrolled;
     std::unique_ptr<Children> children;
     bool positions_read = false;
   };
@@ -258,7 +260,7 @@ class Observable {
   // needed it yet, noted from then on as one some of whose positions a wait
   // reads where `reads_positions` says so.
   [[nodiscard]] auto EnrolledAt(const PartPath& path, bool reads_positions)
-      -> IntrusiveList<WaitMembership>&;
+      -> PartWaits&;
 
   template <class Tell>
   void TellAround(const PartPath& at, const Change& change, Tell tell);

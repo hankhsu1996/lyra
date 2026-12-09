@@ -19,6 +19,7 @@
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/event_edge.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -47,9 +48,16 @@ struct ChangeOfItsPart {
 // of the entry it belongs to, or a change of its part. The leaves watching for
 // one event name one observation between them, since what is being watched
 // for is one thing.
+//
+// Where the entry's operand is the part a leaf watches, the edge of that
+// part's least significant bit the entry waits for (LRM 9.4.2) is the leaf's
+// too, so a write of the part that says what the bit did passes by the leaf
+// unless the bit made that edge; any other leaf waits for any change, and the
+// observation decides.
 struct ObservedLeaf {
   std::variant<hir::SensitivityEntry, HeldEvent> watched;
   std::variant<mir::LocalId, ChangeOfItsPart> observation;
+  support::EventEdge edge = support::EventEdge::kAnyChange;
 };
 
 // Each wait builder below is templated over the lowering the wait is built in

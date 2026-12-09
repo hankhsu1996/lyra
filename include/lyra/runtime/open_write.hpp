@@ -73,9 +73,27 @@ class OpenWrite {
   }
 
   // A write of a run of elements changed those from `begin` to one before
-  // `end`, none where the two are the same.
+  // `end`, none where the two are the same. A write that kept the array the
+  // run is written over tells what it finds comparing that instead.
   void Moved(std::int64_t begin, std::int64_t end) {
+    if (landing_of_ != nullptr) {
+      return;
+    }
     bracket_of_->moved(bracket_.data(), begin, end);
+  }
+
+  // A run of the elements of `part`, a fixed-size array laid out by `type`,
+  // is about to be written over. Where a wait watches inside it, the write
+  // keeps it whole from before, since the positions the run changed say
+  // nothing of what an element held, and tells each element what became of
+  // it. It announces nothing itself; what the run modifies is announced
+  // element by element.
+  void KeepForARun(const value::ValueType& type, void* part) {
+    if (!bracket_of_->watched_inside(bracket_.data())) {
+      return;
+    }
+    std::construct_at(Landing<LaidOutLanding>(landing_.data()), type, part);
+    landing_of_ = &kLaidOutLandingOf;
   }
 
   // Whether what a write lands on is worth keeping from before it; and the
@@ -186,6 +204,7 @@ class OpenWrite {
   struct BracketOf {
     void* (*storage)(void* room);
     bool (*undecided)(void* room);
+    bool (*watched_inside)(void* room);
     bool (*announces)(void* room);
     void (*formed)(void* room, const StepFormed& formed);
     void (*stepped)(void* room, const PartPath& step);
@@ -212,6 +231,9 @@ class OpenWrite {
       },
       .undecided = [](void* room) -> bool {
         return Bracket<Sink>(room)->Tells();
+      },
+      .watched_inside = [](void* room) -> bool {
+        return Bracket<Sink>(room)->WatchedInside();
       },
       .announces = [](void* room) -> bool {
         return Bracket<Sink>(room)->Announces();

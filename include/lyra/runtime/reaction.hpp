@@ -101,7 +101,7 @@ class Reaction final : public ProcessExecution, public Schedulable {
   void Reached(RuntimeEffects& effects, const WaitMembership& membership) {
     switch (disposition_) {
       case Disposition::kBlocked:
-        if (membership.observation.Fires()) {
+        if (ReachingIsAnEvent(membership)) {
           Wake(effects);
         }
         return;

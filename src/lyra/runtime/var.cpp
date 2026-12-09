@@ -117,12 +117,12 @@ void ErasedReference::AfterModify(
       holder);
 }
 
-auto ErasedReference::WatchedInside() const -> bool {
+auto ErasedReference::WatchedInside(const PartPath& within) const -> bool {
   return std::visit(
       Overloaded{
           [](std::monostate) { return false; },
           [&](VariableCell* variable) {
-            return NamesItsPart() && variable->WatchedInside(path);
+            return NamesItsPart() && variable->WatchedInside(path.Join(within));
           },
           [](GcObject*) { return false; }, [](HeldByNet) { return false; }},
       holder);

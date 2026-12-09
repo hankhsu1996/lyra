@@ -1,5 +1,8 @@
 #pragma once
 
+#include <array>
+#include <cstddef>
+
 namespace lyra::runtime {
 
 // A link in an intrusive list: the list holds no storage of its own, and an
@@ -166,6 +169,46 @@ class IntrusiveList {
   template <class Fn>
   void ForEachFrom(Node& from, Fn fn) {
     WalkFrom(&static_cast<Link&>(from), fn);
+  }
+
+  // Visits each node of every list `lists` names, each list holding its nodes
+  // in the order `rank` puts them, in that order across all of them, as a
+  // merge of sorted runs does; a list named by null is passed over. `fn` may
+  // unlink the one it is handed -- every walk has already stepped past it --
+  // but must not unlink any other.
+  template <std::size_t N, class Rank, class Fn>
+  static void ForEachInOrder(
+      const std::array<IntrusiveList*, N>& lists, Rank rank, Fn fn) {
+    // Where the walk of each list stands: the next node it visits, none once
+    // it has visited the last.
+    struct Walk {
+      Link* at = nullptr;
+      const Link* end = nullptr;
+    };
+    std::array<Walk, N> walks{};
+    auto walk = walks.begin();
+    for (IntrusiveList* list : lists) {
+      if (list != nullptr && !list->Empty()) {
+        *walk = Walk{.at = list->sentinel_.next, .end = &list->sentinel_};
+      }
+      ++walk;
+    }
+    for (;;) {
+      Walk* first = nullptr;
+      for (Walk& each : walks) {
+        if (each.at != nullptr &&
+            (first == nullptr ||
+             rank(NodeOf(*each.at)) < rank(NodeOf(*first->at)))) {
+          first = &each;
+        }
+      }
+      if (first == nullptr) {
+        return;
+      }
+      Link* const link = first->at;
+      first->at = link->next == first->end ? nullptr : link->next;
+      fn(NodeOf(*link));
+    }
   }
 
   // The same until `fn` answers false of a node, which this answers; `fn`

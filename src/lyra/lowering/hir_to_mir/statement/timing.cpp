@@ -26,6 +26,7 @@
 #include "lyra/lowering/hir_to_mir/condition.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/deferred_effect.hpp"
+#include "lyra/lowering/hir_to_mir/endpoint.hpp"
 #include "lyra/lowering/hir_to_mir/expression/calls.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
@@ -144,27 +145,20 @@ auto BuildEventOccurred(
 auto BuildWatchedValue(
     const mir::CompilationUnit& unit, mir::Builder block,
     support::EventEdge edge, mir::ExprId value) -> mir::ExprId {
-  switch (edge) {
-    case support::EventEdge::kAnyChange:
-      return value;
-    case support::EventEdge::kPosedge:
-    case support::EventEdge::kNegedge:
-    case support::EventEdge::kBothEdges: {
-      const std::optional<mir::TypeId> bit_type =
-          LeastSignificantBitType(unit, block.Get(value).type);
-      if (!bit_type.has_value()) {
-        throw InternalError(
-            "BuildWatchedValue: an edge is watched on a value that is not "
-            "integral, which the front end refuses -- please report this as a "
-            "bug");
-      }
-      return ConvertToType(
-          unit, block, BuildLeastSignificantBit(unit, block, value, *bit_type),
-          mir::PackedVectorOf(
-              unit.types, 1, mir::IntegralStateKind::kFourState));
-    }
+  if (!support::IsAnEdge(edge)) {
+    return value;
   }
-  throw InternalError("BuildWatchedValue: unknown event edge");
+  const std::optional<mir::TypeId> bit_type =
+      LeastSignificantBitType(unit, block.Get(value).type);
+  if (!bit_type.has_value()) {
+    throw InternalError(
+        "BuildWatchedValue: an edge is watched on a value that is not "
+        "integral, which the front end refuses -- please report this as a "
+        "bug");
+  }
+  return ConvertToType(
+      unit, block, BuildLeastSignificantBit(unit, block, value, *bit_type),
+      mir::PackedVectorOf(unit.types, 1, mir::IntegralStateKind::kFourState));
 }
 
 // The value `lower_value` builds in the frame it is handed, evaluated as the
@@ -269,7 +263,7 @@ auto ReadingOfValueChange(
   // it (LRM 8.29): one that expires has changed into whatever is read next.
   if (const auto* handle =
           unit.types.Get(type).template As<mir::ManagedRefType>();
-      handle != nullptr && edge == support::EventEdge::kAnyChange) {
+      handle != nullptr && !support::IsAnEdge(edge)) {
     const mir::TypeId weak = unit.types.Intern(
         mir::Type{mir::LibraryType{
             .decl = support::LibraryDecl::kWeakReference,
@@ -806,6 +800,29 @@ auto BuildChangeDecidedEventWaitStmt(
       });
 }
 
+// The edge the leaf of an entry waiting for `change` waits for: where the
+// entry's operand is the one part the entry reads, the entry's own, which is
+// an edge of that part's least significant bit (LRM 9.4.2); otherwise any
+// change, the entry's observation deciding what an edge of its operand is.
+auto EdgeOfItsPart(
+    const base::Arena<hir::Expr, hir::ExprId>& exprs,
+    const hir::ValueChange& change) -> support::EventEdge {
+  if (change.cells.size() != 1) {
+    return support::EventEdge::kAnyChange;
+  }
+  const hir::SensitivityEntry& cell = change.cells.front();
+  const bool operand_is_the_part = std::visit(
+      Overloaded{
+          [&](const hir::WatchedWhole&) {
+            return WholeWatchedStorage(exprs.Get(change.signal)) == cell.cell;
+          },
+          [&](const hir::WatchedSelect& select) {
+            return select.prefix == change.signal;
+          }},
+      cell.part);
+  return operand_is_the_part ? change.edge : support::EventEdge::kAnyChange;
+}
+
 }  // namespace
 
 // LRM 15.5.1: triggering reaches RuntimeEffects to wake what waits on the
@@ -868,13 +885,24 @@ auto BuildEventLeaves(
   for (const hir::EventEntry& entry : ec.entries) {
     auto armed = ArmEntry(lowerer, frame, entry, PotentiallyEvaluated{});
     if (!armed) return std::unexpected(std::move(armed.error()));
+    const support::EventEdge edge = std::visit(
+        Overloaded{
+            [&](const hir::ValueChange& change) {
+              return EdgeOfItsPart(lowerer.HirExprs(), change);
+            },
+            [](const hir::NamedEventTrigger&) {
+              return support::EventEdge::kAnyChange;
+            }},
+        entry.occurrence);
     std::visit(
         Overloaded{
             [&](std::span<const hir::SensitivityEntry> cells) {
               for (const hir::SensitivityEntry& cell : cells) {
                 leaves.push_back(
                     ObservedLeaf{
-                        .watched = cell, .observation = armed->observation});
+                        .watched = cell,
+                        .observation = armed->observation,
+                        .edge = edge});
               }
             },
             [&](const HeldEvent& event) {

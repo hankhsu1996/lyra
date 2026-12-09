@@ -592,7 +592,7 @@ void WideRefSet(void* reference, std::int64_t width, const void* value) {
             });
       },
       [&](const auto& tell) {
-        ReplaceWhole(held, lent.WatchedInside(), assign, tell);
+        ReplaceWhole(held, lent.WatchedInside(PartPath{}), assign, tell);
       });
 }
 
@@ -748,6 +748,9 @@ class ReferenceWrite {
       const PartPath& reached, const Change& change, bool accumulated) const {
     lent_.AfterModify(reached, change, accumulated);
   }
+  [[nodiscard]] auto WatchedInside(const PartPath& reached) const -> bool {
+    return lent_.WatchedInside(reached);
+  }
   [[nodiscard]] auto WrittenPart() const -> lyra::runtime::WrittenPart {
     return WrittenPartThrough(lent_);
   }
@@ -821,6 +824,9 @@ class CellWrite {
       const PartPath& reached, const Change& change, bool accumulated) const {
     cell_->AfterModify(reached, change, accumulated);
   }
+  [[nodiscard]] auto WatchedInside(const PartPath& reached) const -> bool {
+    return cell_->WatchedInside(reached);
+  }
   // A variable keeps its parts' originals.
   [[nodiscard]] auto WrittenPart() const -> lyra::runtime::WrittenPart {
     return {.place = cell_};
@@ -868,6 +874,9 @@ class DriverWrite {
   void AfterModify(
       const PartPath& reached, const Change& change, bool accumulated) const {
     driver_.AfterModify(reached, change, accumulated);
+  }
+  [[nodiscard]] auto WatchedInside(const PartPath& reached) const -> bool {
+    return driver_.WatchedInside(reached);
   }
   [[nodiscard]] static auto WrittenPart() -> lyra::runtime::WrittenPart {
     return UnresolvedNetDriver<T>::WrittenPart();
@@ -917,7 +926,8 @@ void WriteLaidOutThrough(
             });
       },
       [&](const auto& tell) {
-        ReplaceLaidOut(type, lent.storage, lent.WatchedInside(), assign, tell);
+        ReplaceLaidOut(
+            type, lent.storage, lent.WatchedInside(PartPath{}), assign, tell);
       });
 }
 
@@ -3262,11 +3272,12 @@ void lyra_rt_timer_arm(
 auto lyra_rt_trigger_make(
     void* place, const void* observation, void* steps,
     std::uint64_t steps_count, std::int64_t first, std::int64_t count,
-    void* out) -> void* {
+    std::int64_t edge, void* out) -> void* {
   return Emplace(
-      out, Trigger(
-               WatchedPlace::FromWord(place), Read<Observation>(observation),
-               SpanAt<const std::int64_t>(steps, steps_count), first, count));
+      out,
+      Trigger(
+          WatchedPlace::FromWord(place), Read<Observation>(observation),
+          SpanAt<const std::int64_t>(steps, steps_count), first, count, edge));
 }
 
 auto lyra_rt_observation_on_reaching(void* out) -> void* {
@@ -7136,6 +7147,7 @@ auto lyra_rt_laidout_designated(
     designated.write->BeforeModifyLaidOut(type, part);
     return part;
   }
+  designated.write->KeepForARun(type, part);
   if (!designated.write->Announces()) {
     return part;
   }

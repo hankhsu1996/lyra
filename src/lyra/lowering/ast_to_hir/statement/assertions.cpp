@@ -892,14 +892,14 @@ auto LowerPropertySpec(
   if (parts.disable_condition != nullptr) {
     auto cond_or = proc.LowerExpr(*parts.disable_condition, frame);
     if (!cond_or) return std::unexpected(std::move(cond_or.error()));
-    auto sensitivity_or =
-        CellsOfWaitedExpression(proc, frame, *parts.disable_condition);
+    const hir::ExprId condition = frame.Exprs().Add(*std::move(cond_or));
+    auto sensitivity_or = CellsOfWaitedExpression(
+        proc, frame, *parts.disable_condition, condition);
     if (!sensitivity_or) {
       return std::unexpected(std::move(sensitivity_or.error()));
     }
     disable = hir::DisableCondition{
-        .condition = frame.Exprs().Add(*std::move(cond_or)),
-        .sensitivity = *std::move(sensitivity_or)};
+        .condition = condition, .sensitivity = *std::move(sensitivity_or)};
   }
 
   auto body_or = LowerPropertyExpr(

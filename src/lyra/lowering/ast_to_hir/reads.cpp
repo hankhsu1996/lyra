@@ -197,8 +197,8 @@ auto RefusedWhenAsked(diag::Diagnostic diagnostic, diag::SourceSpan body)
 
 template <typename Lowerer>
 auto CellsOfWaitedExpression(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::Expression& expr)
-    -> diag::Result<std::vector<hir::SensitivityEntry>> {
+    Lowerer& lowerer, WalkFrame frame, const slang::ast::Expression& expr,
+    hir::ExprId lowered) -> diag::Result<std::vector<hir::SensitivityEntry>> {
   // A read is analyzed in the symbol whose code holds it: the procedure, or
   // outside any the scope itself.
   const slang::ast::Symbol& holder = [&]() -> const slang::ast::Symbol& {
@@ -209,15 +209,16 @@ auto CellsOfWaitedExpression(
     }
   }();
   return lowerer.Owner().SensitivityEntriesOf(
-      lowerer, lowerer.Owner().Sensitivity().AnalyzeReads(expr, holder), frame);
+      lowerer, lowerer.Owner().Sensitivity().AnalyzeReads(expr, holder), frame,
+      expr, lowered);
 }
 
 template auto CellsOfWaitedExpression(
-    ProcessLowerer&, WalkFrame, const slang::ast::Expression&)
+    ProcessLowerer&, WalkFrame, const slang::ast::Expression&, hir::ExprId)
     -> diag::Result<std::vector<hir::SensitivityEntry>>;
 template auto CellsOfWaitedExpression(
-    StructuralScopeLowerer&, WalkFrame, const slang::ast::Expression&)
-    -> diag::Result<std::vector<hir::SensitivityEntry>>;
+    StructuralScopeLowerer&, WalkFrame, const slang::ast::Expression&,
+    hir::ExprId) -> diag::Result<std::vector<hir::SensitivityEntry>>;
 
 auto ReadsOfFunctionBody(
     ProcessLowerer& proc, WalkFrame frame,

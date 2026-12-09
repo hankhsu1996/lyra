@@ -116,13 +116,14 @@ event list is a list of leaves, each with its own expression, its own last value
 -- any change, or an edge of the least significant bit -- and its own gate. `or` ORs events rather
 than operands (LRM 9.4.2.1), so `@(a or b)` fires on a change of `a` whether or not `a | b` moved;
 `iff` binds to one leaf and is read only once that leaf's expression has moved, never watched (LRM
-9.4.2.3). A leaf's last value advances on every candidacy, fired or held back by its gate, so it is
-never compared against a value the design has left behind. A named event is a leaf over the object
-the event names where the wait begins, compared by how many times it has been triggered (LRM
-15.5.2), which is why an event and a value change stand in one list and `wait (e.triggered)` needs
-nothing of its own. An event that names no object is one nothing can trigger: triggering it does
-nothing, a wait on it waits as long as the run lasts, and its `triggered` answers 0 (LRM 15.5.5.2).
-An edge operand is anything of the standard's integral set (LRM 6.11.1).
+9.4.2.3). A leaf that keeps a last value advances it on every candidacy, fired or held back by its
+gate, so it is never compared against a value the design has left behind; a leaf whose edge the
+write decides keeps none (below). A named event is a leaf over the object the event names where the
+wait begins, compared by how many times it has been triggered (LRM 15.5.2), which is why an event
+and a value change stand in one list and `wait (e.triggered)` needs nothing of its own. An event
+that names no object is one nothing can trigger: triggering it does nothing, a wait on it waits as
+long as the run lasts, and its `triggered` answers 0 (LRM 15.5.5.2). An edge operand is anything of
+the standard's integral set (LRM 6.11.1).
 
 What a leaf depends on is what its last evaluation reached, not what its text names. LRM 9.4.2
 requires a change to an object's data member, an aggregate element or a dynamic array's size read by
@@ -218,7 +219,16 @@ what that evaluation reached (LRM 4.5, 9.4.2, 9.4.2.3). Where the expression and
 nothing but storage elaboration bound, the change decides instead, evaluating them where it lands:
 LRM 4.7 permits that schedule, and such an evaluation does nothing, fails in no way and depends on
 no process, so nothing can tell it from the process evaluating. It saves resuming a process to learn
-a change was no event -- every falling edge of `@(posedge clk)`. Which side a wait is on is a
+a change was no event -- every falling edge of `@(posedge clk)`. Where the expression is itself one
+part of such storage and the leaf waits for an edge, the write that changed the part decides the
+edge from what its least significant bit held before and after (Table 9-2), as it decides any
+change, so the leaf compares nothing, a write that made no such edge does not visit it, and only its
+qualifier is read once the edge occurred. A leaf over any other value compares its last value by
+Table 9-2 in the code compiled for the wait, as it compares any other change there. A leaf that
+compared for itself would go stale the moment a write skipped it: after `0 -> 1` and a skipped
+`1 -> 0`, it would read `0 -> x` as `1 -> x`, a negedge, and miss the posedge. So every write
+reaching such a bit says what it held, which is why a run written over an array a wait watches
+inside keeps the array ([`storage.md`](storage.md) invariant 13). Which side a wait is on is a
 question about the expression, answered as clang's `Expr::HasSideEffects` walks: a call, a write, a
 read through a handle or a virtual interface, or a property read makes the process decide.
 Evaluating any other expression at the change fails LRM 4.5, which makes evaluation an event of the
@@ -288,7 +298,11 @@ placing each blocked reaction and asking nothing, as an async runtime's change n
 and writes in place and notifies with no value. The walk links the reactions it wakes onto the back
 of that queue one after another and closes the queue once, at its end. The tree and the rest are
 made the first time one is needed, and once any other wait enrols, the reactions join it at the root
-ahead of it, so every wait is told in the order it was enrolled.
+ahead of it. A part keeps its waits apart by what each waits for -- any change of what it reads, or
+a posedge, a negedge or either edge of the bit it reads -- as a signal keeps an event for each, and
+a change visits the waits for an edge only where some bit it reached made that edge. Each wait keeps
+when it enrolled, and the waits a change visits at one part are told in that order, so every wait is
+told in the order it was enrolled.
 
 What the write compares, and where it can say only that a part may have changed, is
 [`storage.md`](storage.md) invariant 13; a write of bits of a packed value tells each wait which of
@@ -305,9 +319,9 @@ of a variable a body declares, which ends with an activation the list outlasts, 
 reached.
 
 So what a change is measured from has one holder per kind of observation: an observation of storage
-asks the write, which holds what it replaced; an observation of an expression's value keeps that
-value itself; a per-interval observer is told from the originals its interval keeps (below). The
-engine keeps no earlier value of anything.
+asks the write, which holds what it replaced, and so does an edge of a bit of storage; an
+observation of an expression's value keeps that value itself; a per-interval observer is told from
+the originals its interval keeps (below). The engine keeps no earlier value of anything.
 
 Where a wait on a place watches is asked of the type that stands for the place's storage, and every
 place a wait or a read report names is handed to that one question however it was reached: a

@@ -109,6 +109,8 @@ struct Reads {
 // sealed that it reads -- a change to any of which is a candidacy for the event
 // rather than the event itself. What it reaches through a handle, an interface
 // or a call is the expression's own nodes, found as an evaluation reaches them.
+// Where the expression is itself the select naming a cell's part, that part's
+// prefix is `signal`, so a reader can tell the part is the operand.
 struct ValueChange {
   ExprId signal;
   support::EventEdge edge{};

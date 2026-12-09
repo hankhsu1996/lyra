@@ -1,6 +1,7 @@
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
 
 #include <array>
+#include <cstdint>
 #include <expected>
 #include <optional>
 #include <span>
@@ -177,28 +178,38 @@ struct PartOperands {
   mir::ExprId count;
 };
 
+// The operands of `count` positions of `part` from its first, fewer than it
+// holds where a leaf reads only its least significant bit.
+auto OperandsOf(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    const WatchedPart& part, std::uint64_t count) -> PartOperands {
+  return PartOperands{
+      .steps = mir::BuildMachineIntArray(unit, block, part.steps),
+      .first = part.run.has_value()
+                   ? BuildToInt64Call(unit, block, part.run->first)
+                   : mir::BuildMachineCount(unit, block, 0),
+      .count = mir::BuildMachineCount(unit, block, count)};
+}
+
+// The operands of all of `part`.
 auto OperandsOf(
     const mir::CompilationUnit& unit, mir::Builder block,
     const WatchedPart& part) -> PartOperands {
-  const mir::ExprId steps = mir::BuildMachineIntArray(unit, block, part.steps);
-  if (!part.run.has_value()) {
-    return PartOperands{
-        .steps = steps,
-        .first = mir::BuildMachineCount(unit, block, 0),
-        .count = mir::BuildMachineCount(unit, block, 0)};
-  }
-  return PartOperands{
-      .steps = steps,
-      .first = BuildToInt64Call(unit, block, part.run->first),
-      .count = mir::BuildMachineCount(unit, block, part.run->count)};
+  return OperandsOf(
+      unit, block, part, part.run.has_value() ? part.run->count : 0);
 }
 
 // The trigger a wait enrols on the part `part` of what `place` reports to,
-// reaching which is an event as `observation` says.
+// reaching which is an event as `observation` says, and that waits for `edge`
+// of the part's least significant bit (LRM 9.4.2), the one bit a leaf for an
+// edge then reads.
 auto ConstructTrigger(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId place,
-    mir::LocalId observation, const WatchedPart& part) -> mir::ExprId {
-  const PartOperands operands = OperandsOf(unit, block, part);
+    mir::LocalId observation, const WatchedPart& part, support::EventEdge edge)
+    -> mir::ExprId {
+  const PartOperands operands = support::IsAnEdge(edge)
+                                    ? OperandsOf(unit, block, part, 1)
+                                    : OperandsOf(unit, block, part);
   return block.Add(
       mir::Expr{
           .data =
@@ -207,7 +218,10 @@ auto ConstructTrigger(
                   .arguments =
                       {place,
                        block.ReadLocal(observation, unit.builtins.observation),
-                       operands.steps, operands.first, operands.count}},
+                       operands.steps, operands.first, operands.count,
+                       mir::BuildMachineIntLiteral(
+                           unit, block,
+                           std::int64_t{std::to_underlying(edge)})}},
           .type = unit.builtins.trigger});
 }
 
@@ -277,14 +291,16 @@ auto ReportedCellOf(
 // One leaf of the wait: the place it watches, what decides whether what happens
 // there is an event, and which bits of that place's packed encoding it reads.
 // A change of its part is decided by being reached where a write says whether
-// the part changed, and otherwise by the watch of the part's value.
+// the part changed, and otherwise by the watch of the part's value; so is an
+// edge of the part's least significant bit, which a write says only of a part
+// whose change it says.
 template <typename Lowerer>
 auto BuildTriggerExpr(
     mir::Builder block, const WalkFrame& frame,
     const mir::CompilationUnit& unit, Lowerer& lowerer,
     const hir::SensitivityEntry& entry,
-    const std::variant<mir::LocalId, ChangeOfItsPart>& decided_by)
-    -> diag::Result<mir::ExprId> {
+    const std::variant<mir::LocalId, ChangeOfItsPart>& decided_by,
+    support::EventEdge edge) -> diag::Result<mir::ExprId> {
   const WalkFrame block_frame = frame.WithBlock(&block.Body());
   auto cell = ReportedCellOf(lowerer, block_frame, entry);
   if (!cell) return std::unexpected(std::move(cell.error()));
@@ -300,7 +316,9 @@ auto BuildTriggerExpr(
           }},
       decided_by);
   if (!observation) return std::unexpected(std::move(observation.error()));
-  return ConstructTrigger(unit, block, cell->place, *observation, cell->part);
+  return ConstructTrigger(
+      unit, block, cell->place, *observation, cell->part,
+      cell->compared.has_value() ? support::EventEdge::kAnyChange : edge);
 }
 
 // The leaf watching for the event `event` holds to be triggered: the place the
@@ -316,7 +334,9 @@ auto BuildEventTriggerExpr(
               .receiver = block.LocalPlace(event.handle, unit.builtins.event)},
           {},
           mir::LibraryTypeOf(unit.types, support::LibraryDecl::kWatchedPlace)));
-  return ConstructTrigger(unit, block, reports_to, observation, WatchedPart{});
+  return ConstructTrigger(
+      unit, block, reports_to, observation, WatchedPart{},
+      support::EventEdge::kAnyChange);
 }
 
 // Appends `entry(arguments)`, acting on the report, to `block`.
@@ -621,7 +641,8 @@ auto BuildTrigger(
       Overloaded{
           [&](const hir::SensitivityEntry& entry) -> diag::Result<mir::ExprId> {
             return BuildTriggerExpr(
-                target_block, frame, unit, lowerer, entry, leaf.observation);
+                target_block, frame, unit, lowerer, entry, leaf.observation,
+                leaf.edge);
           },
           [&](const HeldEvent& event) -> diag::Result<mir::ExprId> {
             const mir::LocalId observation = std::visit(
@@ -721,7 +742,9 @@ auto BuildStorageChangeTrigger(
   const mir::LocalId observation = DeclareObservation(
       unit, frame, block, support::BuiltinFn::kObservationOnReaching, {});
   const mir::ExprId place = WatchedPlaceOf(unit, block, storage);
-  return ConstructTrigger(unit, block, place, observation, WatchedPart{});
+  return ConstructTrigger(
+      unit, block, place, observation, WatchedPart{},
+      support::EventEdge::kAnyChange);
 }
 
 template <typename Lowerer>
