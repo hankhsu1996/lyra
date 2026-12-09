@@ -39,6 +39,7 @@
 #include "lyra/lowering/ast_to_hir/name_in_a_path.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/reads.hpp"
+#include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/std_classes.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
@@ -240,7 +241,7 @@ auto RepresentationOf(const slang::ast::Type& type, diag::SourceSpan span)
                                : std::nullopt,
         .members = {}};
     for (const auto& field :
-         structure->membersOfType<slang::ast::FieldSymbol>()) {
+         MembersOfType<slang::ast::FieldSymbol>(*structure)) {
       auto member = RepresentationOf(field.getType(), span);
       if (!member) return member;
       c_struct.members.push_back(*std::move(member));
