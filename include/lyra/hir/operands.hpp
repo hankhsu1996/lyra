@@ -10,6 +10,7 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/hir/assertion.hpp"
 #include "lyra/hir/constraint.hpp"
+#include "lyra/hir/conversion.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/pattern.hpp"
@@ -46,6 +47,30 @@ inline auto IgnoreStaticMemberBase(
     return exprs.Get(access->member);
   }
   return expr;
+}
+
+// The expression `id` names as the source wrote it, with every conversion the
+// language puts on an operand by its context set aside, as clang's
+// `IgnoreImpCasts` sets aside the casts no source text wrote.
+inline auto IgnoreImplicitConversions(
+    const base::Arena<Expr, ExprId>& exprs, ExprId id) -> ExprId {
+  for (;;) {
+    const auto* conversion = std::get_if<ConversionExpr>(&exprs.Get(id).data);
+    if (conversion == nullptr) return id;
+    switch (conversion->kind) {
+      case ConversionKind::kImplicit:
+      case ConversionKind::kPropagated:
+        id = conversion->operand;
+        continue;
+      case ConversionKind::kStreamingConcat:
+      case ConversionKind::kExplicit:
+      case ConversionKind::kBitstreamCast:
+      case ConversionKind::kConstCast:
+      case ConversionKind::kCondition:
+        return id;
+    }
+    throw InternalError("IgnoreImplicitConversions: unknown conversion kind");
+  }
 }
 
 void ReachSensitivityEntry(const SensitivityEntry& entry, const auto& reach) {
@@ -241,6 +266,26 @@ void ReachRangeBounds(const RangeBounds& bounds, const auto& reach) {
       bounds);
 }
 
+// Calls `operand` with each expression a value range is written with, a side
+// left open with `$` having none.
+void ReachValueRange(const ValueRangeExpr& range, const auto& operand) {
+  std::visit(
+      Overloaded{
+          [&](const SimpleValueRange& r) {
+            if (r.lo.has_value()) operand(*r.lo);
+            if (r.hi.has_value()) operand(*r.hi);
+          },
+          [&](const AbsoluteToleranceRange& r) {
+            operand(r.center);
+            operand(r.tolerance);
+          },
+          [&](const RelativeToleranceRange& r) {
+            operand(r.center);
+            operand(r.tolerance);
+          }},
+      range.form);
+}
+
 void ReachReceiver(const CovergroupReceiver& receiver, const auto& operand) {
   std::visit(
       Overloaded{
@@ -292,10 +337,7 @@ void ForEachOperand(const ExprData& data, const auto& reach) {
           [](const CalleeDefaultExpr&) {},
           [&](const ConversionExpr& e) { operand(e.operand); },
           [](const ConstantExpr&) {},
-          [&](const ValueRangeExpr& e) {
-            optional_operand(e.lo);
-            optional_operand(e.hi);
-          },
+          [&](const ValueRangeExpr& e) { ReachValueRange(e, operand); },
           [&](const InsideExpr& e) {
             operand(e.lhs);
             operands(e.items);
@@ -704,8 +746,7 @@ void ForEachConstraintOperand(
           [&](const DistConstraint& c) {
             operand(c.subject);
             for (const DistItem& item : c.items) {
-              operand(item.low);
-              if (item.high.has_value()) operand(*item.high);
+              operand(item.value);
               if (item.weight.has_value()) operand(*item.weight);
             }
             if (c.default_weight.has_value()) operand(*c.default_weight);

@@ -6,7 +6,6 @@
 #include <slang/ast/Constraints.h>
 #include <slang/ast/Expression.h>
 #include <slang/ast/expressions/MiscExpressions.h>
-#include <slang/ast/expressions/OperatorExpressions.h>
 #include <slang/ast/symbols/VariableSymbols.h>
 #include <slang/ast/types/Type.h>
 #include <slang/syntax/AllSyntax.h>
@@ -85,29 +84,22 @@ auto ProcessLowerer::LowerConstraint(
         if (!subject) return std::unexpected(std::move(subject.error()));
         std::vector<hir::DistItem> items;
         for (const auto& item : dist->items()) {
-          hir::DistItem lowered{};
-          if (const auto* range =
-                  item.value.as_if<slang::ast::ValueRangeExpression>()) {
-            auto low = expr(range->left());
-            if (!low) return std::unexpected(std::move(low.error()));
-            auto high = expr(range->right());
-            if (!high) return std::unexpected(std::move(high.error()));
-            lowered.low = *low;
-            lowered.high = *high;
-          } else {
-            auto value = expr(item.value);
-            if (!value) return std::unexpected(std::move(value.error()));
-            lowered.low = *value;
-          }
+          auto value = expr(item.value);
+          if (!value) return std::unexpected(std::move(value.error()));
+          std::optional<hir::ExprId> weight;
+          bool weight_per_range = false;
           if (item.weight.has_value()) {
-            auto weight = expr(*item.weight->expr);
-            if (!weight) return std::unexpected(std::move(weight.error()));
-            lowered.weight = *weight;
-            lowered.weight_per_range =
-                item.weight->kind ==
-                slang::ast::DistExpression::DistWeight::PerRange;
+            auto written = expr(*item.weight->expr);
+            if (!written) return std::unexpected(std::move(written.error()));
+            weight = *written;
+            weight_per_range = item.weight->kind ==
+                               slang::ast::DistExpression::DistWeight::PerRange;
           }
-          items.push_back(lowered);
+          items.push_back(
+              hir::DistItem{
+                  .value = *value,
+                  .weight = weight,
+                  .weight_per_range = weight_per_range});
         }
         std::optional<hir::ExprId> default_weight;
         if (const auto* stated = dist->defaultWeight();

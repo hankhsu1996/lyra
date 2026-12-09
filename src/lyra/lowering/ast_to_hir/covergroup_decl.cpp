@@ -323,48 +323,13 @@ class DeclBuilder {
     return options;
   }
 
-  auto Element(const slang::ast::Expression& value)
-      -> diag::Result<hir::BinElement> {
-    const auto* range = value.as_if<slang::ast::ValueRangeExpression>();
-    if (range == nullptr) {
-      auto lowered = AddLowered(value);
-      if (!lowered) return std::unexpected(std::move(lowered.error()));
-      return hir::BinElement{hir::BinValue{.value = *lowered}};
-    }
-    const auto end = [&](const slang::ast::Expression& written)
-        -> diag::Result<std::optional<hir::ExprId>> {
-      if (written.kind == slang::ast::ExpressionKind::UnboundedLiteral) {
-        return std::optional<hir::ExprId>{};
-      }
-      auto lowered = AddLowered(written);
-      if (!lowered) return std::unexpected(std::move(lowered.error()));
-      return std::optional<hir::ExprId>{*lowered};
-    };
-    auto left = end(range->left());
-    if (!left) return std::unexpected(std::move(left.error()));
-    auto right = end(range->right());
-    if (!right) return std::unexpected(std::move(right.error()));
-    switch (range->rangeKind) {
-      case slang::ast::ValueRangeKind::Simple:
-        return hir::BinElement{hir::BinRange{.low = *left, .high = *right}};
-      case slang::ast::ValueRangeKind::AbsoluteTolerance:
-      case slang::ast::ValueRangeKind::RelativeTolerance:
-        return hir::BinElement{hir::BinTolerance{
-            .center = **left,
-            .tolerance = **right,
-            .in_percent = range->rangeKind ==
-                          slang::ast::ValueRangeKind::RelativeTolerance}};
-    }
-    throw InternalError("DeclBuilder::Element: unknown kind of value range");
-  }
-
   auto Elements(std::span<const slang::ast::Expression* const> values)
-      -> diag::Result<std::vector<hir::BinElement>> {
-    std::vector<hir::BinElement> elements;
+      -> diag::Result<std::vector<hir::ExprId>> {
+    std::vector<hir::ExprId> elements;
     for (const slang::ast::Expression* value : values) {
-      auto element = Element(*value);
+      auto element = AddLowered(*value);
       if (!element) return std::unexpected(std::move(element.error()));
-      elements.push_back(*std::move(element));
+      elements.push_back(*element);
     }
     return elements;
   }
@@ -1243,7 +1208,6 @@ void UnitLowerer::ResolveCoverageLibrary() {
                 .add_range = of("add_range"),
                 .add_range_from_least = of("add_range_from_least"),
                 .add_range_to_greatest = of("add_range_to_greatest"),
-                .add_tolerance = of("add_tolerance"),
                 .add_default_bin = of("add_default_bin"),
                 .begin_bins = of("begin_bins"),
                 .end_bins = of("end_bins"),

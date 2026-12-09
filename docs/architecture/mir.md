@@ -1081,7 +1081,10 @@ change, the premise is named too.
   computes (Notes): every backend would re-implement the desugaring or call an opaque helper that
   constant folding, dead-arm elimination and jump-table synthesis cannot see through. The switch is
   not this: it is a dispatch on a machine integer's value, which carries no case equality, no
-  wildcard and no order.
+  wildcard and no order. A value range (LRM 11.4.13) is no MIR operand for the same reason, in
+  whichever form it is written. HIR-to-MIR works out its two bounds once, a tolerance range's from
+  its center as the clause defines them, and a membership test, a bin and a distribution item each
+  read those bounds, as values or, where a random variable decides them, as the solver's terms.
 - **A MIR node kind invented to express a backend-side storage realization or runtime library
   wrapper** -- a `ReadCell` / `WriteCell` / `MutateCell` node for one backend's observable cell, an
   `AcquireLock` / `ReleaseLock` node for some scheduling discipline. It fails invariant 10's open

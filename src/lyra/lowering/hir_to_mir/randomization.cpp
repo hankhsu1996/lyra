@@ -52,6 +52,7 @@
 #include "lyra/lowering/hir_to_mir/statement/foreach.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/value_operations.hpp"
+#include "lyra/lowering/hir_to_mir/value_range.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -663,8 +664,8 @@ auto Operands(const ConstraintWriter& w, hir::ExprId id)
           },
           [](const hir::ValueRangeExpr& e) -> std::vector<hir::ExprId> {
             std::vector<hir::ExprId> out;
-            if (e.lo.has_value()) out.push_back(*e.lo);
-            if (e.hi.has_value()) out.push_back(*e.hi);
+            hir::ReachValueRange(
+                e, [&](hir::ExprId operand) { out.push_back(operand); });
             return out;
           },
           [](const hir::InsideExpr& e) -> std::vector<hir::ExprId> {
@@ -2838,6 +2839,244 @@ auto AtWidth(const ConstraintWriter& w, hir::ExprId id, std::int64_t width)
       {*term, w.Machine(width), w.Bool(IsSigned(w, id))});
 }
 
+// The terms of the bounds a value range holds the values between, the lower
+// first, at the width its set membership or distribution compares at; a side
+// the range leaves open has none (LRM 11.4.13).
+struct RangeBoundTerms {
+  std::optional<mir::ExprId> lo;
+  std::optional<mir::ExprId> hi;
+};
+
+// The bounds of `range`, which no random variable decides, evaluated where `w`
+// is, each a constant term at `width` bits.
+auto EvaluatedBoundTerms(
+    const ConstraintWriter& w, const hir::ValueRangeExpr& range,
+    diag::SourceSpan span, std::int64_t width)
+    -> diag::Result<RangeBoundTerms> {
+  auto bounds = LowerValueRange(w.Lowerer(), w.Frame(), range);
+  if (!bounds) return std::unexpected(std::move(bounds.error()));
+  const auto term = [&](const std::optional<mir::ExprId>& bound)
+      -> diag::Result<std::optional<mir::ExprId>> {
+    if (!bound.has_value()) return std::nullopt;
+    const mir::Type& type = w.Unit().types.Get(w.Block().Get(*bound).type);
+    if (!type.IsIntegral()) {
+      return Unsupported(span, "a value that is not integral");
+    }
+    return w.Term(
+        BuiltinFn::kConstraintResize,
+        {w.Term(BuiltinFn::kConstraintConstant, {*bound}), w.Machine(width),
+         w.Bool(type.Integral().signedness == mir::Signedness::kSigned)});
+  };
+  auto lo = term(bounds->lo);
+  if (!lo) return std::unexpected(std::move(lo.error()));
+  auto hi = term(bounds->hi);
+  if (!hi) return std::unexpected(std::move(hi.error()));
+  return RangeBoundTerms{.lo = *lo, .hi = *hi};
+}
+
+// The bounds of `[center +/- tolerance]` where a random variable decides the
+// center or the tolerance, as terms the description states (LRM 11.4.13): the
+// center less and plus the tolerance at the center's width, the two swapped
+// where the upper comes out below the lower, then taken to `width` bits.
+auto ToleranceBoundTerms(
+    const ConstraintWriter& w, const hir::AbsoluteToleranceRange& range,
+    std::int64_t width) -> diag::Result<RangeBoundTerms> {
+  const std::int64_t center_width = WidthOf(w, range.center);
+  const bool center_signed = IsSigned(w, range.center);
+  auto center = Term(w, range.center);
+  if (!center) return std::unexpected(std::move(center.error()));
+  const mir::LocalId held_center =
+      w.Bind(w.Unit().builtins.machine_int64, *center);
+  auto tolerance =
+      MentionsVariable(w, range.tolerance)
+          ? AtWidth(w, range.tolerance, center_width)
+          : EvaluatedTerm(
+                w, range.tolerance,
+                [&](const ConstraintWriter& at) -> diag::Result<mir::ExprId> {
+                  auto value = Evaluated(at, range.tolerance);
+                  if (!value) return value;
+                  return at.Term(
+                      BuiltinFn::kConstraintConstant,
+                      {ToleranceAtCenterType(
+                          at.Unit(), at.Frame(), MirTypeOf(at, range.center),
+                          *value)});
+                });
+  if (!tolerance) return std::unexpected(std::move(tolerance.error()));
+  const mir::LocalId held_tolerance =
+      w.Bind(w.Unit().builtins.machine_int64, *tolerance);
+  const mir::LocalId lower = w.Bind(
+      w.Unit().builtins.machine_int64,
+      w.Term(
+          BuiltinFn::kConstraintSubtract,
+          {w.ReadTerm(held_center), w.ReadTerm(held_tolerance)}));
+  const mir::LocalId upper = w.Bind(
+      w.Unit().builtins.machine_int64,
+      w.Term(
+          BuiltinFn::kConstraintAdd,
+          {w.ReadTerm(held_center), w.ReadTerm(held_tolerance)}));
+  const mir::LocalId reversed = w.Bind(
+      w.Unit().builtins.machine_int64,
+      w.Term(
+          BuiltinFn::kConstraintLess,
+          {w.ReadTerm(upper), w.ReadTerm(lower), w.Bool(center_signed)}));
+  const auto chosen = [&](mir::LocalId if_reversed, mir::LocalId otherwise) {
+    return w.Term(
+        BuiltinFn::kConstraintResize,
+        {w.Term(
+             BuiltinFn::kConstraintSelect,
+             {w.ReadTerm(reversed), w.ReadTerm(if_reversed),
+              w.ReadTerm(otherwise)}),
+         w.Machine(width), w.Bool(center_signed)});
+  };
+  return RangeBoundTerms{
+      .lo = chosen(upper, lower), .hi = chosen(lower, upper)};
+}
+
+// The terms of the bounds of the value range `id` at `width` bits. A range no
+// random variable decides is evaluated where the constraint is, where it can
+// be (LRM 18.5.12); one a random variable decides states its bounds as terms.
+auto BoundTerms(const ConstraintWriter& w, hir::ExprId id, std::int64_t width)
+    -> diag::Result<RangeBoundTerms> {
+  const hir::Expr& expr = HirExpr(w, id);
+  const auto& range = std::get<hir::ValueRangeExpr>(expr.data);
+  if (!MentionsVariable(w, id)) {
+    if (!ReadsThroughHandle(w, id)) {
+      return EvaluatedBoundTerms(w, range, expr.span, width);
+    }
+    const auto held = [&](bool present) -> std::optional<mir::LocalId> {
+      if (!present) return std::nullopt;
+      return w.Bind(w.Unit().builtins.machine_int64, w.Machine(0));
+    };
+    const auto* bounded = std::get_if<hir::SimpleValueRange>(&range.form);
+    const std::optional<mir::LocalId> lo =
+        held(bounded == nullptr || bounded->lo.has_value());
+    const std::optional<mir::LocalId> hi =
+        held(bounded == nullptr || bounded->hi.has_value());
+    const auto assign = [&](const ConstraintWriter& at,
+                            const std::optional<mir::LocalId>& local,
+                            mir::ExprId term) {
+      if (local.has_value()) at.AssignTerm(*local, term);
+    };
+    auto stated = WhereEvaluable(
+        w, id,
+        [&](const ConstraintWriter& at) -> diag::Result<void> {
+          auto bounds = EvaluatedBoundTerms(at, range, expr.span, width);
+          if (!bounds) return std::unexpected(std::move(bounds.error()));
+          if (bounds->lo.has_value()) assign(at, lo, *bounds->lo);
+          if (bounds->hi.has_value()) assign(at, hi, *bounds->hi);
+          return {};
+        },
+        [&](const ConstraintWriter& at,
+            mir::ExprId error) -> diag::Result<void> {
+          assign(at, lo, error);
+          assign(at, hi, error);
+          return {};
+        });
+    if (!stated) return std::unexpected(std::move(stated.error()));
+    const auto read = [&](const std::optional<mir::LocalId>& local)
+        -> std::optional<mir::ExprId> {
+      if (!local.has_value()) return std::nullopt;
+      return w.ReadTerm(*local);
+    };
+    return RangeBoundTerms{.lo = read(lo), .hi = read(hi)};
+  }
+  return std::visit(
+      Overloaded{
+          [&](const hir::SimpleValueRange& r) -> diag::Result<RangeBoundTerms> {
+            const auto bound = [&](const std::optional<hir::ExprId>& written)
+                -> diag::Result<std::optional<mir::ExprId>> {
+              if (!written.has_value()) return std::nullopt;
+              return AtWidth(w, *written, width);
+            };
+            auto lo = bound(r.lo);
+            if (!lo) return std::unexpected(std::move(lo.error()));
+            auto hi = bound(r.hi);
+            if (!hi) return std::unexpected(std::move(hi.error()));
+            return RangeBoundTerms{.lo = *lo, .hi = *hi};
+          },
+          [&](const hir::AbsoluteToleranceRange& r)
+              -> diag::Result<RangeBoundTerms> {
+            return ToleranceBoundTerms(w, r, width);
+          },
+          [&](const hir::RelativeToleranceRange&)
+              -> diag::Result<RangeBoundTerms> {
+            return Unsupported(
+                expr.span,
+                "a relative tolerance range a random variable decides");
+          }},
+      range.form);
+}
+
+// The term of the least or the greatest value the subject `subject` of a
+// distribution takes, which a side of an item's range left open with `$`
+// stands for (LRM 11.4.13, 18.5.3), at the width and in the order the
+// distribution compares at: an extreme of the type the subject is written
+// with, taken to that width, except where a signed subject is compared
+// unsigned, whose values then reach from zero to all ones.
+auto SubjectExtremeTerm(
+    const ConstraintWriter& w, hir::ExprId subject, bool greatest)
+    -> mir::ExprId {
+  const std::int64_t width = WidthOf(w, subject);
+  const hir::ExprId written =
+      hir::IgnoreImplicitConversions(w.Lowerer().HirExprs(), subject);
+  const bool written_signed = IsSigned(w, written);
+  if (written_signed && !IsSigned(w, subject)) {
+    return w.Term(
+        BuiltinFn::kConstraintResize,
+        {NumberTerm(w, greatest ? -1 : 0), w.Machine(width), w.Bool(true)});
+  }
+  const auto written_width = static_cast<std::size_t>(WidthOf(w, written));
+  // Each bit of a magnitude is set in the greatest value and clear in the
+  // least, and a sign bit the other way round.
+  const std::size_t magnitude =
+      written_signed ? written_width - 1 : written_width;
+  std::vector<std::uint64_t> words((written_width + 63) / 64, 0);
+  for (std::size_t bit = 0; bit < written_width; ++bit) {
+    if ((bit < magnitude) == greatest) {
+      words[bit / 64] |= std::uint64_t{1} << (bit % 64);
+    }
+  }
+  const mir::TypeId type = w.Unit().types.Intern(
+      mir::Type{mir::IntegralType{
+          .bit_width = written_width,
+          .signedness = written_signed ? mir::Signedness::kSigned
+                                       : mir::Signedness::kUnsigned,
+          .state_kind = mir::IntegralStateKind::kTwoState}});
+  const mir::ExprId literal = mir::BuildIntegralLiteral(
+      w.Unit(), w.Block(), type,
+      mir::IntegralConstant{
+          .value_words = std::move(words), .state_words = {}});
+  return w.Term(
+      BuiltinFn::kConstraintResize,
+      {w.Term(BuiltinFn::kConstraintConstant, {literal}), w.Machine(width),
+       w.Bool(written_signed)});
+}
+
+// The terms of the least and the greatest value the distribution item `value`
+// of a distribution over `subject` holds, at the width the distribution
+// compares at (LRM 18.5.3): a single value is both, and a range's open side is
+// the subject's own extreme, so an item counts the values the subject can take.
+auto DistItemBounds(
+    const ConstraintWriter& w, hir::ExprId subject, hir::ExprId value)
+    -> diag::Result<std::pair<mir::ExprId, mir::ExprId>> {
+  const std::int64_t width = WidthOf(w, subject);
+  if (!std::holds_alternative<hir::ValueRangeExpr>(HirExpr(w, value).data)) {
+    auto single = AtWidth(w, value, width);
+    if (!single) return std::unexpected(std::move(single.error()));
+    const mir::LocalId held = w.Bind(w.Unit().builtins.machine_int64, *single);
+    return std::pair{w.ReadTerm(held), w.ReadTerm(held)};
+  }
+  auto bounds = BoundTerms(w, value, width);
+  if (!bounds) return std::unexpected(std::move(bounds.error()));
+  const mir::ExprId lo = bounds->lo.has_value()
+                             ? *bounds->lo
+                             : SubjectExtremeTerm(w, subject, false);
+  const mir::ExprId hi = bounds->hi.has_value()
+                             ? *bounds->hi
+                             : SubjectExtremeTerm(w, subject, true);
+  return std::pair{lo, hi};
+}
+
 // The elements of the array `array_id` names, folded into one term from
 // `start`: `fold` answers the term after one more element, given the term so
 // far and the element, as a term, of `element_type`, and its index, of
@@ -2886,30 +3125,26 @@ auto InsideTerm(const ConstraintWriter& w, const hir::InsideExpr& e)
   const mir::LocalId held = w.Bind(w.Unit().builtins.machine_int64, *subject);
   const std::int64_t width = WidthOf(w, e.lhs);
   const bool is_signed = IsSigned(w, e.lhs);
-  const auto at_width = [&](hir::ExprId id) { return AtWidth(w, id, width); };
   std::optional<mir::ExprId> any;
   for (const hir::ExprId item : e.items) {
     mir::ExprId matches{};
-    if (const auto* range =
-            std::get_if<hir::ValueRangeExpr>(&HirExpr(w, item).data)) {
+    if (std::holds_alternative<hir::ValueRangeExpr>(HirExpr(w, item).data)) {
+      auto bounds = BoundTerms(w, item, width);
+      if (!bounds) return std::unexpected(std::move(bounds.error()));
       std::vector<mir::ExprId> holds;
-      if (range->lo.has_value()) {
-        auto lo = at_width(*range->lo);
-        if (!lo) return lo;
+      if (bounds->lo.has_value()) {
         holds.push_back(w.Term(
             BuiltinFn::kConstraintLogicalNot,
             {w.Term(
                 BuiltinFn::kConstraintLess,
-                {w.ReadTerm(held), *lo, w.Bool(is_signed)})}));
+                {w.ReadTerm(held), *bounds->lo, w.Bool(is_signed)})}));
       }
-      if (range->hi.has_value()) {
-        auto hi = at_width(*range->hi);
-        if (!hi) return hi;
+      if (bounds->hi.has_value()) {
         holds.push_back(w.Term(
             BuiltinFn::kConstraintLogicalNot,
             {w.Term(
                 BuiltinFn::kConstraintLess,
-                {*hi, w.ReadTerm(held), w.Bool(is_signed)})}));
+                {*bounds->hi, w.ReadTerm(held), w.Bool(is_signed)})}));
       }
       matches = holds.empty() ? NumberTerm(w, 1) : holds.front();
       for (std::size_t i = 1; i < holds.size(); ++i) {
@@ -2950,7 +3185,7 @@ auto InsideTerm(const ConstraintWriter& w, const hir::InsideExpr& e)
       if (!found) return found;
       matches = *found;
     } else {
-      auto value = at_width(item);
+      auto value = AtWidth(w, item, width);
       if (!value) return value;
       matches = w.Term(BuiltinFn::kConstraintEqual, {w.ReadTerm(held), *value});
     }
@@ -3672,7 +3907,6 @@ auto LowerConstraintInto(
           [&](const hir::DistConstraint& c) -> diag::Result<void> {
             auto subject = Term(w, c.subject);
             if (!subject) return std::unexpected(std::move(subject.error()));
-            const std::int64_t width = WidthOf(w, c.subject);
             std::vector<mir::ExprId> operands{
                 *subject,
                 guard.has_value() ? w.ReadTerm(*guard) : NumberTerm(w, 1),
@@ -3680,8 +3914,7 @@ auto LowerConstraintInto(
             if (c.is_soft) {
               std::vector<hir::ExprId> read{c.subject};
               for (const hir::DistItem& item : c.items) {
-                read.push_back(item.low);
-                if (item.high.has_value()) read.push_back(*item.high);
+                read.push_back(item.value);
                 if (item.weight.has_value()) read.push_back(*item.weight);
               }
               if (c.default_weight.has_value()) {
@@ -3708,21 +3941,13 @@ auto LowerConstraintInto(
                          : diag::Result<mir::ExprId>{NumberTerm(w, 1)};
             };
             for (const hir::DistItem& item : c.items) {
-              auto low = AtWidth(w, item.low, width);
-              if (!low) return std::unexpected(std::move(low.error()));
-              const mir::LocalId held_low =
-                  w.Bind(w.Unit().builtins.machine_int64, *low);
-              mir::ExprId high = w.ReadTerm(held_low);
-              if (item.high.has_value()) {
-                auto upper = AtWidth(w, *item.high, width);
-                if (!upper) return std::unexpected(std::move(upper.error()));
-                high = *upper;
-              }
+              auto bounds = DistItemBounds(w, c.subject, item.value);
+              if (!bounds) return std::unexpected(std::move(bounds.error()));
               auto weight = weight_of(item.weight);
               if (!weight) return std::unexpected(std::move(weight.error()));
               w.Effect(
                   BuiltinFn::kConstraintDistributionItem,
-                  {w.ReadTerm(distribution), w.ReadTerm(held_low), high,
+                  {w.ReadTerm(distribution), bounds->first, bounds->second,
                    *weight, w.Bool(!item.weight_per_range)});
             }
             if (c.default_weight.has_value()) {

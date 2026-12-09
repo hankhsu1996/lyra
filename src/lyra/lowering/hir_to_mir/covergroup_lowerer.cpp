@@ -45,6 +45,7 @@
 #include "lyra/lowering/hir_to_mir/synthesized_function.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/value_operations.hpp"
+#include "lyra/lowering/hir_to_mir/value_range.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/class.hpp"
 #include "lyra/mir/class_ref.hpp"
@@ -327,6 +328,12 @@ class Writer {
     auto lowered = lowerer_->LowerExpr(decl_->body.exprs.Get(id), frame_);
     if (!lowered) return std::unexpected(std::move(lowered.error()));
     return Block().AsValue(Unit().types, Block().Add(*std::move(lowered)));
+  }
+
+  // The values of the bounds of the declaration's value range `range`.
+  [[nodiscard]] auto Bounds(const hir::ValueRangeExpr& range) const
+      -> diag::Result<ValueRangeBounds> {
+    return LowerValueRange(*lowerer_, frame_, range);
   }
 
   [[nodiscard]] auto Int(std::int64_t value) const -> mir::ExprId {
@@ -942,64 +949,37 @@ class ClassWriter {
   }
 
   // One element of a bin's range list (LRM 19.5.1), handed to the library as
-  // its value, its range or its tolerance.
+  // its value or as its range, a side the range leaves open being the least or
+  // the greatest value of the coverpoint.
   static auto WriteElement(
       const Writer& e, mir::ExprId item, hir::ClassId cls, bool wildcard,
-      const hir::BinElement& element) -> diag::Result<void> {
-    return std::visit(
-        Overloaded{
-            [&](const hir::BinValue& value) -> diag::Result<void> {
-              auto v = e.Value(value.value);
-              if (!v) return std::unexpected(std::move(v.error()));
-              e.Do(e.Call(
-                  item,
-                  wildcard ? e.IntegralCoverpointClass(cls).add_wildcard
-                           : e.CoverpointClass(cls).add_value,
-                  {*v}));
-              return {};
-            },
-            [&](const hir::BinRange& range) -> diag::Result<void> {
-              if (!range.low.has_value() && !range.high.has_value()) {
-                e.Do(e.Call(item, e.CoverpointClass(cls).add_every_value));
-                return {};
-              }
-              std::optional<mir::ExprId> low;
-              std::optional<mir::ExprId> high;
-              if (range.low.has_value()) {
-                auto v = e.Value(*range.low);
-                if (!v) return std::unexpected(std::move(v.error()));
-                low = *v;
-              }
-              if (range.high.has_value()) {
-                auto v = e.Value(*range.high);
-                if (!v) return std::unexpected(std::move(v.error()));
-                high = *v;
-              }
-              if (!low.has_value()) {
-                e.Do(e.Call(
-                    item, e.CoverpointClass(cls).add_range_from_least,
-                    {*high}));
-              } else if (!high.has_value()) {
-                e.Do(e.Call(
-                    item, e.CoverpointClass(cls).add_range_to_greatest,
-                    {*low}));
-              } else {
-                e.Do(e.Call(
-                    item, e.CoverpointClass(cls).add_range, {*low, *high}));
-              }
-              return {};
-            },
-            [&](const hir::BinTolerance& tolerance) -> diag::Result<void> {
-              auto center = e.Value(tolerance.center);
-              if (!center) return std::unexpected(std::move(center.error()));
-              auto spread = e.Value(tolerance.tolerance);
-              if (!spread) return std::unexpected(std::move(spread.error()));
-              e.Do(e.Call(
-                  item, e.CoverpointClass(cls).add_tolerance,
-                  {*center, *spread, e.Bit(tolerance.in_percent)}));
-              return {};
-            }},
-        element);
+      hir::ExprId element) -> diag::Result<void> {
+    const auto* range = std::get_if<hir::ValueRangeExpr>(
+        &e.Decl().body.exprs.Get(element).data);
+    if (range == nullptr) {
+      auto v = e.Value(element);
+      if (!v) return std::unexpected(std::move(v.error()));
+      e.Do(e.Call(
+          item,
+          wildcard ? e.IntegralCoverpointClass(cls).add_wildcard
+                   : e.CoverpointClass(cls).add_value,
+          {*v}));
+      return {};
+    }
+    auto bounds = e.Bounds(*range);
+    if (!bounds) return std::unexpected(std::move(bounds.error()));
+    const auto& [lo, hi] = *bounds;
+    const hir::CoverpointClassMembers& members = e.CoverpointClass(cls);
+    if (lo.has_value() && hi.has_value()) {
+      e.Do(e.Call(item, members.add_range, {*lo, *hi}));
+    } else if (hi.has_value()) {
+      e.Do(e.Call(item, members.add_range_from_least, {*hi}));
+    } else if (lo.has_value()) {
+      e.Do(e.Call(item, members.add_range_to_greatest, {*lo}));
+    } else {
+      e.Do(e.Call(item, members.add_every_value));
+    }
+    return {};
   }
 
   // The bins one construct of a coverpoint makes, numbered `construct` (LRM
@@ -1046,7 +1026,7 @@ class ClassWriter {
                 for (const hir::TransitionStep& step : sequence) {
                   e.Do(e.Call(
                       item(e), e.IntegralCoverpointClass(cls).begin_step));
-                  for (const hir::BinElement& value : step.values) {
+                  for (const hir::ExprId value : step.values) {
                     if (auto r =
                             WriteElement(e, item(e), cls, bins.wildcard, value);
                         !r) {
@@ -1109,7 +1089,7 @@ class ClassWriter {
               e.Do(e.Call(
                   point_item, e.CoverpointClass(cls).begin_bins,
                   {number, name, kind, array, count}));
-              for (const hir::BinElement& element : bins.elements) {
+              for (const hir::ExprId element : bins.elements) {
                 if (auto r =
                         WriteElement(e, item(e), cls, bins.wildcard, element);
                     !r) {
@@ -1234,7 +1214,7 @@ class ClassWriter {
               if (!condition.intersect.empty()) {
                 e.Do(e.Call(
                     handle, e.CoverpointClass(counted_by).begin_selection));
-                for (const hir::BinElement& element : condition.intersect) {
+                for (const hir::ExprId element : condition.intersect) {
                   if (auto r =
                           WriteElement(e, handle, counted_by, false, element);
                       !r) {

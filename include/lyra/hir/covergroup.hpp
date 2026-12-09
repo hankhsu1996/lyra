@@ -39,33 +39,6 @@ enum class BinKind : std::uint8_t {
   kIllegalBins,
 };
 
-// One element of a bin's range list (LRM 19.5.1): a value, a range whose ends
-// the source may leave open with `$`, or a range written as a center and a
-// tolerance (LRM 11.4.13).
-struct BinValue {
-  ExprId value;
-
-  auto operator==(const BinValue&) const -> bool = default;
-};
-
-struct BinRange {
-  // Absent where the source wrote `$`.
-  std::optional<ExprId> low;
-  std::optional<ExprId> high;
-
-  auto operator==(const BinRange&) const -> bool = default;
-};
-
-struct BinTolerance {
-  ExprId center;
-  ExprId tolerance;
-  bool in_percent = false;
-
-  auto operator==(const BinTolerance&) const -> bool = default;
-};
-
-using BinElement = std::variant<BinValue, BinRange, BinTolerance>;
-
 // How many bins one construct makes (LRM 19.5.1): one, one per value (`b[]`),
 // or the number its brackets give (`b[N]`).
 struct OneBin {
@@ -93,13 +66,14 @@ struct BinFilter {
   auto operator==(const BinFilter&) const -> bool = default;
 };
 
-// Bins of values (LRM 19.5.1): from a range list, or from an array or queue the
-// set expression evaluates to (LRM 19.5.1.2), each value compared under the
-// mask a wildcard bin gives (LRM 19.5.4).
+// Bins of values (LRM 19.5.1): from a range list, each element a value or a
+// value range, or from an array or queue the set expression evaluates to (LRM
+// 19.5.1.2), each value compared under the mask a wildcard bin gives (LRM
+// 19.5.4).
 struct ValueBins {
   BinArray array;
   bool wildcard = false;
-  std::vector<BinElement> elements;
+  std::vector<ExprId> elements;
   std::optional<ExprId> set;
   std::optional<BinFilter> filter;
 
@@ -115,7 +89,7 @@ enum class StepRepetition : std::uint8_t {
 };
 
 struct TransitionStep {
-  std::vector<BinElement> values;
+  std::vector<ExprId> values;
   StepRepetition repetition = StepRepetition::kOnce;
   // Absent where the source wrote no count, and `most` absent where it wrote
   // one count, which is then the most as well (LRM 19.5.2).
@@ -210,7 +184,7 @@ struct SelectAll {
 struct SelectBinsOf {
   CoverpointRef point;
   std::optional<BinConstructId> construct;
-  std::vector<BinElement> intersect;
+  std::vector<ExprId> intersect;
 
   auto operator==(const SelectBinsOf&) const -> bool = default;
 };

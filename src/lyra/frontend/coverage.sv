@@ -505,13 +505,6 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
     pending.push_back('{lo, value_of('1), '1});
   endfunction
 
-  // A value with a tolerance (LRM 11.4.13): `+/-` an absolute one, `+%-` one
-  // in percent of the value.
-  function void add_tolerance(T center, T tolerance, bit in_percent);
-    T spread = in_percent ? T'((center < 0 ? -center : center) * tolerance / 100) : tolerance;
-    pending.push_back('{T'(center - spread), T'(center + spread), '1});
-  endfunction
-
   // A value of a `wildcard` bin, whose x, z and ? bits match either value
   // (LRM 19.5.4).
   function void add_wildcard(pattern_t value);
@@ -1295,15 +1288,6 @@ class real_coverpoint extends coverage_coverpoint;
 
   function void add_every_value();
     pending.push_back('{-infinity(), infinity(), 0, "$:$]"});
-  endfunction
-
-  // `[center +/- tolerance]`, or `[center +%- tolerance]` where the
-  // tolerance is a percentage of the center (LRM 11.4.13), a range like any
-  // other.
-  function void add_tolerance(real center, real tolerance, bit in_percent);
-    real reach = in_percent ? center * tolerance / 100.0 : tolerance;
-    if (reach < 0.0) reach = -reach;
-    add_range(center - reach, center + reach);
   endfunction
 
   local static function real infinity();

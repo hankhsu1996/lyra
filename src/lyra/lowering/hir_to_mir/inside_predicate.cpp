@@ -21,6 +21,7 @@
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/value_operations.hpp"
+#include "lyra/lowering/hir_to_mir/value_range.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
@@ -143,22 +144,14 @@ auto BuildSetMemberTest(
     return ConvertToType(unit, block, *matched, result_type);
   }
 
-  // A range holds what lies between its bounds, each included, and a bound the
-  // source left open excludes nothing on its side (LRM 11.4.13).
+  // A range holds what lies between its bounds, each included, and a side
+  // without one excludes nothing (LRM 11.4.13).
+  auto bounds = LowerValueRange(lowerer, frame, *range);
+  if (!bounds) return std::unexpected(std::move(bounds.error()));
   std::vector<mir::TypeId> compared{block.Get(left).type};
-  const auto bound = [&](const std::optional<hir::ExprId>& written)
-      -> diag::Result<std::optional<mir::ExprId>> {
-    if (!written.has_value()) return std::nullopt;
-    auto value = lower(*written);
-    if (!value) return std::unexpected(std::move(value.error()));
-    compared.push_back(block.Get(*value).type);
-    return *value;
-  };
-  auto low = bound(range->lo);
-  if (!low) return std::unexpected(std::move(low.error()));
-  auto high = bound(range->hi);
-  if (!high) return std::unexpected(std::move(high.error()));
-
+  for (const std::optional<mir::ExprId>& limit : {bounds->lo, bounds->hi}) {
+    if (limit.has_value()) compared.push_back(block.Get(*limit).type);
+  }
   const mir::TypeId type = mir::OneBitAnswerType(unit, compared);
   std::vector<mir::ExprId> tests;
   const auto admits = [&](hir::BinaryOp relation,
@@ -167,8 +160,8 @@ auto BuildSetMemberTest(
     tests.push_back(block.Add(
         BuildMirBinaryExpr(unit, block, relation, left, *limit, type)));
   };
-  admits(hir::BinaryOp::kGreaterEqual, *low);
-  admits(hir::BinaryOp::kLessEqual, *high);
+  admits(hir::BinaryOp::kGreaterEqual, bounds->lo);
+  admits(hir::BinaryOp::kLessEqual, bounds->hi);
   return ConvertToType(
       unit, block, BuildMirLogicalAnd(unit, block, type, tests), result_type);
 }
