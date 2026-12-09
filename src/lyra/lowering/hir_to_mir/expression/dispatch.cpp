@@ -128,21 +128,22 @@ auto LowerClassNew(
   return steps.Build(body.ReadLocal(*created, result_type));
 }
 
-// The base a static member is named through, evaluated where `steps` stand and
-// its value let go (LRM 11.3.5), as clang emits a static member's base ignored
-// before the member. A base whose evaluation only reads storage leaves nothing
-// to observe, as clang loads no lvalue it ignores.
+// The base a static member is named through, as an expression evaluated for its
+// effect and its value let go (LRM 11.3.5), as clang emits a static member's
+// base ignored before the member. Nothing where the base only reads storage,
+// which leaves nothing to observe, as clang loads no lvalue it ignores.
 template <ExprLowerer Lowerer>
 auto LowerIgnoredBase(
-    Lowerer& lowerer, BlockBuilder& steps, const hir::StaticMemberAccessExpr& e)
-    -> diag::Result<void> {
-  if (hir::ReadsStorageOnly(lowerer.HirExprs(), e.base_value)) return {};
-  auto base = lowerer.LowerIgnoredExpr(
-      lowerer.HirExprs().Get(e.base_value), steps.Frame());
+    Lowerer& lowerer, const WalkFrame& frame,
+    const hir::StaticMemberAccessExpr& e)
+    -> diag::Result<std::optional<mir::Expr>> {
+  if (hir::ReadsStorageOnly(lowerer.HirExprs(), e.base_value)) {
+    return std::nullopt;
+  }
+  auto base =
+      lowerer.LowerIgnoredExpr(lowerer.HirExprs().Get(e.base_value), frame);
   if (!base) return std::unexpected(std::move(base.error()));
-  mir::Builder body = steps.Body();
-  body.AppendStmt(mir::ExprStmt{.expr = body.Add(*std::move(base))});
-  return {};
+  return *std::move(base);
 }
 
 // What a static member named through an object gives: the base evaluated, then
@@ -152,8 +153,11 @@ auto LowerHirStaticMemberAccessExpr(
     Lowerer& lowerer, const WalkFrame& frame,
     const hir::StaticMemberAccessExpr& e) -> diag::Result<mir::Expr> {
   BlockBuilder steps(frame);
-  if (auto base = LowerIgnoredBase(lowerer, steps, e); !base) {
-    return std::unexpected(std::move(base.error()));
+  auto base = LowerIgnoredBase(lowerer, steps.Frame(), e);
+  if (!base) return std::unexpected(std::move(base.error()));
+  if (base->has_value()) {
+    mir::Builder body = steps.Body();
+    body.AppendStmt(mir::ExprStmt{.expr = body.Add(**std::move(base))});
   }
   auto member =
       lowerer.LowerExpr(lowerer.HirExprs().Get(e.member), steps.Frame());
@@ -169,8 +173,11 @@ auto LowerHirStaticMemberAccessExprPath(
     Lowerer& lowerer, const WalkFrame& frame,
     const hir::StaticMemberAccessExpr& e) -> diag::Result<AccessPath> {
   BlockBuilder steps(frame);
-  if (auto base = LowerIgnoredBase(lowerer, steps, e); !base) {
-    return std::unexpected(std::move(base.error()));
+  auto base = LowerIgnoredBase(lowerer, steps.Frame(), e);
+  if (!base) return std::unexpected(std::move(base.error()));
+  if (base->has_value()) {
+    mir::Builder body = steps.Body();
+    body.AppendStmt(mir::ExprStmt{.expr = body.Add(**std::move(base))});
   }
   auto member =
       lowerer.LowerAccessPath(lowerer.HirExprs().Get(e.member), steps.Frame());
