@@ -106,7 +106,9 @@ class CodeGenTypes {
   // Whether a value of `type` lies in storage of its own, which an operand of
   // it then names by address, as clang evaluates an aggregate into a slot
   // rather than into a register. Every owned value does but a pointer owning
-  // what it points at, which is that address itself, as a Rust `Box` is.
+  // what it points at, which is that address itself, as a Rust `Box` is, and
+  // so does a structure of machine data, as clang's
+  // `hasAggregateEvaluationKind` answers for any C structure.
   [[nodiscard]] auto HasAggregateEvaluationKind(lir::TypeId type) const -> bool;
   // Whether a value of `type` is a sequence of machine values, which is built
   // where it is kept and read as the {pointer, length} view over that, as C++
@@ -152,11 +154,9 @@ class CodeGenTypes {
   auto Void() const -> llvm::Type*;
 
  private:
-  // The storage a machine value of `type` takes where it lies: what a register
-  // holding it holds.
-  auto MachineValueLayout(lir::TypeId type) -> support::ObjectLayout;
   // The storage machine data the design does not hold takes where it lies: a
-  // machine integer, or a sequence of machine values.
+  // machine number or boolean, an address, a sequence of any of these or of
+  // values the design holds, or a structure of such data laid out as C does.
   auto MachineDataLayout(lir::TypeId type) -> support::ObjectLayout;
   // The storage `members` overlay, each laid out by its own type.
   auto OverlayOf(std::span<const lir::TypeId> members) -> support::Layout;

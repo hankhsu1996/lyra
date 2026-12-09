@@ -429,7 +429,10 @@ struct PlacementAllocation {
 // none of its constructors run, as a JVM `new` answers one before its
 // `invokespecial`. Whoever made the expression enters the class's construction
 // on what it answers, having first evaluated on the object what that
-// construction is handed (LRM 8.7, 13.5.3).
+// construction is handed (LRM 8.7, 13.5.3). Machine data allocated with no
+// `initializer` holds no value yet, as C++'s `new T` leaves a scalar or an
+// array of scalars and Rust's `Box::new_uninit` leaves any value: storage the
+// code writes before it reads, as a local declared with no value is.
 struct NewExpr {
   std::optional<ExprId> initializer;
   std::optional<PlacementAllocation> placement = std::nullopt;
@@ -921,9 +924,10 @@ struct CompilationUnit;
   return Expr{.data = NewExpr{.initializer = std::nullopt}, .type = owner};
 }
 
-// `new T(initializer)`, owned by `owner`.
-[[nodiscard]] inline auto MakeNewExpr(ExprId initializer, TypeId owner)
-    -> Expr {
+// `new T(initializer)`, or `new T` where there is no initializer, owned by
+// `owner`.
+[[nodiscard]] inline auto MakeNewExpr(
+    std::optional<ExprId> initializer, TypeId owner) -> Expr {
   return Expr{.data = NewExpr{.initializer = initializer}, .type = owner};
 }
 

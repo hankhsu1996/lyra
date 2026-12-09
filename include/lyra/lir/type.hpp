@@ -117,6 +117,18 @@ struct MachineArrayType {
   auto operator==(const MachineArrayType&) const -> bool = default;
 };
 
+// A structure of plain machine data, its members laid out one after another as
+// a C compiler lays out a structure's (LRM Annex H.7.8), as LLVM's literal
+// structure type is: two with the same members are the same type, and a member
+// is reached by its position. Distinct from `RecordType`, which is a value of
+// the design with operations of its own; this one has none, and is copied as
+// its bytes and ends nothing.
+struct MachineStructType {
+  std::vector<TypeId> elements;
+
+  auto operator==(const MachineStructType&) const -> bool = default;
+};
+
 // A read-only view of a run of plain machine data something else owns: where
 // the first entry lies and how many there are, the pair a C program holds a
 // table as.
@@ -271,9 +283,9 @@ class Type {
  private:
   using Data = std::variant<
       IntegralType, UnpackedArrayType, MachineCStringType, MachineBoolType,
-      MachineIntType, MachineFloatType, MachineArrayType, MachineSpanType,
-      MachineFunctionType, RealType, VoidType, ObjectType, ClosureType,
-      ErasedCallableType, LibraryType, CoroutineType, PointerType,
+      MachineIntType, MachineFloatType, MachineArrayType, MachineStructType,
+      MachineSpanType, MachineFunctionType, RealType, VoidType, ObjectType,
+      ClosureType, ErasedCallableType, LibraryType, CoroutineType, PointerType,
       ManagedRefType, UnmanagedRefType, TupleType, RecordType>;
 
  public:

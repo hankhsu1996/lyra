@@ -683,6 +683,9 @@ inline void WriteOne(TargetText& out, NamespaceMemberScope scope) {
           },
           [&](const support::StaticsStep&) -> CppName {
             return MintedPathName{.what = "class", .steps = steps};
+          },
+          [](const support::ForeignLayoutStep&) -> CppName {
+            ThrowNamesNoClass();
           }},
       steps.back());
 }
@@ -830,7 +833,8 @@ inline void WriteOne(TargetText& out, const ClassPath& path) {
           [&](const support::NamedBlockStep&) { return from_whole_path(); },
           [&](const support::ClockingBlockStep&) { return from_whole_path(); },
           [&](const support::UnnamedBlockStep&) { return from_whole_path(); },
-          [&](const support::StaticsStep&) { return from_whole_path(); }},
+          [&](const support::StaticsStep&) { return from_whole_path(); },
+          [&](const support::ForeignLayoutStep&) { return from_whole_path(); }},
       steps.front());
 }
 
@@ -902,6 +906,13 @@ inline void WriteOne(TargetText& out, const ClosureQualifiedName& ref) {
 [[nodiscard]] inline auto CppClosureCaptureName(mir::FieldId slot)
     -> MintedName {
   return MintedCppName("capture", slot.value);
+}
+
+// The member of a C structure at a position. C code reaches it by where it
+// lies, never by this name.
+[[nodiscard]] inline auto CppCStructMemberName(std::uint32_t position)
+    -> MintedName {
+  return MintedCppName("member", position);
 }
 
 // The function a closure whose body takes the closure over is called through,

@@ -253,7 +253,7 @@ class UnitLowerer {
       -> lir::ClosureId;
 
   // The declaration a struct or a union of this unit is, which its members and
-  // its methods are listed on.
+  // its methods are listed on. A structure C code reads is none.
   [[nodiscard]] auto RecordDeclaration(mir::RecordId record) const
       -> lir::RecordId;
 
@@ -362,7 +362,10 @@ class UnitLowerer {
   std::unordered_map<lir::TypeId, mir::TypeId> mir_type_of_;
   base::Translation<mir::ClassId, lir::ClassId> class_identities_;
   base::Translation<mir::ClosureId, lir::ClosureId> closure_identities_;
-  base::Translation<mir::RecordId, lir::RecordId> record_identities_;
+  // The record each record of the language's own values lowers to, and none
+  // for a structure C code reads, which lowers to machine data.
+  base::Translation<mir::RecordId, std::optional<lir::RecordId>>
+      record_identities_;
   // The function each callable of the unit's table this unit defines lowers
   // to, whoever declares it, and none for one it only declares; and which of
   // its class's introductions each callable introducing a behavior is. Both by

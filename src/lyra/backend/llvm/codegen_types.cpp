@@ -105,6 +105,9 @@ auto CodeGenTypes::Map(lir::TypeId id) -> llvm::Type* {
           // every value above.
           [&](const lir::TupleType& t) { return address(t); },
           [&](const lir::RecordType& t) { return address(t); },
+          // A structure of machine data, which this backend lays out as C
+          // does, and which is reached where it lies.
+          [&](const lir::MachineStructType& t) { return address(t); },
           // A type the library declares, whose shape is the library's: a
           // value or an object of its own held where it lies -- a write in
           // progress, a reference, a net's driver among them -- or storage and
@@ -244,39 +247,26 @@ auto CodeGenTypes::IntegralShapeOf(lir::TypeId type) const
 }
 
 auto CodeGenTypes::HasAggregateEvaluationKind(lir::TypeId type) const -> bool {
-  return unit_->types.Get(type).IsHeldInStorage();
+  const lir::Type& t = unit_->types.Get(type);
+  return t.IsHeldInStorage() || t.Is<lir::MachineStructType>();
 }
 
 auto CodeGenTypes::IsReadAsView(lir::TypeId type) const -> bool {
   return unit_->types.Get(type).Is<lir::MachineArrayType>();
 }
 
-auto CodeGenTypes::MachineValueLayout(lir::TypeId type)
-    -> support::ObjectLayout {
-  llvm::Type* const mapped = Map(type);
-  if (mapped->isPointerTy()) {
-    return support::ObjectLayout{
-        .layout = {.size = sizeof(void*), .align = alignof(void*)},
-        .needs_end = false};
-  }
-  if (!mapped->isIntegerTy() && !mapped->isFloatingPointTy()) {
-    throw InternalError(
-        "llvm codegen: an element of a sequence of machine values is an "
-        "address, an integer or a floating-point number -- please report this "
-        "as a bug");
-  }
-  const std::size_t bytes =
-      (mapped->getPrimitiveSizeInBits().getFixedValue() + 7U) / 8U;
-  return support::ObjectLayout{
-      .layout = {.size = bytes, .align = bytes}, .needs_end = false};
-}
-
 auto CodeGenTypes::LayoutOf(lir::TypeId type) -> support::ObjectLayout {
   const std::optional<lir::Holding> held = unit_->types.Get(type).HeldAs();
   if (!held.has_value()) {
-    // A structure of the library reached only where it lies, a part of
-    // something else included, lies as the library declares it.
-    if (unit_->types.Get(type).Is<lir::LibraryType>()) {
+    // A type of the library held by no holder lies as its declaration says:
+    // C data in the storage stated for it, and a structure of the library
+    // reached only where it lies, a part of something else included, as the
+    // library lays it out.
+    if (const auto* library = unit_->types.Get(type).As<lir::LibraryType>()) {
+      if (const std::optional<support::ObjectLayout> stated =
+              support::ObjectStorageOf(library->decl)) {
+        return *stated;
+      }
       return LayoutOfLibraryProduct(type).storage;
     }
     return MachineDataLayout(type);
@@ -337,65 +327,118 @@ auto CodeGenTypes::PromiseLayoutOf(std::optional<lir::TypeId> answer)
 }
 
 auto CodeGenTypes::FieldsOf(lir::TypeId laid_out) -> FieldsShape {
-  const lir::Type& stated = unit_->types.Get(laid_out);
-  if (stated.Is<lir::UnpackedArrayType>()) {
-    return &LayoutOfArray(laid_out);
-  }
-  if (stated.Is<lir::TupleType>()) {
-    return &LayoutOfProduct(laid_out);
-  }
-  if (stated.Is<lir::LibraryType>()) {
-    return &LayoutOfLibraryProduct(laid_out);
-  }
-  const lir::RecordId* record = lir::RecordOf(stated);
-  if (record == nullptr) {
+  const auto placed_by_nothing = []() -> FieldsShape {
     throw InternalError(
         "llvm codegen: how parts are placed asked of a type not laid out by "
         "its type -- please report this as a bug");
-  }
-  switch (lir::RecordKindOf(*unit_, *record)) {
-    case lir::RecordKind::kStruct:
-      return &LayoutOfProduct(laid_out);
-    case lir::RecordKind::kTaggedUnion:
-      return &LayoutOfTaggedUnion(laid_out);
-  }
-  throw InternalError("llvm codegen: unknown record kind");
+  };
+  return unit_->types.Get(laid_out).Visit(
+      Overloaded{
+          [&](const lir::UnpackedArrayType&) -> FieldsShape {
+            return &LayoutOfArray(laid_out);
+          },
+          [&](const lir::TupleType&) -> FieldsShape {
+            return &LayoutOfProduct(laid_out);
+          },
+          [&](const lir::MachineStructType&) -> FieldsShape {
+            return &LayoutOfProduct(laid_out);
+          },
+          [&](const lir::LibraryType&) -> FieldsShape {
+            return &LayoutOfLibraryProduct(laid_out);
+          },
+          [&](const lir::RecordType& r) -> FieldsShape {
+            switch (lir::RecordKindOf(*unit_, r.declaration)) {
+              case lir::RecordKind::kStruct:
+                return &LayoutOfProduct(laid_out);
+              case lir::RecordKind::kTaggedUnion:
+                return &LayoutOfTaggedUnion(laid_out);
+            }
+            throw InternalError("llvm codegen: unknown record kind");
+          },
+          // A scalar, an address, a run of machine values read as a view, or
+          // a declaration reached through a handle has no parts placed here.
+          [&](const lir::IntegralType&) { return placed_by_nothing(); },
+          [&](const lir::RealType&) { return placed_by_nothing(); },
+          [&](const lir::MachineArrayType&) { return placed_by_nothing(); },
+          [&](const lir::MachineSpanType&) { return placed_by_nothing(); },
+          [&](const lir::MachineCStringType&) { return placed_by_nothing(); },
+          [&](const lir::MachineBoolType&) { return placed_by_nothing(); },
+          [&](const lir::MachineIntType&) { return placed_by_nothing(); },
+          [&](const lir::MachineFloatType&) { return placed_by_nothing(); },
+          [&](const lir::VoidType&) { return placed_by_nothing(); },
+          [&](const lir::PointerType&) { return placed_by_nothing(); },
+          [&](const lir::ManagedRefType&) { return placed_by_nothing(); },
+          [&](const lir::UnmanagedRefType&) { return placed_by_nothing(); },
+          [&](const lir::CoroutineType&) { return placed_by_nothing(); },
+          [&](const lir::MachineFunctionType&) { return placed_by_nothing(); },
+          [&](const lir::ErasedCallableType&) { return placed_by_nothing(); },
+          [&](const lir::ObjectType&) { return placed_by_nothing(); },
+          [&](const lir::ClosureType&) { return placed_by_nothing(); }});
 }
 
 auto CodeGenTypes::MachineDataLayout(lir::TypeId type)
     -> support::ObjectLayout {
+  using Laid = support::ObjectLayout;
   const lir::Type& ty = unit_->types.Get(type);
-  if (const auto* machine = ty.As<lir::MachineIntType>()) {
-    const std::size_t bytes = lir::BitsOf(machine->width) / 8U;
-    return support::ObjectLayout{
-        .layout = {.size = bytes, .align = bytes}, .needs_end = false};
-  }
-  // A machine boolean is one byte, as C's `bool` is.
-  if (ty.Is<lir::MachineBoolType>()) {
-    return support::ObjectLayout{
-        .layout = {.size = 1, .align = 1}, .needs_end = false};
-  }
-  // A raw pointer is an address, and ends nothing it points at.
-  if (ty.Is<lir::PointerType>()) {
-    return support::ObjectLayout{
+  const auto bytes = [](std::size_t size) -> Laid {
+    return Laid{.layout = {.size = size, .align = size}, .needs_end = false};
+  };
+  // A raw pointer, a C string and a code address are each an address, and end
+  // nothing they point at.
+  const auto address = []() -> Laid {
+    return Laid{
         .layout = {.size = sizeof(void*), .align = alignof(void*)},
         .needs_end = false};
-  }
-  // A sequence of machine values is the values one after another, and ends
-  // none of them.
-  if (const auto* sequence = ty.As<lir::MachineArrayType>()) {
-    const support::ObjectLayout element = MachineValueLayout(sequence->element);
-    return support::ObjectLayout{
-        .layout =
-            {.size = element.layout.size * sequence->size,
-             .align = element.layout.align},
-        .needs_end = false};
-  }
-  throw InternalError(
-      std::format(
-          "llvm codegen: storage asked of a {}, whose values are not owned -- "
-          "please report this as a bug",
-          ty.KindName()));
+  };
+  const auto not_owned = [&]() -> Laid {
+    throw InternalError(
+        std::format(
+            "llvm codegen: storage asked of a {}, whose values are not owned "
+            "-- please report this as a bug",
+            ty.KindName()));
+  };
+  return ty.Visit(
+      Overloaded{
+          [&](const lir::MachineIntType& m) {
+            return bytes(lir::BitsOf(m.width) / 8U);
+          },
+          [&](const lir::MachineFloatType& m) {
+            return bytes(support::BitsOf(m.width) / 8U);
+          },
+          // A machine boolean is one byte, as C's `bool` is.
+          [&](const lir::MachineBoolType&) { return bytes(1); },
+          [&](const lir::PointerType&) { return address(); },
+          [&](const lir::MachineCStringType&) { return address(); },
+          [&](const lir::MachineFunctionType&) { return address(); },
+          // A sequence of machine values is the values one after another, each
+          // where its own layout places it, and ends none of them.
+          [&](const lir::MachineArrayType& a) -> Laid {
+            const Laid element = LayoutOf(a.element);
+            return Laid{
+                .layout = value::SequenceLayoutOf(element.layout, a.size).whole,
+                .needs_end = false};
+          },
+          // A structure of machine data is its members one after another, as
+          // C lays them out (LRM Annex H.7.8), and ends none of them.
+          [&](const lir::MachineStructType&) -> Laid {
+            return LayoutOfProduct(type).storage;
+          },
+          // Every other type is a value some holder holds, or no storage at
+          // all.
+          [&](const lir::MachineSpanType&) { return not_owned(); },
+          [&](const lir::IntegralType&) { return not_owned(); },
+          [&](const lir::RealType&) { return not_owned(); },
+          [&](const lir::UnpackedArrayType&) { return not_owned(); },
+          [&](const lir::TupleType&) { return not_owned(); },
+          [&](const lir::RecordType&) { return not_owned(); },
+          [&](const lir::LibraryType&) { return not_owned(); },
+          [&](const lir::VoidType&) { return not_owned(); },
+          [&](const lir::ManagedRefType&) { return not_owned(); },
+          [&](const lir::UnmanagedRefType&) { return not_owned(); },
+          [&](const lir::CoroutineType&) { return not_owned(); },
+          [&](const lir::ErasedCallableType&) { return not_owned(); },
+          [&](const lir::ObjectType&) { return not_owned(); },
+          [&](const lir::ClosureType&) { return not_owned(); }});
 }
 
 // The library walks every whole array by the layout it states, so that

@@ -1,6 +1,5 @@
 #pragma once
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -12,7 +11,6 @@
 #include <vector>
 
 #include "lyra/base/component_index.hpp"
-#include "lyra/base/concatenated.hpp"
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
@@ -457,8 +455,8 @@ class OperationBodies {
             block, words, fn, std::move(arguments), Unit().builtins.void_type));
   }
   // What the entry `fn` answers on `receiver` for its element `k`, a machine
-  // index, told the type `type` it answers at: a memory task's word, or a
-  // DPI-C open array image's element, each at the type of the array's words.
+  // index, told the type `type` it answers at: a memory task's word, at the
+  // type of the memory's words.
   static auto ElementAt(
       mir::Builder block, support::BuiltinFn fn, mir::ExprId receiver,
       mir::ExprId k, mir::TypeId type) -> mir::ExprId {

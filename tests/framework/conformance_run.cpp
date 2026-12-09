@@ -74,11 +74,13 @@ auto BuildOptions(const ConformancePath& path) -> std::vector<std::string> {
   return options;
 }
 
-// The case with each foreign source compiled after the header Lyra generates
-// for the design's DPI boundary. A case's own C declares what it calls by the
-// standard's mapping alone (LRM 35.5.6, Annex H), so a prototype the header
-// derives otherwise is a compile error of the case rather than a wrong value
-// read across the boundary.
+// The case with the header Lyra generates for the design's DPI boundary read
+// after each foreign source. A case's own C declares what it calls by the
+// standard's mapping alone (LRM 35.5.6, Annex H) and defines each structure it
+// hands across itself (H.7.2), so it takes the header as any such source
+// does, after its own definitions; a prototype the header derives otherwise
+// redeclares what the case defined, which is a compile error of the case
+// rather than a wrong value read across the boundary.
 auto WithGeneratedHeader(
     const Case& test_case, const std::filesystem::path& directory)
     -> std::expected<Case, std::string> {
@@ -95,8 +97,8 @@ auto WithGeneratedHeader(
     const std::filesystem::path wrapper = wrappers / source.filename();
     std::ofstream out(wrapper);
     out << std::format(
-        "#include \"{}\"\n#include \"{}\"\n", driver::kDpiAbiHeader,
-        source.string());
+        "#include \"{}\"\n#include \"{}\"\n", source.string(),
+        driver::kDpiAbiHeader);
     if (!out) {
       return std::unexpected(
           std::format("cannot write '{}'", wrapper.string()));

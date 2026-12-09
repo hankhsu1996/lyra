@@ -4,8 +4,8 @@
 #include <cstdint>
 #include <span>
 #include <utility>
-#include <vector>
 
+#include "lyra/support/dpi_abi.hpp"
 #include "lyra/value/integral_fwd.hpp"
 #include "lyra/value/integral_words.hpp"
 #include "svdpi.h"
@@ -17,13 +17,6 @@
 // value is held as, split into 32-bit groups.
 
 namespace lyra::value {
-
-// The 32-bit groups a value of `width` bits takes in canonical form (LRM Annex
-// H.7.7).
-[[nodiscard]] constexpr auto CanonicalGroups(std::uint64_t width)
-    -> std::size_t {
-  return static_cast<std::size_t>((width + 31U) / 32U);
-}
 
 namespace detail {
 
@@ -59,7 +52,8 @@ constexpr void ReadCanonicalBitVec(
     IntegralViewOf<WrittenWord, kWrittenValueWords, kWrittenUnknownWords> out) {
   detail::Fill(out.value, 0U);
   detail::Fill(out.unknown, 0U);
-  const std::span<const svBitVecVal> groups{src, CanonicalGroups(out.width)};
+  const std::span<const svBitVecVal> groups{
+      src, support::CanonicalGroups(out.width)};
   for (std::size_t group = 0; group < groups.size(); ++group) {
     const std::size_t word = group / 2U;
     SetWord(
@@ -106,7 +100,8 @@ constexpr void ReadCanonicalLogicVec(
     const svLogicVecVal* src,
     IntegralViewOf<WrittenWord, kWrittenValueWords, kWrittenUnknownWords> out) {
   ReadCanonicalLogicGroups(
-      std::span<const svLogicVecVal>{src, CanonicalGroups(out.width)}, out);
+      std::span<const svLogicVecVal>{src, support::CanonicalGroups(out.width)},
+      out);
 }
 
 template <IntegralValue R>
@@ -143,13 +138,13 @@ template <IntegralValue R>
   return out;
 }
 
-// A value written into a canonical vector at `dst`, which is either a
-// boundary buffer or a foreign caller's own storage. A two-state vector has
-// no group to carry an unknown plane, so an x or z bit of a four-state value
-// is written as 0.
+// A value written into the canonical groups at `dst`, which lie in storage
+// the call converts into or in storage a foreign caller lent. A two-state
+// vector has no group to carry an unknown plane, so an x or z bit of a
+// four-state value is written as 0.
 constexpr void WriteCanonicalBitVec(
     svBitVecVal* dst, AnyConstIntegralView auto sv) {
-  const std::span<svBitVecVal> groups{dst, CanonicalGroups(sv.width)};
+  const std::span<svBitVecVal> groups{dst, support::CanonicalGroups(sv.width)};
   for (std::size_t group = 0; group < groups.size(); ++group) {
     groups[group] = detail::CanonicalGroupOf(sv.value, group) &
                     ~detail::CanonicalGroupOf(sv.unknown, group);
@@ -157,7 +152,8 @@ constexpr void WriteCanonicalBitVec(
 }
 constexpr void WriteCanonicalLogicVec(
     svLogicVecVal* dst, AnyConstIntegralView auto sv) {
-  const std::span<svLogicVecVal> groups{dst, CanonicalGroups(sv.width)};
+  const std::span<svLogicVecVal> groups{
+      dst, support::CanonicalGroups(sv.width)};
   for (std::size_t group = 0; group < groups.size(); ++group) {
     groups[group] = svLogicVecVal{
         .aval = detail::CanonicalGroupOf(sv.value, group),
@@ -173,34 +169,5 @@ template <IntegralValue T>
 constexpr void WriteCanonicalLogicVec(svLogicVecVal* dst, const T& sv) {
   WriteCanonicalLogicVec(dst, sv.View());
 }
-
-// A DPI boundary buffer: a canonical vector the foreign side reads and writes
-// by pointer. It is an ABI temporary, not an SV value -- it exists only inside
-// one foreign-call lowering window. It sizes itself from the SV value it is
-// constructed from, which fills it, and exposes a writable group pointer for
-// the foreign call and the copy-back read.
-class DpiBitBuffer {
- public:
-  explicit DpiBitBuffer(const ConstIntegralView& sv);
-  template <IntegralValue T>
-  explicit DpiBitBuffer(const T& sv) : DpiBitBuffer(sv.AsWords().View()) {
-  }
-  [[nodiscard]] auto Data() -> svBitVecVal*;
-
- private:
-  std::vector<svBitVecVal> groups_;
-};
-
-class DpiLogicBuffer {
- public:
-  explicit DpiLogicBuffer(const ConstIntegralView& sv);
-  template <IntegralValue T>
-  explicit DpiLogicBuffer(const T& sv) : DpiLogicBuffer(sv.AsWords().View()) {
-  }
-  [[nodiscard]] auto Data() -> svLogicVecVal*;
-
- private:
-  std::vector<svLogicVecVal> groups_;
-};
 
 }  // namespace lyra::value

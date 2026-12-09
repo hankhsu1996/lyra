@@ -2041,8 +2041,6 @@ using lyra::runtime::WaitUntil;
 using lyra::runtime::WatchedPlace;
 using lyra::runtime::WeakObjectRef;
 using lyra::value::BitVec;
-using lyra::value::DpiBitBuffer;
-using lyra::value::DpiLogicBuffer;
 using lyra::value::DpiOpenArray;
 using lyra::value::Enumeration;
 using lyra::value::Format;
@@ -6665,28 +6663,6 @@ auto lyra_rt_managedref_format_arg_make(const void* value, void* out) -> void* {
   return Emplace(out, MakeFormatArg(Read<ObjectRef>(value)));
 }
 
-auto lyra_rt_dpi_bit_buffer_make(
-    const void* sv, std::int64_t sv_width, bool sv_is_four_state, void* out)
-    -> void* {
-  const lyra::value::LoadedWords words = BitsAt(sv, sv_width, sv_is_four_state);
-  return Emplace(out, DpiBitBuffer(words.View()));
-}
-
-auto lyra_rt_dpi_logic_buffer_make(
-    const void* sv, std::int64_t sv_width, bool sv_is_four_state, void* out)
-    -> void* {
-  const lyra::value::LoadedWords words = BitsAt(sv, sv_width, sv_is_four_state);
-  return Emplace(out, DpiLogicBuffer(words.View()));
-}
-
-auto lyra_rt_dpi_bit_buffer_data(void* buffer) -> void* {
-  return static_cast<DpiBitBuffer*>(buffer)->Data();
-}
-
-auto lyra_rt_dpi_logic_buffer_data(void* buffer) -> void* {
-  return static_cast<DpiLogicBuffer*>(buffer)->Data();
-}
-
 void lyra_rt_write_canonical_bit_vec(
     void* dst, const void* sv, std::int64_t sv_width, bool sv_is_four_state) {
   const lyra::value::LoadedWords words = BitsAt(sv, sv_width, sv_is_four_state);
@@ -6708,48 +6684,22 @@ auto lyra_rt_to_sv_logic(
   return lyra::value::ToSvLogic(words.View());
 }
 
-// The image takes the actual erased, because it is element-type-independent
-// (Annex H.7.3) and nothing here could read that representation off anything
-// else. What the image needs of the actual's type is the type of one element,
-// which the actual's own type reaches under its unpacked layers.
 auto lyra_rt_dpi_open_array_make(
-    void* bounds, std::uint64_t bounds_count, std::int64_t element_width,
-    bool four_state, bool addressable_elements, void* out) -> void* {
+    void* bounds, std::uint64_t bounds_count, std::int64_t element_size,
+    std::int64_t element_align, std::int64_t canonical_width, bool four_state,
+    bool addressable, void* out) -> void* {
   return std::construct_at(
       static_cast<DpiOpenArray*>(out),
-      SpanAt<const std::int64_t>(bounds, bounds_count),
-      static_cast<std::uint64_t>(element_width), four_state,
-      addressable_elements);
+      SpanAt<const std::int64_t>(bounds, bounds_count), element_size,
+      element_align, canonical_width, four_state, addressable);
 }
 
-auto lyra_rt_dpi_open_array_handle(void* image) -> void* {
-  return static_cast<DpiOpenArray*>(image)->Handle();
+auto lyra_rt_dpi_open_array_data(void* array) noexcept -> void* {
+  return static_cast<DpiOpenArray*>(array)->Data();
 }
 
-auto lyra_rt_dpi_open_array_element_count(const void* image) noexcept
-    -> std::int64_t {
-  return static_cast<const DpiOpenArray*>(image)->ElementCount();
-}
-auto lyra_rt_dpi_open_array_ordinal(
-    const void* image, std::int64_t k, std::int64_t dimension) noexcept
-    -> std::int64_t {
-  return static_cast<const DpiOpenArray*>(image)->Ordinal(k, dimension);
-}
-void lyra_rt_dpi_open_array_put(
-    void* image, std::int64_t k, const void* element,
-    const void* element_type) {
-  const lyra::value::LoadedWords held =
-      lyra::runtime::IntegralTypeAt(element_type).Load(element);
-  static_cast<DpiOpenArray*>(image)->Put(k, held.View());
-}
-auto lyra_rt_dpi_open_array_word(
-    const void* image, std::int64_t k, const void* answer_type, void* out)
-    -> void* {
-  lyra::value::WrittenWords word(
-      lyra::runtime::IntegralTypeAt(answer_type).Shape());
-  static_cast<const DpiOpenArray*>(image)->Word(k, word.MutableView());
-  word.StoreTo(out);
-  return out;
+auto lyra_rt_dpi_open_array_handle(void* array) -> void* {
+  return static_cast<DpiOpenArray*>(array)->Handle();
 }
 
 // Opening a write into the storage a wrapper stands for (LRM 11.5.1), in the
@@ -7300,12 +7250,6 @@ void lyra_rt_foreign_task_call_wait_destroy(void* object) {
 void lyra_rt_property_evaluation_wait_destroy(void* object) {
   std::destroy_at(static_cast<PropertyEvaluationAwaiter*>(object));
 }
-void lyra_rt_dpi_bit_buffer_destroy(void* object) {
-  std::destroy_at(static_cast<DpiBitBuffer*>(object));
-}
-void lyra_rt_dpi_logic_buffer_destroy(void* object) {
-  std::destroy_at(static_cast<DpiLogicBuffer*>(object));
-}
 void lyra_rt_dpi_open_array_destroy(void* object) {
   std::destroy_at(static_cast<DpiOpenArray*>(object));
 }
@@ -7366,12 +7310,6 @@ auto lyra_rt_trigger_copy(const void* value, void* out) -> void* {
 auto lyra_rt_observation_copy(const void* value, void* out) -> void* {
   return Emplace(out, Read<Observation>(value));
 }
-auto lyra_rt_dpi_bit_buffer_copy(const void* value, void* out) -> void* {
-  return Emplace(out, Read<DpiBitBuffer>(value));
-}
-auto lyra_rt_dpi_logic_buffer_copy(const void* value, void* out) -> void* {
-  return Emplace(out, Read<DpiLogicBuffer>(value));
-}
 auto lyra_rt_dpi_open_array_copy(const void* value, void* out) -> void* {
   return Emplace(out, Read<DpiOpenArray>(value));
 }
@@ -7425,12 +7363,6 @@ auto lyra_rt_observation_relocate(void* value, void* out) -> void* {
 }
 auto lyra_rt_read_report_relocate(void* value, void* out) -> void* {
   return Relocate<ReadReport>(value, out);
-}
-auto lyra_rt_dpi_bit_buffer_relocate(void* value, void* out) -> void* {
-  return Relocate<DpiBitBuffer>(value, out);
-}
-auto lyra_rt_dpi_logic_buffer_relocate(void* value, void* out) -> void* {
-  return Relocate<DpiLogicBuffer>(value, out);
 }
 auto lyra_rt_dpi_open_array_relocate(void* value, void* out) -> void* {
   return Relocate<DpiOpenArray>(value, out);

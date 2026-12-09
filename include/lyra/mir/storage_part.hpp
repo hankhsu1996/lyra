@@ -123,10 +123,11 @@ auto WholeValueAt(const TypePool& types, const Block& block, ExprId place)
 // rustc promotes to static memory does, so a borrow of it refers to it there.
 auto NamesAConstant(const ExprData& data) -> bool;
 
-// Where a local is declared: the block declaring it and what initializes it.
+// Where a local is declared: the block declaring it and what initializes it,
+// where something does.
 struct LocalDeclaration {
   const Block* block = nullptr;
-  ExprId init{};
+  std::optional<ExprId> init;
 };
 
 // What a value depends on staying alive, as clang's lifetime check names a

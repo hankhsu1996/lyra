@@ -1,11 +1,12 @@
 #pragma once
 
 // DPI-C call lowering (LRM 35): the SystemVerilog / C foreign-language
-// boundary. An `import "DPI-C"` call marshals each SV actual to its C ABI
-// carrier, calls the import, and marshals results back; an `export
-// "DPI-C"` synthesizes the C entry point foreign code calls to reach an SV
-// subroutine. Both sides share the carrier-marshaling vocabulary, kept here so
-// the ordinary-call dispatch stays free of the DPI ABI surface.
+// boundary. An `import "DPI-C"` call converts each SV actual to the C
+// representation of its formal (LRM Annex H.7), calls the import, and converts
+// what the foreign side wrote back; an `export "DPI-C"` synthesizes the C entry
+// point foreign code calls to reach an SV subroutine. Both sides share the
+// conversions, kept here so the ordinary-call dispatch stays free of the DPI
+// ABI surface.
 
 #include <optional>
 #include <span>
@@ -21,7 +22,6 @@
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/callable_id.hpp"
-#include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/foreign_linkage.hpp"
 #include "lyra/mir/stmt.hpp"
@@ -40,7 +40,7 @@ class ProcessLowerer;
 // signature is what lets an import's declaration and an export's definition
 // render through one path, so the two can never disagree.
 auto MakeForeignSignature(
-    mir::CompilationUnit& unit, std::span<const hir::DpiParamAbi> params,
+    UnitLowerer& unit_lowerer, std::span<const hir::DpiParamAbi> params,
     support::DpiScalarAbi ret_abi, bool is_task) -> mir::CallableCode;
 
 // Declares an import (LRM 35.4) and answers the callable every call of it
@@ -57,8 +57,8 @@ auto AddForeignImport(
     UnitLowerer& unit_lowerer, const hir::ForeignImportDecl& import)
     -> mir::CallableId;
 
-// LRM 35.4 import call: a call of the import, wrapped in boundary
-// marshaling. The marshaling is built here, at the call, because an open-array
+// LRM 35.4 import call: a call of the import, wrapped in the conversions of
+// its actuals. They are built here, at the call, because an open-array
 // formal leaves a dimension unsized (LRM 35.5.6.1) and the actual's own static
 // type is what fixes it -- a fact only the call site holds. A boundary that
 // needs body locals of its own lowers to a statement sequence; one that needs
@@ -96,9 +96,10 @@ struct ForeignExportEntry {
   support::DpiScalarAbi ret_abi = support::DpiScalarAbi::kVoid;
 };
 
-// Builds that adaptation: C-ABI parameters marshal to the exported subroutine's
-// SV arguments, the subroutine is called through the context the entry
-// recovers, and the result marshals back. `target` is the callable the body
+// Builds that adaptation: what the C caller lent converts to the exported
+// subroutine's SV arguments, the subroutine is called through the context the
+// entry recovers, and the result and each written formal convert back.
+// `target` is the callable the body
 // calls -- a subroutine a scope's class declares dispatches on a `self`, which
 // the entry takes as its own first parameter; one a package's namespace
 // declares is a free function taking the run's effects -- so who declares it

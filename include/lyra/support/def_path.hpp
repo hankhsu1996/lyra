@@ -126,14 +126,25 @@ struct StaticsStep {
   auto operator<=>(const StaticsStep&) const -> std::strong_ordering = default;
 };
 
+// The C structure the DPI-C boundary presents an unpacked structure as (LRM
+// Annex H.7.8), which the compiler makes for the unit crossing it, told from
+// the others the unit made by the order it made them in.
+struct ForeignLayoutStep {
+  std::uint32_t position = 0;
+
+  auto operator==(const ForeignLayoutStep&) const -> bool = default;
+  auto operator<=>(const ForeignLayoutStep&) const
+      -> std::strong_ordering = default;
+};
+
 // One scope on the way from a compilation unit down to a declaration: what
 // kind of scope it is, and what tells it from the others of that kind in the
 // scope holding it. The kind is part of the step because one scope may give a
 // type and a value the same name (LRM 6.22.1 c).
 using DefPathData = std::variant<
     GenerateBlockStep, ClassStep, SubroutineStep, NamedBlockStep,
-    ClockingBlockStep, UnnamedBlockStep, TypeStep, UnnamedTypeStep,
-    StaticsStep>;
+    ClockingBlockStep, UnnamedBlockStep, TypeStep, UnnamedTypeStep, StaticsStep,
+    ForeignLayoutStep>;
 
 // Which declaration of a compilation unit one is, as the scopes the source
 // nests it in, outermost first, the declaration itself last. Every identifier
@@ -189,7 +200,8 @@ struct DefPath {
           [](const UnnamedBlockStep&) { return false; },
           [](const TypeStep&) { return false; },
           [](const UnnamedTypeStep&) { return false; },
-          [](const StaticsStep&) { return false; }},
+          [](const StaticsStep&) { return false; },
+          [](const ForeignLayoutStep&) { return false; }},
       path.data.back());
 }
 
@@ -208,7 +220,8 @@ struct DefPath {
             [](const UnnamedBlockStep&) { return false; },
             [](const TypeStep&) { return true; },
             [](const UnnamedTypeStep&) { return false; },
-            [](const StaticsStep&) { return false; }},
+            [](const StaticsStep&) { return false; },
+            [](const ForeignLayoutStep&) { return false; }},
         step);
   };
   return std::ranges::all_of(path.data, spelled);
@@ -255,7 +268,10 @@ struct DefPath {
             [](const UnnamedTypeStep& type) {
               return std::format("<type {}>", type.position);
             },
-            [](const StaticsStep&) { return std::string{"<statics>"}; }},
+            [](const StaticsStep&) { return std::string{"<statics>"}; },
+            [](const ForeignLayoutStep& layout) {
+              return std::format("<C structure {}>", layout.position);
+            }},
         step);
   }
   return text;
@@ -335,7 +351,10 @@ struct QualifiedName {
             [&](const UnnamedTypeStep& type) {
               return placed('a', type.position);
             },
-            [](const StaticsStep&) { return std::string{"S;"}; }},
+            [](const StaticsStep&) { return std::string{"S;"}; },
+            [&](const ForeignLayoutStep& layout) {
+              return placed('F', layout.position);
+            }},
         step);
   }
   return out;
@@ -380,7 +399,10 @@ struct std::hash<lyra::support::DefPath> {
               [&](const lyra::support::UnnamedTypeStep& type) {
                 HashField(seed, type.position);
               },
-              [](const lyra::support::StaticsStep&) {}},
+              [](const lyra::support::StaticsStep&) {},
+              [&](const lyra::support::ForeignLayoutStep& layout) {
+                HashField(seed, layout.position);
+              }},
           step);
     }
     return seed;

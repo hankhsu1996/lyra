@@ -7,14 +7,18 @@
 #include <optional>
 #include <span>
 #include <unordered_map>
+#include <variant>
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/overloaded.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/record_decl.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/support/float_width.hpp"
+#include "lyra/support/library_decl.hpp"
 
 namespace lyra::mir {
 
@@ -172,6 +176,63 @@ auto IsStreamDestination(const CompilationUnit& unit, TypeId type) -> bool {
   return !HoldsAnywhere(unit, type, [](const Type& part) {
     return part.Is<ManagedRefType>() || part.IndexType().has_value();
   });
+}
+
+auto IsMachineData(const CompilationUnit& unit, TypeId type) -> bool {
+  const auto machine_data = [&](TypeId part) {
+    return IsMachineData(unit, part);
+  };
+  return unit.types.Get(type).Visit(
+      Overloaded{
+          [](const MachineBoolType&) { return true; },
+          [](const MachineIntType&) { return true; },
+          [](const MachineFloatType&) { return true; },
+          [](const MachineCStringType&) { return true; },
+          [](const MachineSpanType&) { return true; },
+          [](const MachineFunctionType&) { return true; },
+          [&](const MachineArrayType& array) {
+            return machine_data(array.element);
+          },
+          [](const PointerType& pointer) {
+            switch (pointer.ownership) {
+              case PointerOwnership::kBorrowed:
+                return true;
+              case PointerOwnership::kUnique:
+              case PointerOwnership::kShared:
+                return false;
+            }
+            throw InternalError("IsMachineData: unknown pointer ownership");
+          },
+          [](const LibraryType& library) {
+            return std::holds_alternative<support::ForeignData>(
+                support::DeclarationOf(library.decl).holding);
+          },
+          [&](const RecordType& record) {
+            return std::visit(
+                Overloaded{
+                    [](const LanguageLayout&) { return false; },
+                    [&](const CLayout&) {
+                      return std::ranges::all_of(
+                          RecordElements(unit, record.declaration),
+                          machine_data);
+                    }},
+                unit.GetRecord(record.declaration).layout);
+          },
+          // A value of the design, and storage or a callable the program
+          // makes, each of which its type states how to make and end.
+          [](const IntegralType&) { return false; },
+          [](const EnumType&) { return false; },
+          [](const UnpackedArrayType&) { return false; },
+          [](const RealType&) { return false; },
+          [](const VoidType&) { return false; },
+          [](const ObjectType&) { return false; },
+          [](const CoroutineType&) { return false; },
+          [](const ReferenceType&) { return false; },
+          [](const ManagedRefType&) { return false; },
+          [](const UnmanagedRefType&) { return false; },
+          [](const TupleType&) { return false; },
+          [](const ClosureType&) { return false; },
+          [](const ErasedCallableType&) { return false; }});
 }
 
 // A tagged union is resolved by no net type's tables, which read no tag.

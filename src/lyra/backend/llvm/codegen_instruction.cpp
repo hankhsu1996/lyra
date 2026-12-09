@@ -708,7 +708,8 @@ auto CodeGenFunction::ResolvePlaceAddress(
                   "please report this as a bug");
             },
             // An element of a machine array lies its index's count of
-            // elements past where the array starts, as C subscripts one.
+            // strides past where the array starts, as C subscripts one, a
+            // stride being an element's storage rounded up to its alignment.
             [&](const lir::IndexProjection& element)
                 -> diag::Result<llvm::Value*> {
               auto index = LowerOperand(element.index);
@@ -718,9 +719,15 @@ auto CodeGenFunction::ResolvePlaceAddress(
               const auto& array = module_->Unit()
                                       .types.Get(reached)
                                       .Get<lir::MachineArrayType>();
+              const std::size_t stride =
+                  value::SequenceLayoutOf(
+                      module_->Types().LayoutOf(array.element).layout, 1)
+                      .stride;
               return builder_.CreateInBoundsGEP(
-                  module_->Types().Map(array.element), address,
-                  builder_.CreateSExtOrTrunc(*index, builder_.getInt64Ty()));
+                  builder_.getInt8Ty(), address,
+                  builder_.CreateMul(
+                      builder_.CreateSExtOrTrunc(*index, builder_.getInt64Ty()),
+                      builder_.getInt64(stride)));
             }},
         *step);
     if (!reached_storage) {
@@ -1805,6 +1812,14 @@ auto CodeGenFunction::LowerCall(
               return std::unexpected(std::move(address.error()));
             }
             return *address;
+          },
+          [&](const TypeSize& size) -> Lowered {
+            return builder_.getInt64(
+                module_->Types().LayoutOf(size.type).layout.size);
+          },
+          [&](const TypeAlignment& alignment) -> Lowered {
+            return builder_.getInt64(
+                module_->Types().LayoutOf(alignment.type).layout.align);
           }},
       lowering_.CallFormOf(call, TypeOf(destination)));
 }
@@ -2213,9 +2228,9 @@ auto CodeGenFunction::ResolveCallee(
             return module_->RuntimeFunction(t.symbol, abi);
           },
           // A foreign symbol is declared, never defined: the host resolves it.
-          // The boundary already marshaled its operands and result to the
-          // carriers the foreign side declared (LRM 35.5.6), so what crosses is
-          // what the entry takes.
+          // The call's operands and result are already the C representations
+          // the foreign side declared (LRM 35.5.6, Annex H.7), so what crosses
+          // is what the entry takes.
           [&](const lir::ForeignTarget& t)
               -> diag::Result<llvm::FunctionCallee> {
             return module_->RuntimeFunction(t.symbol, abi);

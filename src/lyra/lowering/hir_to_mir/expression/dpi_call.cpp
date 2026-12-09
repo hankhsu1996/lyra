@@ -4,7 +4,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -12,6 +14,7 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/hir/expr.hpp"
@@ -30,8 +33,8 @@
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
 #include "lyra/lowering/hir_to_mir/condition.hpp"
+#include "lyra/lowering/hir_to_mir/container_bodies.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
-#include "lyra/lowering/hir_to_mir/expression/calls.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
@@ -49,46 +52,30 @@
 #include "lyra/mir/enclosing_hops.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
+#include "lyra/mir/record_decl.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
-#include "lyra/mir/type_interface.hpp"
 #include "lyra/support/builtin_fn.hpp"
-#include "lyra/support/callable_bounds.hpp"
 #include "lyra/support/dpi_abi.hpp"
 #include "lyra/support/float_width.hpp"
-#include "lyra/support/language_trait.hpp"
 #include "lyra/support/library_decl.hpp"
+#include "lyra/support/mutability.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
 namespace {
 
-// The type of the object one argument crosses the DPI-C boundary in (LRM
-// 35.5.6, Table H.1). The carrier classifies the *formal*'s ABI; a by-value
-// scalar is an ordinary machine value and is typed as one -- an integer of the
-// declared C width, a machine float, a borrowed C string, a raw pointer. A
-// packed vector crosses in a canonical chunk buffer and an open array in a
-// canonical image of the whole actual, both runtime library values. No type
-// exists solely to mark a value as being at the boundary.
-auto CarrierTypeId(
-    mir::CompilationUnit& unit, const support::DpiCarrier& carrier)
-    -> mir::TypeId {
-  if (std::holds_alternative<support::OpenArrayCarrier>(carrier)) {
-    return mir::LibraryTypeOf(unit.types, support::LibraryDecl::kDpiOpenArray);
-  }
-  if (const auto* vec = std::get_if<support::VectorCarrier>(&carrier)) {
-    return unit.types.Intern(
-        mir::Type{mir::LibraryType{
-            .decl = vec->four_state ? support::LibraryDecl::kDpiLogicBuffer
-                                    : support::LibraryDecl::kDpiBitBuffer,
-            .args = {}}});
-  }
+// The C type a scalar is presented as (LRM Annex H.7.4, Table H.1): an
+// integer of the C width the SV type names, a machine float, a C string, or an
+// untyped pointer. A 1-bit `svBit` or `svLogic` is an unsigned char.
+auto ScalarRepresentationType(
+    mir::CompilationUnit& unit, support::DpiScalarAbi abi) -> mir::TypeId {
   const auto machine_int = [&](mir::MachineIntWidth width,
                                mir::Signedness sign) {
     return unit.types.Intern(
         mir::Type{mir::MachineIntType{.width = width, .signedness = sign}});
   };
-  switch (std::get<support::ScalarCarrier>(carrier).abi) {
+  switch (abi) {
     case support::DpiScalarAbi::kBitScalar:
     case support::DpiScalarAbi::kLogicScalar:
       return machine_int(mir::MachineIntWidth::k8, mir::Signedness::kUnsigned);
@@ -113,7 +100,143 @@ auto CarrierTypeId(
     case support::DpiScalarAbi::kVoid:
       return unit.builtins.void_type;
   }
-  throw InternalError("CarrierTypeId: unknown DPI-C scalar ABI");
+  throw InternalError("ScalarRepresentationType: unknown DPI-C scalar ABI");
+}
+
+// One 32-bit group of a packed value in canonical form (LRM Annex H.10.1.2):
+// a value-plane word for a 2-state value, a value and a control word for a
+// 4-state one.
+auto ChunkType(mir::CompilationUnit& unit, bool four_state) -> mir::TypeId {
+  return mir::LibraryTypeOf(
+      unit.types, four_state ? support::LibraryDecl::kDpiLogicChunk
+                             : support::LibraryDecl::kDpiBitChunk);
+}
+
+auto RepresentationType(
+    UnitLowerer& unit_lowerer, const support::DpiRepresentation& rep,
+    std::optional<std::uint32_t> actual_width) -> mir::TypeId;
+
+// The C type one element is presented as: its C scalar, its canonical groups
+// -- as many as its width takes, which an open array's unsized packed
+// dimension leaves to `actual_width` (Annex H.7.6) -- or the C structure of
+// its members.
+auto ElementRepresentationType(
+    UnitLowerer& unit_lowerer, const support::DpiElement& element,
+    std::optional<std::uint32_t> actual_width) -> mir::TypeId {
+  mir::CompilationUnit& unit = unit_lowerer.Unit();
+  return std::visit(
+      Overloaded{
+          [&](support::DpiScalarAbi abi) {
+            return ScalarRepresentationType(unit, abi);
+          },
+          [&](const support::DpiCanonical& canonical) {
+            const std::optional<std::uint32_t> width =
+                canonical.width.has_value() ? canonical.width : actual_width;
+            if (!width.has_value()) {
+              throw InternalError(
+                  "ElementRepresentationType: a packed element's width is "
+                  "stated by neither its formal nor its actual -- please "
+                  "report this as a bug");
+            }
+            return mir::MachineArrayOf(
+                unit.types, ChunkType(unit, canonical.four_state),
+                support::CanonicalGroups(*width));
+          },
+          [&](const support::DpiStruct& structure) {
+            std::vector<mir::TypeId> members;
+            members.reserve(structure.members.size());
+            for (const support::DpiRepresentation& member : structure.members) {
+              members.push_back(
+                  RepresentationType(unit_lowerer, member, std::nullopt));
+            }
+            return unit_lowerer.CStructureOf(structure, std::move(members));
+          }},
+      element);
+}
+
+// The C type a value is presented as (LRM Annex H.7): its element's, as a C
+// array of each fixed-size unpacked dimension, the outermost outside.
+auto RepresentationType(
+    UnitLowerer& unit_lowerer, const support::DpiRepresentation& rep,
+    std::optional<std::uint32_t> actual_width) -> mir::TypeId {
+  mir::TypeId type =
+      ElementRepresentationType(unit_lowerer, rep.element, actual_width);
+  for (const support::DpiRange& dimension :
+       std::views::reverse(rep.dimensions)) {
+    type = mir::MachineArrayOf(
+        unit_lowerer.Unit().types, type,
+        static_cast<std::size_t>(dimension.Extent()));
+  }
+  return type;
+}
+
+// What a formal passed by reference points at (LRM Annex H.8.4, H.11.4): its
+// representation, or the first element of it where that is a C array, as C
+// adjusts a parameter declared as an array to a pointer to its element -- for
+// a packed value its first canonical group (Annex H.11.3), for an array of
+// two dimensions the first row.
+auto ReferencedType(
+    UnitLowerer& unit_lowerer, const support::DpiRepresentation& rep)
+    -> mir::TypeId {
+  if (!rep.dimensions.empty()) {
+    support::DpiRepresentation row = rep;
+    row.dimensions.erase(row.dimensions.begin());
+    return RepresentationType(unit_lowerer, row, std::nullopt);
+  }
+  mir::CompilationUnit& unit = unit_lowerer.Unit();
+  return std::visit(
+      Overloaded{
+          [&](support::DpiScalarAbi abi) {
+            return ScalarRepresentationType(unit, abi);
+          },
+          [&](const support::DpiCanonical& canonical) {
+            return ChunkType(unit, canonical.four_state);
+          },
+          [&](const support::DpiStruct&) {
+            return ElementRepresentationType(
+                unit_lowerer, rep.element, std::nullopt);
+          }},
+      rep.element);
+}
+
+// The C scalar a formal passed by value is presented as. Only a small value is
+// passed so (LRM Annex H.8.7), and a function's result is one (LRM 35.5.5).
+auto ScalarAbiOf(const support::DpiRepresentation& rep)
+    -> support::DpiScalarAbi {
+  const std::optional<support::DpiScalarAbi> scalar = support::CScalarOf(rep);
+  if (!scalar.has_value()) {
+    throw InternalError(
+        "ScalarAbiOf: a formal passed by value is no C scalar -- please report "
+        "this as a bug");
+  }
+  return *scalar;
+}
+
+// The MIR type one foreign formal is declared with (LRM Annex H.8): a formal
+// passed by value is its C scalar; one passed by reference a pointer to the
+// first element of its representation, read-only for an `input` (Annex
+// H.8.7), so a packed value's is `const svBitVecVal*`; an open array a handle.
+auto ForeignBoundaryType(
+    UnitLowerer& unit_lowerer, const hir::DpiParamAbi& param) -> mir::TypeId {
+  mir::CompilationUnit& unit = unit_lowerer.Unit();
+  return std::visit(
+      Overloaded{
+          [&](const support::DpiByValue&) {
+            return ScalarRepresentationType(
+                unit, ScalarAbiOf(param.representation));
+          },
+          [&](const support::DpiByReference&) {
+            return mir::BorrowedPointerTo(
+                unit.types, ReferencedType(unit_lowerer, param.representation),
+                support::DpiDirectionWritesBack(param.direction)
+                    ? support::Mutability::kMutable
+                    : support::Mutability::kReadOnly);
+          },
+          [&](const support::DpiByHandle&) {
+            return mir::LibraryTypeOf(
+                unit.types, support::LibraryDecl::kDpiOpenArrayHandle);
+          }},
+      param.passing);
 }
 
 // How long the foreign side may read what a value crosses as. Only a string
@@ -128,44 +251,36 @@ enum class ForeignHold : std::uint8_t {
   kUntilTheImportReturns,
 };
 
-// SV value -> by-value machine carrier (LRM 35.5.6). An integral value yields
-// its widest machine integer, narrowed to the carrier's C width by a machine
-// cast; a real or a shortreal yields its native floating value; a string yields
-// a NUL-terminated C string the foreign side may read for as long as `hold`
-// says; a chandle yields the address it holds. Reuses the ordinary value
-// accessors; the boundary conversion is a plain expression, not a DPI-specific
-// primitive. Feeds an argument that crosses by value, the seed of a scalar
-// boundary object the callee writes back through, and what an export hands
-// back.
-auto MarshalSvToCarrier(
-    UnitLowerer& unit_lowerer, mir::Builder block, mir::ExprId sv_id,
-    const support::DpiCarrier& carrier_desc, ForeignHold hold) -> mir::ExprId {
-  const auto* scalar = std::get_if<support::ScalarCarrier>(&carrier_desc);
-  if (scalar == nullptr) {
-    throw InternalError(
-        "MarshalSvToCarrier: only a by-value scalar converts to a machine "
-        "value; every other carrier crosses through a boundary object");
-  }
+// The C scalar `sv` is presented as (LRM Annex H.7.4). An integral value
+// yields its widest machine integer, narrowed to the C width by a machine
+// cast; a real or a shortreal yields its native floating value; a string
+// yields a NUL-terminated C string the foreign side may read for as long as
+// `hold` says, which for the call is the string `sv` names; a chandle yields
+// the address it holds.
+auto ToScalarRepresentation(
+    UnitLowerer& unit_lowerer, mir::Builder block, mir::ExprId sv,
+    support::DpiScalarAbi abi, ForeignHold hold) -> mir::ExprId {
   mir::CompilationUnit& unit = unit_lowerer.Unit();
-  const mir::TypeId carrier = CarrierTypeId(unit, carrier_desc);
-  sv_id = block.AsValue(unit.types, sv_id);
-  switch (scalar->abi) {
+  const mir::TypeId scalar = ScalarRepresentationType(unit, abi);
+  const auto value = [&] { return block.AsValue(unit.types, sv); };
+  switch (abi) {
     case support::DpiScalarAbi::kBitScalar:
     case support::DpiScalarAbi::kByte:
     case support::DpiScalarAbi::kShortInt:
     case support::DpiScalarAbi::kInt:
     case support::DpiScalarAbi::kLongInt: {
-      const mir::ExprId machine_int = BuildToInt64Call(unit, block, sv_id);
+      const mir::ExprId machine_int = BuildToInt64Call(unit, block, value());
       return block.Add(
           mir::Expr{
-              .data = mir::CastExpr{.operand = machine_int}, .type = carrier});
+              .data = mir::CastExpr{.operand = machine_int}, .type = scalar});
     }
-    // A real crosses as the C double it is, and a shortreal as the C float it
-    // is (LRM 35.5.6, Table H.1).
+    // A real crosses as the C double it is, a shortreal as the C float it is,
+    // and a chandle as the address it holds (LRM 35.5.6, Table H.1).
     case support::DpiScalarAbi::kReal:
     case support::DpiScalarAbi::kShortReal:
+    case support::DpiScalarAbi::kChandle:
       return block.Add(
-          mir::Expr{.data = mir::CastExpr{.operand = sv_id}, .type = carrier});
+          mir::Expr{.data = mir::CastExpr{.operand = value()}, .type = scalar});
     case support::DpiScalarAbi::kString:
       switch (hold) {
         case ForeignHold::kForTheCall:
@@ -176,9 +291,9 @@ auto MarshalSvToCarrier(
                           .callee =
                               mir::Direct{
                                   .target = support::BuiltinFn::kStringCStr,
-                                  .receiver = sv_id},
+                                  .receiver = sv},
                           .arguments = {}},
-                  .type = carrier});
+                  .type = scalar});
         case ForeignHold::kUntilTheImportReturns:
           return block.Add(
               mir::Expr{
@@ -189,16 +304,11 @@ auto MarshalSvToCarrier(
                                   .target = support::BuiltinFn::
                                       kHandStringToForeignCaller},
                           .arguments =
-                              {block.Add(BuildCurrentRuntimeCallExpr(
-                                   unit_lowerer.Unit())),
-                               sv_id}},
-                  .type = carrier});
+                              {block.Add(BuildCurrentRuntimeCallExpr(unit)),
+                               value()}},
+                  .type = scalar});
       }
-      throw InternalError("MarshalSvToCarrier: unknown ForeignHold");
-    // A chandle crosses as the address it holds (LRM 35.5.6).
-    case support::DpiScalarAbi::kChandle:
-      return block.Add(
-          mir::Expr{.data = mir::CastExpr{.operand = sv_id}, .type = carrier});
+      throw InternalError("ToScalarRepresentation: unknown ForeignHold");
     case support::DpiScalarAbi::kLogicScalar:
       return block.Add(
           mir::Expr{
@@ -206,446 +316,668 @@ auto MarshalSvToCarrier(
                   mir::CallExpr{
                       .callee =
                           mir::Direct{.target = support::BuiltinFn::kToSvLogic},
-                      .arguments = {sv_id}},
-              .type = carrier});
+                      .arguments = {value()}},
+              .type = scalar});
     case support::DpiScalarAbi::kVoid:
-      throw InternalError(
-          "MarshalSvToCarrier: void is not an argument carrier");
+      throw InternalError("ToScalarRepresentation: void presents no argument");
   }
-  throw InternalError("MarshalSvToCarrier: unknown DpiScalarAbi");
+  throw InternalError("ToScalarRepresentation: unknown DpiScalarAbi");
 }
 
-// Foreign ABI carrier -> SV value into a declared SV type's canonical shape. An
-// integral carrier is landed by the conversion from a machine integer, which is
-// told the declared type so width / signedness / state domain follow it; a
-// string carrier constructs the SV value directly, and a real, a shortreal or a
-// chandle is the carrier read as the SV value. Feeds both a function's
-// marshaled return and the copy-back of an output / inout argument into its
-// actual.
-auto MarshalCarrierToSv(
-    UnitLowerer& unit_lowerer, WalkFrame frame, mir::ExprId call_id,
-    const support::DpiCarrier& carrier_desc, mir::TypeId result_type)
-    -> mir::Expr {
-  const auto* scalar = std::get_if<support::ScalarCarrier>(&carrier_desc);
-  if (scalar == nullptr) {
-    throw InternalError(
-        "MarshalCarrierToSv: only a by-value scalar converts back from a "
-        "machine value; every other carrier reads back from its boundary "
-        "object");
-  }
-  mir::Builder block = frame.Builder();
-  // The carrier is read as the machine value it holds.
-  call_id = block.AsValue(unit_lowerer.Unit().types, call_id);
-  switch (scalar->abi) {
+// The value of `type` the C scalar `scalar` presents. An integral scalar is
+// landed by the conversion from a machine integer, which is told the declared
+// type so width, signedness and state domain follow it; a string constructs
+// the SV value from its text, and a real, a shortreal or a chandle is the
+// scalar read as the SV value.
+auto FromScalarRepresentation(
+    mir::CompilationUnit& unit, mir::Builder block, mir::ExprId scalar,
+    support::DpiScalarAbi abi, mir::TypeId type) -> mir::Expr {
+  scalar = block.AsValue(unit.types, scalar);
+  switch (abi) {
     case support::DpiScalarAbi::kBitScalar:
     case support::DpiScalarAbi::kByte:
     case support::DpiScalarAbi::kShortInt:
     case support::DpiScalarAbi::kInt:
     case support::DpiScalarAbi::kLongInt: {
-      // The carrier is the formal's declared C width; the conversion takes
-      // the widest machine integer, so widening here keeps one runtime entry
-      // serving every carrier width instead of one per width.
+      // The conversion takes the widest machine integer, so widening here
+      // keeps one runtime entry serving every C width.
       const mir::ExprId machine_int = block.Add(
           mir::Expr{
-              .data = mir::CastExpr{.operand = call_id},
-              .type = unit_lowerer.Unit().builtins.machine_int64});
+              .data = mir::CastExpr{.operand = scalar},
+              .type = unit.builtins.machine_int64});
       return mir::MakeBuiltinCall(
-          unit_lowerer.Unit(), block.Body(),
-          support::BuiltinFn::kIntegralFromInt, std::nullopt, {machine_int},
-          result_type);
+          unit, block.Body(), support::BuiltinFn::kIntegralFromInt,
+          std::nullopt, {machine_int}, type);
     }
     case support::DpiScalarAbi::kString:
       return mir::Expr{
           .data =
-              mir::CallExpr{.callee = mir::Construct{}, .arguments = {call_id}},
-          .type = result_type};
-    // A real or a shortreal is the C double or float that crossed, and a
-    // chandle holds the address that crossed (LRM 35.5.6).
+              mir::CallExpr{.callee = mir::Construct{}, .arguments = {scalar}},
+          .type = type};
     case support::DpiScalarAbi::kReal:
     case support::DpiScalarAbi::kShortReal:
     case support::DpiScalarAbi::kChandle:
-      return mir::Expr{
-          .data = mir::CastExpr{.operand = call_id}, .type = result_type};
+      return mir::Expr{.data = mir::CastExpr{.operand = scalar}, .type = type};
     case support::DpiScalarAbi::kLogicScalar:
       return mir::MakeBuiltinCall(
-          unit_lowerer.Unit(), block.Body(), support::BuiltinFn::kFromSvLogic,
-          std::nullopt, {call_id}, result_type);
+          unit, block.Body(), support::BuiltinFn::kFromSvLogic, std::nullopt,
+          {scalar}, type);
     case support::DpiScalarAbi::kVoid:
-      throw InternalError("MarshalCarrierToSv: void has no marshal-out");
+      throw InternalError("FromScalarRepresentation: void presents no value");
   }
-  throw InternalError("MarshalCarrierToSv: unknown DpiScalarAbi");
+  throw InternalError("FromScalarRepresentation: unknown DpiScalarAbi");
 }
 
-// An argument crosses the boundary in one of two shapes (LRM 35.5.6). It
-// crosses **by value** when it is a scalar the callee only reads: the SV value
-// converts to a machine value the call passes directly, with no local and no
-// sequencing. Every other argument crosses **through a boundary object** -- a
-// local the call site builds from the actual, whose address or handle the call
-// receives and which a writeback direction reads back afterwards. A canonical
-// vector and an open array are the second shape in either direction, because
-// the C ABI reaches them by pointer and by handle respectively even to read.
-[[nodiscard]] auto CrossesByValue(const hir::DpiParamAbi& p) -> bool {
-  return std::holds_alternative<support::ScalarCarrier>(p.carrier) &&
-         !support::DpiDirectionWritesBack(p.direction);
+void Store(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId place,
+    mir::ExprId value) {
+  block.AppendStmt(
+      mir::ExprStmt{
+          .expr = block.Add(mir::MakeAssignExpr(unit.builtins, place, value))});
 }
 
-// The read-back builtin for a canonical-vector carrier: 4-state reads both
-// planes, 2-state the value plane only.
-[[nodiscard]] auto VectorReadBuiltin(const support::VectorCarrier& v)
-    -> support::BuiltinFn {
-  return v.four_state ? support::BuiltinFn::kReadCanonicalLogicVec
-                      : support::BuiltinFn::kReadCanonicalBitVec;
-}
-
-// The chunk-pointer builtin for a canonical-vector carrier: 4-state and 2-state
-// are separate buffer types, reached through separate C pointer types (Annex
-// H.10.1.2).
-[[nodiscard]] auto VectorDataBuiltin(const support::VectorCarrier& v)
-    -> support::BuiltinFn {
-  return v.four_state ? support::BuiltinFn::kDpiLogicBufferData
-                      : support::BuiltinFn::kDpiBitBufferData;
-}
-
-// The canonical chunk a vector carrier's buffer holds (LRM Annex H.10.1.2): a
-// value-plane word for 2-state, a value and a control word for 4-state.
-auto ChunkType(
-    mir::CompilationUnit& unit, const support::VectorCarrier& carrier)
-    -> mir::TypeId {
-  return unit.types.Intern(
-      mir::Type{mir::LibraryType{
-          .decl = carrier.four_state ? support::LibraryDecl::kDpiLogicChunk
-                                     : support::LibraryDecl::kDpiBitChunk,
-          .args = {}}});
-}
-
-// The writable canonical chunk pointer of a boundary buffer, which feeds both
-// the foreign call and the copy-back read.
-auto BuildBufferDataCall(
-    mir::CompilationUnit& unit, mir::Builder block, mir::ExprId buffer_ref,
-    const support::VectorCarrier& carrier) -> mir::ExprId {
-  return block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee =
-                      mir::Direct{
-                          .target = VectorDataBuiltin(carrier),
-                          .receiver = buffer_ref},
-                  .arguments = {}},
-          .type = unit.types.Intern(
-              mir::Type{mir::PointerType{
-                  .pointee = ChunkType(unit, carrier),
-                  .ownership = mir::PointerOwnership::kBorrowed}})});
-}
-
-// The builtin that writes an SV value out into a foreign-owned canonical
-// buffer, the write direction that pairs with the vector read builtin.
-[[nodiscard]] auto VectorWriteBuiltin(const support::VectorCarrier& v)
-    -> support::BuiltinFn {
-  return v.four_state ? support::BuiltinFn::kWriteCanonicalLogicVec
-                      : support::BuiltinFn::kWriteCanonicalBitVec;
-}
-
-// What one element of the actual is, under the unpacked dimensions the
-// open-array formal declares. Every leaf of the actual is a value of it, so it
-// is what fixes the image's element shape (Annex H.7.7) -- a fact of the
-// declaration, which an actual holding no elements could not have supplied
-// from a value.
-//
-// Walking to it is also where an actual this boundary cannot image is caught.
-// Annex H.7.6 reports each unsized dimension with the actual's own range. The
-// outermost layer may be one whose extent the program fixes while it runs --
-// a dynamic array or a queue (LRM 7.5, 7.10), admitted as for a native
-// subroutine (LRM 35.6.1.1, 7.7) -- whose range the call states from the
-// actual's size; a layer of one below the outermost would give each element a
-// range of its own, which no image holds, so it is refused by name. A layer
-// that is neither is an actual the front end should have rejected against the
-// formal.
-auto OpenArrayElementType(
-    const mir::CompilationUnit& unit, const support::OpenArrayCarrier& open,
-    mir::TypeId actual_type) -> diag::Result<mir::TypeId> {
-  mir::TypeId cursor = actual_type;
-  for (std::size_t d = 0; d < open.unpacked.size(); ++d) {
-    const mir::Type& layer = unit.types.Get(cursor);
-    if (layer.IsRunTimeSizedArray() && d == 0) {
-      cursor = layer.ContainerElementType().value();
-      continue;
-    }
-    if (layer.IsRunTimeSizedArray()) {
-      return diag::Fail(
-          diag::DiagCode::kUnsupportedDpi,
-          "a dynamic array or a queue below the outermost dimension of an "
-          "open array formal of a DPI-C import is not yet supported");
-    }
-    const auto* fixed = layer.As<mir::UnpackedArrayType>();
-    if (fixed == nullptr) {
-      throw InternalError(
-          "OpenArrayElementType: the actual of an open-array formal has fewer "
-          "unpacked dimensions than the declaration");
-    }
-    cursor = fixed->element_type;
-  }
-  return cursor;
-}
-
-// The declared coordinate system each unpacked dimension of an open array
-// reports to the foreign side (LRM Annex H.7.6): the range the declaration
-// fixes, or the actual's own where the declaration left the dimension unsized
-// -- the range its static type declares, and for a dynamic array or a queue
-// `[0:size-1]` at the call (LRM 20.7), where the actual `actual` lies. It is
-// stated at the call rather than taken from the actual's type, because a
-// declaration that sizes a dimension overrides what the actual declares.
-auto BuildOpenArrayBounds(
-    mir::CompilationUnit& unit, mir::Builder block,
-    const support::OpenArrayCarrier& open, const hir::TypePool& hir_types,
-    hir::TypeId actual_type, mir::ExprId actual) -> mir::ExprId {
-  std::vector<mir::ExprId> bounds;
-  hir::TypeId cursor = actual_type;
-  const auto bound = [&](std::int64_t value) {
-    return mir::BuildMachineIntLiteral(unit, block, value);
-  };
-  for (const std::optional<support::DpiRange>& declared : open.unpacked) {
-    const hir::Type& layer = hir_types.Get(cursor);
-    if (const auto* fixed = layer.As<hir::UnpackedArrayType>()) {
-      const support::DpiRange range = declared.value_or(
-          support::DpiRange{
-              .left = fixed->dim.left, .right = fixed->dim.right});
-      bounds.push_back(bound(range.left));
-      bounds.push_back(bound(range.right));
-      cursor = fixed->element_type;
-      continue;
-    }
-    const auto* dynamic = layer.As<hir::DynamicArrayType>();
-    const auto* queue = layer.As<hir::QueueType>();
-    if (dynamic == nullptr && queue == nullptr) {
-      throw InternalError(
-          "BuildOpenArrayBounds: the actual of an open-array formal has fewer "
-          "unpacked dimensions than the declaration");
-    }
-    const mir::ExprId size = BuildToInt64Call(
-        unit, block,
-        block.Add(BuildBuiltinMethodCall(
-            unit, block, support::BuiltinFn::kSize, actual, {},
-            unit.builtins.int_type)));
-    bounds.push_back(bound(0));
-    bounds.push_back(
-        mir::BuildMachineIntBinary(
-            unit, block, mir::BinaryOp::kSub, size, bound(1)));
-    cursor = dynamic != nullptr ? dynamic->element_type : queue->element_type;
-  }
-  return mir::BuildMachineIntArray(unit, block, std::move(bounds));
-}
-
-// The initializer of one argument's boundary object, seeded from the actual's
-// current value. A scalar's object is the by-value carrier itself; a canonical
-// vector's is a buffer its constructor fills; an open array's is the canonical
-// image of the whole actual, which additionally takes the coordinate system of
-// each dimension and whether an element's canonical form is how an individual
-// value of its type crosses (LRM Annex H.12.4).
-auto BuildBoundaryInit(
-    UnitLowerer& unit_lowerer, const WalkFrame& frame,
-    const support::DpiCarrier& carrier, mir::ExprId seed_sv,
-    mir::TypeId actual_type, hir::TypeId actual_hir_type,
-    mir::TypeId carrier_type) -> diag::Result<mir::ExprId> {
-  mir::CompilationUnit& unit = unit_lowerer.Unit();
+// A loop over the positions below the machine integer `count`, which `frame`'s
+// block holds, after what that block holds; `each(body, at)` states its body,
+// `at` the local holding each position in turn.
+template <typename Each>
+void ForEachPosition(
+    const mir::CompilationUnit& unit, const WalkFrame& frame, mir::ExprId count,
+    Each each) {
+  const mir::TypeId machine = unit.builtins.machine_int64;
+  const mir::LocalId at = frame.bindings->DeclareAnonymous(machine);
   mir::Builder block = frame.Builder();
-  const auto construct = [&](mir::Builder at,
-                             std::vector<mir::ExprId> arguments) {
-    return at.Add(
-        mir::Expr{
-            .data =
-                mir::CallExpr{
-                    .callee = mir::Construct{},
-                    .arguments = std::move(arguments)},
-            .type = carrier_type});
-  };
+  mir::Block body;
+  each(frame.WithBlock(&body), at);
+  const mir::BlockId scope = block.AddScope(std::move(body));
+  std::vector<mir::ForInit> init;
+  init.emplace_back(
+      mir::ForInitDecl{
+          .induction_var = at,
+          .init = mir::BuildMachineIntLiteral(unit, block, 0)});
+  block.AppendStmt(
+      mir::ForStmt{
+          .init = std::move(init),
+          .condition = mir::BuildMachineIntComparison(
+              unit, block, mir::BinaryOp::kLessThan,
+              block.ReadLocal(at, machine), count),
+          .step = {block.Add(
+              mir::MakeAssignExpr(
+                  unit.builtins, block.LocalPlace(at, machine),
+                  mir::BuildMachineIntBinary(
+                      unit, block, mir::BinaryOp::kAdd,
+                      block.ReadLocal(at, machine),
+                      mir::BuildMachineIntLiteral(unit, block, 1))))},
+          .scope = scope});
+}
+
+// The position, counted from the left, of the element C index `at` names in a
+// dimension of `extent` elements. A C array runs in natural order, its index 0
+// at the dimension's lower bound (LRM Annex H.7.3), which is its rightmost
+// element where the dimension descends.
+auto PositionOfIndex(
+    const mir::CompilationUnit& unit, mir::Builder block, bool descends,
+    mir::ExprId at, mir::ExprId extent) -> mir::ExprId {
+  if (!descends) return at;
+  return mir::BuildMachineIntBinary(
+      unit, block, mir::BinaryOp::kSub,
+      mir::BuildMachineIntBinary(
+          unit, block, mir::BinaryOp::kSub, extent,
+          mir::BuildMachineIntLiteral(unit, block, 1)),
+      at);
+}
+
+// A place, built in whichever block a step of a conversion runs in. A block
+// holds the expressions it evaluates, so the body of a loop names again what
+// the block around it named.
+using PlaceIn = std::function<mir::ExprId(mir::Builder)>;
+
+// Which way a conversion between a value and its C representation runs: into
+// the representation the foreign side reads, keeping a string presented there
+// for as long as `hold` says, or back out of one it wrote.
+struct IntoRepresentation {
+  ForeignHold hold;
+};
+struct BackToValue {};
+using Toward = std::variant<IntoRepresentation, BackToValue>;
+
+struct Conversion {
+  UnitLowerer* unit_lowerer;
+  Toward toward;
+};
+
+// What the conversion does to the SV value: reads it on the way into the
+// representation, writes it on the way back.
+auto SvAccess(const Toward& toward) -> support::Mutability {
   return std::visit(
       Overloaded{
-          [&](const support::ScalarCarrier&) -> diag::Result<mir::ExprId> {
-            return MarshalSvToCarrier(
-                unit_lowerer, block, seed_sv, carrier,
-                ForeignHold::kForTheCall);
+          [](const IntoRepresentation&) {
+            return support::Mutability::kReadOnly;
           },
-          [&](const support::VectorCarrier&) -> diag::Result<mir::ExprId> {
-            return construct(block, {seed_sv});
+          [](const BackToValue&) { return support::Mutability::kMutable; }},
+      toward);
+}
+
+// And to the representation: the opposite.
+auto CAccess(const Toward& toward) -> support::Mutability {
+  return std::visit(
+      Overloaded{
+          [](const IntoRepresentation&) {
+            return support::Mutability::kMutable;
           },
-          [&](const support::OpenArrayCarrier& open)
-              -> diag::Result<mir::ExprId> {
-            auto element_or = OpenArrayElementType(unit, open, actual_type);
-            if (!element_or) {
-              return std::unexpected(std::move(element_or.error()));
-            }
-            if (!unit.types.Get(*element_or).IsIntegral()) {
-              throw InternalError(
-                  "BuildBoundaryInit: an open-array formal's element is not "
-                  "integral, which its declaration is refused for -- please "
-                  "report this as a bug");
-            }
-            // The image holds each element in its canonical form (LRM Annex
-            // H.7.7), which the element's own type fixes: its width and its
-            // state domain. It is built clear and then filled: an array fills
-            // it by its own code, element by element in the image's order
-            // (Annex H.7.3), and a single packed value is its one element.
-            const mir::IntegralType& element =
-                unit.types.Get(*element_or).Integral();
-            const mir::LocalId actual = DeclareLocal(frame, seed_sv);
-            BlockBuilder steps(frame);
-            mir::Builder at = steps.Body();
-            const mir::ExprId actual_place = at.LocalPlace(actual, actual_type);
-            const mir::LocalId image = DeclareLocal(
-                steps.Frame(),
-                construct(
-                    at,
-                    {BuildOpenArrayBounds(
-                         unit, at, open, unit_lowerer.Hir().types,
-                         actual_hir_type, actual_place),
-                     mir::BuildMachineIntLiteral(
-                         unit, at,
-                         static_cast<std::int64_t>(element.bit_width)),
-                     BuildMachineBool(
-                         unit, at,
-                         element.state_kind ==
-                             mir::IntegralStateKind::kFourState),
-                     BuildMachineBool(
-                         unit, at, open.element_crosses_as_canonical_vector)}));
-            const mir::ExprId object = at.LocalPlace(image, carrier_type);
-            const mir::Expr filled =
-                mir::ImplementsLanguageTrait(
-                    unit, actual_type, support::kOpenArrayImage)
-                    ? BuildBuiltinMethodCall(
-                          unit, at, support::BuiltinFn::kToImage, actual_place,
-                          {object}, unit.builtins.void_type)
-                    : mir::Expr{
+          [](const BackToValue&) { return support::Mutability::kReadOnly; }},
+      toward);
+}
+
+// Converts between the SV value at `sv`, of `sv_type`, and its C
+// representation at `c`, of `c_type` (LRM Annex H.7): the representation of
+// an element of `element` under the fixed-size dimensions `dimensions`. A
+// dimension converts element by element in natural order, a structure member
+// by member, a packed value through its canonical groups, and a scalar as the
+// C scalar it is.
+void Convert(
+    const Conversion& conversion, const WalkFrame& frame,
+    std::span<const support::DpiRange> dimensions,
+    const support::DpiElement& element, mir::TypeId c_type, mir::TypeId sv_type,
+    const PlaceIn& c, const PlaceIn& sv) {
+  UnitLowerer& unit_lowerer = *conversion.unit_lowerer;
+  mir::CompilationUnit& unit = unit_lowerer.Unit();
+  mir::Builder block = frame.Builder();
+  if (!dimensions.empty()) {
+    const support::DpiRange& range = dimensions.front();
+    const std::int64_t extent = range.Extent();
+    const bool descends = range.left > range.right;
+    const mir::TypeId c_element =
+        unit.types.Get(c_type).Get<mir::MachineArrayType>().element;
+    const mir::TypeId sv_element =
+        unit.types.Get(sv_type).Get<mir::UnpackedArrayType>().element_type;
+    const mir::TypeId machine = unit.builtins.machine_int64;
+    const support::Mutability access = SvAccess(conversion.toward);
+    ForEachPosition(
+        unit, frame, mir::BuildMachineIntLiteral(unit, block, extent),
+        [&](const WalkFrame& body, mir::LocalId at) {
+          Convert(
+              conversion, body, dimensions.subspan(1), element, c_element,
+              sv_element,
+              [c, at, machine, c_element](mir::Builder in) {
+                return in.Add(
+                    mir::MakeIndexExpr(
+                        c(in), in.ReadLocal(at, machine), c_element));
+              },
+              [&unit, sv, at, machine, descends, extent, sv_element,
+               access](mir::Builder in) {
+                return UncheckedElement(
+                    unit, in, sv(in),
+                    PositionOfIndex(
+                        unit, in, descends, in.ReadLocal(at, machine),
+                        mir::BuildMachineIntLiteral(unit, in, extent)),
+                    sv_element, access);
+              });
+        });
+    return;
+  }
+  std::visit(
+      Overloaded{
+          [&](support::DpiScalarAbi abi) {
+            std::visit(
+                Overloaded{
+                    [&](const IntoRepresentation& into) {
+                      Store(
+                          unit, block, c(block),
+                          ToScalarRepresentation(
+                              unit_lowerer, block, sv(block), abi, into.hold));
+                    },
+                    [&](const BackToValue&) {
+                      Store(
+                          unit, block, sv(block),
+                          block.Add(FromScalarRepresentation(
+                              unit, block, c(block), abi, sv_type)));
+                    }},
+                conversion.toward);
+          },
+          // The canonical groups are handed to the library as the address of
+          // the first, as foreign code reaches them (LRM Annex H.11.3).
+          [&](const support::DpiCanonical& canonical) {
+            const mir::TypeId chunk = ChunkType(unit, canonical.four_state);
+            const mir::ExprId groups = block.Add(
+                mir::MakeAddressOfExpr(
+                    block.Add(
+                        mir::MakeIndexExpr(
+                            c(block),
+                            mir::BuildMachineIntLiteral(unit, block, 0),
+                            chunk)),
+                    mir::BorrowedPointerTo(
+                        unit.types, chunk, CAccess(conversion.toward))));
+            const auto write = [&]() {
+              const support::BuiltinFn into =
+                  canonical.four_state
+                      ? support::BuiltinFn::kWriteCanonicalLogicVec
+                      : support::BuiltinFn::kWriteCanonicalBitVec;
+              block.AppendStmt(
+                  mir::ExprStmt{
+                      .expr = block.Add(
+                          mir::Expr{
+                              .data =
+                                  mir::CallExpr{
+                                      .callee = mir::Direct{.target = into},
+                                      .arguments =
+                                          {groups, block.AsValue(
+                                                       unit.types, sv(block))}},
+                              .type = unit.builtins.void_type})});
+            };
+            const auto read = [&]() {
+              const support::BuiltinFn from =
+                  canonical.four_state
+                      ? support::BuiltinFn::kReadCanonicalLogicVec
+                      : support::BuiltinFn::kReadCanonicalBitVec;
+              Store(
+                  unit, block, sv(block),
+                  block.Add(
+                      mir::Expr{
                           .data =
                               mir::CallExpr{
                                   .callee =
                                       mir::Direct{
-                                          .target = support::BuiltinFn::
-                                              kDpiOpenArrayPut,
-                                          .receiver = object},
-                                  .arguments =
-                                      {mir::BuildMachineIntLiteral(unit, at, 0),
-                                       at.ReadLocal(actual, actual_type)}},
-                          .type = unit.builtins.void_type};
-            at.AppendStmt(mir::ExprStmt{.expr = at.Add(filled)});
-            return block.Add(steps.Build(at.ReadLocal(image, carrier_type)));
+                                          .target = from,
+                                          .type_arguments = {sv_type}},
+                                  .arguments = {groups}},
+                          .type = sv_type}));
+            };
+            std::visit(
+                Overloaded{
+                    [&](const IntoRepresentation&) { write(); },
+                    [&](const BackToValue&) { read(); }},
+                conversion.toward);
+          },
+          [&](const support::DpiStruct& structure) {
+            const std::span<const mir::TypeId> c_members =
+                mir::ComponentsOf(unit.GetRecord(
+                    unit.types.Get(c_type).Get<mir::RecordType>().declaration));
+            const std::span<const mir::TypeId> sv_members =
+                mir::ComponentsOf(unit.GetRecord(unit.types.Get(sv_type)
+                                                     .Get<mir::RecordType>()
+                                                     .declaration));
+            for (std::size_t m = 0; m < structure.members.size(); ++m) {
+              const support::DpiRepresentation& member = structure.members[m];
+              const base::ComponentIndex position{
+                  static_cast<std::uint32_t>(m)};
+              const mir::TypeId c_member = c_members[m];
+              const mir::TypeId sv_member = sv_members[m];
+              Convert(
+                  conversion, frame, member.dimensions, member.element,
+                  c_member, sv_member,
+                  [c, position, c_member](mir::Builder in) {
+                    return in.Add(
+                        mir::MakeFieldAccessExpr(
+                            c(in),
+                            mir::ComponentFieldTarget{.position = position},
+                            c_member));
+                  },
+                  [sv, position, sv_member](mir::Builder in) {
+                    return in.Add(
+                        mir::MakeFieldAccessExpr(
+                            sv(in),
+                            mir::ComponentFieldTarget{.position = position},
+                            sv_member));
+                  });
+            }
           }},
-      carrier);
+      element);
 }
 
-// The argument the foreign call receives for one boundary object: a scalar's
-// address, a buffer's canonical chunk pointer, or an open array's handle, at
-// the type the formal states. An input is const-qualified (Annex H.8.7), so the
-// chunk pointer the buffer answers is handed over read-only, a qualification
-// conversion the call states.
-auto BuildBoundaryArgument(
-    mir::CompilationUnit& unit, mir::Builder block,
-    const support::DpiCarrier& carrier, mir::LocalId temp,
-    mir::TypeId carrier_type, mir::TypeId formal_type) -> mir::ExprId {
-  const mir::ExprId object = block.LocalPlace(temp, carrier_type);
-  const mir::ExprId built = std::visit(
-      Overloaded{
-          [&](const support::ScalarCarrier&) {
-            return block.Add(
-                mir::MakeAddressOfExpr(
-                    object,
-                    unit.types.Intern(
-                        mir::Type{mir::PointerType{
-                            .pointee = carrier_type,
-                            .ownership = mir::PointerOwnership::kBorrowed}})));
-          },
-          [&](const support::VectorCarrier& vector) {
-            return BuildBufferDataCall(unit, block, object, vector);
-          },
-          [&](const support::OpenArrayCarrier&) {
-            return block.Add(
-                mir::Expr{
-                    .data =
-                        mir::CallExpr{
-                            .callee =
-                                mir::Direct{
-                                    .target =
-                                        support::BuiltinFn::kDpiOpenArrayHandle,
-                                    .receiver = object},
-                            .arguments = {}},
-                    .type = mir::LibraryTypeOf(
-                        unit.types,
-                        support::LibraryDecl::kDpiOpenArrayHandle)});
-          }},
-      carrier);
-  if (block.Get(built).type == formal_type) return built;
-  return block.Add(
-      mir::MakeSameRepresentationCast(unit, block.Body(), built, formal_type));
-}
+// The width and state domain of an element held as canonical groups (LRM
+// Annex H.7.7), in which an open array's handle answers the queries that read
+// one (Annex H.12.5); an element held otherwise has none, width 0.
+struct CanonicalShape {
+  std::int64_t width = 0;
+  bool four_state = false;
+};
 
-// The SV value one boundary object holds once the call returns, the read-back
-// that pairs with its build: a scalar marshals its by-value carrier, a vector
-// reads its buffer's canonical chunks, an open array reads its whole image.
-// Each yields one value, so the store into the actual is the ordinary one
-// whatever the carrier.
-//
-// What no carrier carries is the destination's declared representation, so
-// each read is told that type: a vector's destination is packed, a single
-// packed value read out of an open array's image is its one element, and an
-// array is read back by its own type's code.
-auto BuildBoundaryReadback(
-    UnitLowerer& unit_lowerer, WalkFrame frame,
-    const support::DpiCarrier& carrier, mir::ExprId object, mir::TypeId sv_type)
-    -> mir::ExprId {
-  mir::CompilationUnit& unit = unit_lowerer.Unit();
-  mir::Builder block = frame.Builder();
-  // A canonical chunk buffer is read by an entry over two operands, while a
-  // packed value is read out of an open array's image by an entry the image
-  // answers, so each arm states its own callee and the shared step is only the
-  // interning.
-  const auto read = [&](mir::Direct callee,
-                        std::vector<mir::ExprId> arguments) {
-    return block.Add(
-        mir::Expr{
-            .data =
-                mir::CallExpr{
-                    .callee = std::move(callee),
-                    .arguments = std::move(arguments)},
-            .type = sv_type});
-  };
+auto CanonicalShapeOf(
+    const support::DpiElement& element,
+    std::optional<std::uint32_t> actual_width) -> CanonicalShape {
   return std::visit(
       Overloaded{
-          [&](const support::ScalarCarrier&) {
-            return block.Add(MarshalCarrierToSv(
-                unit_lowerer, frame, object, carrier, sv_type));
+          [](support::DpiScalarAbi) { return CanonicalShape{}; },
+          [&](const support::DpiCanonical& canonical) {
+            return CanonicalShape{
+                .width = canonical.width.value_or(actual_width.value_or(0)),
+                .four_state = canonical.four_state};
           },
-          [&](const support::VectorCarrier& vector) {
-            return read(
-                mir::Direct{
-                    .target = VectorReadBuiltin(vector),
-                    .type_arguments = {sv_type}},
-                {BuildBufferDataCall(unit, block, object, vector)});
-          },
-          [&](const support::OpenArrayCarrier&) {
-            // An array is read back by its own code into a value of its type;
-            // any other actual is a single packed value, the image's one
-            // element.
-            if (mir::ImplementsLanguageTrait(
-                    unit, sv_type, support::kOpenArrayImage)) {
-              const mir::LocalId read_back = DeclareLocal(
-                  frame,
-                  block.Add(BuildDefaultValueExpr(unit, block, sv_type)));
-              block.AppendStmt(
-                  mir::ExprStmt{
-                      .expr = block.Add(BuildBuiltinMethodCall(
-                          unit, block, support::BuiltinFn::kFromImage,
-                          block.LocalPlace(read_back, sv_type), {object},
-                          unit.builtins.void_type))});
-              return block.ReadLocal(read_back, sv_type);
-            }
-            return read(
-                mir::Direct{
-                    .target = support::BuiltinFn::kDpiOpenArrayWord,
-                    .receiver = object,
-                    .type_arguments = {sv_type}},
-                {mir::BuildMachineIntLiteral(unit, block, 0)});
-          }},
-      carrier);
+          [](const support::DpiStruct&) { return CanonicalShape{}; }},
+      element);
+}
+
+// Storage for the elements of an open array's actual, each of the C type
+// `element`, which the call frame holds for one foreign call: under the
+// unpacked dimensions `bounds` states, built clear, and the address of its
+// first element, where the call converts the actual in and back out.
+struct OpenArrayStorage {
+  mir::LocalId storage;
+  mir::TypeId storage_type;
+  mir::LocalId data;
+  mir::TypeId data_type;
+};
+
+auto DeclareOpenArrayStorage(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    mir::TypeId element, mir::ExprId bounds, CanonicalShape canonical,
+    bool addressable) -> OpenArrayStorage {
+  mir::Builder block = frame.Builder();
+  const mir::TypeId storage_type = mir::LibraryTypeOf(
+      unit.types, support::LibraryDecl::kDpiOpenArray, element);
+  const auto layout_of = [&](support::BuiltinFn fn) {
+    return block.Add(
+        mir::MakeBuiltinCall(
+            unit, block.Body(), fn, std::nullopt, std::nullopt, {element}, {},
+            unit.builtins.machine_int64));
+  };
+  const mir::LocalId storage = DeclareLocal(
+      frame,
+      block.Add(
+          mir::Expr{
+              .data =
+                  mir::CallExpr{
+                      .callee = mir::Construct{},
+                      .arguments =
+                          {bounds, layout_of(support::BuiltinFn::kSizeOf),
+                           layout_of(support::BuiltinFn::kAlignOf),
+                           mir::BuildMachineIntLiteral(
+                               unit, block, canonical.width),
+                           BuildMachineBool(unit, block, canonical.four_state),
+                           BuildMachineBool(unit, block, addressable)}},
+              .type = storage_type}));
+  const mir::TypeId data_type = mir::BorrowedPointerTo(
+      unit.types, element, support::Mutability::kMutable);
+  const mir::LocalId data = DeclareLocal(
+      frame,
+      block.Add(
+          mir::Expr{
+              .data =
+                  mir::CallExpr{
+                      .callee =
+                          mir::Direct{
+                              .target = support::BuiltinFn::kDpiOpenArrayData,
+                              .receiver =
+                                  block.LocalPlace(storage, storage_type)},
+                      .arguments = {}},
+              .type = data_type}));
+  return OpenArrayStorage{
+      .storage = storage,
+      .storage_type = storage_type,
+      .data = data,
+      .data_type = data_type};
+}
+
+// `pointer` at the type a formal is declared with, where the two name the
+// same storage as another pointee or a read-only one.
+auto AtFormalType(mir::Builder block, mir::ExprId pointer, mir::TypeId formal)
+    -> mir::ExprId {
+  if (block.Get(pointer).type == formal) return pointer;
+  return block.Add(
+      mir::Expr{.data = mir::CastExpr{.operand = pointer}, .type = formal});
+}
+
+// One unpacked dimension of the actual an open array formal takes (LRM
+// 35.5.6.1), outermost first: the array it indexes and that array's element,
+// the range it reports (Annex H.7.6) -- the formal's where the formal sizes
+// it, the actual's where the actual's type does -- and, where the program
+// fixes its size while it runs, a local holding that size as the call finds
+// it along element 0 of every dimension above.
+struct OpenDimension {
+  mir::TypeId array;
+  mir::TypeId element;
+  std::optional<support::DpiRange> range;
+  std::optional<mir::LocalId> measured;
+};
+
+// How many elements the dimension holds as the open array reports it.
+auto ReportedExtent(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    const OpenDimension& dimension) -> mir::ExprId {
+  if (dimension.range.has_value()) {
+    return mir::BuildMachineIntLiteral(unit, block, dimension.range->Extent());
+  }
+  return block.ReadLocal(*dimension.measured, unit.builtins.machine_int64);
+}
+
+// How many elements the actual's array at this dimension holds along element 0
+// of every dimension above.
+auto ActualExtent(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    const OpenDimension& dimension) -> mir::ExprId {
+  if (dimension.measured.has_value()) {
+    return block.ReadLocal(*dimension.measured, unit.builtins.machine_int64);
+  }
+  return mir::BuildMachineCount(
+      unit, block,
+      unit.types.Get(dimension.array).Get<mir::UnpackedArrayType>().count);
+}
+
+// The elements of an actual crossing to an open array formal (LRM Annex
+// H.8.6), each in the C representation of the formal's element, in natural
+// order, in storage whose handle the foreign side reads.
+struct OpenArrayCrossing {
+  OpenArrayStorage storage;
+  mir::TypeId element;
+  mir::TypeId sv_element;
+  std::vector<OpenDimension> dimensions;
+};
+
+// Walks the actual held at `sv`, from dimension `d` down, converting each
+// element and its place in `crossing`'s storage, whose position the local
+// `position` counts. Toward the representation, an array whose size the
+// program fixes while it runs is held to the extent the open array reports
+// first, which an array of such arrays meets only where each is as long as the
+// first (LRM 7.7), and a formal sizing the dimension only where the actual
+// holds as many.
+void WalkOpenArray(
+    const Conversion& conversion, const WalkFrame& frame,
+    const OpenArrayCrossing& crossing, const support::DpiElement& element,
+    std::size_t d, const PlaceIn& sv, mir::LocalId position) {
+  mir::CompilationUnit& unit = conversion.unit_lowerer->Unit();
+  const mir::TypeId machine = unit.builtins.machine_int64;
+  mir::Builder block = frame.Builder();
+  if (d == crossing.dimensions.size()) {
+    const OpenArrayStorage& storage = crossing.storage;
+    const mir::TypeId c_element = crossing.element;
+    Convert(
+        conversion, frame, {}, element, c_element, crossing.sv_element,
+        [&unit, storage, position, machine, c_element](mir::Builder in) {
+          const mir::ExprId at = in.Add(
+              mir::Expr{
+                  .data =
+                      mir::BinaryExpr{
+                          .op = mir::BinaryOp::kAdd,
+                          .lhs = in.ReadLocal(storage.data, storage.data_type),
+                          .rhs = in.ReadLocal(position, machine)},
+                  .type = storage.data_type});
+          return in.Deref(unit.types, at, c_element);
+        },
+        sv);
+    Store(
+        unit, block, block.LocalPlace(position, machine),
+        mir::BuildMachineIntBinary(
+            unit, block, mir::BinaryOp::kAdd,
+            block.ReadLocal(position, machine),
+            mir::BuildMachineIntLiteral(unit, block, 1)));
+    return;
+  }
+  const OpenDimension& dimension = crossing.dimensions[d];
+  const bool held_to_extent =
+      dimension.measured.has_value() && (d > 0 || dimension.range.has_value());
+  // Only an actual crossing into the representation is held to the extent;
+  // the way back writes the shape it crossed at.
+  const bool crossing_in = std::visit(
+      Overloaded{
+          [](const IntoRepresentation&) { return true; },
+          [](const BackToValue&) { return false; }},
+      conversion.toward);
+  if (crossing_in && held_to_extent) {
+    mir::AppendRunTimeCheck(
+        unit, block,
+        mir::BuildMachineIntComparison(
+            unit, block, mir::BinaryOp::kEquality,
+            ElementCount(unit, block, dimension.array, sv(block)),
+            ReportedExtent(unit, block, dimension)),
+        dimension.range.has_value()
+            ? base::DiagMessage(
+                  "an array passed to a DPI-C import holds another number "
+                  "of elements than its formal declares")
+                  .TakeText()
+            : base::DiagMessage(
+                  "an array passed to an open array of a DPI-C import "
+                  "holds arrays of different sizes in one dimension")
+                  .TakeText());
+  }
+  const bool descends = dimension.range.has_value() &&
+                        dimension.range->left > dimension.range->right;
+  const support::Mutability access = SvAccess(conversion.toward);
+  ForEachPosition(
+      unit, frame, ReportedExtent(unit, block, dimension),
+      [&](const WalkFrame& body, mir::LocalId at) {
+        WalkOpenArray(
+            conversion, body, crossing, element, d + 1,
+            [&unit, sv, at, machine, descends, dimension,
+             access](mir::Builder in) {
+              return UncheckedElement(
+                  unit, in, sv(in),
+                  PositionOfIndex(
+                      unit, in, descends, in.ReadLocal(at, machine),
+                      ReportedExtent(unit, in, dimension)),
+                  dimension.element, access);
+            },
+            position);
+      });
+}
+
+// Builds the crossing of the actual held in the local `actual`, of
+// `actual_type`, to an open array formal: the dimensions it reports, the
+// storage, and the actual converted into it. Each unsized dimension reports
+// the actual's own range -- the one its type declares, and for a dynamic
+// array or a queue `[0:size-1]` at the call (LRM 20.7) -- and a sized one the
+// formal's (Annex H.7.6).
+auto CrossToOpenArray(
+    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    const hir::DpiParamAbi& param, const support::DpiByHandle& handle,
+    mir::LocalId actual, mir::TypeId actual_type, hir::TypeId actual_hir_type)
+    -> OpenArrayCrossing {
+  mir::CompilationUnit& unit = unit_lowerer.Unit();
+  const hir::TypePool& hir_types = unit_lowerer.Hir().types;
+  const mir::TypeId machine = unit.builtins.machine_int64;
+  mir::Builder block = frame.Builder();
+
+  std::vector<OpenDimension> dimensions;
+  hir::TypeId hir_cursor = actual_hir_type;
+  mir::TypeId cursor = actual_type;
+  for (const std::optional<support::DpiRange>& declared : handle.unpacked) {
+    const mir::Type& layer = unit.types.Get(cursor);
+    OpenDimension dimension{
+        .array = cursor, .element = {}, .range = declared, .measured = {}};
+    if (const auto* fixed =
+            hir_types.Get(hir_cursor).As<hir::UnpackedArrayType>()) {
+      dimension.element = layer.Get<mir::UnpackedArrayType>().element_type;
+      if (!dimension.range.has_value()) {
+        dimension.range = support::DpiRange{
+            .left = fixed->dim.left, .right = fixed->dim.right};
+      }
+      hir_cursor = fixed->element_type;
+    } else if (layer.IsRunTimeSizedArray()) {
+      dimension.element = layer.ContainerElementType().value();
+      const hir::Type& run_time_sized = hir_types.Get(hir_cursor);
+      if (const auto* dynamic = run_time_sized.As<hir::DynamicArrayType>()) {
+        hir_cursor = dynamic->element_type;
+      } else {
+        hir_cursor = run_time_sized.Get<hir::QueueType>().element_type;
+      }
+      // Reached only where element 0 of every dimension above exists, so
+      // every dimension below an empty one holds none.
+      if (dimensions.empty()) {
+        dimension.measured = DeclareLocal(
+            frame,
+            ElementCount(
+                unit, block, cursor, block.LocalPlace(actual, actual_type)));
+      } else {
+        dimension.measured =
+            DeclareLocal(frame, mir::BuildMachineIntLiteral(unit, block, 0));
+        mir::ExprId above = mir::BuildMachineIntLiteral(unit, block, 1);
+        for (const OpenDimension& outer : dimensions) {
+          above = mir::BuildMachineIntBinary(
+              unit, block, mir::BinaryOp::kMul, above,
+              ActualExtent(unit, block, outer));
+        }
+        mir::Block first;
+        mir::Builder in = block.Into(first);
+        mir::ExprId path = in.LocalPlace(actual, actual_type);
+        for (const OpenDimension& outer : dimensions) {
+          path = UncheckedElement(
+              unit, in, path, mir::BuildMachineIntLiteral(unit, in, 0),
+              outer.element, support::Mutability::kReadOnly);
+        }
+        Store(
+            unit, in, in.LocalPlace(*dimension.measured, machine),
+            ElementCount(unit, in, cursor, path));
+        block.AppendIfThen(
+            mir::BuildMachineIntComparison(
+                unit, block, mir::BinaryOp::kGreaterThan, above,
+                mir::BuildMachineIntLiteral(unit, block, 0)),
+            std::move(first));
+      }
+    } else {
+      throw InternalError(
+          "CrossToOpenArray: the actual of an open-array formal has fewer "
+          "unpacked dimensions than the declaration -- please report this as "
+          "a bug");
+    }
+    cursor = dimension.element;
+    dimensions.push_back(dimension);
+  }
+
+  std::vector<mir::ExprId> bounds;
+  bounds.reserve(2 * dimensions.size());
+  for (const OpenDimension& dimension : dimensions) {
+    if (dimension.range.has_value()) {
+      bounds.push_back(
+          mir::BuildMachineIntLiteral(unit, block, dimension.range->left));
+      bounds.push_back(
+          mir::BuildMachineIntLiteral(unit, block, dimension.range->right));
+      continue;
+    }
+    bounds.push_back(mir::BuildMachineIntLiteral(unit, block, 0));
+    bounds.push_back(
+        mir::BuildMachineIntBinary(
+            unit, block, mir::BinaryOp::kSub,
+            block.ReadLocal(*dimension.measured, machine),
+            mir::BuildMachineIntLiteral(unit, block, 1)));
+  }
+
+  // An element whose formal leaves its packed dimension unsized takes the
+  // width of the actual's (Annex H.7.6).
+  const mir::Type& sv_element = unit.types.Get(cursor);
+  const std::optional<std::uint32_t> actual_width =
+      sv_element.IsIntegral() ? std::optional{static_cast<std::uint32_t>(
+                                    sv_element.Integral().bit_width)}
+                              : std::nullopt;
+  const mir::TypeId element =
+      RepresentationType(unit_lowerer, param.representation, actual_width);
+  OpenArrayCrossing crossing{
+      .storage = DeclareOpenArrayStorage(
+          unit, frame, element,
+          mir::BuildMachineIntArray(unit, block, std::move(bounds)),
+          CanonicalShapeOf(param.representation.element, actual_width),
+          handle.addressable),
+      .element = element,
+      .sv_element = cursor,
+      .dimensions = std::move(dimensions)};
+  WalkOpenArray(
+      Conversion{
+          .unit_lowerer = &unit_lowerer,
+          .toward = IntoRepresentation{.hold = ForeignHold::kForTheCall}},
+      frame, crossing, param.representation.element, 0,
+      [actual, actual_type](mir::Builder in) {
+        return in.LocalPlace(actual, actual_type);
+      },
+      DeclareLocal(frame, mir::BuildMachineIntLiteral(unit, block, 0)));
+  return crossing;
 }
 
 // The MIR type a foreign entry point returns. A task carries no SV return
@@ -656,47 +988,52 @@ auto ForeignBoundaryReturnType(
     mir::CompilationUnit& unit, support::DpiScalarAbi ret_abi, bool is_task)
     -> mir::TypeId {
   if (is_task) {
-    return CarrierTypeId(
-        unit, support::ScalarCarrier{support::DpiScalarAbi::kInt});
+    return ScalarRepresentationType(unit, support::DpiScalarAbi::kInt);
   }
-  if (ret_abi == support::DpiScalarAbi::kVoid) {
-    return unit.builtins.void_type;
-  }
-  return CarrierTypeId(unit, support::ScalarCarrier{ret_abi});
+  return ScalarRepresentationType(unit, ret_abi);
 }
 
-// Whether the foreign symbol hands a value back that the call marshals into the
+// Whether the foreign symbol hands a value back that the call converts into the
 // SV result. A function result is restricted to a small value (LRM 35.5.5), so
-// it is always a by-value scalar; a `void` function and a task both yield none,
-// and a task's disable-acknowledgment `int` (LRM 35.8) is not an SV result.
+// it is always a C scalar; a `void` function and a task both yield none, and a
+// task's disable-acknowledgment `int` (LRM 35.8) is not an SV result.
 [[nodiscard]] auto ReturnsValue(const hir::ForeignImportDecl& import) -> bool {
   return import.ret_abi != support::DpiScalarAbi::kVoid;
 }
 
-// The call entering the import, over already-marshaled arguments. The callee,
-// `callable`, is the import's foreign symbol or the body entering it, each of
-// the unit's namespace and taking the carriers the prototype states, never
-// reached through a class or another unit's namespace.
+// Whether a formal is passed by value, which a call hands over as one
+// expression with no local and no sequencing (LRM Annex H.8.3).
+[[nodiscard]] auto PassedByValue(const hir::DpiParamAbi& param) -> bool {
+  return std::visit(
+      Overloaded{
+          [](const support::DpiByValue&) { return true; },
+          [](const support::DpiByReference&) { return false; },
+          [](const support::DpiByHandle&) { return false; }},
+      param.passing);
+}
+
+// The call entering the import, over arguments already in their C
+// representation. The callee, `callable`, is the import's foreign symbol or
+// the body entering it, each of the unit's namespace and taking what the
+// prototype states, never reached through a class or another unit's namespace.
 auto MakeImportCall(
     mir::CompilationUnit& unit, const hir::ForeignImportDecl& import,
-    mir::CallableId callable, std::vector<mir::ExprId> carrier_args)
-    -> mir::Expr {
+    mir::CallableId callable, std::vector<mir::ExprId> arguments) -> mir::Expr {
   return mir::Expr{
       .data =
           mir::CallExpr{
               .callee =
                   mir::Direct{
                       .target = mir::CallableTarget{.callable = callable}},
-              .arguments = std::move(carrier_args)},
+              .arguments = std::move(arguments)},
       .type = ForeignBoundaryReturnType(unit, import.ret_abi, import.is_task)};
 }
 
 // The function import call the boundary needs no statements for: every actual
-// crosses by value and no callback has to be arranged, so the call is one
-// expression -- no boundary objects, no extent. Each actual is marshaled
-// to its ABI carrier, the import is called over the carriers, and a
-// non-void result is marshaled back to the declared SV type. A task never
-// reaches here; its await needs a coroutine.
+// is passed by value and no callback has to be arranged, so the call is one
+// expression. Each actual is converted to its C scalar, the import is called
+// over them, and a non-void result is converted back to the declared SV type.
+// A task never reaches here; its await needs a coroutine.
 template <ExprLowerer Lowerer>
 auto LowerForeignImportDirect(
     Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
@@ -710,38 +1047,38 @@ auto LowerForeignImportDirect(
   // A DPI-C import declares every formal (LRM 35.5), so the call carries an
   // actual for each: nothing here is elidable.
   const std::vector<hir::ExprId> operands = RequiredOperands(c);
-  std::vector<mir::ExprId> carrier_args;
-  carrier_args.reserve(operands.size());
+  std::vector<mir::ExprId> arguments;
+  arguments.reserve(operands.size());
   for (std::size_t i = 0; i < operands.size(); ++i) {
     auto sv_or = lowerer.LowerExpr(hir_exprs.Get(operands[i]), frame);
     if (!sv_or) return std::unexpected(std::move(sv_or.error()));
     const mir::ExprId sv_id = block.Add(*std::move(sv_or));
-    carrier_args.push_back(MarshalSvToCarrier(
-        unit_lowerer, block, sv_id, import.params[i].carrier,
+    arguments.push_back(ToScalarRepresentation(
+        unit_lowerer, block, sv_id,
+        ScalarAbiOf(import.params[i].representation),
         ForeignHold::kForTheCall));
   }
 
   mir::Expr foreign_call = MakeImportCall(
       unit, import, unit_lowerer.ForeignImportCallable(ref.id),
-      std::move(carrier_args));
+      std::move(arguments));
   if (!ReturnsValue(import)) {
     return foreign_call;
   }
   const mir::ExprId call_id = block.Add(std::move(foreign_call));
-  return MarshalCarrierToSv(
-      unit_lowerer, frame, call_id, support::ScalarCarrier{import.ret_abi},
-      result_type);
+  return FromScalarRepresentation(
+      unit, block, call_id, import.ret_abi, result_type);
 }
 
-// Populates `closure`'s body with the DPI import boundary: each actual crossed
-// in its own shape -- by value, or through a boundary object the foreign call
-// reaches by pointer or by handle -- then the foreign call, then the read-back
-// of each writeback direction into its actual's cell. A valued call captures
-// its carrier result in a temp, returned so the caller marshals it after the
-// read-backs; a void call (including a task, whose foreign symbol's disable-ack
-// `int` is discarded) is a bare statement and returns no temp. Shared by the
-// function and task import lowerings, which differ only in what they wrap the
-// finished boundary in.
+// Populates `closure`'s body with the DPI import boundary: each actual in the
+// C representation of its formal -- passed by value, or held where the foreign
+// call reaches it by pointer or by handle -- then the foreign call, then each
+// writeback direction's representation converted back into its actual. A
+// valued call captures its result in a temp, returned so the caller converts
+// it after the writebacks; a void call (including a task, whose foreign
+// symbol's disable-ack `int` is discarded) is a bare statement and returns no
+// temp. Shared by the function and task import lowerings, which differ only in
+// what they wrap the finished boundary in.
 template <ExprLowerer Lowerer>
 auto PopulateForeignImportBoundary(
     Lowerer& lowerer, const WalkFrame& cframe, const hir::CallExpr& c,
@@ -753,14 +1090,14 @@ auto PopulateForeignImportBoundary(
 
   mir::Builder body = cframe.Builder();
 
-  // One output / inout argument, and what its boundary object needs to be read
-  // back into the actual once the call returns.
+  // One output / inout argument: the local holding the actual's value, which
+  // the foreign side's writes are converted back into, and the actual it is
+  // then stored to.
   struct Writeback {
-    mir::LocalId temp{};
-    mir::TypeId carrier_type{};
-    Lvalue actual;
-    support::DpiCarrier carrier{};
+    mir::LocalId held{};
     mir::TypeId sv_type{};
+    Lvalue actual;
+    std::function<void(const WalkFrame&)> read_back;
   };
   const std::vector<hir::ExprId> operands = RequiredOperands(c);
   std::vector<std::optional<Writeback>> writebacks(operands.size());
@@ -769,12 +1106,21 @@ auto PopulateForeignImportBoundary(
   const auto cross = [&](std::size_t i) -> diag::Result<void> {
     const hir::ExprId actual = operands[i];
     const hir::DpiParamAbi& param = import.params[i];
-    const support::DpiCarrier& carrier = param.carrier;
     const bool omitted = std::holds_alternative<hir::CalleeDefaultExpr>(
         hir_exprs.Get(actual).data);
 
-    // An actual the foreign side writes back to is read to seed its boundary
-    // object and written once the call returns, and the source writes it once.
+    // What crosses is a value of the formal's type, which the actual's is
+    // brought to as an assignment to the formal would bring it (LRM 13.5),
+    // except for an open array, which crosses at the actual's.
+    const auto crossing_type_of = [&](hir::TypeId actual_type) {
+      return unit_lowerer.TranslateType(
+          support::CrossesAtFormalType(param.passing) ? param.sv_type
+                                                      : actual_type);
+    };
+
+    // An actual the foreign side writes back to is read to seed its
+    // representation and written once the call returns, and the source
+    // writes it once.
     std::optional<Lvalue> written_place;
     mir::TypeId crossing_type{};
     mir::ExprId seed_sv{};
@@ -791,14 +1137,7 @@ auto PopulateForeignImportBoundary(
       auto taken =
           ReadThenWrite(unit_lowerer.Unit(), cframe, *std::move(place_or));
       if (!taken) return std::unexpected(std::move(taken.error()));
-      // What crosses is a value of the formal's type, which the actual's is
-      // brought to as an assignment to the formal would bring it (LRM 13.5).
-      // An open array has no type of its own to bring it to: its shape is the
-      // actual's, fixed only at the call (LRM 35.6.1.1). The read-back is into
-      // the same type.
-      crossing_type = std::holds_alternative<support::OpenArrayCarrier>(carrier)
-                          ? unit_lowerer.TranslateType(actual_hir.type)
-                          : unit_lowerer.TranslateType(param.sv_type);
+      crossing_type = crossing_type_of(actual_hir.type);
       seed_sv = ConvertToType(unit, body, taken->incoming, crossing_type);
       written_place = std::move(taken->lvalue);
       if (param.direction == support::DpiDirection::kOutput) {
@@ -818,41 +1157,124 @@ auto PopulateForeignImportBoundary(
       seed_sv = held.HoldValue(cframe, i, body.Add(*std::move(sv_or)));
     }
 
-    if (CrossesByValue(param)) {
-      call_args[i] = MarshalSvToCarrier(
-          unit_lowerer, body, seed_sv, carrier, ForeignHold::kForTheCall);
-      return {};
-    }
-
-    // Every other actual seeds a boundary object from the actual's current
-    // value. inout requires that initial value (LRM 35.5.1.2); for output the
-    // initial carrier value is implementation-defined, so seeding from the
-    // actual is a legal, uniform choice; an input that crosses this way seeds
-    // the same way. The foreign side reads and writes the object, and the
-    // read-back below lands the result in the actual's cell. An actual whose
-    // size the program fixes while it runs is imaged at its size at the call
-    // (LRM 35.6.1.1, 7.7), which no foreign write changes (Annex H.12), and is
-    // read back at that size.
-    const mir::TypeId carrier_type = CarrierTypeId(unit, carrier);
-    const mir::LocalId temp = cframe.bindings->DeclareAnonymous(carrier_type);
-    auto init_or = BuildBoundaryInit(
-        unit_lowerer, cframe, carrier, seed_sv, crossing_type,
-        hir_exprs.Get(actual).type, carrier_type);
-    if (!init_or) return std::unexpected(std::move(init_or.error()));
-    body.AppendStmt(mir::LocalDeclStmt{.target = temp, .init = *init_or});
-    const mir::CallableCode& entered =
-        unit.callables.Get(unit_lowerer.ForeignImportCallable(ref.id)).code;
-    call_args[i] = BuildBoundaryArgument(
-        unit, body, carrier, temp, carrier_type,
-        entered.locals.Get(entered.params[i]).type);
+    // Every actual not passed by value is held in a local for the call, from
+    // whose places its representation is made, and which a writeback
+    // direction's representation is converted back into. inout requires that
+    // initial value (LRM 35.5.1.2); for output the initial value is
+    // implementation-defined, so seeding from the actual is a legal, uniform
+    // choice.
+    const auto hold_actual = [&] { return DeclareLocal(cframe, seed_sv); };
+    const auto held_place = [crossing_type](mir::LocalId local) -> PlaceIn {
+      return [local, crossing_type](mir::Builder in) {
+        return in.LocalPlace(local, crossing_type);
+      };
+    };
+    const mir::TypeId formal = ForeignBoundaryType(unit_lowerer, param);
+    const Conversion back{
+        .unit_lowerer = &unit_lowerer, .toward = BackToValue{}};
+    std::function<void(const WalkFrame&)> read_back;
+    std::optional<mir::LocalId> holder;
+    std::visit(
+        Overloaded{
+            [&](const support::DpiByValue&) {
+              call_args[i] = ToScalarRepresentation(
+                  unit_lowerer, body, seed_sv,
+                  ScalarAbiOf(param.representation), ForeignHold::kForTheCall);
+            },
+            [&](const support::DpiByReference&) {
+              const mir::LocalId sv_local = hold_actual();
+              holder = sv_local;
+              const PlaceIn sv = held_place(sv_local);
+              const support::DpiRepresentation& rep = param.representation;
+              // The representation lies in a local of its C type for the
+              // call, whose address the foreign side is handed, as C code
+              // passing a variable's address declares the variable and fills
+              // it. A scalar is declared holding its C value, which a C string
+              // or a chandle, an address the local does not own, must be (it
+              // is bound by its declaration alone); anything larger is
+              // declared with no value and converted into part by part.
+              const mir::TypeId c_type =
+                  RepresentationType(unit_lowerer, rep, std::nullopt);
+              const auto declare_representation = [&]() -> mir::LocalId {
+                if (const std::optional<support::DpiScalarAbi> scalar =
+                        support::CScalarOf(rep)) {
+                  return DeclareLocal(
+                      cframe, ToScalarRepresentation(
+                                  unit_lowerer, body, sv(body), *scalar,
+                                  ForeignHold::kForTheCall));
+                }
+                const mir::LocalId declared =
+                    DeclareLocalWithNoValue(cframe, c_type);
+                Convert(
+                    Conversion{
+                        .unit_lowerer = &unit_lowerer,
+                        .toward =
+                            IntoRepresentation{
+                                .hold = ForeignHold::kForTheCall}},
+                    cframe, rep.dimensions, rep.element, c_type, crossing_type,
+                    [declared, c_type](mir::Builder in) {
+                      return in.LocalPlace(declared, c_type);
+                    },
+                    sv);
+                return declared;
+              };
+              const mir::LocalId c_local = declare_representation();
+              const PlaceIn c = [c_local, c_type](mir::Builder in) {
+                return in.LocalPlace(c_local, c_type);
+              };
+              call_args[i] = AtFormalType(
+                  body,
+                  body.Add(
+                      mir::MakeAddressOfExpr(
+                          c(body), mir::BorrowedPointerTo(
+                                       unit.types, c_type,
+                                       support::Mutability::kMutable))),
+                  formal);
+              read_back = [=, &rep](const WalkFrame& at) {
+                Convert(
+                    back, at, rep.dimensions, rep.element, c_type,
+                    crossing_type, c, sv);
+              };
+            },
+            [&](const support::DpiByHandle& handle) {
+              const mir::LocalId sv_local = hold_actual();
+              holder = sv_local;
+              OpenArrayCrossing crossing = CrossToOpenArray(
+                  unit_lowerer, cframe, param, handle, sv_local, crossing_type,
+                  hir_exprs.Get(actual).type);
+              call_args[i] = body.Add(
+                  mir::Expr{
+                      .data =
+                          mir::CallExpr{
+                              .callee =
+                                  mir::Direct{
+                                      .target = support::BuiltinFn::
+                                          kDpiOpenArrayHandle,
+                                      .receiver = body.LocalPlace(
+                                          crossing.storage.storage,
+                                          crossing.storage.storage_type)},
+                              .arguments = {}},
+                      .type = formal});
+              // The foreign side writes elements but never the shape (Annex
+              // H.12), so the actual is read back at the shape it crossed at.
+              read_back = [=, &unit, &param, crossing = std::move(crossing)](
+                              const WalkFrame& at) {
+                WalkOpenArray(
+                    back, at, crossing, param.representation.element, 0,
+                    held_place(sv_local),
+                    DeclareLocal(
+                        at,
+                        mir::BuildMachineIntLiteral(unit, at.Builder(), 0)));
+              };
+            }},
+        param.passing);
 
     if (written_place.has_value()) {
       writebacks[i] = Writeback{
-          .temp = temp,
-          .carrier_type = carrier_type,
+          .held = holder.value(),
+          .sv_type = crossing_type,
           .actual = *std::move(written_place),
-          .carrier = carrier,
-          .sv_type = crossing_type};
+          .read_back = std::move(read_back)};
     }
     return {};
   };
@@ -881,11 +1303,10 @@ auto PopulateForeignImportBoundary(
 
   for (const std::optional<Writeback>& wb : writebacks) {
     if (!wb.has_value()) continue;
-    const mir::ExprId temp_ref = body.LocalPlace(wb->temp, wb->carrier_type);
-
-    const mir::ExprId rhs_id = BuildBoundaryReadback(
-        unit_lowerer, cframe, wb->carrier, temp_ref, wb->sv_type);
-    auto stored = AppendStores(unit_lowerer, cframe, wb->actual, rhs_id);
+    wb->read_back(cframe);
+    auto stored = AppendStores(
+        unit_lowerer, cframe, wb->actual,
+        body.ReadLocal(wb->held, wb->sv_type));
     if (!stored) return std::unexpected(std::move(stored.error()));
   }
 
@@ -981,11 +1402,11 @@ auto CloseDpiScopeExtent(
 }
 
 // Whether crossing the boundary takes statements rather than one expression.
-// Two things ask for them. An actual the foreign side writes through needs an
-// object of its own, declared before the call and read back after it. And a
-// context import (LRM 35.5.3) may call back into SystemVerilog, so the scope
-// the callback resolves against is pushed before the call and popped after.
-// A default the call leaves to the scope is evaluated from what the call holds
+// Two things ask for them. An actual not passed by value is held in storage
+// of its own, made before the call and read back after it. And a context
+// import (LRM 35.5.3) may call back into SystemVerilog, so the scope the
+// callback resolves against is pushed before the call and popped after. A
+// default the call leaves to the scope is evaluated from what the call holds
 // for the formals before it. None of that fits in an expression, while a call
 // with no actual and no callback to arrange is one.
 //
@@ -994,12 +1415,12 @@ auto CloseDpiScopeExtent(
 [[nodiscard]] auto BoundaryTakesStatements(
     const hir::ForeignImportDecl& import, bool omits_any) -> bool {
   return import.is_context || omits_any ||
-         !std::ranges::all_of(import.params, CrossesByValue);
+         !std::ranges::all_of(import.params, PassedByValue);
 }
 
 // The function import call whose boundary takes statements and whose foreign
-// side hands a value back: the steps marshal, call, and marshal the result, and
-// the block expression yields it.
+// side hands a value back: the steps convert, call, and convert the result,
+// and the block expression yields it.
 template <ExprLowerer Lowerer>
 auto LowerForeignImportSequenced(
     Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
@@ -1027,12 +1448,10 @@ auto LowerForeignImportSequenced(
         "expression to stand as -- please report this as a bug");
   }
   mir::Builder body = bframe.Builder();
-  const mir::TypeId call_type =
-      CarrierTypeId(unit, support::ScalarCarrier{import.ret_abi});
-  const mir::ExprId ret_ref = body.LocalPlace(**ret_temp, call_type);
-  const mir::ExprId result_id = body.Add(MarshalCarrierToSv(
-      unit_lowerer, bframe, ret_ref, support::ScalarCarrier{import.ret_abi},
-      result_type));
+  const mir::ExprId ret_ref = body.LocalPlace(
+      **ret_temp, ScalarRepresentationType(unit, import.ret_abi));
+  const mir::ExprId result_id = body.Add(FromScalarRepresentation(
+      unit, body, ret_ref, import.ret_abi, result_type));
   if (!import.is_context) return steps.Build(result_id);
 
   // The value is settled inside the extent and read after it, so the binding
@@ -1043,12 +1462,7 @@ auto LowerForeignImportSequenced(
           .target = result,
           .init = steps.Body().Add(
               BuildDefaultValueExpr(unit, steps.Body(), result_type))});
-  body.AppendStmt(
-      mir::ExprStmt{
-          .expr = body.Add(
-              mir::MakeAssignExpr(
-                  unit.builtins, body.LocalPlace(result, result_type),
-                  result_id))});
+  Store(unit, body, body.LocalPlace(result, result_type), result_id);
   auto closed = CloseDpiScopeExtent(
       lowerer, cframe, std::move(extent_body), ref.declaring_scope);
   if (!closed) return std::unexpected(std::move(closed.error()));
@@ -1059,9 +1473,9 @@ auto LowerForeignImportSequenced(
 // finishes as a coroutine -- the awaitable the caller drives, the same call
 // protocol as a native task enable (LRM 35.8), uniform whether or not the
 // foreign side consumes time. The boundary always crosses inside the closure,
-// even where every actual crosses by value, because the await needs a coroutine
-// to drive rather than a value to read. Calling the closure starts it: the
-// call hands the body the box the closure is made in, and answers the
+// even where every actual is passed by value, because the await needs a
+// coroutine to drive rather than a value to read. Calling the closure starts
+// it: the call hands the body the box the closure is made in, and answers the
 // coroutine the statement lowering awaits.
 //
 // A foreign task may consume simulation time, which it does by calling back an
@@ -1122,49 +1536,12 @@ auto LowerForeignImportTask(
   return outer.BuildCallOnce();
 }
 
-// The MIR type one foreign formal is declared with, the ABI carrier realized as
-// a concrete type so every consumer spells it through ordinary type mapping. A
-// scalar `input` is its by-value carrier; a scalar `output` / `inout` is a
-// borrowed pointer to it. A packed vector is a borrowed pointer to its
-// canonical chunk, read-only for an `input` the boundary only reads (rendering
-// `const svBitVecVal*` through the pointer's mutability) and mutable for a
-// writeback direction. An open array is an opaque handle either way.
-auto ForeignBoundaryType(
-    mir::CompilationUnit& unit, const support::DpiCarrier& carrier,
-    support::DpiDirection direction) -> mir::TypeId {
-  // An open array crosses by handle in either direction (LRM Annex H.8.6), so
-  // its boundary type does not read the direction at all.
-  if (std::holds_alternative<support::OpenArrayCarrier>(carrier)) {
-    return mir::LibraryTypeOf(
-        unit.types, support::LibraryDecl::kDpiOpenArrayHandle);
-  }
-  if (const auto* vec = std::get_if<support::VectorCarrier>(&carrier)) {
-    const mir::TypeId chunk = ChunkType(unit, *vec);
-    const support::Mutability mutability =
-        direction == support::DpiDirection::kInput
-            ? support::Mutability::kReadOnly
-            : support::Mutability::kMutable;
-    return unit.types.Intern(
-        mir::Type{mir::PointerType{
-            .pointee = chunk,
-            .ownership = mir::PointerOwnership::kBorrowed,
-            .mutability = mutability}});
-  }
-  const mir::TypeId carrier_type = CarrierTypeId(unit, carrier);
-  if (support::DpiDirectionWritesBack(direction)) {
-    return unit.types.Intern(
-        mir::Type{mir::PointerType{
-            .pointee = carrier_type,
-            .ownership = mir::PointerOwnership::kBorrowed}});
-  }
-  return carrier_type;
-}
-
 }  // namespace
 
 auto MakeForeignSignature(
-    mir::CompilationUnit& unit, std::span<const hir::DpiParamAbi> params,
+    UnitLowerer& unit_lowerer, std::span<const hir::DpiParamAbi> params,
     support::DpiScalarAbi ret_abi, bool is_task) -> mir::CallableCode {
+  mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::CallableCode code{
       .params = {},
       .receiver = std::nullopt,
@@ -1178,8 +1555,8 @@ auto MakeForeignSignature(
   CallableBindings bindings(unit, code);
   code.params.reserve(params.size());
   for (const auto& param : params) {
-    code.params.push_back(bindings.DeclareAnonymous(
-        ForeignBoundaryType(unit, param.carrier, param.direction)));
+    code.params.push_back(
+        bindings.DeclareAnonymous(ForeignBoundaryType(unit_lowerer, param)));
   }
   return code;
 }
@@ -1191,11 +1568,11 @@ auto AddForeignImport(
   const mir::CallableId symbol = unit.AddForeignCallable(
       mir::ForeignLinkage{.foreign_name = import.foreign_name},
       MakeForeignSignature(
-          unit, import.params, import.ret_abi, import.is_task));
+          unit_lowerer, import.params, import.ret_abi, import.is_task));
   if (import.is_pure) return symbol;
 
-  mir::CallableCode code =
-      MakeForeignSignature(unit, import.params, import.ret_abi, import.is_task);
+  mir::CallableCode code = MakeForeignSignature(
+      unit_lowerer, import.params, import.ret_abi, import.is_task);
   code.body.emplace();
   mir::Builder body(code.Body(), diag::SourceSpan{});
   AppendRuntimeEffectStmt(
@@ -1252,8 +1629,8 @@ auto LowerForeignImportCallStmtForm(
       lowerer.Owner().Hir().foreign_imports.Get(ref.id);
 
   // A task hands its enabler a coroutine to await, and a returning function
-  // hands it the marshaled result, so both are expressions the caller consumes.
-  // A boundary taking no statements is the foreign call itself.
+  // hands it the converted result, so both are expressions the caller
+  // consumes. A boundary taking no statements is the foreign call itself.
   if (import.is_task || ReturnsValue(import) ||
       !BoundaryTakesStatements(
           import, OmitsAny(lowerer.HirExprs(), RequiredOperands(c)))) {
@@ -1345,8 +1722,7 @@ void ReturnTheFallbackAnswer(
           "ReturnTheFallbackAnswer: only a task or a function is exported to "
           "C -- please report this as a bug");
   }
-  const mir::TypeId carrier =
-      CarrierTypeId(unit, support::ScalarCarrier{ret_abi});
+  const mir::TypeId scalar = ScalarRepresentationType(unit, ret_abi);
   const auto zero = [&]() -> std::optional<mir::ExprId> {
     switch (ret_abi) {
       case support::DpiScalarAbi::kVoid:
@@ -1362,17 +1738,16 @@ void ReturnTheFallbackAnswer(
                 .data =
                     mir::CastExpr{
                         .operand = mir::BuildMachineIntLiteral(unit, block, 0)},
-                .type = carrier});
+                .type = scalar});
       case support::DpiScalarAbi::kReal:
       case support::DpiScalarAbi::kShortReal:
         return block.Add(
             mir::Expr{
-                .data = mir::FloatingLiteral{.value = 0.0}, .type = carrier});
+                .data = mir::FloatingLiteral{.value = 0.0}, .type = scalar});
       case support::DpiScalarAbi::kString:
-        return block.Add(mir::MakeStringLiteral(carrier, ""));
+        return block.Add(mir::MakeStringLiteral(scalar, ""));
       case support::DpiScalarAbi::kChandle:
-        return block.Add(
-            mir::Expr{.data = mir::NullLiteral{}, .type = carrier});
+        return block.Add(mir::Expr{.data = mir::NullLiteral{}, .type = scalar});
     }
     throw InternalError("ReturnTheFallbackAnswer: unknown DpiScalarAbi");
   };
@@ -1415,19 +1790,6 @@ auto SynthesizeForeignExportEntry(
     mir::CallableTarget target, mir::TypeId result_type,
     const hir::ForeignExportDecl& export_decl) -> ForeignExportEntry {
   mir::CompilationUnit& unit = module.Unit();
-  const mir::TypeId void_type = unit.builtins.void_type;
-
-  // An exported subroutine cannot take an open array (LRM 35.5.6.1, Annex
-  // H.8.2), and its declaration is rejected before any of this runs, so the
-  // marshaling below reads only the two fixed-shape carriers.
-  const auto crosses_by_handle = [](const hir::DpiParamAbi& p) {
-    return std::holds_alternative<support::OpenArrayCarrier>(p.carrier);
-  };
-  if (std::ranges::any_of(export_decl.params, crosses_by_handle)) {
-    throw InternalError(
-        "SynthesizeForeignExportEntry: an export declared an open-array "
-        "formal");
-  }
 
   // An exported task lowers to a coroutine -- the result type is the call
   // protocol -- while a function's result is its payload directly.
@@ -1463,7 +1825,7 @@ auto SynthesizeForeignExportEntry(
   // and then defines it -- which is the whole difference between the two
   // directions of the boundary.
   mir::CallableCode code = MakeForeignSignature(
-      unit, export_decl.params, export_decl.ret_abi, is_task);
+      module, export_decl.params, export_decl.ret_abi, is_task);
   const std::vector<mir::LocalId> params = code.params;
 
   // The prototype the program-global symbol publishes, which is the entry's own
@@ -1493,7 +1855,7 @@ auto SynthesizeForeignExportEntry(
   // A subroutine of a scope (LRM 8.6) dispatches on a `self`, narrowed from the
   // generic scope this entry was reached on -- valid because the lookup that
   // found the entry found it on that very scope -- and bound as a body local
-  // first so the whole body (recovery, marshaling, call, writeback) is MIR a
+  // first so the whole body (recovery, conversion, call, writeback) is MIR a
   // backend renders mechanically. A package subroutine (LRM 26.3) takes nothing
   // ahead of the formals the source wrote.
   std::optional<mir::ExprId> receiver;
@@ -1515,8 +1877,54 @@ auto SynthesizeForeignExportEntry(
         unit, body_builder, body_builder.LocalPlace(self_local, self_type));
   }
 
-  const auto param_ref = [&](mir::Builder block, std::size_t i) -> mir::ExprId {
-    return block.ReadLocal(params[i], code.locals.Get(params[i]).type);
+  // Where formal `i`'s C representation lies, and its type: a formal passed
+  // by value is the representation, and one passed by reference points at the
+  // first element of it, which is the whole read as the C array or structure
+  // it is the start of. An exported subroutine cannot take an open array (LRM
+  // 35.5.6.1, Annex H.8.2), and its declaration is rejected before any of this
+  // runs.
+  struct Presented {
+    mir::TypeId type;
+    PlaceIn place;
+  };
+  const auto presented = [&](std::size_t i) -> Presented {
+    const hir::DpiParamAbi& p = export_decl.params[i];
+    const mir::LocalId param = params[i];
+    const mir::TypeId param_type = code.locals.Get(param).type;
+    return std::visit(
+        Overloaded{
+            [&](const support::DpiByValue&) {
+              return Presented{
+                  .type = param_type,
+                  .place = [param, param_type](mir::Builder in) {
+                    return in.LocalPlace(param, param_type);
+                  }};
+            },
+            [&](const support::DpiByReference&) {
+              const mir::TypeId whole =
+                  RepresentationType(module, p.representation, std::nullopt);
+              const mir::TypeId pointer = mir::BorrowedPointerTo(
+                  unit.types, whole,
+                  support::DpiDirectionWritesBack(p.direction)
+                      ? support::Mutability::kMutable
+                      : support::Mutability::kReadOnly);
+              return Presented{
+                  .type = whole,
+                  .place = [&unit, param, param_type, pointer,
+                            whole](mir::Builder in) {
+                    return in.Deref(
+                        unit.types,
+                        AtFormalType(
+                            in, in.ReadLocal(param, param_type), pointer),
+                        whole);
+                  }};
+            },
+            [&](const support::DpiByHandle&) -> Presented {
+              throw InternalError(
+                  "SynthesizeForeignExportEntry: an export declared an "
+                  "open-array formal -- please report this as a bug");
+            }},
+        p.passing);
   };
 
   // The completion payload's components, in the callee's payload order: the
@@ -1545,37 +1953,24 @@ auto SynthesizeForeignExportEntry(
             .role = ReturnedValue{}});
   }
 
-  // Marshal each `input` / `inout` argument to an explicit SV-typed temporary
-  // before the call, so the read of an `inout`'s incoming value is sequenced
-  // ahead of the copy-back that later overwrites it, and multiple arguments do
-  // not alias inside one nested call expression. An `output` formal is not a
-  // method parameter -- it rides the completion payload (LRM 13.5).
+  // Convert each `input` / `inout` argument into an SV local before the call,
+  // so the read of an `inout`'s incoming value is sequenced ahead of the
+  // write-back that later overwrites it, and multiple arguments do not alias
+  // inside one nested call expression. An `output` formal is not a method
+  // parameter -- it rides the completion payload (LRM 13.5).
   std::vector<mir::ExprId> call_args;
-  // Reads formal `i` into an SV-typed local the call is handed. A vector reads
-  // its incoming canonical buffer; a scalar converts the carrier `carrier`
-  // reaches, which is the formal itself or what it points at.
-  const auto read_in = [&](std::size_t i, mir::TypeId sv_type,
-                           const auto& carrier) -> mir::LocalId {
+  const auto read_in = [&](std::size_t i, mir::TypeId sv_type) -> mir::LocalId {
     const hir::DpiParamAbi& p = export_decl.params[i];
-    mir::ExprId sv_init{};
-    if (const auto* vec = std::get_if<support::VectorCarrier>(&p.carrier)) {
-      sv_init = body_builder.Add(
-          mir::Expr{
-              .data =
-                  mir::CallExpr{
-                      .callee =
-                          mir::Direct{
-                              .target = VectorReadBuiltin(*vec),
-                              .type_arguments = {sv_type}},
-                      .arguments = {param_ref(body_builder, i)}},
-              .type = sv_type});
-    } else {
-      sv_init = body_builder.Add(MarshalCarrierToSv(
-          module, body_frame, carrier(), p.carrier, sv_type));
-    }
-    const mir::LocalId sv_in = bindings.DeclareAnonymous(sv_type);
-    body_builder.AppendStmt(
-        mir::LocalDeclStmt{.target = sv_in, .init = sv_init});
+    const mir::LocalId sv_in = DeclareLocal(
+        body_frame,
+        body_builder.Add(BuildDefaultValueExpr(unit, body_builder, sv_type)));
+    const Presented c = presented(i);
+    Convert(
+        Conversion{.unit_lowerer = &module, .toward = BackToValue{}},
+        body_frame, p.representation.dimensions, p.representation.element,
+        c.type, sv_type, c.place, [sv_in, sv_type](mir::Builder in) {
+          return in.LocalPlace(sv_in, sv_type);
+        });
     call_args.push_back(body_builder.ReadLocal(sv_in, sv_type));
     return sv_in;
   };
@@ -1584,14 +1979,10 @@ auto SynthesizeForeignExportEntry(
     const mir::TypeId sv_type = module.TranslateType(p.sv_type);
     switch (p.direction) {
       case support::DpiDirection::kInput:
-        read_in(i, sv_type, [&] { return param_ref(body_builder, i); });
+        read_in(i, sv_type);
         break;
       case support::DpiDirection::kInout: {
-        const mir::LocalId sv_in = read_in(i, sv_type, [&] {
-          return body_builder.Deref(
-              unit.types, param_ref(body_builder, i),
-              CarrierTypeId(unit, p.carrier));
-        });
+        const mir::LocalId sv_in = read_in(i, sv_type);
         components.push_back(
             Component{
                 .sv_type = sv_type,
@@ -1655,83 +2046,68 @@ auto SynthesizeForeignExportEntry(
   const mir::LocalId completion = bindings.DeclareAnonymous(payload_type);
   body_builder.AppendStmt(
       mir::LocalDeclStmt{.target = completion, .init = completion_source});
-  const auto component_value = [&](mir::Builder block,
-                                   std::size_t k) -> mir::ExprId {
-    return ProjectCompletionComponent(
-        block, completion, payload_type,
-        base::ComponentIndex{static_cast<std::uint32_t>(k)},
-        components[k].sv_type);
+  const auto component_place = [&](std::size_t k) -> PlaceIn {
+    const base::ComponentIndex position{static_cast<std::uint32_t>(k)};
+    const mir::TypeId sv_type = components[k].sv_type;
+    return [completion, payload_type, position, sv_type](mir::Builder in) {
+      return in.Add(
+          mir::MakeFieldAccessExpr(
+              in.LocalPlace(completion, payload_type),
+              mir::ComponentFieldTarget{.position = position}, sv_type));
+    };
   };
 
-  // Writes component `k`, formal `i`, back through its foreign pointer, in
-  // `block`: a scalar stores its marshaled carrier through the pointer; a
-  // vector reshapes the SV value into the foreign-owned canonical buffer.
-  const auto write_back = [&](mir::Builder block, std::size_t k,
+  // Writes component `k` back through formal `i`, in `frame`'s block, into the
+  // representation the foreign caller lent.
+  const auto write_back = [&](const WalkFrame& frame, std::size_t k,
                               std::size_t i) {
     const hir::DpiParamAbi& p = export_decl.params[i];
-    const mir::ExprId value = component_value(block, k);
-    if (const auto* vec = std::get_if<support::VectorCarrier>(&p.carrier)) {
-      block.AppendStmt(
-          mir::ExprStmt{
-              .expr = block.Add(
-                  mir::Expr{
-                      .data =
-                          mir::CallExpr{
-                              .callee =
-                                  mir::Direct{
-                                      .target = VectorWriteBuiltin(*vec)},
-                              .arguments = {param_ref(block, i), value}},
-                      .type = void_type})});
-      return;
-    }
-    const mir::TypeId carrier_type = CarrierTypeId(unit, p.carrier);
-    const mir::ExprId carrier = MarshalSvToCarrier(
-        module, block, value, p.carrier, ForeignHold::kUntilTheImportReturns);
-    const mir::ExprId place =
-        block.Deref(unit.types, param_ref(block, i), carrier_type);
-    block.AppendStmt(
-        mir::ExprStmt{
-            .expr =
-                block.Add(mir::MakeAssignExpr(unit.builtins, place, carrier))});
+    const Presented c = presented(i);
+    Convert(
+        Conversion{
+            .unit_lowerer = &module,
+            .toward =
+                IntoRepresentation{
+                    .hold = ForeignHold::kUntilTheImportReturns}},
+        frame, p.representation.dimensions, p.representation.element, c.type,
+        components[k].sv_type, c.place, component_place(k));
   };
 
   // An `output` is always written. An `inout` is written only where the
   // subroutine changed it: SystemVerilog writes an address into an inout string
   // only where it effects a change, so the caller keeps its own pointer and the
-  // storage behind it (LRM Annex H.8.10), and for every other carrier writing
-  // back what was there is the same as not writing. A change is any changed
-  // bit, so an x or a z, and a real's sign, each count as one.
+  // storage behind it (LRM Annex H.8.10), and for every other representation
+  // writing back what was there is the same as not writing. A change is any
+  // changed bit, so an x or a z, and a real's sign, each count as one.
   for (std::size_t k = 0; k < components.size(); ++k) {
     std::visit(
         Overloaded{
             [&](const ReturnedValue&) {},
             [&](const OutputFormal& output) {
-              write_back(body_builder, k, output.param_index);
+              write_back(body_frame, k, output.param_index);
             },
             [&](const InoutFormal& inout) {
               mir::Block changed;
-              mir::Builder changed_builder(changed, body_frame.span);
-              write_back(changed_builder, k, inout.param_index);
-              const mir::ExprId lhs = component_value(body_builder, k);
+              write_back(body_frame.WithBlock(&changed), k, inout.param_index);
+              const mir::ExprId lhs =
+                  body_builder.Read(component_place(k)(body_builder));
               const mir::ExprId rhs = body_builder.ReadLocal(
                   inout.held_before, components[k].sv_type);
               const mir::ExprId same =
                   BuildBitIdentity(unit, body_builder, lhs, rhs);
-              body_builder.AppendStmt(
-                  mir::IfStmt{
-                      .condition = BuildConditionNot(unit, body_builder, same),
-                      .then_scope = body_builder.AddScope(std::move(changed)),
-                      .else_scope = std::nullopt});
+              body_builder.AppendIfThen(
+                  BuildConditionNot(unit, body_builder, same),
+                  std::move(changed));
             }},
         components[k].role);
   }
 
   if (has_return) {
-    const mir::ExprId ret_carrier = MarshalSvToCarrier(
-        module, body_builder, component_value(body_builder, 0),
-        support::ScalarCarrier{export_decl.ret_abi},
-        ForeignHold::kUntilTheImportReturns);
-    body_builder.AppendStmt(mir::ReturnStmt{.value = ret_carrier});
+    const mir::ExprId returned = ToScalarRepresentation(
+        module, body_builder,
+        body_builder.Read(component_place(0)(body_builder)),
+        export_decl.ret_abi, ForeignHold::kUntilTheImportReturns);
+    body_builder.AppendStmt(mir::ReturnStmt{.value = returned});
   }
 
   CloseForeignExportEntry(

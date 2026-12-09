@@ -818,8 +818,6 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kMap:
     case support::BuiltinFn::kLoadWords:
     case support::BuiltinFn::kStoreWords:
-    case support::BuiltinFn::kToImage:
-    case support::BuiltinFn::kFromImage:
     case support::BuiltinFn::kWalkRandom:
     case support::BuiltinFn::kDynamicArrayFromArray:
     case support::BuiltinFn::kDynamicArrayNew:
@@ -1060,6 +1058,11 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     // Where the record of the type the call is at lies, which this target
     // emits itself.
     case support::BuiltinFn::kTypeRecordOf:
+      return NotRealized{.shape = kEmittedForTheType};
+    // How large and how aligned the type the call is at is, which this target
+    // answers as a constant of the layout it gives the type.
+    case support::BuiltinFn::kSizeOf:
+    case support::BuiltinFn::kAlignOf:
       return NotRealized{.shape = kEmittedForTheType};
     // The lowering reads the closure as the erased one in place of this call.
     case support::BuiltinFn::kUnsize:
@@ -1376,8 +1379,6 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kFormatSpecMake:
     case support::BuiltinFn::kIntegralPrintItemMake:
     case support::BuiltinFn::kIntegralFormatArgMake:
-    case support::BuiltinFn::kDpiBitBufferMake:
-    case support::BuiltinFn::kDpiLogicBufferMake:
     case support::BuiltinFn::kDpiOpenArrayMake:
     case support::BuiltinFn::kEnterTarget:
     case support::BuiltinFn::kLeaveTarget:
@@ -1535,21 +1536,16 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kBitVecExtractBits:
     case support::BuiltinFn::kBitVecLoad:
     case support::BuiltinFn::kBitVecResized:
-    // The DPI-C boundary marshaling (LRM 35.5.6, Annex H.7.7, H.10). Each of
-    // these is one library function and not a family: what a canonical buffer,
-    // an `svLogic` scalar and an open-array image hold is fixed by the C ABI,
-    // so the SV value on the far side of one is always an integral value and
-    // the buffer itself belongs to no value domain at all.
+    // The DPI-C boundary (LRM 35.5.6, Annex H.7, H.10). Each of these is one
+    // library function and not a family: what canonical groups, an `svLogic`
+    // scalar and an open array's storage hold is fixed by
+    // the C ABI, so the SV value on the far side of one is always an integral
+    // value and the storage itself belongs to no value domain at all.
     case support::BuiltinFn::kToSvLogic:
     case support::BuiltinFn::kWriteCanonicalBitVec:
     case support::BuiltinFn::kWriteCanonicalLogicVec:
-    case support::BuiltinFn::kDpiBitBufferData:
-    case support::BuiltinFn::kDpiLogicBufferData:
+    case support::BuiltinFn::kDpiOpenArrayData:
     case support::BuiltinFn::kDpiOpenArrayHandle:
-    case support::BuiltinFn::kDpiOpenArrayElementCount:
-    case support::BuiltinFn::kDpiOpenArrayOrdinal:
-    case support::BuiltinFn::kDpiOpenArrayPut:
-    case support::BuiltinFn::kDpiOpenArrayWord:
     // A memory task's words (LRM 21.4, 21.5): what moves between the file and
     // the memory, the same for every memory, a word crossing with its type.
     case support::BuiltinFn::kReadMem:

@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "lyra/base/concatenated.hpp"
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
@@ -1425,26 +1426,6 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
             .else_scope = else_scope});
   }
 
-  // The ordinal a word names in a dimension of the array, as the memory task's
-  // words the parameter `words` refers to answer it, and as the DPI-C open
-  // array image the parameter `image` refers to at `mutability` answers it.
-  auto WordOrdinal(mir::LocalId words) {
-    return
-        [this, words](mir::Builder at, mir::ExprId k, mir::ExprId dimension) {
-          return AskWords(
-              at, words, support::BuiltinFn::kMemoryWordsOrdinal,
-              {k, dimension}, Unit().builtins.machine_int64);
-        };
-  }
-  auto ImageOrdinal(mir::LocalId image, support::Mutability mutability) {
-    return [this, image, mutability](
-               mir::Builder at, mir::ExprId k, mir::ExprId dimension) {
-      return AskImage(
-          at, image, mutability, support::BuiltinFn::kDpiOpenArrayOrdinal,
-          {k, dimension}, Unit().builtins.machine_int64);
-    };
-  }
-
   // LRM 21.4: an array of this type loaded from the words a memory task read,
   // each landing on the element its address names, and an element the file
   // gives no word keeping what it held. A fixed-size array is addressed by its
@@ -1467,7 +1448,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
               [&](mir::Builder body, mir::LocalId k) {
                 const auto [leaf, leaf_type] = WordAt(
                     body, Written(body, p[0]), k, support::Mutability::kMutable,
-                    WordOrdinal(p[1]));
+                    p[1]);
                 Statement(
                     body,
                     body.Add(BuildStoreExpr(
@@ -1499,7 +1480,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
               [&](mir::Builder body, mir::LocalId k) {
                 const auto [leaf, leaf_type] = WordAt(
                     body, Read(body, p[0]), k, support::Mutability::kReadOnly,
-                    WordOrdinal(p[1]));
+                    p[1]);
                 TellWords(
                     body, p[1], support::BuiltinFn::kMemoryWordsPut,
                     {CountNow(body, k), body.AsValue(Unit().types, leaf)});
@@ -1537,13 +1518,11 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
   };
   // The word the machine index the local `k` holds names in the array `array`
   // lies in, reached at `mutability` one level per dimension at the ordinal
-  // `position(block, k, dimension)` answers for it there, down to the type of
-  // its words: how a memory task's words and a DPI-C open array's image each
-  // name an element of a memory of any depth.
-  template <typename Position>
+  // the memory task's words the parameter `words` refers to answer for it
+  // there, down to the type of its words.
   auto WordAt(
       mir::Builder block, mir::ExprId array, mir::LocalId k,
-      support::Mutability mutability, Position position) -> ReachedWord {
+      support::Mutability mutability, mir::LocalId words) -> ReachedWord {
     mir::ExprId place = array;
     mir::TypeId type = WholeType();
     for (std::int64_t dimension = 0; !Unit().types.Get(type).IsIntegral();
@@ -1552,129 +1531,15 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
           Unit().types.Get(type).ContainerElementType().value();
       place = UncheckedElement(
           Unit(), block, place,
-          position(
-              block, CountNow(block, k),
-              mir::BuildMachineIntLiteral(Unit(), block, dimension)),
+          AskWords(
+              block, words, support::BuiltinFn::kMemoryWordsOrdinal,
+              {CountNow(block, k),
+               mir::BuildMachineIntLiteral(Unit(), block, dimension)},
+              Unit().builtins.machine_int64),
           element, mutability);
       type = element;
     }
     return {.place = place, .type = type};
-  }
-
-  // LRM 35.5.6.1, Annex H.7.3: a DPI-C open array's image filled from an
-  // array of this type, each element in the image's own order, and the array
-  // read back out of the image after the foreign call.
-  auto ToImage() -> mir::CallableCode {
-    return Defined(
-        Declaration(support::BuiltinFn::kToImage),
-        [&](mir::CallableCode& code, mir::Builder block,
-            const std::vector<mir::LocalId>& p) {
-          const support::Mutability filled = support::Mutability::kMutable;
-          ForEachIndex(
-              code, block,
-              AskImage(
-                  block, p[1], filled,
-                  support::BuiltinFn::kDpiOpenArrayElementCount, {},
-                  Unit().builtins.machine_int64),
-              [&](mir::Builder body, mir::LocalId k) {
-                const auto [element, element_type] = WordAt(
-                    body, Read(body, p[0]), k, support::Mutability::kReadOnly,
-                    ImageOrdinal(p[1], filled));
-                Statement(
-                    body, AskImage(
-                              body, p[1], filled,
-                              support::BuiltinFn::kDpiOpenArrayPut,
-                              {CountNow(body, k),
-                               body.AsValue(Unit().types, element)},
-                              Unit().builtins.void_type));
-              });
-          block.AppendStmt(mir::ReturnStmt{.value = std::nullopt});
-        });
-  }
-  auto FromImage() -> mir::CallableCode {
-    return Defined(
-        Declaration(support::BuiltinFn::kFromImage),
-        [&](mir::CallableCode& code, mir::Builder block,
-            const std::vector<mir::LocalId>& p) {
-          const support::Mutability read = support::Mutability::kReadOnly;
-          const mir::LocalId words = DeclaredCount(
-              code, block,
-              AskImage(
-                  block, p[1], read,
-                  support::BuiltinFn::kDpiOpenArrayElementCount, {},
-                  Unit().builtins.machine_int64));
-          // An array whose size the program fixes while it runs is first made
-          // as long as the image's outermost dimension, which the actual's
-          // size fixed at the call (Annex H.7.6), each element its default:
-          // the image's words over those each element spans.
-          const auto sized = [&] {
-            Regenerate(
-                code, block,
-                ParameterArray(p[0], support::Mutability::kMutable),
-                mir::BuildMachineIntBinary(
-                    Unit(), block, mir::BinaryOp::kDiv, CountNow(block, words),
-                    CountLiteral(block, WordsPerElement())),
-                [&](mir::Builder body, mir::LocalId) {
-                  return body.Add(
-                      BuildDefaultValueExpr(Unit(), body, ElementType()));
-                });
-          };
-          std::visit(
-              Overloaded{
-                  [](const FixedSizeKind&) {},
-                  [&](const DynamicArrayKind&) { sized(); },
-                  [&](const QueueKind&) { sized(); }},
-              kind_);
-          ForEachIndex(
-              code, block, CountNow(block, words),
-              [&](mir::Builder body, mir::LocalId k) {
-                const auto [element, element_type] = WordAt(
-                    body, Written(body, p[0]), k, support::Mutability::kMutable,
-                    ImageOrdinal(p[1], read));
-                Statement(
-                    body, body.Add(BuildStoreExpr(
-                              Unit(), body,
-                              AccessPath{.owner = element, .descent = {}},
-                              ElementAt(
-                                  body, support::BuiltinFn::kDpiOpenArrayWord,
-                                  Image(body, p[1], read), CountNow(body, k),
-                                  element_type))));
-              });
-          block.AppendStmt(mir::ReturnStmt{.value = std::nullopt});
-        });
-  }
-  // How many words of a memory or an image each element spans: one for an
-  // integral element, and every word of the fixed-size arrays below it, which
-  // are all an image or a memory admits below its outermost dimension.
-  [[nodiscard]] auto WordsPerElement() const -> std::uint64_t {
-    std::uint64_t words = 1;
-    mir::TypeId type = ElementType();
-    while (const auto* fixed =
-               Unit().types.Get(type).As<mir::UnpackedArrayType>()) {
-      words *= fixed->count;
-      type = fixed->element_type;
-    }
-    return words;
-  }
-
-  // A call of the entry `fn` on the image the parameter `image` refers to.
-  auto AskImage(
-      mir::Builder block, mir::LocalId image, support::Mutability mutability,
-      support::BuiltinFn fn, std::vector<mir::ExprId> arguments,
-      mir::TypeId result) -> mir::ExprId {
-    return Core(
-        block, fn, Image(block, image, mutability), std::move(arguments),
-        result);
-  }
-  // The image the parameter `image` refers to at `mutability`: written while
-  // it is filled, and only read after.
-  auto Image(
-      mir::Builder block, mir::LocalId image, support::Mutability mutability)
-      -> mir::ExprId {
-    return Referent(
-        block, image,
-        mir::LibraryTypeOf(Unit().types, support::LibraryDecl::kDpiOpenArray),
-        mutability);
   }
 
   // LRM 18.4: an array of this type, named by the reference the first
@@ -4497,12 +4362,6 @@ struct ArrayOperationBodies {
       {.name = support::BuiltinFn::kStoreWords,
        .build = [](ArrayBodies& b,
                    const mir::TypeOperationTarget&) { return b.StoreWords(); }},
-      {.name = support::BuiltinFn::kToImage,
-       .build = [](ArrayBodies& b,
-                   const mir::TypeOperationTarget&) { return b.ToImage(); }},
-      {.name = support::BuiltinFn::kFromImage,
-       .build = [](ArrayBodies& b,
-                   const mir::TypeOperationTarget&) { return b.FromImage(); }},
       {.name = support::BuiltinFn::kWalkRandom,
        .build = [](ArrayBodies& b,
                    const mir::TypeOperationTarget&) { return b.WalkRandom(); }},

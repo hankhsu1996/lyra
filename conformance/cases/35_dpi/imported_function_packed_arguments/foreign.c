@@ -39,8 +39,8 @@ void chunk_weights(const svBitVecVal* v, svBitVecVal* total) {
 
 /* Eight bits wide and still a canonical buffer, because the formal was
    declared as a packed array rather than as a byte (LRM 35.6.1.1). */
-int8_t vector_byte_mix(const svBitVecVal* a, const svBitVecVal* b) {
-  return (int8_t)((((a[0] & 0xFFU) * 3U) + (b[0] & 0xFFU)) & 0xFFU);
+char vector_byte_mix(const svBitVecVal* a, const svBitVecVal* b) {
+  return (char)((((a[0] & 0xFFU) * 3U) + (b[0] & 0xFFU)) & 0xFFU);
 }
 
 /* A structure of sixteen bits, its first member in the top four; the answer

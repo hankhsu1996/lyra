@@ -38,9 +38,14 @@ struct LabelId {
 
 struct EmptyStmt {};
 
+// A local brought into being, holding the value `init` makes, or no value yet
+// where there is no `init`, as a C variable declared without an initializer
+// is: storage the code writes before it reads, which only machine data -- a
+// value needing no construction and no end -- may be declared as, and not an
+// address, which its declaration alone binds.
 struct LocalDeclStmt {
   LocalId target;
-  ExprId init;
+  std::optional<ExprId> init;
 };
 
 struct ExprStmt {

@@ -1,7 +1,7 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
-#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -10,11 +10,12 @@
 
 namespace lyra::support {
 
-// The C ABI category a scalar SV value crosses the DPI-C boundary as, by value
-// (LRM 35.5.6, Table H.1). One value per distinct by-value carrier shape. A
-// packed vector is not here -- it crosses by pointer as a canonical buffer and
-// is a `VectorCarrier`. The SV type is classified once at AST-to-HIR, where
-// slang types are available; every layer below reads the category.
+// The C type a scalar SV value is presented as at the DPI-C boundary (LRM
+// 35.5.6, Table H.1): `void` for a result that is none, `svBit` / `svLogic`
+// for a 1-bit value, the C integer of a predefined integer type, `double` and
+// `float`, `const char*`, and `void*`. The SV type is classified once at
+// AST-to-HIR, where the front end's types are available; every layer below
+// reads the category.
 enum class DpiScalarAbi : std::uint8_t {
   kVoid,
   kBitScalar,
@@ -29,116 +30,118 @@ enum class DpiScalarAbi : std::uint8_t {
   kChandle,
 };
 
-// A by-value scalar carrier: the SV value crosses in a C register as its scalar
-// C type (`int`, `double`, `float`, `const char*`, `void*`, `unsigned char`).
-struct ScalarCarrier {
-  DpiScalarAbi abi = DpiScalarAbi::kVoid;
-
-  auto operator==(const ScalarCarrier&) const -> bool = default;
-};
-
-// A canonical packed-vector carrier (LRM 35.5.6, Annex H.10.1.2): the SV value
-// crosses by pointer to a buffer of 32-bit chunks -- `svBitVecVal` (2-state,
-// value plane only) or `svLogicVecVal` (4-state, `{aval, bval}` planes). Only
-// the chunk kind (`four_state`) lives here.
-//
-// `VectorCarrier` deliberately does not store the width. Width is a property of
-// the formal's SV type, not of the ABI family: the C spelling is `svBitVecVal*`
-// / `svLogicVecVal*` regardless of width, and the buffer extent
-// (`ceil(width / 32)` chunks) is derived at the call site from the seed and
-// prototype values, which come from that SV type. Storing a width here would
-// duplicate what the SV type already fixes. A future duplicate-signature check
-// (LRM 35.5.4) compares the full SV type, direction, and return type, not this
-// ABI-family projection.
-struct VectorCarrier {
+// A packed value in canonical form (LRM Annex H.7.7, H.10.1.2): an array of
+// 32-bit groups, `svBitVecVal` for a 2-state value and `svLogicVecVal` for a
+// 4-state one. `width` is the value's width, or nothing where an open array's
+// unsized packed dimension leaves it to the actual (Annex H.7.6).
+struct DpiCanonical {
+  std::optional<std::uint32_t> width;
   bool four_state = false;
 
-  auto operator==(const VectorCarrier&) const -> bool = default;
+  auto operator==(const DpiCanonical&) const -> bool = default;
 };
 
-// One declared unpacked dimension of an open-array formal, `[left:right]`.
-// Spelled here rather than reused from an IR layer so the carrier stays
-// IR-agnostic.
+// The 32-bit groups a packed value of `width` bits takes in canonical form
+// (LRM Annex H.7.7, H.10.1.2, `SV_PACKED_DATA_NELEMS`).
+[[nodiscard]] constexpr auto CanonicalGroups(std::uint64_t width)
+    -> std::size_t {
+  return static_cast<std::size_t>((width + 31U) / 32U);
+}
+
+// One unpacked dimension as declared, `[left:right]`. Spelled here rather than
+// reused from an IR layer so the representation stays IR-agnostic.
 struct DpiRange {
   std::int64_t left = 0;
   std::int64_t right = 0;
 
   auto operator==(const DpiRange&) const -> bool = default;
+
+  // How many elements the dimension holds.
+  [[nodiscard]] constexpr auto Extent() const -> std::int64_t {
+    return (left >= right ? left - right : right - left) + 1;
+  }
 };
 
-// A by-handle open-array carrier (LRM 35.5.6.1, Annex H.8.6): the formal leaves
-// at least one dimension unsized, so the actual's extent is fixed per call and
-// the value crosses as a handle to a canonical image of the whole array.
-//
-// Only what the formal's SV type does not already fix lives here. `unpacked`
-// runs outermost-first, one entry per unpacked dimension, holding the range the
-// declaration fixes or nothing where the dimension is unsized and the actual
-// supplies it at the call (LRM Annex H.7.6). `packed_unsized` says the same for
-// the sole packed dimension, whose width then comes from the actual; a sized
-// one takes its width from the element type. The element type itself, its
-// width, and its state domain stay on the formal's SV type and are read from
-// there.
-//
-// `element_crosses_as_canonical_vector` is the element's own ABI family: it
-// says an individual value of the element type crosses in the same canonical
-// form the array image holds it in, which is what decides whether the foreign
-// side may take the address of the whole array or of one element (LRM Annex
+struct DpiRepresentation;
+
+// An unpacked structure as a C structure (LRM Annex H.7.8): its members in
+// declaration order, each in its own C representation, and the name the source
+// declared the type with where it declared one.
+struct DpiStruct {
+  std::optional<std::string> name;
+  std::vector<DpiRepresentation> members;
+
+  auto operator==(const DpiStruct& other) const -> bool;
+};
+
+// What one element is presented to C as: a C scalar, a packed value's
+// canonical groups, or a C structure.
+using DpiElement = std::variant<DpiScalarAbi, DpiCanonical, DpiStruct>;
+
+// What a value of one SV type is presented to C as (LRM Annex H.7): an element
+// in its C form, under the fixed-size unpacked dimensions the type declares,
+// outermost first. A C array runs in natural order, its element 0 the one at
+// the lower bound of each dimension (Annex H.7.3), so a dimension keeps the
+// range it was declared with.
+struct DpiRepresentation {
+  std::vector<DpiRange> dimensions;
+  DpiElement element;
+
+  auto operator==(const DpiRepresentation&) const -> bool = default;
+};
+
+inline auto DpiStruct::operator==(const DpiStruct& other) const -> bool {
+  return name == other.name && members == other.members;
+}
+
+// The C scalar `rep` is, where it is one: an element presented as a C scalar
+// under no unpacked dimension. Only such a value is small enough to pass by
+// value (LRM Annex H.8.7) or to be a function's result (LRM 35.5.5).
+[[nodiscard]] auto CScalarOf(const DpiRepresentation& rep)
+    -> std::optional<DpiScalarAbi>;
+
+// How a formal's value is handed over (LRM Annex H.8). A small input scalar is
+// passed by value (H.8.3, H.8.7); every other formal passes the address of its
+// representation (H.8.7, H.8.8), and an open array a handle to a descriptor of
+// the actual (H.8.6).
+struct DpiByValue {
+  auto operator==(const DpiByValue&) const -> bool = default;
+};
+
+struct DpiByReference {
+  auto operator==(const DpiByReference&) const -> bool = default;
+};
+
+// An open array (LRM 35.5.6.1): the formal's unpacked dimensions outermost
+// first, each the range it declares or nothing where the actual supplies one
+// (Annex H.7.6), around an element the representation states. `addressable`
+// says an element is held in the representation a value of its type has on
+// its own, which is when the foreign side may take its address (Annex
 // H.12.4).
-struct OpenArrayCarrier {
-  bool packed_unsized = false;
-  bool element_crosses_as_canonical_vector = false;
+struct DpiByHandle {
   std::vector<std::optional<DpiRange>> unpacked;
+  bool addressable = false;
 
-  auto operator==(const OpenArrayCarrier&) const -> bool = default;
+  auto operator==(const DpiByHandle&) const -> bool = default;
 };
 
-// The C ABI carrier an SV value crosses the DPI-C boundary as: a by-value
-// scalar, a by-pointer canonical vector, or a by-handle open array. The three
-// are different families (register value, boundary buffer, boundary image), so
-// the variant carries each family's own payload. It is the ABI-family
-// projection of a formal, not the whole formal: the SV type shape (width,
-// signedness) stays on the formal's SV type, carried alongside this, and this
-// never duplicates it. Shared by HIR and MIR so no layer re-derives the
-// classification. Kept in `support` as pure data (no HIR / MIR / slang types)
-// so it stays IR-agnostic.
-using DpiCarrier = std::variant<ScalarCarrier, VectorCarrier, OpenArrayCarrier>;
+using DpiPassing = std::variant<DpiByValue, DpiByReference, DpiByHandle>;
+
+// Whether what crosses for a formal passed so is a value of the formal's own
+// type. An open array has no type of its own to bring the actual to: its
+// shape is the actual's, fixed only at the call (LRM 35.6.1.1).
+[[nodiscard]] auto CrossesAtFormalType(const DpiPassing& passing) -> bool;
 
 // The direction of a DPI-C formal argument (LRM 35.5.1.2). `ref` is illegal in
-// import declarations, so the set is exactly input / output / inout. The
-// direction decides the boundary plumbing -- input crosses by value, output and
-// inout cross by pointer with a copy back -- not the carrier, which is
-// direction-independent. Shared by HIR and MIR so no layer re-derives it.
+// import declarations, so the set is exactly input / output / inout.
 enum class DpiDirection : std::uint8_t {
   kInput,
   kOutput,
   kInout,
 };
 
-// Whether the category is one of the 2- and 4-state scalar and packed types --
-// the ones an open array holds in canonical form (LRM Annex H.7.3). The
-// remainder (`real`, `shortreal`, `string`, `chandle`, and `void`, which is not
-// an argument at all) are the C-compatible-representation half of that rule.
-[[nodiscard]] constexpr auto DpiScalarAbiIsIntegral(DpiScalarAbi abi) -> bool {
-  switch (abi) {
-    case DpiScalarAbi::kBitScalar:
-    case DpiScalarAbi::kLogicScalar:
-    case DpiScalarAbi::kByte:
-    case DpiScalarAbi::kShortInt:
-    case DpiScalarAbi::kInt:
-    case DpiScalarAbi::kLongInt:
-      return true;
-    case DpiScalarAbi::kVoid:
-    case DpiScalarAbi::kReal:
-    case DpiScalarAbi::kShortReal:
-    case DpiScalarAbi::kString:
-    case DpiScalarAbi::kChandle:
-      return false;
-  }
-  return false;
-}
-
 // Whether the direction writes the actual back after the call: output and inout
-// copy the foreign-written carrier back into the SV actual, input does not.
+// copy the foreign-written value back into the SV actual, input does not.
 [[nodiscard]] constexpr auto DpiDirectionWritesBack(DpiDirection dir) -> bool {
   return dir != DpiDirection::kInput;
 }
@@ -189,25 +192,10 @@ enum class DpiDirection : std::uint8_t {
   return "unknown";
 }
 
-// A human-readable spelling of a carrier, for HIR and MIR dumps: a scalar names
-// its ABI category, a vector its chunk kind, an open array its per-dimension
-// shape with `[]` for each dimension the actual sizes.
-[[nodiscard]] inline auto DpiCarrierName(const DpiCarrier& carrier)
-    -> std::string {
-  if (const auto* scalar = std::get_if<ScalarCarrier>(&carrier)) {
-    return std::string{DpiScalarAbiName(scalar->abi)};
-  }
-  if (const auto* vec = std::get_if<VectorCarrier>(&carrier)) {
-    return vec->four_state ? "logicvec" : "bitvec";
-  }
-  const auto& open = std::get<OpenArrayCarrier>(carrier);
-  std::string out = "openarray";
-  out += open.packed_unsized ? "[]" : "";
-  for (const std::optional<DpiRange>& dim : open.unpacked) {
-    out += dim.has_value() ? std::format("[{}:{}]", dim->left, dim->right)
-                           : std::string{"[]"};
-  }
-  return out;
-}
+// A human-readable spelling of a representation and of how it is passed, for
+// HIR and MIR dumps.
+[[nodiscard]] auto DpiRepresentationName(const DpiRepresentation& rep)
+    -> std::string;
+[[nodiscard]] auto DpiPassingName(const DpiPassing& passing) -> std::string;
 
 }  // namespace lyra::support

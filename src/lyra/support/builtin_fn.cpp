@@ -1944,17 +1944,6 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .mutates_receiver = true};
     case BuiltinFn::kStoreWords:
       return {.name = "store_words", .declaration = Method{"StoreWords"}};
-    case BuiltinFn::kToImage:
-      return {
-          .name = "to_image",
-          .declaration = Method{"ToImage"},
-          .takes_the_location = false};
-    case BuiltinFn::kFromImage:
-      return {
-          .name = "from_image",
-          .declaration = Method{"FromImage"},
-          .takes_the_location = false,
-          .mutates_receiver = true};
     case BuiltinFn::kWalkRandom:
       return {.name = "walk_random", .declaration = Method{"WalkRandom"}};
     case BuiltinFn::kDelay:
@@ -2432,6 +2421,22 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration =
               FreeFunction{
                   .scope = "lyra::value", .identifier = "TypeRecordOf"},
+          .takes_a_type_argument = true,
+          .takes_the_location = false,
+          .can_unwind = false};
+    case BuiltinFn::kSizeOf:
+      return {
+          .name = "size_of",
+          .declaration =
+              FreeFunction{.scope = "lyra::value", .identifier = "SizeOf"},
+          .takes_a_type_argument = true,
+          .takes_the_location = false,
+          .can_unwind = false};
+    case BuiltinFn::kAlignOf:
+      return {
+          .name = "align_of",
+          .declaration =
+              FreeFunction{.scope = "lyra::value", .identifier = "AlignOf"},
           .takes_a_type_argument = true,
           .takes_the_location = false,
           .can_unwind = false};
@@ -3249,47 +3254,17 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = ValueFunction("WriteCanonicalLogicVec"),
           .takes_the_location = false,
           .operands = {kMachine, kBits}};
-    case BuiltinFn::kDpiBitBufferData:
+    case BuiltinFn::kDpiOpenArrayData:
       return {
-          .name = "dpi_bit_buffer_data",
+          .name = "dpi_open_array_data",
           .declaration = Method{"Data"},
-          .takes_the_location = false};
-    case BuiltinFn::kDpiLogicBufferData:
-      return {
-          .name = "dpi_logic_buffer_data",
-          .declaration = Method{"Data"},
-          .takes_the_location = false};
+          .takes_the_location = false,
+          .can_unwind = false};
     case BuiltinFn::kDpiOpenArrayHandle:
       return {
           .name = "dpi_open_array_handle",
           .declaration = Method{"Handle"},
           .takes_the_location = false};
-    case BuiltinFn::kDpiOpenArrayElementCount:
-      return {
-          .name = "dpi_open_array_element_count",
-          .declaration = Method{"ElementCount"},
-          .takes_the_location = false,
-          .can_unwind = false};
-    case BuiltinFn::kDpiOpenArrayOrdinal:
-      return {
-          .name = "dpi_open_array_ordinal",
-          .declaration = Method{"Ordinal"},
-          .takes_the_location = false,
-          .can_unwind = false};
-    case BuiltinFn::kDpiOpenArrayPut:
-      return {
-          .name = "dpi_open_array_put",
-          .declaration = Method{"Put"},
-          .takes_the_location = false,
-          .mutates_receiver = true,
-          .operands = {kMachine, kMachine, kTyped}};
-    case BuiltinFn::kDpiOpenArrayWord:
-      return {
-          .name = "dpi_open_array_word",
-          .declaration = Method{"Word"},
-          .takes_a_type_argument = true,
-          .takes_the_location = false,
-          .answer_told = AnswerTold::kAnswerType};
     case BuiltinFn::kForeignTaskCall:
       return {
           .name = "foreign_task_call",
@@ -3641,8 +3616,8 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "from_text",
           .declaration = Constructor{},
           .takes_the_location = false};
-    // A wildcard index and the image of an open array are each built over a
-    // value whose type nothing else states (LRM 7.8.1, 35.5.6.1).
+    // A wildcard index is built over a value whose type nothing else states
+    // (LRM 7.8.1).
     case BuiltinFn::kWildcardIndexMake:
       return {
           .name = "wildcard_index_make",
@@ -3690,18 +3665,6 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = Constructor{},
           .takes_the_location = false,
           .operands = {kNumber}};
-    case BuiltinFn::kDpiBitBufferMake:
-      return {
-          .name = "dpi_bit_buffer_make",
-          .declaration = Constructor{},
-          .takes_the_location = false,
-          .operands = {kBits}};
-    case BuiltinFn::kDpiLogicBufferMake:
-      return {
-          .name = "dpi_logic_buffer_make",
-          .declaration = Constructor{},
-          .takes_the_location = false,
-          .operands = {kBits}};
     case BuiltinFn::kDpiOpenArrayMake:
       return {
           .name = "dpi_open_array_make",

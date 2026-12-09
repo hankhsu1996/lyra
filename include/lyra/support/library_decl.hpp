@@ -119,11 +119,9 @@ enum class LibraryDecl : std::uint8_t {
   // is made, so that it runs on no thread once its region runs it (LRM 21.2.2,
   // 18.14).
   kNoThreadContext,
-  // The buffers a packed vector crosses the DPI-C boundary in (LRM 35.5.6,
-  // Annex H.10.1.2), of `svBitVecVal` and of `svLogicVecVal` chunks, and the
-  // image of a whole actual a DPI-C open array is (LRM 35.5.6.1, Annex H.12).
-  kDpiBitBuffer,
-  kDpiLogicBuffer,
+  // The storage an actual of a DPI-C open array formal is presented to C in
+  // for one call (LRM 35.5.6.1, Annex H.12), sized at the call, at the C
+  // representation of one of its elements.
   kDpiOpenArray,
   // LRM 21.4, 21.5 the words a memory task moves between a file and a memory,
   // which the memory type's own code reads or writes.
@@ -132,14 +130,12 @@ enum class LibraryDecl : std::uint8_t {
   // The members an enumeration declares, each its whole value at the base
   // type and its name, in declared order, a table the unit states once.
   kEnumeration,
-  // One canonical packed-vector chunk a value crosses the foreign boundary as
-  // (LRM 35.5.6, Annex H.10.1.2), named as the pointee of the pointer an
-  // export's C entry receives: a 32-bit value-plane word, or a two-plane
-  // `{ aval, bval }` record. Never a value of the design.
+  // One group of 32 bits of a packed value in canonical form (Annex H.7.7,
+  // H.10.1.2): a value-plane word, or a two-plane `{ aval, bval }` record.
+  // Never a value of the design.
   kDpiBitChunk,
   kDpiLogicChunk,
-  // The handle the foreign side receives in place of an open array's image
-  // (LRM Annex H.12), the only one of the two a prototype names.
+  // The handle the foreign side receives for an open array (LRM Annex H.12).
   kDpiOpenArrayHandle,
   // LRM 9.4.2 a place a wait watches, or the member a reference was bound
   // into where the place was reached through one, so a wait follows the
@@ -384,8 +380,13 @@ struct OwnObject {
 struct StorageElsewhere {
   std::optional<ObjectLifetime> lifetime = std::nullopt;
 };
-using LibraryHolding =
-    std::variant<DomainObject, LaidOutByType, OwnObject, StorageElsewhere>;
+// A value of a C type the foreign side of a DPI call defines (Annex H.10.1.2),
+// held as its bytes, as a machine value is, in the storage that C type takes.
+struct ForeignData {
+  ObjectLayout storage;
+};
+using LibraryHolding = std::variant<
+    DomainObject, LaidOutByType, OwnObject, StorageElsewhere, ForeignData>;
 
 // What a member of an object holding one is. Most are no member's: a value
 // built for one call, or one the run keeps. A value of the design is a member
@@ -648,7 +649,8 @@ constexpr auto ObjectStorageOf(LibraryDecl decl)
           [](const DomainObject& held) -> Stored { return held.storage; },
           [](const LaidOutByType& held) -> Stored { return held.storage; },
           [](const OwnObject& held) -> Stored { return held.by_value; },
-          [](const StorageElsewhere&) -> Stored { return std::nullopt; }},
+          [](const StorageElsewhere&) -> Stored { return std::nullopt; },
+          [](const ForeignData& held) -> Stored { return held.storage; }},
       DeclarationOf(decl).holding);
 }
 
@@ -1089,14 +1091,42 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
   };
 
   // What the C side of a DPI call names by address, spelled as it spells it:
-  // a chunk a canonical buffer's pointer addresses, or the handle of an open
-  // array, which refers into it as `category` says.
+  // the handle of an open array, which refers into it as `category` says.
   static constexpr auto kDpiNamed =
       [](std::string_view name, std::string_view spelling,
          LifetimeCategory category) -> LibraryDeclData {
     LibraryDeclData declaration = kNamedByAddress(name, spelling, category);
     declaration.c_spelling = spelling;
     return declaration;
+  };
+
+  // A C type the foreign side defines, spelled as it spells it, copied as its
+  // bytes, which takes `layout`.
+  static constexpr auto kForeignData = [](std::string_view name,
+                                          std::string_view spelling,
+                                          Layout layout) -> LibraryDeclData {
+    return LibraryDeclData{
+        .name = name,
+        .params = {},
+        .is_a_data_type = false,
+        .is_a_wait = false,
+        .movability = Movability::kCopyable,
+        .default_value = std::nullopt,
+        .constructor = std::nullopt,
+        .accesses = {},
+        .dereference = std::nullopt,
+        .borrows = false,
+        .driving = std::nullopt,
+        .category = LifetimeCategory::kNotAPointer,
+        .holding =
+            ForeignData{.storage = {.layout = layout, .needs_end = false}},
+        .member = NoMember{},
+        .cpp_spelling = spelling,
+        .cpp_spelling_takes_args = false,
+        .c_spelling = spelling,
+        .library_class = std::nullopt,
+        .keeper = std::nullopt,
+        .value_type_told_where_built = false};
   };
 
   // Storage of `size` bytes at the alignment of a word, which every object of
@@ -1408,30 +1438,18 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           OwnObjectMember{});
       return &kNoThreadContext;
     }
-    case LibraryDecl::kDpiBitBuffer: {
-      static constexpr LibraryDeclData kDpiBitBuffer = kBuiltBy(
-          kPayload(
-              "DPI canonical bit buffer", "dpi_bit_buffer",
-              kWordsNeedingEnd(24), "lyra::value::DpiBitBuffer",
-              LifetimeCategory::kNotAPointer),
-          LibraryConstructor{.entry = BuiltinFn::kDpiBitBufferMake});
-      return &kDpiBitBuffer;
-    }
-    case LibraryDecl::kDpiLogicBuffer: {
-      static constexpr LibraryDeclData kDpiLogicBuffer = kBuiltBy(
-          kPayload(
-              "DPI canonical logic buffer", "dpi_logic_buffer",
-              kWordsNeedingEnd(24), "lyra::value::DpiLogicBuffer",
-              LifetimeCategory::kNotAPointer),
-          LibraryConstructor{.entry = BuiltinFn::kDpiLogicBufferMake});
-      return &kDpiLogicBuffer;
-    }
+    // One class whatever its element, which the code filling it names it by.
     case LibraryDecl::kDpiOpenArray: {
-      static constexpr LibraryDeclData kDpiOpenArray = kBuiltBy(
-          kPayload(
-              "DPI open array", "dpi_open_array", kWordsNeedingEnd(64),
-              "lyra::value::DpiOpenArray", LifetimeCategory::kNotAPointer),
-          LibraryConstructor{.entry = BuiltinFn::kDpiOpenArrayMake});
+      static constexpr LibraryDeclData kDpiOpenArray = [] {
+        LibraryDeclData declaration = kBuiltBy(
+            kPayload(
+                "DPI open array", "dpi_open_array", kWordsNeedingEnd(64),
+                "lyra::value::DpiOpenArrayOf", LifetimeCategory::kNotAPointer),
+            LibraryConstructor{.entry = BuiltinFn::kDpiOpenArrayMake});
+        declaration.params = kOneType;
+        declaration.cpp_spelling_takes_args = true;
+        return declaration;
+      }();
       return &kDpiOpenArray;
     }
     case LibraryDecl::kMemoryWords: {
@@ -1449,13 +1467,13 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
       return &kEnumeration;
     }
     case LibraryDecl::kDpiBitChunk: {
-      static constexpr LibraryDeclData kDpiBitChunk = kDpiNamed(
-          "DPI bit chunk", "svBitVecVal", LifetimeCategory::kNotAPointer);
+      static constexpr LibraryDeclData kDpiBitChunk =
+          kForeignData("DPI bit chunk", "svBitVecVal", {.size = 4, .align = 4});
       return &kDpiBitChunk;
     }
     case LibraryDecl::kDpiLogicChunk: {
-      static constexpr LibraryDeclData kDpiLogicChunk = kDpiNamed(
-          "DPI logic chunk", "svLogicVecVal", LifetimeCategory::kNotAPointer);
+      static constexpr LibraryDeclData kDpiLogicChunk = kForeignData(
+          "DPI logic chunk", "svLogicVecVal", {.size = 8, .align = 4});
       return &kDpiLogicChunk;
     }
     // LRM Annex H.8.6: an open array is passed by handle in either direction,

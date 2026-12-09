@@ -5,19 +5,19 @@
 #include <stdlib.h>
 #include <svdpi.h>
 
-int8_t byte_mix(int8_t a, int8_t b) {
-  return (int8_t)((a * 3) + b);
+char byte_mix(char a, char b) {
+  return (char)((a * 3) + b);
 }
 
-int16_t shortint_mix(int16_t a, int16_t b) {
-  return (int16_t)((a * 100) + b);
+short shortint_mix(short a, short b) {
+  return (short)((a * 100) + b);
 }
 
-int32_t int_mix(int32_t a, int32_t b) {
+int int_mix(int a, int b) {
   return (a * 1000) + b;
 }
 
-int64_t longint_mix(int64_t a, int64_t b) {
+long long longint_mix(long long a, long long b) {
   return (a * 1000000000) + b;
 }
 
@@ -44,7 +44,7 @@ void shortreal_scale(float* value, float* tripled) {
 
 /* An enumeration declared over `int` is an `int` here (LRM Annex H.7.3); its
    names do not cross. */
-void next_colour(int32_t c, int32_t* previous, int32_t* next) {
+void next_colour(int c, int* previous, int* next) {
   *previous = c == 40 ? 3 : 0;
   *next = c == 40 ? 500 : 0;
 }
@@ -76,14 +76,14 @@ const char* join_text(const char* a, const char* b) {
 
 /* A chandle is an opaque pointer to memory this side owns; the design carries
    it and hands it back untouched (LRM Table H.1, 35.5.1.4). */
-void* make_cell(int32_t seed) {
-  int32_t* cell = malloc(sizeof *cell);
+void* make_cell(int seed) {
+  int* cell = malloc(sizeof *cell);
   *cell = (seed * 7) + 1;
   return cell;
 }
 
-int32_t read_cell(void* cell) {
-  return *(int32_t*)cell;
+int read_cell(void* cell) {
+  return *(int*)cell;
 }
 
 void free_cell(void* cell) {

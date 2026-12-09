@@ -58,6 +58,17 @@ struct StreamShape {
 [[nodiscard]] auto HoldsClassHandle(const CompilationUnit& unit, TypeId type)
     -> bool;
 
+// Whether a value of `type` is machine data: bytes a target lays out as C does,
+// which need no construction and have nothing to end, so that storage of the
+// type may hold no value until the code writes one, as C++ leaves an object of
+// an implicit-lifetime type ([basic.types.general]) default-initialized. A
+// machine scalar, a C string, a code address, an address owning nothing, the
+// library's C data, and a machine array or a structure laid out as C does of
+// such are; a value of the design, whose type states how it is made and ended,
+// is not.
+[[nodiscard]] auto IsMachineData(const CompilationUnit& unit, TypeId type)
+    -> bool;
+
 // Whether a stream is read back into a value of `type`: an associative array
 // is illegal as a destination wherever in it one stands (LRM 6.24.3), and the
 // object a class handle refers to is not yet read back (LRM 11.4.14.3).

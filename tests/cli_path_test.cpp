@@ -1075,6 +1075,66 @@ TEST(LyraRun, AForeignReadAfterItsCallerWasDisabledRunsNothing) {
       << backend << ": " << run.stdout_text;
 }
 
+// An open array presents its actual as a C array, one extent per dimension
+// (LRM Annex H.7.3, H.7.6), so an actual whose sizes the program fixes while it
+// runs fails the design at the call where it has no such shape: subarrays of
+// different sizes, or another number of elements than a sized dimension of the
+// formal declares.
+TEST(LyraRun, AnActualWithNoOneShapeFailsTheOpenArrayCall) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  WriteFile(
+      *tmp_or / "ragged.sv",
+      "module Test;\n"
+      "  import \"DPI-C\" function int count(input int a[][]);\n"
+      "  int rows[][];\n"
+      "  initial begin\n"
+      "    rows = new[2];\n"
+      "    rows[0] = new[2];\n"
+      "    rows[1] = new[1];\n"
+      "    $display(\"%0d\", count(rows));\n"
+      "  end\n"
+      "endmodule\n");
+  WriteFile(
+      *tmp_or / "short.sv",
+      "module Test;\n"
+      "  import \"DPI-C\" function int count(input int a[3][]);\n"
+      "  int rows[][];\n"
+      "  initial begin\n"
+      "    rows = new[2];\n"
+      "    foreach (rows[i]) rows[i] = new[2];\n"
+      "    $display(\"%0d\", count(rows));\n"
+      "  end\n"
+      "endmodule\n");
+  WriteFile(
+      *tmp_or / "foreign.c",
+      "#include <svdpi.h>\n"
+      "int count(const svOpenArrayHandle a) { return svSize(a, 1); }\n");
+  for (const auto& [file, said] :
+       {std::pair{
+            "ragged.sv",
+            "ragged.sv:8:21: error: an array passed to an open array of a "
+            "DPI-C import holds arrays of different sizes in one dimension"},
+        std::pair{
+            "short.sv",
+            "short.sv:7:21: error: an array passed to a DPI-C import holds "
+            "another number of elements than its formal declares"}}) {
+    const auto run = RunLyraFrom(
+        lyra, *tmp_or,
+        std::format(
+            "run --backend {} --dpi-link foreign.c --top Test {}", backend,
+            file));
+    EXPECT_THAT(run, ExitedWithCode(Ne(0)))
+        << backend << ": " << run.stdout_text << run.stderr_text;
+    EXPECT_NE(run.stderr_text.find(said), std::string::npos)
+        << backend << ": " << run.stderr_text;
+  }
+}
+
 // A `ref` formal is allowed only in an automatic subroutine (LRM 13.5.2), and
 // run when the caller asks for it in a static one. A formal bound by reference
 // stands for the actual each call binds and holds no storage of its own, so it

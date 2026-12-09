@@ -1620,6 +1620,8 @@ auto LowerCallExpr(
     const slang::ast::Expression* arg = call.arguments()[i];
     if (const slang::ast::Expression* lvalue = ArgLValue(*arg)) {
       arg = lvalue;
+    } else if (const slang::ast::Expression* actual = OpenArrayActual(*arg)) {
+      arg = actual;
     }
     // LRM 21.3.4.4 form 2d: a standalone EmptyArgument marks a positional
     // elision (`$fread(mem, fd, , count)`). Surface as `std::nullopt` so the

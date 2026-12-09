@@ -111,6 +111,19 @@ auto LowerRealConversionName(slang::parsing::KnownSystemName name)
 auto ArgLValue(const slang::ast::Expression& expr)
     -> const slang::ast::Expression*;
 
+// Whether `type` leaves some dimension to the actual, under as many fixed-size
+// unpacked dimensions as it sizes: whether a formal of it is an open array
+// (LRM 35.5.6.1).
+auto HoldsOpenArray(const slang::ast::Type& type) -> bool;
+
+// The actual a call hands an open array formal (LRM 35.5.6.1), and nothing
+// where `expr` is not one. Slang binds it converted to the formal's type where
+// that type sizes some dimension, a type holding an open array and so the type
+// of no value: the formal takes the actual's own shape at the call (LRM
+// 35.6.1.1), which is what crosses.
+auto OpenArrayActual(const slang::ast::Expression& expr)
+    -> const slang::ast::Expression*;
+
 // What slang's expansion of `lhs op= e` into `Conv(lhs.type) { BinaryOp(op) {
 // Conv(common, LValueRef), Conv(common, e) } }` states: the type the binary
 // operator is applied at (LRM 11.6.1 Table 11-21, 11.8.1), and the operand

@@ -219,10 +219,8 @@ enum class SignatureBase : std::uint8_t {
   kSortOrder,
   // The library's view of positions a net resolved (LRM 6.7.1).
   kPositionsRead,
-  // The words a memory task moves (LRM 21.4, 21.5), and a DPI-C open array's
-  // image (LRM 35.5.6.1).
+  // The words a memory task moves (LRM 21.4, 21.5).
   kMemoryWords,
-  kDpiOpenArray,
   // The problem of a call of `randomize()` (LRM 18.6).
   kConstraintProblem,
 };
@@ -246,7 +244,6 @@ constexpr auto IsTheTypeArgument(SignatureBase base) -> bool {
     case SignatureBase::kSortOrder:
     case SignatureBase::kPositionsRead:
     case SignatureBase::kMemoryWords:
-    case SignatureBase::kDpiOpenArray:
     case SignatureBase::kConstraintProblem:
       return false;
   }
@@ -322,7 +319,6 @@ constexpr SignatureType kChangedRange = Named(SignatureBase::kChangedRange);
 constexpr SignatureType kSortOrder = Named(SignatureBase::kSortOrder);
 constexpr SignatureType kPositionsRead = Named(SignatureBase::kPositionsRead);
 constexpr SignatureType kMemoryWords = Named(SignatureBase::kMemoryWords);
-constexpr SignatureType kDpiOpenArray = Named(SignatureBase::kDpiOpenArray);
 constexpr SignatureType kConstraintProblem =
     Named(SignatureBase::kConstraintProblem);
 
@@ -615,10 +611,6 @@ constexpr auto kOperationDeclarations = [] {
       // words handed to a dump.
       operation(BuiltinFn::kLoadWords, Fn(RefMut(kSelf), RefMut(kMemoryWords))),
       operation(BuiltinFn::kStoreWords, Fn(Ref(kSelf), RefMut(kMemoryWords))),
-      // LRM 35.5.6.1: a DPI-C open array's image filled from the array, and
-      // the array read back out of it.
-      operation(BuiltinFn::kToImage, Fn(Ref(kSelf), RefMut(kDpiOpenArray))),
-      operation(BuiltinFn::kFromImage, Fn(RefMut(kSelf), Ref(kDpiOpenArray))),
       // LRM 18.4: the array a reference names, walked for a call of
       // `randomize()` whose problem it is handed.
       operation(
@@ -945,8 +937,6 @@ auto BaseNamed(
       return LibraryTypeOf(types, support::LibraryDecl::kPositionsRead);
     case SignatureBase::kMemoryWords:
       return LibraryTypeOf(types, support::LibraryDecl::kMemoryWords);
-    case SignatureBase::kDpiOpenArray:
-      return LibraryTypeOf(types, support::LibraryDecl::kDpiOpenArray);
     case SignatureBase::kConstraintProblem:
       return unit.builtins.constraint_problem;
   }

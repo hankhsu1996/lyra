@@ -45,6 +45,7 @@
 #include "lyra/support/class_name.hpp"
 #include "lyra/support/combinational_updates.hpp"
 #include "lyra/support/def_path.hpp"
+#include "lyra/support/dpi_abi.hpp"
 #include "lyra/support/library_callback.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -735,6 +736,14 @@ class UnitLowerer {
     return foreign_imports_.Get(import);
   }
 
+  // The C structure the DPI-C boundary presents `structure` as (LRM Annex
+  // H.7.8), its members of the C types `members`: a record laid out by C's
+  // rule, which the unit declares the first time its boundary crosses one and
+  // every later crossing of the same structure names.
+  [[nodiscard]] auto CStructureOf(
+      const support::DpiStruct& structure, std::vector<mir::TypeId> members)
+      -> mir::TypeId;
+
   // What the class `id` extends, read while bodies lower: off the shape this
   // unit settled for a class it defines, and off the declaration of one another
   // unit defines.
@@ -902,6 +911,8 @@ class UnitLowerer {
   base::Translation<hir::ClassId, mir::ClassId> class_identities_;
   std::map<hir::ClassId, ClassCallables> class_callables_;
   base::Translation<hir::ForeignImportId, mir::CallableId> foreign_imports_;
+  // Each C structure the boundary has declared, by the structure it presents.
+  std::vector<std::pair<support::DpiStruct, mir::TypeId>> c_structures_;
   // The callable and the cell each member of a namespace this unit names is:
   // this unit's own as it defines them, and another's as declared here the
   // first time a reference reaches it.

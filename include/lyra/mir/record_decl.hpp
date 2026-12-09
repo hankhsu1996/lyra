@@ -43,12 +43,30 @@ struct TaggedUnionRecord {
   std::vector<TypeId> members;
 };
 
+// How a record's members lie. A record of the language's own values lies as
+// the target chooses, since only this program reads it. A record C code reads
+// lies as a C compiler lays out a structure of its members (LRM Annex H.7.8),
+// as clang lays out a `RecordDecl` under the C rule and rustc an ADT marked
+// `repr(C)`. The user's C defines that structure itself (H.7.2), under the
+// name the source declared its type with where it declared one.
+struct LanguageLayout {
+  auto operator==(const LanguageLayout&) const -> bool = default;
+};
+
+struct CLayout {
+  std::optional<std::string> declared_name;
+
+  auto operator==(const CLayout&) const -> bool = default;
+};
+
+using RecordLayout = std::variant<LanguageLayout, CLayout>;
+
 // A structure or a union a unit declares, as clang's record declaration is
 // either: which declaration of its unit it is, which is what another unit
-// reaches it by, and what the aggregate holds. Its methods are declarations of
-// the unit's table that name it as their owner, as rustc's derived
-// implementation is an item beside the definition it derives from, since a
-// method reaches the record's own members.
+// reaches it by, what the aggregate holds, and how its members lie. Its
+// methods are declarations of the unit's table that name it as their owner, as
+// rustc's derived implementation is an item beside the definition it derives
+// from, since a method reaches the record's own members.
 struct RecordDecl {
   // The unit that defines the record, where it is another unit's. Such a
   // record is declared here as that unit published it, and its methods are
@@ -56,6 +74,7 @@ struct RecordDecl {
   std::optional<std::string> defining_unit;
   support::DefPath path;
   std::variant<StructRecord, UnionRecord, TaggedUnionRecord> shape;
+  RecordLayout layout = LanguageLayout{};
 };
 
 // Which aggregate `record` declares.

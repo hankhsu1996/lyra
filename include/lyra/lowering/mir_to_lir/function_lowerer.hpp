@@ -156,10 +156,11 @@ class FunctionLowerer {
       -> diag::Result<void>;
   // A declaration: a cell begins here and the initialization that follows
   // fills it; any other local's initializer is a full-expression whose value
-  // the frame slot takes. Either ends with the enclosing block.
+  // the frame slot takes, and a local with none is a frame slot holding no
+  // value yet. Each ends with the enclosing block.
   auto DeclareLocal(
-      const mir::Block& block, mir::LocalId local, mir::ExprId init)
-      -> diag::Result<void>;
+      const mir::Block& block, mir::LocalId local,
+      std::optional<mir::ExprId> init) -> diag::Result<void>;
   // Ends every value owed above `depth` that no way out has already ended, and
   // forgets them. A block that control left by a statement of its own has had
   // them ended on that way out, and a way out never returns here.
@@ -551,6 +552,9 @@ class FunctionLowerer {
   // declaration is reached, its value written by what follows.
   auto LowerCellNew(const mir::Expr& initializer, mir::TypeId owner)
       -> diag::Result<lir::Operand>;
+  // The address of heap storage for one value of `held`, which nothing holds
+  // yet, from `operator new`.
+  auto AllocateStorage(lir::TypeId held) -> lir::Operand;
   // A reference is the address of the storage its referent lives in, carrying
   // which of the two kinds that storage is. One built over a reference denotes
   // the storage at the end of the chain rather than binding afresh, so it

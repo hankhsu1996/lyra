@@ -1,14 +1,11 @@
 # Foreign Interface
 
-The compiler does not yet carry every value across the DPI-C boundary this doc describes. It refuses
-a formal that is a sized unpacked array throughout, an unpacked structure passed on its own, an open
-array whose element type Annex H.7.3 puts in C-compatible form, an open array of more than three
-unpacked dimensions, and an actual of an open array formal holding a dynamic array or a queue below
-its outermost dimension; the rules below for the C layout and the open array bind each regardless.
-Through VPI the runtime names no entry of an associative array keyed by a class handle or a
-`chandle` and lists no entry of one with a wildcard index, and it accepts and never calls a signal
-callback registered once the last time slot has run, or an end-of-simulation callback registered
-from inside one; the rules below for names, iterations and refused callbacks bind each regardless.
+The compiler does not yet carry an unpacked union across the DPI-C boundary; the rules below for the
+C layout bind it regardless. Through VPI the runtime names no entry of an associative array keyed by
+a class handle or a `chandle` and lists no entry of one with a wildcard index, and it accepts and
+never calls a signal callback registered once the last time slot has run, or an end-of-simulation
+callback registered from inside one; the rules below for names, iterations and refused callbacks
+bind each regardless.
 
 Foreign code is C, written against the standard's headers, compiled apart from the design and linked
 into the program that runs it. Through DPI-C (LRM 35, Annex H) the design calls it and it calls the
@@ -18,12 +15,12 @@ routine. Every question here comes back with each routine, argument type and obj
 each is answered once: what a definition is checked against, how foreign code meets the program,
 what crosses the boundary, what is in force while foreign code runs, and what a handle names.
 
-A DPI-C import or export as a callable -- its signature, its carriers, its marshaling, an export's
-entry per scope -- is [callable.md](callable.md)'s. How foreign code finds the run and the scope it
-runs in is [runtime_model.md](runtime_model.md)'s, and the rows a scope describes its data objects
-in, which VPI reads, are stated there too. A departure stopping at a foreign frame is
-[nonlocal_control_flow.md](nonlocal_control_flow.md)'s, and the regions a callback is placed in are
-[scheduling.md](scheduling.md)'s.
+A DPI-C import or export as a callable -- its signature, the conversions at its calls, an export's
+entry per scope -- is [callable.md](callable.md)'s; what a value crosses as is below. How foreign
+code finds the run and the scope it runs in is [runtime_model.md](runtime_model.md)'s, and the rows
+a scope describes its data objects in, which VPI reads, are stated there too. A departure stopping
+at a foreign frame is [nonlocal_control_flow.md](nonlocal_control_flow.md)'s, and the regions a
+callback is placed in are [scheduling.md](scheduling.md)'s.
 
 ## The library is defined against the standard's headers
 
@@ -155,51 +152,68 @@ foreign entry point is reached only from outside the emitting language. The surf
 target-language-neutral -- the same prototypes whichever backend runs the design -- so a foreign
 source compiled against it stays correct across backends.
 
-## An open array crosses as a canonical image
+## A value crosses as the C representation of its formal
+
+**Every formal not passed by value is presented to C as Annex H lays out the formal's type** (Annex
+H.7): a scalar as the C type Table H.1 gives it, a packed value as its canonical 32-bit groups
+(H.7.7, H.10.1.2), an unpacked structure as a C structure of its members in declaration order
+(H.7.8), and a fixed-size unpacked array as a C array of its element in natural order, element 0 at
+the lower bound of each dimension (H.7.3). The representation is a type of its own in MIR -- a
+record laid out as C lays out a structure, and machine arrays -- and the formal's type is a pointer
+to its first element, as C adjusts a parameter declared as an array, read-only for an `input`
+(H.8.7). So the prototype the boundary publishes is the one the user's C writes. The header states
+prototypes and defines no type: the standard has the user's C define the C type of every SV type a
+value crosses as (H.7.2), and defines one include file of its own, `svdpi.h` (H.10). A structure is
+named by the name the source declared its type with, and a source includes the header after its own
+definition of it. A prototype naming a structure whose type the source declared without a name
+cannot be written in C, so the header says so in its place. Below MIR a structure C reads is machine
+data, laid out as C lays it out, with none of the operations of a value of the language.
+
+**The call holds the representation in a local of its C type, converts the actual into it before the
+call and back out of it after, and lends the foreign side its address.** A scalar's local is
+declared holding its C value; a larger one is declared with no value, as C declares a variable it is
+about to fill, since the conversion writes all of it before the foreign side reads any. Converting
+is ordinary MIR -- a loop over each dimension, a member access per member, a library call per packed
+value's groups -- so both backends take the same steps, and nothing lends the actual's live storage
+across a call the compiler cannot see ([storage.md](storage.md)). A direction that writes back
+stores the converted value through the actual's ordinary write path. A string the foreign side reads
+is lent for the call, and one an export hands back is kept until the import call that let its caller
+in returns (H.8.10).
+
+**An export converts the other way.** What its C caller lent is read into the subroutine's own
+values before it runs, and an `output`, or an `inout` it changed, is written back into what the
+caller lent once it returns. An exported subroutine takes no open array (LRM 35.5.6.1, H.8.2), and
+the front end rejects the declaration.
+
+## An open array crosses in storage sized at the call
 
 A DPI-C open array (LRM 35.5.6.1) is a formal with one or more unsized dimensions, so one foreign
 function serves actuals of different sizes, and the C side reaches it through a handle and the
-library surface of Annex H.12. Annex H.11.4 exempts it from the C layout every other unpacked array
-crossing the boundary must have, and Annex H.7.3 states its representation instead: canonical form
-where the element type is a 2- or 4-state scalar or packed type, C-compatible otherwise.
+library surface of Annex H.12. Annex H.7.3 states an element's representation: canonical form where
+the element type is a 2- or 4-state scalar or packed type, its C representation otherwise.
 
-**The call site builds a contiguous canonical image of the actual, owning its own storage, and hands
-the foreign side a handle to it.** Every element is in its Annex H.7.7 form, the dimensions in the
-LRM 7.6 left-to-right order. A direction that writes back reconstructs one value from the image
-after the call and stores it through the actual's ordinary write path, so nothing aliases live
-storage and the image is an ABI temporary like any other carrier. Filling the image and reading it
-back is the actual's array type's own code -- a body of the type that walks its elements in the
-image's order and hands each one over by its ordinal, at the element's type -- so the image itself
-is monomorphic and needs no accessor table. Its two-state and four-state forms are one type
-distinguished by a field, since the C side spells both `svOpenArrayHandle`. What the image needs of
-the element type -- its width and state domain, which size each element's canonical form -- comes
-from the actual's declaration as an operand, never from an element, which an empty actual does not
-have.
+**The formal's open shape lives on how the formal crosses, not in the type system.** LRM 35.6.1.1
+has the unsized ranges determined at the call, so the formal's unsized shape is the type of no value
+that crosses. The formal states only what its type does not -- for each unpacked dimension the range
+the declaration fixes or its absence, and an element whose packed width the declaration leaves open
+-- and the call states the rest from the actual: a fixed-size dimension's range from its type, a
+dynamic array's or a queue's as `[0:size-1]` with its size read as the call begins (LRM 7.7,
+35.6.1.1), and an open packed width from the actual's element type. Each unsized dimension reports
+the actual's range and each sized one its declared range, unnormalized (Annex H.7.5, H.7.6).
 
-**The whole-array and element pointers are served where an element's canonical form is also how an
-individual value of its type crosses, and are NULL otherwise** (Annex H.12.4). A `bit [7:0]` crosses
+**An actual whose sizes the program fixes while it runs is held to that one shape.** A C array has
+one extent per dimension, so an array of arrays whose subarrays differ in size, or a dimension
+holding another number of elements than the formal declares, stops the run with an error rather than
+handing the foreign side a shape the actual does not have. The foreign side cannot change an extent
+(Annex H.12), so a formal that is written back gives the actual its value at the shape it crossed
+at.
+
+**The whole-array and element pointers are served where an element is held in the representation a
+value of its type has on its own, and are NULL otherwise** (Annex H.12.4). A `bit [7:0]` crosses
 alone as `svBitVecVal*`, its canonical form, so its pointer is valid; a `byte` crosses alone as a C
-`char` and its canonical element is a 32-bit group, so its pointer is NULL. The canonical and scalar
-element accessors are the paths the standard makes unconditional, and they serve every element type
-an open array takes.
-
-**The formal's open shape lives on its ABI carrier, not in the type system.** LRM 35.6.1.1 has the
-unsized ranges determined at the call, so the formal's unsized shape is the type of no value that
-crosses: the boundary temporary, the type a value is marshaled at and the write-back destination all
-need the actual's type. The carrier records only what the formal's type does not -- whether its one
-packed dimension is unsized, and for each unpacked dimension the range the declaration fixes or its
-absence -- and the element's type stays on the formal. Each unsized dimension reports the actual's
-range and each sized one its declared range, unnormalized (Annex H.7.5, H.7.6).
-
-**The actual's own shape is stated where the call is, because the image is built before the call:**
-a fixed-size dimension's range from its declaration, and a dynamic array's or a queue's, which is an
-actual of an open array formal as it is of any formal (LRM 7.7, 35.6.1.1), as `[0:size-1]` with its
-size read as the call begins. The foreign side cannot change the image's extent, so a formal that is
-written back gives the actual its value at the size it had when the call began. An exported
-subroutine takes no open array (LRM 35.5.6.1, H.8.2), and the front end rejects the declaration.
-
-A formal that is a sized unpacked array throughout, and an open array whose element type Annex H.7.3
-puts in C-compatible form, cross in the C layout Annex H.11.4 requires.
+`char` and its element in an open array is a 32-bit group, so its pointer is NULL. The canonical and
+scalar element accessors are the paths the standard makes unconditional, and they serve every
+element type an open array takes, under any number of dimensions.
 
 ## What is in force while foreign code runs is an extent
 

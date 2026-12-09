@@ -145,7 +145,10 @@ void WriteSteps(TargetText& out, std::span<const support::DefPathData> steps) {
             [&](const support::UnnamedTypeStep& type) {
               placed("a", type.position);
             },
-            [&](const support::StaticsStep&) { Write(out, "_S"); }},
+            [&](const support::StaticsStep&) { Write(out, "_S"); },
+            [&](const support::ForeignLayoutStep& layout) {
+              placed("F", layout.position);
+            }},
         step);
   }
 }

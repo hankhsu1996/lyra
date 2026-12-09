@@ -167,46 +167,51 @@ what the construct means.
   declaring unit calls them, and a unit naming another unit's record declares them, defines none,
   and calls them through the declaration; an operation the type does not have has no method -- a
   real or a chandle member leaves no bit stream (LRM 6.24.3). A structure's type is the record and
-  nothing else. An untagged union's record has one component, its storage: the bits of its widest
-  member, 4-state where any member has a 4-state bit, as a packed union's are (LRM 7.3.1), with
-  every member a view of them from the first position -- an integral member's bits, a real's IEEE
-  754 bits, a structure's and an array's parts in turn -- so a common initial sequence reads what
-  any structure sharing it wrote (LRM 7.3), and a read through another member answers what its
-  positions hold, which is no error (LRM 7.3.2). A read of a member makes the member out of the
-  storage's first positions and a write replaces those positions by the member's; a literal names
-  its member and zeroes every other bit, since every bit may be read; every whole-value operation
-  reads the first member, as `%p` and streaming do (LRM 21.2.1.6, 11.4.14.1), except whether a
-  holder changed and the positions a net holds, which are the storage's. A tagged union's members
-  overlay one storage at its start, laid out by their own types since a tagged union may hold what
-  owns something (LRM 7.3), with the tag after them; held in an untagged union, its positions are
-  the member it holds from the first and the tag above its widest member's, as a packed tagged union
-  lays them out (LRM 7.3.2). A member of a tagged union the source selects is a checked step, as
-  `std::get` is a checked access and GNAT checks a discriminant ahead of the component it guards: a
-  field step naming the member as one the tag has to name, or, where the union lies within bits -- a
-  packed one, or one held in an untagged union's storage -- the run of bits the member takes, naming
-  how many bits above it hold the tag and the member they have to name. The step states only that
-  the access is checked; where the tag lies is the layout's, and whether the access reads or writes
-  is what takes the step. The legalizing conversion states each check where it makes the evaluation
-  order explicit, as rustc's builder places an `Assert` ahead of an index projection: every operand
-  of the access runs first, the value a write stores and the arguments of a method entered on the
-  part among them; then what the union is reached on is held once, its tag read from what is held
-  and compared with the member's position -- a tag in bits compared as a case item is, so one with
-  an unknown bit names no member -- and the design's error raised where they differ, named a read or
-  a write by what takes the access (LRM 11.9); and the access goes on from what is held through the
-  plain step, which checks nothing. So nothing runs between a check and the access it guards,
-  nothing on the way is reached twice, and no legalized body holds a checked step. A write in
-  progress designating a tagged union's member is the source's write of that member wherever it
-  stands, so the designation names the member as one the tag has to name, as the field step does,
-  and the conversion states its check the same way ahead of it and leaves the designation by
-  position. A write is checked where it lands, so a nonblocking update's check is in the body that
-  makes the update. A member a pattern has tested the tag names (LRM 12.6), and one `%p` or a
-  whole-value operation reaches under the tag it reads, is the plain step, as rustc's downcast after
-  a match checks nothing. An assignment operator reaches its target as a write does through every
-  step to storage before it reads it (LRM 11.4.1), so a member one of those steps takes is checked
-  as a write's, and a member within the value that storage holds is read, and checked as a read,
-  before it is written. A whole tagged value is built by storing the member and then the tag, and
-  assigning one ends the old value first. A local a scope keeps past its end (LRM 6.21) is no
-  struct: it is its own cell, reached through a `Shared<>` wrapper. A closure is not a
+  nothing else. A record also states how its members lie: as the target chooses, since only the
+  program reads it, or as a C compiler lays out a structure of them, for a record C code reads (LRM
+  Annex H.7.8) -- as clang lays out a record under the C rule and rustc an ADT marked `repr(C)` --
+  with the name the source declared it with, where it declared one. The second is what a structure
+  crosses the DPI-C boundary as, a record the lowering makes rather than one the source declared,
+  whose members are machine types, machine arrays and other such records. An untagged union's record
+  has one component, its storage: the bits of its widest member, 4-state where any member has a
+  4-state bit, as a packed union's are (LRM 7.3.1), with every member a view of them from the first
+  position -- an integral member's bits, a real's IEEE 754 bits, a structure's and an array's parts
+  in turn -- so a common initial sequence reads what any structure sharing it wrote (LRM 7.3), and a
+  read through another member answers what its positions hold, which is no error (LRM 7.3.2). A read
+  of a member makes the member out of the storage's first positions and a write replaces those
+  positions by the member's; a literal names its member and zeroes every other bit, since every bit
+  may be read; every whole-value operation reads the first member, as `%p` and streaming do (LRM
+  21.2.1.6, 11.4.14.1), except whether a holder changed and the positions a net holds, which are the
+  storage's. A tagged union's members overlay one storage at its start, laid out by their own types
+  since a tagged union may hold what owns something (LRM 7.3), with the tag after them; held in an
+  untagged union, its positions are the member it holds from the first and the tag above its widest
+  member's, as a packed tagged union lays them out (LRM 7.3.2). A member of a tagged union the
+  source selects is a checked step, as `std::get` is a checked access and GNAT checks a discriminant
+  ahead of the component it guards: a field step naming the member as one the tag has to name, or,
+  where the union lies within bits -- a packed one, or one held in an untagged union's storage --
+  the run of bits the member takes, naming how many bits above it hold the tag and the member they
+  have to name. The step states only that the access is checked; where the tag lies is the layout's,
+  and whether the access reads or writes is what takes the step. The legalizing conversion states
+  each check where it makes the evaluation order explicit, as rustc's builder places an `Assert`
+  ahead of an index projection: every operand of the access runs first, the value a write stores and
+  the arguments of a method entered on the part among them; then what the union is reached on is
+  held once, its tag read from what is held and compared with the member's position -- a tag in bits
+  compared as a case item is, so one with an unknown bit names no member -- and the design's error
+  raised where they differ, named a read or a write by what takes the access (LRM 11.9); and the
+  access goes on from what is held through the plain step, which checks nothing. So nothing runs
+  between a check and the access it guards, nothing on the way is reached twice, and no legalized
+  body holds a checked step. A write in progress designating a tagged union's member is the source's
+  write of that member wherever it stands, so the designation names the member as one the tag has to
+  name, as the field step does, and the conversion states its check the same way ahead of it and
+  leaves the designation by position. A write is checked where it lands, so a nonblocking update's
+  check is in the body that makes the update. A member a pattern has tested the tag names (LRM
+  12.6), and one `%p` or a whole-value operation reaches under the tag it reads, is the plain step,
+  as rustc's downcast after a match checks nothing. An assignment operator reaches its target as a
+  write does through every step to storage before it reads it (LRM 11.4.1), so a member one of those
+  steps takes is checked as a write's, and a member within the value that storage holds is read, and
+  checked as a read, before it is written. A whole tagged value is built by storing the member and
+  then the tag, and assigning one ends the old value first. A local a scope keeps past its end (LRM
+  6.21) is no struct: it is its own cell, reached through a `Shared<>` wrapper. A closure is not a
   struct-with-invoke but its own callable-value category.
 - A packed structure or union the **source declared** is the single vector its members project onto.
   No member name is carried by any aggregate: an access names a member by its declaration-order
@@ -477,7 +482,9 @@ what the construct means.
     is evaluated on the object first and the code then enters its constructor by name
     ([object_model.md](object_model.md) invariant 6) -- and in its placement form evaluates its
     initializer into storage an allocation function hands out and answers a pointer owning nothing,
-    as C++'s `new (p) T(x)` does.
+    as C++'s `new (p) T(x)` does. Machine data allocated with no initializer holds no value yet, as
+    C++'s `new T` leaves a scalar or an array of them, which is how a local declared with no value
+    is boxed.
   - The **borrow** binds a reference to a place, or to a value it holds to the end of the
     full-expression as a C++ reference bound to a temporary does.
   - An element of the source language's arrays is no node. It is a call answering a reference, a
@@ -547,41 +554,45 @@ what the construct means.
   the box is then ended by giving back its storage alone, as rustc moves out of a `Box` and its drop
   then only deallocates. A borrow lends without owning, and a value it holds lives for the
   evaluation that made it. A local is owned by the block declaring it and ends on every way out of
-  that block. What the lowering makes to carry one evaluation out -- a full-expression, a condition
-  each time it is tested, an operand before a suspension -- ends when the evaluation completes, as a
-  C++ full-expression's temporaries do, however a rewrite cuts the evaluation into the steps of a
-  block expression: beside what a later step uses, every value made that a step's local depends on
-  -- the handle an object is reached through, the string a view is taken of, the value a format
-  argument formats -- is declared by a step too, as rustc's builder declares each temporary with the
-  scope of the statement the source wrote. What a value depends on is found by one walk following it
-  through every node that makes it, calls included, as clang follows an initializer to the locals
-  and temporaries it must keep alive. It finds four kinds of thing: a local's storage, a value made
-  here, an object that lives while it is referenced, reached by a reference holding no share of it,
-  and the referent of a reference read out of a parameter or a capture, which a caller or the maker
-  of the closure the body runs on bound, and which rustc gives a universal region. A reference read
-  out of any other storage refers to what was stored there: what the value made here that it is part
-  of was made from, and beyond a pointer what is only known to outlive that storage, as a Rust
-  `&'a &'b T` implies `'b: 'a`, so it depends on what that storage does. One question about each
-  type decides where the walk goes on: whether a value of it is a pointer, referring into what it is
-  built from and so not outliving that, as a Rust type with a lifetime parameter and a class clang
-  knows as `[[gsl::Pointer]]` are, a fact of the type apart from whether ending one does anything.
-  An entry of the library states, for each closure or started body it is handed, what that must
-  outlive: the call, the entry's answer, the object the entry is entered on, or the whole run. A
-  call's answer depends on every one its entry asks to outlive the answer, as clang reads a
-  parameter marked `lifetimebound`. Each holder compares what the walk found with how long it holds:
-  a local depends on no value its initializer makes, since it lives to the end of its block, and
-  storage on no value the assignment writing it makes; what a block expression yields depends on
-  nothing the block ends; a closure the object an entry is entered on keeps -- the step and the
-  attempt a property's wait is bound to -- depends on nothing that ends before that object, as clang
-  checks an argument marked `lifetime_capture_by(this)`; and a closure the runtime keeps for the
-  whole run -- a deferred effect, a started body -- depends only on what lives for the whole run, as
-  rustc proves a callee's `F: 'static` at the call, following a reference read out of a capture back
-  to what the closure was made with. The rewrite and the unit's verification read that one walk, and
-  the verification refuses what breaks one of these where a build asks for every check -- among them
-  a local depending on a value made only once a choice is made, which no step can make before the
-  choice. What is wanted afterwards is owned by where it went, a variable, a callee, or a deferred
-  effect's closure. Every copy, transfer and end follows from these by one rule, which the lowering
-  to LIR and the C++ target both apply ([lifetime.md](lifetime.md) owns when each ends).
+  that block. It is declared holding the value its initializer makes, or, where it is machine data
+  with nothing to end and not an address its declaration alone binds, holding none yet, as C
+  declares a variable without an initializer and rustc a `let` with none, which the code writes
+  before it reads. What the lowering makes to carry one evaluation out -- a full-expression, a
+  condition each time it is tested, an operand before a suspension -- ends when the evaluation
+  completes, as a C++ full-expression's temporaries do, however a rewrite cuts the evaluation into
+  the steps of a block expression: beside what a later step uses, every value made that a step's
+  local depends on -- the handle an object is reached through, the string a view is taken of, the
+  value a format argument formats -- is declared by a step too, as rustc's builder declares each
+  temporary with the scope of the statement the source wrote. What a value depends on is found by
+  one walk following it through every node that makes it, calls included, as clang follows an
+  initializer to the locals and temporaries it must keep alive. It finds four kinds of thing: a
+  local's storage, a value made here, an object that lives while it is referenced, reached by a
+  reference holding no share of it, and the referent of a reference read out of a parameter or a
+  capture, which a caller or the maker of the closure the body runs on bound, and which rustc gives
+  a universal region. A reference read out of any other storage refers to what was stored there:
+  what the value made here that it is part of was made from, and beyond a pointer what is only known
+  to outlive that storage, as a Rust `&'a &'b T` implies `'b: 'a`, so it depends on what that
+  storage does. One question about each type decides where the walk goes on: whether a value of it
+  is a pointer, referring into what it is built from and so not outliving that, as a Rust type with
+  a lifetime parameter and a class clang knows as `[[gsl::Pointer]]` are, a fact of the type apart
+  from whether ending one does anything. An entry of the library states, for each closure or started
+  body it is handed, what that must outlive: the call, the entry's answer, the object the entry is
+  entered on, or the whole run. A call's answer depends on every one its entry asks to outlive the
+  answer, as clang reads a parameter marked `lifetimebound`. Each holder compares what the walk
+  found with how long it holds: a local depends on no value its initializer makes, since it lives to
+  the end of its block, and storage on no value the assignment writing it makes; what a block
+  expression yields depends on nothing the block ends; a closure the object an entry is entered on
+  keeps -- the step and the attempt a property's wait is bound to -- depends on nothing that ends
+  before that object, as clang checks an argument marked `lifetime_capture_by(this)`; and a closure
+  the runtime keeps for the whole run -- a deferred effect, a started body -- depends only on what
+  lives for the whole run, as rustc proves a callee's `F: 'static` at the call, following a
+  reference read out of a capture back to what the closure was made with. The rewrite and the unit's
+  verification read that one walk, and the verification refuses what breaks one of these where a
+  build asks for every check -- among them a local depending on a value made only once a choice is
+  made, which no step can make before the choice. What is wanted afterwards is owned by where it
+  went, a variable, a callee, or a deferred effect's closure. Every copy, transfer and end follows
+  from these by one rule, which the lowering to LIR and the C++ target both apply
+  ([lifetime.md](lifetime.md) owns when each ends).
 
 ### Linkage and constants
 
@@ -1088,7 +1099,8 @@ change, the premise is named too.
   carrier", a "C ABI type". It fails invariant 10: the ABI classification of a foreign call's formal
   is a property of the signature, already stated on the callable's declaration, and a type standing
   for it forces every backend to re-derive the machine type it means. Missing machine primitives are
-  what make such a type look necessary; the fix is to complete them.
+  what make such a type look necessary; the fix is to complete them. A record laid out as C lays out
+  a structure is not this shape: it is the shape of the value C reads, as `repr(C)` is.
 
 ### Facts stated twice or left to a consumer
 

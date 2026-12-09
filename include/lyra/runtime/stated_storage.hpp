@@ -43,11 +43,11 @@
 #include "lyra/value/bit_vec.hpp"
 #include "lyra/value/container_class.hpp"
 #include "lyra/value/container_core.hpp"
-#include "lyra/value/dpi_canonical.hpp"
 #include "lyra/value/dpi_open_array.hpp"
 #include "lyra/value/format.hpp"
 #include "lyra/value/object_ref.hpp"
 #include "lyra/value/string.hpp"
+#include "svdpi.h"
 
 namespace lyra::runtime {
 
@@ -143,9 +143,11 @@ constexpr void ForEachDeclaredObjectClass(const Visit& visit) {
   visit(LibraryDecl::kPrintItem, BuiltIn<value::PrintItem>{});
   visit(LibraryDecl::kFormatSpec, BuiltIn<value::FormatSpec>{});
   visit(LibraryDecl::kFormatArg, BuiltIn<value::FormatArg>{});
-  visit(LibraryDecl::kDpiBitBuffer, BuiltIn<value::DpiBitBuffer>{});
-  visit(LibraryDecl::kDpiLogicBuffer, BuiltIn<value::DpiLogicBuffer>{});
-  visit(LibraryDecl::kDpiOpenArray, BuiltIn<value::DpiOpenArray>{});
+  visit(
+      LibraryDecl::kDpiOpenArray,
+      BuiltIn<value::DpiOpenArray, value::DpiOpenArrayOf<svBitVecVal>>{});
+  visit(LibraryDecl::kDpiBitChunk, BuiltIn<svBitVecVal>{});
+  visit(LibraryDecl::kDpiLogicChunk, BuiltIn<svLogicVecVal>{});
   visit(LibraryDecl::kMemoryWords, BuiltIn<MemoryWords>{});
   visit(LibraryDecl::kCancellationTarget, BuiltIn<CancellationTarget>{});
   visit(LibraryDecl::kTimer, BuiltIn<Timer>{});

@@ -473,6 +473,9 @@ auto ClassKeyOf(const slang::ast::ClassType& cls, const InstanceNames& names)
             },
             [](const support::StaticsStep&) -> std::string {
               ThrowClassDeclaredIn("what the compiler made");
+            },
+            [](const support::ForeignLayoutStep&) -> std::string {
+              ThrowClassDeclaredIn("what the compiler made");
             }},
         enclosing);
     definition += '_';

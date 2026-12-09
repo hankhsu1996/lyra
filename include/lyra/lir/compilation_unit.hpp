@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/overloaded.hpp"
 #include "lyra/base/registry.hpp"
 #include "lyra/base/translation.hpp"
 #include "lyra/lir/class_id.hpp"
@@ -350,26 +351,54 @@ struct CompilationUnit {
   return RecordKindOf(unit, *record);
 }
 
-// The components of a product -- a tuple or a structure, which are reached the
-// same way -- or nothing for a type that is no product.
+// The components of a product -- a tuple, a structure or a structure of machine
+// data, which are reached the same way -- or nothing for a type that is no
+// product.
 [[nodiscard]] inline auto ProductElements(
     const CompilationUnit& unit, TypeId type)
     -> std::optional<std::span<const TypeId>> {
-  const Type& t = unit.types.Get(type);
-  if (const auto* tuple = t.As<TupleType>()) {
-    return std::span<const TypeId>{tuple->elements};
-  }
-  const RecordId* record = RecordOf(t);
-  if (record == nullptr) {
-    return std::nullopt;
-  }
-  switch (RecordKindOf(unit, *record)) {
-    case RecordKind::kStruct:
-      return RecordElements(unit, *record);
-    case RecordKind::kTaggedUnion:
-      return std::nullopt;
-  }
-  throw InternalError("lir: unknown record kind");
+  using Elements = std::optional<std::span<const TypeId>>;
+  const auto none = []() -> Elements { return std::nullopt; };
+  return unit.types.Get(type).Visit(
+      Overloaded{
+          [](const TupleType& t) -> Elements {
+            return std::span<const TypeId>{t.elements};
+          },
+          [](const MachineStructType& t) -> Elements {
+            return std::span<const TypeId>{t.elements};
+          },
+          // A record is a product where it is a structure; a tagged union's
+          // members are overlaid rather than side by side.
+          [&](const RecordType& t) -> Elements {
+            switch (RecordKindOf(unit, t.declaration)) {
+              case RecordKind::kStruct:
+                return RecordElements(unit, t.declaration);
+              case RecordKind::kTaggedUnion:
+                return std::nullopt;
+            }
+            throw InternalError("lir: unknown record kind");
+          },
+          // A sequence of one type, a scalar, an address, or a declaration
+          // reached through a handle: none is parts side by side.
+          [&](const UnpackedArrayType&) { return none(); },
+          [&](const MachineArrayType&) { return none(); },
+          [&](const MachineSpanType&) { return none(); },
+          [&](const LibraryType&) { return none(); },
+          [&](const IntegralType&) { return none(); },
+          [&](const RealType&) { return none(); },
+          [&](const MachineCStringType&) { return none(); },
+          [&](const MachineBoolType&) { return none(); },
+          [&](const MachineIntType&) { return none(); },
+          [&](const MachineFloatType&) { return none(); },
+          [&](const VoidType&) { return none(); },
+          [&](const PointerType&) { return none(); },
+          [&](const ManagedRefType&) { return none(); },
+          [&](const UnmanagedRefType&) { return none(); },
+          [&](const CoroutineType&) { return none(); },
+          [&](const MachineFunctionType&) { return none(); },
+          [&](const ErasedCallableType&) { return none(); },
+          [&](const ObjectType&) { return none(); },
+          [&](const ClosureType&) { return none(); }});
 }
 
 // The members of the tagged union `type` is, in declaration order, each lying
@@ -400,25 +429,52 @@ struct CompilationUnit {
 
 // The parts a component step reaches in a value of `type`, by position: a
 // structure's components -- an untagged union's one storage among them -- a
-// tagged union's members, a tuple's components, or the members of a structure
-// of the runtime library; nothing for any other type.
+// tagged union's members, a tuple's components, the members of a structure of
+// machine data, or the members of a structure of the runtime library; nothing
+// for any other type.
 [[nodiscard]] inline auto ComponentTypes(
     const CompilationUnit& unit, TypeId type)
     -> std::optional<std::span<const TypeId>> {
-  const Type& t = unit.types.Get(type);
-  if (const auto* tuple = t.As<TupleType>()) {
-    return std::span<const TypeId>{tuple->elements};
-  }
-  if (const RecordId* record = RecordOf(t)) {
-    return RecordElements(unit, *record);
-  }
-  if (const auto* library = t.As<LibraryType>()) {
-    if (const auto found = unit.library_records.find(library->decl);
-        found != unit.library_records.end()) {
-      return std::span<const TypeId>{found->second};
-    }
-  }
-  return std::nullopt;
+  using Parts = std::optional<std::span<const TypeId>>;
+  const auto none = []() -> Parts { return std::nullopt; };
+  return unit.types.Get(type).Visit(
+      Overloaded{
+          [](const TupleType& t) -> Parts {
+            return std::span<const TypeId>{t.elements};
+          },
+          [](const MachineStructType& t) -> Parts {
+            return std::span<const TypeId>{t.elements};
+          },
+          [&](const RecordType& t) -> Parts {
+            return RecordElements(unit, t.declaration);
+          },
+          // A type of the library has members a step reaches where the
+          // library states it as a structure.
+          [&](const LibraryType& t) -> Parts {
+            const auto found = unit.library_records.find(t.decl);
+            if (found == unit.library_records.end()) return std::nullopt;
+            return std::span<const TypeId>{found->second};
+          },
+          // A sequence of one type, a scalar, an address, or a declaration
+          // reached through a handle: none has components a step reaches.
+          [&](const UnpackedArrayType&) { return none(); },
+          [&](const MachineArrayType&) { return none(); },
+          [&](const MachineSpanType&) { return none(); },
+          [&](const IntegralType&) { return none(); },
+          [&](const RealType&) { return none(); },
+          [&](const MachineCStringType&) { return none(); },
+          [&](const MachineBoolType&) { return none(); },
+          [&](const MachineIntType&) { return none(); },
+          [&](const MachineFloatType&) { return none(); },
+          [&](const VoidType&) { return none(); },
+          [&](const PointerType&) { return none(); },
+          [&](const ManagedRefType&) { return none(); },
+          [&](const UnmanagedRefType&) { return none(); },
+          [&](const CoroutineType&) { return none(); },
+          [&](const MachineFunctionType&) { return none(); },
+          [&](const ErasedCallableType&) { return none(); },
+          [&](const ObjectType&) { return none(); },
+          [&](const ClosureType&) { return none(); }});
 }
 
 }  // namespace lyra::lir

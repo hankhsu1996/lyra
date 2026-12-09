@@ -252,9 +252,18 @@ void RenderFieldAccessExpr(
           // `p.template Component<2>()`: the position is a template argument
           // of the member, so the call is written with `template`.
           [&](const mir::ComponentFieldTarget& t) {
-            Write(
-                out, "template ", CppTupleComponentAccessor(), "<",
-                t.position.value, ">()");
+            std::visit(
+                Overloaded{
+                    [&](ComponentByAccessor) {
+                      Write(
+                          out, "template ", CppTupleComponentAccessor(), "<",
+                          t.position.value, ">()");
+                    },
+                    [&](ComponentByMemberName) {
+                      Write(out, CppCStructMemberName(t.position.value));
+                    }},
+                ComponentSpellingAsCpp(
+                    view.Unit(), view.Expr(m.receiver).type));
           },
           [](const mir::TagCheckedMemberTarget&) {
             throw InternalError(
@@ -435,16 +444,22 @@ namespace {
 // MIR states is the heap's, or the library's for the placement arguments. An
 // object's initializer is its construction, whose arguments the library
 // function creating the object hands its constructor once the object exists
-// whole and is of its class.
+// whole and is of its class. Machine data allocated with no initializer is
+// `::new T`, which leaves it with no value ([dcl.init.general]/7).
 void RenderNewExpr(
     const ScopeView& view, const mir::NewExpr& n, mir::TypeId owner,
     Precedence at_least, TargetText& out) {
   if (!n.initializer.has_value()) {
+    const mir::TypeId allocated = *mir::AllocatedType(view.Unit().types, owner);
+    if (!view.Unit().types.Get(allocated).Is<mir::ObjectType>()) {
+      Write(
+          view, out, CppNewOwner{.of = CppType(view.Unit(), owner)}, "(::new ",
+          CppType(view.Unit(), allocated), ")");
+      return;
+    }
     Write(
         view, out,
-        CppUnconstructedObject{
-            .built = CppType(
-                view.Unit(), *mir::AllocatedType(view.Unit().types, owner))});
+        CppUnconstructedObject{.built = CppType(view.Unit(), allocated)});
     return;
   }
   const mir::Expr& initializer = view.Expr(*n.initializer);
