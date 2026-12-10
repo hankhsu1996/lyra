@@ -802,16 +802,17 @@ class UnitLowerer {
   // it is still declared and handed, so what the unit publishes depends on no
   // other instance of it. A member holding what is not yet supported is
   // reported into `sink` and the walk goes on to the next, so every such
-  // member is named; then nothing comes back.
+  // member is named; then nothing comes back. What it finds to warn of goes
+  // into `sink` too, as it is found.
   auto LowerBodies(
       const hir::UnitSignatures& signatures, Bodies& implementations,
       const ParametersHeldAlike& held_alike, diag::DiagnosticSink& sink)
       -> std::optional<hir::Lowering>;
 
-  // Reports what a member holds that is not yet supported, where the body
-  // phase reports.
-  void Report(diag::Diagnostic refused) {
-    sink_->Report(std::move(refused));
+  // Reports what a member holds that is not yet supported, or what it finds to
+  // warn of, where the body phase reports.
+  void Report(diag::Diagnostic reported) {
+    sink_->Report(std::move(reported));
   }
 
   // Whether anything the unit holds was reported, after which what reads the
@@ -928,14 +929,14 @@ class UnitLowerer {
       const slang::ast::Expression& expr, diag::SourceSpan span)
       -> diag::Result<hir::TypeId>;
 
-  // The type of a value no select or key is ever read against -- what an
-  // operation yields -- numbered from zero in the direction its outermost
-  // dimension runs. No clause fixes that range (LRM 11.6.1 and 11.8.1 fix a
-  // width and a signedness, 11.4.11 and 7.4.5 an element count), and the front
-  // end hands up one it took from an operand or settled from a select's base,
-  // which differs between two instances whose identity is one. A query that
-  // reads the range reads the front end's own type, whose reads the front end
-  // records where the query is written.
+  // The type of a value with no range of its own -- what an operation yields
+  // -- numbered from zero in the direction its outermost dimension runs. No
+  // clause fixes that range (LRM 11.6.1 and 11.8.1 fix a width and a
+  // signedness, 11.4.11 and 7.4.5 an element count), and the front end hands
+  // up one it took from an operand or settled from a select's base, which
+  // differs between two instances whose identity is one. The bounds of that
+  // range are read as elaboration constants of the object, and an index the
+  // program writes is moved into this numbering by its lowest one.
   auto InternResultType(const slang::ast::Type& type, diag::SourceSpan span)
       -> diag::Result<hir::TypeId>;
 
@@ -1029,7 +1030,8 @@ class UnitLowerer {
   // Which storage the declaration `value` holds. One answer, so what this unit
   // publishes about a declaration and what a route to it reaches cannot differ.
   [[nodiscard]] auto DeclarationStorage(
-      const slang::ast::ValueSymbol& value) const -> hir::PublishedStorage;
+      const slang::ast::ValueSymbol& value, diag::SourceSpan span) const
+      -> diag::Result<hir::PublishedStorage>;
 
   // What the interface port `port` stands for: instances of the unit the
   // connection named, as many as the range it declares. The connection is read
@@ -1643,11 +1645,6 @@ class UnitLowerer {
   }
 
   [[nodiscard]] auto NextScopeFrameId() -> ScopeFrameId;
-
-  // Identity minting for an array-method `with` clause (LRM 7.12). Unique
-  // within the unit, so HIR-to-MIR can key its iteration-binding registry on
-  // it.
-  [[nodiscard]] auto NextWithClauseId() -> hir::WithClauseId;
 
   // Interns every class this unit holds -- a non-parameterized class as a
   // single entry, and each live specialization of a parameterized one the unit
@@ -2381,7 +2378,6 @@ class UnitLowerer {
   std::map<ScopeFrameId, hir::ScopeRoutes> routes_by_frame_;
   std::map<ScopeFrameId, ScopeUnderConstruction> scopes_under_construction_;
   std::uint32_t next_scope_frame_ = 0;
-  std::uint32_t next_with_clause_ = 0;
   std::unordered_map<const slang::ast::Symbol*, MintedProceduralScope>
       procedural_scopes_;
 };

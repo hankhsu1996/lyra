@@ -136,7 +136,7 @@ class DeclaredDesign {
   // order, that came out as it; the lowerings of one unit stand at
   // consecutive indices, so what is held to compare against is one unit's.
   // Nothing comes back where the lowering holds what is not yet supported, and
-  // each place it does is reported into `sink`.
+  // each place it does is reported into `sink`, with what it finds to warn of.
   auto LowerAt(std::size_t index, diag::DiagnosticSink& sink)
       -> std::optional<hir::Lowering>;
 

@@ -26,7 +26,9 @@
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
+#include "lyra/hir/published_member.hpp"
 #include "lyra/hir/published_target.hpp"
+#include "lyra/hir/structural_data_object.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/unit_signature.hpp"
 #include "lyra/lowering/ast_to_hir/connected_interface.hpp"
@@ -39,6 +41,7 @@
 #include "lyra/lowering/ast_to_hir/unconnected_input.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
+#include "lyra/support/data_object.hpp"
 #include "lyra/support/port_direction.hpp"
 #include "lyra/support/scope_kind.hpp"
 
@@ -401,13 +404,13 @@ auto ConnectInterfacePort(
   return {};
 }
 
-// The join a bidirectional port connection states (LRM 23.3.3, 23.3.3.7). The
+// The join a port connection merging nets states (LRM 23.3.3, 23.3.3.7). The
 // actual may name a concatenation of nets, and the child's port may stand for
 // part of one of its own declarations, reached by the path that unit
 // published. The two are laid over each other from the most significant end,
 // exactly as LRM 10.11's bit overlay rules put the members of an alias over
 // one another.
-auto ConnectBidirectionalPort(
+auto MergedPortJoin(
     StructuralScopeLowerer& scope, const slang::ast::Symbol& eval_scope,
     const slang::ast::Expression& actual, hir::Expr child_part,
     diag::SourceSpan span, WalkFrame frame) -> diag::Result<hir::NetJoin> {
@@ -419,6 +422,55 @@ auto ConnectBidirectionalPort(
       .span = span,
       .sides = {
           *std::move(outside), {frame.Exprs().Add(std::move(child_part))}}};
+}
+
+// Whether an input or an output port and `far`, what its connection names, are
+// one simulated net (LRM 23.3.3.7): the port is a net whose storage the child
+// published as `storage`, `far` is a net lvalue, the two cover equally many
+// positions, and every net on both sides resolves its drivers and states the
+// same net type. Where they are not, the connection is the continuous
+// assignment of LRM 23.3.3, and where nets stand on both sides and one of them
+// is a `uwire`, that is warned of (LRM 23.3.3.6). Every unit declaring one of
+// these nets is one whose signature the connection reads, so a parent is built
+// again whenever any of them changes.
+auto PortMerges(
+    UnitLowerer& unit_lowerer, const slang::ast::PortSymbol& port,
+    const hir::PublishedStorage& storage, const slang::ast::Symbol& eval_scope,
+    const slang::ast::Expression& far, diag::SourceSpan span)
+    -> diag::Result<bool> {
+  const auto* net = std::get_if<hir::NetStorage>(&storage);
+  if (net == nullptr) return false;
+  const hir::StructuralNetDecl& inside = net->declaration;
+  auto outside = NetsOfOperands(eval_scope, far);
+  if (!outside) return std::unexpected(std::move(outside.error()));
+  const bool merges =
+      far.type->getBitstreamWidth() == port.getType().getBitstreamWidth() &&
+      inside.resolved &&
+      std::ranges::all_of(
+          *outside, [&](const std::optional<hir::StructuralNetDecl>& other) {
+            return other.has_value() && other->resolved &&
+                   hir::SameNetType(*other, inside);
+          });
+  if (merges) return true;
+  const bool net_across = std::ranges::any_of(
+      *outside, [](const std::optional<hir::StructuralNetDecl>& other) {
+        return other.has_value();
+      });
+  const bool single_driver_among =
+      support::IsSingleDriver(inside.net_type) ||
+      std::ranges::any_of(
+          *outside, [](const std::optional<hir::StructuralNetDecl>& other) {
+            return other.has_value() &&
+                   support::IsSingleDriver(other->net_type);
+          });
+  if (net_across && single_driver_among) {
+    unit_lowerer.Report(
+        diag::Make(
+            span, diag::DiagCode::kWarningUwirePortNotMerged,
+            "port '{}' connects a 'uwire' net to a net it is not merged with",
+            port.name));
+  }
+  return false;
 }
 
 // Whether the instantiation left the input `port` to its declared default
@@ -488,8 +540,9 @@ auto ConnectDataPort(
   const hir::ValueRoute port_route = PublishedMemberRoute(child, member);
 
   // The part of the child's member the port stands for. An input or an output
-  // reads it during simulation, so it holds a value reference to it, and an
-  // inout joins it; a `ref` port is bound once, so it keeps only the reach.
+  // connected by a continuous assignment reads it during simulation, so it
+  // holds a value reference to it; one merged with its connection joins it; a
+  // `ref` port is bound once, so it keeps only the reach.
   const std::vector<hir::PublishedSelector> port_path =
       ImportPublishedPath(unit_lowerer, *child.signature, projection->path);
   const auto port_part = [&] {
@@ -499,6 +552,19 @@ auto ConnectDataPort(
         span);
   };
   const auto part_cell = [&] { return frame.Exprs().Add(port_part()); };
+  // A merged connection is not a directional edge: it states that positions of
+  // the nets on both sides are one physical net, resolving over the
+  // contributions of all of them (LRM 23.3.3, 23.3.3.7), so it reads nothing,
+  // drives nothing, and waits on nothing. It is therefore not a data port
+  // connection at all, and is recorded as the join it is.
+  const auto join =
+      [&](const slang::ast::Expression& nets) -> diag::Result<void> {
+    auto joined =
+        MergedPortJoin(scope, *child.instance, nets, port_part(), span, frame);
+    if (!joined) return std::unexpected(std::move(joined.error()));
+    frame.current_structural_scope->net_joins.push_back(*std::move(joined));
+    return {};
+  };
 
   if (expr == nullptr) {
     // Unconnected: an explicit empty connection (`.port()`) or an omitted port
@@ -519,7 +585,6 @@ auto ConnectDataPort(
 
   switch (direction) {
     case support::PortDirection::kInput: {
-      endpoint = InputPortEndpoint(port_route, part_cell);
       // An omitted input port takes its declared default, which is driven
       // once, with no sensitivity.
       if (TakesTheDefault(conn, *port)) {
@@ -528,10 +593,20 @@ auto ConnectDataPort(
               "ConnectDataPort: a port the front end filled from its default "
               "publishes the subroutine evaluating it");
         }
+        endpoint = InputPortEndpoint(port_route, part_cell);
         peer = frame.Exprs().Add(
             ChildPortDefault(unit_lowerer, child, *declared.default_value));
         break;
       }
+      // What the connection names, inside the conversions the front end added
+      // to reach the port's type. A cast the source wrote is an expression of
+      // its own, and so names no net.
+      const slang::ast::Expression& operand = expr->unwrapImplicitConversions();
+      auto merges = PortMerges(
+          unit_lowerer, *port, member.storage, *child.instance, operand, span);
+      if (!merges) return std::unexpected(std::move(merges.error()));
+      if (*merges) return join(operand);
+      endpoint = InputPortEndpoint(port_route, part_cell);
       auto peer_or = scope.LowerExpr(*expr, frame);
       if (!peer_or) return std::unexpected(std::move(peer_or.error()));
       peer = frame.Exprs().Add(*std::move(peer_or));
@@ -544,15 +619,19 @@ auto ConnectDataPort(
       break;
     }
     case support::PortDirection::kOutput: {
-      endpoint = hir::PortCellEndpoint{.cell = part_cell()};
-      // The connection observes the child's whole internal signal on any
-      // change, and writes the parent-side target.
       const slang::ast::Expression* target = ArgLValue(*expr);
       if (target == nullptr) {
         throw InternalError(
             "ConnectDataPort: an output port connection is stated as an "
             "assignment to the parent-side target");
       }
+      auto merges = PortMerges(
+          unit_lowerer, *port, member.storage, *child.instance, *target, span);
+      if (!merges) return std::unexpected(std::move(merges.error()));
+      if (*merges) return join(*target);
+      // The connection observes the child's whole internal signal on any
+      // change, and writes the parent-side target.
+      endpoint = hir::PortCellEndpoint{.cell = part_cell()};
       auto peer_or = scope.LowerExpr(*target, frame);
       if (!peer_or) return std::unexpected(std::move(peer_or.error()));
       peer = frame.Exprs().Add(*std::move(peer_or));
@@ -584,11 +663,8 @@ auto ConnectDataPort(
       return PortConnectionUnsupported(
           span, "connecting a 'const ref' port is not yet supported");
     case support::PortDirection::kInOut: {
-      // A bidirectional connection is not a directional edge: it states that
-      // positions of the nets on both sides are one physical net, resolving
-      // over the contributions of all of them (LRM 23.3.3, 23.3.3.7), so it
-      // reads nothing, drives nothing, and waits on nothing. It is therefore
-      // not a data port connection at all, and is recorded as the join it is.
+      // An inout port is a non-strength-reducing connection (LRM 23.3.3),
+      // which is the nets on its two sides merged into one (LRM 23.3.3.7).
       if (!std::holds_alternative<hir::NetStorage>(member.storage)) {
         throw InternalError(
             "ConnectDataPort: a variable data type is not permitted on either "
@@ -600,11 +676,7 @@ auto ConnectDataPort(
             "ConnectDataPort: an inout port connection is stated as an "
             "assignment to the parent-side target");
       }
-      auto join = ConnectBidirectionalPort(
-          scope, *child.instance, *target, port_part(), span, frame);
-      if (!join) return std::unexpected(std::move(join.error()));
-      frame.current_structural_scope->net_joins.push_back(*std::move(join));
-      return {};
+      return join(*target);
     }
   }
 
@@ -736,7 +808,8 @@ void StructuralScopeLowerer::PopulatePortConnections(
           member_step(member), {}, binding->home_frame, frame);
     } else if (member.kind == slang::ast::SymbolKind::InstanceArray) {
       // A zero-element array (`Child c[0]`, LRM 23.3.2) constructs no element
-      // and binds no member, so there is nothing to connect.
+      // and binds no member, so there is nothing to connect; nor does an array
+      // of primitive instances, whose terminals are no ports (LRM 28.3.6).
       const auto& array = member.as<slang::ast::InstanceArraySymbol>();
       const auto shape = ResolveInstanceArrayShape(array);
       if (!shape.has_value()) {

@@ -20,8 +20,10 @@
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/continuous_assign.hpp"
+#include "lyra/hir/delay3.hpp"
 #include "lyra/hir/described_data_object.hpp"
 #include "lyra/hir/expr.hpp"
+#include "lyra/hir/gate_instance.hpp"
 #include "lyra/hir/scope_construction.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/type.hpp"
@@ -192,6 +194,15 @@ class StructuralScopeLowerer {
   auto PopulateInstanceArrayMember(
       const slang::ast::InstanceArraySymbol& array, WalkFrame frame)
       -> diag::Result<void>;
+  // A primitive instance -- a gate, a switch or a user-defined primitive -- and
+  // an array of them, each element of which is a primitive instance of its own
+  // (LRM 28.3.6).
+  auto PopulatePrimitiveMember(
+      const slang::ast::PrimitiveInstanceSymbol& primitive, WalkFrame frame)
+      -> diag::Result<void>;
+  auto PopulatePrimitiveArrayMember(
+      const slang::ast::InstanceArraySymbol& array, WalkFrame frame)
+      -> diag::Result<void>;
   void PopulatePortConnections(
       const slang::ast::Scope& slang_scope, WalkFrame frame);
   auto PopulateNetAliasMember(
@@ -226,6 +237,13 @@ class StructuralScopeLowerer {
       const slang::ast::Symbol& containing, support::DriveStrength strength,
       const slang::ast::TimingControl* delay, WalkFrame frame)
       -> diag::Result<hir::ContinuousAssign>;
+  // The delays a continuous assignment, a net declaration or a gate instance is
+  // written with (LRM 10.3.3, 28.16), as many as the source gave.
+  auto LowerDelay3(const slang::ast::TimingControl& delay, WalkFrame frame)
+      -> diag::Result<hir::Delay3>;
+  auto LowerGateInstance(
+      const slang::ast::PrimitiveInstanceSymbol& gate, WalkFrame frame)
+      -> diag::Result<hir::GateInstance>;
   auto BuildGenerateFromArray(
       const slang::ast::GenerateBlockArraySymbol& array, WalkFrame frame)
       -> diag::Result<BuiltGenerate>;

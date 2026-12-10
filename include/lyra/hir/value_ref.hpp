@@ -17,7 +17,7 @@
 #include "lyra/hir/published_scope.hpp"
 #include "lyra/hir/scope_class_id.hpp"
 #include "lyra/hir/structural_hops.hpp"
-#include "lyra/hir/with_clause_id.hpp"
+#include "lyra/hir/with_clause_depth.hpp"
 
 namespace lyra::hir {
 
@@ -301,7 +301,7 @@ struct StaticPropertyRef {
 // of the loop the method is lowered to, so a clause nested in another's
 // expression reads the outer one's by that identity, as any variable is read.
 struct IterationBindingRef {
-  WithClauseId clause;
+  WithClauseDepth clause;
   IterationBindingRole role = IterationBindingRole::kElement;
 
   auto operator==(const IterationBindingRef&) const -> bool = default;

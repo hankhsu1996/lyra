@@ -77,6 +77,14 @@ enum class NetType : std::uint8_t {
 // The keyword the source declares a net of `net_type` by.
 [[nodiscard]] auto NetTypeKeyword(NetType net_type) -> std::string_view;
 
+// The one spelling of the net type `net_type` spells, as Table 23-1 tells net
+// types apart: `wire` for `tri`, `wand` for `triand` and `wor` for `trior`.
+[[nodiscard]] auto CanonicalNetType(NetType net_type) -> NetType;
+
+// Whether a net of `net_type` admits one driver alone, which a `uwire` does
+// (LRM 6.6.2).
+[[nodiscard]] auto IsSingleDriver(NetType net_type) -> bool;
+
 // A port of a scope connecting a data object the scope declares (LRM
 // 23.2.2): the port's name, the direction data flows across it, and its
 // position among the scope's ports in the order the declaration gives them,

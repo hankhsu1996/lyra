@@ -3722,7 +3722,7 @@ TEST(LyraRun, ARunReportsEveryRefusalOfEveryUnit) {
          "  int s = $countdrivers(o);\n"
          "  wire [31:0] cw;\n"
          "  assign cw = $countdrivers(o);\n"
-         "  nand g1(o, a, b);\n"
+         "  nmos g1(o, a, b);\n"
          "  Leaf leaf(.i($countdrivers(o)));\n"
          "  Forced forced();\n"
          "  function void f();\n"

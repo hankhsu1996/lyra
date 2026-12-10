@@ -87,7 +87,9 @@ enum class NetResolution : std::uint8_t { kTriState, kWiredAnd, kWiredOr };
 
 // One end of the range of strengths a signal occupies (LRM 28.12.2): an x a
 // driver gives runs from its 0 strength to its 1 strength, so its low end is a
-// 0 and its high end a 1, while a 0, a 1 or a z is the same at both ends.
+// 0 and its high end a 1, and a value or z a three-state driver gives (LRM
+// 28.6) runs from the value to high impedance, while a 0, a 1 or a z a driver
+// surely gives is the same at both ends.
 enum class StrengthRangeEnd : std::uint8_t { kLow, kHigh };
 
 // LRM 11.4.9: the reduction of every position to one scalar.
@@ -1523,11 +1525,49 @@ constexpr void Dominate(
   }
 }
 
-// What one end of the range a driver's value `in` occupies gives at one level
-// (LRM 28.12.2): its 0s where the level is the strength it gives a 0 at
-// (`zeros_here`), its 1s where it is the strength it gives a 1 at
-// (`ones_here`), and its xs as the 0 at the low end and as the 1 at the high
-// end. Every other position is z, so what the end gives is never x.
+namespace detail {
+
+// The positions of one word giving a 0 and those giving a 1 at one end of the
+// range a driver's value occupies.
+struct RangeEndWord {
+  std::uint64_t zeros;
+  std::uint64_t ones;
+};
+
+// One word of what one end of the range a driver's value `v`, `u` occupies
+// gives at one level (LRM 28.12.2): its 0s where the level is the strength it
+// gives a 0 at (`zeros_here`), its 1s where it is the strength it gives a 1 at
+// (`ones_here`). A value stands at the end it lies at -- a 0 at the low end, a
+// 1 at the high end, an x at both -- wherever the driver may drive
+// (`may_drive`), and at the other end only where it surely drives (`drives`):
+// where it may not, the value is a value or z, which lies at high impedance at
+// that end (LRM 28.6). Every other position is z, so what the end gives is
+// never x.
+[[nodiscard]] constexpr auto TakeRangeEndWord(
+    std::uint64_t v, std::uint64_t u, std::uint64_t drives,
+    std::uint64_t may_drive, bool zeros_here, bool ones_here,
+    StrengthRangeEnd end) -> RangeEndWord {
+  const std::uint64_t x = v & u;
+  const std::uint64_t zeros = ~v & ~u;
+  const std::uint64_t ones = v & ~u;
+  RangeEndWord taken{};
+  switch (end) {
+    case StrengthRangeEnd::kLow:
+      taken = {.zeros = (zeros | x) & may_drive, .ones = ones & drives};
+      break;
+    case StrengthRangeEnd::kHigh:
+      taken = {.zeros = zeros & drives, .ones = (ones | x) & may_drive};
+      break;
+  }
+  return {
+      .zeros = zeros_here ? taken.zeros : 0,
+      .ones = ones_here ? taken.ones : 0};
+}
+
+}  // namespace detail
+
+// What one end of the range a driver's value `in` occupies gives at one level,
+// for a driver that drives every position it gives (LRM 28.12.2).
 template <
     PlaneWord WrittenWord, std::size_t kWrittenValueWords,
     std::size_t kWrittenUnknownWords>
@@ -1536,24 +1576,39 @@ constexpr void TakeStrengthRangeEnd(
     AnyConstIntegralView auto in, bool zeros_here, bool ones_here,
     StrengthRangeEnd end) {
   for (std::size_t i = 0; i < out.value.size(); ++i) {
-    const std::uint64_t v = WordAt(in.value, i);
-    const std::uint64_t u = WordOrZero(in.unknown, i);
-    const std::uint64_t x = v & u;
-    std::uint64_t zeros = ~v & ~u;
-    std::uint64_t ones = v & ~u;
-    switch (end) {
-      case StrengthRangeEnd::kLow:
-        zeros |= x;
-        break;
-      case StrengthRangeEnd::kHigh:
-        ones |= x;
-        break;
-    }
-    zeros = zeros_here ? zeros : 0;
-    ones = ones_here ? ones : 0;
-    SetWord(out.value, i, ones);
+    const detail::RangeEndWord taken = detail::TakeRangeEndWord(
+        WordAt(in.value, i), WordOrZero(in.unknown, i), ~std::uint64_t{0},
+        ~std::uint64_t{0}, zeros_here, ones_here, end);
+    SetWord(out.value, i, taken.ones);
     if (!out.unknown.empty()) {
-      SetWord(out.unknown, i, ~(zeros | ones) & ValidBitsMask(i, out.width));
+      SetWord(
+          out.unknown, i,
+          ~(taken.zeros | taken.ones) & ValidBitsMask(i, out.width));
+    }
+  }
+}
+
+// The same for a three-state driver (LRM 28.6), which drives its value `in`
+// where `enable` is 1, gives z where it is 0, and gives the value or z where it
+// is x or z.
+template <
+    PlaneWord WrittenWord, std::size_t kWrittenValueWords,
+    std::size_t kWrittenUnknownWords>
+constexpr void TakeThreeStateRangeEnd(
+    IntegralViewOf<WrittenWord, kWrittenValueWords, kWrittenUnknownWords> out,
+    AnyConstIntegralView auto in, AnyConstIntegralView auto enable,
+    bool zeros_here, bool ones_here, StrengthRangeEnd end) {
+  for (std::size_t i = 0; i < out.value.size(); ++i) {
+    const std::uint64_t ev = WordAt(enable.value, i);
+    const std::uint64_t eu = WordOrZero(enable.unknown, i);
+    const detail::RangeEndWord taken = detail::TakeRangeEndWord(
+        WordAt(in.value, i), WordOrZero(in.unknown, i), ev & ~eu, ev | eu,
+        zeros_here, ones_here, end);
+    SetWord(out.value, i, taken.ones);
+    if (!out.unknown.empty()) {
+      SetWord(
+          out.unknown, i,
+          ~(taken.zeros | taken.ones) & ValidBitsMask(i, out.width));
     }
   }
 }

@@ -11,7 +11,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/type.hpp"
-#include "lyra/hir/with_clause_id.hpp"
+#include "lyra/hir/with_clause_depth.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
@@ -111,8 +111,8 @@ auto OperationOf(const hir::ArrayIteratorMethodRef& ref) -> support::BuiltinFn {
 }
 
 // Whether the method answers the indices of the entries it collects (LRM
-// 7.12.1), which an array whose declaration numbers its entries otherwise
-// than its positions renumbers.
+// 7.12.1), which are renumbered where the program numbers the array's entries
+// otherwise than by their positions.
 auto AnswersIndices(hir::ArrayIteratorMethod method) -> bool {
   switch (method) {
     case hir::ArrayIteratorMethod::kFindIndex:
@@ -162,19 +162,38 @@ auto AddKeyParameters(
       .index_type = index};
 }
 
-// The index a clause sees of the entry at `parameters.index` of an array of
-// `array_type`, at the type the program sees an index at: an associative
-// array's index as it is, and otherwise the position numbered as the array's
-// declaration numbers it (LRM 7.12.4).
-auto SeenIndex(
-    const mir::CompilationUnit& unit, mir::Builder body,
-    const KeyParameters& parameters, mir::TypeId array_type,
-    const std::optional<hir::UnpackedRange>& declared) -> mir::ExprId {
-  return IndexAtPosition(
-      unit, body, declared,
-      ConvertToType(
-          unit, body, body.ReadLocal(parameters.index, parameters.index_type),
-          mir::SeenIndexType(unit, array_type)));
+// How the program numbers the entries of the array a call acts on: as the
+// range of its type, raised by `lowest_index`, an `int` the call's block
+// holds, where that range is counted from zero in place of the one the program
+// gives the array, which is then the lowest index of that one.
+struct EntryNumbering {
+  std::optional<hir::UnpackedRange> declared;
+  std::optional<mir::ExprId> lowest_index;
+};
+
+auto Renumbers(const EntryNumbering& numbering) -> bool {
+  return RenumbersPositions(numbering.declared) ||
+         numbering.lowest_index.has_value();
+}
+
+// The index the program names the entry at `position`, an `int`, by, in the
+// body of `closure`, which the block `outer` names builds.
+auto NumberedIndex(
+    UnitLowerer& owner, const WalkFrame& outer, ClosureBuilder& closure,
+    mir::Builder body, const EntryNumbering& numbering, mir::ExprId position)
+    -> mir::ExprId {
+  const mir::CompilationUnit& unit = owner.Unit();
+  const mir::ExprId numbered =
+      IndexAtPosition(unit, body, numbering.declared, position);
+  if (!numbering.lowest_index.has_value()) {
+    return numbered;
+  }
+  return body.Add(
+      mir::MakeBinary(
+          unit, body.Body(), mir::BinaryOp::kAdd, numbered,
+          SnapshotValueIntoClosure(
+              owner, outer, closure, *numbering.lowest_index),
+          unit.builtins.int_type));
 }
 
 // The closure a `with` clause is (LRM 7.12): handed an entry's element and
@@ -185,7 +204,7 @@ auto SeenIndex(
 template <ExprLowerer Lowerer>
 auto LowerKeyClosure(
     Lowerer& lowerer, const WalkFrame& frame, const hir::WithClause& clause,
-    mir::TypeId array_type, const std::optional<hir::UnpackedRange>& declared)
+    mir::TypeId array_type, const EntryNumbering& numbering)
     -> diag::Result<mir::Expr> {
   UnitLowerer& owner = lowerer.Owner();
   mir::CompilationUnit& unit = owner.Unit();
@@ -196,7 +215,7 @@ auto LowerKeyClosure(
   mir::Builder body = inner.Builder();
   const mir::LocalId element = inner.bindings->DeclareNamed(
       IteratorOrigin{
-          .clause = clause.id, .role = hir::IterationBindingRole::kElement},
+          .clause = clause.depth, .role = hir::IterationBindingRole::kElement},
       clause.element_name, parameters.element_type);
   body.AppendStmt(
       mir::LocalDeclStmt{
@@ -208,26 +227,30 @@ auto LowerKeyClosure(
                                   parameters.element,
                                   ReferenceTo(unit, parameters.element_type)),
                               parameters.element_type))});
+  // The index the clause sees is at the type the program sees an index at: an
+  // associative array's index as it is, and otherwise the position numbered
+  // as the program numbers the array's entries (LRM 7.12.4).
   const mir::LocalId index = inner.bindings->Declare(
       IteratorOrigin{
-          .clause = clause.id, .role = hir::IterationBindingRole::kIndex},
+          .clause = clause.depth, .role = hir::IterationBindingRole::kIndex},
       mir::SeenIndexType(unit, array_type));
-  body.AppendStmt(
-      mir::LocalDeclStmt{
-          .target = index,
-          .init = SeenIndex(unit, body, parameters, array_type, declared)});
+  const mir::ExprId seen = NumberedIndex(
+      owner, frame, closure, body, numbering,
+      ConvertToType(
+          unit, body, body.ReadLocal(parameters.index, parameters.index_type),
+          mir::SeenIndexType(unit, array_type)));
+  body.AppendStmt(mir::LocalDeclStmt{.target = index, .init = seen});
   auto key = lowerer.LowerExpr(lowerer.HirExprs().Get(clause.expr), inner);
   if (!key) return std::unexpected(std::move(key.error()));
   return closure.Build(body.Add(*std::move(key)));
 }
 
-// `positions`, a queue of `int` positions of an array whose declaration
-// numbers its entries from `declared`'s left bound (LRM 7.4.5, 7.12.4), as
-// the indices that declaration gives them: the queue's own `map`, at a closure
-// renumbering each.
+// `positions`, a queue of `int` positions of an array, as the indices the
+// program numbers its entries by (LRM 7.4.5, 7.12.4): the queue's own `map`,
+// at a closure renumbering each.
 auto Renumbered(
     UnitLowerer& owner, const WalkFrame& frame, mir::ExprId positions,
-    const hir::UnpackedRange& declared) -> mir::ExprId {
+    const EntryNumbering& numbering) -> mir::ExprId {
   mir::CompilationUnit& unit = owner.Unit();
   mir::Builder block = frame.Builder();
   const mir::TypeId queue = block.Get(positions).type;
@@ -241,9 +264,8 @@ auto Renumbered(
           body.ReadLocal(
               parameters.element, ReferenceTo(unit, parameters.element_type)),
           parameters.element_type));
-  const mir::ExprId renumbered =
-      IndexAtPosition(unit, body, std::optional(declared), held);
-  mir::Expr made_closure = closure.Build(renumbered);
+  mir::Expr made_closure = closure.Build(
+      NumberedIndex(owner, frame, closure, body, numbering, held));
   const mir::TypeId closure_type = made_closure.type;
   const mir::LocalId made =
       DeclareLocal(frame, block.Add(std::move(made_closure)));
@@ -363,14 +385,22 @@ auto LowerArrayIteratorMethod(
     receiver = body.Add(*std::move(object));
   }
   const mir::TypeId array_type = body.Get(receiver).type;
-  const std::optional<hir::UnpackedRange> declared =
-      DeclaredRangeOf(owner, operand.type);
+  std::optional<mir::ExprId> lowest_index;
+  if (ref.lowest_index.has_value()) {
+    auto lowest = lowerer.LowerExpr(
+        lowerer.HirExprs().Get(*ref.lowest_index), steps.Frame());
+    if (!lowest) return std::unexpected(std::move(lowest.error()));
+    lowest_index = EvaluatedOnce(steps.Frame(), body.Add(*std::move(lowest)));
+  }
+  const EntryNumbering numbering{
+      .declared = DeclaredRangeOf(owner, operand.type),
+      .lowest_index = lowest_index};
 
   std::vector<mir::TypeId> arguments;
   std::vector<mir::ExprId> operands;
   if (ref.with_clause.has_value()) {
     auto closure = LowerKeyClosure(
-        lowerer, steps.Frame(), *ref.with_clause, array_type, declared);
+        lowerer, steps.Frame(), *ref.with_clause, array_type, numbering);
     if (!closure) return std::unexpected(std::move(closure.error()));
     const mir::TypeId closure_type = closure->type;
     const mir::LocalId held =
@@ -380,8 +410,8 @@ auto LowerArrayIteratorMethod(
   }
   mir::ExprId answered = body.Add(*ContainerOperationCall(
       unit, body, operation, receiver, operands, result_type, arguments));
-  if (AnswersIndices(ref.method) && RenumbersPositions(declared)) {
-    answered = Renumbered(owner, steps.Frame(), answered, *declared);
+  if (AnswersIndices(ref.method) && Renumbers(numbering)) {
+    answered = Renumbered(owner, steps.Frame(), answered, numbering);
   }
   if (changed.has_value() && changed->written_back.has_value()) {
     body.AppendStmt(mir::ExprStmt{.expr = answered});

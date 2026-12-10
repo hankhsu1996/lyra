@@ -14,6 +14,7 @@
 #include "lyra/hir/constraint_id.hpp"
 #include "lyra/hir/conversion.hpp"
 #include "lyra/hir/covergroup_ref.hpp"
+#include "lyra/hir/elaboration_constant_id.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/inc_dec_op.hpp"
 #include "lyra/hir/interface_member_access.hpp"
@@ -125,6 +126,20 @@ struct ConstantExpr {
   ConstantValue value;
 
   auto operator==(const ConstantExpr&) const -> bool = default;
+};
+
+// A value the front end settled as it elaborated the object this expression's
+// scope is built as, which no expression of the scope's text states, and which
+// can differ between the objects one text builds: a bound of the range the
+// front end types a value with no range of its own with, either where its
+// indices start or what a range query of it answers (LRM 7.4.5, 11.5.1, 20.7).
+// Each object is constructed with its own, so blocks and instances that differ
+// only in it run one body (LRM 27.4), as a C++ class whose constructor takes a
+// value runs one body for every object of it. An `int` (LRM 7.4.1).
+struct ElaborationConstantExpr {
+  ElaborationConstantId constant;
+
+  auto operator==(const ElaborationConstantExpr&) const -> bool = default;
 };
 
 // An argument a call to a user subroutine omits, at the position it stands in:
@@ -705,9 +720,10 @@ struct ConstraintModeGetExpr {
 
 using ExprData = std::variant<
     PrimaryExpr, UnaryExpr, BinaryExpr, ConditionalExpr, AssignExpr, IncDecExpr,
-    CallExpr, CalleeDefaultExpr, ConversionExpr, ConstantExpr, ValueRangeExpr,
-    InsideExpr, ElementSelectExpr, RangeSelectExpr, MemberAccessExpr,
-    ClassPropertyAccessExpr, StaticMemberAccessExpr, InterfaceMemberAccessExpr,
+    CallExpr, CalleeDefaultExpr, ConversionExpr, ConstantExpr,
+    ElaborationConstantExpr, ValueRangeExpr, InsideExpr, ElementSelectExpr,
+    RangeSelectExpr, MemberAccessExpr, ClassPropertyAccessExpr,
+    StaticMemberAccessExpr, InterfaceMemberAccessExpr,
     InterfaceInstanceAccessExpr, ConcatExpr, StreamingConcatExpr,
     ReplicationExpr, AssignmentPatternExpr, AssignmentPatternReplicationExpr,
     DynamicArrayNewExpr, ClassNewExpr, CopyClassExpr,

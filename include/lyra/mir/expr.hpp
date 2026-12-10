@@ -1128,17 +1128,19 @@ struct CompilationUnit;
 // one integral value of `part`, whose width says how many: the part of the net
 // they are where it is integral, and its positions otherwise; of them it
 // drives those within the `reached_count` from `reached_first`, the run the
-// net has of the part.
+// net has of the part. `entry` says which driver attaches: one giving its
+// value, or a three-state driver (LRM 28.6), whose handle gives with its value
+// where it drives.
 [[nodiscard]] inline auto MakeNetAttachDriverCallExpr(
     ExprId net, ExprId strength0, ExprId strength1, ExprId first,
-    ExprId reached_first, ExprId reached_count, TypeId part, TypeId driver_type)
-    -> Expr {
+    ExprId reached_first, ExprId reached_count, TypeId part,
+    support::BuiltinFn entry, TypeId driver_type) -> Expr {
   return Expr{
       .data =
           CallExpr{
               .callee =
                   Direct{
-                      .target = support::BuiltinFn::kAttachDriver,
+                      .target = entry,
                       .receiver = net,
                       .type_arguments = {part}},
               .arguments =
@@ -1208,9 +1210,8 @@ struct NetJoinSide {
 // 10.11). `other` is a borrowed pointer to the net on the other side, since
 // what crosses is that net itself and not its value; the positions are counted
 // from each value's least significant one. A connection naming a whole net on
-// each side states every position of it, which is why there is no second
-// shape for one. The two sides are interchangeable, with their positions:
-// a connection that states this states no direction.
+// each side states every position of it. The two sides are interchangeable,
+// with their positions: a connection that states this states no direction.
 [[nodiscard]] inline auto MakeNetJoinCallExpr(
     ExprId net, ExprId other, const NetJoinSide& here, const NetJoinSide& there,
     ExprId width, TypeId void_type) -> Expr {
@@ -1224,6 +1225,23 @@ struct NetJoinSide {
                   {other, here.position, there.position, width,
                    here.reached_first, here.reached_count, there.reached_first,
                    there.reached_count}},
+      .type = void_type};
+}
+
+// `net.JoinWhole(other)` -- states that the whole of `net` and the whole of
+// `other`, nets of one type, are one simulated net, so every name of it shows
+// one value where it lies (LRM 23.3.3.7). `other` crosses as a borrowed
+// pointer, as it does for a join of positions.
+[[nodiscard]] inline auto MakeNetJoinWholeCallExpr(
+    ExprId net, ExprId other, TypeId void_type) -> Expr {
+  return Expr{
+      .data =
+          CallExpr{
+              .callee =
+                  Direct{
+                      .target = support::BuiltinFn::kNetJoinWhole,
+                      .receiver = net},
+              .arguments = {other}},
       .type = void_type};
 }
 

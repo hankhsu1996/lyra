@@ -17,12 +17,14 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/hir/binary_op.hpp"
-#include "lyra/hir/conversion.hpp"
+#include "lyra/hir/expr_builders.hpp"
 #include "lyra/hir/subroutine_ref.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/ast_to_hir/constant_value.hpp"
 #include "lyra/lowering/ast_to_hir/expression/query_reads_its_operand.hpp"
+#include "lyra/lowering/ast_to_hir/expression/selects.hpp"
+#include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/support/builtin_fn.hpp"
@@ -201,12 +203,7 @@ auto BuildElementCountExpr(
                           .receiver = operand_id},
                   .arguments = {}},
           .span = span});
-  return hir::Expr{
-      .type = *result_type,
-      .data =
-          hir::ConversionExpr{
-              .kind = hir::ConversionKind::kImplicit, .operand = count_id},
-      .span = span};
+  return hir::MakeImplicitConversionExpr(count_id, *result_type, span);
 }
 
 auto BuildQueryBinary(
@@ -414,12 +411,7 @@ auto LowerDynamicBitsQuery(
                               frame.Exprs().Add(*std::move(operand_or))},
                   .arguments = {}},
           .span = span});
-  return hir::Expr{
-      .type = *result_type,
-      .data =
-          hir::ConversionExpr{
-              .kind = hir::ConversionKind::kImplicit, .operand = width_id},
-      .span = span};
+  return hir::MakeImplicitConversionExpr(width_id, *result_type, span);
 }
 
 // LRM 20.6.2: the bit count of the operand's type, taken without evaluating the
@@ -485,6 +477,51 @@ auto LowerDimensionResult(
   return LowerOrderedDynamicDimensionQuery(lowerer, frame, call, query, span);
 }
 
+// Whether `query` answers an index of a dimension, rather than its direction or
+// its extent (LRM 20.7).
+auto AnswersAnIndex(QueryKind query) -> bool {
+  switch (query) {
+    case QueryKind::kLeft:
+    case QueryKind::kRight:
+    case QueryKind::kLow:
+    case QueryKind::kHigh:
+      return true;
+    case QueryKind::kIncrement:
+    case QueryKind::kSize:
+    case QueryKind::kBits:
+    case QueryKind::kTypename:
+    case QueryKind::kDimensions:
+    case QueryKind::kUnpackedDimensions:
+      return false;
+  }
+  throw InternalError("AnswersAnIndex: unknown QueryKind");
+}
+
+// The query's result for the operand's own dimension (LRM 20.7). Where HIR
+// numbers the operand from zero, the front end's numbering of it differs
+// between the objects one text builds, so an index of it is an elaboration
+// constant; only the direction and the extent are the same in every one. The
+// operand is not evaluated, as it is not where its type answers.
+template <ExprLowerer Lowerer>
+auto LowerOperandDimensionResult(
+    Lowerer& lowerer, WalkFrame frame, const slang::ast::CallExpression& call,
+    QueryKind query, diag::SourceSpan span) -> diag::Result<hir::Expr> {
+  const slang::ast::Expression& operand = *call.arguments()[0];
+  const slang::ast::Type& dimension = *operand.type;
+  if (!AnswersAnIndex(query) || !IsNumberedFromZero(operand)) {
+    return LowerDimensionResult(lowerer, frame, call, dimension, query, span);
+  }
+  UnitLowerer& unit_lowerer = lowerer.Owner();
+  const hir::ExprId index = frame.Exprs().Add(ElaborationConstant(
+      frame, unit_lowerer.Unit().builtins,
+      FixedDimensionValue(query, dimension.getFixedRange()), span));
+  auto result_type = unit_lowerer.InternExpressionType(call, span);
+  if (!result_type) {
+    return std::unexpected(std::move(result_type.error()));
+  }
+  return hir::MakeImplicitConversionExpr(index, *result_type, span);
+}
+
 // LRM 20.7 with a dimension the running simulation names. Which dimensions the
 // operand has is a property of its type, so each dimension's result is built at
 // lowering -- a constant for a fixed dimension, a current-state read for a
@@ -512,22 +549,28 @@ auto LowerComposedDimensionQuery(
       throw InternalError(
           "LowerComposedDimensionQuery: dimension index out of range");
     }
-    // LRM 20.7.1: a variable-sized dimension below the top has no single extent
-    // -- each outer element carries its own -- so the query has no answer for
-    // it and reports the `'x` it reports for any dimension it cannot answer.
-    // Naming such a dimension is an error, and every index that names one and
-    // can be read before the program runs is rejected where it is written, so
-    // what reaches this entry is an index only the run reveals, in a program
-    // the standard has already called erroneous.
-    auto row_or =
-        i != 1 && !dimension->hasFixedRange()
-            ? MakeQueryConstant(
-                  unit_lowerer, call,
-                  slang::ConstantValue{slang::SVInt::createFillX(
-                      call.type->getBitWidth(), call.type->isSigned())},
-                  span)
-            : LowerDimensionResult(
-                  lowerer, frame, call, *dimension, query, span);
+    const auto row = [&]() -> diag::Result<hir::Expr> {
+      if (i == 1) {
+        return LowerOperandDimensionResult(lowerer, frame, call, query, span);
+      }
+      // LRM 20.7.1: a variable-sized dimension below the top has no single
+      // extent -- each outer element carries its own -- so the query has no
+      // answer for it and reports the `'x` it reports for any dimension it
+      // cannot answer. Naming such a dimension is an error, and every index
+      // that names one and can be read before the program runs is rejected
+      // where it is written, so what reaches this entry is an index only the
+      // run reveals, in a program the standard has already called erroneous.
+      if (!dimension->hasFixedRange()) {
+        return MakeQueryConstant(
+            unit_lowerer, call,
+            slang::ConstantValue{slang::SVInt::createFillX(
+                call.type->getBitWidth(), call.type->isSigned())},
+            span);
+      }
+      return LowerDimensionResult(
+          lowerer, frame, call, *dimension, query, span);
+    };
+    auto row_or = row();
     if (!row_or) {
       return std::unexpected(std::move(row_or.error()));
     }
@@ -567,12 +610,7 @@ auto LowerDimensionQuery(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::CallExpression& call,
     QueryKind query, diag::SourceSpan span) -> diag::Result<hir::Expr> {
   if (call.arguments().size() < 2) {
-    const slang::ast::Type* dimension =
-        DimensionType(*call.arguments()[0]->type, 1);
-    if (dimension == nullptr) {
-      throw InternalError("LowerDimensionQuery: operand has no dimension");
-    }
-    return LowerDimensionResult(lowerer, frame, call, *dimension, query, span);
+    return LowerOperandDimensionResult(lowerer, frame, call, query, span);
   }
   return LowerComposedDimensionQuery(lowerer, frame, call, query, span);
 }

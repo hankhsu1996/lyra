@@ -113,11 +113,15 @@ struct EnumMethodRef {
 // Calls a method LRM 7.12 defines on an unpacked array that evaluates an
 // expression at each entry. The array is the leading argument; `with_clause`
 // is the expression, absent where the call writes none and the element itself
-// is asked (LRM 7.12.1). As with an enumeration's methods, no runtime library
-// declares these.
+// is asked (LRM 7.12.1). `lowest_index` is the lowest index the front end
+// numbers the array's entries by, an `int`, where HIR numbers them from zero
+// and that index differs between the objects one text builds; the indices the
+// method hands a clause and answers are the front end's (LRM 7.12.4). As with
+// an enumeration's methods, no runtime library declares these.
 struct ArrayIteratorMethodRef {
   ArrayIteratorMethod method{};
   std::optional<WithClause> with_clause;
+  std::optional<ExprId> lowest_index;
 
   auto operator==(const ArrayIteratorMethodRef&) const -> bool = default;
 };

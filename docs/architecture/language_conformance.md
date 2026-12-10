@@ -806,6 +806,38 @@ allowed text to lend it a meaning, and the front end Lyra pins refuses it as it 
 `assign w[i] = v`. Lyra carries out whole operands, and a range of constant bounds is not yet
 carried out. Write the concatenation, `assign {w[1], w[2]} = 16'hab_cd`.
 
+#### A drive strength on an assignment to a vector, a supply net or a variable
+
+```systemverilog
+wire [3:0] bus;
+supply1 rail;
+logic flag;
+assign (weak0, weak1) bus = 4'b0101;
+assign (supply0, highz1) rail = 1'b0;
+assign (weak0, weak1) flag = 1'b1;
+```
+
+10.3.4: "The driving strength of a continuous assignment can be specified by the user. This applies
+only to assignments to scalar nets, except for nets of types supply0 and supply1." A.6.1 gives
+`drive_strength` to `list_of_net_assignments` alone, so on a variable it is outside the grammar too.
+Forbidden.
+
+The front end accepts each with no diagnostic. What it means the standard does not say, and the
+choice changes what the program computes, so Lyra rules on it from the two nearest texts it allows.
+Without the strength, the text is an assignment to a vector, which keeps every meaning 10.3 gives
+one, the delay of 10.3.3 included, chosen once by the value it gives. With the strength on a scalar
+net, 10.3.4 says "Whenever the continuous assignment drives the net, the strength of the value shall
+be simulated as specified". So the assignment is carried out as written, and each bit it gives, of a
+vector, of a part of one or of a concatenation, is given at the strength written as a scalar net's
+would be, and resolves on its own (6.6.7). On a supply net that value meets the net's own supply
+strength (6.6.6, 28.12), so `rail` above is x. Reading the restriction as "the strength has no
+effect there" would drop what the text wrote and drive `bus` at strong and `rail` at 1, the meaning
+of a text that wrote no strength; Lyra keeps what each part of the text asks for instead. A variable
+holds the last value written and no strength (6.5), so `flag` is 1. Write the assignment with no
+strength, or, for a strength on each bit, an array of buffers,
+`buf (weak0, weak1) b[3:0] (bus, 4'b0101)` (28.3.6). The two agree while no delay is written, since
+each buffer of the array chooses its own delay by the bit it gives.
+
 ### Forbidden or not settled, accepted by the front end, and refused by Lyra
 
 #### A cross bin selecting the bins of a coverpoint the cross does not cross
@@ -1206,6 +1238,38 @@ the string literal assignment to variable rules". Lyra stores the text as an ass
 its first character at the left bound, a shorter text leaving zero elements after it and a longer
 one losing its last characters. A dynamic array or a queue takes one element per character, which no
 reading disputes.
+
+#### The indices of a value an operation returns
+
+```systemverilog
+int six [0:5], from_two [2:5], from_zero [0:3], at;
+logic [8:1] v;
+six[2:3].find_index with (item == six[3]);       // '{3}
+six[at +: 2].find_first_index with (1);           // '{0}
+(pick ? from_two : from_zero).find_first_index with (1);  // '{2}
+for (genvar k = 0; k < 3; k++) begin : g
+  initial total[k] = six[k*2 +: 2].sum() with (item.index);  // 1, 5, 9
+end
+$sampled(v[8:5])[8];                              // v[8]
+```
+
+A slice of an unpacked array is an unpacked array and a part-select of a vector is a vector (7.4.6,
+11.5.1), and the standard fixes their size and leaves their range unsaid. Of a conditional operator
+whose operands are arrays of equivalent types with different ranges (6.22.2), and of any other
+operator, it fixes a width or an element count and no range. Yet an index into such a value names an
+element by that range: a select and a stream's `with` (11.4.14.4) name one, a range query (20.7)
+answers one, and an array method's index locators and `item.index` answer "the actual array indices"
+(7.12.1, 7.12.4). The front end types each such value with a range, checks a constant index against
+it, and answers a locator in it when it evaluates one as a constant, so Lyra takes that range as the
+value's in every position: a part-select's bounds, an indexed one's base where the front end
+evaluates the base and the selected value's bound where it does not, and, where an operation is
+typed with an operand's type, as a conditional operator over arrays is with its first operand's,
+that operand's range. A slice of a dynamic array counts from the lower bound it names, or from zero
+where it names a start and a width, and a cast takes the range of the type it names, a `const` cast
+its operand's (6.24.1). In a generate loop each block's text is read with its own genvar, so
+`six[k*2 +: 2]` is indexed from `k*2`. The positional rules of the language need no range and are
+unchanged: an instance array's connection is matched left to left (23.3.3.5), and an assignment
+between arrays is matched element by element (7.6).
 
 #### `$inferred_disable` in a property declared in another scope
 
@@ -2003,6 +2067,40 @@ results span. `w` is an x; `v` meeting a `pull1` is a 1. For drivers each giving
 strength this is the strongest-level-first resolution 28.12.1 describes, so it changes no design
 that writes no differing strengths. `net_resolution.md` derives it.
 
+#### A net port and the nets it connects
+
+```systemverilog
+module Child (output wire o);
+  assign (weak0, weak1) o = 1'b1;
+endmodule
+module Top;
+  wire w;
+  Child c (.o(w));
+  assign w = 1'b0;   // 0, or x?
+endmodule
+```
+
+23.3.3 makes an input or an output port a continuous assignment from source to sink, which carries
+the child's weak 1 to `w` at strong strength, where it meets the strong 0 and gives an x. 23.3.3.7
+says of nets connected through a port that "It is permissible to merge the dominating and dominated
+nets into a single net", which makes `o` and `w` one net, where the weak 1 meets the strong 0 and
+`w` is a 0. 23.3.3.1 lets a port "declared as input (output) but used as an output (input) or inout"
+be coerced to inout, "If not coerced to inout, a warning shall be issued", and the front end warns
+that it coerced `o`. Both answers are allowed, and so is either for a port used only in its declared
+direction, where they differ in what a force by one name reaches (10.6.2).
+
+Lyra merges every input or output port whose two sides are nets position for position: the port is a
+net in the child, the connection a net, a constant select of one or a concatenation of those, the
+two cover equally many positions, every net on both sides states the same net type, as Table 23-1
+tells them apart, a `trireg` storing at the same charge (6.6.4), and a net type resolves what each
+holds (6.7.1). `w` is a 0, a driver on either side reaches both names, and a force by either name is
+a force of the one net. A port connected to a variable or another expression, or to a net of another
+width, is the continuous assignment 23.3.3 states, its narrower side extended or truncated as an
+assignment is. So is a port joining nets of different net types, which 23.3.3.7 would merge into the
+dominating type, and a port whose value no net type resolves, such as an `input real` with no port
+kind, which is a net of one driver (6.6.7); leaving the nets apart is the other answer the clause
+allows. `net_resolution.md` says what being one net means.
+
 #### A `shortreal` operation whose value a `real` takes
 
 ```systemverilog
@@ -2278,6 +2376,33 @@ types, variables, or nets."
 No clause forbids it. 6.20.2's ban on hierarchical names is about what a parameter is set from, and
 the interface a port carries is fixed where the module is instantiated (25.3.3), so the member's
 type is known at elaboration.
+
+#### A variable or a vector at a gate's output terminal
+
+```systemverilog
+logic a, b, v;
+wire [3:0] vec;
+
+and g1 (v, a, b);     // v follows a & b
+and g2 (vec, a, b);   // 4'b000x, 4'b0000 or 4'b0001 -- not 4'bzzz1
+```
+
+Clause 28 states no rule for what a gate's terminal is connected to beyond the array rules, and
+those set "each single-instance port or terminal" beside a module's port (28.3.6), whose rules then
+supply the meaning. 23.3.3: "Each port connection shall be a continuous assignment of source to sink
+... The same rules are used for compatible port types as for assignment compatibility (see 6.22.3)."
+23.3.3.3: "An output can be connected to a net or variable (or a concatenation of nets or variables)
+of a compatible data type."
+
+So a gate's output terminal, one bit wide, is a continuous assignment of its value to what it is
+connected to. A variable takes that value and, as at an output port, may not be written by anything
+else (23.3.3.2). A vector takes it extended as any assignment of one bit to it is (10.7), so every
+bit above the least significant is driven with 0, never left without a driver.
+
+A pull source is the one exception, because 28.10 states what it does to its connection. "A pullup
+source shall place a logic value 1 on the nets connected in its terminal list." It computes no bit
+to convert, so `pullup (vec)` places 1 on every bit of `vec`, as a pull places its value on each bit
+of an input left unconnected (22.9, above).
 
 ## Forbidden shapes
 

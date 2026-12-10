@@ -26,6 +26,7 @@
 #include "lyra/hir/type_definition.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/imported_library_class.hpp"
+#include "lyra/support/strength_level.hpp"
 
 namespace lyra::hir {
 
@@ -319,7 +320,14 @@ class Writer {
       std::visit(
           Overloaded{
               [&](const VariableStorage&) { Mark('v'); },
-              [&](const NetStorage&) { Mark('n'); },
+              [&](const NetStorage& s) {
+                Mark('n');
+                Kind(s.declaration.net_type);
+                Optional(
+                    s.declaration.charge_strength,
+                    [&](support::StrengthLevel level) { Kind(level); });
+                Number(s.declaration.resolved ? 1 : 0);
+              },
               [&](const ReferenceStorage& s) {
                 Mark('r');
                 Kind(s.binding);

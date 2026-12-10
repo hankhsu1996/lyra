@@ -138,4 +138,15 @@ struct CompoundExpansion {
 auto CompoundExpansionOf(const slang::ast::Expression& slang_expanded_rhs)
     -> CompoundExpansion;
 
+// Whether `type` is numbered by a range: a packed or a fixed-size unpacked
+// array (LRM 7.4.1).
+auto IsFixedRangeArray(const slang::ast::Type& type) -> bool;
+
+// Whether HIR numbers the indices of `expr`'s value from zero whatever range
+// the front end types it with: an array numbered by a range that is no range
+// of its own, which the front end settles for each object and which can differ
+// between the objects one text builds. Every other value is numbered in HIR as
+// the front end numbers it.
+auto IsNumberedFromZero(const slang::ast::Expression& expr) -> bool;
+
 }  // namespace lyra::lowering::ast_to_hir

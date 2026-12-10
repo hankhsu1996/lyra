@@ -127,7 +127,7 @@ auto NamedTarget(
           [&](const hir::RoutedDisableTarget& t) {
             return frame.Builder().AsValue(
                 process.Owner().Unit().types,
-                process.RouteEnd(frame, t.target.id));
+                process.EnclosingScopeLowerer().RouteEnd(frame, t.target.id));
           }},
       target);
 }

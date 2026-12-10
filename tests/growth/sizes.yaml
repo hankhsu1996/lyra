@@ -45,6 +45,7 @@ loop_of_instances_holding_instances: 512
 loop_of_instances_reading_their_block: 512
 loop_of_instances_reading_upward: 512
 loop_of_one_body: 512
+loop_of_slices_by_index: 320
 loop_reaching_its_neighbour: 256
 loop_selecting_by_index: 256
 loop_sizing_by_index: 64

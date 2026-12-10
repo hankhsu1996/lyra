@@ -275,6 +275,11 @@ auto LowerAsPlaceAt(L& lowerer, const hir::Expr& expr, WalkFrame frame)
             return LowerHirConstantValue(
                 lowerer.Owner().Unit(), frame.Builder(), c.value, result_type);
           },
+          [&](const hir::ElaborationConstantExpr& c)
+              -> diag::Result<mir::Expr> {
+            return lowerer.EnclosingScopeLowerer().ElaborationConstant(
+                frame, c.constant);
+          },
           [&](const hir::CallExpr& c) -> diag::Result<mir::Expr> {
             return LowerHirCallExpr(lowerer, frame, c, expr.span, result_type);
           },
@@ -580,6 +585,9 @@ auto LowerAccessPathAt(L& lowerer, const hir::Expr& expr, WalkFrame frame)
           [&](const hir::CalleeDefaultExpr&) { return names_no_storage(); },
           [&](const hir::ConversionExpr&) { return names_no_storage(); },
           [&](const hir::ConstantExpr&) { return names_no_storage(); },
+          [&](const hir::ElaborationConstantExpr&) {
+            return names_no_storage();
+          },
           [&](const hir::InterfaceInstanceAccessExpr&) {
             return names_no_storage();
           },

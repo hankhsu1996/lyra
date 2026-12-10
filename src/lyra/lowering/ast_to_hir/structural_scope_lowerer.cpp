@@ -364,6 +364,19 @@ auto LowerParameterAssignments(
   return assignments;
 }
 
+// Whether `member` names the declarations of its scope rather than declaring
+// any: a process, a continuous assignment, a primitive instance, and an alias
+// of nets.
+auto NamesDeclarations(const slang::ast::Symbol& member) -> bool {
+  if (const auto* array = member.as_if<slang::ast::InstanceArraySymbol>()) {
+    return HoldsPrimitives(*array);
+  }
+  return member.kind == slang::ast::SymbolKind::ProceduralBlock ||
+         member.kind == slang::ast::SymbolKind::ContinuousAssign ||
+         member.kind == slang::ast::SymbolKind::NetAlias ||
+         member.kind == slang::ast::SymbolKind::PrimitiveInstance;
+}
+
 }  // namespace
 
 // The declaration of the child objects `elements` are, in row-major order of
@@ -442,7 +455,12 @@ auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
   scope.procedural_scopes = std::move(declarations.procedural_scopes);
   scope.clocking_blocks = std::move(declarations.clocking_blocks);
   const WalkFrame frame =
-      parent_frame.WithStructuralFrame(frame_, slang_scope_, &scope)
+      parent_frame
+          .WithStructuralFrame(
+              frame_, slang_scope_, &scope,
+              hir::RootsAnObject(owner_->Unit().definition)
+                  ? &construction_.elaboration_constants
+                  : nullptr)
           .WithProceduralScopeOwner(slang_scope_, &scope.procedural_scopes);
   StateTimeResolution(*slang_scope_, scope);
 
@@ -457,13 +475,11 @@ auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
 
   // Structural members (variables, instances, generates, subroutine bodies)
   // are lowered before the members that name them (processes, continuous
-  // assigns, and the aliases that state which of this scope's nets are one
-  // physical net), so such a member resolves a reference to a declaration it
-  // textually precedes -- declarations are scope-wide (LRM 27).
+  // assigns, gates, and the aliases that state which of this scope's nets are
+  // one physical net), so such a member resolves a reference to a declaration
+  // it textually precedes -- declarations are scope-wide (LRM 27).
   for (const auto& member : owner_->OwnMembersOf(*slang_scope_)) {
-    if (member.kind == slang::ast::SymbolKind::ProceduralBlock ||
-        member.kind == slang::ast::SymbolKind::ContinuousAssign ||
-        member.kind == slang::ast::SymbolKind::NetAlias) {
+    if (NamesDeclarations(member)) {
       continue;
     }
     if (auto r = PopulateMember(member, frame); !r) {
@@ -494,9 +510,7 @@ auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
       owner_->PopulateCovergroupsReplicatedBy(*slang_scope_);
 
   for (const auto& member : owner_->OwnMembersOf(*slang_scope_)) {
-    if (member.kind != slang::ast::SymbolKind::ProceduralBlock &&
-        member.kind != slang::ast::SymbolKind::ContinuousAssign &&
-        member.kind != slang::ast::SymbolKind::NetAlias) {
+    if (!NamesDeclarations(member)) {
       continue;
     }
     if (auto r = PopulateMember(member, frame); !r) {
@@ -528,6 +542,8 @@ auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
 
   scope.routes = owner_->TakeRoutesForFrame(frame_);
   scope.published = owner_->TakePublication(*slang_scope_);
+  scope.elaboration_constant_count =
+      static_cast<std::uint32_t>(construction_.elaboration_constants.size());
   return BuiltScope{
       .scope = std::move(scope), .construction = std::move(construction_)};
 }
@@ -670,9 +686,16 @@ auto StructuralScopeLowerer::PopulateMember(
     case SymbolKind::Instance:
       return PopulateInstanceMember(
           member.as<slang::ast::InstanceSymbol>(), frame);
-    case SymbolKind::InstanceArray:
-      return PopulateInstanceArrayMember(
-          member.as<slang::ast::InstanceArraySymbol>(), frame);
+    case SymbolKind::InstanceArray: {
+      const auto& array = member.as<slang::ast::InstanceArraySymbol>();
+      if (HoldsPrimitives(array)) {
+        return PopulatePrimitiveArrayMember(array, frame);
+      }
+      return PopulateInstanceArrayMember(array, frame);
+    }
+    case SymbolKind::PrimitiveInstance:
+      return PopulatePrimitiveMember(
+          member.as<slang::ast::PrimitiveInstanceSymbol>(), frame);
 
     // An anonymous program and a specify block open no scope: what each
     // declares is a member of this one (LRM 24.6, 30.3). Neither holds a
@@ -715,12 +738,6 @@ auto StructuralScopeLowerer::PopulateMember(
 
     // Behavior the design depends on: skipping one would hand the backend a
     // different design than the source describes.
-    // LRM 28, 29.
-    case SymbolKind::PrimitiveInstance:
-      return diag::Fail(
-          frontend::PointSpanOf(member.location),
-          diag::DiagCode::kUnsupportedStructuralMember,
-          "a gate or user-defined primitive instance is not yet supported");
     case SymbolKind::RandSeqProduction:
     case SymbolKind::UninstantiatedDef:
       return diag::Fail(
@@ -971,8 +988,8 @@ auto StructuralScopeLowerer::PopulateNetMember(
   const auto span = frontend::PointSpanOf(net.location);
   auto type_id_or = owner_->InternType(net.getType(), span);
   if (!type_id_or) return std::unexpected(std::move(type_id_or.error()));
-  auto net_type = TranslateNetType(net.netType, span);
-  if (!net_type) return std::unexpected(std::move(net_type.error()));
+  auto declared = NetDeclOf(net, span);
+  if (!declared) return std::unexpected(std::move(declared.error()));
 
   // A delay on a net declaration that does not assign is a net delay: the time
   // a change any driver makes takes to reach the net (LRM 10.3.3, 28.16), and
@@ -1004,17 +1021,12 @@ auto StructuralScopeLowerer::PopulateNetMember(
   auto typespec = TypespecOf(*owner_, net.getType(), span);
   if (!typespec) return std::unexpected(std::move(typespec.error()));
   frame.current_structural_scope->structural_data_objects.Define(
-      owner_->ReservedDataObject(net),
-      hir::StructuralDataObjectDecl{
-          .name = std::string{net.name},
-          .type = *type_id_or,
-          .kind =
-              hir::StructuralNetDecl{
-                  .net_type = *net_type,
-                  .charge_strength =
-                      TranslateChargeStrength(net.getChargeStrength())},
-          .lexical_scope = std::nullopt,
-          .typespec = *typespec});
+      owner_->ReservedDataObject(net), hir::StructuralDataObjectDecl{
+                                           .name = std::string{net.name},
+                                           .type = *type_id_or,
+                                           .kind = *declared,
+                                           .lexical_scope = std::nullopt,
+                                           .typespec = *typespec});
 
   // A net-declaration assignment (`wire w = expr;`, LRM 6.5) is a single
   // continuous driver of the net. slang carries it as the net's initializer
@@ -1526,6 +1538,33 @@ auto StructuralScopeLowerer::PopulateContinuousAssignMember(
   auto ca = LowerContinuousAssign(sym, frame);
   if (!ca) return std::unexpected(std::move(ca.error()));
   frame.current_structural_scope->continuous_assigns.Add(*std::move(ca));
+  return {};
+}
+
+auto StructuralScopeLowerer::PopulatePrimitiveMember(
+    const slang::ast::PrimitiveInstanceSymbol& primitive, WalkFrame frame)
+    -> diag::Result<void> {
+  auto lowered = LowerGateInstance(primitive, frame);
+  if (!lowered) return std::unexpected(std::move(lowered.error()));
+  frame.current_structural_scope->gate_instances.Add(*std::move(lowered));
+  return {};
+}
+
+// The front end has already handed each element the bits of each terminal its
+// position takes (LRM 28.3.6), so the elements are primitive instances as
+// independent as any two written apart.
+auto StructuralScopeLowerer::PopulatePrimitiveArrayMember(
+    const slang::ast::InstanceArraySymbol& array, WalkFrame frame)
+    -> diag::Result<void> {
+  for (const slang::ast::Symbol* element : array.elements) {
+    auto populated =
+        element->kind == slang::ast::SymbolKind::InstanceArray
+            ? PopulatePrimitiveArrayMember(
+                  element->as<slang::ast::InstanceArraySymbol>(), frame)
+            : PopulatePrimitiveMember(
+                  element->as<slang::ast::PrimitiveInstanceSymbol>(), frame);
+    if (!populated) return populated;
+  }
   return {};
 }
 

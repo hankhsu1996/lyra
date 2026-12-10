@@ -3,6 +3,7 @@
 #include <optional>
 
 #include <slang/ast/expressions/AssignmentExpressions.h>
+#include <slang/ast/expressions/CallExpression.h>
 #include <slang/ast/expressions/ConversionExpression.h>
 #include <slang/ast/expressions/LiteralExpressions.h>
 #include <slang/ast/expressions/MiscExpressions.h>
@@ -445,6 +446,82 @@ auto CompoundExpansionOf(const slang::ast::Expression& slang_expanded_rhs)
         "operand, and only there, in slang's compound expansion");
   }
   return CompoundExpansion{.applied_at = bin.type, .operand = &bin.right()};
+}
+
+namespace {
+
+// Whether `expr` yields a value with no range of its own, one no declaration
+// numbers: what LRM 11.4 calls an operator, a conversion the context makes
+// (LRM 6.24, 11.6) and a `const` cast (LRM 6.24.1), which keeps its operand's
+// type, an assignment used as an expression, a part-select, a concatenation, a
+// replication, a stream, a set membership test, a value range, a min:typ:max
+// choice, what a system subroutine returns, and an unbased unsized literal,
+// whose every bit is the one it spells at whatever width its context gives it
+// (LRM 5.7.1). Any other cast is to the type it names, or to a width or a
+// signedness alone, numbered from zero (LRM 6.24.1).
+auto HasNoRangeOfItsOwn(const slang::ast::Expression& expr) -> bool {
+  switch (expr.kind) {
+    case slang::ast::ExpressionKind::Conversion: {
+      const auto& conversion = expr.as<slang::ast::ConversionExpression>();
+      return conversion.isImplicit() || conversion.isConstCast;
+    }
+    case slang::ast::ExpressionKind::UnaryOp:
+    case slang::ast::ExpressionKind::BinaryOp:
+    case slang::ast::ExpressionKind::ConditionalOp:
+    case slang::ast::ExpressionKind::Assignment:
+    case slang::ast::ExpressionKind::RangeSelect:
+    case slang::ast::ExpressionKind::Concatenation:
+    case slang::ast::ExpressionKind::Replication:
+    case slang::ast::ExpressionKind::Streaming:
+    case slang::ast::ExpressionKind::Inside:
+    case slang::ast::ExpressionKind::ValueRange:
+    case slang::ast::ExpressionKind::MinTypMax:
+    case slang::ast::ExpressionKind::UnbasedUnsizedIntegerLiteral:
+      return true;
+    case slang::ast::ExpressionKind::Call:
+      return expr.as<slang::ast::CallExpression>().isSystemCall();
+    case slang::ast::ExpressionKind::Invalid:
+    case slang::ast::ExpressionKind::IntegerLiteral:
+    case slang::ast::ExpressionKind::RealLiteral:
+    case slang::ast::ExpressionKind::TimeLiteral:
+    case slang::ast::ExpressionKind::NullLiteral:
+    case slang::ast::ExpressionKind::UnboundedLiteral:
+    case slang::ast::ExpressionKind::StringLiteral:
+    case slang::ast::ExpressionKind::NamedValue:
+    case slang::ast::ExpressionKind::HierarchicalValue:
+    case slang::ast::ExpressionKind::ElementSelect:
+    case slang::ast::ExpressionKind::MemberAccess:
+    case slang::ast::ExpressionKind::DataType:
+    case slang::ast::ExpressionKind::TypeReference:
+    case slang::ast::ExpressionKind::ArbitrarySymbol:
+    case slang::ast::ExpressionKind::LValueReference:
+    case slang::ast::ExpressionKind::SimpleAssignmentPattern:
+    case slang::ast::ExpressionKind::StructuredAssignmentPattern:
+    case slang::ast::ExpressionKind::ReplicatedAssignmentPattern:
+    case slang::ast::ExpressionKind::EmptyArgument:
+    case slang::ast::ExpressionKind::Dist:
+    case slang::ast::ExpressionKind::NewArray:
+    case slang::ast::ExpressionKind::NewClass:
+    case slang::ast::ExpressionKind::NewCovergroup:
+    case slang::ast::ExpressionKind::CopyClass:
+    case slang::ast::ExpressionKind::ClockingEvent:
+    case slang::ast::ExpressionKind::AssertionInstance:
+    case slang::ast::ExpressionKind::TaggedUnion:
+      return false;
+  }
+  throw InternalError("HasNoRangeOfItsOwn: unknown slang ExpressionKind");
+}
+
+}  // namespace
+
+auto IsFixedRangeArray(const slang::ast::Type& type) -> bool {
+  const slang::ast::SymbolKind kind = type.getCanonicalType().kind;
+  return kind == slang::ast::SymbolKind::PackedArrayType ||
+         kind == slang::ast::SymbolKind::FixedSizeUnpackedArrayType;
+}
+
+auto IsNumberedFromZero(const slang::ast::Expression& expr) -> bool {
+  return HasNoRangeOfItsOwn(expr) && IsFixedRangeArray(*expr.type);
 }
 
 }  // namespace lyra::lowering::ast_to_hir

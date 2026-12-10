@@ -83,7 +83,8 @@ auto BuildLandingCallee(
         Overloaded{
             [&](const hir::RoutedObjectRef& routed) -> mir::ExprId {
               return outer_frame.Builder().AsValue(
-                  unit.types, process.RouteEnd(outer_frame, routed.id));
+                  unit.types, process.EnclosingScopeLowerer().RouteEnd(
+                                  outer_frame, routed.id));
             },
             [&](const hir::InstanceOfTarget& target) -> mir::ExprId {
               const auto bound = process.HeldInterfaceBoundTo(

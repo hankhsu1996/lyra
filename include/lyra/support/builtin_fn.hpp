@@ -499,6 +499,9 @@ enum class BuiltinFn : std::uint16_t {
   // is the store boundary's job upstream, not this entry's.
   kGet,
   kSet,
+  // Replacing what a three-state driver gives (LRM 28.6): its value, and with
+  // it whether it drives each position. Two values, so not a store of one.
+  kSetWithEnable,
   // Reading what a cell held in the Preponed region of the current time slot --
   // its value before anything in that slot ran (LRM 4.4.2.1, 16.5.1). It acts
   // on the wrapper and carries no handle for the same reason as a read, and
@@ -612,6 +615,9 @@ enum class BuiltinFn : std::uint16_t {
   // the net has, which a select's position may leave short of the part (LRM
   // 7.4.5, 11.5.1), and the driver drives only that.
   kAttachDriver,
+  // The same for a three-state driver (LRM 28.6), whose handle gives with its
+  // value whether it drives each position.
+  kAttachThreeStateDriver,
   // Attaching the one driver of a net of a nettype with no resolution function
   // (LRM 6.6.7): an `UnresolvedNet` method returning the driver handle. Such a
   // net has no strength levels (LRM 28.12), so the attach names none.
@@ -633,8 +639,11 @@ enum class BuiltinFn : std::uint16_t {
   // same fold at the strengths it drives at, and both nets show what that fold
   // produces. It states no direction, because the connection it realizes has
   // none (LRM 23.3.3). Each side states the run of the part it names that its
-  // net has, and only positions both sides have are joined.
+  // net has, and only positions both sides have are joined. Joining the whole
+  // of two nets of one type makes them one simulated net, so every name of it
+  // shows one value where it lies.
   kNetJoin,
+  kNetJoinWhole,
   // Putting a variable or a net, reached through its cell or a reference naming
   // it, under a procedural continuous assignment and taking it back out (LRM
   // 10.6), over the positions a first one and a count name, as the target's
@@ -1199,6 +1208,10 @@ enum class BuiltinFn : std::uint16_t {
   // the object's, so no compiled body names it either.
   kBlockEntry,
   kBlockTable,
+  // The value elaboration settled for one elaboration constant of the object
+  // being built, read off the table it was handed by the constant's position.
+  // Elaboration settles it for the object, so no compiled body states it.
+  kElaborationConstant,
   // Builds a sequence over the elements an element list holds, in order, and
   // one of nothing.
   kSequenceMake,

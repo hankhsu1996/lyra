@@ -121,7 +121,7 @@ auto ScopeAtRouteEnd(
     Lowerer& lowerer, const WalkFrame& frame, hir::RoutedObjectRefId id)
     -> mir::ExprId {
   return ObjectAs(
-      frame.Builder(), lowerer.RouteEnd(frame, id),
+      frame.Builder(), lowerer.EnclosingScopeLowerer().RouteEnd(frame, id),
       lowerer.Owner().Unit().builtins.scope_ptr);
 }
 

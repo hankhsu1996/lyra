@@ -70,7 +70,7 @@ auto ScopeDeclarationsAddress(
 // declaration it fills, which the scope declaring the generate construct
 // states, with its index -- and the construction table it is built with; a
 // block of a loop takes the index it stands at too, as the integer parameter
-// the language makes of it (LRM 27.4) and the one value a block is ever
+// the language makes of it (LRM 27.4) and the one argument a block is ever
 // handed, since it has no parameter ports (Syntax 27-1). Which body a place
 // builds is its object's, so the scope building one, the body defining the
 // entry and the design root listing it each state the type from here, from

@@ -43,15 +43,30 @@ struct StructuralVariableDecl {
 // A net (LRM 6.5): its value is the resolution of its contributions, not a
 // direct write. A net-declaration assignment (`wire w = expr`) is normalized to
 // a continuous-driver fact at AST-to-HIR, so a net holds no initializer here.
-// `charge_strength` is the strength a `trireg` declaration wrote for the value
-// it stores, absent where it wrote none, which is the one net type that takes
-// one (LRM 6.6.4).
+// `charge_strength` is the strength a `trireg` stores its value at, medium
+// where the declaration names none, and is present for that net type alone
+// (LRM 6.6.4). `resolved` says whether its net type resolves its drivers,
+// which LRM 6.7.1 admits where every value its data type holds is integral; a
+// net of any other data type -- an input port with no port kind holding a
+// `real`, say (LRM 23.2.2.3) -- has one driver, whose value it holds whole
+// (LRM 6.6.7).
 struct StructuralNetDecl {
   support::NetType net_type;
   std::optional<support::StrengthLevel> charge_strength;
+  bool resolved = false;
 
   auto operator==(const StructuralNetDecl&) const -> bool = default;
 };
+
+// Whether nets declared as `one` and as `other` are of one net type as Table
+// 23-1 tells net types apart, a `trireg` storing at the same charge, which is
+// when a port merging them makes one net of that type (LRM 23.3.3.7).
+[[nodiscard]] inline auto SameNetType(
+    const StructuralNetDecl& one, const StructuralNetDecl& other) -> bool {
+  return support::CanonicalNetType(one.net_type) ==
+             support::CanonicalNetType(other.net_type) &&
+         one.charge_strength == other.charge_strength;
+}
 
 // A port's internal name that owns no cell (LRM 23.3.3.2): it stands for
 // storage the instantiating scope binds it to during elaboration.

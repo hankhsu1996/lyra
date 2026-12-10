@@ -195,8 +195,8 @@ auto LowerAssertionControlSystemSubroutineCallStmt(
                   {ReachPublishedLoop(
                        process.Owner(), block,
                        block.AsValue(
-                           unit.types,
-                           process.RouteEnd(step_frame, loop.holder.id)),
+                           unit.types, process.EnclosingScopeLowerer().RouteEnd(
+                                           step_frame, loop.holder.id)),
                        loop.scope_class, loop.loop),
                    read(applied->control), read(applied->types),
                    read(applied->directives), read(applied->levels)});

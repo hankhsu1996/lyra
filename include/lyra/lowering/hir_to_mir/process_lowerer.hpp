@@ -361,28 +361,6 @@ class ProcessLowerer {
     return *enclosing_scope_lowerer_;
   }
 
-  // The structural-subroutine tables live on the owning structural-scope pass;
-  // this forwards to them so a templated call handler reaches a user subroutine
-  // through the same surface on either pass class.
-  [[nodiscard]] auto LookupHirSubroutine(hir::StructuralSubroutineId id) const
-      -> const hir::SubroutineDecl& {
-    return EnclosingScopeLowerer().LookupHirSubroutine(id);
-  }
-  [[nodiscard]] auto TranslateStructuralSubroutine(
-      hir::StructuralSubroutineId id) const -> mir::Direct {
-    return EnclosingScopeLowerer().TranslateStructuralSubroutine(id);
-  }
-  template <typename Id>
-  [[nodiscard]] auto RouteEnd(const WalkFrame& frame, Id id) const
-      -> mir::ExprId {
-    return EnclosingScopeLowerer().RouteEnd(frame, id);
-  }
-  [[nodiscard]] auto ScopeRunTimeClass(
-      const WalkFrame& frame, hir::RunTimeClassSlotId slot) const
-      -> mir::ExprId {
-    return EnclosingScopeLowerer().ScopeRunTimeClass(frame, slot);
-  }
-
   // The time scope the body is declared in (LRM 3.14.2.2), which what it
   // waits for and reports is read in.
   [[nodiscard]] auto Resolution() const -> TimeResolution {

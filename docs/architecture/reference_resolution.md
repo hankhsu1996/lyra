@@ -111,21 +111,22 @@ both accessing the target's value and observing its changes.
    reference kind, per direction, or per lexical form.
 6. Connectivity is linkage between objects, and what one unit connects to another never changes how
    the other's members are realized: a unit cannot know its actuals, so its code is one whatever
-   each instance is wired to. A port connection is a continuous assignment of source to sink (LRM
-   23.3.3), and the standard lets the sink see the source's value the moment it is written (LRM
-   4.8), so where the connection is a whole variable of the port's type the sink names the source's
-   storage and nothing runs. Each side is decided by the unit that owns the sink, where it compiles.
-   An input port of a variable kind (LRM 23.3.3.2) is a reference member of the child in every
-   instance, bound in Resolve to the actual's own storage where the actual is a whole variable of
-   the port's type or another such port, and otherwise to a cell the instantiating scope keeps,
-   driven by the implied continuous assignment, or, where nothing is connected, holding the data
-   type's default or, under a pull, the value the pull places on each bit (LRM 22.9). An output
-   port's actual that is a whole variable of the port's type is a variable the instantiator states
-   together with the connection, so the instantiator realizes it as a reference bound to the child's
-   port storage. Every other connection keeps a cell on each side and assigns continuously, moving
-   only the range the source's write reached. Every variable's storage exists from the moment its
-   scope is built, so binding is free of order. Nets are no exception to linkage: joining two of
-   them into one resolution leaves both nets' storage and addressing exactly as they were.
+   each instance is wired to. A port connection that merges no nets (LRM 23.3.3.7) is a continuous
+   assignment of source to sink (LRM 23.3.3), and the standard lets the sink see the source's value
+   the moment it is written (LRM 4.8), so where the connection is a whole variable of the port's
+   type the sink names the source's storage and nothing runs. Each side is decided by the unit that
+   owns the sink, where it compiles. An input port of a variable kind (LRM 23.3.3.2) is a reference
+   member of the child in every instance, bound in Resolve to the actual's own storage where the
+   actual is a whole variable of the port's type or another such port, and otherwise to a cell the
+   instantiating scope keeps, driven by the implied continuous assignment, or, where nothing is
+   connected, holding the data type's default or, under a pull, the value the pull places on each
+   bit (LRM 22.9). An output port's actual that is a whole variable of the port's type is a variable
+   the instantiator states together with the connection, so the instantiator realizes it as a
+   reference bound to the child's port storage. Every other connection keeps a cell on each side and
+   assigns continuously, moving only the range the source's write reached. Every variable's storage
+   exists from the moment its scope is built, so binding is free of order. Nets are no exception to
+   linkage: joining two of them into one resolution leaves both nets' storage and addressing exactly
+   as they were.
 7. The endpoint inherits the access protocol of the target it reaches. A reference to an observable
    storage cell reads and writes through the cell's protocol; a reference to an event participates
    in the event's protocol. The endpoint is not a new access category; it is the target's access
@@ -352,9 +353,10 @@ it to, and the second always reaches `top.bus`.
 between the two objects' storage (LRM 23.3.3), except where the connection is a whole variable of
 the port's type, whose sink names the source (invariant 6); the cross-unit side reaches the partner
 through one route, whose leaf is a member of the module's published class. A `ref` port (LRM
-23.3.3.2) is a reference bound in Resolve to the connected storage. An `inout` port reaches the
-child's net through the same route and then joins it to the parent's into one resolution
-([`net_resolution.md`](net_resolution.md)), which is a fact about the two nets rather than a second
+23.3.3.2) is a reference bound in Resolve to the connected storage. An `inout` port, and an input or
+output whose two sides are nets of one width and one net type, reaches the child's net through the
+same route and then joins it to the parent's into one resolution (LRM 23.3.3.7,
+[`net_resolution.md`](net_resolution.md)), which is a fact about the two nets rather than a second
 way of reaching one. An interface port is a member holding a borrowed reference to the instance the
 connection names, bound once in Resolve; it installs no driver and waits on nothing.
 

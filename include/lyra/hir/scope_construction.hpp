@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <vector>
 
@@ -16,12 +17,16 @@ struct BlockConstruction;
 // and for each generate construct, the block it builds at each place -- a
 // loop's blocks in the order it counts them out (LRM 27.4), a conditional's
 // alternatives at the positions the source wrote them (LRM 27.5), a block
-// standing on its own at its one place. Which body a child is depends on the
-// object being built, never on the code compiled for the scope holding it, so
-// it is stated where the program is assembled.
+// standing on its own at its one place; and the value of each elaboration
+// constant the scope's code reads, one per read, in the order the code states
+// the reads.
+// Which body a child is, and what those values are, depend on the object being
+// built, never on the code compiled for the scope holding it, so they are
+// stated where the program is assembled.
 struct ScopeConstruction {
   std::vector<std::vector<LoweringRef>> instances;
   std::vector<std::vector<BlockConstruction>> generates;
+  std::vector<std::int32_t> elaboration_constants;
 
   auto operator==(const ScopeConstruction&) const -> bool = default;
 };

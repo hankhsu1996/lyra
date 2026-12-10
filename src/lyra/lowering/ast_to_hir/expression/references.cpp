@@ -426,7 +426,7 @@ namespace {
 // class's variable storage is consulted.
 auto MakeIterationElementRefExpr(
     UnitLowerer& unit_lowerer, const slang::ast::NamedValueExpression& named,
-    hir::WithClauseId clause, diag::SourceSpan span)
+    hir::WithClauseDepth clause, diag::SourceSpan span)
     -> diag::Result<hir::Expr> {
   auto type_id = unit_lowerer.InternExpressionType(named, span);
   if (!type_id) return std::unexpected(std::move(type_id.error()));

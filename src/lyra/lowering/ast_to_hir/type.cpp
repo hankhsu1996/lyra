@@ -1960,71 +1960,10 @@ auto UnitLowerer::InternType(
   return id;
 }
 
-namespace {
-
-// Whether `expr` yields a value with no range of its own, which no select or
-// key is ever read against: what LRM 11.4 calls an operator, a conversion (LRM
-// 6.24), an assignment used as an expression, a part-select, a concatenation, a
-// replication, a stream, a set membership test, a value range, a min:typ:max
-// choice, what a system subroutine returns, and an unbased unsized literal,
-// whose every bit is the one it spells at whatever width its context gives it
-// (LRM 5.7.1).
-auto HasNoRangeOfItsOwn(const slang::ast::Expression& expr) -> bool {
-  switch (expr.kind) {
-    case slang::ast::ExpressionKind::UnaryOp:
-    case slang::ast::ExpressionKind::BinaryOp:
-    case slang::ast::ExpressionKind::ConditionalOp:
-    case slang::ast::ExpressionKind::Conversion:
-    case slang::ast::ExpressionKind::Assignment:
-    case slang::ast::ExpressionKind::RangeSelect:
-    case slang::ast::ExpressionKind::Concatenation:
-    case slang::ast::ExpressionKind::Replication:
-    case slang::ast::ExpressionKind::Streaming:
-    case slang::ast::ExpressionKind::Inside:
-    case slang::ast::ExpressionKind::ValueRange:
-    case slang::ast::ExpressionKind::MinTypMax:
-    case slang::ast::ExpressionKind::UnbasedUnsizedIntegerLiteral:
-      return true;
-    case slang::ast::ExpressionKind::Call:
-      return expr.as<slang::ast::CallExpression>().isSystemCall();
-    case slang::ast::ExpressionKind::Invalid:
-    case slang::ast::ExpressionKind::IntegerLiteral:
-    case slang::ast::ExpressionKind::RealLiteral:
-    case slang::ast::ExpressionKind::TimeLiteral:
-    case slang::ast::ExpressionKind::NullLiteral:
-    case slang::ast::ExpressionKind::UnboundedLiteral:
-    case slang::ast::ExpressionKind::StringLiteral:
-    case slang::ast::ExpressionKind::NamedValue:
-    case slang::ast::ExpressionKind::HierarchicalValue:
-    case slang::ast::ExpressionKind::ElementSelect:
-    case slang::ast::ExpressionKind::MemberAccess:
-    case slang::ast::ExpressionKind::DataType:
-    case slang::ast::ExpressionKind::TypeReference:
-    case slang::ast::ExpressionKind::ArbitrarySymbol:
-    case slang::ast::ExpressionKind::LValueReference:
-    case slang::ast::ExpressionKind::SimpleAssignmentPattern:
-    case slang::ast::ExpressionKind::StructuredAssignmentPattern:
-    case slang::ast::ExpressionKind::ReplicatedAssignmentPattern:
-    case slang::ast::ExpressionKind::EmptyArgument:
-    case slang::ast::ExpressionKind::Dist:
-    case slang::ast::ExpressionKind::NewArray:
-    case slang::ast::ExpressionKind::NewClass:
-    case slang::ast::ExpressionKind::NewCovergroup:
-    case slang::ast::ExpressionKind::CopyClass:
-    case slang::ast::ExpressionKind::ClockingEvent:
-    case slang::ast::ExpressionKind::AssertionInstance:
-    case slang::ast::ExpressionKind::TaggedUnion:
-      return false;
-  }
-  throw InternalError("HasNoRangeOfItsOwn: unknown slang ExpressionKind");
-}
-
-}  // namespace
-
 auto UnitLowerer::InternExpressionType(
     const slang::ast::Expression& expr, diag::SourceSpan span)
     -> diag::Result<hir::TypeId> {
-  return HasNoRangeOfItsOwn(expr) ? InternResultType(*expr.type, span)
+  return IsNumberedFromZero(expr) ? InternResultType(*expr.type, span)
                                   : InternType(*expr.type, span);
 }
 
@@ -2035,9 +1974,7 @@ auto UnitLowerer::InternResultType(
   // outermost range is one a value outside the name may have placed, and a type
   // interned with it would make what the unit holds follow the instance it was
   // lowered from. Only that range is renumbered.
-  const slang::ast::SymbolKind kind = type.getCanonicalType().kind;
-  if (kind != slang::ast::SymbolKind::PackedArrayType &&
-      kind != slang::ast::SymbolKind::FixedSizeUnpackedArrayType) {
+  if (!IsFixedRangeArray(type)) {
     return InternType(type, span);
   }
   auto handed = TranslateType(*this, type, span);

@@ -12,7 +12,6 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/expr_id.hpp"
-#include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/data_object.hpp"
@@ -90,14 +89,18 @@ auto ResolutionOf(const hir::StructuralNetDecl& net) -> NetTypeResolution {
           .undriven = FourStateBit::kOne,
           .strength = StrengthLevel::kSupply};
     // LRM 6.6.4, 6.7.1: a stored value, unknown until something drives it, and
-    // held at the charge the declaration names once something has -- medium
-    // where the declaration names none (LRM 28.15.2).
+    // held at the charge its declaration states once something has (LRM
+    // 28.15.2).
     case support::NetType::kTrireg:
+      if (!net.charge_strength.has_value()) {
+        throw InternalError(
+            "ResolutionOf: a trireg's declaration states the charge it stores "
+            "at");
+      }
       return {
           .fold = NetFold::kRetaining,
           .undriven = FourStateBit::kUnknown,
-          .strength =
-              net.charge_strength.value_or(support::StrengthLevel::kMedium)};
+          .strength = *net.charge_strength};
   }
   throw InternalError("ResolutionOf: unknown net type");
 }

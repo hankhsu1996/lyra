@@ -13,13 +13,13 @@
 #include "lyra/compiler/unit_pipeline.hpp"
 #include "lyra/diag/source_span.hpp"
 #include "lyra/hir/compilation_unit.hpp"
+#include "lyra/hir/construction_table.hpp"
 #include "lyra/hir/expr_builders.hpp"
 #include "lyra/hir/lowering.hpp"
 #include "lyra/hir/lowering_ref.hpp"
 #include "lyra/hir/published_member.hpp"
 #include "lyra/hir/published_scope.hpp"
 #include "lyra/hir/scope_class.hpp"
-#include "lyra/hir/scope_instantiations.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_definition.hpp"
@@ -221,8 +221,7 @@ auto BuildDesignRootHir(
 // Hands `take` the unit of every lowering made at an instantiation of the
 // scope laid out as `layout`, or of any block below it.
 template <typename Take>
-void TakeEachUnitMade(
-    const hir::ScopeInstantiations& layout, const Take& take) {
+void TakeEachUnitMade(const hir::ConstructionTable& layout, const Take& take) {
   for (const hir::LoweringRef& made : layout.Instantiated()) {
     take(made.unit);
   }

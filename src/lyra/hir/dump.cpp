@@ -21,8 +21,10 @@
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/constant_value.hpp"
 #include "lyra/hir/continuous_assign.hpp"
+#include "lyra/hir/delay3.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/foreign_import_id.hpp"
+#include "lyra/hir/gate_instance.hpp"
 #include "lyra/hir/lowering.hpp"
 #include "lyra/hir/lowering_ref.hpp"
 #include "lyra/hir/owned_child_step.hpp"
@@ -98,6 +100,59 @@ auto StrengthLevelLabel(support::StrengthLevel level) -> std::string_view {
       return "supply";
   }
   throw InternalError("StrengthLevelLabel: unknown strength level");
+}
+
+// Each gate type by the keyword that instantiates it (LRM A.3.4).
+auto NInputGateTypeName(NInputGateType type) -> std::string_view {
+  switch (type) {
+    case NInputGateType::kAnd:
+      return "and";
+    case NInputGateType::kNand:
+      return "nand";
+    case NInputGateType::kOr:
+      return "or";
+    case NInputGateType::kNor:
+      return "nor";
+    case NInputGateType::kXor:
+      return "xor";
+    case NInputGateType::kXnor:
+      return "xnor";
+  }
+  throw InternalError("NInputGateTypeName: unknown hir::NInputGateType");
+}
+
+auto NOutputGateTypeName(NOutputGateType type) -> std::string_view {
+  switch (type) {
+    case NOutputGateType::kBuf:
+      return "buf";
+    case NOutputGateType::kNot:
+      return "not";
+  }
+  throw InternalError("NOutputGateTypeName: unknown hir::NOutputGateType");
+}
+
+auto EnableGateTypeName(EnableGateType type) -> std::string_view {
+  switch (type) {
+    case EnableGateType::kBufif0:
+      return "bufif0";
+    case EnableGateType::kBufif1:
+      return "bufif1";
+    case EnableGateType::kNotif0:
+      return "notif0";
+    case EnableGateType::kNotif1:
+      return "notif1";
+  }
+  throw InternalError("EnableGateTypeName: unknown hir::EnableGateType");
+}
+
+auto PullGateTypeName(PullGateType type) -> std::string_view {
+  switch (type) {
+    case PullGateType::kPullup:
+      return "pullup";
+    case PullGateType::kPulldown:
+      return "pulldown";
+  }
+  throw InternalError("PullGateTypeName: unknown hir::PullGateType");
 }
 
 auto ForkJoinModeLabel(JoinMode mode) -> std::string_view {
@@ -222,13 +277,14 @@ auto FormatStructuralDataObject(const StructuralDataObjectDecl& decl)
                        : std::string{};
           },
           [](const StructuralNetDecl& net) {
-            return net.charge_strength.has_value()
-                       ? std::format(
-                             " net={} charge={}",
-                             support::NetTypeKeyword(net.net_type),
-                             StrengthLevelLabel(*net.charge_strength))
-                       : std::format(
-                             " net={}", support::NetTypeKeyword(net.net_type));
+            return std::format(
+                " net={}{}{}", support::NetTypeKeyword(net.net_type),
+                net.charge_strength.has_value()
+                    ? std::format(
+                          " charge={}",
+                          StrengthLevelLabel(*net.charge_strength))
+                    : std::string{},
+                net.resolved ? "" : " one-driver");
           },
           [](const StructuralReferenceDecl& reference) {
             return std::string{ReferenceBindingLabel(reference.binding)};
@@ -1311,13 +1367,17 @@ class HirDumper {
             },
             [](const ArrayIteratorMethodRef& a) -> std::string {
               return std::format(
-                  "ArrayIteratorMethod \"{}\"{}",
+                  "ArrayIteratorMethod \"{}\"{}{}",
                   FormatArrayIteratorMethod(a.method),
                   a.with_clause.has_value()
                       ? std::format(
                             " with={{element=\"{}\", expr=Expr[{}]}}",
                             a.with_clause->element_name,
                             a.with_clause->expr.value)
+                      : std::string{},
+                  a.lowest_index.has_value()
+                      ? std::format(
+                            " lowest_index=Expr[{}]", a.lowest_index->value)
                       : std::string{});
             },
             [](const PastValueRef& p) -> std::string {
@@ -1429,10 +1489,17 @@ class HirDumper {
     }
   }
 
-  // How each object of a scope builds its children: the specialization each
-  // object of each instance member is, then the blocks, construct by
-  // construct.
+  // How each object of a scope is built beyond its code: the value of each
+  // elaboration constant, the specialization each object of each instance
+  // member is, then the blocks, construct by construct.
   void DumpConstruction(const ScopeConstruction& built) {
+    for (std::size_t constant = 0;
+         constant < built.elaboration_constants.size(); ++constant) {
+      Line(
+          std::format(
+              "ElaborationConstant[{}] = {}", constant,
+              built.elaboration_constants[constant]));
+    }
     for (std::size_t member = 0; member < built.instances.size(); ++member) {
       std::string made;
       for (const LoweringRef& child : built.instances[member]) {
@@ -1634,6 +1701,10 @@ class HirDumper {
             [](const ConstantExpr& c) -> std::string {
               return std::format(
                   "ConstantExpr value={}", FormatConstantValue(c.value));
+            },
+            [](const ElaborationConstantExpr& c) -> std::string {
+              return std::format(
+                  "ElaborationConstantExpr constant={}", c.constant.value);
             },
             [](const ValueRangeExpr& r) -> std::string {
               return std::format(
@@ -2677,6 +2748,7 @@ class HirDumper {
               "InterfacePort[{}] \"{}\"{}", id.value, port.name, array_suffix));
     }
     Line(std::format("Published: {}", FormatPublication(s.published)));
+    Line(std::format("ElaborationConstants: {}", s.elaboration_constant_count));
     for (const StructuralSubroutineId id : s.structural_subroutines.Ids()) {
       DumpSubroutine(
           "StructuralSubroutine", id.value, s.structural_subroutines.Get(id),
@@ -2791,6 +2863,9 @@ class HirDumper {
     }
     for (const auto& ca : s.continuous_assigns) {
       DumpContinuousAssign(ca);
+    }
+    for (const auto& gate : s.gate_instances) {
+      DumpGateInstance(gate);
     }
     for (const auto& g : s.generates) {
       DumpGenerate(g);
@@ -3220,42 +3295,84 @@ class HirDumper {
     Dedent();
   }
 
-  void DumpContinuousAssign(const ContinuousAssign& ca) {
-    std::string delay;
-    if (ca.delay.has_value()) {
-      delay = std::visit(
-          Overloaded{
-              [](const SingleDelay& d) {
-                return std::format(" delay=Expr[{}]", d.amount.value);
-              },
-              [](const RiseFallDelay& d) {
-                return std::format(
-                    " delay=(rise Expr[{}], fall Expr[{}])", d.rise.value,
-                    d.fall.value);
-              },
-              [](const RiseFallTurnOffDelay& d) {
-                return std::format(
-                    " delay=(rise Expr[{}], fall Expr[{}], turn-off Expr[{}])",
-                    d.rise.value, d.fall.value, d.turn_off.value);
-              }},
-          *ca.delay);
-    }
-    Line(
-        std::format(
-            "ContinuousAssign lhs=Expr[{}] rhs=Expr[{}] strength=({}0, {}1){}",
-            ca.lhs.value, ca.rhs.value,
-            StrengthLevelLabel(ca.strength.strength0),
-            StrengthLevelLabel(ca.strength.strength1), delay));
+  static auto FormatDelay3(const std::optional<Delay3>& delay) -> std::string {
+    if (!delay.has_value()) return {};
+    return std::visit(
+        Overloaded{
+            [](const SingleDelay& d) {
+              return std::format(" delay=Expr[{}]", d.amount.value);
+            },
+            [](const RiseFallDelay& d) {
+              return std::format(
+                  " delay=(rise Expr[{}], fall Expr[{}])", d.rise.value,
+                  d.fall.value);
+            },
+            [](const RiseFallTurnOffDelay& d) {
+              return std::format(
+                  " delay=(rise Expr[{}], fall Expr[{}], turn-off Expr[{}])",
+                  d.rise.value, d.fall.value, d.turn_off.value);
+            }},
+        *delay);
+  }
+
+  static auto FormatDriveStrength(support::DriveStrength strength)
+      -> std::string {
+    return std::format(
+        "strength=({}0, {}1)", StrengthLevelLabel(strength.strength0),
+        StrengthLevelLabel(strength.strength1));
+  }
+
+  void DumpSensitivityList(std::span<const SensitivityEntry> list) {
+    if (list.empty()) return;
     Indent();
-    if (!ca.sensitivity_list.empty()) {
-      Line("SensitivityList:");
-      Indent();
-      for (const auto& r : ca.sensitivity_list) {
-        Line(FormatSensitivityEntry(r));
-      }
-      Dedent();
+    Line("SensitivityList:");
+    Indent();
+    for (const auto& r : list) {
+      Line(FormatSensitivityEntry(r));
     }
     Dedent();
+    Dedent();
+  }
+
+  void DumpContinuousAssign(const ContinuousAssign& ca) {
+    Line(
+        std::format(
+            "ContinuousAssign lhs=Expr[{}] rhs=Expr[{}] {}{}", ca.lhs.value,
+            ca.rhs.value, FormatDriveStrength(ca.strength),
+            FormatDelay3(ca.delay)));
+    DumpSensitivityList(ca.sensitivity_list);
+  }
+
+  void DumpGateInstance(const GateInstance& gate) {
+    const std::string terminals = std::visit(
+        Overloaded{
+            [](const NInputGate& g) {
+              return std::format(
+                  "{} output=Expr[{}] inputs=({})", NInputGateTypeName(g.type),
+                  g.output.value, FormatExprIds(g.inputs));
+            },
+            [](const NOutputGate& g) {
+              return std::format(
+                  "{} outputs=({}) input=Expr[{}]", NOutputGateTypeName(g.type),
+                  FormatExprIds(g.outputs), g.input.value);
+            },
+            [](const EnableGate& g) {
+              return std::format(
+                  "{} output=Expr[{}] data=Expr[{}] control=Expr[{}]",
+                  EnableGateTypeName(g.type), g.output.value, g.data.value,
+                  g.control.value);
+            },
+            [](const PullGate& g) {
+              return std::format(
+                  "{} output=Expr[{}]", PullGateTypeName(g.type),
+                  g.output.value);
+            }},
+        gate.kind);
+    Line(
+        std::format(
+            "GateInstance {} {}{}", terminals,
+            FormatDriveStrength(gate.strength), FormatDelay3(gate.delay)));
+    DumpSensitivityList(gate.sensitivity_list);
   }
 
   void DumpVarDeclStmtNode(StmtId id, const VarDeclStmt& v) {

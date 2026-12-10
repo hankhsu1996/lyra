@@ -60,8 +60,8 @@ module Top;
     inout io;
   endclocking
   // A weaker driver the block's own (strong1, strong0) one overrides once it
-  // drives (LRM 14.16).
-  assign (weak1, weak0) w = 8'hF0;
+  // drives (LRM 14.16), a weak buffer on each bit (LRM 28.3.6).
+  buf (weak1, weak0) weak_w[7:0] (w, 8'hF0);
 
   // An explicit `#0` skew lands where a skew of none does, in Re-NBA after the
   // block's event, not in an Inactive region before it (LRM 14.4).

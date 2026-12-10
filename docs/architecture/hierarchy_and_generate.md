@@ -45,11 +45,12 @@ names a scope of the running design.
    builds is, is stated in the construction table the object's constructor is handed -- one entry
    per alternative the source wrote, per block a loop counts out, and for a block standing alone --
    and each entry carries, beside the body, the table that block is constructed with in turn, as an
-   instance's entry carries its child's. The constructor builds every block through the entry there,
-   as it builds an instance, so the unit's code names no block's body and no table but its own, and
-   is the same code wherever the object stands. A loop's block is handed the value its index stood
-   at, the one value a block receives, and its implicit `localparam` is a declaration of the block
-   filled from it.
+   instance's entry carries its child's. A table also holds the elaboration constants its object's
+   code reads ([`specialization_model.md`](specialization_model.md) invariant 12). The constructor
+   builds every block through the entry there, as it builds an instance, so the unit's code names no
+   block's body and no table but its own, and is the same code wherever the object stands. A loop's
+   block is handed the value its index stood at, the one argument a block receives, and its implicit
+   `localparam` is a declaration of the block filled from it.
 3. A generate scope is a first-class constructed object whether or not the source named it. One the
    source gave no name is named as LRM 27.6 names it (`genblk<n>`, counted among the generate
    constructs of the scope declaring it), and its declaration says the name was given rather than

@@ -16,14 +16,13 @@
 namespace lyra::lowering::hir_to_mir {
 
 // How a select's receiver numbers what the select reaches, read off its static
-// type. A source index is written in the coordinates the declaration chose
-// (LRM 7.4.5, 11.5.1); what the value below is reached by is its own numbering
-// from zero, so this is the whole of what turns one into the other. A packed
-// value counts bits from its least significant end, and an index into its
-// outermost dimension moves one element's width of bits per step; an unpacked
-// array counts elements from its left bound (LRM 7.6); an array sized while the
-// program runs, and a string, are declared zero-based, so an index into one is
-// already its position.
+// type. An index of the range that type states (LRM 7.4.5, 11.5.1) becomes
+// the value's own numbering from zero, and this is the whole of that step. A
+// packed value counts bits from its least significant end, and an index into
+// its outermost dimension moves one element's width of bits per step; an
+// unpacked array counts elements from its left bound (LRM 7.6); an array sized
+// while the program runs, and a string, are declared zero-based, so an index
+// into one is already its position.
 struct PositionMap {
   // The declared index that stands at position zero.
   std::int64_t origin;

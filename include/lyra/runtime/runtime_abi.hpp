@@ -1339,6 +1339,10 @@ auto lyra_rt_block_entry(
 auto lyra_rt_block_table(
     const void* table, std::int64_t generate, std::int64_t place) -> const
     void*;
+// The value elaboration settled for the elaboration constant at `at` of a
+// construction table, an `int` laid out in `out`.
+auto lyra_rt_elaboration_constant(const void* table, std::int64_t at, void* out)
+    -> void*;
 
 // A reference, built in the storage the caller gives: where a value lies, and
 // what holds that storage, if anyone is told about it. A body holding a
@@ -1953,12 +1957,16 @@ auto lyra_rt_laidout_size(const void* array, const void* array_type, void* out)
 // `attach_driver` issues a driver of some of a net's positions, at the
 // strengths its source drives a 0 and a 1 at, whatever type the net holds: a
 // driver names positions, which carry no type, so one entry attaches it to any
-// net that resolves them. `attach_whole_driver` issues the one driver of a net
-// of a nettype with no resolution function. Either builds the driver in the
-// storage its source holds it in, and the net keeps for it only its
-// contribution.
+// net that resolves them. `attach_three_state_driver` issues a three-state
+// driver of them (LRM 28.6), the same way. `attach_whole_driver` issues the
+// one driver of a net of a nettype with no resolution function. Each builds
+// the driver in the storage its source holds it in, and the net keeps for it
+// only its contribution.
 // `resolved_net_driver_set` gives a driver of positions the positions it
-// drives as one integral value, and `unresolved_net_driver_set` the one
+// drives as one integral value; `three_state_net_driver_set_with_enable` gives
+// a three-state driver's value and whether it drives each position, as two
+// values of the 4-state part a gate's output is connected to (LRM 28.6,
+// 23.3.3); and `unresolved_net_driver_set` the one
 // driver of a net with no resolution function its whole value, after which the
 // net shows what its drivers then determine and wakes its subscribers only on
 // a real change. That one driver is also read back by
@@ -1971,10 +1979,11 @@ auto lyra_rt_laidout_size(const void* array, const void* array_type, void* out)
 // each side starts at in its own net, and how many positions they cover; it
 // states no direction, and both nets then answer over those positions with what
 // that one resolution produces. A connection between two whole nets states
-// every position of them. A net of an unpacked aggregate numbers its
-// positions part by part (LRM 6.7.1), so a connection names them as it names a
-// vector's bits; a net no net type resolves has no positions a resolution
-// reaches, and no `net_join`.
+// every position of them; `net_join_whole` states that of two whole nets of
+// one type, which then show one value under both names, where it lies. A net
+// of an unpacked aggregate numbers its positions part by part (LRM 6.7.1), so
+// a connection names them as it names a vector's bits; a net no net type
+// resolves has no positions a resolution reaches, and no `net_join`.
 //
 // These exist for every integral domain, for a value laid out by its type,
 // and for a real, a string and a class handle: LRM 6.7.1 names a net of a
@@ -1990,7 +1999,12 @@ void lyra_rt_net_join(
     std::int64_t count, std::int64_t here_reached_first,
     std::int64_t here_reached_count, std::int64_t there_reached_first,
     std::int64_t there_reached_count, const void* location);
+void lyra_rt_net_join_whole(void* net, void* other, const void* location);
 auto lyra_rt_attach_driver(
+    void* net, std::int64_t strength0, std::int64_t strength1,
+    std::int64_t first, std::int64_t reached_first, std::int64_t reached_count,
+    const void* location, void* out) -> void*;
+auto lyra_rt_attach_three_state_driver(
     void* net, std::int64_t strength0, std::int64_t strength1,
     std::int64_t first, std::int64_t reached_first, std::int64_t reached_count,
     const void* location, void* out) -> void*;
@@ -2792,6 +2806,7 @@ void lyra_rt_borrowed_handle_construct(void* storage);
 void lyra_rt_ref_construct(void* storage);
 void lyra_rt_any_reference_construct(void* storage);
 void lyra_rt_resolved_net_driver_construct(void* storage);
+void lyra_rt_three_state_net_driver_construct(void* storage);
 void lyra_rt_unresolved_net_driver_construct(void* storage);
 void lyra_rt_weak_reference_construct(void* storage);
 void lyra_rt_string_cell_construct(void* storage);
@@ -3240,6 +3255,8 @@ void lyra_rt_logic8_resolved_net_arm_sampling(void* net);
 auto lyra_rt_logic8_resolved_net_sampled_get(void* net, const void* location)
     -> const void*;
 void lyra_rt_logic8_resolved_net_driver_set(void* driver, const void* value);
+void lyra_rt_logic8_three_state_net_driver_set_with_enable(
+    void* driver, const void* value, const void* enable);
 
 void lyra_rt_logic16_cell_construct(void* storage);
 void lyra_rt_logic16_cell_destroy(void* storage);
@@ -3312,6 +3329,8 @@ void lyra_rt_logic16_resolved_net_arm_sampling(void* net);
 auto lyra_rt_logic16_resolved_net_sampled_get(void* net, const void* location)
     -> const void*;
 void lyra_rt_logic16_resolved_net_driver_set(void* driver, const void* value);
+void lyra_rt_logic16_three_state_net_driver_set_with_enable(
+    void* driver, const void* value, const void* enable);
 
 void lyra_rt_logic32_cell_construct(void* storage);
 void lyra_rt_logic32_cell_destroy(void* storage);
@@ -3384,6 +3403,8 @@ void lyra_rt_logic32_resolved_net_arm_sampling(void* net);
 auto lyra_rt_logic32_resolved_net_sampled_get(void* net, const void* location)
     -> const void*;
 void lyra_rt_logic32_resolved_net_driver_set(void* driver, const void* value);
+void lyra_rt_logic32_three_state_net_driver_set_with_enable(
+    void* driver, const void* value, const void* enable);
 
 void lyra_rt_logic64_cell_construct(void* storage);
 void lyra_rt_logic64_cell_destroy(void* storage);
@@ -3456,6 +3477,8 @@ void lyra_rt_logic64_resolved_net_arm_sampling(void* net);
 auto lyra_rt_logic64_resolved_net_sampled_get(void* net, const void* location)
     -> const void*;
 void lyra_rt_logic64_resolved_net_driver_set(void* driver, const void* value);
+void lyra_rt_logic64_three_state_net_driver_set_with_enable(
+    void* driver, const void* value, const void* enable);
 
 // The holders over an integral value wider than a word, which is the words of
 // its planes: `bit_wide` where it has a value plane alone and `logic_wide`
@@ -3637,4 +3660,6 @@ auto lyra_rt_logic_wide_resolved_net_sampled_get(
     void* net, const void* location) -> const void*;
 void lyra_rt_logic_wide_resolved_net_driver_set(
     void* driver, std::int64_t width, const void* value);
+void lyra_rt_logic_wide_three_state_net_driver_set_with_enable(
+    void* driver, std::int64_t width, const void* value, const void* enable);
 }

@@ -356,10 +356,6 @@ auto UnitLowerer::NextScopeFrameId() -> ScopeFrameId {
   return ScopeFrameId{.value = next_scope_frame_++};
 }
 
-auto UnitLowerer::NextWithClauseId() -> hir::WithClauseId {
-  return hir::WithClauseId{.value = next_with_clause_++};
-}
-
 // Each id minted here is the source-order position of what it names among its
 // own kind in this scope, which is the arena index the body pass assigns, so a
 // call or a hierarchical reference resolves regardless of source order
@@ -420,8 +416,9 @@ void UnitLowerer::DeclareMemberIdentities(
               .ranges = {},
               .elements = {&member.as<slang::ast::InstanceSymbol>()}});
       return;
-    // A zero-element array (LRM 23.3.2) constructs nothing, so it is no member
-    // and takes no id.
+    // A zero-element array (LRM 23.3.2) and an array of primitive instances
+    // construct no instance of a design element, so neither is a member or
+    // takes an id.
     case SymbolKind::InstanceArray:
       if (auto shape = ResolveInstanceArrayShape(
               member.as<slang::ast::InstanceArraySymbol>())) {

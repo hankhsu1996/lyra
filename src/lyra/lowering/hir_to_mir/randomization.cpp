@@ -32,7 +32,7 @@
 #include "lyra/hir/type_definition.hpp"
 #include "lyra/hir/unary_op.hpp"
 #include "lyra/hir/value_ref.hpp"
-#include "lyra/hir/with_clause_id.hpp"
+#include "lyra/hir/with_clause_depth.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/callee_interface.hpp"
@@ -117,7 +117,7 @@ class ConstraintWriter {
   // The terms an array method's `with` clause names one element by (LRM
   // 18.5.7.2): the element's, and its index's, each held in a local.
   struct Iteration {
-    hir::WithClauseId clause;
+    hir::WithClauseDepth clause;
     mir::LocalId element;
     mir::LocalId index;
   };
@@ -350,6 +350,7 @@ auto NamesVariable(const ConstraintWriter& w, hir::ExprId id) -> bool {
           [](const hir::CalleeDefaultExpr&) { return false; },
           [](const hir::ConversionExpr&) { return false; },
           [](const hir::ConstantExpr&) { return false; },
+          [](const hir::ElaborationConstantExpr&) { return false; },
           [](const hir::ValueRangeExpr&) { return false; },
           [](const hir::InsideExpr&) { return false; },
           [&](const hir::ElementSelectExpr& e) {
@@ -441,6 +442,7 @@ auto SelectReadsAVariable(const ConstraintWriter& w, hir::ExprId id) -> bool {
           [&](const hir::CalleeDefaultExpr&) { return computed(); },
           [&](const hir::ConversionExpr&) { return computed(); },
           [&](const hir::ConstantExpr&) { return computed(); },
+          [&](const hir::ElaborationConstantExpr&) { return computed(); },
           [&](const hir::ValueRangeExpr&) { return computed(); },
           [&](const hir::InsideExpr&) { return computed(); },
           [&](const hir::InterfaceMemberAccessExpr&) { return computed(); },
@@ -662,6 +664,9 @@ auto Operands(const ConstraintWriter& w, hir::ExprId id)
             return {e.operand};
           },
           [](const hir::ConstantExpr&) -> std::vector<hir::ExprId> {
+            return {};
+          },
+          [](const hir::ElaborationConstantExpr&) -> std::vector<hir::ExprId> {
             return {};
           },
           [](const hir::ValueRangeExpr& e) -> std::vector<hir::ExprId> {
@@ -3440,6 +3445,11 @@ auto Term(const ConstraintWriter& w, hir::ExprId id)
                 "Term: a leaf that is neither a variable nor a value -- please "
                 "report this as a bug");
           },
+          [](const hir::ElaborationConstantExpr&) -> diag::Result<mir::ExprId> {
+            throw InternalError(
+                "Term: a leaf that is neither a variable nor a value -- please "
+                "report this as a bug");
+          },
           [&](const hir::ValueRangeExpr&) -> diag::Result<mir::ExprId> {
             return Unsupported(
                 expr.span, "a value range outside a set membership");
@@ -3692,7 +3702,7 @@ auto ReductionTerm(
           }
           const ConstraintWriter bound = w.Iterating(
               *e.frame, ConstraintWriter::Iteration{
-                            .clause = reduction.method->with_clause->id,
+                            .clause = reduction.method->with_clause->depth,
                             .element = e.element,
                             .index = e.writer->Bind(
                                 e.writer->Unit().builtins.machine_int64,

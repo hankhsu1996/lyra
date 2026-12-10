@@ -266,6 +266,9 @@ struct PieceWalk {
                                                   : AnswerOfParts(expr);
             },
             [](const hir::ConstantExpr&) { return PastAnswer::kFixed; },
+            [](const hir::ElaborationConstantExpr&) {
+              return PastAnswer::kFixed;
+            },
             [&](const hir::UnaryExpr&) { return AnswerOfParts(expr); },
             [&](const hir::BinaryExpr&) { return AnswerOfParts(expr); },
             [&](const hir::ConditionalExpr&) { return AnswerOfParts(expr); },

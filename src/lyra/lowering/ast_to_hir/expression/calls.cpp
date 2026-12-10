@@ -54,6 +54,7 @@
 #include "lyra/lowering/ast_to_hir/expression/operators.hpp"
 #include "lyra/lowering/ast_to_hir/expression/query.hpp"
 #include "lyra/lowering/ast_to_hir/expression/references.hpp"
+#include "lyra/lowering/ast_to_hir/expression/selects.hpp"
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
 #include "lyra/lowering/ast_to_hir/expression/timescale.hpp"
 #include "lyra/lowering/ast_to_hir/expression/virtual_interface.hpp"
@@ -833,21 +834,27 @@ auto LowerSystemCall(
                 info.extraInfo);
         const auto& iter_var =
             iter_info.iterVar->as<slang::ast::VariableSymbol>();
-        // The clause's element and index references resolve to this id while
-        // the body is lowered; marking the iterator by identity on the frame
+        // The clause's element and index references resolve to this depth
+        // while the body is lowered; marking the iterator on the frame
         // distinguishes it from a foreach loop variable (also a slang
         // Iterator symbol) and lets a clause nested in the body name this
         // outer one.
-        const hir::WithClauseId clause_id = unit_lowerer.NextWithClauseId();
+        const hir::WithClauseDepth depth = frame.NestedClauseDepth();
         auto body_or = lowerer.LowerExpr(
-            *iter_info.iterExpr,
-            frame.WithIterationClause(iter_var, clause_id));
+            *iter_info.iterExpr, frame.WithIterationClause(iter_var));
         if (!body_or) return std::unexpected(std::move(body_or.error()));
         const auto body_expr_id = frame.Exprs().Add(*std::move(body_or));
         with_clause = hir::WithClause{
-            .id = clause_id,
+            .depth = depth,
             .element_name = std::string{iter_var.name},
             .expr = body_expr_id};
+      }
+      const slang::ast::Expression& array = *call.arguments().front();
+      std::optional<hir::ExprId> lowest_index;
+      if (IsNumberedFromZero(array)) {
+        lowest_index = frame.Exprs().Add(ElaborationConstant(
+            frame, unit_lowerer.Unit().builtins,
+            array.type->getFixedRange().lower(), span));
       }
       return hir::Expr{
           .type = *type_id,
@@ -856,7 +863,8 @@ auto LowerSystemCall(
                   .callee =
                       hir::ArrayIteratorMethodRef{
                           .method = *iterator_method,
-                          .with_clause = std::move(with_clause)},
+                          .with_clause = std::move(with_clause),
+                          .lowest_index = lowest_index},
                   .arguments = std::move(arg_ids)},
           .span = span,
       };
@@ -959,14 +967,7 @@ auto LowerSystemCall(
            slang::parsing::KnownSystemName::Unsigned)) {
     auto type_id = unit_lowerer.InternExpressionType(call, span);
     if (!type_id) return std::unexpected(std::move(type_id.error()));
-    return hir::Expr{
-        .type = *type_id,
-        .data =
-            hir::ConversionExpr{
-                .kind = hir::ConversionKind::kImplicit,
-                .operand = *arg_ids.front()},
-        .span = span,
-    };
+    return hir::MakeImplicitConversionExpr(*arg_ids.front(), *type_id, span);
   }
 
   const auto* desc = support::FindSystemSubroutine(name);

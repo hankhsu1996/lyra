@@ -29,9 +29,10 @@ module Top;
   assign nested = a;
   assign nested[3:0] = b[3:0];
 
-  // A weaker driver of a part under a stronger one of the whole.
+  // Weaker drivers of a part, a weak buffer on each of its bits (LRM 28.3.6),
+  // under a stronger one of the whole.
   wire [7:0] strengths;
-  assign (weak0, weak1) strengths[7:4] = 4'ha;
+  buf (weak0, weak1) weak_upper[3:0] (strengths[7:4], 4'ha);
   assign strengths = {n4, 4'h3};
 
   // Wired-and over a part, pulls and charge under a driver of part.

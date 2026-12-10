@@ -20,6 +20,7 @@
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/hir/range_bounds.hpp"
 #include "lyra/hir/type.hpp"
+#include "lyra/lowering/ast_to_hir/expression/selects.hpp"
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
@@ -30,44 +31,27 @@ namespace lyra::lowering::ast_to_hir {
 
 namespace {
 
-// LRM 11.4.14.4: the elements a `with` names, as the front end bound them: a
-// select of one element, or of a run named by its two ends or by a start and a
-// width. Its expressions are the source's, lowered as any operand is.
+// LRM 11.4.14.4: the elements a `with` names of `operand`, as the front end
+// bound them: a select of one element, or of a run named by its two ends or by
+// a start and a width, each index lowered as a select of the operand lowers
+// it.
 template <ExprLowerer Lowerer>
 auto LowerStreamRange(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::Expression& with,
-    bool over_a_queue) -> diag::Result<hir::StreamRange> {
-  const WalkFrame bound_frame =
-      over_a_queue ? frame.WithinQueueSelect() : frame;
-  const auto lower =
-      [&](const slang::ast::Expression& bound) -> diag::Result<hir::ExprId> {
-    auto lowered = lowerer.LowerExpr(bound, bound_frame);
-    if (!lowered) return std::unexpected(std::move(lowered.error()));
-    return frame.Exprs().Add(*std::move(lowered));
-  };
-  if (with.kind == slang::ast::ExpressionKind::ElementSelect) {
-    auto element =
-        lower(with.as<slang::ast::ElementSelectExpression>().selector());
-    if (!element) return std::unexpected(std::move(element.error()));
-    return hir::StreamRange{*element};
+    Lowerer& lowerer, WalkFrame frame, const slang::ast::Expression& operand,
+    const slang::ast::Expression& with, diag::SourceSpan span)
+    -> diag::Result<hir::StreamRange> {
+  if (const auto* select = with.as_if<slang::ast::ElementSelectExpression>()) {
+    return LowerIndex(lowerer, frame, operand, select->selector(), span)
+        .transform([&](hir::Expr element) {
+          return hir::StreamRange{frame.Exprs().Add(std::move(element))};
+        });
   }
-  const auto& range = with.as<slang::ast::RangeSelectExpression>();
-  auto left = lower(range.left());
-  if (!left) return std::unexpected(std::move(left.error()));
-  auto right = lower(range.right());
-  if (!right) return std::unexpected(std::move(right.error()));
-  switch (range.getSelectionKind()) {
-    case slang::ast::RangeSelectionKind::Simple:
-      return hir::StreamRange{
-          hir::RangeConstantBounds{.left_bound = *left, .right_bound = *right}};
-    case slang::ast::RangeSelectionKind::IndexedUp:
-      return hir::StreamRange{
-          hir::RangeIndexedUpBounds{.base_index = *left, .width = *right}};
-    case slang::ast::RangeSelectionKind::IndexedDown:
-      return hir::StreamRange{
-          hir::RangeIndexedDownBounds{.base_index = *left, .width = *right}};
-  }
-  throw InternalError("LowerStreamRange: unknown slang RangeSelectionKind");
+  return LowerRangeBounds(
+             lowerer, frame, operand,
+             with.as<slang::ast::RangeSelectExpression>(), span)
+      .transform([](hir::RangeBounds bounds) {
+        return hir::StreamRange{std::move(bounds)};
+      });
 }
 
 }  // namespace
@@ -130,8 +114,8 @@ auto LowerStreamingConcatExpr(
     hir::StreamOperand lowered{
         .value = frame.Exprs().Add(*std::move(value)), .with = std::nullopt};
     if (stream.withExpr != nullptr) {
-      auto range = LowerStreamRange(
-          lowerer, frame, *stream.withExpr, operand.type->isQueue());
+      auto range =
+          LowerStreamRange(lowerer, frame, operand, *stream.withExpr, span);
       if (!range) return std::unexpected(std::move(range.error()));
       lowered.with = *std::move(range);
     }

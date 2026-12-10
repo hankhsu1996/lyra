@@ -31,12 +31,16 @@ void BoundMembers::Bind(ErasedReference& member, const ErasedReference& bound) {
   member.member = &member;
   const Followers followers = Following(member);
   NameAliases(followers, member);
-  // A reference that names nothing yet is itself a member whose own binding
-  // has not run: the order scopes bind in is the hierarchy's, and a connection
-  // may name a member of a scope bound later. What is bound from it follows
-  // when it is.
+  const ErasedReference* from = RecordedUnder(bound);
+  // What already follows the member names what the member names, so binding
+  // the member to it changes nothing the member names; recording it would
+  // have each follow the other, and a force on either then never finishes
+  // finding what follows it.
+  if (std::ranges::contains(followers.naming, from)) {
+    return;
+  }
   const bool bound_later = bound.storage == nullptr;
-  if (const ErasedReference* from = bound_later ? &bound : bound.member) {
+  if (from != nullptr) {
     members_[from].bound_from_it.push_back(&member);
   }
   if (bound_later) {
@@ -47,19 +51,32 @@ void BoundMembers::Bind(ErasedReference& member, const ErasedReference& bound) {
   Move(followers, member.ReportsTo(), bound);
 }
 
+auto BoundMembers::Follows(
+    const ErasedReference& bound, ErasedReference& member) const -> bool {
+  return std::ranges::contains(Following(member).naming, RecordedUnder(bound));
+}
+
+auto BoundMembers::RecordedUnder(const ErasedReference& bound)
+    -> const ErasedReference* {
+  // A reference that names nothing yet is itself a member whose own binding
+  // has not run: the order scopes bind in is the hierarchy's, and a connection
+  // may name a member of a scope bound later. What is bound from it follows
+  // when it is.
+  return bound.storage == nullptr ? &bound : bound.member;
+}
+
 void BoundMembers::Alias(ErasedReference& alias, const ErasedReference& bound) {
   // Where `bound` names a member, the alias is a name of that member: it is
   // kept naming what the member names, and a takeover through it is the
   // member's. Where `bound` is not bound yet, the alias waits on it and learns
   // what it is a name of once `bound` is bound.
+  if (const ErasedReference* from = RecordedUnder(bound); from != nullptr) {
+    members_[from].bound_from_it.push_back(&alias);
+  }
   if (bound.storage == nullptr) {
-    members_[&bound].bound_from_it.push_back(&alias);
     return;
   }
   alias.member = bound.member;
-  if (bound.member != nullptr) {
-    members_[bound.member].bound_from_it.push_back(&alias);
-  }
   const Followers followers = Following(alias);
   if (alias.member != nullptr) {
     NameAliases(followers, *alias.member);
@@ -112,10 +129,8 @@ void BoundMembers::Move(
     // watched of what the member named.
     Observable* to = names.ReportsTo();
     const auto follows = [&](const ErasedReference* through) {
-      return std::ranges::find(followers.naming, through) !=
-                 followers.naming.end() ||
-             std::ranges::find(followers.forced_below, through) !=
-                 followers.forced_below.end();
+      return std::ranges::contains(followers.naming, through) ||
+             std::ranges::contains(followers.forced_below, through);
     };
     for (const Observable::Enrolled& enrolled : from->EveryEnrolled()) {
       WaitMembership& membership = *enrolled.membership;

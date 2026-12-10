@@ -58,6 +58,7 @@
 #include "lyra/lowering/ast_to_hir/connected_interface.hpp"
 #include "lyra/lowering/ast_to_hir/constant_value.hpp"
 #include "lyra/lowering/ast_to_hir/instance_array_shape.hpp"
+#include "lyra/lowering/ast_to_hir/net_type.hpp"
 #include "lyra/lowering/ast_to_hir/port_direction.hpp"
 #include "lyra/lowering/ast_to_hir/statement/timing.hpp"
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
@@ -692,14 +693,16 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
   const auto cell =
       [&](const slang::ast::ValueSymbol& declared,
           support::DefPath holder) -> diag::Result<hir::PublishedMember> {
-    auto interned = InternType(
-        declared.getType(), frontend::PointSpanOf(declared.location));
+    const diag::SourceSpan span = frontend::PointSpanOf(declared.location);
+    auto interned = InternType(declared.getType(), span);
     if (!interned) return std::unexpected(std::move(interned.error()));
+    auto storage = DeclarationStorage(declared, span);
+    if (!storage) return std::unexpected(std::move(storage.error()));
     return hir::PublishedMember{
         .name = std::string{declared.name},
         .holder = std::move(holder),
         .type = *interned,
-        .storage = DeclarationStorage(declared)};
+        .storage = *std::move(storage)};
   };
 
   // What a member standing for instances of another unit is, as this unit's
@@ -1043,13 +1046,16 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
   return cls;
 }
 
-auto UnitLowerer::DeclarationStorage(const slang::ast::ValueSymbol& value) const
-    -> hir::PublishedStorage {
+auto UnitLowerer::DeclarationStorage(
+    const slang::ast::ValueSymbol& value, diag::SourceSpan span) const
+    -> diag::Result<hir::PublishedStorage> {
   if (const auto binding = ReferenceBindingOf(value)) {
     return hir::PublishedStorage{hir::ReferenceStorage{.binding = *binding}};
   }
-  if (value.as_if<slang::ast::NetSymbol>() != nullptr) {
-    return hir::PublishedStorage{hir::NetStorage{}};
+  if (const auto* net = value.as_if<slang::ast::NetSymbol>()) {
+    auto declared = NetDeclOf(*net, span);
+    if (!declared) return std::unexpected(std::move(declared.error()));
+    return hir::PublishedStorage{hir::NetStorage{.declaration = *declared}};
   }
   return hir::PublishedStorage{hir::VariableStorage{}};
 }

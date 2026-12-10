@@ -3,11 +3,19 @@
 // single instance's port, the same connection is made to every element; when
 // it is an unpacked array whose slowest varying dimensions match the instance
 // array's dimensions, its elements are matched to the elements of the instance
-// array left index to left index. Either way what each element receives is the
-// continuous assignment a scalar instance would get, in both directions and
-// for an array of more than one dimension.
+// array left index to left index; when it is a packed array, each instance
+// gets a part-select of it, the rightmost to the instance at the right-hand
+// index. Either way what each element receives is the continuous assignment a
+// scalar instance would get, in both directions, for an array of more than one
+// dimension, for a connection that is itself a part of a wider value, and for
+// one that is what an operator returns, which is split by position whatever
+// range its operands were declared with.
 module Adder(input var int a, output int b);
   always_comb b = a + 1;
+endmodule
+
+module Successor #(int W = 2) (input logic [W-1:0] a, output wire [W-1:0] b);
+  assign b = a + 1'b1;
 endmodule
 
 module Top;
@@ -23,7 +31,41 @@ module Top;
   int grid_out [2][2];
   Adder g [2][2] (.a(grid_in), .b(grid_out));
 
+  // A part-select of a vector, split two bits to each instance.
+  logic [11:0] packed_in;
+  wire [11:0] packed_out;
+  Successor #(2) p [1:0] (.a(packed_in[9:6]), .b(packed_out[9:6]));
+
+  // A slice of an unpacked array, an element to each instance.
+  logic [3:0] slice_in [8];
+  wire [3:0] slice_out [8];
+  Successor #(4) s [3:0] (.a(slice_in[2:5]), .b(slice_out[2:5]));
+
+  // What an operator returns, split as a vector or as an unpacked array is.
+  logic [15:8] high_a, high_b;
+  bit [15:8] two_state_a, two_state_b;
+  logic pick;
+  wire [7:0] and_out, not_out, chosen_out, two_state_out;
+  Successor #(4) op_and [1:0] (.a(high_a & high_b), .b(and_out));
+  Successor #(4) op_not [1:0] (.a(~high_a), .b(not_out));
+  Successor #(4) op_pick [1:0] (.a(pick ? high_a : high_b), .b(chosen_out));
+  Successor #(4) op_two_state [1:0] (
+      .a(pick ? two_state_a : two_state_b), .b(two_state_out));
+  int from_two [2:5];
+  int from_zero [0:3];
+  int chosen_array_out [4];
+  Adder op_array [3:0] (.a(pick ? from_two : from_zero), .b(chosen_array_out));
+
   initial begin
+    high_a = 8'ha5;
+    high_b = 8'hff;
+    two_state_a = 8'ha5;
+    two_state_b = 8'h5a;
+    pick = 1;
+    for (int i = 2; i <= 5; i++) from_two[i] = i * 10;
+    for (int i = 0; i <= 3; i++) from_zero[i] = i;
+    packed_in = 12'b0010_0100_0000;
+    for (int i = 0; i < 8; i++) slice_in[i] = 4'(i);
     for (int i = 0; i < 3; i++) per_element_in[i] = i * 10;
     shared_in = 7;
     for (int i = 0; i < 2; i++)
@@ -51,6 +93,27 @@ module Top;
       $fatal(1, "grid_out[1][0] was %0d, expected 201", grid_out[1][0]);
     if (grid_out[1][1] !== 301)
       $fatal(1, "grid_out[1][1] was %0d, expected 301", grid_out[1][1]);
+
+    if (packed_out !== 12'bzz11_10zz_zzzz)
+      $fatal(1, "packed_out was %b, expected zz1110zzzzzz", packed_out);
+    for (int i = 0; i < 8; i++) begin
+      logic [3:0] expected;
+      expected = i >= 2 && i <= 5 ? 4'(i + 1) : 4'bzzzz;
+      if (slice_out[i] !== expected)
+        $fatal(1, "slice_out[%0d] was %b, expected %b", i, slice_out[i],
+               expected);
+    end
+
+    if (and_out !== 8'hb6 || not_out !== 8'h6b)
+      $fatal(1, "and_out and not_out were %h %h, expected b6 6b", and_out,
+             not_out);
+    if (chosen_out !== 8'hb6 || two_state_out !== 8'hb6)
+      $fatal(1, "chosen_out and two_state_out were %h %h, expected b6 b6",
+             chosen_out, two_state_out);
+    for (int i = 0; i < 4; i++)
+      if (chosen_array_out[i] !== (i + 2) * 10 + 1)
+        $fatal(1, "chosen_array_out[%0d] was %0d, expected %0d", i,
+               chosen_array_out[i], (i + 2) * 10 + 1);
     $display("All checks passed");
   end
 endmodule

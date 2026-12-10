@@ -316,7 +316,8 @@ auto FormOfOwnSubroutine(
     const Lowerer& lowerer, const hir::StructuralSubroutineRef& ref)
     -> CalleeForm {
   return NamedCallee{
-      .callee = lowerer.TranslateStructuralSubroutine(ref.subroutine),
+      .callee = lowerer.EnclosingScopeLowerer().TranslateStructuralSubroutine(
+          ref.subroutine),
       .handle = AmbientHandle{OwnScopeReceiver{}}};
 }
 
@@ -376,7 +377,8 @@ auto PlanSubroutineCall(
       Overloaded{
           [&](const hir::StructuralSubroutineRef& ref) -> Planned {
             const hir::SubroutineDecl& decl =
-                lowerer.LookupHirSubroutine(ref.subroutine);
+                lowerer.EnclosingScopeLowerer().LookupHirSubroutine(
+                    ref.subroutine);
             SubroutineCallee plan;
             plan.kind = decl.kind;
             plan.result_type = result_type;
@@ -387,7 +389,8 @@ auto PlanSubroutineCall(
               plan.defaults.push_back(param.default_evaluator.transform(
                   [&](hir::StructuralSubroutineId evaluator) {
                     const hir::SubroutineDecl& evaluating =
-                        lowerer.LookupHirSubroutine(evaluator);
+                        lowerer.EnclosingScopeLowerer().LookupHirSubroutine(
+                            evaluator);
                     return DefaultEvaluation{
                         .form = FormOfOwnSubroutine(
                             lowerer,
@@ -540,7 +543,8 @@ auto BuildAmbientHandle(
             return BuildReceiverPointer(lowerer, frame, o.receiver);
           },
           [&](const SealedObject& s) -> diag::Result<mir::ExprId> {
-            return lowerer.RouteEnd(frame, s.reference.id);
+            return lowerer.EnclosingScopeLowerer().RouteEnd(
+                frame, s.reference.id);
           },
           [&](const HeldInterface& h) -> diag::Result<mir::ExprId> {
             return HeldInterfaceObject(lowerer, frame, h.access);
@@ -925,7 +929,7 @@ auto EvaluateImportDefault(
           [&](const hir::OwnDeclaringScope& own) {
             const hir::StructuralSubroutineId evaluator = named(own.defaults);
             const hir::SubroutineDecl& declared =
-                lowerer.LookupHirSubroutine(evaluator);
+                lowerer.EnclosingScopeLowerer().LookupHirSubroutine(evaluator);
             return DefaultEvaluation{
                 .form = FormOfOwnSubroutine(
                     lowerer,

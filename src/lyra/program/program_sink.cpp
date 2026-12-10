@@ -348,6 +348,7 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_instantiation_table", &lyra_rt_instantiation_table);
   add("lyra_rt_block_entry", &lyra_rt_block_entry);
   add("lyra_rt_block_table", &lyra_rt_block_table);
+  add("lyra_rt_elaboration_constant", &lyra_rt_elaboration_constant);
   add("lyra_rt_sequence_make", &lyra_rt_sequence_make);
   add("lyra_rt_sequence_empty", &lyra_rt_sequence_empty);
   add("lyra_rt_sequence_push", &lyra_rt_sequence_push);
@@ -1185,7 +1186,9 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_laidout_unresolved_net_sampled_get",
       &lyra_rt_laidout_unresolved_net_sampled_get);
   add("lyra_rt_attach_driver", &lyra_rt_attach_driver);
+  add("lyra_rt_attach_three_state_driver", &lyra_rt_attach_three_state_driver);
   add("lyra_rt_net_join", &lyra_rt_net_join);
+  add("lyra_rt_net_join_whole", &lyra_rt_net_join_whole);
   add("lyra_rt_laidout_attach_whole_driver",
       &lyra_rt_laidout_attach_whole_driver);
   add("lyra_rt_laidout_unresolved_net_driver_get",
@@ -1349,6 +1352,8 @@ void BindStorageEntries(const auto& add) {
   add("lyra_rt_any_reference_construct", &lyra_rt_any_reference_construct);
   add("lyra_rt_resolved_net_driver_construct",
       &lyra_rt_resolved_net_driver_construct);
+  add("lyra_rt_three_state_net_driver_construct",
+      &lyra_rt_three_state_net_driver_construct);
   add("lyra_rt_unresolved_net_driver_construct",
       &lyra_rt_unresolved_net_driver_construct);
   add("lyra_rt_weak_reference_construct", &lyra_rt_weak_reference_construct);
@@ -1745,6 +1750,8 @@ void BindIntegralLayoutEntries(const auto& add) {
       &lyra_rt_logic8_resolved_net_sampled_get);
   add("lyra_rt_logic8_resolved_net_driver_set",
       &lyra_rt_logic8_resolved_net_driver_set);
+  add("lyra_rt_logic8_three_state_net_driver_set_with_enable",
+      &lyra_rt_logic8_three_state_net_driver_set_with_enable);
   add("lyra_rt_logic16_cell_construct", &lyra_rt_logic16_cell_construct);
   add("lyra_rt_logic16_cell_destroy", &lyra_rt_logic16_cell_destroy);
   add("lyra_rt_logic16_cell_initialize", &lyra_rt_logic16_cell_initialize);
@@ -1810,6 +1817,8 @@ void BindIntegralLayoutEntries(const auto& add) {
       &lyra_rt_logic16_resolved_net_sampled_get);
   add("lyra_rt_logic16_resolved_net_driver_set",
       &lyra_rt_logic16_resolved_net_driver_set);
+  add("lyra_rt_logic16_three_state_net_driver_set_with_enable",
+      &lyra_rt_logic16_three_state_net_driver_set_with_enable);
   add("lyra_rt_logic32_cell_construct", &lyra_rt_logic32_cell_construct);
   add("lyra_rt_logic32_cell_destroy", &lyra_rt_logic32_cell_destroy);
   add("lyra_rt_logic32_cell_initialize", &lyra_rt_logic32_cell_initialize);
@@ -1875,6 +1884,8 @@ void BindIntegralLayoutEntries(const auto& add) {
       &lyra_rt_logic32_resolved_net_sampled_get);
   add("lyra_rt_logic32_resolved_net_driver_set",
       &lyra_rt_logic32_resolved_net_driver_set);
+  add("lyra_rt_logic32_three_state_net_driver_set_with_enable",
+      &lyra_rt_logic32_three_state_net_driver_set_with_enable);
   add("lyra_rt_logic64_cell_construct", &lyra_rt_logic64_cell_construct);
   add("lyra_rt_logic64_cell_destroy", &lyra_rt_logic64_cell_destroy);
   add("lyra_rt_logic64_cell_initialize", &lyra_rt_logic64_cell_initialize);
@@ -1940,6 +1951,8 @@ void BindIntegralLayoutEntries(const auto& add) {
       &lyra_rt_logic64_resolved_net_sampled_get);
   add("lyra_rt_logic64_resolved_net_driver_set",
       &lyra_rt_logic64_resolved_net_driver_set);
+  add("lyra_rt_logic64_three_state_net_driver_set_with_enable",
+      &lyra_rt_logic64_three_state_net_driver_set_with_enable);
 
   add("lyra_rt_bit_wide_cell_construct", &lyra_rt_bit_wide_cell_construct);
   add("lyra_rt_bit_wide_cell_destroy", &lyra_rt_bit_wide_cell_destroy);
@@ -2086,6 +2099,8 @@ void BindIntegralLayoutEntries(const auto& add) {
       &lyra_rt_logic_wide_resolved_net_sampled_get);
   add("lyra_rt_logic_wide_resolved_net_driver_set",
       &lyra_rt_logic_wide_resolved_net_driver_set);
+  add("lyra_rt_logic_wide_three_state_net_driver_set_with_enable",
+      &lyra_rt_logic_wide_three_state_net_driver_set_with_enable);
 }
 
 // What the runtime library publishes, each entry at the shape its own

@@ -6,7 +6,9 @@
 // leftmost and the rightmost index (LRM 7.12.1), a map's result has the
 // source's range (LRM 7.12.5), and a sort keyed on the index orders the
 // elements by it (LRM 7.12.2). A constant function calling a locator answers
-// the declared index too, at elaboration as at run time (LRM 13.4.3).
+// the declared index too, at elaboration as at run time (LRM 13.4.3). A
+// conditional operator whose operands are of one type returns the value of one
+// of them (LRM 11.4.11), so a method called on it answers that type's indices.
 module Top;
   function automatic int first_twenty();
     int from_three [3:5] = '{10, 20, 30};
@@ -30,6 +32,12 @@ module Top;
   int down_last [$];
   int down_unique [$];
   int down_by_index [3:0];
+
+  int also_up [1:3];
+  bit pick_up;
+  int chosen_found [$];
+  int chosen_by_index [$];
+  int chosen_index_total;
 
   initial begin
     up_found = {7};
@@ -60,6 +68,12 @@ module Top;
     down_by_index = down.map() with (item.index);
 
     turned.sort() with (item.index);
+
+    also_up = '{40, 50, 60};
+    pick_up = 1'b1;
+    chosen_found = (pick_up ? up : also_up).find_index with (item == 20);
+    chosen_by_index = (pick_up ? up : also_up).find with (item.index == 3);
+    chosen_index_total = (pick_up ? up : also_up).sum() with (item * item.index);
 
     // A locator traverses in an unspecified order (LRM 7.12.1), so what it
     // found is put in order before it is checked.
@@ -109,6 +123,15 @@ module Top;
     if (turned[3] !== 70 || turned[2] !== 60 || turned[1] !== 50 ||
         turned[0] !== 40)
       $fatal(1, "turned was %p, expected '{70, 60, 50, 40}", turned);
+
+    if (chosen_found.size() !== 1 || chosen_found[0] !== 2)
+      $fatal(1, "a conditional's find_index was %p, expected '{2}", chosen_found);
+    if (chosen_by_index.size() !== 1 || chosen_by_index[0] !== 30)
+      $fatal(1, "a conditional's element at index 3 was %p, expected '{30}",
+             chosen_by_index);
+    if (chosen_index_total !== 140)
+      $fatal(1, "a conditional's elements weighted by index summed to %0d, expected 140",
+             chosen_index_total);
 
     if (FirstTwentyAtElaboration !== 4 || first_twenty() !== 4)
       $fatal(1, "a constant function's locator gave %0d and %0d, expected 4 twice",

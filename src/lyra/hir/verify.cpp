@@ -27,8 +27,10 @@
 #include "lyra/hir/coverage_library.hpp"
 #include "lyra/hir/covergroup.hpp"
 #include "lyra/hir/covergroup_ref.hpp"
+#include "lyra/hir/delay3.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/gate_instance.hpp"
 #include "lyra/hir/interface_member_access.hpp"
 #include "lyra/hir/method_id.hpp"
 #include "lyra/hir/operands.hpp"
@@ -191,6 +193,9 @@ auto Describe(const ExprData& data) -> std::string {
           },
           [](const ConversionExpr&) -> std::string { return "a conversion"; },
           [](const ConstantExpr&) -> std::string { return "a constant"; },
+          [](const ElaborationConstantExpr&) -> std::string {
+            return "an elaboration constant";
+          },
           [](const ValueRangeExpr&) -> std::string { return "a value range"; },
           [](const InsideExpr&) -> std::string { return "a set membership"; },
           [](const ElementSelectExpr&) -> std::string {
@@ -612,6 +617,7 @@ void ForEachClassRead(
           [](const CalleeDefaultExpr&) {},
           [](const ConversionExpr&) {},
           [](const ConstantExpr&) {},
+          [](const ElaborationConstantExpr&) {},
           [](const ValueRangeExpr&) {},
           [](const InsideExpr&) {},
           [](const ElementSelectExpr&) {},
@@ -1808,29 +1814,62 @@ void VerifyScope(
     const std::string& label, std::vector<std::string>& lines) {
   ArenaReaches reaches{scope};
   ReachFromDataObjects(reaches, scope);
+  const auto reach_delay3 = [](const Delay3& delay, const auto& from) {
+    std::visit(
+        Overloaded{
+            [&](const SingleDelay& d) {
+              from(d.amount, OperandSlot::kOperand);
+            },
+            [&](const RiseFallDelay& d) {
+              from(d.rise, OperandSlot::kOperand);
+              from(d.fall, OperandSlot::kOperand);
+            },
+            [&](const RiseFallTurnOffDelay& d) {
+              from(d.rise, OperandSlot::kOperand);
+              from(d.fall, OperandSlot::kOperand);
+              from(d.turn_off, OperandSlot::kOperand);
+            }},
+        delay);
+  };
   const auto from_assign =
       ReachFrom(reaches, std::nullopt, "a continuous assignment");
   for (const ContinuousAssign& assign : scope.continuous_assigns) {
     from_assign(assign.lhs, OperandSlot::kOperand);
     from_assign(assign.rhs, OperandSlot::kOperand);
     if (assign.delay.has_value()) {
-      std::visit(
-          Overloaded{
-              [&](const SingleDelay& d) {
-                from_assign(d.amount, OperandSlot::kOperand);
-              },
-              [&](const RiseFallDelay& d) {
-                from_assign(d.rise, OperandSlot::kOperand);
-                from_assign(d.fall, OperandSlot::kOperand);
-              },
-              [&](const RiseFallTurnOffDelay& d) {
-                from_assign(d.rise, OperandSlot::kOperand);
-                from_assign(d.fall, OperandSlot::kOperand);
-                from_assign(d.turn_off, OperandSlot::kOperand);
-              }},
-          *assign.delay);
+      reach_delay3(*assign.delay, from_assign);
     }
     ReachSensitivity(assign.sensitivity_list, from_assign);
+  }
+  const auto from_gate = ReachFrom(reaches, std::nullopt, "a gate instance");
+  for (const GateInstance& gate : scope.gate_instances) {
+    std::visit(
+        Overloaded{
+            [&](const NInputGate& g) {
+              from_gate(g.output, OperandSlot::kOperand);
+              for (const ExprId input : g.inputs) {
+                from_gate(input, OperandSlot::kOperand);
+              }
+            },
+            [&](const NOutputGate& g) {
+              for (const ExprId output : g.outputs) {
+                from_gate(output, OperandSlot::kOperand);
+              }
+              from_gate(g.input, OperandSlot::kOperand);
+            },
+            [&](const EnableGate& g) {
+              from_gate(g.output, OperandSlot::kOperand);
+              from_gate(g.data, OperandSlot::kOperand);
+              from_gate(g.control, OperandSlot::kOperand);
+            },
+            [&](const PullGate& g) {
+              from_gate(g.output, OperandSlot::kOperand);
+            }},
+        gate.kind);
+    if (gate.delay.has_value()) {
+      reach_delay3(*gate.delay, from_gate);
+    }
+    ReachSensitivity(gate.sensitivity_list, from_gate);
   }
   for (const Generate& generate : scope.generates) {
     ReachFromGenerate(reaches, generate);

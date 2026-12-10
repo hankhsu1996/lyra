@@ -130,11 +130,23 @@ that identity is the suspect, not the analysis.
    stays an ordinary select of that expression, evaluated by each construction with its own value,
    and so does what a body reads or waits on: the longest static prefixes its text writes. A
    part-select's type is a vector as wide as the select, numbered from zero in the direction of the
-   value it selects from, since LRM 11.5.1 holds only its width constant; which bits it reached
-   belongs to the select. A pattern's key is a designator naming a position, as a structure
-   pattern's key names a member, and HIR carries the position. _Source-faithful consequence: one
-   body serves every construction that wrote the same text, and a wait on a part and a read of it
-   are turned into a position by the same step, so they cannot disagree about where it lies._
+   value it selects from, since LRM 11.5.1 holds only its width constant and the front end settles
+   its range for each instance; which bits it reached belongs to the select. What else an operation
+   yields, a conversion the context makes and a `const` cast included, is numbered the same way. A
+   type numbered from zero is the value's shape, not the indices the program names its elements by,
+   which count in the range the front end types the value with for each object. So an index the
+   program writes into such a value is moved to the value's own numbering by that range's lowest
+   index, and that lowest index, like the bound a range query of the value answers (LRM 20.7), is an
+   elaboration constant: a value the front end settled for the object, which the scope's
+   construction supplies. An index an array method answers of such a value (LRM 7.12.1, 7.12.4) is
+   moved back by the same constant, and one the front end built itself is moved where it is lowered,
+   the one number it then is in every object. Code no object of the hierarchy runs -- a class's, a
+   covergroup's, a package's -- is written with the value itself. A pattern's key is a designator
+   naming a position, as a structure pattern's key names a member, and HIR carries the position.
+   _Source-faithful consequence: one body serves every construction that wrote the same text, an
+   index means in every object what the front end's reading of that object's text says, and a wait
+   on a part and a read of it are turned into a position by the same step, so they cannot disagree
+   about where it lies._
 10. Containment in a procedural body's scope tree is stated once, downward, from the body's root. A
     variable of static lifetime written in a scope is no declaration of the body: it belongs to the
     structural scope, class or namespace around the body and records the scope it is written in, as

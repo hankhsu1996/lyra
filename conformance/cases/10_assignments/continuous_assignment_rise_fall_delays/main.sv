@@ -5,13 +5,17 @@
 // of them (LRM 10.3.3, 28.16). On a vector net a change to all zeros takes the
 // fall delay, to all z the turn-off delay, and every other change the rise
 // delay, x bits included (LRM 10.3.3). A net declaration's assignment takes the
-// same delays as an assignment written on its own.
+// same delays as an assignment written on its own. A value driven at highz is a
+// z (LRM 10.3.4, 28.3.2), so on a scalar net a change to it takes the turn-off
+// delay, as a gate's does.
 module Top;
   logic scalar_in;
   wire three_delays;
   wire two_delays;
+  wire open_one;
   assign #(6, 4, 8) three_delays = scalar_in;
   assign #(5, 3) two_delays = scalar_in;
+  assign (strong0, highz1) #(6, 4, 8) open_one = scalar_in;
 
   logic [3:0] vector_in;
   wire [3:0] wide;
@@ -57,6 +61,9 @@ module Top;
     expect_bit("two_delays", two_delays, 1'b1);
     wait_until(17);
     expect_bit("three_delays", three_delays, 1'b1);
+    expect_bit("open_one", open_one, 1'b0);
+    wait_until(19);
+    expect_bit("open_one", open_one, 1'bz);
 
     // To z: the turn-off delay, or the lesser of two.
     wait_until(20);
@@ -92,6 +99,7 @@ module Top;
     // To 0: the fall delay.
     wait_until(40);
     scalar_in = 1'b0;
+    vector_in = 4'b1111;
     wait_until(42);
     expect_bit("two_delays", two_delays, 1'bx);
     wait_until(43);
@@ -100,6 +108,8 @@ module Top;
     expect_bit("two_delays", two_delays, 1'b0);
     wait_until(45);
     expect_bit("three_delays", three_delays, 1'b0);
+    wait_until(47);
+    expect_wide(4'b1111);
 
     finished = 1'b1;
   end

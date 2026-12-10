@@ -69,7 +69,6 @@
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
-#include "lyra/mir/value_parts.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/library_callback.hpp"
@@ -474,16 +473,14 @@ auto UnitLowerer::MemberCellType(
           [&](const hir::VariableStorage&) {
             return mir::ObservableCellOf(unit_.types, value_type);
           },
-          // A net of a value whose positions the net types resolve resolves
-          // its drivers; one of any other value is a net of a nettype with no
-          // resolution function, which its one driver gives whole (LRM
-          // 6.6.7).
-          [&](const hir::NetStorage&) {
+          // A net whose net type resolves its drivers resolves them by
+          // position; any other is a net with no resolution function, which
+          // its one driver gives whole (LRM 6.6.7).
+          [&](const hir::NetStorage& net) {
             return mir::LibraryTypeOf(
                 unit_.types,
-                mir::NetResolves(unit_, value_type)
-                    ? support::LibraryDecl::kResolvedNet
-                    : support::LibraryDecl::kUnresolvedNet,
+                net.declaration.resolved ? support::LibraryDecl::kResolvedNet
+                                         : support::LibraryDecl::kUnresolvedNet,
                 value_type);
           },
           [&](const hir::ReferenceStorage& reference) {

@@ -1,16 +1,31 @@
 #pragma once
 
+#include <optional>
+#include <vector>
+
 #include <slang/ast/Expression.h>
 #include <slang/ast/Symbol.h>
 
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/source_span.hpp"
+#include "lyra/hir/structural_data_object.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
 class StructuralScopeLowerer;
+
+// For each operand of `expr`, in the order written, the declaration of the net
+// it names part of: a net or a constant select of one, with selects folded
+// against `eval_scope`, and nothing for an operand that names no net. A
+// concatenation nested in another contributes its own operands, so `expr` is a
+// net lvalue (LRM 10.11 `net_lvalue`) exactly where every one names a net. A
+// net named twice is listed twice.
+auto NetsOfOperands(
+    const slang::ast::Symbol& eval_scope, const slang::ast::Expression& expr)
+    -> diag::Result<std::vector<std::optional<hir::StructuralNetDecl>>>;
 
 // The parts of nets a net lvalue names, as one side of a join (LRM 10.11
 // `net_lvalue`). A name with a constant select names one part; a concatenation

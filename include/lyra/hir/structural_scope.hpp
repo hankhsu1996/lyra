@@ -29,6 +29,7 @@
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/foreign_export.hpp"
 #include "lyra/hir/foreign_import_id.hpp"
+#include "lyra/hir/gate_instance.hpp"
 #include "lyra/hir/operands.hpp"
 #include "lyra/hir/owned_child_step.hpp"
 #include "lyra/hir/pattern.hpp"
@@ -592,7 +593,8 @@ struct LeftUnconnected {
 // (the peer's reads for an input port, the child port for an output port;
 // empty for a `ref` port). HIR holds it verbatim and HIR-to-MIR realizes it.
 //
-// A bidirectional port is not one of these. Nothing crosses it in either
+// A bidirectional port is not one of these, nor is an input or an output that
+// merges the nets it connects (LRM 23.3.3.7). Nothing crosses either in any
 // direction, so it has no source, no sink and nothing to wait on; what it
 // states is a join.
 struct DataPortConnection {
@@ -644,10 +646,12 @@ using NetSide = std::vector<ExprId>;
 // position-wise from the most significant end, so which positions of one net
 // meet which of another follows from the sides.
 //
-// Nothing is driven, read, or waited on: a bidirectional connection (LRM
-// 23.3.3), whose two sides are the actual and the port, and an `alias` (LRM
-// 10.11), which lists two sides or more, both state which positions resolve
-// together and state no direction, so one construct spelling covers both.
+// Nothing is driven, read, or waited on: a port connection merging the nets on
+// its two sides, the actual and the port (LRM 23.3.3.7) -- an `inout`, or an
+// input or an output whose two sides are nets of one width and one net type --
+// and an `alias` (LRM 10.11), which lists two sides or more, both state which
+// positions resolve together and state no direction, so one construct
+// spelling covers both.
 struct NetJoin {
   diag::SourceSpan span;
   std::vector<NetSide> sides;
@@ -875,6 +879,7 @@ struct StructuralScope {
   base::Arena<Pattern, PatternId> patterns;
   base::Registry<Process, ProcessId> processes;
   base::Arena<ContinuousAssign, ContinuousAssignId> continuous_assigns;
+  base::Arena<GateInstance, GateInstanceId> gate_instances;
   base::Registry<Generate, GenerateId> generates;
   base::Registry<InstanceMemberDecl, InstanceMemberId> instance_members;
   base::Registry<InterfacePortDecl, InterfacePortId> interface_ports;
@@ -941,6 +946,10 @@ struct StructuralScope {
   // value dump (LRM 21.7.1.2) among them. The scopes inside this one describe
   // their own.
   std::vector<DescribedDataObject> described;
+  // How many values each object of the scope is constructed with that its
+  // code reads as an elaboration constant; each object's own are its
+  // construction's.
+  std::uint32_t elaboration_constant_count = 0;
 
   // The arenas holding every tree this scope's expressions name: its patterns
   // alone, since no property, sequence or constraint is written in a scope.

@@ -11,8 +11,8 @@
 #include <slang/ast/statements/ConditionalStatements.h>
 #include <slang/ast/types/Type.h>
 
-#include "lyra/hir/conversion.hpp"
 #include "lyra/hir/expr.hpp"
+#include "lyra/hir/expr_builders.hpp"
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
 #include "lyra/lowering/ast_to_hir/pattern.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
@@ -44,14 +44,8 @@ auto NullAsTypeOf(
   if (!IsNull(types, expr.type) || IsNull(types, type)) {
     return operand;
   }
-  const diag::SourceSpan span = expr.span;
   return frame.Exprs().Add(
-      hir::Expr{
-          .type = type,
-          .data =
-              hir::ConversionExpr{
-                  .kind = hir::ConversionKind::kImplicit, .operand = operand},
-          .span = span});
+      hir::MakeImplicitConversionExpr(operand, type, expr.span));
 }
 
 auto ComparandsOf(
