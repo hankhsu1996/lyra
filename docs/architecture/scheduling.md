@@ -302,17 +302,25 @@ them in a list of their own and nothing more. A write then asks one pointer whet
 else to consult -- other waits, the originals a per-interval observer is told from, a takeover or a
 sampled value -- and otherwise compares and overwrites where the value is and walks that list,
 placing each blocked reaction and asking nothing, as an async runtime's change notification compares
-and writes in place and notifies with no value. The walk links the reactions it wakes onto the back
-of that queue one after another and closes the queue once, at its end. The tree and the rest are
-made the first time one is needed, and once any other wait enrols, the reactions join it at the root
-ahead of it. A part keeps its waits apart by what each waits for -- any change of the part, or a
-posedge, a negedge or either edge of its least significant bit (LRM 9.4.2) -- as a signal keeps an
-event for each, and a change visits the waits for an edge only where that bit made it. An edge wait
-is enrolled on the part its control names, and the rule that it reads that part's least significant
-bit is applied once per part, as a change is told to it. A write tells part by part -- each part
-holding the one written, that part, its ranges, the parts inside it -- and each wait keeps when it
-enrolled, so the waits a change visits at one part are told in that order whatever each waits for.
-The order across parts is the tool's to choose (LRM 4.7).
+and writes in place and notifies with no value. A place where that list is empty as well has nothing
+to tell, and that is asked first, by every write, however it reaches the place -- a whole write, a
+write into a part in progress, a write through a reference -- so such a write is the steps to its
+part and the store: it keeps nothing and tells nothing, as a borrow guard whose flag says no borrow
+is out is a test and a store (Rust's `RefCell::borrow_mut`), and as LLVM tests `HasValueHandle`
+before it tells any handle of a value. The test stands where the write is made, so each target has
+the library's answer to it written there rather than called: the C++ backend by the library's own
+templates, the execution backend by the library's entries, which an optimized build with the
+library's bodies in reach inlines. The walk links the reactions it wakes onto the back of that queue
+one after another and closes the queue once, at its end. The tree and the rest are made the first
+time one is needed, and once any other wait enrols, the reactions join it at the root ahead of it. A
+part keeps its waits apart by what each waits for -- any change of the part, or a posedge, a negedge
+or either edge of its least significant bit (LRM 9.4.2) -- as a signal keeps an event for each, and
+a change visits the waits for an edge only where that bit made it. An edge wait is enrolled on the
+part its control names, and the rule that it reads that part's least significant bit is applied once
+per part, as a change is told to it. A write tells part by part -- each part holding the one
+written, that part, its ranges, the parts inside it -- and each wait keeps when it enrolled, so the
+waits a change visits at one part are told in that order whatever each waits for. The order across
+parts is the tool's to choose (LRM 4.7).
 
 What the write compares, and where it can say only that a part may have changed, is
 [`storage.md`](storage.md) invariant 13; a write of bits of a packed value tells each wait which of

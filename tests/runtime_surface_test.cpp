@@ -224,22 +224,26 @@ auto IsTheDesignsOwn(
 // type its design shaped therefore carries these; each is a few comparisons.
 // The list is what makes that a decision rather than a drift: an entry is added
 // only with the reason it has to be read where it is used.
-constexpr std::array<std::string_view, 13> kFoldedByTheWritePath = {
+constexpr std::array<std::string_view, 10> kFoldedByTheWritePath = {
     // Asked by every store of a cell or a net as it opens, whether the write
     // has anything to consult beyond the reactions it wakes with nothing
     // asked; where it has not, which is nearly every write, the second is all
     // the write asks before its compare.
     "lyra::runtime::Observable::Extended() const",
     "lyra::runtime::Observable::HasReachedAlone() const",
-    // Asked by every write of a net and every write through a reference as it
-    // opens, whether any wait is enrolled; and what that question reads of a
-    // place that has anything else to consult, the waits on the whole of it
-    // kept apart by the edge each waits for.
+    "lyra::runtime::IntrusiveList<lyra::runtime::WaitMembership>::Empty() "
+    "const",
+    // Asked by every write of a net, and by every store of a cell with
+    // anything else to consult, whether any wait is enrolled; and what that
+    // question reads of such a place, the waits on the whole of it kept apart
+    // by the edge each waits for.
     "lyra::runtime::Observable::HasEnrolled() const",
     "lyra::runtime::Observable::Extension::HoldsWaits() const",
     "lyra::runtime::PartWaits::Empty() const",
-    // What a cell's question whether a procedural continuous assignment
-    // overrides its writes reads, which every write through a reference asks.
+    // Whether a procedural continuous assignment overrides a cell's writes,
+    // which a store of a cell with anything else to consult asks, and what
+    // that question reads.
+    "lyra::runtime::VariableCell::OverridesWrites() const",
     "lyra::runtime::Observable::Rare() const",
     // Asked by every watched store and every watched write as it opens,
     // before it modifies anything, whether a net-change observer watches the
@@ -247,13 +251,7 @@ constexpr std::array<std::string_view, 13> kFoldedByTheWritePath = {
     // without the dialect the answer is always no, and asking it here is all
     // such a write pays.
     "lyra::runtime::Observable::WatchedPerInterval() const",
-    "lyra::runtime::WrittenPart::WatchedPerInterval() const",
-    "lyra::runtime::IntrusiveList<lyra::runtime::WaitMembership>::Empty() "
-    "const",
-    "lyra::runtime::VariableCell::OverridesWrites() const",
-    "lyra::runtime::VariableCell::Watched() const",
-    "lyra::runtime::ErasedReference::OverridesWrites() const",
-    "lyra::runtime::ErasedReference::Watched() const"};
+    "lyra::runtime::WrittenPart::WatchedPerInterval() const"};
 
 // Whether a symbol is an entity of the runtime namespace itself, or something
 // local to one, rather than a standard-library template that merely names a

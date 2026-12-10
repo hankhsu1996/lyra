@@ -8,7 +8,9 @@
 // variable at the value it was last given rather than restoring whatever a
 // procedural assignment wrote while it was overridden. The variable may be of
 // any singular type (LRM 6.4), so a real, a string and a class handle are taken
-// over and handed back the same way.
+// over and handed back the same way. A write of part of a held variable, and a
+// write through a `ref` formal bound to one, are procedural assignments to it
+// as much as a whole write is, so each is overridden too.
 class Box;
   int id;
   function new(int id);
@@ -26,6 +28,11 @@ module Top;
   Box box = new(1);
   Box other = new(2);
 
+  task automatic set_top_bit(ref logic [3:0] target);
+    target[3] = 1'b1;
+    target += 4'd1;
+  endtask
+
   initial begin
     v = 4'd1;
     if (v !== 4'd1) $fatal(1, "a plain procedural write left %0d, expected 1", v);
@@ -38,6 +45,13 @@ module Top;
     #1;
     if (v !== 4'd3)
       $fatal(1, "a procedural write under an assign left %0d, expected 3", v);
+
+    v[1:0] = 2'b00;
+    v[2] = 1'b1;
+    set_top_bit(v);
+    #1;
+    if (v !== 4'd3)
+      $fatal(1, "a write of part of a variable under an assign left %0d", v);
 
     src = 4'd5;
     #1;

@@ -95,7 +95,7 @@ auto GcObject::Watched() const -> bool {
   return watchers_ != nullptr && watchers_->properties.HasEnrolled();
 }
 
-void GcObject::PublishChange() {
+void GcObject::PublishToWatchers() {
   if (Watched()) {
     current_runtime().WakeParkedOn(
         watchers_->properties, PartPath{}, Change::Whole());

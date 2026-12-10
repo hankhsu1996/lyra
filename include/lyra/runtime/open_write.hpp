@@ -2,8 +2,10 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
+#include <utility>
 
 #include "lyra/runtime/value_handle.hpp"
 #include "lyra/runtime/var.hpp"
@@ -32,16 +34,45 @@ struct ErasedDesignation {
 // whatever it writes there, and ends it once the write is over -- which is
 // when the wrapper is told, once, whether the write changed it.
 //
-// Which wrapper it is, and the value the write lands on as it was before, are
+// A write with nothing to consult -- nothing waits on the wrapper and nothing
+// holds its writes aside -- is where the contents lie and nothing else: each
+// step reaches its part as a read does, landing is that part, and ending it
+// does nothing. Every other write holds the bracket its wrapper opened, and
+// which wrapper it is, and the value the write lands on as it was before, are
 // the bracket's own business and held inside it. So one object serves every
 // wrapper and every value, and what it costs is what the bracket costs: what is
 // kept of the part landed on, only where something reads the answer and no step
 // has given it already.
 class OpenWrite {
  public:
+  // Opens a write in `out`: on `storage` alone where `quiet` says it has
+  // nothing to consult, and otherwise through the bracket opened on the sink
+  // `sink_of` makes, which only such a write makes. Only the test stands where
+  // the write is opened.
+  template <class SinkOf>
+  [[gnu::always_inline]] static auto OpenIn(
+      void* out, bool quiet, void* storage, SinkOf sink_of) -> OpenWrite* {
+    if (quiet) [[likely]] {
+      return std::construct_at(static_cast<OpenWrite*>(out), storage);
+    }
+    return OpenConsultingIn(out, sink_of);
+  }
+
+  explicit OpenWrite(void* storage) : storage_(storage) {
+  }
+
   template <MutationSink Sink>
-  explicit OpenWrite(Sink sink) : bracket_of_(&kBracketOf<Sink>) {
-    std::construct_at(Bracket<Sink>(bracket_.data()), sink);
+  explicit OpenWrite(Sink sink)
+      : consulting_(
+            Consulting{
+                .bracket = {},
+                .landing = {},
+                .bracket_of = &kBracketOf<Sink>,
+                .landing_of = nullptr}) {
+    std::construct_at(
+        Bracket<Sink>(BracketRoom()),
+        typename WriteBracket<Sink>::SinkToConsult{.sink = std::move(sink)});
+    storage_ = consulting_->bracket_of->storage(BracketRoom());
   }
 
   OpenWrite(const OpenWrite&) = delete;
@@ -49,37 +80,42 @@ class OpenWrite {
   OpenWrite(OpenWrite&&) = delete;
   auto operator=(OpenWrite&&) -> OpenWrite& = delete;
 
-  ~OpenWrite() {
-    if (landing_of_ != nullptr) {
-      landing_of_->end(landing_.data(), *bracket_of_, bracket_.data());
+  [[gnu::always_inline]] ~OpenWrite() {
+    if (consulting_.has_value()) [[unlikely]] {
+      EndConsulting();
     }
-    bracket_of_->end(bracket_.data());
   }
 
   // The whole of the wrapper's contents, designated within this write.
-  [[nodiscard]] auto Whole() -> ErasedDesignation {
-    return ErasedDesignation{
-        .write = this, .at = bracket_of_->storage(bracket_.data())};
+  [[nodiscard, gnu::always_inline]] auto Whole() -> ErasedDesignation {
+    return ErasedDesignation{.write = this, .at = storage_};
   }
 
-  // A step formed the part it reaches as `formed` says.
-  void Formed(const StepFormed& formed) {
-    bracket_of_->formed(bracket_.data(), formed);
+  // The write went on to an element of the part it had reached, which forming
+  // did `formed` to, by the step `step_of` makes. A write with nothing to
+  // consult asks neither, and only that test stands where the step is taken.
+  template <class StepOf>
+  [[gnu::always_inline]] void SteppedToElement(
+      value::Formation formed, StepOf step_of) {
+    if (!consulting_.has_value()) [[likely]] {
+      return;
+    }
+    TellSteppedToElement(formed, step_of);
   }
 
   // The write went on to a part of the one it had reached, by `step`.
   void Stepped(const PartPath& step) {
-    bracket_of_->stepped(bracket_.data(), step);
+    consulting_->bracket_of->stepped(BracketRoom(), step);
   }
 
   // A write of a run of elements changed those from `begin` to one before
   // `end`, none where the two are the same. A write that kept the array the
   // run is written over tells what it finds comparing that instead.
   void Moved(std::int64_t begin, std::int64_t end) {
-    if (landing_of_ != nullptr) {
+    if (!consulting_.has_value() || consulting_->landing_of != nullptr) {
       return;
     }
-    bracket_of_->moved(bracket_.data(), begin, end);
+    consulting_->bracket_of->moved(BracketRoom(), begin, end);
   }
 
   // A run of the elements of `part`, a fixed-size array laid out by `type`,
@@ -89,27 +125,31 @@ class OpenWrite {
   // it. It announces nothing itself; what the run modifies is announced
   // element by element.
   void KeepForARun(const value::ValueType& type, void* part) {
-    if (!bracket_of_->watched_inside(bracket_.data())) {
+    if (!consulting_.has_value() ||
+        !consulting_->bracket_of->watched_inside(BracketRoom())) {
       return;
     }
-    std::construct_at(Landing<LaidOutLanding>(landing_.data()), type, part);
-    landing_of_ = &kLaidOutLandingOf;
+    std::construct_at(Landing<LaidOutLanding>(LandingRoom()), type, part);
+    consulting_->landing_of = &kLaidOutLandingOf;
   }
 
   // Whether what a write lands on is worth keeping from before it; and the
   // bits a write moved, told by a write into some bits of a packed value, which
-  // keeps and compares those bits itself.
-  [[nodiscard]] auto Tells() -> bool {
-    return bracket_of_->undecided(bracket_.data());
+  // keeps and compares those bits itself. The second, as a step the write went
+  // on by, is told only to a write the first said tells.
+  [[nodiscard, gnu::always_inline]] auto Tells() -> bool {
+    return consulting_.has_value() &&
+           consulting_->bracket_of->undecided(BracketRoom());
   }
   void Landed(const Change& change) {
-    bracket_of_->landed(bracket_.data(), change);
+    consulting_->bracket_of->landed(BracketRoom(), change);
   }
 
   // Whether a modification the write is still to make has to be announced,
   // which only a write a per-interval observer watches has to do.
-  [[nodiscard]] auto Announces() -> bool {
-    return bracket_of_->announces(bracket_.data());
+  [[nodiscard, gnu::always_inline]] auto Announces() -> bool {
+    return consulting_.has_value() &&
+           consulting_->bracket_of->announces(BracketRoom());
   }
 
   // Announces that the part `further` leads to from the part the steps so far
@@ -118,40 +158,52 @@ class OpenWrite {
   // watches the place (LRM 9.2.2.2). A write no such observer reads asks only
   // that.
   template <class Copy>
-  void BeforeModify(const PartPath& further, Copy copy) {
-    if (!bracket_of_->announces(bracket_.data())) {
-      return;
+  [[gnu::always_inline]] void BeforeModify(const PartPath& further, Copy copy) {
+    if (Announces()) [[unlikely]] {
+      Announce(further, copy);
     }
-    bracket_of_->before_modify(bracket_.data(), further, CopyOriginalBy(copy));
   }
-  // The same of a part of a type known here, of one laid out by `type`, and
-  // of an integral value wider than a word.
+  // The same of the part the steps so far reached, of a type known here, of
+  // one laid out by `type`, and of an integral value wider than a word; the
+  // path to it is made only where the write announces.
   template <value::LyraValue Part>
-  void BeforeModifyPart(Part& part) {
-    BeforeModify(PartPath{}, [&](EffectStorage& into) {
-      return NewOriginal<ValueOriginal<Part>>(into, part);
-    });
+  [[gnu::always_inline]] void BeforeModifyPart(Part& part) {
+    if (Announces()) [[unlikely]] {
+      Announce(PartPath{}, [&](EffectStorage& into) {
+        return NewOriginal<ValueOriginal<Part>>(into, part);
+      });
+    }
   }
-  void BeforeModifyLaidOut(
-      const value::ValueType& type, void* part,
-      const PartPath& further = PartPath{}) {
+  [[gnu::always_inline]] void BeforeModifyLaidOut(
+      const value::ValueType& type, void* part) {
+    if (Announces()) [[unlikely]] {
+      Announce(PartPath{}, [&](EffectStorage& into) {
+        return NewOriginal<LaidOutOriginal>(into, type, part);
+      });
+    }
+  }
+  // The same of the part `further` leads to from there, laid out by `type`.
+  [[gnu::always_inline]] void BeforeModifyLaidOut(
+      const value::ValueType& type, void* part, const PartPath& further) {
     BeforeModify(further, [&](EffectStorage& into) {
       return NewOriginal<LaidOutOriginal>(into, type, part);
     });
   }
   template <value::HeldAsWords Wide>
-  void BeforeModifyWide(Wide part) {
-    BeforeModify(PartPath{}, [&](EffectStorage& into) {
-      return NewOriginal<WordsOriginal<Wide>>(into, part);
-    });
+  [[gnu::always_inline]] void BeforeModifyWide(Wide part) {
+    if (Announces()) [[unlikely]] {
+      Announce(PartPath{}, [&](EffectStorage& into) {
+        return NewOriginal<WordsOriginal<Wide>>(into, part);
+      });
+    }
   }
   // The same of the bits `bits` of the integral value the steps so far
   // reached, whose words `live` names: only the words they lie in.
-  void BeforeModifyBits(value::IntegralView live, value::BitPositions bits) {
-    if (!bracket_of_->announces(bracket_.data())) {
-      return;
+  [[gnu::always_inline]] void BeforeModifyBits(
+      value::IntegralView live, value::BitPositions bits) {
+    if (Announces()) [[unlikely]] {
+      consulting_->bracket_of->before_modify_bits(BracketRoom(), live, bits);
     }
-    bracket_of_->before_modify_bits(bracket_.data(), live, bits);
   }
 
   // The write lands on `part`, whose value from before the write is kept where
@@ -162,8 +214,8 @@ class OpenWrite {
       return;
     }
     BeforeModifyPart(part);
-    std::construct_at(Landing<PartLanding<Part>>(landing_.data()), part);
-    landing_of_ = &kLandingOf<Part>;
+    std::construct_at(Landing<PartLanding<Part>>(LandingRoom()), part);
+    consulting_->landing_of = &kLandingOf<Part>;
   }
 
   // The same, for a value laid out by its type where it lies, which is its
@@ -174,8 +226,8 @@ class OpenWrite {
       return;
     }
     BeforeModifyLaidOut(type, part);
-    std::construct_at(Landing<LaidOutLanding>(landing_.data()), type, part);
-    landing_of_ = &kLaidOutLandingOf;
+    std::construct_at(Landing<LaidOutLanding>(LandingRoom()), type, part);
+    consulting_->landing_of = &kLaidOutLandingOf;
   }
 
   // The same, for an integral value wider than a word where it lies, which is
@@ -187,15 +239,15 @@ class OpenWrite {
       return;
     }
     BeforeModifyWide(part);
-    std::construct_at(Landing<WideLanding<Wide>>(landing_.data()), part);
-    landing_of_ = &kWideLandingOf<Wide>;
+    std::construct_at(Landing<WideLanding<Wide>>(LandingRoom()), part);
+    consulting_->landing_of = &kWideLandingOf<Wide>;
   }
 
  private:
   // Room for the largest bracket any wrapper opens: the wrapper, a reference
   // to its storage, what the write has learned, and a copy of the storage for
   // an overridden write to land in.
-  static constexpr std::size_t kBracketCapacity = 264;
+  static constexpr std::size_t kBracketCapacity = 272;
   // Room for what a write keeps of the largest part it lands on, beside where
   // the part lies.
   static constexpr std::size_t kLandingCapacity = 176;
@@ -216,6 +268,60 @@ class OpenWrite {
         void* room, value::IntegralView live, value::BitPositions bits);
     void (*end)(void* room);
   };
+
+  // What the landing room holds, asked of the part one write landed on. Ending
+  // it tells the bracket what the landing found.
+  struct LandingOf {
+    void (*end)(void* room, const BracketOf& bracket_of, void* bracket);
+  };
+
+  // What a write with something to consult holds: the bracket its wrapper
+  // opened, what it keeps of the part it lands on, and what each room holds.
+  struct Consulting {
+    alignas(void*) std::array<std::byte, kBracketCapacity> bracket;
+    alignas(void*) std::array<std::byte, kLandingCapacity> landing;
+    const BracketOf* bracket_of;
+    const LandingOf* landing_of;
+  };
+
+  template <class SinkOf>
+  [[gnu::noinline]] static auto OpenConsultingIn(void* out, SinkOf sink_of)
+      -> OpenWrite* {
+    return std::construct_at(static_cast<OpenWrite*>(out), sink_of());
+  }
+
+  // The announcement a modification owes, made once the write found it
+  // announces at all.
+  template <class Copy>
+  [[gnu::noinline]] void Announce(const PartPath& further, Copy copy) {
+    consulting_->bracket_of->before_modify(
+        BracketRoom(), further, CopyOriginalBy(copy));
+  }
+
+  // Tells the bracket what forming did and, where it still tells, the step.
+  template <class StepOf>
+  [[gnu::noinline]] void TellSteppedToElement(
+      value::Formation formed, StepOf step_of) {
+    const PartPath step = step_of();
+    consulting_->bracket_of->formed(BracketRoom(), StepFormedAt(formed, step));
+    if (Tells()) {
+      Stepped(step);
+    }
+  }
+
+  // Ends a write with something to consult: what the landing found is told to
+  // the bracket, and the bracket ends.
+  [[gnu::noinline]] void EndConsulting() {
+    if (consulting_->landing_of != nullptr) {
+      consulting_->landing_of->end(
+          consulting_->landing.data(), *consulting_->bracket_of, BracketRoom());
+    }
+    consulting_->bracket_of->end(BracketRoom());
+  }
+
+  [[nodiscard]] auto BracketRoom() -> void* {
+    return consulting_->bracket.data();
+  }
 
   template <MutationSink Sink>
   static auto Bracket(void* room) -> WriteBracket<Sink>* {
@@ -295,17 +401,14 @@ class OpenWrite {
     WriteOriginal<Wide> kept;
   };
 
-  // What the landing room holds, asked of the part one write landed on. Ending
-  // it tells the bracket what the landing found.
-  struct LandingOf {
-    void (*end)(void* room, const BracketOf& bracket_of, void* bracket);
-  };
-
   template <typename Kept>
   static auto Landing(void* room) -> Kept* {
     static_assert(sizeof(Kept) <= kLandingCapacity);
     static_assert(alignof(Kept) <= alignof(void*));
     return static_cast<Kept*>(room);
+  }
+  [[nodiscard]] auto LandingRoom() -> void* {
+    return consulting_->landing.data();
   }
 
   template <typename Part>
@@ -340,10 +443,11 @@ class OpenWrite {
         std::destroy_at(landing);
       }};
 
-  alignas(void*) std::array<std::byte, kBracketCapacity> bracket_{};
-  alignas(void*) std::array<std::byte, kLandingCapacity> landing_{};
-  const BracketOf* bracket_of_;
-  const LandingOf* landing_of_ = nullptr;
+  // Where the contents of the wrapper lie, or, for an overridden write, where
+  // the write lands instead.
+  void* storage_ = nullptr;
+  // None for a write with nothing to consult.
+  std::optional<Consulting> consulting_;
 };
 
 }  // namespace lyra::runtime

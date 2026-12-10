@@ -1961,7 +1961,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     // object's properties answers the object it writes.
     case LibraryDecl::kOpenWrite: {
       static constexpr LibraryDeclData kOpenWrite = kHandle(
-          "open write", "open_write", kWordsNeedingEnd(456),
+          "open write", "open_write", kWordsNeedingEnd(480),
           "lyra::runtime::ScopedMutation", kReportsToASink, kOpenWriteAccesses,
           LifetimeCategory::kPointer, NoMember{});
       return &kOpenWrite;

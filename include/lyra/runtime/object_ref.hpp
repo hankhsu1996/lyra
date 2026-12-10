@@ -29,7 +29,10 @@ class IntrusiveList;
 //
 // Every member is defined in this class's own source file, because a unit
 // building an object of a source-language class reaches each of them, and a
-// definition written here would be compiled again by every such unit.
+// definition written here would be compiled again by every such unit -- except
+// the test every write to a property makes first, and the end of such a write,
+// which makes that test before anything else: each is a null test where it is
+// written.
 class GcObject : public ObjectHeader,
                  public std::enable_shared_from_this<GcObject> {
  public:
@@ -61,6 +64,15 @@ class GcObject : public ObjectHeader,
   // Whether a write to one of this object's properties has anyone to tell.
   [[nodiscard]] auto Watched() const -> bool;
 
+  // Whether a write to one of this object's properties has nothing to do but
+  // store, because no wait has ever reached the object. Written here, and
+  // forced inline, because every such write asks it first; an object a wait
+  // once reached answers no, and the write then asks whether one is enrolled
+  // still.
+  [[nodiscard, gnu::always_inline]] auto Quiet() const -> bool {
+    return watchers_ == nullptr;
+  }
+
   // Which of this object's random variables and constraint blocks are on (LRM
   // 18.8, 18.9) and where each `randc` variable is in its cycle (LRM 18.4.2),
   // made the first time it is asked for, since most objects are never asked.
@@ -69,7 +81,11 @@ class GcObject : public ObjectHeader,
   void CopyModesOf(const GcObject& source);
 
   // A write to one of this object's properties is over.
-  void PublishChange();
+  void PublishChange() {
+    if (!Quiet()) {
+      PublishToWatchers();
+    }
+  }
 
   // The reference the code creating this object holds, taken over by the
   // `new` that created it as soon as the object exists whole and before its
@@ -86,6 +102,10 @@ class GcObject : public ObjectHeader,
   struct Watchers;
 
   [[nodiscard]] auto WatchersOf() -> Watchers&;
+
+  // Tells the waits on this object's properties that one was written, where
+  // any is enrolled.
+  void PublishToWatchers();
 
   std::unique_ptr<Watchers> watchers_;
   std::unique_ptr<RandomizationModes> modes_;

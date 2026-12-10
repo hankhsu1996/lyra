@@ -28,6 +28,10 @@ void VariableCell::WritePart(OwnedCall write) {
   Rare()->WritePart(std::move(write));
 }
 
+auto VariableCell::Watched() const -> bool {
+  return HasEnrolled() && !OverridesWrites();
+}
+
 auto VariableCell::ReportsTo() const -> WatchedPlace {
   return WatchedPlace{this};
 }
@@ -99,6 +103,28 @@ auto WatchedPlace::ReportedTo() const -> Observable* {
     return reference->ReportsTo();
   }
   return std::bit_cast<Observable*>(word_);
+}
+
+auto ErasedReference::OverridesWrites() const -> bool {
+  return std::visit(
+      Overloaded{
+          [](std::monostate) { return false; },
+          [](const VariableCell* variable) {
+            return variable->OverridesWrites();
+          },
+          [](const GcObject*) { return false; },
+          [](const HeldByNet&) { return false; }},
+      holder);
+}
+
+auto ErasedReference::Watched() const -> bool {
+  return std::visit(
+      Overloaded{
+          [](std::monostate) { return false; },
+          [](const VariableCell* variable) { return variable->Watched(); },
+          [](const GcObject* object) { return object->Watched(); },
+          [](const HeldByNet& net) { return net.net->HasEnrolled(); }},
+      holder);
 }
 
 void ErasedReference::AfterModify(
@@ -215,6 +241,12 @@ auto StepFormedAt(value::Formation formed, const PartPath& step) -> StepFormed {
                                .first = step.Steps().front(), .count = 1})};
   }
   throw InternalError("StepFormedAt: unknown formation");
+}
+
+void UnknownWriteOutcome() {
+  throw InternalError(
+      "WriteBracket: a write learned an outcome it cannot have -- please "
+      "report this as a bug");
 }
 
 auto ErasedReference::Part(
