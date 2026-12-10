@@ -21,9 +21,9 @@ rate is what compares Lyra with the reference simulator.
 With --count and --design it counts real designs instead of the corpus: each a
 directory `declare_external_design` wrote a case of Verilator's benchmark suite
 into, counted whole -- the instructions Lyra executes building it, and the
-instructions its program executes running the suite's quick check. The corpus
-cases are each one cost family, which says which path a change moved; a real
-design is what says whether it moved for someone who builds one.
+instructions its program executes running that case. The corpus cases are each
+one cost family, which says which path a change moved; a real design is what
+says whether it moved for someone who builds one.
 
 A case that cannot be measured costs only itself: the run goes on, the report
 carries every number that was obtained, and the case is named there with the
@@ -929,6 +929,10 @@ class Design:
     arguments: tuple[str, ...]
     # The suite's check of a run: a program and what it is handed.
     check: tuple[str, ...] | None
+    # Where a run writes the cycles of its main clock it simulated, relative to
+    # where it starts, and how many a finished run should have.
+    cycles_file: str
+    expected_cycles: int | None
 
 
 def read_design(declared: Path) -> Design:
@@ -947,6 +951,11 @@ def read_design(declared: Path) -> Design:
                 f"{declared / DESIGN_DESCRIPTION}: '{key}' is not a list of "
                 f"strings, so it was written in a form this runner does not "
                 f"read")
+    expected = described["expected_cycles"]
+    if expected is not None and not isinstance(expected, int):
+        raise ValueError(
+            f"{declared / DESIGN_DESCRIPTION}: 'expected_cycles' is not a "
+            f"count, so it was written in a form this runner does not read")
     return Design(
         name=described["name"],
         declared=declared,
@@ -954,6 +963,8 @@ def read_design(declared: Path) -> Design:
         options=tuple(described["options"]),
         arguments=tuple(described["arguments"]),
         check=tuple(described["check"]) if described["check"] else None,
+        cycles_file=described["cycles_file"],
+        expected_cycles=expected,
     )
 
 
@@ -961,12 +972,12 @@ def count_design(
     design: Design, lyra: str, backend: str, run_store: str, tmpdir: str,
     unprepared: Callable[[str], str | None],
 ) -> list[Result]:
-    """Count a real design whole: building it, and running its quick check.
+    """Count a real design whole: building it, and running the case.
 
     The build is counted as an edit loop builds, as a corpus case's is, and
     the run is counted on the program a long run would ship, optimized together
     with the runtime, as a corpus case's is. Each is one total rather than a
-    difference of two: the suite fixes how much its quick check does, and what
+    difference of two: the suite fixes how much each of its cases does, and what
     a run does once -- the design being constructed -- is part of what a user
     waits for. A total's disagreement between two counts is the small one a
     build's fixed part has, so a total is counted once. The run is then held to
@@ -1047,6 +1058,21 @@ def count_design_into(
     if design.check is not None:
         run = run_process(list(design.check), cwd=str(here))
         if record_failure(ran, "the suite's check of the counted run", run):
+            return
+    if design.expected_cycles is not None:
+        try:
+            cycles = int((here / design.cycles_file).read_text())
+        except (OSError, ValueError):
+            ran.status = STATUS_ERROR
+            ran.detail = (
+                f"the counted run wrote no count of its cycles to "
+                f"{design.cycles_file}")
+            return
+        if cycles != design.expected_cycles:
+            ran.status = STATUS_ERROR
+            ran.detail = (
+                f"the counted run simulated {cycles} cycles, but expected "
+                f"{design.expected_cycles}")
             return
     ran.instructions_per_unit = float(count)
 

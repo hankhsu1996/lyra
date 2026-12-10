@@ -74,7 +74,8 @@ inline void Warn(std::string_view what) {
     if (!arg.starts_with(kPrefix)) continue;
     const std::string_view digits = arg.substr(kPrefix.size());
     std::int32_t work = 0;
-    std::from_chars(digits.data(), digits.data() + digits.size(), work);
+    std::from_chars(
+        std::to_address(digits.begin()), std::to_address(digits.end()), work);
     return work;
   }
   return 1;

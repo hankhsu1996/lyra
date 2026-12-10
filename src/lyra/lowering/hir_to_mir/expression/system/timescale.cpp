@@ -9,8 +9,10 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/source_span.hpp"
 #include "lyra/hir/expr.hpp"
+#include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/procedural_body.hpp"
-#include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
+#include "lyra/lowering/hir_to_mir/call_operands.hpp"
+#include "lyra/lowering/hir_to_mir/expression/system/operand.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/mir/builder.hpp"
@@ -23,7 +25,6 @@ namespace lyra::lowering::hir_to_mir {
 auto LowerTimeFormatSystemSubroutineCall(
     ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
     diag::SourceSpan span) -> diag::Result<mir::Expr> {
-  const auto& hir_proc = process.HirBody();
   mir::Builder body = frame.Builder();
   const auto& args = call.arguments;
   if (!args.empty() && args.size() != 4) {
@@ -37,19 +38,16 @@ auto LowerTimeFormatSystemSubroutineCall(
   const mir::ExprId runtime_id =
       body.Add(BuildCurrentRuntimeCallExpr(process.Owner().Unit()));
   // Every argument but the suffix is a number the runtime keeps as its own
-  // setting rather than a value of the design.
+  // setting (LRM 20.4.3).
   constexpr std::size_t kSuffixPosition = 2;
+  const std::vector<hir::ExprId> operands = RequiredOperands(call);
   std::vector<mir::ExprId> call_args;
-  for (std::size_t i = 0; i < args.size(); ++i) {
-    if (!args[i].has_value()) {
-      throw InternalError(
-          "$timeformat positional argument unexpectedly elided");
-    }
-    auto lowered = process.LowerExpr(hir_proc.exprs.Get(*args[i]), frame);
-    if (!lowered) return std::unexpected(std::move(lowered.error()));
-    const mir::ExprId value = body.Add(*std::move(lowered));
-    call_args.push_back(
-        i == kSuffixPosition ? value : BuildToInt64Call(unit, body, value));
+  for (std::size_t i = 0; i < operands.size(); ++i) {
+    auto value = i == kSuffixPosition
+                     ? BuildStringOperand(process, frame, operands[i])
+                     : BuildMachineIntOperand(process, frame, operands[i]);
+    if (!value) return std::unexpected(std::move(value.error()));
+    call_args.push_back(*value);
   }
 
   const support::BuiltinFn builtin = args.empty()

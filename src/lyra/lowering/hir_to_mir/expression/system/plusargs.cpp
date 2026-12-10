@@ -14,6 +14,7 @@
 #include "lyra/lowering/hir_to_mir/callee_interface.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/condition.hpp"
+#include "lyra/lowering/hir_to_mir/expression/system/operand.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"  // IWYU pragma: keep
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
@@ -38,18 +39,11 @@ template <ExprLowerer Lowerer>
 auto LowerTestPlusargs(
     Lowerer& lowerer, WalkFrame frame, std::span<const hir::ExprId> operands)
     -> diag::Result<mir::Expr> {
-  const auto& hir_exprs = lowerer.HirExprs();
   auto& unit = lowerer.Owner().Unit();
   mir::Builder body = frame.Builder();
 
-  auto user_or = lowerer.LowerExpr(hir_exprs.Get(operands[0]), frame);
+  auto user_or = BuildStringOperand(lowerer, frame, operands[0]);
   if (!user_or) return std::unexpected(std::move(user_or.error()));
-  const mir::ExprId raw_user_id = body.Add(*std::move(user_or));
-  // A packed literal / integral variable is a legal user_string here
-  // (LRM 21.6); the runtime signature is on SV `string`, so the operand
-  // gets the value-layer conversion.
-  const mir::ExprId user_id =
-      ConvertToType(unit, body, raw_user_id, unit.builtins.string);
   const mir::ExprId runtime_id =
       body.Add(BuildCurrentRuntimeCallExpr(lowerer.Owner().Unit()));
   return mir::Expr{
@@ -57,7 +51,7 @@ auto LowerTestPlusargs(
           mir::CallExpr{
               .callee =
                   mir::Direct{.target = support::BuiltinFn::kTestPlusargs},
-              .arguments = {runtime_id, user_id}},
+              .arguments = {runtime_id, *user_or}},
       .type = unit.builtins.int_type};
 }
 
@@ -77,14 +71,8 @@ auto LowerValuePlusargs(
   mir::Builder body = steps.Body();
   const WalkFrame& step_frame = steps.Frame();
 
-  auto user_or = lowerer.LowerExpr(hir_exprs.Get(operands[0]), step_frame);
+  auto user_or = BuildStringOperand(lowerer, step_frame, operands[0]);
   if (!user_or) return std::unexpected(std::move(user_or.error()));
-  const mir::ExprId raw_user_id = body.Add(*std::move(user_or));
-  // A packed literal / integral variable is a legal user_string here
-  // (LRM 21.6); the runtime signature is on SV `string`, so the operand
-  // gets the value-layer conversion.
-  const mir::ExprId user_id =
-      ConvertToType(unit, body, raw_user_id, unit.builtins.string);
 
   // A plusarg is converted at the variable's type, which decides how the value
   // the format names is fitted to it, where the library defines that type. An
@@ -110,7 +98,7 @@ auto LowerValuePlusargs(
                   .data =
                       mir::CallExpr{
                           .callee = std::move(callee),
-                          .arguments = {runtime_id, user_id}},
+                          .arguments = {runtime_id, *user_or}},
                   .type = payload})});
 
   // The variable is formed where it is stored, so a miss evaluates nothing it

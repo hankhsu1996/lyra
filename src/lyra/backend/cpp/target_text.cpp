@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <string_view>
 #include <system_error>
 
@@ -27,15 +28,14 @@ constexpr std::size_t kNumberRoom = 72;
 template <typename Integer>
 void AppendNumber(TargetText& out, Integer value, int base) {
   std::array<char, kNumberRoom> room{};
-  const std::to_chars_result result =
-      std::to_chars(room.data(), room.data() + room.size(), value, base);
+  const std::to_chars_result result = std::to_chars(
+      std::to_address(room.begin()), std::to_address(room.end()), value, base);
   if (result.ec != std::errc{}) {
     throw InternalError(
         "backend::cpp: a whole number did not fit the room kept for writing "
         "one -- please report this as a bug");
   }
-  out += std::string_view{
-      room.data(), static_cast<std::size_t>(result.ptr - room.data())};
+  out += std::string_view(std::to_address(room.begin()), result.ptr);
 }
 
 }  // namespace

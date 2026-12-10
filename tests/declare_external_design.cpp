@@ -1,9 +1,10 @@
 // Writes one case of the external design suite into a directory as Lyra is
 // told of it, for whatever measures the case outside the test that holds how
 // far it gets: its declaration, the directory its run starts in, and a
-// `case.json` naming that directory, the front end's options its design is
-// built with, the arguments its run is given and the command that checks the
-// run.
+// `case.json` naming that directory, the options its design is built with, the
+// arguments its run is given, the command that checks the run,
+// and the cycles of its main clock a finished run simulates, with the file in
+// which the run writes them.
 //
 // Only a case that builds, runs and passes its check is written. What measures
 // one is counting the work of a design that works, and a case recorded as
@@ -16,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <span>
@@ -55,7 +57,8 @@ auto main(int argc, char** argv) -> int {
   const auto found =
       std::ranges::find(corpus.cases, name, &lyra::test::DesignCase::name);
   if (found == corpus.cases.end()) {
-    std::cerr << "error: the suite has no case '" << name << "'\n";
+    std::cerr << "error: '" << name
+              << "' is no case the external design test runs\n";
     return 1;
   }
   if (const auto recorded = corpus.recorded.find(name);
@@ -67,14 +70,25 @@ auto main(int argc, char** argv) -> int {
 
   std::filesystem::create_directories(work);
   const std::filesystem::path run = lyra::test::LayOutDesign(*found, work);
-  const auto options = corpus.options.find(found->design_name);
+  // What the build is handed: Lyra's own options for the design, then the
+  // front end's, as the test hands them.
+  std::vector<std::string> options;
+  for (const auto* listed : {&corpus.build_options, &corpus.options}) {
+    if (const auto of_design = listed->find(found->design_name);
+        of_design != listed->end()) {
+      std::ranges::copy(of_design->second, std::back_inserter(options));
+    }
+  }
   const nlohmann::json described = {
       {"name", found->name},
       {"run", run.lexically_relative(work).string()},
-      {"options", options == corpus.options.end() ? std::vector<std::string>{}
-                                                  : options->second},
+      {"options", options},
       {"arguments", found->arguments},
       {"check", found->check ? nlohmann::json(*found->check) : nullptr},
+      {"cycles_file", lyra::test::kCyclesFile},
+      {"expected_cycles", found->expected_cycles
+                              ? nlohmann::json(*found->expected_cycles)
+                              : nullptr},
   };
   std::ofstream(work / "case.json") << described.dump(2) << "\n";
   return 0;

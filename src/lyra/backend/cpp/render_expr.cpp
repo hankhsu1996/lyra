@@ -4,8 +4,8 @@
 #include <array>
 #include <charconv>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -622,15 +622,14 @@ void RenderFloatingLiteral(
   const FloatSpelling spelling = FloatSpellingOf(width);
   std::array<char, 64> room{};
   const std::to_chars_result converted = std::to_chars(
-      room.data(), room.data() + room.size(), value, std::chars_format::general,
-      spelling.digits);
+      std::to_address(room.begin()), std::to_address(room.end()), value,
+      std::chars_format::general, spelling.digits);
   if (converted.ec != std::errc{}) {
     throw InternalError(
         "RenderFloatingLiteral: a float did not fit the room kept for "
         "writing one -- please report this as a bug");
   }
-  const std::string_view body{
-      room.data(), static_cast<std::size_t>(converted.ptr - room.data())};
+  const std::string_view body(std::to_address(room.begin()), converted.ptr);
   out += body;
   // The general form drops a trailing decimal point, which the C++ lexer
   // rejects before a suffix, so a whole number gets one back.

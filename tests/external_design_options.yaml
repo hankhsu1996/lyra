@@ -16,5 +16,7 @@ NVDLA:
   - -Wno-error=duplicate-definition
 OpenTitan:
   - --relax-enum-conversions
+Servant:
+  - --allow-use-before-declare
 Vortex:
   - --allow-hierarchical-const

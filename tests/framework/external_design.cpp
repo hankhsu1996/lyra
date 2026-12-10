@@ -3,12 +3,14 @@
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <iterator>
 #include <map>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <string>
 #include <string_view>
@@ -17,14 +19,12 @@
 #include <vector>
 #include <yaml-cpp/yaml.h>
 
+#include "conformance/framework/case.hpp"
 #include "tools/cpp/runfiles/runfiles.h"
 
 namespace lyra::test {
 
 namespace {
-
-// The tag the suite gives the case that says whether a design works at all.
-constexpr std::string_view kQuickCheckTag = "sanity";
 
 auto StepNamed(std::string_view name) -> std::optional<DesignStep> {
   for (const DesignStep step :
@@ -249,10 +249,13 @@ auto DeclarationOf(
       time_scale);
 }
 
-// Every case of one design that the suite marks as its quick check.
-auto QuickChecksOf(
+// The cases of one design that `listed` names, each `<configuration>:<test>`.
+// A listed case the suite does not have, or whose cycle count the suite states
+// as something other than a count, is a problem rather than a case.
+auto ListedCasesOf(
     const std::string& design, const std::filesystem::path& design_dir,
-    const std::filesystem::path& suite) -> std::vector<DesignCase> {
+    const std::filesystem::path& suite, std::set<std::string> listed,
+    std::vector<std::string>& problems) -> std::vector<DesignCase> {
   const YAML::Node descriptor =
       YAML::LoadFile((design_dir / "descriptor.yaml").string());
   const YAML::Node execute = Section(descriptor, "execute");
@@ -279,14 +282,15 @@ auto QuickChecksOf(
       }
     }
     for (const std::string& test : tests) {
+      if (listed.erase(std::format("{}:{}", configuration, test)) == 0) {
+        continue;
+      }
       const Sections run = {
           Section(execute, "common"), Section(Section(execute, "tests"), test),
           Section(configured, "common"),
           Section(Section(configured, "tests"), test)};
-      const std::vector<std::string> tags = ListOf(run, "tags");
-      if (std::ranges::find(tags, kQuickCheckTag) == tags.end()) continue;
 
-      DesignCase quick{
+      DesignCase chosen{
           .name = std::format("{}:{}:{}", design, configuration, test),
           .design_name = design,
           .declaration = DeclarationOf(
@@ -294,15 +298,33 @@ auto QuickChecksOf(
               {Section(descriptor, "compile"), Section(stated, "compile")}),
           .files = {},
           .arguments = ListOf(run, "args"),
-          .check = std::nullopt};
+          .check = std::nullopt,
+          .expected_cycles = std::nullopt};
       for (const std::string& file : ListOf(run, "files")) {
-        quick.files.push_back(design_dir / file);
+        chosen.files.push_back(design_dir / file);
       }
       if (const auto hook = LastOf(run, "postHook")) {
-        quick.check = std::vector{(design_dir / *hook).string()};
+        chosen.check = std::vector{(design_dir / *hook).string()};
       }
-      cases.push_back(std::move(quick));
+      if (const auto cycles = LastOf(run, "expectedCycles")) {
+        chosen.expected_cycles = conformance::framework::ReadDecimal(*cycles);
+        if (!chosen.expected_cycles) {
+          problems.push_back(
+              std::format(
+                  "the suite states '{}' as the cycles '{}' runs, which is not "
+                  "a count",
+                  *cycles, chosen.name));
+          continue;
+        }
+      }
+      cases.push_back(std::move(chosen));
     }
+  }
+  for (const std::string& missing : listed) {
+    problems.push_back(
+        std::format(
+            "a case '{}' is listed for '{}', which the suite does not have",
+            missing, design));
   }
   return cases;
 }
@@ -334,10 +356,20 @@ auto Locate(
   return Located{.path = path, .root = base};
 }
 
-// Every quick check of every design the benchmark suite holds.
+// The cases `tests/external_design_cases.yaml` lists of the designs the
+// benchmark suite holds. A design of the suite it lists nothing of would be
+// left out of every run with nothing saying so, and a design it lists that the
+// suite does not hold names nothing, so each is a problem of the run's inputs.
 auto BenchmarkSuiteCases(
     const bazel::tools::cpp::runfiles::Runfiles& runfiles,
     std::vector<std::string>& problems) -> std::vector<DesignCase> {
+  std::map<std::string, std::set<std::string>> listed;
+  for (const auto& entry : YAML::LoadFile(
+           runfiles.Rlocation("_main/tests/external_design_cases.yaml"))) {
+    for (const YAML::Node& name : entry.second) {
+      listed[entry.first.as<std::string>()].insert(name.as<std::string>());
+    }
+  }
   const auto located = Locate(runfiles, "rtlmeter", "rtl/__rtlmeter_utils.sv");
   if (!located) {
     problems.emplace_back("the benchmark suite is not among this run's inputs");
@@ -353,8 +385,24 @@ auto BenchmarkSuiteCases(
   }
   std::vector<DesignCase> cases;
   for (const std::filesystem::path& dir : design_dirs) {
-    auto quick = QuickChecksOf(dir.filename().string(), dir, suite);
-    std::ranges::move(quick, std::back_inserter(cases));
+    const std::string design = dir.filename().string();
+    const auto of_design = listed.find(design);
+    if (of_design == listed.end()) {
+      problems.push_back(
+          std::format(
+              "no case is listed for '{}', a design of the suite", design));
+      continue;
+    }
+    std::ranges::move(
+        ListedCasesOf(
+            design, dir, suite, std::move(of_design->second), problems),
+        std::back_inserter(cases));
+    listed.erase(of_design);
+  }
+  for (const std::string& design : std::views::keys(listed)) {
+    problems.push_back(
+        std::format(
+            "cases are listed for '{}', which is not a design", design));
   }
   return cases;
 }
@@ -472,14 +520,15 @@ auto DescribedSuiteCases(
               .declaration = declaration,
               .files = {},
               .arguments = std::move(arguments),
-              .check = check});
+              .check = check,
+              .expected_cycles = std::nullopt});
     }
   }
   return cases;
 }
 
-// The options the file at `path` lists for each design, a list naming no
-// design of `corpus` being one of its problems.
+// The options the file at `path` lists for each design, a list for a design no
+// case of `corpus` builds being one of its problems.
 auto OptionsListed(
     const bazel::tools::cpp::runfiles::Runfiles& runfiles,
     const std::string& path, DesignCorpus& corpus)
@@ -493,7 +542,7 @@ auto OptionsListed(
     if (std::ranges::none_of(corpus.cases, is_of)) {
       corpus.problems.push_back(
           std::format(
-              "options are listed for '{}', which is not a design", design));
+              "options are listed for '{}', which no case builds", design));
       continue;
     }
     std::vector<std::string> options;
@@ -562,6 +611,23 @@ auto LoadDesignCorpus(const bazel::tools::cpp::runfiles::Runfiles& runfiles)
   corpus.build_options = OptionsListed(
       runfiles, "_main/tests/external_design_build_options.yaml", corpus);
   return corpus;
+}
+
+auto CycleCountDiffers(const std::filesystem::path& run, std::uint64_t expected)
+    -> std::optional<std::string> {
+  std::ifstream in(run / kCyclesFile);
+  const std::optional<std::uint64_t> cycles =
+      conformance::framework::ReadDecimal(
+          std::string(std::istreambuf_iterator<char>(in), {}));
+  if (!cycles) {
+    return std::format(
+        "The run wrote no count of its cycles to {}", kCyclesFile);
+  }
+  if (*cycles != expected) {
+    return std::format(
+        "Simulated {} cycles, but expected {}", *cycles, expected);
+  }
+  return std::nullopt;
 }
 
 auto LayOutDesign(const DesignCase& design, const std::filesystem::path& work)

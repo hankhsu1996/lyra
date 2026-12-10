@@ -9,6 +9,7 @@
 #include <expected>
 #include <format>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -16,6 +17,8 @@
 #include <system_error>
 #include <utility>
 #include <vector>
+
+#include "conformance/framework/case.hpp"
 
 namespace conformance::framework {
 namespace {
@@ -40,17 +43,6 @@ auto Tokens(std::string_view text) -> std::vector<std::string_view> {
   return tokens;
 }
 
-auto ReadUnsigned(std::string_view digits) -> std::optional<std::uint64_t> {
-  std::uint64_t value = 0;
-  const auto [end, failed] =
-      std::from_chars(digits.data(), digits.data() + digits.size(), value);
-  if (digits.empty() || failed != std::errc{} ||
-      end != digits.data() + digits.size()) {
-    return std::nullopt;
-  }
-  return value;
-}
-
 // How many femtoseconds one unit of a dump's time stands for, read off its
 // $timescale: 1, 10 or 100 of s, ms, us, ns, ps or fs, the number and the
 // unit together or apart (LRM 21.7.2.1 `time_number`, `time_unit`).
@@ -69,7 +61,7 @@ auto FemtosecondsPerUnit(std::string_view spelled)
       continue;
     }
     const std::optional<std::uint64_t> number =
-        ReadUnsigned(spelled.substr(0, spelled.size() - unit.size()));
+        ReadDecimal(spelled.substr(0, spelled.size() - unit.size()));
     if (!number || (*number != 1 && *number != 10 && *number != 100)) {
       return std::nullopt;
     }
@@ -128,7 +120,7 @@ auto Widened(std::string_view digits, std::string_view size) -> std::string {
     lowered.push_back(
         static_cast<char>(std::tolower(static_cast<unsigned char>(digit))));
   }
-  const std::optional<std::uint64_t> width = ReadUnsigned(size);
+  const std::optional<std::uint64_t> width = ReadDecimal(size);
   if (!width || lowered.empty() || lowered.size() >= *width) {
     return lowered;
   }
@@ -140,7 +132,7 @@ auto Widened(std::string_view digits, std::string_view size) -> std::string {
 // Whether `size` is one a declaration may give: a number of bits, or for a
 // port its index range or 1 (LRM 21.7.2.1, 21.7.4.2).
 auto IsSize(std::string_view kind, std::string_view size) -> bool {
-  if (ReadUnsigned(size)) {
+  if (ReadDecimal(size)) {
     return true;
   }
   if (kind != "port" || !size.starts_with('[') || !size.ends_with(']')) {
@@ -149,8 +141,8 @@ auto IsSize(std::string_view kind, std::string_view size) -> bool {
   const std::string_view range = size.substr(1, size.size() - 2);
   const std::size_t colon = range.find(':');
   return colon != std::string_view::npos &&
-         ReadUnsigned(range.substr(0, colon)) &&
-         ReadUnsigned(range.substr(colon + 1));
+         ReadDecimal(range.substr(0, colon)) &&
+         ReadDecimal(range.substr(colon + 1));
 }
 
 auto Joined(const std::vector<std::string>& path, std::string_view name)
@@ -283,7 +275,7 @@ auto Parse(std::string_view text) -> std::expected<Dump, std::string> {
     } else if (token == "$vcdclose") {
       // The time the dump was closed at, and nothing else (LRM 21.7.4.1).
       if (at + 2 >= tokens.size() || !tokens[at + 1].starts_with('#') ||
-          !ReadUnsigned(tokens[at + 1].substr(1)) || tokens[at + 2] != "$end") {
+          !ReadDecimal(tokens[at + 1].substr(1)) || tokens[at + 2] != "$end") {
         return std::unexpected("a $vcdclose is not a time and $end");
       }
       at += 2;
@@ -296,7 +288,7 @@ auto Parse(std::string_view text) -> std::expected<Dump, std::string> {
           Section{.keyword = std::string(token), .values = {}});
       section = &dump.moments[now].sections.back();
     } else if (token.starts_with('#')) {
-      const std::optional<std::uint64_t> time = ReadUnsigned(token.substr(1));
+      const std::optional<std::uint64_t> time = ReadDecimal(token.substr(1));
       if (!time) {
         return std::unexpected(std::format("'{}' is no time", token));
       }
@@ -323,9 +315,10 @@ auto Parse(std::string_view text) -> std::expected<Dump, std::string> {
       }
       const std::string_view digits = token.substr(1);
       double number = 0;
+      const char* const last = std::to_address(digits.end());
       const auto [end, failed] =
-          std::from_chars(digits.data(), digits.data() + digits.size(), number);
-      if (failed != std::errc{} || end != digits.data() + digits.size()) {
+          std::from_chars(std::to_address(digits.begin()), last, number);
+      if (failed != std::errc{} || end != last) {
         return std::unexpected(std::format("'{}' is no real value", token));
       }
       if (auto missing = record(tokens[++at], std::format("r{}", number))) {

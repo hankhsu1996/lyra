@@ -9,10 +9,10 @@
 // here is a declaration in Lyra's own form, so a case is reproduced by building
 // in the directory that declaration is written to.
 //
-// A case is the one the benchmark suite marks as a design's quick check, or one
-// run of a described suite, and what it is recorded as stopping on, and the
-// front end's options and Lyra's build options it is built with, are read
-// beside it.
+// A case is one `tests/external_design_cases.yaml` lists of a design of the
+// benchmark suite, or one run of a described suite, and what it is recorded as
+// stopping on, and the front end's options and Lyra's build options it is built
+// with, are read beside it.
 
 #include <cstdint>
 #include <filesystem>
@@ -54,7 +54,20 @@ struct DesignCase {
   // The check of a finished run, where the design has one: a program and what
   // it is handed, run from the directory the run started in.
   std::optional<std::vector<std::string>> check;
+  // How many cycles of its main clock a finished run simulates, where the suite
+  // states it. The suite's own module writes the count a run reached in the
+  // directory the run started in, and the check holds that count to this.
+  std::optional<std::uint64_t> expected_cycles;
 };
+
+// The file in which a run of the benchmark suite writes how many cycles of its
+// main clock it simulated, in the directory the run started in.
+inline constexpr std::string_view kCyclesFile = "_rtlmeter_cycles.txt";
+
+// Holds the count a finished run wrote in `run`, the directory it started in,
+// to `expected`, in the suite's own words. Nothing where they agree.
+auto CycleCountDiffers(const std::filesystem::path& run, std::uint64_t expected)
+    -> std::optional<std::string>;
 
 // The cases, their record, and the front end's options and Lyra's own build
 // options each design is built with, found where the build put them.
