@@ -262,14 +262,14 @@ benchmarks.
 The real designs `tests/benchmark/designs.txt` lists come first, because they are what someone
 building a design waits on: cases of Verilator's benchmark suite, each declared as
 `external_design_tests` declares it, and counted whole on the execution backend -- the instructions
-Lyra executes building it as an edit loop builds, and those its program executes running the suite's
-quick check, built as a long run ships it. Counting runs a program about fifty times slower than
-running it, so the list holds the designs whose count of both compilers fits about half an hour, and
-each is a job of its own. The corpus cases come second: each is one cost family, counted on both
-backends, and what it says is which path a real design's move came from. Two counts at an amount and
-at twice it are differenced, so what a run does once, starting and constructing the design, cancels
-exactly. A case's hand-written C++ program is counted in each run too, so each run's own report sets
-Lyra beside it, and is left out of the comparison, being the same program at both revisions.
+Lyra executes building it as an edit loop builds, and those its program executes running the case,
+built as a long run ships it. Counting runs a program about fifty times slower than running it, so
+the list holds the designs whose count of both compilers fits about half an hour, and each is a job
+of its own. The corpus cases come second: each is one cost family, counted on both backends, and
+what it says is which path a real design's move came from. Two counts at an amount and at twice it
+are differenced, so what a run does once, starting and constructing the design, cancels exactly. A
+case's hand-written C++ program is counted in each run too, so each run's own report sets Lyra
+beside it, and is left out of the comparison, being the same program at both revisions.
 
 A count is the same however loaded the machine is, which is why it can say what a timing cannot: a
 change of a few percent stands out on a runner whose wall clock moves by half from one night to the
@@ -341,9 +341,14 @@ held by `growth_tests` along the `cpp` path.
 
 The corpus states the standard a clause at a time, and each case is one small unit. What stops a
 design someone wants to simulate is a hierarchy, a size, or a way of writing that no case thinks to
-write, so `external_design_tests` builds and runs the designs of Verilator's benchmark suite: for
-each, the case the suite itself marks as its quick check, built on the execution backend, run with
-the suite's arguments, and held to the suite's own check of the output.
+write, so `external_design_tests` builds and runs the designs of Verilator's benchmark suite. Each
+case is a configuration of a design built once and a test run on it, so one costs minutes and
+gigabytes, and which cases of each design are run is Lyra's own choice, listed in
+`tests/external_design_cases.yaml`. A case is built on the execution backend, run with the suite's
+arguments, and held to the suite's own check of the run -- the program it names for the output, then
+the cycles of the main clock it states the run takes. A design of the suite that the list names no
+case of fails the run, since it would otherwise be left out of every run with nothing saying so, and
+so does a case the suite does not have, or a design it does not hold.
 
 Nothing of Lyra's is kept in the suite. `MODULE.bazel` names one commit of it, and the test writes
 each design's declaration from the descriptor the suite gives every simulator. Three things are said
@@ -353,11 +358,12 @@ unit, and, where the sources state one time scale and leave other elements witho
 for all of them.
 
 Anything applied on top of that commit, as a patch `MODULE.bazel` names, is a correction the suite
-itself has been sent. Its testbenches were run on a simulator that keeps no unknown value, so one
-can ask for what the standard does not grant, and a design stopped there is measured on nothing.
-Such a correction is right for any simulator that follows the standard, is argued from the clause
-with a case of the corpus holding it, and is applied only until the named commit contains it. One
-the suite declines is taken out again, and the case is then recorded as stopping where it does.
+itself has been sent, and is applied only until the named commit contains it. Its testbenches were
+run on one simulator, which keeps no unknown value and runs the processes one event wakes in one
+order, so one can ask for what the standard does not grant, and a design stopped there is measured
+on nothing. Such a correction is right for any simulator that follows the standard, and is argued
+from the clause with a case of the corpus holding it. One the suite declines is taken out again, and
+the case is then recorded as stopping where it does.
 
 A text the standard does not settle is not corrected, since its author is not wrong either, and
 neither is a forbidden text Lyra runs as an extension when asked

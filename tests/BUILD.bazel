@@ -911,12 +911,14 @@ cc_test(
     ],
 )
 
-# What reads the external design suite reads: the descriptions, the record, the
-# front end's options and Lyra's build options, and every suite's inputs.
+# What reads the external design suite reads: the descriptions, the cases chosen
+# of each design, the record, the front end's options and Lyra's build options,
+# and every suite's inputs.
 filegroup(
     name = "external_design_inputs",
     srcs = [
         "external_design_build_options.yaml",
+        "external_design_cases.yaml",
         "external_design_options.yaml",
         "external_design_suites.yaml",
         "paths/llvm.external_designs.yaml",
@@ -927,7 +929,7 @@ filegroup(
 
 # Designs written elsewhere, for other simulators, and kept outside this
 # repository: those of Verilator's benchmark suite, each built and run through
-# the case the suite itself marks as its quick check, and the cases of the
+# the cases `external_design_cases.yaml` chooses of it, and the cases of the
 # suites `external_design_suites.yaml` describes. A design is tens of thousands
 # to hundreds of thousands of lines, so one case is minutes and gigabytes, and
 # the suite is half a gigabyte to fetch. Its declared time is each case's whole

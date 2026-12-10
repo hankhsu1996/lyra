@@ -85,7 +85,7 @@ be much of the difference. A case whose resolution is past a third of the least 
 is an `error`, with what it measured, and so is one whose higher amount counted no more.
 
 A design's counts are totals rather than differences, `work` is 1, and `resolution_percent` is null:
-the suite fixes how much its quick check does, and what a run does once is part of what it costs.
+the suite fixes how much each of its cases does, and what a run does once is part of what it costs.
 
 ## Reading `growth`
 

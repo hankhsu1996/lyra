@@ -211,7 +211,7 @@ def main() -> None:
         print("### Real designs")
         print()
         print("Instructions Lyra executes building each design, and that its "
-              "program executes running the design's quick check.")
+              "program executes running the case named.")
         print()
         print_table(header.format("Design", "Measure"), primary)
     if stages:

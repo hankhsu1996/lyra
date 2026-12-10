@@ -21,9 +21,9 @@
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/call_operands.hpp"
-#include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/expression/calls.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
+#include "lyra/lowering/hir_to_mir/expression/system/operand.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
@@ -257,12 +257,8 @@ auto LowerMemFileSystemSubroutineCallStmt(
   const WalkFrame& step_frame = steps.Frame();
   mir::Builder body = steps.Body();
 
-  auto name_or = process.LowerExpr(hir_proc.exprs.Get(head[0]), step_frame);
+  auto name_or = BuildStringOperand(process, step_frame, head[0]);
   if (!name_or) return std::unexpected(std::move(name_or.error()));
-  // The file name is an SV string; a string literal reaches here as a packed
-  // value, so route it to the runtime's String type (LRM 21.4 / 21.5).
-  const mir::ExprId name_id = ConvertToType(
-      unit, body, body.Add(*std::move(name_or)), unit.builtins.string);
 
   auto memory = NameMemory(process, step_frame, mem_hir);
   if (!memory) return std::unexpected(std::move(memory.error()));
@@ -291,7 +287,7 @@ auto LowerMemFileSystemSubroutineCallStmt(
   if (enumerated) {
     operands.push_back(mir::BuildEnumMemberTable(unit, body, elem_mir));
   }
-  operands.push_back(name_id);
+  operands.push_back(*name_or);
   for (const mir::ExprId operand : addressing->operands) {
     operands.push_back(operand);
   }
@@ -304,10 +300,9 @@ auto LowerMemFileSystemSubroutineCallStmt(
   const std::optional<hir::ExprId> start = OptionalOperand(call, 2);
   const std::optional<hir::ExprId> finish = OptionalOperand(call, 3);
   if (start.has_value()) {
-    auto start_or = process.LowerExpr(hir_proc.exprs.Get(*start), step_frame);
+    auto start_or = BuildMachineIntOperand(process, step_frame, *start);
     if (!start_or) return std::unexpected(std::move(start_or.error()));
-    operands.push_back(
-        BuildToInt64Call(unit, body, body.Add(*std::move(start_or))));
+    operands.push_back(*start_or);
   } else {
     if (finish.has_value()) {
       throw InternalError(
@@ -319,10 +314,9 @@ auto LowerMemFileSystemSubroutineCallStmt(
     operands.push_back(addressing->lowest_address);
   }
   if (finish.has_value()) {
-    auto finish_or = process.LowerExpr(hir_proc.exprs.Get(*finish), step_frame);
+    auto finish_or = BuildMachineIntOperand(process, step_frame, *finish);
     if (!finish_or) return std::unexpected(std::move(finish_or.error()));
-    operands.push_back(
-        BuildToInt64Call(unit, body, body.Add(*std::move(finish_or))));
+    operands.push_back(*finish_or);
   }
 
   // The words the task moves, which the memory's own code then reads or

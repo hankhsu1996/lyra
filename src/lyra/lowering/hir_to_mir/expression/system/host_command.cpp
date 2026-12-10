@@ -8,9 +8,8 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
-#include "lyra/hir/procedural_body.hpp"
 #include "lyra/lowering/hir_to_mir/call_operands.hpp"
-#include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
+#include "lyra/lowering/hir_to_mir/expression/system/operand.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/mir/builder.hpp"
@@ -29,19 +28,14 @@ auto LowerHostCommandSystemSubroutineCall(
   const std::optional<hir::ExprId> command = OptionalOperand(call, 0);
   std::vector<mir::ExprId> args;
   if (command) {
-    auto lowered =
-        process.LowerExpr(process.HirBody().exprs.Get(*command), frame);
-    if (!lowered) return std::unexpected(std::move(lowered.error()));
+    auto line = BuildStringOperand(process, frame, *command);
+    if (!line) return std::unexpected(std::move(line.error()));
     // Only a form that actually runs a command reaches the engine, and only to
     // publish the design's own pending output before a child process can write
     // over it; the null command runs nothing and observes the host alone.
     args.push_back(
         block.Add(BuildCurrentRuntimeCallExpr(process.Owner().Unit())));
-    // A command line written as an unsized literal arrives packed; the runtime
-    // signature is on SV `string`, so the operand takes the value-layer
-    // conversion the store boundary would give it.
-    args.push_back(ConvertToType(
-        unit, block, block.Add(*std::move(lowered)), unit.builtins.string));
+    args.push_back(*line);
   }
 
   return mir::Expr{

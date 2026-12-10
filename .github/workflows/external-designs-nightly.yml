@@ -18,8 +18,10 @@ on:
   workflow_dispatch:
 
 jobs:
-  # The cases are whatever the suites hold, so the test is asked for them
-  # rather than a list being kept here in step with it.
+  # The cases are whatever the test reads -- those
+  # `tests/external_design_cases.yaml` lists of the benchmark suite, and those
+  # of the described suites -- so the test is asked for them rather than a list
+  # being kept here in step with it.
   cases:
     name: List the cases
     runs-on: ubuntu-24.04

@@ -48,6 +48,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -617,10 +618,10 @@ auto EachAddsOf(
       const std::string_view number = last_word == std::string_view::npos
                                           ? std::string_view{}
                                           : item.substr(last_word + 1);
-      const bool counted =
-          !number.empty() &&
-          std::from_chars(number.data(), number.data() + number.size(), count)
-                  .ptr == number.data() + number.size();
+      const char* const number_end = std::to_address(number.end());
+      const auto [past, error] =
+          std::from_chars(std::to_address(number.begin()), number_end, count);
+      const bool counted = error == std::errc{} && past == number_end;
       const std::string_view kind =
           counted ? Trimmed(item.substr(0, last_word)) : item;
       if (!kind.empty()) {

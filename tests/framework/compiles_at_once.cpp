@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <gtest/gtest.h>
+#include <memory>
 #include <string_view>
 #include <system_error>
 
@@ -17,10 +18,10 @@ auto CompilesAtOnce() -> std::size_t {
   if (stated == nullptr) return 1;
   const std::string_view text = stated;
   std::size_t count = 0;
+  const char* const last = std::to_address(text.end());
   const auto [end, error] =
-      std::from_chars(text.data(), text.data() + text.size(), count);
-  const bool counted =
-      error == std::errc{} && end == text.data() + text.size() && count > 0;
+      std::from_chars(std::to_address(text.begin()), last, count);
+  const bool counted = error == std::errc{} && end == last && count > 0;
   EXPECT_TRUE(counted) << "LYRA_COMPILES_AT_ONCE is a count of one or more, "
                           "not '"
                        << text << "'";

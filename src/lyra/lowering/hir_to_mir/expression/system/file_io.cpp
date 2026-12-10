@@ -27,6 +27,7 @@
 #include "lyra/lowering/hir_to_mir/expression/calls.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
 #include "lyra/lowering/hir_to_mir/expression/system/mem_file.hpp"
+#include "lyra/lowering/hir_to_mir/expression/system/operand.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
@@ -64,24 +65,6 @@ auto BuildFileIoCall(
       .type = result_type};
 }
 
-auto LowerOperand(
-    ProcessLowerer& process, const WalkFrame& frame, hir::ExprId operand)
-    -> diag::Result<mir::Expr> {
-  return process.LowerExpr(process.HirBody().exprs.Get(operand), frame);
-}
-
-// A descriptor, a position, a count or a character the source wrote, read out
-// as the machine integer the file broker works in (LRM 21.3).
-auto BuildMachineIntOperand(
-    ProcessLowerer& process, const WalkFrame& frame, hir::ExprId operand)
-    -> diag::Result<mir::ExprId> {
-  auto operand_or = LowerOperand(process, frame, operand);
-  if (!operand_or) return std::unexpected(std::move(operand_or.error()));
-  mir::Builder block = frame.Builder();
-  return BuildToInt64Call(
-      process.Owner().Unit(), block, block.Add(*std::move(operand_or)));
-}
-
 // Every operand of the calls built here is a machine integer (LRM 21.3).
 auto LowerFixedOperandCall(
     ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
@@ -107,16 +90,15 @@ auto LowerFixedOperandCall(
 auto LowerFileOpenCall(
     ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call)
     -> diag::Result<mir::Expr> {
-  mir::Builder block = frame.Builder();
   const std::vector<hir::ExprId> head = RequiredLeadingOperands(call, 1);
-  auto name_or = LowerOperand(process, frame, head[0]);
+  auto name_or = BuildStringOperand(process, frame, head[0]);
   if (!name_or) return std::unexpected(std::move(name_or.error()));
-  std::vector<mir::ExprId> operands{block.Add(*std::move(name_or))};
+  std::vector<mir::ExprId> operands{*name_or};
   const std::optional<hir::ExprId> mode = OptionalOperand(call, 1);
   if (mode) {
-    auto mode_or = LowerOperand(process, frame, *mode);
+    auto mode_or = BuildStringOperand(process, frame, *mode);
     if (!mode_or) return std::unexpected(std::move(mode_or.error()));
-    operands.push_back(block.Add(*std::move(mode_or)));
+    operands.push_back(*mode_or);
   }
   return BuildFileIoCall(
       process, frame,

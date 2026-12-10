@@ -103,9 +103,10 @@ auto TestDeadline() -> std::optional<std::chrono::steady_clock::time_point> {
   }
   const std::string_view text = stated;
   int seconds = 0;
+  const char* const last = std::to_address(text.end());
   const auto [end, error] =
-      std::from_chars(text.data(), text.data() + text.size(), seconds);
-  if (error != std::errc{} || end != text.data() + text.size()) {
+      std::from_chars(std::to_address(text.begin()), last, seconds);
+  if (error != std::errc{} || end != last) {
     return std::nullopt;
   }
   return kStarted + std::chrono::seconds{seconds} - kReportMargin;

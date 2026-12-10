@@ -14,7 +14,7 @@
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/call_operands.hpp"
-#include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
+#include "lyra/lowering/hir_to_mir/expression/system/operand.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/statement/blocks.hpp"
@@ -57,11 +57,9 @@ auto IntegerArgument(
         frame, mir::BuildMachineIntLiteral(
                    unit, block, static_cast<std::int64_t>(absent)));
   }
-  auto lowered =
-      process.LowerExpr(process.HirBody().exprs.Get(*operand), frame);
-  if (!lowered) return std::unexpected(std::move(lowered.error()));
-  return DeclareLocal(
-      frame, BuildToInt64Call(unit, block, block.Add(*std::move(lowered))));
+  auto number = BuildMachineIntOperand(process, frame, *operand);
+  if (!number) return std::unexpected(std::move(number.error()));
+  return DeclareLocal(frame, *number);
 }
 
 // What the call states, read in the order its arguments stand (LRM 20.11):

@@ -7,7 +7,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <charconv>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -90,10 +89,9 @@ struct Request {
 };
 
 auto ReadCount(std::string_view text) -> std::optional<std::uint64_t> {
-  std::uint64_t value = 0;
-  const auto [end, failed] =
-      std::from_chars(text.data(), text.data() + text.size(), value);
-  if (failed != std::errc{} || end != text.data() + text.size() || value == 0) {
+  const std::optional<std::uint64_t> value =
+      conformance::framework::ReadDecimal(text);
+  if (value == 0) {
     return std::nullopt;
   }
   return value;

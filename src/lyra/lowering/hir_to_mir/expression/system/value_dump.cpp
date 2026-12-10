@@ -18,8 +18,8 @@
 #include "lyra/hir/timing.hpp"
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/call_operands.hpp"
-#include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/endpoint.hpp"
+#include "lyra/lowering/hir_to_mir/expression/system/operand.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
@@ -53,18 +53,6 @@ auto DumpCall(
       .type = process.Owner().Unit().builtins.void_type};
 }
 
-// A count or a size the source wrote, read out as the machine integer the
-// runtime takes it as.
-auto MachineIntOperand(
-    ProcessLowerer& process, const WalkFrame& frame, hir::ExprId operand)
-    -> diag::Result<mir::ExprId> {
-  auto lowered = process.LowerExpr(process.HirBody().exprs.Get(operand), frame);
-  if (!lowered) return std::unexpected(std::move(lowered.error()));
-  mir::Builder block = frame.Builder();
-  return BuildToInt64Call(
-      process.Owner().Unit(), block, block.Add(*std::move(lowered)));
-}
-
 // The instance an argument names, none where it names something else.
 auto NamedInstance(const hir::Expr& named) -> const hir::RoutedObjectRef* {
   const auto* primary = std::get_if<hir::PrimaryExpr>(&named.data);
@@ -78,15 +66,11 @@ auto FileNameOperand(
     ProcessLowerer& process, const WalkFrame& frame,
     std::optional<hir::ExprId> named, std::string_view otherwise)
     -> diag::Result<mir::ExprId> {
-  auto& unit = process.Owner().Unit();
-  mir::Builder block = frame.Builder();
-  if (!named.has_value()) {
-    return BuildStringValueExpr(unit, block, std::string(otherwise));
+  if (named.has_value()) {
+    return BuildStringOperand(process, frame, *named);
   }
-  auto lowered = process.LowerExpr(process.HirBody().exprs.Get(*named), frame);
-  if (!lowered) return std::unexpected(std::move(lowered.error()));
-  return ConvertToType(
-      unit, block, block.Add(*std::move(lowered)), unit.builtins.string);
+  return BuildStringValueExpr(
+      process.Owner().Unit(), frame.Builder(), std::string(otherwise));
 }
 
 // The storage a wait for a change of the variable `named` names watches, none
@@ -146,7 +130,7 @@ auto LowerDumpVars(
         process, block, support::BuiltinFn::kDumpVarsLevels,
         {mir::BuildMachineIntLiteral(process.Owner().Unit(), block, 0)});
   }
-  auto levels = MachineIntOperand(process, frame, operands.front());
+  auto levels = BuildMachineIntOperand(process, frame, operands.front());
   if (!levels) return std::unexpected(std::move(levels.error()));
   if (operands.size() == 1) {
     return DumpCall(
@@ -260,7 +244,7 @@ auto LowerValueDumpSystemSubroutineCall(
       return DumpCall(process, block, support::BuiltinFn::kDumpAll, {});
     case support::ValueDumpTask::kDumpLimit: {
       auto bytes =
-          MachineIntOperand(process, frame, RequiredOperands(call, 1)[0]);
+          BuildMachineIntOperand(process, frame, RequiredOperands(call, 1)[0]);
       if (!bytes) return std::unexpected(std::move(bytes.error()));
       return DumpCall(process, block, support::BuiltinFn::kDumpLimit, {*bytes});
     }
@@ -281,7 +265,7 @@ auto LowerValueDumpSystemSubroutineCall(
       return LowerDumpPortsControl(
           process, frame, call, support::BuiltinFn::kDumpPortsFlush, 0);
     case support::ValueDumpTask::kDumpPortsLimit: {
-      auto bytes = MachineIntOperand(
+      auto bytes = BuildMachineIntOperand(
           process, frame, RequiredLeadingOperands(call, 1)[0]);
       if (!bytes) return std::unexpected(std::move(bytes.error()));
       auto name = FileNameOperand(

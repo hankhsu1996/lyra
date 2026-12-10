@@ -11,11 +11,13 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -96,10 +98,14 @@ auto PeakResidentSize() -> std::optional<std::uint64_t> {
     }
     const std::string_view value = std::string_view(line).substr(kField.size());
     const std::size_t start = value.find_first_not_of(" \t");
+    if (start == std::string_view::npos) {
+      return std::nullopt;
+    }
+    const std::string_view digits = value.substr(start);
     std::uint64_t kib = 0;
-    if (start == std::string_view::npos ||
-        std::from_chars(value.data() + start, value.data() + value.size(), kib)
-                .ec != std::errc{}) {
+    if (std::from_chars(
+            std::to_address(digits.begin()), std::to_address(digits.end()), kib)
+            .ec != std::errc{}) {
       return std::nullopt;
     }
     return kib * 1024;

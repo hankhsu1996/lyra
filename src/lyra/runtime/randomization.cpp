@@ -3,6 +3,7 @@
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -26,9 +27,10 @@ RandomizeSettings::RandomizeSettings(std::span<const std::string> plusargs) {
     }
     const std::string_view count = text.substr(kNodeBudgetOption.size());
     std::size_t parsed = 0;
+    const char* const last = std::to_address(count.end());
     const auto [end, error] =
-        std::from_chars(count.data(), count.data() + count.size(), parsed);
-    if (error == std::errc{} && end == count.data() + count.size()) {
+        std::from_chars(std::to_address(count.begin()), last, parsed);
+    if (error == std::errc{} && end == last) {
       node_budget_ = parsed;
     }
   }

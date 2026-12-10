@@ -9,6 +9,7 @@
 #include <format>
 #include <fstream>
 #include <ios>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -397,9 +398,10 @@ auto ParseCase(
 
 auto ReadDecimal(std::string_view text) -> std::optional<std::uint64_t> {
   std::uint64_t number = 0;
+  const char* const last = std::to_address(text.end());
   const auto [end, error] =
-      std::from_chars(text.data(), text.data() + text.size(), number);
-  if (error != std::errc{} || end != text.data() + text.size()) {
+      std::from_chars(std::to_address(text.begin()), last, number);
+  if (error != std::errc{} || end != last) {
     return std::nullopt;
   }
   return number;

@@ -9,7 +9,7 @@ name: Instruction Count
 #
 # Two kinds of measurement, the way rustc-perf splits its benchmarks. The real
 # designs listed in `tests/benchmark/designs.txt` are what a user builds: each
-# is counted whole, building it and running its quick check, on the execution
+# is counted whole, building it and running the case named, on the execution
 # backend. The corpus cases are each one cost family, on both backends, and say
 # which path a move came from. Each design is a job of its own, since one is
 # minutes under callgrind, and the jobs are capped so that a pull request's own
@@ -169,8 +169,8 @@ jobs:
 
       # A count runs on one processor, so the two compilers are counted side
       # by side: a design's count is most of this job, and one after the other
-      # it would be twice that. Neither depends on the other, since a design's
-      # quick check fixes how much work its run does. Each side may address
+      # it would be twice that. Neither depends on the other, since a case of
+      # the suite fixes how much work its run does. Each side may address
       # half of what the external design test grants one step, so the two
       # together stay inside the runner's memory; one that asks for more stops
       # there, which is a finding about it.

@@ -197,7 +197,8 @@ auto BuildCommand(
 
 // Builds the case in `work` with the front end's `options` and Lyra's
 // `build_options`, and runs it there as the suite would, ending at the first
-// step that fails. The run's output is kept where the suite's check reads it.
+// step that fails. The run's output is kept where the suite's check reads it,
+// and the check is the suite's: its program, then the cycles the run reached.
 auto Carry(
     const std::filesystem::path& lyra, const DesignCase& design,
     const std::vector<std::string>& options,
@@ -224,6 +225,12 @@ auto Carry(
     const auto checked = RunFrom(run, QuotedWords(*design.check));
     if (auto ended = EndOf(DesignStep::kCheck, checked)) {
       return *std::move(ended);
+    }
+  }
+  if (design.expected_cycles) {
+    if (auto differs =
+            lyra::test::CycleCountDiffers(run, *design.expected_cycles)) {
+      return DesignStop{.at = DesignStep::kCheck, .said = *std::move(differs)};
     }
   }
   return GotAllTheWay{};
@@ -409,10 +416,12 @@ auto Subjects() -> std::vector<DesignSubject> {
   return subjects;
 }
 
-// A record naming a case no suite has, options listed for a design none has,
-// or a suite described with an input this run lacks, would hold nothing or
-// leave cases out, and every other test here would still pass.
-TEST(DesignRecord, NamesOnlyWhatTheSuiteHas) {
+// A design of the benchmark suite no case is listed for, a listed case or
+// design the suite does not have, a record naming a case no suite has, options
+// listed for a design no case builds, or a suite described with an input this
+// run lacks, would hold nothing or leave cases out, and every other test here
+// would still pass.
+TEST(DesignRecord, AgreesWithTheSuites) {
   const DesignCorpus corpus = LoadCorpus();
   for (const std::string& problem : corpus.problems) {
     ADD_FAILURE() << problem;

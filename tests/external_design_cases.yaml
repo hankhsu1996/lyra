@@ -1,0 +1,48 @@
+# The cases of each design of the benchmark suite that the external design test
+# builds and runs, keyed by the design, each named as the suite names it,
+# `<configuration>:<test>`. Which cases those are is Lyra's choice: a case is a
+# configuration built once and a test run on it, so each costs minutes and
+# gigabytes, and the cases here are the shortest test of a configuration that
+# builds in that budget.
+#
+# A design of the suite this file lists no case for fails the run, as does a
+# case the suite does not have, so a design the suite gains is never left out
+# with nothing saying so.
+BlackParrot:
+  - 1x1:hello
+Caliptra:
+  - default:hello
+Example:
+  - kind:hello
+HammerBlade:
+  - 2x1:hello
+  - 16x8:hello
+HummingbirdV2-E203:
+  - default:hello
+  - nodelay:hello
+NVDLA:
+  - default:hello
+OpenPiton:
+  - 1x1:hello
+OpenTitan:
+  - default:hello
+Servant:
+  - serv:hello
+VeeR-EH1:
+  - default:hello
+VeeR-EH2:
+  - default:hello
+VeeR-EL2:
+  - default:hello
+Vortex:
+  - mini:hello
+XiangShan:
+  - mini-chisel6:hello
+XuanTie-C906:
+  - default:hello
+XuanTie-C910:
+  - default:hello
+XuanTie-E902:
+  - default:hello
+XuanTie-E906:
+  - default:hello

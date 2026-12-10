@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -28,9 +29,10 @@ auto FingerprintOfHex(std::string_view hex) -> std::optional<Fingerprint> {
   for (std::size_t i = 0; i < fingerprint.bytes.size(); ++i) {
     const std::string_view digits = hex.substr(2 * i, 2);
     std::uint8_t byte = 0;
+    const char* const last = std::to_address(digits.end());
     const auto [end, error] =
-        std::from_chars(digits.data(), digits.data() + digits.size(), byte, 16);
-    if (error != std::errc{} || end != digits.data() + digits.size()) {
+        std::from_chars(std::to_address(digits.begin()), last, byte, 16);
+    if (error != std::errc{} || end != last) {
       return std::nullopt;
     }
     fingerprint.bytes.at(i) = byte;

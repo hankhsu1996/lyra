@@ -61,12 +61,13 @@ auto Opened(
 auto TicksOf(std::string_view text, std::int8_t precision_power)
     -> std::optional<SimTime> {
   std::uint64_t count = 0;
+  const char* const last = std::to_address(text.end());
   const auto [rest, error] =
-      std::from_chars(text.data(), text.data() + text.size(), count);
+      std::from_chars(std::to_address(text.begin()), last, count);
   if (error != std::errc{}) {
     return std::nullopt;
   }
-  const std::string_view unit(rest, text.data() + text.size());
+  const std::string_view unit(rest, last);
   int unit_power = 0;
   if (unit == "s") {
     unit_power = 0;
@@ -109,9 +110,10 @@ ValueDumps::ValueDumps(std::span<const std::string> plusargs) {
       std::string_view path = named;
       if (colon != std::string_view::npos) {
         const std::string_view count = named.substr(colon + 1);
+        const char* const last = std::to_address(count.end());
         const auto [end, error] =
-            std::from_chars(count.data(), count.data() + count.size(), levels);
-        if (error == std::errc{} && end == count.data() + count.size()) {
+            std::from_chars(std::to_address(count.begin()), last, levels);
+        if (error == std::errc{} && end == last) {
           path = named.substr(0, colon);
         } else {
           levels = 0;
