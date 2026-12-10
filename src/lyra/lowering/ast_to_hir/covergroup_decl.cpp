@@ -1279,4 +1279,11 @@ auto InheritedCovergroupProperty(const slang::ast::ClassPropertySymbol& prop)
       "embeds, which the front end refuses (LRM 19.4.1)");
 }
 
+auto NamesEmbeddedCovergroup(const slang::ast::ClassPropertySymbol& prop)
+    -> bool {
+  const auto* covergroup =
+      prop.getType().getCanonicalType().as_if<slang::ast::CovergroupType>();
+  return covergroup != nullptr && EmbeddingOf(*covergroup) != nullptr;
+}
+
 }  // namespace lyra::lowering::ast_to_hir

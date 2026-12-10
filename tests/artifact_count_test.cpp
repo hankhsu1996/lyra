@@ -1909,9 +1909,8 @@ TEST(ArtifactCount, ADesignWritingNothingOptionalCompilesItsFloor) {
   // What every design compiles whatever it writes: each unit, how many bodies
   // it is compiled to, the classes it defines with how many callables each
   // declares, and how many its namespace declares. A feature made to cost every
-  // design, a library class or a
-  // callable every unit states, changes these numbers in the change that does
-  // it, which no timing would say for certain.
+  // design, a library class or a callable every unit states, changes these
+  // numbers in the change that does it, which no timing would say for certain.
   const std::vector<lyra::mir::CompilationUnit> bodies = LowerBodiesToMir(R"(
 module Test;
   int x = 1;
@@ -1936,7 +1935,7 @@ endmodule
   const std::map<std::string, std::map<std::string, std::size_t>>
       kClassCallables = {
           {"Test", {{"<instance>", 0}, {"unnamed", 7}}},
-          {"std", {{"semaphore", 19}, {"wait_list", 19}}}};
+          {"std", {{"semaphore", 24}, {"wait_list", 22}}}};
   const std::map<std::string, std::size_t> kNamespaceCallables = {
       {"Test", 10}, {"std", 3}};
   const std::map<std::string, std::size_t> kBodiesOf = {

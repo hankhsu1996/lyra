@@ -1609,13 +1609,13 @@ TEST(LyraRun, APackageInitializerNamesALaterSubroutinesStatic) {
 
 // A report a running design makes is placed at the statement that failed (LRM
 // 20.10 asks this of a severity task, and a run-time error of the design is
-// reported the same way): a null handle reached inside a constructor or after
-// a wait, and a severity task, each name their own line, and a report raised
-// inside the tool's own text -- the library classes of LRM 15 -- names the
-// design's call that reached it, since the library's lines mean nothing to
-// whoever wrote the call. A report the design's code makes names the scope
-// that code is written in, a named block here (LRM 20.10), and a failure the
-// tool raises names the procedure that was running.
+// reported the same way): a null handle reached inside a constructor, after a
+// wait or by a copy, and a severity task, each name their own line, and a
+// report raised inside the tool's own text -- the library classes of LRM 15 --
+// names the design's call that reached it, since the library's lines mean
+// nothing to whoever wrote the call. A report the design's code makes names
+// the scope that code is written in, a named block here (LRM 20.10), and a
+// failure the tool raises names the procedure that was running.
 TEST(LyraRun, AReportIsPlacedAtTheStatementThatMadeIt) {
   const std::string& backend = ThePathName();
   const auto lyra = ResolveLyra();
@@ -1722,6 +1722,30 @@ TEST(LyraRun, AReportIsPlacedAtTheStatementThatMadeIt) {
           "object handle\nnote: in 'Test' at time 2"),
       std::string::npos)
       << backend << ": " << constructed.stderr_text;
+
+  // A shallow copy reaches the object its handle names (LRM 8.12), so a copy
+  // of null names the copy's line.
+  WriteFile(
+      *tmp_or / "copied.sv",
+      "class D; int v; endclass\n"
+      "module Test;\n"
+      "  D d, e;\n"
+      "  initial begin\n"
+      "    #3;\n"
+      "    e = new d;\n"
+      "  end\n"
+      "endmodule\n");
+  const auto copied = RunLyraFrom(
+      lyra, *tmp_or,
+      std::format("run --backend {} --top Test copied.sv", backend));
+  EXPECT_THAT(copied, ExitedWithCode(Ne(0)))
+      << backend << ": " << copied.stderr_text;
+  EXPECT_NE(
+      copied.stderr_text.find(
+          "copied.sv:6:9: error: a member reached through a null object "
+          "handle\nnote: in 'Test' at time 3"),
+      std::string::npos)
+      << backend << ": " << copied.stderr_text;
 }
 
 // A dump file that cannot be opened fails the task that asked for it, at the

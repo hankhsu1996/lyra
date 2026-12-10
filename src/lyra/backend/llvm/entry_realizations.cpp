@@ -1407,6 +1407,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kWeakUpgrade:
     case support::BuiltinFn::kWeakRefersTo:
     case support::BuiltinFn::kObjectIdentity:
+    case support::BuiltinFn::kCloneObject:
     case support::BuiltinFn::kRandomizeObject:
     case support::BuiltinFn::kRandomizeObjectListed:
     case support::BuiltinFn::kRandomizeScope:

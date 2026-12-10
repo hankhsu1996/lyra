@@ -1269,7 +1269,9 @@ auto UnitLowerer::InternOwnClass(
         hir::DeclaredProperty{
             .name = std::string(prop.name),
             .type = *prop_type,
-            .random = *random});
+            .random = *random,
+            .copied =
+                !NamesEmbeddedCovergroup(prop) && !IsLeftOutOfACopy(prop)});
   }
   // Every callable the class body declares, each at the position the class
   // places it. The constructor is a construction-protocol fact the class holds

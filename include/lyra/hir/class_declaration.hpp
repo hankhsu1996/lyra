@@ -18,12 +18,17 @@
 
 namespace lyra::hir {
 
-// One property a class declares (LRM 8.4, 8.9): its name and type, and whether
-// it is random (LRM 18.4).
+// One property a class declares (LRM 8.4, 8.9): its name and type, whether it
+// is random (LRM 18.4), and whether a shallow copy of an object takes what it
+// holds (LRM 8.12). A copy makes no instance of a covergroup the class embeds
+// (LRM 19.4), so the variable naming one is not copied, and neither is a
+// property Lyra's own text of a class of `std` keeps for the one object, such
+// as the list of the processes waiting on it.
 struct DeclaredProperty {
   std::string name;
   TypeId type;
   support::RandomQualifier random = support::RandomQualifier::kNone;
+  bool copied = true;
 
   auto operator==(const DeclaredProperty&) const -> bool = default;
 };

@@ -175,7 +175,8 @@ reference -- destroys a distinction a consumer has to read.
    because code runs on the object before a base's constructor begins -- an argument a class hands
    its base, which may read the object (LRM 8.7's own example does), and a default -- where Java,
    whose class model this is, forbids it, so the run-time class cannot wait for the constructor of
-   the class, as Java's enclosing instance does.
+   the class, as Java's enclosing instance does. A shallow copy (LRM 8.12) is created the same way
+   and never constructed: what each property holds is copied into it instead (invariant 9).
 
    A `new` evaluates the arguments the source wrote, creates the object, takes the creator's
    reference to it, records in it the run-time class it is of, where its class is a type of
@@ -217,11 +218,26 @@ reference -- destroys a distinction a consumer has to read.
    make an explicit dependency; nothing is declared to the library at run time. It states what the
    class extends, the interfaces it implements and its tables, the entry ending an object of it,
    what an instance of the design hierarchy does in each elaboration phase, what `randomize()` asks
-   of an object, the DPI-C exports an instance answers, and, for a class that is a type of
-   instances, the body answering which run-time class an object is of and the bodies linking and
-   initializing a run-time class (invariant 14). Whoever holds an object without knowing its class
-   -- a handle's last owner, a scope's parent, the solver, the library -- calls what the definition
-   names, so no class has a host-language virtual function.
+   of an object, the shallow copy of an object, the DPI-C exports an instance answers, and, for a
+   class that is a type of instances, the body answering which run-time class an object is of and
+   the bodies linking and initializing a run-time class (invariant 14). Whoever holds an object
+   without knowing its class -- a handle's last owner, a scope's parent, the solver, the library --
+   calls what the definition names, so no class has a host-language virtual function.
+
+   A shallow copy (LRM 8.12) is of the class the copied object is, which only the object knows, so
+   the definition names it as it names what `randomize()` asks. Each class states it in MIR as two
+   bodies. The copy creates an object of the class with no constructor and no initializer run, as
+   Java's `clone` makes an object of the receiver's class "as if by assignment", records in it the
+   run-time class its source was made of where the class records one (invariant 14), and runs the
+   class's copy assignment on it. The copy assignment, as clang synthesizes a class's implicit copy
+   assignment operator, assigns each property the class declares what it holds in the object copied,
+   after the copy assignment of the class it extends; a class of another unit extending this one
+   runs it by its role, so it is spelled alike in every unit. A property the copy does not take --
+   the variable of a covergroup the class embeds, which the copy makes no instance of -- is marked
+   so in HIR and stays as creation left it. What every class object has beyond its class's
+   properties, the generator and the randomization modes, is the library's part, and the library
+   copies it; a random variable is named by where it lies within its object, so the modes copied
+   name the copy's own variables.
 
 10. **Whether an object is of a class is asked of the object.** A class declared anywhere may extend
     a class declared here, so no unit holds the set of classes that are of a given one, and only the
@@ -281,26 +297,27 @@ reference -- destroys a distinction a consumer has to read.
     initializer reading either reads the value written for it; a request its own initialization
     reaches again is answered at once, as JLS 12.4.2 answers a recursive one. An object records the
     run-time class it was made of, once, as a borrowed member set as the object is created, before
-    anything runs on it (invariant 6); the first class of its lineage that is a type of instances
-    declares that member and the body answering it, which every class extending that one has by
-    inheritance, as it has an inherited method. A class's methods reach the declaring scope's
-    declarations through the upward search (LRM 23.9) from the instance its own run-time class
-    names, and a base's methods search outward from where the base was written, so the code of each
-    class reads its own at its depth in that list, which its lineage fixes when the program is
-    compiled. A cast toward such a type compares the one entry at the type's depth, and toward an
-    interface class searches the set. An interface class records nothing, having no storage. A class
-    or interface class another instance declares is named there through a type parameter the
-    instantiating scope binds to it (LRM 6.20.3) or through an interface port bound to that instance
-    (LRM 6.18, 25.10); through a port, a reference to it -- as a base, an implemented interface, a
-    constructed or a cast-to type -- starts at the first port, in declaration order, bound to that
-    instance, ahead of any hierarchical name that passes through one of that instance's classes: a
-    route starting there reads alike in instances whose ports are bound to different instances,
-    which is what lets them share one body (invariant 15). It is the first port rather than the one
-    the source wrote because the elaborated type keeps only the instance, and two ports bound to one
-    instance name one type of it, so either answers rightly; an instance binding two ports to one
-    instance then reads differently from one binding them to two, and the two take separate bodies.
-    A class the runtime library defines is of no instance whatever it is specialized on, since its
-    definition is compiled before any design and records nothing of one.
+    anything runs on it (invariant 6), a shallow copy (LRM 8.12) recording its source's; the first
+    class of its lineage that is a type of instances declares that member and the body answering it,
+    which every class extending that one has by inheritance, as it has an inherited method. A
+    class's methods reach the declaring scope's declarations through the upward search (LRM 23.9)
+    from the instance its own run-time class names, and a base's methods search outward from where
+    the base was written, so the code of each class reads its own at its depth in that list, which
+    its lineage fixes when the program is compiled. A cast toward such a type compares the one entry
+    at the type's depth, and toward an interface class searches the set. An interface class records
+    nothing, having no storage. A class or interface class another instance declares is named there
+    through a type parameter the instantiating scope binds to it (LRM 6.20.3) or through an
+    interface port bound to that instance (LRM 6.18, 25.10); through a port, a reference to it -- as
+    a base, an implemented interface, a constructed or a cast-to type -- starts at the first port,
+    in declaration order, bound to that instance, ahead of any hierarchical name that passes through
+    one of that instance's classes: a route starting there reads alike in instances whose ports are
+    bound to different instances, which is what lets them share one body (invariant 15). It is the
+    first port rather than the one the source wrote because the elaborated type keeps only the
+    instance, and two ports bound to one instance name one type of it, so either answers rightly; an
+    instance binding two ports to one instance then reads differently from one binding them to two,
+    and the two take separate bodies. A class the runtime library defines is of no instance whatever
+    it is specialized on, since its definition is compiled before any design and records nothing of
+    one.
 
 15. **A class's code is the code of the body that compiled it.** The class itself -- its layout, its
     tables, one entry per operation -- is stated alike by every body of its unit from the
@@ -372,7 +389,10 @@ forked for the wait alone, so a caller that stops waiting by any route, killed (
 a block disabled around the call (LRM 9.6.2), ends it too. Nothing of a process runs as it ends, so
 the list drops a waiter whose process has finished or been killed wherever it is next asked who is
 first, and a waiter behind the first watches the first end. A `try_` form succeeds only where its
-waiting form would not wait, so it never passes a waiter already listed.
+waiting form would not wait, so it never passes a waiter already listed. A process waits on the
+object it called, so a shallow copy of a `semaphore` or a `mailbox` (LRM 8.12) takes none of its
+waiters: the text declares each list not copied, which no source type states, and makes a list where
+it is first asked for.
 
 **A message is a value kept with its type's equivalence class.** A `mailbox` of no stated type holds
 messages of any type (LRM 15.4.9). Each is kept with a text naming its type's class of equivalent

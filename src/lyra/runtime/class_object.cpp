@@ -27,23 +27,18 @@ ClassObject::ClassObject(
 
 ClassObject::~ClassObject() = default;
 
-// A copy's generator is its own, as a new object's is.
-ClassObject::ClassObject(const ClassObject& other)
-    : GcObject(other),
-      generator_(current_runtime().Running().ObjectGenerator()) {
-}
-
-// Assigning changes what an object holds, and its generator is not among
-// what the source can assign.
-auto ClassObject::operator=(const ClassObject& other) -> ClassObject& {
-  if (this == &other) {
-    return *this;
-  }
-  GcObject::operator=(other);
-  return *this;
-}
-
 namespace {
+
+// What the definition of `object`'s class states of it.
+auto ClassObjectInfoOf(const GcObject& object) -> const abi::ClassObjectInfo& {
+  const abi::ClassObjectInfo* info = object.definition->class_object;
+  if (info == nullptr) {
+    throw InternalError(
+        "ClassObject: a class object has a definition that states nothing of "
+        "what only its class answers -- please report this as a bug");
+  }
+  return *info;
+}
 
 // The body `entry` of the object's class's randomization, entered on the
 // object with `args` after it, or nothing where the class states none.
@@ -52,13 +47,7 @@ void EnterRandomization(
     GcObject& object,
     void (*abi::ClassObjectInfo::*entry)(GcObject*, Params...),
     std::type_identity_t<Params>... args) {
-  const abi::ClassObjectInfo* info = object.definition->class_object;
-  if (info == nullptr) {
-    throw InternalError(
-        "ClassObject: a class object has a definition that states "
-        "nothing of its randomization -- please report this as a bug");
-  }
-  if (const auto body = info->*entry; body != nullptr) {
+  if (const auto body = ClassObjectInfoOf(object).*entry; body != nullptr) {
     body(&object, args...);
   }
 }
@@ -114,6 +103,22 @@ void ObjectSetRandstate(
         "'set_randstate' was given a state that no 'get_randstate' returned");
   }
   object->Generator() = *restored;
+}
+
+auto CloneObject(ClassObject* source, base::SourceLocation at)
+    -> value::ObjectRef {
+  const auto clone = ClassObjectInfoOf(*source).clone;
+  if (clone == nullptr) {
+    throw InternalError(
+        "CloneObject: an object of a class no source text can copy is copied "
+        "-- please report this as a bug");
+  }
+  value::ObjectRef made;
+  clone(source, &made, at);
+  auto* copy = made.Get<ClassObject>();
+  copy->Generator() = source->Generator();
+  copy->CopyModesOf(*source);
+  return made;
 }
 
 }  // namespace lyra::runtime

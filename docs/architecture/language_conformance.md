@@ -503,6 +503,22 @@ since a change to a value that nothing holds is a write nothing can read. A prop
 returned handle reaches is a variable (8.4), so `go().q.push_back(1)` is allowed and changes the
 object. Assign the value to a variable and call the method on that.
 
+#### A shallow copy of a `process`
+
+```systemverilog
+process p, q;
+initial begin
+  p = process::self();
+  q = new p;
+end
+```
+
+9.7: "Users cannot create objects of type process; attempts to call new shall not create a new
+process and shall instead result in an error." A shallow copy is a `new` (8.12) and makes an object,
+so it is such an attempt, and the front end Lyra pins refuses it as it refuses `p = new;`. No
+reading gives the copy a meaning, since an object of type `process` stands for a process the
+simulation runs, and a copy would stand for none. Keep the handle instead: `q = p;`.
+
 ### Forbidden, run as an extension when asked
 
 Refused by default and run when the caller asks for it by name, with the meaning stated here. The

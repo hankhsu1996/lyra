@@ -2477,6 +2477,13 @@ void lyra_rt_object_set_randstate(
       SourceLocationAt(location));
 }
 
+auto lyra_rt_clone_object(void* object, const void* location, void* out)
+    -> void* {
+  return Emplace(
+      out, lyra::runtime::CloneObject(
+               static_cast<ClassObject*>(object), SourceLocationAt(location)));
+}
+
 void lyra_rt_builtin_pre_randomize() {
   lyra::runtime::BuiltinPreRandomize();
 }

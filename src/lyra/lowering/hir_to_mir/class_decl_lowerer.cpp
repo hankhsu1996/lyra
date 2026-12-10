@@ -61,6 +61,7 @@
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/library_callback.hpp"
 #include "lyra/support/library_decl.hpp"
+#include "lyra/support/mutability.hpp"
 #include "lyra/support/random_qualifier.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -76,18 +77,19 @@ auto HoldsHandles(const hir::TypePool& types, hir::TypeId type) -> bool {
          chosen.Is<hir::ImportedClassHandleType>();
 }
 
-// One of what `randomize()` asks of a class, as its body is written: handed
-// the object, and then the call's problem, as a reference to it, where
-// `problem_type` is that reference's type.
+// A body every class gives for what is asked of its objects, as it is written:
+// handed the object, and then one value more where `handed_type` is its type --
+// the problem of a call of `randomize()`, as a reference to it, where the
+// object a shallow copy makes goes, or the object a copy assignment copies.
 class HookBody {
  public:
-  // A body handed the problem, and where the call of `randomize()` was written
-  // where `reports_at_the_call`, which every call in it that reports takes as
-  // its own.
+  // A body handed that value, and where the call of `randomize()` or the copy
+  // was written where `reports_at_the_call`, which every call in it that
+  // reports takes as its own.
   template <typename MakeFrame>
   HookBody(
       UnitLowerer& unit_lowerer, const ClassShape& shape,
-      const MakeFrame& make_frame, std::optional<mir::TypeId> problem_type,
+      const MakeFrame& make_frame, std::optional<mir::TypeId> handed_type,
       bool reports_at_the_call)
       : unit_lowerer_(&unit_lowerer),
         code_(mir::CallableCode::Defined(diag::SourceSpan{})),
@@ -99,12 +101,12 @@ class HookBody {
                 .WithBindings(&bindings_)
                 .WithRunsAsFunctionCall(true),
             shape, CallableForm::kInstanceMember)),
-        problem_(problem_type.transform([&](mir::TypeId type) {
-          return Handed{
+        handed_(handed_type.transform([&](mir::TypeId type) {
+          return HandedParameter{
               .local = bindings_.DeclareAnonymous(type), .type = type};
         })) {
-    if (problem_.has_value()) {
-      bound_.params.push_back(problem_->local);
+    if (handed_.has_value()) {
+      bound_.params.push_back(handed_->local);
     }
     if (reports_at_the_call) {
       code_.caller_location = bindings_.DeclareAnonymous(
@@ -132,21 +134,22 @@ class HookBody {
   [[nodiscard]] auto Self() const -> mir::ExprId {
     return Block().Add(MakeSelfRefExpr(Frame()));
   }
-  // The problem, as the reference the hook was handed, and as itself.
-  [[nodiscard]] auto ProblemReference() -> mir::ExprId {
-    return Block().ReadLocal(problem_->local, problem_->type);
-  }
-  [[nodiscard]] auto ProblemLocal() const -> mir::LocalId {
-    return problem_->local;
+  // The value the body was handed past the object, as the parameter holding
+  // it and as read from there; and the problem, where that value is a
+  // reference to the problem of a call of `randomize()`.
+  [[nodiscard]] auto HandedLocal() const -> mir::LocalId {
+    return handed_->local;
   }
   [[nodiscard]] auto HandedType() const -> mir::TypeId {
-    return problem_->type;
+    return handed_->type;
   }
-  [[nodiscard]] auto Problem() -> mir::ExprId {
+  [[nodiscard]] auto Handed() const -> mir::ExprId {
+    return Block().ReadLocal(handed_->local, handed_->type);
+  }
+  [[nodiscard]] auto Problem() const -> mir::ExprId {
     return Block().Read(
         Block().Add(
-            mir::MakeDerefExpr(
-                ProblemReference(), Unit().builtins.constraint_problem)));
+            mir::MakeDerefExpr(Handed(), Unit().builtins.constraint_problem)));
   }
 
   [[nodiscard]] auto Call(
@@ -185,7 +188,7 @@ class HookBody {
         .local = reference, .reference_type = reference_type, .type = type};
   }
 
-  // The finished body, which the library calls on an object of the class.
+  // The finished body, entered on an object of the class.
   [[nodiscard]] auto Finish() -> mir::CallableCode {
     code_.params = std::move(bound_.params);
     code_.result_type = Unit().builtins.void_type;
@@ -198,17 +201,17 @@ class HookBody {
   mir::CallableCode code_;
   CallableBindings bindings_;
   BoundImplicitParameters bound_;
-  // The parameter the problem is handed in, and its type.
-  struct Handed {
+  // The parameter the value past the object is handed in, and its type.
+  struct HandedParameter {
     mir::LocalId local;
     mir::TypeId type;
   };
-  std::optional<Handed> problem_;
+  std::optional<HandedParameter> handed_;
 };
 
 // The body the class `base` answers `callback` with, one of the callbacks
-// every class answers for `randomize()`, which a class extending it calls
-// directly to do what its base does first.
+// every class answers, which a class extending it calls directly to do what
+// its base does first.
 auto BaseHookTarget(
     UnitLowerer& unit_lowerer, hir::ClassId base,
     support::LibraryCallback callback) -> mir::DirectTarget {
@@ -223,7 +226,27 @@ auto BaseHookTarget(
   if (!body.has_value()) {
     throw InternalError(
         "BaseHookTarget: a class of another unit gives no body to a callback "
-        "every class answers for randomize() -- please report this as a bug");
+        "every class answers -- please report this as a bug");
+  }
+  return mir::CallableTarget{.callable = *body};
+}
+
+// The copy assignment of the class `base` (LRM 8.12), which a class extending
+// it runs first, whichever unit defines `base`.
+auto BaseCopyAssignment(UnitLowerer& unit_lowerer, hir::ClassId base)
+    -> mir::DirectTarget {
+  if (unit_lowerer.Hir().classes.IsOwn(base)) {
+    return mir::CallableTarget{
+        .callable = unit_lowerer.ClassCallablesOf(base).hooks->copy_assignment};
+  }
+  const std::optional<mir::CallableId> body =
+      unit_lowerer.Unit()
+          .GetClass(unit_lowerer.ClassIdentity(base))
+          .copy_assignment;
+  if (!body.has_value()) {
+    throw InternalError(
+        "BaseCopyAssignment: a class of another unit that a class extends has "
+        "no copy assignment -- please report this as a bug");
   }
   return mir::CallableTarget{.callable = *body};
 }
@@ -544,8 +567,8 @@ auto ClassDeclLowerer::DeclareShape(ClassShape* declaring_shape)
     method_statics.push_back(bind_statics(hir_class.methods.Get(id)));
   }
   // Every callable after the methods sits at the identity the class took for
-  // it; those answering what `randomize()` asks (LRM 18.6) are the bodies the
-  // library calls.
+  // it; those answering what `randomize()` and a shallow copy ask (LRM 18.6,
+  // 8.12) are the bodies the library calls.
   const ClassCallables& callables =
       unit_lowerer.ClassCallablesOf(hir_class_id_);
   if (callables.hooks.has_value()) {
@@ -624,7 +647,7 @@ auto ClassDeclLowerer::BodyFrame(
 // declares itself.
 void ClassDeclLowerer::DefineRandomizationHooks(
     const WalkFrame& declaring_frame, mir::Class& mir_class,
-    const RandomizationHooks& hooks, CompiledClassCode& compiled) const {
+    const ClassObjectHooks& hooks, CompiledClassCode& compiled) const {
   UnitLowerer& unit_lowerer = *owner_;
   const hir::ClassDecl& hir_class = *hir_class_;
   const hir::ClassDeclaration& declared = Declared();
@@ -647,7 +670,7 @@ void ClassDeclLowerer::DefineRandomizationHooks(
             .target = BaseHookTarget(unit_lowerer, *declared.base, callback),
             .receiver =
                 BuildObjectDeref(body.Unit(), body.Block(), body.Self())},
-        {body.ProblemReference()});
+        {body.Handed()});
   };
   // Each random variable the class declares (LRM 18.4): each property
   // declared random, an instance one through the object and a static one
@@ -810,7 +833,7 @@ void ClassDeclLowerer::DefineRandomizationHooks(
                                               slot)),
                                       .slot = slot},
                               .arguments = {then_block_builder.ReadLocal(
-                                  body.ProblemLocal(), body.HandedType())}},
+                                  body.HandedLocal(), body.HandedType())}},
                       .type = unit.builtins.void_type})});
       block.AppendStmt(
           mir::IfStmt{
@@ -841,7 +864,7 @@ void ClassDeclLowerer::DefineRandomizationHooks(
   // object as a call written in the class names it: directly, since neither is
   // virtual, and handing on no report, since no evaluation makes the call.
   const auto calls_own =
-      [&](const std::optional<RandomizationHooks::CallsDeclared>& hook) {
+      [&](const std::optional<ClassObjectHooks::CallsDeclared>& hook) {
         if (!hook.has_value()) {
           return;
         }
@@ -869,6 +892,112 @@ void ClassDeclLowerer::DefineRandomizationHooks(
       };
   calls_own(hooks.pre_randomize);
   calls_own(hooks.post_randomize);
+}
+
+// The copy assignment assigns each property what it holds in the object
+// copied, as an assignment of it copies it (LRM 8.12), after the class extended
+// assigns its own, as a construction builds the class extended first. A
+// property the copy does not take, such as the variable naming a covergroup
+// the class embeds, of which the copy makes no instance, holds the value its
+// type starts with. The shallow copy makes an object of the class, with no
+// constructor run, and runs the copy assignment on it. What an object records
+// of the run-time class it was made of (LRM 6.22, 8.25) is the source's, and
+// is recorded as the copy is made, before anything runs on it, since a body of
+// a class a scope declares reads it on entry, as `new` records it.
+void ClassDeclLowerer::DefineCopy(
+    const WalkFrame& declaring_frame, mir::Class& mir_class,
+    const ClassObjectHooks& hooks, CompiledClassCode& compiled) const {
+  UnitLowerer& unit_lowerer = *owner_;
+  const hir::ClassDeclaration& declared = Declared();
+  const ClassShape& shape = unit_lowerer.GetClassShape(class_id_);
+  mir::CompilationUnit& unit = unit_lowerer.Unit();
+  const auto make_frame = [&](ScopeChainNode& link) {
+    return BodyFrame(declaring_frame, mir_class, link);
+  };
+
+  {
+    HookBody body(
+        unit_lowerer, shape, make_frame, shape.self_pointer_type, false);
+    mir::Builder block = body.Block();
+    if (declared.base.has_value()) {
+      body.Run(
+          mir::Direct{
+              .target = BaseCopyAssignment(unit_lowerer, *declared.base),
+              .receiver = BuildObjectDeref(unit, block, body.Self())},
+          {ObjectAs(
+              block, body.Handed(),
+              unit_lowerer.SelfPointerTo(
+                  unit_lowerer.ClassIdentity(*declared.base)))});
+    }
+    for (const hir::FieldId id : declared.properties.Ids()) {
+      if (!declared.properties.Get(id).copied) {
+        continue;
+      }
+      const mir::FieldId slot{id.value};
+      const auto property_of = [&](mir::ExprId object) {
+        return AccessPath{
+            .owner =
+                ObjectProperty{
+                    .object = object,
+                    .property =
+                        mir::ClassFieldTarget{.owner = class_id_, .slot = slot},
+                    .type = mir_class.fields.Get(slot).type},
+            .descent = {}};
+      };
+      const mir::ExprId held =
+          PathValue(unit, block, property_of(body.Handed()));
+      block.AppendStmt(
+          mir::ExprStmt{
+              .expr = block.Add(BuildStoreExpr(
+                  unit, block, property_of(body.Self()), held))});
+    }
+    compiled.callables.emplace(hooks.copy_assignment, body.Finish());
+    mir_class.copy_assignment = hooks.copy_assignment;
+  }
+
+  {
+    const mir::TypeId held_as = mir::ObjectRootHandle(unit.types);
+    HookBody body(
+        unit_lowerer, shape, make_frame,
+        mir::BorrowedPointerTo(
+            unit.types, held_as, support::Mutability::kMutable),
+        true);
+    mir::Builder block = body.Block();
+    const mir::TypeId handle = unit.types.Intern(
+        mir::Type{mir::ManagedRefType{.pointee = object_type_}});
+    const mir::LocalId made = DeclareLocal(
+        body.Frame(), block.Add(mir::MakeCreatedObjectExpr(handle)));
+    if (shape.run_time_class.has_value()) {
+      const mir::ClassFieldTarget& member = shape.run_time_class->member;
+      block.AppendStmt(
+          mir::ExprStmt{
+              .expr = block.Add(
+                  mir::MakeAssignExpr(
+                      unit.builtins,
+                      BuildRunTimeClassMember(
+                          unit, block, block.ReadLocal(made, handle), member),
+                      block.Read(BuildRunTimeClassMember(
+                          unit, block, body.Self(), member))))});
+    }
+    body.Run(
+        mir::Direct{
+            .target = mir::CallableTarget{.callable = hooks.copy_assignment},
+            .receiver = BuildObjectDeref(
+                unit, block,
+                BuildObjectPointer(
+                    unit, block, block.ReadLocal(made, handle)))},
+        {block.Read(body.Self())});
+    block.AppendStmt(
+        mir::ExprStmt{
+            .expr = block.Add(
+                mir::MakeAssignExpr(
+                    unit.builtins,
+                    block.Add(mir::MakeDerefExpr(body.Handed(), held_as)),
+                    ConvertToType(
+                        unit, block, block.ReadLocal(made, handle),
+                        held_as)))});
+    compiled.callables.emplace(hooks.clone, body.Finish());
+  }
 }
 
 auto ClassDeclLowerer::DefineRunTimeClassBodies(
@@ -973,14 +1102,14 @@ auto ClassDeclLowerer::DefineRunTimeClassBodies(
       for (const mir::LocalId local : resolved) {
         resolved_reads.push_back(block.ReadLocal(local, pointer));
       }
-      const mir::TypeId statics_handle = unit.types.Intern(
-          mir::Type{mir::ManagedRefType{
-              .pointee =
-                  statics_class_.has_value()
-                      ? unit.types.Intern(
-                            mir::Type{mir::ObjectType{.of = *statics_class_}})
-                      : mir::LibraryTypeOf(
-                            unit.types, support::LibraryDecl::kObjectRoot)}});
+      const mir::TypeId statics_handle =
+          statics_class_.has_value()
+              ? unit.types.Intern(
+                    mir::Type{mir::ManagedRefType{
+                        .pointee = unit.types.Intern(
+                            mir::Type{
+                                mir::ObjectType{.of = *statics_class_}})}})
+              : mir::ObjectRootHandle(unit.types);
       const mir::ExprId held =
           statics_class_.has_value()
               ? BuildNewObject(
@@ -1313,9 +1442,10 @@ void ClassDeclLowerer::PopulateBodies(
             .body = callable});
     compiled.callables.emplace(callable, *std::move(factory));
   }
-  if (const std::optional<RandomizationHooks>& hooks =
+  if (const std::optional<ClassObjectHooks>& hooks =
           unit_lowerer.ClassCallablesOf(hir_class_id_).hooks) {
     DefineRandomizationHooks(declaring_frame, mir_class, *hooks, compiled);
+    DefineCopy(declaring_frame, mir_class, *hooks, compiled);
   }
   lowered(DefineRunTimeClassBodies(declaring_frame, mir_class, compiled));
 

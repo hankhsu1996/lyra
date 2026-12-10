@@ -36,7 +36,9 @@ namespace lyra::lowering::hir_to_mir {
 // what its prototype states after its object, or for a static one (LRM 8.10)
 // after the run-time class, where its class is a type of instances; what
 // `randomize()` asks of the class (LRM 18.6), the object and, where constraints
-// are stated to it, the problem.
+// are stated to it, the problem; and a shallow copy of an object (LRM 8.12),
+// the object, where the handle to the copy goes and where the copy was
+// written.
 [[nodiscard]] auto ClassConstructorPrototype(
     UnitLowerer& unit_lowerer, hir::ClassId cls) -> mir::CallableCode;
 [[nodiscard]] auto ClassMethodPrototype(
@@ -60,6 +62,12 @@ namespace lyra::lowering::hir_to_mir {
 [[nodiscard]] auto ClassDeclaringInstanceRecorderPrototype(
     const mir::CompilationUnit& unit, mir::TypeId self_pointer_type,
     mir::TypeId instance) -> mir::CallableCode;
+// What assigns to an object reached as `self_pointer_type` what each property
+// holds in another reached alike (LRM 8.12), handed the one assigned to and
+// then the one copied.
+[[nodiscard]] auto ClassCopyAssignmentPrototype(
+    const mir::CompilationUnit& unit, mir::TypeId self_pointer_type)
+    -> mir::CallableCode;
 
 // The body answering, of an object whose class a pointer of
 // `self_pointer_type` reaches, the run-time class it was made of, read off the

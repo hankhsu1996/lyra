@@ -453,7 +453,8 @@ inline void WriteOne(TargetText& out, NamespaceMemberScope scope) {
 // body, or the entry of a method -- spelled from what MIR says spells it: an
 // entry as the method it enters, a body answering a library callback as the
 // callback, the body recording in a new object of a covergroup's class the
-// instance it belongs to as `sv_record_declaring_instance`, a named body by its
+// instance it belongs to as `sv_record_declaring_instance`, the class's copy
+// assignment as `sv_copy_assignment`, a named body by its
 // name, and any other as `sv_body_<n>`, `n` where it stands among the class's
 // callables. The declaration, the definition and every call take it from here.
 //
@@ -473,6 +474,9 @@ inline void WriteOne(TargetText& out, NamespaceMemberScope scope) {
           },
           [](mir::ReachedAsDeclaringInstanceRecorder) -> CppName {
             return MintedWord{.word = "record_declaring_instance"};
+          },
+          [](mir::ReachedAsCopyAssignment) -> CppName {
+            return MintedWord{.word = "copy_assignment"};
           },
           [](const mir::ReachedByName& reach) -> CppName {
             return ToCppName(reach.name);

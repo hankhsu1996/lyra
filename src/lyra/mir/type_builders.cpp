@@ -272,6 +272,12 @@ auto ObjectRootPointer(const TypePool& types) -> TypeId {
           .ownership = PointerOwnership::kBorrowed}});
 }
 
+auto ObjectRootHandle(const TypePool& types) -> TypeId {
+  return types.Intern(
+      Type{ManagedRefType{
+          .pointee = LibraryTypeOf(types, support::LibraryDecl::kObjectRoot)}});
+}
+
 auto ScopePointer(const TypePool& types) -> TypeId {
   return types.Intern(
       Type{PointerType{

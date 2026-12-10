@@ -44,6 +44,7 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type_builders.hpp"
+#include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -126,6 +127,23 @@ auto LowerClassNew(
                       .receiver = BuildObjectDeref(unit, body, object())},
                   std::move(args), unit.builtins.void_type))});
   return steps.Build(body.ReadLocal(*created, result_type));
+}
+
+// A shallow copy (LRM 8.12) is of the class the source's object is, which only
+// the object knows, so it is the library's, entered on the object through its
+// class's definition. The handle is opened as an access's receiver is, so a
+// copy of null fails the design (LRM 8.4).
+template <ExprLowerer Lowerer>
+auto LowerCopyClass(
+    Lowerer& lowerer, const WalkFrame& frame, const hir::CopyClassExpr& copy,
+    mir::TypeId result_type) -> diag::Result<mir::Expr> {
+  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
+  mir::Builder block = frame.Builder();
+  auto source = lowerer.LowerExpr(lowerer.HirExprs().Get(copy.source), frame);
+  if (!source) return std::unexpected(std::move(source.error()));
+  return BuildBuiltinMethodCall(
+      unit, block, support::BuiltinFn::kCloneObject, std::nullopt,
+      {block.AsValue(unit.types, block.Add(*std::move(source)))}, result_type);
 }
 
 // The base a static member is named through, as an expression evaluated for its
@@ -340,6 +358,9 @@ auto LowerAsPlaceAt(L& lowerer, const hir::Expr& expr, WalkFrame frame)
           },
           [&](const hir::ClassNewExpr& n) -> diag::Result<mir::Expr> {
             return LowerClassNew(lowerer, frame, n, result_type);
+          },
+          [&](const hir::CopyClassExpr& c) -> diag::Result<mir::Expr> {
+            return LowerCopyClass(lowerer, frame, c, result_type);
           },
           [&](const hir::TaggedUnionExpr& t) -> diag::Result<mir::Expr> {
             return LowerHirTaggedUnionExpr(
@@ -576,6 +597,7 @@ auto LowerAccessPathAt(L& lowerer, const hir::Expr& expr, WalkFrame frame)
           },
           [&](const hir::DynamicArrayNewExpr&) { return names_no_storage(); },
           [&](const hir::ClassNewExpr&) { return names_no_storage(); },
+          [&](const hir::CopyClassExpr&) { return names_no_storage(); },
           [&](const hir::TaggedUnionExpr&) { return names_no_storage(); },
           [&](const hir::DynamicCastExpr&) { return names_no_storage(); },
           [&](const hir::CovergroupNewExpr&) { return names_no_storage(); },

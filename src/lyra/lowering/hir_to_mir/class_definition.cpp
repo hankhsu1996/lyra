@@ -205,6 +205,11 @@ constexpr std::array kRandomizationHooks{
         &abi::ClassObjectInfo::post_randomize,
         support::LibraryCallback::kClassPostRandomize}};
 
+// The callback answering a shallow copy of an object of a source class (LRM
+// 8.12), by the member of its record that holds it.
+constexpr std::array kClone{std::pair{
+    &abi::ClassObjectInfo::clone, support::LibraryCallback::kClassClone}};
+
 // The body answering each callback the library makes on an object of a class,
 // where one does.
 using LibraryBodies =
@@ -1441,13 +1446,16 @@ auto RootOf(const mir::CompilationUnit& unit, mir::ClassId id)
 // entered at. Every body answering a library callback is handed the object as
 // the root every object is, then what every body answering that callback takes
 // after its receiver -- the call's problem, for what `randomize()` asks of the
-// variables, the constraints and the random objects (LRM 18.6) -- answering
-// nothing. It follows from the callback alone, so a body of a class another
-// unit defines, declared here without its signature, is entered at it too.
+// variables, the constraints and the random objects (LRM 18.6), and where the
+// handle to the object a shallow copy makes goes and where the copy was
+// written (LRM 8.12) -- answering nothing. It follows from the callback alone,
+// so a body of a class another unit defines, declared here without its
+// signature, is entered at it too.
 struct EntryPrototypes {
   mir::TypeId on_object;
   mir::TypeId on_object_and_problem;
   mir::TypeId on_object_problem_and_location;
+  mir::TypeId on_object_copy_and_location;
   // The body answering the run-time class an object was made of (LRM 6.22,
   // 8.25) is handed the object and answers the run-time class.
   mir::TypeId run_time_class_of_object;
@@ -1460,6 +1468,8 @@ struct EntryPrototypes {
       case support::LibraryCallback::kClassRandVariables:
       case support::LibraryCallback::kClassRandObjects:
         return on_object_problem_and_location;
+      case support::LibraryCallback::kClassClone:
+        return on_object_copy_and_location;
       case support::LibraryCallback::kScopeResolve:
       case support::LibraryCallback::kScopeInitialize:
       case support::LibraryCallback::kScopeCreateProcesses:
@@ -1531,6 +1541,7 @@ auto FactsOf(
         facts.bodies, unit, id, kRandomizationReportingAtTheCall, prototypes);
     AddBodies(facts.bodies, unit, id, kRandomizationConstrain, prototypes);
     AddBodies(facts.bodies, unit, id, kRandomizationHooks, prototypes);
+    AddBodies(facts.bodies, unit, id, kClone, prototypes);
   }
   for (const mir::VirtualSlot& behavior : mir::DispatchTableOf(unit, id)) {
     facts.dispatch.push_back(
@@ -1600,8 +1611,8 @@ void AddEntries(
   }
 }
 
-// What `randomize()` asks of an object of a class, as a constant of the unit,
-// and its address.
+// What `randomize()` and a shallow copy ask of an object of a class, as a
+// constant of the unit, and its address.
 auto ClassObjectInfoAddress(
     const mir::CompilationUnit& unit, const LibraryBodies& bodies)
     -> mir::ConstantValue {
@@ -1610,6 +1621,7 @@ auto ClassObjectInfoAddress(
   SetEntries(info, kRandomizationReportingAtTheCall, bodies);
   SetEntries(info, kRandomizationConstrain, bodies);
   SetEntries(info, kRandomizationHooks, bodies);
+  SetEntries(info, kClone, bodies);
   return AddressOf(unit, std::move(info).Intern());
 }
 
@@ -1623,7 +1635,7 @@ auto DefinitionAddress(const mir::CompilationUnit& unit, mir::ClassId of)
 
 // The definition of class `id`, `cls`, from what its lineage decides.
 //
-//   {&Base::definition, &info, &randomization, &end, ConstantSpan(&rows),
+//   {&Base::definition, &info, &class_object, &end, ConstantSpan(&rows),
 //    &methods, &run_time_class_entry, &complete, &initialize}
 auto DefinitionOf(
     const mir::CompilationUnit& unit, mir::ClassId id, const mir::Class& cls,
@@ -1698,7 +1710,8 @@ void StateObjectDefinitions(mir::CompilationUnit& unit) {
   // A body handed only the object is entered as the library enters a phase,
   // and one handed the call's problem too takes it as every body answering
   // such a callback declares it, with where the call was written after it
-  // where the body reports there.
+  // where the body reports there; and a copy is entered as the record holding
+  // its entry states.
   const EntryPrototypes prototypes{
       .on_object = mir::LibraryRecordMemberType(unit, &abi::ScopeInfo::resolve),
       .on_object_and_problem = unit.types.Intern(
@@ -1711,6 +1724,8 @@ void StateObjectDefinitions(mir::CompilationUnit& unit) {
                   {mir::ObjectRootPointer(unit.types), *problem,
                    unit.builtins.source_location},
               .result = unit.builtins.void_type}}),
+      .on_object_copy_and_location =
+          mir::LibraryRecordMemberType(unit, &abi::ClassObjectInfo::clone),
       .run_time_class_of_object = mir::LibraryRecordMemberType(
           unit, &abi::ObjectDefinition::run_time_class)};
   std::vector<std::optional<LineageFacts>> facts;

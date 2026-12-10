@@ -1059,8 +1059,9 @@ using NamespaceReach = std::variant<
 // What spells one body a class declares: being the entry of a method, which
 // every unit names by the method it enters; the callback of the runtime library
 // it answers; being the body that records, in an object being created of a
-// covergroup's class, the instance it belongs to (LRM 19.3); the identifier the
-// class answers for it (LRM 8.3); or, where nothing names it, where it stands
+// covergroup's class, the instance it belongs to (LRM 19.3); being the class's
+// copy assignment (LRM 8.12); the identifier the class answers for it (LRM
+// 8.3); or, where nothing names it, where it stands
 // among the class's callables. Each but the position is what the body is, so
 // every unit reaching the class spells it alike. The position is only where
 // this unit holds it, which another unit has no reason to count alike, so no
@@ -1073,9 +1074,10 @@ struct ReachedByCallback {
   support::LibraryCallback callback;
 };
 struct ReachedAsDeclaringInstanceRecorder {};
+struct ReachedAsCopyAssignment {};
 using ClassBodyReach = std::variant<
     ReachedAsMethodEntry, ReachedByCallback, ReachedAsDeclaringInstanceRecorder,
-    ReachedByName, ReachedByPosition>;
+    ReachedAsCopyAssignment, ReachedByName, ReachedByPosition>;
 
 // How `id`, a body some class declares, is spelled. Every target names it from
 // this one answer, so no two arrive at different names for one body.
@@ -1101,6 +1103,9 @@ using ClassBodyReach = std::variant<
   }
   if (cls.declaring_instance_recorder == id) {
     return ReachedAsDeclaringInstanceRecorder{};
+  }
+  if (cls.copy_assignment == id) {
+    return ReachedAsCopyAssignment{};
   }
   if (const std::optional<std::string_view> name =
           NameOf(cls.named_callables, id)) {

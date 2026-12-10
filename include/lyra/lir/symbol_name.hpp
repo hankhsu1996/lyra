@@ -49,10 +49,10 @@ enum class SymbolCategory : std::uint8_t {
 
 // One component of a symbol: a name the source wrote, an ordinal the compiler
 // counted, a callback of the runtime library a class answers, the body
-// answering an object's run-time class or the one recording, in a new object
-// of a covergroup's class, the instance it belongs to, a type spelled by its
-// structure, or the steps of the path that tells a declaration from the others
-// of its unit.
+// answering an object's run-time class, the one recording, in a new object of
+// a covergroup's class, the instance it belongs to, or the class's copy
+// assignment, a type spelled by its structure, or the steps of the path that
+// tells a declaration from the others of its unit.
 // Each self-delimits and says which kind it is, so a sequence of them composes
 // to one string no other sequence composes to: a block and a class carrying one
 // label are different parts, and a method the source named after a library
@@ -63,6 +63,7 @@ struct SymbolPart {
   static auto LibraryCallback(support::LibraryCallback function) -> SymbolPart;
   static auto RunTimeClass() -> SymbolPart;
   static auto DeclaringInstanceRecorder() -> SymbolPart;
+  static auto CopyAssignment() -> SymbolPart;
 
   std::string encoded;
 };

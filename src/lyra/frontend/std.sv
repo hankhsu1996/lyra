@@ -8,9 +8,10 @@
 // it, since every call and every class extending one is checked against that
 // declaration and reaches this definition. A method whose answer only the
 // runtime has -- an object's identity -- is carried out by the runtime and has
-// no definition here, and a property this text declares `(* lyra_weak *)`
-// refers to the object its handle names without keeping it, which no source
-// type states.
+// no definition here. A property this text declares `(* lyra_weak *)` refers to
+// the object its handle names without keeping it, and one it declares
+// `(* lyra_not_copied *)` is left at null in a shallow copy (LRM 8.12), which
+// no source type states.
 
 // The processes waiting for one kind of thing, in the order they arrived: each
 // waits until it is first and what it asks for is there, so they are served in
@@ -19,7 +20,10 @@
 // leaving a block disabled around the call (LRM 9.6.2) -- ends it as well.
 // Nothing in a process runs as it ends, so the list drops an ended waiter
 // wherever it is next asked who is first, and a waiter behind the first
-// watches it end.
+// watches it end. A process waits on the object it called, so a shallow copy
+// of a `semaphore` or a `mailbox` (LRM 8.12) takes none of its waiters: each
+// keeps its lists `(* lyra_not_copied *)` and makes one where it is first
+// asked for.
 class wait_list;
   local process waiting[$];
   local int changes;
@@ -77,10 +81,15 @@ endclass
 // A `try_` form succeeds only where its waiting form would not wait.
 class semaphore;
   local int keys;
-  local wait_list getting = new;
+  (* lyra_not_copied *) local wait_list getters;
 
   function new(int keyCount = 0);
     keys = keyCount;
+  endfunction
+
+  local function wait_list getting();
+    if (getters == null) getters = new;
+    return getters;
   endfunction
 
   function void put(int keyCount = 1);
@@ -89,7 +98,7 @@ class semaphore;
       return;
     end
     keys += keyCount;
-    getting.changed();
+    getting().changed();
   endfunction
 
   task get(int keyCount = 1);
@@ -100,12 +109,12 @@ class semaphore;
     if (try_get(keyCount)) return;
     fork
       begin
-        getting.arrive();
-        while (!(getting.is_first() && keys >= keyCount)) begin
-          getting.wait_for_change();
+        getting().arrive();
+        while (!(getting().is_first() && keys >= keyCount)) begin
+          getting().wait_for_change();
         end
         keys -= keyCount;
-        getting.leave();
+        getting().leave();
       end
     join
   endtask
@@ -115,7 +124,7 @@ class semaphore;
       $error("a 'semaphore' cannot be asked for a negative number of keys");
       return 0;
     end
-    if (!getting.is_empty() || keys < keyCount) return 0;
+    if (!getting().is_empty() || keys < keyCount) return 0;
     keys -= keyCount;
     return 1;
   endfunction
@@ -135,8 +144,8 @@ class mailbox #(type T);
   // Zero holds any number of messages (LRM 15.4.1).
   local int bound;
   local mailbox_message #(T) messages[$];
-  local wait_list putting = new;
-  local wait_list getting = new;
+  (* lyra_not_copied *) local wait_list putters;
+  (* lyra_not_copied *) local wait_list getters;
 
   function new(int bound = 0);
     if (bound < 0) begin
@@ -144,6 +153,16 @@ class mailbox #(type T);
       bound = 0;
     end
     this.bound = bound;
+  endfunction
+
+  local function wait_list putting();
+    if (putters == null) putters = new;
+    return putters;
+  endfunction
+
+  local function wait_list getting();
+    if (getters == null) getters = new;
+    return getters;
   endfunction
 
   function int num();
@@ -157,7 +176,7 @@ class mailbox #(type T);
   local function void add(T message);
     mailbox_message #(T) held = new(message);
     messages.push_back(held);
-    getting.changed();
+    getting().changed();
   endfunction
 
   // Copies the first message into `message`, which only a variable of a type
@@ -169,7 +188,7 @@ class mailbox #(type T);
 
   local function void remove_first();
     void'(messages.pop_front());
-    putting.changed();
+    putting().changed();
   endfunction
 
   local function void report_mismatch();
@@ -180,18 +199,18 @@ class mailbox #(type T);
     if (try_put(message)) return;
     fork
       begin
-        putting.arrive();
-        while (!(putting.is_first() && has_room())) begin
-          putting.wait_for_change();
+        putting().arrive();
+        while (!(putting().is_first() && has_room())) begin
+          putting().wait_for_change();
         end
         add(message);
-        putting.leave();
+        putting().leave();
       end
     join
   endtask
 
   function int try_put(T message);
-    if (!putting.is_empty() || !has_room()) return 0;
+    if (!putting().is_empty() || !has_room()) return 0;
     add(message);
     return 1;
   endfunction
@@ -202,13 +221,13 @@ class mailbox #(type T);
     if (taken != 0) return;
     fork
       begin
-        getting.arrive();
-        while (!(getting.is_first() && messages.size() > 0)) begin
-          getting.wait_for_change();
+        getting().arrive();
+        while (!(getting().is_first() && messages.size() > 0)) begin
+          getting().wait_for_change();
         end
         if (copy_first(message)) remove_first();
         else report_mismatch();
-        getting.leave();
+        getting().leave();
       end
     join
   endtask
@@ -216,7 +235,7 @@ class mailbox #(type T);
   // A message of another type than the variable's stays, answered below zero
   // (LRM 15.4.6).
   function int try_get(ref T message);
-    if (!getting.is_empty() || messages.size() == 0) return 0;
+    if (!getting().is_empty() || messages.size() == 0) return 0;
     if (!copy_first(message)) return -1;
     remove_first();
     return 1;

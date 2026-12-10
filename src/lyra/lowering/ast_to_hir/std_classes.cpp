@@ -4,6 +4,7 @@
 #include <format>
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include <slang/ast/ASTContext.h>
 #include <slang/ast/Compilation.h>
@@ -69,6 +70,27 @@ auto SpecializeAlike(
   return *specialized;
 }
 
+// Whether `prop` is a property of Lyra's own definitions of `std` that they
+// declare with the attribute `name`.
+auto HasDefinitionsAttribute(
+    const slang::ast::ClassPropertySymbol& prop, std::string_view name)
+    -> bool {
+  const slang::ast::Scope* scope = prop.getParentScope();
+  const slang::ast::Scope* unit =
+      scope == nullptr ? nullptr : scope->asSymbol().getParentScope();
+  if (unit == nullptr ||
+      unit->asSymbol().kind != slang::ast::SymbolKind::CompilationUnit ||
+      !IsStdDefinitions(
+          unit->asSymbol().as<slang::ast::CompilationUnitSymbol>())) {
+    return false;
+  }
+  return std::ranges::any_of(
+      scope->getCompilation().getAttributes(prop),
+      [&](const slang::ast::AttributeSymbol* attribute) {
+        return attribute->name == name;
+      });
+}
+
 auto DefinitionsUnit(slang::ast::Compilation& compilation)
     -> const slang::ast::CompilationUnitSymbol& {
   for (const auto* unit : compilation.getRoot().compilationUnits) {
@@ -109,20 +131,11 @@ auto RuntimeCarriedMethodOf(const slang::ast::SubroutineSymbol& method)
 }
 
 auto IsHeldWeakly(const slang::ast::ClassPropertySymbol& prop) -> bool {
-  const slang::ast::Scope* scope = prop.getParentScope();
-  const slang::ast::Scope* unit =
-      scope == nullptr ? nullptr : scope->asSymbol().getParentScope();
-  if (unit == nullptr ||
-      unit->asSymbol().kind != slang::ast::SymbolKind::CompilationUnit ||
-      !IsStdDefinitions(
-          unit->asSymbol().as<slang::ast::CompilationUnitSymbol>())) {
-    return false;
-  }
-  return std::ranges::any_of(
-      scope->getCompilation().getAttributes(prop),
-      [](const slang::ast::AttributeSymbol* attribute) {
-        return attribute->name == "lyra_weak";
-      });
+  return HasDefinitionsAttribute(prop, "lyra_weak");
+}
+
+auto IsLeftOutOfACopy(const slang::ast::ClassPropertySymbol& prop) -> bool {
+  return HasDefinitionsAttribute(prop, "lyra_not_copied");
 }
 
 auto IsStdDefinitions(const slang::ast::CompilationUnitSymbol& unit) -> bool {

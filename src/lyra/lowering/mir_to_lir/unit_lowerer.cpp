@@ -523,6 +523,9 @@ auto UnitLowerer::ClassBodySymbolOf(mir::CallableId id) const -> std::string {
           [&](mir::ReachedAsDeclaringInstanceRecorder) {
             return callable(lir::SymbolPart::DeclaringInstanceRecorder());
           },
+          [&](mir::ReachedAsCopyAssignment) {
+            return callable(lir::SymbolPart::CopyAssignment());
+          },
           [&](const mir::ReachedByName& named) {
             return callable(lir::SymbolPart::Name(named.name));
           },

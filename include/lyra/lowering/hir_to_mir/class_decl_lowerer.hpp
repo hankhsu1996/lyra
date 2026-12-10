@@ -104,7 +104,17 @@ class ClassDeclLowerer {
   // each for the callable the class took for it.
   void DefineRandomizationHooks(
       const WalkFrame& declaring_frame, mir::Class& mir_class,
-      const RandomizationHooks& hooks, CompiledClassCode& compiled) const;
+      const ClassObjectHooks& hooks, CompiledClassCode& compiled) const;
+
+  // Compiles into `compiled` what a shallow copy of an object of the class asks
+  // of it (LRM 8.12), each for the callable the class took for it: a new object
+  // of the class, made with no constructor and no initializer run, written into
+  // the handle the copy is handed; and the class's copy assignment, which
+  // assigns each property the class declares what it holds in another object
+  // of the class, after the class it extends assigns its own.
+  void DefineCopy(
+      const WalkFrame& declaring_frame, mir::Class& mir_class,
+      const ClassObjectHooks& hooks, CompiledClassCode& compiled) const;
 
   // Compiles into `compiled` what the run does to each run-time class of a
   // class of instances (LRM 6.22, 8.25), each for the callable the class took

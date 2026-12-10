@@ -69,6 +69,19 @@ auto ModesOf(const ErasedReference& variable) -> RandomizationModes& {
       variable.holder);
 }
 
+// The random variable `declared` names the whole of, as its owner keeps its
+// mode and its cycle.
+auto VariablePathOf(const ErasedReference& declared) -> RandomVariablePath {
+  const auto at = std::bit_cast<std::uintptr_t>(declared.storage);
+  const auto* const* object = std::get_if<GcObject*>(&declared.holder);
+  return RandomVariablePath{
+      .declared = object == nullptr
+                      ? at
+                      : at - std::bit_cast<std::uintptr_t>(
+                                 static_cast<const void*>(*object)),
+      .positions = {}};
+}
+
 auto Begin(
     ClassObject* object, bool listed, RuntimeEffects& runtime,
     base::SourceLocation at) -> value::ObjectRef {
@@ -227,9 +240,7 @@ void BeginWalk(
       .parts = {WalkedPart{
           .part =
               DeclaredPart{
-                  .path =
-                      RandomVariablePath{
-                          .declared = whole.storage, .positions = {}},
+                  .path = VariablePathOf(whole),
                   .enabled = true,
                   .members = p.MembersOf(whole),
                   .within = std::nullopt},
@@ -698,7 +709,7 @@ namespace {
 auto PathAt(
     const ErasedReference& declared, std::span<const std::int64_t> positions)
     -> RandomVariablePath {
-  RandomVariablePath path{.declared = declared.storage, .positions = {}};
+  RandomVariablePath path = VariablePathOf(declared);
   path.positions.reserve(positions.size());
   for (const std::int64_t position : positions) {
     path.positions.push_back(static_cast<std::size_t>(position));

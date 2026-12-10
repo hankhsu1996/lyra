@@ -33,6 +33,7 @@
 #include "lyra/mir/type_id.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/library_callback.hpp"
+#include "lyra/support/mutability.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -205,14 +206,29 @@ auto ClassHookPrototype(
     case support::LibraryCallback::kClassPreRandomize:
     case support::LibraryCallback::kClassPostRandomize:
       return ClassOperation(std::array{object}, unit.builtins.void_type, true);
+    // A copy is handed where the handle to the object it makes goes, a handle
+    // of whatever class as the library holds one, and where the copy was
+    // written, last.
+    case support::LibraryCallback::kClassClone: {
+      mir::CallableCode prototype = ClassOperation(
+          std::array{
+              object,
+              mir::BorrowedPointerTo(
+                  unit.types, mir::ObjectRootHandle(unit.types),
+                  support::Mutability::kMutable),
+              unit.builtins.source_location},
+          unit.builtins.void_type, true);
+      prototype.caller_location = prototype.params.back();
+      return prototype;
+    }
     case support::LibraryCallback::kScopeResolve:
     case support::LibraryCallback::kScopeInitialize:
     case support::LibraryCallback::kScopeCreateProcesses:
       break;
   }
   throw InternalError(
-      "ClassHookPrototype: a class answers only what randomize() asks of it "
-      "-- please report this as a bug");
+      "ClassHookPrototype: a class answers only what randomize() and a copy "
+      "ask of it -- please report this as a bug");
 }
 
 auto RunTimeClassOperationPrototype(const mir::CompilationUnit& unit)
@@ -235,6 +251,14 @@ auto ClassDeclaringInstanceRecorderPrototype(
     mir::TypeId instance) -> mir::CallableCode {
   return ClassOperation(
       std::array{self_pointer_type, instance}, unit.builtins.void_type, true);
+}
+
+auto ClassCopyAssignmentPrototype(
+    const mir::CompilationUnit& unit, mir::TypeId self_pointer_type)
+    -> mir::CallableCode {
+  return ClassOperation(
+      std::array{self_pointer_type, self_pointer_type}, unit.builtins.void_type,
+      true);
 }
 
 auto RunTimeClassBody(
@@ -517,11 +541,11 @@ auto StateClassFromDeclaration(UnitLowerer& unit_lowerer, hir::ClassId cls)
                   stated.self_pointer_type)
             : entry(callable, CallableFormOf(stated_method.dispatch)));
   }
-  // What `randomize()` asks of the class (LRM 18.6), the form a waited
-  // evaluation calls of each function (LRM 9.4.2) and the form a constant
-  // function call runs (LRM 13.4.3), the run-time class an object of it was
-  // made of (LRM 6.22, 8.25), where the class declares the member recording
-  // it, and what the run does to each run-time class of it.
+  // What `randomize()` and a shallow copy ask of the class (LRM 18.6, 8.12),
+  // the form a waited evaluation calls of each function (LRM 9.4.2) and the
+  // form a constant function call runs (LRM 13.4.3), the run-time class an
+  // object of it was made of (LRM 6.22, 8.25), where the class declares the
+  // member recording it, and what the run does to each run-time class of it.
   const auto define = [&](mir::CallableId callable, mir::CallableCode code) {
     unit.StateCallable(callable, std::move(code));
   };
@@ -533,6 +557,9 @@ auto StateClassFromDeclaration(UnitLowerer& unit_lowerer, hir::ClassId cls)
       stated.library_callbacks.emplace(callback, body);
       define_entry(body, CallableForm::kInstanceMember);
     }
+    stated.copy_assignment = callables.hooks->copy_assignment;
+    define_entry(
+        callables.hooks->copy_assignment, CallableForm::kInstanceMember);
   }
   for (const auto& [method, form] : callables.reporting_forms) {
     define_entry(form, CallableFormOf(declared.methods.Get(method).dispatch));

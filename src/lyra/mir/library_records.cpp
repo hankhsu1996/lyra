@@ -113,11 +113,12 @@ auto MirTypeOf(const TypePool& types) -> TypeId {
     // A handle, of whatever class, borrowed for the call.
     return types.Intern(
         Type{ReferenceType{
-            .referent = types.Intern(
-                Type{ManagedRefType{
-                    .pointee = LibraryTypeOf(
-                        types, support::LibraryDecl::kObjectRoot)}}),
+            .referent = ObjectRootHandle(types),
             .mutability = support::Mutability::kReadOnly}});
+  } else if constexpr (std::is_same_v<Field, value::ObjectRef*>) {
+    // Where a handle, of whatever class, is written.
+    return BorrowedPointerTo(
+        types, ObjectRootHandle(types), support::Mutability::kMutable);
   } else if constexpr (value::kIsConstantSpan<Field>) {
     // The library lays a view of entries out as where the first one is and
     // how many there are, which is all a view holds; a layout saying more or

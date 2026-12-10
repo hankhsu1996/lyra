@@ -53,15 +53,6 @@ GcObject::~GcObject() {
   }
 }
 
-// A copy is a different object, so it starts with no event source of its own
-// -- what waits on the one it was copied from waits on that one -- and with
-// its own creator's reference.
-GcObject::GcObject(const GcObject& other)
-    : ObjectHeader(other),
-      std::enable_shared_from_this<GcObject>(other),
-      creators_share_(this, EndHandedOver{}) {
-}
-
 auto GcObject::TakeCreatorsShare() -> std::shared_ptr<GcObject> {
   if (creators_share_ == nullptr) {
     throw InternalError(
@@ -70,15 +61,6 @@ auto GcObject::TakeCreatorsShare() -> std::shared_ptr<GcObject> {
   }
   std::get_deleter<EndHandedOver>(creators_share_)->handed_over = true;
   return std::move(creators_share_);
-}
-
-// Assigning changes what an object holds, not which object it is.
-auto GcObject::operator=(const GcObject& other) -> GcObject& {
-  if (this == &other) {
-    return *this;
-  }
-  std::enable_shared_from_this<GcObject>::operator=(other);
-  return *this;
 }
 
 auto GcObject::WatchersOf() -> Watchers& {
@@ -101,6 +83,12 @@ auto GcObject::Modes() -> RandomizationModes& {
     modes_ = std::make_unique<RandomizationModes>();
   }
   return *modes_;
+}
+
+void GcObject::CopyModesOf(const GcObject& source) {
+  if (source.modes_ != nullptr) {
+    modes_ = std::make_unique<RandomizationModes>(*source.modes_);
+  }
 }
 
 auto GcObject::Watched() const -> bool {

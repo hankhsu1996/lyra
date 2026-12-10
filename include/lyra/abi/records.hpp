@@ -366,15 +366,22 @@ struct InterfaceRow {
   const void* table = nullptr;
 };
 
-// What `randomize()` asks of an object of a class (LRM 18.6): to
-// declare its random variables (LRM 18.4) and state its constraints (LRM 18.5)
-// to the call's problem, to name the random objects its handles reach, and the
-// hooks before and after (LRM 18.6.2). Each entry is the body the nearest class
-// of the object's lineage declaring one gives, which does what its base does
-// and then what it adds; none where no class does, which does nothing. No
-// statement of the design makes the calls naming the variables and the random
-// objects, so each is handed where the call of `randomize()` was written, to
-// report what fails in it there.
+// What the language asks of an object of a class that only the class can
+// answer. `randomize()` asks it (LRM 18.6) to declare its random variables (LRM
+// 18.4) and state its constraints (LRM 18.5) to the call's problem, to name the
+// random objects its handles reach, and the hooks before and after (LRM
+// 18.6.2). Each of those is the body the nearest class of the object's lineage
+// declaring one gives, which does what its base does and then what it adds;
+// none where no class does, which does nothing. No statement of the design
+// makes the calls naming the variables and the random objects, so each is
+// handed where the call of `randomize()` was written, to report what fails in
+// it there.
+//
+// A shallow copy (LRM 8.12) asks it for a new object of its own class holding
+// what each of the object's properties holds, written into the handle it is
+// handed; none for a class whose objects no source text can copy. It too is
+// handed where the copy was written, as the place each handle it opens is
+// opened at, which every opening of one names (LRM 8.4).
 struct ClassObjectInfo {
   void (*rand_variables)(
       runtime::GcObject*, const value::ObjectRef&,
@@ -385,6 +392,8 @@ struct ClassObjectInfo {
       base::SourceLocation) = nullptr;
   void (*pre_randomize)(runtime::GcObject*) = nullptr;
   void (*post_randomize)(runtime::GcObject*) = nullptr;
+  void (*clone)(runtime::GcObject*, value::ObjectRef*, base::SourceLocation) =
+      nullptr;
 };
 
 // The definition of one class: what it extends, what a class whose values
@@ -698,13 +707,14 @@ constexpr void ForEachField(const InterfaceRow& record, const Visit& visit) {
 
 template <typename Visit>
 constexpr void ForEachField(const ClassObjectInfo& record, const Visit& visit) {
-  const auto& [rand_variables, constrain, rand_objects, pre_randomize, post_randomize] =
+  const auto& [rand_variables, constrain, rand_objects, pre_randomize, post_randomize, clone] =
       record;
   visit(rand_variables);
   visit(constrain);
   visit(rand_objects);
   visit(pre_randomize);
   visit(post_randomize);
+  visit(clone);
 }
 
 template <typename Visit>

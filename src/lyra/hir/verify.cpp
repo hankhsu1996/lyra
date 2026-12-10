@@ -231,6 +231,9 @@ auto Describe(const ExprData& data) -> std::string {
           [](const ClassNewExpr&) -> std::string {
             return "an object construction";
           },
+          [](const CopyClassExpr&) -> std::string {
+            return "a shallow copy of an object";
+          },
           [](const AssociativeAssignmentPatternExpr&) -> std::string {
             return "an associative array pattern";
           },
@@ -625,6 +628,7 @@ void ForEachClassRead(
           [](const AssignmentPatternReplicationExpr&) {},
           [](const DynamicArrayNewExpr&) {},
           [&](const ClassNewExpr& e) { read(e.class_id); },
+          [](const CopyClassExpr&) {},
           [](const AssociativeAssignmentPatternExpr&) {},
           [](const AssignmentPatternKeyedExpr&) {},
           [](const TaggedUnionExpr&) {},

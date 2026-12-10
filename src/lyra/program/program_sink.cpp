@@ -971,6 +971,7 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_object_srandom", &lyra_rt_object_srandom);
   add("lyra_rt_object_get_randstate", &lyra_rt_object_get_randstate);
   add("lyra_rt_object_set_randstate", &lyra_rt_object_set_randstate);
+  add("lyra_rt_clone_object", &lyra_rt_clone_object);
   add("lyra_rt_builtin_pre_randomize", &lyra_rt_builtin_pre_randomize);
   add("lyra_rt_builtin_post_randomize", &lyra_rt_builtin_post_randomize);
   add("lyra_rt_object_pre_randomize", &lyra_rt_object_pre_randomize);
