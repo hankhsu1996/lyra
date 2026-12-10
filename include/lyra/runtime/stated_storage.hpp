@@ -158,6 +158,9 @@ constexpr void ForEachDeclaredObjectClass(const Visit& visit) {
       LibraryDecl::kResolvedNetDriver,
       BuiltIn<AttachedDriver, ResolvedNetDriver<value::LogicVector<8>>>{});
   visit(
+      LibraryDecl::kThreeStateNetDriver,
+      BuiltIn<AttachedDriver, ThreeStateNetDriver<value::LogicVector<8>>>{});
+  visit(
       LibraryDecl::kUnresolvedNetDriver,
       BuiltIn<UnresolvedNetDriver<value::String>>{});
   visit(

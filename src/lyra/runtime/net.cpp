@@ -87,8 +87,16 @@ void FoldStrengthRangeEnd(
   }
   NetPositions given(group.Count(), value::FourStateBit::kHighImpedance);
   value::Extract(given.MutableView(), contribution.positions.View(), from);
-  value::TakeStrengthRangeEnd(
-      given.MutableView(), given.View(), zeros_here, ones_here, end);
+  if (contribution.enable.has_value()) {
+    NetPositions enable(group.Count(), value::FourStateBit::kZero);
+    value::Extract(enable.MutableView(), contribution.enable->View(), from);
+    value::TakeThreeStateRangeEnd(
+        given.MutableView(), given.View(), enable.View(), zeros_here, ones_here,
+        end);
+  } else {
+    value::TakeStrengthRangeEnd(
+        given.MutableView(), given.View(), zeros_here, ones_here, end);
+  }
   value::Resolve(group.MutableView(), group.View(), given.View(), fold);
 }
 
@@ -142,25 +150,74 @@ ConnectableNet::ConnectableNet(NetName& name, DrivenNet& driven)
     : Net(driven), name_(&name), driven_(&driven) {
 }
 
+namespace {
+
+// The strengths a driver gives a 0 and a 1 at, as generated code hands them.
+auto DriveStrengthOf(std::int64_t strength0, std::int64_t strength1)
+    -> support::DriveStrength {
+  return support::DriveStrength{
+      .strength0 = static_cast<support::StrengthLevel>(strength0),
+      .strength1 = static_cast<support::StrengthLevel>(strength1)};
+}
+
+// The positions of a contribution over `driven` before its driver first
+// gives, which drive none of them.
+auto Undriven(PositionRun driven) -> NetPositions {
+  return {
+      static_cast<std::uint32_t>(driven.count),
+      value::FourStateBit::kHighImpedance};
+}
+
+}  // namespace
+
 auto ConnectableNet::AttachDriverOfPositions(
     std::int64_t strength0, std::int64_t strength1, std::int64_t first,
     std::int64_t reached_first, std::int64_t reached_count,
     base::SourceLocation at) -> AttachedDriver {
   const base::SourceLocationScope bound(at);
+  const PositionRun driven = DrivenRun(reached_first, reached_count);
+  return Issued(
+      name_->Attach(
+          NetContribution{
+              .first = static_cast<std::uint32_t>(driven.first),
+              .strength = DriveStrengthOf(strength0, strength1),
+              .positions = Undriven(driven),
+              .enable = std::nullopt}),
+      driven, first);
+}
+
+auto ConnectableNet::AttachThreeStateDriverOfPositions(
+    std::int64_t strength0, std::int64_t strength1, std::int64_t first,
+    std::int64_t reached_first, std::int64_t reached_count,
+    base::SourceLocation at) -> AttachedDriver {
+  const base::SourceLocationScope bound(at);
+  const PositionRun driven = DrivenRun(reached_first, reached_count);
+  return Issued(
+      name_->Attach(
+          NetContribution{
+              .first = static_cast<std::uint32_t>(driven.first),
+              .strength = DriveStrengthOf(strength0, strength1),
+              .positions = Undriven(driven),
+              .enable = Undriven(driven)}),
+      driven, first);
+}
+
+auto ConnectableNet::DrivenRun(
+    std::int64_t reached_first, std::int64_t reached_count) const
+    -> PositionRun {
   // The run reached lies within the part the driver gives, so only the net's
   // own positions bound it further.
-  const PositionRun driven = Within(
+  return Within(
       {.first = reached_first, .count = reached_count},
       {.first = 0, .count = name_->Count()});
-  const std::uint32_t contribution = name_->Attach(
-      support::DriveStrength{
-          .strength0 = static_cast<support::StrengthLevel>(strength0),
-          .strength1 = static_cast<support::StrengthLevel>(strength1)},
-      static_cast<std::uint32_t>(driven.first),
-      static_cast<std::uint32_t>(driven.count));
+}
+
+auto ConnectableNet::Issued(
+    std::uint32_t index, PositionRun driven, std::int64_t first) const
+    -> AttachedDriver {
   return AttachedDriver{
       .net = driven_,
-      .contribution = ContributionId{.value = contribution},
+      .contribution = ContributionId{.value = index},
       .skip = static_cast<std::uint32_t>(
           std::max<std::int64_t>(driven.first - first, 0))};
 }
@@ -188,7 +245,17 @@ void ConnectableNet::Join(
   Name().Join(
       other->Name(), static_cast<std::uint32_t>(here + shared.first),
       static_cast<std::uint32_t>(there + shared.first),
-      static_cast<std::uint32_t>(shared.count));
+      static_cast<std::uint32_t>(shared.count), false);
+}
+
+void ConnectableNet::JoinWhole(ConnectableNet* other, base::SourceLocation at) {
+  const base::SourceLocationScope bound(at);
+  if (Name().Count() != other->Name().Count()) {
+    throw InternalError(
+        "ConnectableNet: two whole nets of one type joined whole have "
+        "equally many positions");
+  }
+  Name().Join(other->Name(), 0, 0, Name().Count(), true);
 }
 
 ConnectableNet::~ConnectableNet() = default;
@@ -205,8 +272,8 @@ void NetHasNoResolution() {
       "driver");
 }
 
-void RequireUnsettled(const std::optional<NetDecision>& decision) {
-  if (decision.has_value()) {
+void RequireUnsettled(bool settled) {
+  if (settled) {
     throw InternalError(
         "Net: every driver attaches while the design resolves, which "
         "is before the net settles what decides it");
@@ -214,30 +281,37 @@ void RequireUnsettled(const std::optional<NetDecision>& decision) {
 }
 
 void NetName::SettleReaches() {
-  settled_ = true;
   for (const NetReach& reach : reaches_) {
-    reach.physical->names_settled_ = true;
+    reach.physical->Settle(*this);
   }
 }
 
-auto NetName::Attach(
-    support::DriveStrength strength, std::uint32_t first, std::uint32_t count)
-    -> std::uint32_t {
-  if (settled_) {
-    throw InternalError(
-        "NetName: every driver attaches while the design resolves, which is "
-        "before the net settles what decides it");
+auto NetName::ShownBy() -> NetName& {
+  // A name every name of a physical net shows is exactly that physical net,
+  // so it reaches nothing else.
+  NetName* const shown = reaches_.front().physical->shown_by_;
+  return shown != nullptr ? *shown : *this;
+}
+
+auto NetName::Attach(NetContribution contribution) -> std::uint32_t {
+  const auto [begin, end] = ReachesWithin(
+      {.lsb = contribution.first, .width = contribution.positions.Count()});
+  for (std::size_t r = begin; r < end; ++r) {
+    if (reaches_[r].physical->names_settled_) {
+      throw InternalError(
+          "NetName: every driver attaches while the design resolves, which is "
+          "before the positions it drives settle");
+    }
   }
   const auto index = static_cast<std::uint32_t>(contributions_.size());
-  contributions_.push_back(
-      NetContribution{
-          .first = first,
-          .strength = strength,
-          .positions =
-              NetPositions(count, value::FourStateBit::kHighImpedance)});
+  const support::DriveStrength strength = contribution.strength;
+  const std::uint32_t first = contribution.first;
+  const std::uint32_t count = contribution.positions.Count();
+  gives_ambiguous_strengths_ = gives_ambiguous_strengths_ ||
+                               strength.strength0 != strength.strength1 ||
+                               contribution.enable.has_value();
   occupied_ |= LevelBits(strength);
-  strengths_differ_ =
-      strengths_differ_ || strength.strength0 != strength.strength1;
+  contributions_.push_back(std::move(contribution));
   std::uint32_t position = first;
   std::uint32_t remaining = count;
   while (remaining > 0) {
@@ -254,6 +328,15 @@ auto NetName::PositionsOf(std::uint32_t index) -> NetPositions& {
     throw InternalError("NetName: a driver names no attached contribution");
   }
   return contributions_[index].positions;
+}
+
+auto NetName::EnableOf(std::uint32_t index) -> NetPositions& {
+  if (index >= contributions_.size() ||
+      !contributions_[index].enable.has_value()) {
+    throw InternalError(
+        "NetName: a three-state driver names no three-state contribution");
+  }
+  return *contributions_[index].enable;
 }
 
 auto NetName::FirstOf(std::uint32_t index) const -> std::uint32_t {
@@ -274,15 +357,19 @@ auto NetName::Count() const -> std::uint32_t {
 auto NetName::DecidesAlone(std::uint32_t index) const -> bool {
   const NetContribution& contribution = contributions_.at(index);
   if (LevelBit(contribution.strength.strength0) == 0U ||
-      LevelBit(contribution.strength.strength1) == 0U) {
+      LevelBit(contribution.strength.strength1) == 0U ||
+      contribution.enable.has_value()) {
     return false;
   }
   const auto [begin, end] = ReachesWithin(
       {.lsb = contribution.first, .width = contribution.positions.Count()});
   for (std::size_t r = begin; r < end; ++r) {
-    const NetReach& reach = reaches_[r];
-    const PhysicalNet& physical = *reach.physical;
-    if (reach.covering.size() != 1 || physical.placements_.size() != 1 ||
+    // This contribution drives every position of the reach, so where it is
+    // the one contribution there, nothing else drives them.
+    const PhysicalNet& physical = *reaches_[r].physical;
+    const bool every_name_shows_this =
+        physical.placements_.size() == 1 || physical.shown_by_ == this;
+    if (physical.driving_ != 1 || !every_name_shows_this ||
         physical.own_kind_ != OwnContribution::kFixed ||
         LevelBits(physical.own_.strength) != 0U) {
       return false;
@@ -465,6 +552,32 @@ PhysicalNet::PhysicalNet(
 
 PhysicalNet::~PhysicalNet() = default;
 
+void PhysicalNet::Settle(const NetName& asking) {
+  if (names_settled_) {
+    return;
+  }
+  names_settled_ = true;
+  NetName* driving_name = nullptr;
+  for (const NetPlacement& placement : placements_) {
+    NetName& name = *placement.net;
+    const std::size_t covering =
+        name.reaches_[name.ReachHolding(placement.net_offset)].covering.size();
+    driving_ += covering;
+    if (covering != 0) {
+      driving_name = &name;
+    }
+  }
+  if (!whole_and_alike_) {
+    return;
+  }
+  shown_by_ = driving_ == 1 ? driving_name : placements_.front().net;
+  for (const NetPlacement& placement : placements_) {
+    if (placement.net != &asking) {
+      placement.net->SettleDecision();
+    }
+  }
+}
+
 void PhysicalNet::Admit(const NetPlacement& placement) {
   if (names_settled_) {
     throw InternalError(
@@ -483,12 +596,12 @@ void PhysicalNet::Admit(const NetPlacement& placement) {
 
 auto PhysicalNet::Resolve() const -> NetPositions {
   OccupiedLevels occupied = LevelBits(own_.strength);
-  bool strengths_differ = false;
+  bool ambiguous = false;
   for (const NetPlacement& placement : placements_) {
     occupied |= placement.net->occupied_;
-    strengths_differ = strengths_differ || placement.net->strengths_differ_;
+    ambiguous = ambiguous || placement.net->gives_ambiguous_strengths_;
   }
-  if (!strengths_differ) {
+  if (!ambiguous) {
     return ResolveLevels(occupied);
   }
   const NetPositions low =
@@ -554,6 +667,10 @@ void PhysicalNet::Reresolve(RuntimeEffects& runtime) {
   if (takeovers_ != nullptr) {
     takeovers_->Overlay(next);
   }
+  if (shown_by_ != nullptr) {
+    shown_by_->ShowPositions(runtime, 0, next);
+    return;
+  }
   for (const NetPlacement& placement : placements_) {
     placement.net->ShowPositions(runtime, placement.net_offset, next);
   }
@@ -580,11 +697,7 @@ auto PhysicalNet::DriveTakeover(
 
 auto PhysicalNet::EndTakeover(
     support::TakeoverLevel level, value::BitPositions released) -> bool {
-  if (takeovers_ == nullptr) {
-    return false;
-  }
-  takeovers_->End(level, released);
-  return true;
+  return takeovers_ != nullptr && takeovers_->End(level, released);
 }
 
 auto PhysicalNet::Split(std::uint32_t cut) -> std::shared_ptr<PhysicalNet> {
@@ -604,7 +717,8 @@ auto PhysicalNet::Split(std::uint32_t cut) -> std::shared_ptr<PhysicalNet> {
       NetContribution{
           .first = 0,
           .strength = own_.strength,
-          .positions = own_.positions.Part(cut, Count() - cut)},
+          .positions = own_.positions.Part(cut, Count() - cut),
+          .enable = std::nullopt},
       own_fill_, fold_, own_kind_);
   for (const NetPlacement& placement : placements_) {
     high->placements_.push_back(
@@ -612,6 +726,8 @@ auto PhysicalNet::Split(std::uint32_t cut) -> std::shared_ptr<PhysicalNet> {
             .net = placement.net, .net_offset = placement.net_offset + cut});
   }
   own_.positions = own_.positions.Part(0, cut);
+  whole_and_alike_ = false;
+  high->whole_and_alike_ = false;
   return high;
 }
 
@@ -623,7 +739,8 @@ auto NetName::Declare(
       NetContribution{
           .first = 0,
           .strength = support::DriveBothAt(strength),
-          .positions = NetPositions(count, own_fill)},
+          .positions = NetPositions(count, own_fill),
+          .enable = std::nullopt},
       own_fill, fold, own_kind);
   physical->Admit(NetPlacement{.net = this, .net_offset = 0});
   reaches_.push_back(
@@ -637,7 +754,7 @@ auto NetName::Declare(
 
 void NetName::Join(
     NetName& other, std::uint32_t here, std::uint32_t there,
-    std::uint32_t count) {
+    std::uint32_t count, bool whole_and_alike) {
   std::uint32_t position_here = here;
   std::uint32_t position_there = there;
   std::uint32_t remaining = count;
@@ -656,7 +773,7 @@ void NetName::Join(
         reaches_[ReachAt(position_here, piece)].physical;
     const std::shared_ptr<PhysicalNet> theirs =
         other.reaches_[other.ReachAt(position_there, piece)].physical;
-    MergePhysical(mine, theirs);
+    MergePhysical(mine, theirs, whole_and_alike);
     position_here += piece;
     position_there += piece;
     remaining -= piece;
@@ -696,7 +813,8 @@ void NetName::CutPhysical(
 }
 
 void NetName::MergePhysical(
-    std::shared_ptr<PhysicalNet> keep, std::shared_ptr<PhysicalNet> folded) {
+    std::shared_ptr<PhysicalNet> keep, std::shared_ptr<PhysicalNet> folded,
+    bool whole_and_alike) {
   if (keep == folded) {
     return;
   }
@@ -709,6 +827,8 @@ void NetName::MergePhysical(
         "dissimilar net types; a resolution over net types that resolve "
         "differently is not yet supported");
   }
+  keep->whole_and_alike_ =
+      keep->whole_and_alike_ && folded->whole_and_alike_ && whole_and_alike;
   // Both cover the same number of positions and the coupling puts their first
   // ones together, so each name keeps the offset it had among its own.
   for (const NetPlacement& placement : folded->placements_) {

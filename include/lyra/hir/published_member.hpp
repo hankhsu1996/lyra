@@ -32,9 +32,13 @@ struct VariableStorage {
 
 // A member whose value is the resolution of its drivers rather than anything
 // written to it (LRM 6.6), so a referrer reads and waits on it and never
-// stores through it. The fold it resolves under is the declaring unit's to
-// install, never a referrer's to know.
+// stores through it. What its declaration states of how it resolves is
+// published because a scope connecting a port to the member merges the nets on
+// both sides only where both resolve and state the same net type (LRM
+// 23.3.3.7); the fold it resolves under is the declaring unit's to install.
 struct NetStorage {
+  StructuralNetDecl declaration;
+
   auto operator==(const NetStorage&) const -> bool = default;
 };
 
@@ -86,8 +90,8 @@ struct PublishedMember {
           [](const StructuralVariableDecl&) -> PublishedStorage {
             return VariableStorage{};
           },
-          [](const StructuralNetDecl&) -> PublishedStorage {
-            return NetStorage{};
+          [](const StructuralNetDecl& net) -> PublishedStorage {
+            return NetStorage{.declaration = net};
           },
           [](const StructuralReferenceDecl& reference) -> PublishedStorage {
             return ReferenceStorage{.binding = reference.binding};

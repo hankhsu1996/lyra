@@ -31,7 +31,9 @@
 // here position by position, over drivers of random parts of either of two
 // joined nets, at random strengths, writing random values, under each net
 // type, with part of one net forced. Half the seeds give some drivers their 0
-// and their 1 at different strengths, high impedance among them.
+// and their 1 at different strengths, high impedance among them. Some drivers
+// are three-state ones (LRM 28.6), each giving with its value whether it drives
+// it.
 namespace {
 
 using lyra::runtime::ResolvedNet;
@@ -72,9 +74,12 @@ auto PhysicalOfOther(std::uint32_t position) -> std::uint32_t {
 // they contribute themselves.
 enum class NetKind : std::uint8_t { kWire, kWand, kWor, kTri0, kTrireg };
 
+// What one driver gives at one position: a value at its strengths, and for a
+// three-state driver whether it drives it there.
 struct Contribution {
   FourStateBit bit;
   DriveStrength strength;
+  FourStateBit enable = FourStateBit::kOne;
 };
 
 // A signal at one position as LRM 28.12.2 describes it: the range of strengths
@@ -85,7 +90,7 @@ struct Range {
   int high;
 };
 
-auto RangeOf(const Contribution& c) -> Range {
+auto DrivenRangeOf(const Contribution& c) -> Range {
   const int zero = -static_cast<int>(c.strength.strength0);
   const int one = static_cast<int>(c.strength.strength1);
   switch (c.bit) {
@@ -99,6 +104,22 @@ auto RangeOf(const Contribution& c) -> Range {
       break;
   }
   return {.low = 0, .high = 0};
+}
+
+// A driver that is not enabled gives a z, and one that may be gives its value
+// or a z, an L or an H, which spans high impedance too (LRM 28.6, 28.12.2).
+auto RangeOf(const Contribution& c) -> Range {
+  const Range driven = DrivenRangeOf(c);
+  switch (c.enable) {
+    case FourStateBit::kOne:
+      return driven;
+    case FourStateBit::kZero:
+      return {.low = 0, .high = 0};
+    case FourStateBit::kUnknown:
+    case FourStateBit::kHighImpedance:
+      break;
+  }
+  return {.low = std::min(driven.low, 0), .high = std::max(driven.high, 0)};
 }
 
 // Two signals of one strength each meeting on a net of `kind` (LRM 28.12.1,
@@ -180,15 +201,25 @@ auto BitOf(const lyra::value::LogicVector<W>& bus, std::uint32_t position)
 }
 
 // One driver as the definition sees it: the physical positions its part
-// lies at, how strongly it drives each value, and what it last gave at each.
+// lies at, how strongly it drives each value, and what it last gave at each,
+// with whether it drove it there.
 struct ModelDriver {
   std::vector<std::uint32_t> physical;
   DriveStrength strength;
   std::vector<FourStateBit> given;
+  std::vector<FourStateBit> enabled;
 };
 
 auto RandomBit(std::mt19937& random) -> FourStateBit {
   return static_cast<FourStateBit>(random() % 4U);
+}
+
+// A value a gate gives, which reads a z as an x and so never gives one (LRM
+// Table 28-5).
+auto RandomGateBit(std::mt19937& random) -> FourStateBit {
+  constexpr std::array<FourStateBit, 3> kGiven{
+      FourStateBit::kZero, FourStateBit::kOne, FourStateBit::kUnknown};
+  return kGiven.at(random() % kGiven.size());
 }
 
 constexpr std::array<StrengthLevel, 3> kStrengths{
@@ -328,13 +359,30 @@ class Harness {
         ModelDriver{
             .physical = std::move(physical),
             .strength = strength,
-            .given =
-                std::vector<FourStateBit>(W, FourStateBit::kHighImpedance)});
+            .given = std::vector<FourStateBit>(W, FourStateBit::kHighImpedance),
+            .enabled = std::vector<FourStateBit>(W, FourStateBit::kOne)});
+    const std::size_t index = model_.size() - 1;
+    if (random_() % 3U == 0) {
+      auto driver =
+          net.template AttachThreeStateDriver<lyra::value::LogicVector<W>>(
+              static_cast<std::int64_t>(strength.strength0),
+              static_cast<std::int64_t>(strength.strength1), first, first, W,
+              lyra::test::kWrittenAt);
+      writers_.push_back([this, driver, index] {
+        std::array<FourStateBit, W> bits{};
+        std::array<FourStateBit, W> enable{};
+        for (FourStateBit& bit : bits) bit = RandomGateBit(random_);
+        for (FourStateBit& bit : enable) bit = RandomBit(random_);
+        model_[index].given.assign(bits.begin(), bits.end());
+        model_[index].enabled.assign(enable.begin(), enable.end());
+        driver.Set(ValueOf(bits), ValueOf(enable));
+      });
+      return;
+    }
     auto driver = net.template AttachDriver<lyra::value::LogicVector<W>>(
         static_cast<std::int64_t>(strength.strength0),
         static_cast<std::int64_t>(strength.strength1), first, first, W,
         lyra::test::kWrittenAt);
-    const std::size_t index = model_.size() - 1;
     writers_.push_back([this, driver, index] {
       std::array<FourStateBit, W> bits{};
       for (FourStateBit& bit : bits) bit = RandomBit(random_);
@@ -387,7 +435,10 @@ class Harness {
         for (std::size_t i = 0; i < d.physical.size(); ++i) {
           if (d.physical[i] == p) {
             reaching.push_back(
-                Contribution{.bit = d.given[i], .strength = d.strength});
+                Contribution{
+                    .bit = d.given[i],
+                    .strength = d.strength,
+                    .enable = d.enabled[i]});
           }
         }
       }

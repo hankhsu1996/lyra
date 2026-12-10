@@ -41,6 +41,12 @@ auto TranslateDriveStrength(
       .strength1 = LevelOf(one.value_or(slang::ast::DriveStrength::Strong))};
 }
 
+auto TranslatePullStrength(std::optional<slang::ast::DriveStrength> stated)
+    -> support::DriveStrength {
+  return support::DriveBothAt(
+      LevelOf(stated.value_or(slang::ast::DriveStrength::Pull)));
+}
+
 auto TranslateChargeStrength(std::optional<slang::ast::ChargeStrength> charge)
     -> std::optional<support::StrengthLevel> {
   if (!charge.has_value()) {

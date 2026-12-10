@@ -1,7 +1,10 @@
 // A concatenation is an operand, and so is a function call, so a bit-select or
 // a part-select addresses the value one of them produces exactly as it
 // addresses a named vector. An index or a base need not be constant: only the
-// width of an indexed part-select must be (LRM 11.5, 11.5.1).
+// width of an indexed part-select must be (LRM 11.5, 11.5.1). The sampled value
+// of a variable is that variable's value, addressed by the range its
+// declaration gives it, which need not start at zero (LRM 16.5.1, 16.9.3,
+// A.8.4).
 module Top;
   logic [7:0] high;
   logic [7:0] low;
@@ -14,6 +17,10 @@ module Top;
   int computed_index;
   logic call_result_bit;
   logic [3:0] call_result_range;
+  logic [8:1] from_one;
+  int top_index;
+  logic sampled_bit;
+  logic [1:0] sampled_range;
 
   function automatic logic [7:0] make_packed();
     return 8'hAB;
@@ -36,6 +43,12 @@ module Top;
 
     call_result_bit = make_packed()[3];
     call_result_range = make_packed()[7:4];
+
+    from_one = 8'b1000_0001;
+    top_index = 8;
+    #1;
+    sampled_bit = $sampled(from_one)[top_index];
+    sampled_range = $sampled(from_one)[8:7];
   end
 
   final begin
@@ -54,6 +67,9 @@ module Top;
       $fatal(1, "bit 3 of ab was %b, expected 1", call_result_bit);
     if (call_result_range !== 4'hA)
       $fatal(1, "bits 7:4 of ab were %h, expected a", call_result_range);
+    if (sampled_bit !== 1'b1 || sampled_range !== 2'b10)
+      $fatal(1, "bit 8 and bits 8:7 of a sampled [8:1] were %b and %b, expected 1 and 10",
+             sampled_bit, sampled_range);
     $display("All checks passed");
   end
 endmodule

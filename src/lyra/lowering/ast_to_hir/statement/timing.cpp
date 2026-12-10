@@ -341,16 +341,10 @@ auto LowerIntraAssignmentStmt(
     ProcessLowerer& proc, WalkFrame frame,
     const slang::ast::AssignmentExpression& as, diag::SourceSpan span)
     -> diag::Result<hir::Stmt> {
-  // The value held is the right-hand side's, which is what a stream target
-  // takes (LRM 11.4.14.3); any other target's right-hand side is already of
-  // the type the assignment has.
   auto assignment_type_or = proc.Owner().InternExpressionType(as, span);
   if (!assignment_type_or) {
     return std::unexpected(std::move(assignment_type_or.error()));
   }
-  auto held_type_or = proc.Owner().InternExpressionType(as.right(), span);
-  if (!held_type_or) return std::unexpected(std::move(held_type_or.error()));
-  const hir::TypeId held_type = *held_type_or;
 
   auto& body = *frame.current_procedural_body;
   OpenProceduralScope scope{
@@ -358,6 +352,12 @@ auto LowerIntraAssignmentStmt(
       std::nullopt};
   const WalkFrame inner = frame.WithOpenScope(&scope);
 
+  auto rhs_or = proc.LowerExpr(as.right(), inner);
+  if (!rhs_or) return std::unexpected(std::move(rhs_or.error()));
+  // The value held is the right-hand side's, which is what a stream target
+  // takes (LRM 11.4.14.3); any other target's right-hand side is already of
+  // the type the assignment has.
+  const hir::TypeId held_type = rhs_or->type;
   const hir::ProceduralVarId held = body.procedural_vars.Declare();
   body.procedural_vars.Define(
       held, hir::ProceduralVarDecl{.name = std::nullopt, .type = held_type});
@@ -394,8 +394,6 @@ auto LowerIntraAssignmentStmt(
   std::vector<hir::StmtId> statements;
   statements.push_back(plain(hir::VarDeclStmt{.var = held}));
 
-  auto rhs_or = proc.LowerExpr(as.right(), inner);
-  if (!rhs_or) return std::unexpected(std::move(rhs_or.error()));
   const hir::ExprId held_lhs = held_ref();
   const hir::ExprId rhs = inner.Exprs().Add(*std::move(rhs_or));
   statements.push_back(store(held_lhs, rhs, held_type));

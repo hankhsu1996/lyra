@@ -480,13 +480,15 @@ struct GeneratePlaces {
 // What a constructor of a scope of the design hierarchy is handed: how each
 // object of each instantiation the scope declares is made, the instantiations
 // in the order the scope declares them and each one's objects in row-major
-// order, and the places of each of its generates, in the order it declares
-// them. A scope's code names only positions of its own table, so it is the
-// same code wherever the scope stands. The tables are constants of the
-// assembled program.
+// order; the places of each of its generates, in the order it declares them;
+// and the value of each elaboration constant the scope's code reads, which
+// elaboration settles for this object. A scope's code names only positions of
+// its own table, so it is the same code wherever the scope stands. The tables
+// are constants of the assembled program.
 struct ConstructionTable {
   value::ConstantSpan<Instantiation> instantiations;
   value::ConstantSpan<GeneratePlaces> generates;
+  value::ConstantSpan<std::int32_t> elaboration_constants;
 };
 
 // A static process as compiled (Annex P): what kind of process it is, which
@@ -749,9 +751,10 @@ constexpr void ForEachField(const GeneratePlaces& record, const Visit& visit) {
 template <typename Visit>
 constexpr void ForEachField(
     const ConstructionTable& record, const Visit& visit) {
-  const auto& [instantiations, generates] = record;
+  const auto& [instantiations, generates, elaboration_constants] = record;
   visit(instantiations);
   visit(generates);
+  visit(elaboration_constants);
 }
 
 template <typename Visit>

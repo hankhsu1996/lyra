@@ -21,7 +21,7 @@
 #include "lyra/hir/procedural_var.hpp"
 #include "lyra/hir/structural_hops.hpp"
 #include "lyra/hir/structural_scope.hpp"
-#include "lyra/hir/with_clause_id.hpp"
+#include "lyra/hir/with_clause_depth.hpp"
 
 namespace lyra::hir {
 struct Expr;
@@ -47,15 +47,6 @@ struct ScopeFrameId {
   std::uint32_t value = base::kUnassignedId;
 
   auto operator<=>(const ScopeFrameId&) const -> std::strong_ordering = default;
-};
-
-// One active array-method `with` clause whose body is being lowered: its slang
-// iterator symbol paired with the HIR identity assigned to the clause. A
-// reference whose symbol matches the iterator resolves to this clause's
-// element and index bindings.
-struct ActiveIterationClause {
-  const slang::ast::Symbol* element;
-  hir::WithClauseId clause;
 };
 
 // The clocking event of a clocking block of another instance, which clocks a
@@ -180,6 +171,14 @@ struct WalkFrame {
   // entered via `WithStructuralFrame`. Null outside structural-scope handlers.
   hir::StructuralScope* current_structural_scope = nullptr;
 
+  // The values each object of that scope is constructed with that its code
+  // reads as elaboration constants, gathered for the object being lowered, one
+  // per read in the order the code states the reads. Null where the code being
+  // lowered is no constructed scope's -- a class's or a covergroup's, whose
+  // objects are made with `new`, and a package's, which is no object a
+  // construction builds -- and there the code states the value itself.
+  std::vector<std::int32_t>* elaboration_constants = nullptr;
+
   // The registry owning the lexical procedural scopes (LRM 9.3.4) of every body
   // declared in the enclosing declaration scope -- a structural scope or a
   // class. Set on entry to either, so a body's scope tree is registered the
@@ -221,13 +220,14 @@ struct WalkFrame {
   // Empty outside an assertion.
   std::vector<ExpansionInstance> expansion_stack;
 
-  // The active LRM 7.12 array-method `with`-clause iterators whose bodies are
-  // being lowered, each enclosing clause kept so an inner body can still name
-  // an outer iterator. A reference matching a clause's element symbol resolves
-  // to that clause's `IterationBindingRef`, not the procedural-var path;
-  // foreach loop variables are also slang Iterator symbols, so the match is by
-  // symbol identity. Empty outside a with-clause body.
-  std::vector<ActiveIterationClause> active_iteration_clauses;
+  // The iterators of the active LRM 7.12 array-method `with` clauses whose
+  // bodies are being lowered, outermost first, so a clause's depth is its
+  // position here and an inner body can still name an outer iterator. A
+  // reference matching one resolves to that clause's `IterationBindingRef`, not
+  // the procedural-var path; foreach loop variables are also slang Iterator
+  // symbols, so the match is by symbol identity. Empty outside a with-clause
+  // body.
+  std::vector<const slang::ast::Symbol*> active_iteration_clauses;
 
   // Where the body is that of a covergroup a class embeds (LRM 19.4): the
   // class, and the variable of the body holding the object embedding the
@@ -360,16 +360,19 @@ struct WalkFrame {
   // target. The scope is owned by the caller's stack frame (typically a
   // Lowerer's Run); this frame just borrows it for the duration of the walk.
   // The expression and pattern arenas come off the scope itself, so no caller
-  // can pair one scope with another's arenas.
+  // can pair one scope with another's arenas. `elaboration_constants` is the
+  // object's own, null where the scope is no constructed object's.
   [[nodiscard]] auto WithStructuralFrame(
       ScopeFrameId child_frame, const slang::ast::Scope* slang_scope,
-      hir::StructuralScope* scope) const -> WalkFrame {
+      hir::StructuralScope* scope,
+      std::vector<std::int32_t>* elaboration_constants) const -> WalkFrame {
     WalkFrame next = *this;
     next.structural_chain.push_back(child_frame);
     next.reader_scope = slang_scope;
     next.current_structural_scope = scope;
     next.current_exprs = &scope->exprs;
     next.current_patterns = &scope->patterns;
+    next.elaboration_constants = elaboration_constants;
     return next;
   }
 
@@ -379,13 +382,15 @@ struct WalkFrame {
   // scope resolves it against; the chain's innermost entry is that scope,
   // which is the instance the class's declaration is replicated with (LRM
   // 6.22). No structural write target is set: a class body writes into the
-  // class's own arenas, never into a scope's.
+  // class's own arenas, never into a scope's, and is constructed with none of
+  // the scope's values.
   [[nodiscard]] auto WithDeclaringScope(
       std::vector<ScopeFrameId> chain,
       const slang::ast::Scope* slang_scope) const -> WalkFrame {
     WalkFrame next = *this;
     next.structural_chain = std::move(chain);
     next.reader_scope = slang_scope;
+    next.elaboration_constants = nullptr;
     return next;
   }
 
@@ -452,15 +457,20 @@ struct WalkFrame {
     return next;
   }
 
-  // Marks the given `with` clause and its iterator symbol active while its body
-  // subtree is lowered (LRM 7.12.4). Pushed so a clause nested in the body sees
-  // every enclosing clause.
+  // The depth of a `with` clause whose body is lowered in this frame's place:
+  // one past every clause enclosing it.
+  [[nodiscard]] auto NestedClauseDepth() const -> hir::WithClauseDepth {
+    return hir::WithClauseDepth{
+        .value = static_cast<std::uint32_t>(active_iteration_clauses.size())};
+  }
+
+  // Marks a `with` clause whose iterator is `element` active while its body
+  // subtree is lowered (LRM 7.12.4), one deeper than every clause enclosing it.
+  // Pushed so a clause nested in the body sees every enclosing clause.
   [[nodiscard]] auto WithIterationClause(
-      const slang::ast::Symbol& element, hir::WithClauseId clause) const
-      -> WalkFrame {
+      const slang::ast::Symbol& element) const -> WalkFrame {
     WalkFrame next = *this;
-    next.active_iteration_clauses.push_back(
-        ActiveIterationClause{.element = &element, .clause = clause});
+    next.active_iteration_clauses.push_back(&element);
     return next;
   }
 
@@ -475,10 +485,11 @@ struct WalkFrame {
   // element read (`item`) and an index read (`item.index`, keyed by its
   // receiver) resolve their clause through this.
   [[nodiscard]] auto FindIterationClause(const slang::ast::Symbol& sym) const
-      -> std::optional<hir::WithClauseId> {
-    for (const auto& active : active_iteration_clauses) {
-      if (active.element == &sym) {
-        return active.clause;
+      -> std::optional<hir::WithClauseDepth> {
+    for (std::size_t depth = 0; depth < active_iteration_clauses.size();
+         ++depth) {
+      if (active_iteration_clauses[depth] == &sym) {
+        return hir::WithClauseDepth{.value = static_cast<std::uint32_t>(depth)};
       }
     }
     return std::nullopt;

@@ -17,6 +17,7 @@
 #include "lyra/base/translation.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/described_data_object.hpp"
+#include "lyra/hir/elaboration_constant_id.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/structural_data_object.hpp"
 #include "lyra/hir/structural_hops.hpp"
@@ -244,6 +245,13 @@ class StructuralScopeLowerer {
     return *hir_scope_;
   }
 
+  // The structural scope enclosing the code lowered here, which is this one:
+  // what a body lowered here counts its hops from.
+  [[nodiscard]] auto EnclosingScopeLowerer() const
+      -> const StructuralScopeLowerer& {
+    return *this;
+  }
+
   // Where the object the unit's object entry makes takes its construction
   // table from: handed in by whoever asks for the object, or, for the design
   // root, which nothing instantiates (LRM 23.3.1), the table the root states
@@ -320,6 +328,13 @@ class StructuralScopeLowerer {
   [[nodiscard]] auto ScopeRunTimeClass(
       const WalkFrame& frame, hir::RunTimeClassSlotId slot) const
       -> mir::ExprId;
+
+  // The value elaboration settled for `constant` in the object the reader at
+  // `frame` stands on, read from the member its constructor put it in.
+  // Appends to `frame.current_block`.
+  [[nodiscard]] auto ElaborationConstant(
+      const WalkFrame& frame, hir::ElaborationConstantId constant) const
+      -> mir::Expr;
 
   // Where the sampled value functions among this scope's own expressions keep
   // the pieces of their operands (LRM 16.9.3): fields of the instance, which
@@ -462,6 +477,10 @@ class StructuralScopeLowerer {
   // The member of the instance keeping each run-time class it loads as the
   // design resolves, which every body naming that class reads.
   base::Translation<hir::RunTimeClassSlotId, mir::FieldId> run_time_classes_;
+  // The member of the instance each elaboration constant of its code is kept
+  // in, which its constructor fills from the table it is handed.
+  base::Translation<hir::ElaborationConstantId, mir::FieldId>
+      elaboration_constants_;
   // The member each generate construct holds what it built in: the block it
   // built, or for a loop its blocks by the value each one's index stood at.
   // Either holds the base every scope extends, because which body a block was

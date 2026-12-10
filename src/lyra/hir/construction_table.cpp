@@ -1,6 +1,5 @@
-#include "lyra/hir/scope_instantiations.hpp"
+#include "lyra/hir/construction_table.hpp"
 
-#include <cstddef>
 #include <cstdint>
 #include <variant>
 #include <vector>
@@ -24,9 +23,10 @@ auto InstantiationIndexOf(const StructuralScope& scope, InstanceMemberId member)
   return InstantiationIndex{before};
 }
 
-ScopeInstantiations::ScopeInstantiations(
+ConstructionTable::ConstructionTable(
     const CompilationUnit& unit, const StructuralScope& scope,
-    const ScopeConstruction& construction) {
+    const ScopeConstruction& construction)
+    : elaboration_constants_(construction.elaboration_constants) {
   for (const std::vector<LoweringRef>& member : construction.instances) {
     instantiated_.insert(instantiated_.end(), member.begin(), member.end());
   }
@@ -46,10 +46,10 @@ ScopeInstantiations::ScopeInstantiations(
           PlacedBlock{
               .body = block.body,
               .made = block.body.has_value()
-                          ? ScopeInstantiations(
+                          ? ConstructionTable(
                                 unit, unit.block_bodies.Get(*block.body).scope,
                                 block.built)
-                          : ScopeInstantiations()});
+                          : ConstructionTable()});
     }
   }
 }

@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "lyra/abi/records.hpp"
+#include "lyra/value/integral.hpp"
 
 namespace lyra::runtime {
 
@@ -22,5 +23,9 @@ namespace lyra::runtime {
 [[nodiscard]] auto BlockTable(
     const abi::ConstructionTable* table, std::int64_t generate,
     std::int64_t place) -> const abi::ConstructionTable*;
+
+// The value of the elaboration constant at `at` in `table`.
+[[nodiscard]] auto ElaborationConstant(
+    const abi::ConstructionTable* table, std::int64_t at) -> value::Int;
 
 }  // namespace lyra::runtime

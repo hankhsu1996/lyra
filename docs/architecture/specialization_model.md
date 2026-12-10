@@ -194,10 +194,12 @@ instantiation assigned (LRM 6.20.1, 23.10), and a generate construct's condition
 loop are the construct's, written once whichever blocks they selected (LRM 27.4, 27.5). What has no
 range of its own -- an operator, a conversion, a concatenation, an unbased unsized literal (LRM
 11.6.1, 5.7.1) -- is typed by its width, signedness and element count, and what a node reads and
-writes is the longest static prefix the source wrote (LRM 9.2.2.2.1, 11.5.3). The frontend also
-folds answers it was not asked for -- a select's result range, a dead branch, a flow analysis's bit
-runs -- which differ between instances whose code is the same, so reading them would make equal code
-compare unequal.
+writes is the longest static prefix the source wrote (LRM 9.2.2.2.1, 11.5.3). An index the program
+names an element of such a value by counts in the range the frontend types the value with, which no
+expression of the source states; that range is read as a value of the object (invariant 12). The
+frontend also folds answers it was not asked for -- a dead branch, a flow analysis's bit runs --
+which differ between instances whose code is the same, so reading them would make equal code compare
+unequal.
 
 ## Owns
 
@@ -351,7 +353,11 @@ compare unequal.
     elaborated once per parameterization, which is already an artifact of its own, so reading their
     settled value costs no second one. Nor does it reach a name of another instance's parameter,
     which invariant 4 settles. Evaluating an expression the source wrote is an optimization, which
-    belongs after the shape is fixed.
+    belongs after the shape is fixed. Where the frontend settles an answer the source writes no
+    expression for -- the range of a value with no range of its own, as it types the value for each
+    instance (LRM 7.4.5, 11.5.1) -- the answer is read, and the body reads it as an elaboration
+    constant, a value the object's construction table supplies as it supplies which body each child
+    is, never compiled in, so code that states alike still compares alike.
 
 ## Boundary to Adjacent Layers
 
@@ -388,9 +394,12 @@ something other than computing the same function (its invariant 5)?
   each miss is a wrong program rather than a lost share.
 - Compiling, for one lowering, a body elaborated for an instance outside it. It fails invariant 8:
   that body states different types at the same positions.
-- A lowering reading an answer the frontend folded in what a body states, other than the value of
-  another instance's parameter (invariant 4). It fails invariants 6 and 12: equal code would compare
-  unequal between instances that fold differently.
+- A lowering compiling into a body an answer the frontend folded, other than the value of another
+  instance's parameter (invariant 4). It fails invariants 6 and 12: equal code would compare unequal
+  between instances that fold differently. An answer the source writes no expression for reaches a
+  body only as an elaboration constant (invariant 12). An index the frontend builds into such a
+  value is moved into the value's own numbering, where it is one number in every object, and is
+  compiled as that number.
 - Reading a settled value wherever the standard requires a constant, citing the clause. It fails
   [`north_star.md`](north_star.md) invariant 2: a position the standard fixes can still differ
   between elaborations, and the clause says the value is known, not where it belongs.

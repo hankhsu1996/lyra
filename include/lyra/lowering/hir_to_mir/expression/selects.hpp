@@ -26,10 +26,10 @@
 namespace lyra::lowering::hir_to_mir {
 
 // The step `receiver[idx]` takes (LRM 7.4.5 / 7.5 / 7.8 / 7.10 / 11.5.1), with
-// `idx` written in the coordinates the receiver was declared with. A packed
-// value is reached by the bits one element of its outermost dimension
-// occupies, an associative array by the key itself, and every other array by
-// the element's position. Every site that reaches an element states the step
+// `idx` an index of the range `receiver_type` states. A packed value is
+// reached by the bits one element of its outermost dimension occupies, an
+// associative array by the key itself, and every other array by the element's
+// position. Every site that reaches an element states the step
 // the same way, whether the source wrote a select or an assignment pattern
 // named the element by key, so what a container needs is answered from its
 // type in one place.
@@ -51,8 +51,8 @@ template <ExprLowerer Lowerer>
     mir::TypeId result_type) -> diag::Result<DescentStep>;
 
 // The step one selector of a published path takes in a value of `receiver_type`
-// (LRM 23.2.2.2, 25.5.4). A signature carries the coordinates the declaring
-// unit wrote, and they resolve against the value they descend into as a select
+// (LRM 23.2.2.2, 25.5.4). A signature carries the indices the declaring unit
+// wrote, and they resolve against the value they descend into as a select
 // written in a body does.
 [[nodiscard]] auto PublishedSelectorStep(
     UnitLowerer& unit_lowerer, mir::Builder block,

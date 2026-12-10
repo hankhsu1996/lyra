@@ -8,7 +8,7 @@
 #include "lyra/hir/procedural_var.hpp"
 #include "lyra/hir/structural_data_object.hpp"
 #include "lyra/hir/value_ref.hpp"
-#include "lyra/hir/with_clause_id.hpp"
+#include "lyra/hir/with_clause_depth.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -65,7 +65,7 @@ struct ProceduralOrigin {
 // An iteration value a `with` clause binds (LRM 7.12.4): the element or the
 // index.
 struct IteratorOrigin {
-  hir::WithClauseId clause;
+  hir::WithClauseDepth clause;
   hir::IterationBindingRole role{};
 
   auto operator<=>(const IteratorOrigin&) const = default;

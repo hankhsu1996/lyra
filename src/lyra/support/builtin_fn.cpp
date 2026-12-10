@@ -1024,6 +1024,12 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = Method{"Set"},
           .takes_the_location = false,
           .operands = {kMachine, kHeld}};
+    case BuiltinFn::kSetWithEnable:
+      return {
+          .name = "set_with_enable",
+          .declaration = Method{"Set"},
+          .takes_the_location = false,
+          .operands = {kMachine, kHeld, kHeld}};
     case BuiltinFn::kSampledGet:
       return {
           .name = "sampled_get",
@@ -1183,6 +1189,12 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = Method{"AttachDriver"},
           .takes_a_type_argument = true,
           .takes_the_location = true};
+    case BuiltinFn::kAttachThreeStateDriver:
+      return {
+          .name = "attach_three_state_driver",
+          .declaration = Method{"AttachThreeStateDriver"},
+          .takes_a_type_argument = true,
+          .takes_the_location = true};
     case BuiltinFn::kAttachWholeDriver:
       return {
           .name = "attach_whole_driver",
@@ -1210,6 +1222,8 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .takes_the_location = false};
     case BuiltinFn::kNetJoin:
       return {.name = "net_join", .declaration = Method{"Join"}};
+    case BuiltinFn::kNetJoinWhole:
+      return {.name = "net_join_whole", .declaration = Method{"JoinWhole"}};
     case BuiltinFn::kBeginTakeover:
       return {
           .name = "begin_takeover",
@@ -2309,6 +2323,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "block_table",
           .declaration = RuntimeFunction("BlockTable"),
+          .takes_the_location = false};
+    case BuiltinFn::kElaborationConstant:
+      return {
+          .name = "elaboration_constant",
+          .declaration = RuntimeFunction("ElaborationConstant"),
           .takes_the_location = false};
     case BuiltinFn::kSequenceMake:
       return {

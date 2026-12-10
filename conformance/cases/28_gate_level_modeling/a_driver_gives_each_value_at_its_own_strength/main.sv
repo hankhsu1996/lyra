@@ -73,10 +73,11 @@ module Top;
   wire from_source;
   assign (highz0, strong1) from_source = source;
 
-  // Each bit of a vector resolves on its own.
+  // Each bit of a vector resolves on its own, here driven a bit to a gate of
+  // an array (LRM 28.3.6).
   wire [3:0] bits;
-  assign (weak0, strong1) bits = 4'b01x1;
-  assign (pull0, pull1) bits = 4'b1000;
+  buf (weak0, strong1) weak0_strong1[3:0] (bits, 4'b01x1);
+  buf (pull0, pull1) pull_both[3:0] (bits, 4'b1000);
 
   // A net type's own value takes part like a driver (LRM 6.6.5): a 1 given
   // at weak is outweighed by a tri0's pull 0, and a 1 given at high impedance

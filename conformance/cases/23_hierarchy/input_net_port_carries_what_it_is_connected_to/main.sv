@@ -6,20 +6,26 @@
 // order the standard leaves open (LRM 4.7), so changes are counted from after
 // time zero. Handed on to another such port, the value
 // is the same at every level, and so it is where the port in between is
-// declared as a variable (LRM 23.3.3.2). A force on the port overrides the
-// port and whatever it is handed on to, never what drives it, and its release
+// declared as a variable (LRM 23.3.3.2). A force on a port connected to a
+// variable overrides the port and whatever it is handed on to, never the
+// variable, and its release
 // shows what drives it again, with whatever that moved to meanwhile; a force
 // on the source reaches the port as the assignment carries it (LRM 10.6.2). A
 // connection to a part of a variable carries that part. A value wider than a
-// word is carried as a narrow one is.
+// word is carried as a narrow one is, and so is a `real` value, which an input
+// port with no port kind also holds as a net. A `tri1` port connected to a net
+// nothing drives shows 1, whether the two stay apart or merge into a `tri1` net
+// (LRM 23.3.3.7 Table 23-1).
 //
 // A force and its release are events of the port only where its value moves,
 // and never events of what drives it (LRM 10.6.2, 4.3). A second force on a
-// net replaces the first, and of two ports forced one inside the other, each
-// shows its own forced value until released, and then what drives it then.
-// A force begun and ended before the port's driver has given it any value, or
-// still standing when it does, leaves the port showing what drives it once
-// released, as a net with one driver that carries only an expression does.
+// net replaces the first. Of two net ports forced one inside the other, which
+// name a force or a release by the other reaches depends on whether the tool
+// merged the two nets (LRM 23.3.3.7 permits it), so what is checked here holds
+// either way. A force begun and ended before the port's driver has given it
+// any value, or still standing when it does, leaves the port showing what
+// drives it once released, as a net with one driver that carries only an
+// expression does.
 module Leaf (
     input [3:0] in
 );
@@ -58,6 +64,22 @@ module TypedWideMid (
   WideLeaf leaf (.in(in));
 endmodule
 
+module PulledLeaf (
+    input tri1 in
+);
+endmodule
+
+module RealLeaf (
+    input real in
+);
+endmodule
+
+module RealMid (
+    input real in
+);
+  RealLeaf leaf (.in(in));
+endmodule
+
 typedef struct packed {
   logic [3:0] tag;
   logic [3:0] payload;
@@ -76,6 +98,10 @@ module Top;
   Leaf forced (.in(a));
   Leaf from_member (.in(r.tag));
   TypedMid typed_chain (.in(a));
+  wire undriven;
+  PulledLeaf pulled (.in(undriven));
+  real rv = 1.5;
+  RealMid real_chain (.in(rv));
 
   // A value wider than a word, from each kind of source.
   logic [99:0] wv = {4'hA, 96'h1};
@@ -161,9 +187,9 @@ module Top;
     watched_changes_same = watched.changes;
   end
 
-  logic [3:0] outer_replaced, outer_both, outer_inner_left, outer_inner_held;
+  logic [3:0] outer_replaced, outer_both, outer_inner_left;
   logic [3:0] outer_inner_released, outer_inner_follows;
-  logic [3:0] inner_both, inner_shows_outer, inner_released;
+  logic [3:0] inner_both, inner_released;
 
   initial begin
     #1;
@@ -179,7 +205,6 @@ module Top;
     release outer_first.in;
     #1;
     outer_inner_left = outer_first.in;
-    outer_inner_held = outer_first.leaf.in;
     t = 4'b0110;
     #1;
     release outer_first.leaf.in;
@@ -195,7 +220,6 @@ module Top;
     inner_both = inner_first.leaf.in;
     release inner_first.leaf.in;
     #1;
-    inner_shows_outer = inner_first.leaf.in;
     release inner_first.in;
     #1;
     inner_released = inner_first.leaf.in;
@@ -357,6 +381,11 @@ module Top;
       $fatal(1, "source_forced was %b, expected 0101", source_forced);
     if (net_moved !== 4'b1001)
       $fatal(1, "net_moved was %b, expected 1001", net_moved);
+    if (pulled.in !== 1'b1)
+      $fatal(1, "pulled.in was %b, expected 1", pulled.in);
+    if (real_chain.in != 1.5 || real_chain.leaf.in != 1.5)
+      $fatal(1, "a real port handed on was %f %f, expected 1.5", real_chain.in,
+             real_chain.leaf.in);
 
     if (s_star_after !== s_star_before)
       $fatal(1, "s_star moved from %0d to %0d across a force of the port",
@@ -384,8 +413,6 @@ module Top;
       $fatal(1, "outer_both was %b, expected 0101", outer_both);
     if (outer_inner_left !== 4'b0011)
       $fatal(1, "outer_inner_left was %b, expected 0011", outer_inner_left);
-    if (outer_inner_held !== 4'b0101)
-      $fatal(1, "outer_inner_held was %b, expected 0101", outer_inner_held);
     if (outer_inner_released !== 4'b0110)
       $fatal(1, "outer_inner_released was %b, expected 0110",
              outer_inner_released);
@@ -394,8 +421,6 @@ module Top;
              outer_inner_follows);
     if (inner_both !== 4'b0110)
       $fatal(1, "inner_both was %b, expected 0110", inner_both);
-    if (inner_shows_outer !== 4'b1001)
-      $fatal(1, "inner_shows_outer was %b, expected 1001", inner_shows_outer);
     if (inner_released !== 4'b1110)
       $fatal(1, "inner_released was %b, expected 1110", inner_released);
 

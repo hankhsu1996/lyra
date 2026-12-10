@@ -40,4 +40,10 @@ auto BlockTable(
   return BlockAt(table, generate, place).table;
 }
 
+auto ElaborationConstant(const abi::ConstructionTable* table, std::int64_t at)
+    -> value::Int {
+  return value::Int::FromInt(
+      table->elaboration_constants.Entries()[static_cast<std::size_t>(at)]);
+}
+
 }  // namespace lyra::runtime

@@ -60,10 +60,10 @@ template <BitAddressed T>
 // drivers last decided, which is how a net stores a value (LRM 6.6.4).
 enum class OwnContribution : std::uint8_t { kFixed, kRetained };
 
-// What decides the value a net shows. It is settled once, by when a driver
-// first gives a value (LRM 4.9.1): every driver has attached and every
-// connection has been stated before any does. A net one driver decides has no
-// value apart from what that driver last produced, because every table
+// What decides the value a net shows. It is settled by the time a driver first
+// gives a value (LRM 4.9.1): every driver has attached and every connection
+// has been stated before any does. A net one driver decides has no value
+// apart from what that driver last produced, because every table
 // contributions resolve under leaves a lone one as it stands, its
 // high-impedance positions included (LRM 6.6.1 Table 6-2, 6.6.3 Tables 6-3 and
 // 6-4), strength decides only between drivers (LRM 28.12.1) once the driver
@@ -72,13 +72,15 @@ enum class OwnContribution : std::uint8_t { kFixed, kRetained };
 // driver carries the whole of another object of the net's own type unchanged,
 // the net's value is that object's, so the net shows it where it lies and
 // nothing runs to carry it (LRM 23.3.3 has a port connection be a continuous
-// assignment, and LRM 4.8 leaves open when its target sees the update). Any
-// other net shows what its contributions resolve to.
+// assignment, and LRM 4.8 leaves open when its target sees the update) --
+// unless that object already shows this net, directly or through others, where
+// the one driver decides it. Any other net shows what its contributions resolve
+// to.
 enum class NetDecision : std::uint8_t { kShowsSource, kOneDriver, kResolution };
 
-// Refuses a driver attaching to a net that has settled what decides it: every
-// driver attaches while the design resolves, which is before any gives a value.
-void RequireUnsettled(const std::optional<NetDecision>& decision);
+// Refuses a driver attaching to a net once it is `settled`: every driver
+// attaches while the design resolves, before any gives a value.
+void RequireUnsettled(bool settled);
 
 // Replaces the whole of the value `net` shows, which `shown` holds, by what
 // the one driver deciding it gives, as a whole write of a variable is taken
@@ -283,6 +285,10 @@ template <NetValue U>
   requires BitAddressed<U>
 class ResolvedNetDriver;
 
+template <NetValue U>
+  requires BitAddressed<U>
+class ThreeStateNetDriver;
+
 template <NetValue T>
   requires(!BitAddressed<T>)
 class UnresolvedNetDriver;
@@ -341,6 +347,12 @@ class DrivenNet : public CarriedObjectSink {
       ContributionId contribution, const value::ConstIntegralView& given,
       std::uint32_t skip) = 0;
 
+  // The three-state driver of `contribution` now gives `given` where `enable`
+  // says it drives (LRM 28.6), the positions of each from `skip` being its own.
+  virtual void GiveThreeState(
+      ContributionId contribution, const value::ConstIntegralView& given,
+      const value::ConstIntegralView& enable, std::uint32_t skip) = 0;
+
  protected:
   DrivenNet();
   ~DrivenNet();
@@ -366,10 +378,11 @@ struct AttachedDriver {
 // `Observable`, so a process can wait on it), but never written directly. A
 // value reaches it through a driver, and what it shows is what its drivers
 // determine -- the value of the one driver that decides it, the object that
-// driver carries, or what every contribution reaching it resolves to --
-// published on a real change (LRM 9.4.2). The net owns where each driver's
-// value lies; a driver names its contribution by the identity the net issued,
-// so the storage stays the net's to reorganize.
+// driver carries, what another name of the one simulated net it is part of
+// shows, or what every contribution reaching it resolves to -- published on a
+// real change (LRM 9.4.2). The net owns where each driver's value lies; a
+// driver names its contribution by the identity the net issued, so the storage
+// stays the net's to reorganize.
 //
 // A net of an integral type and one of an unpacked aggregate a net type
 // resolves are each a class of their own over what every net resolving
@@ -381,15 +394,20 @@ class ResolvedNet;
 // Where the value a net shows lies, named by a member of the design's bindings
 // -- the kind a port standing for what its connection drives is (LRM 23.3.3):
 // the net's own value, or, for a net whose one driver carries the whole of
-// another object of its type, that object's, where it lies.
+// another object of its type, that object's, where it lies. A net whose value
+// is another name's of one simulated net names what that one's member names
+// (LRM 23.3.3.7).
 //
 // The member names the net's own value until that driver's turn at time zero,
 // as a net whose driver has given nothing shows (LRM 4.9.1). The turn binds it
 // to the object, so whoever waits on the net waits on the object, and whatever
-// is bound from the net follows (LRM 4.8). A procedural continuous assignment
-// covering the net is a force of the member onto the net's own value, which
-// first holds what the net showed, so it never reaches the object; its release
-// binds the member back (LRM 10.6.2).
+// is bound from the net follows (LRM 4.8); an object that already follows the
+// member is never bound to it, and the net is then decided by its driver. A net
+// showing another name's value has no turn to wait for, and is bound to that
+// name's member when it settles. A procedural continuous assignment covering
+// the net is a force of the member onto the net's own value, which first holds
+// what the net showed, so it never reaches the object; its release binds the
+// member back (LRM 10.6.2).
 //
 // The member names a value where it lies, as every reference does, and the net
 // holds its own value as `HeldAs` holds it, which reads and takes a value
@@ -454,6 +472,21 @@ class NetShowing {
     }
     return source_ != nullptr ? NetDecision::kShowsSource
                               : NetDecision::kOneDriver;
+  }
+
+  // The driver's turn has come at time zero, `covered` saying whether something
+  // covers the net now; answers whether the net shows its source from here on.
+  // It does not where the source already follows the net's member: each of a
+  // ring of nets is driven whole by the next, the first of them to take its
+  // turn shows the next, and the last showing its source would show itself.
+  // Such a net is decided by its driver as any net one driver decides, and a
+  // force of another in the ring reaches it through that driver (LRM 10.6.2).
+  [[nodiscard]] auto StartShowingSource(bool covered) -> bool {
+    if (current_runtime().Bound().Follows(LiveSource(), shown_)) {
+      return false;
+    }
+    Start(covered);
+    return true;
   }
 
   // Whether the driver's turn has come.
@@ -560,20 +593,28 @@ struct NetReach {
 // resolution there (LRM 6.6.7), so a contribution holds no others. Strength
 // rides the contribution rather than the resolved value: the value it gives
 // and the strengths it gives it at are what the range of strengths it occupies
-// is made of (LRM 28.12.2), and nothing that reads a net asks how strongly it
-// got there.
+// is made of (LRM 28.12.2), so what reads the strength a position resolved to
+// (LRM 21.2.1.4, 28.13) resolves it from the contributions.
+//
+// A three-state driver (LRM 28.6) also says, at each position, whether it
+// drives it: its value where `enable` is 1, z where it is 0, and its value or z
+// where it is x or z, which is an L, an H or an x at the strengths it gives
+// (LRM 28.12.2). Every other driver drives each position it gives.
 struct NetContribution {
   std::uint32_t first{};
   support::DriveStrength strength{};
   NetPositions positions;
+  std::optional<NetPositions> enable;
 };
 
 // A declared net as the physical nets it reaches see it: which of them it
 // reaches and over which of its own positions, what each of its own drivers
 // contributes, and the two things a resolution asks of it -- its contributions
 // as they stand over some of its positions, and to show what those positions
-// resolved to. What type the net's own value is does not appear, which is what
-// lets nets of different types reach one physical net.
+// resolved to. Where the design made several names one simulated net, it is
+// also how the others reach the one whose value they all show. What type the
+// net's own value is does not appear, which is what lets nets of different
+// types reach one physical net.
 //
 // Positions resolve together exactly where they agree on what reaches them
 // (LRM 6.6.7 resolves each on its own): a connection placing some of them in
@@ -588,10 +629,11 @@ class NetName {
   auto operator=(NetName&&) -> NetName& = delete;
 
   // States that `count` of this name's positions from `here`, and the same
-  // many of `other`'s from `there`, are one physical net.
+  // many of `other`'s from `there`, are one physical net, and whether they are
+  // the whole of both, which hold their values laid out alike.
   void Join(
       NetName& other, std::uint32_t here, std::uint32_t there,
-      std::uint32_t count);
+      std::uint32_t count, bool whole_and_alike);
 
   // Gives this name the physical net its declaration makes of its `count`
   // positions, which is the first it reaches: the scalar the net type
@@ -604,29 +646,49 @@ class NetName {
       value::NetResolution fold, OwnContribution own_kind, std::uint32_t count)
       -> NetPositions;
 
-  // Adds a contribution over `count` of this name's positions from `first`, at
-  // `strength`, holding high impedance until its driver first gives, and
-  // answers which it is. The reaches are cut where its positions end.
-  auto Attach(
-      support::DriveStrength strength, std::uint32_t first, std::uint32_t count)
-      -> std::uint32_t;
+  // Adds `contribution`, whose positions hold high impedance until its driver
+  // first gives, and answers which it is. The reaches are cut where its
+  // positions end.
+  auto Attach(NetContribution contribution) -> std::uint32_t;
 
-  // The positions the contribution `index` holds, for its driver to give into.
+  // The positions the contribution `index` holds, for its driver to give into,
+  // and for a three-state driver's where it drives them.
   [[nodiscard]] auto PositionsOf(std::uint32_t index) -> NetPositions&;
+  [[nodiscard]] auto EnableOf(std::uint32_t index) -> NetPositions&;
   [[nodiscard]] auto FirstOf(std::uint32_t index) const -> std::uint32_t;
 
   // Fixes which names reach the positions this name reaches: no connection
-  // joins or cuts them, and no driver attaches, from here on.
+  // joins or cuts them, and no driver attaches, from here on. Each physical
+  // net it reaches settles then, and so does every other name of the simulated
+  // net it is part of, where it is one.
   void SettleReaches();
+
+  // The name whose value this one shows: the one every name of the physical
+  // net this name is shows, where the design made them one simulated net
+  // (LRM 23.3.3.7), and this name otherwise. Read once settled.
+  [[nodiscard]] auto ShownBy() -> NetName&;
 
   // Whether the contribution `index` alone decides every position it drives:
   // it gives neither value at high impedance, which would show that value as a
-  // z (LRM 28.11); nothing else drives them, no other name reaches them, and
-  // the net type contributes there at high impedance, which takes no part (LRM
-  // 28.12.1), and keeps nothing it was driven with (LRM 6.6.4). Every fold
-  // leaves a lone contribution as it stands, so such positions show it as it
-  // is.
+  // z (LRM 28.11), and drives every position it gives, where a three-state
+  // driver's value or z shows as neither its value nor a z (LRM 28.12.2);
+  // nothing else drives them, the net type contributes there at high
+  // impedance, which takes no part (LRM 28.12.1), and keeps nothing it was
+  // driven with (LRM 6.6.4). Every fold leaves a lone contribution as it
+  // stands, so such positions show it as it is, and every name reaching them
+  // has to show what this one does: none other reaches them, or every name
+  // shows this one's value. Read once settled.
   [[nodiscard]] auto DecidesAlone(std::uint32_t index) const -> bool;
+
+  // Where the value this name shows lies, as a member another name showing the
+  // same is bound from.
+  [[nodiscard]] virtual auto ShownMember() const -> const ErasedReference& = 0;
+
+  // A procedural continuous assignment has come to cover what this name shows,
+  // or has released `released` of its positions (LRM 10.6.2), whichever name
+  // it was made by.
+  virtual void Covered() = 0;
+  virtual void ShowReleased(value::BitPositions released) = 0;
 
   // How many contributions this name's drivers make.
   [[nodiscard]] auto ContributionCount() const -> std::size_t;
@@ -689,23 +751,22 @@ class NetName {
   // leaves a driver attached after a connection needing nothing propagated, and
   // a connection made after one needing nothing rebuilt.
   OccupiedLevels occupied_{};
-  // Whether any of this net's own contributions gives a 0 and a 1 at
-  // different strengths, recorded per name for the same reason. Only then can
-  // a position occupy a range of strengths with a value at each end (LRM
-  // 28.12.2), so a resolution none of whose names records it folds each level
-  // once.
-  bool strengths_differ_ = false;
+  // Whether any of this net's own contributions can give a signal of
+  // ambiguous strength (LRM 28.12.2), recorded per name for the same reason:
+  // one giving a 0 and a 1 at different strengths, whose x runs from one to the
+  // other, or a three-state driver's, whose value or z runs from the value to
+  // high impedance (LRM 28.6). Only then can a position occupy a range of
+  // strengths with a different value at each end, so a resolution none of whose
+  // names records it folds each level once.
+  bool gives_ambiguous_strengths_ = false;
   std::vector<NameTakeover> takeovers_;
   std::uint32_t takeover_generation_ = 0;
-  // Set once what reaches these positions is fixed, after which no driver
-  // attaches.
-  bool settled_ = false;
 
   // Folds each of this name's contributions giving both values at `level` that
   // drives the positions `group` holds into `group` under `fold`, those
   // positions beginning at `offset` among this name's own -- every one of them
   // at some level, for a resolution no name reaching which records strengths
-  // that differ.
+  // that may be ambiguous.
   void FoldContributions(
       support::StrengthLevel level, value::NetResolution fold,
       std::uint32_t offset, NetPositions& group) const;
@@ -729,6 +790,10 @@ class NetName {
       RuntimeEffects& runtime, std::uint32_t offset,
       const NetPositions& positions) = 0;
 
+  // Settles what decides the value this name shows, which a physical net whose
+  // names are one simulated net asks of every other name as the first settles.
+  virtual void SettleDecision() = 0;
+
   // The reach holding `position`.
   [[nodiscard]] auto ReachHolding(std::uint32_t position) const -> std::size_t;
 
@@ -750,9 +815,11 @@ class NetName {
       std::shared_ptr<PhysicalNet> physical, std::uint32_t cut);
 
   // Makes one physical net of two that cover the same positions, leaving every
-  // name of the second reaching the first.
+  // name of the second reaching the first, `whole_and_alike` saying whether
+  // the connection doing so joins two whole nets of one type.
   static void MergePhysical(
-      std::shared_ptr<PhysicalNet> keep, std::shared_ptr<PhysicalNet> folded);
+      std::shared_ptr<PhysicalNet> keep, std::shared_ptr<PhysicalNet> folded,
+      bool whole_and_alike);
 };
 
 // A physical net: the positions that resolve together. LRM 10.11 names it,
@@ -772,9 +839,10 @@ class NetName {
 // different net types.
 //
 // A name keeps its own contributions, its own observers, and the value it
-// shows -- a copy of what these positions produced over the ones it reaches, or
-// its one driver's value where that decides it -- so reading a net never
-// reaches into a physical net.
+// shows -- a copy of what these positions produced over the ones it reaches,
+// its one driver's value where that decides it, or the value of the one name
+// every name of a simulated net shows -- so reading a net never reaches into
+// a physical net.
 class PhysicalNet {
  public:
   PhysicalNet(
@@ -811,9 +879,9 @@ class PhysicalNet {
 
   // Recomputes these positions and gives every name reaching them what they
   // produced over the positions it reaches, each publishing under its own name
-  // if what it shows moved (LRM 23.3.3.7). One resolution serves every name,
-  // however many a connection joined, because what resolves is this rather than
-  // any of them.
+  // if what it shows moved (LRM 23.3.3.7) -- or only the name every name shows,
+  // where there is one. One resolution serves every name, however many a
+  // connection joined, because what resolves is this rather than any of them.
   void Reresolve(RuntimeEffects& runtime);
 
   // Puts these positions under a procedural continuous assignment and takes
@@ -831,6 +899,15 @@ class PhysicalNet {
 
  private:
   friend class NetName;
+
+  // Fixes, once and for every name reaching these positions, what decides
+  // them: no name joins them and they are not cut from here on, how many
+  // contributions drive them is counted, and where every name is exactly them
+  // laid out alike, one name is chosen for every name to show -- the one whose
+  // contribution is the only one, so that contribution lands where every name
+  // reads it, or else the first. Where one is chosen, every name other than
+  // `asking` then settles too, before any value it shows moves.
+  void Settle(const NetName& asking);
 
   // Adds a name over these positions, at the offset among its own that the
   // first of them stands at. A name already here at that offset is already
@@ -867,9 +944,22 @@ class PhysicalNet {
   value::NetResolution fold_;
   OwnContribution own_kind_;
   std::vector<NetPlacement> placements_;
-  // Set once a name reaching these positions has settled what decides it,
-  // after which no name joins them and they are not cut.
+  // Whether every name reaching these positions is exactly these positions and
+  // holds its value laid out as every other does, so that what one shows can
+  // stand for what each shows, as the nets a port merges are one simulated net
+  // (LRM 23.3.3.7). A declaration makes such a physical net, and so does a
+  // connection of two whole nets of one type joining two of them; a cut leaves
+  // none.
+  bool whole_and_alike_ = true;
+  // Set once these positions have settled, after which no name joins them,
+  // they are not cut, and no driver of them attaches.
   bool names_settled_ = false;
+  // How many contributions, of every name reaching these positions, drive
+  // them, counted as they settle.
+  std::size_t driving_ = 0;
+  // The name every name reaching these positions shows, where each is exactly
+  // them laid out alike, chosen as they settle; none otherwise.
+  NetName* shown_by_ = nullptr;
   // The procedural continuous assignments these positions have been put under
   // (LRM 10.6.2), absent until the first one starts, so positions nobody forces
   // carry neither the storage nor the work of maintaining it.
@@ -968,6 +1058,13 @@ class ConnectableNet : public Net {
       std::int64_t reached_first, std::int64_t reached_count,
       base::SourceLocation at) -> AttachedDriver;
 
+  // The same for a three-state driver (LRM 28.6), which says each time it
+  // gives where it drives.
+  auto AttachThreeStateDriverOfPositions(
+      std::int64_t strength0, std::int64_t strength1, std::int64_t first,
+      std::int64_t reached_first, std::int64_t reached_count,
+      base::SourceLocation at) -> AttachedDriver;
+
   // States that `count` positions of this net from `here`, and the same many of
   // `other` from `there`, are one physical net (LRM 23.3.3.7, 10.11). Every
   // driver reaching either side becomes a contribution to the same fold, at the
@@ -999,25 +1096,43 @@ class ConnectableNet : public Net {
       std::int64_t here_reached_count, std::int64_t there_reached_first,
       std::int64_t there_reached_count, base::SourceLocation at);
 
+  // States that the whole of this net and the whole of `other`, which holds
+  // its value laid out as this one does, are one simulated net (LRM 23.3.3.7,
+  // 10.11), so every name of it shows one value, where it lies.
+  void JoinWhole(ConnectableNet* other, base::SourceLocation at);
+
  protected:
   ConnectableNet(NetName& name, DrivenNet& driven);
   ~ConnectableNet();
 
  private:
+  // The positions a driver drives: the run of the part it gives that it
+  // reaches, within the net.
+  [[nodiscard]] auto DrivenRun(
+      std::int64_t reached_first, std::int64_t reached_count) const
+      -> PositionRun;
+
+  // The handle to the contribution `index`, which drives `driven` of a value
+  // landing on the net from `first`.
+  [[nodiscard]] auto Issued(
+      std::uint32_t index, PositionRun driven, std::int64_t first) const
+      -> AttachedDriver;
+
   NetName* name_;
   DrivenNet* driven_;
 };
 
 // What a net resolving positions is, whatever type it shows them as: a name
 // for some positions, the contributions its drivers make to the positions each
-// drives, and the value it shows -- what those positions last resolved to, or
-// the object its one driver carries. A procedural continuous assignment may
-// override what the drivers determine (LRM 10.6.2). `Self` is the net, which
-// says how what its positions resolve to is laid into the value it shows and
-// how the positions of a value of its type are read out.
+// drives, and the value it shows -- what those positions last resolved to, the
+// object its one driver carries, or what another name of the one simulated
+// net it is part of shows. A procedural continuous assignment may override
+// what the drivers determine (LRM 10.6.2). `Self` is the net, which says how
+// what its positions resolve to is laid into the value it shows and how the
+// positions of a value of its type are read out.
 //
-// What resolves is not the net. A bidirectional connection and an `alias` each
-// state that positions across several nets are the same physical net
+// What resolves is not the net. A port connection merging nets and an `alias`
+// each state that positions across several nets are the same physical net
 // (LRM 23.3.3.7, 10.11), so what resolves is that and every name reaching it
 // shows what it produced. A net no connection reached is the one name of the
 // physical nets covering it, which is the same walk over them.
@@ -1071,16 +1186,7 @@ class PositionalNet : public ConnectableNet {
     if (!name_.EndTakeover(TakeoverLevelOf(level), released)) {
       return;
     }
-    // The object its driver carries is what such a net shows once nothing
-    // covers it, from the driver's turn on; before that it shows what an
-    // undriven net does. Any other net shows what its drivers produced
-    // meanwhile (LRM 10.6.2), which their contributions took while covered.
-    if (!name_.Overridden() && Decision() == NetDecision::kShowsSource &&
-        showing_.Started()) {
-      showing_.Uncover();
-      return;
-    }
-    name_.Reresolve(current_runtime(), released);
+    ShowingName().ShowReleased(released);
   }
 
   // Fixes, once, what the net's declared net type states, one entry per
@@ -1125,6 +1231,16 @@ class PositionalNet : public ConnectableNet {
         strength0, strength1, first, reached_first, reached_count, at));
   }
 
+  // The same for a three-state driver (LRM 28.6).
+  template <NetValue U>
+  auto AttachThreeStateDriver(
+      std::int64_t strength0, std::int64_t strength1, std::int64_t first,
+      std::int64_t reached_first, std::int64_t reached_count,
+      base::SourceLocation at) -> ThreeStateNetDriver<U> {
+    return ThreeStateNetDriver<U>(AttachThreeStateDriverOfPositions(
+        strength0, strength1, first, reached_first, reached_count, at));
+  }
+
  protected:
   PositionalNet() : ConnectableNet(name_, driven_) {
   }
@@ -1143,7 +1259,7 @@ class PositionalNet : public ConnectableNet {
       return false;
     }
     if (!was_covered) {
-      Covered();
+      ShowingName().Covered();
     }
     name_.Reresolve(current_runtime(), *spans);
     return true;
@@ -1172,11 +1288,24 @@ class PositionalNet : public ConnectableNet {
     explicit NamePart(PositionalNet& net) : net_(&net) {
     }
 
+    [[nodiscard]] auto ShownMember() const -> const ErasedReference& override {
+      return net_->Member();
+    }
+    void Covered() override {
+      net_->Covered();
+    }
+    void ShowReleased(value::BitPositions released) override {
+      net_->ShowReleased(released);
+    }
+
    private:
     void ShowPositions(
         RuntimeEffects& runtime, std::uint32_t offset,
         const NetPositions& positions) override {
       net_->ShowPositions(runtime, offset, positions);
+    }
+    void SettleDecision() override {
+      net_->Settle();
     }
 
     PositionalNet* net_;
@@ -1195,12 +1324,17 @@ class PositionalNet : public ConnectableNet {
         std::uint32_t skip) override {
       net_->Give(contribution.value, given, skip);
     }
+    void GiveThreeState(
+        ContributionId contribution, const value::ConstIntegralView& given,
+        const value::ConstIntegralView& enable, std::uint32_t skip) override {
+      net_->GiveThreeState(contribution.value, given, enable, skip);
+    }
     void CarryVariable(const ErasedReference& variable) override {
-      RequireUnsettled(net_->decision_);
+      RequireUnsettled(net_->decision_.has_value());
       net_->showing_.RecordVariable(variable);
     }
     void CarryMember(const ErasedReference* member) override {
-      RequireUnsettled(net_->decision_);
+      RequireUnsettled(net_->decision_.has_value());
       net_->showing_.RecordMember(member);
     }
     auto ShowSource() -> bool override {
@@ -1249,46 +1383,101 @@ class PositionalNet : public ConnectableNet {
   // never forced with it, and that driver's contribution then holds what the
   // object holds, which the cover keeps following the object (LRM 10.6.2).
   void Covered() {
-    if (Decision() != NetDecision::kShowsSource) {
-      return;
+    switch (Decision()) {
+      case NetDecision::kResolution:
+      case NetDecision::kOneDriver:
+        return;
+      case NetDecision::kShowsSource:
+        showing_.Cover([this](const ErasedReference& source) {
+          return OwnedCall([this, &source] {
+            Itself().TakeIntoDriverContribution(source.storage);
+            name_.Reresolve(
+                current_runtime(), {.lsb = 0, .width = name_.Count()});
+          });
+        });
+        Itself().TakeIntoDriverContribution(Itself().OwnBytes());
+        return;
     }
-    showing_.Cover([this](const ErasedReference& source) {
-      return OwnedCall([this, &source] {
-        Itself().TakeIntoDriverContribution(source.storage);
-        name_.Reresolve(current_runtime(), {.lsb = 0, .width = name_.Count()});
-      });
-    });
-    Itself().TakeIntoDriverContribution(Itself().OwnBytes());
   }
 
-  // What decides this net, settled the first time it is asked: the object its
-  // one driver carries, where that driver alone decides every position of the
-  // net and carries one; otherwise what its contributions resolve to, which a
-  // contribution alone deciding its positions gives as it is.
-  [[nodiscard]] auto Decision() -> NetDecision {
-    if (!decision_.has_value()) {
-      name_.SettleReaches();
-      alone_.resize(name_.ContributionCount());
-      for (std::uint32_t index = 0; index < alone_.size(); ++index) {
-        alone_[index] = name_.DecidesAlone(index);
-      }
-      const bool one_driver =
-          name_.ContributionCount() == 1 && name_.FirstOf(0) == 0 &&
-          name_.PositionsOf(0).Count() == name_.Count() && alone_.front();
-      decision_ = showing_.Decide(one_driver);
+  // An override has released `released` of the net's positions. The object
+  // its driver carries is what a net showing it shows once nothing covers it,
+  // from the driver's turn on; before that it shows what an undriven net does.
+  // Any other net shows what its drivers produced meanwhile (LRM 10.6.2),
+  // which their contributions took while covered.
+  void ShowReleased(value::BitPositions released) {
+    switch (Decision()) {
+      case NetDecision::kShowsSource:
+        if (!name_.Overridden() && showing_.Started()) {
+          showing_.Uncover();
+          return;
+        }
+        break;
+      case NetDecision::kResolution:
+      case NetDecision::kOneDriver:
+        break;
     }
+    name_.Reresolve(current_runtime(), released);
+  }
+
+  // The name whose value this net shows, which is what a cover or a release
+  // by this net's name acts on.
+  [[nodiscard]] auto ShowingName() -> NetName& {
+    Settle();
+    return name_.ShownBy();
+  }
+
+  // What decides this net, settled the first time it is asked, and moved once
+  // more at its driver's turn where the object that driver carries already
+  // shows the net.
+  [[nodiscard]] auto Decision() -> NetDecision {
+    Settle();
     return *decision_;
+  }
+
+  // Settles, once, what decides this net: the object its one driver carries,
+  // where that driver alone decides every position of the net and carries one;
+  // otherwise what its contributions resolve to, which a contribution alone
+  // deciding its positions gives as it is. Where the design made this net one
+  // simulated net with others and the value it shows is another's, its member
+  // is bound to that one's at once: the other's member names what it shows
+  // from its construction on, so nothing waits for a driver's turn.
+  void Settle() {
+    if (decision_.has_value()) {
+      return;
+    }
+    name_.SettleReaches();
+    if (const NetName& shown = name_.ShownBy(); &shown != &name_) {
+      showing_.RecordMember(&shown.ShownMember());
+      showing_.Start(false);
+    }
+    alone_.resize(name_.ContributionCount());
+    for (std::uint32_t index = 0; index < alone_.size(); ++index) {
+      alone_[index] = name_.DecidesAlone(index);
+    }
+    const bool one_driver =
+        name_.ContributionCount() == 1 && name_.FirstOf(0) == 0 &&
+        name_.PositionsOf(0).Count() == name_.Count() && alone_.front();
+    decision_ = showing_.Decide(one_driver);
   }
 
   // The turn of this net's drivers has come at time zero. One that shows the
   // object its one driver carries does from here on, and that driver has
-  // nothing left to give.
+  // nothing left to give; one whose object already shows it is decided by
+  // that driver instead.
   auto StartShowingSource() -> bool {
-    if (Decision() != NetDecision::kShowsSource) {
-      return false;
+    switch (Decision()) {
+      case NetDecision::kShowsSource:
+        if (showing_.StartShowingSource(name_.Overridden())) {
+          return true;
+        }
+        decision_ = NetDecision::kOneDriver;
+        return false;
+      case NetDecision::kOneDriver:
+      case NetDecision::kResolution:
+        return false;
     }
-    showing_.Start(name_.Overridden());
-    return true;
+    throw InternalError("ResolvedNet: unknown net decision");
   }
 
   // The driver of the contribution `index` gives `given`, of which the
@@ -1298,10 +1487,14 @@ class PositionalNet : public ConnectableNet {
   void Give(
       std::uint32_t index, const value::ConstIntegralView& given,
       std::uint32_t skip) {
-    if (Decision() == NetDecision::kShowsSource) {
-      throw InternalError(
-          "ResolvedNet: a driver whose net shows the object it carries is "
-          "written, though its drive ends at its turn");
+    switch (Decision()) {
+      case NetDecision::kShowsSource:
+        throw InternalError(
+            "ResolvedNet: a driver whose net shows the object it carries is "
+            "written, though its drive ends at its turn");
+      case NetDecision::kOneDriver:
+      case NetDecision::kResolution:
+        break;
     }
     RuntimeEffects& runtime = current_runtime();
     NetPositions& contribution = name_.PositionsOf(index);
@@ -1313,6 +1506,16 @@ class PositionalNet : public ConnectableNet {
       return;
     }
     name_.Reresolve(runtime, drives);
+  }
+
+  // The three-state driver of the contribution `index` gives `given` where
+  // `enable` says it drives; the value then reaches the net as any driver's
+  // does, and such a driver never decides its positions alone.
+  void GiveThreeState(
+      std::uint32_t index, const value::ConstIntegralView& given,
+      const value::ConstIntegralView& enable, std::uint32_t skip) {
+    value::Extract(name_.EnableOf(index).MutableView(), enable, skip);
+    Give(index, given, skip);
   }
 
   NetShowing<HeldAs> showing_{*this};
@@ -1728,18 +1931,25 @@ class UnresolvedNet : public Net {
       std::int64_t level, std::int64_t first, std::int64_t count,
       base::SourceLocation at) {
     const base::SourceLocationScope bound(at);
-    if (takeovers_ == nullptr) {
+    if (takeovers_ == nullptr ||
+        !takeovers_->End(
+            TakeoverLevelOf(level), PositionsNamed(first, count))) {
       return;
     }
-    takeovers_->End(TakeoverLevelOf(level), PositionsNamed(first, count));
     // The object its driver carries is what such a net shows once nothing
     // covers it, from the driver's turn on; before that it shows what an
     // undriven net does. Any other shows what its driver produced meanwhile
     // (LRM 10.6.2), which its contribution took while covered.
-    if (!Overridden() && Decision() == NetDecision::kShowsSource &&
-        showing_.Started()) {
-      showing_.Uncover();
-      return;
+    switch (Decision()) {
+      case NetDecision::kShowsSource:
+        if (!Overridden() && showing_.Started()) {
+          showing_.Uncover();
+          return;
+        }
+        break;
+      case NetDecision::kOneDriver:
+      case NetDecision::kResolution:
+        break;
     }
     Reresolve(current_runtime());
   }
@@ -1761,11 +1971,11 @@ class UnresolvedNet : public Net {
 
    private:
     void CarryVariable(const ErasedReference& variable) override {
-      RequireUnsettled(net_->decision_);
+      RequireUnsettled(net_->decision_.has_value());
       net_->showing_.RecordVariable(variable);
     }
     void CarryMember(const ErasedReference* member) override {
-      RequireUnsettled(net_->decision_);
+      RequireUnsettled(net_->decision_.has_value());
       net_->showing_.RecordMember(member);
     }
     auto ShowSource() -> bool override {
@@ -1827,7 +2037,8 @@ class UnresolvedNet : public Net {
   }
 
   // What decides this net, settled the first time it is asked: its one driver
-  // wherever it has one, or the object that driver carries.
+  // wherever it has one, or the object that driver carries, until the driver's
+  // turn finds that object already showing the net.
   [[nodiscard]] auto Decision() -> NetDecision {
     if (!decision_.has_value()) {
       decision_ = showing_.Decide(driven_.has_value());
@@ -1835,12 +2046,23 @@ class UnresolvedNet : public Net {
     return *decision_;
   }
 
+  // The turn of this net's driver has come at time zero. A net showing the
+  // object its driver carries does from here on, and the driver has nothing
+  // left to give; one whose object already shows it is decided by the driver
+  // instead.
   auto StartShowingSource() -> bool {
-    if (Decision() != NetDecision::kShowsSource) {
-      return false;
+    switch (Decision()) {
+      case NetDecision::kShowsSource:
+        if (showing_.StartShowingSource(Overridden())) {
+          return true;
+        }
+        decision_ = NetDecision::kOneDriver;
+        return false;
+      case NetDecision::kOneDriver:
+      case NetDecision::kResolution:
+        return false;
     }
-    showing_.Start(Overridden());
-    return true;
+    throw InternalError("UnresolvedNet: unknown net decision");
   }
 
   [[nodiscard]] auto Overridden() const -> bool {
@@ -2060,6 +2282,50 @@ class ResolvedNetDriver {
   AttachedDriver attached_;
 };
 
+// The drive capability of a three-state driver (LRM 28.6): a handle to one
+// driver of a net resolving positions, kept and bound as a `ResolvedNetDriver`
+// is, which gives with its value of type `U` whether it drives each position.
+template <NetValue U>
+  requires BitAddressed<U>
+class ThreeStateNetDriver {
+ public:
+  using ValueType = U;
+
+  ThreeStateNetDriver() = default;
+  explicit ThreeStateNetDriver(const AttachedDriver& attached)
+      : attached_(attached) {
+  }
+
+  // Gives `value` with whether it drives each position, `enable` (LRM 28.6),
+  // which every name the positions reach publishes on a real change.
+  void Set(const U& value, const U& enable) const {
+    Driven().GiveThreeState(
+        attached_.contribution, value.AsWords().View(), enable.AsWords().View(),
+        attached_.skip);
+  }
+
+  // The same of a value and an enable handed as their bytes, `width` positions
+  // wide, which is how wide the value of the part it drives is.
+  void SetBytes(
+      const void* value, const void* enable, std::uint64_t width) const
+    requires value::TakesBytesInPlace<U>
+  {
+    Driven().GiveThreeState(
+        attached_.contribution, value::WideViewAt(value, width, U::kDomain),
+        value::WideViewAt(enable, width, U::kDomain), attached_.skip);
+  }
+
+ private:
+  [[nodiscard]] auto Driven() const -> DrivenNet& {
+    if (attached_.net == nullptr) {
+      throw InternalError("ThreeStateNetDriver: driver is not attached");
+    }
+    return *attached_.net;
+  }
+
+  AttachedDriver attached_;
+};
+
 // The drive capability for a net of a nettype with no resolution function: a
 // handle to the one driver of an `UnresolvedNet`, issued by the net and kept
 // by its source as a driver of a net resolving positions is.
@@ -2178,7 +2444,7 @@ template <NetValue T>
 auto UnresolvedNet<T>::AttachWholeDriver(base::SourceLocation at)
     -> UnresolvedNetDriver<T> {
   const base::SourceLocationScope bound(at);
-  RequireUnsettled(decision_);
+  RequireUnsettled(decision_.has_value());
   if (driven_.has_value()) {
     NetHasNoResolution();
   }

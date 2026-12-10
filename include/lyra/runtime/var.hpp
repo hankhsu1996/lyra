@@ -546,10 +546,11 @@ class Cell : public VariableCell {
     };
 
   // Ends the procedural continuous assignment at `level` over the `count`
-  // positions from `first`. Where a lower takeover or a continuous driver lies
-  // beneath, it is reestablished, and each position released shows what it
-  // holds once its reevaluation runs; any other variable is left exactly as it
-  // stands, which is what a released variable keeps (LRM 10.6.2).
+  // positions from `first`, and does nothing where none at that level holds
+  // any of them (LRM 10.6.2). Where a lower takeover or a continuous driver
+  // lies beneath, it is reestablished, and each position released shows what
+  // it holds once its reevaluation runs; any other variable is left exactly as
+  // it stands, which is what a released variable keeps.
   void EndTakeover(
       std::int64_t level, std::int64_t first, std::int64_t count,
       base::SourceLocation at);
@@ -1714,10 +1715,10 @@ void Cell<HeldAs>::EndTakeover(
   const CellRareState<HeldAs>* rare = ExistingRareState();
   Takeovers<Owned>* takeovers =
       rare == nullptr ? nullptr : rare->ExistingTakeovers();
-  if (takeovers == nullptr) {
+  if (takeovers == nullptr ||
+      !takeovers->End(TakeoverLevelOf(level), PositionsNamed(first, count))) {
     return;
   }
-  takeovers->End(TakeoverLevelOf(level), PositionsNamed(first, count));
   // A variable nothing lies beneath keeps what it has, which is the value the
   // ended takeover last gave it. Anything else -- a lower takeover, or a
   // continuous driver -- is reestablished and shows once its reevaluation runs

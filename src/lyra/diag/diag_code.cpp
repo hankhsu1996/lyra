@@ -150,6 +150,10 @@ constexpr std::array kEntries{
     std::pair{
         DiagCode::kWarningPedantic,
         DiagCodeInfo{.kind = DiagKind::kWarning, .name = "warning_pedantic"}},
+    std::pair{
+        DiagCode::kWarningUwirePortNotMerged,
+        DiagCodeInfo{
+            .kind = DiagKind::kWarning, .name = "uwire_port_not_merged"}},
 };
 
 }  // namespace

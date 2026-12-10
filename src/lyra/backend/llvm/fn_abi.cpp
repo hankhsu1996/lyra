@@ -71,8 +71,10 @@ auto WrapperOf(const lir::Type& type)
   // can tell which (LRM 13.5.2), so it is classified where it stands, before
   // anything strips it to look at what it points at.
   const auto* library = type.As<lir::LibraryType>();
-  if (library == nullptr || !(library->Defines(support::BuiltinFn::kGet) ||
-                              library->Defines(support::BuiltinFn::kSet))) {
+  if (library == nullptr ||
+      !(library->Defines(support::BuiltinFn::kGet) ||
+        library->Defines(support::BuiltinFn::kSet) ||
+        library->Defines(support::BuiltinFn::kSetWithEnable))) {
     return std::nullopt;
   }
   return std::pair{

@@ -63,6 +63,12 @@ note: in 'Test' at time 0
   Work that cannot continue answers its report as the failed arm of what it returns, and a report
   made while the work continues, a warning, is a value handed to whoever collects them. Both are
   built by the same construction from the same code and text.
+- **A report the compiler makes is told once, however many times the work finds it.** One text is
+  lowered once for each of several parameter values and finds the same thing each time, so the one
+  place the compiler's stages report to passes over a report equal to one it already holds, an error
+  as much as a warning, and counts only what it holds, as rustc's diagnostic context does. A report
+  made while a design runs is an event of the run and is told each time it happens. What found a
+  report still records it, since a result kept and used again tells what it told when it was made.
 - **A report carries no classification nothing reads.** A field beside the code and its kind is
   added together with what reads it, since one nobody reads is an answer nothing keeps true.
 

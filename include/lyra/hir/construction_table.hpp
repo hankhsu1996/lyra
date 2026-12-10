@@ -38,8 +38,8 @@ struct PlacedBlock;
 
 // The places of one generate, in the order its table lists them, each with
 // the block an object builds there, and whether each block is handed the index
-// its loop stood at (LRM 27.4), the one value a block is ever handed, since a
-// block has no parameter ports (Syntax 27-1).
+// its loop stood at (LRM 27.4), the one argument a block is ever handed, since
+// a block has no parameter ports (Syntax 27-1).
 struct GeneratePlaces {
   bool handed_an_index = false;
   std::vector<PlacedBlock> places;
@@ -47,20 +47,22 @@ struct GeneratePlaces {
   auto operator==(const GeneratePlaces&) const -> bool = default;
 };
 
-// What one object of a scope makes at each instantiation the scope declares
-// (LRM 23.3.2), which lowering of which unit, and at each place of each
-// of its generates, which block body and the same of that block in turn. Which
-// body is made where is the object's, stated where the program is assembled;
-// the scope's code names an instantiation by where the scope declares it and a
-// block by its generate and its place, so that code is the same wherever the
-// scope stands. It is read off the lowering while its body is
-// still held, which is why it carries the one fact of the body the
-// assembly needs: whether each generate hands its blocks an index.
-class ScopeInstantiations {
+// The construction table one object of a scope is built with: at each
+// instantiation the scope declares (LRM 23.3.2), which lowering of which unit
+// is made, at each place of each of its generates, which block body is built
+// and the table of that block in turn, and the value of each elaboration
+// constant its code reads. Which body is made where, and those values, are the
+// object's, stated where the program is assembled; the scope's code names an
+// instantiation by where the scope declares it, a block by its generate and its
+// place, and a constant by its position, so that code is the same wherever the
+// scope stands. It is read off the lowering while its body is still held, which
+// is why it carries the one fact of the body the assembly needs: whether each
+// generate hands its blocks an index.
+class ConstructionTable {
  public:
   // What a place no block stands at makes: nothing.
-  ScopeInstantiations() = default;
-  ScopeInstantiations(
+  ConstructionTable() = default;
+  ConstructionTable(
       const CompilationUnit& unit, const StructuralScope& scope,
       const ScopeConstruction& construction);
 
@@ -72,12 +74,18 @@ class ScopeInstantiations {
   [[nodiscard]] auto Generates() const -> std::span<const GeneratePlaces> {
     return generates_;
   }
+  // The value of each elaboration constant, by its position.
+  [[nodiscard]] auto ElaborationConstants() const
+      -> std::span<const std::int32_t> {
+    return elaboration_constants_;
+  }
 
-  auto operator==(const ScopeInstantiations&) const -> bool = default;
+  auto operator==(const ConstructionTable&) const -> bool = default;
 
  private:
   std::vector<LoweringRef> instantiated_;
   std::vector<GeneratePlaces> generates_;
+  std::vector<std::int32_t> elaboration_constants_;
 };
 
 // The block one place builds: its body among the unit's, absent where the
@@ -85,7 +93,7 @@ class ScopeInstantiations {
 // that block makes in turn, nothing where there is none.
 struct PlacedBlock {
   std::optional<BlockBodyId> body;
-  ScopeInstantiations made;
+  ConstructionTable made;
 
   auto operator==(const PlacedBlock&) const -> bool = default;
 };

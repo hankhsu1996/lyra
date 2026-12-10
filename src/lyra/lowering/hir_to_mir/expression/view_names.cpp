@@ -1,6 +1,5 @@
 #include "lyra/lowering/hir_to_mir/expression/view_names.hpp"
 
-#include <concepts>
 #include <cstddef>
 #include <expected>
 #include <optional>
@@ -43,16 +42,6 @@ auto PlaceOf(const UnitLowerer& unit_lowerer, const ViewNameUse& use)
       &SignatureOf(unit_lowerer, use).ViewName(use.name));
 }
 
-// The scope whose routes a body of `lowerer` reads.
-template <ExprLowerer L>
-auto ScopeLowererOf(const L& lowerer) -> const StructuralScopeLowerer& {
-  if constexpr (std::same_as<L, StructuralScopeLowerer>) {
-    return lowerer;
-  } else {
-    return lowerer.EnclosingScopeLowerer();
-  }
-}
-
 // Hands `visit` each part of `place` with the place of the member it descends
 // from, in the instance `use` reaches, the first part first.
 template <ExprLowerer L, typename Visit>
@@ -65,7 +54,7 @@ auto ForEachPartMember(
             for (std::size_t i = 0; i < place.parts.size(); ++i) {
               visit(
                   LowerRoutedValueRefExpr(
-                      ScopeLowererOf(lowerer), frame, route->parts[i]),
+                      lowerer.EnclosingScopeLowerer(), frame, route->parts[i]),
                   place.parts[i]);
             }
             return {};
@@ -176,7 +165,8 @@ template <ExprLowerer L>
 auto ViewNameUseOf(const L& lowerer, const hir::RoutedViewPlaceRef& reference)
     -> ViewNameUse {
   const hir::ViewPlaceRoute& route =
-      ScopeLowererOf(lowerer).HirScope().routes.view_places.Get(reference.id);
+      lowerer.EnclosingScopeLowerer().HirScope().routes.view_places.Get(
+          reference.id);
   return ViewNameUse{
       .reached = &route, .scope_class = route.scope_class, .name = route.name};
 }
@@ -185,7 +175,8 @@ template <ExprLowerer L>
 auto ViewNameUseOf(const L& lowerer, const hir::RoutedViewValueRef& reference)
     -> ViewNameUse {
   const hir::ViewValueRoute& route =
-      ScopeLowererOf(lowerer).HirScope().routes.view_values.Get(reference.id);
+      lowerer.EnclosingScopeLowerer().HirScope().routes.view_values.Get(
+          reference.id);
   return ViewNameUse{
       .reached = &route, .scope_class = route.scope_class, .name = route.name};
 }

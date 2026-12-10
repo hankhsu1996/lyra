@@ -364,9 +364,11 @@ auto UnitLowerer::ResolveRouteTarget(
             if (!type) return std::unexpected(std::move(type.error()));
             if (const auto data_object =
                     LookupStructuralDataObjectBinding(value)) {
+              auto storage = DeclarationStorage(value, span);
+              if (!storage) return std::unexpected(std::move(storage.error()));
               return hir::StructuralDataObjectLeaf{
                   .object = data_object->var_id,
-                  .storage = DeclarationStorage(value),
+                  .storage = *std::move(storage),
                   .type = *type};
             }
             return unsupported();

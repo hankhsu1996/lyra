@@ -179,7 +179,13 @@ auto TargetOf(
     case slang::ast::SymbolKind::UnpackedUnionType:
       return nothing();
 
+    // An array of primitive instances holds no procedural code either (LRM
+    // 28.3.6).
     case slang::ast::SymbolKind::InstanceArray:
+      if (HoldsPrimitives(
+              named.symbol->as<slang::ast::InstanceArraySymbol>())) {
+        return nothing();
+      }
       return ArrayObjects(unit_lowerer, frame, named, span);
     case slang::ast::SymbolKind::GenerateBlockArray:
       return LoopBlocks(unit_lowerer, frame, named, span);

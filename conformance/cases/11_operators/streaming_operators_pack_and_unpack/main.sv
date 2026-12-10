@@ -11,8 +11,9 @@
 // on the right, and one carrying more bits than its targets need is consumed
 // from its most significant end. A `with` clause names which elements of a
 // one-dimensional unpacked array take part, in any of the range forms a select
-// admits, on either side of the assignment, a continuous one included (LRM
-// 11.4.14, 11.4.14.1, 11.4.14.2, 11.4.14.3, 11.4.14.4).
+// admits, on either side of the assignment, a continuous one included, and its
+// indices are those of the array's range, an array an operator yields included
+// (LRM 11.4.14, 11.4.14.1, 11.4.14.2, 11.4.14.3, 11.4.14.4).
 module Top;
   typedef struct {
     byte hi;
@@ -45,6 +46,10 @@ module Top;
   logic [7:0] ranged [4];
   bit [15:0] with_constant_range;
   bit [23:0] with_indexed_range;
+  logic [7:0] from_one [1:4];
+  logic [7:0] also_from_one [1:4];
+  bit pick_first;
+  bit [15:0] with_range_of_an_operation;
 
   // A continuous assignment unpacking into a `with` range of a variable array
   // drives the elements the range names and no other, so a procedure may write
@@ -141,6 +146,14 @@ module Top;
     {>>{ranged with [2:3]}} = 16'hABCD;
     continuously_ranged[0] = 7;
 
+    // The array a conditional operator yields has its operands' range, and the
+    // `with` names elements of it.
+    from_one = '{8'h11, 8'h22, 8'h33, 8'h44};
+    also_from_one = '{8'h55, 8'h66, 8'h77, 8'h88};
+    pick_first = 1'b1;
+    with_range_of_an_operation =
+        {>>{(pick_first ? from_one : also_from_one) with [2:3]}};
+
     wide_source = {10{30'h2A5C_3F1E}};
     wide_source[3] = 1'bx;
     wide_source[150] = 1'bz;
@@ -204,6 +217,9 @@ module Top;
     if (with_indexed_range !== 24'h223344)
       $fatal(1, "with_indexed_range was %h, expected 223344",
              with_indexed_range);
+    if (with_range_of_an_operation !== 16'h2233)
+      $fatal(1, "with_range_of_an_operation was %h, expected 2233",
+             with_range_of_an_operation);
     if (ReversalMismatches(wide_source, wide_by_bits, 300, 1) != 0)
       $fatal(1, "a 300-bit stream reversed by bits gave %h", wide_by_bits);
     if (ReversalMismatches(wide_source, wide_by_nibbles, 300, 4) != 0)

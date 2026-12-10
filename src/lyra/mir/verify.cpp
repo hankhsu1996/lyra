@@ -1810,14 +1810,19 @@ void VerifyExprsMeetTheirTypes(
           "an assignment's target", TypeOf(block, write->target),
           TypeOf(block, write->value));
     }
-    if (call != nullptr && DirectBuiltinFn(*call) == support::BuiltinFn::kSet) {
+    // A whole write hands its storage values of the type it holds: the value,
+    // and for a three-state driver the enable beside it.
+    if (const std::optional<support::BuiltinFn> fn =
+            call != nullptr ? DirectBuiltinFn(*call) : std::nullopt;
+        fn == support::BuiltinFn::kSet ||
+        fn == support::BuiltinFn::kSetWithEnable) {
       const TypeId held =
           unit.types.Get(TypeOf(block, *CalleeReceiver(call->callee)))
               .ValueType();
-      if (TypeOf(block, call->arguments.at(0)) != held) {
-        refuse(
-            "a whole write's storage", held,
-            TypeOf(block, call->arguments.at(0)));
+      for (const ExprId argument : call->arguments) {
+        if (TypeOf(block, argument) != held) {
+          refuse("a whole write's storage", held, TypeOf(block, argument));
+        }
       }
     }
     if (const auto* reference = std::get_if<ReferenceExpr>(&expr.data)) {

@@ -96,7 +96,8 @@ class HeldPositions {
   auto operator=(HeldPositions&&) noexcept -> HeldPositions&;
   ~HeldPositions();
 
-  void Remove(value::BitPositions removed);
+  // Stops holding `removed`, answering whether it held any of them.
+  auto Remove(value::BitPositions removed) -> bool;
 
   [[nodiscard]] auto Empty() const -> bool;
 
@@ -172,9 +173,11 @@ class Takeovers {
     return true;
   }
 
-  // Ends whatever holds `positions` at `level`.
-  void End(support::TakeoverLevel level, value::BitPositions positions) {
-    Remove(level, positions);
+  // Ends whatever holds `positions` at `level`, answering whether anything
+  // did: a release of what nothing holds has no effect (LRM 10.6.2).
+  auto End(support::TakeoverLevel level, value::BitPositions positions)
+      -> bool {
+    return Remove(level, positions);
   }
 
   // Whether any takeover holds a position, whether or not it has produced a
@@ -257,14 +260,17 @@ class Takeovers {
   }
 
   // Every takeover at `level` stops holding `positions`, and one left holding
-  // none ends.
-  void Remove(support::TakeoverLevel level, value::BitPositions positions) {
+  // none ends. Answers whether any held one of them.
+  auto Remove(support::TakeoverLevel level, value::BitPositions positions)
+      -> bool {
+    bool held = false;
     for (Takeover& t : takeovers_) {
       if (t.level == level) {
-        t.held.Remove(positions);
+        held = t.held.Remove(positions) || held;
       }
     }
     std::erase_if(takeovers_, [](const Takeover& t) { return t.held.Empty(); });
+    return held;
   }
 
   // `written` showing what `held` holds at `run`. A value taken over in part

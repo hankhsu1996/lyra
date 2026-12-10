@@ -52,11 +52,11 @@
 //   struct packed {..} s;     s.b     the bits `b` occupies
 //   struct {..} u;            u.b     a component, by its declaration order
 //
-// A select is written in the coordinates the declaration chose, and a step
-// states a position counted from zero: this is where one becomes the other,
-// because this is the layer that still knows which declaration the coordinates
-// belong to (LRM 7.4.5, 11.5.1). There is one function per source form, and
-// nothing else places a part.
+// A select is written in the indices of the range its receiver's type states,
+// and a step states a position counted from zero: this is where one becomes
+// the other, because this is the layer that still knows which range the
+// indices belong to (LRM 7.4.5, 11.5.1). There is one function per source
+// form, and nothing else places a part.
 //
 // Then the step is used. A select read as a value takes the step on the place
 // its base names, so nothing on the way to the part is read whole, or on the
@@ -344,6 +344,9 @@ auto StorageFoundBy(Lowerer& lowerer, const hir::Expr& expr) -> StorageFound {
           [](const hir::CalleeDefaultExpr&) { return StorageFound::kNone; },
           [](const hir::ConversionExpr&) { return StorageFound::kNone; },
           [](const hir::ConstantExpr&) { return StorageFound::kNone; },
+          [](const hir::ElaborationConstantExpr&) {
+            return StorageFound::kNone;
+          },
           [](const hir::ValueRangeExpr&) { return StorageFound::kNone; },
           [](const hir::InsideExpr&) { return StorageFound::kNone; },
           [](const hir::InterfaceInstanceAccessExpr&) {

@@ -4,7 +4,7 @@
 #include <string>
 
 #include "lyra/hir/expr_id.hpp"
-#include "lyra/hir/with_clause_id.hpp"
+#include "lyra/hir/with_clause_depth.hpp"
 
 namespace lyra::hir {
 
@@ -34,14 +34,14 @@ enum class ArrayIteratorMethod : std::uint8_t {
   kMap,
 };
 
-// An array method's `with` clause (LRM 7.12, Syntax 7-5). `id` names this
-// clause; the element (`item`) and its index (`item.index`) are referenced
-// inside `expr` by that identity and role, so a clause nested in `expr` that
-// reads an outer iterator still names the outer clause. `element_name` is the
-// source iterator name, kept so the loop's element variable reads as the
-// source named it.
+// An array method's `with` clause (LRM 7.12, Syntax 7-5). `depth` names this
+// clause among those enclosing it; the element (`item`) and its index
+// (`item.index`) are referenced inside `expr` by that depth and role, so a
+// clause nested in `expr` that reads an outer iterator still names the outer
+// clause. `element_name` is the source iterator name, kept so the loop's
+// element variable reads as the source named it.
 struct WithClause {
-  WithClauseId id;
+  WithClauseDepth depth;
   std::string element_name;
   ExprId expr;
 

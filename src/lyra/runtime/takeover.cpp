@@ -34,15 +34,17 @@ auto HeldPositions::operator=(HeldPositions&&) noexcept
     -> HeldPositions& = default;
 HeldPositions::~HeldPositions() = default;
 
-void HeldPositions::Remove(value::BitPositions removed) {
+auto HeldPositions::Remove(value::BitPositions removed) -> bool {
   std::vector<value::BitPositions> left;
   const std::uint64_t removed_end = removed.lsb + removed.width;
+  bool held = false;
   for (const value::BitPositions run : runs_) {
     const std::uint64_t run_end = run.lsb + run.width;
     if (removed_end <= run.lsb || removed.lsb >= run_end) {
       left.push_back(run);
       continue;
     }
+    held = true;
     if (removed.lsb > run.lsb) {
       left.push_back({.lsb = run.lsb, .width = removed.lsb - run.lsb});
     }
@@ -51,6 +53,7 @@ void HeldPositions::Remove(value::BitPositions removed) {
     }
   }
   runs_ = std::move(left);
+  return held;
 }
 
 auto HeldPositions::Empty() const -> bool {

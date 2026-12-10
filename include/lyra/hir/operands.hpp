@@ -228,6 +228,9 @@ void ReachCallee(const SubroutineRef& callee, const auto& reach) {
             if (ref.with_clause.has_value()) {
               reach(ref.with_clause->expr, OperandSlot::kOperand);
             }
+            if (ref.lowest_index.has_value()) {
+              reach(*ref.lowest_index, OperandSlot::kOperand);
+            }
           },
           [&](const PastValueRef& ref) {
             ReachEventControl(ref.clock, OperandSlot::kHistory, reach);
@@ -337,6 +340,7 @@ void ForEachOperand(const ExprData& data, const auto& reach) {
           [](const CalleeDefaultExpr&) {},
           [&](const ConversionExpr& e) { operand(e.operand); },
           [](const ConstantExpr&) {},
+          [](const ElaborationConstantExpr&) {},
           [&](const ValueRangeExpr& e) { ReachValueRange(e, operand); },
           [&](const InsideExpr& e) {
             operand(e.lhs);

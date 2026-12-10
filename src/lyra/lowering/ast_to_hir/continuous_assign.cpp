@@ -21,16 +21,12 @@
 
 namespace lyra::lowering::ast_to_hir {
 
-namespace {
-
-// The delays a continuous assignment is written with (LRM 10.3.3, 28.16), as
-// many as the source gave.
-auto LowerAssignmentDelay(
-    StructuralScopeLowerer& scope, const slang::ast::TimingControl& delay,
-    WalkFrame frame) -> diag::Result<hir::AssignmentDelay> {
+auto StructuralScopeLowerer::LowerDelay3(
+    const slang::ast::TimingControl& delay, WalkFrame frame)
+    -> diag::Result<hir::Delay3> {
   const auto amount =
       [&](const slang::ast::Expression& expr) -> diag::Result<hir::ExprId> {
-    auto lowered = scope.LowerExpr(expr, frame);
+    auto lowered = LowerExpr(expr, frame);
     if (!lowered) return std::unexpected(std::move(lowered.error()));
     return frame.Exprs().Add(*std::move(lowered));
   };
@@ -57,8 +53,9 @@ auto LowerAssignmentDelay(
       return hir::RiseFallTurnOffDelay{
           .rise = *rise, .fall = *fall, .turn_off = *turn_off};
     }
-    // LRM A.2.2.3: a continuous assignment and a net declaration take a
-    // `delay3` and nothing else, so the front end binds no other control here.
+    // LRM A.2.2.3, A.3.1: a continuous assignment, a net declaration and a gate
+    // instance take a `delay3` or a `delay2` and nothing else, so the front end
+    // binds no other control here.
     case slang::ast::TimingControlKind::Invalid:
     case slang::ast::TimingControlKind::SignalEvent:
     case slang::ast::TimingControlKind::EventList:
@@ -70,20 +67,19 @@ auto LowerAssignmentDelay(
       break;
   }
   throw InternalError(
-      "LowerAssignmentDelay: the grammar gives a continuous assignment and a "
-      "net declaration only a delay or a list of up to three delays");
+      "LowerDelay3: the grammar gives a continuous assignment, a net "
+      "declaration and a gate instance only a delay or a list of up to three "
+      "delays");
 }
-
-}  // namespace
 
 auto StructuralScopeLowerer::BuildContinuousAssign(
     diag::SourceSpan span, hir::Expr lhs, hir::Expr rhs,
     const slang::ast::Expression& driving, const slang::ast::Symbol& containing,
     support::DriveStrength strength, const slang::ast::TimingControl* delay,
     WalkFrame frame) -> diag::Result<hir::ContinuousAssign> {
-  std::optional<hir::AssignmentDelay> lowered_delay;
+  std::optional<hir::Delay3> lowered_delay;
   if (delay != nullptr) {
-    auto lowered = LowerAssignmentDelay(*this, *delay, frame);
+    auto lowered = LowerDelay3(*delay, frame);
     if (!lowered) return std::unexpected(std::move(lowered.error()));
     lowered_delay = *std::move(lowered);
   }

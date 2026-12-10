@@ -1,10 +1,13 @@
 #include "lyra/lowering/ast_to_hir/expression/selects.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <utility>
 
 #include <slang/ast/Expression.h>
+#include <slang/ast/expressions/LiteralExpressions.h>
 #include <slang/ast/expressions/SelectExpressions.h>
 #include <slang/ast/symbols/ClassSymbols.h>
 #include <slang/ast/symbols/MemberSymbols.h>
@@ -13,13 +16,16 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diag_code.hpp"
+#include "lyra/hir/binary_op.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_builders.hpp"
 #include "lyra/hir/primary.hpp"
+#include "lyra/hir/type.hpp"
 #include "lyra/lowering/ast_to_hir/covergroup_access.hpp"
 #include "lyra/lowering/ast_to_hir/covergroup_decl.hpp"
 #include "lyra/lowering/ast_to_hir/expression/drive_target.hpp"
 #include "lyra/lowering/ast_to_hir/expression/references.hpp"
+#include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
 #include "lyra/lowering/ast_to_hir/expression/virtual_interface.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
@@ -48,6 +54,133 @@ auto LowerUnboundedLiteralProc(
       .span = span};
 }
 
+namespace {
+
+// The frame an index or a bound naming part of `base` is lowered in: within a
+// select of a queue, `$` names its last element (LRM 7.10.1).
+auto WithinSelectOf(WalkFrame frame, const slang::ast::Expression& base)
+    -> WalkFrame {
+  return base.type->isQueue() ? frame.WithinQueueSelect() : frame;
+}
+
+// The type an index of `index_type` is moved to HIR's numbering at: signed,
+// and a bit wider than the wider of it and `int`, so that taking an `int`
+// from any index of it wraps for none, and four-state where it is, so that an
+// unknown index stays one (LRM 11.4.3, 11.5.1).
+auto RenumberedIndexType(
+    UnitLowerer& unit_lowerer, const slang::ast::Type& index_type)
+    -> hir::TypeId {
+  constexpr std::int64_t kIntWidth = 32;
+  const std::int64_t width =
+      std::max(static_cast<std::int64_t>(index_type.getBitWidth()), kIntWidth) +
+      1;
+  const hir::BuiltinHirTypes& builtins = unit_lowerer.Unit().builtins;
+  return unit_lowerer.Unit().types.Intern(
+      hir::Type{hir::PackedArrayType{
+          .dim = hir::PackedRange{.left = width - 1, .right = 0},
+          .element_type = index_type.isFourState() ? builtins.scalar_logic
+                                                   : builtins.scalar_bit,
+          .signedness = hir::Signedness::kSigned}});
+}
+
+}  // namespace
+
+auto ElaborationConstant(
+    const WalkFrame& frame, const hir::BuiltinHirTypes& builtins,
+    std::int64_t bound, diag::SourceSpan span) -> hir::Expr {
+  const auto value = static_cast<std::int32_t>(bound);
+  if (frame.elaboration_constants == nullptr) {
+    return hir::MakeIntLiteral(value, builtins.int_type, span);
+  }
+  const hir::ElaborationConstantId constant{
+      static_cast<std::uint32_t>(frame.elaboration_constants->size())};
+  frame.elaboration_constants->push_back(value);
+  return hir::Expr{
+      .type = builtins.int_type,
+      .data = hir::ElaborationConstantExpr{.constant = constant},
+      .span = span};
+}
+
+template <ExprLowerer Lowerer>
+auto LowerIndex(
+    Lowerer& lowerer, WalkFrame frame, const slang::ast::Expression& base,
+    const slang::ast::Expression& index, diag::SourceSpan span)
+    -> diag::Result<hir::Expr> {
+  if (!IsNumberedFromZero(base)) {
+    return lowerer.LowerExpr(index, WithinSelectOf(frame, base));
+  }
+  const std::int64_t lowest = base.type->getFixedRange().lower();
+  UnitLowerer& unit_lowerer = lowerer.Owner();
+  const hir::BuiltinHirTypes& builtins = unit_lowerer.Unit().builtins;
+  if (index.syntax == nullptr) {
+    if (const auto* built = index.as_if<slang::ast::IntegerLiteral>()) {
+      const std::optional<std::int64_t> written =
+          built->getValue().as<std::int64_t>();
+      if (!written.has_value()) {
+        throw InternalError(
+            "LowerIndex: an index the front end built holds no int -- please "
+            "report this as a bug");
+      }
+      return hir::MakeIntLiteral(*written - lowest, builtins.int_type, span);
+    }
+  }
+  auto written = lowerer.LowerExpr(index, frame);
+  if (!written) return std::unexpected(std::move(written.error()));
+  const hir::TypeId at = RenumberedIndexType(unit_lowerer, *index.type);
+  const hir::ExprId moved = frame.Exprs().Add(
+      hir::MakeImplicitConversionExpr(
+          frame.Exprs().Add(*std::move(written)), at, span));
+  const hir::ExprId by = frame.Exprs().Add(
+      hir::MakeImplicitConversionExpr(
+          frame.Exprs().Add(ElaborationConstant(frame, builtins, lowest, span)),
+          at, span));
+  return hir::Expr{
+      .type = at,
+      .data =
+          hir::BinaryExpr{.op = hir::BinaryOp::kSub, .lhs = moved, .rhs = by},
+      .span = span};
+}
+
+template <ExprLowerer Lowerer>
+auto LowerRangeBounds(
+    Lowerer& lowerer, WalkFrame frame, const slang::ast::Expression& base,
+    const slang::ast::RangeSelectExpression& range, diag::SourceSpan span)
+    -> diag::Result<hir::RangeBounds> {
+  const auto index =
+      [&](const slang::ast::Expression& bound) -> diag::Result<hir::ExprId> {
+    auto lowered = LowerIndex(lowerer, frame, base, bound, span);
+    if (!lowered) return std::unexpected(std::move(lowered.error()));
+    return frame.Exprs().Add(*std::move(lowered));
+  };
+  auto left = index(range.left());
+  if (!left) return std::unexpected(std::move(left.error()));
+  // A width counts elements and names none (LRM 11.5.1).
+  const auto lower_width = [&]() -> diag::Result<hir::ExprId> {
+    auto width = lowerer.LowerExpr(range.right(), WithinSelectOf(frame, base));
+    if (!width) return std::unexpected(std::move(width.error()));
+    return frame.Exprs().Add(*std::move(width));
+  };
+  switch (range.getSelectionKind()) {
+    case slang::ast::RangeSelectionKind::Simple: {
+      auto right = index(range.right());
+      if (!right) return std::unexpected(std::move(right.error()));
+      return hir::RangeConstantBounds{
+          .left_bound = *left, .right_bound = *right};
+    }
+    case slang::ast::RangeSelectionKind::IndexedUp: {
+      auto width = lower_width();
+      if (!width) return std::unexpected(std::move(width.error()));
+      return hir::RangeIndexedUpBounds{.base_index = *left, .width = *width};
+    }
+    case slang::ast::RangeSelectionKind::IndexedDown: {
+      auto width = lower_width();
+      if (!width) return std::unexpected(std::move(width.error()));
+      return hir::RangeIndexedDownBounds{.base_index = *left, .width = *width};
+    }
+  }
+  throw InternalError("LowerRangeBounds: unknown slang RangeSelectionKind");
+}
+
 // The string base realizes as a `getc` query at HIR -> MIR (LRM 6.16.3); the
 // queue base ($-index handling) is dynamic-only. slang rejects an element of a
 // dynamic type outside procedural code, so those operands never arrive in a
@@ -70,11 +203,9 @@ auto LowerElementSelectExpr(
   if (!base_or) return std::unexpected(std::move(base_or.error()));
   const hir::ExprId base_id = frame.Exprs().Add(*std::move(base_or));
 
-  const WalkFrame idx_frame =
-      sel.value().type->isQueue() ? frame.WithinQueueSelect() : frame;
-  auto idx_or = lowerer.LowerExpr(sel.selector(), idx_frame);
-  if (!idx_or) return std::unexpected(std::move(idx_or.error()));
-  const hir::ExprId idx_id = frame.Exprs().Add(*std::move(idx_or));
+  auto index = LowerIndex(lowerer, frame, sel.value(), sel.selector(), span);
+  if (!index) return std::unexpected(std::move(index.error()));
+  const hir::ExprId index_id = frame.Exprs().Add(*std::move(index));
 
   auto type_id = lowerer.Owner().InternExpressionType(sel, span);
   if (!type_id) return std::unexpected(std::move(type_id.error()));
@@ -83,7 +214,7 @@ auto LowerElementSelectExpr(
       .data =
           hir::ElementSelectExpr{
               .base_value = base_id,
-              .index = idx_id,
+              .index = index_id,
           },
       .span = span,
   };
@@ -105,47 +236,8 @@ auto LowerRangeSelectExpr(
   if (!base_or) return std::unexpected(std::move(base_or.error()));
   const hir::ExprId base_id = frame.Exprs().Add(*std::move(base_or));
 
-  const WalkFrame bound_frame =
-      sel.value().type->isQueue() ? frame.WithinQueueSelect() : frame;
-
-  // A select bound lowers as an ordinary expression, the same faithful lowering
-  // any operand gets. A genuinely constant bound (LRM 11.5.1) becomes a
-  // constant expression the downstream optimizer folds; a genvar-dependent
-  // bound stays a runtime read of the constructor's induction variable, since a
-  // for-generate is a runtime constructor loop, not unrolled. The bound is
-  // never collapsed to slang's elaboration-time constant here -- leaning on the
-  // frontend's folding to stand in for lowering Lyra has not implemented would
-  // hide the real gap.
-  auto lower_bound =
-      [&](const slang::ast::Expression& bound) -> diag::Result<hir::ExprId> {
-    auto lowered = lowerer.LowerExpr(bound, bound_frame);
-    if (!lowered) return std::unexpected(std::move(lowered.error()));
-    return frame.Exprs().Add(*std::move(lowered));
-  };
-
-  auto left_res = lower_bound(sel.left());
-  if (!left_res) return std::unexpected(std::move(left_res.error()));
-  const hir::ExprId left_id = *left_res;
-
-  auto right_res = lower_bound(sel.right());
-  if (!right_res) return std::unexpected(std::move(right_res.error()));
-  const hir::ExprId right_id = *right_res;
-
-  hir::RangeBounds bounds = [&]() -> hir::RangeBounds {
-    switch (sel.getSelectionKind()) {
-      case slang::ast::RangeSelectionKind::Simple:
-        return hir::RangeConstantBounds{
-            .left_bound = left_id, .right_bound = right_id};
-      case slang::ast::RangeSelectionKind::IndexedUp:
-        return hir::RangeIndexedUpBounds{
-            .base_index = left_id, .width = right_id};
-      case slang::ast::RangeSelectionKind::IndexedDown:
-        return hir::RangeIndexedDownBounds{
-            .base_index = left_id, .width = right_id};
-    }
-    throw InternalError(
-        "LowerRangeSelectExpr: unknown slang RangeSelectionKind");
-  }();
+  auto bounds = LowerRangeBounds(lowerer, frame, sel.value(), sel, span);
+  if (!bounds) return std::unexpected(std::move(bounds.error()));
 
   auto type_id = lowerer.Owner().InternExpressionType(sel, span);
   if (!type_id) return std::unexpected(std::move(type_id.error()));
@@ -154,7 +246,7 @@ auto LowerRangeSelectExpr(
       .data =
           hir::RangeSelectExpr{
               .base_value = base_id,
-              .bounds = std::move(bounds),
+              .bounds = *std::move(bounds),
           },
       .span = span,
   };
@@ -284,5 +376,19 @@ template auto LowerMemberAccessExpr(
     StructuralScopeLowerer&, WalkFrame,
     const slang::ast::MemberAccessExpression&, diag::SourceSpan)
     -> diag::Result<hir::Expr>;
+template auto LowerIndex(
+    ProcessLowerer&, WalkFrame, const slang::ast::Expression&,
+    const slang::ast::Expression&, diag::SourceSpan) -> diag::Result<hir::Expr>;
+template auto LowerIndex(
+    StructuralScopeLowerer&, WalkFrame, const slang::ast::Expression&,
+    const slang::ast::Expression&, diag::SourceSpan) -> diag::Result<hir::Expr>;
+template auto LowerRangeBounds(
+    ProcessLowerer&, WalkFrame, const slang::ast::Expression&,
+    const slang::ast::RangeSelectExpression&, diag::SourceSpan)
+    -> diag::Result<hir::RangeBounds>;
+template auto LowerRangeBounds(
+    StructuralScopeLowerer&, WalkFrame, const slang::ast::Expression&,
+    const slang::ast::RangeSelectExpression&, diag::SourceSpan)
+    -> diag::Result<hir::RangeBounds>;
 
 }  // namespace lyra::lowering::ast_to_hir

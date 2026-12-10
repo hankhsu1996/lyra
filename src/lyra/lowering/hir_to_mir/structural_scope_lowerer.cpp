@@ -24,8 +24,8 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/source_span.hpp"
+#include "lyra/hir/construction_table.hpp"
 #include "lyra/hir/procedural_scope.hpp"
-#include "lyra/hir/scope_instantiations.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/subroutine.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
@@ -50,6 +50,7 @@
 #include "lyra/lowering/hir_to_mir/endpoint.hpp"
 #include "lyra/lowering/hir_to_mir/expression/dpi_call.hpp"
 #include "lyra/lowering/hir_to_mir/extern_binding.hpp"
+#include "lyra/lowering/hir_to_mir/gate_instance.hpp"
 #include "lyra/lowering/hir_to_mir/kept_piece.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/net_declaration.hpp"
@@ -317,10 +318,9 @@ auto ReadConstructionTable(
   return mir::MakeCopyExpr(block.Add(std::move(place)), type);
 }
 
-// What the instantiation at `at`, a machine integer, of the table the object
-// under construction in `frame` was handed says, by the library entry `read`
-// that answers it.
-auto ReadInstantiation(
+// What the table the object under construction in `frame` was handed says at
+// `at`, a machine integer, by the library entry `read` that answers it.
+auto ReadConstructionTableAt(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
     support::BuiltinFn read, mir::ExprId at, mir::TypeId type) -> mir::ExprId {
   mir::Builder block = frame.Builder();
@@ -431,13 +431,13 @@ auto BuildOwnedInstance(
   const mir::ExprId at = EvaluatedOnce(frame, instantiation);
   std::vector<mir::ExprId> entry_arguments{
       ObjectAs(block, parent_self, builtins.scope_ptr), segment_id,
-      ReadInstantiation(
+      ReadConstructionTableAt(
           unit, frame, support::BuiltinFn::kInstantiationTable, at,
           table_type)};
   for (mir::Expr& argument : arguments) {
     entry_arguments.push_back(block.Add(std::move(argument)));
   }
-  const mir::ExprId erased = ReadInstantiation(
+  const mir::ExprId erased = ReadConstructionTableAt(
       unit, frame, support::BuiltinFn::kInstantiationEntry, at,
       mir::ErasedFunction(unit.types));
   const mir::ExprId entry = block.Add(
@@ -1464,9 +1464,22 @@ auto CoupleSides(
   return couplings;
 }
 
+// Whether `coupling` joins two whole nets of one type: each operand names its
+// whole net, and the coupling covers every position of the two.
+auto JoinsWholeNetsOfOneType(
+    const mir::Builder& block, const Coupling& coupling) -> bool {
+  const AccessPath& here = coupling.here->part;
+  const AccessPath& there = coupling.there->part;
+  return here.descent.empty() && there.descent.empty() &&
+         block.Get(OwnerPlace(here)).type ==
+             block.Get(OwnerPlace(there)).type &&
+         coupling.width == coupling.here->width;
+}
+
 // The statement of one coupling. Both nets are named whole and the positions
 // say which of them the coupling reached, so what a backend meets is one call
-// with every operand stated.
+// with every operand stated. A coupling of two whole nets of one type states
+// that alone, which is all a join of the two needs.
 auto BuildNetJoinStmt(
     mir::CompilationUnit& unit, const WalkFrame& frame,
     const Coupling& coupling) -> mir::Stmt {
@@ -1479,6 +1492,14 @@ auto BuildNetJoinStmt(
   const mir::ExprId here = OwnerPlace(coupling.here->part);
   const mir::ExprId there =
       block.Add(mir::MakeAddressOfExpr(other, net_ptr_type));
+  if (JoinsWholeNetsOfOneType(block, coupling)) {
+    return mir::Stmt{
+        .label = std::nullopt,
+        .data = mir::ExprStmt{
+            .expr = block.Add(
+                mir::MakeNetJoinWholeCallExpr(
+                    here, there, unit.builtins.void_type))}};
+  }
   const mir::NetJoinSide here_side =
       JoinSideAt(unit, frame, *coupling.here, coupling.here_offset);
   const mir::NetJoinSide there_side =
@@ -1754,16 +1775,21 @@ auto BindInputPort(
   const hir::Expr& source = hir_scope.exprs.Get(*connected);
   auto drive = LowerContinuousDrive(
       lowerer, frame, resolve_frame, init_frame,
-      [&](const WalkFrame& in) -> diag::Result<Lvalue> {
-        auto cell = kept_cell(in);
-        if (!cell) return std::unexpected(std::move(cell.error()));
-        return Lvalue{
-            .form = *std::move(cell),
-            .type = value_type,
-            .source_type = member.type,
-            .span = source.span};
-      },
-      &source, support::kStrongDrive, std::nullopt, data.sensitivity);
+      ContinuousDrive{
+          .destination = [&](const WalkFrame& in) -> diag::Result<Lvalue> {
+            auto cell = kept_cell(in);
+            if (!cell) return std::unexpected(std::move(cell.error()));
+            return Lvalue{
+                .form = *std::move(cell),
+                .type = value_type,
+                .source_type = member.type,
+                .span = source.span};
+          },
+          .source = &source,
+          .strength = support::kStrongDrive,
+          .transition = TransitionOf::kGivenValue,
+          .delay = std::nullopt,
+          .sensitivity = data.sensitivity});
   if (!drive) return std::unexpected(std::move(drive.error()));
   const mir::ExprId runs_as = CreatingInstance(unit_lowerer, activate_frame);
   const mir::CallableId body = unit.AddClassCallable(
@@ -1793,13 +1819,23 @@ auto InstallUnconnectedInputPart(
   const mir::TypeId part_type = unit_lowerer.TranslateType(part.type);
   auto drive = LowerContinuousDrive(
       lowerer, frame, resolve_frame, init_frame,
-      [&](const WalkFrame& in) {
-        return LowerLvalue(std::as_const(lowerer), part, in);
-      },
-      BuiltDriveValue{[&](const WalkFrame& in) {
-        return BuildFilledValue(unit, in.Builder(), part_type, *bit);
-      }},
-      support::DriveBothAt(support::StrengthLevel::kPull), std::nullopt, {});
+      ContinuousDrive{
+          .destination =
+              [&](const WalkFrame& in) {
+                return LowerLvalue(std::as_const(lowerer), part, in);
+              },
+          .source =
+              BuiltDrive{
+                  .value =
+                      [&](const WalkFrame& in) {
+                        return BuildFilledValue(
+                            unit, in.Builder(), part_type, *bit);
+                      },
+                  .enable = std::nullopt},
+          .strength = support::DriveBothAt(support::StrengthLevel::kPull),
+          .transition = TransitionOf::kGivenValue,
+          .delay = std::nullopt,
+          .sensitivity = {}});
   if (!drive) return std::unexpected(std::move(drive.error()));
   const mir::CallableId body = unit.AddClassCallable(
       frame.current_class.id, std::nullopt, *std::move(drive));
@@ -1908,13 +1944,18 @@ void InstallClockingBlocks(
                     lowerer, frames.ctor.WithSpan(clockvar.span),
                     frames.resolve.WithSpan(clockvar.span),
                     frames.init.WithSpan(clockvar.span),
-                    [&](const WalkFrame& frame) {
-                      return LowerLvalue(
-                          std::as_const(lowerer),
-                          hir_scope.exprs.Get(clockvar.signal), frame);
-                    },
-                    &hir_scope.exprs.Get(nets.driving), support::kStrongDrive,
-                    std::nullopt, nets.reads);
+                    ContinuousDrive{
+                        .destination =
+                            [&](const WalkFrame& frame) {
+                              return LowerLvalue(
+                                  std::as_const(lowerer),
+                                  hir_scope.exprs.Get(clockvar.signal), frame);
+                            },
+                        .source = &hir_scope.exprs.Get(nets.driving),
+                        .strength = support::kStrongDrive,
+                        .transition = TransitionOf::kGivenValue,
+                        .delay = std::nullopt,
+                        .sensitivity = nets.reads});
                 if (!driver) return std::unexpected(std::move(driver.error()));
                 const mir::CallableId body = unit.AddClassCallable(
                     frames.ctor.current_class.id, std::nullopt,
@@ -1956,9 +1997,10 @@ void InstallClockingBlocks(
 // cell and no continuous assignment. An input left unconnected whose member
 // has a cell is driven by its pull alone, and by nothing where it has none.
 //
-// A bidirectional port carries no data in either direction and states no
-// direction at all, so it is not one of these; what it states is which
-// positions resolve together, which is a join.
+// A port merging the nets on its two sides -- a bidirectional one, or an input
+// or an output between nets alike (LRM 23.3.3.7) -- carries no data in either
+// direction and states no direction at all, so it is not one of these; what it
+// states is which positions resolve together, which is a join.
 auto InstallPortConnection(
     StructuralScopeLowerer& lowerer, WalkFrame frame, WalkFrame resolve_frame,
     WalkFrame init_frame, WalkFrame activate_frame,
@@ -1971,9 +2013,9 @@ auto InstallPortConnection(
         lowerer, resolve_frame.WithSpan(pc.span), *iface);
   }
   const auto& data = std::get<hir::DataPortConnection>(pc.kind);
-  // A `ref` port binds once and is done, and a bidirectional one joins once;
-  // the two value directions share the reactive edge built below and differ
-  // only in which end of it drives (LRM 23.3.3).
+  // A `ref` port binds once and is done, and a bidirectional one is always a
+  // join; an input and an output that merge no nets share the reactive edge
+  // built below and differ only in which end of it drives (LRM 23.3.3).
   switch (data.direction) {
     case support::PortDirection::kInput:
       if (const auto* route = std::get_if<hir::ValueRoute>(&data.endpoint)) {
@@ -2854,6 +2896,17 @@ auto StructuralScopeLowerer::ScopeRunTimeClass(
       run_time_classes_.Get(slot))));
 }
 
+auto StructuralScopeLowerer::ElaborationConstant(
+    const WalkFrame& frame, hir::ElaborationConstantId constant) const
+    -> mir::Expr {
+  const mir::CompilationUnit& unit = owner_->Unit();
+  return mir::MakeCopyExpr(
+      frame.Builder().Add(BuildStructuralFieldAccessExpr(
+          frame, unit, mir::EnclosingHops{0},
+          elaboration_constants_.Get(constant))),
+      unit.builtins.int_type);
+}
+
 auto StructuralScopeLowerer::LoweringOf(
     UnitLowerer& unit_lowerer, const hir::StructuralScope& hir_scope,
     std::optional<DesignRootInputs> design_root)
@@ -3136,6 +3189,16 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
   }
   run_time_classes_ = {
       routes.run_time_classes.size(), std::move(run_time_classes)};
+  // Each value elaboration settles for the object rather than for its code is
+  // kept in a member of its own as well, since every body of the object reads
+  // it and the constructor alone is handed it.
+  elaboration_constants_ =
+      base::Translation<hir::ElaborationConstantId, mir::FieldId>(
+          hir_scope.elaboration_constant_count);
+  for (std::uint32_t i = 0; i < hir_scope.elaboration_constant_count; ++i) {
+    elaboration_constants_.Append(
+        shape.AddField(unit_lowerer.Unit().builtins.int_type));
+  }
 
   // Every generate construct is published, so what it built is held in the
   // field its publication was given.
@@ -3496,6 +3559,19 @@ void StructuralScopeLowerer::PopulateBodies() {
         .value = value, .local = ctor_bindings.DeclareAnonymous(value.type)};
     supplied.push_back(local);
     handed_for.emplace(value.declared, local);
+  }
+  // What elaboration settled for this object is in its members before anything
+  // the construction does can read it.
+  for (const hir::ElaborationConstantId constant :
+       elaboration_constants_.Ids()) {
+    FillScopeSlot(
+        unit_lowerer.Unit(), ctor_frame, elaboration_constants_.Get(constant),
+        ReadConstructionTableAt(
+            unit_lowerer.Unit(), ctor_frame,
+            support::BuiltinFn::kElaborationConstant,
+            mir::BuildMachineIntLiteral(
+                unit_lowerer.Unit(), ctor_block, constant.value),
+            unit_lowerer.Unit().builtins.int_type));
   }
 
   mir::CallableCode initialize_code =
@@ -4035,6 +4111,25 @@ void StructuralScopeLowerer::PopulateBodies() {
     AppendDriverRegistration(
         unit_lowerer, activate_frame,
         CreatingInstance(unit_lowerer, activate_frame), body, assign.span);
+  }
+
+  // A gate instance drives each of its outputs as a continuous assignment
+  // drives its target (LRM 28.3).
+  for (const hir::GateInstanceId id : hir_scope.gate_instances.Ids()) {
+    const hir::GateInstance& gate = hir_scope.gate_instances.Get(id);
+    auto drives =
+        LowerGateInstance(*this, ctor_frame, resolve_frame, init_frame, gate);
+    if (!drives) {
+      Refuse(std::move(drives.error()));
+      continue;
+    }
+    for (mir::CallableCode& code : *drives) {
+      const mir::CallableId body = unit_lowerer.Unit().AddClassCallable(
+          class_id_, std::nullopt, std::move(code));
+      AppendDriverRegistration(
+          unit_lowerer, activate_frame,
+          CreatingInstance(unit_lowerer, activate_frame), body, gate.span);
+    }
   }
 
   InstallClockingBlocks(

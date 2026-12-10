@@ -1,5 +1,7 @@
 #include "lyra/lowering/hir_to_mir/continuous_assign.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -9,6 +11,7 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/time.hpp"
 #include "lyra/diag/diag_code.hpp"
@@ -19,10 +22,10 @@
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/unit_definition.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
-#include "lyra/lowering/hir_to_mir/binding_origin.hpp"
-#include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
+#include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
 #include "lyra/lowering/hir_to_mir/condition.hpp"
+#include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/endpoint.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/net_declaration.hpp"
@@ -30,6 +33,7 @@
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
+#include "lyra/lowering/hir_to_mir/synthesized_body.hpp"
 #include "lyra/lowering/hir_to_mir/value_operations.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
@@ -42,10 +46,12 @@
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
+#include "lyra/mir/unary_op.hpp"
 #include "lyra/mir/value_parts.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/callable_bounds.hpp"
 #include "lyra/support/library_decl.hpp"
+#include "lyra/value/integral_words.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -59,19 +65,195 @@ struct ClassField {
   mir::TypeId type;
 };
 
-// The driver a place of a net is written through. A driver of a net that
-// resolves its positions drives the positions its place names, and is given
-// the whole of that part each time as a value of the type it stands for: the
-// part itself where it is integral, and its positions otherwise. The one
-// driver of an unresolved net is written where its place lies within the
-// net's value.
+// How one place of a drive's target is written. A variable's is stored where
+// it lies. A place of a net that resolves its positions is written through a
+// driver of the positions it names, which the net resolves with its other
+// drivers (LRM 6.6.7), given the whole of that part each time as a value of
+// the type it stands for: the part itself where it is integral, and its
+// positions otherwise; a three-state driver is given with it whether it drives
+// them (LRM 28.6). The one driver of a net no net type resolves is written
+// where the place lies within the net's value.
+struct PlaceStore {};
 struct PositionsDrive {
   ClassField driver;
 };
 struct WholeDrive {
   ClassField driver;
 };
-using NetDrive = std::variant<PositionsDrive, WholeDrive>;
+using PlaceWrite = std::variant<PlaceStore, PositionsDrive, WholeDrive>;
+
+// Whether the place `write` writes takes a drive's value and enable, as a
+// driver of a net's positions does; every other place takes the value the
+// drive's output holds (LRM 28.6).
+auto TakesPositions(const PlaceWrite& write) -> bool {
+  return std::visit(
+      Overloaded{
+          [](const PlaceStore&) { return false; },
+          [](const PositionsDrive&) { return true; },
+          [](const WholeDrive&) { return false; }},
+      write);
+}
+
+// Whether a place `write` writes is part of a net, which takes a value only
+// through a driver.
+auto ThroughDriver(const PlaceWrite& write) -> bool {
+  return std::visit(
+      Overloaded{
+          [](const PlaceStore&) { return false; },
+          [](const PositionsDrive&) { return true; },
+          [](const WholeDrive&) { return true; }},
+      write);
+}
+
+// What a drive gives where a body stands: its value, and for a three-state
+// driver whether it drives it.
+struct ValueAndEnable {
+  mir::ExprId value;
+  std::optional<mir::ExprId> enable;
+};
+
+// `given` as nodes each of which may stand at several places. A three-state
+// driver's value and enable are both read by its driver and by its output
+// (LRM 28.6), so each is evaluated once; a value given alone is read once.
+auto HeldOnce(const WalkFrame& frame, const ValueAndEnable& given)
+    -> ValueAndEnable {
+  if (!given.enable.has_value()) return given;
+  return ValueAndEnable{
+      .value = EvaluatedOnce(frame, given.value),
+      .enable = EvaluatedOnce(frame, *given.enable)};
+}
+
+// Whether the one-bit `value` is `bit`, as a machine boolean: its bits
+// identical to that constant's, as a case equality compares (LRM 11.4.5).
+auto IsBit(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId value,
+    value::FourStateBit bit) -> mir::ExprId {
+  return BuildBitIdentity(
+      unit, block, value,
+      BuildFilledValue(unit, block, block.Get(value).type, bit));
+}
+
+// What an output gives once it drives `bit` at high impedance, which is
+// driving nothing (LRM 10.3.4, 28.3.2), `other` being the other of 0 and 1.
+// One giving only a value gives a z in place of `bit`. A three-state driver
+// given `bit` drives nothing, and given an x drives `other` or nothing, an L
+// or an H (LRM 28.12.2), so its enable becomes x where its value becomes
+// `other`.
+auto DrivenAtHighImpedance(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    const ValueAndEnable& given, value::FourStateBit bit,
+    value::FourStateBit other) -> ValueAndEnable {
+  mir::Builder block = frame.Builder();
+  const mir::TypeId type = block.Get(given.value).type;
+  const mir::ExprId value = EvaluatedOnce(frame, given.value);
+  if (!given.enable.has_value()) {
+    const std::array arms{SelectedValue{
+        .selected = IsBit(unit, block, value, bit),
+        .value = BuildFilledValue(
+            unit, block, type, value::FourStateBit::kHighImpedance)}};
+    return ValueAndEnable{
+        .value =
+            EvaluatedOnce(frame, BuildSelectionChain(block, arms, value, type)),
+        .enable = std::nullopt};
+  }
+  const mir::ExprId enable = *given.enable;
+  const std::array enable_arms{
+      SelectedValue{
+          .selected = IsBit(unit, block, enable, value::FourStateBit::kZero),
+          .value = enable},
+      SelectedValue{
+          .selected = IsBit(unit, block, value, bit),
+          .value =
+              BuildFilledValue(unit, block, type, value::FourStateBit::kZero)},
+      SelectedValue{
+          .selected = IsBit(unit, block, value, value::FourStateBit::kUnknown),
+          .value = BuildFilledValue(
+              unit, block, type, value::FourStateBit::kUnknown)}};
+  const std::array value_arms{SelectedValue{
+      .selected = IsBit(unit, block, value, value::FourStateBit::kUnknown),
+      .value = BuildFilledValue(unit, block, type, other)}};
+  return ValueAndEnable{
+      .value = EvaluatedOnce(
+          frame, BuildSelectionChain(block, value_arms, value, type)),
+      .enable = EvaluatedOnce(
+          frame, BuildSelectionChain(block, enable_arms, enable, type))};
+}
+
+// What an output driven at `strength` gives: where it drives a 0 or a 1 at
+// high impedance, what `DrivenAtHighImpedance` makes of that, and otherwise
+// what it was given.
+auto DrivenAtStrength(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    ValueAndEnable given, support::DriveStrength strength) -> ValueAndEnable {
+  if (strength.strength0 == support::StrengthLevel::kHighImpedance) {
+    given = DrivenAtHighImpedance(
+        unit, frame, given, value::FourStateBit::kZero,
+        value::FourStateBit::kOne);
+  }
+  if (strength.strength1 == support::StrengthLevel::kHighImpedance) {
+    given = DrivenAtHighImpedance(
+        unit, frame, given, value::FourStateBit::kOne,
+        value::FourStateBit::kZero);
+  }
+  return given;
+}
+
+// The value a drive's output takes, which is what a target keeping no strength
+// holds and what picks among its delays (LRM 28.16): what it gives, and for a
+// three-state driver that where it is enabled and z where it is not. Where its
+// enable is unknown the output is the value or z, an L or an H at whatever
+// strengths it drives (LRM 28.6, 28.12.2), which as a value with no strength
+// is an x.
+auto OutputValue(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    const ValueAndEnable& given) -> mir::ExprId {
+  if (!given.enable.has_value()) return given.value;
+  const mir::TypeId type = block.Get(given.value).type;
+  const std::array arms{
+      SelectedValue{
+          .selected =
+              IsBit(unit, block, *given.enable, value::FourStateBit::kOne),
+          .value = given.value},
+      SelectedValue{
+          .selected =
+              IsBit(unit, block, *given.enable, value::FourStateBit::kZero),
+          .value = BuildFilledValue(
+              unit, block, type, value::FourStateBit::kHighImpedance)}};
+  return BuildSelectionChain(
+      block, arms,
+      BuildFilledValue(unit, block, type, value::FourStateBit::kUnknown), type);
+}
+
+// Of the pairs a drive may give at its strengths that drive its output alike,
+// the one a delayed drive keeps, so that two evaluations differ only where
+// what they drive does (LRM 10.3.3). A drive giving only a value gives one
+// pair for each output. A three-state driver disabled drives nothing with its
+// value, so that is kept as 0; and where its value is x it drives an x from
+// its 0 strength to its 1 strength whether its enable is 1 or unknown (LRM
+// 28.12.2), so its enable is kept as 1.
+auto CanonicalForm(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    const ValueAndEnable& given) -> ValueAndEnable {
+  if (!given.enable.has_value()) return given;
+  mir::Builder block = frame.Builder();
+  const mir::TypeId type = block.Get(given.value).type;
+  const mir::ExprId zero =
+      BuildFilledValue(unit, block, type, value::FourStateBit::kZero);
+  const mir::ExprId disabled = EvaluatedOnce(
+      frame, IsBit(unit, block, *given.enable, value::FourStateBit::kZero));
+  const std::array value_arms{
+      SelectedValue{.selected = disabled, .value = zero}};
+  const std::array enable_arms{
+      SelectedValue{.selected = disabled, .value = zero},
+      SelectedValue{
+          .selected =
+              IsBit(unit, block, given.value, value::FourStateBit::kUnknown),
+          .value =
+              BuildFilledValue(unit, block, type, value::FourStateBit::kOne)}};
+  return ValueAndEnable{
+      .value = BuildSelectionChain(block, value_arms, given.value, type),
+      .enable = BuildSelectionChain(block, enable_arms, *given.enable, type)};
+}
 
 auto AddField(mir::Class& mir_class, mir::TypeId type) -> ClassField {
   return ClassField{
@@ -90,7 +272,8 @@ auto FieldOfSelf(
       field.type);
 }
 
-// `target = value`, appended to `block`.
+// `target = value`, appended to `block`: the object a field holds replaced,
+// where a store to a driver's field would set what the driver gives.
 void AppendAssign(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId target,
     mir::ExprId value) {
@@ -100,23 +283,32 @@ void AppendAssign(
               block.Add(mir::MakeAssignExpr(unit.builtins, target, value))});
 }
 
-// States to the variable `place` lies in that a continuous assignment drives
-// it (LRM 10.3). Which storage a write lands in is known only where it lands,
-// so the variable is named by a reference to the whole of it; storage no
-// variable holds takes the statement and has nothing to be told.
-auto StateContinuousDriver(
-    mir::CompilationUnit& unit, mir::Builder block, const AccessPath& place)
-    -> mir::Stmt {
+// `place = value`, appended to `block`.
+void AppendStore(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    const AccessPath& place, mir::ExprId value) {
+  block.AppendStmt(
+      mir::ExprStmt{
+          .expr = block.Add(BuildStoreExpr(unit, block, place, value))});
+}
+
+// Tells the variable `place` lies in that a continuous assignment drives it
+// (LRM 10.3), appended to `block`. Which storage a write lands in is known
+// only where it lands, so the variable is named by a reference to the whole
+// of it; storage no variable holds takes the statement and has nothing to be
+// told.
+void AppendDrivesContinuously(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    const AccessPath& place) {
   const mir::ExprId whole = PathReference(
       unit, block, AccessPath{.owner = place.owner, .descent = {}});
-  return mir::Stmt{
-      .label = std::nullopt,
-      .data = mir::ExprStmt{
+  block.AppendStmt(
+      mir::ExprStmt{
           .expr = block.Add(
               mir::MakeCallExpr(
                   mir::Direct{
                       .target = support::BuiltinFn::kDrivesContinuously},
-                  {whole}, unit.builtins.void_type))}};
+                  {whole}, unit.builtins.void_type))});
 }
 
 // The entry telling a driver that what it gives is the whole of the object
@@ -132,27 +324,25 @@ auto CarriedObjectEntry(
     -> std::optional<support::BuiltinFn> {
   const auto named = WholeRoutedTarget(owner, scope, source);
   if (!named.has_value() || source.type != written_type) return std::nullopt;
-  return std::visit(
+  return std::visit<std::optional<support::BuiltinFn>>(
       Overloaded{
-          [](const hir::VariableStorage&) -> std::optional<support::BuiltinFn> {
+          [](const hir::VariableStorage&) {
             return support::BuiltinFn::kDriveFromVariable;
           },
-          [](const hir::NetStorage&) -> std::optional<support::BuiltinFn> {
+          [](const hir::NetStorage&) {
             return support::BuiltinFn::kDriveFromNet;
           },
-          [](const hir::ReferenceStorage&)
-              -> std::optional<support::BuiltinFn> {
+          [](const hir::ReferenceStorage&) {
             return support::BuiltinFn::kDriveFromReference;
           },
-          [](const hir::BorrowedObjectStorage&)
-              -> std::optional<support::BuiltinFn> { return std::nullopt; }},
+          [](const hir::BorrowedObjectStorage&) { return std::nullopt; }},
       hir::CellOf(scope.routes.values.Get(named->id).leaf).storage);
 }
 
 // Whether `target` names the whole of a net declared with no packed
-// dimension, the one target whose changes take a gate's delays (LRM 10.3.3,
-// 28.16). A bit of a vector net is a scalar's worth of bits and still a part
-// of a vector net.
+// dimension, the one target a continuous assignment drives as a gate drives
+// its output (LRM 10.3.3, 10.3.4, 28.16). A bit of a vector net is a scalar's
+// worth of bits and still a part of a vector net.
 auto IsScalarNet(
     const UnitLowerer& owner, const hir::StructuralScope& scope,
     const hir::Expr& target) -> bool {
@@ -176,80 +366,96 @@ auto DelayTicksOf(
       lowerer.Resolution());
 }
 
+// `DelayTicksOf` held once, as one of several delays a change picks among.
+auto HeldDelayTicksOf(
+    const StructuralScopeLowerer& lowerer, const WalkFrame& frame,
+    hir::ExprId amount) -> diag::Result<mir::ExprId> {
+  auto lowered = DelayTicksOf(lowerer, frame, amount);
+  if (!lowered) return std::unexpected(std::move(lowered.error()));
+  return EvaluatedOnce(frame, *lowered);
+}
+
+// The entry that picks, of several delays, the one a transition of
+// `transition` to a value takes: a gate's rule, which a scalar net's is (LRM
+// 28.16), or a vector net's (LRM 10.3.3).
+auto PropagationDelayEntry(TransitionOf transition) -> support::BuiltinFn {
+  switch (transition) {
+    case TransitionOf::kOutput:
+      return support::BuiltinFn::kScalarPropagationDelay;
+    case TransitionOf::kGivenValue:
+      return support::BuiltinFn::kVectorPropagationDelay;
+  }
+  throw InternalError("PropagationDelayEntry: unknown transition");
+}
+
+// Of `rise`, `fall` and `turn_off`, the delay a transition of `transition` to
+// `changed_to` takes.
+auto DelayPicked(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    TransitionOf transition, mir::ExprId changed_to, mir::ExprId rise,
+    mir::ExprId fall, mir::ExprId turn_off) -> mir::ExprId {
+  return block.Add(
+      mir::MakeCallExpr(
+          mir::Direct{.target = PropagationDelayEntry(transition)},
+          {changed_to, rise, fall, turn_off}, unit.builtins.machine_word));
+}
+
 // The delay a change of the drive to `changed_to` takes, of the delays it is
 // written with, where `frame` stands (LRM 10.3.3, 28.16). One delay is every
 // change's; of several, the value changed to picks, and given two the
 // turn-off delay is the lesser of them.
 auto PropagationDelayOf(
     const StructuralScopeLowerer& lowerer, const WalkFrame& frame,
-    const DriveDelay& delay, mir::ExprId changed_to)
+    const hir::Delay3& delay, TransitionOf transition, mir::ExprId changed_to)
     -> diag::Result<mir::ExprId> {
-  mir::CompilationUnit& unit = lowerer.Owner().Unit();
+  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
-  const auto ticks = [&](hir::ExprId amount) -> diag::Result<mir::ExprId> {
-    auto lowered = DelayTicksOf(lowerer, frame, amount);
-    if (!lowered) return std::unexpected(std::move(lowered.error()));
-    return EvaluatedOnce(frame, *lowered);
-  };
-  const auto pick = [&](mir::ExprId rise, mir::ExprId fall,
-                        mir::ExprId turn_off) -> mir::ExprId {
-    return block.Add(
-        mir::MakeCallExpr(
-            mir::Direct{.target = delay.propagation_delay},
-            {changed_to, rise, fall, turn_off}, unit.builtins.machine_word));
-  };
   return std::visit(
       Overloaded{
           [&](const hir::SingleDelay& d) -> diag::Result<mir::ExprId> {
             return DelayTicksOf(lowerer, frame, d.amount);
           },
           [&](const hir::RiseFallDelay& d) -> diag::Result<mir::ExprId> {
-            auto rise = ticks(d.rise);
+            auto rise = HeldDelayTicksOf(lowerer, frame, d.rise);
             if (!rise) return std::unexpected(std::move(rise.error()));
-            auto fall = ticks(d.fall);
+            auto fall = HeldDelayTicksOf(lowerer, frame, d.fall);
             if (!fall) return std::unexpected(std::move(fall.error()));
-            const mir::ExprId rise_is_lesser = block.Add(
-                mir::Expr{
-                    .data =
-                        mir::BinaryExpr{
-                            .op = mir::BinaryOp::kLessThan,
-                            .lhs = *rise,
-                            .rhs = *fall},
-                    .type = unit.builtins.machine_bool});
-            const mir::ExprId lesser = block.Add(
-                mir::Expr{
-                    .data =
-                        mir::ConditionalExpr{
-                            .condition = rise_is_lesser,
-                            .then_value = *rise,
-                            .else_value = *fall},
-                    .type = unit.builtins.machine_word});
-            return pick(*rise, *fall, lesser);
+            const std::array rise_if_lesser{SelectedValue{
+                .selected = block.Add(
+                    mir::MakeBinary(
+                        unit, block.Body(), mir::BinaryOp::kLessThan, *rise,
+                        *fall, unit.builtins.machine_bool)),
+                .value = *rise}};
+            return DelayPicked(
+                unit, block, transition, changed_to, *rise, *fall,
+                BuildSelectionChain(
+                    block, rise_if_lesser, *fall, unit.builtins.machine_word));
           },
           [&](const hir::RiseFallTurnOffDelay& d) -> diag::Result<mir::ExprId> {
-            auto rise = ticks(d.rise);
+            auto rise = HeldDelayTicksOf(lowerer, frame, d.rise);
             if (!rise) return std::unexpected(std::move(rise.error()));
-            auto fall = ticks(d.fall);
+            auto fall = HeldDelayTicksOf(lowerer, frame, d.fall);
             if (!fall) return std::unexpected(std::move(fall.error()));
-            auto turn_off = ticks(d.turn_off);
+            auto turn_off = HeldDelayTicksOf(lowerer, frame, d.turn_off);
             if (!turn_off) return std::unexpected(std::move(turn_off.error()));
-            return pick(*rise, *fall, *turn_off);
+            return DelayPicked(
+                unit, block, transition, changed_to, *rise, *fall, *turn_off);
           }},
-      delay.delay);
+      delay);
 }
 
 // Arms `timer` with the delay a change to `changed_to` takes, where `frame`
 // stands: the event pending is replaced by this one.
 auto AppendArm(
     const StructuralScopeLowerer& lowerer, const WalkFrame& frame,
-    const DriveDelay& delay, const ClassField& timer, mir::ExprId changed_to)
-    -> diag::Result<void> {
+    const hir::Delay3& delay, TransitionOf transition, const ClassField& timer,
+    mir::ExprId changed_to) -> diag::Result<void> {
   mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
-  auto ticks = PropagationDelayOf(lowerer, frame, delay, changed_to);
+  auto ticks =
+      PropagationDelayOf(lowerer, frame, delay, transition, changed_to);
   if (!ticks) return std::unexpected(std::move(ticks.error()));
-  const mir::ExprId runtime =
-      block.Add(BuildCurrentRuntimeCallExpr(lowerer.Owner().Unit()));
+  const mir::ExprId runtime = block.Add(BuildCurrentRuntimeCallExpr(unit));
   const mir::ExprId precision_power = mir::BuildMachineIntLiteral(
       unit, block,
       std::int64_t{lowerer.HirScope().time_resolution.precision_power});
@@ -265,416 +471,814 @@ auto AppendArm(
   return {};
 }
 
+// A field holding a driver, set in `resolve_frame`'s body to what `attach`
+// returns.
+auto KeepDriver(
+    const mir::CompilationUnit& unit, const WalkFrame& resolve_frame,
+    mir::TypeId type, mir::ExprId attach) -> ClassField {
+  const ClassField driver = AddField(*resolve_frame.current_class.cls, type);
+  mir::Builder block = resolve_frame.Builder();
+  AppendAssign(
+      unit, block, FieldOfSelf(unit, resolve_frame, block, driver), attach);
+  return driver;
+}
+
+// `~value`.
+auto BitwiseNot(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId value)
+    -> mir::ExprId {
+  return block.Add(
+      mir::MakeUnary(
+          unit, block.Body(), mir::UnaryOp::kBitwiseNot, value,
+          block.Get(value).type));
+}
+
+// A value no expression of the scope wrote, built where `frame` stands.
+auto BuiltValue(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    const BuiltDriveValue& build) -> diag::Result<mir::ExprId> {
+  auto value = build(frame);
+  if (!value) return std::unexpected(std::move(value.error()));
+  return frame.Builder().AsValue(unit.types, *value);
+}
+
+// One place of a drive's target and what it takes of what the drive gives.
+struct PlaceShare {
+  AccessPath place;
+  ValueAndEnable taken;
+};
+
+// `given` cut into the share each place of `named` takes of it, in the order
+// of its places, of which there are `places`, as there were when its drivers
+// attached.
+auto CutAcross(
+    UnitLowerer& owner, const WalkFrame& frame, const Lvalue& named,
+    const ValueAndEnable& given, std::size_t places)
+    -> diag::Result<std::vector<PlaceShare>> {
+  auto values = Shares(owner, frame, named, given.value);
+  if (!values) return std::unexpected(std::move(values.error()));
+  if (values->size() != places) {
+    throw InternalError(
+        "CutAcross: the target names a different number of places in a body "
+        "than at Resolve");
+  }
+  std::optional<std::vector<Share>> enables;
+  if (given.enable.has_value()) {
+    auto cut = Shares(owner, frame, named, *given.enable);
+    if (!cut) return std::unexpected(std::move(cut.error()));
+    enables = *std::move(cut);
+  }
+  std::vector<PlaceShare> shares;
+  for (std::size_t i = 0; i < values->size(); ++i) {
+    shares.push_back(
+        PlaceShare{
+            .place = (*values)[i].place,
+            .taken = ValueAndEnable{
+                .value = (*values)[i].value,
+                .enable = enables.transform([i](const std::vector<Share>& cut) {
+                  return cut[i].value;
+                })}});
+  }
+  return shares;
+}
+
+// The fields a drive carrying a delay keeps (LRM 10.3.3): the value last
+// scheduled, with whether a three-state driver drives it, and the timer its
+// propagation is pending on.
+struct ScheduledFields {
+  ClassField value;
+  std::optional<ClassField> enable;
+  ClassField timer;
+};
+
+// A local holding a value, and the value's type.
+struct HeldLocal {
+  mir::LocalId local;
+  mir::TypeId type;
+};
+
+// `value` held in a local of the body `frame` stands in.
+auto HeldInLocal(const WalkFrame& frame, mir::ExprId value) -> HeldLocal {
+  return HeldLocal{
+      .local = DeclareLocal(frame, value),
+      .type = frame.Builder().Get(value).type};
+}
+
+// A value a drive gives, with its enable, each held in a local.
+struct HeldLocals {
+  HeldLocal value;
+  std::optional<HeldLocal> enable;
+};
+
+auto ReadLocals(mir::Builder block, const HeldLocals& held) -> ValueAndEnable {
+  return ValueAndEnable{
+      .value = block.ReadLocal(held.value.local, held.value.type),
+      .enable = held.enable.transform([&](const HeldLocal& enable) {
+        return block.ReadLocal(enable.local, enable.type);
+      })};
+}
+
+// One continuous drive as it is lowered. Its Resolve step is written as it is
+// made: how each place of the target is written, with a driver for each place
+// that is part of a net, and, where it gives the whole of a net the whole of
+// an object of the net's type, which object that is. Its Initialize step and
+// its body are written after, each in a frame of its own.
+class ContinuousDriveLowerer {
+ public:
+  static auto Attach(
+      const StructuralScopeLowerer& lowerer, const WalkFrame& resolve_frame,
+      const ContinuousDrive& drive) -> diag::Result<ContinuousDriveLowerer>;
+
+  // Tells the variable each place that is no net lies in that this drive
+  // drives it, in `init_frame`'s body. A variable shows, once nothing
+  // overrides it, what its continuous driver last produced (LRM 10.6.2), and
+  // it is told while the scope initializes, by when every reference a place
+  // may be reached through is bound. A net keeps each driver's contribution by
+  // itself.
+  [[nodiscard]] auto TellVariablesDriven(const WalkFrame& init_frame) const
+      -> diag::Result<void>;
+
+  // The drive's body, a coroutine on the enclosing object.
+  [[nodiscard]] auto BuildBody(const WalkFrame& ctor_frame) const
+      -> diag::Result<mir::CallableCode>;
+
+ private:
+  ContinuousDriveLowerer(
+      const StructuralScopeLowerer& lowerer, const ContinuousDrive& drive)
+      : lowerer_(&lowerer), drive_(&drive) {
+  }
+
+  [[nodiscard]] auto Unit() const -> mir::CompilationUnit& {
+    return lowerer_->Owner().Unit();
+  }
+
+  // Whether the drive is a three-state driver's (LRM 28.6).
+  [[nodiscard]] auto ThreeState() const -> bool {
+    const auto* built = std::get_if<BuiltDrive>(&drive_->source);
+    return built != nullptr && built->enable.has_value();
+  }
+
+  // How `place` is written, with the driver it is written through attached in
+  // `resolve_frame`'s body where it is part of a net. The place's root decides
+  // it, since a part of a net is still a net.
+  [[nodiscard]] auto AttachPlace(
+      const WalkFrame& resolve_frame, const AccessPath& place) const
+      -> PlaceWrite;
+
+  // A driver of the positions `place` names. They are fixed where the design
+  // is built, since a target selects only by constant expressions (LRM
+  // A.8.5), so they are stated once, as the driver attaches; so is whether it
+  // is a three-state one.
+  [[nodiscard]] auto AttachPositionsDriver(
+      const WalkFrame& resolve_frame, const AccessPath& place,
+      const support::DrivenByPositions& positions) const -> PlaceWrite;
+
+  // The one driver of the net `root` holds, which no net type resolves: it
+  // drives the whole of the net, and may write part of it; such a net has no
+  // strength levels (LRM 6.6.7, 28.12).
+  [[nodiscard]] auto AttachWholeDriver(
+      const WalkFrame& resolve_frame, mir::ExprId root, const mir::Type& holder,
+      const support::DrivenWhole& whole) const -> PlaceWrite;
+
+  // Tells the net this drive gives the whole of, in `resolve_frame`'s body,
+  // that it gives it the whole of an object of its type unchanged, where it
+  // does, so the net may show that object where it lies.
+  auto TellCarriedObject(const WalkFrame& resolve_frame, const Lvalue& named)
+      -> diag::Result<void>;
+
+  // What the drive gives, read where `frame` stands: for an output, what it
+  // drives at its strengths, and otherwise the value it is given. That is what
+  // its delays pick from too.
+  [[nodiscard]] auto Evaluate(const WalkFrame& frame) const
+      -> diag::Result<ValueAndEnable>;
+
+  // `given` as it reaches `named`. An expression of the scope is of its
+  // target's type already; a built value is converted as an assignment
+  // converts it (LRM 23.3.3), and a three-state driver drives every bit the
+  // conversion adds, which holds the 0 that fills it.
+  [[nodiscard]] auto AtTarget(
+      mir::Builder block, const Lvalue& named,
+      const ValueAndEnable& given) const -> ValueAndEnable;
+
+  // The share of `given` each place of `named` takes, in the order of its
+  // places: a driver of a net's positions the value and whether it drives
+  // it, and any other place the value its output takes (LRM 28.6).
+  [[nodiscard]] auto SharesOf(
+      const WalkFrame& frame, const Lvalue& named,
+      const ValueAndEnable& given) const
+      -> diag::Result<std::vector<PlaceShare>>;
+
+  // Writes `given` to the target where `frame` stands: each place its share,
+  // a net's onto its driver's contribution.
+  [[nodiscard]] auto Store(const WalkFrame& frame, const ValueAndEnable& given)
+      const -> diag::Result<void>;
+
+  // `share` written as `write` writes its place, where `frame` stands.
+  void AppendWrite(
+      const WalkFrame& frame, const PlaceWrite& write,
+      const PlaceShare& share) const;
+
+  // The body, appended to `entry_frame`'s block: what it does once as it
+  // starts -- leaves where its net shows the object it carries, or binds its
+  // timer and schedules its first value -- and then, for ever, its step.
+  [[nodiscard]] auto AppendBody(const WalkFrame& entry_frame) const
+      -> diag::Result<void>;
+
+  // `<store>; wait on reads;`, appended to `body_frame`'s block.
+  [[nodiscard]] auto AppendUndelayed(const WalkFrame& body_frame) const
+      -> diag::Result<void>;
+
+  // The fields of the drive carrying `delay`, with its timer bound in
+  // `entry_frame`'s block and the evaluation at time zero scheduled.
+  [[nodiscard]] auto AppendFirstScheduled(
+      const WalkFrame& entry_frame, const hir::Delay3& delay) const
+      -> diag::Result<ScheduledFields>;
+
+  // `wait on reads;` then each new value scheduled, appended to
+  // `body_frame`'s block.
+  [[nodiscard]] auto AppendRescheduled(
+      const WalkFrame& body_frame, const hir::Delay3& delay,
+      const ScheduledFields& scheduled) const -> diag::Result<void>;
+
+  // What was last scheduled, read where `frame` stands.
+  [[nodiscard]] auto ReadScheduled(
+      const WalkFrame& frame, const ScheduledFields& scheduled) const
+      -> ValueAndEnable;
+
+  // `given` scheduled, where `frame` stands.
+  void Schedule(
+      const WalkFrame& frame, const ScheduledFields& scheduled,
+      const ValueAndEnable& given) const;
+
+  // Leaves the body at the drive's turn where its net now shows the object it
+  // carries, which leaves it nothing to do.
+  [[nodiscard]] auto AppendLeaveIfShown(const WalkFrame& entry_frame) const
+      -> diag::Result<void>;
+
+  const StructuralScopeLowerer* lowerer_;
+  const ContinuousDrive* drive_;
+  // How each place of the target is written, in the order of its places.
+  std::vector<PlaceWrite> writes_;
+  // Whether the drive gives the whole of a net the whole of an object.
+  bool carrying_ = false;
+};
+
+auto ContinuousDriveLowerer::Attach(
+    const StructuralScopeLowerer& lowerer, const WalkFrame& resolve_frame,
+    const ContinuousDrive& drive) -> diag::Result<ContinuousDriveLowerer> {
+  ContinuousDriveLowerer lowering(lowerer, drive);
+  auto named = drive.destination(resolve_frame);
+  if (!named) return std::unexpected(std::move(named.error()));
+  for (const AccessPath& place :
+       PlacesWritten(lowering.Unit(), resolve_frame.Builder(), *named)) {
+    lowering.writes_.push_back(lowering.AttachPlace(resolve_frame, place));
+  }
+  if (auto told = lowering.TellCarriedObject(resolve_frame, *named); !told) {
+    return std::unexpected(std::move(told.error()));
+  }
+  return lowering;
+}
+
+auto ContinuousDriveLowerer::AttachPlace(
+    const WalkFrame& resolve_frame, const AccessPath& place) const
+    -> PlaceWrite {
+  // A property of an object is a variable's storage, never a net's, so only a
+  // place can be a net.
+  const auto* root = std::get_if<mir::ExprId>(&place.owner);
+  if (root == nullptr) return PlaceStore{};
+  const mir::Type& holder =
+      Unit().types.Get(resolve_frame.Builder().Get(*root).type);
+  const std::optional<support::NetDriving> driving = holder.Driving();
+  if (!driving.has_value()) return PlaceStore{};
+  return std::visit(
+      Overloaded{
+          [&](const support::DrivenByPositions& positions) {
+            return AttachPositionsDriver(resolve_frame, place, positions);
+          },
+          [&](const support::DrivenWhole& whole) {
+            return AttachWholeDriver(resolve_frame, *root, holder, whole);
+          }},
+      *driving);
+}
+
+auto ContinuousDriveLowerer::AttachPositionsDriver(
+    const WalkFrame& resolve_frame, const AccessPath& place,
+    const support::DrivenByPositions& positions) const -> PlaceWrite {
+  mir::CompilationUnit& unit = Unit();
+  mir::Builder block = resolve_frame.Builder();
+  const AccessPath settled = Settled(unit, resolve_frame, place);
+  const mir::ExprId strength0 =
+      BuildStrengthOperand(unit, block, drive_->strength.strength0);
+  const mir::ExprId strength1 =
+      BuildStrengthOperand(unit, block, drive_->strength.strength1);
+  const PositionsOfPart at = PositionsWithinNet(unit, resolve_frame, settled);
+  const mir::TypeId part = PathValueType(unit, block.Body(), settled);
+  const mir::TypeId given_type = unit.types.Get(part).IsIntegral()
+                                     ? part
+                                     : mir::PositionsTypeOf(unit, part);
+  const bool three_state = ThreeState();
+  const mir::TypeId driver_type = mir::LibraryTypeOf(
+      unit.types, three_state ? positions.three_state_driver : positions.driver,
+      given_type);
+  return PositionsDrive{
+      .driver = KeepDriver(
+          unit, resolve_frame, driver_type,
+          block.Add(
+              mir::MakeNetAttachDriverCallExpr(
+                  OwnerPlace(settled), strength0, strength1, at.first,
+                  at.reached_first, at.reached_count, given_type,
+                  three_state ? support::BuiltinFn::kAttachThreeStateDriver
+                              : support::BuiltinFn::kAttachDriver,
+                  driver_type)))};
+}
+
+auto ContinuousDriveLowerer::AttachWholeDriver(
+    const WalkFrame& resolve_frame, mir::ExprId root, const mir::Type& holder,
+    const support::DrivenWhole& whole) const -> PlaceWrite {
+  mir::CompilationUnit& unit = Unit();
+  const mir::TypeId driver_type =
+      mir::LibraryTypeOf(unit.types, whole.driver, holder.ValueType());
+  return WholeDrive{
+      .driver = KeepDriver(
+          unit, resolve_frame, driver_type,
+          resolve_frame.Builder().Add(
+              mir::MakeNetAttachWholeDriverCallExpr(root, driver_type)))};
+}
+
+auto ContinuousDriveLowerer::TellCarriedObject(
+    const WalkFrame& resolve_frame, const Lvalue& named) -> diag::Result<void> {
+  // A drive carrying a delay gives what its source held a while ago, and so
+  // does a program's own, which runs once the design has settled while what
+  // it reads may be written there (LRM 24.3.1); in neither does the source
+  // show what the drive gives, so no net shows its source in its place. A
+  // value no expression wrote is no object's, so nothing shows it. A drive's
+  // strengths are not asked about here: the net shows the object only where
+  // the drive alone decides it, which one at high impedance never does.
+  const auto* whole = std::get_if<AccessPath>(&named.form);
+  const auto* const* written = std::get_if<const hir::Expr*>(&drive_->source);
+  if (drive_->delay.has_value() ||
+      hir::IsProgram(lowerer_->Owner().Hir().definition) || whole == nullptr ||
+      !whole->descent.empty() || !ThroughDriver(writes_.front()) ||
+      written == nullptr) {
+    return {};
+  }
+  const std::optional<support::BuiltinFn> carried = CarriedObjectEntry(
+      lowerer_->Owner(), lowerer_->HirScope(), **written, named.source_type);
+  if (!carried.has_value()) return {};
+  mir::CompilationUnit& unit = Unit();
+  mir::Builder block = resolve_frame.Builder();
+  auto object = lowerer_->LowerAccessPath(**written, resolve_frame);
+  if (!object) return std::unexpected(std::move(object.error()));
+  const mir::ExprId place = OwnerPlace(*object);
+  const mir::TypeId pointer_type = unit.types.Intern(
+      mir::Type{mir::PointerType{
+          .pointee = block.Get(place).type,
+          .ownership = mir::PointerOwnership::kBorrowed}});
+  carrying_ = true;
+  const mir::ExprId object_address =
+      block.Add(mir::MakeAddressOfExpr(place, pointer_type));
+  // The net named again: a node stands at one place, and the driver's attach
+  // took the one named first.
+  auto net = drive_->destination(resolve_frame);
+  if (!net) return std::unexpected(std::move(net.error()));
+  block.AppendStmt(
+      mir::ExprStmt{
+          .expr = block.Add(
+              mir::MakeDriveFromCallExpr(
+                  OwnerPlace(std::get<AccessPath>(net->form)), object_address,
+                  *carried, unit.builtins.void_type))});
+  return {};
+}
+
+auto ContinuousDriveLowerer::TellVariablesDriven(
+    const WalkFrame& init_frame) const -> diag::Result<void> {
+  mir::Builder block = init_frame.Builder();
+  auto named = drive_->destination(init_frame);
+  if (!named) return std::unexpected(std::move(named.error()));
+  const std::vector<AccessPath> places = PlacesWritten(Unit(), block, *named);
+  if (places.size() != writes_.size()) {
+    throw InternalError(
+        "ContinuousDriveLowerer: the target names a different number of "
+        "places at Initialize than at Resolve");
+  }
+  for (std::size_t i = 0; i < places.size(); ++i) {
+    std::visit(
+        Overloaded{
+            [&](const PlaceStore&) {
+              AppendDrivesContinuously(Unit(), block, places[i]);
+            },
+            [](const PositionsDrive&) {}, [](const WholeDrive&) {}},
+        writes_[i]);
+  }
+  return {};
+}
+
+auto ContinuousDriveLowerer::Evaluate(const WalkFrame& frame) const
+    -> diag::Result<ValueAndEnable> {
+  const mir::CompilationUnit& unit = Unit();
+  auto given = std::visit(
+      Overloaded{
+          [&](const hir::Expr* expr) -> diag::Result<ValueAndEnable> {
+            auto value = lowerer_->LowerExpr(*expr, frame);
+            if (!value) return std::unexpected(std::move(value.error()));
+            mir::Builder block = frame.Builder();
+            return ValueAndEnable{
+                .value =
+                    block.AsValue(unit.types, block.Add(*std::move(value))),
+                .enable = std::nullopt};
+          },
+          [&](const BuiltDrive& built) -> diag::Result<ValueAndEnable> {
+            auto value = BuiltValue(unit, frame, built.value);
+            if (!value) return std::unexpected(std::move(value.error()));
+            std::optional<mir::ExprId> enable;
+            if (built.enable.has_value()) {
+              auto built_enable = BuiltValue(unit, frame, *built.enable);
+              if (!built_enable) {
+                return std::unexpected(std::move(built_enable.error()));
+              }
+              enable = *built_enable;
+            }
+            return HeldOnce(
+                frame, ValueAndEnable{.value = *value, .enable = enable});
+          }},
+      drive_->source);
+  if (!given) return std::unexpected(std::move(given.error()));
+  switch (drive_->transition) {
+    case TransitionOf::kOutput:
+      return DrivenAtStrength(unit, frame, *given, drive_->strength);
+    case TransitionOf::kGivenValue:
+      return *std::move(given);
+  }
+  throw InternalError("ContinuousDriveLowerer::Evaluate: unknown transition");
+}
+
+auto ContinuousDriveLowerer::AtTarget(
+    mir::Builder block, const Lvalue& named, const ValueAndEnable& given) const
+    -> ValueAndEnable {
+  const mir::CompilationUnit& unit = Unit();
+  return std::visit(
+      Overloaded{
+          [&](const hir::Expr*) { return given; },
+          [&](const BuiltDrive&) {
+            return ValueAndEnable{
+                .value = ConvertToType(unit, block, given.value, named.type),
+                .enable = given.enable.transform([&](mir::ExprId enable) {
+                  return BitwiseNot(
+                      unit, block,
+                      ConvertToType(
+                          unit, block, BitwiseNot(unit, block, enable),
+                          named.type));
+                })};
+          }},
+      drive_->source);
+}
+
+auto ContinuousDriveLowerer::SharesOf(
+    const WalkFrame& frame, const Lvalue& named,
+    const ValueAndEnable& given) const
+    -> diag::Result<std::vector<PlaceShare>> {
+  UnitLowerer& owner = lowerer_->Owner();
+  mir::Builder block = frame.Builder();
+  // A value given alone is what its output takes too, so one cut serves every
+  // place.
+  if (!given.enable.has_value()) {
+    return CutAcross(
+        owner, frame, named, AtTarget(block, named, given), writes_.size());
+  }
+  std::vector<PlaceShare> to_positions;
+  if (std::ranges::any_of(writes_, TakesPositions)) {
+    auto cut = CutAcross(
+        owner, frame, named, AtTarget(block, named, given), writes_.size());
+    if (!cut) return std::unexpected(std::move(cut.error()));
+    to_positions = *std::move(cut);
+  }
+  std::vector<PlaceShare> to_output;
+  if (!std::ranges::all_of(writes_, TakesPositions)) {
+    auto cut = CutAcross(
+        owner, frame, named,
+        AtTarget(
+            block, named,
+            ValueAndEnable{
+                .value = OutputValue(Unit(), block, given),
+                .enable = std::nullopt}),
+        writes_.size());
+    if (!cut) return std::unexpected(std::move(cut.error()));
+    to_output = *std::move(cut);
+  }
+  std::vector<PlaceShare> shares;
+  for (std::size_t i = 0; i < writes_.size(); ++i) {
+    shares.push_back(
+        TakesPositions(writes_[i]) ? to_positions[i] : to_output[i]);
+  }
+  return shares;
+}
+
+auto ContinuousDriveLowerer::Store(
+    const WalkFrame& frame, const ValueAndEnable& given) const
+    -> diag::Result<void> {
+  auto named = drive_->destination(frame);
+  if (!named) return std::unexpected(std::move(named.error()));
+  auto shares = SharesOf(frame, *named, given);
+  if (!shares) return std::unexpected(std::move(shares.error()));
+  for (std::size_t i = 0; i < writes_.size(); ++i) {
+    AppendWrite(frame, writes_[i], (*shares)[i]);
+  }
+  return {};
+}
+
+void ContinuousDriveLowerer::AppendWrite(
+    const WalkFrame& frame, const PlaceWrite& write,
+    const PlaceShare& share) const {
+  const mir::CompilationUnit& unit = Unit();
+  mir::Builder block = frame.Builder();
+  std::visit(
+      Overloaded{
+          [&](const PlaceStore&) {
+            AppendStore(unit, block, share.place, share.taken.value);
+          },
+          [&](const PositionsDrive& to) {
+            const mir::ExprId driver =
+                FieldOfSelf(unit, frame, block, to.driver);
+            const mir::TypeId stands_for =
+                unit.types.Get(to.driver.type).ValueType();
+            const mir::ExprId value =
+                BuildToPositions(unit, block, share.taken.value, stands_for);
+            if (!share.taken.enable.has_value()) {
+              AppendStore(
+                  unit, block, AccessPath{.owner = driver, .descent = {}},
+                  value);
+              return;
+            }
+            block.AppendStmt(
+                mir::ExprStmt{
+                    .expr = block.Add(
+                        mir::MakeCallExpr(
+                            mir::Direct{
+                                .target = support::BuiltinFn::kSetWithEnable,
+                                .receiver = driver},
+                            {value,
+                             BuildToPositions(
+                                 unit, block, *share.taken.enable, stands_for)},
+                            unit.builtins.void_type))});
+          },
+          [&](const WholeDrive& to) {
+            AppendStore(
+                unit, block,
+                AccessPath{
+                    .owner = FieldOfSelf(unit, frame, block, to.driver),
+                    .descent = share.place.descent},
+                share.taken.value);
+          }},
+      write);
+}
+
+auto ContinuousDriveLowerer::AppendUndelayed(const WalkFrame& body_frame) const
+    -> diag::Result<void> {
+  auto given = Evaluate(body_frame);
+  if (!given) return std::unexpected(std::move(given.error()));
+  if (auto stored = Store(body_frame, *given); !stored) return stored;
+  mir::Builder block = body_frame.Builder();
+  auto waited = BuildContinuousWaitStmt(
+      block, body_frame, *lowerer_, drive_->sensitivity);
+  if (!waited) return std::unexpected(std::move(waited.error()));
+  block.AppendStmt(*std::move(waited));
+  return {};
+}
+
+auto ContinuousDriveLowerer::ReadScheduled(
+    const WalkFrame& frame, const ScheduledFields& scheduled) const
+    -> ValueAndEnable {
+  const mir::CompilationUnit& unit = Unit();
+  mir::Builder block = frame.Builder();
+  return HeldOnce(
+      frame,
+      ValueAndEnable{
+          .value = block.AsValue(
+              unit.types, FieldOfSelf(unit, frame, block, scheduled.value)),
+          .enable = scheduled.enable.transform([&](const ClassField& enable) {
+            return block.AsValue(
+                unit.types, FieldOfSelf(unit, frame, block, enable));
+          })});
+}
+
+void ContinuousDriveLowerer::Schedule(
+    const WalkFrame& frame, const ScheduledFields& scheduled,
+    const ValueAndEnable& given) const {
+  const mir::CompilationUnit& unit = Unit();
+  mir::Builder block = frame.Builder();
+  AppendAssign(
+      unit, block, FieldOfSelf(unit, frame, block, scheduled.value),
+      given.value);
+  if (scheduled.enable.has_value()) {
+    AppendAssign(
+        unit, block, FieldOfSelf(unit, frame, block, *scheduled.enable),
+        *given.enable);
+  }
+}
+
+// LRM 10.3.3: each value computed reaches the target the delay it takes
+// later, unless a different one is computed first. The value last scheduled
+// is kept, and a timer holds the one propagation pending, which arming it
+// again replaces; a change to the value already on its way puts nothing off.
+// The timer's firing writes the kept value, which is always the pending
+// one's, so it is bound once rather than handed a value per change.
+//
+// A three-state driver's value and enable are kept together, as the one pair
+// of those driving its output alike, so that a change of either that leaves
+// what it drives as it was puts nothing off either.
+auto ContinuousDriveLowerer::AppendFirstScheduled(
+    const WalkFrame& entry_frame, const hir::Delay3& delay) const
+    -> diag::Result<ScheduledFields> {
+  mir::CompilationUnit& unit = Unit();
+  mir::Builder entry = entry_frame.Builder();
+  auto evaluated = Evaluate(entry_frame);
+  if (!evaluated) return std::unexpected(std::move(evaluated.error()));
+  const ValueAndEnable first = CanonicalForm(unit, entry_frame, *evaluated);
+  mir::Class& mir_class = *entry_frame.current_class.cls;
+  const ScheduledFields scheduled{
+      .value = AddField(mir_class, entry.Get(first.value).type),
+      .enable = first.enable.transform([&](mir::ExprId enable) {
+        return AddField(mir_class, entry.Get(enable).type);
+      }),
+      .timer = AddField(
+          mir_class,
+          mir::LibraryTypeOf(unit.types, support::LibraryDecl::kTimer))};
+
+  ClosureBuilder propagation(unit, entry_frame, support::ClosureKind::kFn);
+  if (auto stored = Store(
+          propagation.Frame(), ReadScheduled(propagation.Frame(), scheduled));
+      !stored) {
+    return std::unexpected(std::move(stored.error()));
+  }
+  const mir::ExprId fire =
+      BuildKeptClosure(unit, entry, propagation.BuildVoid());
+  entry.AppendStmt(
+      mir::ExprStmt{
+          .expr = entry.Add(
+              mir::MakeCallExpr(
+                  mir::Direct{
+                      .target = support::BuiltinFn::kTimerBind,
+                      .receiver = FieldOfSelf(
+                          unit, entry_frame, entry, scheduled.timer)},
+                  {fire}, unit.builtins.void_type))});
+
+  // LRM 4.9.1: the evaluation at time zero is scheduled whatever it is, as an
+  // assignment with no delay stores it whatever it is. What it schedules that
+  // the driver already gives lands as no change.
+  Schedule(entry_frame, scheduled, first);
+  if (auto armed = AppendArm(
+          *lowerer_, entry_frame, delay, drive_->transition, scheduled.timer,
+          OutputValue(unit, entry, ReadScheduled(entry_frame, scheduled)));
+      !armed) {
+    return std::unexpected(std::move(armed.error()));
+  }
+  return scheduled;
+}
+
+auto ContinuousDriveLowerer::AppendRescheduled(
+    const WalkFrame& body_frame, const hir::Delay3& delay,
+    const ScheduledFields& scheduled) const -> diag::Result<void> {
+  mir::CompilationUnit& unit = Unit();
+  mir::Builder body = body_frame.Builder();
+  auto waited =
+      BuildContinuousWaitStmt(body, body_frame, *lowerer_, drive_->sensitivity);
+  if (!waited) return std::unexpected(std::move(waited.error()));
+  body.AppendStmt(*std::move(waited));
+  auto now = Evaluate(body_frame);
+  if (!now) return std::unexpected(std::move(now.error()));
+  const ValueAndEnable now_canonical = CanonicalForm(unit, body_frame, *now);
+  // Each held in a local, which the test and the rescheduling both read.
+  const HeldLocals held{
+      .value = HeldInLocal(body_frame, now_canonical.value),
+      .enable = now_canonical.enable.transform(
+          [&](mir::ExprId enable) { return HeldInLocal(body_frame, enable); })};
+  // A value differs from the one scheduled where its bits do -- an unknown
+  // bit matching only the same unknown, a real its own pattern -- which is
+  // what decides whether a write changes a variable, too (LRM 4.3).
+  const ValueAndEnable now_read = ReadLocals(body, held);
+  const ValueAndEnable scheduled_read = ReadScheduled(body_frame, scheduled);
+  std::vector<mir::ExprId> unchanged{
+      BuildBitIdentity(unit, body, now_read.value, scheduled_read.value)};
+  if (now_read.enable.has_value()) {
+    unchanged.push_back(
+        BuildBitIdentity(unit, body, *now_read.enable, *scheduled_read.enable));
+  }
+  const mir::ExprId differs =
+      BuildConditionNot(unit, body, AllHold(unit, body, unchanged));
+  mir::Block rescheduled;
+  mir::Builder rescheduled_builder = body.Into(rescheduled);
+  const WalkFrame rescheduled_frame = body_frame.WithBlock(&rescheduled);
+  Schedule(rescheduled_frame, scheduled, ReadLocals(rescheduled_builder, held));
+  if (auto armed = AppendArm(
+          *lowerer_, rescheduled_frame, delay, drive_->transition,
+          scheduled.timer,
+          OutputValue(
+              unit, rescheduled_builder,
+              ReadLocals(rescheduled_builder, held)));
+      !armed) {
+    return armed;
+  }
+  body.AppendIfThen(differs, std::move(rescheduled));
+  return {};
+}
+
+auto ContinuousDriveLowerer::AppendLeaveIfShown(
+    const WalkFrame& entry_frame) const -> diag::Result<void> {
+  mir::Builder entry = entry_frame.Builder();
+  auto named = drive_->destination(entry_frame);
+  if (!named) return std::unexpected(std::move(named.error()));
+  mir::Block leave;
+  entry.Into(leave).AppendStmt(mir::ReturnStmt{.value = std::nullopt});
+  const mir::ExprId shows = entry.Add(
+      mir::MakeShowSourceCallExpr(
+          OwnerPlace(std::get<AccessPath>(named->form)),
+          Unit().builtins.machine_bool));
+  entry.AppendIfThen(shows, std::move(leave));
+  return {};
+}
+
+auto ContinuousDriveLowerer::AppendBody(const WalkFrame& entry_frame) const
+    -> diag::Result<void> {
+  if (carrying_) {
+    if (auto left = AppendLeaveIfShown(entry_frame); !left) return left;
+  }
+  if (const std::optional<hir::Delay3>& delay = drive_->delay;
+      delay.has_value()) {
+    auto scheduled = AppendFirstScheduled(entry_frame, *delay);
+    if (!scheduled) return std::unexpected(std::move(scheduled.error()));
+    if (auto looped = AppendForever(
+            entry_frame,
+            [&](const WalkFrame& body_frame) {
+              return AppendRescheduled(body_frame, *delay, *scheduled);
+            });
+        !looped) {
+      return looped;
+    }
+  } else if (auto looped = AppendForever(
+                 entry_frame,
+                 [&](const WalkFrame& body_frame) {
+                   return AppendUndelayed(body_frame);
+                 });
+             !looped) {
+    return looped;
+  }
+  entry_frame.Builder().AppendStmt(mir::ReturnStmt{.value = std::nullopt});
+  return {};
+}
+
+auto ContinuousDriveLowerer::BuildBody(const WalkFrame& ctor_frame) const
+    -> diag::Result<mir::CallableCode> {
+  return ScopeCoroutine(
+      *lowerer_, ctor_frame, ctor_frame.span, {}, Unit().builtins.void_type,
+      [this](const WalkFrame& entry_frame, std::span<const mir::LocalId>)
+          -> diag::Result<void> { return AppendBody(entry_frame); });
+}
+
 }  // namespace
 
-// LRM 10.3.2: the assignment is evaluated again whenever an operand of its
-// right-hand side changes, its own update included (LRM 4.9.1). HIR keeps
-// continuous assignment as a distinct scope-level node so source diagnostics
-// retain provenance; at HIR -> MIR the lowering builds the runtime shape as a
-// coroutine body `forever { <store>; wait on reads; }`,
-// which the caller registers as a continuous driver. The body executes once
-// when it starts (the natural fall-through of the eternal loop) before the
-// first wait, which is the evaluation LRM 4.9.1 asks for to propagate constant
-// values.
-//
-// The target is an lvalue (LRM Table 10-1), and where each store lands follows
-// the type of the place it reaches. A net accepts no store, only a drive (LRM
-// 6.5): the assignment acquires a driver for it at Resolve and every store
-// re-roots onto that driver's contribution, so several assignments to one net
-// install independent drivers the net resolves. A place that names only part
-// of a net drives only the positions that part is (LRM 6.6.7), which are all
-// its driver contributes to. Every other place is written where it is named. A
-// drive of a whole net from the whole of an object of its type may find at its
-// turn that the net shows that object, and then ends there.
 auto LowerContinuousAssign(
     const StructuralScopeLowerer& lowerer, const WalkFrame& ctor_frame,
     const WalkFrame& resolve_frame, const WalkFrame& init_frame,
     const hir::ContinuousAssign& src) -> diag::Result<mir::CallableCode> {
   const hir::StructuralScope& hir_scope = lowerer.HirScope();
   const hir::Expr& hir_lhs = hir_scope.exprs.Get(src.lhs);
-  std::optional<DriveDelay> delay;
-  if (src.delay.has_value()) {
-    // LRM 10.3.3 and 28.16 say which of several delays a change takes only of
-    // a scalar net and a vector net, both of which hold an integral value.
-    const bool chooses = !std::holds_alternative<hir::SingleDelay>(*src.delay);
-    if (chooses &&
-        !lowerer.Owner().Hir().types.Get(hir_lhs.type).IsIntegral()) {
-      return diag::Fail(
-          src.span, diag::DiagCode::kUnsupportedContinuousAssignForm,
-          "rise, fall and turn-off delays on a target holding no integral "
-          "value are not yet supported, since the standard chooses among them "
-          "only for a scalar or a vector net");
-    }
-    delay = DriveDelay{
-        .delay = *src.delay,
-        .propagation_delay = IsScalarNet(lowerer.Owner(), hir_scope, hir_lhs)
-                                 ? support::BuiltinFn::kScalarPropagationDelay
-                                 : support::BuiltinFn::kVectorPropagationDelay};
+  // LRM 10.3.3 and 28.16 say which of several delays a change takes only of a
+  // scalar net and a vector net, both of which hold an integral value.
+  if (src.delay.has_value() &&
+      !std::holds_alternative<hir::SingleDelay>(*src.delay) &&
+      !lowerer.Owner().Hir().types.Get(hir_lhs.type).IsIntegral()) {
+    return diag::Fail(
+        src.span, diag::DiagCode::kUnsupportedContinuousAssignForm,
+        "rise, fall and turn-off delays on a target holding no integral "
+        "value are not yet supported, since the standard chooses among them "
+        "only for a scalar or a vector net");
   }
-  const hir::Expr& hir_rhs = hir_scope.exprs.Get(src.rhs);
   return LowerContinuousDrive(
       lowerer, ctor_frame, resolve_frame, init_frame,
-      [&](const WalkFrame& frame) {
-        return LowerLvalue(lowerer, hir_lhs, frame);
-      },
-      &hir_rhs, src.strength, delay, src.sensitivity_list);
+      ContinuousDrive{
+          .destination =
+              [&](const WalkFrame& frame) {
+                return LowerLvalue(lowerer, hir_lhs, frame);
+              },
+          .source = &hir_scope.exprs.Get(src.rhs),
+          .strength = src.strength,
+          .transition = IsScalarNet(lowerer.Owner(), hir_scope, hir_lhs)
+                            ? TransitionOf::kOutput
+                            : TransitionOf::kGivenValue,
+          .delay = src.delay,
+          .sensitivity = src.sensitivity_list});
 }
 
 auto LowerContinuousDrive(
     const StructuralScopeLowerer& lowerer, const WalkFrame& ctor_frame,
     const WalkFrame& resolve_frame, const WalkFrame& init_frame,
-    const DriveDestination& destination, const DriveSource& source,
-    support::DriveStrength drive_strength,
-    const std::optional<DriveDelay>& delay,
-    std::span<const hir::SensitivityEntry> sensitivity)
-    -> diag::Result<mir::CallableCode> {
-  mir::CompilationUnit& unit = lowerer.Owner().Unit();
-  const mir::TypeId self_ptr_type =
-      ctor_frame.current_class.cls->self_pointer_type;
-
-  // What each place of the target is driven through: a net accepts no store,
-  // only a drive, so each place that is one acquires a driver in Resolve, held
-  // in a field of the enclosing class, and a variable has none. The place's
-  // root decides it: the source may have named a whole net or a part of one,
-  // and a part of a net is still a net.
-  std::vector<std::optional<NetDrive>> drivers;
-  // Whether this drive gives the whole of a net the whole of an object, which
-  // the net is told as the design is built and asked at the drive's turn
-  // whether it shows that object.
-  bool carrying = false;
-  {
-    mir::Builder resolve_block = resolve_frame.Builder();
-    auto named = destination(resolve_frame);
-    if (!named) return std::unexpected(std::move(named.error()));
-    for (const AccessPath& place_path :
-         PlacesWritten(unit, resolve_block, *named)) {
-      // A property of an object is a variable's storage, never a net's, so
-      // only a place can be a net, which takes a value only through a driver.
-      const auto* place = std::get_if<mir::ExprId>(&place_path.owner);
-      const mir::Type* holder =
-          place == nullptr ? nullptr
-                           : &unit.types.Get(resolve_block.Get(*place).type);
-      const std::optional<support::NetDriving> driving =
-          holder == nullptr ? std::nullopt : holder->Driving();
-      if (!driving.has_value()) {
-        drivers.emplace_back(std::nullopt);
-        continue;
-      }
-      drivers.emplace_back(
-          std::visit(
-              Overloaded{
-                  // The positions a place of a net names are fixed where the
-                  // design is built, since a target selects only by constant
-                  // expressions (LRM A.8.5), so they are stated once, as the
-                  // driver attaches.
-                  [&](const support::DrivenByPositions& positions) -> NetDrive {
-                    const AccessPath settled =
-                        Settled(unit, resolve_frame, place_path);
-                    const mir::ExprId strength0 = BuildStrengthOperand(
-                        unit, resolve_block, drive_strength.strength0);
-                    const mir::ExprId strength1 = BuildStrengthOperand(
-                        unit, resolve_block, drive_strength.strength1);
-                    const PositionsOfPart at =
-                        PositionsWithinNet(unit, resolve_frame, settled);
-                    const mir::TypeId part =
-                        PathValueType(unit, resolve_block.Body(), settled);
-                    const mir::TypeId given =
-                        unit.types.Get(part).IsIntegral()
-                            ? part
-                            : mir::PositionsTypeOf(unit, part);
-                    const ClassField driver = AddField(
-                        *resolve_frame.current_class.cls,
-                        mir::LibraryTypeOf(
-                            unit.types, positions.driver, given));
-                    const mir::ExprId attach = resolve_block.Add(
-                        mir::MakeNetAttachDriverCallExpr(
-                            OwnerPlace(settled), strength0, strength1, at.first,
-                            at.reached_first, at.reached_count, given,
-                            driver.type));
-                    AppendAssign(
-                        unit, resolve_block,
-                        FieldOfSelf(unit, resolve_frame, resolve_block, driver),
-                        attach);
-                    return PositionsDrive{.driver = driver};
-                  },
-                  // The one driver of a net no net type resolves drives the
-                  // whole of it, and may write part of it; such a net has no
-                  // strength levels (LRM 6.6.7, 28.12).
-                  [&](const support::DrivenWhole& whole) -> NetDrive {
-                    const ClassField driver = AddField(
-                        *resolve_frame.current_class.cls,
-                        mir::LibraryTypeOf(
-                            unit.types, whole.driver, holder->ValueType()));
-                    const mir::ExprId attach = resolve_block.Add(
-                        mir::MakeNetAttachWholeDriverCallExpr(
-                            *place, driver.type));
-                    AppendAssign(
-                        unit, resolve_block,
-                        FieldOfSelf(unit, resolve_frame, resolve_block, driver),
-                        attach);
-                    return WholeDrive{.driver = driver};
-                  }},
-              *driving));
-    }
-
-    // A drive carrying a delay gives what its source held a while ago, and so
-    // does a program's own, which runs once the design has settled while what
-    // it reads may be written there (LRM 24.3.1); in neither does the source
-    // show what the drive gives, so no net shows its source in its place.
-    // A value no expression wrote is no object's, so nothing shows it.
-    const auto* whole = std::get_if<AccessPath>(&named->form);
-    const auto* const* written = std::get_if<const hir::Expr*>(&source);
-    const std::optional<support::BuiltinFn> carried =
-        delay.has_value() || hir::IsProgram(lowerer.Owner().Hir().definition) ||
-                whole == nullptr || !whole->descent.empty() ||
-                !drivers.front().has_value() || written == nullptr
-            ? std::nullopt
-            : CarriedObjectEntry(
-                  lowerer.Owner(), lowerer.HirScope(), **written,
-                  named->source_type);
-    if (carried.has_value()) {
-      auto object = lowerer.LowerAccessPath(**written, resolve_frame);
-      if (!object) return std::unexpected(std::move(object.error()));
-      const mir::ExprId place = OwnerPlace(*object);
-      const mir::TypeId pointer_type = unit.types.Intern(
-          mir::Type{mir::PointerType{
-              .pointee = resolve_block.Get(place).type,
-              .ownership = mir::PointerOwnership::kBorrowed}});
-      carrying = true;
-      const mir::ExprId object_address =
-          resolve_block.Add(mir::MakeAddressOfExpr(place, pointer_type));
-      // The net named again, since its driver's attach took the place named
-      // first.
-      auto net = destination(resolve_frame);
-      if (!net) return std::unexpected(std::move(net.error()));
-      resolve_block.AppendStmt(
-          mir::ExprStmt{
-              .expr = resolve_block.Add(
-                  mir::MakeDriveFromCallExpr(
-                      OwnerPlace(std::get<AccessPath>(net->form)),
-                      object_address, *carried, unit.builtins.void_type))});
-    }
+    const ContinuousDrive& drive) -> diag::Result<mir::CallableCode> {
+  auto lowering = ContinuousDriveLowerer::Attach(lowerer, resolve_frame, drive);
+  if (!lowering) return std::unexpected(std::move(lowering.error()));
+  if (auto told = lowering->TellVariablesDriven(init_frame); !told) {
+    return std::unexpected(std::move(told.error()));
   }
-
-  // Writes `value` to the target where `frame` stands: each place its share, a
-  // net's re-rooted onto its driver's contribution.
-  const auto store = [&](const WalkFrame& frame,
-                         mir::ExprId value) -> diag::Result<void> {
-    mir::Builder block = frame.Builder();
-    auto named = destination(frame);
-    if (!named) return std::unexpected(std::move(named.error()));
-    auto shares = Shares(lowerer.Owner(), frame, *named, value);
-    if (!shares) return std::unexpected(std::move(shares.error()));
-    for (std::size_t i = 0; i < shares->size(); ++i) {
-      Share& share = (*shares)[i];
-      const std::optional<NetDrive>& drive = drivers[i];
-      if (drive.has_value()) {
-        std::visit(
-            Overloaded{
-                [&](const PositionsDrive& to) {
-                  share.place = AccessPath{
-                      .owner = FieldOfSelf(unit, frame, block, to.driver),
-                      .descent = {}};
-                  share.value = BuildToPositions(
-                      unit, block, share.value,
-                      unit.types.Get(to.driver.type).ValueType());
-                },
-                [&](const WholeDrive& to) {
-                  share.place.owner =
-                      FieldOfSelf(unit, frame, block, to.driver);
-                }},
-            *drive);
-      }
-      block.AppendStmt(
-          mir::ExprStmt{
-              .expr = block.Add(
-                  BuildStoreExpr(unit, block, share.place, share.value))});
-    }
-    return {};
-  };
-  // The right-hand side, read where `frame` stands.
-  const auto evaluate =
-      [&](const WalkFrame& frame) -> diag::Result<mir::ExprId> {
-    mir::Builder block = frame.Builder();
-    return std::visit(
-        Overloaded{
-            [&](const hir::Expr* expr) -> diag::Result<mir::ExprId> {
-              auto value = lowerer.LowerExpr(*expr, frame);
-              if (!value) return std::unexpected(std::move(value.error()));
-              return block.AsValue(unit.types, block.Add(*std::move(value)));
-            },
-            [&](const BuiltDriveValue& built) -> diag::Result<mir::ExprId> {
-              return block.AsValue(unit.types, built(frame));
-            }},
-        source);
-  };
-
-  // A variable shows, once nothing overrides it, what its continuous driver
-  // last produced (LRM 10.6.2), so the variable each place lies in is told it
-  // has one. It is told while the scope initializes, by when every reference a
-  // place may be reached through is bound. A net keeps each driver's
-  // contribution by itself.
-  {
-    mir::Builder init_block = init_frame.Builder();
-    auto named = destination(init_frame);
-    if (!named) return std::unexpected(std::move(named.error()));
-    const std::vector<AccessPath> places =
-        PlacesWritten(unit, init_block, *named);
-    for (std::size_t i = 0; i < places.size(); ++i) {
-      if (drivers[i].has_value()) continue;
-      init_block.AppendStmt(StateContinuousDriver(unit, init_block, places[i]));
-    }
-  }
-
-  mir::CallableCode code = mir::CallableCode::Defined(ctor_frame.span);
-  CallableBindings bindings(unit, code);
-  const mir::LocalId self_id =
-      bindings.Declare(ReceiverOrigin{}, self_ptr_type);
-  const WalkFrame entry_frame =
-      ctor_frame.WithBindings(&bindings).WithBlock(&code.Body());
-
-  mir::Block body_block;
-  mir::Builder body_block_builder = entry_frame.Builder().Into(body_block);
-  const WalkFrame body_frame = entry_frame.WithBlock(&body_block);
-
-  if (!delay.has_value()) {
-    auto value = evaluate(body_frame);
-    if (!value) return std::unexpected(std::move(value.error()));
-    if (auto stored = store(body_frame, *value); !stored) {
-      return std::unexpected(std::move(stored.error()));
-    }
-    auto waited = BuildContinuousWaitStmt(
-        body_block_builder, body_frame, lowerer, sensitivity);
-    if (!waited) return std::unexpected(std::move(waited.error()));
-    body_block_builder.AppendStmt(*std::move(waited));
-  } else {
-    // LRM 10.3.3: each value computed reaches the target the delay it takes
-    // later, unless a different one is computed first. The value last
-    // scheduled is kept, and a timer holds the one propagation pending, which
-    // arming it again replaces; a change to the value already on its way puts
-    // nothing off. The timer's firing writes the kept value, which is always
-    // the pending one's, so it is bound once rather than handed a value per
-    // change.
-    mir::Builder entry = entry_frame.Builder();
-    auto first = evaluate(entry_frame);
-    if (!first) return std::unexpected(std::move(first.error()));
-    mir::Class& mir_class = *ctor_frame.current_class.cls;
-    const ClassField scheduled = AddField(mir_class, entry.Get(*first).type);
-    const ClassField timer = AddField(
-        mir_class,
-        mir::LibraryTypeOf(unit.types, support::LibraryDecl::kTimer));
-
-    ClosureBuilder propagation(unit, entry_frame, support::ClosureKind::kFn);
-    if (auto stored = store(
-            propagation.Frame(),
-            propagation.Body().AsValue(
-                unit.types,
-                FieldOfSelf(
-                    unit, propagation.Frame(), propagation.Body(), scheduled)));
-        !stored) {
-      return std::unexpected(std::move(stored.error()));
-    }
-    const mir::ExprId fire =
-        BuildKeptClosure(unit, entry, propagation.BuildVoid());
-    entry.AppendStmt(
-        mir::ExprStmt{
-            .expr = entry.Add(
-                mir::MakeCallExpr(
-                    mir::Direct{
-                        .target = support::BuiltinFn::kTimerBind,
-                        .receiver =
-                            FieldOfSelf(unit, entry_frame, entry, timer)},
-                    {fire}, unit.builtins.void_type))});
-
-    // LRM 4.9.1: the evaluation at time zero is scheduled whatever it is, as
-    // an assignment with no delay stores it whatever it is. What it schedules
-    // that the driver already gives lands as no change.
-    AppendAssign(
-        unit, entry, FieldOfSelf(unit, entry_frame, entry, scheduled), *first);
-    if (auto armed = AppendArm(
-            lowerer, entry_frame, *delay, timer,
-            entry.AsValue(
-                unit.types, FieldOfSelf(unit, entry_frame, entry, scheduled)));
-        !armed) {
-      return std::unexpected(std::move(armed.error()));
-    }
-
-    auto waited = BuildContinuousWaitStmt(
-        body_block_builder, body_frame, lowerer, sensitivity);
-    if (!waited) return std::unexpected(std::move(waited.error()));
-    body_block_builder.AppendStmt(*std::move(waited));
-    auto value = evaluate(body_frame);
-    if (!value) return std::unexpected(std::move(value.error()));
-    const mir::TypeId value_type = scheduled.type;
-    const mir::LocalId changed_to = DeclareLocal(body_frame, *value);
-    // A value differs from the one scheduled where its bits do -- an unknown
-    // bit matching only the same unknown, a real its own pattern -- which is
-    // what decides whether a write changes a variable, too (LRM 4.3).
-    const mir::ExprId changed_value =
-        body_block_builder.ReadLocal(changed_to, value_type);
-    const mir::ExprId scheduled_value = body_block_builder.AsValue(
-        unit.types,
-        FieldOfSelf(unit, body_frame, body_block_builder, scheduled));
-    const mir::ExprId differs = BuildConditionNot(
-        unit, body_block_builder,
-        BuildValueOperation(
-            unit, body_block_builder, support::ChangeTestItem::kBitIdentical,
-            changed_value, {scheduled_value}, unit.builtins.machine_bool));
-    mir::Block rescheduled;
-    mir::Builder rescheduled_builder = entry.Into(rescheduled);
-    const WalkFrame rescheduled_frame = body_frame.WithBlock(&rescheduled);
-    const mir::ExprId rescheduled_target =
-        FieldOfSelf(unit, rescheduled_frame, rescheduled_builder, scheduled);
-    const mir::ExprId rescheduled_value =
-        rescheduled_builder.ReadLocal(changed_to, value_type);
-    AppendAssign(
-        unit, rescheduled_builder, rescheduled_target, rescheduled_value);
-    if (auto armed = AppendArm(
-            lowerer, rescheduled_frame, *delay, timer,
-            rescheduled_builder.ReadLocal(changed_to, value_type));
-        !armed) {
-      return std::unexpected(std::move(armed.error()));
-    }
-    body_block_builder.AppendStmt(
-        mir::IfStmt{
-            .condition = differs,
-            .then_scope = body_block_builder.AddScope(std::move(rescheduled)),
-            .else_scope = std::nullopt});
-  }
-
-  // A drive carrying the whole of an object first asks, at its turn, whether
-  // its net now shows that object, which leaves it nothing to do.
-  if (carrying) {
-    mir::Builder entry = entry_frame.Builder();
-    auto named = destination(entry_frame);
-    if (!named) return std::unexpected(std::move(named.error()));
-    mir::Block leave;
-    mir::Builder leave_builder = entry.Into(leave);
-    leave_builder.AppendStmt(mir::ReturnStmt{.value = std::nullopt});
-    const mir::ExprId shows = entry.Add(
-        mir::MakeShowSourceCallExpr(
-            OwnerPlace(std::get<AccessPath>(named->form)),
-            unit.builtins.machine_bool));
-    entry.AppendStmt(
-        mir::IfStmt{
-            .condition = shows,
-            .then_scope = entry.AddScope(std::move(leave)),
-            .else_scope = std::nullopt});
-  }
-
-  mir::Builder entry_builder = entry_frame.Builder();
-  const mir::BlockId body_scope_id =
-      entry_builder.AddScope(std::move(body_block));
-  entry_builder.AppendStmt(
-      mir::ForStmt{
-          .init = {},
-          .condition = std::nullopt,
-          .step = {},
-          .scope = body_scope_id});
-  entry_builder.AppendStmt(mir::ReturnStmt{.value = std::nullopt});
-  code.params = {self_id};
-  code.result_type = unit.builtins.coroutine_void;
-  return code;
+  return lowering->BuildBody(ctor_frame);
 }
 
 }  // namespace lyra::lowering::hir_to_mir

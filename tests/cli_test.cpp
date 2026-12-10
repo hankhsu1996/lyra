@@ -1916,6 +1916,143 @@ TEST(LyraRun, TheRunNamesTheDefaultCompatibilityMode) {
       << old.stdout_text;
 }
 
+// A port with a `uwire` net on either side is warned of where the nets on its
+// two sides are not merged into one (LRM 23.3.3.6): where they are of
+// different net types, and where the connection holds a variable beside the
+// net; not where both are `uwire` nets of one width. A warning is told whatever
+// the lowering that found it goes on to meet.
+TEST(LyraRun, AUwirePortWhoseNetsAreNotMergedIsWarnedOf) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  const std::string uwire_out =
+      "module UwireOut (output uwire o);\n"
+      "  assign o = 1'b1;\n"
+      "endmodule\n";
+  WriteFile(
+      *tmp_or / "uwire_ports.sv",
+      uwire_out +
+          "module WireOut (output wire p);\n"
+          "  assign p = 1'b1;\n"
+          "endmodule\n"
+          "module PairOut (output wire [1:0] q);\n"
+          "  assign q = 2'b11;\n"
+          "endmodule\n"
+          "module Test;\n"
+          "  wire apart;\n"
+          "  uwire together, to_uwire, beside_variable;\n"
+          "  logic variable;\n"
+          "  UwireOut a (.o(apart));\n"
+          "  UwireOut b (.o(together));\n"
+          "  WireOut c (.p(to_uwire));\n"
+          "  PairOut d (.q({beside_variable, variable}));\n"
+          "  initial #1 $display(\"%b %b %b %b\", apart, together, to_uwire,\n"
+          "                      beside_variable);\n"
+          "endmodule\n");
+  const auto run = RunLyraFrom(
+      lyra, *tmp_or, "run --backend llvm --top Test uwire_ports.sv");
+  ASSERT_THAT(run, ExitedWithCode(0)) << run.stderr_text;
+  EXPECT_EQ(run.stdout_text, "1 1 1 1\n");
+  const auto warned = [](std::string_view at, std::string_view port) {
+    return std::format(
+        "{}: warning: port '{}' connects a 'uwire' net to a net it is not "
+        "merged with",
+        at, port);
+  };
+  EXPECT_EQ(
+      CountOccurrences(run.stderr_text, warned("uwire_ports.sv:14:12", "o")),
+      1U)
+      << run.stderr_text;
+  EXPECT_EQ(CountOccurrences(run.stderr_text, "uwire_ports.sv:15:"), 0U)
+      << run.stderr_text;
+  EXPECT_EQ(
+      CountOccurrences(run.stderr_text, warned("uwire_ports.sv:16:11", "p")),
+      1U)
+      << run.stderr_text;
+  EXPECT_EQ(
+      CountOccurrences(run.stderr_text, warned("uwire_ports.sv:17:11", "q")),
+      1U)
+      << run.stderr_text;
+
+  WriteFile(
+      *tmp_or / "then_refused.sv", uwire_out +
+                                       "`unconnected_drive pull1\n"
+                                       "module Pulled (input real r);\n"
+                                       "endmodule\n"
+                                       "`nounconnected_drive\n"
+                                       "module Test;\n"
+                                       "  wire apart;\n"
+                                       "  UwireOut a (.o(apart));\n"
+                                       "  Pulled p ();\n"
+                                       "endmodule\n");
+  const auto refused = RunLyraFrom(
+      lyra, *tmp_or, "run --backend llvm --top Test then_refused.sv");
+  EXPECT_THAT(refused, ExitedWithCode(1)) << refused.stderr_text;
+  EXPECT_EQ(
+      CountOccurrences(
+          refused.stderr_text, warned("then_refused.sv:10:12", "o")),
+      1U)
+      << refused.stderr_text;
+  EXPECT_EQ(
+      CountOccurrences(
+          refused.stderr_text,
+          "error: unconnected input 'r' of type 'real' cannot be pulled"),
+      1U)
+      << refused.stderr_text;
+}
+
+// A module lowered once for each of two parameter values finds whatever its
+// text gives cause for twice, and each report is told once all the same, a
+// warning and an error alike, and counted once.
+TEST(LyraRun, AReportFoundTwiceInOneTextIsToldOnce) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  WriteFile(
+      *tmp_or / "twice.sv",
+      "module UwireOut (output uwire o);\n"
+      "  assign o = 1'b1;\n"
+      "endmodule\n"
+      "module Warned #(parameter int P = 0);\n"
+      "  wire apart;\n"
+      "  UwireOut a (.o(apart));\n"
+      "  initial $display(\"%0d\", P);\n"
+      "endmodule\n"
+      "module Refused #(parameter int P = 0);\n"
+      "  initial begin\n"
+      "    randsequence (main)\n"
+      "      main : { $display(\"%0d\", P); };\n"
+      "    endsequence\n"
+      "  end\n"
+      "endmodule\n"
+      "module Test;\n"
+      "  Warned #(.P(1)) warned_one ();\n"
+      "  Warned #(.P(2)) warned_two ();\n"
+      "  Refused #(.P(1)) refused_one ();\n"
+      "  Refused #(.P(2)) refused_two ();\n"
+      "endmodule\n");
+  const auto built = RunLyraFrom(
+      lyra, *tmp_or, "build --backend llvm -o twice --top Test twice.sv");
+  EXPECT_THAT(built, ExitedWithCode(1)) << built.stderr_text;
+  EXPECT_EQ(
+      CountOccurrences(built.stderr_text, "twice.sv:6:12: warning: port 'o'"),
+      1U)
+      << built.stderr_text;
+  EXPECT_EQ(
+      CountOccurrences(
+          built.stderr_text, "error: 'randsequence' is not yet supported"),
+      1U)
+      << built.stderr_text;
+  EXPECT_EQ(
+      CountOccurrences(built.stderr_text, "1 warning and 1 error generated.\n"),
+      1U)
+      << built.stderr_text;
+}
+
 // An interface port (LRM 23.3.3.4) and a `ref` port (LRM 23.3.3.2) may not be
 // left unconnected, and a top's ports are connected to nothing, so a module
 // declaring either is a design element and not a design. The front end refuses

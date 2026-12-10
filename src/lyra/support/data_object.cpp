@@ -36,4 +36,46 @@ auto NetTypeKeyword(NetType net_type) -> std::string_view {
   throw InternalError("NetTypeKeyword: unknown net type");
 }
 
+auto CanonicalNetType(NetType net_type) -> NetType {
+  switch (net_type) {
+    case NetType::kTri:
+      return NetType::kWire;
+    case NetType::kTriand:
+      return NetType::kWand;
+    case NetType::kTrior:
+      return NetType::kWor;
+    case NetType::kWire:
+    case NetType::kWand:
+    case NetType::kWor:
+    case NetType::kTri0:
+    case NetType::kTri1:
+    case NetType::kSupply0:
+    case NetType::kSupply1:
+    case NetType::kUwire:
+    case NetType::kTrireg:
+      return net_type;
+  }
+  throw InternalError("CanonicalNetType: unknown net type");
+}
+
+auto IsSingleDriver(NetType net_type) -> bool {
+  switch (net_type) {
+    case NetType::kUwire:
+      return true;
+    case NetType::kWire:
+    case NetType::kTri:
+    case NetType::kWand:
+    case NetType::kTriand:
+    case NetType::kWor:
+    case NetType::kTrior:
+    case NetType::kTri0:
+    case NetType::kTri1:
+    case NetType::kSupply0:
+    case NetType::kSupply1:
+    case NetType::kTrireg:
+      return false;
+  }
+  throw InternalError("IsSingleDriver: unknown net type");
+}
+
 }  // namespace lyra::support

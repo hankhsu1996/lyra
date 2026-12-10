@@ -63,6 +63,7 @@ auto ReadsOnly(
           },
           [&](const ConversionExpr& e) { return reads(e.operand); },
           [](const ConstantExpr&) { return true; },
+          [](const ElaborationConstantExpr&) { return true; },
           [&](const ValueRangeExpr& e) {
             bool only = true;
             ReachValueRange(

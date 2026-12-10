@@ -7,7 +7,9 @@
 // (LRM 6.6.1 Table 6-2), and a force overrides the driver until it is
 // released, when the net takes its driver's value again (LRM 10.6.2). An
 // input port written with no data type is such a net (LRM 23.2.2.3), driven
-// by its connection (LRM 23.3.3).
+// by its connection (LRM 23.3.3). Two nets each driven whole by the other are
+// two nets with a driver each, so a force on either reaches the other through
+// its driver, and once released each takes what the other drives it with.
 module Sink (
     input [3:0] value_i,
     input       strobe_i
@@ -81,6 +83,14 @@ module Top;
   logic [3:0] frame_tag_seen, frame_tag_forced, frame_tag_released;
   logic [7:0] frame_payload_seen;
   int payload_changes_seen;
+
+  // Two nets, each driven whole by the other.
+  wire ring_a, ring_b;
+  assign ring_a = ring_b;
+  assign ring_b = ring_a;
+
+  logic [1:0] ring_floating, ring_a_forced, ring_a_released;
+  logic [1:0] ring_b_forced, ring_b_released;
 
   int whole_changes;
   always @(whole) whole_changes = whole_changes + 1;
@@ -215,6 +225,24 @@ module Top;
     release frame;
     #1;
     frame_tag_released = frame.tag;
+
+    ring_a_forced = 2'b00;
+    ring_a_released = 2'b00;
+    ring_b_forced = 2'b11;
+    ring_b_released = 2'b11;
+    ring_floating = {ring_a, ring_b};
+    force ring_a = 1'b1;
+    #1;
+    ring_a_forced = {ring_a, ring_b};
+    release ring_a;
+    #1;
+    ring_a_released = {ring_a, ring_b};
+    force ring_b = 1'b0;
+    #1;
+    ring_b_forced = {ring_a, ring_b};
+    release ring_b;
+    #1;
+    ring_b_released = {ring_a, ring_b};
   end
 
   final begin
@@ -278,6 +306,16 @@ module Top;
       $fatal(1, "frame_tag_forced was %h, expected 6", frame_tag_forced);
     if (frame_tag_released !== 4'hd)
       $fatal(1, "frame_tag_released was %h, expected d", frame_tag_released);
+    if (ring_floating !== 2'bzz)
+      $fatal(1, "ring_floating was %b, expected zz", ring_floating);
+    if (ring_a_forced !== 2'b11)
+      $fatal(1, "ring_a_forced was %b, expected 11", ring_a_forced);
+    if (ring_a_released !== 2'b11)
+      $fatal(1, "ring_a_released was %b, expected 11", ring_a_released);
+    if (ring_b_forced !== 2'b00)
+      $fatal(1, "ring_b_forced was %b, expected 00", ring_b_forced);
+    if (ring_b_released !== 2'b00)
+      $fatal(1, "ring_b_released was %b, expected 00", ring_b_released);
     $display("All checks passed");
   end
 endmodule

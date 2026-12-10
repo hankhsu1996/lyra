@@ -168,7 +168,8 @@ auto BuildReachedRunTimeClass(
   return std::visit(
       Overloaded{
           [&](const hir::ScopeRunTimeClass& made) {
-            return lowerer.ScopeRunTimeClass(frame, made.slot);
+            return lowerer.EnclosingScopeLowerer().ScopeRunTimeClass(
+                frame, made.slot);
           },
           [&](const hir::ClassRunTimeClass& named) {
             return BuildRunTimeClassResolvedClass(
@@ -194,7 +195,7 @@ auto BuildImplicitInstanceArgument(
                 frame, unit, mir::EnclosingHops{hops.value});
           },
           [&](const hir::RoutedObjectRef& routed) {
-            return lowerer.RouteEnd(frame, routed.id);
+            return lowerer.EnclosingScopeLowerer().RouteEnd(frame, routed.id);
           }},
       reach);
   return frame.Builder().Add(

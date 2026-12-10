@@ -3,9 +3,9 @@
 // 23.3.2), and a loop generate construct's name is every block the loop built
 // (LRM 27.4), which an object running the loop with another count builds
 // another number of. A block of a loop is named by its select, with a path or
-// without one. A clocking block holds no assertion (LRM 14.3), so naming one
-// selects nothing, and a list whose every name selects nothing is no call
-// naming the whole design.
+// without one. A clocking block holds no assertion (LRM 14.3), nor does an
+// array of gates (LRM 28.3.6), so naming one selects nothing, and a list whose
+// every name selects nothing is no call naming the whole design.
 //
 // Every assertion here holds, so each check of one runs its pass statement
 // once, and a count of those is how many times it was checked.
@@ -34,6 +34,9 @@ module Top;
 
   clocking cb @(posedge clk);
   endclocking
+
+  wire [1:0] gated;
+  and gates[1:0] (gated, go, go);
 
   Leaf arr[3] (.go);
   Mid #(.N(2)) two (.go);
@@ -91,6 +94,11 @@ module Top;
     $assertoff(0, cb);
     #1 go = ~go;
     #1 Count(1, 1, 2, 4, 3, "a clocking block selects nothing");
+
+    $asserton;
+    $assertoff(0, gates);
+    #1 go = ~go;
+    #1 Count(1, 1, 2, 4, 3, "an array of gates selects nothing");
 
     $display("All checks passed");
   end

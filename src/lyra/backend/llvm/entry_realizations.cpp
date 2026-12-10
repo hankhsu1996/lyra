@@ -332,6 +332,21 @@ constexpr std::array kStores{
     kThroughAReferenceToBytesOrAnObject,
     kThroughAReferenceToWords,
     kThroughAReferenceToALaidOutValue};
+// A three-state driver is a gate's, driving the 4-state part of a net its
+// output is connected to (LRM 28.6, 23.3.3); one giving words wider than a word
+// is told how wide they are, as a driver of positions is.
+constexpr std::array kThreeStateSets{
+    ThroughWrapper{
+        .wrapper = support::LibraryDecl::kThreeStateNetDriver,
+        .realized =
+            {.domains =
+                 {Domain::kLogic8, Domain::kLogic16, Domain::kLogic32,
+                  Domain::kLogic64}}},
+    ThroughWrapper{
+        .wrapper = support::LibraryDecl::kThreeStateNetDriver,
+        .realized = {
+            .domains = {Domain::kLogicWide},
+            .told = ToldWidthMetadata{.after = 0}}}};
 // A driver of a net resolving positions gives the whole of the part it drives,
 // so only the one driver of an unresolved net is written into.
 constexpr std::array kOpenedWrites{
@@ -970,6 +985,8 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
       return NamedByWrapper{.realized = kStores};
     case support::BuiltinFn::kOpenForWrite:
       return NamedByWrapper{.realized = kOpenedWrites};
+    case support::BuiltinFn::kSetWithEnable:
+      return NamedByWrapper{.realized = kThreeStateSets};
     // A net whose driver carries the whole of an object of the net's type is
     // told so, and asked at that driver's turn whether it now shows the
     // object; the net, of the object's own type, names the entry.
@@ -996,7 +1013,9 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     // likewise take the storage they act on and are named by the one domain
     // every value in it is realized in (LRM 16.9.3).
     case support::BuiltinFn::kAttachDriver:
+    case support::BuiltinFn::kAttachThreeStateDriver:
     case support::BuiltinFn::kNetJoin:
+    case support::BuiltinFn::kNetJoinWhole:
       return NamedAlone{};
     case support::BuiltinFn::kAttachWholeDriver:
       return NamedByStorageDomain{.realized = kForUnresolvedNets};
@@ -1294,6 +1313,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kInstantiationTable:
     case support::BuiltinFn::kBlockEntry:
     case support::BuiltinFn::kBlockTable:
+    case support::BuiltinFn::kElaborationConstant:
     case support::BuiltinFn::kSequencePush:
     case support::BuiltinFn::kSequenceMake:
     case support::BuiltinFn::kSequenceEmpty:

@@ -41,8 +41,14 @@ class BoundMembers {
 
   // Binds `member` to what `bound` names, and with it whatever was bound from
   // `member` before `member` itself was. Where `bound` is a member not bound
-  // yet, `member` takes what it names once it is.
+  // yet, `member` takes what it names once it is. Where `bound` follows
+  // `member`, it names what `member` does already, and nothing changes.
   void Bind(ErasedReference& member, const ErasedReference& bound);
+
+  // Whether `bound` follows `member`: it was bound from `member`, directly or
+  // through other members, so it names whatever `member` names.
+  [[nodiscard]] auto Follows(
+      const ErasedReference& bound, ErasedReference& member) const -> bool;
 
   // Binds `alias` to what `bound` names, as another name of it rather than a
   // member of its own (LRM 23.3.3.2): where `bound` names a member, the alias
@@ -99,6 +105,12 @@ class BoundMembers {
     std::vector<ErasedReference*> forced_below;
   };
   [[nodiscard]] auto Following(ErasedReference& member) const -> Followers;
+
+  // The member a binding to `bound` is recorded under: the one it names, or
+  // `bound` itself where its own binding has not run yet. None where it names
+  // storage no member stands for.
+  [[nodiscard]] static auto RecordedUnder(const ErasedReference& bound)
+      -> const ErasedReference*;
 
   // Makes every alias among `followers` not yet named a name of `member`.
   static void NameAliases(const Followers& followers, ErasedReference& member);

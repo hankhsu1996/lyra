@@ -128,13 +128,13 @@ connects it; a route that would read a reference bound later in the walk is a de
 must be extended to order before it is admitted.
 
 Resolve also attaches every driver, local or cross-unit -- they differ only in whether a route is
-traversed first -- and joins the nets each bidirectional connection and `alias` places in one
-resolution (`net_resolution.md`). Joining is commutative and associative and nothing observes a net
-before Initialize, so a connection joins its nets the moment its route resolves, in whatever order
-the walk reaches it. A module defining an interface's `extern` subroutine binds its callback on the
-interface in its own resolve, so every definition is in place before any initializer or process
-could call one ([`callable.md`](callable.md) invariant 13). Each statement an assertion control task
-selects is registered with the run here too, at the scopes it stands under
+traversed first -- and joins the nets each port connection merging nets and each `alias` places in
+one resolution (`net_resolution.md`). Joining is commutative and associative and nothing observes a
+net before Initialize, so a connection joins its nets the moment its route resolves, in whatever
+order the walk reaches it. A module defining an interface's `extern` subroutine binds its callback
+on the interface in its own resolve, so every definition is in place before any initializer or
+process could call one ([`callable.md`](callable.md) invariant 13). Each statement an assertion
+control task selects is registered with the run here too, at the scopes it stands under
 ([`assertions.md`](assertions.md)), since a task an initializer calls selects by where statements
 stand in the hierarchy, which elaboration fixed.
 

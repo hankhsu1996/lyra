@@ -21,9 +21,9 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/time.hpp"
+#include "lyra/hir/construction_table.hpp"
 #include "lyra/hir/lowering_ref.hpp"
 #include "lyra/hir/owned_child_step.hpp"
-#include "lyra/hir/scope_instantiations.hpp"
 #include "lyra/hir/unit_definition.hpp"
 #include "lyra/lowering/hir_to_mir/callee_interface.hpp"
 #include "lyra/lowering/hir_to_mir/design_instantiations.hpp"
@@ -1123,8 +1123,10 @@ auto ObjectEntry(
 //                                      {(Erased)&Top::sv_create_block_1, &c1}};
 //   const GeneratePlaces generates[2] = {{ConstantSpan(&g_places)},
 //                                        {ConstantSpan(&c_places)}};
+//   const int32_t constants[1] = {8};
 //   const ConstructionTable top = {ConstantSpan(&entries),
-//                                  ConstantSpan(&generates)};
+//                                  ConstantSpan(&generates),
+//                                  ConstantSpan(&constants)};
 class ConstructionTables {
  public:
   ConstructionTables(
@@ -1173,10 +1175,11 @@ class ConstructionTables {
   };
 
   // What a table holds: an entry per object of each instantiation, then the
-  // places of each generate.
+  // places of each generate, then the value of each elaboration constant.
   struct Content {
     std::vector<Entry> instances;
     std::vector<Places> generates;
+    std::vector<std::int32_t> elaboration_constants;
   };
 
   // Where blocks of one generate stand among the scopes the design builds of
@@ -1203,7 +1206,7 @@ class ConstructionTables {
   // built there, under the place and under the whole generate.
   void Gather(
       const std::string& body, std::optional<hir::BlockBodyId> scope,
-      const hir::ScopeInstantiations& layout) {
+      const hir::ConstructionTable& layout) {
     const std::span<const hir::GeneratePlaces> generates = layout.Generates();
     for (std::size_t g = 0; g < generates.size(); ++g) {
       for (std::size_t k = 0; k < generates[g].places.size(); ++k) {
@@ -1266,14 +1269,20 @@ class ConstructionTables {
   // body's own scope, or that of its block body `scope`: at each
   // instantiation it declares, how the lowering made there is made,
   // then at each place of each of its generates, how the block built there is
-  // made. Scopes whose tables hold the same entries are made with one table
-  // -- the blocks of a loop handed different values that build alike, above
-  // all -- so the tables follow what objects differ in rather than how many
-  // there are. A table named by another is stated before it.
+  // made, and the value of each elaboration constant its code reads. Scopes
+  // whose tables hold the same content are made with one table -- the blocks
+  // of a loop handed different values that build alike, above all -- so the
+  // tables follow what objects differ in rather than how many there are. A
+  // table named by another is stated before it.
   auto Of(
       const BodyRef& owner, std::optional<hir::BlockBodyId> scope,
-      const hir::ScopeInstantiations& layout) -> mir::ConstantId {
-    Content content;
+      const hir::ConstructionTable& layout) -> mir::ConstantId {
+    Content content{
+        .instances = {},
+        .generates = {},
+        .elaboration_constants = {
+            layout.ElaborationConstants().begin(),
+            layout.ElaborationConstants().end()}};
     for (const hir::LoweringRef& made : layout.Instantiated()) {
       content.instances.push_back(
           Entry{
@@ -1348,6 +1357,20 @@ class ConstructionTables {
                       }));
               return std::move(places).Build();
             }));
+    std::vector<mir::ConstantValue> constants;
+    constants.reserve(content.elaboration_constants.size());
+    for (const std::int32_t value : content.elaboration_constants) {
+      constants.push_back(Number(value));
+    }
+    table.Set(
+        &ConstructionTable::elaboration_constants,
+        mir::ViewOf(
+            *unit_,
+            unit_->types
+                .Get(table.TypeOf(&ConstructionTable::elaboration_constants))
+                .Get<mir::MachineSpanType>()
+                .element,
+            std::move(constants)));
     return std::move(table).Intern();
   }
 

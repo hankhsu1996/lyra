@@ -3,11 +3,11 @@
 #include <compare>
 #include <cstdint>
 #include <optional>
-#include <variant>
 #include <vector>
 
 #include "lyra/base/pool_id.hpp"
 #include "lyra/diag/source_span.hpp"
+#include "lyra/hir/delay3.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/support/strength_level.hpp"
@@ -20,36 +20,6 @@ struct ContinuousAssignId {
   auto operator<=>(const ContinuousAssignId&) const
       -> std::strong_ordering = default;
 };
-
-// LRM 28.16 the delays a continuous assignment is written with, as many as the
-// source gave (LRM 10.3.3). One is used for every change.
-struct SingleDelay {
-  ExprId amount;
-
-  auto operator==(const SingleDelay&) const -> bool = default;
-};
-
-// A change to 1 takes the rise delay and to 0 the fall delay; to z or x the
-// lesser of the two.
-struct RiseFallDelay {
-  ExprId rise;
-  ExprId fall;
-
-  auto operator==(const RiseFallDelay&) const -> bool = default;
-};
-
-// A change to 1, 0 or z takes the rise, fall or turn-off delay; to x the least
-// of the three.
-struct RiseFallTurnOffDelay {
-  ExprId rise;
-  ExprId fall;
-  ExprId turn_off;
-
-  auto operator==(const RiseFallTurnOffDelay&) const -> bool = default;
-};
-
-using AssignmentDelay =
-    std::variant<SingleDelay, RiseFallDelay, RiseFallTurnOffDelay>;
 
 // LRM 10.3 `assign lhs = rhs;` -- source-aligned with slang's
 // `ContinuousAssignSymbol` at scope level. Both `lhs` and `rhs` are ExprIds
@@ -67,7 +37,7 @@ struct ContinuousAssign {
   ExprId lhs;
   ExprId rhs;
   support::DriveStrength strength;
-  std::optional<AssignmentDelay> delay;
+  std::optional<Delay3> delay;
   std::vector<SensitivityEntry> sensitivity_list;
 
   auto operator==(const ContinuousAssign&) const -> bool = default;

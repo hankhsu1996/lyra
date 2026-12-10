@@ -65,6 +65,9 @@ enum class DiagCode : std::uint32_t {
   kInternalFailure,
 
   kWarningPedantic,
+  // A port with a `uwire` net on either side whose nets are not merged into
+  // one, which the standard asks a tool to warn of (LRM 23.3.3.6).
+  kWarningUwirePortNotMerged,
 };
 
 struct DiagCodeInfo {

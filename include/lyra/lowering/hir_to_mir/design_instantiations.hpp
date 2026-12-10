@@ -4,8 +4,8 @@
 #include <map>
 #include <string>
 
+#include "lyra/hir/construction_table.hpp"
 #include "lyra/hir/lowering.hpp"
-#include "lyra/hir/scope_instantiations.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -14,7 +14,7 @@ namespace lyra::lowering::hir_to_mir {
 // generates.
 struct LoweringMade {
   std::string body;
-  hir::ScopeInstantiations made;
+  hir::ConstructionTable made;
 
   // What `lowering` builds, read off it while its body is still held, since
   // only the first lowering of a body keeps it past HIR.
@@ -22,7 +22,7 @@ struct LoweringMade {
     const hir::CompilationUnit& body = lowering.body;
     return LoweringMade{
         .body = body.body_name,
-        .made = hir::ScopeInstantiations(
+        .made = hir::ConstructionTable(
             body, body.root_scope, lowering.construction)};
   }
 };

@@ -138,12 +138,13 @@ build told nothing runs one compile at a time, zero says the machine is the invo
 and the width reaches every stage that takes one unit at a time: lowering, compiling a unit's
 module, the host compile, and a link optimizing the program whole, which on either backend optimizes
 as many parts at once and on its own would take every processor. What each produces is collected in
-the order the design lists its units, so the program is the same however many ran. The width decides
-nothing about what is produced, so an emitted project does not record it; its recipe takes a width
-of its own, as it takes whether to use a precompiled header, while it records the compiler and the
-optimization level, which do decide what is produced. Every compile is attempted even where one has
-failed, and every failure is reported, since emitted text that does not compile is Lyra's defect and
-one run naming every unit saves a run per unit.
+the order the design lists its units, so the program is the same however many ran; a warning a
+lowering finds is part of what it produces, whether or not the lowering then fails, and is told in
+that order. The width decides nothing about what is produced, so an emitted project does not record
+it; its recipe takes a width of its own, as it takes whether to use a precompiled header, while it
+records the compiler and the optimization level, which do decide what is produced. Every compile is
+attempted even where one has failed, and every failure is reported, since emitted text that does not
+compile is Lyra's defect and one run naming every unit saves a run per unit.
 
 **Running a design is building it and executing the program.** `run` builds the program as `build`
 does, from the same kept results ([`incremental_build.md`](incremental_build.md)), and executes a
