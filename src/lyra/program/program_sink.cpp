@@ -2242,24 +2242,26 @@ struct UnitModule {
   backend::llvm_backend::EmittedModule module;
 };
 
-auto EmitUnitModule(const mir::CompilationUnit& unit, const ObjectBuild& build)
-    -> diag::Result<UnitModule> {
+auto EmitUnitModule(
+    const mir::CompilationUnit& unit, const ObjectBuild& build,
+    diag::DiagnosticSink& sink) -> std::optional<UnitModule> {
   auto lowered = compiler::LowerUnitToExecutable(
       unit, build.passes, backend::llvm_backend::TypeOperationCollectionOf,
-      *build.sources);
+      *build.sources, sink);
   if (!lowered) {
-    return std::unexpected(std::move(lowered.error()));
+    return std::nullopt;
   }
   auto emitted = [&] {
     const profiling::TimeTraceScope span(
         "emit LLVM IR", [&] { return unit.body_name; });
-    return backend::llvm_backend::EmitModule(*lowered);
+    return backend::llvm_backend::EmitModule(*lowered, sink);
   }();
   if (!emitted) {
-    return std::unexpected(std::move(emitted.error()));
+    return std::nullopt;
   }
   if (auto checked = CheckAgainstRuntime(*emitted); !checked) {
-    return std::unexpected(std::move(checked.error()));
+    sink.Report(std::move(checked.error()));
+    return std::nullopt;
   }
   return UnitModule{
       .lowered = *std::move(lowered), .module = *std::move(emitted)};
@@ -2324,11 +2326,12 @@ auto ArtifactOf(const driver::ActionResult& object)
 
 auto BuildUnit(
     const mir::CompilationUnit& unit, const ObjectBuild& build,
-    driver::ActionCache& actions) -> diag::Result<BuiltUnit> {
+    driver::ActionCache& actions, diag::DiagnosticSink& sink)
+    -> std::optional<BuiltUnit> {
   const base::WorkStage stage("llvm");
-  auto emitted = EmitUnitModule(unit, build);
+  auto emitted = EmitUnitModule(unit, build, sink);
   if (!emitted) {
-    return std::unexpected(std::move(emitted.error()));
+    return std::nullopt;
   }
   auto object = [&] {
     const profiling::TimeTraceScope span(
@@ -2336,14 +2339,16 @@ auto BuildUnit(
     return CompileObject(std::move(emitted->module), build, actions);
   }();
   if (!object) {
-    return std::unexpected(std::move(object.error()));
+    sink.Report(std::move(object.error()));
+    return std::nullopt;
   }
   if (!object->performed) {
     status::UpToDate();
   }
   auto artifact = ArtifactOf(*object);
   if (!artifact) {
-    return std::unexpected(std::move(artifact.error()));
+    sink.Report(std::move(artifact.error()));
+    return std::nullopt;
   }
   statistics::RecordBody(unit.body_name, {*std::move(artifact)});
   return BuiltUnit{
@@ -2360,31 +2365,35 @@ void ProgramSink::Collect(BuiltUnit unit) {
 
 auto ProgramSink::Finish(
     const mir::CompilationUnit& root, std::string_view notices,
-    const ObjectBuild& build,
-    driver::ActionCache& actions) && -> diag::Result<ProgramObjects> {
+    const ObjectBuild& build, driver::ActionCache& actions,
+    diag::DiagnosticSink& sink) && -> std::optional<ProgramObjects> {
   const base::WorkStage stage("llvm");
-  auto emitted = EmitUnitModule(root, build);
+  auto emitted = EmitUnitModule(root, build, sink);
   if (!emitted) {
-    return std::unexpected(std::move(emitted.error()));
+    return std::nullopt;
   }
   backend::llvm_backend::EmittedModule entry =
       backend::llvm_backend::EmitProgramEntry(emitted->lowered, notices);
   if (auto checked = CheckAgainstRuntime(entry); !checked) {
-    return std::unexpected(std::move(checked.error()));
+    sink.Report(std::move(checked.error()));
+    return std::nullopt;
   }
   auto root_object = CompileObject(std::move(emitted->module), build, actions);
   if (!root_object) {
-    return std::unexpected(std::move(root_object.error()));
+    sink.Report(std::move(root_object.error()));
+    return std::nullopt;
   }
   auto entry_object = CompileObject(std::move(entry), build, actions);
   if (!entry_object) {
-    return std::unexpected(std::move(entry_object.error()));
+    sink.Report(std::move(entry_object.error()));
+    return std::nullopt;
   }
   std::vector<statistics::Artifact> artifacts;
   for (const driver::ActionResult* object : {&*root_object, &*entry_object}) {
     auto artifact = ArtifactOf(*object);
     if (!artifact) {
-      return std::unexpected(std::move(artifact.error()));
+      sink.Report(std::move(artifact.error()));
+      return std::nullopt;
     }
     artifacts.push_back(*std::move(artifact));
   }

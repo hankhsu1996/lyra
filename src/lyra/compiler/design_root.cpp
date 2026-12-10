@@ -1,9 +1,9 @@
 #include "lyra/compiler/design_root.hpp"
 
 #include <array>
-#include <expected>
 #include <functional>
 #include <map>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -297,7 +297,8 @@ auto SynthesizeDesignRoot(
     lowering::hir_to_mir::DesignInstantiations instantiations,
     const support::CombinationalUpdatesByLibrary& combinational_updates,
     const mir_transform::PassOptions& passes,
-    const diag::SourceManager& sources) -> diag::Result<mir::CompilationUnit> {
+    const diag::SourceManager& sources, diag::DiagnosticSink& sink)
+    -> std::optional<mir::CompilationUnit> {
   // The root states every unit's construction table, so it is made from the
   // whole design and is built again whenever anything is: what it reads of the
   // published signatures decides nothing about whether it is.
@@ -316,7 +317,7 @@ auto SynthesizeDesignRoot(
   const base::WorkStage building_mir("mir");
   lowering::hir_to_mir::UnitLowerer root_lowerer(
       root_unit, combinational_updates.Of(root_unit.definition.library),
-      sources);
+      sources, sink);
   auto root_mir = root_lowerer.RunDesignRoot(
       lowering::hir_to_mir::DesignRootInputs{
           .namespaces =
@@ -326,7 +327,7 @@ auto SynthesizeDesignRoot(
           .root = std::move(root),
           .object_entries = std::move(object_entries)});
   if (!root_mir) {
-    return std::unexpected(std::move(root_mir.error()));
+    return std::nullopt;
   }
   mir::CompilationUnit transformed =
       mir_transform::Transform(*std::move(root_mir), passes, sources);

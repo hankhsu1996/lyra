@@ -1,11 +1,10 @@
 #pragma once
 
-#include <expected>
 #include <optional>
 #include <string>
 #include <utility>
 
-#include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/sink.hpp"
 #include "lyra/diag/source_span.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lowering/mir_to_lir/unit_lowerer.hpp"
@@ -18,12 +17,13 @@
 namespace lyra::lowering::mir_to_lir {
 
 // `unit` lowered with no target asking anything of it, which is all a test of
-// this pass reads.
+// this pass reads; nothing where it could not be.
 inline auto Lowered(const mir::CompilationUnit& unit)
-    -> diag::Result<lir::CompilationUnit> {
-  auto lowerer = UnitLowerer::LowerUnit(unit);
+    -> std::optional<lir::CompilationUnit> {
+  diag::DiagnosticSink sink;
+  auto lowerer = UnitLowerer::LowerUnit(unit, sink);
   if (!lowerer) {
-    return std::unexpected(std::move(lowerer.error()));
+    return std::nullopt;
   }
   lowerer->StateTypeSteps();
   return std::move(*lowerer).Finish();

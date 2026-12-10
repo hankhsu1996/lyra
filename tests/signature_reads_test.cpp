@@ -80,7 +80,9 @@ auto LowerDesign(std::string_view source) -> std::vector<Lowering> {
   std::vector<Lowering> lowerings;
   compiler::LowerToHir(
       *design, sink, 1,
-      [](Lowering lowered) -> diag::Result<Lowering> { return lowered; },
+      [](Lowering lowered, diag::DiagnosticSink&) -> std::optional<Lowering> {
+        return lowered;
+      },
       [&lowerings](Lowering lowered) {
         lowerings.push_back(std::move(lowered));
       });

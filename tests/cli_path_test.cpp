@@ -23,6 +23,7 @@
 #include <optional>
 #include <ranges>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <sys/stat.h>
@@ -3625,6 +3626,272 @@ TEST(LyraRun, AnInoutPortConnectedToANetOfAnotherWidthIsNotYetSupported) {
       << backend << run.stderr_text;
   EXPECT_EQ(run.stderr_text.find("internal error"), std::string::npos)
       << backend << run.stderr_text;
+}
+
+// The lines of `stderr_text` that report an error, each without its source
+// excerpt.
+auto ErrorLines(std::string_view stderr_text) -> std::vector<std::string_view> {
+  std::vector<std::string_view> lines;
+  for (const auto line : std::views::split(stderr_text, '\n')) {
+    const std::string_view text(line.begin(), line.end());
+    if (text.contains(": error: ") || text.starts_with("error: ")) {
+      lines.push_back(text);
+    }
+  }
+  return lines;
+}
+
+// How many of `lines` hold `text`.
+auto Holding(std::span<const std::string_view> lines, std::string_view text)
+    -> std::size_t {
+  return static_cast<std::size_t>(std::ranges::count_if(
+      lines, [&](std::string_view line) { return line.contains(text); }));
+}
+
+// A run reports every construct it does not yet carry out, in every unit, so
+// fixing them takes one run rather than one for each: a refusal ends only the
+// declaration, subroutine, process, class member or connection it is in, and
+// the unit's other members are still lowered. A unit whose lowering stops at a
+// later step reports what that step refused, a text lowered several times is
+// reported once, and how many units are lowered at once changes nothing of what
+// is reported.
+TEST(LyraRun, ARunReportsEveryRefusalOfEveryUnit) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const auto src = *tmp_or / "every.sv";
+  std::ofstream(src)
+      << "package Pkg;\n"
+         "  class Q;\n"
+         "    int v;\n"
+         "  endclass\n"
+         "  Q q0 = new;\n"
+         "  Q q1 = new q0;\n"
+         "  function automatic void pf();\n"
+         "    Q x, y;\n"
+         "    x = new;\n"
+         "    y = new x;\n"
+         "  endfunction\n"
+         "endpackage\n"
+         "class P;\n"
+         "  int v;\n"
+         "  P w0 = new;\n"
+         "  P w1 = new w0;\n"
+         "  function void copy();\n"
+         "    P x, y;\n"
+         "    x = new;\n"
+         "    y = new x;\n"
+         "  endfunction\n"
+         "endclass\n"
+         "module Leaf(input int i);\n"
+         "endmodule\n"
+         "module Forced;\n"
+         "  int q[$];\n"
+         "  initial force q[0] = 0;\n"
+         "  initial force q[1] = 0;\n"
+         "endmodule\n"
+         "module Test;\n"
+         "  reg a = 1, b = 0;\n"
+         "  wire o;\n"
+         "  int s = $countdrivers(o);\n"
+         "  wire [31:0] cw;\n"
+         "  assign cw = $countdrivers(o);\n"
+         "  nand g1(o, a, b);\n"
+         "  Leaf leaf(.i($countdrivers(o)));\n"
+         "  Forced forced();\n"
+         "  function void f();\n"
+         "    P x, y;\n"
+         "    x = new;\n"
+         "    y = new x;\n"
+         "  endfunction\n"
+         "  task t();\n"
+         "    P x, y;\n"
+         "    x = new;\n"
+         "    y = new x;\n"
+         "  endtask\n"
+         "  initial begin\n"
+         "    P x, y;\n"
+         "    x = new;\n"
+         "    y = new x;\n"
+         "  end\n"
+         "  always @(a) begin\n"
+         "    P x, y;\n"
+         "    x = new;\n"
+         "    y = new x;\n"
+         "  end\n"
+         "  if (1) begin : g\n"
+         "    initial begin\n"
+         "      P x, y;\n"
+         "      x = new;\n"
+         "      y = new x;\n"
+         "    end\n"
+         "  end\n"
+         "  covergroup cg;\n"
+         "    coverpoint $countdrivers(o);\n"
+         "  endgroup\n"
+         "  More more();\n"
+         "  Joined joined();\n"
+         "  Sampled sampled();\n"
+         "endmodule\n"
+         "module More;\n"
+         "  wire o;\n"
+         "  for (genvar k = 0; k < 4; k++) begin : l\n"
+         "    initial begin\n"
+         "      P x, y;\n"
+         "      x = new;\n"
+         "      y = new x;\n"
+         "    end\n"
+         "  end\n"
+         "  Leaf a(.i($countdrivers(o)));\n"
+         "  Leaf b(.i($countdrivers(o)));\n"
+         "endmodule\n"
+         "module Bound(ref int r);\n"
+         "endmodule\n"
+         "module Narrow(inout wire [3:0] p);\n"
+         "endmodule\n"
+         "module Joined;\n"
+         "  int e[2];\n"
+         "  wire [7:0] n1, n2;\n"
+         "  Bound r1(.r(e[0]));\n"
+         "  Bound r2(.r(e[1]));\n"
+         "  Narrow p1(.p(n1));\n"
+         "  Narrow p2(.p(n2));\n"
+         "endmodule\n"
+         "package Counted;\n"
+         "  class C;\n"
+         "    logic [7:0] v;\n"
+         "    logic c;\n"
+         "    function int m1();\n"
+         "      return $countbits(v, c);\n"
+         "    endfunction\n"
+         "    function int m2();\n"
+         "      return $countbits(v, c);\n"
+         "    endfunction\n"
+         "  endclass\n"
+         "endpackage\n"
+         "module Sampled;\n"
+         "  logic clk, c, x, y;\n"
+         "  logic [7:0] v;\n"
+         "  initial y = $countbits(v, c) > 0;\n"
+         "  if (1) begin : s\n"
+         "    always @(posedge clk) begin\n"
+         "      y = $past(x, 1, 1, @(posedge ($countbits(v, c) > 0)));\n"
+         "      x = $past(y, 1, 1, @(posedge ($countbits(v, c) > 0)));\n"
+         "    end\n"
+         "  end\n"
+         "endmodule\n";
+  // A force on an element of a queue, a 'ref' port connected to an element, an
+  // inout port joined to a wider net and a count of bits a run computes are
+  // refused once their unit is lowered past what its source says, while every
+  // other refusal here is met on the way. A block a loop builds four times is
+  // one text, refused once. The clock a sampled value function keeps its
+  // history by is lowered only for that history, which is a process of its
+  // own: each is reached where the scope around it refused a body, and where
+  // another history of the same procedure was refused.
+  constexpr std::array kRefusedLines = {
+      6,  10, 16, 20, 27, 28, 33, 35, 36, 37,  42,  47,  52,  57,
+      63, 67, 79, 82, 83, 92, 93, 94, 95, 102, 105, 112, 115, 116};
+  // What is compared between the two widths is the errors in their order; a
+  // line saying how far the build has got is printed only once it has run a
+  // while, which the machine decides.
+  std::optional<std::vector<std::string>> first_report;
+  for (const std::string_view width : {"1", "4"}) {
+    const auto run = RunChildProcess(
+        lyra,
+        std::vector<std::string>{
+            "build", "--backend", backend, "--no-color", "--compat", "all",
+            "--error-limit", "0", "-j", std::string{width}, "-o",
+            (*tmp_or / "program").string(), "--top", "Test", src.string()});
+    EXPECT_THAT(run, ExitedWithCode(1)) << backend << " -j " << width << "\n"
+                                        << run.stderr_text;
+    const std::vector<std::string_view> errors = ErrorLines(run.stderr_text);
+    for (const int line : kRefusedLines) {
+      EXPECT_EQ(Holding(errors, std::format("every.sv:{}:", line)), 1U)
+          << backend << " -j " << width << ", line " << line << "\n"
+          << run.stderr_text;
+    }
+    EXPECT_EQ(errors.size(), kRefusedLines.size())
+        << backend << " -j " << width << "\n"
+        << run.stderr_text;
+    EXPECT_NE(
+        run.stderr_text.find(
+            std::format("\n{} errors generated.\n", kRefusedLines.size())),
+        std::string::npos)
+        << backend << " -j " << width << "\n"
+        << run.stderr_text;
+    std::vector<std::string> report(errors.begin(), errors.end());
+    if (first_report.has_value()) {
+      EXPECT_EQ(report, *first_report) << backend;
+    } else {
+      first_report = std::move(report);
+    }
+  }
+}
+
+// A run shows as many errors as '--error-limit' asks, twenty when it is not
+// given and every one when it is zero, as the front end does for its own; past
+// the limit it says it stopped, and the count it ends with is of what it
+// showed.
+TEST(LyraRun, ARunShowsAsManyRefusalsAsTheErrorLimitAsks) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  constexpr std::size_t kRefusals = 25;
+  const auto src = *tmp_or / "many.sv";
+  {
+    std::ofstream out(src);
+    out << "class P;\n"
+           "  int v;\n"
+           "endclass\n"
+           "module Test;\n";
+    for (std::size_t i = 0; i < kRefusals; ++i) {
+      out << "  initial begin\n"
+             "    P x, y;\n"
+             "    x = new;\n"
+             "    y = new x;\n"
+             "  end\n";
+    }
+    out << "endmodule\n";
+  }
+  constexpr std::string_view kStopped =
+      "error: too many errors emitted, stopping now\n"
+      "note: give '--error-limit 0' to show every error\n";
+  for (const auto& [limit, shown] :
+       {std::pair<std::optional<std::string_view>, std::size_t>{
+            std::nullopt, 20},
+        {"3", 3},
+        {"25", kRefusals},
+        {"0", kRefusals}}) {
+    std::vector<std::string> args = {
+        "build",      "--backend", backend,
+        "--no-color", "-o",        (*tmp_or / "program").string(),
+        "--top",      "Test",      src.string()};
+    if (limit.has_value()) {
+      args.emplace_back("--error-limit");
+      args.emplace_back(*limit);
+    }
+    const auto run = RunChildProcess(lyra, args);
+    const std::string asked{limit.value_or("none")};
+    EXPECT_THAT(run, ExitedWithCode(1))
+        << backend << ", limit " << asked << "\n"
+        << run.stderr_text;
+    const bool past = shown < kRefusals;
+    EXPECT_EQ(
+        Holding(ErrorLines(run.stderr_text), "error: a shallow copy"), shown)
+        << backend << ", limit " << asked << "\n"
+        << run.stderr_text;
+    EXPECT_EQ(run.stderr_text.contains(kStopped), past)
+        << backend << ", limit " << asked << "\n"
+        << run.stderr_text;
+    EXPECT_TRUE(
+        run.stderr_text.ends_with(std::format("{} errors generated.\n", shown)))
+        << backend << ", limit " << asked << "\n"
+        << run.stderr_text;
+  }
 }
 
 // A procedure that never stops to wait cannot be told from one that is only

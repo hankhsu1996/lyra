@@ -107,15 +107,19 @@ auto Emit(
       sink);
   auto semantic = lyra::compiler::LowerToSemantic(
       *design, passes, sink, width,
-      [&](lyra::mir::CompilationUnit unit) { return project.Write(unit); },
-      [&project](lyra::driver::EmittedUnit unit) {
+      [&](lyra::mir::CompilationUnit unit,
+          lyra::diag::DiagnosticSink& refusals) {
+        return project.Write(unit, refusals);
+      },
+      [&project](lyra::driver::WrittenUnit unit) {
         project.Collect(std::move(unit));
       });
   if (!semantic.has_value()) {
     return {};
   }
   // What the program's notices say is no part of what this asks.
-  if (auto finished = project.Finish(semantic->root, ""); !finished) {
+  project.Finish(semantic->root, "");
+  if (sink.HasErrors()) {
     return {};
   }
   return ReadEveryFileUnder(dir);

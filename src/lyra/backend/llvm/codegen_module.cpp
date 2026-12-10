@@ -74,37 +74,42 @@ CodeGenModule::CodeGenModule(const lir::CompilationUnit& unit)
       functions_(unit.functions.size()) {
 }
 
-auto CodeGenModule::Run() -> diag::Result<EmittedModule> {
+auto CodeGenModule::Run(diag::DiagnosticSink& sink)
+    -> std::optional<EmittedModule> {
   // A body gives a closure it builds storage of the closure's size, so a
   // capture this backend cannot hold is refused before any body asks.
   for (const lir::ClosureId id : unit_->closures.Ids()) {
     auto placed = PlacedMembersOf(
         unit_->types.Intern(lir::Type{lir::ClosureType{.closure_id = id}}));
     if (!placed) {
-      return std::unexpected(std::move(placed.error()));
+      sink.Report(std::move(placed.error()));
     }
   }
+  if (sink.HasErrors()) return std::nullopt;
   // Every function is declared before any body is generated, because a body may
   // call one whose own body is generated later, including itself.
   for (const lir::FunctionId id : unit_->functions.Ids()) {
     functions_.Append(DeclareCallable(id));
   }
   for (const lir::StaticStorage& storage : unit_->static_storage) {
-    auto defined = DefineSharedStorage(storage);
-    if (!defined) {
-      return std::unexpected(std::move(defined.error()));
+    if (auto defined = DefineSharedStorage(storage); !defined) {
+      sink.Report(std::move(defined.error()));
     }
   }
+  // A body reads the storage it names, so storage this backend cannot lay out
+  // is refused before any body is generated, as a closure is.
+  if (sink.HasErrors()) return std::nullopt;
   for (const lir::FunctionId id : unit_->functions.Ids()) {
     const auto in_function =
         diag::FailureContext::InFunction(unit_->functions.Get(id).name);
     const profiling::TimeTraceScope span(
         "emit function", [&] { return unit_->functions.Get(id).name; });
-    auto generated = CodeGenFunction(*this, id).Run();
-    if (!generated) {
-      return std::unexpected(std::move(generated.error()));
+    if (auto generated = CodeGenFunction(*this, id).Run(); !generated) {
+      sink.Report(std::move(generated.error()));
     }
   }
+  // What follows reads every function above as generated.
+  if (sink.HasErrors()) return std::nullopt;
   value_types_.EmitDeclared();
   // Every class a value is built of states its tables.
   for (const lir::ClassId id : unit_->classes.Ids()) {
@@ -119,13 +124,13 @@ auto CodeGenModule::Run() -> diag::Result<EmittedModule> {
   }
   for (const lir::ClosureId id : unit_->closures.Ids()) {
     if (auto defined = EmitClosureDefinition(id); !defined) {
-      return std::unexpected(std::move(defined.error()));
+      sink.Report(std::move(defined.error()));
     }
   }
-  auto built = EmitSharedStorageConstruction();
-  if (!built) {
-    return std::unexpected(std::move(built.error()));
+  if (auto built = EmitSharedStorageConstruction(); !built) {
+    sink.Report(std::move(built.error()));
   }
+  if (sink.HasErrors()) return std::nullopt;
 
   std::string error;
   llvm::raw_string_ostream os(error);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -14,14 +15,17 @@
 namespace lyra::frontend {
 
 // What the rest of the compiler reads once the front end has run: the
-// elaborated design, how its diagnostics name their sources, and what a force
-// takes over as the front end was told to read the standard. The driver that
-// produced it owns the text every span names a piece of, so it has to outlive
-// this.
+// elaborated design, how its diagnostics name their sources, what a force
+// takes over as the front end was told to read the standard, and how many
+// errors a reader asked to be shown, every one where it is zero, which bounds
+// what the rest of the run reports as it bounds what the front end did. The
+// driver that produced it owns the text every span names a piece of, so it has
+// to outlive this.
 struct ParseResult {
   std::unique_ptr<slang::ast::Compilation> compilation;
   SlangSourceManager diag_sources;
   support::ForceTargets force_targets;
+  std::uint32_t error_limit;
 };
 
 // The language version a build is read under where neither its command line

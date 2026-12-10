@@ -91,10 +91,11 @@ class CovergroupLowerer {
 
   // Writes every body of the class and commits it to the unit, bringing up
   // what the class keeps for its type where `bring_up` brings up the rest of
-  // what replicates the covergroup's declaration.
-  auto PopulateBodies(
-      const WalkFrame& declaring_frame, const StorageBringUp& bring_up)
-      -> diag::Result<void>;
+  // what replicates the covergroup's declaration. Each body holding what is not
+  // yet supported is reported into the unit and the others are still written;
+  // then the class is not committed.
+  void PopulateBodies(
+      const WalkFrame& declaring_frame, const StorageBringUp& bring_up);
 
  private:
   UnitLowerer* unit_lowerer_;

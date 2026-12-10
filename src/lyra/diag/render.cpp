@@ -61,27 +61,20 @@ auto RenderDiagnostics(
     const DiagnosticSink& sink, const SourceManager& source_manager,
     const RenderOptions& opts) -> std::string {
   std::string out;
-  std::uint32_t error_count = 0;
-  std::uint32_t warning_count = 0;
-  bool asks_for_report = false;
   for (const auto& d : sink.Diagnostics()) {
-    switch (d.primary.kind) {
-      case DiagKind::kError:
-      case DiagKind::kUnsupported:
-      case DiagKind::kHostError:
-        ++error_count;
-        break;
-      case DiagKind::kInternalError:
-        ++error_count;
-        asks_for_report = true;
-        break;
-      case DiagKind::kWarning:
-        ++warning_count;
-        break;
-      case DiagKind::kNote:
-        break;
-    }
     out += RenderDiagnostic(d, source_manager, opts);
+  }
+  const std::uint32_t error_count = sink.ErrorCount();
+  const std::uint32_t warning_count = sink.WarningCount();
+  // Said where the errors stop, and counted with none of them, so the count is
+  // of what the reader was shown.
+  if (sink.TooManyErrors()) {
+    out += source_manager.Show(
+        DiagKind::kError, SourceSpan{}, "too many errors emitted, stopping now",
+        opts.use_color);
+    out += source_manager.Show(
+        DiagKind::kNote, SourceSpan{},
+        "give '--error-limit 0' to show every error", opts.use_color);
   }
   if (error_count == 0 && warning_count == 0) {
     return out;
@@ -101,7 +94,7 @@ auto RenderDiagnostics(
   out += std::format("{} generated.\n", summary);
   // Asked once for the run, however many of its failures were the compiler's
   // own.
-  if (asks_for_report) {
+  if (sink.HasInternalErrors()) {
     out += std::format("{}\n", BugReportRequest());
   }
   return out;

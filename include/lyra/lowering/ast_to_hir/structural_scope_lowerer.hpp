@@ -82,8 +82,18 @@ class StructuralScopeLowerer {
   // the elaboration it is lowered from into it, and returns it beside how that
   // object builds its children. `parent_frame` is the caller's walk frame; this
   // scope's own ScopeFrameId and `&scope` are pushed by Run before dispatching
-  // to per-member helpers.
-  auto Run(WalkFrame parent_frame) -> diag::Result<BuiltScope>;
+  // to per-member helpers. A member or a connection holding what is not yet
+  // supported is reported and the walk goes on to the next, so every such one
+  // is named; then nothing comes back. Every declaration of the scope that
+  // cannot be lowered is reported too, and then the walk stops before any
+  // member, since every member may name one. A refused body of a class or a
+  // covergroup the scope replicates is that class's, and leaves the scope
+  // whole.
+  auto Run(WalkFrame parent_frame) -> std::optional<BuiltScope>;
+
+  // Reports what a member of this scope, or a connection it makes, holds that
+  // is not yet supported.
+  void Refuse(diag::Diagnostic refused);
 
   [[nodiscard]] auto LoweredFrom() const -> const slang::ast::Scope& {
     return *slang_scope_;
@@ -108,8 +118,7 @@ class StructuralScopeLowerer {
       -> diag::Result<hir::Expr>;
 
  private:
-  auto DeclareDifferingParameters(hir::StructuralScope& scope, WalkFrame frame)
-      -> diag::Result<void>;
+  void DeclareDifferingParameters(hir::StructuralScope& scope, WalkFrame frame);
   auto SuppliedDeclarationOf(
       const slang::ast::ParameterSymbol& parameter, WalkFrame frame)
       -> diag::Result<hir::StructuralDataObjectKind>;
@@ -183,9 +192,8 @@ class StructuralScopeLowerer {
   auto PopulateInstanceArrayMember(
       const slang::ast::InstanceArraySymbol& array, WalkFrame frame)
       -> diag::Result<void>;
-  auto PopulatePortConnections(
-      const slang::ast::Scope& slang_scope, WalkFrame frame)
-      -> diag::Result<void>;
+  void PopulatePortConnections(
+      const slang::ast::Scope& slang_scope, WalkFrame frame);
   auto PopulateNetAliasMember(
       const slang::ast::NetAliasSymbol& alias, WalkFrame frame)
       -> diag::Result<void>;
@@ -198,7 +206,7 @@ class StructuralScopeLowerer {
       WalkFrame frame) -> diag::Result<std::optional<hir::DescribedDataObject>>;
   // What a reader by name finds of the data objects the scope declares itself.
   auto CollectDescribed(const DescribedPorts& ports, WalkFrame frame)
-      -> diag::Result<std::vector<hir::DescribedDataObject>>;
+      -> std::vector<hir::DescribedDataObject>;
   // Defines each static variable, and each constant differing per object, that
   // a body of this scope writes (LRM 6.21): a data object of the scope written
   // in the block or subroutine the source puts it in, whose initializer is an
@@ -206,7 +214,9 @@ class StructuralScopeLowerer {
   // What a reader by name finds of each is stated beside its definition.
   auto DefineWrittenStatics(
       std::span<const WrittenStatic> statics, WalkFrame frame)
-      -> diag::Result<std::vector<hir::DescribedDataObject>>;
+      -> std::vector<hir::DescribedDataObject>;
+  auto DefineWrittenStatic(const WrittenStatic& written, WalkFrame frame)
+      -> diag::Result<std::optional<hir::DescribedDataObject>>;
   auto LowerContinuousAssign(
       const slang::ast::ContinuousAssignSymbol& sym, WalkFrame frame)
       -> diag::Result<hir::ContinuousAssign>;
@@ -227,6 +237,9 @@ class StructuralScopeLowerer {
   const slang::ast::Scope* slang_scope_;
   ScopeFrameId frame_;
   hir::ScopeConstruction construction_;
+  // Whether a member of this scope was refused, which may leave one of its
+  // declarations undefined.
+  bool refused_ = false;
 };
 
 }  // namespace lyra::lowering::ast_to_hir

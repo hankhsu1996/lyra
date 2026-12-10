@@ -9,7 +9,6 @@
 #include <string_view>
 #include <unordered_map>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "lyra/backend/cpp/artifact.hpp"
@@ -96,15 +95,6 @@ struct WrittenUnit {
   std::vector<backend::cpp::CppArtifact> shared_code;
 };
 
-// A unit this target has no form for somewhere: every construct it refused,
-// and nothing written for it. Units are written side by side, so what one
-// refused travels back with it rather than into the run's report directly.
-struct RefusedUnit {
-  std::vector<diag::Diagnostic> refusals;
-};
-
-using EmittedUnit = std::variant<WrittenUnit, RefusedUnit>;
-
 // Writes the emitted C++ sources of a project into a directory. A body's code
 // is written and released as soon as it is rendered, and its declarations as
 // soon as it is collected, so what an emit holds is the bodies in flight
@@ -121,39 +111,41 @@ class CppProjectSink {
   using BodyBuilderFor =
       std::function<backend::cpp::BodyBuilder(const mir::CompilationUnit&)>;
 
-  // `refusals` is the run's sink: what a unit has no form for on this target is
-  // reported into it, and once anything has been, nothing more is written,
+  // `sink` is the run's. What the design root holds that this target has no
+  // form for, and a file a collected unit or the root cannot write, are
+  // reported into it; once it holds an error the program entry is not written,
   // because files short of the design are not a program.
   CppProjectSink(
       std::filesystem::path dir, SourceFormatting formatting,
-      BodyBuilderFor body_builder_for, diag::DiagnosticSink& refusals)
+      BodyBuilderFor body_builder_for, diag::DiagnosticSink& sink)
       : dir_(std::move(dir)),
         formatting_(formatting),
         body_builder_for_(std::move(body_builder_for)),
-        refusals_(&refusals) {
+        sink_(&sink) {
   }
 
-  // Writes the translation unit realizing one body of a unit, or nothing where
-  // the unit holds a construct this target has no form for, and hands back the
-  // unit's declarations, among them the class of each run-time-sized
-  // container type it names. Every file a body writes is named for it, and
-  // nothing here reads what the sink collects, so several bodies may be
-  // written at once.
-  [[nodiscard]] auto Write(const mir::CompilationUnit& unit) const
-      -> diag::Result<EmittedUnit>;
+  // Writes the translation unit realizing one body of a unit and hands back
+  // the unit's declarations, among them the class of each run-time-sized
+  // container type it names; or nothing, every construct the unit holds that
+  // this target has no form for having been reported into `refusals`. Every
+  // file a body writes is named for it, and nothing here reads what the sink
+  // collects, so several bodies may be written at once.
+  [[nodiscard]] auto Write(
+      const mir::CompilationUnit& unit, diag::DiagnosticSink& refusals) const
+      -> std::optional<WrittenUnit>;
 
   // Collects what writing a body left, in the order it is called, which is the
-  // order a build compiles the units in; what a body refused is reported. The
-  // declarations and the shared code it handed back are written here: every
-  // body stating one states it alike, so one another body wrote already is not
-  // written again, and one that reads otherwise is this compiler's defect.
-  void Collect(EmittedUnit unit);
+  // order a build compiles the units in. The declarations and the shared code
+  // it handed back are written here: every body stating one states it alike, so
+  // one another body wrote already is not written again, and one that reads
+  // otherwise is this compiler's defect.
+  void Collect(WrittenUnit written);
 
   // Closes the project: the design root's own files and the program entry,
   // which hands the runtime the program's `notices`. None of them may be
-  // written until every unit has been collected.
-  auto Finish(const mir::CompilationUnit& root, std::string_view notices)
-      -> diag::Result<void>;
+  // written until every unit has been collected, nor once anything has been
+  // reported.
+  void Finish(const mir::CompilationUnit& root, std::string_view notices);
 
   // Hands over what emission produced, in the order the units were collected,
   // each translation unit with every file of the project it reaches.
@@ -177,7 +169,7 @@ class CppProjectSink {
   std::filesystem::path dir_;
   SourceFormatting formatting_;
   BodyBuilderFor body_builder_for_;
-  diag::DiagnosticSink* refusals_;
+  diag::DiagnosticSink* sink_;
   // Each file every body states alike written so far -- a declaration, or
   // shared code -- by its path, as a digest of what it says.
   std::unordered_map<std::string, stable_hash::Fingerprint> stated_;

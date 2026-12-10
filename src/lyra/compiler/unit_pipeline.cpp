@@ -1,7 +1,6 @@
 #include "lyra/compiler/unit_pipeline.hpp"
 
 #include <cstddef>
-#include <expected>
 #include <format>
 #include <optional>
 #include <utility>
@@ -48,19 +47,20 @@ auto LowerUnitToSemantic(
     const hir::CompilationUnit& unit,
     support::CombinationalUpdates combinational_updates,
     const mir_transform::PassOptions& passes,
-    const diag::SourceManager& sources) -> diag::Result<mir::CompilationUnit> {
+    const diag::SourceManager& sources, diag::DiagnosticSink& sink)
+    -> std::optional<mir::CompilationUnit> {
   const profiling::TimeTraceScope span(
       "lower to MIR", [&] { return unit.body_name; });
   const base::WorkStage stage("mir");
   lowering::hir_to_mir::UnitLowerer lowerer(
-      unit, combinational_updates, sources);
+      unit, combinational_updates, sources, sink);
   auto semantic = [&] {
     if (!hir::RootsAnObject(unit.definition)) return lowerer.RunNamespace();
     if (!unit.builds_objects) return lowerer.RunUninstantiated();
     return lowerer.RunObjectRoot();
   }();
   if (!semantic) {
-    return semantic;
+    return std::nullopt;
   }
   mir::CompilationUnit transformed =
       mir_transform::Transform(*std::move(semantic), passes, sources);
@@ -85,13 +85,14 @@ auto BuiltTypeOperationBody(
 auto LowerUnitToExecutable(
     const mir::CompilationUnit& unit, const mir_transform::PassOptions& passes,
     const TypeOperationCollection& collection,
-    const diag::SourceManager& sources) -> diag::Result<lir::CompilationUnit> {
+    const diag::SourceManager& sources, diag::DiagnosticSink& sink)
+    -> std::optional<lir::CompilationUnit> {
   const profiling::TimeTraceScope span(
       "lower to LIR", [&] { return unit.body_name; });
   const base::WorkStage stage("lir");
-  auto lowered = lowering::mir_to_lir::UnitLowerer::LowerUnit(unit);
+  auto lowered = lowering::mir_to_lir::UnitLowerer::LowerUnit(unit, sink);
   if (!lowered) {
-    return std::unexpected(std::move(lowered.error()));
+    return std::nullopt;
   }
   lowering::mir_to_lir::UnitLowerer& lowerer = *lowered;
   const auto transformed_body = [&](const mir::TypeOperationTarget& source)
@@ -117,15 +118,17 @@ auto LowerUnitToExecutable(
         lowerer.MarkOperationUsed(used);
       }
     }
-    auto stated = [&] {
+    const bool stated = [&] {
       const profiling::TimeTraceScope building(
           "lower pending operations", [&] { return unit.body_name; });
       return lowerer.LowerPendingOperations(transformed_body);
     }();
-    if (!stated) {
-      return std::unexpected(std::move(stated.error()));
+    // What follows -- another round, or the unit handed over and checked --
+    // reads every body lowered so far, which one refused leaves undefined.
+    if (sink.HasErrors()) {
+      return std::nullopt;
     }
-    if (!*stated) {
+    if (!stated) {
       break;
     }
   }

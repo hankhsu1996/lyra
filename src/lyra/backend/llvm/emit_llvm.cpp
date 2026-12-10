@@ -1,4 +1,5 @@
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -17,6 +18,7 @@
 #include "lyra/backend/llvm/emit.hpp"
 #include "lyra/backend/llvm/runtime_entry.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/diag/sink.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/symbol_name.hpp"
 
@@ -48,9 +50,9 @@ auto EmittedModule::Release() && -> Owned {
   return Owned{.context = std::move(context_), .module = std::move(module_)};
 }
 
-auto EmitModule(const lir::CompilationUnit& unit)
-    -> diag::Result<EmittedModule> {
-  return CodeGenModule(unit).Run();
+auto EmitModule(const lir::CompilationUnit& unit, diag::DiagnosticSink& sink)
+    -> std::optional<EmittedModule> {
+  return CodeGenModule(unit).Run(sink);
 }
 
 auto EmitProgramEntry(

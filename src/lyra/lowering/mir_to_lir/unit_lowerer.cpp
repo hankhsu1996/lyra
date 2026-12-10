@@ -87,17 +87,19 @@ auto TranslateRecordKind(mir::RecordKind kind) -> lir::RecordKind {
 
 }  // namespace
 
-auto UnitLowerer::LowerUnit(const mir::CompilationUnit& mir)
-    -> diag::Result<UnitLowerer> {
+auto UnitLowerer::LowerUnit(
+    const mir::CompilationUnit& mir, diag::DiagnosticSink& sink)
+    -> std::optional<UnitLowerer> {
   mir::RequireLegalized(mir, "mir_to_lir");
-  UnitLowerer lowerer(mir);
-  if (auto populated = lowerer.Populate(); !populated) {
-    return std::unexpected(std::move(populated.error()));
-  }
+  UnitLowerer lowerer(mir, sink);
+  lowerer.Populate();
+  // What a class answers about its parts reads the class whole.
+  if (lowerer.Reported()) return std::nullopt;
+  lowerer.StateClassSteps();
   return lowerer;
 }
 
-auto UnitLowerer::Populate() -> diag::Result<void> {
+void UnitLowerer::Populate() {
   // Every identity a declaration gives the unit is taken before any body is
   // lowered, because a body may name a function whose own body is lowered
   // later -- including itself, and a body may build a closure whose own body
@@ -227,7 +229,8 @@ auto UnitLowerer::Populate() -> diag::Result<void> {
         FunctionLowerer(*this, shared.definition, shared.linkage.foreign_name)
             .Run();
     if (!fn) {
-      return std::unexpected(std::move(fn.error()));
+      Report(std::move(fn.error()));
+      continue;
     }
     fn->linkage = mir::ForeignScopeEntryLinkage();
     out_.functions.Add(AttributesOf(shared.definition), *std::move(fn));
@@ -245,7 +248,8 @@ auto UnitLowerer::Populate() -> diag::Result<void> {
         FunctionLowerer(*this, callable.code, NamespaceCallableSymbolOf(id))
             .Run();
     if (!fn) {
-      return std::unexpected(std::move(fn.error()));
+      Report(std::move(fn.error()));
+      continue;
     }
     fn->linkage = mir::LinkageOf(*mir_, mir::CallableTarget{.callable = id});
     out_.functions.Define(FunctionOf(id), *std::move(fn));
@@ -261,7 +265,8 @@ auto UnitLowerer::Populate() -> diag::Result<void> {
                     RecordMethodSymbolOf(method))
                     .Run();
       if (!fn) {
-        return std::unexpected(std::move(fn.error()));
+        Report(std::move(fn.error()));
+        continue;
       }
       fn->linkage = mir::LinkageOf(*mir_, id);
       out_.functions.Define(FunctionOf(method), *std::move(fn));
@@ -274,11 +279,7 @@ auto UnitLowerer::Populate() -> diag::Result<void> {
       out_.classes.Define(LirClass(id), LowerDeclaredClass(id, declared));
       continue;
     }
-    auto cls = LowerClass(id, declared);
-    if (!cls) {
-      return std::unexpected(std::move(cls.error()));
-    }
-    out_.classes.Define(LirClass(id), *std::move(cls));
+    out_.classes.Define(LirClass(id), LowerClass(id, declared));
   }
   if (const mir::RootedTree* tree = mir::RootedTreeOf(*mir_)) {
     out_.root = LirClass(tree->root);
@@ -300,15 +301,13 @@ auto UnitLowerer::Populate() -> diag::Result<void> {
                   *this, id, lir::ClosureInvokeSymbol(out_.body_name, id.value))
                   .Run();
     if (!fn) {
-      return std::unexpected(std::move(fn.error()));
+      Report(std::move(fn.error()));
+      continue;
     }
     fn->linkage = mir::LinkageOf(*mir_, mir::CallableTarget{.callable = body});
     out_.functions.Define(closure.invoke, *std::move(fn));
     out_.closures.Define(ClosureDeclaration(id), std::move(closure));
   }
-
-  StateClassSteps();
-  return {};
 }
 
 auto UnitLowerer::ResolveTarget(
@@ -360,7 +359,7 @@ void UnitLowerer::MarkOperationUsed(const lir::TypeOperation& operation) {
 }
 
 auto UnitLowerer::LowerPendingOperations(const OperationBodyProvider& bodies)
-    -> diag::Result<bool> {
+    -> bool {
   std::vector<PendingOperation> pending = std::exchange(pending_, {});
   for (const auto& [operation, target] : pending) {
     std::optional<mir::CallableCode> body = bodies(target);
@@ -388,7 +387,8 @@ auto UnitLowerer::LowerPendingOperations(const OperationBodyProvider& bodies)
                       operation.answers, arguments))
                   .Run();
     if (!fn) {
-      return std::unexpected(std::move(fn.error()));
+      Report(std::move(fn.error()));
+      continue;
     }
     fn->linkage = mir::LinkageOf(*mir_, target);
     out_.functions.Define(function, *std::move(fn));
@@ -571,7 +571,7 @@ void UnitLowerer::TakeDispatchOrdinals(
 }
 
 auto UnitLowerer::LowerClass(mir::ClassId owner, const mir::Class& cls)
-    -> diag::Result<lir::Class> {
+    -> lir::Class {
   lir::Class out;
   out.identity = cls.identity;
   out.linkage = mir::LinkageOf(*mir_, owner);
@@ -597,11 +597,12 @@ auto UnitLowerer::LowerClass(mir::ClassId owner, const mir::Class& cls)
             *this, mir_->callables.Get(*declared.constructor).code,
             ConstructorSymbolOf(owner))
             .Run();
-    if (!constructor) {
-      return std::unexpected(std::move(constructor.error()));
+    if (constructor) {
+      constructor->linkage = out.linkage;
+      out_.functions.Define(function, *std::move(constructor));
+    } else {
+      Report(std::move(constructor.error()));
     }
-    constructor->linkage = out.linkage;
-    out_.functions.Define(function, *std::move(constructor));
   }
 
   // Only a callable this unit defines becomes a function: a pure virtual has
@@ -615,7 +616,8 @@ auto UnitLowerer::LowerClass(mir::ClassId owner, const mir::Class& cls)
     std::string symbol = ClassBodySymbolOf(cid);
     auto fn = FunctionLowerer(*this, code, std::move(symbol)).Run();
     if (!fn) {
-      return std::unexpected(std::move(fn.error()));
+      Report(std::move(fn.error()));
+      continue;
     }
     fn->linkage = out.linkage;
     out_.functions.Define(*body, *std::move(fn));

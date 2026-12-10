@@ -79,9 +79,10 @@ class ClassDeclLowerer {
   // the whole class comes up too, unless a run-time class keeps it: a
   // structural scope's instance, once per instance, or the namespace unit's two
   // design-wide bodies -- either way each cell in place before any initializer
-  // of the design runs (LRM 8.9, 10.5).
-  auto PopulateBodies(WalkFrame declaring_frame, StorageBringUp owner_bring_up)
-      -> diag::Result<void>;
+  // of the design runs (LRM 8.9, 10.5). Each body holding what is not yet
+  // supported is reported into the unit and the others are still lowered; then
+  // the class is not committed.
+  void PopulateBodies(WalkFrame declaring_frame, StorageBringUp owner_bring_up);
 
  private:
   // What the class declares, which states what its bodies here compile against.

@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <concepts>
 #include <expected>
 #include <optional>
 #include <span>
@@ -154,20 +153,15 @@ auto KeptValue(Lowerer& lowerer, const WalkFrame& frame, const KeptPiece& kept)
 // it -- and a history has to record every tick of its clock whether or not
 // anything is reading it, so it is lowered as one.
 template <ExprLowerer Lowerer>
-auto LowerSampler(Lowerer& reader, const WalkFrame& ctor_frame, hir::ExprId id)
+auto LowerSampler(
+    const StructuralScopeLowerer& scope, Lowerer& reader,
+    const WalkFrame& ctor_frame, hir::ExprId id)
     -> diag::Result<mir::CallableCode> {
   mir::CompilationUnit& unit = reader.Owner().Unit();
   const hir::Expr& call = reader.HirExprs().Get(id);
   const std::vector<KeptPiece> kept = reader.Histories().PiecesOf(id);
-  // What runs it is the instance's: the scope enclosing a body, or the scope
-  // itself among its own expressions.
-  const StructuralScopeLowerer& scope = [&]() -> const StructuralScopeLowerer& {
-    if constexpr (std::same_as<Lowerer, ProcessLowerer>) {
-      return reader.EnclosingScopeLowerer();
-    } else {
-      return reader;
-    }
-  }();
+  // What runs it is the instance of `scope`, whichever of its bodies reads the
+  // history.
   return ScopeExecution(
       scope, ctor_frame, call.span,
       [&](const WalkFrame& body_frame) -> diag::Result<void> {
@@ -255,9 +249,8 @@ auto PriorTicksOfOperand(const WalkFrame& frame, hir::ExprId call)
 
 template <ExprLowerer Lowerer>
 auto KeepSampledHistories(
-    Lowerer& reader, const WalkFrame& ctor_frame,
-    const WalkFrame& activate_frame)
-    -> diag::Result<std::vector<HistorySampler>> {
+    StructuralScopeLowerer& scope, Lowerer& reader, const WalkFrame& ctor_frame,
+    const WalkFrame& activate_frame) -> std::vector<HistorySampler> {
   std::vector<HistorySampler> samplers;
   // A history kept through another reads that one's, so each is filled after
   // the histories of the calls inside its operand, which the arena holds
@@ -279,16 +272,20 @@ auto KeepSampledHistories(
       }
     }
     filled.push_back(id);
-    auto sampler_or = LowerSampler(reader, ctor_frame, id);
-    if (!sampler_or) return std::unexpected(std::move(sampler_or.error()));
+    auto sampler_or = LowerSampler(scope, reader, ctor_frame, id);
+    if (!sampler_or) {
+      scope.Refuse(std::move(sampler_or.error()));
+      continue;
+    }
     samplers.push_back(
         HistorySampler{
             .body = reader.Owner().Unit().AddClassCallable(
                 ctor_frame.current_class.id, std::nullopt,
                 *std::move(sampler_or)),
             .written_at = reader.HirExprs().Get(id).span});
-    if (auto filled = InstallHistory(reader, activate_frame, id); !filled) {
-      return std::unexpected(std::move(filled.error()));
+    if (auto installed = InstallHistory(reader, activate_frame, id);
+        !installed) {
+      scope.Refuse(std::move(installed.error()));
     }
   }
   return samplers;
@@ -391,11 +388,11 @@ auto LowerValueChangeCall(
 }
 
 template auto KeepSampledHistories(
-    ProcessLowerer&, const WalkFrame&, const WalkFrame&)
-    -> diag::Result<std::vector<HistorySampler>>;
+    StructuralScopeLowerer&, ProcessLowerer&, const WalkFrame&,
+    const WalkFrame&) -> std::vector<HistorySampler>;
 template auto KeepSampledHistories(
-    const StructuralScopeLowerer&, const WalkFrame&, const WalkFrame&)
-    -> diag::Result<std::vector<HistorySampler>>;
+    StructuralScopeLowerer&, const StructuralScopeLowerer&, const WalkFrame&,
+    const WalkFrame&) -> std::vector<HistorySampler>;
 template auto ReadOfKeptPiece(
     ProcessLowerer&, const hir::Expr&, const WalkFrame&)
     -> std::optional<diag::Result<mir::Expr>>;

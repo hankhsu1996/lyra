@@ -1186,21 +1186,21 @@ auto LinkProgram(
   return {};
 }
 
-auto CppProjectSink::Write(const mir::CompilationUnit& unit) const
-    -> diag::Result<EmittedUnit> {
+auto CppProjectSink::Write(
+    const mir::CompilationUnit& unit, diag::DiagnosticSink& refusals) const
+    -> std::optional<WrittenUnit> {
   const profiling::TimeTraceScope span(
       "emit C++", [&] { return unit.body_name; });
   const base::WorkStage stage("cpp");
-  diag::DiagnosticSink refused;
   const backend::cpp::CppUnitArtifacts artifacts = backend::cpp::EmitCppUnit(
       unit, backend::cpp::TypeOperationBodiesOf(unit, body_builder_for_(unit)),
-      refused);
-  if (refused.HasErrors()) {
-    status::Errors(refused.Diagnostics().size());
-    return RefusedUnit{.refusals = refused.Diagnostics()};
+      refusals);
+  if (refusals.HasErrors()) {
+    return std::nullopt;
   }
   if (auto r = WriteArtifact(artifacts.code); !r) {
-    return std::unexpected(std::move(r.error()));
+    refusals.Report(std::move(r.error()));
+    return std::nullopt;
   }
   statistics::RecordBody(
       unit.body_name, {statistics::Artifact{
@@ -1242,7 +1242,7 @@ void CppProjectSink::WriteSharedCode(WrittenUnit& written) {
       continue;
     }
     if (auto r = WriteArtifact(code); !r) {
-      refusals_->Report(std::move(r.error()));
+      sink_->Report(std::move(r.error()));
       continue;
     }
     written_.push_back(code.relpath);
@@ -1268,7 +1268,7 @@ void CppProjectSink::WriteDeclarations(WrittenUnit& written) {
       continue;
     }
     if (auto r = WriteArtifact(declaration); !r) {
-      refusals_->Report(std::move(r.error()));
+      sink_->Report(std::move(r.error()));
       continue;
     }
     includes_of_.emplace(declaration.relpath, declaration.includes);
@@ -1283,46 +1283,35 @@ void CppProjectSink::WriteDeclarations(WrittenUnit& written) {
   statistics::RecordBody(written.body_name, std::move(recorded));
 }
 
-void CppProjectSink::Collect(EmittedUnit unit) {
+void CppProjectSink::Collect(WrittenUnit written) {
   const base::WorkStage stage("cpp");
-  std::visit(
-      Overloaded{
-          [&](WrittenUnit& written) {
-            WriteDeclarations(written);
-            WriteSharedCode(written);
-            written_.insert(
-                written_.end(), std::make_move_iterator(written.files.begin()),
-                std::make_move_iterator(written.files.end()));
-            translation_units_.push_back(std::move(written.translation_unit));
-            if (written.dpi_fragment.has_value()) {
-              dpi::AddAbiFragment(
-                  dpi_fragments_, *std::move(written.dpi_fragment));
-            }
-          },
-          [&](RefusedUnit& refused) {
-            for (diag::Diagnostic& refusal : refused.refusals) {
-              refusals_->Report(std::move(refusal));
-            }
-          }},
-      unit);
+  WriteDeclarations(written);
+  WriteSharedCode(written);
+  written_.insert(
+      written_.end(), std::make_move_iterator(written.files.begin()),
+      std::make_move_iterator(written.files.end()));
+  translation_units_.push_back(std::move(written.translation_unit));
+  if (written.dpi_fragment.has_value()) {
+    dpi::AddAbiFragment(dpi_fragments_, *std::move(written.dpi_fragment));
+  }
 }
 
-auto CppProjectSink::Finish(
-    const mir::CompilationUnit& root, std::string_view notices)
-    -> diag::Result<void> {
+void CppProjectSink::Finish(
+    const mir::CompilationUnit& root, std::string_view notices) {
   const base::WorkStage stage("cpp");
-  auto written = Write(root);
+  std::optional<WrittenUnit> written = Write(root, *sink_);
   if (!written) {
-    return std::unexpected(std::move(written.error()));
+    return;
   }
   Collect(*std::move(written));
-  if (refusals_->HasErrors()) {
-    return {};
+  if (sink_->HasErrors()) {
+    return;
   }
   const backend::cpp::CppArtifact host_main =
       backend::cpp::EmitCppHostMain(root, notices);
   if (auto r = WriteArtifact(host_main); !r) {
-    return r;
+    sink_->Report(std::move(r.error()));
+    return;
   }
   Collect(
       WrittenUnit{
@@ -1336,9 +1325,10 @@ auto CppProjectSink::Finish(
           .declarations = {},
           .shared_code = {}});
   if (formatting_ == SourceFormatting::kOn) {
-    return FormatSources(written_, dir_);
+    if (auto formatted = FormatSources(written_, dir_); !formatted) {
+      sink_->Report(std::move(formatted.error()));
+    }
   }
-  return {};
 }
 
 auto CppProjectSink::TakeSources() -> EmittedCppSources {

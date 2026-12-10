@@ -122,8 +122,24 @@ whose own lowering broke one of the compiler's invariants is that unit's report:
 nothing another unit's writes, so the other units are still attempted, and a broken invariant ends
 the unit rather than the body because it says the lowering's own state may be wrong. The checks that
 hold a unit to what its consumers require do not run on a run that reported anything, which would
-answer a stated gap with a bug report. None of this is a mode: no flag asks for the whole account,
-because the run fails either way and the work of going on is work the next run would repeat.
+answer a stated gap with a bug report. None of this is a mode: no flag changes which gaps a stage
+reaches, because the run fails either way and the work of going on is work the next run would
+repeat.
+
+**How many errors are shown is the reader's to say.** A run can reach more gaps than anyone reads,
+and work past what is read is done for nothing. The front end already takes that number,
+`--error-limit`, and Lyra's own reports answer to the same one: the front end's own default where
+none is given, and 0 for no limit. Lyra reads the option and never writes its default into it,
+because the front end also derives from a value given there how far elaboration goes. A unit's
+diagnostics are kept apart from the others' while it is lowered, and join the run's report in the
+order the design lists the units, so what is shown is the same whichever unit finished first. One
+text lowered several times, such as a block a generate loop builds once per index, reports the same
+gap each time, and the report keeps it once, as the front end keeps one of a diagnostic every
+instance raises alike. Once an error arrives past that many, the report keeps no error or warning
+more, says that it stopped, and no unit not yet started is lowered. A failure of the compiler's own
+is kept whatever the limit, since it is no gap of the design and the run's exit status says it
+happened. The limit decides only what is shown and when the run stops starting work; every unit that
+is started runs the same stages.
 
 **A request names the products it is answered with.** Asking the compiler for something is calling
 the entry for what is wanted -- the elaborated source, the design's HIR, every unit modelled
@@ -212,10 +228,10 @@ rustc's MIR building and clang's CodeGen.
    design failure (see [`backend_contract.md`](backend_contract.md)). The C++ backend's role as the
    observation surface for MIR sharpens this discipline rather than relaxing it: a place where the
    C++ render would need decision logic is a place where the LLVM IR backend would too.
-10. A run that reported anything produces nothing, and reports everything it reached: failures are
-    collected within a stage and the run stops between stages. _Requirement: the edit-compile-run
-    loop's length is not the number of gaps, and nothing short of the design is handed on as the
-    design._
+10. A run that reported anything produces nothing, and reports everything it reached, up to as many
+    errors as its reader asked to see: failures are collected within a stage and the run stops
+    between stages. _Requirement: the edit-compile-run loop's length is not the number of gaps, and
+    nothing short of the design is handed on as the design._
 
 ## Boundary to Adjacent Layers
 
@@ -255,8 +271,10 @@ rustc's MIR building and clang's CodeGen.
 - **A depth, a stage count or a set of optional slots describing what a run produced** fails the
   rule that a request names its products: every reader then has to know what its caller asked for,
   and an empty slot a reader trusted becomes a bug report at run time.
-- **A flag asking for every gap, or a run that stops at its first one** fails invariant 10: two
-  shapes for one question, and the cheap one costs the next run what this one already did.
+- **A mode that changes which gaps a stage reaches, or a run that stops at its first one** fails
+  invariant 10: two shapes for one question, and the cheap one costs the next run what this one
+  already did. The limit on how many errors are shown is not such a mode, since every unit attempted
+  runs the same stages under any limit.
 - **A summary printed by the compiler** fails the rule that the compiler records and a tool reads: a
   table is a second statement of the trace, computed in a second place, and which reading is wanted
   depends on who reads.

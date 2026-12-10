@@ -1,5 +1,6 @@
 #pragma once
 
+#include <compare>
 #include <expected>
 #include <string>
 #include <utility>
@@ -15,7 +16,7 @@
 namespace lyra::diag {
 
 struct UnknownSpan {
-  auto operator==(const UnknownSpan&) const -> bool = default;
+  auto operator<=>(const UnknownSpan&) const -> std::strong_ordering = default;
 };
 
 using DiagSpan = std::variant<SourceSpan, UnknownSpan>;
@@ -29,7 +30,8 @@ struct PrimaryDiagItem {
   DiagCode code;
   std::string message;
 
-  auto operator==(const PrimaryDiagItem&) const -> bool = default;
+  auto operator<=>(const PrimaryDiagItem&) const
+      -> std::strong_ordering = default;
 };
 
 // A note attached to a primary diagnostic. Notes have no independent
@@ -38,14 +40,14 @@ struct NoteDiagItem {
   DiagSpan span;
   std::string message;
 
-  auto operator==(const NoteDiagItem&) const -> bool = default;
+  auto operator<=>(const NoteDiagItem&) const -> std::strong_ordering = default;
 };
 
 struct Diagnostic {
   PrimaryDiagItem primary;
   std::vector<NoteDiagItem> notes;
 
-  auto operator==(const Diagnostic&) const -> bool = default;
+  auto operator<=>(const Diagnostic&) const -> std::strong_ordering = default;
 
   auto WithNote(SourceSpan span, base::DiagMessage msg) && -> Diagnostic {
     notes.push_back(

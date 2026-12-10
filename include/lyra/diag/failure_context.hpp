@@ -1,12 +1,13 @@
 #pragma once
 
 #include <exception>
-#include <expected>
+#include <optional>
 #include <string_view>
 #include <type_traits>
 #include <variant>
 
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/sink.hpp"
 #include "lyra/diag/source_span.hpp"
 
 namespace lyra::diag {
@@ -101,16 +102,19 @@ class ApplySourceSpan {
 // the next failure on this thread starts from nothing.
 auto InternalFailure(const std::exception& failure) -> Diagnostic;
 
-// Runs `work`, which answers with a `Result`, as a piece of work whose failure
-// stays its own: the compiler's own failure inside it becomes the error that
-// answer carries. This is where a failure stops unwinding, so it is used where
+// Runs `work`, which answers with what it made or with nothing where it
+// reported why into `sink`, as a piece of work whose failure stays its own:
+// the compiler's own failure inside it is reported there too, and the work
+// answers nothing. This is where a failure stops unwinding, so it is used where
 // what lies outside the work is unaffected by the work having broken.
 template <typename Work>
-auto ContainFailure(Work work) -> std::invoke_result_t<Work> {
+auto ContainFailure(DiagnosticSink& sink, Work work)
+    -> std::invoke_result_t<Work> {
   try {
     return work();
   } catch (const std::exception& failure) {
-    return std::unexpected(InternalFailure(failure));
+    sink.Report(InternalFailure(failure));
+    return std::nullopt;
   }
 }
 

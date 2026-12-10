@@ -1,5 +1,6 @@
 #pragma once
 
+#include <compare>
 #include <cstdint>
 
 namespace lyra::diag {
@@ -13,7 +14,7 @@ struct SourceSpan {
   std::uint64_t start = 0;
   std::uint64_t end = 0;
 
-  auto operator==(const SourceSpan&) const -> bool = default;
+  auto operator<=>(const SourceSpan&) const -> std::strong_ordering = default;
 };
 
 }  // namespace lyra::diag
