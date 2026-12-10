@@ -79,16 +79,35 @@ because the language has no private one. `incdir` is searched by the library's o
 since a library's macros are part of what it offers and its private headers are not, as Bender draws
 the same line. No define crosses, and no setting of `[compile]`.
 
-**One build has one language version and one default time scale.** The front end reads one build
-under one of each -- the command line's where it gives one, else the root's -- so a dependency
-declaring a `std` or a `timescale` other than the build's is refused rather than read as a different
-library from the one its own build makes, and one leaving either undeclared is read under the
-build's. A library that needs its own time unit states it in its text with `timeunit` or
-`` `timescale ``, since a design element stating none takes the tool's default (LRM 3.14.2.3, 22.7);
-one that needs its own keyword version states it with `` `begin_keywords `` (LRM 22.14).
-`coalesce_comb_updates` is each library's own: each unit is lowered under its own library's answer
-([scheduling.md](scheduling.md)). `assertions` is the root's, since eliding an assertion changes
-nothing the design computes.
+**One build is read under one reading of the standard.** Text is written against a reading: a
+language version, a default time scale, a form the standard forbids that its authors take as a
+warning, a tolerance of a form the front end refuses by default. Each is a fact of the text, as its
+language is, and the declaration states it once instead of every build retyping it. The front end
+reads one value of each such option, and one level of each warning, over the whole build. Each is
+the command line's where it gives one, else the root's; a list option holds the command line's
+values and then the root's, and a warning's level is the root's `[compile.warnings]` with the
+command line's `-W` standing over it where it names that warning. A broader `-W` -- a group holding
+it, or `-Werror` -- does not, because the front end, as clang reads `-Wno-error=X -Werror`, lets the
+option naming a diagnostic most narrowly decide it, so a form the root takes as a warning stays one
+under a build that turns every other warning into an error. A dependency declaring one of them is
+read as it declares only where the front end reads every setting the statement decides alike under
+its statements and the build's reading, as clang compares a module's language options and diagnostic
+levels with the compilation's after both are processed. A setting is what a part of the front end is
+handed and reads -- a flag, a list, the version, the time scale, a diagnostic's severity -- defaults
+and what a compatibility mode gives already applied, so a list is the set the front end keeps and
+two spellings of one version or one time scale are one. A statement decides its option's own
+setting, and every setting a front end given that option alone reads differently under each value it
+can take, where those are few, a flag's two and a compatibility mode's modes. A compatibility mode
+has no setting of its own, since no part reads it once options are processed, only what it sets, so
+`default` stated against a build read under `vcs` is refused at a flag the two read differently. A
+warning's level decides the severity of each diagnostic its name stands for. A dependency the front
+end reads otherwise is refused rather than read as a different library from the one its own build
+makes, and one leaving any of them undeclared is read under the build's. A library that needs its
+own time unit states it in its text with `timeunit` or `` `timescale ``, since a design element
+stating none takes the tool's default (LRM 3.14.2.3, 22.7); one that needs its own keyword version
+states it with `` `begin_keywords `` (LRM 22.14). `coalesce_comb_updates` is each library's own:
+each unit is lowered under its own library's answer ([scheduling.md](scheduling.md)). `assertions`
+is the root's, since eliding an assertion changes nothing the design computes.
 
 A cell is named `cell` in the build's default library and `library.cell` in any other, so a
 library's cell has one name where the library is built and another where it is depended on, and the
@@ -120,7 +139,9 @@ port is an upstream release as Lyra prepares it, identified by the library's nam
 a port version counting Lyra's preparations of that release from 1, as vcpkg's `port-version` and
 the Bazel Central Registry's `.bcr.<n>` do. Its content is an ordinary library declaration beside
 the release's files with Lyra's patches applied, so a port is read exactly as a library of the
-project's own is.
+project's own is. Its dependencies each name a version, never a path: a release is used as it was
+published, so whatever it reaches is published too, as crates.io refuses a package with a dependency
+that names only a path.
 
 **A published port version is never changed.** Its content's digest is committed beside its recipe
 and stated in the metadata the shipped tree carries, and a test of the merge gate reads every
@@ -156,16 +177,20 @@ A manifest is committed and shared, so a value that differs per developer poison
 differs per run makes it a record of somebody's last experiment. The line is drawn by one question:
 **does the option change what program is elaborated and lowered, or how this run produces, executes
 or reports on it?** Sources, include directories, defines, library search, the top, the
-compilation-unit model, the language version and the assertion policy change the program. `-o`,
-`--backend`, `-O`, `--lto`, `--sanitize`, `--rebuild`, `--no-pch`, `--format`, `--color`, `--jobs`,
-`--cxx`, `--cache-dir`, `--ports`, `--locked`, `--time-trace` and `--stats-file` change only how
-this run produces it -- `--backend` cannot change the program at all (`north_star.md` invariant 3)
--- and each is refused in the file by name, with the rule. The front end's tool limits, diagnostics
-and thread count have no key at all, and the file refuses one as it refuses any key it does not
-know: raising a limit changes only whether the tool gives up before saying what the design computes,
-so a manifest carrying one would record one machine's patience as a fact of the design. Every
-established manifest format draws the same line as a file boundary: Cargo splits `Cargo.toml` from
-`.cargo/config.toml`, npm `package.json` from `.npmrc`.
+compilation-unit model, every option and warning level saying how the text is read (the language
+version among them) and the assertion policy change the program. `-o`, `--backend`, `-O`, `--lto`,
+`--sanitize`, `--rebuild`, `--no-pch`, `--format`, `--color`, `--jobs`, `--cxx`, `--cache-dir`,
+`--ports`, `--locked`, `--time-trace` and `--stats-file` change only how this run produces it --
+`--backend` cannot change the program at all (`north_star.md` invariant 3) -- and each is refused in
+the file by name, with the rule. The front end's tool limits are refused the same way: raising a
+limit changes only whether the tool gives up before saying what the design computes, so a manifest
+carrying one would record one machine's patience as a fact of the design. How the front end shows
+its diagnostics and how many threads it uses have no key at all, and the file refuses one as it
+refuses any key it does not know. A warning's level is different: a form reported as an error is a
+program that does not build, so the level the library's text is written for is a fact of the design,
+as Cargo's `[lints]` table is of a package. Every established manifest format draws the same line as
+a file boundary: Cargo splits `Cargo.toml` from `.cargo/config.toml`, npm `package.json` from
+`.npmrc`.
 
 **An unknown key is an error, and the top-level table namespace is closed.** A key this version does
 not know is reserved for free, and an older Lyra meeting a newer manifest fails loudly instead of
@@ -179,10 +204,12 @@ switch. `coalesce_comb_updates` is no policy in this sense but a dialect: a diff
 the standard's, asked for as the one the design is written in ([scheduling.md](scheduling.md)).
 
 **One table per question the design answers, not per consumer.** `[compile]` holds what the front
-end reads (`std`, `timescale`, `single_unit`) beside what Lyra's lowering reads (`assertions`,
-`coalesce_comb_updates`), because from the design's side "compiled as SV-2023, as a single unit,
-with its assertions skipped" is one statement, and which component acts on each part is not the
-writer's to know.
+end reads (`std`, `timescale`, `single_unit`, `compat`, the tolerances, the ways text is read before
+it is parsed, and the warnings under `[compile.warnings]`) beside what Lyra's lowering reads
+(`assertions`, `coalesce_comb_updates`), because from the design's side "compiled as SV-2023, as a
+single unit, with its assertions skipped" is one statement, and which component acts on each part is
+not the writer's to know. A key for one of the front end's options is the option's name in
+`snake_case` and takes what the option takes, so a reader of slang's documentation knows every one.
 
 ## The command line selects within the declaration
 
@@ -195,24 +222,40 @@ developer typing `--top alu` under a manifest naming the testbench wants one mod
 under accumulation the option would have no visible effect, so `--top` replaces the manifest's list,
 as `cargo run --bin x` selects among the binaries a manifest declares.
 
-| Field                              | Kind      | `lyra.toml` says | command line says               | result      |
-| ---------------------------------- | --------- | ---------------- | ------------------------------- | ----------- |
-| `defines`, `incdir`, `searchdir`   | material  | `TRACE`          | `-D DEBUG`                      | both        |
-| `files`, `dpi`                     | material  | the source list  | (none: naming one skips it)     | the file's  |
-| `dpi_defines`, `dpi_incdir`        | material  | `MODEL_TRACE`    | (none)                          | the file's  |
-| `top`                              | selection | `soc_tb`         | `--top alu`                     | `alu` alone |
-| `std`, `single_unit`, `assertions` | selection | `check`          | `--assertions skip`             | `skip`      |
-| `coalesce_comb_updates`            | selection | `true`           | `--coalesce-comb-updates=false` | `false`     |
+| Field                                      | Kind      | `lyra.toml` says | command line says               | result      |
+| ------------------------------------------ | --------- | ---------------- | ------------------------------- | ----------- |
+| `defines`, `incdir`, `searchdir`           | material  | `TRACE`          | `-D DEBUG`                      | both        |
+| `files`, `dpi`                             | material  | the source list  | (none: naming one skips it)     | the file's  |
+| `dpi_defines`, `dpi_incdir`                | material  | `MODEL_TRACE`    | (none)                          | the file's  |
+| `top`                                      | selection | `soc_tb`         | `--top alu`                     | `alu` alone |
+| `std`, `single_unit`, `assertions`         | selection | `check`          | `--assertions skip`             | `skip`      |
+| `coalesce_comb_updates`                    | selection | `true`           | `--coalesce-comb-updates=false` | `false`     |
+| `compat`, a tolerance                      | selection | `all`            | `--compat=vcs`                  | `vcs`       |
+| `translate_off_format`, `ignore_directive` | material  | `pragma`         | `--ignore-directive=protect`    | both        |
+| `[compile.warnings]`                       | selection | `"warn"`         | `-Werror=<name>`                | `error`     |
+
+The text itself stands over both. A `` `begin_keywords `` region is read under the version it names
+(LRM 22.14), and a diagnostic pragma sets a warning's level from its own line onward, whatever the
+command line or the file said, because the line of text nearest a form is the most specific
+statement of how it is to be read.
 
 **A field is admitted only if the command line can express both of its values, or flipping it per
 invocation is not a real operation.** A flag that only sets true cannot unset what a manifest set,
 so `--assertions` takes a named value and `--coalesce-comb-updates` takes `=false`; `single_unit`
 needs no negative spelling, since a design is written for one compilation-unit model.
 
-The merge is per field, over parsed values, never by splicing the manifest's values into the
-argument list: Lyra's options share the front end's command line, where a single-valued option keeps
-the first value it is given, so splicing would make the manifest win every selection or land its
-material after the caller's.
+The merge of Lyra's own fields is per field, over parsed values. Lyra's options share the front
+end's command line, where a single-valued option keeps the first value it is given, so splicing a
+value of the manifest's in front of the invocation's would make the manifest win every selection,
+and splicing one after would land its material after the caller's where order is significant. An
+option that is the front end's alone is the exception, and is handed to the front end's own parser
+after the invocation's words. The front end then keeps the invocation's value of a single-valued
+option and adds the file's values to a list, where order does not matter. `compat` is given only
+where the invocation gave none, since the front end keeps the last value of that one. A warning's
+level is handed as the `-W` options spelling it, ahead of the invocation's, since of two naming one
+warning the front end keeps the later. A value a library's file gives an option of the front end's
+that the front end does not take is refused where the file wrote it, in every library and whatever
+the invocation gives, since which values an option takes is the front end's to say.
 
 ## Where the file is, and what a path in it means
 
@@ -224,7 +267,10 @@ says where the walk began and where it stopped. **Naming a source input on the c
 discovery entirely** -- positional files and the front end's command-file options are source inputs,
 a search path is not -- because that command line is already a complete design, and merging a
 declaration found above it would make a third nobody asked for. So `lyra run --top Test test.sv`
-means the same in every directory, and no flag to turn discovery off is needed.
+means the same in every directory, and no flag to turn discovery off is needed. A command line
+naming a source input and `--config` both names two designs and is refused, as
+`cargo build --manifest-path` takes no source files: a file belongs in the declaration, where it is
+read as part of its library.
 
 **Every relative path resolves against the directory of the manifest that declares it, never against
 the process's working directory.** A declaration is committed and read from every subdirectory
@@ -291,6 +337,12 @@ timescale   = "1ns/1ps"                              # selection
 single_unit = true                                   # selection
 assertions  = "check"                                # selection: "check" or "skip"
 coalesce_comb_updates = false                        # selection: the dialect the library is written in
+compat      = "all"                                  # selection: a tolerant reading the front end names
+allow_hierarchical_const = true                      # selection: any of the front end's tolerances
+translate_off_format = ["pragma,translate_off,translate_on"]  # material
+
+[compile.warnings]
+bad-procedural-force = "warn"                        # selection: "ignore", "warn" or "error"
 ```
 
 The keys from `files` to `dpi_incdir` are one thing, a source set: source text and what reading it

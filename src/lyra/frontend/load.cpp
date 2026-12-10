@@ -31,6 +31,10 @@ namespace lyra::frontend {
 
 namespace {
 
+// The language version a build is read under where neither its command line
+// nor its declaration names one.
+constexpr std::string_view kDefaultLanguageVersion = "1800-2023";
+
 // Whether a text asks for coverage to be counted: it declares a covergroup
 // (LRM 19.3), or calls a function answering over what covergroups counted
 // (LRM 19.9). It is read off the parsed text, before the compilation exists,
@@ -97,9 +101,13 @@ void ApplyBaseline(slang::driver::Driver& driver) {
 
 }  // namespace
 
-auto Elaborate(slang::driver::Driver& driver) -> std::optional<ParseResult> {
+auto ProcessOptions(slang::driver::Driver& driver) -> bool {
   ApplyBaseline(driver);
-  if (!driver.processOptions() || !driver.parseAllSources()) {
+  return driver.processOptions(false);
+}
+
+auto Elaborate(slang::driver::Driver& driver) -> std::optional<ParseResult> {
+  if (!ProcessOptions(driver) || !driver.parseAllSources()) {
     return std::nullopt;
   }
   // Every design reads the definitions of `std`'s classes beside its own

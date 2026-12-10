@@ -52,7 +52,7 @@ auto Lower(Compilation& compilation, std::size_t width)
       std::move(compilation.front.elaborated->compilation),
       lyra::support::LoweringPolicy{
           .assertions = lyra::support::AssertionPolicy::kCheck,
-          .force_targets = lyra::support::ForceTargets::kWholeVariables},
+          .force_targets = compilation.front.elaborated->force_targets},
       sink, compilation.front.elaborated->diag_sources);
   if (!design.has_value()) {
     return std::nullopt;

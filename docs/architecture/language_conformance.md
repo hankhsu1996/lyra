@@ -111,10 +111,10 @@ it could be settled.
    carry a change upstream will not take at every move to a release, so Lyra carries out that
    meaning, and the ruling below says where it departs. For a text the standard does not settle,
    Lyra's position in that discussion is the stricter reading.
-6. **A caller may select a named compatibility mode or front end option** (`--compat`, or an option
-   for a single reading, such as `--allow-hierarchical-const`). Lyra applies the corresponding
-   analysis rules and stands behind the mode as it does the default. It does not promise to behave
-   the same as any other simulator.
+6. **A caller, or the declaration of the design being built, may select a named compatibility mode
+   or front end option** (`--compat`, or an option for a single reading, such as
+   `--allow-hierarchical-const`). Lyra applies the corresponding analysis rules and stands behind
+   the mode as it does the default. It does not promise to behave the same as any other simulator.
 7. **A build may select a dialect of execution where the standard leaves the schedule to the tool
    and a common style relies on one choice of it.** It is an option of Lyra's own lowering, never of
    analysis, and it changes what a program computes, so it is chosen where a library is compiled,
@@ -576,7 +576,8 @@ array. An `assign` or `deassign` on a whole unpacked variable stays an error, as
 does. The front end relaxes a faulty target of `force` and `release` only, and gives every faulty
 target of `assign` and `deassign` an error.
 
-`-Wno-error=bad-procedural-force` asks for it, and so does `--compat all`.
+`-Wno-error=bad-procedural-force` asks for it, and so do `--compat all` and the root's declaration
+of `bad-procedural-force = "warn"` under `[compile.warnings]`.
 
 #### A virtual interface of an interface whose code names something outside it
 
