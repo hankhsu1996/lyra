@@ -36,6 +36,11 @@ auto RuntimeCarriedMethodOf(const slang::ast::SubroutineSymbol& method)
 // tool.
 auto IsHeldWeakly(const slang::ast::ClassPropertySymbol& prop) -> bool;
 
+// Whether a shallow copy of an object (LRM 8.12) leaves `prop` at the value its
+// type starts with: a property Lyra's own definitions declare
+// `(* lyra_not_copied *)`, whose value belongs to the one object.
+auto IsLeftOutOfACopy(const slang::ast::ClassPropertySymbol& prop) -> bool;
+
 // Whether `unit` is the compilation-unit scope holding Lyra's definitions of
 // `std`'s classes.
 auto IsStdDefinitions(const slang::ast::CompilationUnitSymbol& unit) -> bool;

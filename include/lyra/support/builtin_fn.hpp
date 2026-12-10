@@ -1425,6 +1425,12 @@ enum class BuiltinFn : std::uint16_t {
   kWeakUpgrade,
   kWeakRefersTo,
   kObjectIdentity,
+  // LRM 8.12's shallow copy of the object a handle refers to: a new object of
+  // its class, made with no constructor run, holding what each of its
+  // properties holds, and the generator and the randomization modes it has
+  // (LRM 18.14.3, 18.8, 18.9). The answer is a handle of the class the source
+  // handle names, which the class of its object is or extends.
+  kCloneObject,
   // The built-in `pre_randomize()` and `post_randomize()` (LRM 18.6.2), which
   // a call reaches where no class of its lineage writes its own: the part every
   // object starts with gives them, and they do nothing, so neither is handed

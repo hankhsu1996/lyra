@@ -277,6 +277,14 @@ struct Class {
   // object and every class extending this one call, from any unit; none for
   // any other class.
   std::optional<CallableId> declaring_instance_recorder;
+  // The body assigning to an object of the class what each property holds in
+  // another object of it (LRM 8.12), as C++'s implicit copy assignment assigns
+  // each member, after the one of the class extended assigns that class's own.
+  // The shallow copy of an object of the class runs it on the object it makes,
+  // and a class extending this one runs it from its own, from any unit. None
+  // for an interface class, which has no object (LRM 8.26), and for a class no
+  // source text declares.
+  std::optional<CallableId> copy_assignment;
   // The bodies the run calls on each run-time class of a class of instances:
   // one linking it, once the run has loaded it, with the run-time classes it
   // resolves and the object keeping its static properties, and one giving those
@@ -293,13 +301,13 @@ struct Class {
   // class points at, which the runtime library reads to answer what cannot be
   // asked where the asker is compiled -- what the class extends, how an object
   // of it ends, what an instance of the design hierarchy does in each phase and
-  // the DPI-C exports it answers, what `randomize()` asks of an object of a
-  // source class, the interfaces it implements, and the body each behavior it
-  // dispatches on runs. Every unit names it by the class, so it is the class's
-  // and not one of the unit's constants, and its type is the same for every
-  // class, so only its value is here. It is stated once every class of the
-  // unit is, since it reads what the class's whole lineage gives, and none
-  // where another unit defines the class.
+  // the DPI-C exports it answers, what `randomize()` and a shallow copy ask of
+  // an object of a source class, the interfaces it implements, and the body
+  // each behavior it dispatches on runs. Every unit names it by the class, so
+  // it is the class's and not one of the unit's constants, and its type is the
+  // same for every class, so only its value is here. It is stated once every
+  // class of the unit is, since it reads what the class's whole lineage gives,
+  // and none where another unit defines the class.
   std::optional<ConstantValue> definition;
 
   // The callable this class answers the library's `callback` with, or nothing

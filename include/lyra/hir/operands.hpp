@@ -391,6 +391,7 @@ void ForEachOperand(const ExprData& data, const auto& reach) {
             optional_operand(e.initializer);
           },
           [&](const ClassNewExpr& e) { operands(e.arguments); },
+          [&](const CopyClassExpr& e) { operand(e.source); },
           [&](const AssociativeAssignmentPatternExpr& e) {
             for (const auto& entry : e.entries) {
               operand(entry.key);

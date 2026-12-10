@@ -448,6 +448,7 @@ class Writer {
         Text(p.name);
         Type(p.type);
         Kind(p.random);
+        Number(p.copied ? 1 : 0);
       });
     };
     const auto statics = [&](const DeclaredStaticProperties& of) {

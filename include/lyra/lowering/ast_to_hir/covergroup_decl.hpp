@@ -23,6 +23,11 @@ auto LowerCovergroupDecl(
     const WalkFrame& declaring_frame, diag::SourceSpan span)
     -> diag::Result<hir::CovergroupDecl>;
 
+// Whether `prop` is the variable of a covergroup a class embeds (LRM 19.4),
+// which names the instance the object made of it.
+auto NamesEmbeddedCovergroup(const slang::ast::ClassPropertySymbol& prop)
+    -> bool;
+
 // The property of a base class holding the instance a class's covergroup
 // variable `prop` names, where it is the variable of a covergroup extending
 // one a base class embeds (LRM 19.4.1), and none where `prop` holds its own.

@@ -387,6 +387,11 @@ auto lyra_rt_object_get_randstate(void* object, void* out) -> void*;
 void lyra_rt_object_set_randstate(
     void* object, const void* state, const void* location);
 
+// LRM 8.12's shallow copy of a class object, which crosses as the object
+// itself, however the copy reached it; the copy is the handle written to `out`.
+auto lyra_rt_clone_object(void* object, const void* location, void* out)
+    -> void*;
+
 // LRM 18.6.2's hooks on a class object: the built-in ones every object starts
 // with, and the ones the object's own class runs (LRM 8.26.9).
 void lyra_rt_builtin_pre_randomize();

@@ -41,13 +41,15 @@ class RandomizeSettings {
 };
 
 // A random variable as its owner keeps its mode and its cycle: the variable the
-// class declares, by the address of its storage, which is its identity for as
-// long as its owner lives, and the positions that reach an element of it, at
-// any depth -- empty for the variable itself. An element is named by its
-// positions rather than its own storage, which moves when an array holding it
-// is resized and is then free for another variable (LRM 18.8).
+// class declares, by where its storage lies -- a property by its offset within
+// its object, where every property lies at a place its class fixes, so a copy
+// of the object (LRM 8.12) names its own alike, and what the run keeps by its
+// address -- and the positions that reach an element of it, at any depth,
+// empty for the variable itself. An element is named by its positions rather
+// than its own storage, which moves when an array holding it is resized and is
+// then free for another variable (LRM 18.8).
 struct RandomVariablePath {
-  const void* declared;
+  std::uintptr_t declared;
   std::vector<std::size_t> positions;
 
   auto operator==(const RandomVariablePath&) const -> bool = default;
@@ -61,7 +63,7 @@ struct RandomVariablePath {
 
   struct Hash {
     auto operator()(const RandomVariablePath& path) const -> std::size_t {
-      std::size_t h = std::hash<const void*>{}(path.declared);
+      std::size_t h = std::hash<std::uintptr_t>{}(path.declared);
       for (const std::size_t position : path.positions) {
         h = (h ^ position) * 0x100000001b3ULL;
       }

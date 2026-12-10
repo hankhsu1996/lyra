@@ -151,6 +151,10 @@ auto FunctionTypeOf(const TypePool& types, const CallableCode& code) -> TypeId;
 // to a body it enters, whatever class the object is of.
 auto ObjectRootPointer(const TypePool& types) -> TypeId;
 
+// A handle to an object of whatever class, as the library holds one: a share
+// of the root every object is.
+auto ObjectRootHandle(const TypePool& types) -> TypeId;
+
 // A pointer to an instance of the design hierarchy, whichever scope it
 // realizes, as the library and the code a unit compiles hand one over.
 auto ScopePointer(const TypePool& types) -> TypeId;

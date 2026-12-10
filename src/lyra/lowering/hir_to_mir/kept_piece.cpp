@@ -315,6 +315,7 @@ struct PieceWalk {
               return AnswerAtTheRead(expr);
             },
             [&](const hir::ClassNewExpr&) { return AnswerAtTheRead(expr); },
+            [&](const hir::CopyClassExpr&) { return AnswerAtTheRead(expr); },
             [&](const hir::DynamicCastExpr&) { return AnswerAtTheRead(expr); },
             [&](const hir::CovergroupNewExpr&) {
               return AnswerAtTheRead(expr);

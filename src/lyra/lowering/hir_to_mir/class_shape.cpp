@@ -84,6 +84,7 @@ auto ClassShape::OpenClass() const -> mir::Class {
       .library_callbacks = library_callbacks,
       .run_time_class = std::nullopt,
       .declaring_instance_recorder = std::nullopt,
+      .copy_assignment = std::nullopt,
       .link = std::nullopt,
       .initialize = std::nullopt,
       .exports = {},

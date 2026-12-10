@@ -373,6 +373,16 @@ struct ClassNewExpr {
   auto operator==(const ClassNewExpr&) const -> bool = default;
 };
 
+// LRM 8.12 shallow copy `new source`: a new object of the class of the object
+// `source` refers to, whatever class the handle names it as, holding what that
+// object's properties hold. `Expr::type` is the handle type the front end gave
+// the expression, the type of `source`.
+struct CopyClassExpr {
+  ExprId source;
+
+  auto operator==(const CopyClassExpr&) const -> bool = default;
+};
+
 // LRM 19.3 `new` of a covergroup: an instance made from `arguments`, one per
 // formal of the covergroup. One a class embeds (LRM 19.4) is made by an object
 // of that class, `embedding`; one a structural scope declares is a type of
@@ -698,10 +708,11 @@ using ExprData = std::variant<
     ClassPropertyAccessExpr, StaticMemberAccessExpr, InterfaceMemberAccessExpr,
     InterfaceInstanceAccessExpr, ConcatExpr, StreamingConcatExpr,
     ReplicationExpr, AssignmentPatternExpr, AssignmentPatternReplicationExpr,
-    DynamicArrayNewExpr, ClassNewExpr, AssociativeAssignmentPatternExpr,
-    AssignmentPatternKeyedExpr, TaggedUnionExpr, DynamicCastExpr,
-    CovergroupNewExpr, CovergroupMethodCallExpr, CovergroupOptionsExpr,
-    RandomizeExpr, RandModeSetExpr, RandModeGetExpr, ConstraintModeSetExpr,
+    DynamicArrayNewExpr, ClassNewExpr, CopyClassExpr,
+    AssociativeAssignmentPatternExpr, AssignmentPatternKeyedExpr,
+    TaggedUnionExpr, DynamicCastExpr, CovergroupNewExpr,
+    CovergroupMethodCallExpr, CovergroupOptionsExpr, RandomizeExpr,
+    RandModeSetExpr, RandModeGetExpr, ConstraintModeSetExpr,
     ConstraintModeGetExpr>;
 
 struct Expr {

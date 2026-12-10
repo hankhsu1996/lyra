@@ -1796,6 +1796,10 @@ class HirDumper {
                   "ClassNewExpr class={} args=[{}] {}", FormatClass(n.class_id),
                   args, FormatRunTimeClassOf(n.run_time_class));
             },
+            [](const CopyClassExpr& n) -> std::string {
+              return std::format(
+                  "CopyClassExpr source=Expr[{}]", n.source.value);
+            },
             [](const AssociativeAssignmentPatternExpr& a) -> std::string {
               std::string entries;
               for (std::size_t i = 0; i < a.entries.size(); ++i) {
@@ -2346,7 +2350,10 @@ class HirDumper {
                   : std::string{"nothing"}));
     }
     for (const DeclaredProperty& field : declared.properties) {
-      Line(std::format("{}:Type[{}]", field.name, field.type.value));
+      Line(
+          std::format(
+              "{}:Type[{}]{}", field.name, field.type.value,
+              field.copied ? "" : " not copied"));
     }
     for (const DeclaredStatic& field : declared.static_properties) {
       Line(

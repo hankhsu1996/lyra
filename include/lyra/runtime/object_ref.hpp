@@ -39,8 +39,8 @@ class GcObject : public ObjectHeader,
   // An object of a class of this library, which states its own definition.
   explicit GcObject(const abi::ObjectDefinition& definition);
   ~GcObject();
-  GcObject(const GcObject&);
-  auto operator=(const GcObject&) -> GcObject&;
+  GcObject(const GcObject&) = delete;
+  auto operator=(const GcObject&) -> GcObject& = delete;
   GcObject(GcObject&&) = delete;
   auto operator=(GcObject&&) -> GcObject& = delete;
 
@@ -49,8 +49,8 @@ class GcObject : public ObjectHeader,
   // and what that expression is worth decides whether it was an event. A wait
   // watching it does not refer to the object (LRM 8.29), and the object's end
   // tells it nothing: nothing can write an object that is gone, so nothing a
-  // wait read of it changes. A copy of an object starts with none: what waits
-  // on the one it was copied from waits on that one.
+  // wait read of it changes. A shallow copy of an object (LRM 8.12) is another
+  // object, so what waits on the one it copies does not wait on it.
   [[nodiscard]] auto EventSource() -> Observable&;
 
   // The waits that reached this object through a weak reference (LRM 8.30.3),
@@ -62,9 +62,11 @@ class GcObject : public ObjectHeader,
   [[nodiscard]] auto Watched() const -> bool;
 
   // Which of this object's random variables and constraint blocks are on (LRM
-  // 18.8, 18.9), made the first time it is asked for, since most objects are
-  // never asked. A copy starts with every one on, as a new object does.
+  // 18.8, 18.9) and where each `randc` variable is in its cycle (LRM 18.4.2),
+  // made the first time it is asked for, since most objects are never asked.
   [[nodiscard]] auto Modes() -> RandomizationModes&;
+  // Takes those of `source`, as a shallow copy of it holds them (LRM 8.12).
+  void CopyModesOf(const GcObject& source);
 
   // A write to one of this object's properties is over.
   void PublishChange();

@@ -9,10 +9,11 @@ namespace lyra::support {
 // classes, which it finds through the object's definition: the three phases
 // the runtime drives every scope through, in the order it enters them -- every
 // route and alias is bound, then every cell takes the value its declaration
-// gives it (LRM 10.5), then every process is created (LRM 9.2); and what
+// gives it (LRM 10.5), then every process is created (LRM 9.2); what
 // `randomize()` asks of every source class (LRM 18.6): the random variables it
 // declares, the constraints it states, the random objects its handles reach,
-// and the hooks before and after (LRM 18.6.2).
+// and the hooks before and after (LRM 18.6.2); and a shallow copy of an object
+// (LRM 8.12), an object of its class made with no constructor run.
 enum class LibraryCallback : std::uint8_t {
   kScopeResolve,
   kScopeInitialize,
@@ -22,6 +23,7 @@ enum class LibraryCallback : std::uint8_t {
   kClassRandObjects,
   kClassPreRandomize,
   kClassPostRandomize,
+  kClassClone,
 };
 
 // The name a body answering it is spelled with. Every one starts with `sv_`,

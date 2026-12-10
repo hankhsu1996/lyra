@@ -19,12 +19,9 @@ namespace lyra::runtime {
 // follow from where it was made and from nothing else. `randomize()` draws
 // from it (LRM 18.15).
 //
-// A copy made by `new` (LRM 8.12) is a new object, so it is seeded as any new
-// object is rather than continuing the stream of the one it copies.
-//
-// What `randomize()` asks of the object (LRM 18.6) its class's definition
-// states, and the functions below enter it there, on the object as the root
-// every object is.
+// What `randomize()` and a shallow copy ask of the object (LRM 18.6, 8.12) its
+// class's definition states, and the functions below enter it there, on the
+// object as the root every object is.
 //
 // Every member is defined in the library, as the root's are.
 class ClassObject : public GcObject {
@@ -34,8 +31,8 @@ class ClassObject : public GcObject {
   // is handed the generator it starts with rather than splitting one.
   ClassObject(const abi::ObjectDefinition& definition, DrawRng generator);
   ~ClassObject();
-  ClassObject(const ClassObject& other);
-  auto operator=(const ClassObject& other) -> ClassObject&;
+  ClassObject(const ClassObject&) = delete;
+  auto operator=(const ClassObject&) -> ClassObject& = delete;
   ClassObject(ClassObject&&) = delete;
   auto operator=(ClassObject&&) -> ClassObject& = delete;
 
@@ -87,5 +84,15 @@ void ObjectSrandom(ClassObject* object, const T& seed) {
 // the generator as it was.
 void ObjectSetRandstate(
     ClassObject* object, const value::String& state, base::SourceLocation at);
+
+// A shallow copy of `source` (LRM 8.12): a new object of its class, made with
+// no constructor run, holding what each of its properties holds, as its
+// class's definition states, and holding the generator's state and the
+// randomization modes `source` has, which every class object has. The copy is
+// made as `new` makes an object, seeded by the next split of the running
+// thread's generator (LRM 18.14.1), before it takes `source`'s state. `at` is
+// where the copy was written.
+[[nodiscard]] auto CloneObject(ClassObject* source, base::SourceLocation at)
+    -> value::ObjectRef;
 
 }  // namespace lyra::runtime

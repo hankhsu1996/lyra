@@ -98,6 +98,10 @@ auto SymbolPart::DeclaringInstanceRecorder() -> SymbolPart {
   return SymbolPart{"$r;"};
 }
 
+auto SymbolPart::CopyAssignment() -> SymbolPart {
+  return SymbolPart{"$o;"};
+}
+
 auto SymbolPartOf(std::optional<std::string_view> name, std::uint32_t ordinal)
     -> SymbolPart {
   return name.has_value() ? SymbolPart::Name(*name)

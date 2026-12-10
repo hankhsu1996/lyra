@@ -51,13 +51,15 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-// Which callbacks `randomize()` (LRM 18.6) makes on an object that a class that
-// is no interface class answers with a body of its own: declaring its random
-// variables, stating its constraints and naming the random objects its handles
-// reach, which every such class does, and calling the `pre_randomize` and
-// `post_randomize` it declares, where it declares one (LRM 18.6.2). A class of
-// this unit and one another unit published answer it alike.
-[[nodiscard]] inline auto RandomizationCallbacks(
+// Which callbacks the library makes on an object that a class that is no
+// interface class answers with a body of its own: for `randomize()` (LRM
+// 18.6), declaring its random variables, stating its constraints and naming the
+// random objects its handles reach, which every such class does, and calling
+// the `pre_randomize` and `post_randomize` it declares, where it declares one
+// (LRM 18.6.2); and making a shallow copy of it (LRM 8.12), which every such
+// class does. A class of this unit and one another unit published answer it
+// alike.
+[[nodiscard]] inline auto ClassObjectCallbacks(
     bool declares_pre_randomize, bool declares_post_randomize)
     -> std::vector<support::LibraryCallback> {
   std::vector<support::LibraryCallback> out{
@@ -70,13 +72,15 @@ namespace lyra::lowering::hir_to_mir {
   if (declares_post_randomize) {
     out.push_back(support::LibraryCallback::kClassPostRandomize);
   }
+  out.push_back(support::LibraryCallback::kClassClone);
   return out;
 }
 
-// The bodies a class of this unit answers those callbacks with: the three every
-// class gives, which a class extending another of the same unit calls the one
-// it extends by, and one calling each hook it declares.
-struct RandomizationHooks {
+// The bodies a class of this unit answers those callbacks with: those every
+// class gives, of which a class extending another of the same unit calls the
+// ones it extends by, and one calling each hook it declares; and the copy
+// assignment its shallow copy runs on the object it makes (LRM 8.12).
+struct ClassObjectHooks {
   // A hook calling a method the class declares: the hook's body, and the
   // method it calls.
   struct CallsDeclared {
@@ -89,12 +93,14 @@ struct RandomizationHooks {
   mir::CallableId rand_objects;
   std::optional<CallsDeclared> pre_randomize;
   std::optional<CallsDeclared> post_randomize;
+  mir::CallableId clone;
+  mir::CallableId copy_assignment;
 
   // Each body, with the library callback it answers.
   [[nodiscard]] auto Callbacks() const
       -> std::vector<std::pair<mir::CallableId, support::LibraryCallback>> {
     std::vector<std::pair<mir::CallableId, support::LibraryCallback>> out;
-    for (const support::LibraryCallback callback : RandomizationCallbacks(
+    for (const support::LibraryCallback callback : ClassObjectCallbacks(
              pre_randomize.has_value(), post_randomize.has_value())) {
       out.emplace_back(BodyOf(callback), callback);
     }
@@ -121,13 +127,15 @@ struct RandomizationHooks {
           return post_randomize->body;
         }
         break;
+      case support::LibraryCallback::kClassClone:
+        return clone;
       case support::LibraryCallback::kScopeResolve:
       case support::LibraryCallback::kScopeInitialize:
       case support::LibraryCallback::kScopeCreateProcesses:
         break;
     }
     throw InternalError(
-        "RandomizationHooks: a callback the class gives no body is asked for "
+        "ClassObjectHooks: a callback the class gives no body is asked for "
         "its body -- please report this as a bug");
   }
 };
@@ -197,16 +205,17 @@ auto LayOutClassFields(
 // The callables a class this unit declares has beyond the methods it
 // declares, each at the position the declaration fixes after them, so every
 // body states the class alike and a class extending it can name them: the
-// bodies answering what `randomize()` asks of it (LRM 18.6), absent for an
-// interface class, which has no object (LRM 8.26); the form a waited
-// evaluation calls of each method with a body that a call hands a report (LRM
-// 9.4.2), in method order; the form a constant function call runs of each
-// static method one may call (LRM 13.4.3), in method order; and, for a class
-// that is a type of instances (LRM 6.22, 8.25), the two the run calls on each
-// run-time class of it -- linking it, and giving its static properties their
-// declared values (LRM 10.5), which an interface class has none of.
+// bodies answering what `randomize()` and a shallow copy ask of it (LRM 18.6,
+// 8.12), absent for an interface class, which has no object (LRM 8.26); the
+// form a waited evaluation calls of each method with a body that a call hands
+// a report (LRM 9.4.2), in method order; the form a constant function call
+// runs of each static method one may call (LRM 13.4.3), in method order; and,
+// for a class that is a type of instances (LRM 6.22, 8.25), the two the run
+// calls on each run-time class of it -- linking it, and giving its static
+// properties their declared values (LRM 10.5), which an interface class has
+// none of.
 struct ClassCallables {
-  std::optional<RandomizationHooks> hooks;
+  std::optional<ClassObjectHooks> hooks;
   std::vector<std::pair<hir::MethodId, mir::CallableId>> reporting_forms;
   std::vector<std::pair<hir::MethodId, mir::CallableId>> constant_forms;
   std::optional<mir::CallableId> link;

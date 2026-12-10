@@ -357,6 +357,7 @@ auto StorageFoundBy(Lowerer& lowerer, const hir::Expr& expr) -> StorageFound {
           },
           [](const hir::DynamicArrayNewExpr&) { return StorageFound::kNone; },
           [](const hir::ClassNewExpr&) { return StorageFound::kNone; },
+          [](const hir::CopyClassExpr&) { return StorageFound::kNone; },
           [](const hir::AssociativeAssignmentPatternExpr&) {
             return StorageFound::kNone;
           },

@@ -948,6 +948,7 @@ class MirDumper {
     };
     body("RunTimeClass", s.run_time_class);
     body("DeclaringInstanceRecorder", s.declaring_instance_recorder);
+    body("CopyAssignment", s.copy_assignment);
     body("Link", s.link);
     body("Initialize", s.initialize);
     if (s.scope_declarations.has_value()) {

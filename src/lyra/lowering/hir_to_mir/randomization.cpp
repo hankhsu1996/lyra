@@ -372,6 +372,7 @@ auto NamesVariable(const ConstraintWriter& w, hir::ExprId id) -> bool {
           [](const hir::AssignmentPatternReplicationExpr&) { return false; },
           [](const hir::DynamicArrayNewExpr&) { return false; },
           [](const hir::ClassNewExpr&) { return false; },
+          [](const hir::CopyClassExpr&) { return false; },
           [](const hir::AssociativeAssignmentPatternExpr&) { return false; },
           [](const hir::AssignmentPatternKeyedExpr&) { return false; },
           [](const hir::TaggedUnionExpr&) { return false; },
@@ -453,6 +454,7 @@ auto SelectReadsAVariable(const ConstraintWriter& w, hir::ExprId id) -> bool {
           },
           [&](const hir::DynamicArrayNewExpr&) { return computed(); },
           [&](const hir::ClassNewExpr&) { return computed(); },
+          [&](const hir::CopyClassExpr&) { return computed(); },
           [&](const hir::AssociativeAssignmentPatternExpr&) {
             return computed();
           },
@@ -715,6 +717,9 @@ auto Operands(const ConstraintWriter& w, hir::ExprId id)
             return {};
           },
           [](const hir::ClassNewExpr&) -> std::vector<hir::ExprId> {
+            return {};
+          },
+          [](const hir::CopyClassExpr&) -> std::vector<hir::ExprId> {
             return {};
           },
           [](const hir::AssociativeAssignmentPatternExpr&)
@@ -3474,6 +3479,9 @@ auto Term(const ConstraintWriter& w, hir::ExprId id)
             return Unsupported(expr.span, "a new[] expression");
           },
           [&](const hir::ClassNewExpr&) -> diag::Result<mir::ExprId> {
+            return Unsupported(expr.span, "a new expression");
+          },
+          [&](const hir::CopyClassExpr&) -> diag::Result<mir::ExprId> {
             return Unsupported(expr.span, "a new expression");
           },
           [&](const hir::AssociativeAssignmentPatternExpr&)

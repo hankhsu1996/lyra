@@ -427,11 +427,20 @@ auto LowerExprImpl(
           lowerer, frame,
           expr.as<slang::ast::MinTypMaxExpression>().selected());
 
-    case slang::ast::ExpressionKind::CopyClass:
-      // LRM 8.12.
-      return diag::Fail(
-          span, diag::DiagCode::kUnsupportedExpressionForm,
-          "a shallow copy of an object is not yet supported");
+    case slang::ast::ExpressionKind::CopyClass: {
+      const auto& copy = expr.as<slang::ast::CopyClassExpression>();
+      auto type_id = lowerer.Owner().InternExpressionType(copy, span);
+      if (!type_id) return std::unexpected(std::move(type_id.error()));
+      auto source = LowerExprImpl(lowerer, frame, copy.sourceExpr());
+      if (!source) return std::unexpected(std::move(source.error()));
+      return hir::Expr{
+          .type = *type_id,
+          .data =
+              hir::CopyClassExpr{
+                  .source = frame.Exprs().Add(*std::move(source))},
+          .span = span,
+      };
+    }
 
     case slang::ast::ExpressionKind::Dist:
       // LRM 18.5.3.

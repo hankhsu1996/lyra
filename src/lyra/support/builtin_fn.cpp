@@ -2632,6 +2632,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "object_identity",
           .declaration = RuntimeFunction("ObjectIdentity"),
           .takes_the_location = false};
+    case BuiltinFn::kCloneObject:
+      return {
+          .name = "clone_object",
+          .declaration = RuntimeFunction("CloneObject"),
+          .acts_on_object_as = LibraryDecl::kClassObject};
     case BuiltinFn::kBuiltinPreRandomize:
       return {
           .name = "builtin_pre_randomize",

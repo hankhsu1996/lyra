@@ -575,13 +575,14 @@ auto UnitLowerer::SettlePublishedScope(
   // Then one virtual method per operation of each class the unit declares in
   // the scope, which each body realizing the scope answers with the code it
   // compiled for it: the constructor of a class that has one, every method the
-  // declaration does not leave pure (LRM 8.21), what `randomize()` asks of the
-  // class (LRM 18.6), the form a waited evaluation calls of each function (LRM
-  // 9.4.2), the form a constant function call runs of each static method one
-  // may call (LRM 13.4.3), and the completing of each run-time class of it and
-  // the giving of its static properties their declared values (LRM 6.22,
-  // 10.5). Which there are and what each takes are read off the declarations,
-  // so a body whose construction built none of the scope states them alike.
+  // declaration does not leave pure (LRM 8.21), what `randomize()` and a
+  // shallow copy ask of the class (LRM 18.6, 8.12), the form a waited
+  // evaluation calls of each function (LRM 9.4.2), the form a constant function
+  // call runs of each static method one may call (LRM 13.4.3), and the
+  // completing of each run-time class of it and the giving of its static
+  // properties their declared values (LRM 6.22, 10.5). Which there are and what
+  // each takes are read off the declarations, so a body whose construction
+  // built none of the scope states them alike.
   std::vector<ClassCodeSlot> class_code;
   const auto introduce = [&](const support::DefPath& path,
                              mir::CallableId operation_of,
@@ -622,6 +623,9 @@ auto UnitLowerer::SettlePublishedScope(
             std::format("hook {}", support::LibraryCallbackName(callback)),
             ClassHookPrototype(*this, hir_class, callback));
       }
+      introduce(
+          path, callables.hooks->copy_assignment, "copy assignment",
+          ClassCopyAssignmentPrototype(unit_, SelfPointerTo(cls)));
     }
     for (const auto& [method, form] : callables.reporting_forms) {
       const std::string operation = std::format(
@@ -803,10 +807,9 @@ auto UnitLowerer::TakeClassCallables(hir::ClassId cls) -> ClassCallables {
       .initialize = std::nullopt};
   if (!declared.is_interface_class) {
     const auto calls_declared = [&](hir::MethodId method) {
-      return RandomizationHooks::CallsDeclared{
-          .body = take(), .method = method};
+      return ClassObjectHooks::CallsDeclared{.body = take(), .method = method};
     };
-    taken.hooks = RandomizationHooks{
+    taken.hooks = ClassObjectHooks{
         .rand_variables = take(),
         .constrain = take(),
         .rand_objects = take(),
@@ -817,7 +820,9 @@ auto UnitLowerer::TakeClassCallables(hir::ClassId cls) -> ClassCallables {
         .post_randomize =
             hir::MethodReplacing(
                 declared.methods, hir::RandomizationHook::kPostRandomize)
-                .transform(calls_declared)};
+                .transform(calls_declared),
+        .clone = take(),
+        .copy_assignment = take()};
   }
   // A pure method has no body (LRM 8.21), and the method making an embedded
   // covergroup is written whole rather than compiled from a body.
@@ -1490,10 +1495,11 @@ auto UnitLowerer::DeclarePublishedClass(hir::ClassId cls) -> void {
             .name = declared_method.prototype.name, .body = callable});
   }
   // Every class but an interface class answers with a body of its own each
-  // callback `randomize()` makes on every class, the hooks among them where it
-  // declares a method taking a hook's place (LRM 18.6.2).
+  // callback `randomize()` and a shallow copy make on every class, the hooks
+  // among them where it declares a method taking a hook's place (LRM 18.6.2),
+  // and has a copy assignment, which a class here extending it runs first.
   if (!published.is_interface_class) {
-    for (const support::LibraryCallback function : RandomizationCallbacks(
+    for (const support::LibraryCallback function : ClassObjectCallbacks(
              hir::MethodReplacing(
                  published.methods, hir::RandomizationHook::kPreRandomize)
                  .has_value(),
@@ -1504,6 +1510,9 @@ auto UnitLowerer::DeclarePublishedClass(hir::ClassId cls) -> void {
           id, std::nullopt, ClassHookPrototype(*this, cls, function));
       declared.library_callbacks.emplace(function, body);
     }
+    declared.copy_assignment = unit_.AddClassCallable(
+        id, std::nullopt,
+        ClassCopyAssignmentPrototype(unit_, declared.self_pointer_type));
   }
   // How its objects are built is the other unit's too; what a construction
   // hands over is read off the prototype.

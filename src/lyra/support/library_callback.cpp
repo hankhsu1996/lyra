@@ -24,6 +24,8 @@ auto LibraryCallbackName(LibraryCallback callback) -> std::string_view {
       return "sv_pre_randomize";
     case LibraryCallback::kClassPostRandomize:
       return "sv_post_randomize";
+    case LibraryCallback::kClassClone:
+      return "sv_clone";
   }
   throw InternalError("LibraryCallbackName: unknown library callback");
 }
