@@ -141,7 +141,12 @@ both accessing the target's value and observing its changes.
    published, never the one an object turns out to be. A virtual interface is this case for an
    instance: its type names the interface and the parameters its instantiation hands it (LRM 25.9),
    which fix one unit and every position in it, and only which instance is a run-time value; using
-   one that holds none is a simulation error (LRM 25.9).
+   one that holds none is a simulation error (LRM 25.9). The same parameters fix every constant of
+   the instance it can hold and of each scope inside it, so a parameter or an enumeration constant
+   named through one is read off the type the reader states, as the width of any type it states is:
+   whether an instance with those parameters exists, and whether its objects store the value, never
+   reaches the reader. The handle is still opened, so reading a constant through one that holds none
+   fails as reaching any other component does.
 9. Resolving a name against a class is not choosing which override runs. A property resolves to its
    member and a behavior to a body. For a virtual behavior that is the virtual call on the object
    the reference holds, so which override finally runs is still the object's own answer at the
@@ -171,7 +176,13 @@ both accessing the target's value and observing its changes.
     their declared ranges alone, left index to left index (LRM 23.3.3.5, 7.6): each side counts its
     positions from the left end of its own range, and the agreement of the child's published shape
     with the shape the actual names decides how many objects are bound and which stands where. An
-    actual naming a whole member, a part of it, or one element is one statement at three widths.
+    actual naming a whole member, a part of it, or one element is one statement at three widths. An
+    element of an instance array meets the actual with its port's shape, where the actual goes whole
+    to every element, or else with the array's dimensions followed by its port's, where the actual's
+    slowest-varying dimensions are split across the array and the element takes the part standing at
+    its own place in it. Both sides of that agreement come from declarations, so the one body
+    serving every instance of the module holding the array pairs each element alike, whatever any
+    one instance of that module is bound to.
 14. A resolution answers what a name denotes with a total classification of the declaration kinds
     the language admits. A reach this compiler cannot build is a refusal raised where the reach is
     attempted, a fact of the compiler rather than of the name, and never an alternative of that

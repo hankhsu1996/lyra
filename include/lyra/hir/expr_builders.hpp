@@ -46,7 +46,7 @@ namespace lyra::hir {
       .type = type, .data = PrimaryExpr{.data = std::move(ref)}, .span = span};
 }
 
-// A static member named through `base`, typed as the member is.
+// A member `base`'s type fixes, named through `base`, typed as the member is.
 [[nodiscard]] inline auto MakeStaticMemberAccessExpr(
     ExprId base, ExprId member, TypeId type, diag::SourceSpan span) -> Expr {
   return Expr{

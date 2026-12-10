@@ -390,11 +390,8 @@ auto MakeParameterConstantExpr(
   return MakeConstantValueExpr(*std::move(value), *type_id, span);
 }
 
-// A member's value is part of what its enumeration declares (LRM 6.19), so it
-// is read off the definition the unit declaring the enumeration states, by the
-// member's name. An enumeration of the runtime's own library is its base type
-// here and declares nothing a unit states, so its member is read as the front
-// end folded it.
+}  // namespace
+
 auto MakeEnumConstantExpr(
     UnitLowerer& unit_lowerer, const slang::ast::Symbol& sym,
     const slang::ast::Type& type, diag::SourceSpan span)
@@ -419,6 +416,8 @@ auto MakeEnumConstantExpr(
           "member of that name",
           sym.name));
 }
+
+namespace {
 
 // LRM 7.12.4: a reference to an array-method `with`-clause iteration element
 // (`item`) lowers to an `IterationBindingRef` naming `clause` and the element

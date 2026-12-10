@@ -10,26 +10,58 @@
 // A virtual interface may be the result of a function and a member of a
 // structure, and one whose parameters no instance has is a legal declaration
 // that can only ever hold null.
-interface Inner;
+//
+// A parameter, a local parameter and an enumeration constant are components
+// too, of the instance or of any scope inside it. The type of a virtual
+// interface includes the parameters of its interface (LRM 25.9), so each of
+// these reads the value that type fixes: two virtual interfaces of two
+// specializations read two values of one name. They are read the same way
+// through a view (LRM 25.10), through an element of an array of virtual
+// interfaces, through a member of a structure or of a class, from inside a
+// class method, and in a constraint (LRM 18.5).
+interface Inner #(
+    parameter int SP = 0
+);
   logic [7:0] x;
   function automatic void Bump();
     x = x + 8'd1;
   endfunction
 endinterface
 
+typedef struct {
+  int a;
+  int b;
+} Pair;
+
 interface Bus #(
-    parameter int W = 8
+    parameter int    W     = 8,
+    parameter string NAME  = "bus",
+    parameter real   SCALE = 1.5,
+    parameter Pair   PR    = '{a: 3, b: 4}
 );
+  localparam int DEPTH = W * 2;
+  typedef enum logic [1:0] {
+    IDLE,
+    BUSY,
+    DONE
+  } state_t;
+
   logic [W-1:0] data;
   logic [3:0]   flags;
-  Inner         sub ();
+  Inner #(.SP(W + 1)) sub ();
   modport view(output .low(data[3:0]), input .plus(data + 8'd1), input flags);
 
   for (genvar i = 0; i < 2; i++) begin : lane
+    localparam int LP = 20 + i;
     logic [7:0] y = 8'h10 + 8'(i);
   end
 
   if (W == 8) begin : ctrl
+    localparam int GC = 5;
+    typedef enum {
+      RED,
+      GREEN
+    } color_t;
     logic [7:0] m;
     function automatic void Set();
       m = 8'h77;
@@ -56,16 +88,32 @@ typedef struct {
   int         id;
 } Binding;
 
+class Holder;
+  virtual Bus vif;
+  rand int below_width;
+  constraint within_width {below_width >= 0; below_width < vif.W;}
+  function int Depth();
+    return vif.DEPTH;
+  endfunction
+  function int Done();
+    return int'(vif.DONE);
+  endfunction
+endclass
+
 module Top;
   Bus one ();
   Bus many [2] ();
+  Bus #(.W(16)) wide ();
   User u (one);
 
   virtual Bus held;
   virtual Bus.view viewed;
-  virtual Bus #(.W(16)) never_built;
-  virtual Inner inner;
+  virtual Bus #(.W(16)) wide_held;
+  virtual Bus #(.W(32)) never_built;
+  virtual Bus handles [2];
+  virtual Inner #(.SP(9)) inner;
   Binding binding;
+  Holder holder;
 
   logic [7:0] seen_plus = 8'h00;
   logic [3:0] seen_flags = 4'h0;
@@ -76,6 +124,12 @@ module Top;
   function automatic virtual Bus Pick(int i);
     if (i == 0) return many[0];
     return many[1];
+  endfunction
+
+  // Fails the run when what a name read does not equal what its virtual
+  // interface's type fixes.
+  function automatic void Expect(int got, int want, string what);
+    if (got != want) $fatal(1, "%s was %0d, expected %0d", what, got, want);
   endfunction
 
   initial begin
@@ -109,6 +163,42 @@ module Top;
     seen_keep = held.keep.k;
 
     never_built_is_null = (never_built == null);
+
+    // Constants of the instance and of the scopes inside it, each the value
+    // the virtual interface's type fixes.
+    Expect(held.W, 8, "held.W");
+    Expect(held.DEPTH, 16, "held.DEPTH");
+    Expect(int'(held.BUSY), 1, "held.BUSY");
+    Expect(held.sub.SP, 9, "held.sub.SP");
+    Expect(held.lane[1].LP, 21, "held.lane[1].LP");
+    Expect(held.ctrl.GC, 5, "held.ctrl.GC");
+    Expect(int'(held.ctrl.GREEN), 1, "held.ctrl.GREEN");
+    Expect(held.PR.b, 4, "held.PR.b");
+    if (held.NAME != "bus") $fatal(1, "held.NAME was %s, expected bus", held.NAME);
+    if (held.SCALE != 1.5) $fatal(1, "held.SCALE was %f, expected 1.5", held.SCALE);
+
+    // A second specialization reads its own values of the same names.
+    wide_held = wide;
+    Expect(wide_held.W, 16, "wide_held.W");
+    Expect(wide_held.DEPTH, 32, "wide_held.DEPTH");
+    Expect(wide_held.sub.SP, 17, "wide_held.sub.SP");
+    Expect(int'(wide_held.DONE), 2, "wide_held.DONE");
+
+    // The same names reached through every other way a virtual interface is
+    // held.
+    Expect(viewed.W, 8, "viewed.W");
+    handles[1] = many[0];
+    Expect(handles[1].DEPTH, 16, "handles[1].DEPTH");
+    Expect(binding.bus.W, 8, "binding.bus.W");
+    holder = new;
+    holder.vif = one;
+    Expect(holder.vif.sub.SP, 9, "holder.vif.sub.SP");
+    Expect(holder.Depth(), 16, "holder.Depth()");
+    Expect(holder.Done(), 2, "holder.Done()");
+    repeat (8) begin
+      Expect(holder.randomize(), 1, "holder.randomize()");
+      Expect(int'(holder.below_width < 8), 1, "holder.below_width < 8");
+    end
   end
 
   final begin

@@ -327,7 +327,8 @@ auto StorageFoundBy(Lowerer& lowerer, const hir::Expr& expr) -> StorageFound {
             }
             throw InternalError("StorageFoundBy: unknown storage found");
           },
-          // A static member is the class's, whichever object names it.
+          // A member the base's type fixes is the type's, whichever value
+          // names it.
           [&](const hir::StaticMemberAccessExpr& e) {
             return base_lies(e.member);
           },

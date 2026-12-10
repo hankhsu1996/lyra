@@ -213,10 +213,10 @@ auto LowerExprStmt(
   mir::Builder block = frame.Builder();
   const hir::Expr& inner = hir_proc.exprs.Get(e.expr);
 
-  // A static member, named or called through an object, is two statements: the
-  // base, evaluated and let go where its evaluation does more than read
-  // storage, then the member as the statement it makes alone -- a task enable
-  // among them (LRM 11.3.5).
+  // A member the base's type fixes, named or called through a value of that
+  // type, is two statements: the base, evaluated and let go where its
+  // evaluation does more than read storage, then the member as the statement it
+  // makes alone -- a task enable among them (LRM 11.3.5).
   if (const auto* access =
           std::get_if<hir::StaticMemberAccessExpr>(&inner.data)) {
     BlockBuilder steps(frame);

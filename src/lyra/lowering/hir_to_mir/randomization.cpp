@@ -3449,8 +3449,9 @@ auto Term(const ConstraintWriter& w, hir::ExprId id)
                 "Term: a leaf that is neither a variable nor a value -- please "
                 "report this as a bug");
           },
-          // A static member is the same whichever object names it, and
-          // nothing a constraint calls has an effect to keep (LRM 18.5.11).
+          // A member the base's type fixes is the same whichever value names
+          // it, and nothing a constraint calls has an effect to keep (LRM
+          // 18.5.11).
           [&](const hir::StaticMemberAccessExpr& e) {
             return Term(w, e.member);
           },

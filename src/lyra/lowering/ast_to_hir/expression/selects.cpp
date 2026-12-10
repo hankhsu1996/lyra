@@ -201,7 +201,8 @@ auto LowerMemberAccessExpr(
               .type->getCanonicalType()
               .as_if<slang::ast::VirtualInterfaceType>()) {
     return LowerVirtualInterfaceMember(
-        lowerer.Owner(), frame, base_id, *handle_type, sel.member, span);
+        lowerer.Owner(), frame, base_id, *handle_type, sel.member, *sel.type,
+        span);
   }
   if (IsStaticMember(sel.member)) {
     auto member = LowerImplicitMemberExpr(

@@ -958,16 +958,11 @@ auto StructuralScopeLowerer::PopulateInterfacePortMember(
         "PopulateInterfacePortMember: the port's range evaluated where the "
         "signature was published, so it evaluates here too");
   }
-  std::vector<hir::UnpackedRange> array_dims;
-  array_dims.reserve(declared->size());
-  for (const slang::ConstantRange& dim : *declared) {
-    array_dims.push_back(
-        hir::UnpackedRange{.left = dim.left, .right = dim.right});
-  }
   frame.current_structural_scope->interface_ports.Define(
       owner_->ReservedInterfacePort(port),
       hir::InterfacePortDecl{
-          .name = std::string{port.name}, .array_dims = std::move(array_dims)});
+          .name = std::string{port.name},
+          .array_dims = DeclaredRanges(*declared)});
   return {};
 }
 
@@ -1732,13 +1727,8 @@ auto StructuralScopeLowerer::PopulateInstanceArrayMember(
   if (!shape) {
     return {};
   }
-  std::vector<hir::UnpackedRange> dims;
-  dims.reserve(shape->ranges.size());
-  for (const slang::ConstantRange& dim : shape->ranges) {
-    dims.push_back(hir::UnpackedRange{.left = dim.left, .right = dim.right});
-  }
-  auto built =
-      BuildInstanceMember(array, shape->elements, std::move(dims), frame);
+  auto built = BuildInstanceMember(
+      array, shape->elements, DeclaredRanges(shape->ranges), frame);
   if (!built) return std::unexpected(std::move(built.error()));
   const hir::InstanceMemberId id = owner_->InstanceMemberIdOf(array);
   frame.current_structural_scope->instance_members.Define(
