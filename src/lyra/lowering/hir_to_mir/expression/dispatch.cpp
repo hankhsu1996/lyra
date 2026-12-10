@@ -146,10 +146,11 @@ auto LowerCopyClass(
       {block.AsValue(unit.types, block.Add(*std::move(source)))}, result_type);
 }
 
-// The base a static member is named through, as an expression evaluated for its
-// effect and its value let go (LRM 11.3.5), as clang emits a static member's
-// base ignored before the member. Nothing where the base only reads storage,
-// which leaves nothing to observe, as clang loads no lvalue it ignores.
+// The base a member its type fixes is named through, as an expression evaluated
+// for its effect and its value let go (LRM 11.3.5), as clang emits a static
+// member's base ignored before the member. Nothing where the base only reads
+// storage, which leaves nothing to observe, as clang loads no lvalue it
+// ignores.
 template <ExprLowerer Lowerer>
 auto LowerIgnoredBase(
     Lowerer& lowerer, const WalkFrame& frame,
@@ -164,8 +165,8 @@ auto LowerIgnoredBase(
   return *std::move(base);
 }
 
-// What a static member named through an object gives: the base evaluated, then
-// the member's value.
+// What a member the base's type fixes gives, named through a value of that
+// type: the base evaluated, then the member's value.
 template <ExprLowerer Lowerer>
 auto LowerHirStaticMemberAccessExpr(
     Lowerer& lowerer, const WalkFrame& frame,

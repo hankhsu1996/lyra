@@ -31,6 +31,7 @@
 #include "lyra/hir/unit_signature.hpp"
 #include "lyra/lowering/ast_to_hir/connected_interface.hpp"
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
+#include "lyra/lowering/ast_to_hir/instance_array_shape.hpp"
 #include "lyra/lowering/ast_to_hir/net_overlay.hpp"
 #include "lyra/lowering/ast_to_hir/published_projection.hpp"
 #include "lyra/lowering/ast_to_hir/sensitivity.hpp"
@@ -54,14 +55,20 @@ auto PortConnectionUnsupported(
 }
 
 // The child instance one set of connections reaches, and how this scope reaches
-// it: the typed step onto the instance, the class its signature describes, and
-// the frame the step is taken from. Every port of the instance is connected
-// against this one record.
+// it: the typed step onto the instance, the class its signature describes, the
+// instance array it is an element of, and the frame the step is taken from.
+// Every port of the instance is connected against this one record.
 struct ConnectedChild {
   const slang::ast::InstanceSymbol* instance = nullptr;
   const hir::UnitSignature* signature = nullptr;
   hir::ScopeClassId scope_class;
+  // The step's selects are the instance's position in each dimension of the
+  // instance array it is an element of, counted from the lower end of the
+  // range that dimension declares.
   hir::OwnedChildStep step;
+  // The ranges of that instance array, outermost first; none for an instance
+  // standing alone.
+  std::vector<hir::UnpackedRange> instance_dims;
   ScopeFrameId home_frame;
   diag::SourceSpan span;
 };
@@ -123,20 +130,23 @@ auto ConnectedProjection(
 
 // The correspondence LRM 23.3.3.5 fixes between the positions a port stands for
 // and the objects an actual supplies. One side is what the child published and
-// the other is what this unit worked out from its own declarations, and a value
-// of this type exists only where the two stated the same shape -- so how many
-// objects there are and which one stands at a position are both answered out of
-// that agreement. A count read off one side alone agrees with itself whatever
-// the other says, which is how a connection comes to pair positions that do not
-// correspond with nothing able to report it.
+// where the child stands in its instance array, and the other is what this
+// unit worked out from its own declarations, and a value of this type exists
+// only where the two stated the same shape -- so how many objects there are and
+// which one stands at a position are both answered out of that agreement. A
+// count read off one side alone agrees with itself whatever the other says,
+// which is how a connection comes to pair positions that do not correspond
+// with nothing able to report it.
 class PairedPositions {
  public:
-  // Nothing where the two shapes disagree. Each side arrives as the thing it
-  // already is -- a shape read off a signature, a reach built by a walk -- so
-  // neither can be passed where the other belongs.
+  // Each side arrives as the thing it already is -- a shape read off a
+  // signature and the place the child stands in its instance array, a reach
+  // built by a walk -- so neither can be passed where the other belongs. The
+  // front end refuses an actual whose shape is neither the port's nor the
+  // array's followed by the port's (LRM 23.3.3.5), so the two always meet.
   [[nodiscard]] static auto Meet(
-      const hir::UnitObjectsType& published, const ScopeRoute& reach)
-      -> std::optional<PairedPositions> {
+      const hir::UnitObjectsType& published, const ConnectedChild& child,
+      const ScopeRoute& reach) -> PairedPositions {
     // A port binds every object it stands for, so every position of every
     // dimension it declares is in play: the same statement the actual makes
     // about what it kept, at its own width.
@@ -144,10 +154,33 @@ class PairedPositions {
     const auto kept_count = [](const OpenDimension& dim) {
       return dim.kept.count;
     };
-    if (!std::ranges::equal(port, reach.open, {}, kept_count, kept_count)) {
-      return std::nullopt;
+    // An actual of the shape the port stands for goes whole to the instance,
+    // and so to every element of the instance array it may be one of.
+    if (std::ranges::equal(port, reach.open, {}, kept_count, kept_count)) {
+      return PairedPositions{{}, std::move(port), reach.open};
     }
-    return PairedPositions{std::move(port), reach.open};
+    // Otherwise its slowest-varying dimensions are the instance array's, and
+    // the element takes the part standing where it stands, matched left index
+    // to left index; what is left over is the element's port.
+    std::vector<OpenDimension> whole = WholeDimensions(child.instance_dims);
+    const std::size_t array_dims = whole.size();
+    whole.insert(whole.end(), port.begin(), port.end());
+    if (!std::ranges::equal(whole, reach.open, {}, kept_count, kept_count)) {
+      throw InternalError(
+          "PairedPositions::Meet: the front end refuses an actual whose "
+          "dimensions are neither the port's nor the instance array's followed "
+          "by the port's (LRM 23.3.3.5)");
+    }
+    std::vector<std::uint32_t> element_coordinate(array_dims);
+    for (std::size_t dim = 0; dim < array_dims; ++dim) {
+      element_coordinate[dim] = reach.open[dim].PositionFromLeft(
+          whole[dim].OffsetFromLeft(child.step.selects[dim]));
+    }
+    return PairedPositions{
+        std::move(element_coordinate),
+        std::move(port),
+        {reach.open.begin() + static_cast<std::ptrdiff_t>(array_dims),
+         reach.open.end()}};
   }
 
   // How many objects the connection binds.
@@ -160,19 +193,21 @@ class PairedPositions {
   }
 
   // The coordinate of the object paired with the port's `position`, outermost
-  // first. Both sides count their own positions from the lower end of the range
-  // each declared, so the pairing runs through the offset from the left end,
-  // which is what the standard matches: the port's leftmost element is the
-  // actual's leftmost, whichever way either was declared.
+  // first: where the element stands, then where the position stands. Both
+  // sides count their own positions from the lower end of the range each
+  // declared, so the pairing runs through the offset from the left end, which
+  // is what the standard matches: the port's leftmost element is the actual's
+  // leftmost, whichever way either was declared.
   [[nodiscard]] auto CoordinateAt(std::uint64_t position) const
       -> std::vector<std::uint32_t> {
-    std::vector<std::uint32_t> coordinate(port_.size());
+    std::vector<std::uint32_t> coordinate = element_coordinate_;
+    coordinate.resize(element_coordinate_.size() + port_.size());
     std::uint64_t remaining = position;
     for (std::size_t dim = port_.size(); dim-- > 0;) {
       const std::uint32_t width = port_[dim].kept.count;
       const auto within = static_cast<std::uint32_t>(remaining % width);
       remaining /= width;
-      coordinate[dim] =
+      coordinate[element_coordinate_.size() + dim] =
           actual_[dim].PositionFromLeft(port_[dim].OffsetFromLeft(within));
     }
     return coordinate;
@@ -180,10 +215,16 @@ class PairedPositions {
 
  private:
   PairedPositions(
+      std::vector<std::uint32_t> element_coordinate,
       std::vector<OpenDimension> port, std::vector<OpenDimension> actual)
-      : port_(std::move(port)), actual_(std::move(actual)) {
+      : element_coordinate_(std::move(element_coordinate)),
+        port_(std::move(port)),
+        actual_(std::move(actual)) {
   }
 
+  // The coordinate, in the actual's dimensions the instance array took, of
+  // the part the element is given.
+  std::vector<std::uint32_t> element_coordinate_;
   std::vector<OpenDimension> port_;
   std::vector<OpenDimension> actual_;
 };
@@ -203,31 +244,25 @@ auto PeerLeafAt(
 // walk over nothing rather than a case of its own.
 auto RoutesToPairedObjects(
     const hir::TypePool& types, const ScopeRoute& reach,
-    const hir::UnitObjectsType& behind, diag::SourceSpan span)
-    -> diag::Result<std::vector<hir::ObjectRoute>> {
+    const hir::UnitObjectsType& behind, const ConnectedChild& child)
+    -> std::vector<hir::ObjectRoute> {
   if (reach.steps.empty()) {
     throw InternalError(
         "RoutesToPairedObjects: a reach through an interface port starts at "
         "that port's own step, so there is always a step to pick an object out "
         "of");
   }
-  const auto paired = PairedPositions::Meet(behind, reach);
-  if (!paired.has_value()) {
-    return PortConnectionUnsupported(
-        span,
-        "an interface port bound to a set of interface instances whose shape "
-        "is not the one it stands for is not yet supported");
-  }
-  const std::uint64_t objects = paired->Count();
+  const PairedPositions paired = PairedPositions::Meet(behind, child, reach);
+  const std::uint64_t objects = paired.Count();
   std::vector<hir::ObjectRoute> peers;
   peers.reserve(objects);
   for (std::uint64_t position = 0; position < objects; ++position) {
     // Every position reaches the same member and differs only in which object
     // of it the last step picks, so the route is the walk's with that one
-    // coordinate written onto its end. A port standing for one instance writes
-    // an empty coordinate, which leaves the walk's own route as it stands.
-    const std::vector<std::uint32_t> coordinate =
-        paired->CoordinateAt(position);
+    // coordinate written onto its end. A port standing for one instance and
+    // given the actual whole writes an empty coordinate, which leaves the
+    // walk's own route as it stands.
+    const std::vector<std::uint32_t> coordinate = paired.CoordinateAt(position);
     std::vector<hir::PathStep> steps = reach.steps;
     std::vector<std::uint32_t>& selects = steps.back().selects;
     selects.insert(selects.end(), coordinate.begin(), coordinate.end());
@@ -250,10 +285,11 @@ auto RoutesToPairedObjects(
 // belong there: one way arrives that way by construction, the other is counted
 // against it here, which is where the two independent counts sit side by side.
 auto InterfaceActualRoutes(
-    UnitLowerer& unit_lowerer, const slang::ast::PortConnection& conn,
-    const hir::UnitObjectsType& behind, diag::SourceSpan span, WalkFrame frame)
-    -> diag::Result<std::vector<hir::ObjectRoute>> {
+    UnitLowerer& unit_lowerer, const ConnectedChild& child,
+    const slang::ast::PortConnection& conn, const hir::UnitObjectsType& behind,
+    WalkFrame frame) -> diag::Result<std::vector<hir::ObjectRoute>> {
   const hir::TypePool& types = unit_lowerer.Unit().types;
+  const diag::SourceSpan span = child.span;
   const slang::ast::Expression* actual = conn.getExpression();
   const auto* named =
       actual == nullptr
@@ -275,12 +311,14 @@ auto InterfaceActualRoutes(
           "an interface reached through another interface port by a path of "
           "this shape is not yet supported");
     }
-    return RoutesToPairedObjects(types, *through, behind, span);
+    return RoutesToPairedObjects(types, *through, behind, child);
   }
 
-  // Which instance an element of an instance array is given is settled while
-  // the design elaborates (LRM 23.3.3.5), so the connection states it; the
-  // actual's own expression names the whole array the elements were cut from.
+  // An actual naming instances rather than a port is the same text in every
+  // object of this body, so which of them an element of an instance array is
+  // given (LRM 23.3.3.5) is the one the front end settled for this
+  // elaboration, and the connection states it; the actual's own expression
+  // names the whole array the elements were cut from.
   const std::vector<const slang::ast::InstanceSymbol*> instances =
       ConnectedInterfaceOf(conn.getIfaceConn()).instances;
   if (instances.empty()) {
@@ -351,7 +389,7 @@ auto ConnectInterfacePort(
         "instances that belong there, which is what makes it one");
   }
   auto peers = InterfaceActualRoutes(
-      unit_lowerer, conn, *published_objects, child.span, frame);
+      unit_lowerer, child, conn, *published_objects, frame);
   if (!peers) return std::unexpected(std::move(peers.error()));
   frame.current_structural_scope->port_connections.Add(
       hir::PortConnection{
@@ -584,20 +622,23 @@ auto ConnectDataPort(
 
 // Records one instance's port connections as HIR. The instance is reached
 // from its owning scope by `step`, whose selects pick the element where it
-// sits in an instance array; each port is a member the child published,
-// reached past that step, so a connection is recorded the same way whether the
-// instance stands alone or sits at `c[i][j]` in an array. A connection holding
-// what is not yet supported is reported, and the others are still recorded.
+// sits in the instance array of `instance_dims`; each port is a member the
+// child published, reached past that step, so a connection is recorded the
+// same way whether the instance stands alone or sits at `c[i][j]` in an array.
+// A connection holding what is not yet supported is reported, and the others
+// are still recorded.
 void ConnectElementPorts(
     StructuralScopeLowerer& scope, UnitLowerer& unit_lowerer,
     const slang::ast::InstanceSymbol& inst,
     const hir::UnitSignature& child_signature, hir::OwnedChildStep step,
-    ScopeFrameId home_frame, WalkFrame frame) {
+    std::vector<hir::UnpackedRange> instance_dims, ScopeFrameId home_frame,
+    WalkFrame frame) {
   const ConnectedChild child{
       .instance = &inst,
       .signature = &child_signature,
       .scope_class = unit_lowerer.ScopeClassOf(child_signature.unit_name),
       .step = std::move(step),
+      .instance_dims = std::move(instance_dims),
       .home_frame = home_frame,
       .span = frontend::PointSpanOf(inst.location)};
 
@@ -639,16 +680,17 @@ void ConnectElementPorts(
 }
 
 // Walks an instance array's elements, extending `step` by one select per
-// dimension, and records each leaf element's port connections against the
-// signature of the unit that element is -- one for every element, unless
-// something written elsewhere reached one of them (LRM 23.10.1, 33.4). slang
-// distributes the connection per element (LRM 23.3.3.5), so each element
-// carries its own already index-matched connection expressions; this only
-// routes each to the right cell.
+// dimension of `instance_dims`, and records each leaf element's port
+// connections against the signature of the unit that element is -- one for
+// every element, unless something written elsewhere reached one of them (LRM
+// 23.10.1, 33.4). The front end's elements are counted from the lower end of
+// each range, which is how a select counts a position.
 void ConnectArrayElements(
     StructuralScopeLowerer& scope, UnitLowerer& unit_lowerer,
     const slang::ast::InstanceArraySymbol& array,
-    const hir::OwnedChildStep& step, ScopeFrameId home_frame, WalkFrame frame) {
+    const hir::OwnedChildStep& step,
+    const std::vector<hir::UnpackedRange>& instance_dims,
+    ScopeFrameId home_frame, WalkFrame frame) {
   for (std::uint32_t i = 0; i < array.elements.size(); ++i) {
     hir::OwnedChildStep element_step = step;
     element_step.selects.push_back(i);
@@ -656,7 +698,7 @@ void ConnectArrayElements(
     if (element->kind == slang::ast::SymbolKind::InstanceArray) {
       ConnectArrayElements(
           scope, unit_lowerer, element->as<slang::ast::InstanceArraySymbol>(),
-          element_step, home_frame, frame);
+          element_step, instance_dims, home_frame, frame);
       continue;
     }
     const auto& inst = element->as<slang::ast::InstanceSymbol>();
@@ -664,7 +706,7 @@ void ConnectArrayElements(
         scope, unit_lowerer, inst,
         unit_lowerer.Signatures().Instantiated(
             unit_lowerer.Names().NameOf(inst)),
-        std::move(element_step), home_frame, frame);
+        std::move(element_step), instance_dims, home_frame, frame);
   }
 }
 
@@ -691,17 +733,23 @@ void StructuralScopeLowerer::PopulatePortConnections(
       ConnectElementPorts(
           *this, *owner_, inst,
           owner_->Signatures().Instantiated(owner_->Names().NameOf(inst)),
-          member_step(member), binding->home_frame, frame);
+          member_step(member), {}, binding->home_frame, frame);
     } else if (member.kind == slang::ast::SymbolKind::InstanceArray) {
       // A zero-element array (`Child c[0]`, LRM 23.3.2) constructs no element
       // and binds no member, so there is nothing to connect.
-      const auto binding = owner_->LookupOwnedChildBinding(member);
-      if (!binding.has_value()) {
+      const auto& array = member.as<slang::ast::InstanceArraySymbol>();
+      const auto shape = ResolveInstanceArrayShape(array);
+      if (!shape.has_value()) {
         continue;
       }
+      const auto binding = owner_->LookupOwnedChildBinding(member);
+      if (!binding.has_value()) {
+        throw InternalError(
+            "PopulatePortConnections: instance array member has no binding");
+      }
       ConnectArrayElements(
-          *this, *owner_, member.as<slang::ast::InstanceArraySymbol>(),
-          member_step(member), binding->home_frame, frame);
+          *this, *owner_, array, member_step(member),
+          DeclaredRanges(shape->ranges), binding->home_frame, frame);
     }
   }
 }

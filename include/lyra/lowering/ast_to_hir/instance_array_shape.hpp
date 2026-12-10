@@ -1,11 +1,14 @@
 #pragma once
 
 #include <optional>
+#include <span>
 #include <vector>
 
 #include <slang/ast/Symbol.h>
 #include <slang/ast/symbols/InstanceSymbols.h>
 #include <slang/numeric/ConstantValue.h>
+
+#include "lyra/hir/type.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -61,6 +64,20 @@ inline auto ResolveInstanceArrayShape(
   InstanceArrayShape shape{.ranges = std::move(ranges), .elements = {}};
   detail::CollectElements(array, shape.elements);
   return shape;
+}
+
+// The ranges a set of instances is declared over -- an instance array's, or an
+// interface port's (LRM 23.3.2, 25.3) -- outermost first, as HIR states a
+// range.
+inline auto DeclaredRanges(std::span<const slang::ConstantRange> ranges)
+    -> std::vector<hir::UnpackedRange> {
+  std::vector<hir::UnpackedRange> declared;
+  declared.reserve(ranges.size());
+  for (const slang::ConstantRange& dim : ranges) {
+    declared.push_back(
+        hir::UnpackedRange{.left = dim.left, .right = dim.right});
+  }
+  return declared;
 }
 
 // What the scope declaring `instance` declared for it: the instance itself, or

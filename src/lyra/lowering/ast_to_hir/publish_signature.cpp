@@ -57,6 +57,7 @@
 #include "lyra/lowering/ast_to_hir/canonical_body.hpp"
 #include "lyra/lowering/ast_to_hir/connected_interface.hpp"
 #include "lyra/lowering/ast_to_hir/constant_value.hpp"
+#include "lyra/lowering/ast_to_hir/instance_array_shape.hpp"
 #include "lyra/lowering/ast_to_hir/port_direction.hpp"
 #include "lyra/lowering/ast_to_hir/statement/timing.hpp"
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
@@ -720,14 +721,8 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
                           .unit_name = Names().NameOf(*element),
                           .class_path = {}})});
         }
-        std::vector<hir::UnpackedRange> declared;
-        declared.reserve(ranges.size());
-        for (const slang::ConstantRange& dim : ranges) {
-          declared.push_back(
-              hir::UnpackedRange{.left = dim.left, .right = dim.right});
-        }
         return unit_.types.Intern(
-            hir::Type{hir::ObjectsOf(std::move(declared), per_position)});
+            hir::Type{hir::ObjectsOf(DeclaredRanges(ranges), per_position)});
       };
 
   // A member standing for instances of another unit: an interface port, whose

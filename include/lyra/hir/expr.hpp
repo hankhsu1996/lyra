@@ -115,13 +115,12 @@ struct ConversionExpr {
 
 // A value the unit being compiled fixes, standing where the source named it --
 // a parameter of the unit's parameterization, a `$bits` of a type it holds --
-// with `value` what it is. A value that differs
-// between the objects built from the unit is never one; it is read where it is
-// held. It stays apart from a literal the source wrote because the language
-// can treat the two differently: in a display list a string literal is a format
-// and a string parameter is a value (LRM 21.2.1). clang names the same node
-// `ConstantExpr` and has it carry the value, as the front end's parameter
-// carries its own.
+// with `value` what it is. A value that differs between the objects built from
+// the unit is never one; it is read where it is held. It stays apart from a
+// literal the source wrote because the language can treat the two differently:
+// in a display list a string literal is a format and a string parameter is a
+// value (LRM 21.2.1). clang names the same node `ConstantExpr` and has it
+// carry the value, as the front end's parameter carries its own.
 struct ConstantExpr {
   ConstantValue value;
 
@@ -242,12 +241,15 @@ struct ClassPropertyAccessExpr {
   auto operator==(const ClassPropertyAccessExpr&) const -> bool = default;
 };
 
-// A static member -- a value parameter (LRM 8.5), a static property (LRM 8.9),
-// a call of a static method (LRM 8.10) -- named through an object. `member` is
-// what the class-scope form `C::m` of the base's type names, and `base_value`
-// is still an operand, evaluated before it and its value discarded (LRM
-// 11.3.5), as clang's `MemberExpr` naming a static member keeps its base and
-// evaluates it ignored.
+// A member the base's type fixes, named through a value of that type: a static
+// member of a class -- a value parameter (LRM 8.5), a static property (LRM
+// 8.9), a call of a static method (LRM 8.10) -- named through an object, or a
+// constant of an interface named through a virtual interface (LRM 25.9).
+// `member` is what the base's type alone names, and `base_value` is still an
+// operand, evaluated before it and its value discarded (LRM 11.3.5), as
+// clang's `MemberExpr` naming a static member keeps its base and evaluates it
+// ignored. Reaching the instance a virtual interface holds fails on null, so
+// that base is the instance reached, and evaluating it checks the handle.
 struct StaticMemberAccessExpr {
   ExprId base_value;
   ExprId member;

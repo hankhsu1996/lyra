@@ -89,6 +89,16 @@ auto ResolveReferent(
 auto FailOnUnsupportedReferent(Referent referent, diag::SourceSpan span)
     -> std::unexpected<diag::Diagnostic>;
 
+// A member's value is part of what its enumeration declares (LRM 6.19), so it
+// is read off the definition the unit declaring the enumeration states, by the
+// member's name. An enumeration of the runtime's own library is its base type
+// here and declares nothing a unit states, so its member is read as the front
+// end folded it.
+auto MakeEnumConstantExpr(
+    UnitLowerer& unit_lowerer, const slang::ast::Symbol& sym,
+    const slang::ast::Type& type, diag::SourceSpan span)
+    -> diag::Result<hir::Expr>;
+
 // True when `expr` is the `this` keyword (LRM 8.11) -- the handle to the object
 // the subroutine it appears in was invoked on. The front end spells it as an
 // ordinary variable reference, so a consumer that treats every variable

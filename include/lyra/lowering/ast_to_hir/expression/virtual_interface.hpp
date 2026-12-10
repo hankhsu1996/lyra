@@ -2,10 +2,11 @@
 
 // Lowering of what is reached through a virtual interface (LRM 25.9): the
 // variables of the instance it holds, the names its modport defines, the
-// interfaces that instance instantiates, and the subroutines they declare. The
-// virtual interface's type names the interface, so every position is counted
-// out of what that interface published where this unit compiles, and only the
-// instance is chosen when the access runs.
+// interfaces that instance instantiates, the subroutines they declare, and the
+// constants of all of them. The virtual interface's type names the interface
+// and its parameters, so every position is counted out of what that interface
+// published where this unit compiles, every constant is the value the type
+// fixes, and only the instance is chosen when the access runs.
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
@@ -16,6 +17,7 @@
 namespace slang::ast {
 class Scope;
 class Symbol;
+class Type;
 class VirtualInterfaceType;
 }  // namespace slang::ast
 
@@ -41,13 +43,14 @@ auto DescendThroughHandle(
 
 // A member of the interface instance `handle` holds, `handle` being the already
 // lowered virtual interface and `member` what the front end resolved the name
-// to in the interface the handle's type names, or in the modport it selects.
-// The position is counted out of what that interface published, so a name it
+// to in the interface the handle's type names, or in the modport it selects. A
+// constant is the value the handle's type fixes, read as `member_type`; any
+// other position is counted out of what that interface published, so a name it
 // did not publish has nothing to compile against.
 auto LowerVirtualInterfaceMember(
     UnitLowerer& unit_lowerer, WalkFrame frame, hir::ExprId handle,
     const slang::ast::VirtualInterfaceType& handle_type,
-    const slang::ast::Symbol& member, diag::SourceSpan span)
-    -> diag::Result<hir::Expr>;
+    const slang::ast::Symbol& member, const slang::ast::Type& member_type,
+    diag::SourceSpan span) -> diag::Result<hir::Expr>;
 
 }  // namespace lyra::lowering::ast_to_hir

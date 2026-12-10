@@ -37,9 +37,9 @@ enum class OperandSlot : std::uint8_t {
   kHistory
 };
 
-// The expression `id` names, with the base a static member is named through
-// set aside, as clang's `IgnoreParens` sets aside what does not change which
-// entity an expression names.
+// The expression `id` names, with the base a member its type fixes is named
+// through set aside, as clang's `IgnoreParens` sets aside what does not change
+// which entity an expression names.
 inline auto IgnoreStaticMemberBase(
     const base::Arena<Expr, ExprId>& exprs, ExprId id) -> const Expr& {
   const Expr& expr = exprs.Get(id);

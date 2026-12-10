@@ -9,12 +9,16 @@
 #include <slang/ast/Symbol.h>
 #include <slang/ast/symbols/InstanceSymbols.h>
 #include <slang/ast/symbols/MemberSymbols.h>
+#include <slang/ast/symbols/ParameterSymbols.h>
+#include <slang/ast/symbols/ValueSymbol.h>
 #include <slang/ast/types/AllTypes.h>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/hir/expr_builders.hpp"
+#include "lyra/lowering/ast_to_hir/constant_value.hpp"
+#include "lyra/lowering/ast_to_hir/expression/references.hpp"
 #include "lyra/lowering/ast_to_hir/expression/view_names.hpp"
 #include "lyra/lowering/ast_to_hir/generate_construct.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
@@ -39,6 +43,19 @@ struct HeldMember {
 
 // What a name reaches on the instance a virtual interface holds.
 using ReachedThroughHandle = std::variant<HeldInstance, HeldMember>;
+
+// The interface `held` reaches, as a value a virtual interface of its type can
+// hold.
+auto HeldInstanceExpr(
+    UnitLowerer& unit_lowerer, HeldInstance held, diag::SourceSpan span)
+    -> hir::Expr {
+  return hir::Expr{
+      .type = unit_lowerer.Unit().types.Intern(
+          hir::Type{
+              hir::VirtualInterfaceType{.scope_class = held.scope_class}}),
+      .data = std::move(held.access),
+      .span = span};
+}
 
 auto ReachThroughHandle(
     UnitLowerer& unit_lowerer, const WalkFrame& frame, hir::ExprId handle,
@@ -94,8 +111,8 @@ auto ReachThroughHandle(
     // LRM 25.9.
     return diag::Fail(
         span, diag::DiagCode::kUnsupportedExpressionForm,
-        "reaching anything but a variable or a net of an interface through a "
-        "virtual interface is not yet supported");
+        "reaching anything but a variable, a net or a constant of an "
+        "interface through a virtual interface is not yet supported");
   }
   return HeldMember{
       .access =
@@ -155,20 +172,65 @@ auto DescendThroughHandle(
 auto LowerVirtualInterfaceMember(
     UnitLowerer& unit_lowerer, WalkFrame frame, hir::ExprId handle,
     const slang::ast::VirtualInterfaceType& handle_type,
-    const slang::ast::Symbol& member, diag::SourceSpan span)
-    -> diag::Result<hir::Expr> {
+    const slang::ast::Symbol& member, const slang::ast::Type& member_type,
+    diag::SourceSpan span) -> diag::Result<hir::Expr> {
+  // The type of a virtual interface includes the parameters of its interface
+  // (LRM 25.9), which fix every constant of the instance it can hold, so a
+  // constant is read off that type -- one this body states, whether or not any
+  // instance of the design has those parameters -- as the width of any type
+  // the body states is. The handle is still opened, since reaching a component
+  // through one holding null is a fatal error.
+  const auto name_through_held_instance =
+      [&](diag::Result<hir::Expr> constant) -> diag::Result<hir::Expr> {
+    if (!constant) return std::unexpected(std::move(constant.error()));
+    const hir::ScopeClassId held =
+        unit_lowerer.ScopeClassOfInstance(handle_type.iface);
+    const hir::ExprId instance = frame.Exprs().Add(HeldInstanceExpr(
+        unit_lowerer,
+        HeldInstance{
+            .access = {.handle = handle, .scope_class = held, .steps = {}},
+            .scope_class = held},
+        span));
+    const hir::TypeId type = constant->type;
+    return hir::MakeStaticMemberAccessExpr(
+        instance, frame.Exprs().Add(*std::move(constant)), type, span);
+  };
+  if (const auto* value = member.as_if<slang::ast::ValueSymbol>()) {
+    auto resolved = ResolveReferent(*value, span);
+    if (!resolved) return std::unexpected(std::move(resolved.error()));
+    switch (resolved->kind) {
+      case Referent::kParameterConstant: {
+        const auto& param = resolved->symbol->as<slang::ast::ParameterSymbol>();
+        auto type_id = unit_lowerer.InternType(member_type, span);
+        if (!type_id) return std::unexpected(std::move(type_id.error()));
+        return name_through_held_instance(MakeConstantValueExpr(
+            param.getValue(), param.getType(), *type_id, span));
+      }
+      case Referent::kEnumConstant:
+        return name_through_held_instance(MakeEnumConstantExpr(
+            unit_lowerer, *resolved->symbol, member_type, span));
+      case Referent::kSpecparam:
+      case Referent::kVariableStorage:
+      case Referent::kNetStorage:
+      case Referent::kClassProperty:
+      case Referent::kThisHandle:
+      case Referent::kPatternBinding:
+      case Referent::kViewDefinedName:
+      case Referent::kPrimitivePort:
+      case Referent::kClockingOutput:
+      case Referent::kAssertionLocal:
+      case Referent::kStructureMember:
+      case Referent::kNotAValue:
+        break;
+    }
+  }
   auto reached = ReachThroughHandle(
       unit_lowerer, frame, handle, handle_type, member, span);
   if (!reached) return std::unexpected(std::move(reached.error()));
   return std::visit(
       Overloaded{
           [&](HeldInstance& held) {
-            return hir::Expr{
-                .type = unit_lowerer.Unit().types.Intern(
-                    hir::Type{hir::VirtualInterfaceType{
-                        .scope_class = held.scope_class}}),
-                .data = std::move(held.access),
-                .span = span};
+            return HeldInstanceExpr(unit_lowerer, std::move(held), span);
           },
           [&](HeldMember& held) {
             return hir::Expr{
