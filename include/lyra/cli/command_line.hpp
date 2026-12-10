@@ -193,8 +193,9 @@ struct NoSearchNeeded {};
 using DesignDeclaration =
     std::variant<Declarations, ManifestAbsent, NoSearchNeeded>;
 
-// A declaration named outright is read whatever else was said. Otherwise one is
-// searched for, and only when the command line named no source of its own --
+// A declaration named outright is read, and refused beside a source the command
+// line names, since each names a whole design. Otherwise one is searched for,
+// and only when the command line named no source of its own --
 // which is what makes an invocation independent of every file outside the
 // inputs it names. A declaration read is held by the driver's source manager,
 // so a refusal of it is shown at its place in the file.
@@ -211,10 +212,12 @@ auto ResolveDesignDeclaration(
 // a selection only where the command line left one unmade.
 //
 // Every library of the build is read apart from the others (LRM 3.12.1): in
-// compilation units of its own, under the macro naming the tool, what the
-// command line said and what the library declared for itself, with nothing of
-// another library's. The one being built is read under what its design
-// declares besides. A cell instantiated from a library's cell is searched for
+// compilation units of its own, under the macro naming the tool and the macros
+// and include directories the command line gave and the library declared for
+// itself, with none of another library's. The one being built is read under
+// what its design declares besides. Every library is read under the build's
+// one set of the front end's options and warning levels, the root's beneath
+// the command line's. A cell instantiated from a library's cell is searched for
 // in that library and then in the ones it declared it depends on, in the order
 // it wrote them, and nowhere else.
 //

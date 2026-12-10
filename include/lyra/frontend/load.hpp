@@ -4,7 +4,6 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <string_view>
 
 #include <slang/ast/Compilation.h>
 #include <slang/driver/Driver.h>
@@ -28,9 +27,11 @@ struct ParseResult {
   std::uint32_t error_limit;
 };
 
-// The language version a build is read under where neither its command line
-// nor its declaration names one.
-inline constexpr std::string_view kDefaultLanguageVersion = "1800-2023";
+// Processes the driver's options with Lyra's reading of the standard beneath
+// them, so any option it was given still overrides that reading. Whether the
+// driver was given anything to read is the caller's question. Returns false
+// when an option cannot be taken; the front end has said why.
+auto ProcessOptions(slang::driver::Driver& driver) -> bool;
 
 // Applies the driver's options, reads everything it was pointed at, and
 // elaborates. Returns nullopt when a source could not be read or a syntax

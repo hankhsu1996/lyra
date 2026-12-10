@@ -1,7 +1,9 @@
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -13,6 +15,10 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/source_span.hpp"
 #include "lyra/support/assertion_policy.hpp"
+
+namespace slang::driver {
+class Driver;
+}  // namespace slang::driver
 
 namespace lyra::cli {
 
@@ -83,6 +89,28 @@ struct DeclaredDesign {
   SourceSet sources;
 };
 
+// An option of the front end's that a file may state, with the key of
+// `[compile]` naming it.
+struct FrontEndOptionKey;
+
+// An option of the front end's that a library's text is written for, as the
+// file states it. A list is stated once for each of its values.
+struct FrontEndOption {
+  const FrontEndOptionKey* option;
+  // What the file gives the key, as written.
+  std::string value;
+};
+
+// The level a text is written to have the front end report a warning at.
+enum class WarningLevel : std::uint8_t { kIgnore, kWarn, kError };
+
+// A warning, or a group of them, by the name the front end gives it, and the
+// level a library's text is written for.
+struct DeclaredWarning {
+  std::string name;
+  WarningLevel level{};
+};
+
 // What a `lyra.toml` declares.
 struct Manifest {
   std::filesystem::path path;
@@ -91,11 +119,18 @@ struct Manifest {
   // In the order the file writes them, which is the order a cell is searched
   // for in them.
   std::vector<DeclaredDependency> dependencies;
-  std::optional<std::string> language_version;
-  std::optional<std::string> timescale;
   std::optional<bool> single_unit;
   std::optional<support::AssertionPolicy> assertions;
   std::optional<bool> coalesce_comb_updates;
+  // Every option of the front end's the library's text is written for: its
+  // language version, its default time scale, the tolerant reading of the
+  // standard it is written against, a tolerance of a single form the standard
+  // forbids, or a way the text is read before it is parsed. The front end
+  // reads each over the whole build.
+  std::vector<FrontEndOption> front_end_options;
+  // The level each warning it names is reported at in the library's text. The
+  // front end reads each over the whole build too.
+  std::vector<DeclaredWarning> warnings;
 };
 
 struct ManifestFound {
@@ -118,12 +153,17 @@ using ManifestSearch = std::variant<ManifestFound, ManifestAbsent>;
 // contribute to it.
 auto FindManifest(const std::filesystem::path& start) -> ManifestSearch;
 
-// What every library of one build is read under, its language version and its
-// default time scale, where something names them.
-struct BuildReading {
-  std::optional<std::string> language_version;
-  std::optional<std::string> timescale;
-};
+// Hands `front_end` each of `options` and the level of each of `warnings`,
+// under whatever it was given on its command line already, which stands over
+// them: where it was given an option that takes one value it keeps that value,
+// the values of a list join the ones it has, and a level it was given for a
+// warning by that warning's name is the one it keeps. A level it was given more
+// broadly, for a group or for every warning, gives way to the narrower one, as
+// the front end resolves every warning option.
+void ApplyReading(
+    std::span<const FrontEndOption> options,
+    std::span<const DeclaredWarning> warnings,
+    slang::driver::Driver& front_end);
 
 // The declarations one build is made from: the library being built, and before
 // it every library it reaches through a dependency, each once and after
@@ -134,9 +174,6 @@ struct BuildReading {
 struct Declarations {
   std::vector<Manifest> dependencies;
   Manifest root;
-  // What every library of the build is read under, the command line's where it
-  // gave one, else the root's, and for the language version else Lyra's own.
-  BuildReading reading;
   std::filesystem::path lock_path;
   // The lock this build leaves, where it differs from the one found.
   std::optional<LockFile> lock_update;
@@ -157,11 +194,14 @@ struct PortStoreChoice {
 // quiet one.
 //
 // A library is one thing in a build, so a name declared by two files is
-// refused, as is a library that reaches itself. What a library that is depended
-// on asks for and one build cannot give each library separately is refused
-// rather than read under the build's answer: a language version or a time scale
-// other than the one the build is read under, the command line's where it gave
-// one and else the root's.
+// refused, as is a library that reaches itself. The build is read under the
+// options and warning levels `invocation`'s command line gave its front end
+// and then the root's, as the front end resolves them. What a library that is
+// depended on states of an option or a warning's level, which the front end
+// reads over the whole build, is refused rather than read under the build's
+// answer where the front end reads the two differently, since one build cannot
+// give each library its own. A value the front end does not take is refused
+// where its file states it, whatever the command line gives.
 //
 // A supported library is taken at the port the root's lock records for its
 // version, or where the lock records none, at the latest port of that version
@@ -172,7 +212,7 @@ struct PortStoreChoice {
 // shown against, so a refusal is shown at its place in the file.
 auto LoadDeclarations(
     const std::filesystem::path& path, slang::SourceManager& sources,
-    const BuildReading& given, const PortStoreChoice& ports)
+    const slang::driver::Driver& invocation, const PortStoreChoice& ports)
     -> diag::Result<Declarations>;
 
 }  // namespace lyra::cli

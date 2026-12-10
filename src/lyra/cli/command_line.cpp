@@ -986,12 +986,9 @@ auto ResolveDesignDeclaration(
                           : std::nullopt,
       .binary_path = binary_path};
   const bool locked = opts.locked.value_or(false);
-  const BuildReading given{
-      .language_version = driver.options.languageVersion,
-      .timescale = driver.options.timeScale};
   const auto load = [&](const std::filesystem::path& path)
       -> diag::Result<DesignDeclaration> {
-    auto loaded = LoadDeclarations(path, driver.sourceManager, given, ports);
+    auto loaded = LoadDeclarations(path, driver.sourceManager, driver, ports);
     if (!loaded) {
       return std::unexpected(std::move(loaded.error()));
     }
@@ -1001,6 +998,17 @@ auto ResolveDesignDeclaration(
     return DesignDeclaration{*std::move(loaded)};
   };
 
+  // A command line naming sources names a whole design, and so does a
+  // declaration, so naming both names two, and a build reads one.
+  if (opts.config && driver.sourceLoader.hasFiles()) {
+    return std::unexpected(
+        diag::Make(
+            diag::DiagCode::kHostInvalidCliArgs,
+            "'--config' names a declared design, and the command line names "
+            "source files as well; a build reads one design")
+            .WithNote(
+                "list the files in the declaration, or leave out '--config'"));
+  }
   if (opts.config) {
     return load(*opts.config);
   }
@@ -1073,10 +1081,10 @@ struct LibraryInBuild {
 };
 
 // Reads one library in compilation units of its own, one for all its files or
-// one per file (LRM 3.12.1), each under what the command line said and what
-// the library declared for itself and nothing else of the build's. What it
-// offers its dependents is searched by every unit of the build besides, after
-// what each was given for itself.
+// one per file (LRM 3.12.1), each under the macros and include directories the
+// command line gave and the library declared for itself, and none of another
+// library's. What it offers its dependents is searched by every unit of the
+// build besides, after what each was given for itself.
 auto AddLibrary(
     const LibraryInBuild& library, const InvocationMaterial& invocation,
     slang::driver::Driver& driver) -> diag::Result<void> {
@@ -1173,6 +1181,10 @@ auto ApplyDeclarations(
     }
   }
 
+  // The front end reads these options and warning levels once over the whole
+  // build, so the root's declaration is the build's, beneath the command line.
+  ApplyReading(root.front_end_options, root.warnings, driver);
+
   // The front end keeps the first override it is given of a parameter, so the
   // command line's go ahead of the declared ones.
   driver.options.paramOverrides.insert(
@@ -1181,8 +1193,6 @@ auto ApplyDeclarations(
   if (driver.options.topModules.empty()) {
     driver.options.topModules = root.design.top;
   }
-  driver.options.languageVersion = declared.reading.language_version;
-  driver.options.timeScale = declared.reading.timescale;
   return {};
 }
 

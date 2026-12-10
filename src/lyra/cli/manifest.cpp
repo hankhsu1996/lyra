@@ -7,21 +7,39 @@
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <iterator>
 #include <map>
+#include <memory>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <toml.hpp>
 #include <utility>
+#include <variant>
 #include <vector>
 
+#include <slang/analysis/AnalysisOptions.h>
+#include <slang/ast/Compilation.h>
+#include <slang/diagnostics/DiagnosticClient.h>
+#include <slang/diagnostics/DiagnosticEngine.h>
+#include <slang/diagnostics/Diagnostics.h>
+#include <slang/driver/CompatSettings.h>
+#include <slang/driver/Driver.h>
+#include <slang/numeric/Time.h>
+#include <slang/parsing/Lexer.h>
+#include <slang/parsing/Preprocessor.h>
 #include <slang/text/SourceLocation.h>
 #include <slang/text/SourceManager.h>
+#include <slang/util/Bag.h>
+#include <slang/util/CommandLine.h>
+#include <slang/util/LanguageVersion.h>
 
 #include "lyra/base/diag_message.hpp"
+#include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/cli/lock_file.hpp"
 #include "lyra/diag/diag_code.hpp"
@@ -43,16 +61,33 @@ namespace fs = std::filesystem;
 constexpr std::string_view kManifestFileName = "lyra.toml";
 
 // Keys naming a property of one invocation or one machine, each with the
-// option that says it. They are refused with the rule rather than as
-// unrecognized, because whoever wrote one had a coherent idea and needs to
-// hear why this file is not its home.
+// option that says it, written out since not every one is its key with
+// hyphens (`-O`). They are refused with the rule rather than as unrecognized,
+// because whoever wrote one had a coherent idea and needs to hear why this
+// file is not its home.
 struct InvocationKey {
   std::string_view key;
   std::string_view option;
 };
 
-constexpr std::array<InvocationKey, 18> kInvocationKeys = {{
+constexpr std::array<InvocationKey, 33> kInvocationKeys = {{
     {.key = "out", .option = "--out"},
+    {.key = "error_limit", .option = "--error-limit"},
+    {.key = "max_include_depth", .option = "--max-include-depth"},
+    {.key = "max_parse_depth", .option = "--max-parse-depth"},
+    {.key = "max_lexer_errors", .option = "--max-lexer-errors"},
+    {.key = "max_hierarchy_depth", .option = "--max-hierarchy-depth"},
+    {.key = "max_generate_steps", .option = "--max-generate-steps"},
+    {.key = "max_constexpr_depth", .option = "--max-constexpr-depth"},
+    {.key = "max_constexpr_steps", .option = "--max-constexpr-steps"},
+    {.key = "max_constant_size", .option = "--max-constant-size"},
+    {.key = "constexpr_backtrace_limit",
+     .option = "--constexpr-backtrace-limit"},
+    {.key = "max_instance_array", .option = "--max-instance-array"},
+    {.key = "max_enum_values", .option = "--max-enum-values"},
+    {.key = "max_udp_coverage_notes", .option = "--max-udp-coverage-notes"},
+    {.key = "max_case_analysis_steps", .option = "--max-case-analysis-steps"},
+    {.key = "max_loop_analysis_steps", .option = "--max-loop-analysis-steps"},
     {.key = "backend", .option = "--backend"},
     {.key = "optimization", .option = "-O"},
     {.key = "lto", .option = "--lto"},
@@ -71,6 +106,467 @@ constexpr std::array<InvocationKey, 18> kInvocationKeys = {{
     {.key = "time_trace_granularity", .option = "--time-trace-granularity"},
     {.key = "stats_file", .option = "--stats-file"},
 }};
+
+// What each part of a front end that has processed its options is handed,
+// which is what that part reads: the lexer's, the preprocessor's, the
+// compilation's and the analysis's options. The source manager keeps the
+// include order itself.
+struct ProcessedOptions {
+  slang::parsing::LexerOptions lexer;
+  slang::parsing::PreprocessorOptions preprocessor;
+  slang::ast::CompilationOptions compilation;
+  slang::analysis::AnalysisOptions analysis;
+};
+
+template <typename Part>
+auto HandedTo(const slang::Bag& bag) -> const Part& {
+  const Part* handed = bag.get<Part>();
+  if (handed == nullptr) {
+    throw InternalError("the front end's option bag lacks a part's options");
+  }
+  return *handed;
+}
+
+auto ProcessedOptionsOf(const slang::driver::Driver& front_end)
+    -> ProcessedOptions {
+  const slang::Bag bag = front_end.createOptionBag();
+  return ProcessedOptions{
+      .lexer = HandedTo<slang::parsing::LexerOptions>(bag),
+      .preprocessor = HandedTo<slang::parsing::PreprocessorOptions>(bag),
+      .compilation = HandedTo<slang::ast::CompilationOptions>(bag),
+      .analysis = front_end.getAnalysisOptions()};
+}
+
+// Where a front end that has processed its options hands a flag's value to the
+// part that reads it.
+using HeldFlag = std::variant<
+    slang::ast::CompilationFlags, slang::analysis::AnalysisFlags,
+    bool slang::parsing::LexerOptions::*,
+    bool slang::parsing::PreprocessorOptions::*,
+    bool (slang::SourceManager::*)() const>;
+
+// An option the key turns on or off.
+struct FlagOption {
+  HeldFlag held_in;
+};
+
+// An option given once for each string of the key's list, whose values the
+// front end keeps as a set, read off it by `resolved` as the option spells
+// each one.
+struct ListOption {
+  auto (*resolved)(const ProcessedOptions& processed) -> std::set<std::string>;
+};
+
+// An option given one string, read off it by `resolved` as the front end names
+// the value it keeps, which may be none.
+struct ValueOption {
+  auto (*resolved)(const ProcessedOptions& processed) -> std::set<std::string>;
+};
+
+// An option given one string, choosing one of a fixed set of modes, `modes` as
+// the option spells each, where a mode gives other settings a value wherever
+// their own options are not given. No part of the front end reads the mode
+// once its options are processed, only what it gave. `chosen` says whether a
+// front end already holds a mode.
+struct ModeOption {
+  auto (*modes)() -> std::vector<std::string>;
+  auto (*chosen)(const slang::driver::Driver::Options& given) -> bool;
+};
+
+// The name the front end's `--compat` takes for `mode`.
+auto CompatName(slang::driver::CompatMode mode) -> std::string_view {
+  switch (mode) {
+    case slang::driver::CompatMode::Default:
+      return "default";
+    case slang::driver::CompatMode::Vcs:
+      return "vcs";
+    case slang::driver::CompatMode::All:
+      return "all";
+  }
+  throw InternalError("CompatName: invalid CompatMode");
+}
+
+auto CompatModes() -> std::vector<std::string> {
+  std::vector<std::string> modes;
+  for (const slang::driver::CompatMode mode :
+       slang::driver::CompatMode_traits::values) {
+    modes.emplace_back(CompatName(mode));
+  }
+  return modes;
+}
+
+auto CompatChosen(const slang::driver::Driver::Options& given) -> bool {
+  return given.compat.has_value();
+}
+
+auto LanguageVersionOf(const ProcessedOptions& processed)
+    -> std::set<std::string> {
+  return {std::string(slang::toString(processed.compilation.languageVersion))};
+}
+
+auto TimeScaleOf(const ProcessedOptions& processed) -> std::set<std::string> {
+  const std::optional<slang::TimeScale>& scale =
+      processed.compilation.defaultTimeScale;
+  if (!scale) {
+    return {};
+  }
+  return {scale->toString()};
+}
+
+// Whether a comment handler is one a translate-off format installs; the front
+// end installs others of its own, for legacy protection and lint control.
+auto IsTranslateOff(slang::parsing::CommentHandler::Kind kind) -> bool {
+  switch (kind) {
+    case slang::parsing::CommentHandler::TranslateOff:
+      return true;
+    case slang::parsing::CommentHandler::Protect:
+    case slang::parsing::CommentHandler::LintOn:
+    case slang::parsing::CommentHandler::LintOff:
+    case slang::parsing::CommentHandler::LintSave:
+    case slang::parsing::CommentHandler::LintRestore:
+      return false;
+  }
+  throw InternalError("IsTranslateOff: invalid comment handler kind");
+}
+
+auto TranslateOffFormatsOf(const ProcessedOptions& processed)
+    -> std::set<std::string> {
+  std::set<std::string> formats;
+  for (const auto& [common, starts] : processed.lexer.commentHandlers) {
+    for (const auto& [start, handler] : starts) {
+      if (IsTranslateOff(handler.kind)) {
+        formats.insert(
+            std::format("{},{},{}", common, start, handler.endRegion));
+      }
+    }
+  }
+  return formats;
+}
+
+auto IgnoredDirectivesOf(const ProcessedOptions& processed)
+    -> std::set<std::string> {
+  std::set<std::string> directives;
+  for (const std::string_view directive :
+       processed.preprocessor.ignoreDirectives) {
+    directives.emplace(directive);
+  }
+  return directives;
+}
+
+}  // namespace
+
+// A key naming an option of the front end's that a text is written for, with
+// what the option sets: a setting of its own, read where the front end hands
+// it to the part that reads it once its options are processed, the only place
+// what the front end made of the option shows; or, for a mode, other options'
+// settings. A key is the option's name with its words joined by underscores,
+// as the other keys of the file are spelled.
+struct FrontEndOptionKey {
+  std::string_view key;
+  std::variant<FlagOption, ListOption, ValueOption, ModeOption> kind;
+};
+
+namespace {
+
+// The option `key` names, as the front end's command line spells it.
+auto OptionOf(std::string_view key) -> std::string {
+  std::string option = "--";
+  std::ranges::replace_copy(key, std::back_inserter(option), '_', '-');
+  return option;
+}
+
+// The word of the front end's command line that gives `statement`.
+auto WordOf(const FrontEndOption& statement) -> std::string {
+  return std::format("{}={}", OptionOf(statement.option->key), statement.value);
+}
+
+// The options of the front end's that say how a text is read rather than how
+// one invocation runs: the language version, the default time scale, each
+// tolerance of a single form the standard forbids or leaves to the tool, each
+// way the text is read before it is parsed, and the compatibility mode, which
+// gives many of those a value at once and comes last, so a key
+// setting a value itself is the one a refusal names. How diagnostics are
+// shown, and how far elaboration may go, are an invocation's.
+constexpr std::array<FrontEndOptionKey, 29> kFrontEndOptions = {{
+    {.key = "std", .kind = ValueOption{.resolved = LanguageVersionOf}},
+    {.key = "timescale", .kind = ValueOption{.resolved = TimeScaleOf}},
+    {.key = "allow_use_before_declare",
+     .kind =
+         FlagOption{
+             .held_in = slang::ast::CompilationFlags::AllowUseBeforeDeclare}},
+    {.key = "relax_enum_conversions",
+     .kind =
+         FlagOption{
+             .held_in = slang::ast::CompilationFlags::RelaxEnumConversions}},
+    {.key = "relax_string_conversions",
+     .kind =
+         FlagOption{
+             .held_in = slang::ast::CompilationFlags::RelaxStringConversions}},
+    {.key = "allow_hierarchical_const",
+     .kind =
+         FlagOption{
+             .held_in = slang::ast::CompilationFlags::AllowHierarchicalConst}},
+    {.key = "allow_toplevel_iface_ports",
+     .kind =
+         FlagOption{
+             .held_in = slang::ast::CompilationFlags::AllowTopLevelIfacePorts}},
+    {.key = "allow_recursive_implicit_call",
+     .kind =
+         FlagOption{
+             .held_in =
+                 slang::ast::CompilationFlags::AllowRecursiveImplicitCall}},
+    {.key = "allow_bare_value_param_assignment",
+     .kind =
+         FlagOption{
+             .held_in =
+                 slang::ast::CompilationFlags::AllowBareValParamAssignment}},
+    {.key = "allow_self_determined_stream_concat",
+     .kind =
+         FlagOption{
+             .held_in = slang::ast::CompilationFlags::
+                 AllowSelfDeterminedStreamConcat}},
+    {.key = "allow_merging_ansi_ports",
+     .kind =
+         FlagOption{
+             .held_in = slang::ast::CompilationFlags::AllowMergingAnsiPorts}},
+    {.key = "allow_genblk_reference",
+     .kind =
+         FlagOption{
+             .held_in = slang::ast::CompilationFlags::AllowUnnamedGenerate}},
+    {.key = "allow_virtual_iface_with_override",
+     .kind =
+         FlagOption{
+             .held_in =
+                 slang::ast::CompilationFlags::AllowVirtualIfaceWithOverride}},
+    {.key = "allow_virtual_iface_hier_refs",
+     .kind =
+         FlagOption{
+             .held_in =
+                 slang::ast::CompilationFlags::AllowVirtualIfaceHierRefs}},
+    {.key = "allow_array_concat_assign_pattern",
+     .kind =
+         FlagOption{
+             .held_in =
+                 slang::ast::CompilationFlags::AllowArrayConcatAssignPattern}},
+    {.key = "allow_lib_module_redef",
+     .kind =
+         FlagOption{
+             .held_in =
+                 slang::ast::CompilationFlags::AllowLibModuleRedefinition}},
+    {.key = "allow_cross_auto_bin_max",
+     .kind =
+         FlagOption{
+             .held_in = slang::ast::CompilationFlags::AllowCrossAutoBinMax}},
+    {.key = "infer_input_ports_as_vars",
+     .kind =
+         FlagOption{
+             .held_in = slang::ast::CompilationFlags::InferInputPortsAsVars}},
+    {.key = "allow_multi_driven_locals",
+     .kind =
+         FlagOption{
+             .held_in =
+                 slang::analysis::AnalysisFlags::AllowMultiDrivenLocals}},
+    {.key = "allow_dup_initial_drivers",
+     .kind =
+         FlagOption{
+             .held_in =
+                 slang::analysis::AnalysisFlags::AllowDupInitialDrivers}},
+    {.key = "allow_multi_driven_dynamically_sized_arrays",
+     .kind =
+         FlagOption{
+             .held_in = slang::analysis::AnalysisFlags::
+                 AllowMultiDrivenDynamicallySizedArrays}},
+    {.key = "enable_legacy_protect",
+     .kind =
+         FlagOption{
+             .held_in = &slang::parsing::LexerOptions::enableLegacyProtect}},
+    {.key = "allow_macro_trailing_space",
+     .kind =
+         FlagOption{
+             .held_in =
+                 &slang::parsing::LexerOptions::allowMacroTrailingSpace}},
+    {.key = "allow_missing_protected_scope_end",
+     .kind =
+         FlagOption{
+             .held_in = &slang::parsing::PreprocessorOptions::
+                            allowMissingProtectedScopeEnd}},
+    {.key = "incdir_first",
+     .kind = FlagOption{.held_in = &slang::SourceManager::getIncDirFirst}},
+    {.key = "disable_local_includes",
+     .kind =
+         FlagOption{.held_in = &slang::SourceManager::getDisableLocalIncludes}},
+    {.key = "translate_off_format",
+     .kind = ListOption{.resolved = TranslateOffFormatsOf}},
+    {.key = "ignore_directive",
+     .kind = ListOption{.resolved = IgnoredDirectivesOf}},
+    {.key = "compat",
+     .kind = ModeOption{.modes = CompatModes, .chosen = CompatChosen}},
+}};
+
+// What a front end that has processed its options reads, setting by setting,
+// each value named as the front end names it: each key's own setting, named as
+// the file names the key, a flag as true or false and any other as the set of
+// values the front end keeps; and every diagnostic's severity, named by the
+// warning option that sets it, else by its code. A warning option naming two
+// codes is one setting holding both their severities.
+using Settings = std::map<std::string, std::set<std::string>>;
+
+auto KeySetting(std::string_view key) -> std::string {
+  return std::format("'[compile] {}'", key);
+}
+
+auto DiagnosticSetting(
+    const slang::DiagnosticEngine& engine, slang::DiagCode code)
+    -> std::string {
+  std::string_view name = engine.getOptionName(code);
+  if (name.empty()) {
+    name = slang::toString(code);
+  }
+  return std::format("diagnostic '{}'", name);
+}
+
+// The diagnostics a warning's name stands for: those of the group it names,
+// else the ones the option it names sets.
+auto DiagnosticsNamedBy(
+    const slang::DiagnosticEngine& engine, std::string_view name)
+    -> std::span<const slang::DiagCode> {
+  if (const slang::DiagGroup* group = engine.findDiagGroup(name);
+      group != nullptr) {
+    return group->getDiags();
+  }
+  return engine.findFromOptionName(name);
+}
+
+constexpr std::array<WarningLevel, 3> kWarningLevels = {
+    WarningLevel::kIgnore, WarningLevel::kWarn, WarningLevel::kError};
+
+// How `[compile.warnings]` spells `level`.
+auto LevelName(WarningLevel level) -> std::string_view {
+  switch (level) {
+    case WarningLevel::kIgnore:
+      return "ignore";
+    case WarningLevel::kWarn:
+      return "warn";
+    case WarningLevel::kError:
+      return "error";
+  }
+  throw InternalError("LevelName: invalid WarningLevel");
+}
+
+// The front end's `-W` options giving `warning` its level.
+auto WarningOptionsOf(const DeclaredWarning& warning)
+    -> std::vector<std::string> {
+  switch (warning.level) {
+    case WarningLevel::kIgnore:
+      return {std::format("no-{}", warning.name)};
+    case WarningLevel::kWarn:
+      return {warning.name, std::format("no-error={}", warning.name)};
+    case WarningLevel::kError:
+      return {std::format("error={}", warning.name)};
+  }
+  throw InternalError("WarningOptionsOf: invalid WarningLevel");
+}
+
+auto SettingsOf(const slang::driver::Driver& front_end) -> Settings {
+  const ProcessedOptions processed = ProcessedOptionsOf(front_end);
+  Settings settings;
+  for (const FrontEndOptionKey& row : kFrontEndOptions) {
+    std::visit(
+        Overloaded{
+            [&](const FlagOption& flag) {
+              const bool set = std::visit(
+                  Overloaded{
+                      [&](slang::ast::CompilationFlags held) {
+                        return processed.compilation.flags.has(held);
+                      },
+                      [&](slang::analysis::AnalysisFlags held) {
+                        return processed.analysis.flags.has(held);
+                      },
+                      [&](bool slang::parsing::LexerOptions::* held) {
+                        return processed.lexer.*held;
+                      },
+                      [&](bool slang::parsing::PreprocessorOptions::* held) {
+                        return processed.preprocessor.*held;
+                      },
+                      [&](bool (slang::SourceManager::*held)() const) {
+                        return (front_end.sourceManager.*held)();
+                      }},
+                  flag.held_in);
+              settings.emplace(
+                  KeySetting(row.key),
+                  std::set<std::string>{set ? "true" : "false"});
+            },
+            [&](const ListOption& list) {
+              settings.emplace(KeySetting(row.key), list.resolved(processed));
+            },
+            [&](const ValueOption& single) {
+              settings.emplace(KeySetting(row.key), single.resolved(processed));
+            },
+            [](const ModeOption&) {}},
+        row.kind);
+  }
+  for (const slang::DiagCode code : slang::DiagCode::KnownCodes) {
+    settings[DiagnosticSetting(front_end.diagEngine, code)].emplace(
+        slang::toString(
+            front_end.diagEngine.getSeverity(code, slang::SourceLocation())));
+  }
+  return settings;
+}
+
+// What a front end of its own says, as it would of its own command line,
+// while it processes nothing but the options it was given.
+class HeardMessages final : public slang::DiagnosticClient {
+ public:
+  void report(const slang::ReportedDiagnostic& diagnostic) override {
+    heard_.push_back(diagnostic.formattedMessage);
+  }
+
+  // What it said first about `refused`, which it did not take.
+  [[nodiscard]] auto First(std::string_view refused) const
+      -> const std::string& {
+    if (heard_.empty()) {
+      throw InternalError(
+          std::format("the front end refused {} and said nothing", refused));
+    }
+    return heard_.front();
+  }
+
+ private:
+  std::vector<std::string> heard_;
+};
+
+// A front end of Lyra's own, taking a command line as the build's does, whose
+// every message `heard` keeps rather than prints.
+auto QuietFrontEnd(std::shared_ptr<HeardMessages> heard)
+    -> std::unique_ptr<slang::driver::Driver> {
+  auto front_end = std::make_unique<slang::driver::Driver>();
+  front_end->addStandardArgs();
+  front_end->diagEngine.clearClients();
+  front_end->diagEngine.addClient(std::move(heard));
+  return front_end;
+}
+
+// What the front end objects to in `statement`, or nothing where it takes it.
+// It is asked of a front end given that statement alone, so the answer is
+// about this one value and is in hand while the file is read, where the value
+// is shown, rather than once the build is put together, where nothing says
+// which file wrote it.
+auto FrontEndObjection(const FrontEndOption& statement)
+    -> std::optional<std::string> {
+  const auto heard = std::make_shared<HeardMessages>();
+  const auto front_end = QuietFrontEnd(heard);
+  slang::CommandLine::ParseOptions how;
+  how.ignoreProgramName = true;
+  const std::string word = WordOf(statement);
+  const std::array<std::string_view, 1> words = {word};
+  if (!front_end->cmdLine.parse(words, how)) {
+    return std::string(front_end->cmdLine.getErrors().front().message);
+  }
+  if (front_end->processOptions(false)) {
+    return std::nullopt;
+  }
+  return heard->First(std::format("'{}'", word));
+}
 
 auto Contains(std::span<const std::string_view> names, std::string_view name)
     -> bool {
@@ -327,6 +823,124 @@ auto ReadAssertionPolicy(
       *spelled);
 }
 
+// Refuses `statement`, given to `where` and written at `at`, unless the front
+// end takes its value. Which values an option takes is the front end's to say.
+auto CheckFrontEndTakes(
+    const ManifestText& file, std::string_view where,
+    const FrontEndOption& statement, const toml::node& at)
+    -> diag::Result<void> {
+  if (const std::optional<std::string> objection =
+          FrontEndObjection(statement)) {
+    return Fail(
+        file, at.source(), "'{}' given to '{}' is not what '{}' takes ({})",
+        statement.value, where, OptionOf(statement.option->key), *objection);
+  }
+  return {};
+}
+
+// Every option of the front end's that `compile` states, one entry for each
+// value given the option.
+auto ReadFrontEndOptions(
+    const ManifestText& file, const toml::table& compile,
+    std::vector<FrontEndOption>& out) -> diag::Result<void> {
+  for (const FrontEndOptionKey& row : kFrontEndOptions) {
+    const toml::node* node = compile.get(row.key);
+    if (node == nullptr) {
+      continue;
+    }
+    const std::string where = std::format("[compile] {}", row.key);
+    const auto add_taken = [&](std::string value,
+                               const toml::node& at) -> diag::Result<void> {
+      FrontEndOption statement{.option = &row, .value = std::move(value)};
+      if (auto taken = CheckFrontEndTakes(file, where, statement, at); !taken) {
+        return taken;
+      }
+      out.push_back(std::move(statement));
+      return {};
+    };
+    const auto read_one_string = [&]() -> diag::Result<void> {
+      std::optional<std::string> value;
+      if (auto read = ReadString(file, where, node, value); !read) {
+        return std::unexpected(std::move(read.error()));
+      }
+      return add_taken(*std::move(value), *node);
+    };
+    auto stated = std::visit(
+        Overloaded{
+            [&](const FlagOption&) -> diag::Result<void> {
+              std::optional<bool> flag;
+              if (auto read = ReadBool(file, where, node, flag); !read) {
+                return std::unexpected(std::move(read.error()));
+              }
+              out.push_back(
+                  FrontEndOption{
+                      .option = &row, .value = *flag ? "true" : "false"});
+              return {};
+            },
+            [&](const ListOption&) -> diag::Result<void> {
+              std::vector<std::string> values;
+              if (auto read = ReadStrings(file, where, node, values); !read) {
+                return std::unexpected(std::move(read.error()));
+              }
+              const toml::array& written = *node->as_array();
+              for (std::size_t i = 0; i < values.size(); ++i) {
+                if (auto taken = add_taken(std::move(values[i]), written[i]);
+                    !taken) {
+                  return taken;
+                }
+              }
+              return {};
+            },
+            [&](const ValueOption&) { return read_one_string(); },
+            [&](const ModeOption&) { return read_one_string(); }},
+        row.kind);
+    if (!stated) {
+      return stated;
+    }
+  }
+  return {};
+}
+
+// How `[compile.warnings]` has each warning it names reported: by a name the
+// front end gives one warning or a group of them, at one of three levels.
+auto ReadWarnings(
+    const ManifestText& file, const toml::node* node,
+    const slang::SourceManager& sources, std::vector<DeclaredWarning>& out)
+    -> diag::Result<void> {
+  if (node == nullptr) {
+    return {};
+  }
+  const auto* table = node->as_table();
+  if (table == nullptr) {
+    return Fail(file, node->source(), "'[compile] warnings' is not a table");
+  }
+  const slang::DiagnosticEngine engine(sources);
+  for (const auto& [key, value] : *table) {
+    const std::string_view name = key.str();
+    if (DiagnosticsNamedBy(engine, name).empty()) {
+      return Fail(
+          file, key.source(),
+          "'[compile.warnings] {}' names no warning and no group of them",
+          name);
+    }
+    const std::string where = std::format("[compile.warnings] {}", name);
+    std::optional<std::string> spelled;
+    if (auto read = ReadString(file, where, &value, spelled); !read) {
+      return std::unexpected(std::move(read.error()));
+    }
+    const auto* const level =
+        std::ranges::find(kWarningLevels, *spelled, LevelName);
+    if (level == kWarningLevels.end()) {
+      return Fail(
+          file, value.source(),
+          "'{}' given to '{}' is not 'ignore', 'warn' or 'error'", *spelled,
+          where);
+    }
+    out.push_back(DeclaredWarning{.name = std::string(name), .level = *level});
+  }
+  return {};
+}
+
 struct SourceSetField {
   std::string_view key;
   diag::Result<void> (*read)(
@@ -512,8 +1126,60 @@ auto ReadDependencies(
 auto LoadManifest(const fs::path& path, slang::SourceManager& sources)
     -> diag::Result<Manifest>;
 
-auto Spelled(const std::optional<std::string>& setting) -> std::string {
-  return setting ? std::format("'{}'", *setting) : "none";
+// Values as prose naming each in quotes, or none.
+auto Quoted(const std::set<std::string>& values) -> std::string {
+  std::string quoted;
+  for (const std::string& value : values) {
+    quoted += std::format("{}'{}'", quoted.empty() ? "" : ", ", value);
+  }
+  return quoted.empty() ? "none" : quoted;
+}
+
+// Gives `front_end` every option `given` holds. Its command line holds each
+// flag as that flag's entry in one of two maps, so those maps keep their
+// entries and take the given values one by one; a flag `given` holds no entry
+// for was not given.
+void GiveOptions(
+    const slang::driver::Driver::Options& given,
+    slang::driver::Driver& front_end) {
+  const auto take = [](auto& held, const auto& from) {
+    for (auto& [flag, value] : held) {
+      const auto found = from.find(flag);
+      value = found != from.end() ? found->second : std::nullopt;
+    }
+  };
+  auto compilation_flags = std::move(front_end.options.compilationFlags);
+  auto analysis_flags = std::move(front_end.options.analysisFlags);
+  front_end.options = given;
+  take(compilation_flags, given.compilationFlags);
+  take(analysis_flags, given.analysisFlags);
+  front_end.options.compilationFlags = std::move(compilation_flags);
+  front_end.options.analysisFlags = std::move(analysis_flags);
+}
+
+// A front end of its own, given `given` and then `statements` and `warnings`
+// as the build's front end is given them, and Lyra's reading under all of
+// them, with every option processed, so what it reads can be asked of it. What
+// it says is heard rather than printed: a command line it cannot take is
+// reported here, once, and the build's own front end is never reached.
+auto ProcessedFrontEnd(
+    const slang::driver::Driver::Options& given,
+    std::span<const FrontEndOption> statements,
+    std::span<const DeclaredWarning> warnings)
+    -> diag::Result<std::unique_ptr<slang::driver::Driver>> {
+  const auto heard = std::make_shared<HeardMessages>();
+  auto front_end = QuietFrontEnd(heard);
+  GiveOptions(given, *front_end);
+  // Which diagnostics are waived is no part of the reading, and the front end
+  // prints a fault in a waiver file straight to the error stream, where the
+  // build's own front end then prints it again.
+  front_end->options.waiverFiles.clear();
+  ApplyReading(statements, warnings, *front_end);
+  if (!frontend::ProcessOptions(*front_end)) {
+    return diag::Fail(
+        diag::DiagCode::kHostInvalidCliArgs, "{}", heard->First("its options"));
+  }
+  return front_end;
 }
 
 // The libraries a build reaches, gathered by following each declaration's
@@ -524,10 +1190,10 @@ class ReachedLibraries {
  public:
   ReachedLibraries(
       const Manifest& root, slang::SourceManager& sources,
-      const BuildReading& reading, const PortStoreChoice& ports,
+      const slang::driver::Driver& build, const PortStoreChoice& ports,
       fs::path lock_path, const LockFile& lock)
       : sources_(&sources),
-        reading_(&reading),
+        build_settings_(SettingsOf(build)),
         ports_(&ports),
         lock_path_(std::move(lock_path)),
         lock_(&lock) {
@@ -542,8 +1208,9 @@ class ReachedLibraries {
 
   auto Follow(const Manifest& from) -> diag::Result<void> {
     following_.push_back(from.library.name);
+    const FoundDeclaration& found = declared_by_.at(from.library.name);
     for (const DeclaredDependency& dependency : from.dependencies) {
-      if (auto ok = Reach(dependency); !ok) {
+      if (auto ok = Reach(dependency, found); !ok) {
         return std::unexpected(std::move(ok.error()));
       }
     }
@@ -583,12 +1250,22 @@ class ReachedLibraries {
   }
 
   // Every refusal is placed at the entry of the depending file that names the
-  // dependency, which is where the build reached it from.
-  auto Reach(const DeclaredDependency& dependency) -> diag::Result<void> {
+  // dependency, which is where the build reached it from. A port is a release
+  // used as it was published, so what it reaches is published too, as a
+  // package is published only once each of its dependencies names a release.
+  auto Reach(const DeclaredDependency& dependency, const FoundDeclaration& from)
+      -> diag::Result<void> {
     const diag::SourceSpan at = dependency.declared_at;
     auto found = std::visit(
         Overloaded{
             [&](const LocalLibrary& local) -> diag::Result<FoundDeclaration> {
+              if (from.port) {
+                return std::unexpected(Refusal(
+                    at,
+                    "'[dependencies] {}' names a path; {} is a published "
+                    "release, which can depend only on another release",
+                    dependency.name, from.shown));
+              }
               return FoundDeclaration{
                   .file = local.manifest,
                   .shown = std::format(
@@ -656,32 +1333,121 @@ class ReachedLibraries {
     return {};
   }
 
-  // The front end reads one build under one language version and one default
-  // time scale. A library leaving either unstated makes no claim on it, and is
-  // read under the build's.
+  // The front end reads every option a file may state, and every warning's
+  // level, once over the whole build for all its libraries. A library leaving
+  // one unstated makes no claim on it, and is read under the build's; one
+  // stating it is read as it declares exactly where the front end reads every
+  // setting the statement decides the same under the library's statements and
+  // under the build's reading. A warning's level decides the severity of each
+  // diagnostic its name stands for.
   [[nodiscard]] auto CheckReadableInTheBuild(
-      const Manifest& library, diag::SourceSpan at) const
-      -> diag::Result<void> {
-    if (library.language_version &&
-        library.language_version != reading_->language_version) {
-      return std::unexpected(Refusal(
-          at,
-          "'[compile] std' is {} for library '{}', and the build is read under "
-          "{}; reading the libraries of one build under different language "
-          "versions is not yet supported",
-          Spelled(library.language_version), library.library.name,
-          Spelled(reading_->language_version)));
+      const Manifest& library, diag::SourceSpan at) -> diag::Result<void> {
+    auto declared =
+        ProcessedFrontEnd({}, library.front_end_options, library.warnings);
+    if (!declared) {
+      return std::unexpected(std::move(declared.error()));
     }
-    if (library.timescale && library.timescale != reading_->timescale) {
-      return std::unexpected(Refusal(
-          at,
-          "'[compile] timescale' is {} for library '{}', and the build is read "
-          "under {}; giving the libraries of one build different default time "
-          "scales is not yet supported",
-          Spelled(library.timescale), library.library.name,
-          Spelled(reading_->timescale)));
+    const Settings library_settings = SettingsOf(**declared);
+    const slang::DiagnosticEngine& engine = (*declared)->diagEngine;
+    for (const DeclaredWarning& warning : library.warnings) {
+      for (const slang::DiagCode code :
+           DiagnosticsNamedBy(engine, warning.name)) {
+        const std::string setting = DiagnosticSetting(engine, code);
+        const std::set<std::string>& library_value =
+            library_settings.at(setting);
+        const std::set<std::string>& build_value = build_settings_.at(setting);
+        if (library_value != build_value) {
+          return std::unexpected(Refusal(
+              at,
+              "'[compile.warnings] {}' is '{}' for library '{}', which reads "
+              "{} as {}, and the build reads it as {}; reading the libraries "
+              "of one build under different warning levels is not yet "
+              "supported",
+              warning.name, LevelName(warning.level), library.library.name,
+              setting, Quoted(library_value), Quoted(build_value)));
+        }
+      }
+    }
+    for (const FrontEndOptionKey& row : kFrontEndOptions) {
+      std::set<std::string> given;
+      for (const FrontEndOption& statement : library.front_end_options) {
+        if (statement.option == &row) {
+          given.insert(statement.value);
+        }
+      }
+      if (given.empty()) {
+        continue;
+      }
+      for (const std::string& setting : SettingsDecidedBy(row)) {
+        const std::set<std::string>& library_value =
+            library_settings.at(setting);
+        const std::set<std::string>& build_value = build_settings_.at(setting);
+        if (library_value == build_value) {
+          continue;
+        }
+        if (setting == KeySetting(row.key)) {
+          return std::unexpected(Refusal(
+              at,
+              "'[compile] {}' is {} for library '{}', and the build is read "
+              "under {}; reading the libraries of one build under different "
+              "values of it is not yet supported",
+              row.key, Quoted(library_value), library.library.name,
+              Quoted(build_value)));
+        }
+        return std::unexpected(Refusal(
+            at,
+            "'[compile] {}' is {} for library '{}', which reads {} as {}, and "
+            "the build reads it as {}; reading the libraries of one build "
+            "under different values of it is not yet supported",
+            row.key, Quoted(given), library.library.name, setting,
+            Quoted(library_value), Quoted(build_value)));
+      }
     }
     return {};
+  }
+
+  // Every setting a statement of `row`'s key decides: its own, and each one
+  // that differs among the settings of a front end given that key alone, once
+  // for each value the key can take where those are fixed, which is what the
+  // front end lets that key decide. Asked of the front end once for each key.
+  auto SettingsDecidedBy(const FrontEndOptionKey& row)
+      -> const std::set<std::string>& {
+    if (const auto met = decided_by_.find(row.key); met != decided_by_.end()) {
+      return met->second;
+    }
+    std::set<std::string> decided;
+    std::vector<std::string> tried;
+    std::visit(
+        Overloaded{
+            [&](const FlagOption&) {
+              decided.emplace(KeySetting(row.key));
+              tried = {"true", "false"};
+            },
+            [&](const ListOption&) { decided.emplace(KeySetting(row.key)); },
+            [&](const ValueOption&) { decided.emplace(KeySetting(row.key)); },
+            [&](const ModeOption& mode) { tried = mode.modes(); }},
+        row.kind);
+    std::vector<Settings> settings_by_value;
+    for (std::string& value : tried) {
+      const std::array<FrontEndOption, 1> alone = {
+          FrontEndOption{.option = &row, .value = std::move(value)}};
+      auto front_end = ProcessedFrontEnd({}, alone, {});
+      if (!front_end) {
+        throw InternalError(
+            std::format(
+                "the front end refused '{}', which Lyra spelled itself",
+                WordOf(alone.front())));
+      }
+      settings_by_value.push_back(SettingsOf(**front_end));
+    }
+    for (const Settings& other : settings_by_value | std::views::drop(1)) {
+      for (const auto& [setting, values] : other) {
+        if (settings_by_value.front().at(setting) != values) {
+          decided.insert(setting);
+        }
+      }
+    }
+    return decided_by_.emplace(row.key, std::move(decided)).first->second;
   }
 
   // The port a supported library is taken from, checked against what it was
@@ -771,7 +1537,9 @@ class ReachedLibraries {
   }
 
   slang::SourceManager* sources_;
-  const BuildReading* reading_;
+  Settings build_settings_;
+  // What each key a library has stated decides, asked of the front end once.
+  std::map<std::string_view, std::set<std::string>> decided_by_;
   const PortStoreChoice* ports_;
   fs::path lock_path_;
   const LockFile* lock_;
@@ -848,21 +1616,21 @@ auto LoadManifest(const fs::path& path, slang::SourceManager& sources)
 
   if (const auto* compile = root.get_as<toml::table>("compile");
       compile != nullptr) {
-    static constexpr std::array<std::string_view, 5> kKeys = {
-        "std", "timescale", "single_unit", "assertions",
-        "coalesce_comb_updates"};
-    if (auto ok = CheckKeys(file, "compile", *compile, kKeys); !ok) {
+    std::vector<std::string_view> keys = {
+        "single_unit", "assertions", "coalesce_comb_updates", "warnings"};
+    for (const FrontEndOptionKey& option : kFrontEndOptions) {
+      keys.push_back(option.key);
+    }
+    if (auto ok = CheckKeys(file, "compile", *compile, keys); !ok) {
       return std::unexpected(std::move(ok.error()));
     }
-    if (auto ok = ReadString(
-            file, "[compile] std", compile->get("std"),
-            manifest.language_version);
+    if (auto ok =
+            ReadFrontEndOptions(file, *compile, manifest.front_end_options);
         !ok) {
       return std::unexpected(std::move(ok.error()));
     }
-    if (auto ok = ReadString(
-            file, "[compile] timescale", compile->get("timescale"),
-            manifest.timescale);
+    if (auto ok = ReadWarnings(
+            file, compile->get("warnings"), sources, manifest.warnings);
         !ok) {
       return std::unexpected(std::move(ok.error()));
     }
@@ -941,9 +1709,56 @@ auto FindManifest(const fs::path& start) -> ManifestSearch {
   }
 }
 
+// Told to ignore a duplicate, the front end keeps the first value it is given
+// of every option that takes one, except a mode, whose last value it keeps, so
+// a mode is given only where the front end has none. Of two `-W` options
+// naming one warning it keeps the later, so the file's go before the command
+// line's.
+void ApplyReading(
+    std::span<const FrontEndOption> options,
+    std::span<const DeclaredWarning> warnings,
+    slang::driver::Driver& front_end) {
+  std::vector<std::string> declared_levels;
+  for (const DeclaredWarning& warning : warnings) {
+    std::ranges::move(
+        WarningOptionsOf(warning), std::back_inserter(declared_levels));
+  }
+  std::vector<std::string>& levels = front_end.options.warningOptions;
+  levels.insert(levels.begin(), declared_levels.begin(), declared_levels.end());
+
+  slang::CommandLine::ParseOptions how;
+  how.ignoreProgramName = true;
+  how.ignoreDuplicates = true;
+  for (const FrontEndOption& statement : options) {
+    const bool already_chosen = std::visit(
+        Overloaded{
+            [](const FlagOption&) { return false; },
+            [](const ListOption&) { return false; },
+            [](const ValueOption&) { return false; },
+            [&](const ModeOption& mode) {
+              return mode.chosen(front_end.options);
+            }},
+        statement.option->kind);
+    if (already_chosen) {
+      continue;
+    }
+    const std::size_t before = front_end.cmdLine.getErrors().size();
+    const std::string word = WordOf(statement);
+    const std::array<std::string_view, 1> words = {word};
+    front_end.cmdLine.parse(words, how);
+    const auto refused = front_end.cmdLine.getErrors().subspan(before);
+    if (!refused.empty()) {
+      throw InternalError(
+          std::format(
+              "the front end refused '{}', which it takes given alone ({})",
+              word, refused.front().message));
+    }
+  }
+}
+
 auto LoadDeclarations(
     const fs::path& path, slang::SourceManager& sources,
-    const BuildReading& given, const PortStoreChoice& ports)
+    const slang::driver::Driver& invocation, const PortStoreChoice& ports)
     -> diag::Result<Declarations> {
   // Read from its directory as that lies, however the command named it, so
   // every path it and the libraries it reaches name is spelled from the root
@@ -963,12 +1778,14 @@ auto LoadDeclarations(
   if (!lock) {
     return std::unexpected(std::move(lock.error()));
   }
-  BuildReading reading{
-      .language_version =
-          given.language_version.value_or(root->language_version.value_or(
-              std::string(frontend::kDefaultLanguageVersion))),
-      .timescale = given.timescale ? given.timescale : root->timescale};
-  ReachedLibraries reached(*root, sources, reading, ports, lock_path, *lock);
+  // The build is read under what the command line gave its front end, and
+  // then the root's own statements.
+  auto build = ProcessedFrontEnd(
+      invocation.options, root->front_end_options, root->warnings);
+  if (!build) {
+    return std::unexpected(std::move(build.error()));
+  }
+  ReachedLibraries reached(*root, sources, **build, ports, lock_path, *lock);
   if (auto ok = reached.Follow(*root); !ok) {
     return std::unexpected(std::move(ok.error()));
   }
@@ -979,7 +1796,6 @@ auto LoadDeclarations(
   return Declarations{
       .dependencies = reached.Take(),
       .root = *std::move(root),
-      .reading = std::move(reading),
       .lock_path = std::move(lock_path),
       .lock_update = unchanged ? std::nullopt
                                : std::optional<LockFile>{std::move(resolved)}};

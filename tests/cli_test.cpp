@@ -352,7 +352,8 @@ TEST(LyraManifest, CommandLineJoinsMaterialAndReplacesSelection) {
 
 // Naming a source is naming a design outright, so no declaration is searched
 // for -- which is what makes an invocation mean the same thing in any
-// directory. The tell is that the design's other half is missing.
+// directory. The tell is that the design's other half is missing. Naming a
+// declaration as well names a second design, and a build reads one.
 TEST(LyraManifest, NamingASourceUsesNoDeclaration) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
@@ -364,6 +365,16 @@ TEST(LyraManifest, NamingASourceUsesNoDeclaration) {
   EXPECT_THAT(checked, ExitedWithCode(Ne(0))) << checked.stdout_text;
   EXPECT_NE(checked.stderr_text.find("unknown module 'alu'"), std::string::npos)
       << checked.stderr_text;
+
+  const auto both =
+      RunLyraFrom(lyra, *tmp_or, "check --config lyra.toml rtl/soc_tb.sv");
+  EXPECT_THAT(both, ExitedWithCode(Ne(0))) << both.stdout_text;
+  EXPECT_NE(
+      both.stderr_text.find(
+          "'--config' names a declared design, and the command line names "
+          "source files as well"),
+      std::string::npos)
+      << both.stderr_text;
 }
 
 // Every refusal the schema makes, in one case because they are one feature: a
@@ -379,12 +390,61 @@ TEST(LyraManifest, RefusesWhatAFileCannotDeclare) {
     std::string_view name;
     std::string_view body;
     std::string_view expected;
+    // What the command line says beside the file.
+    std::string_view options = {};
   };
-  static constexpr std::array<Refusal, 9> kRefusals = {
+  static constexpr std::array<Refusal, 19> kRefusals = {
       {{.name = "unknown-key.toml",
         .body = "[design]\ntops = [\"a\"]\n",
         .expected = "unknown-key.toml:2:1: error: '[design] tops' is not a "
                     "recognized key"},
+       {.name = "tool-limit.toml",
+        .body = "[compile]\nerror_limit = 10\n",
+        .expected = "note: pass '--error-limit' on the command line instead"},
+       {.name = "depth-limit.toml",
+        .body = "[compile]\nmax_include_depth = 4\n",
+        .expected =
+            "note: pass '--max-include-depth' on the command line instead"},
+       {.name = "bad-std.toml",
+        .body = "[library]\nname = \"a\"\n[compile]\nstd = \"1800-2099\"\n",
+        .expected = "bad-std.toml:4:7: error: '1800-2099' given to '[compile] "
+                    "std' is not what '--std' takes"},
+       {.name = "bad-timescale.toml",
+        .body = "[library]\nname = \"a\"\n[compile]\ntimescale = \"1ns/1zs\"\n",
+        .expected = "bad-timescale.toml:4:13: error: '1ns/1zs' given to "
+                    "'[compile] timescale' is not what '--timescale' takes"},
+       {.name = "bad-translate-off.toml",
+        .body = "[library]\nname = \"a\"\n[compile]\n"
+                "translate_off_format = [\"pragma,translate_off\"]\n",
+        .expected =
+            "bad-translate-off.toml:4:25: error: "
+            "'pragma,translate_off' given to '[compile] "
+            "translate_off_format' is not what '--translate-off-format' "
+            "takes"},
+       {.name = "bad-compat-beside-the-command-line.toml",
+        .body = "[library]\nname = \"a\"\n[compile]\ncompat = \"loose\"\n",
+        .expected = "bad-compat-beside-the-command-line.toml:4:10: error: "
+                    "'loose' given to '[compile] compat' is not what "
+                    "'--compat' takes",
+        .options = "--compat vcs"},
+       {.name = "unknown-warning.toml",
+        .body = "[compile.warnings]\nno-such-warning = \"warn\"\n",
+        .expected = "unknown-warning.toml:2:1: error: '[compile.warnings] "
+                    "no-such-warning' names no warning and no group of them"},
+       {.name = "bad-level.toml",
+        .body = "[compile.warnings]\nbad-procedural-force = \"loud\"\n",
+        .expected =
+            "bad-level.toml:2:24: error: 'loud' given to "
+            "'[compile.warnings] bad-procedural-force' is not 'ignore', "
+            "'warn' or 'error'"},
+       {.name = "not-a-flag.toml",
+        .body = "[compile]\nallow_hierarchical_const = \"yes\"\n",
+        .expected = "not-a-flag.toml:2:28: error: '[compile] "
+                    "allow_hierarchical_const' is neither true nor false"},
+       {.name = "bad-compat.toml",
+        .body = "[library]\nname = \"a\"\n[compile]\ncompat = \"loose\"\n",
+        .expected = "bad-compat.toml:4:10: error: 'loose' given to '[compile] "
+                    "compat' is not what '--compat' takes"},
        {.name = "roots-in-the-library.toml",
         .body = "[library]\nname = \"a\"\ntop = [\"a\"]\n",
         .expected = "roots-in-the-library.toml:3:1: error: '[library] top' is "
@@ -417,7 +477,8 @@ TEST(LyraManifest, RefusesWhatAFileCannotDeclare) {
     const auto path = *tmp_or / refusal.name;
     std::ofstream(path) << refusal.body;
     const auto checked = RunLyraFrom(
-        lyra, *tmp_or, std::format("check --config '{}'", path.string()));
+        lyra, *tmp_or,
+        std::format("check {} --config '{}'", refusal.options, path.string()));
     EXPECT_THAT(checked, ExitedWithCode(Ne(0))) << refusal.name << ": accepted";
     EXPECT_NE(checked.stderr_text.find(refusal.expected), std::string::npos)
         << refusal.name << ": " << checked.stderr_text;
@@ -649,9 +710,9 @@ TEST(LyraSupportedLibrary, AProjectKeepsThePortItLockedAcrossAnUpgrade) {
 }
 
 // A port is taken only as it was prepared and as the lock recorded it, a lock
-// is read only as Lyra writes one, and a build that cannot resolve every
-// dependency, or would change a lock it was told not to, leaves the lock as it
-// was.
+// is read only as Lyra writes one, a published release reaches only what is
+// published too, and a build that cannot resolve every dependency, or would
+// change a lock it was told not to, leaves the lock as it was.
 TEST(LyraSupportedLibrary, RefusesAPortItCannotTrust) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
@@ -777,6 +838,34 @@ TEST(LyraSupportedLibrary, RefusesAPortItCannotTrust) {
   WriteFile(conflict / "top.sv", "module Top;\nendmodule\n");
   refused(conflict, given, "the build already holds a library of that name");
   EXPECT_FALSE(std::filesystem::exists(conflict / "lyra.lock"));
+
+  // A port depending on a library by its path, which is no release.
+  const auto nesting_store = *tmp_or / "nesting-store";
+  const auto nesting = nesting_store / "nesting" / "1.0" / "1";
+  WriteFile(
+      nesting / "lyra.toml",
+      "[library]\nname = \"nesting\"\nfiles = []\n"
+      "\n[dependencies]\ninner = { path = \"inner\" }\n");
+  WriteFile(
+      nesting / "inner" / "lyra.toml",
+      "[library]\nname = \"inner\"\nfiles = []\n");
+  const auto first = lyra::ports::ParsePortVersion("1");
+  ASSERT_TRUE(first.has_value());
+  const auto unprepared = lyra::test::PreparePort(
+      nesting_store,
+      {.name = "nesting", .version = "1.0", .port_version = *first});
+  ASSERT_FALSE(unprepared.has_value()) << *unprepared;
+  const auto nested_taker = *tmp_or / "nested-taker";
+  WriteFile(
+      nested_taker / "lyra.toml",
+      "[library]\nname = \"app\"\nfiles = [\"top.sv\"]\n"
+      "\n[dependencies]\nnesting = { version = \"1.0\" }\n");
+  WriteFile(nested_taker / "top.sv", "module Top;\nendmodule\n");
+  refused(
+      nested_taker, std::format("check --ports '{}'", nesting_store.string()),
+      "'[dependencies] inner' names a path; port 1 of nesting 1.0 as Lyra "
+      "prepares it is a published release, which can depend only on another "
+      "release");
 
   // A resolution failing at its second library leaves the lock it found, the
   // first library it took differing from what that lock records.
@@ -923,10 +1012,21 @@ TEST(LyraNotices, AnArtifactCarriesTheNoticesOfWhatItHolds) {
       << missing.stderr_text;
 }
 
-// One build is read under one language version and one default time scale,
-// the command line's where it gives one, else the root's, and for the language
-// version else the one Lyra reads by default. A dependency stating one is read
-// only where it is the build's, and one stating none takes the build's.
+// One build is read under one language version, one default time scale and one
+// value of each option the front end reads over the whole build, the command
+// line's where it gives one, else the root's, and for the language version
+// else the one Lyra reads by default; a list is the command line's values and
+// then the root's. A dependency stating one is read only where the build reads
+// every setting the statement decides as the dependency does, as the front end
+// reads both: a list is the set it keeps, a flag nobody gave is off or whatever
+// a compatibility mode turns on, two spellings of one version or one time
+// scale are one, and a compatibility mode decides every flag and every
+// diagnostic's severity it sets, whoever else set them. A warning's level is
+// part of that reading too: each diagnostic a dependency's level names is read
+// at the severity the build gives it, the root's level with the command line's
+// standing over it. A dependency stating none takes the build's. What a
+// dependency states that the front end cannot take is refused where its own
+// file states it.
 TEST(LyraManifest, ADependencyIsReadAsTheBuildIs) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
@@ -955,8 +1055,8 @@ TEST(LyraManifest, ADependencyIsReadAsTheBuildIs) {
   EXPECT_THAT(overridden, ExitedWithCode(Ne(0)));
   EXPECT_NE(
       overridden.stderr_text.find(
-          "is '1ns/1ns' for library 'dep', and the build is read under "
-          "'1ps/1ps'"),
+          "is '1ns / 1ns' for library 'dep', and the build is read under "
+          "'1ps / 1ps'"),
       std::string::npos)
       << overridden.stderr_text;
 
@@ -979,6 +1079,384 @@ TEST(LyraManifest, ADependencyIsReadAsTheBuildIs) {
           "'1800-2017'"),
       std::string::npos)
       << older.stderr_text;
+
+  constexpr std::string_view kWholeBuild =
+      "\n[compile]\ncompat = \"all\"\nallow_hierarchical_const = true\n"
+      "ignore_directive = [\"celldefine\"]\n";
+  WriteFile(
+      *tmp_or / "dep" / "lyra.toml",
+      std::format("[library]\nname = \"dep\"\nfiles = []\n{}", kWholeBuild));
+  declare_root("");
+  const auto unstated = check("check");
+  EXPECT_THAT(unstated, ExitedWithCode(Ne(0)));
+  EXPECT_NE(
+      unstated.stderr_text.find(
+          "'[compile] allow_hierarchical_const' is 'true' for library 'dep', "
+          "and the build is read under 'false'"),
+      std::string::npos)
+      << unstated.stderr_text;
+  const auto given_alike = check(
+      "check --compat all --allow-hierarchical-const --ignore-directive "
+      "celldefine");
+  EXPECT_THAT(given_alike, ExitedWithCode(0)) << given_alike.stderr_text;
+
+  declare_root(kWholeBuild);
+  const auto declared_alike = check("check");
+  EXPECT_THAT(declared_alike, ExitedWithCode(0)) << declared_alike.stderr_text;
+  struct Overridden {
+    std::string_view options;
+    std::string_view expected;
+  };
+  for (const Overridden& over : std::array<Overridden, 3>{
+           {{.options = "--compat vcs",
+             .expected = "'[compile] compat' is 'all' for library 'dep', which "
+                         "reads '[compile] allow_dup_initial_drivers' as "
+                         "'true', and the "
+                         "build reads it as 'false'"},
+            {.options = "--allow-hierarchical-const=false",
+             .expected = "'[compile] allow_hierarchical_const' is 'true' for "
+                         "library 'dep', and the build is read under 'false'"},
+            {.options = "--ignore-directive resetall",
+             .expected = "'[compile] ignore_directive' is 'celldefine' for "
+                         "library 'dep', and the build is read under "
+                         "'celldefine', 'resetall'"}}}) {
+    const auto refused = check(std::format("check {}", over.options));
+    EXPECT_THAT(refused, ExitedWithCode(Ne(0))) << over.options;
+    EXPECT_NE(refused.stderr_text.find(over.expected), std::string::npos)
+        << over.options << ": " << refused.stderr_text;
+  }
+
+  WriteFile(
+      *tmp_or / "dep" / "lyra.toml",
+      "[library]\nname = \"dep\"\nfiles = []\n"
+      "\n[compile]\ncompat = \"loose\"\n");
+  const auto unreadable = check("check");
+  EXPECT_THAT(unreadable, ExitedWithCode(Ne(0)));
+  EXPECT_NE(
+      unreadable.stderr_text.find(
+          "dep/lyra.toml:6:10: error: 'loose' given to '[compile] compat' is "
+          "not what '--compat' takes"),
+      std::string::npos)
+      << unreadable.stderr_text;
+
+  struct Stated {
+    std::string_view dependency;
+    std::string_view root;
+  };
+  const auto declare_both = [&](const Stated& stated) {
+    WriteFile(
+        *tmp_or / "dep" / "lyra.toml",
+        std::format(
+            "[library]\nname = \"dep\"\nfiles = []\n\n[compile]\n{}\n",
+            stated.dependency));
+    declare_root(std::format("\n[compile]\n{}\n", stated.root));
+  };
+  for (const Stated& alike : std::array<Stated, 9>{
+           {{.dependency = R"(ignore_directive = ["resetall", "celldefine"])",
+             .root = R"(ignore_directive = ["celldefine", "resetall"])"},
+            {.dependency = R"(ignore_directive = ["celldefine", "celldefine"])",
+             .root = R"(ignore_directive = ["celldefine"])"},
+            {.dependency = "allow_hierarchical_const = false", .root = ""},
+            {.dependency = "allow_hierarchical_const = true",
+             .root = "compat = \"all\""},
+            {.dependency = "std = \"latest\"", .root = "std = \"1800-2023\""},
+            {.dependency = "timescale = \"1ns/1ps\"",
+             .root = "timescale = \"1 ns / 1 ps\""},
+            {.dependency = "compat = \"default\"", .root = ""},
+            {.dependency = "allow_macro_trailing_space = true",
+             .root = "compat = \"vcs\""},
+            {.dependency = "incdir_first = true",
+             .root = "compat = \"vcs\""}}}) {
+    declare_both(alike);
+    const auto read = check("check");
+    EXPECT_THAT(read, ExitedWithCode(0))
+        << alike.dependency << " under " << alike.root << ": "
+        << read.stderr_text;
+  }
+  constexpr std::string_view kWarnsOfAForcedPart =
+      "[compile.warnings]\nbad-procedural-force = \"warn\"";
+  declare_both(
+      {.dependency = kWarnsOfAForcedPart, .root = kWarnsOfAForcedPart});
+  const auto warned_alike = check("check");
+  EXPECT_THAT(warned_alike, ExitedWithCode(0)) << warned_alike.stderr_text;
+  struct Raised {
+    Stated stated;
+    std::string_view options;
+    std::string_view expected;
+  };
+  for (const Raised& raised : std::array<Raised, 3>{
+           {{.stated = {.dependency = kWarnsOfAForcedPart, .root = ""},
+             .options = "",
+             .expected = "'[compile.warnings] bad-procedural-force' is 'warn' "
+                         "for library 'dep', which reads diagnostic "
+                         "'bad-procedural-force' as 'Warning', and the build "
+                         "reads it as 'Error'"},
+            {.stated =
+                 {.dependency = kWarnsOfAForcedPart,
+                  .root = kWarnsOfAForcedPart},
+             .options = "-Werror=bad-procedural-force",
+             .expected = "'[compile.warnings] bad-procedural-force' is 'warn' "
+                         "for library 'dep', which reads diagnostic "
+                         "'bad-procedural-force' as 'Warning', and the build "
+                         "reads it as 'Error'"},
+            {.stated =
+                 {.dependency = "compat = \"all\"", .root = "compat = \"all\""},
+             .options = "-Werror=bad-procedural-force",
+             .expected = "'[compile] compat' is 'all' for library 'dep', which "
+                         "reads diagnostic 'bad-procedural-force' as "
+                         "'Warning', and the build reads it as 'Error'"}}}) {
+    declare_both(raised.stated);
+    const auto refused = check(std::format("check {}", raised.options));
+    EXPECT_THAT(refused, ExitedWithCode(Ne(0)))
+        << raised.stated.dependency << " under " << raised.options;
+    EXPECT_NE(refused.stderr_text.find(raised.expected), std::string::npos)
+        << raised.stated.dependency << " under " << raised.options << ": "
+        << refused.stderr_text;
+  }
+  struct Unlike {
+    Stated stated;
+    std::string_view expected;
+  };
+  for (const Unlike& unlike : std::array<Unlike, 6>{
+           {{.stated =
+                 {.dependency =
+                      R"(ignore_directive = ["celldefine", "resetall"])",
+                  .root = R"(ignore_directive = ["celldefine"])"},
+             .expected = "'[compile] ignore_directive' is 'celldefine', "
+                         "'resetall' for library 'dep', and the build is read "
+                         "under 'celldefine'"},
+            {.stated =
+                 {.dependency = "allow_hierarchical_const = true", .root = ""},
+             .expected = "'[compile] allow_hierarchical_const' is 'true' for "
+                         "library 'dep', and the build is read under "
+                         "'false'"},
+            {.stated =
+                 {.dependency = "allow_macro_trailing_space = false",
+                  .root = "compat = \"vcs\""},
+             .expected = "'[compile] allow_macro_trailing_space' is 'false' "
+                         "for library 'dep', and the build is read under "
+                         "'true'"},
+            {.stated =
+                 {.dependency = "incdir_first = false",
+                  .root = "compat = \"vcs\""},
+             .expected = "'[compile] incdir_first' is 'false' for library "
+                         "'dep', and the build is read under 'true'"},
+            {.stated =
+                 {.dependency = "compat = \"default\"",
+                  .root = "compat = \"vcs\""},
+             .expected = "'[compile] compat' is 'default' for library 'dep', "
+                         "which reads '[compile] "
+                         "allow_array_concat_assign_pattern' as "
+                         "'false', and the build reads it as 'true'"},
+            {.stated =
+                 {.dependency = "compat = \"all\"",
+                  .root = "compat = \"vcs\"\n"
+                          "allow_toplevel_iface_ports = true\n"
+                          "allow_genblk_reference = true\n"
+                          "allow_virtual_iface_with_override = true\n"
+                          "allow_virtual_iface_hier_refs = true\n"
+                          "allow_dup_initial_drivers = true\n"
+                          "allow_macro_trailing_space = false\n"
+                          "incdir_first = false"},
+             .expected = "'[compile] compat' is 'all' for library 'dep', which "
+                         "reads diagnostic 'bad-procedural-force' as "
+                         "'Warning', and the build reads it as 'Error'"}}}) {
+    declare_both(unlike.stated);
+    const auto refused = check("check");
+    EXPECT_THAT(refused, ExitedWithCode(Ne(0))) << unlike.stated.dependency;
+    EXPECT_NE(refused.stderr_text.find(unlike.expected), std::string::npos)
+        << unlike.stated.dependency << ": " << refused.stderr_text;
+  }
+}
+
+// Writes as `file` a module `Part` forcing a bit of a vector -- in its own
+// text, in a header beside it that it includes (LRM 22.4), and in a cell it
+// instantiates that only a search of `cells` beside it finds -- which LRM
+// 10.6.2 forbids and the front end refuses unless its `bad-procedural-force`
+// error is lowered; and reading a bit past the vector's end, which LRM 11.5.1
+// gives the value x and Lyra reads with a warning.
+auto WriteForcingAPart(const std::filesystem::path& file) -> void {
+  WriteFile(
+      file,
+      "module Part;\n"
+      "  logic [3:0] v = 4'h0;\n"
+      "  initial begin\n"
+      "    force v[1] = 1'b1;\n"
+      "    #1 $display(\"Part v=%b past=%b\", v, v[5]);\n"
+      "  end\n"
+      "  `include \"forcing.svh\"\n"
+      "  PartForcing forcing ();\n"
+      "endmodule\n");
+  WriteFile(
+      file.parent_path() / "forcing.svh",
+      "  logic [3:0] w = 4'h0;\n  initial force w[2] = 1'b1;\n");
+  WriteFile(
+      file.parent_path() / "cells" / "PartForcing.sv",
+      "module PartForcing;\n"
+      "  logic [3:0] u = 4'h0;\n"
+      "  initial force u[3] = 1'b1;\n"
+      "endmodule\n");
+}
+
+auto CountOccurrences(std::string_view text, std::string_view needle)
+    -> std::size_t {
+  std::size_t count = 0;
+  for (std::size_t at = text.find(needle); at != std::string_view::npos;
+       at = text.find(needle, at + needle.size())) {
+    ++count;
+  }
+  return count;
+}
+
+// The root declares how its build reads the text, so a build from its
+// `lyra.toml` needs nothing on the command line: any option of the front end's
+// that says how a text is read, each key the option's name with underscores --
+// one relaxing what it accepts, a format of comment that disables text -- and
+// the level of a warning. The command line stands over what the file declares,
+// as it does over every other field, and a `-W` stands over a level where it
+// names that warning, while `-Werror` leaves one the file takes as a warning
+// as it is. What the root declares is how the whole build is read, so its
+// warning levels reach a dependency's text too: the files it lists, the headers
+// they include and the cells it finds by name alike.
+// Lyra's own reading of the standard -- a select past a vector's end runs, with
+// a warning -- holds whatever other warnings the file or the command line
+// names. A warning the command line names that the front end does not know is
+// said once.
+TEST(LyraManifest, TheRootDeclaresHowTheBuildIsRead) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const std::string store = "--cache-dir=" + (*tmp_or / "store").string();
+  const auto run = [&](std::string_view project, std::string_view options) {
+    return RunLyraFrom(
+        lyra, *tmp_or / project,
+        std::format("run --backend llvm {} {}", store, options));
+  };
+
+  std::string every =
+      "[library]\nname = \"every\"\nfiles = [\"top.sv\"]\n"
+      "\n[design]\ntop = [\"Top\"]\n"
+      "\n[compile]\nstd = \"1800-2017\"\ntimescale = \"1ns/1ps\"\n"
+      "translate_off_format = [\"lint,translate_off,translate_on\"]\n"
+      "ignore_directive = [\"unknown_directive\"]\ncompat = \"vcs\"\n";
+  for (const std::string_view flag :
+       {"allow_use_before_declare",
+        "relax_enum_conversions",
+        "relax_string_conversions",
+        "allow_hierarchical_const",
+        "allow_toplevel_iface_ports",
+        "allow_recursive_implicit_call",
+        "allow_bare_value_param_assignment",
+        "allow_self_determined_stream_concat",
+        "allow_merging_ansi_ports",
+        "allow_genblk_reference",
+        "allow_virtual_iface_with_override",
+        "allow_virtual_iface_hier_refs",
+        "allow_array_concat_assign_pattern",
+        "allow_lib_module_redef",
+        "allow_cross_auto_bin_max",
+        "infer_input_ports_as_vars",
+        "allow_multi_driven_locals",
+        "allow_dup_initial_drivers",
+        "allow_multi_driven_dynamically_sized_arrays",
+        "enable_legacy_protect",
+        "allow_macro_trailing_space",
+        "allow_missing_protected_scope_end",
+        "incdir_first",
+        "disable_local_includes"}) {
+    every += std::format("{} = true\n", flag);
+  }
+  WriteFile(*tmp_or / "every" / "lyra.toml", every);
+  WriteFile(*tmp_or / "every" / "top.sv", "module Top;\nendmodule\n");
+  const auto taken = RunLyraFrom(lyra, *tmp_or / "every", "check");
+  EXPECT_THAT(taken, ExitedWithCode(0)) << taken.stderr_text;
+
+  WriteFile(
+      *tmp_or / "alone" / "top.sv",
+      "module Sub;\n"
+      "  localparam int P = 4;\n"
+      "endmodule\n"
+      "module Top;\n"
+      "  Sub sub ();\n"
+      "  localparam int W = sub.P;\n"
+      "  logic [3:0] v = 4'h0;\n"
+      "  initial begin\n"
+      "    force v[1] = 1'b1;\n"
+      "    #1 $display(\"v=%b W=%0d past=%b\", v, W, v[5]);\n"
+      "  end\n"
+      "  // lint translate_off\n"
+      "  this is no SystemVerilog\n"
+      "  // lint translate_on\n"
+      "endmodule\n");
+  WriteFile(
+      *tmp_or / "alone" / "lyra.toml",
+      "[library]\nname = \"alone\"\nfiles = [\"top.sv\"]\n"
+      "\n[design]\ntop = [\"Top\"]\n"
+      "\n[compile]\nallow_hierarchical_const = true\n"
+      "translate_off_format = [\"lint,translate_off,translate_on\"]\n"
+      "\n[compile.warnings]\nbad-procedural-force = \"warn\"\n");
+  for (const std::string_view naming_neither :
+       {"", "-Wno-width-trunc", "-Werror"}) {
+    const auto declared = run("alone", naming_neither);
+    ASSERT_THAT(declared, ExitedWithCode(0))
+        << naming_neither << ": " << declared.stderr_text;
+    EXPECT_NE(declared.stdout_text.find("v=0010 W=4 past=x"), std::string::npos)
+        << declared.stdout_text;
+    for (const std::string_view warned :
+         {"warning: lvalue of force/release",
+          "warning: cannot refer to element 5"}) {
+      EXPECT_NE(declared.stderr_text.find(warned), std::string::npos)
+          << naming_neither << ": no '" << warned
+          << "' in: " << declared.stderr_text;
+    }
+  }
+  for (const std::string_view stricter :
+       {"-Werror=bad-procedural-force", "-Werror=index-oob",
+        "--allow-hierarchical-const=false"}) {
+    const auto refused = run("alone", stricter);
+    EXPECT_THAT(refused, ExitedWithCode(Ne(0)))
+        << stricter << ": the command line did not stand over what it names";
+  }
+
+  const auto misspelled = run("alone", "-Wno-not-a-warning");
+  ASSERT_THAT(misspelled, ExitedWithCode(0)) << misspelled.stderr_text;
+  EXPECT_EQ(
+      CountOccurrences(
+          misspelled.stderr_text,
+          "unknown warning option '-Wno-not-a-warning'"),
+      1U)
+      << misspelled.stderr_text;
+
+  WriteFile(
+      *tmp_or / "part" / "lyra.toml",
+      "[library]\nname = \"part\"\nfiles = [\"part.sv\"]\n"
+      "searchdir = [\"cells\"]\nsearchext = [\".sv\"]\n");
+  WriteForcingAPart(*tmp_or / "part" / "part.sv");
+  const auto declare_app = [&](std::string_view warnings) {
+    WriteFile(
+        *tmp_or / "app" / "lyra.toml",
+        std::format(
+            "[library]\nname = \"app\"\nfiles = [\"top.sv\"]\n"
+            "\n[design]\ntop = [\"Top\"]\n"
+            "\n[dependencies]\npart = {{ path = \"../part\" }}\n{}",
+            warnings));
+  };
+  WriteFile(
+      *tmp_or / "app" / "top.sv", "module Top;\n  Part p ();\nendmodule\n");
+  declare_app("");
+  const auto strict = run("app", "");
+  EXPECT_THAT(strict, ExitedWithCode(Ne(0)))
+      << "a part was forced under the standard's reading";
+  EXPECT_EQ(
+      CountOccurrences(strict.stderr_text, "error: lvalue of force/release"),
+      3U)
+      << strict.stderr_text;
+  declare_app("\n[compile.warnings]\nbad-procedural-force = \"warn\"\n");
+  const auto relaxed = run("app", "");
+  ASSERT_THAT(relaxed, ExitedWithCode(0)) << relaxed.stderr_text;
+  EXPECT_NE(relaxed.stdout_text.find("Part v=0010 past=x"), std::string::npos)
+      << relaxed.stdout_text;
 }
 
 // A library is one thing in a build and is found where its dependent says it
@@ -1024,7 +1502,8 @@ TEST(LyraManifest, RefusesADependencyThatIsNotOneLibrary) {
        {.dependencies = "loop = { path = \"../loop\" }\n",
         .expected = "makes a library depend on itself (app -> loop -> app)"},
        {.dependencies = "older = { path = \"../older\" }\n",
-        .expected = "different language versions is not yet supported"}}};
+        .expected = "'[compile] std' is '1800-2017' for library 'older', and "
+                    "the build is read under '1800-2023'"}}};
 
   for (const auto& refusal : kRefusals) {
     WriteFile(
@@ -3792,16 +4271,6 @@ TEST(LyraRun, CallingInWhereNoExportMayBeReachedIsReportedAndRunsNothing) {
         run.stdout_text.find("caught by the foreign caller"), std::string::npos)
         << "stdout: " << run.stdout_text;
   }
-}
-
-auto CountOccurrences(std::string_view text, std::string_view needle)
-    -> std::size_t {
-  std::size_t count = 0;
-  for (std::size_t at = text.find(needle); at != std::string_view::npos;
-       at = text.find(needle, at + needle.size())) {
-    ++count;
-  }
-  return count;
 }
 
 // A frame of another language ends only by returning (LRM 35.9), so a design's
