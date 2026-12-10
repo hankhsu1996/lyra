@@ -2400,6 +2400,11 @@ class UnresolvedNetDriver {
             [](const Showing<T>& to) { return to.watched; }},
         Landing());
   }
+  // A driver's write has something to do beyond the store exactly where
+  // anything reads what it did.
+  [[nodiscard, gnu::always_inline]] auto Quiet() const -> bool {
+    return !Watched();
+  }
   // A driver's write announces nowhere, so no interval accumulated it.
   void AfterModify(
       const PartPath& reached, const Change& change, bool accumulated) const {

@@ -229,18 +229,25 @@ auto RefGet(void* reference) -> const void* {
 }
 
 // Opening a write into what a wrapper stands for, in the storage the caller
-// gave. A cell and a watchable referent report the write when it ends;
-// storage nothing can watch takes it with nothing to report; a driver's net
-// is told what the write did to that driver's value.
+// gave. A write with nothing to consult -- which every write of storage
+// nothing can watch is -- is where the contents lie; any other is opened
+// through the wrapper's sink: a cell and a watchable referent report the write
+// when it ends, and a driver's net is told what the write did to that driver's
+// value.
 template <value::LyraValue T>
 auto OpenCellWrite(void* cell, void* out) -> void* {
-  return std::construct_at(
-      static_cast<OpenWrite*>(out), VariableRef<T>{VariableAt<T>(cell)});
+  auto& variable = VariableAt<T>(cell);
+  return OpenWrite::OpenIn(
+      out, variable.Quiet(), HandleTo(variable.Storage()),
+      [&] { return VariableRef<T>{variable}; });
 }
 
 template <value::LyraValue T>
 auto OpenRefWrite(void* reference, void* out) -> void* {
-  return std::construct_at(static_cast<OpenWrite*>(out), LentAt<T>(reference));
+  const ErasedReference& lent = ErasedAt(reference);
+  return OpenWrite::OpenIn(
+      out, lent.Quiet(), HandleTo(*static_cast<T*>(lent.storage)),
+      [&] { return VariableRef<T>{lent}; });
 }
 
 template <value::LyraValue T>
@@ -894,17 +901,19 @@ static_assert(!OverridableSink<DriverWrite<LentLaidOut, value::LaidOutValue>>);
 // of a net of one.
 template <DynamicallySized T, class Told>
 auto OpenTailRefWrite(void* reference, const Told& told, void* out) -> void* {
-  return std::construct_at(
-      static_cast<OpenWrite*>(out),
-      ReferenceWrite<typename LentOf<T>::Type>{ErasedAt(reference), told});
+  const ErasedReference& lent = ErasedAt(reference);
+  return OpenWrite::OpenIn(out, lent.Quiet(), lent.storage, [&] {
+    return ReferenceWrite<typename LentOf<T>::Type>{lent, told};
+  });
 }
 
 template <DynamicallySized T>
 auto OpenTailCellWrite(void* cell, void* out) -> void* {
-  return std::construct_at(
-      static_cast<OpenWrite*>(out),
-      CellWrite<typename LentOf<T>::Type, typename VariableOf<T>::Type>{
-          VariableAt<T>(cell)});
+  auto& variable = VariableAt<T>(cell);
+  return OpenWrite::OpenIn(out, variable.Quiet(), variable.Bytes(), [&] {
+    return CellWrite<typename LentOf<T>::Type, typename VariableOf<T>::Type>{
+        variable};
+  });
 }
 
 }  // namespace
@@ -986,15 +995,18 @@ auto UnresolvedNetDriverAt(void* driver) -> UnresolvedNetDriver<T>& {
 
 template <NetValue T>
 auto OpenDriverWrite(void* driver, void* out) -> void* {
-  return std::construct_at(
-      static_cast<OpenWrite*>(out), UnresolvedNetDriverAt<T>(driver));
+  const UnresolvedNetDriver<T>& written = UnresolvedNetDriverAt<T>(driver);
+  return OpenWrite::OpenIn(
+      out, written.Quiet(), HandleTo(written.MutationStorage()),
+      [&] { return written; });
 }
 
 template <DynamicallySized T>
 auto OpenTailDriverWrite(void* driver, void* out) -> void* {
-  return std::construct_at(
-      static_cast<OpenWrite*>(out), DriverWrite<typename LentOf<T>::Type, T>{
-                                        UnresolvedNetDriverAt<T>(driver)});
+  const UnresolvedNetDriver<T>& written = UnresolvedNetDriverAt<T>(driver);
+  return OpenWrite::OpenIn(out, written.Quiet(), written.Bytes(), [&] {
+    return DriverWrite<typename LentOf<T>::Type, T>{written};
+  });
 }
 
 // A net told the object its driver of the whole of it carries, and asked at
@@ -1080,14 +1092,13 @@ auto DesignationAt(const void* designation) -> const ErasedDesignation& {
 }
 
 // The designation of the element `element` a write stepped to within the part
-// it designates, which forming it did `formed` to, by the step `step` reports.
+// it designates, which forming it did `formed` to, by the step `step_of`
+// makes, which only a write with something to consult asks for.
+template <class StepOf>
 auto ElementDesignation(
     const ErasedDesignation& within, void* element, value::Formation formed,
-    const PartPath& step, void* out) -> void* {
-  within.write->Formed(StepFormedAt(formed, step));
-  if (within.write->Tells()) {
-    within.write->Stepped(step);
-  }
+    StepOf step_of, void* out) -> void* {
+  within.write->SteppedToElement(formed, step_of);
   return std::construct_at(
       static_cast<ErasedDesignation*>(out),
       ErasedDesignation{.write = within.write, .at = element});
@@ -1170,7 +1181,7 @@ auto DesignateFixedArrayElement(
   value::Formation formed{};
   void* element = type.ElementMut(within.at, PositionNamedAt(position), formed);
   return ElementDesignation(
-      within, element, formed, ElementStepAt(position), out);
+      within, element, formed, [&] { return ElementStepAt(position); }, out);
 }
 // A dynamic array or a queue moves and ends its elements as it grows and
 // shrinks (LRM 7.5, 7.10), so it is kept whole, as its type copies it, before
@@ -1184,7 +1195,7 @@ auto DesignateFoundElement(
   value::Formation formed{};
   void* element = FoundElementMut(type, within.at, position, formed);
   return ElementDesignation(
-      within, element, formed, ElementStepAt(position), out);
+      within, element, formed, [&] { return ElementStepAt(position); }, out);
 }
 // The same into an associative array, the entry an index names having no
 // position, so the path the write reports stops there (LRM 7.8).
@@ -1197,7 +1208,11 @@ auto DesignateAssociativeArrayElement(
   void* element = FoundElementMut(type, within.at, index, formed);
   return ElementDesignation(
       within, element, formed,
-      PartPath::Written(support::PartStep::kAssocElement, std::nullopt), out);
+      [] {
+        return PartPath::Written(
+            support::PartStep::kAssocElement, std::nullopt);
+      },
+      out);
 }
 
 // A reference to storage nothing is told about -- a variable of a function, a
@@ -1705,9 +1720,9 @@ void InsertBitsInto(
 // Bits of a designated value of one layout written where they lie (LRM
 // 11.5.1), in a value whose declared type has `width` positions. A value of
 // one layout is no more than a word of each plane, so what the write keeps of
-// it from before is the value: a write that leaves it as it was has nothing
-// to tell, and only one that moved it asks whether anything reads which bits
-// moved.
+// it from before is the value, kept only where anything reads what the write
+// did: a write that leaves it as it was then has nothing to tell, and one
+// that moved it tells which bits moved.
 template <value::IntegralValue T>
 void InsertDesignatedBits(
     const void* designation, std::int64_t width, void* outer_runs,
@@ -1721,11 +1736,18 @@ void InsertDesignatedBits(
   const ErasedDesignation& within = DesignationAt(designation);
   T& whole = *static_cast<T*>(within.at);
   within.write->BeforeModifyPart(whole);
+  const auto insert = [&] {
+    InsertBitsInto(
+        whole.MutableView().Truncated(static_cast<std::uint64_t>(width)), bits,
+        count, bits_are_four_state, *range);
+  };
+  if (!within.write->Tells()) {
+    insert();
+    return;
+  }
   const T before = whole;
-  InsertBitsInto(
-      whole.MutableView().Truncated(static_cast<std::uint64_t>(width)), bits,
-      count, bits_are_four_state, *range);
-  if (whole.IsBitIdentical(before) || !within.write->Tells()) {
+  insert();
+  if (whole.IsBitIdentical(before)) {
     return;
   }
   WriteOriginal<T> kept(before, range->clamped);

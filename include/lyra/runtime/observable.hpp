@@ -140,6 +140,15 @@ class Observable {
            (extension_ != nullptr && extension_->HoldsWaits());
   }
 
+  // Whether a write has nothing to do but store: no wait is enrolled here and
+  // there is nothing else to consult. Read off the two words a write asks
+  // first, so a "no" may be a place that turns out to have nothing to tell,
+  // which the write that follows finds out exactly. Forced inline, since every
+  // write of every place stands on it.
+  [[nodiscard, gnu::always_inline]] auto Quiet() const noexcept -> bool {
+    return reached_alone_.Empty() && extension_ == nullptr;
+  }
+
   // Whether a wait has been enrolled at a part inside the part at `at`, at a
   // run of its positions, or on an edge of it, which a write replacing that
   // part keeps what it replaced for, so each such wait is told whether what it
