@@ -150,6 +150,83 @@ TEST(DiagRender, SinkSummaryAggregatesCounts) {
   EXPECT_TRUE(sink.HasErrors());
 }
 
+// A sink keeps as many errors as its reader asked to see, in the order they
+// arrive, whether reported to it or merged from another; past that it keeps
+// nothing, a warning included, and says it stopped. The count is of what was
+// shown. Asking for no limit keeps them all.
+TEST(DiagRender, ASinkKeepsAsManyErrorsAsItsReaderAsked) {
+  const auto error = [](int which) {
+    return lyra::diag::Make(
+        DiagCode::kUnsupportedStatementForm, "form {} is not yet supported",
+        which);
+  };
+  lyra::diag::DiagnosticSink unit;
+  unit.Report(lyra::diag::Make(DiagCode::kWarningPedantic, "pedantic"));
+  unit.Report(error(1));
+  unit.Report(error(2));
+  unit.Report(error(3));
+
+  lyra::diag::DiagnosticSink limited(2);
+  limited.Report(error(0));
+  limited.Merge(std::move(unit));
+  limited.Report(lyra::diag::Make(DiagCode::kWarningPedantic, "pedantic"));
+  EXPECT_TRUE(limited.TooManyErrors());
+  EXPECT_EQ(
+      Shown(limited),
+      "unsupported at 0..0: form 0 is not yet supported\n"
+      "warning at 0..0: pedantic\n"
+      "unsupported at 0..0: form 1 is not yet supported\n"
+      "error at 0..0: too many errors emitted, stopping now\n"
+      "note at 0..0: give '--error-limit 0' to show every error\n"
+      "1 warning and 2 errors generated.\n");
+
+  lyra::diag::DiagnosticSink unlimited(0);
+  for (const int which : {0, 1, 2}) {
+    unlimited.Report(error(which));
+  }
+  EXPECT_FALSE(unlimited.TooManyErrors());
+  EXPECT_TRUE(Shown(unlimited).ends_with("3 errors generated.\n"));
+
+  // The compiler's own failure is not the reader's to bound, so it is kept
+  // past the limit, and the run still says it was a bug.
+  lyra::diag::DiagnosticSink closed(1);
+  closed.Report(error(0));
+  closed.Report(error(1));
+  closed.Report(
+      lyra::diag::InternalFailure(lyra::InternalError("an invariant broke")));
+  EXPECT_TRUE(closed.HasInternalErrors());
+  EXPECT_EQ(
+      Shown(closed),
+      "unsupported at 0..0: form 0 is not yet supported\n"
+      "internal error at 0..0: internal error: an invariant broke\n"
+      "error at 0..0: too many errors emitted, stopping now\n"
+      "note at 0..0: give '--error-limit 0' to show every error\n"
+      "2 errors generated.\n"
+      "note: this is a bug in Lyra; report it at "
+      "https://github.com/hankhsu1996/lyra/issues\n");
+}
+
+// One text lowered several times -- a block a loop builds once per index --
+// reports one gap each time, so a report the sink already holds is not kept
+// again, and the count is of distinct reports.
+TEST(DiagRender, ASinkKeepsOneReportOnce) {
+  const auto refused = [] {
+    return lyra::diag::Make(
+        SourceSpan{.start = 3, .end = 9}, DiagCode::kUnsupportedStatementForm,
+        "this form is not yet supported");
+  };
+  lyra::diag::DiagnosticSink unit;
+  unit.Report(refused());
+  unit.Report(refused());
+  lyra::diag::DiagnosticSink run(0);
+  run.Report(refused());
+  run.Merge(std::move(unit));
+  EXPECT_EQ(
+      Shown(run),
+      "unsupported at 3..9: this form is not yet supported\n"
+      "1 error generated.\n");
+}
+
 TEST(DiagRender, SinkEmptyHasNoSummary) {
   EXPECT_EQ(Shown(lyra::diag::DiagnosticSink{}), "");
 }

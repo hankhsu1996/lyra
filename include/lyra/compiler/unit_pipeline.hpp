@@ -3,7 +3,7 @@
 #include <functional>
 #include <optional>
 
-#include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/sink.hpp"
 #include "lyra/diag/source_manager.hpp"
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/lir/compilation_unit.hpp"
@@ -20,12 +20,15 @@ namespace lyra::compiler {
 // lowered in any order and in parallel. Whether the unit's instances exist as
 // objects selects the lowering: a unit that roots one composes a top class,
 // one that names only declarations composes a namespace of callables. The
-// model is rewritten as `passes` asks before anything reads it.
+// model is rewritten as `passes` asks before anything reads it. Nothing comes
+// back where the unit holds what is not yet supported, and every such place
+// the lowering reached is reported into `sink`.
 auto LowerUnitToSemantic(
     const hir::CompilationUnit& unit,
     support::CombinationalUpdates combinational_updates,
     const mir_transform::PassOptions& passes,
-    const diag::SourceManager& sources) -> diag::Result<mir::CompilationUnit>;
+    const diag::SourceManager& sources, diag::DiagnosticSink& sink)
+    -> std::optional<mir::CompilationUnit>;
 
 // Tells a run that records itself what `unit` holds as a semantic model. A
 // unit modelled from its HIR is told of where it is modelled; the one composed
@@ -54,10 +57,12 @@ using TypeOperationCollection =
 // unit's bodies come to need of types no declaration states operations for is
 // built here, rewritten as `passes` asks of a body and lowered with them, so
 // the form that leaves is complete. It joins the lowering above to what
-// `collection` finds, which is why it stands above the lowerings.
+// `collection` finds, which is why it stands above the lowerings. Nothing
+// comes back where the lowering reported into `sink`.
 auto LowerUnitToExecutable(
     const mir::CompilationUnit& unit, const mir_transform::PassOptions& passes,
     const TypeOperationCollection& collection,
-    const diag::SourceManager& sources) -> diag::Result<lir::CompilationUnit>;
+    const diag::SourceManager& sources, diag::DiagnosticSink& sink)
+    -> std::optional<lir::CompilationUnit>;
 
 }  // namespace lyra::compiler

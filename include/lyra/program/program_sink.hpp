@@ -8,7 +8,7 @@
 
 #include <llvm/Passes/OptimizationLevel.h>
 
-#include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/sink.hpp"
 #include "lyra/diag/source_manager.hpp"
 #include "lyra/dpi/abi_header.hpp"
 #include "lyra/driver/action_cache.hpp"
@@ -56,10 +56,12 @@ struct BuiltUnit {
 // compiler ships, which is the library the program links: a module naming an
 // entry that library does not publish is refused by name, so the absence is
 // reported as an operation nobody wrote rather than as a link that cannot
-// resolve a symbol.
+// resolve a symbol. Whatever stops it is reported into `sink`, and nothing
+// comes back.
 auto BuildUnit(
     const mir::CompilationUnit& unit, const ObjectBuild& build,
-    driver::ActionCache& actions) -> diag::Result<BuiltUnit>;
+    driver::ActionCache& actions, diag::DiagnosticSink& sink)
+    -> std::optional<BuiltUnit>;
 
 // What the program is linked from: one compiled module per unit -- an object,
 // or under --lto the bitcode its link optimizes -- plus the design root's and
@@ -74,15 +76,15 @@ struct ProgramObjects {
 // Collects a design's program from its units in the order they are collected,
 // which is the order the objects are linked in and named by. Finishing adds
 // the design root's object and the entry's, which hands the runtime the
-// program's `notices`.
+// program's `notices`; what stops that is reported into `sink`.
 class ProgramSink {
  public:
   void Collect(BuiltUnit unit);
 
   auto Finish(
       const mir::CompilationUnit& root, std::string_view notices,
-      const ObjectBuild& build,
-      driver::ActionCache& actions) && -> diag::Result<ProgramObjects>;
+      const ObjectBuild& build, driver::ActionCache& actions,
+      diag::DiagnosticSink& sink) && -> std::optional<ProgramObjects>;
 
  private:
   ProgramObjects program_;

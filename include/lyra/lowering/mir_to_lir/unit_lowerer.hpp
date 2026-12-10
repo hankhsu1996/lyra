@@ -13,6 +13,7 @@
 
 #include "lyra/base/translation.hpp"
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/sink.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/constant_id.hpp"
 #include "lyra/lir/function.hpp"
@@ -65,9 +66,11 @@ using OperationBodyProvider = std::function<std::optional<mir::CallableCode>(
 class UnitLowerer {
  public:
   // A lowerer holding every body of `mir` lowered, and what each class it
-  // defines answers about its parts.
-  [[nodiscard]] static auto LowerUnit(const mir::CompilationUnit& mir)
-      -> diag::Result<UnitLowerer>;
+  // defines answers about its parts; or nothing, every body that could not be
+  // lowered having been reported into `sink`, the rest lowered regardless.
+  [[nodiscard]] static auto LowerUnit(
+      const mir::CompilationUnit& mir, diag::DiagnosticSink& sink)
+      -> std::optional<UnitLowerer>;
 
   // Marks `operation` as used by the unit, which the language may give its type
   // no such thing as. What is found used below MIR is asked of a value of one
@@ -82,9 +85,9 @@ class UnitLowerer {
   // representation with one function per operation, whose body the first ask
   // states, as clang builds the special function a layout names from the type
   // its first caller hands in: a type's bodies read only what LIR keeps of it,
-  // so any of them is the same.
-  auto LowerPendingOperations(const OperationBodyProvider& bodies)
-      -> diag::Result<bool>;
+  // so any of them is the same. One that could not be lowered is reported, and
+  // the rest are lowered regardless.
+  auto LowerPendingOperations(const OperationBodyProvider& bodies) -> bool;
 
   // Translates what a body may add to and nothing lowers from, and hands over
   // the unit.
@@ -236,13 +239,26 @@ class UnitLowerer {
   // The unit being produced carries its source's name from the moment it
   // exists: it is the one thing about the output that is settled before any
   // lowering happens, and everything else here is minted as the pass runs.
-  explicit UnitLowerer(const mir::CompilationUnit& mir) : mir_(&mir) {
+  UnitLowerer(const mir::CompilationUnit& mir, diag::DiagnosticSink& sink)
+      : mir_(&mir), sink_(&sink) {
     out_.name = mir.name;
     out_.body_name = mir.body_name;
   }
 
+  // Reports a body this unit cannot lower; the others are still lowered, and
+  // nothing comes back of the unit.
+  void Report(diag::Diagnostic refused) {
+    sink_->Report(std::move(refused));
+  }
+
+  // Whether anything the unit holds was reported, after which what reads the
+  // whole of a stage's work does not run.
+  [[nodiscard]] auto Reported() const -> bool {
+    return sink_->HasErrors();
+  }
+
   // Fills the unit being produced with what `mir_` declares.
-  auto Populate() -> diag::Result<void>;
+  void Populate();
 
   // The type of what a class extends: a class some unit declares, or the
   // library class either root is.
@@ -282,8 +298,9 @@ class UnitLowerer {
       -> std::string;
 
   auto TranslateType(const mir::Type& ty) -> lir::Type;
-  auto LowerClass(mir::ClassId owner, const mir::Class& cls)
-      -> diag::Result<lir::Class>;
+  // The class `owner` defines, its bodies made functions of the unit. A body
+  // that cannot be lowered is reported, and the others are still lowered.
+  auto LowerClass(mir::ClassId owner, const mir::Class& cls) -> lir::Class;
   // `value`, a value of `type`, as the data it is.
   auto LowerConstant(mir::TypeId type, const mir::ConstantValue& value)
       -> lir::Constant;
@@ -355,6 +372,7 @@ class UnitLowerer {
       const mir::TypeOperationTarget& target);
 
   const mir::CompilationUnit* mir_;
+  diag::DiagnosticSink* sink_;
   lir::CompilationUnit out_;
   std::unordered_map<mir::TypeId, lir::TypeId> type_memo_;
   // The first MIR type each LIR type translates, which is what an operation

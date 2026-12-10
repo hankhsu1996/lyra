@@ -31,15 +31,17 @@ namespace {
 // The block instance `block` lowered from its own elaboration: the body it is
 // among the unit's, and how it builds the blocks it holds in turn. What it is
 // named by is the declaration the scope holding it states. A name the body
-// reaches outward resolves through the scopes holding the block.
+// reaches outward resolves through the scopes holding the block. A block
+// holding a refused member is left without a body, as an alternative no
+// construction selected is: its unit lowers to nothing, so nothing reads it.
 auto LowerGenerateBlock(
     UnitLowerer& unit_lowerer, const slang::ast::Scope& block,
-    const WalkFrame& frame) -> diag::Result<hir::BlockConstruction> {
+    const WalkFrame& frame) -> hir::BlockConstruction {
   StructuralScopeLowerer body(unit_lowerer, block);
   const slang::ast::Scope& holder = *block.asSymbol().getParentScope();
-  auto lowered = body.Run(frame.WithDeclaringScope(
+  std::optional<BuiltScope> lowered = body.Run(frame.WithDeclaringScope(
       unit_lowerer.DeclaringScopeChain(holder), &holder));
-  if (!lowered) return std::unexpected(std::move(lowered.error()));
+  if (!lowered) return hir::BlockConstruction{.body = {}, .built = {}};
   return hir::BlockConstruction{
       .body = unit_lowerer.InternBlockBody(std::move(lowered->scope)),
       .built = std::move(lowered->construction)};
@@ -155,9 +157,7 @@ auto StructuralScopeLowerer::BuildGenerateFromArray(
   std::vector<hir::BlockConstruction> blocks;
   blocks.reserve(array.entries.size());
   for (const slang::ast::GenerateBlockSymbol* entry : array.entries) {
-    auto block = LowerGenerateBlock(*owner_, *entry, frame);
-    if (!block) return std::unexpected(std::move(block.error()));
-    blocks.push_back(*std::move(block));
+    blocks.push_back(LowerGenerateBlock(*owner_, *entry, frame));
   }
   return BuiltGenerate{
       .generate = {.counting = *std::move(loop)}, .blocks = std::move(blocks)};
@@ -169,13 +169,11 @@ auto StructuralScopeLowerer::BuildGenerateFromBlock(
   // A block no conditional produced stands on its own and is built at its one
   // place.
   if (!IsAlternative(block)) {
-    auto built = LowerGenerateBlock(*owner_, block, frame);
-    if (!built) return std::unexpected(std::move(built.error()));
     return BuiltGenerate{
         .generate =
             {.counting =
                  hir::SingleBlock{.declared = GenerateBlockNameOf(block)}},
-        .blocks = {*std::move(built)}};
+        .blocks = {LowerGenerateBlock(*owner_, block, frame)}};
   }
 
   // What selects an alternative is the source's and is stated wherever the
@@ -196,9 +194,7 @@ auto StructuralScopeLowerer::BuildGenerateFromBlock(
       blocks.push_back(hir::BlockConstruction{.body = {}, .built = {}});
       continue;
     }
-    auto lowered = LowerGenerateBlock(*owner_, *arm, frame);
-    if (!lowered) return std::unexpected(std::move(lowered.error()));
-    blocks.push_back(*std::move(lowered));
+    blocks.push_back(LowerGenerateBlock(*owner_, *arm, frame));
   }
   return BuiltGenerate{
       .generate = {.counting = selection.Compose(std::move(alternatives))},

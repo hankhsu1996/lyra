@@ -250,22 +250,19 @@ auto WriteCppSources(
       *ctx.sink);
   auto lowered = compiler::LowerToSemantic(
       *design, ctx.args->mir_passes, *ctx.sink, ctx.args->compile_width,
-      [&](mir::CompilationUnit unit) { return sources.Write(unit); },
-      [&](driver::EmittedUnit unit) { sources.Collect(std::move(unit)); });
+      [&](mir::CompilationUnit unit, diag::DiagnosticSink& refusals) {
+        return sources.Write(unit, refusals);
+      },
+      [&](driver::WrittenUnit unit) { sources.Collect(std::move(unit)); });
   if (!lowered) {
     return std::nullopt;
   }
-  if (auto written =
-          [&] {
-            const profiling::StageScope stage("emit C++ root");
-            return sources.Finish(lowered->root, notices);
-          }();
-      !written) {
-    ctx.sink->Report(std::move(written.error()));
-    return std::nullopt;
+  {
+    const profiling::StageScope stage("emit C++ root");
+    sources.Finish(lowered->root, notices);
   }
-  // A unit refused somewhere leaves a project short of the design, which is no
-  // program to build.
+  // What the design root refused, or a file that could not be written, leaves
+  // a project short of the design, which is no program to build.
   if (ctx.sink->HasErrors()) {
     return std::nullopt;
   }
@@ -279,9 +276,8 @@ auto RunDumpHir(const CommandContext& ctx) -> int {
   }
   compiler::LowerToHir(
       *design, *ctx.sink, ctx.args->compile_width,
-      [](const hir::Lowering& lowered) -> diag::Result<std::string> {
-        return hir::DumpHir(lowered);
-      },
+      [](const hir::Lowering& lowered, diag::DiagnosticSink&)
+          -> std::optional<std::string> { return hir::DumpHir(lowered); },
       [](const std::string& text) { fmt::print("{}", text); });
   return ctx.sink->HasErrors() ? 1 : 0;
 }
@@ -293,9 +289,8 @@ auto RunDumpMir(const CommandContext& ctx) -> int {
   }
   auto lowered = compiler::LowerToSemantic(
       *design, ctx.args->mir_passes, *ctx.sink, ctx.args->compile_width,
-      [](mir::CompilationUnit unit) -> diag::Result<std::string> {
-        return mir::DumpMir(unit);
-      },
+      [](mir::CompilationUnit unit, diag::DiagnosticSink&)
+          -> std::optional<std::string> { return mir::DumpMir(unit); },
       [](const std::string& text) { fmt::print("{}", text); });
   if (!lowered) {
     return 1;
@@ -313,9 +308,8 @@ auto RunDumpLir(const CommandContext& ctx) -> int {
       *design, ctx.args->mir_passes,
       backend::llvm_backend::TypeOperationCollectionOf, *ctx.sink,
       ctx.args->compile_width,
-      [](const lir::CompilationUnit& unit) -> diag::Result<std::string> {
-        return lir::DumpLir(unit);
-      },
+      [](const lir::CompilationUnit& unit, diag::DiagnosticSink&)
+          -> std::optional<std::string> { return lir::DumpLir(unit); },
       [](const std::string& text) { fmt::print("{}", text); });
   if (!lowered) {
     return 1;
@@ -326,11 +320,12 @@ auto RunDumpLir(const CommandContext& ctx) -> int {
 
 auto RunDumpLlvm(const CommandContext& ctx) -> int {
   const auto text =
-      [](const lir::CompilationUnit& unit) -> diag::Result<std::string> {
+      [](const lir::CompilationUnit& unit,
+         diag::DiagnosticSink& sink) -> std::optional<std::string> {
     const base::WorkStage stage("llvm");
-    auto emitted = backend::llvm_backend::EmitModule(unit);
+    auto emitted = backend::llvm_backend::EmitModule(unit, sink);
     if (!emitted) {
-      return std::unexpected(std::move(emitted.error()));
+      return std::nullopt;
     }
     return emitted->Print();
   };
@@ -358,9 +353,8 @@ auto RunDumpLlvm(const CommandContext& ctx) -> int {
   if (!lowered) {
     return 1;
   }
-  auto root = text(lowered->root);
+  auto root = text(lowered->root, *ctx.sink);
   if (!root) {
-    ctx.sink->Report(std::move(root.error()));
     return 1;
   }
   print(*root);
@@ -781,8 +775,9 @@ auto LlvmProgramRecipe(
   const status::Phase phase("Compiling");
   auto lowered = compiler::LowerToSemantic(
       *design, ctx.args->mir_passes, *ctx.sink, host.compile_width,
-      [&objects, &actions](mir::CompilationUnit unit) {
-        return program::BuildUnit(unit, objects, actions);
+      [&objects, &actions](
+          mir::CompilationUnit unit, diag::DiagnosticSink& refusals) {
+        return program::BuildUnit(unit, objects, actions, refusals);
       },
       [&sink](program::BuiltUnit unit) { sink.Collect(std::move(unit)); });
   if (!lowered) {
@@ -790,10 +785,10 @@ auto LlvmProgramRecipe(
   }
   auto built = [&] {
     const profiling::StageScope stage("generate root object");
-    return std::move(sink).Finish(lowered->root, *notices, objects, actions);
+    return std::move(sink).Finish(
+        lowered->root, *notices, objects, actions, *ctx.sink);
   }();
   if (!built) {
-    ctx.sink->Report(std::move(built.error()));
     return std::nullopt;
   }
   auto foreign =
@@ -1134,7 +1129,7 @@ auto RunOnRequest(
   if (!elaborated) {
     return 1;
   }
-  diag::DiagnosticSink sink;
+  diag::DiagnosticSink sink(elaborated->error_limit);
   const int exit_code = Attempt(
       std::move(command), CommandContext{
                               .args = &request.args,

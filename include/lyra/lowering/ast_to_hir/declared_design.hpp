@@ -8,7 +8,6 @@
 
 #include <slang/ast/Compilation.h>
 
-#include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/sink.hpp"
 #include "lyra/diag/source_span.hpp"
 #include "lyra/hir/lowering.hpp"
@@ -136,7 +135,14 @@ class DeclaredDesign {
   // body of its unit, shared with every earlier lowering of the unit, in that
   // order, that came out as it; the lowerings of one unit stand at
   // consecutive indices, so what is held to compare against is one unit's.
-  auto LowerAt(std::size_t index) -> diag::Result<hir::Lowering>;
+  // Nothing comes back where the lowering holds what is not yet supported, and
+  // each place it does is reported into `sink`.
+  auto LowerAt(std::size_t index, diag::DiagnosticSink& sink)
+      -> std::optional<hir::Lowering>;
+
+  // Releases the lowering at `index` without lowering it, in its turn, so the
+  // ones after it still read the front end in index order.
+  void PassOver(std::size_t index);
 
   // What the design's units published, which is read by every unit's bodies
   // and by whatever composes the design from its units.

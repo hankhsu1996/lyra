@@ -24,7 +24,6 @@
 #include "lyra/backend/llvm/type_operation_collector.hpp"
 #include "lyra/compiler/compile.hpp"
 #include "lyra/compiler/lower_design.hpp"
-#include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/sink.hpp"
 #include "lyra/diag/source_manager.hpp"
 #include "lyra/frontend/slang_source_manager.hpp"
@@ -109,8 +108,8 @@ TEST(
   const auto executable = lyra::compiler::LowerToExecutable(
       *design, lyra::mir_transform::PassOptions{},
       lyra::backend::llvm_backend::TypeOperationCollectionOf, sink, 1,
-      [](lyra::lir::CompilationUnit unit)
-          -> lyra::diag::Result<lyra::lir::CompilationUnit> { return unit; },
+      [](lyra::lir::CompilationUnit unit, lyra::diag::DiagnosticSink&)
+          -> std::optional<lyra::lir::CompilationUnit> { return unit; },
       [&](lyra::lir::CompilationUnit unit) {
         units.push_back(std::move(unit));
       });

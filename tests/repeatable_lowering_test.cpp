@@ -22,9 +22,7 @@
 #include "conformance/framework/case.hpp"
 #include "lyra/compiler/compile.hpp"
 #include "lyra/compiler/lower_design.hpp"
-#include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/sink.hpp"
-#include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/dump.hpp"
 #include "lyra/hir/lowering.hpp"
 #include "tests/compiled_twice.hpp"
@@ -63,8 +61,8 @@ auto Lower(Compilation& compilation, std::size_t width)
   LoweredUnits units;
   lyra::compiler::LowerToHir(
       *design, sink, width,
-      [](lyra::hir::Lowering lowered)
-          -> lyra::diag::Result<lyra::hir::Lowering> { return lowered; },
+      [](lyra::hir::Lowering lowered, lyra::diag::DiagnosticSink&)
+          -> std::optional<lyra::hir::Lowering> { return lowered; },
       [&units](lyra::hir::Lowering lowered) {
         units.push_back(std::move(lowered));
       });

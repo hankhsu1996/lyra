@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -71,7 +72,8 @@ auto ReportedWhenEveryUnitBreaks(std::string_view source, std::size_t width)
   std::size_t consumed = 0;
   lyra::compiler::LowerToHir(
       *design, sink, width,
-      [](const lyra::hir::Lowering&) -> lyra::diag::Result<int> {
+      [](const lyra::hir::Lowering&,
+         lyra::diag::DiagnosticSink&) -> std::optional<int> {
         throw lyra::InternalError("an invariant broke");
       },
       [&consumed](int) { ++consumed; });

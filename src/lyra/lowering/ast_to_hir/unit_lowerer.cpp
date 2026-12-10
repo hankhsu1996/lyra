@@ -230,18 +230,23 @@ auto UnitLowerer::TakeSignature() -> hir::UnitSignature {
 
 auto UnitLowerer::LowerBodies(
     const hir::UnitSignatures& signatures, Bodies& implementations,
-    const ParametersHeldAlike& held_alike) -> diag::Result<hir::Lowering> {
+    const ParametersHeldAlike& held_alike, diag::DiagnosticSink& sink)
+    -> std::optional<hir::Lowering> {
   signatures_.emplace(signatures, unit_.name, reads_);
   held_alike_ = &held_alike;
+  sink_ = &sink;
   const auto in_unit = diag::FailureContext::InUnit(unit_.name);
   if (auto declared = ReadOwnUnitDeclarations(); !declared) {
-    return std::unexpected(std::move(declared.error()));
+    Report(std::move(declared.error()));
+    return std::nullopt;
   }
   RecordPublishedScopeClasses();
   hir::ScopeConstruction construction;
   if (BuildsObjects()) {
     auto own = LowerOwnScope();
-    if (!own) return std::unexpected(std::move(own.error()));
+    // What follows holds the unit to every member and every class body having
+    // been lowered, which a refused one anywhere in it leaves short.
+    if (!own || Reported()) return std::nullopt;
     unit_.root_scope = std::move(own->scope);
     construction = std::move(own->construction);
     RequireEveryClassBodyLowered();
@@ -252,7 +257,8 @@ auto UnitLowerer::LowerBodies(
     StateTimeResolution(*scope_, unit_.root_scope);
   }
   if (auto covergroups = ReadSignaturesOfNamedCovergroups(); !covergroups) {
-    return std::unexpected(std::move(covergroups.error()));
+    Report(std::move(covergroups.error()));
+    return std::nullopt;
   }
   ResolveCoverageLibrary();
   ReadPendingDeclarations();
@@ -283,7 +289,7 @@ const base::WorkCounter kLowerings{"lowerings"};
 
 }  // namespace
 
-auto UnitLowerer::LowerOwnScope() -> diag::Result<BuiltScope> {
+auto UnitLowerer::LowerOwnScope() -> std::optional<BuiltScope> {
   const profiling::TimeTraceScope span(
       "lower to HIR", [&] { return unit_.name; });
   kLowerings.Add(1);

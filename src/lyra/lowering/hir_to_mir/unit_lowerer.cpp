@@ -1062,16 +1062,16 @@ void UnitLowerer::PublishAssignmentPatternTexts() {
   }
 }
 
-auto UnitLowerer::RunObjectRoot() -> diag::Result<mir::CompilationUnit> {
-  if (auto root = PopulateModuleRoot(std::nullopt); !root) {
-    return std::unexpected(std::move(root.error()));
-  }
+auto UnitLowerer::RunObjectRoot() -> std::optional<mir::CompilationUnit> {
+  PopulateModuleRoot(std::nullopt);
+  if (Reported()) return std::nullopt;
   return std::move(unit_);
 }
 
-auto UnitLowerer::RunUninstantiated() -> diag::Result<mir::CompilationUnit> {
+auto UnitLowerer::RunUninstantiated() -> std::optional<mir::CompilationUnit> {
   if (auto declared = PublishUnitDeclarations(); !declared) {
-    return std::unexpected(std::move(declared.error()));
+    Report(std::move(declared.error()));
+    return std::nullopt;
   }
   StructuralScopeLowerer::DefinePublishedClasses(*this);
   unit_.content = mir::UninstantiatedScope{};
@@ -1084,15 +1084,14 @@ auto UnitLowerer::DefinitionConstant() const -> mir::ConstantId {
 }
 
 auto UnitLowerer::RunDesignRoot(DesignRootInputs design_root)
-    -> diag::Result<mir::CompilationUnit> {
-  if (auto root = PopulateModuleRoot(std::move(design_root)); !root) {
-    return std::unexpected(std::move(root.error()));
-  }
+    -> std::optional<mir::CompilationUnit> {
+  PopulateModuleRoot(std::move(design_root));
+  if (Reported()) return std::nullopt;
   return std::move(unit_);
 }
 
-auto UnitLowerer::PopulateModuleRoot(
-    std::optional<DesignRootInputs> design_root) -> diag::Result<void> {
+void UnitLowerer::PopulateModuleRoot(
+    std::optional<DesignRootInputs> design_root) {
   // The scope lowerers are built first, each naming the class it is published
   // as. What the design root brings up and states ride on the root scope's
   // lowering, and a source module has neither.
@@ -1100,27 +1099,27 @@ auto UnitLowerer::PopulateModuleRoot(
       *this, hir_->root_scope, std::move(design_root));
   StructuralScopeLowerer& root = *tree.root;
   if (auto prologue = PublishUnitDeclarations(); !prologue) {
-    return std::unexpected(std::move(prologue.error()));
+    Report(std::move(prologue.error()));
+    return;
   }
 
   // Two-sweep structural lowering: the first sweep settles every class's
   // declaration; the second lowers every body and commits the composed class
-  // to the unit.
+  // to the unit. A body reads the declarations, so a declaration refused stops
+  // the unit before its bodies.
   auto top_r = root.DeclareShape();
-  if (!top_r) return std::unexpected(std::move(top_r.error()));
+  if (!top_r) Report(std::move(top_r.error()));
   for (const std::unique_ptr<StructuralScopeLowerer>& block : tree.blocks) {
     if (auto r = block->DeclareShape(); !r) {
-      return std::unexpected(std::move(r.error()));
+      Report(std::move(r.error()));
     }
   }
-  if (auto r = root.PopulateBodies(); !r) {
-    return std::unexpected(std::move(r.error()));
-  }
+  if (Reported()) return;
+  root.PopulateBodies();
   for (const std::unique_ptr<StructuralScopeLowerer>& block : tree.blocks) {
-    if (auto r = block->PopulateBodies(); !r) {
-      return std::unexpected(std::move(r.error()));
-    }
+    block->PopulateBodies();
   }
+  if (Reported()) return;
   StructuralScopeLowerer::DefinePublishedClasses(*this);
 
   std::map<mir::CallableId, mir::BlockBodyOrdinal> block_entries;
@@ -1136,12 +1135,12 @@ auto UnitLowerer::PopulateModuleRoot(
           unit_, *top_r, published, handed, root.ConstructionTable()),
       .block_entries = std::move(block_entries)};
   StateObjectDefinitions(unit_);
-  return {};
 }
 
-auto UnitLowerer::RunNamespace() -> diag::Result<mir::CompilationUnit> {
+auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
   if (auto prologue = PublishUnitDeclarations(); !prologue) {
-    return std::unexpected(std::move(prologue.error()));
+    Report(std::move(prologue.error()));
+    return std::nullopt;
   }
 
   // A package's root scope holds no processes and no instances -- only its
@@ -1177,23 +1176,30 @@ auto UnitLowerer::RunNamespace() -> diag::Result<mir::CompilationUnit> {
           unit_.types, support::LibraryDecl::kCancellationTarget),
       block_events);
 
+  // What a sampled value function keeps of its operand is filled at every tick
+  // of its clock by a process of an instance, which a namespace unit has none
+  // of (LRM 16.9.3, 26.2). One reading no static variable outside a constant
+  // cast keeps nothing and needs none. What a subroutine keeps is among the
+  // cells bound for it below, so a refused one stops the unit before them.
+  for (const hir::SubroutineDecl& src : scope.structural_subroutines) {
+    for (const hir::ExprId call : SampledValueCalls(src.body.exprs)) {
+      if (!KeptPieces(src.body, call).empty()) {
+        Report(
+            diag::Make(
+                src.body.exprs.Get(call).span,
+                diag::DiagCode::kUnsupportedExpressionForm,
+                "a sampled value function reading a static variable as of an "
+                "earlier tick, in a subroutine of a package or of the "
+                "compilation-unit scope, is not yet supported"));
+        break;
+      }
+    }
+  }
+  if (Reported()) return std::nullopt;
+
   base::Translation<hir::StructuralSubroutineId, StaticCellBindings>
       subroutine_statics{scope.structural_subroutines.size()};
   for (const hir::SubroutineDecl& src : scope.structural_subroutines) {
-    // What a sampled value function keeps of its operand is filled at every
-    // tick of its clock by a process of an instance, which a namespace unit
-    // has none of (LRM 16.9.3, 26.2). One reading no static variable outside
-    // a constant cast keeps nothing and needs none.
-    for (const hir::ExprId call : SampledValueCalls(src.body.exprs)) {
-      if (!KeptPieces(src.body, call).empty()) {
-        return diag::Fail(
-            src.body.exprs.Get(call).span,
-            diag::DiagCode::kUnsupportedExpressionForm,
-            "a sampled value function reading a static variable as of an "
-            "earlier tick, in a subroutine of a package or of the "
-            "compilation-unit scope, is not yet supported");
-      }
-    }
     subroutine_statics.Append(BindBodyCells(
         *this, scope.procedural_scopes,
         UnitStorage{.variables = &unit_.static_variables}, src.body));
@@ -1256,7 +1262,9 @@ auto UnitLowerer::RunNamespace() -> diag::Result<mir::CompilationUnit> {
           *this, scope, subroutine_statics, package_scopes, install_frame,
           value_frame);
       !own) {
-    return std::unexpected(std::move(own.error()));
+    // Every body below reads the namespace's variables through their storage.
+    Report(std::move(own.error()));
+    return std::nullopt;
   }
 
   // A package and the compilation unit's scope are each one object of the run
@@ -1292,32 +1300,23 @@ auto UnitLowerer::RunNamespace() -> diag::Result<mir::CompilationUnit> {
     class_lowerers.emplace_back(
         *this, replicated, identity, pointee, scope, nullptr);
   }
+  // A body reads the shapes of the classes, so a shape refused stops the unit
+  // before them.
   for (ClassDeclLowerer& class_lowerer : class_lowerers) {
     if (auto r = class_lowerer.DeclareShape(nullptr); !r) {
-      return std::unexpected(std::move(r.error()));
+      Report(std::move(r.error()));
     }
   }
+  if (Reported()) return std::nullopt;
+  const StorageBringUp namespace_bring_up{
+      .construct = install_frame,
+      .resolve = install_frame,
+      .value = value_frame};
   for (ClassDeclLowerer& class_lowerer : class_lowerers) {
-    if (auto r = class_lowerer.PopulateBodies(
-            namespace_frame,
-            StorageBringUp{
-                .construct = install_frame,
-                .resolve = install_frame,
-                .value = value_frame});
-        !r) {
-      return std::unexpected(std::move(r.error()));
-    }
+    class_lowerer.PopulateBodies(namespace_frame, namespace_bring_up);
   }
   for (CovergroupLowerer& covergroup_lowerer : covergroup_lowerers) {
-    if (auto r = covergroup_lowerer.PopulateBodies(
-            namespace_frame,
-            StorageBringUp{
-                .construct = install_frame,
-                .resolve = install_frame,
-                .value = value_frame});
-        !r) {
-      return std::unexpected(std::move(r.error()));
-    }
+    covergroup_lowerer.PopulateBodies(namespace_frame, namespace_bring_up);
   }
 
   const SubroutineStatics kept_for_every_call(scope);
@@ -1344,9 +1343,13 @@ auto UnitLowerer::RunNamespace() -> diag::Result<mir::CompilationUnit> {
             ? std::optional<ConstantForm>{ConstantForm{
                   .made_anew = made_anew, .at = std::nullopt}}
             : std::nullopt);
-    if (!code_or) return std::unexpected(std::move(code_or.error()));
+    if (!code_or) {
+      Report(std::move(code_or.error()));
+      continue;
+    }
     unit_.StateCallable(subroutine_callables.Get(id), *std::move(code_or));
   }
+  if (Reported()) return std::nullopt;
 
   // Each exported package subroutine (LRM 26.3, 35.7) is receiver-less: its
   // C entry point has no calling instance to recover, and enters the body this

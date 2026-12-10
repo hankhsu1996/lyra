@@ -7,7 +7,6 @@
 #include <utility>
 #include <vector>
 
-#include "lyra/diag/diagnostic.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/function.hpp"
 #include "lyra/mir/builder.hpp"
@@ -83,7 +82,7 @@ auto SpansOfNamedBody(const lir::CompilationUnit& unit)
 // the statement was, unless it is the lowering of an expression inside it that
 // names a narrower one; nothing of one statement is attributed to the other.
 TEST(MirToLirSourceSpanTest, AnInstructionNamesTheSourceOfWhatItLowers) {
-  const diag::Result<lir::CompilationUnit> lowered =
+  const std::optional<lir::CompilationUnit> lowered =
       Lowered(UnitOfTwoStatements());
   ASSERT_TRUE(lowered.has_value());
   const std::vector<diag::SourceSpan> spans = SpansOfNamedBody(*lowered);

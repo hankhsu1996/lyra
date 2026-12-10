@@ -1,5 +1,6 @@
 #include <cstdint>
 #include <gtest/gtest.h>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -8,7 +9,6 @@
 #include <variant>
 
 #include "lyra/base/internal_error.hpp"
-#include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/source_span.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/function.hpp"
@@ -201,7 +201,7 @@ TEST(MirToLirCleanupTest, ACallOwingNothingNamesNoBlockToUnwindTo) {
        {UnitCallingTwice(support::BuiltinFn::kDisable),
         UnitHoldingAnIntAcrossACall(),
         UnitWithExtents(1, AppendTwoDepartingCalls, kAppendNothing)}) {
-    const diag::Result<lir::CompilationUnit> lowered = Lowered(unit);
+    const std::optional<lir::CompilationUnit> lowered = Lowered(unit);
     ASSERT_TRUE(lowered.has_value());
     EXPECT_NO_THROW(lir::Verify(*lowered));
     for (const lir::Function& function : lowered->functions) {
@@ -215,7 +215,7 @@ TEST(MirToLirCleanupTest, ACallOwingNothingNamesNoBlockToUnwindTo) {
 // they unwind into one cleanup block, as rustc's drop tree and clang's calls of
 // one scope share one.
 TEST(MirToLirCleanupTest, CallsThatOweTheSameShareACleanupBlock) {
-  const diag::Result<lir::CompilationUnit> lowered =
+  const std::optional<lir::CompilationUnit> lowered =
       Lowered(UnitWithExtents(1, AppendTwoDepartingCalls, AppendSum));
   ASSERT_TRUE(lowered.has_value());
   EXPECT_NO_THROW(lir::Verify(*lowered));
@@ -249,7 +249,7 @@ TEST(MirToLirCleanupTest, EveryWayOutByUnwindingResumesAtOneBlock) {
     for (const mir::CompilationUnit& unit :
          {UnitWithExtents(count, AppendTwoDepartingCalls, AppendSum),
           UnitWithRegions(count)}) {
-      const diag::Result<lir::CompilationUnit> lowered = Lowered(unit);
+      const std::optional<lir::CompilationUnit> lowered = Lowered(unit);
       ASSERT_TRUE(lowered.has_value());
       EXPECT_NO_THROW(lir::Verify(*lowered));
       int unwinding = 0;

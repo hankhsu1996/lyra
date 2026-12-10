@@ -28,6 +28,7 @@
 #include "lyra/base/indexed_arena.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/sink.hpp"
 #include "lyra/diag/source_span.hpp"
 #include "lyra/hir/class_ref.hpp"
 #include "lyra/hir/compilation_unit.hpp"
@@ -799,10 +800,25 @@ class UnitLowerer {
   // it, beside how its objects are built. A parameter `held_alike` holds is
   // read as this instance's value of it, which every object of the unit holds;
   // it is still declared and handed, so what the unit publishes depends on no
-  // other instance of it.
+  // other instance of it. A member holding what is not yet supported is
+  // reported into `sink` and the walk goes on to the next, so every such
+  // member is named; then nothing comes back.
   auto LowerBodies(
       const hir::UnitSignatures& signatures, Bodies& implementations,
-      const ParametersHeldAlike& held_alike) -> diag::Result<hir::Lowering>;
+      const ParametersHeldAlike& held_alike, diag::DiagnosticSink& sink)
+      -> std::optional<hir::Lowering>;
+
+  // Reports what a member holds that is not yet supported, where the body
+  // phase reports.
+  void Report(diag::Diagnostic refused) {
+    sink_->Report(std::move(refused));
+  }
+
+  // Whether anything the unit holds was reported, after which what reads the
+  // whole of a stage's work does not run.
+  [[nodiscard]] auto Reported() const -> bool {
+    return sink_->HasErrors();
+  }
 
   // Read access to the in-progress unit. Handlers reach the unit's type vocab
   // and builtins through this accessor; downstream consumers post-Run use the
@@ -1118,9 +1134,10 @@ class UnitLowerer {
 
   // Lowers every covergroup `scope` replicates, where a process of the scope
   // is lowered, so its expressions reach what a body of the scope reaches, and
-  // hands the scope each with its code.
+  // hands the scope each with its code. One holding what is not yet supported
+  // is reported, and the others are still lowered.
   auto PopulateCovergroupsReplicatedBy(const slang::ast::Scope& scope)
-      -> diag::Result<hir::ReplicatedCovergroups>;
+      -> hir::ReplicatedCovergroups;
 
   // The classes of the coverage library this unit names, recorded once
   // anything of this unit is a covergroup or reads one's coverage (LRM 19).
@@ -1667,11 +1684,11 @@ class UnitLowerer {
   // Lowers the code of every class `scope` replicates -- each method, the
   // constructor, and every property initializer -- and hands the scope each
   // class with its code. Called while that scope is lowered, so a class body
-  // has the reach a process of the scope has.
+  // has the reach a process of the scope has. A member holding what is not yet
+  // supported is reported, and the class's other members are still lowered.
   auto PopulateClassBodiesReplicatedBy(const slang::ast::Scope& scope)
-      -> diag::Result<hir::ReplicatedClasses>;
-  auto PopulateClassBody(PendingClassBody& pending)
-      -> diag::Result<hir::ClassDecl>;
+      -> hir::ReplicatedClasses;
+  auto PopulateClassBody(PendingClassBody& pending) -> hir::ClassDecl;
 
   // Requires every class this specialization elaborated to have its code in
   // a scope once its scopes are lowered. Each is replicated by a structural
@@ -2220,8 +2237,9 @@ class UnitLowerer {
   // not of one standing for a virtual interface's type, or inside one.
   [[nodiscard]] auto BuildsObjects() const -> bool;
 
-  // The unit's own scope, and how its objects build their children.
-  auto LowerOwnScope() -> diag::Result<BuiltScope>;
+  // The unit's own scope, and how its objects build their children; nothing
+  // where a member of it was refused.
+  auto LowerOwnScope() -> std::optional<BuiltScope>;
 
   LoweringFacts facts_;
   // The scope whose declarations this unit holds.
@@ -2239,6 +2257,8 @@ class UnitLowerer {
   // reads as their values; unset until it starts, so nothing the declaration
   // phase publishes can depend on what other instances of the unit are handed.
   const ParametersHeldAlike* held_alike_ = nullptr;
+  // Where the body phase reports what it refuses; unset until it starts.
+  diag::DiagnosticSink* sink_ = nullptr;
 
   hir::CompilationUnit unit_;
   // Each block body of `unit_`, by a digest of what it states, which sorts

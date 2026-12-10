@@ -6,7 +6,6 @@
 #include <utility>
 #include <variant>
 
-#include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/source_span.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/function.hpp"
@@ -212,7 +211,7 @@ auto NamedBody(const lir::CompilationUnit& unit) -> const lir::Function* {
 // its type has a copy: the taker owns the one value and ends it, and the
 // source, ending, releases nothing. A read leaves two values, each ended.
 TEST(MirToLirMoveTest, AMovedValueIsEndedByWhatTookItAndNotByItsSource) {
-  const diag::Result<lir::CompilationUnit> moved =
+  const std::optional<lir::CompilationUnit> moved =
       Lowered(UnitTakingASharedPointer(true));
   ASSERT_TRUE(moved.has_value());
   EXPECT_NO_THROW(lir::Verify(*moved));
@@ -223,7 +222,7 @@ TEST(MirToLirMoveTest, AMovedValueIsEndedByWhatTookItAndNotByItsSource) {
   ASSERT_TRUE(after_move.taker.has_value());
   EXPECT_EQ(after_move.ended, std::set{*after_move.taker});
 
-  const diag::Result<lir::CompilationUnit> read =
+  const std::optional<lir::CompilationUnit> read =
       Lowered(UnitTakingASharedPointer(false));
   ASSERT_TRUE(read.has_value());
   const lir::Function* reading = NamedBody(*read);
@@ -240,7 +239,7 @@ TEST(MirToLirMoveTest, AMovedValueIsEndedByWhatTookItAndNotByItsSource) {
 // ending, gives back its storage and ends nothing, as rustc's drop of a `Box`
 // whose contents were moved out only deallocates.
 TEST(MirToLirMoveTest, AValueMovedOutOfABoxLeavesTheBoxOnlyItsStorage) {
-  const diag::Result<lir::CompilationUnit> moved =
+  const std::optional<lir::CompilationUnit> moved =
       Lowered(UnitMovingOutOfABox());
   ASSERT_TRUE(moved.has_value());
   EXPECT_NO_THROW(lir::Verify(*moved));

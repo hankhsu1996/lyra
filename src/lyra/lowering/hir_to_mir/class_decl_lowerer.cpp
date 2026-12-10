@@ -1048,13 +1048,23 @@ auto ClassDeclLowerer::DefineRunTimeClassBodies(
   return {};
 }
 
-auto ClassDeclLowerer::PopulateBodies(
-    WalkFrame declaring_frame, StorageBringUp owner_bring_up)
-    -> diag::Result<void> {
+void ClassDeclLowerer::PopulateBodies(
+    WalkFrame declaring_frame, StorageBringUp owner_bring_up) {
   UnitLowerer& unit_lowerer = *owner_;
   const hir::ClassDecl& hir_class = *hir_class_;
   const hir::ClassDeclaration& declared = Declared();
   const ClassShape& shape = unit_lowerer.GetClassShape(class_id_);
+  // Each part of the class's code is its own text -- what the construction
+  // reports, the base's arguments, each initializer, each method, the
+  // constructor's body -- so one holding what is not yet supported is reported
+  // and the next is still lowered.
+  bool refused = false;
+  const auto lowered = [&](diag::Result<void> part) {
+    if (!part) {
+      unit_lowerer.Report(std::move(part.error()));
+      refused = true;
+    }
+  };
 
   mir::Class mir_class = shape.OpenClass();
   mir_class.conforming = unit_lowerer.ConformanceOf(hir_class_id_);
@@ -1099,9 +1109,7 @@ auto ClassDeclLowerer::PopulateBodies(
   DeclareCallerLocation(
       unit_lowerer.Unit(), ctor.track_caller, ctor_bindings, ctor_code,
       ctor_params);
-  auto reported_or =
-      ctor_lowerer.BuildConstructionReport(frame, ctor.reads, report);
-  if (!reported_or) return std::unexpected(std::move(reported_or.error()));
+  lowered(ctor_lowerer.BuildConstructionReport(frame, ctor.reads, report));
   const WalkFrame reporting =
       frame.WithEvaluationContext(ReportingEvaluation{.report = report});
 
@@ -1110,9 +1118,9 @@ auto ClassDeclLowerer::PopulateBodies(
   // constructor before any property is initialized. The object is already of
   // the class it was created as (LRM 8.17 NOTE 2), so the base's constructor
   // runs on it as it is.
-  if (declared.base.has_value()) {
+  const auto construct_base = [&](hir::ClassId base) -> diag::Result<void> {
     auto actuals = EmitConstructionActuals(
-        ctor_lowerer, reporting, *declared.base, hir_class.base_call.arguments,
+        ctor_lowerer, reporting, base, hir_class.base_call.arguments,
         [&] { return ctor_block.Add(MakeSelfRefExpr(frame)); });
     if (!actuals) return std::unexpected(std::move(actuals.error()));
     std::vector<mir::ExprId> base_args = *std::move(actuals);
@@ -1132,12 +1140,13 @@ auto ClassDeclLowerer::PopulateBodies(
                         .target =
                             mir::CallableTarget{
                                 .callable = unit_lowerer.ClassConstructor(
-                                    unit_lowerer.ClassIdentity(
-                                        *declared.base))},
+                                    unit_lowerer.ClassIdentity(base))},
                         .receiver = object},
                     std::move(base_args),
                     unit_lowerer.Unit().builtins.void_type))});
-  }
+    return {};
+  };
+  if (declared.base.has_value()) lowered(construct_base(*declared.base));
 
   // Every property starts as a declaration that writes none does (LRM Table
   // 6-7), and then each one the source wrote an initializer for is assigned
@@ -1170,7 +1179,10 @@ auto ClassDeclLowerer::PopulateBodies(
   for (const hir::FieldInit& init : hir_class.field_inits) {
     auto value_or =
         ctor_lowerer.LowerExpr(ctor.body.exprs.Get(init.value), reporting);
-    if (!value_or) return std::unexpected(std::move(value_or.error()));
+    if (!value_or) {
+      lowered(std::unexpected(std::move(value_or.error())));
+      continue;
+    }
     store(init.target, ctor_block.Add(*std::move(value_or)));
   }
 
@@ -1272,10 +1284,7 @@ auto ClassDeclLowerer::PopulateBodies(
     const CallableForm form =
         CallableFormOf(declared.methods.Get(method_id).dispatch);
     const StaticCellBindings& statics = method_statics_.Get(method_id);
-    if (auto lowered = lower_method(method, form, method_id, statics);
-        !lowered) {
-      return std::unexpected(std::move(lowered.error()));
-    }
+    lowered(lower_method(method, form, method_id, statics));
   }
 
   // The method making each covergroup the class embeds (LRM 19.4.1), named by
@@ -1293,7 +1302,10 @@ auto ClassDeclLowerer::PopulateBodies(
     auto factory = LowerCovergroupFactory(
         unit_lowerer, BodyFrame(declaring_frame, mir_class, factory_link),
         shape, covergroup, hir::CodeOf(*replicating_, covergroup));
-    if (!factory) return std::unexpected(std::move(factory.error()));
+    if (!factory) {
+      lowered(std::unexpected(std::move(factory.error())));
+      continue;
+    }
     mir_class.named_callables.push_back(
         mir::NamedCallable{
             .name = hir::CovergroupFactoryName(
@@ -1305,19 +1317,16 @@ auto ClassDeclLowerer::PopulateBodies(
           unit_lowerer.ClassCallablesOf(hir_class_id_).hooks) {
     DefineRandomizationHooks(declaring_frame, mir_class, *hooks, compiled);
   }
-  if (auto defined =
-          DefineRunTimeClassBodies(declaring_frame, mir_class, compiled);
-      !defined) {
-    return defined;
-  }
+  lowered(DefineRunTimeClassBodies(declaring_frame, mir_class, compiled));
 
   // The constructor body statements (LRM 8.7) run after base construction
   // and property initialization, so they follow both, already appended to the
   // ctor block. They are the body of `new`, a function the source named (LRM
   // 8.7), so a name reported inside them is that function's.
-  auto body_or = ctor_lowerer.LowerConstructorBodyInto(
-      ctor_lowerer.InRootScope(reporting));
-  if (!body_or) return std::unexpected(std::move(body_or.error()));
+  lowered(ctor_lowerer.LowerConstructorBodyInto(
+      ctor_lowerer.InRootScope(reporting)));
+  // What follows keeps and commits every body above as lowered.
+  if (refused) return;
 
   ctor_code.params = std::move(ctor_params);
   ctor_code.result_type = unit_lowerer.Unit().builtins.void_type;
@@ -1341,7 +1350,8 @@ auto ClassDeclLowerer::PopulateBodies(
             BodyStaticsOf(hir_class, method_statics_, ctor_static_bindings_),
             owner_bring_up);
         !r) {
-      return std::unexpected(std::move(r.error()));
+      unit_lowerer.Report(std::move(r.error()));
+      return;
     }
   }
 
@@ -1356,11 +1366,10 @@ auto ClassDeclLowerer::PopulateBodies(
       unit_lowerer.Unit().DefineClass(
           class_id_, StateClassFromDeclaration(unit_lowerer, hir_class_id_));
     }
-    return {};
+    return;
   }
   DefineCompiledClass(
       unit_lowerer, class_id_, std::move(mir_class), std::move(compiled));
-  return {};
 }
 
 }  // namespace lyra::lowering::hir_to_mir

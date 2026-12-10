@@ -200,7 +200,9 @@ class StructuralScopeLowerer {
 
   // Lowers every body and every install statement against the already-
   // published shape, and commits the composed class to the compilation unit.
-  auto PopulateBodies() -> diag::Result<void>;
+  // A body holding what is not yet supported is reported and left out, and
+  // the rest are still lowered; the class is then not committed.
+  void PopulateBodies();
 
   // Central scope-level expression dispatcher. It forwards to the dispatch
   // template both pass classes share, which routes each kind to its
@@ -233,6 +235,10 @@ class StructuralScopeLowerer {
   [[nodiscard]] auto Owner() const -> UnitLowerer& {
     return *owner_;
   }
+
+  // Reports what a body of this scope, or a connection or a route it installs,
+  // holds that is not yet supported.
+  void Refuse(diag::Diagnostic refused);
 
   [[nodiscard]] auto HirScope() const -> const hir::StructuralScope& {
     return *hir_scope_;
@@ -429,6 +435,9 @@ class StructuralScopeLowerer {
 
   UnitLowerer* owner_;
   const hir::StructuralScope* hir_scope_;
+  // Whether a body of this scope was refused, which leaves the class it makes
+  // up short of that body.
+  bool refused_ = false;
   std::map<hir::StructuralDataObjectId, ClockingInputRef>
       clocking_inputs_by_signal_;
   // The classes the unit published of the scopes standing around this one,

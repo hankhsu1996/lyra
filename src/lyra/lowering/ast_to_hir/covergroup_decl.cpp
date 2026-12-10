@@ -904,8 +904,7 @@ auto UnitLowerer::PublishedCovergroupOf(
 }
 
 auto UnitLowerer::PopulateCovergroupsReplicatedBy(
-    const slang::ast::Scope& scope)
-    -> diag::Result<hir::ReplicatedCovergroups> {
+    const slang::ast::Scope& scope) -> hir::ReplicatedCovergroups {
   const auto pending = pending_covergroups_.find(&scope);
   if (pending == pending_covergroups_.end()) return {};
   std::vector<PendingCovergroup> batch = std::move(pending->second);
@@ -917,14 +916,17 @@ auto UnitLowerer::PopulateCovergroupsReplicatedBy(
         covergroup.replicating_scope);
     auto decl = LowerCovergroupDecl(
         *this, *covergroup.covergroup, frame, covergroup.span);
-    if (!decl) return std::unexpected(std::move(decl.error()));
+    if (!decl) {
+      Report(std::move(decl.error()));
+      continue;
+    }
     replicated.Add(
         hir::ReplicatedCovergroup{
             .id = covergroup.id, .code = *std::move(decl)});
     if (unit_.covergroups.IsPublished(covergroup.id)) continue;
     auto published =
         PublishedCovergroupOf(*covergroup.covergroup, covergroup.span);
-    if (!published) return std::unexpected(std::move(published.error()));
+    if (!published) Report(std::move(published.error()));
   }
   return replicated;
 }

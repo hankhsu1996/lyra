@@ -14,6 +14,7 @@
 #include "lyra/base/symbol_table.hpp"
 #include "lyra/base/translation.hpp"
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/sink.hpp"
 #include "lyra/diag/source_manager.hpp"
 #include "lyra/hir/class_declaration.hpp"
 #include "lyra/hir/class_ref.hpp"
@@ -309,9 +310,10 @@ class UnitLowerer {
   UnitLowerer(
       const hir::CompilationUnit& hir,
       support::CombinationalUpdates combinational_updates,
-      const diag::SourceManager& sources)
+      const diag::SourceManager& sources, diag::DiagnosticSink& sink)
       : hir_(&hir),
         sources_(&sources),
+        sink_(&sink),
         combinational_updates_(combinational_updates) {
     // The class of each scope of the design hierarchy the unit names -- its
     // own scopes' and those of other units it reaches -- takes its identity
@@ -324,13 +326,13 @@ class UnitLowerer {
 
   // Lowers a unit whose instances exist as objects: its body (variables,
   // processes, instances, subroutines) composes the unit's top class.
-  auto RunObjectRoot() -> diag::Result<mir::CompilationUnit>;
+  auto RunObjectRoot() -> std::optional<mir::CompilationUnit>;
 
   // Lowers a unit of a design element no instance is of, which a virtual
   // interface's type names (LRM 25.9): the classes it publishes of its scopes
   // and of what they declare, and no class realizing a scope, since nothing
   // builds one.
-  auto RunUninstantiated() -> diag::Result<mir::CompilationUnit>;
+  auto RunUninstantiated() -> std::optional<mir::CompilationUnit>;
 
   // Lowers the synthetic design-root unit: a module whose root class is the
   // one nothing else constructs, so it alone carries the design's way in, and
@@ -342,14 +344,27 @@ class UnitLowerer {
   // instantiations, from which the root states every specialization's
   // construction table, its own among them.
   auto RunDesignRoot(DesignRootInputs design_root)
-      -> diag::Result<mir::CompilationUnit>;
+      -> std::optional<mir::CompilationUnit>;
 
   // Lowers a unit that roots no object -- a package (LRM 26), the `$unit`
   // file-set scope (LRM 3.12.1), a class specialization lowered on its own
   // (LRM 8.25) or a text of the tool's. Its functions and tasks lower to
   // receiver-less callables owned by the unit's namespace, so the produced unit
   // has no root class.
-  auto RunNamespace() -> diag::Result<mir::CompilationUnit>;
+  auto RunNamespace() -> std::optional<mir::CompilationUnit>;
+
+  // Reports what a declaration or a body holds that is not yet supported. The
+  // walk then goes on to the next, so one run names every such place the unit
+  // has; what fails to lower is left out, and nothing comes back of the unit.
+  void Report(diag::Diagnostic refused) {
+    sink_->Report(std::move(refused));
+  }
+
+  // Whether anything the unit holds was reported, after which what reads the
+  // whole of a stage's work does not run.
+  [[nodiscard]] auto Reported() const -> bool {
+    return sink_->HasErrors();
+  }
 
   // Access to the in-progress compilation unit. The const overload is the
   // read-only view downstream consumers see once lowering finishes; the mutable
@@ -831,8 +846,7 @@ class UnitLowerer {
   // design root alone, which calls each namespace of the design's install entry
   // from its constructor and its initialize entry from its Initialize phase
   // (LRM 26.2 / 10.5), and which states every construction table.
-  auto PopulateModuleRoot(std::optional<DesignRootInputs> design_root)
-      -> diag::Result<void>;
+  void PopulateModuleRoot(std::optional<DesignRootInputs> design_root);
 
   // Takes the callables a class this unit declares has beyond its methods,
   // before any declaration settles. Reads nothing but the declarations, so
@@ -903,6 +917,7 @@ class UnitLowerer {
 
   const hir::CompilationUnit* hir_;
   const diag::SourceManager* sources_;
+  diag::DiagnosticSink* sink_;
   support::CombinationalUpdates combinational_updates_;
   mir::CompilationUnit unit_;
   base::Translation<hir::TypeId, std::optional<mir::TypeId>> type_translations_;

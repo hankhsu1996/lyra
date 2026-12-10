@@ -1,10 +1,11 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
-#include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/sink.hpp"
 
 namespace llvm {
 class LLVMContext;
@@ -55,9 +56,10 @@ class EmittedModule {
 // runtime handle reached through the runtime facade; a callable whose result is
 // a coroutine is a process step body, and a coroutine value is an opaque handle
 // the runtime builds from a step entry and its environment. A construct this
-// backend has no entry for is refused, naming what was met.
-auto EmitModule(const lir::CompilationUnit& unit)
-    -> diag::Result<EmittedModule>;
+// backend has no entry for is refused into `sink`, naming what was met, and
+// then nothing comes back.
+auto EmitModule(const lir::CompilationUnit& unit, diag::DiagnosticSink& sink)
+    -> std::optional<EmittedModule>;
 
 // The symbol a program starts at, which the host platform names rather than
 // this backend.

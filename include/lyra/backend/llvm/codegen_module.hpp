@@ -19,6 +19,7 @@
 #include "lyra/backend/llvm/type_realization.hpp"
 #include "lyra/base/translation.hpp"
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/sink.hpp"
 #include "lyra/lir/class_id.hpp"
 #include "lyra/lir/closure_id.hpp"
 #include "lyra/lir/compilation_unit.hpp"
@@ -91,7 +92,10 @@ class CodeGenModule {
  public:
   explicit CodeGenModule(const lir::CompilationUnit& unit);
 
-  auto Run() -> diag::Result<EmittedModule>;
+  // The verified module; or nothing, what it could not generate having been
+  // reported into `sink`: every closure layout and storage it cannot lay
+  // out, and otherwise every function it cannot generate.
+  auto Run(diag::DiagnosticSink& sink) -> std::optional<EmittedModule>;
 
   auto Context() -> llvm::LLVMContext& {
     return *context_;

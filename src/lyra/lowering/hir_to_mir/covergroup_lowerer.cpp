@@ -751,7 +751,9 @@ class ClassWriter {
             unit_lowerer, FirstOf(unit_lowerer, covergroup))) {
   }
 
-  auto Write() -> diag::Result<void> {
+  // Writes every body of the class, reporting into the unit each one holding
+  // what is not yet supported; whether every body was written.
+  auto Write() -> bool {
     for (const CovergroupOperation& operation : CovergroupOperations()) {
       cls_->named_callables.push_back(
           mir::NamedCallable{
@@ -761,12 +763,19 @@ class ClassWriter {
     if (TakesDeclaringInstance(*u_, Self())) {
       WriteDeclaringInstanceRecorder();
     }
-    if (auto r = WriteConstructor(); !r) return r;
-    if (auto r = WriteSample(); !r) return r;
+    bool refused = false;
+    const auto lowered = [&](diag::Result<void> body) {
+      if (!body) {
+        u_->Report(std::move(body.error()));
+        refused = true;
+      }
+    };
+    lowered(WriteConstructor());
+    lowered(WriteSample());
     WriteMakeRecord();
     WriteTypeRecord();
-    if (auto r = WriteDeclareType(); !r) return r;
-    return {};
+    lowered(WriteDeclareType());
+    return !refused;
   }
 
  private:
@@ -2201,9 +2210,8 @@ void CovergroupLowerer::DeclareShape(
   }
 }
 
-auto CovergroupLowerer::PopulateBodies(
-    const WalkFrame& declaring_frame, const StorageBringUp& bring_up)
-    -> diag::Result<void> {
+void CovergroupLowerer::PopulateBodies(
+    const WalkFrame& declaring_frame, const StorageBringUp& bring_up) {
   UnitLowerer& unit_lowerer = *unit_lowerer_;
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   const ClassShape& shape = unit_lowerer.GetClassShape(class_id_);
@@ -2248,7 +2256,7 @@ auto CovergroupLowerer::PopulateBodies(
   ClassWriter writer(
       unit_lowerer, covergroup_, *decl_, declaring_scope_, scopes_, cls,
       compiled, class_id_, owner, type_event_);
-  if (auto r = writer.Write(); !r) return r;
+  if (!writer.Write()) return;
   // A covergroup a design element's unit declares keeps its code in the body
   // realizing the scope its object's instance is, and its class is what every
   // body of the unit states alike.
@@ -2261,11 +2269,10 @@ auto CovergroupLowerer::PopulateBodies(
           class_id_,
           StateCovergroupClassFromDeclaration(unit_lowerer, covergroup_));
     }
-    return {};
+    return;
   }
   DefineCompiledClass(
       unit_lowerer, class_id_, std::move(cls), std::move(compiled));
-  return {};
 }
 
 auto CovergroupOperations() -> std::array<CovergroupOperation, 4> {

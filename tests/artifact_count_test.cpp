@@ -37,7 +37,6 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/compiler/compile.hpp"
 #include "lyra/compiler/lower_design.hpp"
-#include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/sink.hpp"
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/lowering.hpp"
@@ -113,9 +112,11 @@ auto LowerDesign(std::string_view source) -> std::optional<LoweredUnits> {
                   lyra::diag::DiagnosticSink& sink) {
         lyra::compiler::LowerToHir(
             design, sink, 1,
-            [](lyra::hir::Lowering lowered)
-                -> lyra::diag::Result<std::optional<lyra::hir::Lowering>> {
-              if (!lowered.compiles_its_body) return std::nullopt;
+            [](lyra::hir::Lowering lowered, lyra::diag::DiagnosticSink&)
+                -> std::optional<std::optional<lyra::hir::Lowering>> {
+              if (!lowered.compiles_its_body) {
+                return std::make_optional(std::optional<lyra::hir::Lowering>{});
+              }
               return lowered;
             },
             [&units](std::optional<lyra::hir::Lowering> lowered) {
@@ -1615,10 +1616,8 @@ auto LowerBodiesToMir(std::string_view source)
                   lyra::diag::DiagnosticSink& sink) {
         const auto semantic = lyra::compiler::LowerToSemantic(
             design, lyra::mir_transform::PassOptions{}, sink, 1,
-            [](lyra::mir::CompilationUnit unit)
-                -> lyra::diag::Result<lyra::mir::CompilationUnit> {
-              return unit;
-            },
+            [](lyra::mir::CompilationUnit unit, lyra::diag::DiagnosticSink&)
+                -> std::optional<lyra::mir::CompilationUnit> { return unit; },
             [&bodies](lyra::mir::CompilationUnit unit) {
               bodies.push_back(std::move(unit));
             });

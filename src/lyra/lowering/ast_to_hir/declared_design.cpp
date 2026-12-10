@@ -770,7 +770,8 @@ auto DeclaredDesign::LoweringCount() const -> std::size_t {
 // read: a name first reached from inside a body is reached after any set fixed
 // in advance, and whether a name is on a signature does not depend on who
 // asked.
-auto DeclaredDesign::LowerAt(std::size_t index) -> diag::Result<hir::Lowering> {
+auto DeclaredDesign::LowerAt(std::size_t index, diag::DiagnosticSink& sink)
+    -> std::optional<hir::Lowering> {
   const base::WorkStage stage("hir");
   const IndexOrder::Turn reading(units_->reading_front_end, index);
   std::unique_ptr<UnitLowerer> lowerer = std::move(units_->lowerers[index]);
@@ -783,7 +784,13 @@ auto DeclaredDesign::LowerAt(std::size_t index) -> diag::Result<hir::Lowering> {
   return lowerer->LowerBodies(
       units_->signatures, units_->bodies,
       held == units_->held_alike.end() ? units_->nothing_held_alike
-                                       : held->second);
+                                       : held->second,
+      sink);
+}
+
+void DeclaredDesign::PassOver(std::size_t index) {
+  const IndexOrder::Turn reading(units_->reading_front_end, index);
+  units_->lowerers[index].reset();
 }
 
 auto DeclaredDesign::Signatures() const -> const hir::UnitSignatures& {

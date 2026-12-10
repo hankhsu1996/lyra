@@ -1608,7 +1608,7 @@ auto UnitLowerer::InternOwnClass(
 }
 
 auto UnitLowerer::PopulateClassBodiesReplicatedBy(
-    const slang::ast::Scope& scope) -> diag::Result<hir::ReplicatedClasses> {
+    const slang::ast::Scope& scope) -> hir::ReplicatedClasses {
   // A class body reaches the declarations of the scope that replicates it and
   // records its routes against that scope's frame, so it lowers while that
   // scope is being lowered -- with the same reach a process of the scope has,
@@ -1619,11 +1619,10 @@ auto UnitLowerer::PopulateClassBodiesReplicatedBy(
   pending_class_bodies_.erase(pending);
   hir::ReplicatedClasses replicated;
   for (PendingClassBody& body : batch) {
-    auto code = PopulateClassBody(body);
-    if (!code) return std::unexpected(std::move(code.error()));
+    hir::ClassDecl code = PopulateClassBody(body);
     classes_with_code_.insert(body.id);
     replicated.Add(
-        hir::ReplicatedClass{.id = body.id, .code = *std::move(code)});
+        hir::ReplicatedClass{.id = body.id, .code = std::move(code)});
   }
   return replicated;
 }
@@ -1661,7 +1660,7 @@ void UnitLowerer::ReadPendingDeclarations() {
 }
 
 auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
-    -> diag::Result<hir::ClassDecl> {
+    -> hir::ClassDecl {
   const slang::ast::ClassType& cls = *pending.cls;
   const diag::SourceSpan span = pending.span;
   hir::ClassDecl& decl = *pending.decl;
@@ -1685,7 +1684,10 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
 
   for (const auto* method : defined_methods) {
     auto method_decl = LowerSubroutineDecl(*this, *method, class_frame);
-    if (!method_decl) return std::unexpected(std::move(method_decl.error()));
+    if (!method_decl) {
+      Report(std::move(method_decl.error()));
+      continue;
+    }
     decl.methods.Define(members.PositionOf(*method), *std::move(method_decl));
   }
 
@@ -1694,7 +1696,10 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
   // renders a declaration rather than a body.
   for (const auto* proto : pure_prototypes) {
     auto proto_decl = LowerMethodPrototypeDecl(*this, *proto, class_frame);
-    if (!proto_decl) return std::unexpected(std::move(proto_decl.error()));
+    if (!proto_decl) {
+      Report(std::move(proto_decl.error()));
+      continue;
+    }
     decl.methods.Define(
         members.PositionOf(*proto->getSubroutine()), *std::move(proto_decl));
   }
@@ -1703,19 +1708,28 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
     std::string name = ArgumentDefaultName(method->name, formal->name);
     const hir::MethodId position = members.PositionOf(*formal);
     auto result_type = InternDefaultType(*formal, span);
-    if (!result_type) return std::unexpected(std::move(result_type.error()));
+    if (!result_type) {
+      Report(std::move(result_type.error()));
+      continue;
+    }
     auto evaluator = LowerEvaluatorDecl(
         *this, *formal, std::move(name), *formal->getDefaultValue(),
         EvaluatorAnswer::kValue, *result_type, ParamDirectionOf(*formal),
         EvaluatorParametersOf(*method, *formal), class_frame);
-    if (!evaluator) return std::unexpected(std::move(evaluator.error()));
+    if (!evaluator) {
+      Report(std::move(evaluator.error()));
+      continue;
+    }
     decl.methods.Define(position, *std::move(evaluator));
   }
 
   for (const auto* block : members.constraint_blocks) {
     auto block_decl =
         LowerConstraintBlockDecl(*this, cls, *block, class_frame, span);
-    if (!block_decl) return std::unexpected(std::move(block_decl.error()));
+    if (!block_decl) {
+      Report(std::move(block_decl.error()));
+      continue;
+    }
     decl.methods.Define(members.PositionOf(*block), *std::move(block_decl));
   }
 
@@ -1727,24 +1741,35 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
   // source wrote the call or the constructor's `default` hands on what it took
   // (LRM 8.17), and the block below settles every other way they arrive.
   std::optional<std::vector<hir::ExprId>> base_arguments;
+  // A constructor that was refused is where the base's arguments are written,
+  // so they are not worked out a second time.
+  bool constructor_refused = false;
   if (constructor_sym != nullptr) {
     // LRM 8.7 gives a constructor the argument conventions of any other
     // subroutine call, but a construction yields the object it built and so
     // carries nothing a value could travel back to the caller in.
-    for (const auto* formal : constructor_sym->getArguments()) {
-      if (formal->direction == slang::ast::ArgumentDirection::Out ||
-          formal->direction == slang::ast::ArgumentDirection::InOut) {
-        return diag::Fail(
-            span, diag::DiagCode::kUnsupportedClassFeature,
-            "a constructor with an 'output' or 'inout' argument is not yet "
-            "supported");
-      }
+    const bool passes_back = std::ranges::any_of(
+        constructor_sym->getArguments(), [](const auto* formal) {
+          return formal->direction == slang::ast::ArgumentDirection::Out ||
+                 formal->direction == slang::ast::ArgumentDirection::InOut;
+        });
+    if (passes_back) {
+      Report(
+          diag::Make(
+              span, diag::DiagCode::kUnsupportedClassFeature,
+              "a constructor with an 'output' or 'inout' argument is not yet "
+              "supported"));
+      constructor_refused = true;
+    } else if (auto ctor_or = LowerConstructorDecl(
+                   *this, *constructor_sym, class_frame,
+                   cls.getBaseConstructorCall());
+               !ctor_or) {
+      Report(std::move(ctor_or.error()));
+      constructor_refused = true;
+    } else {
+      user_constructor = std::move(ctor_or->constructor);
+      base_arguments = std::move(ctor_or->base_arguments);
     }
-    auto ctor_or = LowerConstructorDecl(
-        *this, *constructor_sym, class_frame, cls.getBaseConstructorCall());
-    if (!ctor_or) return std::unexpected(std::move(ctor_or.error()));
-    user_constructor = std::move(ctor_or->constructor);
-    base_arguments = std::move(ctor_or->base_arguments);
   }
 
   hir::SubroutineDecl constructor =
@@ -1774,7 +1799,8 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
   // established that every formal of the base constructor has a default -- so
   // an answer of nothing is the last case.
   const slang::ast::Expression* base_clause = nullptr;
-  if (const auto* base_type = cls.getBaseClass(); base_type != nullptr) {
+  const auto enter_base =
+      [&](const slang::ast::Type* base_type) -> diag::Result<void> {
     const slang::ast::Expression* written = cls.getBaseConstructorCall();
     if (!base_arguments.has_value()) {
       if (written != nullptr) {
@@ -1813,6 +1839,13 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
         .arguments = *std::move(base_arguments),
         .span =
             written != nullptr ? frontend::SpanOf(written->sourceRange) : span};
+    return {};
+  };
+  if (const auto* base_type = cls.getBaseClass();
+      base_type != nullptr && !constructor_refused) {
+    if (auto entered = enter_base(base_type); !entered) {
+      Report(std::move(entered.error()));
+    }
   }
   // So is the run-time class of each interface class of instances the
   // declaration names, one per such name in the order the declaration's own
@@ -1821,7 +1854,10 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
     auto reached = RunTimeClassOf(
         iface_type->getCanonicalType().as<slang::ast::ClassType>(), class_frame,
         span);
-    if (!reached) return std::unexpected(std::move(reached.error()));
+    if (!reached) {
+      Report(std::move(reached.error()));
+      continue;
+    }
     if (reached->has_value()) {
       decl.run_time_class_linkage.local_interfaces.push_back(
           **std::move(reached));
@@ -1842,7 +1878,10 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
     if (init == nullptr) continue;
     if (prop.lifetime == slang::ast::VariableLifetime::Static) {
       auto init_expr = init_lowerer.LowerExpr(*init, static_init_frame);
-      if (!init_expr) return std::unexpected(std::move(init_expr.error()));
+      if (!init_expr) {
+        Report(std::move(init_expr.error()));
+        continue;
+      }
       decl.static_property_inits.push_back(
           hir::StaticPropertyInit{
               .target = StaticPropertyPositionOf(
@@ -1852,7 +1891,10 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
       continue;
     }
     auto init_expr = init_lowerer.LowerExpr(*init, init_frame);
-    if (!init_expr) return std::unexpected(std::move(init_expr.error()));
+    if (!init_expr) {
+      Report(std::move(init_expr.error()));
+      continue;
+    }
     decl.field_inits.push_back(
         hir::FieldInit{
             .target = PropertyPositionOf(pending.id, prop.name),
@@ -1867,7 +1909,10 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
       const slang::ast::Expression* init = local.var->getInitializer();
       if (init == nullptr) continue;
       auto init_expr = init_lowerer.LowerExpr(*init, static_init_frame);
-      if (!init_expr) return std::unexpected(std::move(init_expr.error()));
+      if (!init_expr) {
+        Report(std::move(init_expr.error()));
+        continue;
+      }
       decl.static_property_inits.push_back(
           hir::StaticPropertyInit{
               .target = StaticPropertyPositionOf(pending.id, local.name),
@@ -1878,8 +1923,11 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
   }
   // The cells constructing an object of the class reads are what a `new` of it
   // reads (LRM 9.4.2), stated for whichever waited evaluation constructs one.
-  constructor.reads = ReadsOfConstruction(
-      init_lowerer, init_frame, cls, constructor_sym, base_clause);
+  // They are read off the code above, which a refused member leaves incomplete.
+  if (!Reported()) {
+    constructor.reads = ReadsOfConstruction(
+        init_lowerer, init_frame, cls, constructor_sym, base_clause);
+  }
   decl.constructor = std::move(constructor);
   return std::move(*pending.decl);
 }

@@ -720,9 +720,10 @@ auto BuildInstanceMemberValue(
 // members declare: one value per declaration, holding every object that
 // declaration builds, stored into the one field it was given. The runtime tree
 // owns every built instance; the field keeps the borrowed handles a
-// layout-visible route projects through.
-auto EmitInstanceMemberConstruction(
-    StructuralScopeLowerer& lowerer, WalkFrame frame) -> diag::Result<void> {
+// layout-visible route projects through. A declaration holding what is not yet
+// supported is reported, and the others are still built.
+void EmitInstanceMemberConstruction(
+    StructuralScopeLowerer& lowerer, WalkFrame frame) {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   mir::Builder block = frame.Builder();
   const hir::StructuralScope& hir_scope = lowerer.HirScope();
@@ -738,7 +739,10 @@ auto EmitInstanceMemberConstruction(
     }
     std::vector<mir::LocalId> coords;
     auto value_or = BuildInstanceMemberValue(lowerer, frame, id, held, coords);
-    if (!value_or) return std::unexpected(std::move(value_or.error()));
+    if (!value_or) {
+      lowerer.Refuse(std::move(value_or.error()));
+      continue;
+    }
     const mir::ExprId value = *value_or;
     const mir::ExprId member = block.Add(
         mir::MakeFieldAccessExpr(
@@ -751,7 +755,6 @@ auto EmitInstanceMemberConstruction(
                 mir::MakeAssignExpr(
                     unit_lowerer.Unit().builtins, member, value))});
   }
-  return {};
 }
 
 // What a route of each use is reached by: a pointer to the cell or the object
@@ -1116,40 +1119,38 @@ void FillScopeSlot(
 
 // Walks every stored route of one use where the object tree is whole, so what
 // its slot holds is what the route ends at rather than anything it had to walk
-// to reach it. A climbed route has no slot to fill.
+// to reach it. A climbed route has no slot to fill. A route holding what is not
+// yet supported is reported, and the others are still filled.
 template <typename Leaf, typename Id>
-auto InstallStoredRoutes(
-    const StructuralScopeLowerer& lowerer, const WalkFrame& resolve_frame,
-    const hir::RouteTable<Leaf, Id>& routes) -> diag::Result<void> {
+void InstallStoredRoutes(
+    StructuralScopeLowerer& lowerer, const WalkFrame& resolve_frame,
+    const hir::RouteTable<Leaf, Id>& routes) {
   for (const Id hir_id : routes.Ids()) {
     const RouteReach& reach = lowerer.ReachOf(hir_id);
-    auto installed = std::visit(
+    std::visit(
         Overloaded{
-            [](const ClimbedRoute&) -> diag::Result<void> { return {}; },
-            [&](const StoredRoute& stored) -> diag::Result<void> {
+            [](const ClimbedRoute&) {},
+            [&](const StoredRoute& stored) {
               auto value =
                   BuildRouteValue(lowerer, resolve_frame, routes.Get(hir_id));
-              if (!value) return std::unexpected(std::move(value.error()));
+              if (!value) {
+                lowerer.Refuse(std::move(value.error()));
+                return;
+              }
               FillScopeSlot(
                   lowerer.Owner().Unit(), resolve_frame, stored.slot, *value);
-              return {};
             }},
         reach);
-    if (!installed) return installed;
   }
-  return {};
 }
 
 // Fills every slot the scope's walks keep, once the object tree is whole.
-auto InstallScopeRoutes(
-    const StructuralScopeLowerer& lowerer, const WalkFrame& resolve_frame)
-    -> diag::Result<void> {
+void InstallScopeRoutes(
+    StructuralScopeLowerer& lowerer, const WalkFrame& resolve_frame) {
   const hir::ScopeRoutes& routes = lowerer.HirScope().routes;
-  auto values = InstallStoredRoutes(lowerer, resolve_frame, routes.values);
-  if (!values) return values;
-  auto objects = InstallStoredRoutes(lowerer, resolve_frame, routes.objects);
-  if (!objects) return objects;
-  return InstallStoredRoutes(lowerer, resolve_frame, routes.disable_targets);
+  InstallStoredRoutes(lowerer, resolve_frame, routes.values);
+  InstallStoredRoutes(lowerer, resolve_frame, routes.objects);
+  InstallStoredRoutes(lowerer, resolve_frame, routes.disable_targets);
 }
 
 // The scope the execution's reports name.
@@ -1575,50 +1576,58 @@ void InstallExternDefinition(
                   .type = unit.builtins.void_type})});
 }
 
-// Realizes the positions of nets this scope's constructs place in one
+// Realizes the positions of nets one of this scope's constructs places in one
 // resolution (LRM 23.3.3.7, 10.11), as statements in the resolve body, beside
 // the `ref` port's bind: no driver is attached and no process is registered,
 // because what a join states is which contributions resolve together and not an
 // edge anything travels along. Being the same physical net is transitive, so
 // stating it between each side and the next states it among all of them.
-auto InstallNetJoins(StructuralScopeLowerer& lowerer, WalkFrame resolve_frame)
-    -> diag::Result<void> {
+auto InstallNetJoin(
+    StructuralScopeLowerer& lowerer, WalkFrame resolve_frame,
+    const hir::NetJoin& join) -> diag::Result<void> {
   mir::CompilationUnit& unit = lowerer.Owner().Unit();
-  for (const hir::NetJoin& join : lowerer.HirScope().net_joins) {
-    const WalkFrame joined = resolve_frame.WithSpan(join.span);
-    mir::Builder block = joined.Builder();
-    std::vector<std::vector<JoinedPart>> sides;
-    sides.reserve(join.sides.size());
-    for (const hir::NetSide& side : join.sides) {
-      auto operands = JoinedSideOf(lowerer, joined, side);
-      if (!operands) return std::unexpected(std::move(operands.error()));
-      sides.push_back(*std::move(operands));
+  const WalkFrame joined = resolve_frame.WithSpan(join.span);
+  mir::Builder block = joined.Builder();
+  std::vector<std::vector<JoinedPart>> sides;
+  sides.reserve(join.sides.size());
+  for (const hir::NetSide& side : join.sides) {
+    auto operands = JoinedSideOf(lowerer, joined, side);
+    if (!operands) return std::unexpected(std::move(operands.error()));
+    sides.push_back(*std::move(operands));
+  }
+  // Every member of an alias is the same size (LRM 10.11), which the front
+  // end checks; an inout port may be connected to a net of another width
+  // (LRM 23.3.3.3), and the positions past the shorter side are not yet
+  // carried out.
+  const auto position_count = [](std::span<const JoinedPart> side) {
+    std::uint64_t count = 0;
+    for (const JoinedPart& operand : side) count += operand.width;
+    return count;
+  };
+  for (const std::vector<JoinedPart>& side : sides) {
+    if (position_count(side) != position_count(sides.front())) {
+      return diag::Fail(
+          block.Span(), diag::DiagCode::kUnsupportedPortConnectionForm,
+          "an inout port connected to a net of a different width is not "
+          "yet supported");
     }
-    // Every member of an alias is the same size (LRM 10.11), which the front
-    // end checks; an inout port may be connected to a net of another width
-    // (LRM 23.3.3.3), and the positions past the shorter side are not yet
-    // carried out.
-    const auto position_count = [](std::span<const JoinedPart> side) {
-      std::uint64_t count = 0;
-      for (const JoinedPart& operand : side) count += operand.width;
-      return count;
-    };
-    for (const std::vector<JoinedPart>& side : sides) {
-      if (position_count(side) != position_count(sides.front())) {
-        return diag::Fail(
-            block.Span(), diag::DiagCode::kUnsupportedPortConnectionForm,
-            "an inout port connected to a net of a different width is not "
-            "yet supported");
-      }
-    }
-    for (std::size_t next = 1; next < sides.size(); ++next) {
-      for (const Coupling& coupling :
-           CoupleSides(sides[next - 1], sides[next])) {
-        block.AppendStmt(BuildNetJoinStmt(unit, joined, coupling));
-      }
+  }
+  for (std::size_t next = 1; next < sides.size(); ++next) {
+    for (const Coupling& coupling : CoupleSides(sides[next - 1], sides[next])) {
+      block.AppendStmt(BuildNetJoinStmt(unit, joined, coupling));
     }
   }
   return {};
+}
+
+// Realizes every join of nets this scope's constructs state. A join holding
+// what is not yet supported is reported, and the others are still realized.
+void InstallNetJoins(StructuralScopeLowerer& lowerer, WalkFrame resolve_frame) {
+  for (const hir::NetJoin& join : lowerer.HirScope().net_joins) {
+    if (auto joined = InstallNetJoin(lowerer, resolve_frame, join); !joined) {
+      lowerer.Refuse(std::move(joined.error()));
+    }
+  }
 }
 
 // Whether what an input is connected to is storage the input can stand for:
@@ -1820,10 +1829,10 @@ struct ClockingBodyFrames {
 // executions of no lineage that start with the always procedures; each net
 // output's driver, a continuous drive from the block's variable (LRM 14.16);
 // and the method landing each output's drives, which overrides the one its
-// published class introduced (LRM 14.16).
-auto InstallClockingBlocks(
-    StructuralScopeLowerer& lowerer, const ClockingBodyFrames& frames)
-    -> diag::Result<void> {
+// published class introduced (LRM 14.16). A block holding what is not yet
+// supported is reported, and the others are still brought up.
+void InstallClockingBlocks(
+    StructuralScopeLowerer& lowerer, const ClockingBodyFrames& frames) {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   const hir::StructuralScope& hir_scope = lowerer.HirScope();
@@ -1844,7 +1853,7 @@ auto InstallClockingBlocks(
   };
   // What every output onto one variable shares is brought up once.
   std::set<hir::StructuralDataObjectId> installed_commits;
-  for (const hir::ClockingBlockId id : hir_scope.clocking_blocks.Ids()) {
+  const auto install = [&](hir::ClockingBlockId id) -> diag::Result<void> {
     const hir::ClockingBlockDecl& clocking = hir_scope.clocking_blocks.Get(id);
     const ClockingFields& fields = lowerer.ClockingFieldsOf(id);
     const hir::TypeId event_type =
@@ -1927,11 +1936,16 @@ auto InstallClockingBlocks(
       if (!lands) return std::unexpected(std::move(lands.error()));
       unit.StateCallable(method, *std::move(lands));
     }
+    return {};
+  };
+  for (const hir::ClockingBlockId id : hir_scope.clocking_blocks.Ids()) {
+    if (auto installed = install(id); !installed) {
+      lowerer.Refuse(std::move(installed.error()));
+    }
   }
-  return {};
 }
 
-// Realizes each connection that carries data across the boundary (LRM 23.3.3).
+// Realizes a connection that carries data across the boundary (LRM 23.3.3).
 // A port whose member has a cell of its own is the implied continuous
 // assignment between the two cells, materialized as the same synthesized
 // process a scope-level `assign` produces, registered as a process; when the
@@ -1945,146 +1959,152 @@ auto InstallClockingBlocks(
 // A bidirectional port carries no data in either direction and states no
 // direction at all, so it is not one of these; what it states is which
 // positions resolve together, which is a join.
-auto InstallPortConnections(
+auto InstallPortConnection(
     StructuralScopeLowerer& lowerer, WalkFrame frame, WalkFrame resolve_frame,
-    WalkFrame init_frame, WalkFrame activate_frame) -> diag::Result<void> {
+    WalkFrame init_frame, WalkFrame activate_frame,
+    const hir::PortConnection& pc) -> diag::Result<void> {
   mir::Builder resolve_block = resolve_frame.Builder();
   const hir::StructuralScope& hir_scope = lowerer.HirScope();
   UnitLowerer& unit_lowerer = lowerer.Owner();
-  for (const hir::PortConnectionId id : hir_scope.port_connections.Ids()) {
-    const hir::PortConnection& pc = hir_scope.port_connections.Get(id);
-    if (const auto* iface =
-            std::get_if<hir::InterfacePortConnection>(&pc.kind)) {
-      auto installed = InstallInterfacePortConnection(
-          lowerer, resolve_frame.WithSpan(pc.span), *iface);
-      if (!installed) return installed;
-      continue;
-    }
-    const auto& data = std::get<hir::DataPortConnection>(pc.kind);
-    // A `ref` port binds once and is done, and a bidirectional one joins once;
-    // the two value directions share the reactive edge built below and differ
-    // only in which end of it drives (LRM 23.3.3).
-    switch (data.direction) {
-      case support::PortDirection::kInput:
-        if (const auto* route = std::get_if<hir::ValueRoute>(&data.endpoint)) {
-          auto bound = BindInputPort(
-              lowerer, frame.WithSpan(pc.span), resolve_frame.WithSpan(pc.span),
-              init_frame.WithSpan(pc.span), activate_frame.WithSpan(pc.span),
-              *route, data);
-          if (!bound) return std::unexpected(std::move(bound.error()));
-          continue;
-        }
-        if (const auto* left = std::get_if<hir::LeftUnconnected>(&data.peer)) {
-          auto pulled = InstallUnconnectedInputPart(
-              lowerer, frame.WithSpan(pc.span), resolve_frame.WithSpan(pc.span),
-              init_frame.WithSpan(pc.span), activate_frame.WithSpan(pc.span),
-              std::get<hir::PortCellEndpoint>(data.endpoint), left->pull);
-          if (!pulled) return pulled;
-          continue;
-        }
-        break;
-      case support::PortDirection::kOutput:
-        break;
-      case support::PortDirection::kInOut:
-        throw InternalError(
-            "InstallPortConnections: a bidirectional connection carries no "
-            "data across the boundary and is recorded as the join it is, so "
-            "it never reaches the connection switch");
-      case support::PortDirection::kRef: {
-        // A `ref` port reaches the child's reference member by the same route
-        // navigation any value reference uses, then binds it as another name of
-        // what the peer names (LRM 23.3.3.2): where the peer is an input port,
-        // the `ref` port goes on naming whatever that port names. It holds no
-        // persistent slot -- a `ref` needs no simulation-time reach, so the
-        // member is reached once here in the resolve phase.
-        const auto& route = std::get<hir::ValueRoute>(data.endpoint);
-        const hir::DataCell member = hir::CellOf(route.leaf);
-        const mir::TypeId ref_type = unit_lowerer.MemberCellType(
-            unit_lowerer.TranslateType(member.type), member.storage);
-        auto nav = BuildRouteValue(lowerer, resolve_frame, route);
-        if (!nav) return std::unexpected(std::move(nav.error()));
-        const mir::ExprId target =
-            resolve_block.Deref(unit_lowerer.Unit().types, *nav, ref_type);
-
-        // The peer is lent as a `ref` actual is. A part of a variable is not
-        // yet: the member is bound before the variable takes its declared
-        // initial value, and storing a whole value may move the parts of the
-        // one it replaces, which the reference would go on naming.
-        const auto* peer = std::get_if<hir::ExprId>(&data.peer);
-        if (peer == nullptr) {
-          throw InternalError(
-              "InstallPortConnections: a 'ref' port cannot be left "
-              "unconnected, so its connection always names a peer");
-        }
-        auto peer_or =
-            lowerer.LowerLhsExpr(hir_scope.exprs.Get(*peer), resolve_frame);
-        if (!peer_or) return std::unexpected(std::move(peer_or.error()));
-        if (!peer_or->descent.empty()) {
-          return diag::Fail(
-              pc.span, diag::DiagCode::kUnsupportedExpressionForm,
-              "a 'ref' port connected to an element or a member of a variable "
-              "is not yet supported");
-        }
-        resolve_block.AppendStmt(
-            mir::ExprStmt{
-                .expr = resolve_block.Add(
-                    mir::MakeCallExpr(
-                        mir::Direct{.target = support::BuiltinFn::kBindAlias},
-                        {resolve_block.AsValue(
-                             unit_lowerer.Unit().types, target),
-                         PathReference(
-                             unit_lowerer.Unit(), resolve_block, *peer_or)},
-                        unit_lowerer.Unit().builtins.void_type))});
-        continue;
-      }
-      // A unit publishes every direction the language admits, and AST-to-HIR
-      // refuses this one, so a recorded connection never carries it.
-      case support::PortDirection::kConstRef:
-        throw InternalError(
-            "InstallPortConnections: a refused port direction reached the "
-            "connection switch");
-    }
-    const auto& cell = std::get<hir::PortCellEndpoint>(data.endpoint);
-    const hir::ExprId peer = std::get<hir::ExprId>(data.peer);
-    const bool is_input = data.direction == support::PortDirection::kInput;
-    // A port connection is a reactive edge: the source is read, the sink is
-    // driven. An input port's source is the parent expression and its sink is
-    // the child cell; an output port's source is the child cell and its sink is
-    // the parent target. The edge is the same continuous assignment either way,
-    // written with no strength of its own and so driving at strong like any
-    // other (LRM 23.3.3, 10.3.4); the sink's own MIR type -- resolved-net cell
-    // or observable cell -- picks the write protocol.
-    const hir::ContinuousAssign assign{
-        .span = pc.span,
-        .lhs = is_input ? cell.cell : peer,
-        .rhs = is_input ? peer : cell.cell,
-        .strength = support::kStrongDrive,
-        .delay = std::nullopt,
-        .sensitivity_list = data.sensitivity};
-    auto method_or = LowerContinuousAssign(
-        lowerer, frame.WithSpan(assign.span),
-        resolve_frame.WithSpan(assign.span), init_frame.WithSpan(assign.span),
-        assign);
-    if (!method_or) return std::unexpected(std::move(method_or.error()));
-    const mir::CallableId body = unit_lowerer.Unit().AddClassCallable(
-        frame.current_class.id, std::nullopt, std::move(*method_or));
-    // The connection is created by this instantiation and evaluates the
-    // code of the instance its source belongs to: this one for an input, the
-    // child for an output, which reads the child's port (LRM 4.9.6, 24.3.2).
-    mir::ExprId runs_as = CreatingInstance(unit_lowerer, activate_frame);
-    if (!is_input) {
-      auto child = BuildRouteWalk(
-          lowerer, activate_frame, hir::InUnitBase{.hops = {}},
-          std::array{hir::AsPathStep(pc.instance)});
-      if (!child) return std::unexpected(std::move(child.error()));
-      runs_as = ObjectAs(
-          activate_frame.Builder(), child->expr,
-          unit_lowerer.Unit().builtins.scope_ptr);
-    }
-    AppendDriverRegistration(
-        unit_lowerer, activate_frame, runs_as, body, pc.span);
+  if (const auto* iface = std::get_if<hir::InterfacePortConnection>(&pc.kind)) {
+    return InstallInterfacePortConnection(
+        lowerer, resolve_frame.WithSpan(pc.span), *iface);
   }
+  const auto& data = std::get<hir::DataPortConnection>(pc.kind);
+  // A `ref` port binds once and is done, and a bidirectional one joins once;
+  // the two value directions share the reactive edge built below and differ
+  // only in which end of it drives (LRM 23.3.3).
+  switch (data.direction) {
+    case support::PortDirection::kInput:
+      if (const auto* route = std::get_if<hir::ValueRoute>(&data.endpoint)) {
+        return BindInputPort(
+            lowerer, frame.WithSpan(pc.span), resolve_frame.WithSpan(pc.span),
+            init_frame.WithSpan(pc.span), activate_frame.WithSpan(pc.span),
+            *route, data);
+      }
+      if (const auto* left = std::get_if<hir::LeftUnconnected>(&data.peer)) {
+        return InstallUnconnectedInputPart(
+            lowerer, frame.WithSpan(pc.span), resolve_frame.WithSpan(pc.span),
+            init_frame.WithSpan(pc.span), activate_frame.WithSpan(pc.span),
+            std::get<hir::PortCellEndpoint>(data.endpoint), left->pull);
+      }
+      break;
+    case support::PortDirection::kOutput:
+      break;
+    case support::PortDirection::kInOut:
+      throw InternalError(
+          "InstallPortConnection: a bidirectional connection carries no "
+          "data across the boundary and is recorded as the join it is, so "
+          "it never reaches the connection switch");
+    case support::PortDirection::kRef: {
+      // A `ref` port reaches the child's reference member by the same route
+      // navigation any value reference uses, then binds it as another name of
+      // what the peer names (LRM 23.3.3.2): where the peer is an input port,
+      // the `ref` port goes on naming whatever that port names. It holds no
+      // persistent slot -- a `ref` needs no simulation-time reach, so the
+      // member is reached once here in the resolve phase.
+      const auto& route = std::get<hir::ValueRoute>(data.endpoint);
+      const hir::DataCell member = hir::CellOf(route.leaf);
+      const mir::TypeId ref_type = unit_lowerer.MemberCellType(
+          unit_lowerer.TranslateType(member.type), member.storage);
+      auto nav = BuildRouteValue(lowerer, resolve_frame, route);
+      if (!nav) return std::unexpected(std::move(nav.error()));
+      const mir::ExprId target =
+          resolve_block.Deref(unit_lowerer.Unit().types, *nav, ref_type);
+
+      // The peer is lent as a `ref` actual is. A part of a variable is not
+      // yet: the member is bound before the variable takes its declared
+      // initial value, and storing a whole value may move the parts of the
+      // one it replaces, which the reference would go on naming.
+      const auto* peer = std::get_if<hir::ExprId>(&data.peer);
+      if (peer == nullptr) {
+        throw InternalError(
+            "InstallPortConnection: a 'ref' port cannot be left "
+            "unconnected, so its connection always names a peer");
+      }
+      auto peer_or =
+          lowerer.LowerLhsExpr(hir_scope.exprs.Get(*peer), resolve_frame);
+      if (!peer_or) return std::unexpected(std::move(peer_or.error()));
+      if (!peer_or->descent.empty()) {
+        return diag::Fail(
+            pc.span, diag::DiagCode::kUnsupportedExpressionForm,
+            "a 'ref' port connected to an element or a member of a variable "
+            "is not yet supported");
+      }
+      resolve_block.AppendStmt(
+          mir::ExprStmt{
+              .expr = resolve_block.Add(
+                  mir::MakeCallExpr(
+                      mir::Direct{.target = support::BuiltinFn::kBindAlias},
+                      {resolve_block.AsValue(unit_lowerer.Unit().types, target),
+                       PathReference(
+                           unit_lowerer.Unit(), resolve_block, *peer_or)},
+                      unit_lowerer.Unit().builtins.void_type))});
+      return {};
+    }
+    // A unit publishes every direction the language admits, and AST-to-HIR
+    // refuses this one, so a recorded connection never carries it.
+    case support::PortDirection::kConstRef:
+      throw InternalError(
+          "InstallPortConnection: a refused port direction reached the "
+          "connection switch");
+  }
+  const auto& cell = std::get<hir::PortCellEndpoint>(data.endpoint);
+  const hir::ExprId peer = std::get<hir::ExprId>(data.peer);
+  const bool is_input = data.direction == support::PortDirection::kInput;
+  // A port connection is a reactive edge: the source is read, the sink is
+  // driven. An input port's source is the parent expression and its sink is
+  // the child cell; an output port's source is the child cell and its sink is
+  // the parent target. The edge is the same continuous assignment either way,
+  // written with no strength of its own and so driving at strong like any
+  // other (LRM 23.3.3, 10.3.4); the sink's own MIR type -- resolved-net cell
+  // or observable cell -- picks the write protocol.
+  const hir::ContinuousAssign assign{
+      .span = pc.span,
+      .lhs = is_input ? cell.cell : peer,
+      .rhs = is_input ? peer : cell.cell,
+      .strength = support::kStrongDrive,
+      .delay = std::nullopt,
+      .sensitivity_list = data.sensitivity};
+  auto method_or = LowerContinuousAssign(
+      lowerer, frame.WithSpan(assign.span), resolve_frame.WithSpan(assign.span),
+      init_frame.WithSpan(assign.span), assign);
+  if (!method_or) return std::unexpected(std::move(method_or.error()));
+  const mir::CallableId body = unit_lowerer.Unit().AddClassCallable(
+      frame.current_class.id, std::nullopt, std::move(*method_or));
+  // The connection is created by this instantiation and evaluates the
+  // code of the instance its source belongs to: this one for an input, the
+  // child for an output, which reads the child's port (LRM 4.9.6, 24.3.2).
+  mir::ExprId runs_as = CreatingInstance(unit_lowerer, activate_frame);
+  if (!is_input) {
+    auto child = BuildRouteWalk(
+        lowerer, activate_frame, hir::InUnitBase{.hops = {}},
+        std::array{hir::AsPathStep(pc.instance)});
+    if (!child) return std::unexpected(std::move(child.error()));
+    runs_as = ObjectAs(
+        activate_frame.Builder(), child->expr,
+        unit_lowerer.Unit().builtins.scope_ptr);
+  }
+  AppendDriverRegistration(
+      unit_lowerer, activate_frame, runs_as, body, pc.span);
   return {};
+}
+
+// Realizes every connection of the scope that carries data across the
+// boundary. A connection holding what is not yet supported is reported, and
+// the others are still realized.
+void InstallPortConnections(
+    StructuralScopeLowerer& lowerer, WalkFrame frame, WalkFrame resolve_frame,
+    WalkFrame init_frame, WalkFrame activate_frame) {
+  const hir::StructuralScope& hir_scope = lowerer.HirScope();
+  for (const hir::PortConnectionId id : hir_scope.port_connections.Ids()) {
+    if (auto installed = InstallPortConnection(
+            lowerer, frame, resolve_frame, init_frame, activate_frame,
+            hir_scope.port_connections.Get(id));
+        !installed) {
+      lowerer.Refuse(std::move(installed.error()));
+    }
+  }
 }
 
 // Builds the block at place `place` of the generate `generate`, the machine
@@ -3379,7 +3399,12 @@ auto IsOwnedChildOrReferenceSlot(const mir::Type& type) -> bool {
 
 }  // namespace
 
-auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
+void StructuralScopeLowerer::Refuse(diag::Diagnostic refused) {
+  refused_ = true;
+  owner_->Report(std::move(refused));
+}
+
+void StructuralScopeLowerer::PopulateBodies() {
   UnitLowerer& unit_lowerer = *owner_;
   const hir::StructuralScope& hir_scope = *hir_scope_;
 
@@ -3593,7 +3618,10 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
           hir_scope.exprs.Get(settled->initializer),
           LexicalScopeFrame(ctor_frame, scopes_, settled_decl)
               .WithEvaluationContext(ConstantEvaluated{}));
-      if (!value) return std::unexpected(std::move(value.error()));
+      if (!value) {
+        Refuse(std::move(value.error()));
+        continue;
+      }
       store_into(ctor_block, ctor_frame, id, *std::move(value));
       continue;
     }
@@ -3628,7 +3656,10 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
           if (!value) return std::unexpected(std::move(value.error()));
           return at.Builder().Add(*std::move(value));
         });
-    if (!defaulted) return std::unexpected(std::move(defaulted.error()));
+    if (!defaulted) {
+      Refuse(std::move(defaulted.error()));
+      continue;
+    }
     store_into(
         ctor_block, ctor_frame, id,
         mir::Expr{
@@ -3673,7 +3704,10 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
         auto value_or = LowerExpr(
             hir_scope.exprs.Get(*var->initializer),
             LexicalScopeFrame(init_frame, scopes_, d));
-        if (!value_or) return std::unexpected(std::move(value_or.error()));
+        if (!value_or) {
+          Refuse(std::move(value_or.error()));
+          continue;
+        }
         const mir::ExprId init_target = initialize_block_builder.Add(
             mir::MakeFieldAccessExpr(init_self_object(), cell, mir_field_type));
         initialize_block_builder.AppendStmt(
@@ -3824,9 +3858,12 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
             ? std::optional<ConstantForm>{ConstantForm{
                   .made_anew = made_anew, .at = std::nullopt}}
             : std::nullopt);
-    if (!code_or) return std::unexpected(std::move(code_or.error()));
-    unit_lowerer.Unit().StateCallable(declared.callable, *std::move(code_or));
     subroutine_callables.push_back(declared.callable);
+    if (!code_or) {
+      Refuse(std::move(code_or.error()));
+      continue;
+    }
+    unit_lowerer.Unit().StateCallable(declared.callable, *std::move(code_or));
     for (const StaticCellBinding& binding : declared.statics) {
       BringUpStaticCell(
           subroutine_lowerer, src.body,
@@ -3860,40 +3897,6 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
                 .span));
   }
 
-  // An exported subroutine's C entry point calls that method on the receiver
-  // recovered from the current DPI scope (LRM 35.5.3) -- the instance the
-  // foreign call chain targets, which svSetScope may have redirected -- and the
-  // unit owns the C symbol, since a DPI-C name is program-global and never a
-  // class member (LRM 35.4, 35.7). The scope answers the name with that entry.
-  std::vector<mir::NamedCallable> exports;
-  exports.reserve(hir_scope.foreign_exports.size());
-  for (const hir::ForeignExportDecl& export_decl : hir_scope.foreign_exports) {
-    const mir::CallableId method_id =
-        subroutine_callables[export_decl.subroutine.value];
-    const mir::TypeId method_result_type =
-        unit_lowerer.Unit().callables.Get(method_id).code.result_type;
-    // The subroutine is compiled once per body of this scope's unit while
-    // the DPI-C name is one program-global symbol, so the scope publishes the
-    // entry and the symbol resolves against whichever scope the foreign call
-    // chain established. So the entry is the scope's own: it takes the scope
-    // as its first argument and is reached only as a code address, while the
-    // symbol dispatching to it stays the unit's.
-    ForeignExportEntry entry = SynthesizeForeignExportEntry(
-        unit_lowerer, ctor_frame, mir::CallableTarget{.callable = method_id},
-        method_result_type, export_decl);
-    // Two scopes of one unit may export one name (LRM 35.4), and what the unit
-    // states of that name is the same either way, so it is stated once. Each
-    // scope still publishes an entry of its own, because which subroutine the
-    // symbol reaches is the scope's and only the name is the unit's.
-    PublishForeignScopeName(unit_lowerer, entry);
-    const mir::CallableId entry_id = unit_lowerer.Unit().AddClassCallable(
-        class_id_, std::nullopt, std::move(entry.code));
-    // A foreign caller hands the entry the scope every instance is.
-    exports.push_back(
-        mir::NamedCallable{
-            .name = std::move(entry.linkage.foreign_name), .body = entry_id});
-  }
-
   // A concurrent assertion a procedure holds keeps its machinery on the scope,
   // as a declared one does; the statement only says where an attempt falls
   // due (LRM 16.14.6).
@@ -3909,7 +3912,10 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
       auto built = LowerProceduralConcurrentAssertion(
           *this, ctor_frame.WithSpan(stmt.span), scopes_, statics, p.body,
           *held);
-      if (!built) return std::unexpected(std::move(built.error()));
+      if (!built) {
+        Refuse(std::move(built.error()));
+        continue;
+      }
       for (const mir::CallableId process : built->processes) {
         AppendProcessRegistration(
             unit_lowerer, activate_frame, process,
@@ -3924,7 +3930,10 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
         unit_lowerer, this, p.body, p.root_stmt, ctor_frame.WithSpan(p.span),
         scopes_, statics);
     auto code_or = process_lowerer.Run(p);
-    if (!code_or) return std::unexpected(std::move(code_or.error()));
+    if (!code_or) {
+      Refuse(std::move(code_or.error()));
+      continue;
+    }
     const mir::CallableId body = unit_lowerer.Unit().AddClassCallable(
         class_id_, std::nullopt, *std::move(code_or));
     // A final procedure is called when the simulation ends, and every other
@@ -3973,8 +3982,7 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
   // consumer that reaches a target through one -- a continuous-assign driver
   // attached to a cross-unit net, a port-cell connection -- dereferences a slot
   // that is already bound.
-  auto routes = InstallScopeRoutes(*this, resolve_frame);
-  if (!routes) return std::unexpected(std::move(routes.error()));
+  InstallScopeRoutes(*this, resolve_frame);
 
   // Each run-time class a body of the instance names is loaded once the routes
   // reach every instance it is applied to (LRM 6.22, 8.25); the run links it
@@ -4018,7 +4026,10 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
         *this, ctor_frame.WithSpan(assign.span),
         resolve_frame.WithSpan(assign.span), init_frame.WithSpan(assign.span),
         assign);
-    if (!method_or) return std::unexpected(std::move(method_or.error()));
+    if (!method_or) {
+      Refuse(std::move(method_or.error()));
+      continue;
+    }
     const mir::CallableId body = unit_lowerer.Unit().AddClassCallable(
         class_id_, std::nullopt, std::move(*method_or));
     AppendDriverRegistration(
@@ -4026,35 +4037,23 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
         CreatingInstance(unit_lowerer, activate_frame), body, assign.span);
   }
 
-  if (auto r = InstallClockingBlocks(
-          *this,
-          ClockingBodyFrames{
-              .ctor = ctor_frame,
-              .resolve = resolve_frame,
-              .init = init_frame,
-              .activate = activate_frame});
-      !r) {
-    return r;
-  }
+  InstallClockingBlocks(
+      *this, ClockingBodyFrames{
+                 .ctor = ctor_frame,
+                 .resolve = resolve_frame,
+                 .init = init_frame,
+                 .activate = activate_frame});
 
   // The classes this scope replicates, lowered against it: their bodies reach
   // this scope's declarations the way a process of it does, and the frame they
   // stand on is this scope's own.
+  const StorageBringUp scope_bring_up{
+      .construct = ctor_frame, .resolve = resolve_frame, .value = init_frame};
   for (ClassDeclLowerer& class_lowerer : class_lowerers_) {
-    auto class_r = class_lowerer.PopulateBodies(
-        ctor_frame, StorageBringUp{
-                        .construct = ctor_frame,
-                        .resolve = resolve_frame,
-                        .value = init_frame});
-    if (!class_r) return std::unexpected(std::move(class_r.error()));
+    class_lowerer.PopulateBodies(ctor_frame, scope_bring_up);
   }
   for (CovergroupLowerer& covergroup_lowerer : covergroup_lowerers_) {
-    auto covergroup_r = covergroup_lowerer.PopulateBodies(
-        ctor_frame, StorageBringUp{
-                        .construct = ctor_frame,
-                        .resolve = resolve_frame,
-                        .value = init_frame});
-    if (!covergroup_r) return std::unexpected(std::move(covergroup_r.error()));
+    covergroup_lowerer.PopulateBodies(ctor_frame, scope_bring_up);
   }
 
   // One process per assertion and clocking event: two assertions under one
@@ -4071,7 +4070,10 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
             .resolve = resolve_frame.WithSpan(assertion.span),
             .value = init_frame.WithSpan(assertion.span)},
         scopes_, assertion_static_bindings_.Get(id), assertion);
-    if (!installed) return std::unexpected(std::move(installed.error()));
+    if (!installed) {
+      Refuse(std::move(installed.error()));
+      continue;
+    }
     for (const mir::CallableId process : installed->processes) {
       AppendProcessRegistration(
           unit_lowerer, activate_frame, process,
@@ -4082,17 +4084,17 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
 
   for (const hir::GenerateId gen : hir_scope.generates.Ids()) {
     auto stmt = LowerGenerateAsStmt(*this, ctor_frame, gen);
-    if (!stmt) return std::unexpected(std::move(stmt.error()));
+    if (!stmt) {
+      Refuse(std::move(stmt.error()));
+      continue;
+    }
     ctor_block.AppendStmt(*std::move(stmt));
   }
 
-  auto instances_r = EmitInstanceMemberConstruction(*this, ctor_frame);
-  if (!instances_r) return std::unexpected(std::move(instances_r.error()));
-  auto port_conn_r = InstallPortConnections(
+  EmitInstanceMemberConstruction(*this, ctor_frame);
+  InstallPortConnections(
       *this, ctor_frame, resolve_frame, init_frame, activate_frame);
-  if (!port_conn_r) return std::unexpected(std::move(port_conn_r.error()));
-  auto net_join_r = InstallNetJoins(*this, resolve_frame);
-  if (!net_join_r) return std::unexpected(std::move(net_join_r.error()));
+  InstallNetJoins(*this, resolve_frame);
 
   // A cell answers for a sampled value only once armed, and what arming
   // installs is its default sampled value -- for a static variable, the value
@@ -4117,29 +4119,23 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
   // event means comparing lowered expressions for equality -- and a wrong
   // answer there records one function's ticks against another's clock, which
   // no test would obviously catch. What sharing would save is a wait.
-  const auto keep_histories = [&](auto& reader) -> diag::Result<void> {
-    auto samplers = KeepSampledHistories(reader, ctor_frame, activate_frame);
-    if (!samplers) return std::unexpected(std::move(samplers.error()));
+  const auto keep_histories = [&](auto& reader) {
     // A sampler is the tool's own, kept for the call that reads its history,
     // and it stands where that call is written.
-    for (const HistorySampler& sampler : *samplers) {
+    for (const HistorySampler& sampler :
+         KeepSampledHistories(*this, reader, ctor_frame, activate_frame)) {
       AppendProcessRegistration(
           unit_lowerer, activate_frame, sampler.body,
           support::StartKind::kAlwaysProcedure, sampler.written_at);
     }
-    return {};
   };
-  if (auto kept = keep_histories(std::as_const(*this)); !kept) {
-    return std::unexpected(std::move(kept.error()));
-  }
+  keep_histories(std::as_const(*this));
   for (const hir::ProcessId id : hir_scope.processes.Ids()) {
     const hir::Process& p = hir_scope.processes.Get(id);
     ProcessLowerer reader(
         unit_lowerer, this, p.body, p.root_stmt, ctor_frame.WithSpan(p.span),
         scopes_, process_static_bindings_.Get(id));
-    if (auto kept = keep_histories(reader); !kept) {
-      return std::unexpected(std::move(kept.error()));
-    }
+    keep_histories(reader);
   }
   for (const hir::StructuralSubroutineId id :
        hir_scope.structural_subroutines.Ids()) {
@@ -4147,9 +4143,7 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
     ProcessLowerer reader(
         unit_lowerer, this, src.body, src.root_stmt, ctor_frame, scopes_,
         declared_subroutines_.Get(id).statics);
-    if (auto kept = keep_histories(reader); !kept) {
-      return std::unexpected(std::move(kept.error()));
-    }
+    keep_histories(reader);
   }
   for (const hir::ConcurrentAssertionId id :
        hir_scope.concurrent_assertions.Ids()) {
@@ -4159,9 +4153,44 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
         unit_lowerer, this, assertion.action, std::nullopt,
         ctor_frame.WithSpan(assertion.span), scopes_,
         assertion_static_bindings_.Get(id));
-    if (auto kept = keep_histories(reader); !kept) {
-      return std::unexpected(std::move(kept.error()));
-    }
+    keep_histories(reader);
+  }
+  // What follows makes up the class from every body above, which one refused
+  // leaves short.
+  if (refused_) return;
+
+  // An exported subroutine's C entry point calls that method on the receiver
+  // recovered from the current DPI scope (LRM 35.5.3) -- the instance the
+  // foreign call chain targets, which svSetScope may have redirected -- and the
+  // unit owns the C symbol, since a DPI-C name is program-global and never a
+  // class member (LRM 35.4, 35.7). The scope answers the name with that entry.
+  std::vector<mir::NamedCallable> exports;
+  exports.reserve(hir_scope.foreign_exports.size());
+  for (const hir::ForeignExportDecl& export_decl : hir_scope.foreign_exports) {
+    const mir::CallableId method_id =
+        subroutine_callables[export_decl.subroutine.value];
+    const mir::TypeId method_result_type =
+        unit_lowerer.Unit().callables.Get(method_id).code.result_type;
+    // The subroutine is compiled once per body of this scope's unit while
+    // the DPI-C name is one program-global symbol, so the scope publishes the
+    // entry and the symbol resolves against whichever scope the foreign call
+    // chain established. So the entry is the scope's own: it takes the scope
+    // as its first argument and is reached only as a code address, while the
+    // symbol dispatching to it stays the unit's.
+    ForeignExportEntry entry = SynthesizeForeignExportEntry(
+        unit_lowerer, ctor_frame, mir::CallableTarget{.callable = method_id},
+        method_result_type, export_decl);
+    // Two scopes of one unit may export one name (LRM 35.4), and what the unit
+    // states of that name is the same either way, so it is stated once. Each
+    // scope still publishes an entry of its own, because which subroutine the
+    // symbol reaches is the scope's and only the name is the unit's.
+    PublishForeignScopeName(unit_lowerer, entry);
+    const mir::CallableId entry_id = unit_lowerer.Unit().AddClassCallable(
+        class_id_, std::nullopt, std::move(entry.code));
+    // A foreign caller hands the entry the scope every instance is.
+    exports.push_back(
+        mir::NamedCallable{
+            .name = std::move(entry.linkage.foreign_name), .body = entry_id});
   }
 
   // Every assertion's storage is filled here too. Nothing about one needs an
@@ -4232,7 +4261,6 @@ auto StructuralScopeLowerer::PopulateBodies() -> diag::Result<void> {
   }
   mir_class.exports = std::move(exports);
   unit.DefineClass(class_id_, std::move(mir_class));
-  return {};
 }
 
 auto StructuralScopeLowerer::PublishBlockEntry() const -> mir::CallableId {

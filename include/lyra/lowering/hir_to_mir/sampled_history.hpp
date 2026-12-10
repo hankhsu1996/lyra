@@ -15,6 +15,8 @@
 
 namespace lyra::lowering::hir_to_mir {
 
+class StructuralScopeLowerer;
+
 // A process keeping one history, for the scope to start with the others it
 // runs, and where the call it keeps the history for is written.
 struct HistorySampler {
@@ -29,12 +31,13 @@ struct HistorySampler {
 // and, where the design activates, each history filled with what the piece is
 // before any tick, which is its default sampled value (LRM 16.5.1). The
 // sampling those pieces read is armed before this runs. Each process is
-// declared by the class `ctor_frame` constructs.
+// declared by the class `ctor_frame` constructs, which is `scope`'s. A history
+// holding what is not yet supported is reported into `scope`, and the others
+// are still kept.
 template <ExprLowerer Lowerer>
 [[nodiscard]] auto KeepSampledHistories(
-    Lowerer& reader, const WalkFrame& ctor_frame,
-    const WalkFrame& activate_frame)
-    -> diag::Result<std::vector<HistorySampler>>;
+    StructuralScopeLowerer& scope, Lowerer& reader, const WalkFrame& ctor_frame,
+    const WalkFrame& activate_frame) -> std::vector<HistorySampler>;
 
 // Where `expr` is a piece the outermost of `frame`'s prior ticks keeps, read
 // through the rest, what that history holds of it; nothing elsewhere.

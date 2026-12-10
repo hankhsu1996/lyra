@@ -1,8 +1,9 @@
 #pragma once
 
+#include <optional>
 #include <span>
 
-#include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/sink.hpp"
 #include "lyra/diag/source_manager.hpp"
 #include "lyra/hir/unit_signatures.hpp"
 #include "lyra/lowering/ast_to_hir/declared_design.hpp"
@@ -31,13 +32,15 @@ namespace lyra::compiler {
 //
 // Being the unit the whole design links through, it also states every unit's
 // construction table, from what `instantiations` says each unit elaborated at
-// its instantiations, as a link states where each symbol resolves.
+// its instantiations, as a link states where each symbol resolves. What it
+// cannot lower is reported into `sink`, and nothing comes back.
 auto SynthesizeDesignRoot(
     std::span<const lowering::ast_to_hir::TopLevelUnit> tops,
     const hir::UnitSignatures& published,
     lowering::hir_to_mir::DesignInstantiations instantiations,
     const support::CombinationalUpdatesByLibrary& combinational_updates,
     const mir_transform::PassOptions& passes,
-    const diag::SourceManager& sources) -> diag::Result<mir::CompilationUnit>;
+    const diag::SourceManager& sources, diag::DiagnosticSink& sink)
+    -> std::optional<mir::CompilationUnit>;
 
 }  // namespace lyra::compiler

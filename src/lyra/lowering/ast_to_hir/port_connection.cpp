@@ -586,12 +586,13 @@ auto ConnectDataPort(
 // from its owning scope by `step`, whose selects pick the element where it
 // sits in an instance array; each port is a member the child published,
 // reached past that step, so a connection is recorded the same way whether the
-// instance stands alone or sits at `c[i][j]` in an array.
-auto ConnectElementPorts(
+// instance stands alone or sits at `c[i][j]` in an array. A connection holding
+// what is not yet supported is reported, and the others are still recorded.
+void ConnectElementPorts(
     StructuralScopeLowerer& scope, UnitLowerer& unit_lowerer,
     const slang::ast::InstanceSymbol& inst,
     const hir::UnitSignature& child_signature, hir::OwnedChildStep step,
-    ScopeFrameId home_frame, WalkFrame frame) -> diag::Result<void> {
+    ScopeFrameId home_frame, WalkFrame frame) {
   const ConnectedChild child{
       .instance = &inst,
       .signature = &child_signature,
@@ -632,10 +633,9 @@ auto ConnectElementPorts(
                     unit_lowerer, child, part, conn, frame);
               }},
           published);
-      if (!connected) return std::unexpected(std::move(connected.error()));
+      if (!connected) scope.Refuse(std::move(connected.error()));
     }
   }
-  return {};
 }
 
 // Walks an instance array's elements, extending `step` by one select per
@@ -645,38 +645,33 @@ auto ConnectElementPorts(
 // distributes the connection per element (LRM 23.3.3.5), so each element
 // carries its own already index-matched connection expressions; this only
 // routes each to the right cell.
-auto ConnectArrayElements(
+void ConnectArrayElements(
     StructuralScopeLowerer& scope, UnitLowerer& unit_lowerer,
     const slang::ast::InstanceArraySymbol& array,
-    const hir::OwnedChildStep& step, ScopeFrameId home_frame, WalkFrame frame)
-    -> diag::Result<void> {
+    const hir::OwnedChildStep& step, ScopeFrameId home_frame, WalkFrame frame) {
   for (std::uint32_t i = 0; i < array.elements.size(); ++i) {
     hir::OwnedChildStep element_step = step;
     element_step.selects.push_back(i);
     const auto* element = array.elements[i];
     if (element->kind == slang::ast::SymbolKind::InstanceArray) {
-      auto r = ConnectArrayElements(
+      ConnectArrayElements(
           scope, unit_lowerer, element->as<slang::ast::InstanceArraySymbol>(),
           element_step, home_frame, frame);
-      if (!r) return std::unexpected(std::move(r.error()));
       continue;
     }
     const auto& inst = element->as<slang::ast::InstanceSymbol>();
-    auto r = ConnectElementPorts(
+    ConnectElementPorts(
         scope, unit_lowerer, inst,
         unit_lowerer.Signatures().Instantiated(
             unit_lowerer.Names().NameOf(inst)),
         std::move(element_step), home_frame, frame);
-    if (!r) return std::unexpected(std::move(r.error()));
   }
-  return {};
 }
 
 }  // namespace
 
-auto StructuralScopeLowerer::PopulatePortConnections(
-    const slang::ast::Scope& slang_scope, WalkFrame frame)
-    -> diag::Result<void> {
+void StructuralScopeLowerer::PopulatePortConnections(
+    const slang::ast::Scope& slang_scope, WalkFrame frame) {
   // A connection is made to an instance, or to an element of an array of
   // them, so it starts from the member the instance was declared as.
   const auto member_step = [&](const slang::ast::Symbol& member) {
@@ -693,11 +688,10 @@ auto StructuralScopeLowerer::PopulatePortConnections(
             "PopulatePortConnections: instance member has no binding");
       }
       const auto& inst = member.as<slang::ast::InstanceSymbol>();
-      auto r = ConnectElementPorts(
+      ConnectElementPorts(
           *this, *owner_, inst,
           owner_->Signatures().Instantiated(owner_->Names().NameOf(inst)),
           member_step(member), binding->home_frame, frame);
-      if (!r) return std::unexpected(std::move(r.error()));
     } else if (member.kind == slang::ast::SymbolKind::InstanceArray) {
       // A zero-element array (`Child c[0]`, LRM 23.3.2) constructs no element
       // and binds no member, so there is nothing to connect.
@@ -705,13 +699,11 @@ auto StructuralScopeLowerer::PopulatePortConnections(
       if (!binding.has_value()) {
         continue;
       }
-      auto r = ConnectArrayElements(
+      ConnectArrayElements(
           *this, *owner_, member.as<slang::ast::InstanceArraySymbol>(),
           member_step(member), binding->home_frame, frame);
-      if (!r) return std::unexpected(std::move(r.error()));
     }
   }
-  return {};
 }
 
 }  // namespace lyra::lowering::ast_to_hir
