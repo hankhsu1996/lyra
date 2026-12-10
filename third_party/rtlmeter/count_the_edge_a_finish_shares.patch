@@ -1,5 +1,5 @@
-Example, OpenTitan, NVDLA, BlackParrot, OpenPiton, XiangShan, Servant and
-HummingbirdV2 end the run with `$finish` in a process the main clock's rising
+Example, OpenTitan, NVDLA, OpenPiton, XiangShan, Servant and HummingbirdV2
+end the run with `$finish` in a process the main clock's rising
 edge wakes, and `__rtlmeter_utils` counts that edge in another process woken
 by the same edge. The standard leaves the order of the two open (IEEE
 1800-2023 4.7), and `$finish` exits the simulator (20.2), so where the
