@@ -1204,22 +1204,17 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "drive_from_variable",
           .declaration = Method{"DriveFrom"},
-          .takes_the_location = false};
+          .takes_the_location = true};
     case BuiltinFn::kDriveFromNet:
       return {
           .name = "drive_from_net",
           .declaration = Method{"DriveFrom"},
-          .takes_the_location = false};
+          .takes_the_location = true};
     case BuiltinFn::kDriveFromReference:
       return {
           .name = "drive_from_reference",
           .declaration = Method{"DriveFrom"},
-          .takes_the_location = false};
-    case BuiltinFn::kShowSource:
-      return {
-          .name = "show_source",
-          .declaration = Method{"ShowSource"},
-          .takes_the_location = false};
+          .takes_the_location = true};
     case BuiltinFn::kNetJoin:
       return {.name = "net_join", .declaration = Method{"Join"}};
     case BuiltinFn::kNetJoinWhole:

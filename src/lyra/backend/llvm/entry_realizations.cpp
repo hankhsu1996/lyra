@@ -252,8 +252,7 @@ constexpr std::array kLoads{
     ThroughWrapper{
         .wrapper = support::LibraryDecl::kVariableReference,
         .realized = {.domains = kVariableValues, .told = ToldNothing{}}}};
-// What a net is told of the object its driver carries, and asked at that
-// driver's turn.
+// A driver of the whole of a net carrying an object, which the net attaches.
 constexpr std::array kDrivesFromAnObject{
     ThroughWrapper{
         .wrapper = support::LibraryDecl::kResolvedNet,
@@ -987,18 +986,13 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
       return NamedByWrapper{.realized = kOpenedWrites};
     case support::BuiltinFn::kSetWithEnable:
       return NamedByWrapper{.realized = kThreeStateSets};
-    // A net whose driver carries the whole of an object of the net's type is
-    // told so, and asked at that driver's turn whether it now shows the
-    // object; the net, of the object's own type, names the entry.
+    // A driver of the whole of a net carrying an object of the net's type is
+    // attached by the net, at strengths where it resolves positions, so the
+    // net names the entry.
     case support::BuiltinFn::kDriveFromVariable:
     case support::BuiltinFn::kDriveFromNet:
-      return NamedByWrapper{.realized = kDrivesFromAnObject};
-    // What a reference names is told to the net by its address, and whether
-    // the net shows what it was told is the net's own answer, so neither
-    // depends on what the net holds.
     case support::BuiltinFn::kDriveFromReference:
-    case support::BuiltinFn::kShowSource:
-      return NamedAlone{};
+      return NamedByWrapper{.realized = kDrivesFromAnObject};
     // Each wrapper answers where a wait on it enrols, so the wrapper names the
     // entry.
     case support::BuiltinFn::kReportsTo:

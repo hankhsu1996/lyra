@@ -262,7 +262,7 @@ is placed where Inactive begins, so the engine's loop is unchanged (`scheduling.
   after Activate; a reference that only climbs to an enclosing scope of the same instance resolves
   in no phase, being walked where it is used.
 - **`net_resolution.md`** owns what a driver contributes and what a join forms; drivers attach and
-  nets join in Resolve, and a driver's first value is a process of Activate's second turn.
+  nets join in Resolve, and a driver gives its first value in Activate's second turn.
 - **`hierarchy_and_generate.md`** owns the object tree this lifecycle builds; generate is
   Build-phase constructor-time logic.
 - **`specialization_model.md`** owns parameter strategy, orthogonal to the lifecycle.
@@ -294,9 +294,10 @@ is placed where Inactive begins, so the engine's loop is unchanged (`scheduling.
   iteration-time target, and turns a compile-time check into an elaboration-time failure.
 - Realizing a port connection that evaluates a parent-side expression as anything other than a
   parent-owned reactive process, or relocating that process into the child. It fails invariant 7. A
-  connection that is a whole variable of the port's type evaluates nothing and runs no process: its
-  sink names its source's storage ([`reference_resolution.md`](reference_resolution.md) invariant
-  6).
+  connection that is the whole of an object of the port's type, given unchanged, evaluates nothing
+  and runs no process of its own: its sink names its source's storage, or, where the sink is a net
+  other drivers reach, is given the source's value at each change of it
+  ([`reference_resolution.md`](reference_resolution.md) invariant 6).
 - Realizing a `ref` port as a persistent cross-unit slot or a value-cell access path. A `ref` port
   is a reference bound in Resolve to the final cell; it owns no child-side cell and needs no
   simulation-time reach from the parent, so anything more fails invariant 9.
@@ -316,11 +317,11 @@ is placed where Inactive begins, so the engine's loop is unchanged (`scheduling.
 **The three port semantics land in different phases.** Each is stated in the parent's code and none
 is made in Build; their realization differs.
 
-| Port               | Realization                                                                                                                                                                                                                                                                  | Phase              |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
-| `input` / `output` | as [`reference_resolution.md`](reference_resolution.md) invariant 6 states: each side that is a reference is bound in Resolve, and wherever the connection is not a whole variable of the port's type the implied continuous assignment is started in Activate's second turn | Resolve + Activate |
-| `ref`              | a reference; the child's reference member bound to the actual's final cell                                                                                                                                                                                                   | Resolve            |
-| `inout`            | the two nets joined into one resolution over the contributions of both (`net_resolution.md`); no process, no driver, no sensitivity                                                                                                                                          | Resolve            |
+| Port               | Realization                                                                                                                                                                                                                                                                                                                                     | Phase              |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| `input` / `output` | as [`reference_resolution.md`](reference_resolution.md) invariant 6 states: each side that is a reference is bound in Resolve; a connection that is the whole of an object of the port's type, given unchanged, is stated in Resolve and carried by the run, and any other's implied continuous assignment is started in Activate's second turn | Resolve + Activate |
+| `ref`              | a reference; the child's reference member bound to the actual's final cell                                                                                                                                                                                                                                                                      | Resolve            |
+| `inout`            | the two nets joined into one resolution over the contributions of both (`net_resolution.md`); no process, no driver, no sensitivity                                                                                                                                                                                                             | Resolve            |
 
 **Pass-through `ref`.**
 

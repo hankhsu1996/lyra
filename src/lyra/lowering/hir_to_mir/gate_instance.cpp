@@ -242,8 +242,8 @@ auto LowerGateInstance(
     const StructuralScopeLowerer& lowerer, const WalkFrame& ctor_frame,
     const WalkFrame& resolve_frame, const WalkFrame& init_frame,
     const hir::GateInstance& gate)
-    -> diag::Result<std::vector<mir::CallableCode>> {
-  std::vector<mir::CallableCode> drives;
+    -> diag::Result<std::vector<std::optional<mir::CallableCode>>> {
+  std::vector<std::optional<mir::CallableCode>> drives;
   for (const DrivenOutput& driven : DrivenOutputsOf(lowerer, gate)) {
     const hir::Expr& target = lowerer.HirScope().exprs.Get(driven.output);
     auto code = LowerContinuousDrive(

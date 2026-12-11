@@ -6,8 +6,13 @@
 // override several drivers at once (LRM 6.6.7: each bit is resolved on its
 // own). A net of an unpacked union is forced whole as any net is, and its
 // release gives it back what its drivers determine, read through the member
-// they drive (LRM 7.3).
+// they drive (LRM 7.3). A net two variables drive whole is forced and released
+// the same way, each of its drivers following its variable underneath.
 module Top;
+  logic [3:0] first = 4'b0011, second = 4'b0011;
+  wire [3:0] pair;
+  assign pair = first;
+  assign pair = second;
   logic [3:0] s [4];
   wire [15:0] bus;
   for (genvar k = 0; k < 4; k++) begin : g
@@ -67,6 +72,20 @@ module Top;
     if (held.wide !== 16'h4ff1)
       $fatal(1, "a released union net: %h, expected its driver's 4ff1",
              held.wide);
+
+    if (pair !== 4'b0011)
+      $fatal(1, "a net two variables drive: %b, expected 0011", pair);
+    force pair = 4'b1111;
+    #1;
+    first = 4'b0101;
+    second = 4'b0100;
+    #1;
+    if (pair !== 4'b1111)
+      $fatal(1, "variables moved a forced net: %b, expected 1111", pair);
+    release pair;
+    #1;
+    if (pair !== 4'b010x)
+      $fatal(1, "a released net two variables drive: %b, expected 010x", pair);
     $display("All checks passed");
   end
 endmodule

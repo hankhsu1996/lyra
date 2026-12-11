@@ -133,8 +133,10 @@ topology assembled as the design is built, never a list the net's unit gathers.
    storage it never compiled against. That identity is the driver's, and the driver is its source's,
    so it lies where the source keeps the driver, and the net keeps for its drivers their
    contributions and nothing else: what a net costs for its drivers follows how many it has, and one
-   nothing drives keeps nothing for them. A driver's type fixes how wide its value is, so no driver
-   keeps that width.
+   nothing drives keeps nothing for them. A driver whose source is the whole of an object of the
+   net's type, given unchanged, has no code of its source's to run, so the run keeps it, with the
+   object it gives, and what it costs is still one entry per such driver. A driver's type fixes how
+   wide its value is, so no driver keeps that width.
 3. What a net shows follows every contribution change, but a change is published only when the value
    shown changes (LRM 4.3: an update event is a change in state). A contribution that moves without
    changing the value shown wakes no observer.
@@ -199,14 +201,17 @@ topology assembled as the design is built, never a list the net's unit gathers.
     whole net and carries the whole of a variable, another net, or a port declared as a variable, of
     the net's own type, unchanged, the contribution is that object's value, so the net shows the
     object where it lies, a wait on the net is a wait on the object, and nothing runs to carry it
-    (LRM 23.3.3, 4.8). It shows its own undriven value until the driver's turn at time zero, so the
-    first value is a change as any driver's first value is; a procedural continuous assignment puts
-    it back on its own storage, which never reaches the object; and a net that shows another net
-    shows whatever that one comes to show. Where that one already shows this net, directly or
-    through others, showing it back would leave neither holding a value, so this net is decided by
-    its driver as any net is. A force on the other reaches this net through that driver, and a force
-    on this net reaches the other, which shows it. A net names what it shows the way a port declared
-    as a variable names its source, so the two follow binding and forcing by one rule.
+    (LRM 23.3.3, 4.8). Such a driver beside others gives the object's value at its turn and again at
+    each change of the object, and its unit compiles nothing for it in either case beyond stating
+    the drive, since what it gives is never computed. The net shows its own undriven value until the
+    driver's turn at time zero, so the first value is a change as any driver's first value is; a
+    procedural continuous assignment puts it back on its own storage, which never reaches the
+    object; and a net that shows another net shows whatever that one comes to show. Where that one
+    already shows this net, directly or through others, showing it back would leave neither holding
+    a value, so this net is decided by its driver as any net is. A force on the other reaches this
+    net through that driver, and a force on this net reaches the other, which shows it. A net names
+    what it shows the way a port declared as a variable names its source, so the two follow binding
+    and forcing by one rule.
 11. A driver's contribution starts at high impedance and the driver gives its first value at time
     zero, in its turn after every `always` procedure is waiting (`elaboration_lifecycle.md`), so the
     net's first value is a change a waiting procedure sees (LRM 4.9.1). Attaching is therefore not

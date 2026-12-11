@@ -622,18 +622,18 @@ enum class BuiltinFn : std::uint16_t {
   // (LRM 6.6.7): an `UnresolvedNet` method returning the driver handle. Such a
   // net has no strength levels (LRM 28.12), so the attach names none.
   kAttachWholeDriver,
-  // Stating, as the design is built, that what a net's driver of the whole of
-  // it gives is the whole of a variable, another net, or an input port declared
-  // as a variable, of the net's own type, unchanged: a `Net` method taking the
-  // variable's cell, the other net, or the port's reference. A net that driver
-  // alone decides shows that object where it lies (LRM 23.3.3, 4.8).
+  // Attaching, as the design is built, a driver of the whole of a net that
+  // gives it the whole of a variable, another net, or an input port declared
+  // as a variable, of the net's own type, unchanged, with no delay (LRM
+  // 23.3.3, 10.3): a net's method taking the variable's cell, the other net,
+  // or the port's reference, and for a net resolving positions the strengths
+  // the driver drives a 0 and a 1 at. The run carries the drive from there: a
+  // net that driver alone decides shows the object where it lies (LRM 4.8),
+  // and any other is given the object's value at the drivers' turn and at each
+  // change of it.
   kDriveFromVariable,
   kDriveFromNet,
   kDriveFromReference,
-  // That driver's turn at time zero (LRM 4.9.1): a `Net` method
-  // answering whether the net shows the object its driver carries from here
-  // on, which leaves the drive nothing to do.
-  kShowSource,
   // Joining two nets into one resolution (LRM 23.3.3.7): a net's method taking
   // the other net, after which every driver of either is a contribution to the
   // same fold at the strengths it drives at, and both nets show what that fold

@@ -35,16 +35,18 @@ scheduler queues, with no continuation, since each evaluation carries on from th
 nothing else, since only the stop names the wait. Neither part stops: the loop's stop is no
 statement of the pass, and the evaluation stops the process at the wait its setup built once a part
 returns, as the loop would have at its head. A body that never stops is its setup alone. What a
-region's queue holds is an execution of either kind, in one queue, so the two kinds keep the order
-they were placed in. The engine runs each through one entry -- a frame resumed, a reaction evaluated
--- except the evaluation nearly every reaction makes, a call of its pass and nothing else, which the
-engine's loop makes itself, as a kernel calls a process that never suspends directly and dispatches
-only those that do. What unwinds out of such a pass ends that reaction, and the region goes on, as
-for any evaluation. Such a process is still one (Annex P): its object, which `process::self()`
-returns and process control acts on, is made the first time the language asks for it, and its
-generator is drawn as it is created (LRM 18.14.1). The runtime holds one thing as running at a time
--- a thread of frames, a reaction's evaluation, or code on no thread. The code running reads what is
-in force from it, and a stop parks it.
+region's queue holds is an execution of either kind, or work of the run's own that belongs to no
+procedure, such as the drives the run carries taking the continuous drivers' turn at time zero, in
+one queue, so every kind keeps the order it was placed in. The engine runs each through one entry --
+a frame resumed, a reaction evaluated, the run's own work done -- except the evaluation nearly every
+reaction makes, a call of its pass and nothing else, which the engine's loop makes itself, as a
+kernel calls a process that never suspends directly and dispatches only those that do. What unwinds
+out of such a pass ends that reaction, and the region goes on, as for any evaluation. Such a process
+is still one (Annex P): its object, which `process::self()` returns and process control acts on, is
+made the first time the language asks for it, and its generator is drawn as it is created (LRM
+18.14.1). The runtime holds one thing as running at a time -- a thread of frames, a reaction's
+evaluation, or code on no thread. The code running reads what is in force from it, and a stop parks
+it.
 
 Every wait is part of that state too. A body stops in exactly one way, at a wait it holds, through
 the one entry every timing control shares, which is handed the frame stopping, as a C++ awaiter is

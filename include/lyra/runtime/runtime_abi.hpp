@@ -2550,46 +2550,140 @@ auto lyra_rt_shortreal_unresolved_net_driver_open_for_write(
     void* driver, void* out) -> void*;
 auto lyra_rt_managedref_unresolved_net_driver_open_for_write(
     void* driver, void* out) -> void*;
-// A net told, as the design is built, that what its driver of the whole of it
-// gives is the whole of a variable's cell, of another net, or of what an input
-// port's reference names, of the net's own type, and asked at that driver's
-// turn at time zero whether it shows that object from then on.
-void lyra_rt_bit8_resolved_net_drive_from_variable(void* net, void* cell);
-void lyra_rt_bit16_resolved_net_drive_from_variable(void* net, void* cell);
-void lyra_rt_bit32_resolved_net_drive_from_variable(void* net, void* cell);
-void lyra_rt_bit64_resolved_net_drive_from_variable(void* net, void* cell);
-void lyra_rt_bit_wide_resolved_net_drive_from_variable(void* net, void* cell);
-void lyra_rt_logic8_resolved_net_drive_from_variable(void* net, void* cell);
-void lyra_rt_logic16_resolved_net_drive_from_variable(void* net, void* cell);
-void lyra_rt_logic32_resolved_net_drive_from_variable(void* net, void* cell);
-void lyra_rt_logic64_resolved_net_drive_from_variable(void* net, void* cell);
-void lyra_rt_logic_wide_resolved_net_drive_from_variable(void* net, void* cell);
-void lyra_rt_string_unresolved_net_drive_from_variable(void* net, void* cell);
-void lyra_rt_real_unresolved_net_drive_from_variable(void* net, void* cell);
+// A net attaching, as the design is built, a driver of the whole of it that
+// gives it the whole of a variable's cell, of another net, or of what an input
+// port's reference names, of the net's own type, unchanged, which the run
+// carries from there. A net resolving positions is handed the strengths the
+// driver drives a 0 and a 1 at, and one no net type resolves none.
+void lyra_rt_bit8_resolved_net_drive_from_variable(
+    void* net, void* cell, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_bit16_resolved_net_drive_from_variable(
+    void* net, void* cell, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_bit32_resolved_net_drive_from_variable(
+    void* net, void* cell, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_bit64_resolved_net_drive_from_variable(
+    void* net, void* cell, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_bit_wide_resolved_net_drive_from_variable(
+    void* net, void* cell, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_logic8_resolved_net_drive_from_variable(
+    void* net, void* cell, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_logic16_resolved_net_drive_from_variable(
+    void* net, void* cell, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_logic32_resolved_net_drive_from_variable(
+    void* net, void* cell, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_logic64_resolved_net_drive_from_variable(
+    void* net, void* cell, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_logic_wide_resolved_net_drive_from_variable(
+    void* net, void* cell, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_laidout_resolved_net_drive_from_variable(
+    void* net, void* cell, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_string_unresolved_net_drive_from_variable(
+    void* net, void* cell, const void* location);
+void lyra_rt_real_unresolved_net_drive_from_variable(
+    void* net, void* cell, const void* location);
 void lyra_rt_shortreal_unresolved_net_drive_from_variable(
-    void* net, void* cell);
+    void* net, void* cell, const void* location);
 void lyra_rt_managedref_unresolved_net_drive_from_variable(
-    void* net, void* cell);
-void lyra_rt_laidout_resolved_net_drive_from_variable(void* net, void* cell);
-void lyra_rt_laidout_unresolved_net_drive_from_variable(void* net, void* cell);
-void lyra_rt_bit8_resolved_net_drive_from_net(void* net, void* source);
-void lyra_rt_bit16_resolved_net_drive_from_net(void* net, void* source);
-void lyra_rt_bit32_resolved_net_drive_from_net(void* net, void* source);
-void lyra_rt_bit64_resolved_net_drive_from_net(void* net, void* source);
-void lyra_rt_bit_wide_resolved_net_drive_from_net(void* net, void* source);
-void lyra_rt_logic8_resolved_net_drive_from_net(void* net, void* source);
-void lyra_rt_logic16_resolved_net_drive_from_net(void* net, void* source);
-void lyra_rt_logic32_resolved_net_drive_from_net(void* net, void* source);
-void lyra_rt_logic64_resolved_net_drive_from_net(void* net, void* source);
-void lyra_rt_logic_wide_resolved_net_drive_from_net(void* net, void* source);
-void lyra_rt_string_unresolved_net_drive_from_net(void* net, void* source);
-void lyra_rt_real_unresolved_net_drive_from_net(void* net, void* source);
-void lyra_rt_shortreal_unresolved_net_drive_from_net(void* net, void* source);
-void lyra_rt_managedref_unresolved_net_drive_from_net(void* net, void* source);
-void lyra_rt_laidout_resolved_net_drive_from_net(void* net, void* source);
-void lyra_rt_laidout_unresolved_net_drive_from_net(void* net, void* source);
-void lyra_rt_drive_from_reference(void* net, void* reference);
-auto lyra_rt_show_source(void* net) -> bool;
+    void* net, void* cell, const void* location);
+void lyra_rt_laidout_unresolved_net_drive_from_variable(
+    void* net, void* cell, const void* location);
+void lyra_rt_bit8_resolved_net_drive_from_net(
+    void* net, void* source, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_bit16_resolved_net_drive_from_net(
+    void* net, void* source, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_bit32_resolved_net_drive_from_net(
+    void* net, void* source, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_bit64_resolved_net_drive_from_net(
+    void* net, void* source, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_bit_wide_resolved_net_drive_from_net(
+    void* net, void* source, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_logic8_resolved_net_drive_from_net(
+    void* net, void* source, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_logic16_resolved_net_drive_from_net(
+    void* net, void* source, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_logic32_resolved_net_drive_from_net(
+    void* net, void* source, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_logic64_resolved_net_drive_from_net(
+    void* net, void* source, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_logic_wide_resolved_net_drive_from_net(
+    void* net, void* source, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_laidout_resolved_net_drive_from_net(
+    void* net, void* source, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_string_unresolved_net_drive_from_net(
+    void* net, void* source, const void* location);
+void lyra_rt_real_unresolved_net_drive_from_net(
+    void* net, void* source, const void* location);
+void lyra_rt_shortreal_unresolved_net_drive_from_net(
+    void* net, void* source, const void* location);
+void lyra_rt_managedref_unresolved_net_drive_from_net(
+    void* net, void* source, const void* location);
+void lyra_rt_laidout_unresolved_net_drive_from_net(
+    void* net, void* source, const void* location);
+void lyra_rt_bit8_resolved_net_drive_from_reference(
+    void* net, void* reference, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_bit16_resolved_net_drive_from_reference(
+    void* net, void* reference, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_bit32_resolved_net_drive_from_reference(
+    void* net, void* reference, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_bit64_resolved_net_drive_from_reference(
+    void* net, void* reference, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_bit_wide_resolved_net_drive_from_reference(
+    void* net, void* reference, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_logic8_resolved_net_drive_from_reference(
+    void* net, void* reference, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_logic16_resolved_net_drive_from_reference(
+    void* net, void* reference, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_logic32_resolved_net_drive_from_reference(
+    void* net, void* reference, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_logic64_resolved_net_drive_from_reference(
+    void* net, void* reference, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_logic_wide_resolved_net_drive_from_reference(
+    void* net, void* reference, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_laidout_resolved_net_drive_from_reference(
+    void* net, void* reference, std::int64_t strength0, std::int64_t strength1,
+    const void* location);
+void lyra_rt_string_unresolved_net_drive_from_reference(
+    void* net, void* reference, const void* location);
+void lyra_rt_real_unresolved_net_drive_from_reference(
+    void* net, void* reference, const void* location);
+void lyra_rt_shortreal_unresolved_net_drive_from_reference(
+    void* net, void* reference, const void* location);
+void lyra_rt_managedref_unresolved_net_drive_from_reference(
+    void* net, void* reference, const void* location);
+void lyra_rt_laidout_unresolved_net_drive_from_reference(
+    void* net, void* reference, const void* location);
 // Where occurrences at the storage a capability wrapper stands for are
 // reported, which a wait enrols on and a read report names, as the word a
 // watched place crosses in: a variable's cell answers itself; a reference what

@@ -20,17 +20,18 @@
 
 namespace lyra::lowering::hir_to_mir {
 
+// What a continuous drive writes, named in the body it is asked for: the
+// drive is stated once and written into its Resolve step, its Initialize step
+// and its own body, each a body of its own.
+using DriveDestination = std::function<diag::Result<Lvalue>(const WalkFrame&)>;
+
 // A continuous assignment of the scope, lowered as the drive it states (LRM
 // 10.3).
 auto LowerContinuousAssign(
     const StructuralScopeLowerer& lowerer, const WalkFrame& ctor_frame,
     const WalkFrame& resolve_frame, const WalkFrame& init_frame,
-    const hir::ContinuousAssign& src) -> diag::Result<mir::CallableCode>;
-
-// What a continuous drive writes, named in the body it is asked for: the
-// drive is stated once and written into its Resolve step, its Initialize step
-// and its own body, each a body of its own.
-using DriveDestination = std::function<diag::Result<Lvalue>(const WalkFrame&)>;
+    const hir::ContinuousAssign& src)
+    -> diag::Result<std::optional<mir::CallableCode>>;
 
 // What a drive's transitions are transitions of.
 enum class TransitionOf : std::uint8_t {
@@ -75,19 +76,21 @@ struct ContinuousDrive {
   std::span<const hir::SensitivityEntry> sensitivity;
 };
 
-// Lowers `drive` (LRM 10.3.2): a driver attached at Resolve for each place of
-// its target that is part of a net, which the net resolves with its other
-// drivers (LRM 6.5); each variable it writes told at Initialize that it is
-// driven; and a coroutine on the scope's object that writes every place its
-// share each time what it reads changes. A drive of the whole of a net from
-// the whole of an object of the net's type also tells the net so, and its body
-// first asks whether the net shows that object, which leaves it nothing to
-// do. A drive carrying a delay schedules each new value instead, replacing the
-// one pending, and a timer's firing writes it. The three frames address the
-// same object, each in its phase's body.
+// Lowers `drive` (LRM 10.3.2), answering the body it runs, where it runs one.
+// A drive giving the whole of a net the whole of an object of the net's type,
+// as that object holds it, is one statement at Resolve attaching a driver the
+// run carries, and has no body. Any other is a driver attached at Resolve for
+// each place of its target that is part of a net, which the net resolves with
+// its other drivers (LRM 6.5); each variable it writes told at Initialize
+// that it is driven; and a coroutine on the scope's object that writes every
+// place its share each time what it reads changes. A drive carrying a delay
+// schedules each new value instead, replacing the one pending, and a timer's
+// firing writes it. The three frames address the same object, each in its
+// phase's body.
 auto LowerContinuousDrive(
     const StructuralScopeLowerer& lowerer, const WalkFrame& ctor_frame,
     const WalkFrame& resolve_frame, const WalkFrame& init_frame,
-    const ContinuousDrive& drive) -> diag::Result<mir::CallableCode>;
+    const ContinuousDrive& drive)
+    -> diag::Result<std::optional<mir::CallableCode>>;
 
 }  // namespace lyra::lowering::hir_to_mir
