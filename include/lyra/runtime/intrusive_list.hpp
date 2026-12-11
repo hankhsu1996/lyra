@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstddef>
+#include <span>
 
 namespace lyra::runtime {
 
@@ -186,28 +187,37 @@ class IntrusiveList {
       const Link* end = nullptr;
     };
     std::array<Walk, N> walks{};
-    auto walk = walks.begin();
+    std::size_t live = 0;
     for (IntrusiveList* list : lists) {
       if (list != nullptr && !list->Empty()) {
-        *walk = Walk{.at = list->sentinel_.next, .end = &list->sentinel_};
+        walks[live] = Walk{.at = list->sentinel_.next, .end = &list->sentinel_};
+        ++live;
       }
-      ++walk;
     }
-    for (;;) {
-      Walk* first = nullptr;
-      for (Walk& each : walks) {
-        if (each.at != nullptr &&
-            (first == nullptr ||
-             rank(NodeOf(*each.at)) < rank(NodeOf(*first->at)))) {
+    // Only a choice between walks needs a comparison, so once one walk is left
+    // it is visited through, as a merge copies the rest of its last run.
+    while (live > 1) {
+      Walk* first = walks.data();
+      for (Walk& each : std::span(walks).subspan(1, live - 1)) {
+        if (rank(NodeOf(*each.at)) < rank(NodeOf(*first->at))) {
           first = &each;
         }
       }
-      if (first == nullptr) {
-        return;
-      }
       Link* const link = first->at;
-      first->at = link->next == first->end ? nullptr : link->next;
+      if (link->next == first->end) {
+        --live;
+        *first = walks[live];
+      } else {
+        first->at = link->next;
+      }
       fn(NodeOf(*link));
+    }
+    for (const Walk& rest : std::span(walks).first(live)) {
+      for (Link* link = rest.at; link != rest.end;) {
+        Link* const next = link->next;
+        fn(NodeOf(*link));
+        link = next;
+      }
     }
   }
 

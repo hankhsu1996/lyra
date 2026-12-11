@@ -320,7 +320,10 @@ part its control names, and the rule that it reads that part's least significant
 per part, as a change is told to it. A write tells part by part -- each part holding the one
 written, that part, its ranges, the parts inside it -- and each wait keeps when it enrolled, so the
 waits a change visits at one part are told in that order whatever each waits for. The order across
-parts is the tool's to choose (LRM 4.7).
+parts is the tool's to choose (LRM 4.7). So a change costs a constant at each part that holds waits
+and one for each wait it visits: whether a wait for an edge is visited is a test of the one bit, a
+part holding no wait of its own is passed over, and the enrolments are compared only while two kinds
+at the part still have waits to visit, as a merge of sorted runs copies the rest of the last one.
 
 What the write compares, and where it can say only that a part may have changed, is
 [`storage.md`](storage.md) invariant 13; a write of bits of a packed value tells each wait which of
