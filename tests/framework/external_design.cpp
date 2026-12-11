@@ -8,6 +8,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <optional>
 #include <ranges>
@@ -299,23 +300,32 @@ auto ListedCasesOf(
           .files = {},
           .arguments = ListOf(run, "args"),
           .check = std::nullopt,
-          .expected_cycles = std::nullopt};
+          .cycles = std::nullopt};
       for (const std::string& file : ListOf(run, "files")) {
         chosen.files.push_back(design_dir / file);
       }
       if (const auto hook = LastOf(run, "postHook")) {
         chosen.check = std::vector{(design_dir / *hook).string()};
       }
-      if (const auto cycles = LastOf(run, "expectedCycles")) {
-        chosen.expected_cycles = conformance::framework::ReadDecimal(*cycles);
-        if (!chosen.expected_cycles) {
+      if (const auto written = LastOf(run, "expectedCycles")) {
+        const std::optional<std::uint64_t> count =
+            conformance::framework::ReadDecimal(*written);
+        if (!count) {
           problems.push_back(
               std::format(
                   "the suite states '{}' as the cycles '{}' runs, which is not "
                   "a count",
-                  *cycles, chosen.name));
+                  *written, chosen.name));
           continue;
         }
+        // The count is what one simulator reached, and an order of processes
+        // the standard leaves open (IEEE 1800-2023 4.7) moves where a run ends
+        // by a clock.
+        chosen.cycles = CycleRange{
+            .fewest = std::max<std::uint64_t>(*count, 1) - 1,
+            .most = std::min(
+                        *count, std::numeric_limits<std::uint64_t>::max() - 1) +
+                    1};
       }
       cases.push_back(std::move(chosen));
     }
@@ -521,7 +531,7 @@ auto DescribedSuiteCases(
               .files = {},
               .arguments = std::move(arguments),
               .check = check,
-              .expected_cycles = std::nullopt});
+              .cycles = std::nullopt});
     }
   }
   return cases;
@@ -613,7 +623,8 @@ auto LoadDesignCorpus(const bazel::tools::cpp::runfiles::Runfiles& runfiles)
   return corpus;
 }
 
-auto CycleCountDiffers(const std::filesystem::path& run, std::uint64_t expected)
+auto CycleCountOutside(
+    const std::filesystem::path& run, const CycleRange& allowed)
     -> std::optional<std::string> {
   std::ifstream in(run / kCyclesFile);
   const std::optional<std::uint64_t> cycles =
@@ -623,9 +634,10 @@ auto CycleCountDiffers(const std::filesystem::path& run, std::uint64_t expected)
     return std::format(
         "The run wrote no count of its cycles to {}", kCyclesFile);
   }
-  if (*cycles != expected) {
+  if (*cycles < allowed.fewest || *cycles > allowed.most) {
     return std::format(
-        "Simulated {} cycles, but expected {}", *cycles, expected);
+        "Simulated {} cycles, but expected {} to {}", *cycles, allowed.fewest,
+        allowed.most);
   }
   return std::nullopt;
 }

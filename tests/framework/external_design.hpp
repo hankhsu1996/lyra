@@ -41,6 +41,13 @@ struct DesignStop {
   std::string said;
 };
 
+// How many cycles of its main clock a finished run may simulate, both ends
+// included.
+struct CycleRange {
+  std::uint64_t fewest;
+  std::uint64_t most;
+};
+
 struct DesignCase {
   // Unique across every suite: the design or suite, its configuration or case
   // directory, and its test or run.
@@ -54,10 +61,9 @@ struct DesignCase {
   // The check of a finished run, where the design has one: a program and what
   // it is handed, run from the directory the run started in.
   std::optional<std::vector<std::string>> check;
-  // How many cycles of its main clock a finished run simulates, where the suite
-  // states it. The suite's own module writes the count a run reached in the
-  // directory the run started in, and the check holds that count to this.
-  std::optional<std::uint64_t> expected_cycles;
+  // The cycles of its main clock a finished run may simulate, where the suite
+  // states how many it takes.
+  std::optional<CycleRange> cycles;
 };
 
 // The file in which a run of the benchmark suite writes how many cycles of its
@@ -65,8 +71,9 @@ struct DesignCase {
 inline constexpr std::string_view kCyclesFile = "_rtlmeter_cycles.txt";
 
 // Holds the count a finished run wrote in `run`, the directory it started in,
-// to `expected`, in the suite's own words. Nothing where they agree.
-auto CycleCountDiffers(const std::filesystem::path& run, std::uint64_t expected)
+// to `allowed`. Nothing where it is within it.
+auto CycleCountOutside(
+    const std::filesystem::path& run, const CycleRange& allowed)
     -> std::optional<std::string>;
 
 // The cases, their record, and the front end's options and Lyra's own build

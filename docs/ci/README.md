@@ -346,9 +346,14 @@ case is a configuration of a design built once and a test run on it, so one cost
 gigabytes, and which cases of each design are run is Lyra's own choice, listed in
 `tests/external_design_cases.yaml`. A case is built on the execution backend, run with the suite's
 arguments, and held to the suite's own check of the run -- the program it names for the output, then
-the cycles of the main clock it states the run takes. A design of the suite that the list names no
-case of fails the run, since it would otherwise be left out of every run with nothing saying so, and
-so does a case the suite does not have, or a design it does not hold.
+the cycles of the main clock it states the run takes, within one clock either side. That count is
+what one simulator reached, and where a run ends can move by a clock with an order of processes the
+standard leaves open (IEEE 1800-2023 4.7). A run that ends in a process the counted edge wakes
+counts that edge or not, and a counter waiting on a net's falling edge may or may not take the net's
+first value at time zero for an edge. A difference of more than a clock is other work, which is what
+a comparison of speed has to rule out. A design of the suite that the list names no case of fails
+the run, since it would otherwise be left out of every run with nothing saying so, and so does a
+case the suite does not have, or a design it does not hold.
 
 Nothing of Lyra's is kept in the suite. `MODULE.bazel` names one commit of it, and the test writes
 each design's declaration from the descriptor the suite gives every simulator. Three things are said
@@ -357,13 +362,14 @@ were prepared for reads them: the macros that simulator predefines, every file a
 unit, and, where the sources state one time scale and leave other elements without, that time scale
 for all of them.
 
-Anything applied on top of that commit, as a patch `MODULE.bazel` names, is a correction the suite
-itself has been sent, and is applied only until the named commit contains it. Its testbenches were
-run on one simulator, which keeps no unknown value and runs the processes one event wakes in one
-order, so one can ask for what the standard does not grant, and a design stopped there is measured
-on nothing. Such a correction is right for any simulator that follows the standard, and is argued
-from the clause with a case of the corpus holding it. One the suite declines is taken out again, and
-the case is then recorded as stopping where it does.
+Anything applied on top of that commit is a patch `MODULE.bazel` names, which opens with what it
+corrects and why, as LLVM's test suite keeps the changes it makes to the programs it carries. The
+suite's testbenches were run on one simulator, which keeps no unknown value and runs the processes
+one event wakes in one order, so one can ask for what the standard does not grant, and a design
+stopped there is measured on nothing. Such a correction is right for any simulator that follows the
+standard: a fix the design's own authors made later, or one argued from the clause with a case of
+the corpus holding it. It may be offered to the suite as well, and is dropped once the named commit
+contains it.
 
 A text the standard does not settle is not corrected, since its author is not wrong either, and
 neither is a forbidden text Lyra runs as an extension when asked
