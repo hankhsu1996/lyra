@@ -1479,11 +1479,11 @@ enum class BuiltinFn : std::uint16_t {
   kConstraintRand,
   kConstraintRandc,
   // A random variable walked by its own type's code after a call above, or a
-  // listing, a reach through handles or a uniqueness set, begins the walk on
-  // the whole of it (LRM 18.4): an array of a fixed size it holds, one whose
-  // size the program chooses, and a value, each named by a reference and the
-  // last two by the type a record names too, and each element's position
-  // entered before it and left after it, until the walk ends.
+  // listing or a reach through handles, begins the walk on the whole of it
+  // (LRM 18.4): an array of a fixed size it holds, one whose size the program
+  // chooses, and a value, each named by a reference and the last two by the
+  // type a record names too, and each element's position entered before it
+  // and left after it, until the walk ends.
   kRandomWalkFixedArray,
   kRandomWalkResizableArray,
   kRandomWalkEnter,
@@ -1555,15 +1555,13 @@ enum class BuiltinFn : std::uint16_t {
   kConstraintSolveBefore,
   // LRM 18.5.3: a distribution of a value, answered as which one it is, and a
   // soft one (LRM 18.5.13), then its items and its default. LRM 18.5.4: a set
-  // of values that differ, its members, an array standing for each of its
-  // elements, and its requirement.
+  // of values that differ, its members, and its requirement.
   kConstraintDistribution,
   kConstraintSoftDistribution,
   kConstraintDistributionItem,
   kConstraintDistributionDefault,
   kConstraintUniqueSet,
   kConstraintUniqueMember,
-  kConstraintUniqueArray,
   kConstraintUniqueRequire,
   // LRM 18.5.7.1 and 18.5.11: the size of an array a constraint reads, a
   // variable a function a constraint calls is handed, and settling those

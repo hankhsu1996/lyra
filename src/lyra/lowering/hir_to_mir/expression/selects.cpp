@@ -2,7 +2,10 @@
 
 #include <cstdint>
 #include <expected>
+#include <format>
 #include <optional>
+#include <ranges>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -13,6 +16,8 @@
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
+#include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/place.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
@@ -290,11 +295,11 @@ enum class StorageFound : std::uint8_t {
   kBeyondTheSteps
 };
 
+// Where the value the place's base is lies. The base is what no select reaches
+// further into, so a select is never one.
 template <ExprLowerer Lowerer>
-auto StorageFoundBy(Lowerer& lowerer, const hir::Expr& expr) -> StorageFound {
-  const auto base_lies = [&](hir::ExprId base) {
-    return StorageFoundBy(lowerer, lowerer.HirExprs().Get(base));
-  };
+auto BaseStorageFoundBy(Lowerer& lowerer, const hir::Expr& expr)
+    -> StorageFound {
   // A name a view defines is read as what it stands for: storage where that is
   // one place, and otherwise bits joined or a value computed (LRM 25.5.4).
   if (const auto view = ViewNameUseOf(lowerer, expr)) {
@@ -302,35 +307,28 @@ auto StorageFoundBy(Lowerer& lowerer, const hir::Expr& expr) -> StorageFound {
                ? StorageFound::kBeyondTheSteps
                : StorageFound::kNone;
   }
+  const auto select = [](std::string_view kind) -> StorageFound {
+    throw InternalError(
+        std::format(
+            "BaseStorageFoundBy: {} begins a place -- please report this as a "
+            "bug",
+            kind));
+  };
   return std::visit(
       Overloaded{
           [](const hir::PrimaryExpr&) { return StorageFound::kBeyondTheSteps; },
-          [&](const hir::ElementSelectExpr& e) {
-            return base_lies(e.base_value);
+          [&](const hir::ElementSelectExpr&) {
+            return select("an element select");
           },
-          [&](const hir::RangeSelectExpr& e) {
-            return base_lies(e.base_value);
+          [&](const hir::RangeSelectExpr&) { return select("a range select"); },
+          [&](const hir::MemberAccessExpr&) {
+            return select("a member access");
           },
-          [&](const hir::MemberAccessExpr& e) {
-            return base_lies(e.base_value);
+          [&](const hir::ClassPropertyAccessExpr&) {
+            return select("a property access");
           },
-          // A property lies in the object its handle reaches (LRM 8.4): one
-          // the steps hold the only handle to lives while they run, and one a
-          // stored handle reaches outlives them.
-          [&](const hir::ClassPropertyAccessExpr& e) {
-            switch (base_lies(e.base_value)) {
-              case StorageFound::kNone:
-              case StorageFound::kWhileTheStepsRun:
-                return StorageFound::kWhileTheStepsRun;
-              case StorageFound::kBeyondTheSteps:
-                return StorageFound::kBeyondTheSteps;
-            }
-            throw InternalError("StorageFoundBy: unknown storage found");
-          },
-          // A member the base's type fixes is the type's, whichever value
-          // names it.
-          [&](const hir::StaticMemberAccessExpr& e) {
-            return base_lies(e.member);
+          [&](const hir::StaticMemberAccessExpr&) {
+            return select("a static member access");
           },
           [](const hir::InterfaceMemberAccessExpr&) {
             return StorageFound::kBeyondTheSteps;
@@ -389,6 +387,39 @@ auto StorageFoundBy(Lowerer& lowerer, const hir::Expr& expr) -> StorageFound {
       expr.data);
 }
 
+// The part a select reaches lies where the value it selects from does, except
+// a property, which lies in the object its handle reaches (LRM 8.4): one the
+// steps hold the only handle to lives while they run, and one a stored handle
+// reaches outlives them. A static member is the type's, whichever value names
+// it, so the place begins from the member.
+template <ExprLowerer Lowerer>
+auto StorageFoundBy(Lowerer& lowerer, hir::ExprId id) -> StorageFound {
+  const hir::Place place = hir::PlaceOf(lowerer.HirExprs(), id);
+  StorageFound found =
+      BaseStorageFoundBy(lowerer, lowerer.HirExprs().Get(place.base));
+  const auto in_object = [&] {
+    switch (found) {
+      case StorageFound::kNone:
+      case StorageFound::kWhileTheStepsRun:
+        return StorageFound::kWhileTheStepsRun;
+      case StorageFound::kBeyondTheSteps:
+        return StorageFound::kBeyondTheSteps;
+    }
+    std::unreachable();
+  };
+  for (const hir::Projection& projection :
+       std::views::reverse(place.projections)) {
+    found = std::visit(
+        Overloaded{
+            [&](const hir::PropertyProjection&) { return in_object(); },
+            [&](const hir::IndexProjection&) { return found; },
+            [&](const hir::SubsliceProjection&) { return found; },
+            [&](const hir::FieldProjection&) { return found; }},
+        projection.kind);
+  }
+  return found;
+}
+
 }  // namespace
 
 // A value lying in storage is named where it lies -- in an object a function's
@@ -399,14 +430,15 @@ auto StorageFoundBy(Lowerer& lowerer, const hir::Expr& expr) -> StorageFound {
 // place it lies in.
 template <ExprLowerer Lowerer>
 auto EvaluateSelectedBase(
-    Lowerer& lowerer, const WalkFrame& at, const hir::Expr& base)
+    Lowerer& lowerer, const WalkFrame& at, hir::ExprId base_id)
     -> diag::Result<SelectedBase> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   mir::Builder block = at.Builder();
+  const hir::Expr& base = lowerer.HirExprs().Get(base_id);
   // A sampled read answers with the value each cell kept (LRM 16.5.1), which
   // is a question a read of the value asks and a path does not.
   const StorageFound found = at.reads_as_of == ReadsAsOf::kNow
-                                 ? StorageFoundBy(lowerer, base)
+                                 ? StorageFoundBy(lowerer, base_id)
                                  : StorageFound::kNone;
   const auto named_where_it_lies =
       [&](bool outlives_the_steps) -> diag::Result<SelectedBase> {
@@ -603,7 +635,7 @@ auto LowerArrayRange(
         array.span, diag::DiagCode::kUnsupportedExpressionForm,
         "streaming the object a class handle refers to is not yet supported");
   }
-  auto base = EvaluateSelectedBase(lowerer, frame, array);
+  auto base = EvaluateSelectedBase(lowerer, frame, operand.value);
   if (!base) return std::unexpected(std::move(base.error()));
   const bool queue =
       unit_lowerer.Hir().types.Get(array.type).Is<hir::QueueType>();
@@ -808,7 +840,7 @@ auto LowerHirElementSelectExpr(
   if (unit_lowerer.Hir().types.Get(base_expr.type).Is<hir::QueueType>()) {
     BlockBuilder steps(frame);
     mir::Builder body = steps.Body();
-    auto queue = EvaluateSelectedBase(lowerer, steps.Frame(), base_expr);
+    auto queue = EvaluateSelectedBase(lowerer, steps.Frame(), sel.base_value);
     if (!queue) return std::unexpected(std::move(queue.error()));
     const mir::ExprId queue_id = PathAsPlace(
         unit_lowerer.Unit(), body,
@@ -857,7 +889,7 @@ auto LowerHirRangeSelectExpr(
   if (unit_lowerer.Hir().types.Get(base_expr.type).Is<hir::QueueType>()) {
     BlockBuilder steps(frame);
     mir::Builder body = steps.Body();
-    auto queue = EvaluateSelectedBase(lowerer, steps.Frame(), base_expr);
+    auto queue = EvaluateSelectedBase(lowerer, steps.Frame(), sel.base_value);
     if (!queue) return std::unexpected(std::move(queue.error()));
     const mir::ExprId queue_id =
         PathAsPlace(unit, body, NamedIn(unit, queue->path, body));
@@ -1205,10 +1237,10 @@ template auto PropertyPath(
     ProcessLowerer&, const WalkFrame&, mir::ExprId,
     const hir::ClassPropertyTarget&, mir::TypeId) -> AccessPath;
 template auto EvaluateSelectedBase(
-    ProcessLowerer&, const WalkFrame&, const hir::Expr&)
+    ProcessLowerer&, const WalkFrame&, hir::ExprId)
     -> diag::Result<SelectedBase>;
 template auto EvaluateSelectedBase(
-    const StructuralScopeLowerer&, const WalkFrame&, const hir::Expr&)
+    const StructuralScopeLowerer&, const WalkFrame&, hir::ExprId)
     -> diag::Result<SelectedBase>;
 template auto PropertyPath(
     const StructuralScopeLowerer&, const WalkFrame&, mir::ExprId,

@@ -1493,7 +1493,6 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kConstraintDistributionDefault:
     case support::BuiltinFn::kConstraintUniqueSet:
     case support::BuiltinFn::kConstraintUniqueMember:
-    case support::BuiltinFn::kConstraintUniqueArray:
     case support::BuiltinFn::kConstraintUniqueRequire:
     case support::BuiltinFn::kConstraintArraySize:
     case support::BuiltinFn::kConstraintWant:

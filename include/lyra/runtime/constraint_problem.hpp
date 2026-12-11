@@ -57,7 +57,7 @@ struct DeclaredPart {
   }
 };
 
-// What a walk of a random variable is for (LRM 18.4, 18.5.4, 18.11).
+// What a walk of a random variable is for (LRM 18.4, 18.11).
 struct DeclaringWalk {
   support::RandomQualifier declared;
 };
@@ -67,11 +67,7 @@ struct ListingWalk {
   std::optional<value::BitPositions> chosen_bits;
 };
 struct NestingWalk {};
-struct UniqueWalk {
-  std::int64_t set;
-};
-using WalkPurpose =
-    std::variant<DeclaringWalk, ListingWalk, NestingWalk, UniqueWalk>;
+using WalkPurpose = std::variant<DeclaringWalk, ListingWalk, NestingWalk>;
 
 // One part of a walk: what it takes from the parts around it, and, once it is
 // an array, whether its elements are chosen and the array around them whose

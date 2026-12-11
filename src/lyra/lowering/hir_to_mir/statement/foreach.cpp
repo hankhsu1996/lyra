@@ -483,7 +483,7 @@ auto LowerForeachLoops(
   // result.
   std::optional<SettledPath> settled_array;
   if (reads_array) {
-    auto base = EvaluateSelectedBase(process, wrapper_frame, array);
+    auto base = EvaluateSelectedBase(process, wrapper_frame, array_id);
     if (!base) return std::unexpected(std::move(base.error()));
     settled_array = std::move(base->path);
   }

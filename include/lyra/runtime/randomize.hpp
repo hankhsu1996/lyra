@@ -53,13 +53,12 @@ void RandomizeConstrain(const value::ObjectRef& problem);
 
 // A random variable walked by its own type's code (LRM 18.4): the call begins
 // the walk on the whole variable, for what the walk is for -- declaring it
-// random or randc, listing it, reaching the objects its handles name, or
-// entering its elements into a uniqueness set -- and the type's code then
-// names, part by part, each array and each value it holds, by a reference
-// formed from the whole's as a write through it would form one, of the type a
-// record names, entering each element's position before it and leaving it
-// after. The library keeps what each part takes from those around it; the
-// walk itself is the type's.
+// random or randc, listing it, or reaching the objects its handles name -- and
+// the type's code then names, part by part, each array and each value it
+// holds, by a reference formed from the whole's as a write through it would
+// form one, of the type a record names, entering each element's position
+// before it and leaving it after. The library keeps what each part takes from
+// those around it; the walk itself is the type's.
 void RandomWalkDeclare(
     const value::ObjectRef& problem, const ErasedReference& whole,
     support::RandomQualifier declared);
@@ -70,9 +69,6 @@ void RandomWalkListBits(
     const ErasedReference& whole);
 void RandomWalkNested(
     const value::ObjectRef& problem, const ErasedReference& whole);
-void RandomWalkUnique(
-    const value::ObjectRef& problem, std::int64_t set,
-    const ErasedReference& whole);
 void RandomWalkFixedArray(
     const value::ObjectRef& problem, const ErasedReference& array);
 void RandomWalkResizableArray(
@@ -418,14 +414,6 @@ void ConstraintUniqueMember(
     const value::ObjectRef& p, std::int64_t set, std::int64_t term);
 void ConstraintUniqueRequire(
     const value::ObjectRef& p, std::int64_t set, std::int64_t guard);
-
-// Each element of the array `array` names, at any depth, a member of the set
-// `set`, as the variable it is: a walk the array's own code makes.
-template <value::LyraValue T>
-void ConstraintUniqueArray(
-    const value::ObjectRef& p, std::int64_t set, const VariableRef<T>& array) {
-  RandomWalkUnique(p, set, array.Erased());
-}
 
 // LRM 18.8: a variable's mode, and every random variable of an object at
 // once. A variable is named by the random variable the class declares and the

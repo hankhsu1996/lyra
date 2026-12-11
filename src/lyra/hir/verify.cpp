@@ -366,18 +366,18 @@ auto KindOf(const StmtData& data) -> std::string_view {
       data);
 }
 
-// A place an expression is reached from: the expression holding it, or the
-// name of a holder that is none, and how that holder reaches it.
-struct Place {
+// One reach of an expression: the expression holding it, or the name of a
+// holder that is none, and how that holder reaches it.
+struct Reach {
   std::optional<ExprId> from;
   std::string_view holder;
   OperandSlot slot;
 };
 
-// The places each expression of one arena is reached from, and the places that
-// name an expression the arena does not hold: an id is a position in the
-// arena of the body that minted it, so one carried into another body lands
-// outside it or on an unrelated node.
+// The reaches of each expression of one arena, and the reaches that name an
+// expression the arena does not hold: an id is a position in the arena of the
+// body that minted it, so one carried into another body lands outside it or on
+// an unrelated node.
 struct ArenaReaches {
   const base::Arena<Expr, ExprId>* exprs;
   const base::Arena<Pattern, PatternId>* patterns;
@@ -387,8 +387,8 @@ struct ArenaReaches {
   // The constraints written in it (LRM 18.5, 18.7), which only a procedural
   // body has.
   const base::Arena<Constraint, ConstraintId>* constraints = nullptr;
-  std::vector<std::vector<Place>> at;
-  std::vector<std::pair<ExprId, Place>> outside;
+  std::vector<std::vector<Reach>> at;
+  std::vector<std::pair<ExprId, Reach>> outside;
 
   explicit ArenaReaches(const ProceduralBody& body)
       : exprs(&body.exprs),
@@ -406,19 +406,19 @@ struct ArenaReaches {
 
 // What records the expressions one holder names: the expression `from`, or the
 // holder named `holder` where there is none. An expression is evaluated at
-// every place that reaches it, and what it holds is evaluated when it is, so
-// its own operands are followed on its first reach and not again. An
-// expression nothing holds is never reached, and so is no place its operands
-// are reached at: nothing evaluates it.
+// every reach of it, and what it holds is evaluated when it is, so its own
+// operands are followed on its first reach and not again. An expression
+// nothing holds is never reached, and so is no reach of its operands: nothing
+// evaluates it.
 struct Reacher {
   ArenaReaches* reaches;
   std::optional<ExprId> from;
   std::string_view holder;
 
   void operator()(ExprId id, OperandSlot slot) const {
-    const Place place{.from = from, .holder = holder, .slot = slot};
+    const Reach reach{.from = from, .holder = holder, .slot = slot};
     if (id.value >= reaches->at.size()) {
-      reaches->outside.emplace_back(id, place);
+      reaches->outside.emplace_back(id, reach);
       return;
     }
     switch (slot) {
@@ -427,14 +427,14 @@ struct Reacher {
       case OperandSlot::kShared:
         return;
       // A sampled value function's clock is evaluated by what keeps its
-      // history, which is one place as an operand is.
+      // history, which is one reach as an operand is.
       case OperandSlot::kOperand:
       case OperandSlot::kHistory:
         break;
     }
-    std::vector<Place>& places = reaches->at.at(id.value);
-    places.push_back(place);
-    if (places.size() > 1) {
+    std::vector<Reach>& reached = reaches->at.at(id.value);
+    reached.push_back(reach);
+    if (reached.size() > 1) {
       return;
     }
     ForEachOperand(
@@ -483,12 +483,12 @@ auto ReachFrom(
   return Reacher{.reaches = &reaches, .from = from, .holder = holder};
 }
 
-auto DescribePlace(const base::Arena<Expr, ExprId>& exprs, const Place& place)
+auto DescribeReach(const base::Arena<Expr, ExprId>& exprs, const Reach& reach)
     -> std::string {
-  const std::string holder = place.from.has_value()
-                                 ? Describe(exprs.Get(*place.from).data)
-                                 : std::string{place.holder};
-  switch (place.slot) {
+  const std::string holder = reach.from.has_value()
+                                 ? Describe(exprs.Get(*reach.from).data)
+                                 : std::string{reach.holder};
+  switch (reach.slot) {
     case OperandSlot::kOperand:
       return holder;
     case OperandSlot::kReport:
@@ -500,7 +500,7 @@ auto DescribePlace(const base::Arena<Expr, ExprId>& exprs, const Place& place)
     case OperandSlot::kHistory:
       return std::format("the clock of {}", holder);
   }
-  throw InternalError("hir::DescribePlace: unknown OperandSlot");
+  throw InternalError("hir::DescribeReach: unknown OperandSlot");
 }
 
 // Reaches what the statement `id` of `body` holds, and what every statement
@@ -513,39 +513,37 @@ void ReachFromStmt(
       data, [&](StmtId child) { ReachFromStmt(body, reaches, child); });
 }
 
-// Adds one line to `lines` for each expression reached from two or more
-// places, and one for each reach that left the arena. `where` names the body or
-// scope, and is asked only once there is something to report: this runs over
-// every body of every unit, and composing a name for each costs more than the
-// count itself.
+// Adds one line to `lines` for each expression reached more than once, and one
+// for each reach that left the arena. `where` names the body or scope, and is
+// asked only once there is something to report: this runs over every body of
+// every unit, and composing a name for each costs more than the count itself.
 void Report(
     const ArenaReaches& reaches, const auto& where,
     std::vector<std::string>& lines) {
-  for (const auto& [id, place] : reaches.outside) {
+  for (const auto& [id, reach] : reaches.outside) {
     lines.push_back(
         std::format(
             "hir verify: {} in {} names expression {}, which the arena it "
             "indexes does not hold",
-            DescribePlace(*reaches.exprs, place), where(), id.value));
+            DescribeReach(*reaches.exprs, reach), where(), id.value));
   }
   for (const ExprId id : reaches.exprs->Ids()) {
-    const std::vector<Place>& places = reaches.at.at(id.value);
-    if (places.size() < 2) {
+    const std::vector<Reach>& reached = reaches.at.at(id.value);
+    if (reached.size() < 2) {
       continue;
     }
     std::string standing;
-    for (const Place& place : places | std::views::take(3)) {
+    for (const Reach& reach : reached | std::views::take(3)) {
       if (!standing.empty()) {
         standing += ", ";
       }
-      standing += DescribePlace(*reaches.exprs, place);
+      standing += DescribeReach(*reaches.exprs, reach);
     }
     lines.push_back(
         std::format(
-            "hir verify: {} (expression {}) in {} is reached from {} places: "
-            "{}",
+            "hir verify: {} (expression {}) in {} is reached {} times: {}",
             Describe(reaches.exprs->Get(id).data), id.value, where(),
-            places.size(), standing));
+            reached.size(), standing));
   }
 }
 
@@ -1050,11 +1048,11 @@ auto CovergroupOf(const CoverageItemRef& item) -> CovergroupId {
 }
 
 // Adds one line to `lines` where `item` names a covergroup the unit holds no
-// declaration of, or a place that covergroup's declaration lacks.
+// declaration of, or a coverpoint or cross that covergroup's declaration lacks.
 void RequireCoverageItem(
     const CompilationUnit& unit, const CoverageItemRef& item, const auto& by,
     std::vector<std::string>& lines) {
-  const auto [covergroup, place, is_cross] = std::visit(
+  const auto [covergroup, position, is_cross] = std::visit(
       Overloaded{
           [](const CoverpointRef& point) {
             return std::tuple{point.covergroup, point.coverpoint.value, false};
@@ -1074,13 +1072,13 @@ void RequireCoverageItem(
     return;
   }
   const PublishedCovergroup& published = unit.covergroups.Published(covergroup);
-  if (place >=
+  if (position >=
       (is_cross ? published.cross_count : published.coverpoints.size())) {
     lines.push_back(
         std::format(
             "hir verify: {} names {} {} of covergroup '{}', which declares no "
             "such {}",
-            by(), kind, place,
+            by(), kind, position,
             support::DisplayOf(unit.covergroups.PathOf(covergroup)), kind));
   }
 }
@@ -1682,8 +1680,8 @@ auto ValuesHandedTo(const StructuralScope& scope) -> std::size_t {
 }
 
 // What an object builds of each child says which specialization stands at each
-// object of each instance member, and of each construct, place by place,
-// which body stands there: a block standing on its own at its one place, a
+// object of each instance member, and of each construct, position by position,
+// which body stands there: a block standing on its own at its one position, a
 // conditional at most one of the alternatives the source wrote, each at its
 // position (LRM 27.5), and a loop one body per block it counted out (LRM
 // 27.4).
@@ -1713,7 +1711,8 @@ void VerifyConstruction(
     return;
   }
   for (const GenerateId id : scope.generates.Ids()) {
-    const std::vector<BlockConstruction>& places = built.generates[id.value];
+    const std::vector<BlockConstruction>& constructions =
+        built.generates[id.value];
     const auto says = [&](std::string_view what) {
       lines.push_back(
           std::format(
@@ -1727,40 +1726,44 @@ void VerifyConstruction(
     std::visit(
         Overloaded{
             [&](const SingleBlock&) {
-              if (places.size() != 1 || !places.front().body.has_value()) {
+              if (constructions.size() != 1 ||
+                  !constructions.front().body.has_value()) {
                 says("builds other than its one block");
               }
             },
             [&](const BlocksRepeat&) {
               handed = 1;
-              if (std::ranges::any_of(places, [](const BlockConstruction& p) {
-                    return !p.body.has_value();
-                  })) {
+              if (std::ranges::any_of(
+                      constructions, [](const BlockConstruction& p) {
+                        return !p.body.has_value();
+                      })) {
                 says("counts out a block of no body");
               }
             },
             [&](const BlocksChoose& chosen) {
-              if (places.size() != chosen.alternatives.size() ||
-                  std::ranges::count_if(places, [](const BlockConstruction& p) {
-                    return p.body.has_value();
-                  }) > 1) {
+              if (constructions.size() != chosen.alternatives.size() ||
+                  std::ranges::count_if(
+                      constructions, [](const BlockConstruction& p) {
+                        return p.body.has_value();
+                      }) > 1) {
                 says("builds other than one of the alternatives written");
               }
             }},
         scope.generates.Get(id).counting);
-    for (const BlockConstruction& place : places) {
-      if (!place.body.has_value()) continue;
-      if (place.body->value >= unit.block_bodies.size()) {
+    for (const BlockConstruction& construction : constructions) {
+      if (!construction.body.has_value()) continue;
+      if (construction.body->value >= unit.block_bodies.size()) {
         says("builds a body the unit does not hold");
         continue;
       }
-      const StructuralScope& body = unit.block_bodies.Get(*place.body).scope;
+      const StructuralScope& body =
+          unit.block_bodies.Get(*construction.body).scope;
       if (ValuesHandedTo(body) != handed) {
         says("builds a body handed other than its loop's index");
       }
       VerifyConstruction(
-          unit, body, place.built,
-          std::format("block body {}", place.body->value), lines);
+          unit, body, construction.built,
+          std::format("block body {}", construction.body->value), lines);
     }
   }
 }

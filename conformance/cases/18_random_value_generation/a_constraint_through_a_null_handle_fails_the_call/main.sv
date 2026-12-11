@@ -1,4 +1,4 @@
-// @reports: error count=13
+// @reports: error count=15
 //
 // A constraint no guard keeps from being created that needs a value it can
 // reach only through a handle that is null is an evaluation error: an error is
@@ -8,7 +8,10 @@
 // in the standard's own example, or a value read before anything is solved,
 // wherever in the expression it stands: a position an element is selected at,
 // an array a set membership is over, a function's argument, the object a
-// method acts on, or the object a virtual method is called on (LRM 8.4). A
+// method acts on, the value a static property or a static method is named
+// through, or the object a virtual method is called on (LRM 8.4); that value
+// may itself be a null handle, since only a member that is not static needs an
+// object (LRM 8.4), but a handle it is read through may not. A
 // conditional operator evaluates the operand its condition selects (LRM
 // 11.4.11), and a logical operator whose other operand is a random variable,
 // and so has no value yet, needs this one (LRM 18.5.12). The conditions of
@@ -24,6 +27,11 @@ module Top;
     int v;
     string s;
     int rows[][3];
+    Item next;
+    static int count = 3;
+    static function int doubled(int v);
+      return 2 * v;
+    endfunction
     virtual function int size();
       return 3;
     endfunction
@@ -108,6 +116,19 @@ module Top;
     constraint c { (r && g.v == 1) -> x == 5; }
   endclass
 
+  class StaticThrough;
+    Item g;
+    rand int x;
+    constraint c { x == g.next.count; }
+  endclass
+
+  class StaticCallThrough;
+    Item g;
+    rand int r;
+    rand int x;
+    constraint c { r inside {[1:3]}; x == g.next.doubled(r); }
+  endclass
+
   class Disabled;
     Item g;
     rand row_t a;
@@ -133,6 +154,8 @@ module Top;
     Selected se;
     Sequenced sq;
     BesideRandom br;
+    StaticThrough st;
+    StaticCallThrough sc;
     Disabled di;
     Ordered od;
     int answered;
@@ -205,6 +228,26 @@ module Top;
     answered = br.randomize();
     if (answered !== 0) $fatal(1, "beside a random variable: randomize answered %0d", answered);
     if (br.x !== 9) $fatal(1, "beside a random variable: x became %0d", br.x);
+
+    st = new;
+    st.x = 9;
+    answered = st.randomize();
+    if (answered !== 0) $fatal(1, "a static member's handle: randomize answered %0d", answered);
+    if (st.x !== 9) $fatal(1, "a static member's handle: x became %0d", st.x);
+    st.g = new;
+    answered = st.randomize();
+    if (answered !== 1) $fatal(1, "a static member through a null handle: randomize answered %0d", answered);
+    if (st.x !== 3) $fatal(1, "a static member through a null handle: x became %0d", st.x);
+
+    sc = new;
+    sc.x = 9;
+    answered = sc.randomize();
+    if (answered !== 0) $fatal(1, "a static method's handle: randomize answered %0d", answered);
+    if (sc.x !== 9) $fatal(1, "a static method's handle: x became %0d", sc.x);
+    sc.g = new;
+    answered = sc.randomize();
+    if (answered !== 1) $fatal(1, "a static method through a null handle: randomize answered %0d", answered);
+    if (sc.x !== 2 * sc.r) $fatal(1, "a static method through a null handle: x became %0d", sc.x);
 
     di = new;
     di.a = '{5, 6, 7, 8};

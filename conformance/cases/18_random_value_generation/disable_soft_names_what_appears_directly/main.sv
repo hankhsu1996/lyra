@@ -11,8 +11,11 @@
 // handle at that index names. A whole array or structure is every element or
 // member of it, and the size of a dynamic array or a queue besides (LRM 18.4);
 // an array that is an element of another is that element alone, so a soft
-// constraint on its neighbour is kept. A disable under a condition discards
-// only where the condition holds, as any constraint under one holds only there
+// constraint on its neighbour is kept, and so is one on an element whose index
+// a reduction of a state array settles: that index is a value, so the
+// constraint names the one element it selects, whatever the `with` clause
+// inside it binds (LRM 7.12.4). A disable under a condition discards only
+// where the condition holds, as any constraint under one holds only there
 // (LRM 18.5.5, 18.5.6). A soft `dist` is a soft constraint (LRM 18.5.13): it is
 // discarded the same way, and it ranks among the others where it is written, so
 // a later soft constraint outranks it (LRM 18.5.13.1).
@@ -48,6 +51,8 @@ module Top;
     rand bit [3:0] w[3];
     rand bit [3:0] list[];
     rand bit [3:0] rows[2][$];
+    rand bit [3:0] cells[4];
+    int picks[2] = '{1, 2};
     constraint shape {
       list.size() inside {[1:3]};
       foreach (rows[i]) rows[i].size() == 1;
@@ -60,6 +65,7 @@ module Top;
       soft list.size() == 3;
       soft rows[0][0] == 7;
       soft rows[1][0] == 7;
+      soft cells[picks.sum() with (item)] == 7;
     }
     constraint dropped {
       disable soft items;
@@ -67,6 +73,7 @@ module Top;
       disable soft mask;
       disable soft list;
       disable soft rows[0];
+      disable soft cells[0];
     }
   endclass
 
@@ -124,6 +131,7 @@ module Top;
   int list_three;
   int row_seven;
   int neighbour_seven;
+  int cell_seven;
   int row_zero;
   int size_one;
   int x_one;
@@ -157,6 +165,7 @@ module Top;
     list_three = -1;
     row_seven = -1;
     neighbour_seven = -1;
+    cell_seven = -1;
     row_zero = -1;
     size_one = -1;
     x_one = -1;
@@ -177,6 +186,7 @@ module Top;
     list_three = 0;
     row_seven = 0;
     neighbour_seven = 0;
+    cell_seven = 0;
     row_zero = 0;
     size_one = 0;
     x_one = 0;
@@ -200,6 +210,7 @@ module Top;
       if (h.list.size() == 3) list_three++;
       if (h.rows[0][0] == 7) row_seven++;
       if (h.rows[1][0] == 7) neighbour_seven++;
+      if (h.cells[3] == 7) cell_seven++;
       calls += e.randomize();
       if (e.grid[e.row].sum() with (int'(item)) == 0) row_zero++;
       if (e.lists[e.row].size() == 1) size_one++;
@@ -239,6 +250,10 @@ module Top;
       $fatal(1, "rows[0][0] was 7 %0d times in 320", row_seven);
     if (neighbour_seven !== 320)
       $fatal(1, "rows[1][0] was 7 %0d times in 320", neighbour_seven);
+    // The soft constraint on cells names cells[3], where the sum of picks
+    // settles, so disabling cells[0] keeps it.
+    if (cell_seven !== 320)
+      $fatal(1, "cells[3] was 7 %0d times in 320", cell_seven);
     // Each soft constraint of Reached names row, where a part is reached, so
     // each is discarded: a row of three is all zero almost never, and a size
     // among three is 1 about a third of the time.

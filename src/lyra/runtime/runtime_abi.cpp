@@ -2946,12 +2946,6 @@ void lyra_rt_constraint_unique_member(
   lyra::runtime::ConstraintUniqueMember(Read<ObjectRef>(problem), set, term);
 }
 
-void lyra_rt_constraint_unique_array(
-    const void* problem, std::int64_t set, const void* reference) {
-  lyra::runtime::RandomWalkUnique(
-      Read<ObjectRef>(problem), set, ErasedAt(reference));
-}
-
 void lyra_rt_constraint_unique_require(
     const void* problem, std::int64_t set, std::int64_t guard) {
   lyra::runtime::ConstraintUniqueRequire(Read<ObjectRef>(problem), set, guard);

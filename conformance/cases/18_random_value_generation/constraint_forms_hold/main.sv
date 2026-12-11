@@ -1,14 +1,14 @@
 // Every form a constraint takes holds of each answer: an implication and an
 // if-else hold where their condition does (LRM 18.5.5, 18.5.6), a set
 // membership (LRM 18.5.4 via 11.4.13), where an unpacked array in the set
-// stands for each of its elements, a member of a packed union, which lies in
-// the union's low bits (LRM 7.3.1), a uniqueness over variables and the
-// elements of an array (LRM 18.5.4), a foreach over each index (LRM 18.5.7), a
-// distribution that draws only values of nonzero weight in proportion to their
-// weights (LRM 18.5.3), a soft constraint where the hard ones allow it, the
-// later of two that conflict winning, and a disabled one not at all (LRM
-// 18.5.13), and `solve before`, which changes how likely a value is and not
-// which values are allowed (LRM 18.5.9).
+// stands for each of its elements, at any depth, a member of a packed union,
+// which lies in the union's low bits (LRM 7.3.1), a uniqueness over variables
+// and the leaf elements of an array (LRM 18.5.4), a foreach over each index
+// (LRM 18.5.7), a distribution that draws only values of nonzero weight in
+// proportion to their weights (LRM 18.5.3), a soft constraint where the hard
+// ones allow it, the later of two that conflict winning, and a disabled one not
+// at all (LRM 18.5.13), and `solve before`, which changes how likely a value is
+// and not which values are allowed (LRM 18.5.9).
 module Top;
   typedef union packed {
     bit [7:0] low;
@@ -42,6 +42,13 @@ module Top;
       unique { lanes, extra };
       foreach (lanes[i]) lanes[i] < 5;
       extra < 5;
+    }
+    rand bit [3:0] tiles[2][2];
+    rand bit [3:0] on_tile;
+    constraint tiled {
+      unique { tiles };
+      foreach (tiles[i, j]) tiles[i][j] < 4;
+      on_tile inside {tiles};
     }
     constraint drawn { weighted dist { 0 := 1, [1:3] :/ 2, 15 := 0 }; }
     constraint preferences {
@@ -86,6 +93,12 @@ module Top;
         if (f.lanes[i] >= 5 || f.lanes[i] == f.extra) violations++;
         foreach (f.lanes[j]) if (i < j && f.lanes[i] == f.lanes[j]) violations++;
       end
+      foreach (f.tiles[i, j]) begin
+        if (f.tiles[i][j] >= 4) violations++;
+        foreach (f.tiles[k, l])
+          if ((i != k || j != l) && f.tiles[i][j] == f.tiles[k][l]) violations++;
+      end
+      if (!(f.on_tile inside {f.tiles})) violations++;
       if (f.weighted > 3) violations++;
       if (f.weighted == 0) weighted_zero++;
       else weighted_low++;

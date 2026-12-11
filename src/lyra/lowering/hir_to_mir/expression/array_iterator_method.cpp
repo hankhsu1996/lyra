@@ -1,5 +1,6 @@
 #include "lyra/lowering/hir_to_mir/expression/array_iterator_method.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <expected>
 #include <optional>
@@ -9,8 +10,12 @@
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/overloaded.hpp"
 #include "lyra/hir/expr.hpp"
+#include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/place.hpp"
 #include "lyra/hir/type.hpp"
+#include "lyra/hir/type_id.hpp"
 #include "lyra/hir/with_clause_depth.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
@@ -281,30 +286,28 @@ auto Renumbered(
 // which writing another member ends (LRM 7.3.2), or a property of an object,
 // whose last handle the program may drop (LRM 8.29), or a part of any of them.
 template <ExprLowerer Lowerer>
-auto LiesWhereTheProgramCanLetGo(Lowerer& lowerer, const hir::Expr& expr)
-    -> bool {
-  const auto base_lies = [&](hir::ExprId base) {
-    return LiesWhereTheProgramCanLetGo(lowerer, lowerer.HirExprs().Get(base));
+auto LiesWhereTheProgramCanLetGo(Lowerer& lowerer, hir::ExprId id) -> bool {
+  UnitLowerer& owner = lowerer.Owner();
+  const auto ends_storage = [&](const hir::Projection& projection) {
+    const hir::TypeId from = lowerer.HirExprs().Get(projection.from).type;
+    return std::visit(
+        Overloaded{
+            [&](const hir::IndexProjection&) {
+              const hir::Type& array = owner.Hir().types.Get(from);
+              return array.template As<hir::DynamicArrayType>() != nullptr ||
+                     array.template As<hir::QueueType>() != nullptr ||
+                     array.template As<hir::AssociativeArrayType>() != nullptr;
+            },
+            [](const hir::SubsliceProjection&) { return false; },
+            [&](const hir::FieldProjection&) {
+              return mir::IsTaggedUnion(
+                  owner.Unit(), owner.TranslateType(from));
+            },
+            [](const hir::PropertyProjection&) { return true; }},
+        projection.kind);
   };
-  if (const auto* element = std::get_if<hir::ElementSelectExpr>(&expr.data)) {
-    const hir::Type& array = lowerer.Owner().Hir().types.Get(
-        lowerer.HirExprs().Get(element->base_value).type);
-    return array.template As<hir::DynamicArrayType>() != nullptr ||
-           array.template As<hir::QueueType>() != nullptr ||
-           array.template As<hir::AssociativeArrayType>() != nullptr ||
-           base_lies(element->base_value);
-  }
-  if (const auto* range = std::get_if<hir::RangeSelectExpr>(&expr.data)) {
-    return base_lies(range->base_value);
-  }
-  if (const auto* member = std::get_if<hir::MemberAccessExpr>(&expr.data)) {
-    return mir::IsTaggedUnion(
-               lowerer.Owner().Unit(),
-               lowerer.Owner().TranslateType(
-                   lowerer.HirExprs().Get(member->base_value).type)) ||
-           base_lies(member->base_value);
-  }
-  return std::holds_alternative<hir::ClassPropertyAccessExpr>(expr.data);
+  return std::ranges::any_of(
+      hir::PlaceOf(lowerer.HirExprs(), id).projections, ends_storage);
 }
 
 // The object an ordering changes at `path`, kept until the call returns (LRM
@@ -363,8 +366,9 @@ auto LowerArrayIteratorMethod(
   // reads a copy, since a read forms nothing (LRM 7.8.6).
   const support::BuiltinFn operation = OperationOf(ref);
   const bool changes_it = support::RuntimeEntryOf(operation).mutates_receiver;
-  const bool kept_for_the_call = ref.with_clause.has_value() &&
-                                 LiesWhereTheProgramCanLetGo(lowerer, operand);
+  const bool kept_for_the_call =
+      ref.with_clause.has_value() &&
+      LiesWhereTheProgramCanLetGo(lowerer, ArrayOperand(c));
   std::optional<ChangedObject> changed;
   mir::ExprId receiver{};
   if (changes_it) {

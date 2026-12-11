@@ -283,11 +283,6 @@ void RandomWalkNested(
     const value::ObjectRef& problem, const ErasedReference& whole) {
   BeginWalk(problem, whole, NestingWalk{});
 }
-void RandomWalkUnique(
-    const value::ObjectRef& problem, std::int64_t set,
-    const ErasedReference& whole) {
-  BeginWalk(problem, whole, UniqueWalk{.set = set});
-}
 
 namespace {
 
@@ -308,7 +303,7 @@ auto EnterArrayPart(ConstraintProblem& p, const ErasedReference& array)
             p.DeclareElementsOf(array, declaring.declared, at.elements_chosen);
           },
           [&](const ListingWalk&) { p.ListElementsOf(array); },
-          [](const NestingWalk&) {}, [](const UniqueWalk&) {}},
+          [](const NestingWalk&) {}},
       walk.purpose);
   return at;
 }
@@ -338,7 +333,7 @@ void RandomWalkResizableArray(
           [&](const ListingWalk&) {
             at.elements_within = p.ListArray(array, resize);
           },
-          [](const NestingWalk&) {}, [](const UniqueWalk&) {}},
+          [](const NestingWalk&) {}},
       walk.purpose);
 }
 
@@ -360,9 +355,8 @@ void RandomWalkLeave(const value::ObjectRef& problem) {
   walk.parts.pop_back();
 }
 
-// A value the walk reaches that is no array: declared random, listed, the
-// object a handle names joined to the call, or entered into a uniqueness set,
-// as the walk is for.
+// A value the walk reaches that is no array: declared random, listed, or the
+// object a handle names joined to the call, as the walk is for.
 void RandomWalkLeaf(
     const value::ObjectRef& problem, const ErasedReference& lent,
     const value::ValueType* type) {
@@ -410,15 +404,6 @@ void RandomWalkLeaf(
             if (ObjectRootOf(reached) != nullptr) {
               p.AddNested(reached);
             }
-          },
-          [&](const UniqueWalk& unique) {
-            if (integral == nullptr) {
-              const base::SourceLocationScope bound(p.WrittenAt());
-              throw SimulationError(
-                  "a uniqueness constraint over values of this type is not "
-                  "yet supported");
-            }
-            p.UniqueMember(unique.set, p.Named(lent, storage, *type));
           }},
       walk.purpose);
 }
