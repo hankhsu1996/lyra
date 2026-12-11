@@ -51,7 +51,7 @@ class PatternVisitor
       const auto* param = base->symbol.as_if<slang::ast::ParameterSymbol>();
       if (param == nullptr) continue;
       if (const slang::ast::Expression* written =
-              ValueWrittenAtInstantiation(inst, *param)) {
+              ValueWrittenAtInstantiation(*param)) {
         written->visit(Self());
       }
     }

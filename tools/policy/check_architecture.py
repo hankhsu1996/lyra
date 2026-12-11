@@ -371,6 +371,16 @@ Rules:
         Scope: src/lyra/lowering/ast_to_hir/, include/lyra/lowering/ast_to_hir/,
         except include/lyra/lowering/ast_to_hir/scope_members.hpp.
 
+  A036  Lowering reads what the front end's tree means, never the text the
+        tree was built from. Whether a call is a task or a function, where a
+        node was written, which kind of text gave a parameter its value: the
+        front end decides each one from the text and states it on the bound
+        node. A lowering that reads the syntax again decides it a second
+        time, in a second place, and the two can disagree. So the lowering
+        includes no syntax or token header, names no syntax node or token
+        kind, and reaches no node's syntax.
+        Scope: src/lyra/lowering/, include/lyra/lowering/.
+
 When a rule fires, the printed message includes a fixed reminder that the
 fix is to change the ownership boundary, NOT to rename the function.
 
@@ -1904,6 +1914,27 @@ def check_a035(repo_root: Path) -> list[str]:
     return errors
 
 
+# Rule A036
+A036_ROOTS = ("src/lyra/lowering", "include/lyra/lowering")
+A036_PATTERN = re.compile(
+    r"#include\s*<slang/(?:syntax/|parsing/Token)"
+    r"|(?:\.|->)\s*(?:syntax\b|getSyntax\s*\()"
+    r"|\bsyntax::|\bslang::syntax\b|\bTokenKind\b")
+
+
+def check_a036(repo_root: Path) -> list[str]:
+    errors = []
+    for path, rel in iter_files(repo_root, *A036_ROOTS):
+        for lineno, line in enumerate(path.read_text().splitlines(), 1):
+            if A036_PATTERN.search(strip_comment(line)):
+                errors.append(
+                    f"  {rel}:{lineno}: A036 reads the text the front end's "
+                    f"tree was built from; read what the bound node states, "
+                    f"and where it states nothing, the front end is where "
+                    f"that fact is added")
+    return errors
+
+
 # Self-tests
 def run_self_tests() -> bool:
     def expect(cond, msg):
@@ -2640,6 +2671,27 @@ def run_self_tests() -> bool:
             "  return hir::StructType{.members = std::move(members)};",
             "  for (const auto& field : type.members) {"):
         ok &= expect(not A035_PATTERN.search(kept), f"A035 keeps: {kept}")
+
+    # A036
+    for read in (
+            "#include <slang/syntax/AllSyntax.h>",
+            "#include <slang/parsing/TokenKind.h>",
+            "  if (expr.syntax != nullptr) {",
+            "  const auto* written = point.getSyntax();",
+            "  const auto* node = written->syntax;",
+            "  if (syntax->kind != slang::syntax::SyntaxKind::Coverpoint) {",
+            "  namespace syntax = slang::syntax;",
+            "      scoped->separator.kind != slang::parsing::TokenKind::Dot) {"):
+        ok &= expect(A036_PATTERN.search(strip_comment(read)),
+                     f"A036 reads the text: {read}")
+    for kept in (
+            "#include <slang/parsing/KnownSystemName.h>",
+            "#include <slang/parsing/LexerFacts.h>",
+            "  return frontend::SpanOf(expr.sourceRange);",
+            "  // A node built from no syntax answers with the enclosing span.",
+            "  const bool syntax_free = true;"):
+        ok &= expect(not A036_PATTERN.search(strip_comment(kept)),
+                     f"A036 keeps: {kept}")
     return ok
 
 
@@ -2681,6 +2733,7 @@ CHECKS = [
     ("A033 read set put together outside its home", check_a033),
     ("A034 test runs more at once than it reserves", check_a034),
     ("A035 scope's members read around the counted entry", check_a035),
+    ("A036 lowering reads the front end's syntax", check_a036),
 ]
 
 

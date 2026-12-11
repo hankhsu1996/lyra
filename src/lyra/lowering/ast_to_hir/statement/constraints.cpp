@@ -8,7 +8,6 @@
 #include <slang/ast/expressions/MiscExpressions.h>
 #include <slang/ast/symbols/VariableSymbols.h>
 #include <slang/ast/types/Type.h>
-#include <slang/syntax/AllSyntax.h>
 
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
@@ -31,9 +30,7 @@ auto ProcessLowerer::LowerConstraint(
     const slang::ast::Constraint& constraint, WalkFrame frame)
     -> diag::Result<hir::Constraint> {
   auto& body = *frame.current_procedural_body;
-  const auto span = constraint.syntax != nullptr
-                        ? frontend::SpanOf(constraint.syntax->sourceRange())
-                        : diag::SourceSpan{};
+  const auto span = frontend::SpanOf(constraint.sourceRange);
   const auto expr =
       [&](const slang::ast::Expression& e) -> diag::Result<hir::ExprId> {
     auto lowered = LowerExpr(e, frame);

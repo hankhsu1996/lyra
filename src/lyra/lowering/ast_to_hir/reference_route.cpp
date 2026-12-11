@@ -476,11 +476,7 @@ auto DefinitionThrough(
     -> const slang::ast::SubroutineSymbol* {
   for (const auto* defined = prototype.getFirstExternImpl(); defined != nullptr;
        defined = defined->getNextImpl()) {
-    const slang::ast::SubroutineSymbol& definition = *defined->impl;
-    if (definition.getParentScope() == port.getParentScope() &&
-        ExternDefinitionPrefix(definition) == port.name) {
-      return &definition;
-    }
+    if (defined->qualifier == &port) return defined->impl;
   }
   return nullptr;
 }

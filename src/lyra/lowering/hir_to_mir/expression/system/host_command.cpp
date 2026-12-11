@@ -2,6 +2,7 @@
 
 #include <expected>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -15,6 +16,7 @@
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/stmt.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -48,6 +50,16 @@ auto LowerHostCommandSystemSubroutineCall(
                                     : support::BuiltinFn::kRunNullHostCommand},
               .arguments = std::move(args)},
       .type = unit.builtins.int_type};
+}
+
+auto LowerHostCommandSystemSubroutineCallStmt(
+    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
+    const hir::CallExpr& call) -> diag::Result<mir::Stmt> {
+  auto run = LowerHostCommandSystemSubroutineCall(process, frame, call);
+  if (!run) return std::unexpected(std::move(run.error()));
+  return mir::Stmt{
+      .label = std::move(label),
+      .data = mir::ExprStmt{.expr = frame.Builder().Add(*std::move(run))}};
 }
 
 }  // namespace lyra::lowering::hir_to_mir

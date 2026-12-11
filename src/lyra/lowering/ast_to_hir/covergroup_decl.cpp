@@ -6,6 +6,7 @@
 #include <expected>
 #include <format>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -15,6 +16,7 @@
 #include <slang/ast/Expression.h>
 #include <slang/ast/TimingControl.h>
 #include <slang/ast/expressions/AssignmentExpressions.h>
+#include <slang/ast/expressions/ConversionExpression.h>
 #include <slang/ast/expressions/OperatorExpressions.h>
 #include <slang/ast/symbols/BlockSymbols.h>
 #include <slang/ast/symbols/ClassSymbols.h>
@@ -114,9 +116,9 @@ auto LineageOf(const slang::ast::CovergroupType& covergroup)
   return lineage;
 }
 
-// The type a coverpoint's values are compared at (LRM 19.5.7), which the class
-// counting them is specialized on: an enumeration's own where the coverpoint is
-// one, which the coverpoint's declared type, its base type, does not say.
+// The type a coverpoint's values are compared at (LRM 19.5.7): the one the
+// class counting them is specialized on, which is the coverpoint's own, or
+// `real` for the class that counts real values.
 auto ValueTypeOf(const slang::ast::ClassType& counted_by)
     -> const slang::ast::Type& {
   const slang::ast::Symbol* parameter = counted_by.find("T");
@@ -125,6 +127,23 @@ auto ValueTypeOf(const slang::ast::ClassType& counted_by)
     return counted_by.getCompilation().getRealType();
   }
   return parameter->as<slang::ast::TypeParameterSymbol>().targetType.getType();
+}
+
+// The value an element of a wildcard bin writes, without the front end's cast
+// to the coverpoint's type: that cast comes only once the value's x and z bits
+// are expanded (LRM 19.5.7), which the class counting the coverpoint does as it
+// takes the value. The front end states the cast as an implicit conversion,
+// except to an enumeration, which it casts explicitly from a value bound at the
+// enumeration's base type; a cast the value itself writes is kept.
+auto WrittenPattern(
+    const slang::ast::Expression& element, const slang::ast::Type& point_type)
+    -> const slang::ast::Expression& {
+  const slang::ast::Expression* written = &element;
+  if (point_type.isEnum() &&
+      written->kind == slang::ast::ExpressionKind::Conversion) {
+    written = &written->as<slang::ast::ConversionExpression>().operand();
+  }
+  return written->unwrapImplicitConversions();
 }
 
 // Builds one covergroup's declaration: its body, the root scope its variables
@@ -334,6 +353,25 @@ class DeclBuilder {
     return elements;
   }
 
+  // The elements of `bin`'s range list, or of one step of its sequences: the
+  // patterns a wildcard bin writes, and otherwise the values the front end has
+  // cast to the coverpoint's type.
+  auto BinElements(
+      const slang::ast::CoverageBinSymbol& bin,
+      std::span<const slang::ast::Expression* const> values)
+      -> diag::Result<std::vector<hir::ExprId>> {
+    if (!bin.isWildcard) return Elements(values);
+    const slang::ast::Type& point_type = bin.getParentScope()
+                                             ->asSymbol()
+                                             .as<slang::ast::CoverpointSymbol>()
+                                             .getType();
+    std::vector<const slang::ast::Expression*> patterns;
+    for (const slang::ast::Expression* value : values) {
+      patterns.push_back(&WrittenPattern(*value, point_type));
+    }
+    return Elements(patterns);
+  }
+
   static auto KindOf(const slang::ast::CoverageBinSymbol& bin) -> hir::BinKind {
     switch (bin.binsKind) {
       case slang::ast::CoverageBinSymbol::Bins:
@@ -386,7 +424,7 @@ class DeclBuilder {
       for (const auto& sequence : bin.getTransList()) {
         std::vector<hir::TransitionStep> steps;
         for (const auto& step : sequence) {
-          auto values = Elements(step.items);
+          auto values = BinElements(bin, step.items);
           if (!values) return std::unexpected(std::move(values.error()));
           auto least = Optional(step.repeatFrom);
           if (!least) return std::unexpected(std::move(least.error()));
@@ -412,7 +450,7 @@ class DeclBuilder {
         array = hir::FixedBins{.count = *lowered};
       }
     }
-    auto elements = Elements(bin.getValues());
+    auto elements = BinElements(bin, bin.getValues());
     if (!elements) return std::unexpected(std::move(elements.error()));
     auto set = Optional(bin.getSetCoverageExpr());
     if (!set) return std::unexpected(std::move(set.error()));
@@ -514,10 +552,7 @@ class DeclBuilder {
       case slang::ast::BinsSelectExprKind::Condition: {
         const auto& condition = expr.as<slang::ast::ConditionBinsSelectExpr>();
         const slang::ast::Symbol* target = &condition.target;
-        const diag::SourceSpan at =
-            expr.syntax != nullptr
-                ? frontend::SpanOf(expr.syntax->sourceRange())
-                : span_;
+        const diag::SourceSpan at = frontend::SpanOf(expr.sourceRange);
         // The front end warns of a cross named here where it is told to
         // tolerate it, and hands the cross over (LRM 19.6.1 names a
         // coverpoint or one of its bins).
@@ -1259,24 +1294,9 @@ auto InheritedCovergroupProperty(const slang::ast::ClassPropertySymbol& prop)
   const auto* covergroup =
       prop.getType().getCanonicalType().as_if<slang::ast::CovergroupType>();
   if (covergroup == nullptr || BaseOf(*covergroup) == nullptr) return nullptr;
-  const auto& embedding =
-      prop.getParentScope()->asSymbol().as<slang::ast::ClassType>();
-  for (const slang::ast::Type* base = embedding.getBaseClass();
-       base != nullptr && !base->isError();) {
-    const auto& cls = base->getCanonicalType().as<slang::ast::ClassType>();
-    if (const slang::ast::Symbol* found = cls.find(prop.name);
-        found != nullptr &&
-        found->kind == slang::ast::SymbolKind::ClassProperty) {
-      const auto& held = found->as<slang::ast::ClassPropertySymbol>();
-      const slang::ast::ClassPropertySymbol* further =
-          InheritedCovergroupProperty(held);
-      return further != nullptr ? further : &held;
-    }
-    base = cls.getBaseClass();
-  }
-  throw InternalError(
-      "InheritedCovergroupProperty: a covergroup extends one no base class "
-      "embeds, which the front end refuses (LRM 19.4.1)");
+  // The first covergroup of the lineage is the one a base class embeds whose
+  // property holds the instance (LRM 19.4.1).
+  return LineageOf(*covergroup).front()->classProperty;
 }
 
 auto NamesEmbeddedCovergroup(const slang::ast::ClassPropertySymbol& prop)

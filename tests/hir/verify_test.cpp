@@ -610,7 +610,6 @@ TEST(HirVerifyTest, EveryReadOfAClassNeedsItsDeclaration) {
                  .validity =
                      AssignmentAllowed{
                          .check = RunTimeCheck::kObjectIsOfTheDestinationClass},
-                 .on_invalid = InvalidAssignmentHandling::kAnswered,
                  .destination_run_time_class =
                      ScopeRunTimeClass{.slot = RunTimeClassSlotId{0}}})};
        }},

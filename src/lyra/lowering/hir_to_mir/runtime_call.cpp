@@ -272,9 +272,15 @@ auto BuildDiagnosticCallExpr(
 auto BuildNameBelowInstanceExpr(
     const mir::CompilationUnit& unit, const WalkFrame& frame, std::string below)
     -> mir::ExprId {
-  mir::Builder block = frame.Builder();
-  const mir::ExprId instance =
-      BuildEnclosingScopeReceiver(frame, unit, mir::EnclosingHops{});
+  return BuildNameBelowInstanceExpr(
+      unit, frame.Builder(),
+      BuildEnclosingScopeReceiver(frame, unit, mir::EnclosingHops{}),
+      std::move(below));
+}
+
+auto BuildNameBelowInstanceExpr(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId instance,
+    std::string below) -> mir::ExprId {
   const mir::ExprId below_id =
       BuildStringValueExpr(unit, block, std::move(below));
   return block.Add(

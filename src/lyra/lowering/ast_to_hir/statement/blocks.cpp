@@ -8,11 +8,9 @@
 
 #include <slang/ast/Statement.h>
 #include <slang/ast/Symbol.h>
+#include <slang/ast/statements/LoopStatements.h>
 #include <slang/ast/statements/MiscStatements.h>
 #include <slang/ast/symbols/BlockSymbols.h>
-#include <slang/syntax/AllSyntax.h>
-#include <slang/syntax/SyntaxKind.h>
-#include <slang/syntax/SyntaxNode.h>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/hir/procedural_scope.hpp"
@@ -110,29 +108,24 @@ class ProceduralScope {
   WalkFrame frame_;
 };
 
-// What opened a sequential block: a `for` loop declaring its own variables, a
-// `foreach` loop, which LRM 12.7.1 and 12.7.3 make an implicit block around the
-// loop, or a `begin ... end` the source wrote or a statement label opened (LRM
-// 9.3.5).
+// What opened a sequential block: a `for` loop declaring its own variables,
+// whose block declares them; a `foreach` loop, which LRM 12.7.1 and 12.7.3
+// make an implicit block around the loop; or a `begin ... end` the source wrote
+// or a statement label opened (LRM 9.3.5), a label on a `for` declaring no
+// variable among them.
 auto SequentialKindOf(const slang::ast::BlockStatement& block)
     -> hir::ProceduralScopeKind {
-  const slang::syntax::SyntaxNode* syntax =
-      block.blockSymbol != nullptr ? block.blockSymbol->getSyntax() : nullptr;
-  if (syntax == nullptr) return hir::ProceduralScopeKind::kBegin;
-  // A label on a `for` declaring no variable opens a block of its own around
-  // the loop (LRM 9.3.5), whose syntax the front end still gives as the
-  // loop's, so the two are told apart as the front end tells them: by whether
-  // the loop's first initializer declares a variable.
-  if (syntax->kind == slang::syntax::SyntaxKind::ForLoopStatement) {
-    const auto& loop = syntax->as<slang::syntax::ForLoopStatementSyntax>();
-    if (!loop.initializers.empty() &&
-        loop.initializers[0]->kind ==
-            slang::syntax::SyntaxKind::ForVariableDeclaration) {
+  if (block.body.kind == slang::ast::StatementKind::ForeachLoop) {
+    return hir::ProceduralScopeKind::kForeach;
+  }
+  const auto* list = block.body.as_if<slang::ast::StatementList>();
+  if (list == nullptr) return hir::ProceduralScopeKind::kBegin;
+  for (const slang::ast::Statement* statement : list->list) {
+    const auto* loop = statement->as_if<slang::ast::ForLoopStatement>();
+    if (loop != nullptr && !loop->loopVars.empty() &&
+        loop->loopVars.front()->getParentScope() == block.blockSymbol) {
       return hir::ProceduralScopeKind::kFor;
     }
-  }
-  if (syntax->kind == slang::syntax::SyntaxKind::ForeachLoopStatement) {
-    return hir::ProceduralScopeKind::kForeach;
   }
   return hir::ProceduralScopeKind::kBegin;
 }

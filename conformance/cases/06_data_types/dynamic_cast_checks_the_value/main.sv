@@ -1,3 +1,5 @@
+// @reports-none: error
+//
 // $cast assigns a source expression to a destination variable whose declared
 // type would not ordinarily allow it, and decides while the program runs
 // whether that particular assignment is valid. An integral value becomes an
@@ -5,10 +7,11 @@
 // on the value rather than on the two types; where the types alone settle it
 // the answer is the same every time. Called as a function it answers 1 or 0 and
 // issues no error, and an invalid assignment leaves the destination unchanged;
-// called as a task it performs the same assignment. The positions that discard
-// the answer are a statement and a for-loop step, and a void cast of the
-// function call discards it without asking for an error
-// (LRM 6.24.2, 6.24.1, 6.22.3, 6.22.4, 6.19, A.6.8).
+// called as a task it performs the same assignment. Only a call standing alone
+// as a statement is the task: a for-loop step and the operand of a void cast
+// are function calls, which discard the answer and issue no error however the
+// assignment turns out (LRM 6.24.2, 6.24.1, 6.22.3, 6.22.4, 6.19, A.6.8,
+// A.6.9).
 module Top;
   typedef enum int {RED = 1, GREEN = 2, BLUE = 4} Colour;
 
@@ -18,6 +21,7 @@ module Top;
   int colour_after_non_member;
   int colour_from_task;
   int colour_from_void_cast;
+  int colour_after_invalid_void_cast;
   int answer_for_always_admissible;
   int int_from_real;
   int answer_for_never_admissible;
@@ -63,6 +67,14 @@ module Top;
     void'($cast(c, raw));
     colour_from_void_cast = int'(c);
 
+    // The same with an assignment that is invalid: the destination keeps what
+    // it held.
+    c = GREEN;
+    colour_after_invalid_void_cast = 0;
+    raw = 3;
+    void'($cast(c, raw));
+    colour_after_invalid_void_cast = int'(c);
+
     // Two types one of which is assignment compatible with the other: the
     // answer does not depend on the value.
     r = 6.25;
@@ -85,8 +97,9 @@ module Top;
     if (!$cast(c, raw)) reached_the_negated_branch = 1;
     colour_after_negated_branch = int'(c);
 
-    // A loop step discards the answer the way a statement does, and the loop
-    // runs its steps once per iteration.
+    // A loop step calls the function and discards its answer, and the loop runs
+    // its steps once per iteration; an invalid assignment there is answered,
+    // not reported.
     c = RED;
     raw = 2;
     steps_taken = 0;
@@ -117,6 +130,9 @@ module Top;
     if (colour_from_void_cast !== 4)
       $fatal(1, "colour_from_void_cast was %0d, expected 4",
              colour_from_void_cast);
+    if (colour_after_invalid_void_cast !== 2)
+      $fatal(1, "colour_after_invalid_void_cast was %0d, expected 2",
+             colour_after_invalid_void_cast);
     if (answer_for_always_admissible !== 1)
       $fatal(1, "answer_for_always_admissible was %0d, expected 1",
              answer_for_always_admissible);

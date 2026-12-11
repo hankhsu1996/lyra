@@ -18,7 +18,6 @@
 #include <slang/ast/statements/MiscStatements.h>
 #include <slang/ast/symbols/BlockSymbols.h>
 #include <slang/ast/symbols/MemberSymbols.h>
-#include <slang/syntax/SyntaxNode.h>
 
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
@@ -100,20 +99,15 @@ auto ImmediateTypeOf(hir::AssertionTiming timing) -> support::AssertionType {
 
 // Where a sequence or property node was written, so a refusal underlines the
 // operator rather than the whole assertion -- including inside the body the
-// front end expanded a named instance into.
-//
-// This is the one node family the front end gives no source range of its own;
-// a statement, an expression, a pattern and a timing control each carry one. It
-// offers the syntax the node was built from instead, and reports its own
-// diagnostics about these nodes through it, so that is the channel a location
-// comes from here. A node built from no syntax has none, and the nearest
-// enclosing span answers for it.
+// front end expanded a named instance into. A node the front end made with no
+// text behind it was written nowhere, and the nearest enclosing span answers
+// for it.
 auto NodeSpan(const slang::ast::AssertionExpr& expr, diag::SourceSpan enclosing)
     -> diag::SourceSpan {
-  if (expr.syntax == nullptr) {
+  if (!expr.sourceRange.start().valid()) {
     return enclosing;
   }
-  return frontend::SpanOf(expr.syntax->sourceRange());
+  return frontend::SpanOf(expr.sourceRange);
 }
 
 auto RefuseAssertionForm(diag::SourceSpan span, base::DiagFormat<> what)

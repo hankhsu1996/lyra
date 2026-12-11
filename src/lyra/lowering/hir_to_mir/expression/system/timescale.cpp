@@ -1,5 +1,6 @@
 #include "lyra/lowering/hir_to_mir/expression/system/timescale.hpp"
 
+#include <array>
 #include <cstddef>
 #include <expected>
 #include <utility>
@@ -11,10 +12,13 @@
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/procedural_body.hpp"
+#include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/call_operands.hpp"
+#include "lyra/lowering/hir_to_mir/concatenation.hpp"
 #include "lyra/lowering/hir_to_mir/expression/system/operand.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
+#include "lyra/lowering/hir_to_mir/unit_object_access.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
@@ -61,20 +65,44 @@ auto LowerTimeFormatSystemSubroutineCall(
       .type = unit.builtins.void_type};
 }
 
+namespace {
+
+// The name `$printtimescale` writes for the element it is about (LRM
+// 20.4.2): an instance's path, which the run gives it, or the name the
+// elaboration settled.
+auto ElementName(
+    ProcessLowerer& process, const WalkFrame& frame, hir::ExprId element)
+    -> diag::Result<mir::ExprId> {
+  const hir::RoutedObjectRef* instance =
+      NamedInstance(process.HirBody().exprs.Get(element));
+  if (instance == nullptr) return BuildStringOperand(process, frame, element);
+  return BuildNameBelowInstanceExpr(
+      process.Owner().Unit(), frame.Builder(),
+      ScopeAtRouteEnd(process, frame, instance->id), "");
+}
+
+}  // namespace
+
 auto LowerPrintTimescaleSystemSubroutineCall(
     ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call)
     -> diag::Result<mir::Expr> {
-  mir::Builder body = frame.Builder();
-  if (call.arguments.size() != 1 || !call.arguments.front().has_value()) {
+  const std::vector<hir::ExprId> operands = RequiredOperands(call);
+  if (operands.size() != 2) {
     throw InternalError(
-        "$printtimescale reaches MIR holding the line it writes, which the "
-        "elaboration settles");
+        "$printtimescale reaches MIR holding the element it names and the "
+        "unit and precision the elaboration settles for it");
   }
-  auto line = process.LowerExpr(
-      process.HirBody().exprs.Get(*call.arguments.front()), frame);
-  if (!line) return std::unexpected(std::move(line.error()));
-  const mir::ExprId text_id = body.Add(*std::move(line));
-  return BuildStdoutLineCallExpr(process.Owner(), body, text_id);
+  auto name = ElementName(process, frame, operands[0]);
+  if (!name) return std::unexpected(std::move(name.error()));
+  auto scale = BuildStringOperand(process, frame, operands[1]);
+  if (!scale) return std::unexpected(std::move(scale.error()));
+  const auto& unit = process.Owner().Unit();
+  mir::Builder body = frame.Builder();
+  const std::array<mir::ExprId, 4> parts{
+      BuildStringValueExpr(unit, body, "Time scale of ("), *name,
+      BuildStringValueExpr(unit, body, ") is "), *scale};
+  return BuildStdoutLineCallExpr(
+      process.Owner(), body, BuildStringJoin(unit, body, parts));
 }
 
 }  // namespace lyra::lowering::hir_to_mir

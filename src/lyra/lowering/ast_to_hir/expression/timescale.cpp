@@ -2,10 +2,10 @@
 
 #include <cstdint>
 #include <expected>
-#include <format>
 #include <optional>
 #include <string>
 #include <utility>
+#include <variant>
 
 #include <slang/ast/HierarchicalReference.h>
 #include <slang/ast/Scope.h>
@@ -18,11 +18,10 @@
 #include <slang/numeric/SVInt.h>
 #include <slang/numeric/Time.h>
 #include <slang/parsing/KnownSystemName.h>
-#include <slang/syntax/AllSyntax.h>
-#include <slang/syntax/SyntaxPrinter.h>
 
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/overloaded.hpp"
 #include "lyra/base/time.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
@@ -30,6 +29,7 @@
 #include "lyra/hir/subroutine_ref.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/lowering/ast_to_hir/constant_value.hpp"
+#include "lyra/lowering/ast_to_hir/expression/references.hpp"
 #include "lyra/lowering/ast_to_hir/integral_constant.hpp"
 #include "lyra/lowering/ast_to_hir/time_resolution.hpp"
 #include "lyra/support/system_subroutine.hpp"
@@ -40,34 +40,15 @@ namespace {
 
 using slang::parsing::KnownSystemName;
 
-// The name the call wrote for the instance it names, which is what the
-// clause's own example prints for one named by a path (LRM 20.4.2).
-auto WrittenName(const slang::ast::CallExpression& call) -> std::string {
-  const auto* invocation =
-      call.syntax == nullptr
-          ? nullptr
-          : call.syntax->as_if<slang::syntax::InvocationExpressionSyntax>();
-  if (invocation == nullptr || invocation->arguments == nullptr ||
-      invocation->arguments->parameters.empty()) {
-    throw InternalError(
-        "LowerTimescaleCall: a `$printtimescale` naming a design element is a "
-        "call written with that name");
-  }
-  const auto* written = invocation->arguments->parameters[0]
-                            ->as_if<slang::syntax::OrderedArgumentSyntax>();
-  if (written == nullptr) {
-    throw InternalError(
-        "LowerTimescaleCall: a `$printtimescale` names its design element by "
-        "position");
-  }
-  return slang::syntax::SyntaxPrinter{}
-      .setIncludeTrivia(false)
-      .print(*written->expr)
-      .str();
-}
+// The design element a timescale call is about, as `$printtimescale` names it
+// in its line (LRM 20.4.2): an instance by the path a run gives it, which one
+// compiled body cannot know for every instance it serves, and anything else
+// by the name the elaboration settles.
+using NamedElement =
+    std::variant<const slang::ast::ArbitrarySymbolExpression*, std::string>;
 
 struct NamedTimeScale {
-  std::string name;
+  NamedElement element;
   slang::TimeScale scale;
 };
 
@@ -117,7 +98,7 @@ auto TimeScaleNamedBy(
       std::get<slang::ast::CallExpression::SystemCallInfo>(call.subroutine);
   if (call.arguments().empty()) {
     return NamedTimeScale{
-        .name = unit_lowerer.Unit().source_name,
+        .element = unit_lowerer.Unit().source_name,
         .scale = info.scope->getTimeScale().value_or(slang::TimeScale{})};
   }
   const auto& named =
@@ -125,12 +106,13 @@ auto TimeScaleNamedBy(
   if (const auto* unit =
           named.symbol->as_if<slang::ast::CompilationUnitSymbol>()) {
     return NamedTimeScale{
-        .name = "$unit", .scale = unit->timeScale.value_or(slang::TimeScale{})};
+        .element = "$unit",
+        .scale = unit->timeScale.value_or(slang::TimeScale{})};
   }
   const auto* instance = named.symbol->as_if<slang::ast::InstanceSymbol>();
   if (instance != nullptr && StartsWhereNoPlacementMovesIt(info, named)) {
     return NamedTimeScale{
-        .name = WrittenName(call),
+        .element = &named,
         .scale = instance->body.getTimeScale().value_or(slang::TimeScale{})};
   }
   if (instance != nullptr ||
@@ -171,20 +153,30 @@ auto LowerTimescaleQuery(
       *type_id, span);
 }
 
-// `$printtimescale` as the write of its line, whose every part the
-// elaboration settles (LRM 20.4.2).
+// `$printtimescale` as the write of its line (LRM 20.4.2), handed the element
+// it names and the unit and precision the elaboration settles for it.
 auto LowerPrintTimescale(
     UnitLowerer& unit_lowerer, WalkFrame frame,
     const slang::ast::CallExpression& call, diag::SourceSpan span)
     -> diag::Result<hir::Expr> {
   auto named = TimeScaleNamedBy(unit_lowerer, call, span);
   if (!named) return std::unexpected(std::move(named.error()));
-  const std::string line = std::format(
-      "Time scale of ({}) is {}", named->name, named->scale.toString());
   const hir::TypeId string_type =
       unit_lowerer.Unit().types.Intern(hir::Type{hir::StringType{}});
-  hir::Expr line_expr = MakeConstantValueExpr(
-      hir::ConstantValue{.data = line}, string_type, span);
+  const auto text = [&](std::string value) {
+    return MakeConstantValueExpr(
+        hir::ConstantValue{.data = std::move(value)}, string_type, span);
+  };
+  auto element = std::visit(
+      Overloaded{
+          [&](const slang::ast::ArbitrarySymbolExpression* instance) {
+            return LowerArbitrarySymbol(unit_lowerer, frame, *instance, span);
+          },
+          [&](const std::string& name) -> diag::Result<hir::Expr> {
+            return text(name);
+          }},
+      named->element);
+  if (!element) return std::unexpected(std::move(element.error()));
   auto type_id = unit_lowerer.InternExpressionType(call, span);
   if (!type_id) return std::unexpected(std::move(type_id.error()));
   const auto* desc = support::FindSystemSubroutine(call.getSubroutineName());
@@ -198,7 +190,9 @@ auto LowerPrintTimescale(
       .data =
           hir::CallExpr{
               .callee = hir::SystemSubroutineRef{.id = desc->id},
-              .arguments = {frame.Exprs().Add(std::move(line_expr))}},
+              .arguments =
+                  {frame.Exprs().Add(*std::move(element)),
+                   frame.Exprs().Add(text(named->scale.toString()))}},
       .span = span,
   };
 }

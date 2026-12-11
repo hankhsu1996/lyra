@@ -2,9 +2,12 @@
 
 #include <expected>
 #include <utility>
+#include <variant>
 
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -12,6 +15,16 @@
 #include "lyra/mir/expr_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
+
+// The instance an operand of a system task names, as the route that reaches
+// its object -- a scope `$dumpvars` dumps, the element `$printtimescale`
+// writes of (LRM 21.7.1.2, 20.4.2) -- and nothing where the operand is a value.
+inline auto NamedInstance(const hir::Expr& operand)
+    -> const hir::RoutedObjectRef* {
+  const auto* primary = std::get_if<hir::PrimaryExpr>(&operand.data);
+  return primary != nullptr ? std::get_if<hir::RoutedObjectRef>(&primary->data)
+                            : nullptr;
+}
 
 // An operand of a system subroutine the runtime reads as text -- a file name,
 // an open mode, a plusarg's name, a command line -- as the string it holds. The

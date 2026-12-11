@@ -460,12 +460,6 @@ struct CovergroupOptionsExpr {
   auto operator==(const CovergroupOptionsExpr&) const -> bool = default;
 };
 
-// How an invalid assignment is handled, which LRM 6.24.2 makes the whole of
-// what the two spellings of the construct differ in: the answer is the only
-// report where the source called the function, and the design is told where it
-// called the task.
-enum class InvalidAssignmentHandling : std::uint8_t { kAnswered, kReported };
-
 // What a dynamic cast asks of the value while it runs, in the cases where the
 // two declared types allow the assignment at all. Which one it is follows from
 // who fixes the values the destination's type accepts: an enumeration fixes
@@ -513,9 +507,15 @@ using AssignmentValidity = std::variant<NoAssignmentAllowed, AssignmentAllowed>;
 
 // LRM 6.24.2 `$cast`, the dynamic cast: the source asks for an assignment the
 // two declared types would not ordinarily allow, and the destination takes the
-// value where that assignment turns out to be valid. The expression answers 1
-// where it was and 0 where it was not, and the destination is written only in
-// the first case, so an invalid assignment leaves it holding what it held.
+// value where that assignment turns out to be valid, so an invalid assignment
+// leaves it holding what it held.
+//
+// The standard declares it both as a function and as a task, and the
+// expression's type says which one the call is, as a call's type is the result
+// type of what it resolved to. Typed `int` it is the function, answering 1
+// where the assignment was valid and 0 where it was not; typed void it is the
+// task, which has no answer and reports an invalid assignment to the design
+// instead.
 //
 // `destination` names storage the way an assignment's left side does, by
 // standing in this position rather than by any tag on the expression. What
@@ -540,7 +540,6 @@ struct DynamicCastExpr {
   ExprId destination;
   ExprId source;
   AssignmentValidity validity;
-  InvalidAssignmentHandling on_invalid;
   std::optional<RunTimeClassReach> destination_run_time_class;
 
   auto operator==(const DynamicCastExpr&) const -> bool = default;

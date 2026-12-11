@@ -192,6 +192,11 @@ struct DelayRead {
     const mir::CompilationUnit& unit, const WalkFrame& frame, std::string below)
     -> mir::ExprId;
 
+// The same for the instance object `instance` points to, built in `block`.
+[[nodiscard]] auto BuildNameBelowInstanceExpr(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId instance,
+    std::string below) -> mir::ExprId;
+
 // The string LRM 21.2.1.5 `%m` names, and LRM 20.10 has a severity task's
 // report name: the hierarchical name of the scope `frame` lowers in -- the
 // innermost named block around it when there is one (LRM 9.3.5), a task or

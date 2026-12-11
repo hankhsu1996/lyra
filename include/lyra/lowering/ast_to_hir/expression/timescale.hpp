@@ -19,8 +19,8 @@ namespace lyra::lowering::ast_to_hir {
 // value, and everything they answer is fixed at elaboration, so each is
 // resolved ahead of the argument loop: `$timeunit` and `$timeprecision` are
 // the constants the front end evaluates them to (LRM 11.2.1), and
-// `$printtimescale` writes the line made of the element's name and the same
-// two values. Returns nullopt when the call is none of them.
+// `$printtimescale` is handed the element and the same two values for the
+// line it writes. Returns nullopt when the call is none of them.
 auto LowerTimescaleCall(
     UnitLowerer& unit_lowerer, WalkFrame frame,
     const slang::ast::CallExpression& call, diag::SourceSpan span)
