@@ -249,6 +249,29 @@ a library.
   element at its position by a reference formed from the array's as a write through it would form
   one. So the runtime is handed references and positions and never a type to walk, and a write the
   solver makes is told at the element it wrote.
+- **An operand reaches its part one way: by the place it names in HIR, from the value its selects
+  begin from through each select, member and property on the way, as rustc's analyses read a place
+  off its typed source tree.** The constraint only tells the place's parts apart: what the way
+  begins from, which positions the call chooses, and where the frame already holds a value. The
+  value the way begins from is storage a name declares, or a value computed -- a parameter's, what a
+  function answers -- which is evaluated once where the constraint is stated and held, as clang
+  materializes a temporary before a member of it is read, so every part of it the constraint reads
+  is a part of that one value. Being computed before the solver runs, as a function's answer is, it
+  has the random variables it reads chosen first (LRM 18.3, 18.5.11). The part is a variable of the
+  problem only where the whole way lies in storage a variable is (LRM 18.4); any other part, of a
+  held value included, is read as it is now (LRM 18.3), whatever position it is selected at, so a
+  position a random variable decides chooses among values the description holds. An unpacked array
+  in a set stands for each of its singular elements, those of an array of arrays at any depth (LRM
+  11.4.13), as one a uniqueness constraint names stands for its leaf elements (LRM 18.5.4), so both
+  are stated by one walk to those elements, each read as any other part is. The element a
+  reduction's `with` clause names is the array's own element at the index the clause binds (LRM
+  7.12.4), so a way that begins at it begins at that element, and a part of it is a part of the
+  array. A static property or method named through a value is the member itself, which the value's
+  type fixes, as clang makes a member naming a static data member that declaration's lvalue and
+  calls a static method directly. The value is still evaluated first, as clang evaluates such a base
+  as an ignored expression, because evaluating it may meet an error that fails the call (LRM
+  18.5.12); it may itself be a null handle, since only a member that is not static needs an object
+  (LRM 8.4).
 - **A select at a position a random variable decides stands for the part the answer's position
   reaches**, as the element constraint of a constraint library does; LRM 18.4 and 18.5.7.1 list what
   an index may read without naming a random variable or forbidding one, and the ruling is in

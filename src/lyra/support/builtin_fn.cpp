@@ -3053,11 +3053,6 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "constraint_unique_member",
           .declaration = RuntimeFunction("ConstraintUniqueMember"),
           .takes_the_location = false};
-    case BuiltinFn::kConstraintUniqueArray:
-      return {
-          .name = "constraint_unique_array",
-          .declaration = RuntimeFunction("ConstraintUniqueArray"),
-          .takes_the_location = false};
     case BuiltinFn::kConstraintUniqueRequire:
       return {
           .name = "constraint_unique_require",

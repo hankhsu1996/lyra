@@ -133,7 +133,7 @@ auto UnitWithProcess(const Fill& fill) -> CompilationUnit {
 // One piece of source stands at one position, so an expression reached as both
 // operands of one operation is refused, and the refusal names the expression,
 // where it is, and what reaches it.
-TEST(HirVerifyTest, AnExpressionReachedFromTwoPlacesIsRefused) {
+TEST(HirVerifyTest, AnExpressionReachedTwiceIsRefused) {
   CompilationUnit unit("U", "U");
   const ExprId target = AddLeaf(unit);
   const ExprId shared = AddLeaf(unit);
@@ -151,8 +151,7 @@ TEST(HirVerifyTest, AnExpressionReachedFromTwoPlacesIsRefused) {
     EXPECT_NE(message.find("the root scope of unit 'U'"), std::string::npos)
         << message;
     EXPECT_NE(
-        message.find(
-            "reached from 2 places: a binary operation, a binary operation"),
+        message.find("reached 2 times: a binary operation, a binary operation"),
         std::string::npos)
         << message;
   }
@@ -181,8 +180,8 @@ TEST(HirVerifyTest, AnExpressionNothingHoldsReachesNothing) {
 }
 
 // A sensitivity describes what its holder waits on in terms of expressions the
-// holder already reaches, so naming one there is no second place it stands at.
-TEST(HirVerifyTest, ADescriptionIsNoPlace) {
+// holder already reaches, so naming one there is no second reach of it.
+TEST(HirVerifyTest, ADescriptionIsNoReach) {
   CompilationUnit unit("U", "U");
   const ExprId target = AddLeaf(unit);
   const ExprId lhs = AddLeaf(unit);
@@ -240,7 +239,7 @@ TEST(HirVerifyTest, ABodyIsHeldToATreeThroughItsStatements) {
         << message;
     EXPECT_NE(
         message.find(
-            "reached from 2 places: an expression statement, an expression "
+            "reached 2 times: an expression statement, an expression "
             "statement"),
         std::string::npos)
         << message;
@@ -248,7 +247,7 @@ TEST(HirVerifyTest, ABodyIsHeldToATreeThroughItsStatements) {
 }
 
 // A variable's declaration holds its declaration assignment, so one a
-// statement holds as well stands at two places.
+// statement holds as well is reached twice.
 TEST(HirVerifyTest, ADeclarationAssignmentIsHeldByItsVariable) {
   const auto declaring = [](bool shared_with_a_statement) {
     return UnitWithProcess([=](const CompilationUnit& u, ProceduralBody& b) {
@@ -274,8 +273,7 @@ TEST(HirVerifyTest, ADeclarationAssignmentIsHeldByItsVariable) {
 }
 
 // A pattern holds the constant it matches against (LRM 12.6), so one that is
-// an operand of the expression the pattern stands in as well stands at two
-// places.
+// an operand of the expression the pattern stands in as well is reached twice.
 TEST(HirVerifyTest, AConstantIsHeldByItsPattern) {
   const auto matching = [](bool shared_with_an_arm) {
     return UnitWithProcess([=](const CompilationUnit& u, ProceduralBody& b) {

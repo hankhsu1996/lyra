@@ -562,8 +562,6 @@ void lyra_rt_constraint_distribution_default(
 auto lyra_rt_constraint_unique_set(const void* problem) -> std::int64_t;
 void lyra_rt_constraint_unique_member(
     const void* problem, std::int64_t set, std::int64_t term);
-void lyra_rt_constraint_unique_array(
-    const void* problem, std::int64_t set, const void* reference);
 void lyra_rt_constraint_unique_require(
     const void* problem, std::int64_t set, std::int64_t guard);
 auto lyra_rt_constraint_array_size(

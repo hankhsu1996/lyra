@@ -12,6 +12,7 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/case_keyword.hpp"
 #include "lyra/hir/expr.hpp"
+#include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/published_target.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
@@ -234,7 +235,7 @@ struct SelectedBase {
 // 7.10.1), an array for each dimension of a `foreach` (LRM 12.7.3).
 template <ExprLowerer Lowerer>
 auto EvaluateSelectedBase(
-    Lowerer& lowerer, const WalkFrame& at, const hir::Expr& base)
+    Lowerer& lowerer, const WalkFrame& at, hir::ExprId base)
     -> diag::Result<SelectedBase>;
 
 // The object a method changes (LRM 6.16, 7.5.3, 7.9, 7.10.2, 7.12.2): the place

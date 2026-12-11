@@ -1,6 +1,7 @@
 // What a class declares joins a call of randomize() however it is declared: a
 // structure member declared random (LRM 18.4), a static random property, which
-// every object shares, a constraint block declared in the class and defined
+// every object shares and a constraint may name through a handle to any of
+// them (LRM 8.9), a constraint block declared in the class and defined
 // outside it, and one a pure prototype leaves to the class that extends it
 // (LRM 18.5.1, 18.5.2), a function a constraint calls (LRM 18.5.11), and every
 // object an array of random handles reaches (LRM 18.4). A call given `null`
@@ -34,6 +35,22 @@ module Top;
     shared < 5;
   }
 
+  class Store;
+    static rand bit [3:0] keys[2];
+  endclass
+
+  class Through;
+    rand Store st;
+    rand bit [3:0] k;
+    constraint named_through {
+      unique {st.keys};
+      k inside {st.keys};
+    }
+    function new;
+      st = new;
+    endfunction
+  endclass
+
   class Inner;
     rand bit [3:0] w;
     constraint high { w > 10; }
@@ -54,13 +71,17 @@ module Top;
   int scope_true;
   int scope_false;
   bit inners_high;
+  int through_answered;
+  bit through_held;
 
   initial begin
     Leaf l;
     Holder h;
+    Through t;
     int x;
     l = new;
     h = new;
+    t = new;
     calls = -1;
     violations = -1;
     fixed_kept = 0;
@@ -94,6 +115,9 @@ module Top;
 
     void'(h.randomize());
     inners_high = h.inners[0].w > 10 && h.inners[1].w > 10 && h.inners[2].w > 10;
+
+    through_answered = t.randomize();
+    through_held = Store::keys[0] != Store::keys[1] && t.k inside {Store::keys};
   end
 
   final begin
@@ -106,6 +130,8 @@ module Top;
     if (scope_true !== 1 || scope_false !== 0)
       $fatal(1, "std::randomize() answered %0d and %0d", scope_true, scope_false);
     if (inners_high !== 1) $fatal(1, "an object an array of handles reaches was not randomized");
+    if (through_answered !== 1 || through_held !== 1)
+      $fatal(1, "a static array named through a handle answered %0d", through_answered);
     $display("All checks passed");
   end
 endmodule

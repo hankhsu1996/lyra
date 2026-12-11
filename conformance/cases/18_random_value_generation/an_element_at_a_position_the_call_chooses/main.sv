@@ -8,13 +8,14 @@
 // constraint is written: a class's block, a call's inline constraints
 // (LRM 18.7), `std::randomize` (LRM 18.12), and every constraint form. An
 // index past the array reads the element type's default, or an associative
-// array's own (LRM 7.4.5, 7.9.11), which an answer may take. A queue's index
-// may count back from its last element (LRM 7.10.1). A position a function's
-// argument reads -- an index, a part-select's bound, or one the value a method
-// in it acts on is reached by -- is chosen before the call (LRM 18.5.11). An
-// index the call does not choose, held by its mode (LRM 18.8), left out of the
-// call's list (LRM 18.11) or read from a state variable, names the element it
-// holds.
+// array's own (LRM 7.4.5, 7.9.11), which an answer may take. A uniqueness
+// constraint over a row names the row's leaf elements (LRM 18.5.4). A queue's
+// index may count back from its last element (LRM 7.10.1). A position a
+// function's argument reads -- an index, a part-select's bound, or one the
+// value a method in it acts on is reached by -- is chosen before the call (LRM
+// 18.5.11). An index the call does not choose, held by its mode (LRM 18.8),
+// left out of the call's list (LRM 18.11) or read from a state variable, names
+// the element it holds.
 module Top;
   class Sub;
     rand bit [3:0] x;
@@ -58,6 +59,18 @@ module Top;
       foreach (c[n]) c[n] != 0;
       c[m] == 0;
     }
+  endclass
+
+  // A row of a random array as a uniqueness constraint's item, at an index a
+  // function returns before the call: the leaf elements of the row it holds
+  // there.
+  class PastRow;
+    rand bit [3:0] rows[3][2];
+    int at;
+    constraint distinct { unique {rows[row()]}; }
+    function int row();
+      return at;
+    endfunction
   endclass
 
   // Arrays whose size the call chooses first (LRM 18.5.7.1).
@@ -289,6 +302,7 @@ module Top;
 
   initial begin
     Fixed fixed;
+    PastRow past_row;
     Sized sized;
     State state;
     Defaulted defaulted;
@@ -306,6 +320,7 @@ module Top;
     bit [1:0] picked;
     int total;
     fixed = new;
+    past_row = new;
     sized = new;
     state = new;
     defaulted = new;
@@ -337,6 +352,12 @@ module Top;
         $fatal(1, "a descending range's element %0d holds %0d", fixed.j,
                fixed.down[fixed.j]);
       if (fixed.m < 4) $fatal(1, "a read past the end chose position %0d", fixed.m);
+
+      past_row.at = 1;
+      answered = past_row.randomize();
+      if (answered !== 1) $fatal(1, "a row's uniqueness answered %0d", answered);
+      if (past_row.rows[1][0] === past_row.rows[1][1])
+        $fatal(1, "row 1 holds %0d twice", past_row.rows[1][0]);
 
       sized.d = {};
       sized.q = {};

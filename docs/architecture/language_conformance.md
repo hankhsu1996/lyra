@@ -838,6 +838,33 @@ strength, or, for a strength on each bit, an array of buffers,
 `buf (weak0, weak1) b[3:0] (bus, 4'b0101)` (28.3.6). The two agree while no delay is written, since
 each buffer of the array chooses its own delay by the bit it gives.
 
+#### A constraint's set member of array type that reads a random variable
+
+```systemverilog
+localparam int A[2] = '{1, 2};
+localparam int B[2] = '{3, 4};
+class C;
+  rand bit pick;
+  rand int n;
+  constraint c { n inside {pick ? A : B}; }
+endclass
+```
+
+18.3: "A constraint may be any expression containing operands of integral or real types only.
+Subexpressions of a constraint may include operands that are neither integral nor real if the
+subexpression contains no random variables and the result of the subexpression has an integral or
+real type." `pick ? A : B` is an unpacked array and reads the random variable `pick`. Forbidden.
+
+The front end accepts it with no diagnostic. It asks whether an operand's type is one a random
+variable may have, and an unpacked array may be one (18.4). The standard still gives the text a
+meaning. 11.4.11 and 11.4.13 define its value: the conditional returns one array, and the set holds
+each element of it. A subexpression whose type is not integral or real is no part of what the solver
+solves (18.3), so its value is computed before the constraints are solved, as a function's answer
+is, and the random variables it reads are chosen first (18.5.11). Lyra carries it out that way:
+`pick` is chosen before `n`, so a call fails where the `pick` chosen leaves `n` no value. The text
+`if (pick) n inside {A}; else n inside {B};` (18.5.6) solves `pick` and `n` together. Write the
+`if`.
+
 ### Forbidden or not settled, accepted by the front end, and refused by Lyra
 
 #### A cross bin selecting the bins of a coverpoint the cross does not cross

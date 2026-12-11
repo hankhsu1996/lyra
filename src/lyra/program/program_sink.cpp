@@ -1092,7 +1092,6 @@ void BindValueEntries(const auto& add) {
       &lyra_rt_constraint_distribution_default);
   add("lyra_rt_constraint_unique_set", &lyra_rt_constraint_unique_set);
   add("lyra_rt_constraint_unique_member", &lyra_rt_constraint_unique_member);
-  add("lyra_rt_constraint_unique_array", &lyra_rt_constraint_unique_array);
   add("lyra_rt_constraint_unique_require", &lyra_rt_constraint_unique_require);
   add("lyra_rt_constraint_array_size", &lyra_rt_constraint_array_size);
   add("lyra_rt_constraint_want", &lyra_rt_constraint_want);

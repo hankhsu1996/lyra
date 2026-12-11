@@ -508,7 +508,10 @@ void ConstraintProblem::List(
     return;
   }
   const std::size_t index = variables_.size();
-  AddVariable(lent, value, type, true, nullptr, members);
+  // A variable settled before the description is stated again is held, as
+  // one a declaration names is.
+  AddVariable(
+      lent, value, type, !settled_.contains(lent.storage), nullptr, members);
   if (chosen_bits.has_value()) {
     variables_[index].chosen = std::vector<bool>(WidthOf(type), false);
   }

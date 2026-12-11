@@ -5,7 +5,10 @@
 // size holds where the hard ones allow it (LRM 18.5.13). A reduction of an array
 // -- sum(), xor(), with or without a `with` clause naming the element and its
 // index -- is an expression over its elements a constraint can hold (LRM
-// 18.5.7.2).
+// 18.5.7.2). Where an element is itself an array, the clause reaches its
+// elements through `item` as through the array, each a random variable (LRM
+// 7.12.4, 18.4), and a function the clause calls on one of them reads it as
+// chosen (LRM 18.5.11).
 module Top;
   class Arrays;
     rand bit [7:0] data[];
@@ -37,6 +40,16 @@ module Top;
       data.sum() with (int'(item) * (item.index + 1)) < 1000;
       data.xor() != 0;
     }
+    rand bit [3:0] grid[2][3];
+    rand int total;
+    constraint rows {
+      grid.sum() with (int'(item[1])) == 25;
+      grid.sum() with (int'(item[2]) * (item.index + 1)) == 9;
+      total == grid.sum() with (same(item[0]));
+    }
+    function int same(bit [3:0] v);
+      return v;
+    endfunction
   endclass
 
   int calls;
@@ -68,6 +81,9 @@ module Top;
       foreach (a.data[i]) parity ^= a.data[i];
       if (parity == 0) violations++;
       if (a.preferred.size() != 3) violations++;
+      if (int'(a.grid[0][1]) + int'(a.grid[1][1]) != 25) violations++;
+      if (int'(a.grid[0][2]) + 2 * int'(a.grid[1][2]) != 9) violations++;
+      if (a.total != int'(a.grid[0][0]) + int'(a.grid[1][0])) violations++;
     end
   end
 
