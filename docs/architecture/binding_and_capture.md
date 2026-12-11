@@ -73,11 +73,12 @@ this doc owns only the lexical half.
    forwarding capture so its child can capture from it. Reaching past an intervening body to an
    outer body's materialization is not representable.
 
-5. **Carrier is per-boundary; view is per-body.** What crosses a boundary is a carrier sufficient
+5. **Carrier is per-boundary; view is per-binding.** What crosses a boundary is a carrier sufficient
    for the capturing body to obtain the binding (a value, a reference to an observable cell, an
-   owning or shared handle). How a body uses a captured binding -- snapshot now, keep a live alias,
-   retain ownership -- is decided by that body's own requirement. An inner body's view never
-   dictates an intervening body's carrier.
+   owning or shared handle), read from the parent's own materialization. How a body uses a captured
+   binding -- snapshot now, keep a live alias, retain ownership -- is decided by what the binding
+   is, and by lifting where a body can outlive the scope declaring it, so every body capturing one
+   binding uses it the same way.
 
 6. **Lifetime is carried, never reached for.** A body that can outlive the frame that materialized a
    binding captures a carrier over stable storage (an owning or shared handle, or a value snapshot),
@@ -145,9 +146,9 @@ Each shape below fails an invariant above.
   It fails invariant 9: a pointer carries no lifetime, and two carriers of one object are two facts
   that must agree; the closure carries the share and derives the receiver from it, the one
   derivation canonical carrier uniqueness permits.
-- **Blind carrier propagation.** Forcing every intervening body to adopt an inner body's view --
-  propagating "by value" or "by reference" unchanged through a forwarding chain instead of choosing
-  a carrier per boundary and a view per body. It fails invariant 5.
+- **A view chosen by the capturing body.** Letting a closure's own needs pick whether it snapshots,
+  aliases or owns a binding, so two bodies capturing one variable see two different things -- a copy
+  in one, the variable in the other. It fails invariant 5.
 - **Climbing block scopes across a callable boundary** to reach an outer binding, or treating a
   callable boundary as a kind of block boundary. It fails invariants 3 and 8.
 - **Lifetime by reachability.** Relying on a parent frame still being live to reach a captured
@@ -161,11 +162,11 @@ Each shape below fails an invariant above.
 The whole model is one recursive resolution. Conceptually:
 
 ```text
-EnsureAvailable(body, logical_binding, requirement) -> body_local_binding:
+EnsureAvailable(body, logical_binding) -> body_local_binding:
   if body already materializes logical_binding:        return it
-  parent = EnsureAvailable(body.lexical_parent, logical_binding, transport)
+  parent = EnsureAvailable(body.lexical_parent, logical_binding)
   field  = capture parent into body as a carrier
-  view   = expose field per requirement (snapshot / alias / owning)
+  view   = expose field by what logical_binding is (snapshot / alias / owning)
   record body materializes logical_binding as view;    return view
 ```
 
@@ -313,19 +314,23 @@ guarantee that order at the construction site emits the temporaries explicitly.
 
 ### Carrier and view
 
-- **View** (per body): how a body uses a captured binding -- snapshot, alias, or owning. Decided by
-  the capturing body's own requirement; an inner body's view never dictates an intervening body's
-  carrier.
+- **View** (per binding): how a body uses a captured binding -- snapshot, alias, or owning. Decided
+  by what the captured origin is, as below, and the same in every body that captures it.
 - **Carrier** (per boundary): what is read at the construction site to initialize the field.
 
-The view is decided by closure-kind policy, not by lexical nesting depth and not lazily by the first
-use. Every capture is a **forwarded capture**: while a body is lowered, a reference to an origin
-outside the body's boundary is captured automatically, and the view is the closure kind's policy
-applied to the origin's relation to the closure's construction scope. For a `fork` branch, the
-construction scope is the explicit set of the fork's own block-item declarations: an origin in that
-set is snapshotted, an enclosing origin aliases, and an enclosing origin a longer-lived body could
-outlive is lifted upstream to an owning carrier. The relation is set membership over origins, never
-a depth.
+The view is decided by what the captured origin is -- not by lexical nesting depth, not by where the
+origin is declared relative to the construction site, and not lazily by the first use. Every capture
+is a **forwarded capture**: while a body is lowered, a reference to an origin outside the body's
+boundary is captured automatically. A variable of an enclosing body -- a procedural variable, a
+subroutine's static, an iterator, a pattern variable -- is one variable every body naming it shares,
+so a write by one is what another reads and a wait on it watches it (LRM 6.21, 9.3.2); its view is
+an alias of its storage, and where a body could outlive the scope declaring it, the variable is
+lifted upstream and reached through an owning carrier. What a body is entered on, the instance and
+run-time class it belongs to, its construction table and where it was called are values fixed when
+the closure is built, and are snapshotted. A `fork` branch follows the same rule: the fork's own
+block-item declarations are variables of the fork's scope, which encloses every branch, initialized
+once each time execution enters the fork (LRM 9.3.2), so every branch of one entry aliases the same
+variable.
 
 A value a deferred body must freeze at construction time but that is not a source variable -- a
 non-blocking assignment's target reference and operand snapshots, a postponed `$display`'s
@@ -334,8 +339,7 @@ synthesized origin) and then forwarded like any binding. There is no separate "c
 expression" path; the closure layer only ever forwards bindings.
 
 A body's lexical declaration ownership lives in the block tree (where a declaration statement sits),
-not in a stored scope id; the construction-scope set is the only additional fact a capture policy
-needs, and it is explicit at the construction site.
+not in a stored scope id; a capture's view needs no fact beyond the origin itself.
 
 ### Resolver
 
@@ -364,8 +368,8 @@ the canonical carrier (a projection or temporary) or they are in fact distinct c
 6. Closure fields are evaluated at the construction site in capture order; a non-inline source is
    materialized as a sequenced temporary, and the canonical field layout never reorders an
    observable side effect.
-7. Capture view is decided by closure-kind policy from the origin's relation to the construction
-   scope, never by lexical depth and never by first-use order.
+7. Capture view is decided by what the origin is, never by lexical depth, never by where it is
+   declared relative to the construction site, and never by first-use order.
 8. Every non-parameter local has exactly one declaration site; every reference to it is lexically
    dominated by that site and does not escape its lexical lifetime. Flat per-callable locals have no
    per-block arena to keep a reference inside its block, so this is a construction invariant and a
@@ -388,15 +392,15 @@ Each fails a representation invariant above.
   access in another. It fails representation invariant 1: source resolution and carrier availability
   are distinct steps.
 - A capture-mode flag or enum beside the slot type. It fails representation invariant 4.
-- A capture view chosen by lexical nesting depth, or by the first use encountered during traversal.
-  It fails representation invariant 7.
+- A capture view chosen by lexical nesting depth, by the first use encountered during traversal, or
+  by a set of origins the construction site names. It fails representation invariant 7.
 - A lifted variable whose origin becomes its handle's (one variable, two origins). It fails
   representation invariant 5.
 - An environment slot source left as a detached side-effecting expression, relied upon to evaluate
   correctly without an explicit sequencing point. It fails representation invariant 6.
-- A stored lexical-scope id duplicating the block tree, used to decide capture policy. It fails
-  invariant 8: block structure does not resolve references, and the construction-scope set is the
-  one fact a policy needs.
+- A stored lexical-scope id duplicating the block tree, used to decide a capture's view. It fails
+  invariant 8: block structure does not resolve references, and the view needs no fact beyond the
+  origin.
 - A binding subsystem inventing a second projection or place language instead of reusing the
   existing access expressions. It fails representation invariant 1: a projection is an ordinary
   access expression.

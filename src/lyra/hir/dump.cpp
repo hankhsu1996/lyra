@@ -3406,13 +3406,13 @@ class HirDumper {
   void DumpForkStmtNode(const ProceduralBody& p, StmtId id, const ForkStmt& f) {
     Line(
         std::format(
-            "Stmt[{}] ForkStmt {} (locals={}, branches={}) "
+            "Stmt[{}] ForkStmt {} (declarations={}, branches={}) "
             "scope=ProceduralScope[{}]",
-            id.value, ForkJoinModeLabel(f.mode), f.locals.size(),
+            id.value, ForkJoinModeLabel(f.mode), f.declarations.size(),
             f.branches.size(), f.scope.value));
     Indent();
-    for (const auto local : f.locals) {
-      DumpStmt(p, local);
+    for (const auto declaration : f.declarations) {
+      DumpStmt(p, declaration);
     }
     for (const auto branch : f.branches) {
       DumpStmt(p, branch);

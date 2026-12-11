@@ -175,45 +175,30 @@ auto LowerForkStmt(
   const hir::JoinMode mode = JoinModeOf(block.blockKind);
   const hir::ProceduralScopeKind kind = ForkScopeKind(mode);
 
-  std::vector<const slang::ast::Statement*> body_stmts;
-  if (block.body.kind == slang::ast::StatementKind::List) {
-    const auto& list = block.body.as<slang::ast::StatementList>();
-    body_stmts.assign(list.list.begin(), list.list.end());
-  } else {
-    body_stmts.push_back(&block.body);
-  }
-
-  // LRM 9.3.2: a fork's block_item_declarations are not parallel statements --
-  // they are locals of the fork scope, initialized in the parent at block entry
-  // before any branch spawns. The grammar places them before the statements, so
-  // they form a prefix; each remaining statement is a branch. The fork's own
-  // lexical declaration scope owns those locals; they lower in the parent
-  // execution context but attach to the fork scope, so only a branch is ever
-  // lowered as one its fork may not wait for.
+  // LRM 9.3.2: a fork's block_item_declarations are variables of the fork's
+  // scope, initialized in the parent at block entry before any branch spawns.
+  // They lower in the parent execution context but attach to the fork scope,
+  // so only a branch is ever lowered as one its fork may not wait for.
   ProceduralScope scope(proc, frame, block.blockSymbol, kind);
   const WalkFrame& fork_scope_frame = scope.Frame();
 
-  std::vector<hir::StmtId> locals;
-  std::vector<const slang::ast::Statement*> branch_stmts;
-  for (const auto* child : body_stmts) {
-    if (child->kind == slang::ast::StatementKind::VariableDeclaration) {
-      auto local_stmt = proc.LowerStmt(*child, fork_scope_frame);
-      if (!local_stmt) {
-        return std::unexpected(std::move(local_stmt.error()));
-      }
-      locals.push_back(fork_scope_frame.current_procedural_body->stmts.Add(
-          *std::move(local_stmt)));
-    } else {
-      branch_stmts.push_back(child);
+  const ForkBody body = SplitForkBody(block);
+  std::vector<hir::StmtId> declarations;
+  for (const slang::ast::Statement* declaration : body.declarations) {
+    auto declaration_stmt = proc.LowerStmt(*declaration, fork_scope_frame);
+    if (!declaration_stmt) {
+      return std::unexpected(std::move(declaration_stmt.error()));
     }
+    declarations.push_back(fork_scope_frame.current_procedural_body->stmts.Add(
+        *std::move(declaration_stmt)));
   }
 
   std::vector<hir::StmtId> branches;
-  branches.reserve(branch_stmts.size());
+  branches.reserve(body.branches.size());
   const WalkFrame branch_frame = BranchesMayOutliveBlock(block.blockKind)
                                      ? fork_scope_frame.WithinDetachedBranch()
                                      : fork_scope_frame;
-  for (const auto* child : branch_stmts) {
+  for (const slang::ast::Statement* child : body.branches) {
     auto child_stmt = proc.LowerStmt(*child, branch_frame);
     if (!child_stmt) return std::unexpected(std::move(child_stmt.error()));
     branches.push_back(branch_frame.current_procedural_body->stmts.Add(
@@ -225,7 +210,7 @@ auto LowerForkStmt(
       .data =
           hir::ForkStmt{
               .mode = mode,
-              .locals = std::move(locals),
+              .declarations = std::move(declarations),
               .branches = std::move(branches),
               .scope = scope.Seal()},
       .span = span};

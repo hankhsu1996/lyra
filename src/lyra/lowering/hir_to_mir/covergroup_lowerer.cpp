@@ -1755,8 +1755,7 @@ class ClassWriter {
           "not yet supported");
     }
     mir::CompilationUnit& unit = Unit();
-    ClosureBuilder closure(
-        unit, e.Frame(), support::ClosureKind::kFnOnce, CapturePolicy{});
+    ClosureBuilder closure(unit, e.Frame(), support::ClosureKind::kFnOnce);
     ProcessLowerer lowerer = Lowerer();
     const Writer inside(
         *u_, library_, lowerer, *decl_,
@@ -1782,8 +1781,7 @@ class ClassWriter {
                 strobed.Members().group_instance.claim_strobe);
             strobed.If(strobe_claimed, [&](const Writer& claimed) {
               ClosureBuilder postponed(
-                  unit, claimed.Frame(), support::ClosureKind::kFn,
-                  CapturePolicy{});
+                  unit, claimed.Frame(), support::ClosureKind::kFn);
               RunDeferredBodyOnNoThread(
                   claimed.Lowering(), claimed.Frame(), postponed);
               const Writer later = claimed.At(postponed.Frame());
@@ -1998,8 +1996,7 @@ class ClassWriter {
     const mir::ExprId writing_claimed =
         then.Call(std::nullopt, then.Members().registry.claim_database_writing);
     then.If(writing_claimed, [&](const Writer& claimed) {
-      ClosureBuilder at_end(
-          unit, claimed.Frame(), support::ClosureKind::kFn, CapturePolicy{});
+      ClosureBuilder at_end(unit, claimed.Frame(), support::ClosureKind::kFn);
       const Writer last = claimed.At(at_end.Frame());
       last.Do(last.Call(std::nullopt, last.Members().registry.write_database));
       HandToRuntime(

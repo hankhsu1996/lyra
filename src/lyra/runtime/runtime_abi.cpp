@@ -1203,8 +1203,8 @@ auto DesignateAssociativeArrayElement(
       out);
 }
 
-// A reference to storage nothing is told about -- a variable of a function, a
-// closure's own copy of a variable -- which a write through it only writes.
+// A reference to storage nothing is told about -- a variable of a function --
+// which a write through it only writes.
 auto ReferToStorage(void* storage, void* out) -> void* {
   return BuildReference(out, ErasedReference{.holder = {}, .storage = storage});
 }

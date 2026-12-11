@@ -1,9 +1,9 @@
-// A fork in a loop hands each spawned process its own copy of the
-// per-iteration value through the fork's block_item_declaration, initialized
-// as execution enters the fork, while a branch naming a variable of the
-// enclosing block reads that variable itself, as it stands when the branch
-// runs (LRM 9.3.2). Both hold whatever the variable's type: a `real`, a
-// `shortreal`, a `chandle` and a virtual interface here.
+// Each time execution enters a fork in a loop, the fork's
+// block_item_declarations make fresh variables and initialize them to that
+// iteration's values, while a branch naming a variable of the enclosing block
+// reads that variable itself, as it stands when the branch runs (LRM 9.3.2).
+// Both hold whatever the variable's type: a `real`, a `shortreal`, a `chandle`
+// and a virtual interface here.
 interface Port;
   int tag;
 endinterface

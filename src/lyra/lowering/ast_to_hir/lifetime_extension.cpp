@@ -21,12 +21,12 @@ namespace lyra::lowering::ast_to_hir {
 
 namespace {
 
-// Walks the body in source order. At each enclosing detached fork it records
-// the count of automatics declared so far as a boundary; a reference inside
-// such a branch to an automatic whose declaration index is below that boundary
-// -- declared before the fork, so enclosing it -- is a borrow. The fork's own
-// block-item locals and a branch's own locals are declared at or after the
-// boundary and so are excluded.
+// Walks the body in source order. At each enclosing detached fork it records,
+// once the fork's own declarations are visited, the count of automatics
+// declared so far as a boundary; a reference inside a branch to an automatic
+// whose declaration index is below that boundary -- one of the fork's own or
+// one declared before the fork, so enclosing the branch -- is a borrow. A
+// branch's own locals are declared after the boundary and so are excluded.
 struct LifetimeExtendedCollector
     : slang::ast::ASTVisitor<
           LifetimeExtendedCollector, slang::ast::VisitFlags::AllGood> {
@@ -65,32 +65,24 @@ struct LifetimeExtendedCollector
     visitDefault(s);
   }
 
-  // A fork's block items initialize in the forking process, so a name in one
-  // is no borrow; they are declared at or after the boundary, so a branch
-  // reading one, which takes its own copy, borrows nothing either.
+  // A fork's block items initialize in the forking process before any branch
+  // is spawned (LRM 9.3.2), so a name in one is no borrow. They are variables
+  // of the fork's scope, which every branch is inside, so a branch naming one
+  // borrows it as it borrows any automatic declared before the fork.
   void handle(const slang::ast::BlockStatement& b) {
     if (!BranchesMayOutliveBlock(b.blockKind)) {
       visitDefault(b);
       return;
     }
-    const std::size_t boundary = declared_count;
-    const auto visit_child = [&](const slang::ast::Statement& child) {
-      if (child.kind == slang::ast::StatementKind::VariableDeclaration) {
-        child.visit(*this);
-        return;
-      }
-      detached_boundaries.push_back(boundary);
-      child.visit(*this);
-      detached_boundaries.pop_back();
-    };
-    if (b.body.kind == slang::ast::StatementKind::List) {
-      for (const slang::ast::Statement* child :
-           b.body.as<slang::ast::StatementList>().list) {
-        visit_child(*child);
-      }
-    } else {
-      visit_child(b.body);
+    const ForkBody body = SplitForkBody(b);
+    for (const slang::ast::Statement* declaration : body.declarations) {
+      declaration->visit(*this);
     }
+    detached_boundaries.push_back(declared_count);
+    for (const slang::ast::Statement* branch : body.branches) {
+      branch->visit(*this);
+    }
+    detached_boundaries.pop_back();
   }
 
   void handle(const slang::ast::NamedValueExpression& e) {
@@ -108,6 +100,26 @@ struct LifetimeExtendedCollector
 };
 
 }  // namespace
+
+auto SplitForkBody(const slang::ast::BlockStatement& block) -> ForkBody {
+  ForkBody body;
+  const auto place = [&](const slang::ast::Statement& child) {
+    if (child.kind == slang::ast::StatementKind::VariableDeclaration) {
+      body.declarations.push_back(&child);
+    } else {
+      body.branches.push_back(&child);
+    }
+  };
+  if (block.body.kind == slang::ast::StatementKind::List) {
+    for (const slang::ast::Statement* child :
+         block.body.as<slang::ast::StatementList>().list) {
+      place(*child);
+    }
+  } else {
+    place(block.body);
+  }
+  return body;
+}
 
 auto BranchesMayOutliveBlock(slang::ast::StatementBlockKind kind) -> bool {
   switch (kind) {

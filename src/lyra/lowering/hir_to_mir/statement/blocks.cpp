@@ -10,6 +10,8 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/base/internal_error.hpp"
+#include "lyra/base/overloaded.hpp"
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_var.hpp"
 #include "lyra/hir/stmt.hpp"
@@ -34,6 +36,19 @@
 #include "lyra/support/library_decl.hpp"
 
 namespace lyra::lowering::hir_to_mir {
+
+auto VariablesDeclaredBy(
+    const hir::ProceduralBody& body, std::span<const hir::StmtId> statements)
+    -> std::vector<hir::ProceduralVarId> {
+  std::vector<hir::ProceduralVarId> declared;
+  for (const hir::StmtId statement : statements) {
+    if (const auto* declaration =
+            std::get_if<hir::VarDeclStmt>(&body.stmts.Get(statement).data)) {
+      declared.push_back(declaration->var);
+    }
+  }
+  return declared;
+}
 
 void OpenActivationScope(
     ProcessLowerer& process, const WalkFrame& frame,
@@ -243,14 +258,8 @@ auto LowerBlockStmt(
       frame.WithBlock(&child_block)
           .WithScopeName(process.Scopes().Get(b.scope).name);
   const hir::ProceduralBody& hir_proc = process.HirBody();
-  std::vector<hir::ProceduralVarId> declared;
-  for (const hir::StmtId statement : b.statements) {
-    if (const auto* declaration = std::get_if<hir::VarDeclStmt>(
-            &hir_proc.stmts.Get(statement).data)) {
-      declared.push_back(declaration->var);
-    }
-  }
-  OpenActivationScope(process, child_frame, declared);
+  OpenActivationScope(
+      process, child_frame, VariablesDeclaredBy(hir_proc, b.statements));
   // A covergroup sampled where the block begins or ends samples there (LRM
   // 19.3). Its end is owed on every normal way out -- falling off the end, or
   // a jump out of the block -- and on none a departure takes.

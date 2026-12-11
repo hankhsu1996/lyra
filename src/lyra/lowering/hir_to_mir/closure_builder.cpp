@@ -68,7 +68,7 @@ auto Unsized(
 
 ClosureBuilder::ClosureBuilder(
     mir::CompilationUnit& unit, const WalkFrame& enclosing,
-    support::ClosureKind kind, CapturePolicy policy)
+    support::ClosureKind kind)
     : unit_(&unit),
       outer_(enclosing.Builder()),
       closure_decl_{.fields = {}, .field_order = {}},
@@ -76,7 +76,7 @@ ClosureBuilder::ClosureBuilder(
       closure_id_(unit.DeclareClosure()),
       bindings_(
           unit, closure_decl_, invoke_, closure_id_, kind, *enclosing.bindings,
-          outer_, std::move(policy)),
+          outer_),
       frame_(enclosing.WithBlock(&invoke_.Body()).WithBindings(&bindings_)) {
 }
 
