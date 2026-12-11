@@ -930,9 +930,9 @@ class Design:
     # The suite's check of a run: a program and what it is handed.
     check: tuple[str, ...] | None
     # Where a run writes the cycles of its main clock it simulated, relative to
-    # where it starts, and how many a finished run should have.
+    # where it starts, and the fewest and most a finished run may have.
     cycles_file: str
-    expected_cycles: int | None
+    cycles: tuple[int, int] | None
 
 
 def read_design(declared: Path) -> Design:
@@ -941,6 +941,12 @@ def read_design(declared: Path) -> Design:
     whatever it would be taken for."""
     with open(declared / DESIGN_DESCRIPTION) as f:
         described = json.load(f)
+    for key in ("name", "run", "options", "arguments", "check", "cycles_file",
+                "cycles"):
+        if key not in described:
+            raise ValueError(
+                f"{declared / DESIGN_DESCRIPTION}: there is no '{key}', so it "
+                f"was written in a form this runner does not read")
     for key in ("options", "arguments", "check"):
         value = described[key]
         if key == "check" and value is None:
@@ -951,11 +957,15 @@ def read_design(declared: Path) -> Design:
                 f"{declared / DESIGN_DESCRIPTION}: '{key}' is not a list of "
                 f"strings, so it was written in a form this runner does not "
                 f"read")
-    expected = described["expected_cycles"]
-    if expected is not None and not isinstance(expected, int):
+    cycles = described["cycles"]
+    if cycles is not None and not (
+            isinstance(cycles, dict)
+            and all(isinstance(cycles.get(end), int)
+                    for end in ("fewest", "most"))):
         raise ValueError(
-            f"{declared / DESIGN_DESCRIPTION}: 'expected_cycles' is not a "
-            f"count, so it was written in a form this runner does not read")
+            f"{declared / DESIGN_DESCRIPTION}: 'cycles' is not the fewest and "
+            f"most of a count, so it was written in a form this runner does "
+            f"not read")
     return Design(
         name=described["name"],
         declared=declared,
@@ -964,7 +974,7 @@ def read_design(declared: Path) -> Design:
         arguments=tuple(described["arguments"]),
         check=tuple(described["check"]) if described["check"] else None,
         cycles_file=described["cycles_file"],
-        expected_cycles=expected,
+        cycles=(cycles["fewest"], cycles["most"]) if cycles else None,
     )
 
 
@@ -1059,7 +1069,7 @@ def count_design_into(
         run = run_process(list(design.check), cwd=str(here))
         if record_failure(ran, "the suite's check of the counted run", run):
             return
-    if design.expected_cycles is not None:
+    if design.cycles is not None:
         try:
             cycles = int((here / design.cycles_file).read_text())
         except (OSError, ValueError):
@@ -1068,11 +1078,12 @@ def count_design_into(
                 f"the counted run wrote no count of its cycles to "
                 f"{design.cycles_file}")
             return
-        if cycles != design.expected_cycles:
+        fewest, most = design.cycles
+        if not fewest <= cycles <= most:
             ran.status = STATUS_ERROR
             ran.detail = (
                 f"the counted run simulated {cycles} cycles, but expected "
-                f"{design.expected_cycles}")
+                f"{fewest} to {most}")
             return
     ran.instructions_per_unit = float(count)
 

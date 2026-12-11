@@ -2,9 +2,9 @@
 // told of it, for whatever measures the case outside the test that holds how
 // far it gets: its declaration, the directory its run starts in, and a
 // `case.json` naming that directory, the options its design is built with, the
-// arguments its run is given, the command that checks the run,
-// and the cycles of its main clock a finished run simulates, with the file in
-// which the run writes them.
+// arguments its run is given, the command that checks the run, and the fewest
+// and most cycles of its main clock a finished run may simulate, with the file
+// in which the run writes them.
 //
 // Only a case that builds, runs and passes its check is written. What measures
 // one is counting the work of a design that works, and a case recorded as
@@ -86,9 +86,12 @@ auto main(int argc, char** argv) -> int {
       {"arguments", found->arguments},
       {"check", found->check ? nlohmann::json(*found->check) : nullptr},
       {"cycles_file", lyra::test::kCyclesFile},
-      {"expected_cycles", found->expected_cycles
-                              ? nlohmann::json(*found->expected_cycles)
-                              : nullptr},
+      {"cycles", found->cycles
+                     .transform([](const lyra::test::CycleRange& allowed) {
+                       return nlohmann::json{
+                           {"fewest", allowed.fewest}, {"most", allowed.most}};
+                     })
+                     .value_or(nullptr)},
   };
   std::ofstream(work / "case.json") << described.dump(2) << "\n";
   return 0;

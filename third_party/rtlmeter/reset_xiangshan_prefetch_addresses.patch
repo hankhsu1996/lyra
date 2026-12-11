@@ -1,0 +1,227 @@
+XiangShan's instruction prefetch pipe drops a request whose address equals one
+of the two addresses held in its later stages, and the two registers holding
+them have no reset. Until the pipe has carried a request into each stage they
+hold their initial value, x (IEEE 1800-2023 6.8, Table 6-7), so the comparison
+is x, and so is the condition that lets a request enter the pipe. An if whose
+condition is x does not execute its statement (12.4), so neither register is
+ever written and the pipe prefetches nothing for the whole run, which then
+takes more cycles than `expectedCycles` records. A simulator that starts every
+variable at 0 never meets it. XiangShan resets both registers since
+https://github.com/OpenXiangShan/XiangShan/pull/2843; do the same in all four
+configurations. Verilator's count is unchanged. Sent to the suite as
+https://github.com/verilator/rtlmeter/pull/78.
+
+diff --git a/designs/XiangShan/src/default-chisel3/SimTop1.v b/designs/XiangShan/src/default-chisel3/SimTop1.v
+--- a/designs/XiangShan/src/default-chisel3/SimTop1.v
++++ b/designs/XiangShan/src/default-chisel3/SimTop1.v
+@@ -141817,12 +141817,6 @@ module IPrefetchPipe(
+   assign io_prefetchReq_bits_paddr = p2_paddr;
+   assign io_PIQFilterRead_req_paddr = p2_paddr;
+   always @(posedge clock) begin
+-    if (p0_fire) begin
+-      p1_vaddr <= p0_vaddr;
+-    end
+-    if (p1_fire) begin
+-      p2_vaddr <= p1_vaddr;
+-    end
+     p1_tlb_resp_miss_x1 <= io_ftqReq_req_valid & p1_ready & io_metaReadReq_ready & enableBit & ~p0_req_cancel;
+     if (p1_tlb_resp_miss_x1) begin
+       p1_tlb_resp_miss_r <= io_iTLBInter_resp_bits_miss;
+@@ -142237,6 +142231,22 @@ module IPrefetchPipe(
+       check_cond_REG_11 <= 1'h1;
+     end
+   end
++  // The prefetch pipe's stage addresses are reset, as XiangShan does since
++  // https://github.com/OpenXiangShan/XiangShan/pull/2843
++  always @(posedge clock or posedge reset) begin
++    if (reset) begin
++      p1_vaddr <= 39'h0;
++    end else if (p0_fire) begin
++      p1_vaddr <= p0_vaddr;
++    end
++  end
++  always @(posedge clock or posedge reset) begin
++    if (reset) begin
++      p2_vaddr <= 39'h0;
++    end else if (p1_fire) begin
++      p2_vaddr <= p1_vaddr;
++    end
++  end
+
+ `ifdef RANDOMIZE_GARBAGE_ASSIGN
+ `define RANDOMIZE
+@@ -142459,6 +142469,12 @@ initial begin
+   if (reset) begin
+     check_cond_REG_11 = 1'h0;
+   end
++  if (reset) begin
++    p1_vaddr = 39'h0;
++  end
++  if (reset) begin
++    p2_vaddr = 39'h0;
++  end
+   `endif
+ end
+ `ifdef FIRRTL_AFTER_INITIAL
+diff --git a/designs/XiangShan/src/default-chisel6/SimTop1.v b/designs/XiangShan/src/default-chisel6/SimTop1.v
+--- a/designs/XiangShan/src/default-chisel6/SimTop1.v
++++ b/designs/XiangShan/src/default-chisel6/SimTop1.v
+@@ -81601,8 +81601,6 @@ module IPrefetchPipe(
+     end
+   end
+   always @(posedge clock) begin
+-    if (p0_fire)
+-      p1_vaddr <= p0_vaddr;
+     p1_tlb_resp_miss_x1 <= p0_fire;
+     if (p1_tlb_resp_miss_x1)
+       p1_tlb_resp_miss_r <= io_iTLBInter_resp_bits_miss;
+@@ -81629,11 +81627,9 @@ module IPrefetchPipe(
+       p1_meta_valids_reg_2 <= io_metaReadResp_entryValid_2;
+       p1_meta_valids_reg_3 <= io_metaReadResp_entryValid_3;
+     end
+-    if (p1_fire) begin
++    if (p1_fire)
+       p2_paddr <=
+         p1_tlb_resp_paddr_x3 ? io_iTLBInter_resp_bits_paddr_0 : p1_tlb_resp_paddr_r;
+-      p2_vaddr <= p1_vaddr;
+-    end
+     p2_tag_match_REG <= p1_fire;
+     if (p2_tag_match_REG)
+       p2_tag_match_r <= _p2_tag_match_WIRE_2;
+@@ -81641,6 +81637,20 @@ module IPrefetchPipe(
+     if (p2_exception_REG)
+       p2_exception_r <= _p2_exception_T_2;
+   end
++  // The prefetch pipe's stage addresses are reset, as XiangShan does since
++  // https://github.com/OpenXiangShan/XiangShan/pull/2843
++  always @(posedge clock or posedge reset) begin
++    if (reset) begin
++      p1_vaddr <= 39'h0;
++      p2_vaddr <= 39'h0;
++    end
++    else begin
++      if (p0_fire)
++        p1_vaddr <= p0_vaddr;
++      if (p1_fire)
++        p2_vaddr <= p1_vaddr;
++    end
++  end
+   `ifdef ENABLE_INITIAL_REG_
+     `ifdef FIRRTL_BEFORE_INITIAL
+       `FIRRTL_BEFORE_INITIAL
+@@ -81747,6 +81757,8 @@ module IPrefetchPipe(
+         check_cond_REG_10 = 1'h0;
+         fdip_prefetch_discard_by_hit_piqCounter = 64'h0;
+         check_cond_REG_11 = 1'h0;
++        p1_vaddr = 39'h0;
++        p2_vaddr = 39'h0;
+       end
+     end
+     `ifdef FIRRTL_AFTER_INITIAL
+diff --git a/designs/XiangShan/src/mini-chisel3/SimTop1.v b/designs/XiangShan/src/mini-chisel3/SimTop1.v
+--- a/designs/XiangShan/src/mini-chisel3/SimTop1.v
++++ b/designs/XiangShan/src/mini-chisel3/SimTop1.v
+@@ -107912,12 +107912,6 @@ module IPrefetchPipe(
+   assign io_prefetchReq_bits_paddr = p2_paddr;
+   assign io_PIQFilterRead_req_paddr = p2_paddr;
+   always @(posedge clock) begin
+-    if (p0_fire) begin
+-      p1_vaddr <= p0_vaddr;
+-    end
+-    if (p1_fire) begin
+-      p2_vaddr <= p1_vaddr;
+-    end
+     p1_tlb_resp_miss_x1 <= io_ftqReq_req_valid & p1_ready & io_metaReadReq_ready & enableBit & ~p0_req_cancel;
+     if (p1_tlb_resp_miss_x1) begin
+       p1_tlb_resp_miss_r <= io_iTLBInter_resp_bits_miss;
+@@ -108332,6 +108326,22 @@ module IPrefetchPipe(
+       check_cond_REG_11 <= 1'h1;
+     end
+   end
++  // The prefetch pipe's stage addresses are reset, as XiangShan does since
++  // https://github.com/OpenXiangShan/XiangShan/pull/2843
++  always @(posedge clock or posedge reset) begin
++    if (reset) begin
++      p1_vaddr <= 39'h0;
++    end else if (p0_fire) begin
++      p1_vaddr <= p0_vaddr;
++    end
++  end
++  always @(posedge clock or posedge reset) begin
++    if (reset) begin
++      p2_vaddr <= 39'h0;
++    end else if (p1_fire) begin
++      p2_vaddr <= p1_vaddr;
++    end
++  end
+
+ `ifdef RANDOMIZE_GARBAGE_ASSIGN
+ `define RANDOMIZE
+@@ -108554,6 +108564,12 @@ initial begin
+   if (reset) begin
+     check_cond_REG_11 = 1'h0;
+   end
++  if (reset) begin
++    p1_vaddr = 39'h0;
++  end
++  if (reset) begin
++    p2_vaddr = 39'h0;
++  end
+   `endif
+ end
+ `ifdef FIRRTL_AFTER_INITIAL
+diff --git a/designs/XiangShan/src/mini-chisel6/SimTop.v b/designs/XiangShan/src/mini-chisel6/SimTop.v
+--- a/designs/XiangShan/src/mini-chisel6/SimTop.v
++++ b/designs/XiangShan/src/mini-chisel6/SimTop.v
+@@ -61611,8 +61611,6 @@ module IPrefetchPipe(
+     end
+   end
+   always @(posedge clock) begin
+-    if (p0_fire)
+-      p1_vaddr <= p0_vaddr;
+     p1_tlb_resp_miss_x1 <= p0_fire;
+     if (p1_tlb_resp_miss_x1)
+       p1_tlb_resp_miss_r <= io_iTLBInter_resp_bits_miss;
+@@ -61639,11 +61637,9 @@ module IPrefetchPipe(
+       p1_meta_valids_reg_2 <= io_metaReadResp_entryValid_2;
+       p1_meta_valids_reg_3 <= io_metaReadResp_entryValid_3;
+     end
+-    if (p1_fire) begin
++    if (p1_fire)
+       p2_paddr <=
+         p1_tlb_resp_paddr_x3 ? io_iTLBInter_resp_bits_paddr_0 : p1_tlb_resp_paddr_r;
+-      p2_vaddr <= p1_vaddr;
+-    end
+     p2_tag_match_REG <= p1_fire;
+     if (p2_tag_match_REG)
+       p2_tag_match_r <= _p2_tag_match_WIRE_2;
+@@ -61651,6 +61647,20 @@ module IPrefetchPipe(
+     if (p2_exception_REG)
+       p2_exception_r <= _p2_exception_T_2;
+   end
++  // The prefetch pipe's stage addresses are reset, as XiangShan does since
++  // https://github.com/OpenXiangShan/XiangShan/pull/2843
++  always @(posedge clock or posedge reset) begin
++    if (reset) begin
++      p1_vaddr <= 39'h0;
++      p2_vaddr <= 39'h0;
++    end
++    else begin
++      if (p0_fire)
++        p1_vaddr <= p0_vaddr;
++      if (p1_fire)
++        p2_vaddr <= p1_vaddr;
++    end
++  end
+   `ifdef ENABLE_INITIAL_REG_
+     `ifdef FIRRTL_BEFORE_INITIAL
+       `FIRRTL_BEFORE_INITIAL
+@@ -61757,6 +61767,8 @@ module IPrefetchPipe(
+         check_cond_REG_10 = 1'h0;
+         fdip_prefetch_discard_by_hit_piqCounter = 64'h0;
+         check_cond_REG_11 = 1'h0;
++        p1_vaddr = 39'h0;
++        p2_vaddr = 39'h0;
+       end
+     end
+     `ifdef FIRRTL_AFTER_INITIAL

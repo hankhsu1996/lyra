@@ -227,10 +227,9 @@ auto Carry(
       return *std::move(ended);
     }
   }
-  if (design.expected_cycles) {
-    if (auto differs =
-            lyra::test::CycleCountDiffers(run, *design.expected_cycles)) {
-      return DesignStop{.at = DesignStep::kCheck, .said = *std::move(differs)};
+  if (design.cycles) {
+    if (auto outside = lyra::test::CycleCountOutside(run, *design.cycles)) {
+      return DesignStop{.at = DesignStep::kCheck, .said = *std::move(outside)};
     }
   }
   return GotAllTheWay{};
