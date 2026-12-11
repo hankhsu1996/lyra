@@ -2,7 +2,6 @@
 
 #include <cstdint>
 #include <exception>
-#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -752,12 +751,10 @@ void ReportRaisedError(
   } catch (const SimulationError& error) {
     rt.ReportDesignError(error.At(), base::DiagMessage("{}", error.what()));
   } catch (const InternalError& error) {
-    rt.ReportToolFailure(std::format("internal error: {}", error.what()));
-  } catch (const std::exception& error) {
-    rt.ReportToolFailure(
-        std::format(
-            "internal error: an exception nothing handles ({})\n{}",
-            error.what(), BugReportRequest()));
+    rt.ReportInternalError(error.At(), error.Invariant());
+  } catch (const std::exception& escaped) {
+    const InternalError unhandled = UnhandledException(escaped);
+    rt.ReportInternalError(unhandled.At(), unhandled.Invariant());
   }
 }
 

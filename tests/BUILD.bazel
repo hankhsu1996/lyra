@@ -698,6 +698,7 @@ cc_test(
     srcs = ["runtime/value_dump_test.cpp"],
     copts = LYRA_COPTS,
     deps = [
+        ":written_at",
         "//:base",
         "//:runtime",
         "//:support",

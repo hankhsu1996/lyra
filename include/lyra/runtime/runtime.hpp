@@ -158,10 +158,6 @@ class Runtime final : public RuntimeEffects {
   // run-time error of its own ended it the way `$fatal` does (LRM 20.10) -- so
   // the run walks the whole of what it owes.
   void RequestSimulationEnd();
-  // The tool cannot carry the run on, so the design's end-of-simulation
-  // procedures do not run: the state they would read is already known to be
-  // wrong.
-  void RequestToolStop();
 
   // A run-time error of the design: the fatal report LRM 20.10 asks a tool to
   // make for it, placed at `at`, where the operation that failed was written,
@@ -170,10 +166,10 @@ class Runtime final : public RuntimeEffects {
   void ReportDesignError(
       base::SourceLocation at, const base::DiagMessage& message);
 
-  // A failure of the tool itself, which no SystemVerilog construct can express
-  // and no severity describes, so it is stated plainly and ends the run
-  // without the design's own ending.
-  void ReportToolFailure(std::string_view message);
+  // A defect of the tool met while the design runs. It is placed as a design's
+  // error is, so whoever meets one can reduce it to a case, asks to be
+  // reported, and ends the run without the design's own ending.
+  void ReportInternalError(base::SourceLocation at, std::string_view invariant);
 
   // LRM 20.2, Table 20-1: what a simulation control task prints, chosen by its
   // finish number, where `task` names the one that was called.
@@ -342,6 +338,15 @@ class Runtime final : public RuntimeEffects {
   [[nodiscard]] auto TimeMovesOn() const -> bool {
     return std::holds_alternative<Running>(state_);
   }
+
+  // The tool cannot carry the run on, so the design's end-of-simulation
+  // procedures do not run: the state they would read is already known to be
+  // wrong.
+  void RequestToolStop();
+  // The machine refused what the run's own options asked of it, which no
+  // SystemVerilog construct expresses and no severity describes, so it is
+  // stated plainly and the run exits failing.
+  void ReportHostError(std::string_view message);
 
   // Counts a request that the run end, and has every execution after it in the
   // slot checked, so none resumes once the run no longer goes on.
@@ -610,7 +615,6 @@ class Runtime final : public RuntimeEffects {
   bool bound_ = false;
   bool ran_ = false;
   bool simulation_started_ = false;
-  bool tool_failed_ = false;
 };
 
 // The runtime a `RuntimeEffects` view is a view of. `Runtime` is the only class

@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "lyra/abi/records.hpp"
+#include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/simulation_error.hpp"
@@ -278,7 +279,10 @@ auto Runtime::Run() -> int {
             one.refused.message()),
         notes);
   }
-  return diagnostic_.ReportedFatal() || tool_failed_ || !lost.empty() ? 1 : 0;
+  return diagnostic_.ReportedFatal() ||
+                 std::holds_alternative<ToolStopped>(state_) || !lost.empty()
+             ? 1
+             : 0;
 }
 
 void Runtime::RunSimulation() {
@@ -394,8 +398,13 @@ void Runtime::ReportDesignError(
   }
 }
 
-void Runtime::ReportToolFailure(std::string_view message) {
-  tool_failed_ = true;
+void Runtime::ReportInternalError(
+    base::SourceLocation at, std::string_view invariant) {
+  diagnostic_.ReportInternalError(at, invariant);
+  RequestToolStop();
+}
+
+void Runtime::ReportHostError(std::string_view message) {
   diagnostic_.Line(std::format("error: {}", message));
   RequestToolStop();
 }
@@ -500,7 +509,7 @@ void Runtime::WriteStatistics() {
   out << RunStatisticsText(TheKeptWork().counts);
   out.flush();
   if (!out) {
-    ReportToolFailure(
+    ReportHostError(
         std::format(
             "the run's statistics could not be written to '{}'", *file));
   }

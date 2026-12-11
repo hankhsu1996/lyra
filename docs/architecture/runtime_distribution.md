@@ -346,9 +346,10 @@ place on, and a door handed no place binds nothing, so the place bound where the
 stands. No door's extent spans a suspension, so nothing has to clear a binding.
 
 **What the library keeps past a door keeps its place as a value** and binds it when it runs: a
-`randomize()` problem, a dump opened at the end of a time step, a `context` import's call. A plain
-import states no extent (LRM 35.5.3), so what its foreign code does wrong is the run's own and is
-placed at no statement of the design's.
+`randomize()` problem, a dump opened at the end of a time step, a `context` import's call. A thread
+of the library's own, such as the one writing a dump's file, works under the place of what it works
+for. A plain import states no extent (LRM 35.5.3), so what its foreign code does wrong is the run's
+own and is placed at no statement of the design's.
 
 **A report made under no binding is the tool's failure.** Every way into the library that can fail
 the design binds a place, so a failure of the design raised with none bound is an internal error of
@@ -357,7 +358,15 @@ Lyra's, never a report at the wrong statement.
 **What a report names beside its place.** One the design's code makes names in its note the scope
 that code is written in, built as `%m` builds it (LRM 20.10, 21.2.1.5). A failure the tool raises,
 and a report made by a body of the tool's own text, names the procedure that was running, as a panic
-names its thread.
+names its thread. A defect of the tool itself is reported the same way, at the place its raise kept,
+so whoever meets one can tie it to a statement and reduce it to a case, and its report asks for a
+bug report. The procedure is read where the failure lands, which is the outermost frame of the
+execution that raised it, as an uncaught exception names the thread at whose top it escaped. An
+exception of a kind the tool does not raise is taken for such a defect where it reaches the top of a
+thread, and keeps the place bound there, since nothing of the tool's runs where it is thrown: on a
+thread of the library's own that is the place of what the thread works for, and in a procedure it is
+none, since keeping the place of every door it passes would cost each door a step on its way out, so
+the report names the procedure alone.
 
 ## Out of scope
 

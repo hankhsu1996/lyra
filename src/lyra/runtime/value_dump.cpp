@@ -293,8 +293,10 @@ struct DumpUnit {
 class DumpOutput {
  public:
   // The output of a dump written by `writer`, its thread started, or why the
-  // system would not give it what it waits on.
-  static auto Start(std::unique_ptr<DumpWriter> writer)
+  // system would not give it what it waits on. `asked_at` is where the dump
+  // was asked for, no place for one the run started itself.
+  static auto Start(
+      std::unique_ptr<DumpWriter> writer, base::SourceLocation asked_at)
       -> std::expected<std::unique_ptr<DumpOutput>, std::error_code> {
     auto to_writer = Wakeup::Open();
     auto to_simulation = Wakeup::Open();
@@ -305,8 +307,8 @@ class DumpOutput {
       }
     }
     return std::unique_ptr<DumpOutput>(new DumpOutput(
-        std::move(writer), *std::move(to_writer), *std::move(to_simulation),
-        *std::move(finished)));
+        std::move(writer), asked_at, *std::move(to_writer),
+        *std::move(to_simulation), *std::move(finished)));
   }
   DumpOutput(const DumpOutput&) = delete;
   auto operator=(const DumpOutput&) -> DumpOutput& = delete;
@@ -359,11 +361,12 @@ class DumpOutput {
     return refused_;
   }
 
-  // A defect the writer met, raised where the simulation next hands it work.
-  void RethrowBroken() const {
-    if (broken_seen_.load(std::memory_order_acquire)) {
-      std::rethrow_exception(broken_);
+  // The defect the writer met, once it has met it; nothing before.
+  [[nodiscard]] auto Broken() const -> std::exception_ptr {
+    if (!broken_seen_.load(std::memory_order_acquire)) {
+      return nullptr;
     }
+    return broken_;
   }
 
   // The ending's half, asked of every dump before any is waited on: the
@@ -376,7 +379,7 @@ class DumpOutput {
     if (WrittenHere()) {
       return;
     }
-    asked_at_ = ReadClock(CLOCK_MONOTONIC);
+    finishing_asked_at_ = ReadClock(CLOCK_MONOTONIC);
     ran_when_asked_ = ReadClock(writer_clock_);
     finish_at_.store(at);
     finishing_.store(true);
@@ -398,7 +401,7 @@ class DumpOutput {
       return false;
     }
     std::chrono::nanoseconds ran = ran_when_asked_;
-    std::chrono::nanoseconds idle_since = asked_at_;
+    std::chrono::nanoseconds idle_since = finishing_asked_at_;
     while (true) {
       if (finished_.ClosedForGoodWithin(kLookInterval)) {
         return true;
@@ -409,7 +412,8 @@ class DumpOutput {
         ran = running;
         idle_since = now;
       }
-      if (now - idle_since >= kIdleLimit || now - asked_at_ >= kTimeLimit) {
+      if (now - idle_since >= kIdleLimit ||
+          now - finishing_asked_at_ >= kTimeLimit) {
         return false;
       }
     }
@@ -417,9 +421,10 @@ class DumpOutput {
 
  private:
   DumpOutput(
-      std::unique_ptr<DumpWriter> writer, Wakeup to_writer,
-      Wakeup to_simulation, Wakeup finished)
+      std::unique_ptr<DumpWriter> writer, base::SourceLocation asked_at,
+      Wakeup to_writer, Wakeup to_simulation, Wakeup finished)
       : writer_(std::move(writer)),
+        asked_at_(asked_at),
         units_(kUnits),
         to_writer_(std::move(to_writer)),
         to_simulation_(std::move(to_simulation)),
@@ -526,6 +531,7 @@ class DumpOutput {
   }
 
   void Run() {
+    const base::SourceLocationScope bound(asked_at_);
     std::uint64_t written = 0;
     while (true) {
       // Read before the count, so that an ending seen here sees every unit
@@ -671,7 +677,8 @@ class DumpOutput {
   }
 
   // Runs `body` unless something before it went wrong, and keeps what went
-  // wrong in it for the simulation.
+  // wrong in it for the simulation, whatever was thrown: one escaping this
+  // thread would end the process with nothing reported.
   template <class Body>
   void Attempt(Body body) {
     if (stopped_) {
@@ -680,9 +687,10 @@ class DumpOutput {
     try {
       body();
     } catch (const InternalError&) {
-      stopped_ = true;
-      broken_ = std::current_exception();
-      broken_seen_.store(true, std::memory_order_release);
+      KeepBroken(std::current_exception());
+      return;
+    } catch (const std::exception& escaped) {
+      KeepBroken(std::make_exception_ptr(UnhandledException(escaped)));
       return;
     }
     if (const std::error_code refused = writer_->Refused()) {
@@ -692,7 +700,16 @@ class DumpOutput {
     }
   }
 
+  void KeepBroken(std::exception_ptr broken) {
+    stopped_ = true;
+    broken_ = std::move(broken);
+    broken_seen_.store(true, std::memory_order_release);
+  }
+
   std::unique_ptr<DumpWriter> writer_;
+  // The writer's thread runs no statement of the design, so a defect it meets
+  // is placed where the dump it writes was asked for.
+  base::SourceLocation asked_at_;
   std::vector<DumpUnit> units_;
 
   // Read and written by the simulation alone.
@@ -722,7 +739,7 @@ class DumpOutput {
   std::atomic<bool> finishing_ = false;
   std::atomic<SimTime> finish_at_ = 0;
   // Read and written by the ending alone.
-  std::chrono::nanoseconds asked_at_{};
+  std::chrono::nanoseconds finishing_asked_at_{};
   std::chrono::nanoseconds ran_when_asked_{};
 
   Wakeup to_writer_;
@@ -983,7 +1000,7 @@ ValueDump::ValueDump(
     std::unique_ptr<DumpWriter> writer, std::int8_t precision_power,
     std::string file, base::SourceLocation asked_at)
     : file_(std::move(file)), asked_at_(asked_at) {
-  auto output = DumpOutput::Start(std::move(writer));
+  auto output = DumpOutput::Start(std::move(writer), asked_at_);
   if (!output.has_value()) {
     RaiseForWhoeverAsked(
         asked_at_, base::DiagMessage(
@@ -1102,7 +1119,7 @@ void ValueDump::Flush() {
     return;
   }
   output_->Flush();
-  RaiseIfRefused();
+  RaiseWhatTheWriterMet();
 }
 
 void ValueDump::Close(SimTime now) {
@@ -1112,7 +1129,7 @@ void ValueDump::Close(SimTime now) {
   }
   At(now);
   output_->Close();
-  RaiseIfRefused();
+  RaiseWhatTheWriterMet();
 }
 
 void ValueDump::BeginFinishing(SimTime at) noexcept {
@@ -1134,17 +1151,25 @@ void ValueDump::AwaitFinished() const noexcept {
 
 void ValueDump::Publish() {
   output_->Publish();
-  RaiseIfRefused();
+  RaiseWhatTheWriterMet();
 }
 
-// Found by the thread writing the file, and said here, where the simulation
-// next hands it something.
-void ValueDump::RaiseIfRefused() {
-  output_->RethrowBroken();
-  const std::error_code refused = output_->Refused();
-  if (!refused || std::exchange(refusal_raised_, true)) {
+// Found by the thread writing the file, and said once, where the simulation
+// next hands it something. The writer stops at the first thing it meets, so
+// there is at most one.
+void ValueDump::RaiseWhatTheWriterMet() {
+  if (writer_met_raised_) {
     return;
   }
+  if (const std::exception_ptr broken = output_->Broken()) {
+    writer_met_raised_ = true;
+    std::rethrow_exception(broken);
+  }
+  const std::error_code refused = output_->Refused();
+  if (!refused) {
+    return;
+  }
+  writer_met_raised_ = true;
   RaiseForWhoeverAsked(
       asked_at_, base::DiagMessage(
                      "the dump file '{}' could not be written ({})", file_,

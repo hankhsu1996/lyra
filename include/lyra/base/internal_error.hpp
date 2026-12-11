@@ -1,8 +1,11 @@
 #pragma once
 
+#include <exception>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+
+#include "lyra/base/source_location.hpp"
 
 namespace lyra {
 
@@ -13,6 +16,11 @@ namespace lyra {
 // detail"`); the constructor appends the bug-report URL, since every one of
 // these is a defect to report. Naming it as an internal error is left to
 // whichever surface reports it, so the reader never sees the label twice.
+//
+// Raised while a design runs, it keeps the place of the design's statement
+// being carried out, read off what is bound as it is raised: the report comes
+// once it has left every scope that bound one, and a defect the user can tie to
+// a statement is one they can reduce to a case.
 class InternalError final : public std::logic_error {
  public:
   explicit InternalError(std::string message);
@@ -29,9 +37,22 @@ class InternalError final : public std::logic_error {
   // The invariant alone, for a surface that reports several of these and asks
   // for the bug report once.
   [[nodiscard]] auto Invariant() const -> std::string_view;
+
+  // No place where nothing was bound.
+  [[nodiscard]] auto At() const -> base::SourceLocation {
+    return at_;
+  }
+
+ private:
+  base::SourceLocation at_{};
 };
 
 // What every one of these asks of the reader, as `what()` ends with it.
 auto BugReportRequest() -> std::string_view;
+
+// The defect an exception of a kind the tool does not raise is, once it reaches
+// the top of a thread. Made where it is caught, it keeps the place bound there,
+// since nothing of the tool's ran where it was thrown.
+auto UnhandledException(const std::exception& escaped) -> InternalError;
 
 }  // namespace lyra

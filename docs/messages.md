@@ -16,9 +16,9 @@ t.sv:3:3: error: the size given to a dynamic array's new[] is negative
 note: in 'Test' at time 0
 ```
 
-- `error:`, `warning:` or `note:`. A failure of the compiler's own opens with `internal error:`
-  after the first word. Nothing else is printed before the message: no tool name, no bracketed
-  label, no `fatal:` for a report of Lyra's own.
+- `error:`, `warning:` or `note:`. A failure of Lyra's own, compiling or running a design, opens
+  with `internal error:` after the first word. Nothing else is printed before the message: no tool
+  name, no bracketed label, no `fatal:` for a report of Lyra's own.
 - A report made while a design runs is placed at the statement that failed, and one raised inside
   the tool's own text -- the library classes of LRM 15, the coverage library -- at the design's call
   that reached it. A report the run makes for no operation of the design says so where it is made,
@@ -81,5 +81,5 @@ quote, a contraction, a clause number, a word for Lyra's insides, and every spel
 the one above. Text formatted into it -- a name, a path, a system's own words -- is not checked,
 which is why the literal says where it goes.
 
-The body of an internal error is outside these rules. It is written for whoever fixes the compiler,
-and a note after it tells the user to report it.
+The body of an internal error is outside these rules. It is written for whoever fixes Lyra, and a
+note after it tells the user to report it.
