@@ -3,13 +3,10 @@
 #include <cstdint>
 #include <map>
 #include <optional>
-#include <set>
 #include <string>
 #include <variant>
 #include <vector>
 
-#include "lyra/base/internal_error.hpp"
-#include "lyra/base/overloaded.hpp"
 #include "lyra/base/symbol_table.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/mir/builder.hpp"
@@ -30,30 +27,6 @@ struct Block;
 
 namespace lyra::lowering::hir_to_mir {
 
-// How a body uses a captured binding (its carrier/view, the snapshot-vs-alias
-// axis of the captured field's type). A snapshot owns a copy taken at
-// construction; an alias is a reference variable over a live cell; an owning
-// carrier is a copy of a shared handle that keeps its referent alive (LRM 6.21
-// activation).
-enum class CaptureView : std::uint8_t {
-  kSnapshot,
-  kAlias,
-  kOwning,
-};
-
-// Whether the captured field aliases the origin's live storage rather than
-// holding a value of its own.
-[[nodiscard]] constexpr auto CapturesByReference(CaptureView view) -> bool {
-  switch (view) {
-    case CaptureView::kAlias:
-      return true;
-    case CaptureView::kSnapshot:
-    case CaptureView::kOwning:
-      return false;
-  }
-  throw InternalError("hir_to_mir::CapturesByReference: unknown CaptureView");
-}
-
 // What a callable body reads directly: an activation local / parameter of this
 // callable (a `LocalId` in its `locals` arena), or a captured field of the
 // closure this body belongs to (a `FieldId` in the closure's `fields` arena). A
@@ -62,44 +35,6 @@ enum class CaptureView : std::uint8_t {
 // never rewritten when the closure's physical field layout is canonicalized.
 struct BodyBindingRef {
   std::variant<mir::LocalId, mir::FieldId> ref;
-};
-
-// The per-body capture policy: how this body views each origin it captures. The
-// receiver, the declaring instance, the run-time class, the construction table
-// and where the body was called are copied into the closure (snapshot), but a
-// receiver that lives while referenced is reached through a share of it, which
-// is owning, as a synthesized activation handle is; an origin in the
-// construction-scope set -- a `fork` branch's own block-item declarations -- is
-// snapshotted; any other enclosing origin aliases the live cell. A non-fork
-// closure leaves the set empty, so every forwarded source binding aliases.
-struct CapturePolicy {
-  std::set<BindingOriginId> snapshot_set;
-
-  [[nodiscard]] auto ViewFor(const BindingOriginId& origin) const
-      -> CaptureView {
-    const auto as_the_set_says = [&] {
-      return snapshot_set.contains(origin) ? CaptureView::kSnapshot
-                                           : CaptureView::kAlias;
-    };
-    return std::visit(
-        Overloaded{
-            [](const ReceiverOrigin&) { return CaptureView::kSnapshot; },
-            [](const DeclaringInstanceOrigin&) {
-              return CaptureView::kSnapshot;
-            },
-            [](const RunTimeClassOrigin&) { return CaptureView::kSnapshot; },
-            [](const ConstructionTableOrigin&) {
-              return CaptureView::kSnapshot;
-            },
-            [](const CallerLocationOrigin&) { return CaptureView::kSnapshot; },
-            [](const ReceiverShareOrigin&) { return CaptureView::kOwning; },
-            [](const SynthesizedOrigin&) { return CaptureView::kOwning; },
-            [&](const ProceduralOrigin&) { return as_the_set_says(); },
-            [&](const SubroutineStaticOrigin&) { return as_the_set_says(); },
-            [&](const IteratorOrigin&) { return as_the_set_says(); },
-            [&](const PatternOrigin&) { return as_the_set_says(); }},
-        origin);
-  }
 };
 
 // The binding-resolution context for one callable body. It owns no IR of its
@@ -122,15 +57,15 @@ class CallableBindings {
 
   // A closure body, `invoke`: bindings it does not declare are captured from
   // `parent`, their sources read into `capture_site` (a block of the parent)
-  // and their fields added to the closure declaration `decl`, with the
-  // snapshot-vs-alias view chosen by `policy`. The closure receiver -- the
-  // closure as `kind` enters it, typed from `closure_id` -- is materialized
-  // here as the body's `locals[0]`; a captured read is a field access over it.
+  // and their fields added to the closure declaration `decl`. The closure
+  // receiver -- the closure as `kind` enters it, typed from `closure_id` -- is
+  // materialized here as the body's `locals[0]`; a captured read is a field
+  // access over it.
   CallableBindings(
       const mir::CompilationUnit& unit, mir::ClosureDecl& decl,
       mir::CallableCode& invoke, mir::ClosureId closure_id,
       support::ClosureKind kind, CallableBindings& parent,
-      mir::Builder capture_site, CapturePolicy policy);
+      mir::Builder capture_site);
 
   CallableBindings(const CallableBindings&) = delete;
   auto operator=(const CallableBindings&) -> CallableBindings& = delete;
@@ -215,7 +150,6 @@ class CallableBindings {
   mir::ClosureId closure_id_{};
   CallableBindings* parent_ = nullptr;
   std::optional<mir::Builder> capture_site_;
-  CapturePolicy policy_;
   mir::LocalId self_local_{};
   mir::TypeId self_ptr_type_{};
   base::SymbolTable<mir::FieldId, CaptureEntry> captures_;

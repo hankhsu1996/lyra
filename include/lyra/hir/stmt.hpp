@@ -69,15 +69,16 @@ enum class JoinMode : std::uint8_t {
   kNone,
 };
 
-// LRM 9.3.2 parallel block. `locals` are the fork's block_item_declarations
-// (VarDeclStmt) -- initialized at block entry, before any branch spawns, to
-// give each branch a by-value snapshot; they precede the parallel statements in
-// the fork's scope. Each branch in `branches` is a statement run as its own
-// concurrent process; `mode` sets when the parent resumes. `scope` is the
-// lexical declaration scope the fork opens, which owns the locals above.
+// LRM 9.3.2 parallel block. `declarations` are the fork's
+// block_item_declarations (VarDeclStmt) -- variables of the fork's scope,
+// initialized at block entry before any branch spawns and shared by every
+// branch; they precede the parallel statements in the fork's scope. Each branch
+// in `branches` is a statement run as its own concurrent process; `mode` sets
+// when the parent resumes. `scope` is the lexical declaration scope the fork
+// opens, which owns the variables those declarations declare.
 struct ForkStmt {
   JoinMode mode;
-  std::vector<StmtId> locals;
+  std::vector<StmtId> declarations;
   std::vector<StmtId> branches;
   ProceduralScopeId scope;
 

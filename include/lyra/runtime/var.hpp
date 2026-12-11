@@ -1063,9 +1063,8 @@ struct HeldByNet {
 // reference is a write of (LRM 13.5.2): a variable something may wait on, the
 // object a class property belongs to (LRM 9.4.2), a net, which nothing writes
 // through a reference, or nothing anyone is told about -- a variable of a
-// function, which nothing can wait on (LRM 13.4.4), a closure's own copy of a
-// variable, which no other process reaches, and an element an index named none
-// of.
+// function, which nothing can wait on (LRM 13.4.4), and an element an index
+// named none of.
 using StorageHolder =
     std::variant<std::monostate, VariableCell*, GcObject*, HeldByNet>;
 

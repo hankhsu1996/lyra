@@ -1,9 +1,9 @@
-// A fork in a loop hands each spawned process its own copy of the
-// per-iteration value through the block_item_declaration, which is initialized
-// as execution enters the block. A declaration inside the branch instead reads
-// the loop variable as it stands once the branch runs, which is after the loop
-// has already ended, so it sees the value the control variable was left at
-// (LRM 9.3.2, 12.7.1).
+// Each time execution enters a fork in a loop, the fork's
+// block_item_declaration makes a fresh variable and initializes it to that
+// iteration's value. A declaration inside the branch instead reads the loop
+// variable as it stands once the branch runs, which is after the loop has
+// already ended, so it sees the value the control variable was left at (LRM
+// 9.3.2, 12.7.1).
 module Top;
   int tag_seen[5];
   int after_loop_is_four;

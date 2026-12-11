@@ -24,18 +24,47 @@
 
 namespace lyra::lowering::hir_to_mir {
 
+namespace {
+
+// Whether a closure's field for `origin` is a reference to the origin's live
+// storage rather than a value of its own. A variable of an enclosing body is
+// one variable every body naming it shares, so a write by one is what the
+// others read and a wait on it watches it (LRM 6.21, 9.3.2). Everything else
+// is a value the closure keeps as it was when built: what the body is entered
+// on or a share of it, the instance and run-time class it belongs to, its
+// construction table, where it was called, and a binding the lowering
+// introduces -- a value a deferred body freezes, or the handle to a lifted
+// variable's cell. A share and a handle keep what they refer to alive.
+auto CapturesByReference(const BindingOriginId& origin) -> bool {
+  return std::visit(
+      Overloaded{
+          [](const ReceiverOrigin&) { return false; },
+          [](const DeclaringInstanceOrigin&) { return false; },
+          [](const RunTimeClassOrigin&) { return false; },
+          [](const ConstructionTableOrigin&) { return false; },
+          [](const CallerLocationOrigin&) { return false; },
+          [](const ReceiverShareOrigin&) { return false; },
+          [](const SynthesizedOrigin&) { return false; },
+          [](const ProceduralOrigin&) { return true; },
+          [](const SubroutineStaticOrigin&) { return true; },
+          [](const IteratorOrigin&) { return true; },
+          [](const PatternOrigin&) { return true; }},
+      origin);
+}
+
+}  // namespace
+
 CallableBindings::CallableBindings(
     const mir::CompilationUnit& unit, mir::ClosureDecl& decl,
     mir::CallableCode& invoke, mir::ClosureId closure_id,
     support::ClosureKind kind, CallableBindings& parent,
-    mir::Builder capture_site, CapturePolicy policy)
+    mir::Builder capture_site)
     : unit_(&unit),
       code_(&invoke),
       closure_decl_(&decl),
       closure_id_(closure_id),
       parent_(&parent),
       capture_site_(capture_site),
-      policy_(std::move(policy)),
       self_ptr_type_(mir::ClosureReceiverType(unit.types, closure_id, kind)) {
   // The closure receiver is the invoke body's `locals[0]`. A captured read is a
   // field access over it, resolved through the closure id so the pointee names
@@ -107,17 +136,9 @@ auto CallableBindings::EnsureCarrier(BindingOriginId origin) -> BodyBindingRef {
 
   mir::ExprId source = read;
   mir::TypeId field_type = parent_type;
-  if (CapturesByReference(policy_.ViewFor(origin))) {
+  if (CapturesByReference(origin)) {
     source = BuildReferenceArg(*unit_, *capture_site_, read, parent_type);
     field_type = capture_site_->Get(source).type;
-  } else if (const mir::Type& cell = unit_->types.Get(parent_type);
-             cell.IsDeclaredBy(support::LibraryDecl::kCell)) {
-    // A snapshot is a copy of what the variable holds, taken where the closure
-    // is built, and belongs to the closure alone; no other process reaches it,
-    // so it is the value rather than a cell that reports its writes.
-    field_type = cell.ValueType();
-    source = capture_site_->Read(capture_site_->Add(
-        capture_site_->WrapperContents(unit_->types, read, field_type)));
   } else {
     source = capture_site_->Read(read);
   }

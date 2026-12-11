@@ -587,7 +587,7 @@ void ForEachChildStmt(const StmtData& data, const auto& enter) {
             }
           },
           [&](const ForkStmt& s) {
-            for (const StmtId id : s.locals) {
+            for (const StmtId id : s.declarations) {
               enter(id);
             }
             for (const StmtId id : s.branches) {

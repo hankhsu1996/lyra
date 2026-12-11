@@ -8,8 +8,10 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <vector>
 
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_var.hpp"
 #include "lyra/hir/stmt.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
@@ -31,6 +33,12 @@ auto LowerEmptyStmt(std::optional<std::string> label)
 auto BuildTargetExtent(
     ProcessLowerer& process, const WalkFrame& frame, mir::Block&& body,
     const StaticStorageHome& target) -> mir::StmtData;
+
+// The variables that `statements`, a scope's own statements, declare, in
+// order.
+[[nodiscard]] auto VariablesDeclaredBy(
+    const hir::ProceduralBody& body, std::span<const hir::StmtId> statements)
+    -> std::vector<hir::ProceduralVarId>;
 
 // LRM 6.21: an automatic variable a detached fork branch borrows can outlive
 // the scope that declares it, so each such variable among `declared` is

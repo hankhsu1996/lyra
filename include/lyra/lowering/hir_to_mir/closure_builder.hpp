@@ -34,15 +34,11 @@ namespace lyra::lowering::hir_to_mir {
 //
 // A body's call protocol is its result type, fixed when the closure is
 // finished: a fork branch (LRM 9.3.2) finishes with a coroutine result, a
-// synchronous body with its value's type. `policy` is the capture policy -- a
-// fork branch passes the origins of its own block-item declarations as the
-// snapshot set (those snapshot, deeper-enclosing bindings alias); a synchronous
-// body passes the default (every forwarded binding aliases). `kind` is what
-// the body does to the closure it is entered on, as rustc's closure kinds say,
-// fixed here because every captured read goes through that receiver: a body
-// started by its one call takes the box over (`FnOnce`), one that writes what
-// it keeps borrows it mutably (`FnMut`), and any other borrows it to read
-// (`Fn`).
+// synchronous body with its value's type. `kind` is what the body does to the
+// closure it is entered on, as rustc's closure kinds say, fixed here because
+// every captured read goes through that receiver: a body started by its one
+// call takes the box over (`FnOnce`), one that writes what it keeps borrows it
+// mutably (`FnMut`), and any other borrows it to read (`Fn`).
 //
 // Whatever the protocol, the closure is a value of its closure type, and the
 // protocol is what calling it answers. What the site then does with it -- keep
@@ -56,7 +52,7 @@ class ClosureBuilder {
  public:
   ClosureBuilder(
       mir::CompilationUnit& unit, const WalkFrame& enclosing,
-      support::ClosureKind kind, CapturePolicy policy = {});
+      support::ClosureKind kind);
 
   ClosureBuilder(const ClosureBuilder&) = delete;
   auto operator=(const ClosureBuilder&) -> ClosureBuilder& = delete;

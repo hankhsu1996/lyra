@@ -4,15 +4,12 @@
 #include <optional>
 #include <string>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/stmt.hpp"
-#include "lyra/lowering/hir_to_mir/binding_origin.hpp"
-#include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
@@ -54,16 +51,16 @@ auto DispatchForJoinMode(hir::JoinMode mode) -> JoinDispatch {
 
 }  // namespace
 
-// LRM 9.3.2: a fork is a block whose block_item_declarations lower into that
-// block and initialize at block entry -- in the parent, before any branch
-// spawns. The fork lowers as a plain `BlockStmt` (the block_item_declarations
-// become ordinary `LocalDeclStmt`s) whose last statement is the mode's dispatch
-// call. The branches cross as one machine array after the runtime handle, the
-// way every sequence of same-typed operands crosses; each target reads that
-// array in its own spelling -- a fixed-length value on one, a
-// length-and-address pair on the other -- so neither spelling is stated here.
-// Every mode's call yields nothing, so the modes differ only in whether the
-// parent awaits it. In a body that runs as a function call, where only
+// LRM 9.3.2: a fork is a block whose block_item_declarations are variables of
+// the block, initialized at block entry -- in the parent, before any branch
+// spawns -- and named by every branch as any variable of an enclosing scope is.
+// The fork lowers as a plain `BlockStmt` declaring them, whose last statement
+// is the mode's dispatch call. The branches cross as one machine array after
+// the runtime handle, the way every sequence of same-typed operands crosses;
+// each target reads that array in its own spelling -- a fixed-length value on
+// one, a length-and-address pair on the other -- so neither spelling is stated
+// here. Every mode's call yields nothing, so the modes differ only in whether
+// the parent awaits it. In a body that runs as a function call, where only
 // `join_none` can be written, the block first asks whether the thread calling
 // it may schedule past the call's return (LRM 13.4.4).
 auto LowerForkStmt(
@@ -85,28 +82,21 @@ auto LowerForkStmt(
   // what it must reach is every process executing the block -- the thread that
   // runs the block items and awaits the join, which resumes past the fork, and
   // each branch, which takes the target's membership at the spawn and is ended.
-  // The extent brackets the whole fork, so
-  // the target is entered before any branch spawns and all of them are inside
-  // it.
+  // The extent brackets the whole fork, so the target is entered before any
+  // branch spawns and all of them are inside it.
   const std::optional<StaticStorageHome>& disable_target =
       fork_scope.disable_target;
 
-  // A branch snapshots the fork's own block-item declarations by value and
-  // aliases any deeper-enclosing variable it reads (LRM 6.21 / 9.3.2). The
-  // policy names those block-item origins as the snapshot set; every other
-  // forwarded origin aliases.
-  CapturePolicy branch_policy;
-  for (const hir::StmtId local_hir_id : f.locals) {
-    const auto* vd =
-        std::get_if<hir::VarDeclStmt>(&hir_proc.stmts.Get(local_hir_id).data);
-    if (vd != nullptr) {
-      branch_policy.snapshot_set.insert(ProceduralOrigin{.var = vd->var});
-    }
-  }
+  // A block item named by a branch that can run after the fork's block is
+  // left -- a branch of a `join_any` or `join_none` fork, this one or one
+  // nested in its branches -- is held in a cell that entering the fork makes,
+  // as entering any block does (LRM 6.21).
+  OpenActivationScope(
+      process, fork_frame, VariablesDeclaredBy(hir_proc, f.declarations));
 
-  for (const hir::StmtId local_hir_id : f.locals) {
+  for (const hir::StmtId declaration : f.declarations) {
     auto lowered =
-        process.LowerStmt(hir_proc.stmts.Get(local_hir_id), fork_frame);
+        process.LowerStmt(hir_proc.stmts.Get(declaration), fork_frame);
     if (!lowered) {
       return std::unexpected(std::move(lowered.error()));
     }
@@ -123,12 +113,9 @@ auto LowerForkStmt(
     const hir::Stmt& branch = hir_proc.stmts.Get(branch_hir_id);
     // LRM 9.3.2: a branch is a concurrent thread whose body may suspend on
     // timing controls / event waits, so it lowers as a coroutine closure --
-    // returns inside it become `co_return`. The branch policy snapshots the
-    // fork's own block-item declarations and aliases deeper enclosing
-    // variables (LRM 6.21).
+    // returns inside it become `co_return`.
     ClosureBuilder closure(
-        process.Owner().Unit(), fork_frame, support::ClosureKind::kFnOnce,
-        branch_policy);
+        process.Owner().Unit(), fork_frame, support::ClosureKind::kFnOnce);
     auto lowered = process.LowerStmt(
         branch, closure.Frame().WithRunsAsFunctionCall(false));
     if (!lowered) {

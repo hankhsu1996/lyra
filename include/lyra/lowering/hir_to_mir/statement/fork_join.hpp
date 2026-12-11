@@ -1,10 +1,10 @@
 #pragma once
 
-// Lowering of `fork ... join[_any|_none]` (LRM 9.3.2). Each branch is
-// composed as a closure into the fork scope's expression arena. The
-// capture-sink machinery decides per-capture whether it is a by-value
-// snapshot (a fork-scope local, LRM 6.21) or a by-reference alias (an
-// enclosing-process variable).
+// Lowering of `fork ... join[_any|_none]` (LRM 9.3.2). Each branch is a
+// closure built in the fork's scope, and every variable it names that a scope
+// around it declares -- the fork's own block items among them -- is reached
+// through that variable's own storage, which the scope and every branch share
+// (LRM 6.21).
 
 #include <optional>
 #include <string>
