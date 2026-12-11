@@ -1,8 +1,12 @@
 #include "lyra/base/internal_error.hpp"
 
+#include <exception>
+#include <format>
 #include <string>
 #include <string_view>
 #include <utility>
+
+#include "lyra/base/source_location.hpp"
 
 namespace lyra {
 
@@ -16,7 +20,8 @@ constexpr std::string_view kBugReportRequest =
 
 InternalError::InternalError(std::string message)
     : std::logic_error(
-          std::move(message) + "\n" + std::string(kBugReportRequest)) {
+          std::move(message) + "\n" + std::string(kBugReportRequest)),
+      at_(base::CurrentSourceLocation()) {
 }
 
 InternalError::~InternalError() = default;
@@ -29,6 +34,11 @@ auto InternalError::Invariant() const -> std::string_view {
 
 auto BugReportRequest() -> std::string_view {
   return kBugReportRequest;
+}
+
+auto UnhandledException(const std::exception& escaped) -> InternalError {
+  return InternalError(
+      std::format("an exception nothing handles ({})", escaped.what()));
 }
 
 }  // namespace lyra

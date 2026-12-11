@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "lyra/base/diag_message.hpp"
+#include "lyra/base/internal_error.hpp"
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/file_table.hpp"
@@ -133,6 +134,14 @@ void DiagnosticDispatcher::ReportAt(
     const base::DiagMessage& message) {
   EmitUnderProcedure(
       severity, ToolSeverityText(severity), at, message.Text(), {});
+}
+
+void DiagnosticDispatcher::ReportInternalError(
+    base::SourceLocation at, std::string_view invariant) {
+  EmitUnderProcedure(
+      Severity::kError, ToolSeverityText(Severity::kError), at,
+      std::format("internal error: {}", invariant), {});
+  Line(BugReportRequest());
 }
 
 void DiagnosticDispatcher::Line(std::string_view line) {

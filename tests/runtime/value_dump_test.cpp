@@ -1,12 +1,15 @@
 #include "lyra/runtime/value_dump.hpp"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <gtest/gtest.h>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -14,13 +17,17 @@
 #include <utility>
 #include <vector>
 
+#include "lyra/base/internal_error.hpp"
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
+#include "lyra/runtime/diagnostic.hpp"
 #include "lyra/runtime/dump_writer.hpp"
 #include "lyra/runtime/scope.hpp"
+#include "tests/base/written_at.hpp"
 
 namespace {
 
+using lyra::InternalError;
 using lyra::SimulationError;
 using lyra::runtime::DumpCheckpoint;
 using lyra::runtime::DumpCode;
@@ -30,16 +37,20 @@ using lyra::runtime::DumpValue;
 using lyra::runtime::DumpVarDeclaration;
 using lyra::runtime::DumpWriter;
 using lyra::runtime::Scope;
+using lyra::runtime::SourceLocationText;
 using lyra::runtime::ValueDump;
+using lyra::test::kWrittenAt;
 
 // What a format was handed, one line a call, and what it does meanwhile:
-// waits at its first checkpoint until `opened` is set, and refuses everything
-// once `refusing` is.
+// waits at its first checkpoint until `opened` is set, refuses everything once
+// `refusing` is, and runs `breaking` on the thread writing the file when it is
+// asked to flush.
 struct Handed {
   std::mutex mutex;
   std::vector<std::string> calls;
   std::atomic<bool> opened = true;
   std::error_code refusing;
+  std::function<void()> breaking = [] {};
 };
 
 class RecordingWriter final : public DumpWriter {
@@ -80,6 +91,7 @@ class RecordingWriter final : public DumpWriter {
     Record(std::format("comment {}", text));
   }
   void Flush() override {
+    handed_->breaking();
     Record("flush");
   }
   void Close() override {
@@ -124,10 +136,10 @@ auto CallsOf(Handed& handed) -> std::vector<std::string> {
   return handed.calls;
 }
 
-auto DumpWritingTo(Handed& handed) -> std::unique_ptr<ValueDump> {
+auto DumpWritingTo(Handed& handed, lyra::base::SourceLocation asked_at = {})
+    -> std::unique_ptr<ValueDump> {
   return std::make_unique<ValueDump>(
-      std::make_unique<RecordingWriter>(handed), -9, "recorded.vcd",
-      lyra::base::SourceLocation{});
+      std::make_unique<RecordingWriter>(handed), -9, "recorded.vcd", asked_at);
 }
 
 // A writer that falls far behind makes the simulation wait for room, and what
@@ -203,6 +215,37 @@ TEST(ValueDumpTest, ARefusalIsRaisedOnceWhereTheSimulationWaits) {
             handed.refusing.message()));
   }
   EXPECT_NO_THROW(dump->Close(2));
+}
+
+// A defect the writer meets on its own thread, whatever was thrown, is raised
+// once, where the simulation next hands the file something, at the place the
+// dump was asked for: that thread runs no statement of the design.
+TEST(ValueDumpTest, ADefectOfTheWriterIsRaisedOnceAtThePlaceOfTheDump) {
+  struct Breaking {
+    std::function<void()> breaking;
+    std::string_view invariant;
+  };
+  const std::array cases{
+      Breaking{
+          .breaking = [] { throw InternalError("a broken invariant"); },
+          .invariant = "a broken invariant"},
+      Breaking{
+          .breaking = [] { throw std::out_of_range("past the end"); },
+          .invariant = "an exception nothing handles (past the end)"},
+  };
+  for (const auto& [breaking, invariant] : cases) {
+    Handed handed;
+    handed.breaking = breaking;
+    const std::unique_ptr<ValueDump> dump = DumpWritingTo(handed, kWrittenAt);
+    try {
+      dump->Flush();
+      ADD_FAILURE() << "a defect was not raised";
+    } catch (const InternalError& broken) {
+      EXPECT_EQ(broken.Invariant(), invariant);
+      EXPECT_EQ(SourceLocationText(broken.At()), "test.sv:1:1");
+    }
+    EXPECT_NO_THROW(dump->Close(2));
+  }
 }
 
 }  // namespace

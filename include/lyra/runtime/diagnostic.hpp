@@ -105,6 +105,12 @@ class DiagnosticDispatcher {
       base::SourceLocation at, Severity severity,
       const base::DiagMessage& message);
 
+  // A defect of the tool, placed as a failure already raised is, saying it is
+  // the tool's own as a compiler's own failure does, and asking to be reported.
+  // Its words are the broken invariant's, which a message's form does not
+  // govern.
+  void ReportInternalError(base::SourceLocation at, std::string_view invariant);
+
   // A whole line about the run rather than about the design, opening with its
   // own word: what a simulation control task did (LRM 20.2, Table 20-1), what
   // kept a time slot from ending, and why the tool could not carry on. It is

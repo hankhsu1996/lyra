@@ -203,14 +203,14 @@ class ValueDump {
   void At(SimTime now);
   // What has been recorded since the last is whole, and may be written.
   void Publish();
-  // Reports what the writer met: a defect, and, once, a refusal of the system
+  // Reports, once, what the writer met: a defect, or a refusal of the system
   // to write the file.
-  void RaiseIfRefused();
+  void RaiseWhatTheWriterMet();
 
   std::unique_ptr<DumpOutput> output_;
   std::string file_;
   base::SourceLocation asked_at_;
-  bool refusal_raised_ = false;
+  bool writer_met_raised_ = false;
   std::vector<std::unique_ptr<DumpWatch>> watches_;
   std::vector<DumpWatch*> changed_;
   std::optional<SimTime> step_submitted_for_;
