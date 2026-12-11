@@ -6,12 +6,14 @@
 #include <string_view>
 #include <vector>
 
+#include "lyra/base/component_index.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/stmt.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_id.hpp"
+#include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -20,17 +22,39 @@
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/random_qualifier.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
 class ProcessLowerer;
 class UnitLowerer;
 
-// What a random variable of type `type` is made of, each of which the call
-// chooses: the variable itself, or each element of an array, at any depth
-// (LRM 18.4).
-[[nodiscard]] auto ChosenValueType(const hir::TypePool& types, hir::TypeId type)
-    -> hir::TypeId;
+// A part of a random variable the call chooses (LRM 18.4): the variable
+// itself, or, of an unpacked structure, a member its type declares random, at
+// any depth, reached through the members `members` names in turn.
+struct RandomPart {
+  std::vector<base::ComponentIndex> members;
+  hir::TypeId type;
+  support::RandomQualifier random = support::RandomQualifier::kNone;
+};
+
+// The parts a random variable of type `type`, declared `random`, is chosen
+// as, in the order its type declares them.
+[[nodiscard]] auto RandomPartsOf(
+    const hir::CompilationUnit& hir, hir::TypeId type,
+    support::RandomQualifier random) -> std::vector<RandomPart>;
+
+// The access path to the part `part` of a variable of type `type` that
+// `variable` reaches.
+[[nodiscard]] auto PathToPart(
+    UnitLowerer& unit_lowerer, mir::Builder block, AccessPath variable,
+    hir::TypeId type, const RandomPart& part) -> AccessPath;
+
+// Whether a variable of type `type` holds class handles, itself or as the
+// elements of an array of them, so what is random of it is the objects they
+// reach (LRM 18.4) rather than a value of its own.
+[[nodiscard]] auto HoldsHandles(const hir::TypePool& types, hir::TypeId type)
+    -> bool;
 
 // The members of the enumeration a variable of type `type` is made of, where
 // it is made of one, which are all a chosen one takes (LRM 18.5); nothing for

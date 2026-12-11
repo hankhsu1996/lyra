@@ -1425,8 +1425,12 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kRandomizeObject:
     case support::BuiltinFn::kRandomizeObjectListed:
     case support::BuiltinFn::kRandomizeScope:
+    case support::BuiltinFn::kRandomizeListNested:
+    case support::BuiltinFn::kRandomizeReachObjects:
     case support::BuiltinFn::kRandomizeList:
+    case support::BuiltinFn::kRandomizeListRandc:
     case support::BuiltinFn::kRandomizeListBits:
+    case support::BuiltinFn::kRandomizeListBitsRandc:
     case support::BuiltinFn::kRandomizeConstrain:
     case support::BuiltinFn::kRandomizeFinish:
     case support::BuiltinFn::kConstraintMembers:

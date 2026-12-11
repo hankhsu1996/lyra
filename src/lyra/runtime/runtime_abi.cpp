@@ -2564,15 +2564,35 @@ auto lyra_rt_randomize_scope(void* runtime, const void* location, void* out)
 }
 
 void lyra_rt_randomize_list(const void* problem, const void* reference) {
-  lyra::runtime::RandomWalkList(Read<ObjectRef>(problem), ErasedAt(reference));
+  lyra::runtime::RandomWalkList(
+      Read<ObjectRef>(problem), ErasedAt(reference),
+      lyra::support::RandomQualifier::kRand);
+}
+
+void lyra_rt_randomize_list_randc(const void* problem, const void* reference) {
+  lyra::runtime::RandomWalkList(
+      Read<ObjectRef>(problem), ErasedAt(reference),
+      lyra::support::RandomQualifier::kRandc);
 }
 
 void lyra_rt_randomize_list_bits(
     const void* problem, std::int64_t chosen_first, std::int64_t chosen_count,
     const void* reference) {
   lyra::runtime::RandomWalkListBits(
-      Read<ObjectRef>(problem), chosen_first, chosen_count,
-      ErasedAt(reference));
+      Read<ObjectRef>(problem), chosen_first, chosen_count, ErasedAt(reference),
+      lyra::support::RandomQualifier::kRand);
+}
+
+void lyra_rt_randomize_list_bits_randc(
+    const void* problem, std::int64_t chosen_first, std::int64_t chosen_count,
+    const void* reference) {
+  lyra::runtime::RandomWalkListBits(
+      Read<ObjectRef>(problem), chosen_first, chosen_count, ErasedAt(reference),
+      lyra::support::RandomQualifier::kRandc);
+}
+
+void lyra_rt_randomize_reach_objects(const void* problem) {
+  lyra::runtime::RandomizeReachObjects(Read<ObjectRef>(problem));
 }
 
 void lyra_rt_randomize_constrain(const void* problem) {
@@ -2647,6 +2667,11 @@ auto lyra_rt_constraint_constant(
 
 void lyra_rt_randomize_nested(const void* problem, const void* reference) {
   lyra::runtime::RandomWalkNested(
+      Read<ObjectRef>(problem), ErasedAt(reference));
+}
+
+void lyra_rt_randomize_list_nested(const void* problem, const void* reference) {
+  lyra::runtime::RandomWalkListNested(
       Read<ObjectRef>(problem), ErasedAt(reference));
 }
 

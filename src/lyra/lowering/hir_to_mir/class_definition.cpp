@@ -839,7 +839,7 @@ class TypespecRecords {
   // random, which a member of a packed aggregate never is (LRM 18.4).
   struct DeclaredMember {
     std::string_view identifier;
-    support::RandomQualifier random;
+    support::RandomQualifier random = support::RandomQualifier::kNone;
   };
   static auto DeclaredOf(const std::vector<hir::UnpackedAggregateField>& fields)
       -> std::vector<DeclaredMember> {
