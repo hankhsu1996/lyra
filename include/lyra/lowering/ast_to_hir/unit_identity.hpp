@@ -235,12 +235,6 @@ auto UnitName(const slang::ast::ClassType& cls, const InstanceNames& names)
     const slang::ast::InstanceSymbol& iface, const InstanceNames& names)
     -> std::string;
 
-// The port or the instance a module's definition of an interface's subroutine
-// is written through (LRM 25.7), the `b` of `b.Get`, or nothing for any other
-// subroutine.
-auto ExternDefinitionPrefix(const slang::ast::SubroutineSymbol& subroutine)
-    -> std::optional<std::string_view>;
-
 // The name a subroutine is declared under in the scope holding it: its own,
 // or, for one a module defines for an interface it reaches (LRM 25.7), both
 // parts of the name it was written as, with a space between them, which no

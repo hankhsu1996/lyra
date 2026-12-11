@@ -35,7 +35,6 @@
 #include <slang/ast/types/AllTypes.h>
 #include <slang/ast/types/NetType.h>
 #include <slang/numeric/Time.h>
-#include <slang/syntax/AllSyntax.h>
 
 #include "lyra/base/hash.hpp"
 #include "lyra/base/internal_error.hpp"
@@ -195,16 +194,41 @@ auto IsDynamicOrEvent(const slang::ast::Type& type) -> bool {
          type.isEvent();
 }
 
-// The name a timing check was written with, '$setup' and the like, which the
-// front end keeps only in the text it built the check from (LRM 31.2).
+// The keyword of a timing check's kind, '$setup' and the like (LRM 31.2).
 auto TimingCheckName(const slang::ast::SystemTimingCheckSymbol& check)
     -> std::string_view {
-  const slang::syntax::SyntaxNode* syntax = check.getSyntax();
-  if (syntax == nullptr) {
-    throw InternalError(
-        "TimingCheckName: a timing check the front end built from no text");
+  using Kind = slang::ast::SystemTimingCheckKind;
+  switch (check.timingCheckKind) {
+    case Kind::Setup:
+      return "$setup";
+    case Kind::Hold:
+      return "$hold";
+    case Kind::SetupHold:
+      return "$setuphold";
+    case Kind::Recovery:
+      return "$recovery";
+    case Kind::Removal:
+      return "$removal";
+    case Kind::RecRem:
+      return "$recrem";
+    case Kind::Skew:
+      return "$skew";
+    case Kind::TimeSkew:
+      return "$timeskew";
+    case Kind::FullSkew:
+      return "$fullskew";
+    case Kind::Period:
+      return "$period";
+    case Kind::Width:
+      return "$width";
+    case Kind::NoChange:
+      return "$nochange";
+    case Kind::Unknown:
+      break;
   }
-  return syntax->as<slang::syntax::SystemTimingCheckSyntax>().name.valueText();
+  throw InternalError(
+      "TimingCheckName: the front end refuses a timing check of no kind it "
+      "knows");
 }
 
 // Where one parameter an instance takes at construction gets its value: the
@@ -257,9 +281,9 @@ auto ConstructionOf(
   for (const slang::ast::ParameterSymbol* param :
        instances.SuppliedParametersOf(instance)) {
     ArgumentSource source{.parameter = param, .from = LeftToDefault{}};
-    if (ValueWrittenAtInstantiation(instance, *param) != nullptr) {
+    if (ValueWrittenAtInstantiation(*param) != nullptr) {
       source.from = WrittenAtInstantiation{};
-    } else if (GivenAValue(instance.body, *param)) {
+    } else if (GivenAValue(*param)) {
       source.from = GivenElsewhere{.settled = ValueIdentity(param->getValue())};
     }
     built.arguments.push_back(std::move(source));
@@ -337,8 +361,7 @@ auto LowerParameterAssignments(
             [&](const WrittenAtInstantiation&)
                 -> diag::Result<std::optional<hir::ExprId>> {
               auto lowered = lowerer.LowerExpr(
-                  *ValueWrittenAtInstantiation(child, *source.parameter),
-                  frame);
+                  *ValueWrittenAtInstantiation(*source.parameter), frame);
               if (!lowered) return std::unexpected(std::move(lowered.error()));
               return frame.Exprs().Add(*std::move(lowered));
             },
@@ -492,7 +515,7 @@ auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
   for (const auto& member : owner_->OwnMembersOf(*slang_scope_)) {
     const auto* subroutine = member.as_if<slang::ast::SubroutineSymbol>();
     if (subroutine == nullptr ||
-        !ExternDefinitionPrefix(*subroutine).has_value()) {
+        subroutine->getInterfaceQualifier() == nullptr) {
       continue;
     }
     if (auto r = RecordExternDefinition(*subroutine, frame); !r) {
@@ -1385,8 +1408,7 @@ auto StructuralScopeLowerer::RecordExternDefinition(
   const auto span = frontend::PointSpanOf(definition.location);
   const slang::ast::SubroutineSymbol& defined =
       *definition.getPrototype()->getSubroutine();
-  const slang::ast::Symbol* prefix =
-      definition.getParentScope()->find(*ExternDefinitionPrefix(definition));
+  const slang::ast::Symbol* prefix = definition.getInterfaceQualifier();
   const std::array<slang::ast::HierarchicalReference::Element, 2> path{
       slang::ast::HierarchicalReference::Element{*prefix},
       slang::ast::HierarchicalReference::Element{defined}};

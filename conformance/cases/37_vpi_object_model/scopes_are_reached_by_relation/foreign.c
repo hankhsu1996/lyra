@@ -305,7 +305,34 @@ static void Blocks(int* d, vpiHandle top) {
   ExpectType(d, main_block, vpiNamedBegin, "Top.main");
   if (main_block == NULL) return;
   ExpectInt(
-      d, Count(vpiInternalScope, main_block), 9, "the scopes inside Top.main");
+      d, Count(vpiInternalScope, main_block), 13, "the scopes inside Top.main");
+  /* A label on a loop that opens its own scope names that scope, and a named
+     block stays a block whether it holds a loop's scope or declares the
+     variable a loop uses (LRM 9.3.5, 12.7.1, 12.7.3). */
+  ExpectType(
+      d,
+      Expect(
+          d, Find(vpiInternalScope, main_block, "ldecl"),
+          "no loop Top.main.ldecl"),
+      vpiFor, "Top.main.ldecl");
+  ExpectType(
+      d,
+      Expect(
+          d, Find(vpiInternalScope, main_block, "lfe"), "no loop Top.main.lfe"),
+      vpiForeachStmt, "Top.main.lfe");
+  vpiHandle wraps = Expect(
+      d, Find(vpiInternalScope, main_block, "wraps_foreach"),
+      "no block Top.main.wraps_foreach");
+  ExpectType(d, wraps, vpiNamedBegin, "Top.main.wraps_foreach");
+  if (wraps != NULL &&
+      FindOfType(vpiInternalScope, wraps, vpiForeachStmt) == NULL)
+    Differ(d, "the foreach loop inside wraps_foreach is no scope");
+  ExpectType(
+      d,
+      Expect(
+          d, Find(vpiInternalScope, main_block, "declares_then_loops"),
+          "no block Top.main.declares_then_loops"),
+      vpiNamedBegin, "Top.main.declares_then_loops");
   /* A label on a `for` declaring no variable names a block around it (LRM
      9.3.5), and an unnamed block declaring only a type is a scope (LRM 37.12
      detail 1). */

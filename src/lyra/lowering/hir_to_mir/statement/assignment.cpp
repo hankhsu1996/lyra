@@ -16,7 +16,9 @@
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/expression/assignment.hpp"
 #include "lyra/lowering/hir_to_mir/expression/dpi_call.hpp"
+#include "lyra/lowering/hir_to_mir/expression/dynamic_cast.hpp"
 #include "lyra/lowering/hir_to_mir/expression/system/assertion_control.hpp"
+#include "lyra/lowering/hir_to_mir/expression/system/host_command.hpp"
 #include "lyra/lowering/hir_to_mir/expression/system/mem_file.hpp"
 #include "lyra/lowering/hir_to_mir/expression/system/sformat.hpp"
 #include "lyra/lowering/hir_to_mir/expression/system/stacktrace.hpp"
@@ -36,14 +38,24 @@ namespace lyra::lowering::hir_to_mir {
 
 namespace {
 
+// Whether a system subroutine call of type `type` yields no value, which is
+// how the front end states a system task (LRM 13.1, 20.1): it takes some
+// tasks, the severity ones among them, for functions yielding nothing, and
+// types the task form of a subroutine declared both ways as void.
+auto YieldsNoValue(const UnitLowerer& unit_lowerer, hir::TypeId type) -> bool {
+  return unit_lowerer.Hir().types.Get(type).Is<hir::VoidType>();
+}
+
 // The statement-position lowering a system subroutine needs where a call
 // written as a statement does something other than evaluate the call as a
 // value: a task whose only form is a statement (LRM 20.11, 21.4, 21.5), the
 // `$sformat` / `$swrite` family whose result lands in an output variable, and
-// `$stacktrace`, which called as a task displays what it answers as a function
-// (LRM 20.17.2). Nullopt for every family that lowers as an ordinary
-// expression. Exhaustive over the semantic families, so a new one forces a
-// decision about whether it has a statement form.
+// the task form of a subroutine the standard also declares as a function,
+// which the front end types void: `$stacktrace` displays what it answers as a
+// function (LRM 20.17.2), and `$system` runs its command with no answer (LRM
+// 20.17.1). Nullopt for every family that lowers as an ordinary expression.
+// Exhaustive over the semantic families, so a new one forces a decision about
+// whether it has a statement form.
 //
 // The label is borrowed rather than taken: this may decline, and a caller that
 // had handed its label over would carry on with an emptied one and silently
@@ -52,9 +64,9 @@ namespace {
 auto LowerSystemSubroutineCallStmtForm(
     ProcessLowerer& process, WalkFrame frame,
     const std::optional<std::string>& label, const hir::CallExpr& call,
-    const hir::SystemSubroutineRef& ref,
-    std::optional<hir::ExprId> assign_target)
+    const hir::SystemSubroutineRef& ref, hir::TypeId call_type)
     -> std::optional<diag::Result<mir::Stmt>> {
+  const bool called_as_a_task = YieldsNoValue(process.Owner(), call_type);
   const auto& desc = support::LookupSystemSubroutine(ref.id);
   return std::visit(
       Overloaded{
@@ -65,11 +77,7 @@ auto LowerSystemSubroutineCallStmtForm(
           [&](const support::SFormatSystemSubroutineInfo& sformat)
               -> std::optional<diag::Result<mir::Stmt>> {
             // The statement form writes into the call's own output variable
-            // (`$sformat` / `$swrite`) or discards the text (`$sformatf`). A
-            // call feeding an assignment target is necessarily the valued
-            // `$sformatf`, whose result the assignment consumes, so it stays an
-            // ordinary expression there.
-            if (assign_target.has_value()) return std::nullopt;
+            // (`$sformat` / `$swrite`) or discards the text (`$sformatf`).
             return LowerSFormatSystemSubroutineCallStmt(
                 process, frame, label, call, sformat);
           },
@@ -117,16 +125,15 @@ auto LowerSystemSubroutineCallStmtForm(
               -> std::optional<diag::Result<mir::Stmt>> {
             return std::nullopt;
           },
-          [](const support::HostCommandSystemSubroutineInfo&)
+          [&](const support::HostCommandSystemSubroutineInfo&)
               -> std::optional<diag::Result<mir::Stmt>> {
-            return std::nullopt;
+            if (!called_as_a_task) return std::nullopt;
+            return LowerHostCommandSystemSubroutineCallStmt(
+                process, frame, label, call);
           },
           [&](const support::StacktraceSystemSubroutineInfo&)
               -> std::optional<diag::Result<mir::Stmt>> {
-            // Called as a task it displays what the function form answers
-            // (LRM 20.17.2); a call feeding an assignment target is the
-            // function form, an ordinary expression there.
-            if (assign_target.has_value()) return std::nullopt;
+            if (!called_as_a_task) return std::nullopt;
             return LowerStacktraceSystemSubroutineCallStmt(
                 process, frame, label);
           },
@@ -171,9 +178,7 @@ auto LowerSystemSubroutineCallStmtForm(
           },
           [&](const support::MemFileSystemSubroutineInfo& mem_file)
               -> std::optional<diag::Result<mir::Stmt>> {
-            // A void task (LRM 21.4 / 21.5): its only form is a statement, so
-            // it never feeds an assignment target. The lowering branches on
-            // load vs dump.
+            // A void task (LRM 21.4 / 21.5): its only form is a statement.
             return LowerMemFileSystemSubroutineCallStmt(
                 process, frame, label, call, mem_file);
           },
@@ -181,27 +186,16 @@ auto LowerSystemSubroutineCallStmtForm(
       desc.semantic);
 }
 
-// Whether `expr`, the whole of a statement, calls a system task: a system
-// subroutine that yields no value, since a task returns none and every system
-// function does (LRM 13.1, 20.1) -- the front end takes some tasks, the
-// severity ones among them, for functions yielding nothing -- or `$cast`
-// called as a task (LRM 6.24.2), which reports the assignment it could not
-// make.
+// Whether `expr`, the whole of a statement, calls a system task, `$cast`
+// among them (LRM 6.24.2).
 auto CallsSystemTask(const UnitLowerer& unit_lowerer, const hir::Expr& expr)
     -> bool {
-  if (const auto* cast = std::get_if<hir::DynamicCastExpr>(&expr.data)) {
-    switch (cast->on_invalid) {
-      case hir::InvalidAssignmentHandling::kReported:
-        return true;
-      case hir::InvalidAssignmentHandling::kAnswered:
-        return false;
-    }
-    throw InternalError("CallsSystemTask: unknown invalid assignment handling");
-  }
   const auto* call = std::get_if<hir::CallExpr>(&expr.data);
-  return call != nullptr &&
-         std::holds_alternative<hir::SystemSubroutineRef>(call->callee) &&
-         unit_lowerer.Hir().types.Get(expr.type).Is<hir::VoidType>();
+  const bool calls_system_subroutine =
+      std::holds_alternative<hir::DynamicCastExpr>(expr.data) ||
+      (call != nullptr &&
+       std::holds_alternative<hir::SystemSubroutineRef>(call->callee));
+  return calls_system_subroutine && YieldsNoValue(unit_lowerer, expr.type);
 }
 
 }  // namespace
@@ -249,6 +243,17 @@ auto LowerExprStmt(
     return mir::Stmt{.label = std::move(label), .data = mir::EmptyStmt{}};
   }
 
+  // The task form of a dynamic cast has no answer to discard; what it does
+  // past the assignment is tell the design of an invalid one (LRM 6.24.2), so
+  // it is a statement of its own.
+  if (const auto* cast = std::get_if<hir::DynamicCastExpr>(&inner.data);
+      cast != nullptr && YieldsNoValue(process.Owner(), inner.type)) {
+    auto stmt = LowerHirDynamicCastStmt(process, frame, *cast);
+    if (!stmt) return std::unexpected(std::move(stmt.error()));
+    stmt->label = std::move(label);
+    return *std::move(stmt);
+  }
+
   // An assignment statement to a join of lvalues (LRM A.8.5) is a block of its
   // own rather than an expression whose value nobody reads.
   if (const auto* assign = std::get_if<hir::AssignExpr>(&inner.data)) {
@@ -272,7 +277,7 @@ auto LowerExprStmt(
     if (const auto* sys_ref =
             std::get_if<hir::SystemSubroutineRef>(&call->callee)) {
       if (auto stmt = LowerSystemSubroutineCallStmtForm(
-              process, frame, label, *call, *sys_ref, std::nullopt)) {
+              process, frame, label, *call, *sys_ref, inner.type)) {
         return *std::move(stmt);
       }
     }
@@ -308,28 +313,6 @@ auto LowerExprStmt(
     stmt.label = std::move(label);
     return stmt;
   }
-  if (const auto* assign = std::get_if<hir::AssignExpr>(&inner.data)) {
-    if (!assign->compound.has_value() &&
-        std::holds_alternative<hir::ImmediateEffect>(assign->timing)) {
-      // Peek through an implicit conversion wrapper that slang inserts when
-      // the call's return type does not match the LHS type bit-for-bit.
-      const hir::Expr* call_carrier = &hir_proc.exprs.Get(assign->rhs);
-      if (const auto* conv =
-              std::get_if<hir::ConversionExpr>(&call_carrier->data)) {
-        call_carrier = &hir_proc.exprs.Get(conv->operand);
-      }
-      if (const auto* call = std::get_if<hir::CallExpr>(&call_carrier->data)) {
-        if (const auto* sys_ref =
-                std::get_if<hir::SystemSubroutineRef>(&call->callee)) {
-          if (auto stmt = LowerSystemSubroutineCallStmtForm(
-                  process, frame, label, *call, *sys_ref, assign->lhs)) {
-            return *std::move(stmt);
-          }
-        }
-      }
-    }
-  }
-
   // The expression is an evaluation of its own, so what its lowering stages to
   // carry it out -- an object read and then written, a value a deferred update
   // keeps -- is a step of it and ends when it completes, as a C++

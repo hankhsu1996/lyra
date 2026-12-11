@@ -34,8 +34,6 @@
 #include <slang/ast/types/Type.h>
 #include <slang/numeric/ConstantValue.h>
 #include <slang/numeric/SVInt.h>
-#include <slang/parsing/TokenKind.h>
-#include <slang/syntax/AllSyntax.h>
 #include <slang/text/SourceLocation.h>
 #include <slang/text/SourceManager.h>
 
@@ -806,81 +804,16 @@ auto CompilationUnitName(
 
 namespace {
 
-// The name the declaration whose text wrote `type` declares: the typedef's,
-// the nettype's or the type parameter's, or else the first data object, net,
-// parameter, port, member or loop variable's. A type written in place of a
-// name is one type for every object its declaration declares (LRM 6.22.1 c),
-// while the front end elaborates it once per object; what the objects share is
-// that text. A type written as what a subroutine returns, or as a parameter's
-// value, is named by no declaration.
-auto DeclaredNameOf(const slang::ast::Type& type)
-    -> std::optional<std::string_view> {
-  namespace syntax = slang::syntax;
-  const syntax::SyntaxNode* written = type.getSyntax();
-  if (written == nullptr) return std::nullopt;
-  const syntax::SyntaxNode* statement = written->parent;
-  // A port's type sits in its header, and a type parameter's default in the
-  // clause after its name.
-  if (statement != nullptr &&
-      (syntax::PortHeaderSyntax::isKind(statement->kind) ||
-       statement->kind == syntax::SyntaxKind::EqualsTypeClause)) {
-    statement = statement->parent;
-  }
-  if (statement == nullptr) return std::nullopt;
-  const auto first =
-      [](const auto& declarators) -> std::optional<std::string_view> {
-    if (declarators.empty()) return std::nullopt;
-    return declarators[0]->name.valueText();
-  };
-  if (const auto* typedef_decl =
-          statement->as_if<syntax::TypedefDeclarationSyntax>()) {
-    return typedef_decl->name.valueText();
-  }
-  if (const auto* nettype =
-          statement->as_if<syntax::NetTypeDeclarationSyntax>()) {
-    return nettype->name.valueText();
-  }
-  if (const auto* type_param =
-          statement->as_if<syntax::TypeAssignmentSyntax>()) {
-    return type_param->name.valueText();
-  }
-  if (const auto* member =
-          statement->as_if<syntax::StructUnionMemberSyntax>()) {
-    return first(member->declarators);
-  }
-  if (const auto* loop_var =
-          statement->as_if<syntax::ForVariableDeclarationSyntax>()) {
-    return loop_var->declarator->name.valueText();
-  }
-  if (const auto* data = statement->as_if<syntax::DataDeclarationSyntax>()) {
-    return first(data->declarators);
-  }
-  if (const auto* net = statement->as_if<syntax::NetDeclarationSyntax>()) {
-    return first(net->declarators);
-  }
-  if (const auto* param =
-          statement->as_if<syntax::ParameterDeclarationSyntax>()) {
-    return first(param->declarators);
-  }
-  if (const auto* port = statement->as_if<syntax::PortDeclarationSyntax>()) {
-    return first(port->declarators);
-  }
-  if (const auto* ansi = statement->as_if<syntax::ImplicitAnsiPortSyntax>()) {
-    return ansi->declarator->name.valueText();
-  }
-  if (const auto* formal = statement->as_if<syntax::FunctionPortSyntax>()) {
-    return formal->declarator->name.valueText();
-  }
-  return std::nullopt;
-}
-
-// The step a type is in the scope that declares it: under the name its
-// declaration gives it, and where none does, by where it sits. Every unit
-// naming the type asks, so the name is read off the text that wrote the type,
-// whose cost does not follow what the scope declares.
+// The step a type is in the scope that declares it: under the name of the
+// first thing its declaration declares, and where it declares nothing, by
+// where it sits. A type written in place of a name is one type for every
+// object its declaration declares (LRM 6.22.1 c), while the front end
+// elaborates it once per object, and every one of those answers the same
+// declared symbol. A type written as what a subroutine returns, or as a
+// parameter's value, is declared by nothing.
 auto TypeStepOf(const slang::ast::Type& type) -> support::DefPathData {
-  if (const std::optional<std::string_view> name = DeclaredNameOf(type)) {
-    return support::TypeStep{.name = std::string{*name}};
+  if (const slang::ast::Symbol* declaring = type.getDeclaringSymbol()) {
+    return support::TypeStep{.name = std::string{declaring->name}};
   }
   return support::UnnamedTypeStep{
       .position = static_cast<std::uint32_t>(type.getIndex())};
@@ -936,30 +869,12 @@ auto StepOf(const slang::ast::Symbol& scope, const InstanceNames& names)
 
 }  // namespace
 
-auto ExternDefinitionPrefix(const slang::ast::SubroutineSymbol& subroutine)
-    -> std::optional<std::string_view> {
-  const auto* syntax =
-      subroutine.getSyntax() == nullptr
-          ? nullptr
-          : subroutine.getSyntax()
-                ->as_if<slang::syntax::FunctionDeclarationSyntax>();
-  const auto* scoped =
-      syntax == nullptr
-          ? nullptr
-          : syntax->prototype->name->as_if<slang::syntax::ScopedNameSyntax>();
-  if (scoped == nullptr ||
-      scoped->separator.kind != slang::parsing::TokenKind::Dot) {
-    return std::nullopt;
-  }
-  return scoped->left->getFirstToken().valueText();
-}
-
 auto SubroutineNameOf(const slang::ast::SubroutineSymbol& subroutine)
     -> std::string {
-  const std::optional<std::string_view> prefix =
-      ExternDefinitionPrefix(subroutine);
-  return prefix.has_value() ? std::format("{} {}", *prefix, subroutine.name)
-                            : std::string{subroutine.name};
+  const slang::ast::Symbol* qualifier = subroutine.getInterfaceQualifier();
+  return qualifier != nullptr
+             ? std::format("{} {}", qualifier->name, subroutine.name)
+             : std::string{subroutine.name};
 }
 
 auto ProceduralStepOf(const slang::ast::Symbol& scope) -> support::DefPathData {
@@ -1065,15 +980,13 @@ auto CovergroupNameOf(const slang::ast::CovergroupType& covergroup)
     -> std::string_view {
   if (!covergroup.name.empty()) return covergroup.name;
   // A covergroup a class embeds is anonymous, and the name its declaration
-  // writes declares the property of its type (LRM 19.4).
-  const slang::syntax::SyntaxNode* declaration = covergroup.getSyntax();
-  if (declaration == nullptr) {
-    throw InternalError(
-        "CovergroupNameOf: a covergroup a class embeds is declared in its "
-        "text");
+  // writes declares the class's property of its type (LRM 19.4).
+  if (covergroup.classProperty != nullptr) {
+    return covergroup.classProperty->name;
   }
-  return declaration->as<slang::syntax::CovergroupDeclarationSyntax>()
-      .name.valueText();
+  throw InternalError(
+      "CovergroupNameOf: a covergroup a class embeds declares the class's "
+      "property of its type");
 }
 
 auto DefPathOf(

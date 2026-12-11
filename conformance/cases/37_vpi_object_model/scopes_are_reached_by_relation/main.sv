@@ -9,16 +9,19 @@
 // instance's tasks, functions and classes are its own relations too, a class
 // is one class defn however many of its specializations the design uses
 // (37.31), and a label on a `for` declaring no variable names a block of its
-// own (9.3.5); a function imported from C is one of its scope's functions
-// (37.41 detail 6). Each object answers the module and the instance it lies in
-// (37.10 details 2, 3). Two instances of one module are two objects with
-// relations of their own (36.10): here a parameter changes how many blocks a
-// loop builds and whether an arm is built, and one task declared in a loop's
-// block is a task of each block it built. An iterator answers the object it
-// was made on (37.84), and two handles to one object compare equal while each
-// is released on its own (37.2, 38.3, 38.38), by `vpi_release_handle` or by
-// the name it had before it was renamed, `vpi_free_object` (C.2.4). The
-// foreign half states what it expects and counts what differs.
+// own (9.3.5), while a label on a loop opening its own scope names that scope,
+// and a block around a loop, or one whose loop uses a variable the block
+// declares, stays a block; a function imported from C is one of its scope's
+// functions (37.41 detail 6). Each object answers the module and the instance
+// it lies in (37.10 details 2, 3). Two instances of one module are two objects
+// with relations of their own (36.10): here a parameter changes how many
+// blocks a loop builds and whether an arm is built, and one task declared in a
+// loop's block is a task of each block it built. An iterator answers the
+// object it was made on (37.84), and two handles to one object compare equal
+// while each is released on its own (37.2, 38.3, 38.38), by
+// `vpi_release_handle` or by the name it had before it was renamed,
+// `vpi_free_object` (C.2.4). The foreign half states what it expects and
+// counts what differs.
 package P;
   task automatic pt();
   endtask
@@ -101,6 +104,19 @@ module Top;
     for (int i = 0; i < 1; i++) begin
     end
     foreach (pair[k]) begin
+    end
+    ldecl: for (int i = 0; i < 1; i++) begin
+    end
+    lfe: foreach (pair[n]) begin
+    end
+    begin : wraps_foreach
+      foreach (pair[q]) begin
+      end
+    end
+    begin : declares_then_loops
+      int c;
+      for (c = 0; c < 1; c++) begin
+      end
     end
     differences = walk();
   end

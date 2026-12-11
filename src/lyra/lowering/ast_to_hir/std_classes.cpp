@@ -3,8 +3,8 @@
 #include <algorithm>
 #include <format>
 #include <optional>
-#include <string>
 #include <string_view>
+#include <vector>
 
 #include <slang/ast/ASTContext.h>
 #include <slang/ast/Compilation.h>
@@ -15,7 +15,6 @@
 #include <slang/ast/symbols/ParameterSymbols.h>
 #include <slang/ast/symbols/SubroutineSymbols.h>
 #include <slang/ast/types/AllTypes.h>
-#include <slang/syntax/AllSyntax.h>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/frontend/library_texts.hpp"
@@ -39,33 +38,32 @@ auto IsDeclaredInStd(const slang::ast::ClassType& cls) -> bool {
 }
 
 // The definition of `declared` that a specialization of it reaches, specialized
-// on the same parameters: the definition is told them from inside the
-// declaration's specialization, where each parameter's name stands for what
-// the design gave it.
+// on the same parameters: what the design gave each of the declaration's
+// parameters, in the order the two declare them.
 auto SpecializeAlike(
     const slang::ast::GenericClassDefSymbol& definition,
     const slang::ast::ClassType& declared) -> const slang::ast::ClassType& {
-  std::string assignments;
+  std::vector<slang::ast::ParameterAssignment> assignments;
+  assignments.reserve(declared.genericParameters.size());
   for (const slang::ast::Symbol* param : declared.genericParameters) {
-    if (!assignments.empty()) assignments += ", ";
-    assignments += std::format(".{0}({0})", param->name);
+    if (const auto* value = param->as_if<slang::ast::ParameterSymbol>()) {
+      assignments.emplace_back(value->getValue());
+    } else {
+      assignments.emplace_back(
+          &param->as<slang::ast::TypeParameterSymbol>().targetType.getType());
+    }
   }
-  const auto& name =
-      declared.getCompilation()
-          .parseName(std::format("{} #({})", declared.name, assignments))
-          .as<slang::syntax::ClassNameSyntax>();
   const auto* specialized =
       definition
           .getSpecialization(
               slang::ast::ASTContext(declared, slang::ast::LookupLocation::max),
-              *name.parameters)
+              declared.location, assignments)
           .as_if<slang::ast::ClassType>();
   if (specialized == nullptr) {
     throw InternalError(
         std::format(
-            "DefineStdClasses: Lyra's definitions of std do not define '{}' "
-            "for the parameters '{}'",
-            declared.name, assignments));
+            "DefineStdClasses: Lyra's definitions of std do not define '{}'",
+            declared.toString()));
   }
   return *specialized;
 }

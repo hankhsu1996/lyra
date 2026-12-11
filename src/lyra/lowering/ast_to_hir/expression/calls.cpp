@@ -26,7 +26,6 @@
 #include <slang/ast/symbols/SubroutineSymbols.h>
 #include <slang/ast/types/AllTypes.h>
 #include <slang/numeric/SVInt.h>
-#include <slang/syntax/AllSyntax.h>
 
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
@@ -1371,29 +1370,21 @@ auto IsClassRandomize(const slang::ast::CallExpression& call) -> bool {
   return info.subroutine == class_randomize;
 }
 
-// Whether a call of a class's `randomize()` was made on a handle -- as
-// `obj.randomize()` or `f().randomize()`, with or without parentheses or a
-// `with` -- so that the front end lists the handle ahead of the variables the
-// call names. Bare in a method of the class it lists only the variables, and
-// the object is the one the method runs on (LRM 18.6.1).
-auto CalledOnAHandle(const slang::ast::CallExpression& call) -> bool {
-  const slang::syntax::SyntaxNode* node = call.syntax;
-  if (node == nullptr) {
-    return false;
-  }
-  if (node->kind ==
-      slang::syntax::SyntaxKind::ArrayOrRandomizeMethodExpression) {
-    node = node->as<slang::syntax::ArrayOrRandomizeMethodExpressionSyntax>()
-               .method;
-  }
-  if (node->kind == slang::syntax::SyntaxKind::InvocationExpression) {
-    node = node->as<slang::syntax::InvocationExpressionSyntax>().left;
-  }
-  if (node->kind == slang::syntax::SyntaxKind::ScopedName) {
-    return node->as<slang::syntax::ScopedNameSyntax>().separator.kind ==
-           slang::parsing::TokenKind::Dot;
-  }
-  return node->kind == slang::syntax::SyntaxKind::MemberAccessExpression;
+// The handle a call of a class's `randomize()` was made on, which the front
+// end lists ahead of the variables the call names; nothing where the call is
+// bare in a method, or `super.randomize()`, and acts on the object the method
+// runs on (LRM 18.6.1). The front end gives the call a variable for the object
+// exactly when the handle is not `this`, and a listed variable is never
+// `this`, which cannot be assigned.
+auto HandleOfClassRandomize(
+    std::span<const slang::ast::Expression* const> args,
+    const slang::ast::CallExpression::RandomizeCallInfo* details)
+    -> const slang::ast::Expression* {
+  if (args.empty()) return nullptr;
+  const bool named_an_object =
+      details != nullptr && details->thisVar != nullptr;
+  return named_an_object || args.front()->isThisHandle() ? args.front()
+                                                         : nullptr;
 }
 
 // The constraint block a `constraint_mode()` call names, and the handle it is
@@ -1461,15 +1452,13 @@ auto LowerRandomizationCall(
           "randomization outside a procedure is not yet supported");
     } else {
       const bool on_class = IsClassRandomize(call);
-      std::span<const slang::ast::Expression* const> args = call.arguments();
-      const slang::ast::Expression* handle = nullptr;
-      if (on_class && CalledOnAHandle(call) && !args.empty()) {
-        handle = args.front();
-        args = args.subspan(1);
-      }
       const auto* details =
           std::get_if<slang::ast::CallExpression::RandomizeCallInfo>(
               &info.extraInfo);
+      std::span<const slang::ast::Expression* const> args = call.arguments();
+      const slang::ast::Expression* handle =
+          on_class ? HandleOfClassRandomize(args, details) : nullptr;
+      if (handle != nullptr) args = args.subspan(1);
       // The names a call lists, and those its inline constraints read, reach
       // the object it randomizes through the variable the front end gives that
       // object (LRM 18.7, 18.11).
@@ -1597,13 +1586,9 @@ auto LowerCallExpr(
   if (timescale->has_value()) return *std::move(*timescale);
 
   // LRM 6.24.2: the first actual of a dynamic cast is the destination rather
-  // than an operand, so it is resolved before the argument loop. Reached as an
-  // expression the call is the function spelling, whose answer is the whole of
-  // what an invalid assignment produces; the task spelling is recognized where
-  // the statement is.
+  // than an operand, so it is resolved before the argument loop.
   if (IsDynamicCast(call)) {
-    return LowerDynamicCastExpr(
-        lowerer, frame, call, hir::InvalidAssignmentHandling::kAnswered, span);
+    return LowerDynamicCastExpr(lowerer, frame, call, span);
   }
 
   auto randomization = LowerRandomizationCall(lowerer, frame, call, span);

@@ -2778,11 +2778,13 @@ TEST(LyraRun, PrintTimescaleNamesTheDesignElementAsDeclared) {
       << "stdout: " << run.stdout_text;
 }
 
-// `$printtimescale` given a design element prints that element's time unit and
-// precision under the name the call wrote for it, and `$unit` by that name (LRM
-// 20.4.2) -- the shape of the clause's own example, with the element named
-// downward, from the calling module's own name and from `$root`. `Middle`
-// states none and takes the compilation unit's (LRM 3.14.2.3).
+// `$printtimescale` given an instance prints its time unit and precision under
+// the instance's hierarchical name, as the clause's own example prints
+// `b_dat.c1`, and `$unit` by that name (LRM 20.4.2). The name is the
+// instance's however the call reaches it -- downward, from the calling
+// module's own name, or from `$root` -- so every spelling of one instance
+// prints alike. `Middle` states none and takes the compilation unit's (LRM
+// 3.14.2.3).
 TEST(LyraRun, PrintTimescaleOfANamedDesignElement) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
@@ -2796,10 +2798,12 @@ TEST(LyraRun, PrintTimescaleOfANamedDesignElement) {
                      << "endmodule\n"
                      << "module Middle;\n"
                      << "  Leaf leaf ();\n"
+                     << "  initial #1 $printtimescale(leaf);\n"
                      << "endmodule\n"
                      << "module Test;\n"
                      << "  timeunit 1ms / 1us;\n"
                      << "  Middle middle ();\n"
+                     << "  Middle other ();\n"
                      << "  initial begin\n"
                      << "    $printtimescale($unit);\n"
                      << "    $printtimescale();\n"
@@ -2821,14 +2825,22 @@ TEST(LyraRun, PrintTimescaleOfANamedDesignElement) {
       src.string()};
   const auto run = RunChildProcess(lyra, args);
   ASSERT_THAT(run, ExitedWithCode(0)) << run.stdout_text << run.stderr_text;
-  EXPECT_EQ(
-      run.stdout_text,
+  constexpr std::string_view kNamedByTest =
       "Time scale of ($unit) is 100ps / 10fs\n"
       "Time scale of (Test) is 1ms / 1us\n"
-      "Time scale of (middle.leaf) is 1ns / 1ps\n"
-      "Time scale of (middle) is 100ps / 10fs\n"
+      "Time scale of (Test.middle.leaf) is 1ns / 1ps\n"
       "Time scale of (Test.middle) is 100ps / 10fs\n"
-      "Time scale of ($root.Test.middle) is 100ps / 10fs\n");
+      "Time scale of (Test.middle) is 100ps / 10fs\n"
+      "Time scale of (Test.middle) is 100ps / 10fs\n";
+  ASSERT_TRUE(run.stdout_text.starts_with(kNamedByTest))
+      << "stdout: " << run.stdout_text;
+  // The two instances of `Middle` run one body, each naming its own `leaf`, in
+  // an order the standard leaves open (LRM 4.7).
+  const std::string rest = run.stdout_text.substr(kNamedByTest.size());
+  const std::string middle = "Time scale of (Test.middle.leaf) is 1ns / 1ps\n";
+  const std::string other = "Time scale of (Test.other.leaf) is 1ns / 1ps\n";
+  EXPECT_TRUE(rest == middle + other || rest == other + middle)
+      << "stdout: " << run.stdout_text;
 }
 
 // A timescale function or `$printtimescale` answers a name whose path starts

@@ -151,7 +151,7 @@ auto IsBuiltByTheRoot(const slang::ast::InstanceSymbol& inst) -> bool {
              [&](const slang::ast::ParameterSymbolBase* argument) {
                const auto* value =
                    argument->symbol.as_if<slang::ast::ParameterSymbol>();
-               return value != nullptr && GivenAValue(inst.body, *value);
+               return value != nullptr && GivenAValue(*value);
              });
 }
 
@@ -189,9 +189,7 @@ auto ParametersOf(const slang::ast::InstanceSymbol& inst)
   // A value given anywhere is one value the instance is handed rather than one
   // its declaration writes.
   const auto given_a_value = [&](const slang::ast::ParameterSymbol& param) {
-    const auto its = of_instance.find(&param);
-    return its == of_instance.end() ? GivenAValue(read_through, param)
-                                    : GivenAValue(inst.body, *its->second);
+    return GivenAValue(*as_handed(param));
   };
 
   // What the code reads, and what each such parameter's own declaration reads

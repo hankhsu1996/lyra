@@ -2,11 +2,13 @@
 // if it had been typed at the terminal, and may be called either as a task or
 // as a function; called as a function it yields what system() returned, typed
 // int, and called with no argument it reaches system() with the null string
-// (LRM 20.17.1). What that answer means beyond success or failure belongs to
-// the host and not to the standard, so the checks below read only the
-// distinction C fixes and never a particular encoding of it. Telling a command
-// that succeeded from one that failed is also what shows the argument reached a
-// command processor at all, which the checks presume the host has.
+// (LRM 20.17.1). Only a call standing alone as a statement is the task; the
+// operand of a void cast is the function, its answer discarded (LRM 6.24.1).
+// What that answer means beyond success or failure belongs to the host and not
+// to the standard, so the checks below read only the distinction C fixes and
+// never a particular encoding of it. Telling a command that succeeded from one
+// that failed is also what shows the argument reached a command processor at
+// all, which the checks presume the host has.
 module Top;
   string command;
   int success;
@@ -29,6 +31,8 @@ module Top;
     progress = 3;
     $system();
     progress = 4;
+    void'($system("exit 0"));
+    progress = 5;
   end
 
   final begin
@@ -41,8 +45,8 @@ module Top;
              computed);
     if (processor === 0)
       $fatal(1, "the null command reported 0, expected a nonzero status");
-    if (progress !== 4)
-      $fatal(1, "the task form reached %0d, expected 4", progress);
+    if (progress !== 5)
+      $fatal(1, "the calls reached %0d, expected 5", progress);
     $display("All checks passed");
   end
 endmodule

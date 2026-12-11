@@ -101,11 +101,7 @@ auto ClassifyValidity(
 
 }  // namespace
 
-auto IsDynamicCast(const slang::ast::Expression& expr) -> bool {
-  if (expr.kind != slang::ast::ExpressionKind::Call) {
-    return false;
-  }
-  const auto& call = expr.as<slang::ast::CallExpression>();
+auto IsDynamicCast(const slang::ast::CallExpression& call) -> bool {
   if (!call.isSystemCall()) {
     return false;
   }
@@ -118,8 +114,7 @@ auto IsDynamicCast(const slang::ast::Expression& expr) -> bool {
 template <ExprLowerer Lowerer>
 auto LowerDynamicCastExpr(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::CallExpression& call,
-    hir::InvalidAssignmentHandling on_invalid, diag::SourceSpan span)
-    -> diag::Result<hir::Expr> {
+    diag::SourceSpan span) -> diag::Result<hir::Expr> {
   if (call.arguments().size() != 2) {
     throw InternalError(
         "a dynamic cast reached lowering with other than a destination and a "
@@ -142,6 +137,8 @@ auto LowerDynamicCastExpr(
       frame.Exprs().Add(*std::move(source_or)),
       frame.Exprs().Get(destination).type);
 
+  // Whether the call is the function or the task is the front end's to decide
+  // from where it stands, and its type is how it says which (LRM 6.24.2).
   auto type_id = lowerer.Owner().InternExpressionType(call, span);
   if (!type_id) return std::unexpected(std::move(type_id.error()));
 
@@ -173,40 +170,19 @@ auto LowerDynamicCastExpr(
               .validity = ClassifyValidity(
                   destination_type,
                   call.arguments()[1]->type->getCanonicalType()),
-              .on_invalid = on_invalid,
               .destination_run_time_class =
                   std::move(destination_run_time_class)},
       .span = span,
   };
 }
 
-template <ExprLowerer Lowerer>
-auto LowerExprWithDiscardedAnswer(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::Expression& expr,
-    hir::InvalidAssignmentHandling on_invalid, diag::SourceSpan span)
-    -> diag::Result<hir::Expr> {
-  if (IsDynamicCast(expr)) {
-    return LowerDynamicCastExpr(
-        lowerer, frame, expr.as<slang::ast::CallExpression>(), on_invalid,
-        span);
-  }
-  return lowerer.LowerExpr(expr, frame);
-}
-
 template auto LowerDynamicCastExpr(
     ProcessLowerer& lowerer, WalkFrame frame,
-    const slang::ast::CallExpression& call,
-    hir::InvalidAssignmentHandling on_invalid, diag::SourceSpan span)
+    const slang::ast::CallExpression& call, diag::SourceSpan span)
     -> diag::Result<hir::Expr>;
 template auto LowerDynamicCastExpr(
     StructuralScopeLowerer& lowerer, WalkFrame frame,
-    const slang::ast::CallExpression& call,
-    hir::InvalidAssignmentHandling on_invalid, diag::SourceSpan span)
-    -> diag::Result<hir::Expr>;
-template auto LowerExprWithDiscardedAnswer(
-    ProcessLowerer& lowerer, WalkFrame frame,
-    const slang::ast::Expression& expr,
-    hir::InvalidAssignmentHandling on_invalid, diag::SourceSpan span)
+    const slang::ast::CallExpression& call, diag::SourceSpan span)
     -> diag::Result<hir::Expr>;
 
 }  // namespace lyra::lowering::ast_to_hir

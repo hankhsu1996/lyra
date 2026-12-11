@@ -2799,6 +2799,40 @@ TEST(LyraRun, BinsNoSampleReachedReportNothing) {
   EXPECT_EQ(run.stderr_text, "") << backend;
 }
 
+// $stacktrace displays the call stack only where it is called as a task, which
+// is a call standing alone as a statement; the operand of a void cast is the
+// function, which returns the text and displays nothing (LRM 20.17.2, 6.24.1).
+TEST(LyraRun, StacktraceDisplaysOnlyWhereItIsCalledAsATask) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  WriteFile(
+      *tmp_or / "trace.sv",
+      "module Test;\n"
+      "  initial begin\n"
+      "    $display(\"before\");\n"
+      "    void'($stacktrace);\n"
+      "    $display(\"between\");\n"
+      "    $stacktrace;\n"
+      "    $display(\"after\");\n"
+      "  end\n"
+      "endmodule\n");
+
+  const auto run = RunLyraFrom(
+      lyra, *tmp_or,
+      std::format("run --backend {} --top Test trace.sv", backend));
+  ASSERT_THAT(run, ExitedWithCode(0)) << backend << ": " << run.stderr_text;
+  EXPECT_TRUE(run.stdout_text.starts_with("before\nbetween\n"))
+      << backend << ": " << run.stdout_text;
+  EXPECT_FALSE(run.stdout_text.starts_with("before\nbetween\nafter"))
+      << backend << ": " << run.stdout_text;
+  EXPECT_TRUE(run.stdout_text.ends_with("after\n"))
+      << backend << ": " << run.stdout_text;
+}
+
 // An observed deferred assertion reached in the Postponed region, here from a
 // final deferred assertion's action, has no Observed region left to mature in
 // (LRM 16.4.1), and the failure names the statement where it is written.

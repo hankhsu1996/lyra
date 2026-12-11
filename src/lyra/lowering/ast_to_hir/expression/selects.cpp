@@ -112,17 +112,16 @@ auto LowerIndex(
   const std::int64_t lowest = base.type->getFixedRange().lower();
   UnitLowerer& unit_lowerer = lowerer.Owner();
   const hir::BuiltinHirTypes& builtins = unit_lowerer.Unit().builtins;
-  if (index.syntax == nullptr) {
-    if (const auto* built = index.as_if<slang::ast::IntegerLiteral>()) {
-      const std::optional<std::int64_t> written =
-          built->getValue().as<std::int64_t>();
-      if (!written.has_value()) {
-        throw InternalError(
-            "LowerIndex: an index the front end built holds no int -- please "
-            "report this as a bug");
-      }
-      return hir::MakeIntLiteral(*written - lowest, builtins.int_type, span);
+  if (const auto* built = index.as_if<slang::ast::IntegerLiteral>();
+      built != nullptr && built->isCompilerGenerated) {
+    const std::optional<std::int64_t> written =
+        built->getValue().as<std::int64_t>();
+    if (!written.has_value()) {
+      throw InternalError(
+          "LowerIndex: an index the front end built holds no int -- please "
+          "report this as a bug");
     }
+    return hir::MakeIntLiteral(*written - lowest, builtins.int_type, span);
   }
   auto written = lowerer.LowerExpr(index, frame);
   if (!written) return std::unexpected(std::move(written.error()));

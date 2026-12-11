@@ -25,6 +25,7 @@
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
+#include "lyra/mir/type.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -35,6 +36,11 @@ auto LowerHirDynamicCastExpr(
     mir::TypeId result_type) -> diag::Result<mir::Expr> {
   UnitLowerer& owner = lowerer.Owner();
   mir::CompilationUnit& unit = owner.Unit();
+  if (unit.types.Get(result_type).Is<mir::VoidType>()) {
+    throw InternalError(
+        "LowerHirDynamicCastExpr: the task form of '$cast' reached a position "
+        "that reads a value -- please report this as a bug");
+  }
 
   BlockBuilder steps(frame);
   mir::Builder body = steps.Body();
@@ -47,16 +53,16 @@ auto LowerHirDynamicCastExpr(
   if (!source_or) return std::unexpected(std::move(source_or.error()));
   const mir::ExprId source = body.Add(*std::move(source_or));
 
-  // LRM 6.24.2: called as a task the construct tells the design that the
-  // assignment it asked for did not happen. It is the design's own error rather
-  // than a limit of this compiler, and the standard leaves the destination
-  // holding what it held, which is a state the run goes on from.
-  const auto report_invalid = [&](const WalkFrame& into) {
-    AppendToolReportStmt(
-        unit, into, support::kErrorReport,
-        base::DiagMessage(
-            "the '$cast' assignment is invalid, so the destination is left "
-            "unchanged"));
+  // The answer, 1 where `valid` holds and 0 where it does not.
+  const auto answer_of = [&](mir::ExprId valid) {
+    return body.Add(
+        mir::Expr{
+            .data =
+                mir::ConditionalExpr{
+                    .condition = valid,
+                    .then_value = mir::BuildIntLiteral(unit, body, 1),
+                    .else_value = mir::BuildIntLiteral(unit, body, 0)},
+            .type = result_type});
   };
 
   // Where the two declared types allow no assignment between them, none is
@@ -65,9 +71,6 @@ auto LowerHirDynamicCastExpr(
   // the source wrote, and the answer the types settled.
   if (std::holds_alternative<hir::NoAssignmentAllowed>(c.validity)) {
     body.AppendStmt(mir::ExprStmt{.expr = source});
-    if (c.on_invalid == hir::InvalidAssignmentHandling::kReported) {
-      report_invalid(steps.Frame());
-    }
     return steps.Build(mir::BuildIntLiteral(unit, body, 0));
   }
   const hir::RunTimeCheck check =
@@ -89,23 +92,7 @@ auto LowerHirDynamicCastExpr(
         mir::MakeCallExpr(
             mir::Direct{.target = support::BuiltinFn::kReceiveAny},
             {reference, source}, unit.builtins.machine_bool));
-    if (c.on_invalid == hir::InvalidAssignmentHandling::kReported) {
-      mir::Block invalid;
-      report_invalid(steps.Frame().WithBlock(&invalid));
-      body.AppendStmt(
-          mir::IfStmt{
-              .condition = BuildLogicalNot(unit, body, received),
-              .then_scope = body.AddScope(std::move(invalid)),
-              .else_scope = std::nullopt});
-    }
-    return steps.Build(body.Add(
-        mir::Expr{
-            .data =
-                mir::ConditionalExpr{
-                    .condition = received,
-                    .then_value = mir::BuildIntLiteral(unit, body, 1),
-                    .else_value = mir::BuildIntLiteral(unit, body, 0)},
-            .type = result_type}));
+    return steps.Build(answer_of(received));
   }
 
   // What the destination would take is settled once and then both asked about
@@ -124,7 +111,7 @@ auto LowerHirDynamicCastExpr(
     return into.ReadLocal(value_var, destination_type);
   };
 
-  const mir::ExprId answer = [&] {
+  const mir::ExprId valid = [&] {
     switch (check) {
       case hir::RunTimeCheck::kNone:
         bind_value(ConvertToType(unit, body, source, destination_type));
@@ -175,14 +162,7 @@ auto LowerHirDynamicCastExpr(
   body.AppendStmt(
       mir::LocalDeclStmt{
           .target = answer_var,
-          .init = body.Add(
-              mir::Expr{
-                  .data =
-                      mir::ConditionalExpr{
-                          .condition = ReduceToCondition(unit, body, answer),
-                          .then_value = mir::BuildIntLiteral(unit, body, 1),
-                          .else_value = mir::BuildIntLiteral(unit, body, 0)},
-                  .type = result_type})});
+          .init = answer_of(ReduceToCondition(unit, body, valid))});
   const auto read_answer = [&] {
     return body.ReadLocal(answer_var, result_type);
   };
@@ -200,18 +180,11 @@ auto LowerHirDynamicCastExpr(
       read_value(taken_frame.Builder()));
   if (!stored) return std::unexpected(std::move(stored.error()));
 
-  std::optional<mir::BlockId> invalid_scope;
-  if (c.on_invalid == hir::InvalidAssignmentHandling::kReported) {
-    mir::Block invalid;
-    report_invalid(steps.Frame().WithBlock(&invalid));
-    invalid_scope = body.AddScope(std::move(invalid));
-  }
-
   body.AppendStmt(
       mir::IfStmt{
           .condition = ReduceToCondition(unit, body, read_answer()),
           .then_scope = body.AddScope(std::move(taken)),
-          .else_scope = invalid_scope});
+          .else_scope = std::nullopt});
 
   return steps.Build(read_answer());
 }
@@ -222,5 +195,35 @@ template auto LowerHirDynamicCastExpr(
 template auto LowerHirDynamicCastExpr(
     const StructuralScopeLowerer&, const WalkFrame&,
     const hir::DynamicCastExpr&, mir::TypeId) -> diag::Result<mir::Expr>;
+
+auto LowerHirDynamicCastStmt(
+    ProcessLowerer& process, const WalkFrame& frame,
+    const hir::DynamicCastExpr& c) -> diag::Result<mir::Stmt> {
+  mir::CompilationUnit& unit = process.Owner().Unit();
+  BlockBuilder steps(frame);
+  mir::Builder body = steps.Body();
+  auto answer = LowerHirDynamicCastExpr(
+      process, steps.Frame(), c, unit.builtins.int_type);
+  if (!answer) return std::unexpected(std::move(answer.error()));
+  const mir::ExprId answered = body.Add(*std::move(answer));
+
+  // The task tells the design that the assignment it asked for did not happen.
+  // It is the design's own error rather than a limit of this compiler, and the
+  // standard leaves the destination holding what it held, which is a state the
+  // run goes on from.
+  mir::Block invalid;
+  AppendToolReportStmt(
+      unit, steps.Frame().WithBlock(&invalid), support::kErrorReport,
+      base::DiagMessage(
+          "the '$cast' assignment is invalid, so the destination is left "
+          "unchanged"));
+  body.AppendStmt(
+      mir::IfStmt{
+          .condition = ReduceToCondition(
+              unit, body, BuildLogicalNot(unit, body, answered)),
+          .then_scope = body.AddScope(std::move(invalid)),
+          .else_scope = std::nullopt});
+  return steps.BuildStatement();
+}
 
 }  // namespace lyra::lowering::hir_to_mir

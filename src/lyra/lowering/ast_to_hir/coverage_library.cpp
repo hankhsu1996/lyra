@@ -1,5 +1,6 @@
 #include "lyra/lowering/ast_to_hir/coverage_library.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -15,7 +16,6 @@
 #include <slang/ast/symbols/CompilationUnitSymbols.h>
 #include <slang/ast/symbols/CoverSymbols.h>
 #include <slang/ast/types/AllTypes.h>
-#include <slang/syntax/AllSyntax.h>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/frontend/library_texts.hpp"
@@ -46,65 +46,26 @@ auto DefinedClass(
   return found->as<slang::ast::ClassType>();
 }
 
-// The type a coverpoint's values have (LRM 19.5), as the source can name it
-// from inside the coverpoint: the type it declares, or its expression's own.
-// A coverpoint a cross declares for a variable (LRM 19.6) is the variable's.
-auto CoverpointTypeText(const slang::ast::CoverpointSymbol& point)
-    -> std::string {
-  const slang::syntax::SyntaxNode* syntax = point.getSyntax();
-  if (syntax == nullptr ||
-      syntax->kind != slang::syntax::SyntaxKind::Coverpoint) {
-    return std::format("type({})", point.name);
-  }
-  const auto& written = syntax->as<slang::syntax::CoverpointSyntax>();
-  if (written.type->kind != slang::syntax::SyntaxKind::ImplicitType) {
-    return written.type->toString();
-  }
-  return std::format("type({})", written.expr->toString());
-}
-
-// The scope a coverpoint's expression and type are read in: the covergroup's,
-// which holds its arguments and those of an overriding `sample` (LRM 19.8.1)
-// and reaches what encloses the covergroup. The body below it is not, since
-// a coverpoint written over a variable takes the variable's name (LRM 19.5),
-// and there the name would find the coverpoint.
-auto CovergroupScopeOf(const slang::ast::CoverpointSymbol& point)
-    -> const slang::ast::Scope& {
-  return point.getParentScope()
-      ->asSymbol()
-      .getParentScope()
-      ->asSymbol()
-      .as<slang::ast::CovergroupType>();
-}
-
 // The integral coverpoint at the type a coverpoint's values have (LRM 19.5):
-// the type it declares, or its expression's own. The definition is told it
-// from the covergroup's scope, where its expression and its type mean what
-// the source wrote, the arguments of an overriding `sample` among what they
-// may name, as a coverpoint's own may (LRM 19.8.1).
+// the type it declares, its expression's own, or for a coverpoint a cross
+// declares for a variable (LRM 19.6), the variable's.
 auto SpecializeCoverpoint(
     const slang::ast::GenericClassDefSymbol& definition,
     const slang::ast::CoverpointSymbol& point) -> const slang::ast::ClassType& {
-  const std::string type_text = CoverpointTypeText(point);
-  const std::string text =
-      std::format("{} #(.T({}))", definition.name, type_text);
-  const auto& name = point.getCompilation()
-                         .parseName(text)
-                         .as<slang::syntax::ClassNameSyntax>();
+  const std::array<slang::ast::ParameterAssignment, 1> assignments{
+      &point.getType()};
   const auto* specialized =
       definition
           .getSpecialization(
-              slang::ast::ASTContext(
-                  CovergroupScopeOf(point), slang::ast::LookupLocation::max,
-                  slang::ast::ASTFlags::AllowCoverageSampleFormal),
-              *name.parameters)
+              slang::ast::ASTContext(point, slang::ast::LookupLocation::max),
+              point.location, assignments)
           .as_if<slang::ast::ClassType>();
   if (specialized == nullptr) {
     throw InternalError(
         std::format(
             "DefineCoverageClasses: Lyra's coverage library does not define "
-            "'{}'",
-            text));
+            "'{}' for '{}'",
+            definition.name, point.getType().toString()));
   }
   return *specialized;
 }

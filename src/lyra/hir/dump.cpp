@@ -1254,18 +1254,6 @@ class HirDumper {
         validity);
   }
 
-  static auto FormatInvalidAssignmentHandling(InvalidAssignmentHandling h)
-      -> std::string_view {
-    switch (h) {
-      case InvalidAssignmentHandling::kAnswered:
-        return "answered";
-      case InvalidAssignmentHandling::kReported:
-        return "reported";
-    }
-    throw InternalError(
-        "HirDumper::FormatInvalidAssignmentHandling: unknown handling");
-  }
-
   static auto FormatEnumMethod(EnumMethod m) -> std::string_view {
     switch (m) {
       case EnumMethod::kFirst:
@@ -1902,10 +1890,9 @@ class HirDumper {
             [](const DynamicCastExpr& c) -> std::string {
               return std::format(
                   "DynamicCastExpr destination=Expr[{}] source=Expr[{}] "
-                  "validity={} on_invalid={} {}",
+                  "validity={} {}",
                   c.destination.value, c.source.value,
                   FormatAssignmentValidity(c.validity),
-                  FormatInvalidAssignmentHandling(c.on_invalid),
                   FormatRunTimeClassOf(c.destination_run_time_class));
             },
             [](const CovergroupNewExpr& n) -> std::string {

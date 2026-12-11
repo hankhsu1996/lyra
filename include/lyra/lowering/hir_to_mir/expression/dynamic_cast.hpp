@@ -8,13 +8,16 @@
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
-// The construct is a sequence of steps ending in the answer: the value is
-// settled once, the check is made against it, the destination takes it where
-// the assignment is valid, and the design is told where the source asked to be.
+class ProcessLowerer;
+
+// The function form: a sequence of steps ending in the answer. The value is
+// settled once, the check is made against it, and the destination takes it
+// where the assignment is valid.
 //
 // Which check that is, is settled here rather than below: an enumeration fixes
 // the values it accepts where it is declared, so the type answers, while the
@@ -25,5 +28,12 @@ template <ExprLowerer Lowerer>
 auto LowerHirDynamicCastExpr(
     Lowerer& lowerer, const WalkFrame& frame, const hir::DynamicCastExpr& c,
     mir::TypeId result_type) -> diag::Result<mir::Expr>;
+
+// The task form, typed void: the function's steps, its answer read only to
+// tell the design where the assignment is invalid (LRM 6.24.2). A task call
+// stands only as a statement of its own, so this is a statement.
+auto LowerHirDynamicCastStmt(
+    ProcessLowerer& process, const WalkFrame& frame,
+    const hir::DynamicCastExpr& c) -> diag::Result<mir::Stmt>;
 
 }  // namespace lyra::lowering::hir_to_mir

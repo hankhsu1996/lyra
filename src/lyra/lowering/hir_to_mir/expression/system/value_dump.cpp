@@ -6,7 +6,6 @@
 #include <string>
 #include <string_view>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
@@ -51,13 +50,6 @@ auto DumpCall(
               .callee = mir::Direct{.target = entry},
               .arguments = std::move(arguments)},
       .type = process.Owner().Unit().builtins.void_type};
-}
-
-// The instance an argument names, none where it names something else.
-auto NamedInstance(const hir::Expr& named) -> const hir::RoutedObjectRef* {
-  const auto* primary = std::get_if<hir::PrimaryExpr>(&named.data);
-  return primary != nullptr ? std::get_if<hir::RoutedObjectRef>(&primary->data)
-                            : nullptr;
 }
 
 // The file an operand names, as a string, or `otherwise` where the call names
