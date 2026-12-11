@@ -87,27 +87,15 @@ auto Begin(
     base::SourceLocation at) -> value::ObjectRef {
   auto made = std::make_unique<ConstraintProblem>(
       runtime, object->Generator(), SelfHandle(object), listed, at);
-  ConstraintProblem* problem = made.get();
   value::ObjectRef handle = AdoptObject(made.release());
-  // `pre_randomize()` runs on the object and then on every random object it
-  // reaches (LRM 18.6.2), each asked after its own hook for the ones it
-  // reaches, since the hook may make them. The list grows as it is walked, so
-  // it is walked by position. A call listing what it chooses makes every
-  // handle it does not list a state variable (LRM 18.11), so the object
-  // reaches none.
+  // `pre_randomize()` runs on the object before its random handles are asked
+  // for the objects they reach, since the hook may make them (LRM 18.6.2). A
+  // call listing what it chooses makes every handle it does not list a state
+  // variable (LRM 18.11), so the object's own handles reach nothing, and the
+  // call names the ones it lists.
   ObjectPreRandomize(object);
   if (!listed) {
-    problem->WalkHandlesOf(problem->Object());
     ObjectRandObjects(*object, handle, at);
-  }
-  std::size_t position = 0;
-  while (position < problem->Nested().size()) {
-    const value::ObjectRef reached = problem->Nested()[position];
-    GcObject& nested = *ObjectRootOf(reached);
-    ObjectPreRandomize(&nested);
-    problem->WalkHandlesOf(reached);
-    ObjectRandObjects(nested, handle, at);
-    ++position;
   }
   return handle;
 }
@@ -133,20 +121,37 @@ auto RandomizeScope(RuntimeEffects& runtime, base::SourceLocation at)
   return AdoptObject(made.release());
 }
 
+// Every object the call has joined so far runs `pre_randomize()` and is asked
+// for the objects its own random handles reach, by their own modes (LRM
+// 18.5.8, 18.6.2), each after its hook, since the hook may make them. The list
+// grows as it is walked, so it is walked by position.
+void RandomizeReachObjects(const value::ObjectRef& problem) {
+  ConstraintProblem& p = ProblemOf(problem);
+  std::size_t position = 0;
+  while (position < p.Nested().size()) {
+    const value::ObjectRef reached = p.Nested()[position];
+    GcObject& nested = *ObjectRootOf(reached);
+    ObjectPreRandomize(&nested);
+    const ConstraintProblem::StatingScope stating(p, reached);
+    ObjectRandObjects(nested, problem, p.WrittenAt());
+    ++position;
+  }
+}
+
 void RandomizeConstrain(const value::ObjectRef& problem) {
   ConstraintProblem& p = ProblemOf(problem);
   // What the call lists is every variable it names, so what it chooses of
   // each is settled here.
   p.HoldWhatIsNotChosen();
-  GcObject* object = ObjectRootOf(p.Object());
-  if (object == nullptr) {
-    return;
-  }
   // Every object declares its random variables before any states a
   // constraint, so a constraint naming one, of its own object or of another
-  // the call reaches (LRM 18.5.8), names the variable that was declared.
-  ObjectRandVariables(*object, problem, p.WrittenAt());
+  // the call reaches (LRM 18.5.8), names the variable that was declared. The
+  // scope of `std::randomize()` declares nothing but what the call lists.
+  if (GcObject* object = ObjectRootOf(p.Object()); object != nullptr) {
+    ObjectRandVariables(*object, problem, p.WrittenAt());
+  }
   for (const value::ObjectRef& nested : p.Nested()) {
+    const ConstraintProblem::StatingScope stating(p, nested);
     ObjectRandVariables(*ObjectRootOf(nested), problem, p.WrittenAt());
   }
   for (GcObject* constraining : p.ConstrainingOrder()) {
@@ -163,9 +168,9 @@ auto RandomizeFinish(const value::ObjectRef& problem) -> value::Int {
   p.Commit();
   if (GcObject* object = ObjectRootOf(p.Object()); object != nullptr) {
     ObjectPostRandomize(object);
-    for (const value::ObjectRef& nested : p.Nested()) {
-      ObjectPostRandomize(ObjectRootOf(nested));
-    }
+  }
+  for (const value::ObjectRef& nested : p.Nested()) {
+    ObjectPostRandomize(ObjectRootOf(nested));
   }
   return value::Int::FromInt(1);
 }
@@ -266,22 +271,31 @@ void RandomWalkDeclare(
   BeginWalk(problem, whole, DeclaringWalk{.declared = declared});
 }
 void RandomWalkList(
-    const value::ObjectRef& problem, const ErasedReference& whole) {
-  BeginWalk(problem, whole, ListingWalk{.chosen_bits = std::nullopt});
+    const value::ObjectRef& problem, const ErasedReference& whole,
+    support::RandomQualifier declared) {
+  BeginWalk(
+      problem, whole,
+      ListingWalk{.chosen_bits = std::nullopt, .declared = declared});
 }
 void RandomWalkListBits(
     const value::ObjectRef& problem, std::int64_t first, std::int64_t width,
-    const ErasedReference& whole) {
+    const ErasedReference& whole, support::RandomQualifier declared) {
   BeginWalk(
       problem, whole,
       ListingWalk{
-          .chosen_bits = value::BitPositions{
-              .lsb = static_cast<std::uint64_t>(first),
-              .width = static_cast<std::uint64_t>(width)}});
+          .chosen_bits =
+              value::BitPositions{
+                  .lsb = static_cast<std::uint64_t>(first),
+                  .width = static_cast<std::uint64_t>(width)},
+          .declared = declared});
 }
 void RandomWalkNested(
     const value::ObjectRef& problem, const ErasedReference& whole) {
-  BeginWalk(problem, whole, NestingWalk{});
+  BeginWalk(problem, whole, NestingWalk{.listed = false});
+}
+void RandomWalkListNested(
+    const value::ObjectRef& problem, const ErasedReference& whole) {
+  BeginWalk(problem, whole, NestingWalk{.listed = true});
 }
 
 namespace {
@@ -366,6 +380,14 @@ void RandomWalkLeaf(
   void* const storage = lent.storage;
   RandomizationModes& modes = ModesOf(walk.whole);
   const value::IntegralValueType* integral = type->AsIntegral();
+  // The order a `randc` value runs through, which its owner keeps.
+  const auto cycle_of =
+      [&](support::RandomQualifier declared,
+          const value::IntegralValueType& value_type) -> ConstraintCycle* {
+    return declared == support::RandomQualifier::kRandc
+               ? &CycleOf(modes, part, value_type.Shape().width)
+               : nullptr;
+  };
   std::visit(
       Overloaded{
           [&](const DeclaringWalk& declaring) {
@@ -376,13 +398,10 @@ void RandomWalkLeaf(
                   "supported");
             }
             const bool chosen = part.enabled && modes.RandEnabled(part.path);
-            ConstraintCycle* cycle =
-                declaring.declared == support::RandomQualifier::kRandc
-                    ? &CycleOf(modes, part, integral->Shape().width)
-                    : nullptr;
             p.Declare(
-                lent, storage, *type, declaring.declared, chosen, cycle,
-                part.members, part.within);
+                lent, storage, *type, declaring.declared, chosen,
+                cycle_of(declaring.declared, *integral), part.members,
+                part.within);
           },
           [&](const ListingWalk& listing) {
             if (integral == nullptr) {
@@ -392,11 +411,12 @@ void RandomWalkLeaf(
                   "supported");
             }
             p.List(
-                lent, storage, *type, part.members, part.within,
-                listing.chosen_bits);
+                lent, storage, *type, cycle_of(listing.declared, *integral),
+                part.members, part.within, listing.chosen_bits);
           },
-          [&](const NestingWalk&) {
-            if (!part.enabled || !modes.RandEnabled(part.path)) {
+          [&](const NestingWalk& nesting) {
+            if (!nesting.listed &&
+                (!part.enabled || !modes.RandEnabled(part.path))) {
               return;
             }
             const auto& reached =

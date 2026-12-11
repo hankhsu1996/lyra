@@ -557,13 +557,13 @@ TEST(ConstraintProblemTest, APositionReadFromBitsAListingHoldsIsHeld) {
     ConstraintProblem problem(
         TheRun(), rng, lyra::value::ObjectRef{}, true, kWrittenAt);
     problem.List(
-        Lent(k), &k, TypeOf<BitVector<4>>(), nullptr, std::nullopt,
+        Lent(k), &k, TypeOf<BitVector<4>>(), nullptr, nullptr, std::nullopt,
         lyra::value::BitPositions{.lsb = 0, .width = 1});
     problem.List(
-        Lent(v), &v, TypeOf<BitVector<4>>(), nullptr, std::nullopt,
+        Lent(v), &v, TypeOf<BitVector<4>>(), nullptr, nullptr, std::nullopt,
         std::nullopt);
     problem.List(
-        Lent(d), &d, TypeOf<BitVector<4>>(), nullptr, std::nullopt,
+        Lent(d), &d, TypeOf<BitVector<4>>(), nullptr, nullptr, std::nullopt,
         std::nullopt);
     problem.HoldWhatIsNotChosen();
     const std::int64_t tk = problem.Named(Lent(k), &k, TypeOf<BitVector<4>>());

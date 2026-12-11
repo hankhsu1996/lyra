@@ -3,8 +3,10 @@
 // 18.5): declared `rand`, as each element of an array declared random, listed
 // to a call that names what it chooses (LRM 18.11), and handed to
 // std::randomize() (LRM 18.12). A `randc` one runs through those values, each
-// once before any repeats (LRM 18.4.2). A variable of the type that the call
-// does not choose keeps whatever value it holds, named or not.
+// once before any repeats (LRM 18.4.2), listed to the call as well, since a
+// call naming it does not change its cyclic mode (LRM 18.11). A variable of
+// the type that the call does not choose keeps whatever value it holds, named
+// or not.
 module Top;
   typedef enum bit [3:0] {LOW = 0, MID = 5, HIGH = 9} level_t;
 
@@ -21,6 +23,7 @@ module Top;
   int repeats;
   bit held_kept;
   int listed;
+  int listed_repeats;
   int scoped;
 
   initial begin
@@ -32,6 +35,7 @@ module Top;
     strays = -1;
     repeats = -1;
     listed = -1;
+    listed_repeats = -1;
     scoped = -1;
 
     calls = 0;
@@ -59,6 +63,17 @@ module Top;
       if (l.held inside {LOW, MID, HIGH}) listed++;
     end
 
+    listed_repeats = 0;
+    for (int n = 0; n < 60; n++) begin
+      void'(l.randomize(cycled));
+      seen.push_back(l.cycled);
+      if (seen.size() == 3) begin
+        if (seen[0] == seen[1] || seen[1] == seen[2] || seen[0] == seen[2])
+          listed_repeats++;
+        seen.delete();
+      end
+    end
+
     scoped = 0;
     for (int n = 0; n < 20; n++) begin
       void'(std::randomize(local_level));
@@ -72,6 +87,8 @@ module Top;
     if (repeats !== 0) $fatal(1, "%0d cycles repeated a member", repeats);
     if (held_kept !== 1) $fatal(1, "a variable not chosen was changed");
     if (listed !== 20) $fatal(1, "a listed variable named no member %0d", listed);
+    if (listed_repeats !== 0)
+      $fatal(1, "%0d cycles of a listed randc variable repeated a member", listed_repeats);
     if (scoped !== 20) $fatal(1, "std::randomize named no member %0d", scoped);
     $display("All checks passed");
   end

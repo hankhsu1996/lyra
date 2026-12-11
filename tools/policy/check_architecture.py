@@ -1631,7 +1631,6 @@ A030_HIR_TO_MIR_SCOPE = (
 HIR_TO_MIR = "src/lyra/lowering/hir_to_mir/"
 HIR_TO_MIR_HEADER = "include/lyra/lowering/hir_to_mir/"
 HIR_LOOKUPS_BELOW = {
-    (HIR_TO_MIR + "class_decl_lowerer.cpp", "DefinitionOf"): FOUND_IN_TYPES,
     (HIR_TO_MIR + "class_definition.cpp", "DefinitionOf"): FOUND_IN_TYPES,
     (HIR_TO_MIR + "covergroup_lowerer.cpp", "DefinitionOf"): FOUND_IN_TYPES,
     (HIR_TO_MIR + "declared_initial_value.cpp", "DefinitionOf"):

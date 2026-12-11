@@ -617,10 +617,10 @@ struct AssignmentPatternKeyedExpr {
   auto operator==(const AssignmentPatternKeyedExpr&) const -> bool = default;
 };
 
-// The variables a call of `randomize()` chooses (LRM 18.11, 18.12): those the
-// object declares random whose modes are on, or exactly those the call lists,
-// which `randomize(null)` lists none of, so that it checks instead (LRM
-// 18.11.1). Each listed variable is a place.
+// The variables of the object a call of `randomize()` chooses (LRM 18.11,
+// 18.12): those it declares random whose modes are on, or exactly those the
+// call lists, which `randomize(null)` lists none of, so that it checks instead
+// (LRM 18.11.1). Each listed variable is a place.
 struct DeclaredRandomVariables {
   auto operator==(const DeclaredRandomVariables&) const -> bool = default;
 };

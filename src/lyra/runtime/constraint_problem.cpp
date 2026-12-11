@@ -292,7 +292,8 @@ ConstraintProblem::ConstraintProblem(
       runtime_(&runtime),
       written_at_(at),
       generator_(&generator),
-      object_(std::move(object)) {
+      object_(std::move(object)),
+      stating_(ObjectRootOf(object_)) {
   if (listed) {
     listed_.emplace();
   }
@@ -415,7 +416,7 @@ auto ConstraintProblem::Chosen(
   if (settled_.contains(storage)) {
     return false;
   }
-  if (listed_.has_value()) {
+  if (listed_.has_value() && stating_ == ObjectRootOf(object_)) {
     return listed_->contains(storage);
   }
   switch (declared) {
@@ -475,8 +476,8 @@ auto ConstraintProblem::AddVariable(
 
 void ConstraintProblem::List(
     const ErasedReference& lent, const void* value,
-    const value::ValueType& type, const value::Enumeration* members,
-    std::optional<std::int64_t> within,
+    const value::ValueType& type, ConstraintCycle* cycle,
+    const value::Enumeration* members, std::optional<std::int64_t> within,
     std::optional<value::BitPositions> chosen_bits) {
   if (!listed_.has_value()) {
     throw InternalError(
@@ -511,7 +512,7 @@ void ConstraintProblem::List(
   // A variable settled before the description is stated again is held, as
   // one a declaration names is.
   AddVariable(
-      lent, value, type, !settled_.contains(lent.storage), nullptr, members);
+      lent, value, type, !settled_.contains(lent.storage), cycle, members);
   if (chosen_bits.has_value()) {
     variables_[index].chosen = std::vector<bool>(WidthOf(type), false);
   }
@@ -566,15 +567,7 @@ void ConstraintProblem::Declare(
     const value::ValueType& type, support::RandomQualifier declared,
     bool enabled, ConstraintCycle* cycle, const value::Enumeration* members,
     std::optional<std::int64_t> within) {
-  if (const auto it = variable_at_.find(lent.storage);
-      it != variable_at_.end()) {
-    Variable& variable = variables_[it->second];
-    // A listed variable keeps its cyclic mode (LRM 18.11), which only its
-    // declaration knows.
-    if (variable.random && declared == support::RandomQualifier::kRandc &&
-        variable.cycle == nullptr) {
-      variable.cycle = cycle;
-    }
+  if (variable_at_.contains(lent.storage)) {
     return;
   }
   const std::size_t index = variables_.size();
@@ -1805,13 +1798,9 @@ auto ConstraintProblem::ChooseCycles(CircuitLiteral& condition) -> bool {
   return true;
 }
 
-void ConstraintProblem::WalkHandlesOf(const value::ObjectRef& container) {
-  walking_ = ObjectRootOf(container);
-}
-
 void ConstraintProblem::AddNested(const value::ObjectRef& nested) {
   GcObject* root = ObjectRootOf(nested);
-  reaches_[walking_].push_back(root);
+  reaches_[stating_].push_back(root);
   if (root == ObjectRootOf(object_)) {
     return;
   }
@@ -1826,17 +1815,20 @@ void ConstraintProblem::AddNested(const value::ObjectRef& nested) {
 auto ConstraintProblem::ConstrainingOrder() const -> std::vector<GcObject*> {
   // From the highest ranked down: an object, then what its handles reach,
   // the last declared first, each object where it is first met, which is
-  // where it ranks highest.
+  // where it ranks highest. The scope of `std::randomize()` is no object and
+  // states nothing of its own, and what it reaches is reached all the same.
   std::vector<GcObject*> order;
   std::unordered_set<GcObject*> met;
   std::vector<GcObject*> pending{ObjectRootOf(object_)};
   while (!pending.empty()) {
     GcObject* const at = pending.back();
     pending.pop_back();
-    if (at == nullptr || !met.insert(at).second) {
+    if (!met.insert(at).second) {
       continue;
     }
-    order.push_back(at);
+    if (at != nullptr) {
+      order.push_back(at);
+    }
     if (const auto it = reaches_.find(at); it != reaches_.end()) {
       std::ranges::copy(it->second, std::back_inserter(pending));
     }

@@ -57,16 +57,25 @@ struct DeclaredPart {
   }
 };
 
-// What a walk of a random variable is for (LRM 18.4, 18.11).
+// A declaring walk chooses each value it reaches as the source declares it,
+// where its owner's mode is on (LRM 18.4, 18.8).
 struct DeclaringWalk {
-  support::RandomQualifier declared;
+  support::RandomQualifier declared = support::RandomQualifier::kNone;
 };
 // A listing walk chooses the whole of each value it reaches, or, where the
-// call names bits of an integral variable, only those bits of it.
+// call names bits of an integral variable, only those bits; cyclically where
+// the value is declared `randc`, which a list does not change (LRM 18.11).
 struct ListingWalk {
   std::optional<value::BitPositions> chosen_bits;
+  support::RandomQualifier declared = support::RandomQualifier::kNone;
 };
-struct NestingWalk {};
+// A nesting walk joins the object each handle it reaches names, where the
+// handle's mode is on, or, where the call lists the handle, whatever its mode
+// (LRM 18.11).
+struct NestingWalk {
+  bool listed = false;
+};
+// What a walk of a random variable is for (LRM 18.4, 18.11).
 using WalkPurpose = std::variant<DeclaringWalk, ListingWalk, NestingWalk>;
 
 // One part of a walk: what it takes from the parts around it, and, once it is
@@ -149,10 +158,12 @@ using StatedTerm = std::variant<CircuitBits, EvaluationError, StatedAfterSizes>;
 // description is otherwise stated again once the sizes are. A variable is
 // named by a reference to its storage, so two names of one storage are one
 // variable. Whether it is chosen or held at what it holds is the call's to
-// say: by the variables the call lists (LRM 18.11, 18.12), and otherwise by
-// how the variable is declared and whether its mode is on (LRM 18.8). A
-// variable held is a constant. Constraints are two-state (LRM 18.3), so an
-// unknown bit a variable holds reads as zero.
+// say: for the variables of the object the call is made on, or of the scope
+// `std::randomize()` is called in, by the variables the call lists (LRM 18.11,
+// 18.12), and otherwise by how the variable is declared and whether its mode
+// is on (LRM 18.8), which is all the call asks of every other object it
+// reaches. A variable held is a constant. Constraints are two-state (LRM
+// 18.3), so an unknown bit a variable holds reads as zero.
 //
 // An answer is drawn from a generator split from the one the problem is
 // handed -- the object's own for a class's `randomize()` (LRM 18.14.3), the
@@ -167,8 +178,9 @@ class ConstraintProblem final : public GcObject {
  public:
   // A problem of a call made in `runtime` drawing from `generator`, for a call
   // of `randomize()` on `object`, or of `std::randomize()` where it holds none.
-  // Where `listed` is set, the variables the call lists are the ones chosen,
-  // and nothing else is. `at` is where the design wrote the call.
+  // Where `listed` is set, the variables the call lists are the ones it
+  // chooses of that object or that scope, and it chooses no other of them.
+  // `at` is where the design wrote the call.
   ConstraintProblem(
       RuntimeEffects& runtime, DrawRng& generator, value::ObjectRef object,
       bool listed, base::SourceLocation at);
@@ -197,16 +209,17 @@ class ConstraintProblem final : public GcObject {
   [[nodiscard]] auto MembersOf(const ErasedReference& lent) const
       -> const value::Enumeration*;
 
-  // A variable the call lists, chosen whatever its declaration says (LRM
-  // 18.11, 18.12), as an integral part of one, of the enumeration `members`
-  // declares where it is one: an element of the array `within` answers where
-  // it is one of an array whose size the program chooses. Only `chosen_bits` of
-  // it are chosen where the call names bits of it, the rest held as they are.
-  // And such an array, listed, answered as which array it is.
+  // A variable the call lists, chosen whether or not it is declared random
+  // (LRM 18.11, 18.12), as an integral part of one, of the enumeration
+  // `members` declares where it is one, running through `cycle` where it is
+  // declared `randc`: an element of the array `within` answers where it is one
+  // of an array whose size the program chooses. Only `chosen_bits` of it are
+  // chosen where the call names bits of it, the rest held as they are. And
+  // such an array, listed, answered as which array it is.
   void List(
       const ErasedReference& lent, const void* value,
-      const value::ValueType& type, const value::Enumeration* members,
-      std::optional<std::int64_t> within,
+      const value::ValueType& type, ConstraintCycle* cycle,
+      const value::Enumeration* members, std::optional<std::int64_t> within,
       std::optional<value::BitPositions> chosen_bits);
   [[nodiscard]] auto ListArray(
       const ErasedReference& whole, ArrayResizer resize) -> std::int64_t;
@@ -424,17 +437,41 @@ class ConstraintProblem final : public GcObject {
   void UniqueMember(std::int64_t set, std::int64_t term);
   void UniqueRequire(std::int64_t set, std::int64_t guard);
 
-  // The object a class's `randomize()` was called on, and the random objects
-  // its handles reach (LRM 18.4, 18.6.2), each once; none for
-  // `std::randomize()`.
+  // The object a class's `randomize()` was called on, none for
+  // `std::randomize()`, and every other object the call has joined, each once
+  // (LRM 18.4, 18.6.2, 18.11).
   [[nodiscard]] auto Object() const -> const value::ObjectRef& {
     return object_;
   }
-  // The object whose random handles are walked next, which reaches each
-  // object they name.
-  void WalkHandlesOf(const value::ObjectRef& container);
-  // `nested` is named by a random handle of the object whose handles are
-  // being walked, and joins the call's objects unless it is one already.
+  [[nodiscard]] auto Nested() const -> const std::vector<value::ObjectRef>& {
+    return nested_;
+  }
+  // While one lives, the random variables and handles stated are those of the
+  // object `object` rather than of the object the call is made on: the
+  // objects a handle names are ones it reaches, and its variables are chosen
+  // by their own declarations and modes, whatever the call lists (LRM 18.11).
+  // Without one, they are the calling object's, or the scope's of
+  // `std::randomize()`, the call's list included.
+  class StatingScope {
+   public:
+    StatingScope(ConstraintProblem& problem, const value::ObjectRef& object)
+        : problem_(&problem), before_(problem.stating_) {
+      problem.stating_ = ObjectRootOf(object);
+    }
+    StatingScope(const StatingScope&) = delete;
+    auto operator=(const StatingScope&) -> StatingScope& = delete;
+    StatingScope(StatingScope&&) = delete;
+    auto operator=(StatingScope&&) -> StatingScope& = delete;
+    ~StatingScope() {
+      problem_->stating_ = before_;
+    }
+
+   private:
+    ConstraintProblem* problem_;
+    GcObject* before_;
+  };
+  // `nested` is named by a handle of the object whose code is stated, and
+  // joins the call's objects unless it is one already.
   void AddNested(const value::ObjectRef& nested);
   // The call's objects in the order their constraints are stated, the lowest
   // ranked first, since one stated later outranks one stated earlier: below
@@ -445,9 +482,6 @@ class ConstraintProblem final : public GcObject {
   // The walk of a random variable its type's code is making.
   [[nodiscard]] auto Walk() -> RandomWalk& {
     return walk_;
-  }
-  [[nodiscard]] auto Nested() const -> const std::vector<value::ObjectRef>& {
-    return nested_;
   }
 
   // Whether an answer exists; where one does it is drawn and kept for landing.
@@ -612,11 +646,14 @@ class ConstraintProblem final : public GcObject {
   std::optional<DrawRng> call_generator_;
   value::ObjectRef object_;
   std::vector<value::ObjectRef> nested_;
-  // The objects each of the call's objects reaches by its random handles, in
-  // the order its handles are declared, and the object being walked.
+  // The objects each of the call's objects reaches by its handles, the
+  // highest ranked last (LRM 18.5.13.1); those `std::randomize()` reaches,
+  // which is no object, are kept under none.
   std::unordered_map<GcObject*, std::vector<GcObject*>> reaches_;
-  GcObject* walking_ = nullptr;
-  // The storage the call lists, where it lists any.
+  // The object whose random variables and handles are being stated.
+  GcObject* stating_ = nullptr;
+  // The storage the call lists of the calling object or scope, where it lists
+  // any.
   std::optional<std::unordered_set<const void*>> listed_;
   ConstraintCircuit circuit_;
   std::vector<StatedTerm> terms_;

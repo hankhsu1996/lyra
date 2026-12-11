@@ -1,6 +1,5 @@
 #include "lyra/lowering/hir_to_mir/class_decl_lowerer.hpp"
 
-#include <cstdint>
 #include <expected>
 #include <functional>
 #include <map>
@@ -12,7 +11,6 @@
 #include <variant>
 #include <vector>
 
-#include "lyra/base/component_index.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/translation.hpp"
 #include "lyra/hir/class_decl.hpp"
@@ -21,8 +19,6 @@
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/subroutine.hpp"
 #include "lyra/hir/subroutine_kind.hpp"
-#include "lyra/hir/type.hpp"
-#include "lyra/hir/type_definition.hpp"
 #include "lyra/hir/unit_definition.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
@@ -33,7 +29,6 @@
 #include "lyra/lowering/hir_to_mir/covergroup_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/declared_initial_value.hpp"
 #include "lyra/lowering/hir_to_mir/declared_scope.hpp"
-#include "lyra/lowering/hir_to_mir/expression/selects.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/randomization.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
@@ -67,15 +62,6 @@
 namespace lyra::lowering::hir_to_mir {
 
 namespace {
-
-// Whether a property of type `type` holds class handles, itself or as the
-// elements of an array of them, so what is random of it is the objects they
-// reach (LRM 18.4) rather than a value of its own.
-auto HoldsHandles(const hir::TypePool& types, hir::TypeId type) -> bool {
-  const hir::Type& chosen = types.Get(ChosenValueType(types, type));
-  return chosen.Is<hir::ClassHandleType>() ||
-         chosen.Is<hir::ImportedClassHandleType>();
-}
 
 // A body every class gives for what is asked of its objects, as it is written:
 // handed the object, and then one value more where `handed_type` is its type --
@@ -672,39 +658,21 @@ void ClassDeclLowerer::DefineRandomizationHooks(
                 BuildObjectDeref(body.Unit(), body.Block(), body.Self())},
         {body.Handed()});
   };
-  // Each random variable the class declares (LRM 18.4): each property
-  // declared random, an instance one through the object and a static one
-  // through its cell, and of a structure declared random each member its type
-  // declares random, at any depth. Each is visited with the part of its type
-  // the source wrote, which says whether it holds handles, whose objects are
-  // what is random of it.
+  // Each random variable the class declares (LRM 18.4), an instance one
+  // through the object and a static one through its cell, visited part by part
+  // with the type the source wrote, which says whether it holds handles, whose
+  // objects are what is random of it.
   const auto each_random_variable = [&](HookBody& body, const auto& visit) {
     mir::CompilationUnit& unit = body.Unit();
-    const hir::CompilationUnit& hir = unit_lowerer.Hir();
-    const auto walk = [&](const auto& self, AccessPath path,
-                          hir::TypeId hir_type, mir::TypeId type,
-                          support::RandomQualifier random) -> void {
-      const hir::Type& held = hir.types.Get(hir_type);
-      const auto* structure_type = held.As<hir::UnpackedStructType>();
-      if (structure_type == nullptr) {
-        visit(path, hir_type, type, random);
-        return;
-      }
-      const hir::UnpackedStructDefinition& structure =
-          hir.DefinitionOf(*structure_type);
-      for (std::uint32_t i = 0; i < structure.fields.size(); ++i) {
-        const hir::UnpackedAggregateField& member = structure.fields[i];
-        if (!support::IsRandom(member.random)) {
-          continue;
-        }
-        const mir::TypeId member_type = unit_lowerer.TranslateType(member.type);
-        self(
-            self,
-            DescendInto(
-                path, MemberStep(
-                          unit_lowerer, body.Block(), held,
-                          base::ComponentIndex{.value = i}, member_type)),
-            member.type, member_type, member.random);
+    const auto walk = [&](const AccessPath& path, hir::TypeId hir_type,
+                          mir::TypeId type, support::RandomQualifier random) {
+      for (const RandomPart& part :
+           RandomPartsOf(unit_lowerer.Hir(), hir_type, random)) {
+        visit(
+            PathToPart(unit_lowerer, body.Block(), path, hir_type, part),
+            part.type,
+            part.members.empty() ? type : unit_lowerer.TranslateType(part.type),
+            part.random);
       }
     };
     for (const hir::FieldId id : declared.properties.Ids()) {
@@ -715,7 +683,6 @@ void ClassDeclLowerer::DefineRandomizationHooks(
       const mir::FieldId slot{id.value};
       const mir::TypeId type = mir_class.fields.Get(slot).type;
       walk(
-          walk,
           AccessPath{
               .owner =
                   ObjectProperty{
@@ -734,7 +701,6 @@ void ClassDeclLowerer::DefineRandomizationHooks(
       }
       const mir::TypeId type = unit_lowerer.TranslateType(property.type);
       walk(
-          walk,
           AccessPath{
               .owner = body.Block().Add(BuildStaticStorageAccess(
                   unit, body.Frame(), shape.static_property_translation.Get(id),

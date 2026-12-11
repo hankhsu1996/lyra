@@ -1015,7 +1015,10 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_randomize_object_listed", &lyra_rt_randomize_object_listed);
   add("lyra_rt_randomize_scope", &lyra_rt_randomize_scope);
   add("lyra_rt_randomize_list", &lyra_rt_randomize_list);
+  add("lyra_rt_randomize_list_randc", &lyra_rt_randomize_list_randc);
   add("lyra_rt_randomize_list_bits", &lyra_rt_randomize_list_bits);
+  add("lyra_rt_randomize_list_bits_randc", &lyra_rt_randomize_list_bits_randc);
+  add("lyra_rt_randomize_reach_objects", &lyra_rt_randomize_reach_objects);
   add("lyra_rt_randomize_constrain", &lyra_rt_randomize_constrain);
   add("lyra_rt_randomize_finish", &lyra_rt_randomize_finish);
   add("lyra_rt_constraint_members", &lyra_rt_constraint_members);
@@ -1031,6 +1034,7 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_constraint_variable", &lyra_rt_constraint_variable);
   add("lyra_rt_constraint_constant", &lyra_rt_constraint_constant);
   add("lyra_rt_randomize_nested", &lyra_rt_randomize_nested);
+  add("lyra_rt_randomize_list_nested", &lyra_rt_randomize_list_nested);
   add("lyra_rt_constraint_block_enabled", &lyra_rt_constraint_block_enabled);
   add("lyra_rt_static_constraint_block_enabled",
       &lyra_rt_static_constraint_block_enabled);

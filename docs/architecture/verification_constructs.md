@@ -362,6 +362,25 @@ a library.
   reach, resizes and writes them, and states the description again with them held, which a
   constraint that waited asks for even where no constraint names a size. A call that fails puts back
   what settling changed.
+- **A call that lists what it chooses** chooses each listed variable as it would be were it declared
+  random with its mode on (LRM 18.11): a structure as its members declared random, at any depth, the
+  same walk a class's declaration takes, and a value declared `randc` cyclically, since the list
+  never changes a cyclic mode. A handle the call lists brings every object it names into the call
+  whatever its mode, and its mode is the same after the call (LRM 18.8). The objects the listed
+  handles bring join first, in the order the calling class declares the handles, and every object
+  the call has joined then brings what its own random handles reach by their modes, so their soft
+  constraints rank by the handles' declarations whatever order the call writes them in (LRM
+  18.5.13.1). The list decides only the calling object's own variables. An object a handle brings
+  chooses by its own declarations and modes, and a callback reads the modes as they were before the
+  call; the standard does not settle what a callback observes of the list. A scope's call lists
+  handles and structures too (LRM 18.12). The standard ranks a handle by its declaration only within
+  a class or a structure, so the objects a scope's call brings rank in the order the call writes
+  them, a handle named through an object included. A select a scope's call names, which the front
+  end accepts as an extension, is a part of the variable its place lies in -- the property its
+  outermost select through a handle names, or else the variable it begins from -- and is chosen as
+  that part is declared: a member of an unpacked structure by its own qualifier (LRM 18.4), and
+  anything else a select reaches, an element, a bit or a member of a packed structure, as the part
+  around it.
 - **The solver builds an and-inverter circuit of the terms**, and draws variables no constraint ties
   together apart. A group's bits are decided in one fixed order -- set by set where orderings name
   some of them (below), and within a set its variables as declared, each from its most significant

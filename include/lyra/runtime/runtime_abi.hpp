@@ -422,9 +422,14 @@ auto lyra_rt_randomize_object_listed(
 auto lyra_rt_randomize_scope(void* runtime, const void* location, void* out)
     -> void*;
 void lyra_rt_randomize_list(const void* problem, const void* reference);
+void lyra_rt_randomize_list_randc(const void* problem, const void* reference);
 void lyra_rt_randomize_list_bits(
     const void* problem, std::int64_t chosen_first, std::int64_t chosen_count,
     const void* reference);
+void lyra_rt_randomize_list_bits_randc(
+    const void* problem, std::int64_t chosen_first, std::int64_t chosen_count,
+    const void* reference);
+void lyra_rt_randomize_reach_objects(const void* problem);
 void lyra_rt_randomize_constrain(const void* problem);
 auto lyra_rt_randomize_finish(const void* problem, void* out) -> void*;
 void lyra_rt_constraint_members(
@@ -452,6 +457,7 @@ auto lyra_rt_constraint_constant(
     const void* problem, const void* value, const void* value_type)
     -> std::int64_t;
 void lyra_rt_randomize_nested(const void* problem, const void* reference);
+void lyra_rt_randomize_list_nested(const void* problem, const void* reference);
 auto lyra_rt_constraint_block_enabled(void* object, const void* name) -> bool;
 auto lyra_rt_static_constraint_block_enabled(const void* key) -> bool;
 auto lyra_rt_constraint_negate(const void* problem, std::int64_t a)

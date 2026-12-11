@@ -2738,15 +2738,35 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "randomize_scope",
           .declaration = RuntimeFunction("RandomizeScope"),
           .takes_the_runtime_handle = true};
+    case BuiltinFn::kRandomizeListNested:
+      return {
+          .name = "randomize_list_nested",
+          .declaration = RuntimeFunction("RandomizeListNested"),
+          .takes_the_location = false};
+    case BuiltinFn::kRandomizeReachObjects:
+      return {
+          .name = "randomize_reach_objects",
+          .declaration = RuntimeFunction("RandomizeReachObjects"),
+          .takes_the_location = false};
     case BuiltinFn::kRandomizeList:
       return {
           .name = "randomize_list",
           .declaration = RuntimeFunction("RandomizeList"),
           .takes_the_location = false};
+    case BuiltinFn::kRandomizeListRandc:
+      return {
+          .name = "randomize_list_randc",
+          .declaration = RuntimeFunction("RandomizeListRandc"),
+          .takes_the_location = false};
     case BuiltinFn::kRandomizeListBits:
       return {
           .name = "randomize_list_bits",
           .declaration = RuntimeFunction("RandomizeListBits"),
+          .takes_the_location = false};
+    case BuiltinFn::kRandomizeListBitsRandc:
+      return {
+          .name = "randomize_list_bits_randc",
+          .declaration = RuntimeFunction("RandomizeListBitsRandc"),
           .takes_the_location = false};
     case BuiltinFn::kConstraintMembers:
       return {
