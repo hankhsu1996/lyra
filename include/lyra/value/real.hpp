@@ -3,7 +3,6 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
-#include <string>
 #include <type_traits>
 
 #include "lyra/support/float_width.hpp"
@@ -288,18 +287,6 @@ template <typename To, typename Host>
 [[nodiscard]] auto Convert(const RealValue<Host>& from) -> To {
   return To{from};
 }
-
-// LRM 21.2.1 real formatting. Delegates to the host-precision formatter
-// (`Formatter<double>` / `Formatter<float>`); the %f / %e / %g precision comes
-// from the spec, not the host width.
-template <typename Host>
-struct Formatter<RealValue<Host>> {
-  static auto Format(
-      const FormatSpec& spec, const RealValue<Host>& value,
-      const FormatContext& ctx) -> std::string {
-    return Formatter<Host>::Format(spec, value.Value(), ctx);
-  }
-};
 
 // Generated code lays a real out as the scalar it is and copies it as its
 // bytes, so the class is that scalar and nothing besides.

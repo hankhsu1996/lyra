@@ -91,11 +91,16 @@ struct TimeUnitSpelling {
 // power outside the table is no time unit the language can write.
 [[nodiscard]] auto TimeUnitSpellingOf(std::int8_t power) -> TimeUnitSpelling;
 
-// Per-call context routed alongside the spec into every Formatter::Format.
-// Holds what a formatter sometimes needs but the spec itself cannot carry (the
-// spec is closed and shared across call sites): the design-wide bits `%t`
-// reads.
+// What a print is formatted in, handed to every Formatter::Format, as
+// `std::format_context` is: the text written so far, which each formatter
+// appends its operand's text to, and the design-wide settings `%t` reads, which
+// the spec cannot carry since it is shared across call sites.
 struct FormatContext {
+  explicit FormatContext(const TimeFormat& time_format)
+      : time_format(time_format) {
+  }
+
+  std::string out;
   std::reference_wrapper<const TimeFormat> time_format;
 };
 
@@ -115,8 +120,8 @@ struct Formatter;
 // must hold the underlying value alive for the duration of the print call.
 // The same size regardless of the underlying type.
 struct FormatArg {
-  using FormatFn = std::string (*)(
-      const FormatSpec&, const FormatArg&, const FormatContext&);
+  using FormatFn =
+      void (*)(const FormatSpec&, const FormatArg&, FormatContext&);
 
   // How this operand reads under the conversion it meets. Null where its type
   // defines no reading but the assignment pattern -- an aggregate, for which
@@ -186,9 +191,8 @@ template <typename T>
 [[nodiscard]] auto MakeFormatArg(const T& value) -> FormatArg {
   return FormatArg{
       &value,
-      [](const FormatSpec& spec, const FormatArg& arg,
-         const FormatContext& ctx) -> std::string {
-        return Formatter<T>::Format(spec, *static_cast<const T*>(arg.ptr), ctx);
+      [](const FormatSpec& spec, const FormatArg& arg, FormatContext& ctx) {
+        Formatter<T>::Format(spec, *static_cast<const T*>(arg.ptr), ctx);
       }};
 }
 
@@ -220,11 +224,10 @@ FormatArg::FormatArg(const RealValue<Host>& value)
     : FormatArg(MakeFormatArg(value)) {
 }
 
-// Drive the type-erased dispatch. The runtime print loop calls this once
-// per `PrintValueItem`. Equivalent to `std::format` for a single arg slot.
-[[nodiscard]] auto Format(
-    const FormatSpec& spec, FormatArg arg, const FormatContext& ctx)
-    -> std::string;
+// Drive the type-erased dispatch, appending the operand's text to `ctx.out`.
+// The runtime print loop calls this once per `PrintValueItem`. Equivalent to
+// `std::format_to` for a single arg slot.
+void Format(const FormatSpec& spec, FormatArg arg, FormatContext& ctx);
 
 // LRM 21.2.1.7: the text the string conversion gives the bytes `run` holds, the
 // first most significant, as it gives a packed value holding them -- which is
@@ -243,20 +246,18 @@ FormatArg::FormatArg(const RealValue<Host>& value)
 // wherever the definition is.
 template <std::uint64_t kWidth, Signedness kSignedness, StateDomain kDomain>
 struct Formatter<Integral<kWidth, kSignedness, kDomain>> {
-  static auto Format(
+  static void Format(
       const FormatSpec& spec,
-      const Integral<kWidth, kSignedness, kDomain>& value,
-      const FormatContext& ctx) -> std::string {
-    return FormatIntegralOperand(
-        spec, value.AsWords().View(), &ctx.time_format.get());
+      const Integral<kWidth, kSignedness, kDomain>& value, FormatContext& ctx) {
+    ctx.out.append(FormatIntegralOperand(
+        spec, value.AsWords().View(), &ctx.time_format.get()));
   }
 };
 
 template <>
 struct Formatter<String> {
-  static auto Format(
-      const FormatSpec& spec, const String& value, const FormatContext& ctx)
-      -> std::string;
+  static void Format(
+      const FormatSpec& spec, const String& value, FormatContext& ctx);
 };
 
 // LRM 21.2.1.6: a chandle, a class handle, an interface class handle, an event
@@ -269,30 +270,28 @@ struct Formatter<String> {
 // objects share a text.
 template <>
 struct Formatter<UnmanagedRef> {
-  static auto Format(
-      const FormatSpec& spec, const UnmanagedRef& value,
-      const FormatContext& ctx) -> std::string;
+  static void Format(
+      const FormatSpec& spec, const UnmanagedRef& value, FormatContext& ctx);
 };
 
 template <>
 struct Formatter<ObjectRef> {
-  static auto Format(
-      const FormatSpec& spec, const ObjectRef& value, const FormatContext& ctx)
-      -> std::string;
+  static void Format(
+      const FormatSpec& spec, const ObjectRef& value, FormatContext& ctx);
 };
 
 template <>
-struct Formatter<double> {
-  static auto Format(
-      const FormatSpec& spec, double value, const FormatContext& ctx)
-      -> std::string;
+struct Formatter<RealValue<double>> {
+  static void Format(
+      const FormatSpec& spec, const RealValue<double>& value,
+      FormatContext& ctx);
 };
 
 template <>
-struct Formatter<float> {
-  static auto Format(
-      const FormatSpec& spec, float value, const FormatContext& ctx)
-      -> std::string;
+struct Formatter<RealValue<float>> {
+  static void Format(
+      const FormatSpec& spec, const RealValue<float>& value,
+      FormatContext& ctx);
 };
 
 struct PrintLiteralItem {

@@ -2152,6 +2152,31 @@ statement from one form into the other changes nothing it reports. A statement w
 left asserting nothing -- `priority` with a `default`, say -- is then evaluated as the unqualified
 statement is, stopping at the first match.
 
+#### A value of the other numeric kind under a conversion
+
+```systemverilog
+int n = 12;
+real r = 2.5;
+$display("%0.2f", n);     // 12.00
+$display("%0d %h", r, r); // 3 0000000000000003
+$displayh(r);             // 2.500000
+```
+
+21.2.1.1 says the integer conversions "may be used with any of the SystemVerilog integral data
+types", and Table 21-2 says `%e`, `%f` and `%g` "are used with real numbers". Neither says what a
+value of the other kind prints as, and neither forbids it. Of an argument no format specification
+takes, 21.2.1.1 says it "is displayed using the default decimal format", hexadecimal in `$displayh`,
+which names the digits of an integral value and says nothing of a real.
+
+Lyra converts the value to the kind its conversion writes, as the language converts between the two
+(6.12.1): an integral value to the real nearest it, its unknown and high-impedance bits read as
+zero, and a real to the nearest integer, a tie rounded away from zero, held in 64 signed bits for a
+`real` and 32 for a `shortreal`, the bits each occupies. A real given no format is written as `%f`
+writes it, in every display task. The front end evaluates a constant call by these rules, so any
+other reading would give one call one text folded and another run. A real under `%s` in a format
+string the program computes has no reading, 21.2.1.7 reading 8-bit codes and no conversion making a
+string of a real (6.16), and ends the run with an error.
+
 #### What `%s` prints for a zero byte
 
 ```systemverilog
