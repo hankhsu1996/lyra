@@ -250,11 +250,18 @@ void Change::SetAfterInWord(std::uint64_t value, std::uint64_t unknown) {
   std::get<BitWords>(shape_).Classify(0, value, unknown);
 }
 
+auto Change::BitWords::EventsIn(std::size_t word, support::EventEdge edge) const
+    -> std::uint64_t {
+  return EventBits(
+      WordTransitions{
+          .moved = WordsOf(kMoved)[word],
+          .rose = WordsOf(kRose)[word],
+          .fell = WordsOf(kFell)[word]},
+      edge);
+}
+
 auto Change::BitWords::FirstEvent(PositionRun at, support::EventEdge edge) const
     -> std::optional<std::int64_t> {
-  const std::span<const std::uint64_t> moved = WordsOf(kMoved);
-  const std::span<const std::uint64_t> rose = WordsOf(kRose);
-  const std::span<const std::uint64_t> fell = WordsOf(kFell);
   const std::uint64_t base = std::uint64_t{first_word} * 64U;
   const std::uint64_t from = static_cast<std::uint64_t>(at.first) - base;
   const std::uint64_t to = from + static_cast<std::uint64_t>(at.count);
@@ -264,11 +271,7 @@ auto Change::BitWords::FirstEvent(PositionRun at, support::EventEdge edge) const
     const std::uint64_t count =
         std::min<std::uint64_t>(64U - offset, to - position);
     const std::uint64_t events =
-        EventBits(
-            WordTransitions{
-                .moved = moved[word], .rose = rose[word], .fell = fell[word]},
-            edge) &
-        (value::LowBits(count) << offset);
+        EventsIn(word, edge) & (value::LowBits(count) << offset);
     if (events != 0U) {
       return static_cast<std::int64_t>(
           base + (word * 64U) +
@@ -354,17 +357,33 @@ auto Change::FirstMovedIn(PositionRun within) const
       shape_);
 }
 
+namespace {
+
+[[noreturn]] [[gnu::cold]] [[gnu::noinline]] void EdgeAskedWithoutBits() {
+  throw InternalError(
+      "Change::MadeEdgeAt: a write reached a wait on an edge without saying "
+      "what the bit held -- please report this as a bug");
+}
+
+}  // namespace
+
+// Asked once for each wait on an edge a change visits, so it reads the one
+// word the bit lies in and tests the bit.
 auto Change::MadeEdgeAt(std::int64_t position, support::EventEdge edge) const
     -> bool {
   const auto* bits = std::get_if<BitWords>(&shape_);
   if (bits == nullptr) {
-    throw InternalError(
-        "Change::MadeEdgeAt: a write reached a wait on an edge without saying "
-        "what the bit held -- please report this as a bug");
+    EdgeAskedWithoutBits();
   }
-  const PositionRun bit =
-      Within(PositionRun{.first = position, .count = 1}, bits->reached);
-  return bit.count != 0 && bits->FirstEvent(bit, edge).has_value();
+  if (position < bits->reached.first ||
+      position - bits->reached.first >= bits->reached.count) {
+    return false;
+  }
+  const std::uint64_t offset = static_cast<std::uint64_t>(position) -
+                               (std::uint64_t{bits->first_word} * 64U);
+  return ((bits->EventsIn(static_cast<std::size_t>(offset / 64U), edge) >>
+           (offset % 64U)) &
+          1U) != 0U;
 }
 
 auto Change::Inside(std::uint32_t step) const -> std::optional<Change> {

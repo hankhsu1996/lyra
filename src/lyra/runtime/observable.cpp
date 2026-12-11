@@ -183,12 +183,13 @@ auto Observable::EnrolledAt(const VariablePart& part) -> PartWaits& {
 }
 
 // Tells the waits at `node` of `change`, what happened to its part: the waits
-// on all of it where the change reached anything, and the waits on each run
-// holding a position it may have changed. `tell` tells the memberships of one
-// part, handed the position of the part's least significant bit.
+// on all of it, where there are any and the change reached anything, and the
+// waits on each run holding a position it may have changed. `tell` tells the
+// memberships of one part, handed the position of the part's least significant
+// bit.
 template <class Tell>
 void Observable::TellNode(Node& node, const Change& change, const Tell& tell) {
-  if (!change.ReachesNothing()) {
+  if (!node.whole.Empty() && !change.ReachesNothing()) {
     tell(node.whole, std::int64_t{0}, change);
   }
   if (node.runs != nullptr) {

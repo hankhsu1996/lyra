@@ -256,6 +256,10 @@ class Change {
     void Classify(
         std::size_t word, std::uint64_t value_after,
         std::uint64_t unknown_after);
+    // The bits of the word `word` of the run whose move is an event for a wait
+    // on `edge` of them.
+    [[nodiscard]] auto EventsIn(std::size_t word, support::EventEdge edge) const
+        -> std::uint64_t;
     // The first bit at `at`, which lies within the bits reached, that moved as
     // an event for a wait on `edge` of it; none where no bit there did.
     [[nodiscard]] auto FirstEvent(PositionRun at, support::EventEdge edge) const
