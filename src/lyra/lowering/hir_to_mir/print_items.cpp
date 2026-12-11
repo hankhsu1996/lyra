@@ -23,6 +23,7 @@
 #include "lyra/diag/source_span.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/primary.hpp"
+#include "lyra/hir/type.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/pattern_rendering.hpp"
@@ -112,7 +113,30 @@ auto ReadsOnlyItsOperand(value::FormatKind kind) -> bool {
     case value::FormatKind::kTime:
       return false;
   }
-  throw InternalError("ReadsOnlyItsOperand: unknown format kind");
+  std::unreachable();
+}
+
+// The conversion an argument no format specification took is written in (LRM
+// 21.2.1.1). The task's radix names the digits of an integral value, and a
+// string is written as a character string. A real is written in decimal
+// notation in every task, as %f writes it, which is how the front end writes
+// one it evaluates; converting it to an integer would write another text for
+// the same call.
+auto DefaultFormatKind(const hir::Type& type, support::PrintRadix radix)
+    -> value::FormatKind {
+  if (type.IsFloating()) return value::FormatKind::kRealDecimal;
+  if (type.Is<hir::StringType>()) return value::FormatKind::kString;
+  switch (radix) {
+    case support::PrintRadix::kDecimal:
+      return value::FormatKind::kDecimal;
+    case support::PrintRadix::kBinary:
+      return value::FormatKind::kBinary;
+    case support::PrintRadix::kOctal:
+      return value::FormatKind::kOctal;
+    case support::PrintRadix::kHex:
+      return value::FormatKind::kHex;
+  }
+  std::unreachable();
 }
 
 // The returned expression is detached for the caller to intern.
@@ -140,10 +164,10 @@ auto BuildPrintValueItem(
                          value_type.Is<mir::ManagedRefType>();
   const hir::TypeId source_type = lowerer.HirExprs().Get(hir_arg).type;
 
-  // LRM 21.2.1.6 gives a handle a text under the assignment pattern and the
-  // language gives it one under no other conversion. The front end refuses any
-  // other in a format string written in the call, and accepts a handle given
-  // with no format at all, so a handle prints the one text it has. A format
+  // LRM 21.2.1.6 gives a handle a text under the assignment pattern, which is
+  // what a handle given with no format prints. The front end also accepts one
+  // under an integer conversion, where the standard gives a handle no reading,
+  // and the handle prints its one text there too. A format
   // string the program computes reaches no directive here, so the runtime
   // formatter answers that one on its own.
   if (is_handle) {
@@ -281,7 +305,7 @@ auto BuildRuntimeFormatOperand(
     case PatternReading::kNothingCanAnswer:
       return RefuseAssignmentPatternText(lowerer, hir_arg);
   }
-  throw InternalError("BuildRuntimeFormatOperand: unknown pattern reading");
+  std::unreachable();
 }
 
 // The string LRM 33.7 `%l` names: the library and cell of the text the
@@ -332,7 +356,7 @@ auto LowerPrintItemForDirective(
           FormatSpec(directive.kind, directive.modifiers));
     }
   }
-  throw InternalError("LowerPrintItemForDirective: unreachable directive role");
+  std::unreachable();
 }
 
 // The format grammar is span-free so the runtime can share it (LRM 21.3.3
@@ -355,9 +379,10 @@ auto FailFormatParse(
       throw InternalError(
           "a format string the front end checked fails to parse");
     case value::FormatParseError::kNone:
-      break;
+      throw InternalError(
+          "FailFormatParse: format string parsed without error");
   }
-  throw InternalError("FailFormatParse: format string parsed without error");
+  std::unreachable();
 }
 
 struct LiteralFormatStringRef {
@@ -440,20 +465,6 @@ auto BuildPrintItemExpr(
 
 }  // namespace
 
-auto RadixToFormatKind(support::PrintRadix r) -> value::FormatKind {
-  switch (r) {
-    case support::PrintRadix::kDecimal:
-      return value::FormatKind::kDecimal;
-    case support::PrintRadix::kBinary:
-      return value::FormatKind::kBinary;
-    case support::PrintRadix::kOctal:
-      return value::FormatKind::kOctal;
-    case support::PrintRadix::kHex:
-      return value::FormatKind::kHex;
-  }
-  throw InternalError("RadixToFormatKind: unknown PrintRadix");
-}
-
 // What a format string contributes: its text, and each argument one of its
 // directives formats, taken from `next_argument` on.
 template <ExprLowerer Lowerer>
@@ -478,7 +489,6 @@ auto BuildDisplayListPrintItems(
     support::PrintRadix default_radix, std::size_t arg_offset)
     -> diag::Result<std::vector<RuntimePrintItem>> {
   const std::span<const std::optional<hir::ExprId>> arguments{call.arguments};
-  const value::FormatKind default_kind = RadixToFormatKind(default_radix);
   std::vector<RuntimePrintItem> items;
   std::size_t next_argument = arg_offset;
   while (next_argument < arguments.size()) {
@@ -489,9 +499,13 @@ auto BuildDisplayListPrintItems(
     }
     const auto literal = TryGetHirStringLiteral(lowerer.HirExprs(), *argument);
     if (!literal.has_value()) {
+      const hir::Type& type = lowerer.Owner().Hir().types.Get(
+          lowerer.HirExprs().Get(*argument).type);
       auto item_or = BuildPrintValueItem(
           lowerer, frame, *argument,
-          FormatSpec(default_kind, value::FormatModifiers{}));
+          FormatSpec(
+              DefaultFormatKind(type, default_radix),
+              value::FormatModifiers{}));
       if (!item_or) return std::unexpected(std::move(item_or.error()));
       items.push_back(*std::move(item_or));
       continue;

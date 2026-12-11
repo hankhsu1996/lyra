@@ -278,8 +278,7 @@ auto MayHoldChosenValue(const ConstraintWriter& w, hir::TypeId type) -> bool {
   return w.Unit()
              .types.Get(w.Lowerer().Owner().TranslateType(type))
              .IsIntegral() ||
-         held.Is<hir::RealType>() || held.Is<hir::ShortRealType>() ||
-         held.Is<hir::RealTimeType>() || PartsMayBeRandom(w, type);
+         held.IsFloating() || PartsMayBeRandom(w, type);
 }
 
 // Whether the HIR type `type` is a dynamic array or a queue whose elements are
@@ -531,7 +530,7 @@ auto ReducedArray(const ConstraintWriter& w, hir::ExprId id)
     case hir::ArrayIteratorMethod::kMap:
       return std::nullopt;
   }
-  throw InternalError("ReducedArray: unknown array method");
+  std::unreachable();
 }
 
 // The value `expr` reaches a part of, where it is a select, a member of a
@@ -1631,7 +1630,7 @@ auto SkipsAnOperand(hir::BinaryOp op) -> bool {
     case hir::BinaryOp::kArithmeticShiftRight:
       return false;
   }
-  throw InternalError("SkipsAnOperand: unknown binary operator");
+  std::unreachable();
 }
 
 // Whether `value` is known to be true, and known to be false, as a logical
@@ -2703,7 +2702,7 @@ auto UnaryTerm(const ConstraintWriter& w, const hir::UnaryExpr& e)
           BuiltinFn::kConstraintBitwiseNot,
           {w.Term(BuiltinFn::kConstraintReduceXor, {*a})});
   }
-  throw InternalError("UnaryTerm: unknown unary operator");
+  std::unreachable();
 }
 
 // `base ** exponent` by squaring: each bit of the exponent multiplies in the
@@ -2836,7 +2835,7 @@ auto BinaryTerm(
           BuiltinFn::kConstraintShiftRight,
           {*a, *b, w.Bool(IsSigned(w, e.lhs))});
   }
-  throw InternalError("BinaryTerm: unknown binary operator");
+  std::unreachable();
 }
 
 // The term of `id` at `width` bits, extended as its own type is signed.
@@ -3826,7 +3825,7 @@ void Conjuncts(
       out.push_back(id);
       return;
   }
-  throw InternalError("Conjuncts: unknown binary operator");
+  std::unreachable();
 }
 
 auto LowerConstraintInto(

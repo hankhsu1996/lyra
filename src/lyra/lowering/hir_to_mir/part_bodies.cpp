@@ -56,9 +56,8 @@ auto NamesAnObject(const hir::Type& type) -> bool {
 // names. No step goes further into one; which bits of a packed value a reader
 // names is the reader's.
 auto HoldsReadValue(const hir::Type& type) -> bool {
-  return type.IsIntegral() || type.Is<hir::RealType>() ||
-         type.Is<hir::ShortRealType>() || type.Is<hir::RealTimeType>() ||
-         type.Is<hir::StringType>() || NamesAnObject(type);
+  return type.IsIntegral() || type.IsFloating() || type.Is<hir::StringType>() ||
+         NamesAnObject(type);
 }
 
 // Whether a part of type `type` holding what a reader reads takes a value a

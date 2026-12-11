@@ -1422,11 +1422,12 @@ auto IntegralFormatArg(const void* value, value::IntegralShape shape)
   arg.read_as = shape;
   arg.format_fn = [](const value::FormatSpec& spec,
                      const value::FormatArg& operand,
-                     const value::FormatContext& ctx) -> std::string {
+                     value::FormatContext& ctx) {
     const value::LoadedWords words =
         value::LoadedWords::Load(operand.ptr, operand.read_as);
-    return value::FormatIntegralOperand(
-        spec, words.View(), &ctx.time_format.get());
+    ctx.out.append(
+        value::FormatIntegralOperand(
+            spec, words.View(), &ctx.time_format.get()));
   };
   return arg;
 }

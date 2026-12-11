@@ -1027,7 +1027,6 @@ A020_STANDING = frozenset({
     ("src/lyra/lowering/ast_to_hir/unit_identity.cpp", "SymbolKind"),
     ("src/lyra/lowering/hir_to_mir/expression/system/file_io.cpp",
      "support::BuiltinFn"),
-    ("src/lyra/value/format.cpp", "FormatKind"),
 })
 
 SWITCH_KEYWORD_PATTERN = re.compile(r"\bswitch\s*\(")

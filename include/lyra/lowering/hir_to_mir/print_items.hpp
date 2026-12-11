@@ -48,17 +48,14 @@ struct RuntimePrintValue {
 // value and the conversion that formats it (LRM 21.2.1).
 using RuntimePrintItem = std::variant<RuntimePrintLiteral, RuntimePrintValue>;
 
-// Maps a system subroutine's bare-argument default radix (LRM 21.2.1.1:
-// `$displayb` -> binary, `$displayh` -> hex, etc.) to the runtime
-// FormatKind that drives single-argument format dispatch.
-auto RadixToFormatKind(support::PrintRadix r) -> value::FormatKind;
-
 // The print items of a list of arguments as the display tasks read one (LRM
 // 21.2.1), from the argument at `arg_offset` on: the arguments contribute in
 // the order written with nothing between them. A string literal contributes
 // its text, each format specification in it formatting an argument after it;
-// an expression no specification took is formatted in `default_radix` (LRM
-// 21.2.1.1); an empty argument is a single space.
+// an expression no specification took is formatted by its type: an integral
+// one in `default_radix`, a real one as %f, a string or an unpacked array of
+// bytes as %s, and a handle as %p (LRM 21.2.1.1, 21.2.1.6); an empty argument
+// is a single space.
 //
 // `arg_offset` passes over what a task takes before its list: the descriptor
 // of a file-output task, the output variable of `$swrite`, the finish number

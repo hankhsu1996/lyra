@@ -405,8 +405,8 @@ auto FormatIntegral(const FormatSpec& spec, const ConstIntegralView& value)
     case FormatKind::kRealExponential:
     case FormatKind::kRealGeneral:
       throw InternalError(
-          "FormatIntegral: real format kinds must route through "
-          "Formatter<double> / Formatter<float>");
+          "FormatIntegral: a real conversion of an integral value converts it "
+          "to a real first -- please report this as a bug");
     case FormatKind::kAssignmentPattern:
       throw InternalError(
           "FormatIntegral: kAssignmentPattern must be rewritten to kDecimal "

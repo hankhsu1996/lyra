@@ -1,11 +1,14 @@
 #include "lyra/value/format.hpp"
 
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <variant>
 
@@ -15,9 +18,11 @@
 #include "lyra/base/source_location.hpp"
 #include "lyra/value/format_parse.hpp"
 #include "lyra/value/integral_format.hpp"
+#include "lyra/value/integral_fwd.hpp"
 #include "lyra/value/integral_words.hpp"
 #include "lyra/value/managed_ref.hpp"
 #include "lyra/value/object_ref.hpp"
+#include "lyra/value/real.hpp"
 #include "lyra/value/string.hpp"
 #include "lyra/value/unmanaged_ref.hpp"
 
@@ -81,22 +86,80 @@ auto PaddingOf(const FormatSpec& spec) -> FieldPadding {
     case FormatKind::kTime:
       return {.fill = ' ', .on_right = spec.left_align};
   }
-  throw InternalError("PaddingOf: unknown format kind");
+  std::unreachable();
 }
 
-auto FormatRealBody(const FormatSpec& spec, double v) -> std::string {
-  // LRM Table 21-2: %f decimal, %e exponential, %g shorter of the two.
-  // Default precision matches C printf (6).
-  const int precision = spec.precision >= 0 ? spec.precision : 6;
-  switch (spec.kind) {
-    case FormatKind::kRealExponential:
-      return std::format("{:.{}e}", v, precision);
-    case FormatKind::kRealGeneral:
-      return std::format("{:.{}g}", v, precision);
-    case FormatKind::kRealDecimal:
-    default:
-      return std::format("{:.{}f}", v, precision);
+// LRM 21.2.1.1 gives Table 21-2's %f, %e and %g C's formatting of the same
+// letter, which is what `std::to_chars` writes under the notation each names,
+// with printf's precision of 6 where the directive gives none.
+auto FormatRealBody(std::chars_format notation, int precision, double v)
+    -> std::string {
+  const int digits = precision >= 0 ? precision : 6;
+  // Room for a sign, the 309 integer digits of the largest double, the point,
+  // the fraction, and an exponent.
+  std::string room(static_cast<std::size_t>(digits) + 320, '\0');
+  const std::to_chars_result converted = std::to_chars(
+      std::to_address(room.begin()), std::to_address(room.end()), v, notation,
+      digits);
+  if (converted.ec != std::errc{}) {
+    throw InternalError(
+        "FormatRealBody: a real did not fit the room kept for writing one -- "
+        "please report this as a bug");
   }
+  return {std::to_address(room.begin()), converted.ptr};
+}
+
+auto RealConversionText(
+    const FormatSpec& spec, std::chars_format notation, double v)
+    -> std::string {
+  return ApplyFieldWidth(FormatRealBody(notation, spec.precision, v), spec);
+}
+
+// The text a real operand gives under any conversion. An integer conversion
+// reads the nearest integer, a tie rounded away from zero, as the language
+// converts a real to an integral (LRM 6.12.1), held in `Held`: 64 signed bits
+// for a real and 32 for a shortreal, the bits each occupies. `time_format` is
+// read by `%t` alone.
+template <IntegralValue Held, typename Host>
+auto FormatRealOperand(
+    const FormatSpec& spec, RealValue<Host> value,
+    const TimeFormat* time_format) -> std::string {
+  switch (spec.kind) {
+    case FormatKind::kDecimal:
+    case FormatKind::kHex:
+    case FormatKind::kBinary:
+    case FormatKind::kOctal:
+    case FormatKind::kChar:
+      return FormatIntegral(
+          spec, value.template ToIntegral<Held>().AsWords().View());
+    case FormatKind::kRealDecimal:
+      return RealConversionText(spec, std::chars_format::fixed, value.Value());
+    case FormatKind::kRealExponential:
+      return RealConversionText(
+          spec, std::chars_format::scientific, value.Value());
+    case FormatKind::kRealGeneral:
+      return RealConversionText(
+          spec, std::chars_format::general, value.Value());
+    // LRM 21.2.1.6: a real element of a pattern prints as it would given no
+    // format, which is as %f writes it, and like every element occupies no
+    // field of its own.
+    case FormatKind::kAssignmentPattern:
+      return FormatRealBody(
+          std::chars_format::fixed, spec.precision, value.Value());
+    case FormatKind::kTime:
+      if (time_format == nullptr) {
+        throw InternalError(
+            "FormatRealOperand: %t is handed no TimeFormat -- please report "
+            "this as a bug");
+      }
+      return FormatRealTime(spec, value.Value(), *time_format);
+    // LRM 21.2.1.7 reads 8-bit codes, which a real does not hold, and no
+    // conversion makes a string of one (LRM 6.16). Only a format string the
+    // program computes reaches here.
+    case FormatKind::kString:
+      throw SimulationError("a real is not printed by the string conversion");
+  }
+  std::unreachable();
 }
 
 }  // namespace
@@ -122,8 +185,7 @@ auto FormatArg::Characters(const String& text, const String& pattern)
     -> FormatArg {
   FormatArg arg{
       &text,
-      [](const FormatSpec& spec, const FormatArg& self,
-         const FormatContext& ctx) -> std::string {
+      [](const FormatSpec& spec, const FormatArg& self, FormatContext& ctx) {
         // LRM 21.2.1.1 gives an unpacked array of bytes the string conversion
         // and LRM 21.2.1.6 the assignment pattern, which `Format` answers
         // before reaching here, and no clause gives it another.
@@ -132,19 +194,19 @@ auto FormatArg::Characters(const String& text, const String& pattern)
               "an unpacked array of bytes is printed only by the string or "
               "the assignment pattern conversion");
         }
-        return Formatter<String>::Format(
+        Formatter<String>::Format(
             spec, *static_cast<const String*>(self.ptr), ctx);
       }};
   arg.pattern = &pattern;
   return arg;
 }
 
-auto Format(const FormatSpec& spec, FormatArg arg, const FormatContext& ctx)
-    -> std::string {
+void Format(const FormatSpec& spec, FormatArg arg, FormatContext& ctx) {
   // LRM 21.2.1.6 renders a value by facts its type declares, which the
   // operand brings with it because nothing here can reach them from a value.
   if (spec.kind == FormatKind::kAssignmentPattern && arg.pattern != nullptr) {
-    return ApplyFieldWidth(std::string{arg.pattern->View()}, spec);
+    ctx.out.append(ApplyFieldWidth(std::string{arg.pattern->View()}, spec));
+    return;
   }
   // An operand the clause defines under the assignment pattern and under no
   // other conversion carries no reading for this one, which is a program
@@ -154,28 +216,25 @@ auto Format(const FormatSpec& spec, FormatArg arg, const FormatContext& ctx)
     throw SimulationError(
         "an aggregate is printed only by the assignment pattern conversion");
   }
-  return arg.format_fn(spec, arg, ctx);
+  arg.format_fn(spec, arg, ctx);
 }
 
 auto Format(
     std::span<const PrintItem> items, const TimeFormat& time_format,
     base::SourceLocation at) -> String {
   const base::SourceLocationScope bound(at);
-  const FormatContext ctx{.time_format = time_format};
-  std::string out;
+  FormatContext ctx(time_format);
   for (const PrintItem& item : items) {
     std::visit(
         Overloaded{
             [&](const PrintLiteralItem& lit) {
-              out.append(std::string_view{lit.data, lit.size});
+              ctx.out.append(std::string_view{lit.data, lit.size});
             },
-            [&](const PrintValueItem& v) {
-              out.append(Format(v.spec, v.arg, ctx));
-            },
+            [&](const PrintValueItem& v) { Format(v.spec, v.arg, ctx); },
         },
         item.Form());
   }
-  return String(std::move(out));
+  return String(std::move(ctx.out));
 }
 
 auto FormatRuntime(
@@ -200,10 +259,9 @@ auto FormatRuntime(
           "the format string is malformed at offset {}", parsed.error_offset);
   }
 
-  const FormatContext ctx{.time_format = time_format};
+  FormatContext ctx(time_format);
   const FormatArg path_arg{scope_path};
   const FormatArg binding_arg{library_binding};
-  std::string out;
   std::size_t next_arg = 0;
   for (const FormatDirective& directive : parsed.directives) {
     const auto spec = [&](FormatKind kind) {
@@ -218,68 +276,82 @@ auto FormatRuntime(
     };
     switch (directive.role) {
       case FormatDirective::Role::kLiteral:
-        out.append(directive.literal);
+        ctx.out.append(directive.literal);
         break;
       case FormatDirective::Role::kModulePath:
-        out.append(Format(spec(FormatKind::kString), path_arg, ctx));
+        Format(spec(FormatKind::kString), path_arg, ctx);
         break;
       case FormatDirective::Role::kLibraryBinding:
-        out.append(Format(spec(FormatKind::kString), binding_arg, ctx));
+        Format(spec(FormatKind::kString), binding_arg, ctx);
         break;
       case FormatDirective::Role::kValue:
         // LRM 21.3.3: a directive with no operand left to take contributes
         // nothing and the format continues, rather than aborting the run.
         if (next_arg < args.size()) {
-          out.append(Format(spec(directive.kind), args[next_arg], ctx));
+          Format(spec(directive.kind), args[next_arg], ctx);
           ++next_arg;
         }
         break;
     }
   }
-  return String(std::move(out));
+  return String(std::move(ctx.out));
 }
 
 auto FormatIntegralOperand(
     const FormatSpec& spec, const ConstIntegralView& value,
     const TimeFormat* time_format) -> std::string {
-  if (spec.kind == FormatKind::kTime) {
-    if (time_format == nullptr) {
-      throw InternalError(
-          "FormatIntegralOperand: %t is handed no TimeFormat -- please report "
-          "this as a bug");
+  switch (spec.kind) {
+    case FormatKind::kDecimal:
+    case FormatKind::kHex:
+    case FormatKind::kBinary:
+    case FormatKind::kOctal:
+    case FormatKind::kChar:
+    case FormatKind::kString:
+      return FormatIntegral(spec, value);
+    // A real conversion writes the real the language converts the value to
+    // (LRM 6.12.1).
+    case FormatKind::kRealDecimal:
+    case FormatKind::kRealExponential:
+    case FormatKind::kRealGeneral:
+      return FormatRealOperand<LongInt>(
+          spec, Real::ConvertFromIntegral(value), time_format);
+    // LRM 21.2.1.6: an integral element of an assignment pattern prints "as it
+    // would unformatted", and the default $display radix is decimal. It
+    // occupies no field: the white space a pattern carries is the tool's to
+    // choose, and an element sits inside a pattern rather than in the columns
+    // the directive asked of the whole. The rewrite is here rather than at
+    // whatever reached the element, so an integral answers alike whether it is
+    // the whole operand or one position of a pattern something else composed.
+    case FormatKind::kAssignmentPattern: {
+      FormatSpec element_spec = spec;
+      element_spec.kind = FormatKind::kDecimal;
+      element_spec.width = 0;
+      return FormatIntegral(element_spec, value);
     }
-    return FormatIntegralTime(spec, value, *time_format);
+    case FormatKind::kTime:
+      if (time_format == nullptr) {
+        throw InternalError(
+            "FormatIntegralOperand: %t is handed no TimeFormat -- please "
+            "report this as a bug");
+      }
+      return FormatIntegralTime(spec, value, *time_format);
   }
-  // LRM 21.2.1.6: an integral element of an assignment pattern prints "as it
-  // would unformatted", and the default $display radix is decimal. It occupies
-  // no field: the white space a pattern carries is the tool's to choose, and an
-  // element sits inside a pattern rather than in the columns the directive
-  // asked of the whole. The rewrite is here rather than at whatever reached the
-  // element, so an integral answers alike whether it is the whole operand or
-  // one position of a pattern something else composed.
-  if (spec.kind == FormatKind::kAssignmentPattern) {
-    FormatSpec element_spec = spec;
-    element_spec.kind = FormatKind::kDecimal;
-    element_spec.width = 0;
-    return FormatIntegral(element_spec, value);
-  }
-  return FormatIntegral(spec, value);
+  std::unreachable();
 }
 
-auto Formatter<String>::Format(
-    const FormatSpec& spec, const String& value, const FormatContext&)
-    -> std::string {
+void Formatter<String>::Format(
+    const FormatSpec& spec, const String& value, FormatContext& ctx) {
   if (spec.kind == FormatKind::kTime) {
     // LRM 21.2.1.3.
     throw SimulationError("a string operand cannot be formatted as '%t'");
   }
-  std::string body{value.View()};
   // LRM 21.2.1.6: a string element of an assignment pattern prints quoted, and
   // like every element occupies no field of its own.
   if (spec.kind == FormatKind::kAssignmentPattern) {
-    return "\"" + std::move(body) + "\"";
+    ctx.out.append("\"").append(value.View()).append("\"");
+    return;
   }
-  return ApplyFieldWidth(std::move(body), spec);
+  ctx.out.append(ApplyFieldWidth(std::string{value.View()}, spec));
 }
 
 namespace {
@@ -299,36 +371,25 @@ auto FormatHandleIdentity(const FormatSpec& spec, const void* identity)
 
 }  // namespace
 
-auto Formatter<UnmanagedRef>::Format(
-    const FormatSpec& spec, const UnmanagedRef& value, const FormatContext&)
-    -> std::string {
-  return FormatHandleIdentity(spec, value.Address());
+void Formatter<UnmanagedRef>::Format(
+    const FormatSpec& spec, const UnmanagedRef& value, FormatContext& ctx) {
+  ctx.out.append(FormatHandleIdentity(spec, value.Address()));
 }
 
-auto Formatter<ObjectRef>::Format(
-    const FormatSpec& spec, const ObjectRef& value, const FormatContext&)
-    -> std::string {
-  return FormatHandleIdentity(spec, value.Handle().Share().get());
+void Formatter<ObjectRef>::Format(
+    const FormatSpec& spec, const ObjectRef& value, FormatContext& ctx) {
+  ctx.out.append(FormatHandleIdentity(spec, value.Handle().Share().get()));
 }
 
-auto Formatter<double>::Format(
-    const FormatSpec& spec, double value, const FormatContext& ctx)
-    -> std::string {
-  if (spec.kind == FormatKind::kTime) {
-    return FormatRealTime(spec, value, ctx.time_format.get());
-  }
-  return ApplyFieldWidth(FormatRealBody(spec, value), spec);
+void Formatter<Real>::Format(
+    const FormatSpec& spec, const Real& value, FormatContext& ctx) {
+  ctx.out.append(
+      FormatRealOperand<LongInt>(spec, value, &ctx.time_format.get()));
 }
 
-auto Formatter<float>::Format(
-    const FormatSpec& spec, float value, const FormatContext& ctx)
-    -> std::string {
-  if (spec.kind == FormatKind::kTime) {
-    return FormatRealTime(
-        spec, static_cast<double>(value), ctx.time_format.get());
-  }
-  return ApplyFieldWidth(
-      FormatRealBody(spec, static_cast<double>(value)), spec);
+void Formatter<ShortReal>::Format(
+    const FormatSpec& spec, const ShortReal& value, FormatContext& ctx) {
+  ctx.out.append(FormatRealOperand<Int>(spec, value, &ctx.time_format.get()));
 }
 
 FormatSpec::FormatSpec(

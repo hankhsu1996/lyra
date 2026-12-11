@@ -2,7 +2,6 @@
 #include <gtest/gtest.h>
 #include <string>
 #include <string_view>
-#include <tuple>
 
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
@@ -44,6 +43,12 @@ auto SpecOf(FormatKind kind, std::int32_t width) -> FormatSpec {
   return spec;
 }
 
+auto Formatted(const FormatSpec& spec, FormatArg arg) -> std::string {
+  FormatContext context(TimeFormatOfNone());
+  Format(spec, arg, context);
+  return context.out;
+}
+
 // LRM 5.9: text left-justified in an array of bytes keeps its first characters
 // and is followed by zero bytes where it is shorter.
 TEST(Characters, AResizedRunKeepsItsFirstBitsAndZerosAfter) {
@@ -77,23 +82,21 @@ TEST(Characters, TheStringConversionPrintsAZeroByteAfterTheFirstAsASpace) {
 TEST(Characters, AnOperandOfCharactersReadsOnlyAsTextOrItsPattern) {
   const String text{std::string{"ok"}};
   const String pattern{std::string{"'{111, 107}"}};
-  const FormatContext context{.time_format = TimeFormatOfNone()};
   EXPECT_EQ(
-      Format(
-          SpecOf(FormatKind::kString, 4), FormatArg::Characters(text, pattern),
-          context),
+      Formatted(
+          SpecOf(FormatKind::kString, 4), FormatArg::Characters(text, pattern)),
       "  ok");
   EXPECT_EQ(
-      Format(
+      Formatted(
           SpecOf(FormatKind::kAssignmentPattern, -1),
-          FormatArg::Characters(text, pattern), context),
+          FormatArg::Characters(text, pattern)),
       "'{111, 107}");
   EXPECT_THROW(
       {
         const base::SourceLocationScope bound(kWrittenAt);
-        std::ignore = Format(
+        Formatted(
             SpecOf(FormatKind::kDecimal, -1),
-            FormatArg::Characters(text, pattern), context);
+            FormatArg::Characters(text, pattern));
       },
       SimulationError);
 }

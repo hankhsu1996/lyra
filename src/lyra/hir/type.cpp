@@ -209,6 +209,42 @@ auto Type::IsIntegral() const -> bool {
       });
 }
 
+auto Type::IsFloating() const -> bool {
+  // One arm per HIR type and no catch-all, so a type added later fails to
+  // compile here until it says which side it is on.
+  return Visit(
+      Overloaded{
+          [](const ScalarBitType&) { return false; },
+          [](const PackedArrayType&) { return false; },
+          [](const PackedStructType&) { return false; },
+          [](const PackedUnionType&) { return false; },
+          [](const EnumType&) { return false; },
+          [](const UnpackedStructType&) { return false; },
+          [](const UnpackedUnionType&) { return false; },
+          [](const UnpackedArrayType&) { return false; },
+          [](const DynamicArrayType&) { return false; },
+          [](const QueueType&) { return false; },
+          [](const AssociativeArrayType&) { return false; },
+          [](const WildcardIndexType&) { return false; },
+          [](const StringType&) { return false; },
+          [](const EventType&) { return false; },
+          [](const RealType&) { return true; },
+          [](const ShortRealType&) { return true; },
+          [](const RealTimeType&) { return true; },
+          [](const ChandleType&) { return false; },
+          [](const ClassHandleType&) { return false; },
+          [](const ImportedClassHandleType&) { return false; },
+          [](const WeakHandleType&) { return false; },
+          [](const CovergroupHandleType&) { return false; },
+          [](const UnitObjectType&) { return false; },
+          [](const UnitObjectsType&) { return false; },
+          [](const VirtualInterfaceType&) { return false; },
+          [](const NullType&) { return false; },
+          [](const DynamicType&) { return false; },
+          [](const VoidType&) { return false; },
+      });
+}
+
 auto Type::IsValueChangeObservable() const -> bool {
   // One arm per HIR type and no catch-all, so a type added later fails to
   // compile here until it says which side it is on.
