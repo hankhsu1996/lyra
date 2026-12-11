@@ -77,6 +77,38 @@ auto AnswersMutableReferenceIntoReceiver(const CallExpr& call) -> bool {
   throw InternalError("mir: unknown entry answer");
 }
 
+auto WritesItsReceiver(
+    const CompilationUnit& unit, const Block& block, const CallExpr& call)
+    -> bool {
+  const std::optional<support::BuiltinFn> fn = DirectBuiltinFn(call);
+  const std::optional<ExprId> receiver = CalleeReceiver(call.callee);
+  if (!fn.has_value() || !receiver.has_value()) {
+    return false;
+  }
+  if (support::RuntimeEntryOf(*fn).mutates_receiver ||
+      AnswersMutableReferenceIntoReceiver(call)) {
+    return true;
+  }
+  const auto* library =
+      unit.types.Get(block.exprs.Get(*receiver).type).As<LibraryType>();
+  if (library == nullptr) {
+    return false;
+  }
+  const std::optional<support::LibraryAccess> access =
+      support::FindAccess(library->decl, *fn);
+  if (!access.has_value()) {
+    return false;
+  }
+  switch (access->use) {
+    case support::ReceiverUse::kWritesStorage:
+      return !library->FindMutabilityArg().has_value();
+    case support::ReceiverUse::kReadsStorage:
+    case support::ReceiverUse::kRebinds:
+      return false;
+  }
+  throw InternalError("mir: unknown receiver use");
+}
+
 auto BindsReference(const TypePool& types, const CallExpr& call, TypeId type)
     -> bool {
   return std::holds_alternative<Construct>(call.callee) &&

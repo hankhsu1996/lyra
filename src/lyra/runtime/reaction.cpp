@@ -1,17 +1,25 @@
 #include "lyra/runtime/reaction.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <new>
+#include <numeric>
 #include <span>
 #include <variant>
+#include <vector>
 
 #include "lyra/abi/records.hpp"
+#include "lyra/base/hash.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/runtime/cancellation.hpp"
+#include "lyra/runtime/keeps_statistics.hpp"
+#include "lyra/runtime/reaction_group.hpp"
 #include "lyra/runtime/region.hpp"
 #include "lyra/runtime/rng.hpp"
+#include "lyra/runtime/run_work.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
@@ -77,17 +85,69 @@ ReactionTable::~ReactionTable() {
 }
 
 auto ReactionTable::Add(
-    const abi::ReactionDefinition& definition, void* object,
-    const ExecutionContext& context, DrawRng generator, RegionQueue* woken_into)
-    -> Reaction& {
+    const abi::ReactionDefinition& definition, const void* instance,
+    void* object, const ExecutionContext& context, DrawRng generator,
+    RegionQueue* woken_into) -> Reaction& {
   void* const wait_storage =
       WaitStorage(definition.wait_size, definition.wait_alignment);
   if (pages_.empty() || used_ == kPerPage) {
     pages_.push_back(std::make_unique<Page>());
     used_ = 0;
   }
-  return pages_.back()->at(used_++).emplace(
+  Reaction& made = pages_.back()->at(used_++).emplace(
       definition, object, wait_storage, context, generator, woken_into);
+  // A reaction its unit orders against others is woken through the group of
+  // those its creating instance creates, where a wake places it in a queue; one
+  // ordered against none states no order.
+  if (definition.order != nullptr && woken_into != nullptr) {
+    if (formed_) {
+      throw InternalError(
+          "ReactionTable::Add: a reaction is ranked after the groups were "
+          "formed -- please report this as a bug");
+    }
+    joining_[GroupKey{
+                 .instance = instance,
+                 .order = definition.order,
+                 .woken_into = woken_into}]
+        .push_back(Joining{.reaction = &made, .rank = definition.rank});
+  }
+  return made;
+}
+
+auto ReactionTable::GroupKeyHash::operator()(const GroupKey& key) const noexcept
+    -> std::size_t {
+  std::size_t seed = std::hash<const void*>{}(key.instance);
+  base::HashCombine(seed, std::hash<const void*>{}(key.order));
+  base::HashCombine(seed, std::hash<const void*>{}(key.woken_into));
+  return seed;
+}
+
+// A counting sort by rank, which keeps the reactions of one rank in the order
+// they were added.
+void ReactionTable::FormGroups() {
+  formed_ = true;
+  for (auto& [key, joined] : joining_) {
+    std::vector<std::uint32_t> starts(key.order->ranks + 1, 0);
+    for (const Joining& joining : joined) {
+      if (joining.rank >= key.order->ranks) {
+        throw InternalError(
+            "ReactionTable::FormGroups: a reaction states a rank its unit's "
+            "order does not give -- please report this as a bug");
+      }
+      ++starts.at(joining.rank + 1);
+    }
+    std::partial_sum(starts.begin(), starts.end(), starts.begin());
+    std::vector<Reaction*> ordered(joined.size(), nullptr);
+    for (const Joining& joining : joined) {
+      ordered.at(starts.at(joining.rank)++) = joining.reaction;
+    }
+    ReactionGroup& group = groups_.emplace_back(
+        static_cast<std::uint32_t>(ordered.size()), *key.woken_into);
+    for (std::uint32_t position = 0; position < ordered.size(); ++position) {
+      ordered.at(position)->WakeThrough(group, position);
+    }
+  }
+  joining_.clear();
 }
 
 auto ReactionTable::WaitStorage(std::size_t size, std::size_t alignment)
@@ -244,8 +304,30 @@ void Reaction::CarryOnAsPlaced(
 }
 
 void Reaction::Wake(RuntimeEffects& effects) {
+  if (woken_through_ != nullptr) {
+    WakeInItsGroup();
+    return;
+  }
+  WakeIntoItsQueue(effects);
+}
+
+void Reaction::WakeIntoItsQueue(RuntimeEffects& effects) {
   disposition_ = Disposition::kRunnable;
   effects.PlaceWoken(*this, context_);
+}
+
+void Reaction::WakeInItsGroup() noexcept {
+  disposition_ = Disposition::kRunnable;
+  if constexpr (kKeepsStatistics) {
+    ++TheKeptWork().counts.executions_woken;
+  }
+  woken_through_->Mark(place_in_group_);
+}
+
+void Reaction::WakeThrough(ReactionGroup& group, std::uint32_t position) {
+  group.Join(*this, position);
+  woken_through_ = &group;
+  place_in_group_ = position;
 }
 
 auto Reaction::ProcessIfMade() -> RuntimeProcess* {
@@ -337,7 +419,7 @@ void Reaction::Land(RuntimeEffects& effects, const Unwound& unwound) {
 }
 
 void Reaction::ReleaseExecution() {
-  Schedulable::Unlink();
+  LeaveQueue();
   disposition_ = Disposition::kTerminal;
   EndWait();
   process_ = Ended{};
@@ -372,7 +454,7 @@ void Reaction::StopAsItStands() {
       disposition_ = Disposition::kSuspendedBlocked;
       return;
     case Disposition::kRunnable:
-      Schedulable::Unlink();
+      LeaveQueue();
       disposition_ = Disposition::kSuspendedRunnable;
       return;
     case Disposition::kExecuting:
@@ -414,7 +496,7 @@ void Reaction::StartAgain(RuntimeEffects& effects, bool departure_due) {
 }
 
 void Reaction::TakeOffWhatRunsIt() noexcept {
-  Schedulable::Unlink();
+  LeaveQueue();
 }
 
 auto Reaction::HasLiveForeignCall() const -> bool {

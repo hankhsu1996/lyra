@@ -130,22 +130,32 @@ class SampledValue;
 class SourceFollower;
 class WatchingAwaiter;
 
+// A reaction its unit orders against others, told directly as any reaction
+// is, which a wake marks runnable in the group of the reactions its creating
+// instance creates rather than queues itself. Which of the two a reaction is
+// told as is fixed before its wait enrols, so an occurrence asks nothing of it.
+struct GroupedReaction {
+  Reaction* reaction;
+};
+
 // What is enrolled on a place to be told of what happens there: the awaiter of
 // a wait, told so that the execution parked on it may be woken; a static
 // process whose body stops only at the head of its loop, told directly, since
-// the wait it subscribed once is the only thing it ever waits on; a sampled
-// value, which wakes nothing; what keeps forced storage showing its source,
-// which wakes nothing either; a program, told as each of its initial
-// procedures ends, which ends the rest of its threads at once once they all
-// have (LRM 24.3); an expect statement's evaluation, told of each tick of its
-// clock and each change its disable condition reads, which wakes nothing
-// either (LRM 16.17); a value dump recording the place, which wakes nothing
-// and records the change at the end of the time step (LRM 21.7.1.4); or a
-// callback foreign code placed on the place, told of each write as it lands
-// and called at the occurrence (LRM 38.36.1).
+// the wait it subscribed once is the only thing it ever waits on, as itself or
+// as a member of its group; a sampled value, which wakes nothing; what keeps
+// forced storage showing its source, which wakes nothing either; a program,
+// told as each of its initial procedures ends, which ends the rest of its
+// threads at once once they all have (LRM 24.3); an expect statement's
+// evaluation, told of each tick of its clock and each change its disable
+// condition reads, which wakes nothing either (LRM 16.17); a value dump
+// recording the place, which wakes nothing and records the change at the end
+// of the time step (LRM 21.7.1.4); or a callback foreign code placed on the
+// place, told of each write as it lands and called at the occurrence (LRM
+// 38.36.1).
 using Observer = std::variant<
-    WatchingAwaiter*, Reaction*, SampledValue*, SourceFollower*,
-    ProgramThreads*, PropertyEvaluation*, DumpWatch*, CallbackWatch*>;
+    WatchingAwaiter*, Reaction*, GroupedReaction, SampledValue*,
+    SourceFollower*, ProgramThreads*, PropertyEvaluation*, DumpWatch*,
+    CallbackWatch*>;
 
 // How the writes of a place reach a membership: each as it lands; or, for the
 // wait of an `always_comb` or `always_latch` in a design built to coalesce

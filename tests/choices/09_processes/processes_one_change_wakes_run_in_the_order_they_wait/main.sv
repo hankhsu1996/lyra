@@ -1,7 +1,13 @@
 // The standard leaves the order of the processes one change wakes open
-// (LRM 4.7). Of those waiting on one part, Lyra runs them in the order their
+// (LRM 4.7). Of those waiting on one part, Lyra places them in the order their
 // waits began, whatever each waits for: a change of what an `@*` reads, a
-// change of a value, an edge.
+// change of a value, an edge. The `always` procedures of one instance whose
+// only wait heads their loop, and which read what another writes, run together
+// where the first of them woken would have run, in an order putting a
+// procedure before one that reads what it writes; each of these reads and
+// writes `order` through `note`, so they are on one cycle and keep the order
+// they are written in, both before the `initial` procedure on `x`, which began
+// its wait after them.
 // An `always` procedure whose only wait heads its loop begins that wait as the
 // run is built, in the order the procedures are written, and any other
 // procedure begins its wait when it reaches it, an `initial` one at time zero:

@@ -1,12 +1,41 @@
 #pragma once
 
+#include <variant>
+
 #include "lyra/runtime/intrusive_list.hpp"
 
 namespace lyra::runtime {
 
 class Reaction;
+class ReactionGroup;
 class RuntimeEffects;
+class Schedulable;
 struct ExecutionContext;
+
+// What a region's queue holds, in the one order the engine takes it off: an
+// execution, or the place a group of reactions takes there as the first of its
+// reactions is woken, where the engine runs a pass of the group. A group so
+// runs at the turn its first woken reaction would have had alone, and ordering
+// the reactions of a group moves nothing outside it, as a set of futures polled
+// as one task holds the place in its executor's queue that its first woken
+// member gave it.
+//
+// It is a node of the scheduler queue, start turn or held list it sits in, and
+// it is in at most one at a time.
+class QueueEntry : public IntrusiveListNode<QueueEntry> {
+ public:
+  using Queued = std::variant<Schedulable*, ReactionGroup*>;
+
+  explicit QueueEntry(Queued what) noexcept : what_(what) {
+  }
+
+  [[nodiscard]] auto What() const noexcept -> const Queued& {
+    return what_;
+  }
+
+ private:
+  Queued what_;
+};
 
 // What a region's queue holds and the engine runs once it takes it off: an
 // activation, resumed where it stopped, or a reaction, evaluated again from
@@ -16,10 +45,7 @@ struct ExecutionContext;
 // call of its pass and nothing else -- nearly every evaluation there is --
 // which it makes itself, as a kernel calls a process that never suspends
 // directly and dispatches only those that do.
-//
-// It is a node of the scheduler queue, delay slot or end-of-run list it sits
-// in, and it is in at most one at a time.
-class Schedulable : public IntrusiveListNode<Schedulable> {
+class Schedulable : public QueueEntry {
  public:
   // Defined in this class's own source file, as an activation's members are:
   // every frame a unit states constructs and destroys one.
@@ -48,7 +74,7 @@ class Schedulable : public IntrusiveListNode<Schedulable> {
 
   // Puts it in `queue`, to run when the queue does, taking it out of the one
   // it sat in.
-  void Queue(IntrusiveList<Schedulable>& queue) noexcept;
+  void Queue(IntrusiveList<QueueEntry>& queue) noexcept;
 
   // The reaction this is, while an evaluation of it is a call of its pass
   // alone; none otherwise. Kept by the reaction as what decides it changes, so

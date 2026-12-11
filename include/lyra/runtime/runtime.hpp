@@ -43,6 +43,7 @@
 #include "lyra/runtime/run_time_class.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
+#include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/sim_time.hpp"
 #include "lyra/runtime/time_slot.hpp"
 #include "lyra/runtime/value_dumps.hpp"
@@ -200,12 +201,14 @@ class Runtime final : public RuntimeEffects {
   // region set it runs in: the design's, or a program's (LRM 24.3.1).
   void QueueStart(support::StartKind kind, Schedulable* top);
 
-  // Keeps a static process whose body stops only at the head of its loop for
-  // the run (LRM 4.9.1, Annex P). Public because the free registration
-  // functions live outside this class.
+  // Keeps a static process whose body stops only at the head of its loop,
+  // created by `instance`'s text and run on `object`, for the run (LRM 4.9.1,
+  // Annex P). Public because the free registration functions live outside
+  // this class.
   auto AdoptReaction(
-      const abi::ReactionDefinition& definition, void* object,
-      const ExecutionContext& context, DrawRng generator) -> Reaction&;
+      const abi::ReactionDefinition& definition, const Scope& instance,
+      void* object, const ExecutionContext& context, DrawRng generator)
+      -> Reaction&;
 
   // The threads of the program instance `program`.
   [[nodiscard]] auto ProgramOf(const Scope& program) -> ProgramThreads&;
@@ -406,7 +409,7 @@ class Runtime final : public RuntimeEffects {
   // each turn comes.
   struct StartingTurns {
     RegionSet regions;
-    std::array<IntrusiveList<Schedulable>, kStartTurnCount> turns;
+    std::array<IntrusiveList<QueueEntry>, kStartTurnCount> turns;
   };
 
   // Releases the processes of `turn` into the first slot, and each later turn
@@ -438,7 +441,7 @@ class Runtime final : public RuntimeEffects {
   void RunEffects(support::Region region);
   void FireTimers(support::Region region);
   void RunExecutions(
-      support::Region region, IntrusiveList<Schedulable>& runs_from,
+      support::Region region, IntrusiveList<QueueEntry>& runs_from,
       SlotPasses* noting);
   // Calls back each signal a callback traps that arrived since this was last
   // asked (LRM 38.36.3).

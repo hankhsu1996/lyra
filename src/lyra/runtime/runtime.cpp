@@ -32,8 +32,10 @@
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/program_threads.hpp"
+#include "lyra/runtime/reaction_group.hpp"
 #include "lyra/runtime/run_work.hpp"
 #include "lyra/runtime/runtime_process.hpp"
+#include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/scope.hpp"
 #include "lyra/runtime/signal_watcher.hpp"
 #include "lyra/runtime/timer.hpp"
@@ -297,6 +299,8 @@ void Runtime::RunSimulation() {
     // reported and ends the run.
     RunAsLanding(*this, [this] { WalkInitialize(design_->Root()); });
     RunAsLanding(*this, [this] { WalkActivate(design_->Root()); });
+    // Every reaction is registered, and none has built its wait yet.
+    reactions_.FormGroups();
     // LRM 38.36.3: the beginning of the time-zero cycle, before any process
     // runs a statement.
     simulation_started_ = true;
@@ -544,10 +548,12 @@ void Runtime::AdoptProcess(std::shared_ptr<RuntimeProcess> process) {
 }
 
 auto Runtime::AdoptReaction(
-    const abi::ReactionDefinition& definition, void* object,
-    const ExecutionContext& context, DrawRng generator) -> Reaction& {
+    const abi::ReactionDefinition& definition, const Scope& instance,
+    void* object, const ExecutionContext& context, DrawRng generator)
+    -> Reaction& {
   return reactions_.Add(
-      definition, object, context, generator, WokenQueueOf(context));
+      definition, &instance, object, context, generator,
+      WokenQueueOf(context));
 }
 
 void Runtime::RunAction(
@@ -855,7 +861,7 @@ void Runtime::RunRegion(
   // effects. That is what puts a process resumed by a second `#0` behind the
   // Active work its first one woke (LRM 4.4.2.3), and what makes a pass of
   // Re-NBA one iteration of the reference loop through it (LRM 14.16.2).
-  IntrusiveList<Schedulable>* runs_from = &queue.Executions();
+  IntrusiveList<QueueEntry>* runs_from = &queue.Executions();
   if (region != executed) {
     pass_.executions.Append(queue.Executions());
     runs_from = &pass_.executions;
@@ -928,8 +934,18 @@ void Runtime::FireTimers(support::Region region) {
 // evaluation, so an evaluation is a call of the pass with nothing beside it: an
 // unwind leaves the loop, the reaction it left lands, and the loop is entered
 // again where it was.
+//
+// A group of the reactions one instance creates runs where its place stands in
+// the queue, the turn its first woken reaction would have had alone, a whole
+// pass of it at a time: the group hands out each reaction it holds runnable, in
+// the group's order, and the executions they place run once the pass ends, so
+// a reaction that writes what a later one of the group reads is followed by
+// that one before anything outside the group that reads both runs. LRM 4.7
+// allows that order as it allows any. The pass stays under way across an
+// unwind, so a reaction of it that an unwind left is landed and the pass goes
+// on where it was.
 void Runtime::RunExecutions(
-    support::Region region, IntrusiveList<Schedulable>& runs_from,
+    support::Region region, IntrusiveList<QueueEntry>& runs_from,
     SlotPasses* noting) {
   if (noting != nullptr) {
     executions_before_checking_ = 1;
@@ -988,10 +1004,44 @@ void Runtime::RunExecutions(
     }
     return std::holds_alternative<Running>(state_);
   };
+  // The group whose pass is under way, which an unwind leaves under way.
+  ReactionGroup* in_pass = nullptr;
+  // The next execution: the next runnable reaction of the group whose pass is
+  // under way, and otherwise what the front of the queue is, where a group's
+  // place begins a pass of it; none once the queue is empty. One place hands
+  // out every execution, so the loop running them is written once.
+  const auto next = [&]() -> Schedulable* {
+    while (true) {
+      if (in_pass != nullptr) {
+        if (Schedulable* const member = in_pass->TakeNext()) {
+          return member;
+        }
+        if constexpr (kKeepsStatistics) {
+          ++TheKeptWork().WorkOf(region).groups_run;
+        }
+        std::exchange(in_pass, nullptr)->EndPass();
+      }
+      const QueueEntry* const entry = runs_from.PopFront();
+      if (entry == nullptr) {
+        return nullptr;
+      }
+      Schedulable* const execution = std::visit(
+          Overloaded{
+              [](Schedulable* execution) { return execution; },
+              [&](ReactionGroup* group) -> Schedulable* {
+                in_pass = group;
+                return nullptr;
+              }},
+          entry->What());
+      if (execution != nullptr) {
+        return execution;
+      }
+    }
+  };
   // Once the count reaches zero it is held at one, so every execution after
   // it in the slot is checked, by the same test that counts.
   auto run_executions = [&] {
-    while (Schedulable* const scheduled = runs_from.PopFront()) {
+    while (Schedulable* const scheduled = next()) {
       if (--executions_before_checking_ == 0) [[unlikely]] {
         executions_before_checking_ = 1;
         if (!runs_checked(*scheduled)) {
@@ -1219,7 +1269,8 @@ void RegisterReaction(
   const ExecutionContext context =
       StaticContextOf(rt, *definition, owning_scope, unit_instance, runs_as);
   Reaction& made = rt.AdoptReaction(
-      *reaction, object, context, context.SplitInitializationRng());
+      *reaction, *unit_instance, object, context,
+      context.SplitInitializationRng());
   rt.QueueStart(definition->Kind(), &made);
   if (context.program != nullptr) {
     context.program->AdoptRoot(made.MakeProcess());

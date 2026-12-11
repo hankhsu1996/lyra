@@ -34,6 +34,7 @@
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir_transform/block_rebuild.hpp"
+#include "lyra/mir_transform/reaction_order.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/layout.hpp"
 #include "lyra/support/library_decl.hpp"
@@ -715,21 +716,40 @@ auto WaitStorageOf(const mir::CompilationUnit& unit, mir::TypeId type)
   return stated->layout;
 }
 
+auto MachineNumber(std::uint64_t value) -> mir::ConstantValue {
+  return mir::ConstantValue{
+      mir::MachineIntValue{.value = static_cast<std::int64_t>(value)}};
+}
+
+// The unit's record of the order its reactions run in, which gives `ranks`
+// ranks.
+auto InternReactionOrder(const mir::CompilationUnit& unit, std::size_t ranks)
+    -> mir::ConstantId {
+  using Record = abi::ReactionOrder;
+  mir::LibraryRecordBuilder<Record> record(unit);
+  record.Set(&Record::ranks, MachineNumber(ranks));
+  return std::move(record).Intern();
+}
+
+// Where a reaction stands among those of its unit: the order they run in, and
+// its rank in it.
+struct PlaceInOrder {
+  mir::ConstantId order;
+  std::uint32_t rank;
+};
+
 // The unit's record of how a process was compiled as a reaction: its setup,
-// its pass and the storage of the wait it stops at where it has one, and its
-// form.
+// its pass and the storage of the wait it stops at where it has one, its form,
+// and its rank among the reactions of its unit where it takes one.
 auto InternReactionDefinition(
     const mir::CompilationUnit& unit, mir::CallableId setup,
     std::optional<mir::CallableId> pass, std::optional<mir::TypeId> wait,
-    support::ReactionForm form) -> mir::ConstantId {
+    support::ReactionForm form, std::optional<PlaceInOrder> place)
+    -> mir::ConstantId {
   using Record = abi::ReactionDefinition;
   const auto code = [](mir::CallableId callable, mir::TypeId type) {
     return mir::ConstantValue{mir::PointerValue{
         .to = mir::FunctionRef{.callable = callable}, .type = type}};
-  };
-  const auto number = [](std::uint64_t value) {
-    return mir::ConstantValue{
-        mir::MachineIntValue{.value = static_cast<std::int64_t>(value)}};
   };
   const support::Layout storage = wait.has_value()
                                       ? WaitStorageOf(unit, *wait)
@@ -740,9 +760,17 @@ auto InternReactionDefinition(
       &Record::pass, pass.has_value()
                          ? code(*pass, record.TypeOf(&Record::pass))
                          : mir::ConstantValue{mir::NullValue{}});
-  record.Set(&Record::form, number(static_cast<std::uint64_t>(form)));
-  record.Set(&Record::wait_size, number(storage.size));
-  record.Set(&Record::wait_alignment, number(storage.align));
+  record.Set(&Record::form, MachineNumber(static_cast<std::uint64_t>(form)));
+  record.Set(&Record::wait_size, MachineNumber(storage.size));
+  record.Set(&Record::wait_alignment, MachineNumber(storage.align));
+  record.Set(
+      &Record::order,
+      place.has_value() ? mir::ConstantValue{mir::PointerValue{
+                              .to = mir::ConstantRef{.constant = place->order},
+                              .type = unit.constants.Get(place->order).type}}
+                        : mir::ConstantValue{mir::NullValue{}});
+  record.Set(
+      &Record::rank, MachineNumber(place.has_value() ? place->rank : 0));
   return std::move(record).Intern();
 }
 
@@ -801,7 +829,9 @@ using ReactionShapes = std::unordered_map<mir::CallableId, ReactionShape>;
 auto SplitReactions(mir::CompilationUnit unit) -> mir::CompilationUnit {
   ReactionShapes shapes;
   std::unordered_map<mir::CallableId, mir::CallableCode> setups;
-  RewrittenProcesses rewritten;
+  // The processes of each class that run as reactions, in the order the class
+  // declares them, each split around its loop or run once.
+  std::vector<std::pair<mir::ClassId, std::vector<mir::CallableId>>> reactions;
   for (const mir::ClassId owner : unit.classes.Ids()) {
     // A body changes its signature here, which only every caller's unit can
     // keep up with, so a class another unit can name keeps its bodies as they
@@ -813,6 +843,7 @@ auto SplitReactions(mir::CompilationUnit unit) -> mir::CompilationUnit {
       case support::Linkage::kShared:
         continue;
     }
+    std::vector<mir::CallableId> of_class;
     for (const mir::CallableId callable : unit.CallablesOf(owner).callables) {
       const mir::CallableDecl& process = unit.callables.Get(callable);
       if (!IsEnteredOnItsObjectAlone(unit, process)) {
@@ -821,32 +852,57 @@ auto SplitReactions(mir::CompilationUnit unit) -> mir::CompilationUnit {
       if (std::optional<ReactionShape> shape = MatchReaction(unit, process)) {
         setups.emplace(callable, SetupOf(unit, process.code, *shape));
         shapes.emplace(callable, *std::move(shape));
+        of_class.push_back(callable);
       } else if (!StopsWithin(*process.code.body, std::nullopt)) {
-        rewritten.emplace(
-            callable, InternReactionDefinition(
-                          unit, callable, std::nullopt, std::nullopt,
-                          support::ReactionForm::kRunsOnce));
+        of_class.push_back(callable);
       }
     }
+    if (!of_class.empty()) {
+      reactions.emplace_back(owner, std::move(of_class));
+    }
   }
-  if (rewritten.empty() && shapes.empty()) {
+  if (reactions.empty()) {
     return unit;
   }
 
-  // Each setup is added to its class before any code naming one is rebuilt,
-  // so every code the rewrite below reads is defined.
-  for (const mir::ClassId owner : unit.classes.Ids()) {
-    const std::vector<mir::CallableId> declared =
-        unit.CallablesOf(owner).callables;
-    for (const mir::CallableId callable : declared) {
-      if (const auto shape = shapes.find(callable); shape != shapes.end()) {
-        const mir::CallableId setup = unit.AddClassCallable(
-            owner, std::nullopt, std::move(setups.at(callable)));
+  // Each process is ranked among the unit's reactions by what each reads and
+  // writes, read off the bodies as the classes declare them, and each setup is
+  // added to its class before any code naming one is rebuilt, so every code
+  // the rewrite below reads is defined.
+  std::vector<mir::CallableId> processes;
+  for (const auto& [owner, of_class] : reactions) {
+    processes.insert(processes.end(), of_class.begin(), of_class.end());
+  }
+  const std::vector<std::optional<std::uint32_t>> ranks =
+      OrderOfReactions(unit, processes);
+  const auto ranked = static_cast<std::size_t>(std::ranges::count_if(
+      ranks, [](const auto& rank) { return rank.has_value(); }));
+  const std::optional<mir::ConstantId> order =
+      ranked != 0 ? std::optional(InternReactionOrder(unit, ranked))
+                  : std::nullopt;
+  RewrittenProcesses rewritten;
+  std::size_t at = 0;
+  for (const auto& [owner, of_class] : reactions) {
+    for (const mir::CallableId callable : of_class) {
+      const std::optional<std::uint32_t>& rank = ranks.at(at++);
+      const std::optional<PlaceInOrder> place =
+          order.has_value() && rank.has_value()
+              ? std::optional(PlaceInOrder{.order = *order, .rank = *rank})
+              : std::nullopt;
+      const auto shape = shapes.find(callable);
+      if (shape == shapes.end()) {
         rewritten.emplace(
             callable, InternReactionDefinition(
-                          unit, setup, callable, shape->second.wait_type,
-                          FormOf(shape->second.order)));
+                          unit, callable, std::nullopt, std::nullopt,
+                          support::ReactionForm::kRunsOnce, place));
+        continue;
       }
+      const mir::CallableId setup = unit.AddClassCallable(
+          owner, std::nullopt, std::move(setups.at(callable)));
+      rewritten.emplace(
+          callable, InternReactionDefinition(
+                        unit, setup, callable, shape->second.wait_type,
+                        FormOf(shape->second.order), place));
     }
   }
 

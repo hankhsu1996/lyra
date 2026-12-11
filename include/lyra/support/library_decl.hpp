@@ -194,6 +194,7 @@ enum class LibraryDecl : std::uint8_t {
   kScopeDeclarations,
   kScopeCallable,
   kProcessDefinition,
+  kReactionOrder,
   kReactionDefinition,
   kClassObjectInfo,
   kInterfaceRow,
@@ -1649,6 +1650,12 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           "process definition", "lyra::abi::ProcessDefinition",
           LifetimeCategory::kNotAPointer);
       return &kProcessDefinition;
+    }
+    case LibraryDecl::kReactionOrder: {
+      static constexpr LibraryDeclData kReactionOrder = kNamedByAddress(
+          "reaction order", "lyra::abi::ReactionOrder",
+          LifetimeCategory::kNotAPointer);
+      return &kReactionOrder;
     }
     case LibraryDecl::kReactionDefinition: {
       static constexpr LibraryDeclData kReactionDefinition = kNamedByAddress(

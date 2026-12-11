@@ -3160,19 +3160,24 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
   const std::filesystem::path dir = *tmp_or;
 
-  // `d` reads `a` and, through two assignments, `a` again, so a change of `a`
-  // runs it once before `c` has settled and once after. A nonblocking write,
+  // `d` reads `a` and, through two assignments, `a` again. The second lies in
+  // another module, whose code is compiled apart, and only the processes of
+  // one instance's code are ordered against each other, so a change of `a`
+  // runs `d` once before `c` has settled and once after. A nonblocking write,
   // a `#0`, a program's procedure and an event put work in other regions.
   WriteFile(
       dir / "work.sv",
       "program prog;\n"
       "  initial #10 $display(\"reactive\");\n"
       "endprogram\n"
+      "module Inc (input [3:0] x, output [3:0] y);\n"
+      "  assign y = x + 1;\n"
+      "endmodule\n"
       "module Test;\n"
       "  logic [3:0] a = 0;\n"
       "  wire [3:0] b, c, d;\n"
       "  assign b = a + 1;\n"
-      "  assign c = b + 1;\n"
+      "  Inc later (.x(b), .y(c));\n"
       "  assign d = a + c;\n"
       "  logic [3:0] q;\n"
       "  event e;\n"
@@ -3217,6 +3222,80 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
       "    #1 a = 2;\n"
       "  end\n"
       "endmodule\n");
+  // `d` reads `a` and, through two assignments, `a` again, all in one object,
+  // and is written first: the object's processes run as one group in an order
+  // putting each after what computes its inputs, so a change of `a` runs `d`
+  // once, after `c` has settled. Their first evaluations are taken in the
+  // order written, at time zero, where `c` and `d` run again.
+  WriteFile(
+      dir / "ordered.sv",
+      "module Test;\n"
+      "  logic [3:0] a = 0;\n"
+      "  wire [3:0] b, c, d;\n"
+      "  assign d = a + c;\n"
+      "  assign c = b + 1;\n"
+      "  assign b = a + 1;\n"
+      "  initial begin\n"
+      "    #1 a = 1;\n"
+      "    #1 a = 2;\n"
+      "  end\n"
+      "endmodule\n");
+  // Readers of two values an instance computes one from the other: one in a
+  // generate block, run in the instance's order, one in another module, run
+  // once the instance's processes the change woke have run, one in another
+  // module reading the changed value itself as well, which the change wakes
+  // beside the instance's processes and which runs after them, and a chain
+  // through the blocks of a generate loop, in the order the loop makes them.
+  // None runs again for a change, so the runs again a run counts are those of
+  // time zero, whatever the number of changes after it.
+  const auto readers = [](int changes) {
+    return std::format(
+        "module Xor2 (input [3:0] x, y, output [3:0] z);\n"
+        "  assign z = x ^ y;\n"
+        "endmodule\n"
+        "module Test;\n"
+        "  logic [3:0] a = 0;\n"
+        "  wire [3:0] b, c, e, f, h;\n"
+        "  wire [3:0] w [4];\n"
+        "  assign b = a + 1;\n"
+        "  assign c = b + 1;\n"
+        "  if (1) begin : g\n"
+        "    assign e = b ^ c;\n"
+        "  end\n"
+        "  Xor2 u (.x(b), .y(c), .z(f));\n"
+        "  Xor2 s (.x(a), .y(c), .z(h));\n"
+        "  assign w[0] = a;\n"
+        "  for (genvar i = 0; i < 3; i++) begin : up\n"
+        "    assign w[i + 1] = w[i] + 1;\n"
+        "  end\n"
+        "  initial repeat ({}) #1 a = a + 1;\n"
+        "endmodule\n",
+        changes);
+  };
+  WriteFile(dir / "readers1.sv", readers(1));
+  WriteFile(dir / "readers3.sv", readers(3));
+  // The drive across a child's output port evaluates the child's code but is
+  // created by the parent's text, which orders it against the parent's own
+  // processes, so it runs in the parent's group: each change runs that group
+  // once.
+  const auto through_child = [](int changes) {
+    return std::format(
+        "module Inc (input [3:0] x, output [3:0] y);\n"
+        "  assign y = x + 1;\n"
+        "endmodule\n"
+        "module Test;\n"
+        "  logic [3:0] a = 0;\n"
+        "  logic [3:0] b;\n"
+        "  wire [3:0] c, d;\n"
+        "  Inc u (.x(a), .y(b));\n"
+        "  assign c = b + 1;\n"
+        "  assign d = c + 1;\n"
+        "  initial repeat ({}) #1 a = a + 1;\n"
+        "endmodule\n",
+        changes);
+  };
+  WriteFile(dir / "through1.sv", through_child(1));
+  WriteFile(dir / "through3.sv", through_child(3));
   // Moving the Inactive region's events into Active begins an execution of
   // Active, which runs the work they place there too (LRM 4.5): `p` and `q`
   // are moved together and run in the order they were placed, so `p` waits
@@ -3307,6 +3386,34 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   ASSERT_TRUE(chain.contains("work")) << chain.dump(2);
   EXPECT_EQ(chain["work"].value("Active executions run again", -1), 0)
       << chain.dump(2);
+
+  const std::filesystem::path ordered_file = dir / "ordered.json";
+  const auto ordered = run("ordered.sv", ordered_file.string());
+  ASSERT_THAT(ordered, ExitedWithCode(0))
+      << ordered.stdout_text << ordered.stderr_text;
+  const nlohmann::json ordered_stats = ReadJson(ordered_file);
+  const nlohmann::json& ordered_work = ordered_stats["work"];
+  EXPECT_EQ(ordered_work.value("Active executions run again", -1), 2)
+      << ordered_work.dump(2);
+  EXPECT_EQ(ordered_work.value("groups placed again", -1), 0)
+      << ordered_work.dump(2);
+  EXPECT_EQ(ordered_work.value("Active groups run", -1), 3)
+      << ordered_work.dump(2);
+
+  const auto active_work = [&](std::string_view source, const char* count) {
+    const std::filesystem::path stats_file =
+        dir / std::filesystem::path(source).replace_extension(".json");
+    const auto ran = run(source, stats_file.string());
+    EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+    return ReadJson(stats_file)["work"].value(count, -1);
+  };
+  EXPECT_EQ(
+      active_work("readers1.sv", "Active executions run again"),
+      active_work("readers3.sv", "Active executions run again"));
+  EXPECT_EQ(
+      active_work("through3.sv", "Active groups run") -
+          active_work("through1.sv", "Active groups run"),
+      2);
 
   const std::filesystem::path moved_file = dir / "moved.json";
   const auto moved = run("moved.sv", moved_file.string());

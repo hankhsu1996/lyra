@@ -34,11 +34,16 @@ void EnrolOnPlace(
   membership.through = watched.through;
   membership.edge = watched.edge;
   membership.observation = watched.observation;
-  Reaction* const* const reaction = std::get_if<Reaction*>(&observer);
+  Reaction* reaction = nullptr;
+  if (Reaction* const* const alone = std::get_if<Reaction*>(&observer)) {
+    reaction = *alone;
+  } else if (const auto* grouped = std::get_if<GroupedReaction>(&observer)) {
+    reaction = grouped->reaction;
+  }
   membership.woken_by_reaching =
       reaction != nullptr &&
-              (*reaction)->WokenByReachingAlone(membership.observation)
-          ? *reaction
+              reaction->WokenByReachingAlone(membership.observation)
+          ? reaction
           : nullptr;
   watched.observable->Enrol(watched.part, membership);
 }

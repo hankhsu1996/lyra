@@ -61,7 +61,7 @@ constexpr auto StatedStorageOf(LibraryObject object) -> ObjectLayout {
   switch (object) {
     case LibraryObject::kPromise:
       return ObjectLayout{
-          .layout = {.size = 88, .align = 8}, .needs_end = true};
+          .layout = {.size = 104, .align = 8}, .needs_end = true};
     case LibraryObject::kSharedPointer:
       return ObjectLayout{
           .layout = {.size = 16, .align = 8}, .needs_end = true};

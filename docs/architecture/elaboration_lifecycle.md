@@ -204,8 +204,11 @@ asynchronous one tied to a constant is reset by nothing but that constant's firs
 why drivers follow the `always` procedures; an `initial` reading an input port tied to a parameter
 is why they precede it. A program's processes take the same turns in the reactive region set, once
 the design's have settled (LRM 24.3.1). Each process is registered as the kind it is, and nothing in
-a unit's code states a position: a turn is released into the Active region of its set and the next
-is placed where Inactive begins, so the engine's loop is unchanged (`scheduling.md`).
+a unit's code states where its turn falls: a turn is released into the Active region of its set and
+the next is placed where Inactive begins, so the engine's loop is unchanged (`scheduling.md`). A
+reaction's registration does state its rank in its unit's order, which decides only which of the
+reactions one change wakes runs first; the groups that order forms are made once every process is
+registered, and a reaction's first evaluation is placed in its turn as itself.
 
 ## Core Invariants
 

@@ -464,12 +464,8 @@ auto AccessBy(
   }
   if (const auto* call = std::get_if<mir::CallExpr>(&node.data);
       call != nullptr && mir::CalleeReceiver(call->callee) == id) {
-    const std::optional<support::BuiltinFn> entry = mir::DirectBuiltinFn(*call);
-    return entry.has_value() &&
-                   (support::RuntimeEntryOf(*entry).mutates_receiver ||
-                    mir::AnswersMutableReferenceIntoReceiver(*call))
-               ? MemberAccess::kWrite
-               : MemberAccess::kRead;
+    return mir::WritesItsReceiver(unit, block, *call) ? MemberAccess::kWrite
+                                                      : MemberAccess::kRead;
   }
   switch (use) {
     case mir::OperandUse::kStorage:

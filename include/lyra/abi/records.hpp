@@ -517,19 +517,34 @@ struct ProcessDefinition {
 using ReactionSetup = bool (*)(void* receiver, void* wait);
 using ReactionPass = void (*)(void* receiver);
 
+// The order a unit's processes run as reactions in where one change makes
+// several of an instance's reactions runnable: how many ranks it gives, at
+// least two, each process it orders stating one. One per unit, which compiles
+// a module's body and its generate blocks together, so the reactions one
+// instance of the unit creates that state the same order are the ones it
+// orders against each other, however many objects of a generate block they
+// run on; a reaction that writes nothing another reads and reads nothing
+// another writes states none.
+struct ReactionOrder {
+  std::uint32_t ranks = 0;
+};
+
 // How a static process whose body runs to its end each time it is triggered
 // is compiled: the setup that builds the wait it stops at, the pass that runs
-// the loop's statements once, the form saying how the run calls them, and the
+// the loop's statements once, the form saying how the run calls them, the
 // storage the run keeps for the wait, which is the size and alignment of the
-// awaiter the setup builds there. A body that never stops is its setup alone,
-// and states no pass and no storage. The form is held as the number a constant
-// record writes.
+// awaiter the setup builds there, and the order of its unit's reactions it
+// takes a rank in, where it takes one. A body that never stops is its setup
+// alone, and states no pass and no storage. The form is held as the number a
+// constant record writes.
 struct ReactionDefinition {
   ReactionSetup setup = nullptr;
   ReactionPass pass = nullptr;
   std::uint8_t form = 0;
   std::uint32_t wait_size = 0;
   std::uint32_t wait_alignment = 1;
+  const ReactionOrder* order = nullptr;
+  std::uint32_t rank = 0;
 
   [[nodiscard]] auto Form() const -> support::ReactionForm {
     return static_cast<support::ReactionForm>(form);
@@ -681,12 +696,21 @@ constexpr void ForEachField(
 template <typename Visit>
 constexpr void ForEachField(
     const ReactionDefinition& record, const Visit& visit) {
-  const auto& [setup, pass, form, wait_size, wait_alignment] = record;
+  const auto& [setup, pass, form, wait_size, wait_alignment, order, rank] =
+      record;
   visit(setup);
   visit(pass);
   visit(form);
   visit(wait_size);
   visit(wait_alignment);
+  visit(order);
+  visit(rank);
+}
+
+template <typename Visit>
+constexpr void ForEachField(const ReactionOrder& record, const Visit& visit) {
+  const auto& [ranks] = record;
+  visit(ranks);
 }
 
 template <typename Visit>

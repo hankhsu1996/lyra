@@ -976,7 +976,12 @@ discipline in general).
   `always_ff` (LRM 4.9.1, 9.2.2, 10.3) -- becomes two plain bodies the run calls, a setup and a
   pass, and one that never stops becomes a setup alone, each handed over as a reaction
   ([scheduling.md](scheduling.md)), which keeps one kind of process in every layer above and asks
-  nothing of the language: that a process is a coroutine is this compiler's representation. A
+  nothing of the language: that a process is a coroutine is this compiler's representation. The same
+  rewrite orders the unit's reactions against each other, those of every class it holds together, a
+  writer of a member before a reader of it, as read from what each body and the unit's functions it
+  calls reach of the objects of the unit's classes, and each registration names its rank in that
+  order; a reaction that writes nothing another reads and reads nothing another writes, and a
+  process this rewrite leaves a coroutine, take no rank. A
   rewrite that changes a body's signature applies only to a body nothing outside the unit names, as
   LLVM rewrites a signature only under local linkage.
 - The verification asks of a unit what its phase requires; it is verified once, as it leaves the

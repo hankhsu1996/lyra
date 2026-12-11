@@ -521,6 +521,9 @@ void Reach(RuntimeEffects& effects, WaitMembership& membership) {
             }
           },
           [&](Reaction* reaction) { reaction->Reached(effects, membership); },
+          [&](GroupedReaction grouped) {
+            grouped.reaction->ReachedInItsGroup(membership);
+          },
           [](SampledValue* sampled) { sampled->Reached(); },
           [](SourceFollower* follower) { follower->Reached(); },
           [&](ProgramThreads* program) { program->RootEnded(effects); },

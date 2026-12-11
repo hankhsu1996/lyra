@@ -36,15 +36,48 @@ nothing else, since only the stop names the wait. Neither part stops: the loop's
 statement of the pass, and the evaluation stops the process at the wait its setup built once a part
 returns, as the loop would have at its head. A body that never stops is its setup alone. What a
 region's queue holds is an execution of either kind, in one queue, so the two kinds keep the order
-they were placed in. The engine runs each through one entry -- a frame resumed, a reaction evaluated
--- except the evaluation nearly every reaction makes, a call of its pass and nothing else, which the
-engine's loop makes itself, as a kernel calls a process that never suspends directly and dispatches
-only those that do. What unwinds out of such a pass ends that reaction, and the region goes on, as
-for any evaluation. Such a process is still one (Annex P): its object, which `process::self()`
-returns and process control acts on, is made the first time the language asks for it, and its
-generator is drawn as it is created (LRM 18.14.1). The runtime holds one thing as running at a time
--- a thread of frames, a reaction's evaluation, or code on no thread. The code running reads what is
-in force from it, and a stop parks it.
+they were placed in, and among them the place of each group of reactions below. The engine runs each
+execution through one entry -- a frame resumed, a reaction evaluated -- except the evaluation nearly
+every reaction makes, a call of its pass and nothing else, which the engine's loop makes itself, as
+a kernel calls a process that never suspends directly and dispatches only those that do. What
+unwinds out of such a pass ends that reaction, and the region goes on, as for any evaluation. Such a
+process is still one (Annex P): its object, which `process::self()` returns and process control acts
+on, is made the first time the language asks for it, and its generator is drawn as it is created
+(LRM 18.14.1). The runtime holds one thing as running at a time -- a thread of frames, a reaction's
+evaluation, or code on no thread. The code running reads what is in force from it, and a stop parks
+it.
+
+Which of the processes one change makes runnable runs first is the tool's to choose (LRM 4.7), and
+the choice decides how often each is evaluated: a process run before the one computing its input
+runs again once that input changes. So the reactions a unit compiles -- a module's body and its
+generate blocks, which are compiled together -- that write a member another reads, or read one
+another writes, are ordered against each other, and the ordered reactions one instance of the unit
+creates are one group, however many objects of its generate blocks they run on -- the drive across
+a child's output port among them, which the parent's text creates though it evaluates the child's
+code (LRM 4.9.6) -- as a kernel's group
+scheduler queues a group as one entity and picks among its members inside it. The order puts a
+process writing a member before one reading it, wherever the two are on no cycle of such writes and
+reads, and otherwise keeps the order the processes are declared in; the compiler reads what each
+body reaches of the objects of its unit's classes, through the functions of its unit it calls, and
+states each ordered reaction's rank in its unit's order. A reaction that writes nothing another
+reads and reads nothing another writes has no order to keep, takes no rank, and is queued itself.
+The groups are formed once every process is registered and before any runs, each taking its
+reactions by rank, and those of one rank -- the objects of one generate block -- in the order they
+were registered; a grouped reaction's wait enrols as a member of its group, so a change that wakes
+it marks its place and asks nothing of it there. The first of a group's reactions woken places the
+group in the queue, behind what the queue already holds, and the ones woken after it only mark
+their places, so the group runs at the turn that reaction would have had alone, as a set of futures
+polled as one task holds the place in its executor's queue that its first woken member gave it.
+Ordering a group so moves nothing outside it ahead of it: a process the change wakes behind the
+group still runs after it, rather than once before it and again once it has written what that
+process reads. A pass of a group runs the marked places in order, and the executions its reactions
+place wait until it ends, so a process outside the group that reads two of its members runs after
+both; a reaction woken during the pass runs in it where its place is still ahead, and otherwise the
+group is queued again once the pass ends. So a chain of processes one instance creates that one
+change sets off is evaluated once each, rather than once for
+each input of it that changed. The order only spares evaluations: a read or write the compiler does
+not see costs a process one more evaluation and changes nothing the program computes. Reactions of
+different instances keep the order they were placed in.
 
 Every wait is part of that state too. A body stops in exactly one way, at a wait it holds, through
 the one entry every timing control shares, which is handed the frame stopping, as a C++ awaiter is
@@ -302,9 +335,10 @@ them in a list of their own and nothing more. A write then asks one pointer whet
 else to consult -- other waits, the originals a per-interval observer is told from, a takeover or a
 sampled value -- and otherwise compares and overwrites where the value is and walks that list,
 placing each blocked reaction and asking nothing, as an async runtime's change notification compares
-and writes in place and notifies with no value. The walk links the reactions it wakes onto the back
-of that queue one after another and closes the queue once, at its end. The tree and the rest are
-made the first time one is needed, and once any other wait enrols, the reactions join it at the root
+and writes in place and notifies with no value; a reaction of a group marks its place, and the group
+is placed where it is not already queued or running. The walk links what it wakes, a group's place
+among it, onto the back of that queue one after another and closes the queue once, at its end. The tree and the rest are made
+the first time one is needed, and once any other wait enrols, the reactions join it at the root
 ahead of it. A part keeps its waits apart by what each waits for -- any change of the part, or a
 posedge, a negedge or either edge of its least significant bit (LRM 9.4.2) -- as a signal keeps an
 event for each, and a change visits the waits for an edge only where that bit made it. An edge wait
@@ -856,11 +890,12 @@ slots; for each region, its passes, the executions it ran -- activations resumed
 evaluated -- those run again in the same execution of a region (LRM 4.5's `execute_region`: one
 begins with a pass of a region other than the one last executed, or with a move of another region's
 events into it, and the region's own passes after that continue it), the deferred effects it ran and
-the timers it fired; the executions run at an occurrence; and the changes told, the memberships they
-reached, and the executions woken. Run with `+lyra+stats=<file>`, it writes them as it ends, as a
-JSON object whose `work` maps each kind to its count, the shape of the compiler's own
-`--stats-file`, and `tools/trace/report.py` reads and compares either. A file it cannot write fails
-the run as the tool's failure.
+the timers it fired, and the passes of groups of reactions it ran; the executions run at an
+occurrence; the changes told, the memberships they reached, and the executions woken; and the
+reactions marked in a group already queued or running, and the groups queued again after a pass. Run
+with `+lyra+stats=<file>`, it writes them as it ends, as a JSON object whose `work` maps each kind
+to its count, the shape of the compiler's own `--stats-file`, and `tools/trace/report.py` reads and
+compares either. A file it cannot write fails the run as the tool's failure.
 
 Only a program built to count carries any counting, because a count is work on every event
 ([building_a_program.md](building_a_program.md)). The counts are kept by region, never by the

@@ -32,6 +32,17 @@ auto AnswersReferenceIntoReceiver(const CallExpr& call) -> bool;
 // answer changes that storage.
 auto AnswersMutableReferenceIntoReceiver(const CallExpr& call) -> bool;
 
+// Whether `call`, a node of `block`, names a library entry that writes the
+// place its receiver names, as rustc's borrow check counts a mutating use of a
+// place: one changing the object it acts on, one answering a reference through
+// which that object can be written, or one the receiver's own declaration says
+// writes the storage it is. A call writing what a reference refers to writes
+// the referent and not the place the reference lies in, and rebinding a
+// reference writes neither.
+auto WritesItsReceiver(
+    const CompilationUnit& unit, const Block& block, const CallExpr& call)
+    -> bool;
+
 // Whether `call`, answering `type`, binds a reference variable to the storage
 // its one argument names rather than building a value of it, as a C++
 // reference parameter binds an lvalue. One built over nothing binds nothing,

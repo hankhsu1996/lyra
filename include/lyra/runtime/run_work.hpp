@@ -27,6 +27,9 @@ struct RegionWork {
   std::uint64_t executions_run_again = 0;
   std::uint64_t deferred_effects_run = 0;
   std::uint64_t timers_fired = 0;
+  // Passes of groups of reactions it took off its queue, each of which ran
+  // the reactions its group held runnable in their order.
+  std::uint64_t groups_run = 0;
 };
 
 // How many times the run did each kind of scheduling work, counted where the
@@ -42,6 +45,11 @@ struct RunWork {
   std::uint64_t changes_told = 0;
   std::uint64_t memberships_reached = 0;
   std::uint64_t executions_woken = 0;
+  // Reactions made runnable through their group: those the group already held
+  // queued or running, which cost no place in a queue, and the passes of a
+  // group that ended holding one it had passed, which queued it again.
+  std::uint64_t reactions_marked_in_a_placed_group = 0;
+  std::uint64_t groups_placed_again = 0;
 };
 
 // What a counting run keeps: its counts, and the region whose execution is

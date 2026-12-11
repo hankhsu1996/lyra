@@ -3,15 +3,18 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <expected>
 #include <memory>
 #include <optional>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
 
 #include "lyra/abi/records.hpp"
 #include "lyra/runtime/cancellation.hpp"
+#include "lyra/runtime/reaction_group.hpp"
 #include "lyra/runtime/rng.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime_process.hpp"
@@ -99,33 +102,38 @@ class Reaction final : public ProcessExecution, public Schedulable {
   // outside listens for nothing (LRM 9.7) -- and how it stood is noted for its
   // next stop, where its wait decides what the reach calls for.
   void Reached(RuntimeEffects& effects, const WaitMembership& membership) {
-    switch (disposition_) {
-      case Disposition::kBlocked:
-        if (ReachingIsAnEvent(membership)) {
-          Wake(effects);
-        }
-        return;
-      case Disposition::kRunnable:
-      case Disposition::kExecuting:
-      case Disposition::kSuspendedBlocked:
-      case Disposition::kSuspendedRunnable:
-      case Disposition::kTerminal:
-        last_reached_while_ = disposition_;
-        return;
+    OnReached(membership, [&] { WakeIntoItsQueue(effects); });
+  }
+  // The same, of one its unit orders, whose wake marks it in its group.
+  void ReachedInItsGroup(const WaitMembership& membership) {
+    OnReached(membership, [&] { WakeInItsGroup(); });
+  }
+
+  // What its waits enrol as: itself, or, where its unit orders it against
+  // others, a member of its group.
+  [[nodiscard]] auto AsObserver() noexcept -> Observer {
+    if (woken_through_ != nullptr) {
+      return GroupedReaction{.reaction = this};
     }
-    std::unreachable();
+    return this;
   }
 
   // The same through a membership that being reached alone wakes it through,
   // which then asks nothing of the occurrence or of the runtime. The reactions
   // one occurrence wakes this way are woken into one queue, and are placed
-  // there through `woken` in turn; a blocked one is queued nowhere, so placing
-  // it asks nothing of where it sat. Answers whether it woke.
-  auto ReachedAlone(IntrusiveList<Schedulable>::BackInserter& woken) -> bool {
+  // there through `woken` in turn, or marked in their group, whose place goes
+  // there through `woken` too where the group has none; a blocked one is
+  // queued nowhere, so placing it asks nothing of where it sat. Answers whether
+  // it woke.
+  auto ReachedAlone(IntrusiveList<QueueEntry>::BackInserter& woken) -> bool {
     switch (disposition_) {
       case Disposition::kBlocked:
         disposition_ = Disposition::kRunnable;
-        woken.Push(*this);
+        if (woken_through_ != nullptr) {
+          woken_through_->Mark(place_in_group_, woken);
+        } else {
+          woken.Push(*this);
+        }
         return true;
       case Disposition::kRunnable:
       case Disposition::kExecuting:
@@ -159,7 +167,7 @@ class Reaction final : public ProcessExecution, public Schedulable {
     switch (disposition_) {
       case Disposition::kBlocked:
         disposition_ = Disposition::kRunnable;
-        woken_into_->Place(*this);
+        PlaceWoken();
         return true;
       case Disposition::kRunnable:
       case Disposition::kExecuting:
@@ -194,6 +202,11 @@ class Reaction final : public ProcessExecution, public Schedulable {
   void WaitBuilt(Awaiter& wait) noexcept {
     wait_ = &wait;
   }
+
+  // A wake places it in its queue through `group`, the group of the reactions
+  // the instance creating it creates that its unit orders, where it takes
+  // `position`. Joined before its wait enrols, since what it enrols as follows.
+  void WakeThrough(ReactionGroup& group, std::uint32_t position);
 
   // Nothing of it runs again, and the wait it held ends.
   void ReleaseExecution() override;
@@ -260,10 +273,56 @@ class Reaction final : public ProcessExecution, public Schedulable {
     std::unreachable();
   }
 
+  // What an occurrence reaching one of its wait's memberships does: blocked,
+  // it is woken by `wake` where the occurrence is an event for that wait;
+  // otherwise how it stood is noted for its next stop.
+  template <typename WakeIt>
+  void OnReached(const WaitMembership& membership, WakeIt wake) {
+    switch (disposition_) {
+      case Disposition::kBlocked:
+        if (ReachingIsAnEvent(membership)) {
+          wake();
+        }
+        return;
+      case Disposition::kRunnable:
+      case Disposition::kExecuting:
+      case Disposition::kSuspendedBlocked:
+      case Disposition::kSuspendedRunnable:
+      case Disposition::kTerminal:
+        last_reached_while_ = disposition_;
+        return;
+    }
+    std::unreachable();
+  }
+
   // Made runnable and placed as its context places what is woken: an event on
   // its wait, a change made while it executed calling for another evaluation,
-  // or being started again (LRM 4.9.1, 9.7).
+  // or being started again (LRM 4.9.1, 9.7). Its waits enrol as what says how
+  // a wake places it, so an occurrence calls one of the two below directly;
+  // this asks, for the wakes that come from it alone.
   void Wake(RuntimeEffects& effects);
+  // Made runnable and queued itself.
+  void WakeIntoItsQueue(RuntimeEffects& effects);
+  // Made runnable and marked in its group.
+  void WakeInItsGroup() noexcept;
+
+  // Placed, now runnable, in the queue a wake places it in: marked in its
+  // group, where it has one, or queued itself.
+  void PlaceWoken() noexcept {
+    if (woken_through_ != nullptr) {
+      woken_through_->Mark(place_in_group_);
+    } else {
+      woken_into_->Place(*this);
+    }
+  }
+
+  // Taken off whatever runs it next: the queue it sits in, or its group.
+  void LeaveQueue() noexcept {
+    Unlink();
+    if (woken_through_ != nullptr) {
+      woken_through_->Clear(place_in_group_);
+    }
+  }
 
   // Keeps whether an evaluation is a call of its pass and nothing else: its
   // setup has run, no process keeps deferred reports for it or has to be held
@@ -322,6 +381,11 @@ class Reaction final : public ProcessExecution, public Schedulable {
   // lasts the whole run, so a wake writes there directly. None where it is
   // run at the occurrence instead.
   RegionQueue* woken_into_;
+  // The group of the reactions its creating instance creates a wake marks it
+  // runnable in, which is woken into the same queue, and its place there; none
+  // where its unit orders it against no other, and a wake queues it itself.
+  ReactionGroup* woken_through_ = nullptr;
+  std::uint32_t place_in_group_ = 0;
   std::variant<NotAskedFor, Made, Ended> process_;
   // What is in force while it executes. An evaluation leaves it as it found it
   // -- every target entered is left, every foreign call returns, an
@@ -354,8 +418,9 @@ void ReactionWaitBuilt(void* wait);
 
 // Every reaction of the run and the storage of each one's wait, each in
 // storage that never moves, made a page at a time so that a design of millions
-// of them makes no allocation for each. They live for the run, as static
-// processes do.
+// of them makes no allocation for each, and the groups of the reactions one
+// instance creates that their unit orders against each other. They
+// live for the run, as static processes do.
 class ReactionTable {
  public:
   ReactionTable() = default;
@@ -365,10 +430,20 @@ class ReactionTable {
   auto operator=(ReactionTable&&) -> ReactionTable& = delete;
   ~ReactionTable();
 
+  // A reaction `instance`'s text creates, run on `object`, which joins the
+  // group of the reactions that instance creates where its definition states a
+  // rank: an order is its unit's, and ranks what one instance of it creates.
   auto Add(
-      const abi::ReactionDefinition& definition, void* object,
-      const ExecutionContext& context, DrawRng generator,
+      const abi::ReactionDefinition& definition, const void* instance,
+      void* object, const ExecutionContext& context, DrawRng generator,
       RegionQueue* woken_into) -> Reaction&;
+
+  // Each group takes its reactions in the order of their ranks, those of one
+  // rank -- the objects of one generate block -- in the order they were added,
+  // which is the order the loop makes them. Done once every reaction is added
+  // and before any wait enrols, since the place each takes is what its waits
+  // enrol as.
+  void FormGroups();
 
  private:
   static constexpr std::size_t kPerPage = 256;
@@ -382,6 +457,26 @@ class ReactionTable {
   // where they fit there.
   auto WaitStorage(std::size_t size, std::size_t alignment) -> void*;
 
+  // What one group is formed from: the reactions one instance creates that
+  // one order ranks, woken into one queue.
+  struct GroupKey {
+    const void* instance;
+    const abi::ReactionOrder* order;
+    RegionQueue* woken_into;
+    auto operator==(const GroupKey&) const -> bool = default;
+  };
+  struct GroupKeyHash {
+    auto operator()(const GroupKey& key) const noexcept -> std::size_t;
+  };
+  // A reaction added to a group still to be formed, and the rank it states.
+  struct Joining {
+    Reaction* reaction;
+    std::uint32_t rank;
+  };
+
+  std::deque<ReactionGroup> groups_;
+  std::unordered_map<GroupKey, std::vector<Joining>, GroupKeyHash> joining_;
+  bool formed_ = false;
   std::vector<void*> wait_pages_;
   // How many bytes of the last page of waits' storage are taken.
   std::size_t wait_page_used_ = 0;

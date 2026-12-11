@@ -6,6 +6,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/observation.hpp"
+#include "lyra/runtime/reaction.hpp"
 #include "lyra/runtime/read_report.hpp"
 #include "lyra/runtime/region.hpp"
 #include "lyra/runtime/running_state.hpp"
@@ -20,11 +21,12 @@ namespace lyra::runtime {
 namespace {
 
 // What an occurrence on `standing`, a wait `waiting` builds to stand for its
-// whole life, tells: the reaction where it is told directly, and otherwise the
-// wait, which wakes the frame parked on it.
+// whole life, tells: the reaction where it is told directly, as itself or as a
+// member of its group, and otherwise the wait, which wakes the frame parked on
+// it.
 auto ObserverOf(WatchingAwaiter& standing, Runner& waiting) -> Observer {
   if (Reaction* reaction = waiting.ToldDirectly()) {
-    return reaction;
+    return reaction->AsObserver();
   }
   return &standing;
 }
