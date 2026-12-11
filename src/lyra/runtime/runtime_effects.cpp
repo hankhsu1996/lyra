@@ -720,6 +720,10 @@ auto RuntimeEffects::Bound() -> BoundMembers& {
   return AsRuntime(*this).bound_members_;
 }
 
+auto RuntimeEffects::Carried() -> CarriedDrives& {
+  return AsRuntime(*this).carried_drives_;
+}
+
 void RuntimeEffects::DriveContinuously(const VariableCell& variable) {
   AsRuntime(*this).driven_continuously_.insert(&variable);
 }

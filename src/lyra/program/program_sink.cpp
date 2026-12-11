@@ -461,8 +461,38 @@ void BindWriteEntries(const auto& add) {
       &lyra_rt_laidout_resolved_net_drive_from_net);
   add("lyra_rt_laidout_unresolved_net_drive_from_net",
       &lyra_rt_laidout_unresolved_net_drive_from_net);
-  add("lyra_rt_drive_from_reference", &lyra_rt_drive_from_reference);
-  add("lyra_rt_show_source", &lyra_rt_show_source);
+  add("lyra_rt_bit8_resolved_net_drive_from_reference",
+      &lyra_rt_bit8_resolved_net_drive_from_reference);
+  add("lyra_rt_bit16_resolved_net_drive_from_reference",
+      &lyra_rt_bit16_resolved_net_drive_from_reference);
+  add("lyra_rt_bit32_resolved_net_drive_from_reference",
+      &lyra_rt_bit32_resolved_net_drive_from_reference);
+  add("lyra_rt_bit64_resolved_net_drive_from_reference",
+      &lyra_rt_bit64_resolved_net_drive_from_reference);
+  add("lyra_rt_bit_wide_resolved_net_drive_from_reference",
+      &lyra_rt_bit_wide_resolved_net_drive_from_reference);
+  add("lyra_rt_logic8_resolved_net_drive_from_reference",
+      &lyra_rt_logic8_resolved_net_drive_from_reference);
+  add("lyra_rt_logic16_resolved_net_drive_from_reference",
+      &lyra_rt_logic16_resolved_net_drive_from_reference);
+  add("lyra_rt_logic32_resolved_net_drive_from_reference",
+      &lyra_rt_logic32_resolved_net_drive_from_reference);
+  add("lyra_rt_logic64_resolved_net_drive_from_reference",
+      &lyra_rt_logic64_resolved_net_drive_from_reference);
+  add("lyra_rt_logic_wide_resolved_net_drive_from_reference",
+      &lyra_rt_logic_wide_resolved_net_drive_from_reference);
+  add("lyra_rt_string_unresolved_net_drive_from_reference",
+      &lyra_rt_string_unresolved_net_drive_from_reference);
+  add("lyra_rt_real_unresolved_net_drive_from_reference",
+      &lyra_rt_real_unresolved_net_drive_from_reference);
+  add("lyra_rt_shortreal_unresolved_net_drive_from_reference",
+      &lyra_rt_shortreal_unresolved_net_drive_from_reference);
+  add("lyra_rt_managedref_unresolved_net_drive_from_reference",
+      &lyra_rt_managedref_unresolved_net_drive_from_reference);
+  add("lyra_rt_laidout_resolved_net_drive_from_reference",
+      &lyra_rt_laidout_resolved_net_drive_from_reference);
+  add("lyra_rt_laidout_unresolved_net_drive_from_reference",
+      &lyra_rt_laidout_unresolved_net_drive_from_reference);
   add("lyra_rt_bit8_cell_reports_to", &lyra_rt_bit8_cell_reports_to);
   add("lyra_rt_bit16_cell_reports_to", &lyra_rt_bit16_cell_reports_to);
   add("lyra_rt_bit32_cell_reports_to", &lyra_rt_bit32_cell_reports_to);

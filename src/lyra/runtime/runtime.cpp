@@ -304,6 +304,9 @@ void Runtime::RunSimulation() {
       callbacks_->ActionOccurred(
           SimulatorAction::kSimulationStarted, Occurrence{});
     }
+    // The drives the run carries itself take the continuous drivers' turn
+    // with every other (LRM 4.9.1).
+    QueueStart(support::StartKind::kContinuousDriver, &carried_drives_);
     StartFrom(design_starting_, 0);
     StartFrom(program_starting_, 0);
     phase_ = Phase::kRunningRegions;

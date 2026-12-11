@@ -1224,16 +1224,24 @@ void AppendRegistration(
                   unit.builtins.void_type))});
 }
 
-// Registers a continuous driver, which, alone among static processes, may be
-// created by one instance's text and evaluate another's code: the drive across
-// a child's output port is created by the instantiation and reads the child's
-// port (LRM 4.9.6). It is seeded from the instance whose text creates it and
-// runs in the region set of `runs_as` (LRM 18.14.1, 24.3.2).
+// Registers the body of a continuous driver as a method of `owner`, where the
+// drive runs one, which the drives the run carries do not; the unit's
+// callables are added here, at their owner, so a drive's lowering answers its
+// body rather than adding it. A continuous driver, alone among static
+// processes, may be created by one instance's text and evaluate another's
+// code: the drive across a child's output port is created by the
+// instantiation and reads the child's port (LRM 4.9.6). It is seeded from the
+// instance whose text creates it and runs in the region set of `runs_as` (LRM
+// 18.14.1, 24.3.2).
 void AppendDriverRegistration(
     UnitLowerer& unit_lowerer, const WalkFrame& activate_frame,
-    mir::ExprId runs_as, mir::CallableId body, diag::SourceSpan written_at) {
+    mir::ClassId owner, mir::ExprId runs_as,
+    std::optional<mir::CallableCode> body, diag::SourceSpan written_at) {
+  if (!body.has_value()) return;
   AppendRegistration(
-      unit_lowerer, activate_frame, runs_as, body,
+      unit_lowerer, activate_frame, runs_as,
+      unit_lowerer.Unit().AddClassCallable(
+          owner, std::nullopt, *std::move(body)),
       support::StartKind::kContinuousDriver, written_at);
 }
 
@@ -1791,11 +1799,10 @@ auto BindInputPort(
           .delay = std::nullopt,
           .sensitivity = data.sensitivity});
   if (!drive) return std::unexpected(std::move(drive.error()));
-  const mir::ExprId runs_as = CreatingInstance(unit_lowerer, activate_frame);
-  const mir::CallableId body = unit.AddClassCallable(
-      frame.current_class.id, std::nullopt, *std::move(drive));
   AppendDriverRegistration(
-      unit_lowerer, activate_frame, runs_as, body, source.span);
+      unit_lowerer, activate_frame, frame.current_class.id,
+      CreatingInstance(unit_lowerer, activate_frame), *std::move(drive),
+      source.span);
   return {};
 }
 
@@ -1837,11 +1844,9 @@ auto InstallUnconnectedInputPart(
           .delay = std::nullopt,
           .sensitivity = {}});
   if (!drive) return std::unexpected(std::move(drive.error()));
-  const mir::CallableId body = unit.AddClassCallable(
-      frame.current_class.id, std::nullopt, *std::move(drive));
   AppendDriverRegistration(
-      unit_lowerer, activate_frame,
-      CreatingInstance(unit_lowerer, activate_frame), body,
+      unit_lowerer, activate_frame, frame.current_class.id,
+      CreatingInstance(unit_lowerer, activate_frame), *std::move(drive),
       activate_frame.span);
   return {};
 }
@@ -1957,13 +1962,10 @@ void InstallClockingBlocks(
                         .delay = std::nullopt,
                         .sensitivity = nets.reads});
                 if (!driver) return std::unexpected(std::move(driver.error()));
-                const mir::CallableId body = unit.AddClassCallable(
-                    frames.ctor.current_class.id, std::nullopt,
-                    std::move(*driver));
                 AppendDriverRegistration(
-                    unit_lowerer, frames.activate,
-                    CreatingInstance(unit_lowerer, frames.activate), body,
-                    clockvar.span);
+                    unit_lowerer, frames.activate, frames.ctor.current_class.id,
+                    CreatingInstance(unit_lowerer, frames.activate),
+                    *std::move(driver), clockvar.span);
                 return {};
               },
               [](const hir::VariableSignal&) -> diag::Result<void> {
@@ -2112,8 +2114,6 @@ auto InstallPortConnection(
       lowerer, frame.WithSpan(assign.span), resolve_frame.WithSpan(assign.span),
       init_frame.WithSpan(assign.span), assign);
   if (!method_or) return std::unexpected(std::move(method_or.error()));
-  const mir::CallableId body = unit_lowerer.Unit().AddClassCallable(
-      frame.current_class.id, std::nullopt, std::move(*method_or));
   // The connection is created by this instantiation and evaluates the
   // code of the instance its source belongs to: this one for an input, the
   // child for an output, which reads the child's port (LRM 4.9.6, 24.3.2).
@@ -2128,7 +2128,8 @@ auto InstallPortConnection(
         unit_lowerer.Unit().builtins.scope_ptr);
   }
   AppendDriverRegistration(
-      unit_lowerer, activate_frame, runs_as, body, pc.span);
+      unit_lowerer, activate_frame, frame.current_class.id, runs_as,
+      *std::move(method_or), pc.span);
   return {};
 }
 
@@ -4106,11 +4107,10 @@ void StructuralScopeLowerer::PopulateBodies() {
       Refuse(std::move(method_or.error()));
       continue;
     }
-    const mir::CallableId body = unit_lowerer.Unit().AddClassCallable(
-        class_id_, std::nullopt, std::move(*method_or));
     AppendDriverRegistration(
-        unit_lowerer, activate_frame,
-        CreatingInstance(unit_lowerer, activate_frame), body, assign.span);
+        unit_lowerer, activate_frame, class_id_,
+        CreatingInstance(unit_lowerer, activate_frame), *std::move(method_or),
+        assign.span);
   }
 
   // A gate instance drives each of its outputs as a continuous assignment
@@ -4123,12 +4123,11 @@ void StructuralScopeLowerer::PopulateBodies() {
       Refuse(std::move(drives.error()));
       continue;
     }
-    for (mir::CallableCode& code : *drives) {
-      const mir::CallableId body = unit_lowerer.Unit().AddClassCallable(
-          class_id_, std::nullopt, std::move(code));
+    for (std::optional<mir::CallableCode>& body : *drives) {
       AppendDriverRegistration(
-          unit_lowerer, activate_frame,
-          CreatingInstance(unit_lowerer, activate_frame), body, gate.span);
+          unit_lowerer, activate_frame, class_id_,
+          CreatingInstance(unit_lowerer, activate_frame), std::move(body),
+          gate.span);
     }
   }
 

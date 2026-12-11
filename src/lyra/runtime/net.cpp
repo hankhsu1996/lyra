@@ -135,19 +135,11 @@ auto NetPositions::Part(std::uint32_t from, std::uint32_t count) const
 NetName::NetName() = default;
 NetName::~NetName() = default;
 
-CarriedObjectSink::CarriedObjectSink() = default;
-CarriedObjectSink::~CarriedObjectSink() = default;
-
 DrivenNet::DrivenNet() = default;
 DrivenNet::~DrivenNet() = default;
 
-Net::Net(CarriedObjectSink& carried) : carried_(&carried) {
-}
-
-Net::~Net() = default;
-
 ConnectableNet::ConnectableNet(NetName& name, DrivenNet& driven)
-    : Net(driven), name_(&name), driven_(&driven) {
+    : name_(&name), driven_(&driven) {
 }
 
 namespace {

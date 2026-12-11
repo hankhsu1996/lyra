@@ -15,6 +15,7 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/bound_members.hpp"
+#include "lyra/runtime/carried_drives.hpp"
 #include "lyra/runtime/observable.hpp"
 #include "lyra/runtime/owned_call.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
@@ -296,34 +297,6 @@ class UnresolvedNetDriver;
 template <NetValue T>
 class UnresolvedNet;
 
-// What a net is told of the object its one driver carries: kept by every net
-// as a part of itself, for the reason its name is (a base with virtual
-// functions would put the net's address apart from its observable's).
-class CarriedObjectSink {
- public:
-  CarriedObjectSink(const CarriedObjectSink&) = delete;
-  auto operator=(const CarriedObjectSink&) -> CarriedObjectSink& = delete;
-  CarriedObjectSink(CarriedObjectSink&&) = delete;
-  auto operator=(CarriedObjectSink&&) -> CarriedObjectSink& = delete;
-
-  // States, while the design resolves, that what a driver of the whole net
-  // gives is the whole of an object of the net's own type, unchanged: a
-  // variable, named by a reference to all of it, or the member another net or
-  // an input port names its value through (LRM 23.3.3, 4.8). Only a net that
-  // driver alone decides then shows that object.
-  virtual void CarryVariable(const ErasedReference& variable) = 0;
-  virtual void CarryMember(const ErasedReference* member) = 0;
-
-  // The turn of the net's drivers has come at time zero: answers whether the
-  // net shows the object its one driver carries from here on, which leaves
-  // that driver nothing to give.
-  virtual auto ShowSource() -> bool = 0;
-
- protected:
-  CarriedObjectSink();
-  ~CarriedObjectSink();
-};
-
 // Which of a net's contributions a driver gives, as the net issued it when the
 // driver attached.
 struct ContributionId {
@@ -334,7 +307,7 @@ struct ContributionId {
 // says where what it gives lands. A driver drives some of the net's positions
 // and gives them whole each time (LRM 10.3.2), so what it hands over is those
 // positions, whatever type it names them by.
-class DrivenNet : public CarriedObjectSink {
+class DrivenNet : public CarriedDriveNet {
  public:
   DrivenNet(const DrivenNet&) = delete;
   auto operator=(const DrivenNet&) -> DrivenNet& = delete;
@@ -451,16 +424,13 @@ class NetShowing {
     return shown_;
   }
 
-  // Records, while the design resolves, the object the one driver carries the
-  // whole of: a variable, named by a reference to all of it, or the member
-  // another net or an input port names its value through, which is then
-  // followed as it is bound and forced.
-  void RecordVariable(const ErasedReference& variable) {
-    carried_ = variable;
-    source_ = &*carried_;
-  }
-  void RecordMember(const ErasedReference* member) {
-    source_ = member;
+  // Records, while the design resolves, what the net shows once it shows
+  // something other than its own value: the object a driver of the whole of it
+  // carries, or the member of another name of the one simulated net it is part
+  // of. A reference to it that lasts the run, followed as it is bound and
+  // forced.
+  void RecordSource(const ErasedReference& source) {
+    source_ = &source;
   }
 
   // What decides the net once its drivers have all attached, `one_driver`
@@ -553,10 +523,8 @@ class NetShowing {
   HeldAs* own_value_ = nullptr;
   ErasedReference own_;
   ErasedReference shown_;
-  // A reference to the whole of the variable the driver carries, where that is
-  // what it carries.
-  std::optional<ErasedReference> carried_;
-  // What the driver carries, none where it carries no whole object.
+  // What the net shows in place of its own value, none where nothing was
+  // recorded.
   const ErasedReference* source_ = nullptr;
   bool started_ = false;
 };
@@ -966,62 +934,35 @@ class PhysicalNet {
   std::unique_ptr<Takeovers<NetPositions>> takeovers_;
 };
 
-// Every net, whichever way its value is arrived at: storage nothing writes,
-// observed as a variable is, and told as the design is built of the object
-// its one driver carries.
-class Net : public Observable {
- public:
-  Net(const Net&) = delete;
-  auto operator=(const Net&) -> Net& = delete;
-  Net(Net&&) = delete;
-  auto operator=(Net&&) -> Net& = delete;
-
-  // States, while the design resolves, that what the net's driver of the whole
-  // of it gives is the whole of `source`, unchanged: a variable, a net, or an
-  // input port declared as a variable, of the net's own type. Where that
-  // driver alone decides the net, the net then shows `source` where it lies
-  // (LRM 23.3.3, 4.8). A variable is named as a reference to the whole of it
-  // names it.
-  template <class V>
-  void DriveFrom(Var<V>* source)
-    requires(!DynamicallySized<V>)
-  {
-    carried_->CarryVariable(WholeReference(*source));
-  }
-  template <class HeldAs>
-  void DriveFrom(TailCell<HeldAs>* source) {
-    carried_->CarryVariable(WholeReference(*source));
-  }
-  template <class V>
-  void DriveFrom(ResolvedNet<V>* source) {
-    carried_->CarryMember(&source->Member());
-  }
-  template <class V>
-  void DriveFrom(UnresolvedNet<V>* source) {
-    carried_->CarryMember(&source->Member());
-  }
-  void DriveFrom(ErasedReference* source) {
-    carried_->CarryMember(source);
-  }
-  template <class V>
-  void DriveFrom(VariableRef<V>* source) {
-    DriveFrom(&source->AsMember());
-  }
-
-  // The turn of the net's drivers has come at time zero: answers whether the
-  // net shows the object its one driver carries from here on, which leaves
-  // that driver nothing to give.
-  auto ShowSource() -> bool {
-    return carried_->ShowSource();
-  }
-
- protected:
-  explicit Net(CarriedObjectSink& carried);
-  ~Net();
-
- private:
-  CarriedObjectSink* carried_;
-};
+// The object `source` names whole, of a net's own type, as a driver of the
+// whole of that net carrying it tells the net (LRM 23.3.3): a variable, named
+// as a reference to the whole of it names it, or another net or an input port
+// declared as a variable, named by the member it shows its value through.
+template <class V>
+auto CarriedObjectOf(Var<V>* source) -> CarriedObject
+  requires(!DynamicallySized<V>)
+{
+  return WholeReference(*source);
+}
+template <class HeldAs>
+auto CarriedObjectOf(TailCell<HeldAs>* source) -> CarriedObject {
+  return WholeReference(*source);
+}
+template <class V>
+auto CarriedObjectOf(ResolvedNet<V>* source) -> CarriedObject {
+  return &source->Member();
+}
+template <class V>
+auto CarriedObjectOf(UnresolvedNet<V>* source) -> CarriedObject {
+  return &source->Member();
+}
+inline auto CarriedObjectOf(ErasedReference* source) -> CarriedObject {
+  return source;
+}
+template <class V>
+auto CarriedObjectOf(VariableRef<V>* source) -> CarriedObject {
+  return &source->AsMember();
+}
 
 // A net as a connection reaches it: the name its positions resolve under. A
 // connection relates positions of two nets (LRM 23.3.3.7, 10.11), and positions
@@ -1033,7 +974,7 @@ class Net : public Observable {
 // of this part, for the reason an observable's does: generated code hands a
 // net's address across a C boundary, where the pointer carries no type to
 // adjust by.
-class ConnectableNet : public Net {
+class ConnectableNet : public Observable {
  public:
   ConnectableNet(const ConnectableNet&) = delete;
   auto operator=(const ConnectableNet&) -> ConnectableNet& = delete;
@@ -1241,6 +1182,28 @@ class PositionalNet : public ConnectableNet {
         strength0, strength1, first, reached_first, reached_count, at));
   }
 
+  // States, while the design resolves, a driver of the whole of the net that
+  // gives it the whole of the object `source` names, of the net's own type,
+  // unchanged, giving a 0 at `strength0` and a 1 at `strength1` (LRM 23.3.3,
+  // 10.3). The run carries it, so the design states nothing more of it: where
+  // it alone decides the net, the net shows the object where it lies.
+  template <class Source>
+  void DriveFrom(
+      Source* source, std::int64_t strength0, std::int64_t strength1,
+      base::SourceLocation at) {
+    const std::uint32_t index =
+        AttachDriverOfPositions(
+            strength0, strength1, 0, 0, std::int64_t{name_.Count()}, at)
+            .contribution.value;
+    showing_.RecordSource(
+        current_runtime().Carried().Add(
+            driven_,
+            [this, index](RuntimeEffects& runtime, const void* bytes) {
+              GiveWhole(runtime, index, bytes);
+            },
+            CarriedObjectOf(source)));
+  }
+
  protected:
   PositionalNet() : ConnectableNet(name_, driven_) {
   }
@@ -1329,14 +1292,6 @@ class PositionalNet : public ConnectableNet {
         const value::ConstIntegralView& enable, std::uint32_t skip) override {
       net_->GiveThreeState(contribution.value, given, enable, skip);
     }
-    void CarryVariable(const ErasedReference& variable) override {
-      RequireUnsettled(net_->decision_.has_value());
-      net_->showing_.RecordVariable(variable);
-    }
-    void CarryMember(const ErasedReference* member) override {
-      RequireUnsettled(net_->decision_.has_value());
-      net_->showing_.RecordMember(member);
-    }
     auto ShowSource() -> bool override {
       return net_->StartShowingSource();
     }
@@ -1390,12 +1345,12 @@ class PositionalNet : public ConnectableNet {
       case NetDecision::kShowsSource:
         showing_.Cover([this](const ErasedReference& source) {
           return OwnedCall([this, &source] {
-            Itself().TakeIntoDriverContribution(source.storage);
+            Itself().TakeIntoDriverContribution(0, source.storage);
             name_.Reresolve(
                 current_runtime(), {.lsb = 0, .width = name_.Count()});
           });
         });
-        Itself().TakeIntoDriverContribution(Itself().OwnBytes());
+        Itself().TakeIntoDriverContribution(0, Itself().OwnBytes());
         return;
     }
   }
@@ -1448,7 +1403,7 @@ class PositionalNet : public ConnectableNet {
     }
     name_.SettleReaches();
     if (const NetName& shown = name_.ShownBy(); &shown != &name_) {
-      showing_.RecordMember(&shown.ShownMember());
+      showing_.RecordSource(shown.ShownMember());
       showing_.Start(false);
     }
     alone_.resize(name_.ContributionCount());
@@ -1481,24 +1436,36 @@ class PositionalNet : public ConnectableNet {
   }
 
   // The driver of the contribution `index` gives `given`, of which the
-  // positions from `skip` are its own. They show at once where it alone
-  // decides them and nothing covers them, and otherwise resolve again with
-  // whatever else drives them (LRM 6.6.7).
+  // positions from `skip` are its own.
   void Give(
       std::uint32_t index, const value::ConstIntegralView& given,
       std::uint32_t skip) {
+    value::Extract(name_.PositionsOf(index).MutableView(), given, skip);
+    Gave(current_runtime(), index);
+  }
+
+  // The driver of the contribution `index`, which drives every position of the
+  // net, gives the whole of the value lying at `bytes`, of the net's type.
+  void GiveWhole(
+      RuntimeEffects& runtime, std::uint32_t index, const void* bytes) {
+    Itself().TakeIntoDriverContribution(index, bytes);
+    Gave(runtime, index);
+  }
+
+  // The contribution `index` holds what its driver last gave. Its positions
+  // show at once where it alone decides them and nothing covers them, and
+  // otherwise resolve again with whatever else drives them (LRM 6.6.7).
+  void Gave(RuntimeEffects& runtime, std::uint32_t index) {
     switch (Decision()) {
       case NetDecision::kShowsSource:
         throw InternalError(
-            "ResolvedNet: a driver whose net shows the object it carries is "
-            "written, though its drive ends at its turn");
+            "ResolvedNet: a driver whose net shows the object it carries "
+            "gives, though nothing gives once the net shows it");
       case NetDecision::kOneDriver:
       case NetDecision::kResolution:
         break;
     }
-    RuntimeEffects& runtime = current_runtime();
-    NetPositions& contribution = name_.PositionsOf(index);
-    value::Extract(contribution.MutableView(), given, skip);
+    const NetPositions& contribution = name_.PositionsOf(index);
     const value::BitPositions drives{
         .lsb = name_.FirstOf(index), .width = contribution.Count()};
     if (alone_[index] && !name_.OverriddenWithin(drives)) {
@@ -1620,10 +1587,10 @@ class ResolvedNet<T> : public PositionalNet<ResolvedNet<T>, T> {
     }
   }
 
-  // Sets the one driver's contribution to the value lying at `bytes`, of the
-  // net's own type.
-  void TakeIntoDriverContribution(const void* bytes) {
-    NetPositions& contribution = this->ContributionPositions(0);
+  // Sets the contribution `index`, which drives every position of the net, to
+  // the value lying at `bytes`, of the net's own type.
+  void TakeIntoDriverContribution(std::uint32_t index, const void* bytes) {
+    NetPositions& contribution = this->ContributionPositions(index);
     if constexpr (value::HeldAsWords<T>) {
       value::Extract(
           contribution.MutableView(),
@@ -1788,10 +1755,11 @@ class ResolvedNet<T> : public PositionalNet<ResolvedNet<T>, T> {
     }
   }
 
-  // Sets the one driver's contribution to the positions of the value of the
-  // net's own type lying at `bytes`.
-  void TakeIntoDriverContribution(const void* bytes) {
-    numbering_.ToPositions(bytes, this->ContributionPositions(0).MutableView());
+  // Sets the contribution `index`, which drives every position of the net, to
+  // the positions of the value of the net's own type lying at `bytes`.
+  void TakeIntoDriverContribution(std::uint32_t index, const void* bytes) {
+    numbering_.ToPositions(
+        bytes, this->ContributionPositions(index).MutableView());
   }
 
   // The net's own value where it lies, which its positions are written into.
@@ -1817,7 +1785,7 @@ class ResolvedNet<T> : public PositionalNet<ResolvedNet<T>, T> {
 // decides it whole, where none does it shows its type's default, and a second
 // driver is the design's error.
 template <NetValue T>
-class UnresolvedNet : public Net {
+class UnresolvedNet : public Observable {
  public:
   using HeldAs = typename StorageFor<T>::Type;
 
@@ -1960,30 +1928,67 @@ class UnresolvedNet : public Net {
   // it is written.
   auto AttachWholeDriver(base::SourceLocation at) -> UnresolvedNetDriver<T>;
 
+  // Attaches the net's one driver as one that gives it the whole of the object
+  // `source` names, of the net's own type, unchanged (LRM 23.3.3, 10.3). The
+  // run carries it, so the design states nothing more of it: the net shows the
+  // object where it lies.
+  template <class Source>
+  void DriveFrom(Source* source, base::SourceLocation at) {
+    const base::SourceLocationScope bound(at);
+    AttachOneDriver();
+    showing_.RecordSource(
+        current_runtime().Carried().Add(
+            carried_drive_part_,
+            [this](RuntimeEffects& runtime, const void* bytes) {
+              GiveWhole(runtime, bytes);
+            },
+            CarriedObjectOf(source)));
+  }
+
  private:
   friend class UnresolvedNetDriver<T>;
 
-  // This net as what its driver carries is stated to.
-  class SinkPart final : public CarriedObjectSink {
+  // This net as the run asks it, at its driver's turn, whether it shows the
+  // object that driver carries.
+  class CarriedDrivePart final : public CarriedDriveNet {
    public:
-    explicit SinkPart(UnresolvedNet& net) : net_(&net) {
+    explicit CarriedDrivePart(UnresolvedNet& net) : net_(&net) {
     }
 
    private:
-    void CarryVariable(const ErasedReference& variable) override {
-      RequireUnsettled(net_->decision_.has_value());
-      net_->showing_.RecordVariable(variable);
-    }
-    void CarryMember(const ErasedReference* member) override {
-      RequireUnsettled(net_->decision_.has_value());
-      net_->showing_.RecordMember(member);
-    }
     auto ShowSource() -> bool override {
       return net_->StartShowingSource();
     }
 
     UnresolvedNet* net_;
   };
+
+  // Attaches the net's one driver, whose value starts at the type's default.
+  void AttachOneDriver() {
+    RequireUnsettled(decision_.has_value());
+    if (driven_.has_value()) {
+      NetHasNoResolution();
+    }
+    driven_.emplace(nondriving_);
+  }
+
+  // The one driver gives the whole of the value lying at `bytes`, of the net's
+  // own type.
+  void GiveWhole(RuntimeEffects& runtime, const void* bytes) {
+    std::visit(
+        Overloaded{
+            [&](const Contributing<T>&) {
+              TakeIntoDriverContribution(bytes);
+              Reresolve(runtime);
+            },
+            [&](const Showing<T>& to) {
+              ShowDriverValue(
+                  runtime, *this, *to.shown,
+                  [&] { return to.shown->IsBitIdenticalTo(bytes); },
+                  [&] { to.shown->AssignBytes(bytes); });
+            }},
+        Landing());
+  }
 
   // An override has come to cover the net. Its one driver gave what the net
   // shows, which its contribution now holds, so that what it gives from here
@@ -2081,8 +2086,8 @@ class UnresolvedNet : public Net {
         return Showing<T>{.shown = &held_, .watched = this->HasEnrolled()};
       case NetDecision::kShowsSource:
         throw InternalError(
-            "UnresolvedNet: a driver whose net shows the object it carries is "
-            "written, though its drive ends at its turn");
+            "UnresolvedNet: a driver whose net shows the object it carries "
+            "gives, though nothing gives once the net shows it");
     }
     throw InternalError("UnresolvedNet: unknown net decision");
   }
@@ -2158,7 +2163,7 @@ class UnresolvedNet : public Net {
   T nondriving_{};
   bool installed_ = false;
   std::optional<NetDecision> decision_;
-  SinkPart sink_{*this};
+  CarriedDrivePart carried_drive_part_{*this};
   // The procedural continuous assignments the net has been put under (LRM
   // 10.6.2), absent until the first one starts.
   std::unique_ptr<Takeovers<T>> takeovers_;
@@ -2207,14 +2212,14 @@ ResolvedNet<T>::ResolvedNet()
 template <NetValue T>
 UnresolvedNet<T>::UnresolvedNet()
   requires(!value::LaidOutByType<T>)
-    : Net(sink_) {
+{
   showing_.ShowOwn(held_);
 }
 
 template <NetValue T>
 UnresolvedNet<T>::UnresolvedNet(const value::ElementType& held)
   requires value::LaidOutByType<T>
-    : Net(sink_), held_(held) {
+    : held_(held) {
   showing_.ShowOwn(held_);
 }
 
@@ -2449,11 +2454,7 @@ template <NetValue T>
 auto UnresolvedNet<T>::AttachWholeDriver(base::SourceLocation at)
     -> UnresolvedNetDriver<T> {
   const base::SourceLocationScope bound(at);
-  RequireUnsettled(decision_.has_value());
-  if (driven_.has_value()) {
-    NetHasNoResolution();
-  }
-  driven_.emplace(nondriving_);
+  AttachOneDriver();
   return UnresolvedNetDriver<T>(*this);
 }
 

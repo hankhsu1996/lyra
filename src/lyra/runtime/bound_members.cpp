@@ -13,7 +13,6 @@
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/source_follower.hpp"
 #include "lyra/runtime/takeover.hpp"
-#include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/var.hpp"
 #include "lyra/runtime/wait.hpp"
 #include "lyra/support/takeover_level.hpp"
@@ -179,13 +178,8 @@ void BoundMembers::Force(
   Member& state = members_[&member];
   state.driver = std::make_unique<ErasedReference>(member);
   Move(Following(member), member.ReportsTo(), forced);
-  // What drives the member is watched through its driver, so that a force on
-  // what is bound above it, which renames that driver, moves the watch too.
   const ErasedReference& driver = *state.driver;
-  Trigger source(WatchedPlace{driver.ReportsTo()}, Observation{}, {}, 0, 0);
-  source.through = &driver;
-  source.part.path = driver.path;
-  state.follower = std::make_unique<SourceFollower>(source, follow(driver));
+  state.follower = std::make_unique<SourceFollower>(driver, follow(driver));
 }
 
 auto BoundMembers::DriverOf(const ErasedReference& member) const

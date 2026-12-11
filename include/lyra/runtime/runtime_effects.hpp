@@ -34,6 +34,7 @@ class LoopBlocks;
 struct IntervalAccumulator;
 class CommandLine;
 class BoundMembers;
+class CarriedDrives;
 class EffectStorage;
 class VariableCell;
 class EvaluationAttempts;
@@ -188,6 +189,10 @@ class RuntimeEffects {
   // The members of scopes that references were bound into, which a force on
   // one acts through (LRM 10.6.2).
   [[nodiscard]] auto Bound() -> BoundMembers&;
+
+  // The continuous drives that give a net the whole of an object of its own
+  // type, which the run carries itself (LRM 23.3.3, 10.3).
+  [[nodiscard]] auto Carried() -> CarriedDrives&;
 
   // States that a continuous assignment drives `variable` (LRM 10.3). A
   // variable does not say so itself: the fact is asked only as a procedural

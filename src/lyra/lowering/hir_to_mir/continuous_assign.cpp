@@ -94,17 +94,6 @@ auto TakesPositions(const PlaceWrite& write) -> bool {
       write);
 }
 
-// Whether a place `write` writes is part of a net, which takes a value only
-// through a driver.
-auto ThroughDriver(const PlaceWrite& write) -> bool {
-  return std::visit(
-      Overloaded{
-          [](const PlaceStore&) { return false; },
-          [](const PositionsDrive&) { return true; },
-          [](const WholeDrive&) { return true; }},
-      write);
-}
-
 // What a drive gives where a body stands: its value, and for a three-state
 // driver whether it drives it.
 struct ValueAndEnable {
@@ -311,12 +300,9 @@ void AppendDrivesContinuously(
                   {whole}, unit.builtins.void_type))});
 }
 
-// The entry telling a driver that what it gives is the whole of the object
-// `source` names, unchanged: a variable, a net, or an input port declared as a
-// variable, named whole, of the type the drive writes. A net this drive alone
-// decides then shows that object where it lies, which only the built design
-// says (LRM 23.3.3 has a port connection be a continuous assignment, and
-// LRM 4.8 leaves open when its target sees the update). Any other source is
+// The entry attaching a driver that gives the whole of the object `source`
+// names, unchanged: a variable, a net, or an input port declared as a
+// variable, named whole, of the type the drive writes. Any other source is
 // evaluated and given.
 auto CarriedObjectEntry(
     const UnitLowerer& owner, const hir::StructuralScope& scope,
@@ -351,6 +337,80 @@ auto IsScalarNet(
          std::holds_alternative<hir::NetStorage>(
              hir::CellOf(scope.routes.values.Get(named->id).leaf).storage) &&
          owner.Hir().types.Get(target.type).Is<hir::ScalarBitType>();
+}
+
+// Whether `drive` gives what its source holds as it holds it. An output driven
+// at high impedance gives a z in place of the value it does not drive (LRM
+// 28.3.2, 10.3.4); a drive carrying a delay gives what its source held a while
+// ago, and so does a program's own, which runs once the design has settled
+// while what it reads may be written there (LRM 24.3.1); and a value no
+// expression wrote is no object's.
+auto GivesItsSourceAsItIs(
+    const StructuralScopeLowerer& lowerer, const ContinuousDrive& drive)
+    -> bool {
+  const bool output_at_high_impedance =
+      drive.transition == TransitionOf::kOutput &&
+      (drive.strength.strength0 == support::StrengthLevel::kHighImpedance ||
+       drive.strength.strength1 == support::StrengthLevel::kHighImpedance);
+  return std::holds_alternative<const hir::Expr*>(drive.source) &&
+         !drive.delay.has_value() &&
+         !hir::IsProgram(lowerer.Owner().Hir().definition) &&
+         !output_at_high_impedance;
+}
+
+// Attaches `drive` in `resolve_frame`'s body as the one statement it is, where
+// it gives the whole of `named`, a net, the whole of an object of the net's
+// type as that object holds it, and answers whether it did. The run then
+// carries it (LRM 23.3.3 has a port connection be a continuous assignment): a
+// net the drive alone decides shows the object where it lies, which only the
+// built design says (LRM 4.8 leaves open when the target of an assignment
+// sees the update), and any other net is given the object's value at each
+// change of it. A net resolving positions is told the strengths the drive
+// gives a 0 and a 1 at (LRM 28.11); one no net type resolves has none (LRM
+// 6.6.7, 28.12).
+auto TryAttachCarriedDrive(
+    const StructuralScopeLowerer& lowerer, const WalkFrame& resolve_frame,
+    const ContinuousDrive& drive, const Lvalue& named) -> diag::Result<bool> {
+  if (!GivesItsSourceAsItIs(lowerer, drive)) return false;
+  const auto* whole = std::get_if<AccessPath>(&named.form);
+  if (whole == nullptr || !whole->descent.empty()) return false;
+  const auto* root = std::get_if<mir::ExprId>(&whole->owner);
+  if (root == nullptr) return false;
+  mir::CompilationUnit& unit = lowerer.Owner().Unit();
+  mir::Builder block = resolve_frame.Builder();
+  const std::optional<support::NetDriving> driving =
+      unit.types.Get(block.Get(*root).type).Driving();
+  if (!driving.has_value()) return false;
+  const hir::Expr& source = *std::get<const hir::Expr*>(drive.source);
+  const std::optional<support::BuiltinFn> entry = CarriedObjectEntry(
+      lowerer.Owner(), lowerer.HirScope(), source, named.source_type);
+  if (!entry.has_value()) return false;
+  auto object = lowerer.LowerAccessPath(source, resolve_frame);
+  if (!object) return std::unexpected(std::move(object.error()));
+  const mir::ExprId place = OwnerPlace(*object);
+  const mir::TypeId pointer_type = unit.types.Intern(
+      mir::Type{mir::PointerType{
+          .pointee = block.Get(place).type,
+          .ownership = mir::PointerOwnership::kBorrowed}});
+  std::vector<mir::ExprId> arguments{
+      block.Add(mir::MakeAddressOfExpr(place, pointer_type))};
+  std::visit(
+      Overloaded{
+          [&](const support::DrivenByPositions&) {
+            arguments.push_back(
+                BuildStrengthOperand(unit, block, drive.strength.strength0));
+            arguments.push_back(
+                BuildStrengthOperand(unit, block, drive.strength.strength1));
+          },
+          [](const support::DrivenWhole&) {}},
+      *driving);
+  block.AppendStmt(
+      mir::ExprStmt{
+          .expr = block.Add(
+              mir::MakeDriveFromCallExpr(
+                  *root, std::move(arguments), *entry,
+                  unit.builtins.void_type))});
+  return true;
 }
 
 // The steps of the scope's precision one written delay amount is, read where
@@ -578,16 +638,16 @@ auto ReadLocals(mir::Builder block, const HeldLocals& held) -> ValueAndEnable {
       })};
 }
 
-// One continuous drive as it is lowered. Its Resolve step is written as it is
-// made: how each place of the target is written, with a driver for each place
-// that is part of a net, and, where it gives the whole of a net the whole of
-// an object of the net's type, which object that is. Its Initialize step and
-// its body are written after, each in a frame of its own.
+// One continuous drive the run does not carry, as it is lowered. Its Resolve
+// step is written as it is made: how each place of `named`, its target, is
+// written, with a driver for each place that is part of a net. Its Initialize
+// step and its body are written after, each in a frame of its own.
 class ContinuousDriveLowerer {
  public:
   static auto Attach(
       const StructuralScopeLowerer& lowerer, const WalkFrame& resolve_frame,
-      const ContinuousDrive& drive) -> diag::Result<ContinuousDriveLowerer>;
+      const ContinuousDrive& drive, const Lvalue& named)
+      -> ContinuousDriveLowerer;
 
   // Tells the variable each place that is no net lies in that this drive
   // drives it, in `init_frame`'s body. A variable shows, once nothing
@@ -640,12 +700,6 @@ class ContinuousDriveLowerer {
       const WalkFrame& resolve_frame, mir::ExprId root, const mir::Type& holder,
       const support::DrivenWhole& whole) const -> PlaceWrite;
 
-  // Tells the net this drive gives the whole of, in `resolve_frame`'s body,
-  // that it gives it the whole of an object of its type unchanged, where it
-  // does, so the net may show that object where it lies.
-  auto TellCarriedObject(const WalkFrame& resolve_frame, const Lvalue& named)
-      -> diag::Result<void>;
-
   // What the drive gives, read where `frame` stands: for an output, what it
   // drives at its strengths, and otherwise the value it is given. That is what
   // its delays pick from too.
@@ -679,8 +733,8 @@ class ContinuousDriveLowerer {
       const PlaceShare& share) const;
 
   // The body, appended to `entry_frame`'s block: what it does once as it
-  // starts -- leaves where its net shows the object it carries, or binds its
-  // timer and schedules its first value -- and then, for ever, its step.
+  // starts -- binds its timer and schedules its first value, where it carries
+  // a delay -- and then, for ever, its step.
   [[nodiscard]] auto AppendBody(const WalkFrame& entry_frame) const
       -> diag::Result<void>;
 
@@ -710,31 +764,20 @@ class ContinuousDriveLowerer {
       const WalkFrame& frame, const ScheduledFields& scheduled,
       const ValueAndEnable& given) const;
 
-  // Leaves the body at the drive's turn where its net now shows the object it
-  // carries, which leaves it nothing to do.
-  [[nodiscard]] auto AppendLeaveIfShown(const WalkFrame& entry_frame) const
-      -> diag::Result<void>;
-
   const StructuralScopeLowerer* lowerer_;
   const ContinuousDrive* drive_;
   // How each place of the target is written, in the order of its places.
   std::vector<PlaceWrite> writes_;
-  // Whether the drive gives the whole of a net the whole of an object.
-  bool carrying_ = false;
 };
 
 auto ContinuousDriveLowerer::Attach(
     const StructuralScopeLowerer& lowerer, const WalkFrame& resolve_frame,
-    const ContinuousDrive& drive) -> diag::Result<ContinuousDriveLowerer> {
+    const ContinuousDrive& drive, const Lvalue& named)
+    -> ContinuousDriveLowerer {
   ContinuousDriveLowerer lowering(lowerer, drive);
-  auto named = drive.destination(resolve_frame);
-  if (!named) return std::unexpected(std::move(named.error()));
   for (const AccessPath& place :
-       PlacesWritten(lowering.Unit(), resolve_frame.Builder(), *named)) {
+       PlacesWritten(lowering.Unit(), resolve_frame.Builder(), named)) {
     lowering.writes_.push_back(lowering.AttachPlace(resolve_frame, place));
-  }
-  if (auto told = lowering.TellCarriedObject(resolve_frame, *named); !told) {
-    return std::unexpected(std::move(told.error()));
   }
   return lowering;
 }
@@ -803,51 +846,6 @@ auto ContinuousDriveLowerer::AttachWholeDriver(
           unit, resolve_frame, driver_type,
           resolve_frame.Builder().Add(
               mir::MakeNetAttachWholeDriverCallExpr(root, driver_type)))};
-}
-
-auto ContinuousDriveLowerer::TellCarriedObject(
-    const WalkFrame& resolve_frame, const Lvalue& named) -> diag::Result<void> {
-  // A drive carrying a delay gives what its source held a while ago, and so
-  // does a program's own, which runs once the design has settled while what
-  // it reads may be written there (LRM 24.3.1); in neither does the source
-  // show what the drive gives, so no net shows its source in its place. A
-  // value no expression wrote is no object's, so nothing shows it. A drive's
-  // strengths are not asked about here: the net shows the object only where
-  // the drive alone decides it, which one at high impedance never does.
-  const auto* whole = std::get_if<AccessPath>(&named.form);
-  const auto* const* written = std::get_if<const hir::Expr*>(&drive_->source);
-  if (drive_->delay.has_value() ||
-      hir::IsProgram(lowerer_->Owner().Hir().definition) || whole == nullptr ||
-      !whole->descent.empty() || !ThroughDriver(writes_.front()) ||
-      written == nullptr) {
-    return {};
-  }
-  const std::optional<support::BuiltinFn> carried = CarriedObjectEntry(
-      lowerer_->Owner(), lowerer_->HirScope(), **written, named.source_type);
-  if (!carried.has_value()) return {};
-  mir::CompilationUnit& unit = Unit();
-  mir::Builder block = resolve_frame.Builder();
-  auto object = lowerer_->LowerAccessPath(**written, resolve_frame);
-  if (!object) return std::unexpected(std::move(object.error()));
-  const mir::ExprId place = OwnerPlace(*object);
-  const mir::TypeId pointer_type = unit.types.Intern(
-      mir::Type{mir::PointerType{
-          .pointee = block.Get(place).type,
-          .ownership = mir::PointerOwnership::kBorrowed}});
-  carrying_ = true;
-  const mir::ExprId object_address =
-      block.Add(mir::MakeAddressOfExpr(place, pointer_type));
-  // The net named again: a node stands at one place, and the driver's attach
-  // took the one named first.
-  auto net = drive_->destination(resolve_frame);
-  if (!net) return std::unexpected(std::move(net.error()));
-  block.AppendStmt(
-      mir::ExprStmt{
-          .expr = block.Add(
-              mir::MakeDriveFromCallExpr(
-                  OwnerPlace(std::get<AccessPath>(net->form)), object_address,
-                  *carried, unit.builtins.void_type))});
-  return {};
 }
 
 auto ContinuousDriveLowerer::TellVariablesDriven(
@@ -1182,26 +1180,8 @@ auto ContinuousDriveLowerer::AppendRescheduled(
   return {};
 }
 
-auto ContinuousDriveLowerer::AppendLeaveIfShown(
-    const WalkFrame& entry_frame) const -> diag::Result<void> {
-  mir::Builder entry = entry_frame.Builder();
-  auto named = drive_->destination(entry_frame);
-  if (!named) return std::unexpected(std::move(named.error()));
-  mir::Block leave;
-  entry.Into(leave).AppendStmt(mir::ReturnStmt{.value = std::nullopt});
-  const mir::ExprId shows = entry.Add(
-      mir::MakeShowSourceCallExpr(
-          OwnerPlace(std::get<AccessPath>(named->form)),
-          Unit().builtins.machine_bool));
-  entry.AppendIfThen(shows, std::move(leave));
-  return {};
-}
-
 auto ContinuousDriveLowerer::AppendBody(const WalkFrame& entry_frame) const
     -> diag::Result<void> {
-  if (carrying_) {
-    if (auto left = AppendLeaveIfShown(entry_frame); !left) return left;
-  }
   if (const std::optional<hir::Delay3>& delay = drive_->delay;
       delay.has_value()) {
     auto scheduled = AppendFirstScheduled(entry_frame, *delay);
@@ -1239,7 +1219,8 @@ auto ContinuousDriveLowerer::BuildBody(const WalkFrame& ctor_frame) const
 auto LowerContinuousAssign(
     const StructuralScopeLowerer& lowerer, const WalkFrame& ctor_frame,
     const WalkFrame& resolve_frame, const WalkFrame& init_frame,
-    const hir::ContinuousAssign& src) -> diag::Result<mir::CallableCode> {
+    const hir::ContinuousAssign& src)
+    -> diag::Result<std::optional<mir::CallableCode>> {
   const hir::StructuralScope& hir_scope = lowerer.HirScope();
   const hir::Expr& hir_lhs = hir_scope.exprs.Get(src.lhs);
   // LRM 10.3.3 and 28.16 say which of several delays a change takes only of a
@@ -1272,13 +1253,19 @@ auto LowerContinuousAssign(
 auto LowerContinuousDrive(
     const StructuralScopeLowerer& lowerer, const WalkFrame& ctor_frame,
     const WalkFrame& resolve_frame, const WalkFrame& init_frame,
-    const ContinuousDrive& drive) -> diag::Result<mir::CallableCode> {
-  auto lowering = ContinuousDriveLowerer::Attach(lowerer, resolve_frame, drive);
-  if (!lowering) return std::unexpected(std::move(lowering.error()));
-  if (auto told = lowering->TellVariablesDriven(init_frame); !told) {
+    const ContinuousDrive& drive)
+    -> diag::Result<std::optional<mir::CallableCode>> {
+  auto named = drive.destination(resolve_frame);
+  if (!named) return std::unexpected(std::move(named.error()));
+  auto carried = TryAttachCarriedDrive(lowerer, resolve_frame, drive, *named);
+  if (!carried) return std::unexpected(std::move(carried.error()));
+  if (*carried) return std::nullopt;
+  const ContinuousDriveLowerer lowering =
+      ContinuousDriveLowerer::Attach(lowerer, resolve_frame, drive, *named);
+  if (auto told = lowering.TellVariablesDriven(init_frame); !told) {
     return std::unexpected(std::move(told.error()));
   }
-  return lowering->BuildBody(ctor_frame);
+  return lowering.BuildBody(ctor_frame);
 }
 
 }  // namespace lyra::lowering::hir_to_mir

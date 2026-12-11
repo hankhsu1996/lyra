@@ -1164,34 +1164,22 @@ struct CompilationUnit;
       .type = driver_type};
 }
 
-// `net.DriveFrom(object)` -- states that what the net's driver of the whole of
-// it gives is the whole of `object`, a borrowed pointer to a variable's cell,
-// to another net or to a reference; `entry` says which it is.
+// `net.DriveFrom(object, ...)` -- attaches a driver of the whole of the net
+// that gives it the whole of the object the first of `arguments` is, a
+// borrowed pointer to a variable's cell, to another net or to a reference, of
+// the net's own type, unchanged; `entry` says which it is. A net resolving
+// positions is handed after it the strengths the driver drives a 0 and a 1 at
+// (LRM 28.11); a net with no resolution function has no strength levels (LRM
+// 6.6.7, 28.12), and is handed none.
 [[nodiscard]] inline auto MakeDriveFromCallExpr(
-    ExprId net, ExprId object, support::BuiltinFn entry, TypeId void_type)
-    -> Expr {
+    ExprId net, std::vector<ExprId> arguments, support::BuiltinFn entry,
+    TypeId void_type) -> Expr {
   return Expr{
       .data =
           CallExpr{
               .callee = Direct{.target = entry, .receiver = net},
-              .arguments = {object}},
+              .arguments = std::move(arguments)},
       .type = void_type};
-}
-
-// `net.ShowSource()` -- the turn of the driver of the whole of `net` at time
-// zero, yielding whether the net shows the object that driver carries from
-// here on.
-[[nodiscard]] inline auto MakeShowSourceCallExpr(ExprId net, TypeId bool_type)
-    -> Expr {
-  return Expr{
-      .data =
-          CallExpr{
-              .callee =
-                  Direct{
-                      .target = support::BuiltinFn::kShowSource,
-                      .receiver = net},
-              .arguments = {}},
-      .type = bool_type};
 }
 
 // One side of a join: where its positions start in its net, and the run of

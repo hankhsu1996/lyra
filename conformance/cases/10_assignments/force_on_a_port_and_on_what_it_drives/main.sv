@@ -17,7 +17,9 @@
 // connected to an input port names that port, a value of its own, so it shows
 // what a force on the input gives it, and whoever waits on it is told; a force
 // through it, or through a `ref` port connected to it in turn, leaves the
-// input's source alone, however late in the hierarchy the input is bound.
+// input's source alone, however late in the hierarchy the input is bound. A
+// net a forced port drives beside another driver resolves the forced value
+// with that driver's, and on release what the port's source holds then.
 //
 // The input ports are declared `var`: one with no port kind is a net (LRM
 // 23.2.2.3), which no real or 2-state type may be (LRM 6.7.1), and whose
@@ -88,7 +90,36 @@ module RealLeaf (
 );
 endmodule
 
+module PortDrivesNet (
+    input var logic [3:0] in
+);
+  wire [3:0] w;
+  assign w = in;
+  assign (weak0, weak1) w = 4'b0000;
+endmodule
+
 module Top;
+  logic [3:0] net_src = 4'b0011;
+  PortDrivesNet drives_net (.in(net_src));
+
+  initial begin
+    force drives_net.in = 4'b1100;
+    #1;
+    if (drives_net.w !== 4'b1100)
+      $fatal(1, "a net driven by a forced port was %b, expected 1100",
+             drives_net.w);
+    net_src = 4'b0101;
+    #1;
+    if (drives_net.w !== 4'b1100)
+      $fatal(1, "a forced port's source moved the net it drives to %b",
+             drives_net.w);
+    release drives_net.in;
+    #1;
+    if (drives_net.w !== 4'b0101)
+      $fatal(1, "a net driven by a released port was %b, expected 0101",
+             drives_net.w);
+  end
+
   logic [7:0] src;
   logic [7:0] own;
   logic [99:0] wide_src;

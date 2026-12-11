@@ -9,13 +9,13 @@ class RuntimeEffects;
 struct ExecutionContext;
 
 // What a region's queue holds and the engine runs once it takes it off: an
-// activation, resumed where it stopped, or a reaction, evaluated again from
-// the start of its body. Both sit in one queue, so the order they were
-// placed in is the order they run in whatever kind each is. The engine runs
-// each through the one entry below, except a reaction whose evaluation is a
-// call of its pass and nothing else -- nearly every evaluation there is --
-// which it makes itself, as a kernel calls a process that never suspends
-// directly and dispatches only those that do.
+// activation, resumed where it stopped, a reaction, evaluated again from the
+// start of its body, or work of the run's own. All sit in one queue, so the
+// order they were placed in is the order they run in whatever kind each is. The
+// engine runs each through the one entry below, except a reaction whose
+// evaluation is a call of its pass and nothing else -- nearly every evaluation
+// there is -- which it makes itself, as a kernel calls a process that never
+// suspends directly and dispatches only those that do.
 //
 // It is a node of the scheduler queue, delay slot or end-of-run list it sits
 // in, and it is in at most one at a time.

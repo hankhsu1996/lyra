@@ -755,7 +755,6 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
                             kWrites(BuiltinFn::kDriveFromVariable),
                             kWrites(BuiltinFn::kDriveFromNet),
                             kWrites(BuiltinFn::kDriveFromReference),
-                            kWrites(BuiltinFn::kShowSource),
                         }));
   static constexpr auto kResolvedNetAccesses = JoinedAccesses(
       kNetAccesses, std::to_array<LibraryAccess>({

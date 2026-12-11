@@ -4,13 +4,17 @@
 
 #include "lyra/runtime/owned_call.hpp"
 #include "lyra/runtime/trigger.hpp"
+#include "lyra/runtime/var.hpp"
 #include "lyra/runtime/wait.hpp"
 
 namespace lyra::runtime {
 
-SourceFollower::SourceFollower(const Trigger& source, OwnedCall changed)
+SourceFollower::SourceFollower(const ErasedReference& source, OwnedCall changed)
     : changed_(std::move(changed)) {
-  EnrolOnPlace(membership_, this, WritesTold::kEach, source);
+  Trigger watched(WatchedPlace{source.ReportsTo()}, Observation{}, {}, 0, 0);
+  watched.through = &source;
+  watched.part.path = source.path;
+  EnrolOnPlace(membership_, this, WritesTold::kEach, watched);
 }
 
 SourceFollower::~SourceFollower() = default;
