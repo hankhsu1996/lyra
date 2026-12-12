@@ -136,11 +136,11 @@ auto lyra_rt_file_ungetc(
 auto lyra_rt_file_gets(
     void* files, std::int64_t fd, const void* answer_type, void* out) -> void*;
 // LRM 21.3.4.3 `$fscanf`, parsing from the descriptor's stream: the completion
-// is `$sscanf`'s, the count and one value per prototype.
+// is `$sscanf`'s, the two counts and one value per output.
 auto lyra_rt_file_scan(
-    void* files, std::int64_t fd, const void* format, const void* prototypes,
-    const void* prototypes_type, const void* location, const void* answer_type,
-    void* out) -> void*;
+    void* files, std::int64_t fd, const void* format, const void* scope_path,
+    const void* time_format, std::int64_t timeunit_power, const void* location,
+    const void* answer_type, void* out) -> void*;
 auto lyra_rt_file_error(
     void* files, std::int64_t fd, const void* answer_type, void* out) -> void*;
 auto lyra_rt_file_read(
@@ -1677,6 +1677,9 @@ void lyra_rt_assert(bool holds, const char* message, const void* location);
 auto lyra_rt_string_from_bits(
     const void* bits, std::int64_t bits_width, bool bits_are_four_state,
     void* out) -> void*;
+// LRM 6.16: text taken as a string literal assigned to a string variable, its
+// NUL bytes removed.
+auto lyra_rt_string_from_literal_text(const void* text, void* out) -> void*;
 // The C string a `string` crosses the DPI-C boundary as (LRM 35.5.6). It points
 // into the SV value, which outlives the call, so the foreign side may read it
 // for the call's duration.
@@ -1718,13 +1721,14 @@ void lyra_rt_string_bintoa(
 void lyra_rt_string_realtoa(void* value, const void* number);
 
 // LRM 21.3.4.3 `$sscanf`, resolved through the domain of the text it reads.
-// `prototypes` is the product of one value per conversion, stating the shape
-// each parses into; the completion leads with the matched-conversion count,
-// then carries one value per prototype.
+// The completion leads with the count of input items and the count of outputs
+// written, then carries one value per output, each of the type `answer_type`
+// states for it. The hierarchical name a `%m` answers and the time scale a
+// `%t` is read against are facts of the call site, so they arrive as operands.
 auto lyra_rt_string_scan_string(
-    const void* input, const void* format, const void* prototypes,
-    const void* prototypes_type, const void* location, const void* answer_type,
-    void* out) -> void*;
+    const void* input, const void* format, const void* scope_path,
+    const void* time_format, std::int64_t timeunit_power, const void* location,
+    const void* answer_type, void* out) -> void*;
 // The text `$sscanf` reads an unpacked array of bytes as: the characters of the
 // array's stream `run`, a zero byte included.
 auto lyra_rt_string_of_characters(const void* run, void* out) -> void*;
@@ -2483,6 +2487,14 @@ auto lyra_rt_rendered_format_arg_make(const void* pattern, void* out) -> void*;
 // conversion gives it beside the text LRM 21.2.1.6 renders it as.
 auto lyra_rt_characters_format_arg_make(
     const void* text, const void* pattern, void* out) -> void*;
+// An operand that is an unpacked structure or union %u and %z write: the
+// integral value whose unformatted form is its members', whether a tagged
+// union's tag let every member be read, and the text LRM 21.2.1.6 renders it
+// as.
+auto lyra_rt_record_format_arg_make(
+    const void* value, std::int64_t value_width, bool value_is_signed,
+    bool value_is_four_state, bool every_member_read, const void* pattern,
+    void* out) -> void*;
 // LRM 21.2.1.7: the text the string conversion gives the bytes a run holds.
 auto lyra_rt_string_conversion_text(const void* run, void* out) -> void*;
 auto lyra_rt_unmanagedref_format_arg_make(const void* value, void* out)

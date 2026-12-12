@@ -11,7 +11,6 @@
 
 #include "lyra/base/component_index.hpp"
 #include "lyra/base/internal_error.hpp"
-#include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
@@ -21,7 +20,6 @@
 #include "lyra/lowering/hir_to_mir/callee_interface.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/condition.hpp"
-#include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
@@ -44,23 +42,28 @@ namespace lyra::lowering::hir_to_mir {
 
 namespace {
 
-// A scan completes with the matched-conversion count, then one value per
-// conversion in the order the call named them (LRM 21.3.4.3). The positions
-// and the type the call carries are stated together here, so a step reading a
-// component and the type declaring it cannot come to disagree.
-constexpr base::ComponentIndex kScanMatched{0};
+// A scan completes with the count of input items it matched, which the call
+// returns, then the count of outputs it wrote from the first, then one value
+// per output in the order the call named them (LRM 21.3.4.3). The two counts
+// differ by the `%m` conversions, which write an output and read no input
+// item. The positions and the type the call carries are stated together here,
+// so a step reading a component and the type declaring it cannot come to
+// disagree.
+constexpr base::ComponentIndex kScanItems{0};
+constexpr base::ComponentIndex kScanOutputsWritten{1};
 
-auto ScanParsedValue(std::size_t conversion) -> base::ComponentIndex {
+auto ScanParsedValue(std::size_t output) -> base::ComponentIndex {
   return base::ComponentIndex{
-      kScanMatched.value + 1 + static_cast<std::uint32_t>(conversion)};
+      kScanOutputsWritten.value + 1 + static_cast<std::uint32_t>(output)};
 }
 
 auto ScanCompletionComponents(
-    mir::TypeId matched, const std::vector<mir::TypeId>& parsed)
+    mir::TypeId count, const std::vector<mir::TypeId>& parsed)
     -> std::vector<mir::TypeId> {
   std::vector<mir::TypeId> components;
-  components.reserve(parsed.size() + 1);
-  components.push_back(matched);
+  components.reserve(parsed.size() + 2);
+  components.push_back(count);
+  components.push_back(count);
   components.insert(components.end(), parsed.begin(), parsed.end());
   return components;
 }
@@ -129,29 +132,14 @@ auto EmitScanOperandsKnown(
   return BuildMirLogicalAnd(unit, body, bit_t, known);
 }
 
-auto ValidateTargetType(
-    const mir::CompilationUnit& unit, mir::TypeId mir_type,
-    support::ScanSourceKind source_kind, diag::SourceSpan span)
-    -> diag::Result<void> {
-  const auto& target = unit.types.Get(mir_type);
-  if (target.IsDeclaredBy(support::LibraryDecl::kString)) return {};
-  if (target.IsIntegral()) return {};
-  if (IsArrayOfBytes(unit, mir_type)) return {};
-  return diag::Fail(
-      span, diag::DiagCode::kUnsupportedSubroutineArgument,
-      "a '{}' output argument other than an integral variable, a string "
-      "variable or an unpacked array of bytes is not yet supported",
-      source_kind == support::ScanSourceKind::kFile ? "$fscanf" : "$sscanf");
-}
-
 }  // namespace
 
 auto LowerScanSystemSubroutineCall(
     ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
-    const support::ScanSystemSubroutineInfo& info, diag::SourceSpan span)
-    -> diag::Result<mir::Expr> {
+    const support::ScanSystemSubroutineInfo& info) -> diag::Result<mir::Expr> {
   // $fscanf(fd, format, target...) / $sscanf(str, format, target...) --
-  // LRM 21.3.4.3. Source and format, then one target per conversion.
+  // LRM 21.3.4.3. Source and format, then one output per conversion that
+  // assigns.
   const std::vector<hir::ExprId> operands = RequiredOperands(call);
   if (operands.size() < 3) {
     throw InternalError(
@@ -176,14 +164,12 @@ auto LowerScanSystemSubroutineCall(
   for (std::size_t i = 2; i < operands.size(); ++i) {
     const auto& hir_arg = hir_proc.exprs.Get(operands[i]);
     const mir::TypeId mir_type = unit_lowerer.TranslateType(hir_arg.type);
-    auto valid_or = ValidateTargetType(unit, mir_type, info.source, span);
-    if (!valid_or) return std::unexpected(std::move(valid_or.error()));
     output_types.push_back(mir_type);
     target_types.push_back(TypeReadInto(unit, mir_type));
   }
 
-  // LRM 21.3.4.3 returns a matched-conversion count and writes the parsed
-  // values to the call's output lvalues; both effects are steps of one block
+  // LRM 21.3.4.3 returns a count of input items and writes the parsed values
+  // to the call's output lvalues; both effects are steps of one block
   // expression, so the call sits in expression position.
   BlockBuilder steps(frame);
   mir::Builder body = steps.Body();
@@ -241,7 +227,9 @@ auto LowerScanSystemSubroutineCall(
   // `$sscanf` reads the string its source names. LRM 21.3.4.3(a) gives
   // `$sscanf` alone the rule that a null character counts as white space, so
   // which of the two parses runs is fixed by the system function the source
-  // names, not by the bytes it receives.
+  // names, not by the bytes it receives. The parse is generic over the type
+  // each conversion's output is read at, which is what the field it reads is
+  // converted to.
   mir::Direct parse_fn{};
   mir::ExprId source_id{};
   if (is_file) {
@@ -249,25 +237,19 @@ auto LowerScanSystemSubroutineCall(
       throw InternalError(
           "LowerScanSystemSubroutineCall: $fscanf fd is not packed-integer");
     }
-    const mir::ExprId runtime_id = scan_body_builder.Add(
-        BuildCurrentRuntimeCallExpr(process.Owner().Unit()));
     const mir::ExprId files_id = scan_body_builder.Add(
-        mir::Expr{
-            .data =
-                mir::CallExpr{
-                    .callee =
-                        mir::Direct{
-                            .target = support::BuiltinFn::kFiles,
-                            .receiver = runtime_id},
-                    .arguments = {}},
-            .type = unit.builtins.files});
+        BuildFilesCallExpr(unit_lowerer, scan_body_builder));
     parse_fn = mir::Direct{
-        .target = support::BuiltinFn::kFileScan, .receiver = files_id};
+        .target = support::BuiltinFn::kFileScan,
+        .receiver = files_id,
+        .type_arguments = target_types};
     source_id = BuildToInt64Call(
         unit, scan_body_builder,
         scan_body_builder.ReadLocal(source_var, raw_source_type));
   } else {
-    parse_fn = mir::Direct{.target = support::BuiltinFn::kScanString};
+    parse_fn = mir::Direct{
+        .target = support::BuiltinFn::kScanString,
+        .type_arguments = target_types};
     source_id = LiftStringSource(
         unit_lowerer, scan_frame, raw_source_type,
         scan_body_builder.ReadLocal(source_var, raw_source_type));
@@ -277,20 +259,15 @@ auto LowerScanSystemSubroutineCall(
       unit_lowerer, scan_frame, format_type,
       scan_body_builder.ReadLocal(format_var, format_type));
 
-  // One prototype per conversion. It states the shape that conversion parses
-  // into, which nothing else on the call states, and it is what the completion
-  // carries back where no conversion reached it.
-  std::vector<mir::ExprId> prototypes;
-  prototypes.reserve(target_types.size());
-  for (const mir::TypeId target_type : target_types) {
-    prototypes.push_back(scan_body_builder.Add(BuildDefaultValueExpr(
-        unit_lowerer.Unit(), scan_body_builder, target_type)));
-  }
-  const mir::ExprId prototypes_id = scan_body_builder.Add(
-      mir::Expr{
-          .data = mir::CompositeExpr{.parts = std::move(prototypes)},
-          .type = unit.types.Intern(
-              mir::Type{mir::TupleType{.elements = target_types}})});
+  // The hierarchical name a `%m` reads and the time scale a `%t` reads its
+  // number against are facts of the call site, not of the format text, so they
+  // reach the parse as operands.
+  const mir::ExprId path_id = BuildHierarchicalNameExpr(unit, scan_frame);
+  const mir::ExprId time_format_id =
+      BuildTimeFormatExpr(unit, scan_body_builder);
+  const mir::ExprId time_unit_power = mir::BuildMachineIntLiteral(
+      unit, scan_body_builder,
+      static_cast<std::int64_t>(process.Resolution().unit_power));
 
   const mir::TypeId payload_type = CompletionPayloadType(
       unit, ScanCompletionComponents(integer_t, target_types));
@@ -299,7 +276,9 @@ auto LowerScanSystemSubroutineCall(
           .data =
               mir::CallExpr{
                   .callee = parse_fn,
-                  .arguments = {source_id, format_id, prototypes_id}},
+                  .arguments =
+                      {source_id, format_id, path_id, time_format_id,
+                       time_unit_power}},
           .type = payload_type});
   const mir::LocalId completion =
       steps.Bindings().DeclareAnonymous(payload_type);
@@ -314,14 +293,16 @@ auto LowerScanSystemSubroutineCall(
               mir::MakeAssignExpr(
                   unit.builtins, count_target,
                   ProjectCompletionComponent(
-                      scan_body_builder, completion, payload_type, kScanMatched,
+                      scan_body_builder, completion, payload_type, kScanItems,
                       integer_t)))});
 
-  // LRM 21.3.4.3: the k-th output lvalue is only written when at least
-  // k+1 matches were made, so the commit is gated on the matched count.
+  // LRM 21.3.4.3: an output no conversion reached keeps its value, and the
+  // scan writes its outputs from the first, so the k-th is written when the
+  // scan wrote more than k.
   for (std::size_t k = 0; k < target_types.size(); ++k) {
-    const mir::ExprId count_read_id =
-        scan_body_builder.ReadLocal(count_var, integer_t);
+    const mir::ExprId outputs_written_id = ProjectCompletionComponent(
+        scan_body_builder, completion, payload_type, kScanOutputsWritten,
+        integer_t);
     const mir::ExprId k_lit_id = mir::BuildIntegerLiteral(
         unit, scan_body_builder, static_cast<std::int64_t>(k + 1));
     // The count is an `integer`, so the comparison answers a bit that can be
@@ -329,7 +310,7 @@ auto LowerScanSystemSubroutineCall(
     const mir::ExprId cond_id = scan_body_builder.Add(
         mir::MakeBinary(
             unit, scan_body_builder.Body(), mir::BinaryOp::kGreaterEqual,
-            count_read_id, k_lit_id,
+            outputs_written_id, k_lit_id,
             mir::OneBitAnswerType(unit, std::array{integer_t, integer_t})));
 
     mir::Block then_body;

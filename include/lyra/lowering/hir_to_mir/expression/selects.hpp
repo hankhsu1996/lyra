@@ -72,9 +72,10 @@ template <ExprLowerer Lowerer>
 
 // The step to member `index` of the unpacked structure or union `aggregate`
 // where whoever takes it has already found the member there: a pattern behind
-// its own test of the tag (LRM 12.6), a rendering printing the member the tag
-// names (LRM 21.2.1.6). A tagged union's member is then the component at the
-// union's start with nothing to check, as rustc's downcast after a match is.
+// its own test of the tag (LRM 12.6), a print reading the member the tag names
+// (LRM 21.2.1.1, 21.2.1.6). A tagged union's member is then the component at
+// the union's start with nothing to check, as rustc's downcast after a match
+// is.
 [[nodiscard]] auto TestedMemberStep(
     const UnitLowerer& unit_lowerer, const hir::Type& aggregate,
     base::ComponentIndex index, mir::TypeId part_type) -> DescentStep;
@@ -118,9 +119,9 @@ template <ExprLowerer Lowerer>
 // Whether `subject`, a tagged union of type `subject_type`, holds the member at
 // `index`, as a machine boolean, its tag compared as `keyword` compares; a
 // packed union of one member carries a tag of no bits (LRM 7.3.2) and always
-// holds it. What a pattern tests (LRM 12.6), under the keyword of the case
-// statement governing it, and what `%p` prints (LRM 21.2.1.6), exactly, both
-// ask it.
+// holds it. A pattern asks it under the keyword of the case statement
+// governing it (LRM 12.6), and a print reading the member the tag names (LRM
+// 21.2.1.1, 21.2.1.6) asks it exactly.
 [[nodiscard]] auto BuildHoldsMember(
     UnitLowerer& unit_lowerer, mir::Builder block, mir::ExprId subject,
     hir::TypeId subject_type, base::ComponentIndex index,

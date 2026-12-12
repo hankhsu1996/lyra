@@ -218,14 +218,15 @@ class FileTable {
   auto ScanInputOf(std::int64_t fd) -> FileScanInput;
 
   // LRM 21.3.4.3 $fscanf. Parses from `fd`'s stream under `format`, taking
-  // only the bytes the parse accepts, and completes with the matched-conversion
-  // count and one value per conversion; each of `prototypes` is what its
-  // conversion answers with where the scan stopped before reaching it.
+  // only the bytes the parse accepts, and completes as `value::Scan` does;
+  // `scope_path`, `time_format` and `timeunit_power` are what the call site
+  // states for `%m` and `%t`.
   template <typename... Targets>
   auto Scan(
       std::int64_t fd, const value::String& format,
-      value::Tuple<Targets...> prototypes, base::SourceLocation at)
-      -> value::Tuple<value::Integer, Targets...>;
+      const value::String& scope_path, const value::TimeFormat& time_format,
+      std::int64_t timeunit_power, base::SourceLocation at)
+      -> value::Tuple<value::Integer, value::Integer, Targets...>;
 
   // LRM 21.3.4.4 $fread into a packed destination. Reads (width+7)/8 bytes
   // big-endian (first byte fills MSBs) into the destination at its own type,
@@ -416,10 +417,11 @@ class FileScanInput final : public value::ScanInput {
   }
 
   auto Peek() -> int override;
-  auto Consume() -> int override;
-  void Unget(int byte) override;
 
  private:
+  auto ConsumeByte() -> int override;
+  void UngetByte(int byte) override;
+
   FileTable::Sentry sentry_;
   File* file_;
 };
@@ -432,10 +434,12 @@ void ReadBigEndian(
 template <typename... Targets>
 auto FileTable::Scan(
     std::int64_t fd, const value::String& format,
-    value::Tuple<Targets...> prototypes, base::SourceLocation at)
-    -> value::Tuple<value::Integer, Targets...> {
+    const value::String& scope_path, const value::TimeFormat& time_format,
+    std::int64_t timeunit_power, base::SourceLocation at)
+    -> value::Tuple<value::Integer, value::Integer, Targets...> {
   FileScanInput input = ScanInputOf(fd);
-  return value::Scan(input, format, std::move(prototypes), at);
+  return value::Scan<Targets...>(
+      input, format, scope_path, time_format, timeunit_power, at);
 }
 
 template <value::IntegralValue T>

@@ -32,6 +32,8 @@ enum class FormatKind : std::uint8_t {
   kRealGeneral,
   kAssignmentPattern,
   kTime,
+  kUnformattedTwoState,
+  kUnformattedFourState,
 };
 
 // One conversion's modifiers. LRM 21.2.1.2 gives a conversion a single modifier
@@ -79,6 +81,13 @@ struct TimeFormat {
   std::int32_t precision = 0;
   std::string suffix;
   std::int32_t min_width = 20;
+
+  // How many digits a time in the display unit keeps after its decimal point,
+  // writing one (LRM 21.2.1.3) or reading one (LRM 21.3.4.3): none for a
+  // precision below zero.
+  [[nodiscard]] auto FractionDigits() const -> std::int32_t {
+    return precision >= 0 ? precision : 0;
+  }
 };
 
 struct TimeUnitSpelling {
@@ -182,7 +191,33 @@ struct FormatArg {
   // refuses.
   [[nodiscard]] static auto Characters(
       const String& text, const String& pattern) -> FormatArg;
+
+  // An unpacked structure or union. Under %u and %z it reads as `members`, the
+  // integral value whose unformatted form is its members' (LRM 21.2.1.1), and
+  // under the assignment pattern as `pattern`. The language defines no other
+  // conversion for it, and this refuses every other. Where not
+  // `every_member_read`, a tagged union on the way held another member than its
+  // first, so %u and %z raise the mismatch reading that member raises.
+  template <IntegralValue T>
+  [[nodiscard]] static auto Record(
+      const T& members, bool every_member_read, const String& pattern)
+      -> FormatArg;
 };
+
+// Whether `kind` writes a value without formatting rather than as text (LRM
+// 21.2.1.1 `%u`, `%z`).
+[[nodiscard]] auto WritesUnformattedData(FormatKind kind) -> bool;
+
+// Refuses every conversion but the unformatted ones, which with the assignment
+// pattern are all the language defines for an unpacked structure or union. The
+// assignment pattern never reaches a format function, being the operand's own
+// text.
+void RequireUnformattedConversion(FormatKind kind);
+
+// Refuses `kind` for an unpacked structure or union a member of which a tagged
+// union's tag kept from being read: as the conversion above refuses it, or,
+// under an unformatted conversion, as reading the member does (LRM 11.9).
+[[noreturn]] void RefuseUnreadMembers(FormatKind kind);
 
 // Build a FormatArg that borrows `value`, which must outlive every use of the
 // returned arg. A program builds one over a reference it states, to storage or
@@ -211,6 +246,23 @@ inline FormatArg::FormatArg(const ObjectRef& value)
 template <IntegralValue T>
 auto FormatArg::Patterned(const T& value, const String& pattern) -> FormatArg {
   FormatArg arg = MakeFormatArg(value);
+  arg.pattern = &pattern;
+  return arg;
+}
+template <IntegralValue T>
+auto FormatArg::Record(
+    const T& members, bool every_member_read, const String& pattern)
+    -> FormatArg {
+  const FormatFn read = [](const FormatSpec& spec, const FormatArg& arg,
+                           FormatContext& ctx) {
+    RequireUnformattedConversion(spec.kind);
+    Formatter<T>::Format(spec, *static_cast<const T*>(arg.ptr), ctx);
+  };
+  const FormatFn unread = [](const FormatSpec& spec, const FormatArg&,
+                             FormatContext&) {
+    RefuseUnreadMembers(spec.kind);
+  };
+  FormatArg arg{&members, every_member_read ? read : unread};
   arg.pattern = &pattern;
   return arg;
 }

@@ -472,17 +472,15 @@ auto FileScanInput::Peek() -> int {
   return byte == File::kEndOfFile ? kNoByte : byte;
 }
 
-auto FileScanInput::Consume() -> int {
+auto FileScanInput::ConsumeByte() -> int {
   if (file_ == nullptr) return kNoByte;
   const int byte = file_->Take();
   return byte == File::kEndOfFile ? kNoByte : byte;
 }
 
-void FileScanInput::Unget(int byte) {
+void FileScanInput::UngetByte(int byte) {
   if (file_ == nullptr || !file_->Unget(static_cast<char>(byte))) {
-    throw InternalError(
-        "a scan gave back a byte its input has no room for -- please report "
-        "this as a bug");
+    throw InternalError("a scan gave back a byte its input has no room for");
   }
 }
 

@@ -9,13 +9,11 @@
 #include <string_view>
 #include <vector>
 
-#include "lyra/base/overloaded.hpp"
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/runtime/command_line.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/integral_words.hpp"
-#include "lyra/value/real.hpp"
 #include "lyra/value/scan.hpp"
 #include "lyra/value/string.hpp"
 
@@ -170,39 +168,6 @@ auto MatchValuePlusarg(
     -> std::optional<MatchedPlusarg> {
   return MatchValuePlusarg(
       runtime.CommandLine().Plusargs(), user_string.View());
-}
-
-auto PlusargFieldAsReal(const value::ScanField& field) -> value::Real {
-  return std::visit(
-      Overloaded{
-          [](const value::WrittenWords& number) {
-            return value::Real::ConvertFromIntegral(number.View());
-          },
-          [](const value::Real& real) { return real; },
-          [](const value::String&) -> value::Real {
-            throw SimulationError(
-                "text read by '$value$plusargs' does not convert to a real "
-                "number");
-          },
-      },
-      field);
-}
-
-auto PlusargFieldAsText(const value::ScanField& field) -> value::String {
-  return std::visit(
-      Overloaded{
-          [](const value::WrittenWords&) -> value::String {
-            throw SimulationError(
-                "a number read by '$value$plusargs' does not convert to text");
-          },
-          [](const value::Real&) -> value::String {
-            throw SimulationError(
-                "a real number read by '$value$plusargs' does not convert to "
-                "text");
-          },
-          [](const value::String& text) { return text; },
-      },
-      field);
 }
 
 }  // namespace lyra::runtime

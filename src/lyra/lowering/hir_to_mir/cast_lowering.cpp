@@ -390,7 +390,15 @@ auto IsArrayOfBytes(const mir::CompilationUnit& unit, mir::TypeId type)
 
 auto TypeReadInto(const mir::CompilationUnit& unit, mir::TypeId variable)
     -> mir::TypeId {
-  return IsArrayOfBytes(unit, variable) ? unit.builtins.string : variable;
+  if (IsArrayOfBytes(unit, variable)) return unit.builtins.string;
+  const mir::Type& type = unit.types.Get(variable);
+  if (!type.IsDeclaredBy(support::LibraryDecl::kString) && !type.IsIntegral() &&
+      !type.Is<mir::RealType>()) {
+    throw InternalError(
+        "TypeReadInto: text is read into a variable of a type no conversion "
+        "stores into");
+  }
+  return variable;
 }
 
 auto CharactersOf(

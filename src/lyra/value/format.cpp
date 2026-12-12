@@ -24,6 +24,7 @@
 #include "lyra/value/object_ref.hpp"
 #include "lyra/value/real.hpp"
 #include "lyra/value/string.hpp"
+#include "lyra/value/tagged_union.hpp"
 #include "lyra/value/unmanaged_ref.hpp"
 
 namespace lyra::value {
@@ -84,6 +85,8 @@ auto PaddingOf(const FormatSpec& spec) -> FieldPadding {
     case FormatKind::kChar:
     case FormatKind::kAssignmentPattern:
     case FormatKind::kTime:
+    case FormatKind::kUnformattedTwoState:
+    case FormatKind::kUnformattedFourState:
       return {.fill = ' ', .on_right = spec.left_align};
   }
   std::unreachable();
@@ -132,6 +135,12 @@ auto FormatRealOperand(
     case FormatKind::kChar:
       return FormatIntegral(
           spec, value.template ToIntegral<Held>().AsWords().View());
+    // LRM 21.2.1.1 defines unformatted data for a packed value, an unpacked
+    // structure and an unpacked union, and a real is none of them. Only a
+    // format string the program computes reaches here.
+    case FormatKind::kUnformattedTwoState:
+    case FormatKind::kUnformattedFourState:
+      throw SimulationError("a real is not written as binary data");
     case FormatKind::kRealDecimal:
       return RealConversionText(spec, std::chars_format::fixed, value.Value());
     case FormatKind::kRealExponential:
@@ -217,6 +226,40 @@ void Format(const FormatSpec& spec, FormatArg arg, FormatContext& ctx) {
         "an aggregate is printed only by the assignment pattern conversion");
   }
   arg.format_fn(spec, arg, ctx);
+}
+
+void RequireUnformattedConversion(FormatKind kind) {
+  if (!WritesUnformattedData(kind)) {
+    throw SimulationError(
+        "an unpacked structure or union is printed only by the assignment "
+        "pattern conversion or as binary data");
+  }
+}
+
+void RefuseUnreadMembers(FormatKind kind) {
+  RequireUnformattedConversion(kind);
+  throw SimulationError("{}", kInconsistentMemberRead);
+}
+
+auto WritesUnformattedData(FormatKind kind) -> bool {
+  switch (kind) {
+    case FormatKind::kUnformattedTwoState:
+    case FormatKind::kUnformattedFourState:
+      return true;
+    case FormatKind::kDecimal:
+    case FormatKind::kHex:
+    case FormatKind::kBinary:
+    case FormatKind::kOctal:
+    case FormatKind::kString:
+    case FormatKind::kChar:
+    case FormatKind::kRealDecimal:
+    case FormatKind::kRealExponential:
+    case FormatKind::kRealGeneral:
+    case FormatKind::kAssignmentPattern:
+    case FormatKind::kTime:
+      return false;
+  }
+  std::unreachable();
 }
 
 auto Format(
@@ -307,6 +350,8 @@ auto FormatIntegralOperand(
     case FormatKind::kOctal:
     case FormatKind::kChar:
     case FormatKind::kString:
+    case FormatKind::kUnformattedTwoState:
+    case FormatKind::kUnformattedFourState:
       return FormatIntegral(spec, value);
     // A real conversion writes the real the language converts the value to
     // (LRM 6.12.1).
@@ -344,6 +389,11 @@ void Formatter<String>::Format(
   if (spec.kind == FormatKind::kTime) {
     // LRM 21.2.1.3.
     throw SimulationError("a string operand cannot be formatted as '%t'");
+  }
+  // LRM 21.2.1.1 defines unformatted data for a packed value, an unpacked
+  // structure and an unpacked union, and a string is none of them.
+  if (WritesUnformattedData(spec.kind)) {
+    throw SimulationError("a string is not written as binary data");
   }
   // LRM 21.2.1.6: a string element of an assignment pattern prints quoted, and
   // like every element occupies no field of its own.

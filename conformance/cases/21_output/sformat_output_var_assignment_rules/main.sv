@@ -4,10 +4,16 @@
 // the text and dropping the leftmost characters when it is narrower, while an
 // unpacked array of bytes takes it left-justified from the array's left bound:
 // one of fixed size keeps its count, and a dynamic array or a queue holds as
-// many elements as the text has characters (LRM 21.3.3, 5.9, 7.6).
+// many elements as the text has characters (LRM 21.3.3, 5.9, 7.6). A string
+// destination holds no NUL, so a zero character the text holds is dropped
+// there, as it is from the string `$sformatf` returns, while an integral
+// destination keeps it as the zero byte it is (LRM 6.16).
 module Top;
   bit [31:0] wider_than_text;
   bit [15:0] narrower_than_text;
+  bit [31:0] holding_a_zero;
+  string text;
+  string returned;
   byte letters[0:5];
   byte unsigned unsigned_letters[0:1];
   byte dynamic_letters[];
@@ -21,6 +27,9 @@ module Top;
     dynamic_letters = '{1, 2, 3, 4};
     $sformat(dynamic_letters, "%0d", 42);
     $swrite(queued_letters, "abc");
+    $sformat(holding_a_zero, "%c%c", 8'h41, 8'h00);
+    $sformat(text, "%c%c%c", 8'h41, 8'h00, 8'h42);
+    returned = $sformatf("%c%c", 8'h00, 8'h43);
   end
 
   final begin
@@ -46,6 +55,15 @@ module Top;
     if (queued_letters.size() !== 3 || queued_letters[0] !== "a" ||
         queued_letters[2] !== "c")
       $fatal(1, "a queue held %p, expected a, b and c", queued_letters);
+    if (holding_a_zero !== 32'h0000_4100)
+      $fatal(1, "an integral destination held %0h, expected 4100",
+             holding_a_zero);
+    if (text != "AB" || text.len() !== 2)
+      $fatal(1, "a string destination held %0d characters, expected A and B",
+             text.len());
+    if (returned != "C" || returned.len() !== 1)
+      $fatal(1, "$sformatf returned %0d characters, expected C",
+             returned.len());
     $display("All checks passed");
   end
 endmodule

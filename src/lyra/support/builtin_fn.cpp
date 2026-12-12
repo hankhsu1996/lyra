@@ -34,7 +34,9 @@ auto IntegralEntry(IntegralOp op, EntryDeclaration declaration)
   return {
       .name = operation.name,
       .declaration = declaration,
-      .takes_a_type_argument = AnswersAtTheTypeOfTheCall(operation.answer),
+      .type_parameters = AnswersAtTheTypeOfTheCall(operation.answer)
+                             ? TypeParameters::kOne
+                             : TypeParameters::kNone,
       .takes_the_location = false,
       .can_unwind = false,
       .integral = op};
@@ -170,7 +172,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "element_slice",
           .declaration = Method{"Slice"},
-          .takes_a_type_argument = true,
+          .type_parameters = TypeParameters::kOne,
           .takes_the_location = false,
           .selects = PartSelection::kSlice,
           .operands = {kMachine, kPosition},
@@ -246,7 +248,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "to_bitstream",
           .declaration = Method{"ToBitstream"},
-          .takes_a_type_argument = true,
+          .type_parameters = TypeParameters::kOne,
           .answer_told = AnswerTold::kIntegralExtent};
     case BuiltinFn::kFromBitstream:
       return {
@@ -318,7 +320,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "bitvec_load",
           .declaration = Method{"Load"},
-          .takes_a_type_argument = true,
+          .type_parameters = TypeParameters::kOne,
           .takes_the_location = false,
           .operands = {kMachine, kMachine},
           .answer_told = AnswerTold::kIntegralExtent};
@@ -839,7 +841,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "to_bound_free",
           .declaration = Method{"ToBoundFree"},
-          .takes_a_type_argument = true};
+          .type_parameters = TypeParameters::kOne};
     case BuiltinFn::kFromBoundFree:
       return {
           .name = "from_bound_free",
@@ -1156,7 +1158,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "leased_reference",
           .declaration = Method{"Reference"},
-          .takes_a_type_argument = true,
+          .type_parameters = TypeParameters::kOne,
           .takes_the_location = false};
     case BuiltinFn::kReportsTo:
       return {
@@ -1187,13 +1189,13 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "attach_driver",
           .declaration = Method{"AttachDriver"},
-          .takes_a_type_argument = true,
+          .type_parameters = TypeParameters::kOne,
           .takes_the_location = true};
     case BuiltinFn::kAttachThreeStateDriver:
       return {
           .name = "attach_three_state_driver",
           .declaration = Method{"AttachThreeStateDriver"},
-          .takes_a_type_argument = true,
+          .type_parameters = TypeParameters::kOne,
           .takes_the_location = true};
     case BuiltinFn::kAttachWholeDriver:
       return {
@@ -1454,6 +1456,12 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "characters_format_arg_make",
           .declaration = StaticFactory{"Characters"},
           .takes_the_location = false};
+    case BuiltinFn::kRecordFormatArgMake:
+      return {
+          .name = "record_format_arg_make",
+          .declaration = StaticFactory{"Record"},
+          .takes_the_location = false,
+          .operands = {kNumber}};
     case BuiltinFn::kStringConversionText:
       return {
           .name = "string_conversion_text",
@@ -1522,13 +1530,13 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = Method{"ResetTimeFormat"},
           .takes_the_runtime_handle = true,
           .takes_the_location = false};
-    // The input, the format, and the value each conversion starts from, a
-    // tuple crossing with its type (LRM 21.3.4.3).
+    // Generic over the type each conversion's output is read at (LRM
+    // 21.3.4.3), which is what the field read is converted to.
     case BuiltinFn::kScanString:
       return {
           .name = "scan_string",
           .declaration = ValueFunction("ScanString"),
-          .operands = {kMachine, kMachine, kTyped},
+          .type_parameters = TypeParameters::kPack,
           .answer_told = AnswerTold::kAnswerType};
     case BuiltinFn::kStringOfCharacters:
       return {
@@ -1566,13 +1574,13 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = Method{"Gets"},
           .takes_the_location = false,
           .answer_told = AnswerTold::kAnswerType};
-    // The file table, the descriptor, the format, and the value each
-    // conversion starts from, a tuple crossing with its type (LRM 21.3.4.3).
+    // Generic over the type each conversion's output is read at, as
+    // `$sscanf` is (LRM 21.3.4.3).
     case BuiltinFn::kFileScan:
       return {
           .name = "file_scan",
           .declaration = Method{"Scan"},
-          .operands = {kMachine, kMachine, kMachine, kTyped},
+          .type_parameters = TypeParameters::kPack,
           .answer_told = AnswerTold::kAnswerType};
     case BuiltinFn::kFileRead:
       return {
@@ -1718,7 +1726,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "selection_key",
           .declaration = Method{"Key"},
-          .takes_a_type_argument = true,
+          .type_parameters = TypeParameters::kOne,
           .takes_the_location = false,
           .answer_told = AnswerTold::kAnswerType};
     case BuiltinFn::kSettleKey:
@@ -1822,7 +1830,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "value_plusargs",
           .declaration = RuntimeFunction("ValuePlusargs"),
-          .takes_a_type_argument = true,
+          .type_parameters = TypeParameters::kOne,
           .takes_the_runtime_handle = true,
           .answer_told = AnswerTold::kAnswerType};
     case BuiltinFn::kRunHostCommand:
@@ -1930,7 +1938,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "memory_words_word",
           .declaration = Method{"Word"},
-          .takes_a_type_argument = true,
+          .type_parameters = TypeParameters::kOne,
           .takes_the_location = false,
           .answer_told = AnswerTold::kAnswerType};
     case BuiltinFn::kMemoryWordsPut:
@@ -2348,7 +2356,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "object_of",
           .declaration = Method{"Object"},
-          .takes_a_type_argument = true};
+          .type_parameters = TypeParameters::kOne};
     case BuiltinFn::kDynamicCast:
       return {
           .name = "dynamic_cast",
@@ -2429,7 +2437,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration =
               FreeFunction{
                   .scope = "lyra::value", .identifier = "ElementDefault"},
-          .takes_a_type_argument = true,
+          .type_parameters = TypeParameters::kOne,
           .takes_the_location = false,
           .can_unwind = false};
     case BuiltinFn::kDiscardedWrite:
@@ -2438,7 +2446,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration =
               FreeFunction{
                   .scope = "lyra::value", .identifier = "DiscardedWrite"},
-          .takes_a_type_argument = true,
+          .type_parameters = TypeParameters::kOne,
           .takes_the_location = false,
           .can_unwind = false};
     case BuiltinFn::kTypeRecordOf:
@@ -2447,7 +2455,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration =
               FreeFunction{
                   .scope = "lyra::value", .identifier = "TypeRecordOf"},
-          .takes_a_type_argument = true,
+          .type_parameters = TypeParameters::kOne,
           .takes_the_location = false,
           .can_unwind = false};
     case BuiltinFn::kSizeOf:
@@ -2455,7 +2463,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "size_of",
           .declaration =
               FreeFunction{.scope = "lyra::value", .identifier = "SizeOf"},
-          .takes_a_type_argument = true,
+          .type_parameters = TypeParameters::kOne,
           .takes_the_location = false,
           .can_unwind = false};
     case BuiltinFn::kAlignOf:
@@ -2463,14 +2471,14 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "align_of",
           .declaration =
               FreeFunction{.scope = "lyra::value", .identifier = "AlignOf"},
-          .takes_a_type_argument = true,
+          .type_parameters = TypeParameters::kOne,
           .takes_the_location = false,
           .can_unwind = false};
     case BuiltinFn::kUnsize:
       return {
           .name = "unsize",
           .declaration = RuntimeFunction("Unsize"),
-          .takes_a_type_argument = true,
+          .type_parameters = TypeParameters::kOne,
           .type_argument_named = TypeArgumentNamed::kTheCallSignature,
           .takes_the_location = false};
     case BuiltinFn::kAnyMake:
@@ -2483,7 +2491,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "see_as_any",
           .declaration = RuntimeFunction("SeeAsAny"),
-          .takes_a_type_argument = true,
+          .type_parameters = TypeParameters::kOne,
           .takes_the_location = false,
           .operands = {kMachine, kMachine, kMachine},
           .answer_told = AnswerTold::kTypeCalledAt,
@@ -3247,7 +3255,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "to_integral",
           .declaration = Method{"ToIntegral"},
-          .takes_a_type_argument = true,
+          .type_parameters = TypeParameters::kOne,
           .takes_the_location = false,
           .answer_told = AnswerTold::kIntegralExtent};
     case BuiltinFn::kTruncate:
@@ -3264,7 +3272,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "from_bits",
           .declaration = StaticFactory{"FromBits"},
-          .takes_a_type_argument = true,
+          .type_parameters = TypeParameters::kOne,
           .takes_the_location = false};
     case BuiltinFn::kStringCStr:
       return {
@@ -3344,7 +3352,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "from_integral",
           .declaration = StaticFactory{"ConvertFromIntegral"},
-          .takes_a_type_argument = true,
+          .type_parameters = TypeParameters::kOne,
           .takes_the_location = false,
           .can_unwind = false,
           .operands = {kNumber}};
@@ -3354,7 +3362,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "convert_from",
           .declaration = ValueFunction("Convert"),
-          .takes_a_type_argument = true,
+          .type_parameters = TypeParameters::kOne,
           .takes_the_location = false};
     case BuiltinFn::kIntegralConvert:
       return IntegralEntry(IntegralOp::kConvert, ValueFunction("Convert"));
@@ -3367,6 +3375,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = StaticFactory{"FromIntegral"},
           .takes_the_location = false,
           .operands = {kBits}};
+    case BuiltinFn::kStringFromLiteralText:
+      return {
+          .name = "string_from_literal_text",
+          .declaration = StaticFactory{"FromLiteralText"},
+          .takes_the_location = false};
     case BuiltinFn::kIntegralFromString:
       return IntegralEntry(IntegralOp::kFromText, ValueFunction("FromString"));
     case BuiltinFn::kDynamicArrayFromArray:
@@ -3463,7 +3476,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration =
               FreeFunction{
                   .scope = "lyra::value", .identifier = "QueueConstruct"},
-          .takes_a_type_argument = true,
+          .type_parameters = TypeParameters::kOne,
           .takes_the_location = false,
           .can_unwind = false};
     case BuiltinFn::kDynamicArrayConstruct:
@@ -3473,7 +3486,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
               FreeFunction{
                   .scope = "lyra::value",
                   .identifier = "DynamicArrayConstruct"},
-          .takes_a_type_argument = true,
+          .type_parameters = TypeParameters::kOne,
           .takes_the_location = false,
           .can_unwind = false};
     case BuiltinFn::kAssociativeArrayConstruct:
@@ -3483,7 +3496,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
               FreeFunction{
                   .scope = "lyra::value",
                   .identifier = "AssociativeArrayConstruct"},
-          .takes_a_type_argument = true,
+          .type_parameters = TypeParameters::kOne,
           .takes_the_location = false,
           .can_unwind = false};
     // The core of an associative array runs no code of the design's but the
@@ -3648,14 +3661,14 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "default",
           .declaration = ValueFunction("DefaultOf"),
-          .takes_a_type_argument = true,
+          .type_parameters = TypeParameters::kOne,
           .takes_the_location = false,
           .can_unwind = false};
     case BuiltinFn::kWeakReferenceDefault:
       return {
           .name = "weak_reference_default",
           .declaration = ValueFunction("DefaultOf"),
-          .takes_a_type_argument = true,
+          .type_parameters = TypeParameters::kOne,
           .takes_the_location = false};
     case BuiltinFn::kAnyReferenceDefault:
       return {

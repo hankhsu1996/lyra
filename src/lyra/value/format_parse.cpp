@@ -71,6 +71,12 @@ auto SpecCharToKind(char c) -> std::optional<SpecKind> {
     case 'p':
     case 'P':
       return ValueSpec(FormatKind::kAssignmentPattern);
+    case 'u':
+    case 'U':
+      return ValueSpec(FormatKind::kUnformattedTwoState);
+    case 'z':
+    case 'Z':
+      return ValueSpec(FormatKind::kUnformattedFourState);
     default:
       return std::nullopt;
   }
@@ -94,6 +100,8 @@ auto IsRealConversion(FormatKind kind) -> bool {
     case FormatKind::kChar:
     case FormatKind::kAssignmentPattern:
     case FormatKind::kTime:
+    case FormatKind::kUnformattedTwoState:
+    case FormatKind::kUnformattedFourState:
       return false;
   }
   return false;
@@ -101,8 +109,8 @@ auto IsRealConversion(FormatKind kind) -> bool {
 
 // Whether a conversion fills a field, which a width sizes and a `-` justifies:
 // the radix, real, string and time conversions of a value. A character, an
-// assignment pattern and the two names `%m` and `%l` print their text as it is,
-// though an assignment pattern takes a leading zero.
+// assignment pattern, binary data and the two names `%m` and `%l` print their
+// text as it is, though an assignment pattern takes a leading zero.
 auto TakesAWidth(const SpecKind& spec) -> bool {
   if (spec.role != FormatDirective::Role::kValue) return false;
   switch (spec.kind) {
@@ -118,6 +126,8 @@ auto TakesAWidth(const SpecKind& spec) -> bool {
       return true;
     case FormatKind::kChar:
     case FormatKind::kAssignmentPattern:
+    case FormatKind::kUnformattedTwoState:
+    case FormatKind::kUnformattedFourState:
       return false;
   }
   return false;
@@ -232,9 +242,8 @@ auto ParseFormatString(std::string_view text) -> FormatParseResult {
       const char spec_char = text[pos];
       auto spec_or = SpecCharToKind(spec_char);
       if (!spec_or.has_value()) {
-        // LRM 21.2.1.1 Table 21-1 defines `%u`, `%z` and `%v`, which are not
-        // yet carried out.
-        const bool defined = std::string_view{"uUzZvV"}.contains(spec_char);
+        // LRM 21.2.1.1 Table 21-1 defines `%v`, which is not yet carried out.
+        const bool defined = std::string_view{"vV"}.contains(spec_char);
         return fail(
             defined ? FormatParseError::kUnsupportedSpecifier
                     : FormatParseError::kUnknownSpecifier,

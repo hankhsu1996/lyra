@@ -6,7 +6,9 @@
 // (LRM 21.3.4.3, 11.4.12). A %s conversion also reads into an unpacked array of
 // bytes of any kind: one exactly as long as the text holds its characters from
 // the left, and a dynamic array or a queue as many elements as the text has
-// characters (LRM 5.9, 7.6).
+// characters (LRM 5.9, 7.6). An integral variable takes the text as an
+// assignment of it would, right-justified, a narrower one keeping its last
+// characters (LRM 21.3.4.3, 5.9).
 module Top;
   typedef struct packed {
     int a;
@@ -31,6 +33,10 @@ module Top;
   byte queued_word[$];
   int into_byte_arrays;
 
+  logic [8*4:1] text_register;
+  bit [15:0] narrow_register;
+  int into_registers;
+
   initial begin
     dynamic_elements = new[2];
     packed_value = 16'h0000;
@@ -46,6 +52,8 @@ module Top;
     dynamic_word = '{1, 2, 3, 4, 5};
     into_byte_arrays = $sscanf("cd efg hij", "%s %s %s", unsigned_word,
                                dynamic_word, queued_word);
+    into_registers =
+        $sscanf("ab wxyz", "%s %s", text_register, narrow_register);
   end
 
   final begin
@@ -95,6 +103,15 @@ module Top;
     if (queued_word.size() !== 3 || queued_word[0] !== "h" ||
         queued_word[2] !== "j")
       $fatal(1, "the queue held %p, expected h, i and j", queued_word);
+
+    if (into_registers !== 2)
+      $fatal(1, "reading text into two registers returned %0d, expected 2",
+             into_registers);
+    if (text_register !== 32'h0000_6162)
+      $fatal(1, "the register held %h, expected 00006162", text_register);
+    if (narrow_register !== 16'h797a)
+      $fatal(1, "the narrow register held %h, expected 797a",
+             narrow_register);
     $display("All checks passed");
   end
 endmodule

@@ -9,9 +9,11 @@
 #include <memory>
 #include <new>
 #include <span>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
+#include "lyra/value/element_policy.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/layout.hpp"
 #include "lyra/value/pack_element.hpp"
@@ -60,6 +62,12 @@ template <std::size_t I>
 using MemberIndex = std::integral_constant<std::size_t, I>;
 template <std::size_t I>
 inline constexpr MemberIndex<I> kMemberIndex{};
+
+// What reading and writing a member the tag does not name raise (LRM 11.9).
+inline constexpr std::string_view kInconsistentMemberRead =
+    "read of a tagged union member inconsistent with the current tag";
+inline constexpr std::string_view kInconsistentMemberWrite =
+    "write to a tagged union member inconsistent with the current tag";
 
 // A tagged union (LRM 7.3.2, 11.9): its members overlaid, each at the start of
 // one storage, and after them the tag, the declaration-order position of the

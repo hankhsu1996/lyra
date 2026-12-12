@@ -174,14 +174,15 @@ auto FunctionLowerer::LowerCallTarget(
                     },
                     [&](const support::BuiltinFn& fn)
                         -> diag::Result<lir::CallTarget> {
+                      std::vector<lir::TypeId> type_arguments;
+                      type_arguments.reserve(d.type_arguments.size());
+                      for (const mir::TypeId type : d.type_arguments) {
+                        type_arguments.push_back(unit_->TranslateType(type));
+                      }
                       return lir::CallTarget{lir::BuiltinTarget{
                           .fn = fn,
                           .position = ComponentPartOf(d),
-                          .type_argument =
-                              d.type_arguments.empty()
-                                  ? std::nullopt
-                                  : std::optional{unit_->TranslateType(
-                                        d.type_arguments.front())}}};
+                          .type_arguments = std::move(type_arguments)}};
                     },
                     // A body this unit states for the type, which no other
                     // unit names.
@@ -2814,7 +2815,7 @@ auto FunctionLowerer::LowerCallInto(
   // lies, which is a question of where the receiver is.
   if (const auto fn = mir::DirectBuiltinFn(call);
       fn.has_value() && support::RuntimeEntryOf(*fn).mutates_receiver) {
-    return settled(LowerMutatingCall(block, call, *fn, type));
+    return settled(LowerMutatingCall(block, call, type));
   }
 
   // A run of elements written over within a write in progress is the array
@@ -3184,13 +3185,17 @@ auto FunctionLowerer::LowerRunWrittenOnDesignation(
 }
 
 auto FunctionLowerer::LowerMutatingCall(
-    const mir::Block& block, const mir::CallExpr& call, support::BuiltinFn fn,
-    mir::TypeId type) -> diag::Result<lir::Operand> {
+    const mir::Block& block, const mir::CallExpr& call, mir::TypeId type)
+    -> diag::Result<lir::Operand> {
   const std::optional<mir::ExprId> receiver = mir::CalleeReceiver(call.callee);
   if (!receiver.has_value()) {
     throw InternalError(
         "mir_to_lir: a method that updates what it is applied to names that "
         "object, and this call names none -- please report this as a bug");
+  }
+  auto target = LowerCallTarget(block, call.callee);
+  if (!target) {
+    return std::unexpected(std::move(target.error()));
   }
   // The entry changes the object it is handed where it lies, and answers with
   // whatever result of its own the method states (LRM 7.10.2.4).
@@ -3205,9 +3210,7 @@ auto FunctionLowerer::LowerMutatingCall(
       }
       args.push_back(*std::move(arg));
     }
-    return EmitCallTo(
-        lir::BuiltinTarget{.fn = fn}, std::move(args),
-        unit_->TranslateType(type));
+    return EmitCallTo(*target, std::move(args), unit_->TranslateType(type));
   };
 
   // A value a write in progress designates is changed only by its own type's

@@ -3,14 +3,15 @@
 #include <gtest/gtest.h>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <vector>
 
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/integral_words.hpp"
+#include "lyra/value/real.hpp"
 #include "lyra/value/scan.hpp"
+#include "lyra/value/string.hpp"
 #include "tests/base/written_at.hpp"
 
 namespace lyra::runtime {
@@ -33,20 +34,25 @@ class PlusargRefusal : public testing::Test {
 // language casts an integral value to a string only at a width, which a number
 // read from text does not have, and a real to none (LRM 21.6, 6.16).
 TEST_F(PlusargRefusal, ANumberOrARealConvertsToNoText) {
-  EXPECT_THROW(
-      std::ignore = PlusargFieldAsText(FieldOf("NUM=%d")), SimulationError);
-  EXPECT_THROW(
-      std::ignore = PlusargFieldAsText(FieldOf("RATE=%f")), SimulationError);
-  EXPECT_EQ(PlusargFieldAsText(FieldOf("TEXT=%s")).View(), "hi");
+  value::String text;
+  EXPECT_THROW(value::StoreField(FieldOf("NUM=%d"), text), SimulationError);
+  EXPECT_THROW(value::StoreField(FieldOf("RATE=%f"), text), SimulationError);
+  value::StoreField(FieldOf("TEXT=%s"), text);
+  EXPECT_EQ(text.View(), "hi");
 }
 
 // Text converts to no real number, and a number converts to the real nearest
-// it (LRM 6.12.1).
+// it (LRM 6.12.1), at either precision.
 TEST_F(PlusargRefusal, TextConvertsToNoReal) {
-  EXPECT_THROW(
-      std::ignore = PlusargFieldAsReal(FieldOf("TEXT=%s")), SimulationError);
-  EXPECT_EQ(PlusargFieldAsReal(FieldOf("NUM=%d")).Value(), 12.0);
-  EXPECT_EQ(PlusargFieldAsReal(FieldOf("RATE=%e")).Value(), 2.5);
+  value::Real real{0.0};
+  EXPECT_THROW(value::StoreField(FieldOf("TEXT=%s"), real), SimulationError);
+  value::StoreField(FieldOf("NUM=%d"), real);
+  EXPECT_EQ(real.Value(), 12.0);
+  value::StoreField(FieldOf("RATE=%e"), real);
+  EXPECT_EQ(real.Value(), 2.5);
+  value::ShortReal narrow{0.0F};
+  value::StoreField(FieldOf("RATE=%e"), narrow);
+  EXPECT_EQ(narrow.Value(), 2.5F);
 }
 
 // The format the user string names is read only where a plusarg matches it,
@@ -62,8 +68,7 @@ TEST_F(PlusargRefusal, AFormatTheClauseDoesNotListIsRefusedWhereOneMatches) {
 // one is the value 'bx wherever it stands (LRM 21.6).
 TEST_F(PlusargRefusal, ALeadingWhiteSpaceIsAnIllegalCharacter) {
   value::LogicVector<32> stored = value::LogicVector<32>::Zero();
-  value::StoreField(
-      FieldOf("SPACED=%d"), stored.AsMutableWords().MutableView());
+  value::StoreField(FieldOf("SPACED=%d"), stored);
   EXPECT_TRUE(value::HasUnknown(stored.View()));
 }
 

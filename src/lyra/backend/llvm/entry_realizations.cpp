@@ -1189,6 +1189,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kRenderedFormatArgMake:
     case support::BuiltinFn::kPatternedFormatArgMake:
     case support::BuiltinFn::kCharactersFormatArgMake:
+    case support::BuiltinFn::kRecordFormatArgMake:
     case support::BuiltinFn::kStringConversionText:
     case support::BuiltinFn::kTextPrintItemMake:
     case support::BuiltinFn::kWrite:
@@ -1589,10 +1590,12 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kMemoryWordsPutKeyed:
     case support::BuiltinFn::kMemoryWordsCommit:
     // An operation whose own name says the one kind of value it is over or
-    // builds: a string repeated or built out of bits (LRM 11.4.12.1, 6.16), and
-    // the characters `$sscanf` reads out of a run of bits (LRM 21.3.4.3).
+    // builds: a string repeated or built out of bits or a literal's text (LRM
+    // 11.4.12.1, 6.16), and the characters `$sscanf` reads out of a run of bits
+    // (LRM 21.3.4.3).
     case support::BuiltinFn::kReplicateString:
     case support::BuiltinFn::kStringFromBits:
+    case support::BuiltinFn::kStringFromLiteralText:
     case support::BuiltinFn::kStringOfCharacters:
       return NamedAlone{};
 

@@ -233,6 +233,11 @@ void AppendToolReportStmt(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
     support::ReportEntries entries, base::DiagMessage text);
 
+// The engine's `$timeformat` state, which `%t` writes and reads against (LRM
+// 20.4.3, 21.2.1.3, 21.3.4.3), interned into `block`.
+[[nodiscard]] auto BuildTimeFormatExpr(
+    const mir::CompilationUnit& unit, mir::Builder block) -> mir::ExprId;
+
 // Builds the format-text expression `value::Format(items,
 // runtime.TimeFormat())`: a value-layer free call over the print-item array
 // that yields an SV `string`, taking the engine's `$timeformat` state as an

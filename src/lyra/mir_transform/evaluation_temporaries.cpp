@@ -36,6 +36,7 @@
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/movability.hpp"
 #include "lyra/support/mutability.hpp"
+#include "lyra/value/tagged_union.hpp"
 
 namespace lyra::mir_transform {
 
@@ -388,10 +389,9 @@ enum class MemberAccess : std::uint8_t { kRead, kWrite };
 auto MismatchMessage(MemberAccess access) -> std::string {
   switch (access) {
     case MemberAccess::kRead:
-      return "read of a tagged union member inconsistent with the current tag";
+      return std::string(value::kInconsistentMemberRead);
     case MemberAccess::kWrite:
-      return "write to a tagged union member inconsistent with the current "
-             "tag";
+      return std::string(value::kInconsistentMemberWrite);
   }
   throw InternalError("mir_transform: a member is accessed in no known way");
 }

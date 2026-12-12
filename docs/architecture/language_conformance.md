@@ -519,6 +519,29 @@ so it is such an attempt, and the front end Lyra pins refuses it as it refuses `
 reading gives the copy a meaning, since an object of type `process` stands for a process the
 simulation runs, and a copy would stand for none. Keep the handle instead: `q = p;`.
 
+#### A scan into a variable no conversion stores into
+
+```systemverilog
+typedef struct { int a; } pair;
+pair p;
+initial void'($sscanf("1", "%d", p));
+```
+
+21.3.4.3: the integer conversions "shall not be used with any unpacked aggregate data type". The
+other conversions store a real number or text, and no rule converts either into an unpacked
+structure, a union, a class handle, a chandle, or an array whose elements are not bytes, so no
+format gives the call a meaning. The clause lets the integer conversions read into an enumerated
+variable, but text only into "an unpacked array of byte", and an array whose elements are of an
+enumerated type is none, however wide its base. Forbidden for the integer conversions and not
+settled for the rest. 21.2.1.1, describing what `%u` and `%z` write, adds that "the count of data
+items read by a %u or %z for an aggregate type is always either 1 or 0", which counts a read the
+scan clause forbids; it states no way of reading one, and the clause that defines reading says
+"shall not", so the read stays forbidden.
+
+The front end Lyra pins refuses an output of such a type as an invalid argument, whatever its format
+names, as it refuses one of `$value$plusargs`. Scan into a variable of an integral, floating-point
+or string type, or into an unpacked array of bytes, and copy from there.
+
 ### Forbidden, run as an extension when asked
 
 Refused by default and run when the caller asks for it by name, with the meaning stated here. The
@@ -937,7 +960,7 @@ representation: at the instance that leaves the input unconnected, and for a top
 instantiates, where the tops are chosen, whatever else Lyra does with a port of that type. Connect
 the input, or define the design element after `` `nounconnected_drive ``.
 
-#### `$value$plusargs` storing a value into a variable that value does not convert to
+#### A value a scan or `$value$plusargs` reads, stored into a variable it does not convert to
 
 ```systemverilog
 string name;
@@ -946,14 +969,19 @@ initial begin
   void'($value$plusargs("RATE=%f", name));
   void'($value$plusargs("NAME=%s", rate));
   void'($value$plusargs("NAME=%q", rate));
+  void'($sscanf("12", "%d", name));
+  void'($sscanf("ABCD", "%u", rate));
 end
 ```
 
 21.6: the remainder of the matching plusarg "is converted to the type specified in the user_string,
-and the resulting value is stored in the variable provided". The conversion names a number (`%d`,
-`%o`, `%h`, `%x`, `%b`), a real number (`%e`, `%f`, `%g`) or the text itself (`%s`), and the clause
-names no type of variable, which the front end takes to be any integral, string, floating-point or
-byte-array one.
+and the resulting value is stored in the variable provided". 21.3.4.3: the scan tasks "read
+characters, interpret them according to a format, and store the results". Each conversion reads a
+number (`%d`, `%o`, `%h`, `%x`, `%b`, and `%c`, `%v`, `%u`, `%z` in a scan), a real number (`%e`,
+`%f`, `%g`, and `%t` in a scan) or text (`%s`, and `%m` in a scan). 21.6 names no type of variable,
+which the front end takes to be any integral, string, floating-point or byte-array one; 21.3.4.3
+lets the integer conversions read "into any of the integral data types", and `%s` into "a variable
+of integral, unpacked array of byte, or string data types", and names the type of no other.
 
 Storing is the language's conversion from the value's kind to the variable's type, and for most
 pairs one exists: a number or a real into an integral variable or a real one (6.12.1), text into an
@@ -963,12 +991,39 @@ as many elements as the text has characters (7.6). Where no string remains, 21.6
 zero or an empty string value", which every variable has, whatever the format. For the rest no rule
 supplies a conversion: a real converts to no string and text to no real, and the language casts an
 integral value to a string only at a width (6.16), which a number read from text does not have, so
-its characters would be whatever width a tool chose. Lyra takes the stricter reading. Which
-conversion a call makes is the format's, which the program may compute, so such a pair is refused
-when a plusarg matches it, as an error where the call is written. A user string naming no
-conversion, or one 21.6 does not list ("the following are the only valid format strings"), is
-forbidden, and is refused the same way. Store into a variable of a type the format converts to, and
-convert from there.
+its characters would be whatever width a tool chose. `%c` is the exception, since what it returns is
+a character's "8-bit ASCII value", which a string takes as that character. `%u` and `%z` "transfer
+sufficient data from the input to fill the target variable", which only a variable with a width says
+how much is, so they read into an integral variable alone, with no field width and no suppressed
+assignment, which would say nothing of how much to read either.
+
+Lyra takes the stricter reading, one table for both tasks. Which conversion a call makes is the
+format's, which the program may compute, so such a pair is refused where the run meets it -- when a
+plusarg matches, and when a scan reaches the conversion -- as an error where the call is written. A
+user string naming no conversion, or one 21.6 does not list ("the following are the only valid
+format strings"), is forbidden, and is refused the same way. Store into a variable of a type the
+format converts to, and convert from there.
+
+#### A computed integer conversion of an unpacked structure
+
+```systemverilog
+typedef struct { bit [31:0] low, high; } two_units;
+two_units t;
+string format = "%d";
+initial $display($sformatf(format, t));
+```
+
+21.2.1.1 says the integer format specifications, `%u` and `%z` among them, "shall not be used with
+any unpacked aggregate type", and a few lines on defines `%u` and `%z` "for unpacked struct data",
+member by member, and "for unpacked union data"; 21.2.1.6 prints any aggregate under `%p`. The two
+sentences of 21.2.1.1 disagree for `%u` and `%z`. Lyra takes the definition, the more particular of
+the two, for `%u` and `%z`, and the prohibition for `%h`, `%x`, `%d`, `%o`, `%b` and `%c`, as the
+front end does: it refuses those six of an unpacked structure in a format string written in the
+source, and accepts `%u` and `%z`. One the program computes meets its directive only as the call
+runs, where nothing checked it.
+
+Lyra ends the run with an error where the call is written, as it does for any aggregate a computed
+directive asks another reading of. Print a structure under `%p`, `%u` or `%z`, or print its members.
 
 ### Not settled by the standard, so refused
 
@@ -2202,7 +2257,9 @@ zero, and a real to the nearest integer, a tie rounded away from zero, held in 6
 writes it, in every display task. The front end evaluates a constant call by these rules, so any
 other reading would give one call one text folded and another run. A real under `%s` in a format
 string the program computes has no reading, 21.2.1.7 reading 8-bit codes and no conversion making a
-string of a real (6.16), and ends the run with an error.
+string of a real (6.16), and ends the run with an error. So does a real under `%u` or `%z`, whose
+binary data 21.2.1.1 defines for a packed value, an unpacked structure and an unpacked union alone,
+and which the front end refuses in a format string it can read.
 
 #### What `%s` prints for a zero byte
 
@@ -2255,6 +2312,139 @@ space, puts no space inside the brackets, writes a structure's member as `name:v
 associative array's entry as `index:value`, and prints `%0p` exactly as `%p`: the clause lets a tool
 shorten the text and asks nothing of the shorter form, so one text serves both. A case may claim the
 parts and their order, never the white space, which another tool places as it likes.
+
+#### A field width on a scan's `%c`
+
+```systemverilog
+byte c;
+string rest;
+initial void'($sscanf("abc", "%3c%s", c, rest)); // c = "a", rest = "bc"
+```
+
+21.3.4.3 makes the width "an optional numerical maximum field width", and `%c` "matches a single
+character, whose 8-bit ASCII value is returned". It does not say what a width above one asks of
+`%c`; C's `scanf` reads exactly that many characters, into an array.
+
+Lyra reads the width as the bound it is on every other field, so `%c` reads one character at any
+width and the next conversion reads from the character after it. One character is what the clause
+says `%c` returns, and an integral variable has no room for more.
+
+#### A scan's conversion letter in upper case, and a field width on `%m`
+
+```systemverilog
+real r;
+string where;
+initial void'($sscanf("2.5", "%F%3m", r, where)); // returns 1: r = 2.5, where = "Top"
+```
+
+21.3.4.3 names an upper-case letter for `%h`, `%d`, `%o`, `%b`, `%c`, `%u`, `%z` and `%s` ("%h (or
+%H)", "%s (or %S)"), and for no other, and "if an invalid conversion character follows the %, the
+results of the operation are implementation dependent". The width is "an optional numerical maximum
+field width" of an input field, and `%m` "does not read data from the input".
+
+Lyra reads every conversion letter in either case, as the display tasks write each one (21.2.1). It
+reads a width on `%m` as the maximum it is on every field: `%m` reads no characters, so any width
+holds it.
+
+#### Whether a scan counts its `%m`
+
+```systemverilog
+string where;
+int value;
+initial begin
+  void'($sscanf("42", "%m %d", where, value)); // returns 1
+  void'($sscanf("", "%m%d", where, value));    // returns -1, where = "Top"
+end
+```
+
+21.3.4.3 returns "the number of successfully matched and assigned input items", and EOF "if the
+input ends before the first matching failure or conversion"; `%m` "does not read data from the
+input" and writes the hierarchical name. Whether an output written from no input item is counted the
+clause does not say.
+
+Lyra counts no `%m`, as C counts no `%n`, the one conversion of its `scanf` that reads no input
+either (C17 7.21.6.2): an input item is something read from the input. For the same reason a `%m` is
+not the first conversion the input can end before, and the output it wrote keeps the name.
+
+#### What a scan's `%u` and `%z` read, and what they write above a narrower value
+
+```systemverilog
+bit [31:0] w;
+bit [11:0] narrow;
+initial void'($sscanf(" ABCDEFG", "%u%u", w, narrow)); // 32'h43424120 on a little-endian machine
+```
+
+21.3.4.3: `%u` "shall transfer sufficient data from the input to fill the target variable", in "the
+native endian format of the underlying system", and the same for `%z` with the 4-value form.
+21.2.1.1 writes both "in units of 32 bits with the word containing the LSB written first". The scan
+clause also says "for all descriptors except the character c, white space leading an input field is
+ignored", and does not say what bits of a unit above a narrower value hold, written or read.
+
+Lyra reads `%u` and `%z` as the unformatted form 21.2.1.1 writes: as many whole units as the
+variable's width needs, the least significant first, each byte as it stands. Binary data has no
+field of characters, and a byte that reads as white space is as much a part of a value as any other,
+so none is skipped. Writing, the bits of a unit above a value or a member narrower than its units
+are zeros, as the bits above a value's width read in every other conversion, whatever its
+signedness; reading, those bits fall outside the variable.
+
+#### `%u` and `%z` of a tagged union holding a member other than its first
+
+```systemverilog
+typedef union tagged { bit [31:0] first; bit [63:0] second; } choice;
+choice c = tagged second 64'h1;
+initial $display("%u", c); // ends the run with an error
+```
+
+21.2.1.1 writes an unpacked union "as though the operation were performed on the first member in
+declaration order". 11.9: reading a member of a tagged union the tag does not name "results in a
+run-time error". The first clause does not say whether it applies to a tagged union, whose members
+are not overlaid, or which member is read where the tag names another.
+
+Lyra reads 21.2.1.1 for a tagged union as for any union, as a read of the first member, so where the
+tag names it the union writes as that member, and where it names another the read is the
+inconsistent one 11.9 describes and ends the run with an error where the call is written. `%p`
+prints whichever member the tag names, as its pattern does (21.2.1.6).
+
+#### A zero character in text a format writes into a string
+
+```systemverilog
+string s;
+bit [31:0] v;
+initial begin
+  $sformat(s, "%c%c%c", 8'h41, 8'h00, 8'h42); // "AB"
+  s = $sformatf("%u", 32'h0041_0042);         // two characters, the zero bytes dropped
+  $sformat(v, "%c%c", 8'h41, 8'h00);          // 32'h0000_4100
+end
+```
+
+21.3.3: "The variable output_var is assigned using the string literal assignment to variable rules",
+and `$sformatf` passes "the string result" back as its value. `%c` of zero and `%u` and `%z` of a
+value holding a zero byte write a NUL. 6.16: "A string variable shall not contain the special
+character "\0"", and a string literal assigned to one has every "\0" "ignored (i.e., removed from
+the string)". What the formatted text is before it reaches a variable the clauses do not say.
+
+Lyra keeps every byte a format writes until the text reaches its destination: a file receives the
+NUL, and so does an integral or byte-array output of `$sformat`, as the string literal rules give
+it. A string, either the output of `$sformat` or what `$sformatf` returns, is the string literal's
+text with every NUL removed, as 6.16 asks of every string value. Binary data meant to survive the
+trip goes to a file or to an integral variable.
+
+#### A zero byte a scan reads into a string
+
+```systemverilog
+string word, letter;
+initial void'($fscanf(fd, "%s %c", word, letter)); // a file holding "A", a zero byte, "B " and a
+                                                    // zero byte: word = "AB", letter = ""
+```
+
+21.3.4.3(a) counts a null character as white space under `$sscanf` alone, so under `$fscanf` it is
+part of a field, and `%c` returns any character's "8-bit ASCII value". 6.16: "A string variable
+shall not contain the special character "\0"". What a string output then holds the clause does not
+say.
+
+Lyra drops the NUL and keeps the rest, as a string literal assigned to a string variable drops every
+"\0" and a cast of an integral value to a string drops every zero byte (6.16). An integral output
+keeps the byte.
 
 #### Which edge an output skew written as an edge names
 

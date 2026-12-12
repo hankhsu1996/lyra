@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "lyra/base/component_index.hpp"
+#include "lyra/base/internal_error.hpp"
 #include "lyra/diag/source_span.hpp"
 #include "lyra/mir/binary_op.hpp"
 #include "lyra/mir/block_body_ordinal.hpp"
@@ -835,17 +836,30 @@ struct Expr {
 }
 
 // The callee of a call to the library entry `entry` that answers with a value
-// of `answer`. An entry generic over the type it answers with is called at
-// that type; any other states no type.
+// of `answer`, for an entry generic over nothing or over the type it answers
+// with. An entry generic over the type of something it reads into -- the
+// variable a plusarg is converted for, the outputs of a scan -- is told that
+// type by its caller, since the answer does not name it.
 [[nodiscard]] inline auto BuiltinCalleeAnswering(
     support::BuiltinFn entry, std::optional<ExprId> receiver, TypeId answer)
     -> Direct {
+  const auto type_arguments = [&]() -> std::vector<TypeId> {
+    switch (support::RuntimeEntryOf(entry).type_parameters) {
+      case support::TypeParameters::kNone:
+        return {};
+      case support::TypeParameters::kOne:
+        return {answer};
+      case support::TypeParameters::kPack:
+        throw InternalError(
+            "BuiltinCalleeAnswering: an entry generic over a list of types was "
+            "called at its answer's type, which names none of them");
+    }
+    std::unreachable();
+  };
   return Direct{
       .target = entry,
       .receiver = receiver,
-      .type_arguments = support::RuntimeEntryOf(entry).takes_a_type_argument
-                            ? std::vector{answer}
-                            : std::vector<TypeId>{}};
+      .type_arguments = type_arguments()};
 }
 
 [[nodiscard]] inline auto MakeSliceExpr(
