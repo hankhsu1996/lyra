@@ -203,7 +203,9 @@ using DesignDeclaration =
 // Resolving a declaration settles which port of each supported library the
 // build takes, and the root's lock is written to say so once the whole graph
 // resolved, or refused where the run was told the lock may not change.
-// `binary_path` is where the ports Lyra ships are found from.
+// `binary_path` is where the ports Lyra ships are found from. The root's
+// options and warning levels for the front end are given to `driver`, beneath
+// its command line's, since the front end reads them once over the whole build.
 auto ResolveDesignDeclaration(
     const CliOptions& opts, slang::driver::Driver& driver,
     std::string_view binary_path) -> diag::Result<DesignDeclaration>;
@@ -215,16 +217,12 @@ auto ResolveDesignDeclaration(
 // compilation units of its own, under the macro naming the tool and the macros
 // and include directories the command line gave and the library declared for
 // itself, with none of another library's. The one being built is read under
-// what its design declares besides. Every library is read under the build's
-// one set of the front end's options and warning levels, the root's beneath
-// the command line's. A cell instantiated from a library's cell is searched for
-// in that library and then in the ones it declared it depends on, in the order
-// it wrote them, and nowhere else.
+// what its design declares besides. A cell instantiated from a library's cell
+// is searched for in that library and then in the ones it declared it depends
+// on, in the order it wrote them, and nowhere else.
 //
-// Call this after the command line is parsed. The order is load-bearing: the
-// front end's parser keeps the first value a single-valued option is given, so
-// applying a declaration ahead of the command line makes it win every selection
-// rather than lose them.
+// Call this after the command line is parsed, since what it selects is only
+// what the command line left unselected.
 auto ApplyDeclarations(
     const Declarations& declared, slang::driver::Driver& driver)
     -> diag::Result<void>;

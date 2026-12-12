@@ -249,10 +249,10 @@ end's command line, where a single-valued option keeps the first value it is giv
 value of the manifest's in front of the invocation's would make the manifest win every selection,
 and splicing one after would land its material after the caller's where order is significant. An
 option that is the front end's alone is the exception, and is handed to the front end's own parser
-after the invocation's words. The front end then keeps the invocation's value of a single-valued
-option and adds the file's values to a list, where order does not matter. `compat` is given only
-where the invocation gave none, since the front end keeps the last value of that one. A warning's
-level is handed as the `-W` options spelling it, ahead of the invocation's, since of two naming one
+as a command file is, after the invocation's words. The front end then keeps the invocation's value
+of a single-valued option, a mode such as `compat` included, as it keeps the command line's over a
+command file's, and adds the file's values to a list, where order does not matter. A warning's level
+is handed as the `-W` options spelling it, ahead of the invocation's, since of two naming one
 warning the front end keeps the later. A value a library's file gives an option of the front end's
 that the front end does not take is refused where the file wrote it, in every library and whatever
 the invocation gives, since which values an option takes is the front end's to say.

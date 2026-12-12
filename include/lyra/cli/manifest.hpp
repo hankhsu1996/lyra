@@ -196,7 +196,8 @@ struct PortStoreChoice {
 // A library is one thing in a build, so a name declared by two files is
 // refused, as is a library that reaches itself. The build is read under the
 // options and warning levels `invocation`'s command line gave its front end
-// and then the root's, as the front end resolves them. What a library that is
+// and then the root's, as the front end resolves them, and the root's are
+// given to `invocation` beneath its command line's. What a library that is
 // depended on states of an option or a warning's level, which the front end
 // reads over the whole build, is refused rather than read under the build's
 // answer where the front end reads the two differently, since one build cannot
@@ -212,7 +213,7 @@ struct PortStoreChoice {
 // shown against, so a refusal is shown at its place in the file.
 auto LoadDeclarations(
     const std::filesystem::path& path, slang::SourceManager& sources,
-    const slang::driver::Driver& invocation, const PortStoreChoice& ports)
+    slang::driver::Driver& invocation, const PortStoreChoice& ports)
     -> diag::Result<Declarations>;
 
 }  // namespace lyra::cli
