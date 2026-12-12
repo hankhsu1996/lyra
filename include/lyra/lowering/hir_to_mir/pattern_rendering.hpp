@@ -30,8 +30,9 @@ enum class PatternReading : std::uint8_t {
   // its base integral under a radix (LRM 21.2.1.2), so a site that has not yet
   // met its conversion carries both.
   kTheTypeNamesTheValue,
-  // An aggregate or a container is its assignment pattern, and the clause
-  // defines no other conversion for it, so the text is the whole of what reads.
+  // An aggregate or a container is its assignment pattern, and no conversion
+  // but %u and %z, which write an unpacked structure or union's members (LRM
+  // 21.2.1.1), reads it otherwise.
   kTheTypeNamesItsMembers,
   // The clause asks for the entries of a container the standard gives no way to
   // enumerate. LRM 7.9.4 through 7.9.7 each refuse `first`, `last`, `next` and

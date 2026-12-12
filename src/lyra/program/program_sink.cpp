@@ -768,6 +768,7 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_string_value_cell_load", &lyra_rt_string_value_cell_load);
   add("lyra_rt_assert", &lyra_rt_assert);
   add("lyra_rt_string_from_bits", &lyra_rt_string_from_bits);
+  add("lyra_rt_string_from_literal_text", &lyra_rt_string_from_literal_text);
   add("lyra_rt_string_count_bits", &lyra_rt_string_count_bits);
   add("lyra_rt_string_cstr", &lyra_rt_string_cstr);
   add("lyra_rt_string_len", &lyra_rt_string_len);
@@ -814,6 +815,7 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_rendered_format_arg_make", &lyra_rt_rendered_format_arg_make);
   add("lyra_rt_characters_format_arg_make",
       &lyra_rt_characters_format_arg_make);
+  add("lyra_rt_record_format_arg_make", &lyra_rt_record_format_arg_make);
   add("lyra_rt_string_conversion_text", &lyra_rt_string_conversion_text);
   add("lyra_rt_unmanagedref_format_arg_make",
       &lyra_rt_unmanagedref_format_arg_make);

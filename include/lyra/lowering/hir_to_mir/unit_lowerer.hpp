@@ -786,6 +786,13 @@ class UnitLowerer {
     return part_bodies_;
   }
 
+  // The function answering the unformatted form %u and %z write a value in, of
+  // each unpacked structure or union type a print has written that way so far.
+  [[nodiscard]] auto UnformattedFormsByType()
+      -> std::unordered_map<hir::TypeId, mir::CallableId>& {
+    return unformatted_forms_;
+  }
+
   // The bodies reaching a data object a description has reached so far, by
   // the type of its value and the type of its storage.
   [[nodiscard]] auto DataObjectOperationsByType() -> std::map<
@@ -967,6 +974,7 @@ class UnitLowerer {
   base::SymbolTable<mir::ClassId, ClassShape> declarations_;
   std::unordered_map<hir::TypeId, mir::CallableId> assignment_pattern_texts_;
   std::unordered_map<hir::TypeId, PartBodies> part_bodies_;
+  std::unordered_map<hir::TypeId, mir::CallableId> unformatted_forms_;
   std::map<std::pair<hir::TypeId, mir::TypeId>, mir::DataObjectOperations>
       data_object_operations_;
 };

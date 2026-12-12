@@ -16,6 +16,7 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/base/component_index.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diag_code.hpp"
@@ -24,13 +25,23 @@
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/primary.hpp"
 #include "lyra/hir/type.hpp"
+#include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
+#include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
+#include "lyra/lowering/hir_to_mir/callee_interface.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
+#include "lyra/lowering/hir_to_mir/condition.hpp"
+#include "lyra/lowering/hir_to_mir/expression/selects.hpp"
 #include "lyra/lowering/hir_to_mir/pattern_rendering.hpp"
+#include "lyra/lowering/hir_to_mir/predicate.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
+#include "lyra/lowering/hir_to_mir/select_position.hpp"
+#include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/mir/builder.hpp"
+#include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
@@ -42,6 +53,8 @@
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/value/format.hpp"
 #include "lyra/value/format_parse.hpp"
+#include "lyra/value/integral_format.hpp"
+#include "lyra/value/tagged_union.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -108,6 +121,8 @@ auto ReadsOnlyItsOperand(value::FormatKind kind) -> bool {
     case value::FormatKind::kRealDecimal:
     case value::FormatKind::kRealExponential:
     case value::FormatKind::kRealGeneral:
+    case value::FormatKind::kUnformattedTwoState:
+    case value::FormatKind::kUnformattedFourState:
       return true;
     case value::FormatKind::kAssignmentPattern:
     case value::FormatKind::kTime:
@@ -137,6 +152,293 @@ auto DefaultFormatKind(const hir::Type& type, support::PrintRadix radix)
       return value::FormatKind::kHex;
   }
   std::unreachable();
+}
+
+// The members %u and %z write an unpacked structure or union through (LRM
+// 21.2.1.1), in declaration order: every member of a structure and the first
+// of a union. A tagged union's first member is there to be read only while its
+// tag names it (LRM 7.3.2, 11.9), so its reading waits behind that test.
+struct UnformattedMembers {
+  std::vector<hir::TypeId> types;
+  bool behind_tag_test;
+};
+
+auto UnformattedMembersOf(const UnitLowerer& owner, hir::TypeId type)
+    -> std::optional<UnformattedMembers> {
+  const std::optional<mir::RecordKind> kind =
+      mir::RecordKindOf(owner.Unit(), owner.TranslateType(type));
+  if (!kind.has_value()) return std::nullopt;
+  std::vector<hir::TypeId> members =
+      MemberTypesOf(owner, owner.Hir().types.Get(type));
+  switch (*kind) {
+    case mir::RecordKind::kStruct:
+      return UnformattedMembers{
+          .types = std::move(members), .behind_tag_test = false};
+    case mir::RecordKind::kUnion:
+      members.resize(1);
+      return UnformattedMembers{
+          .types = std::move(members), .behind_tag_test = false};
+    case mir::RecordKind::kTaggedUnion:
+      members.resize(1);
+      return UnformattedMembers{
+          .types = std::move(members), .behind_tag_test = true};
+  }
+  std::unreachable();
+}
+
+// Whether %u and %z write a value of `type`: an integral one, or an unpacked
+// structure or union each member they write it through is itself one they
+// write.
+auto HasUnformattedForm(const UnitLowerer& owner, hir::TypeId type) -> bool {
+  const std::optional<UnformattedMembers> members =
+      UnformattedMembersOf(owner, type);
+  if (!members.has_value()) {
+    return owner.Unit().types.Get(owner.TranslateType(type)).IsIntegral();
+  }
+  return std::ranges::all_of(members->types, [&](hir::TypeId member) {
+    return HasUnformattedForm(owner, member);
+  });
+}
+
+auto IsRecordWithUnformattedForm(const UnitLowerer& owner, hir::TypeId type)
+    -> bool {
+  return UnformattedMembersOf(owner, type).has_value() &&
+         HasUnformattedForm(owner, type);
+}
+
+// The type of the integral value whose unformatted form is what %u and %z
+// write a value of `type` as: whole units for each integral member written,
+// since the operation on each member writes whole units of it, holding x and z
+// where any of those members can.
+auto UnformattedFormType(const UnitLowerer& owner, hir::TypeId type)
+    -> mir::TypeId {
+  const mir::CompilationUnit& unit = owner.Unit();
+  const std::optional<UnformattedMembers> members =
+      UnformattedMembersOf(owner, type);
+  if (!members.has_value()) {
+    const mir::IntegralType& integral =
+        unit.types.Get(owner.TranslateType(type)).Integral();
+    return mir::PackedVectorOf(
+        unit.types,
+        value::UnformattedUnits(integral.bit_width) *
+            value::kUnformattedUnitBits,
+        integral.state_kind);
+  }
+  std::uint64_t width = 0;
+  mir::IntegralStateKind state_kind = mir::IntegralStateKind::kTwoState;
+  for (const hir::TypeId member : members->types) {
+    const mir::IntegralType& form =
+        unit.types.Get(UnformattedFormType(owner, member)).Integral();
+    width += form.bit_width;
+    if (form.state_kind == mir::IntegralStateKind::kFourState) {
+      state_kind = mir::IntegralStateKind::kFourState;
+    }
+  }
+  return mir::PackedVectorOf(unit.types, width, state_kind);
+}
+
+// What the function answering a type's unformatted form returns: the form,
+// and whether every member it is written through was read, as a function with
+// an output argument answers its result beside that output. A member left
+// unread is zero in the form.
+constexpr base::ComponentIndex kUnformattedForm{0};
+constexpr base::ComponentIndex kEveryMemberRead{1};
+
+auto UnformattedFormResultType(
+    const mir::CompilationUnit& unit, mir::TypeId form) -> mir::TypeId {
+  return CompletionPayloadType(unit, {form, unit.builtins.machine_bool});
+}
+
+auto UnformattedFormOf(UnitLowerer& owner, hir::TypeId type) -> mir::CallableId;
+
+// What a call of the function answering the unformatted form of an unpacked
+// structure or union returned, held in a local: the form, and whether every
+// member it is written through was read. Each is read in the block that uses
+// it, since an expression belongs to the block it is built in.
+struct UnformattedFormResult {
+  mir::LocalId result;
+  mir::TypeId result_type;
+  mir::TypeId form_type;
+
+  [[nodiscard]] auto Form(mir::Builder block) const -> mir::ExprId {
+    return ProjectCompletionComponent(
+        block, result, result_type, kUnformattedForm, form_type);
+  }
+  [[nodiscard]] auto EveryMemberRead(
+      const mir::CompilationUnit& unit, mir::Builder block) const
+      -> mir::ExprId {
+    return ProjectCompletionComponent(
+        block, result, result_type, kEveryMemberRead,
+        unit.builtins.machine_bool);
+  }
+};
+
+auto CallUnformattedForm(
+    UnitLowerer& owner, const WalkFrame& frame, mir::ExprId value,
+    hir::TypeId type) -> UnformattedFormResult {
+  const mir::CompilationUnit& unit = owner.Unit();
+  mir::Builder block = frame.Builder();
+  const mir::TypeId form_type = UnformattedFormType(owner, type);
+  const mir::TypeId result_type = UnformattedFormResultType(unit, form_type);
+  const mir::LocalId result = frame.bindings->DeclareAnonymous(result_type);
+  block.AppendStmt(
+      mir::LocalDeclStmt{
+          .target = result,
+          .init = block.Add(
+              mir::Expr{
+                  .data =
+                      mir::CallExpr{
+                          .callee =
+                              mir::Direct{
+                                  .target =
+                                      mir::CallableTarget{
+                                          .callable =
+                                              UnformattedFormOf(owner, type)}},
+                          .arguments = {value}},
+                  .type = result_type})});
+  return UnformattedFormResult{
+      .result = result, .result_type = result_type, .form_type = form_type};
+}
+
+// The function answering the unformatted form %u and %z write a value of the
+// unpacked structure or union `type` in (LRM 21.2.1.1), over one value
+// parameter: each member's form beside the one before it, the first member
+// lowest, a member that is itself such a structure or union answered by its
+// own type's function. It reads a member as an access to it does, so a tagged
+// union's first member only while its tag names it (LRM 11.9), and raises
+// nothing: whether every member was read is answered beside the form, for a
+// print knowing its conversion to raise at once and one whose format is
+// computed to carry to the conversion.
+auto BuildUnformattedFormCode(UnitLowerer& owner, hir::TypeId type)
+    -> mir::CallableCode {
+  mir::CompilationUnit& unit = owner.Unit();
+  mir::CallableCode code = mir::CallableCode::Defined(diag::SourceSpan{});
+  CallableBindings bindings(unit, code);
+  const mir::TypeId aggregate_type = owner.TranslateType(type);
+  const mir::LocalId value = code.AddLocal(aggregate_type);
+  code.params = {value};
+  const mir::TypeId form_type = UnformattedFormType(owner, type);
+  code.result_type = UnformattedFormResultType(unit, form_type);
+
+  WalkFrame frame;
+  frame.bindings = &bindings;
+  frame.current_block = &code.Body();
+  mir::Builder block = frame.Builder();
+  const mir::LocalId form = bindings.DeclareAnonymous(form_type);
+  block.AppendStmt(
+      mir::LocalDeclStmt{
+          .target = form,
+          .init = mir::BuildIntegralLiteral(
+              unit, block, form_type, mir::IntegralConstant{})});
+  const mir::LocalId every_member_read =
+      bindings.DeclareAnonymous(unit.builtins.machine_bool);
+  block.AppendStmt(
+      mir::LocalDeclStmt{
+          .target = every_member_read,
+          .init = BuildMachineBool(unit, block, false)});
+
+  const hir::Type& t = owner.Hir().types.Get(type);
+  const UnformattedMembers members = *UnformattedMembersOf(owner, type);
+  mir::Block behind_tag_test;
+  const WalkFrame reading =
+      members.behind_tag_test ? frame.WithBlock(&behind_tag_test) : frame;
+  mir::Builder read_block = reading.Builder();
+  AssignLocal(
+      unit, read_block, every_member_read,
+      BuildMachineBool(unit, read_block, true));
+  std::vector<Evaluation> nested_reads;
+  std::uint64_t offset = 0;
+  for (std::size_t i = 0; i < members.types.size(); ++i) {
+    const hir::TypeId member = members.types[i];
+    const mir::TypeId member_type = owner.TranslateType(member);
+    const mir::ExprId read = read_block.Add(StepRead(
+        unit, read_block,
+        TestedMemberStep(
+            owner, t, base::ComponentIndex{static_cast<std::uint32_t>(i)},
+            member_type),
+        read_block.LocalPlace(value, aggregate_type)));
+    const mir::TypeId units_type = UnformattedFormType(owner, member);
+    mir::ExprId units = read;
+    if (UnformattedMembersOf(owner, member).has_value()) {
+      const UnformattedFormResult nested =
+          CallUnformattedForm(owner, reading, read, member);
+      units = nested.Form(read_block);
+      nested_reads.emplace_back(
+          [nested, &unit](const WalkFrame& at) -> diag::Result<mir::ExprId> {
+            return nested.EveryMemberRead(unit, at.Builder());
+          });
+    } else {
+      // A member widens to whole units with zeros whatever its signedness, as
+      // an integral operand's last unit does, so it is first read as the
+      // unsigned vector of its bits.
+      const mir::IntegralType& integral =
+          unit.types.Get(member_type).Integral();
+      units = ConvertToType(
+          unit, read_block,
+          ConvertToType(
+              unit, read_block, read,
+              mir::PackedVectorOf(
+                  unit.types, integral.bit_width, integral.state_kind)),
+          units_type);
+    }
+    read_block.AppendStmt(
+        mir::ExprStmt{
+            .expr = read_block.Add(BuildStoreExpr(
+                unit, read_block,
+                AccessPath{
+                    .owner = read_block.LocalPlace(form, form_type),
+                    .descent = {DescentStep{
+                        .to =
+                            StepToBits{
+                                .start = BuildConstantPosition(
+                                    unit, read_block,
+                                    static_cast<std::int64_t>(offset))},
+                        .part_type = units_type}}},
+                units))});
+    offset += unit.types.Get(units_type).Integral().bit_width;
+  }
+  const diag::Result<void> assigned =
+      AssignAllHoldInOrder(unit, reading, every_member_read, nested_reads);
+  if (!assigned) {
+    throw InternalError(
+        "BuildUnformattedFormCode: reading a member's form refused");
+  }
+  if (members.behind_tag_test) {
+    block.AppendIfThen(
+        BuildHoldsMember(
+            owner, block, block.LocalPlace(value, aggregate_type), type,
+            base::ComponentIndex{0}, hir::CaseKeyword::kCase),
+        std::move(behind_tag_test));
+  }
+
+  block.AppendStmt(
+      mir::ReturnStmt{
+          .value = block.Add(
+              mir::Expr{
+                  .data =
+                      mir::CompositeExpr{
+                          .parts =
+                              {block.ReadLocal(form, form_type),
+                               block.ReadLocal(
+                                   every_member_read,
+                                   unit.builtins.machine_bool)}},
+                  .type = code.result_type})});
+  return code;
+}
+
+// The function answering the unformatted form of `type`, built where a print
+// first writes a value of it that way and shared by every later one in the
+// unit, a structure's own and every one holding it alike.
+auto UnformattedFormOf(UnitLowerer& owner, hir::TypeId type)
+    -> mir::CallableId {
+  auto& known = owner.UnformattedFormsByType();
+  if (const auto found = known.find(type); found != known.end()) {
+    return found->second;
+  }
+  const mir::CallableId id = owner.Unit().TakeNamespaceCallable();
+  known.emplace(type, id);
+  owner.Unit().StateCallable(id, BuildUnformattedFormCode(owner, type));
+  return id;
 }
 
 // The returned expression is detached for the caller to intern.
@@ -186,6 +488,21 @@ auto BuildPrintValueItem(
     spec = FormatSpec(value::FormatKind::kString, spec.modifiers);
   }
 
+  // %u and %z write an unpacked structure or union as the integral value whose
+  // unformatted form is its members' (LRM 21.2.1.1), reading each member as an
+  // access to it does: a tagged union's first member is read only while its tag
+  // names it (LRM 11.9).
+  if (value::WritesUnformattedData(spec.kind) &&
+      IsRecordWithUnformattedForm(lowerer.Owner(), source_type)) {
+    const UnformattedFormResult form = CallUnformattedForm(
+        lowerer.Owner(), frame, block.Add(std::move(lowered)), source_type);
+    mir::AppendRunTimeCheck(
+        lowerer.Owner().Unit(), block,
+        form.EveryMemberRead(lowerer.Owner().Unit(), block),
+        std::string(value::kInconsistentMemberRead));
+    return RuntimePrintValue(form.Form(block), spec);
+  }
+
   // A constant has one text under a conversion that reads nothing but its
   // operand, so it is stated here, by the formatter the run would have asked.
   // An item made from text holds it as a string value does, which keeps no NUL
@@ -226,8 +543,9 @@ auto BuildPrintValueItem(
 // string reaches no directive until it is parsed, so each operand carries the
 // readings its type has: an enumeration carries its value beside its declared
 // name, a radix conversion of it printing the one and `%p` the other, an
-// unpacked array of bytes its characters beside its text, and any other
-// aggregate only the text, the clause defining no other conversion for it.
+// unpacked array of bytes its characters beside its text, an unpacked structure
+// or union %u and %z write its unformatted form beside its text, and any other
+// aggregate only the text (LRM 21.2.1.1).
 //
 // Each operand is named once and every use of it refers to that name, so an
 // operand used twice is evaluated once -- which is what an operand whose
@@ -298,10 +616,25 @@ auto BuildRuntimeFormatOperand(
           mir::Direct{.target = support::BuiltinFn::kPatternedFormatArgMake},
           {mir::Borrow(unit, block, read_value()),
            mir::Borrow(unit, block, bind_text())});
-    case PatternReading::kTheTypeNamesItsMembers:
+    case PatternReading::kTheTypeNamesItsMembers: {
+      // An unpacked structure or union %u and %z write carries its members'
+      // unformatted form beside its text (LRM 21.2.1.1). Which conversion reads
+      // it is known only at run time, so whether every member was read rides
+      // with the form, for the conversion to raise the mismatch an access to
+      // the member would (LRM 11.9).
+      if (IsRecordWithUnformattedForm(lowerer.Owner(), source.type)) {
+        const UnformattedFormResult form = CallUnformattedForm(
+            lowerer.Owner(), frame, read_value(), source.type);
+        return make_arg(
+            mir::Direct{.target = support::BuiltinFn::kRecordFormatArgMake},
+            {mir::Borrow(unit, block, form.Form(block)),
+             form.EveryMemberRead(unit, block),
+             mir::Borrow(unit, block, bind_text())});
+      }
       return make_arg(
           mir::Direct{.target = support::BuiltinFn::kRenderedFormatArgMake},
           {mir::Borrow(unit, block, bind_text())});
+    }
     case PatternReading::kNothingCanAnswer:
       return RefuseAssignmentPatternText(lowerer, hir_arg);
   }
@@ -584,18 +917,7 @@ auto BuildRuntimeFormatCallExpr(
       BuildHierarchicalNameExpr(lowerer.Owner().Unit(), step_frame);
   const mir::ExprId binding_id = BuildLibraryBindingExpr(lowerer, step_frame);
 
-  const mir::ExprId runtime_id =
-      body.Add(BuildCurrentRuntimeCallExpr(lowerer.Owner().Unit()));
-  const mir::ExprId time_format_id = body.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee =
-                      mir::Direct{
-                          .target = support::BuiltinFn::kTimeFormat,
-                          .receiver = runtime_id},
-                  .arguments = {}},
-          .type = unit.builtins.time_format});
+  const mir::ExprId time_format_id = BuildTimeFormatExpr(unit, body);
   const mir::ExprId time_unit_power = mir::BuildMachineIntLiteral(
       unit, body, static_cast<std::int64_t>(lowerer.Resolution().unit_power));
 

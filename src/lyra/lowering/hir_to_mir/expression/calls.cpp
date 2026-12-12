@@ -241,7 +241,7 @@ auto LowerSystemSubroutineCall(
               -> diag::Result<mir::Expr> {
             if constexpr (kProcedural) {
               return LowerScanSystemSubroutineCall(
-                  lowerer, frame, call, scan_info, span);
+                  lowerer, frame, call, scan_info);
             } else {
               return RejectStructuralEffect(span);
             }

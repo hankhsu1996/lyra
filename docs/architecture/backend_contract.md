@@ -488,14 +488,16 @@ the program existed, which fails the north star's iteration time.
 A type a callee is generic over is part of the callee, stated where the call is built, and what the
 call answers with follows from it rather than the reverse. An entry whose operands do not settle
 such a type -- a conversion's destination, the type some bits of a value are read or written at, as
-many copies as fill a replication -- says so once, in its own declaration, and a call to it states
-the type on its callee, beside the part a callee names. Each backend then tells the entry the way
-that backend tells a type: one that resolves types where the call is written names the type there,
-and one calling code compiled once for every type hands that code the facts of the type it needs.
-Neither works the type out from the call's own: a write into some bits answers with a reference to
-them, and the entry is called at the type of the bits. The unit's verification refuses a call to
-such an entry that states no type, and a type stated to a callee generic over none. A count or a
-width the type fixes is therefore never an operand, on a read, a write or a reference alike.
+many copies as fill a replication, the variable each of a scan's results is stored into -- says so
+once, in its own declaration, as one type or a list of them, and a call to it states the types on
+its callee, beside the part a callee names. Each backend then tells the entry the way that backend
+tells a type: one that resolves types where the call is written names the types there, and one
+calling code compiled once for every type hands that code the facts of the types it needs. Neither
+works a type out from the call's own: a write into some bits answers with a reference to them, and
+the entry is called at the type of the bits. The unit's verification refuses a call stating a number
+of types its callee's declaration does not take: other than one to an entry generic over one type,
+and any to an entry generic over none. A count or a width the type fixes is therefore never an
+operand, on a read, a write or a reference alike.
 
 An operand that stands for a type survives only where its contents are an input: a value no type
 states -- the `default:` a literal wrote for a missing entry of one associative array (LRM 7.9.11),
@@ -533,10 +535,16 @@ where the SystemVerilog type is still in hand needs neither. An unpacked array o
 has a second reading beside its pattern, its characters (LRM 21.2.1.1, 21.2.1.7): MIR states it as
 the array's stream and one call of the library's answering the text the string conversion gives
 those bytes, as it gives a packed value holding them, so the array prints under `%s`, and with no
-format at all, through the same rule an integral does, and no formatter walks it. A format string
+format at all, through the same rule an integral does, and no formatter walks it. An unpacked
+structure or union whose members, a union's first, are integral or are such structures and unions
+has another beside its pattern, the unformatted form `%u` and `%z` write it in (LRM 21.2.1.1): MIR
+states it as one callable per source type answering the integral value whose unformatted form is its
+members', a member of such a type answered by its own type's callable, and whether a tagged union's
+tag let every member be read, so the formatter writes it as it writes an integral's. A format string
 the program computes reaches no directive until it is parsed, so each operand carries every reading
-its type has: an aggregate, which has only its text, refuses by name a directive asking for another,
-and an array of bytes carries its characters and its pattern and refuses the rest.
+its type has: an aggregate carries its text, and its unformatted form where it has one, and refuses
+by name a directive asking for another, and an array of bytes carries its characters and its pattern
+and refuses the rest.
 
 The leaves the library renders are rendered by one formatter per value type, reached through one
 operand of erased type, as `std::format` reaches a `formatter<T>` through a `basic_format_arg`: a

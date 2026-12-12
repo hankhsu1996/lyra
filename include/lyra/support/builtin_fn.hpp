@@ -779,9 +779,9 @@ enum class BuiltinFn : std::uint16_t {
   // text, so they ride as operands too.
   kFormatRuntime,
   // An operand of such a format string whose type decides its whole rendering
-  // (LRM 21.2.1.6): it carries the text and nothing else, because the clause
-  // defines no other conversion for it and so there is no value reading to
-  // carry. A factory rather than a constructor, an operand that reads by
+  // (LRM 21.2.1.6): it carries the text and nothing else, because no other
+  // conversion reads it and so there is no value reading to carry. A factory
+  // rather than a constructor, an operand that reads by
   // conversion and one that reads only as its pattern being two ways of making
   // one thing out of the same argument type.
   kRenderedFormatArgMake,
@@ -796,6 +796,11 @@ enum class BuiltinFn : std::uint16_t {
   // the text its type renders it as (LRM 21.2.1.6), the clause defining no
   // other conversion for it.
   kCharactersFormatArgMake,
+  // An operand of such a format string that is an unpacked structure or union
+  // %u and %z write: the integral value whose unformatted form is its members'
+  // (LRM 21.2.1.1), whether a tagged union's tag let every member be read (LRM
+  // 11.9), and the text its type renders it as (LRM 21.2.1.6).
+  kRecordFormatArgMake,
   // LRM 21.2.1.7: the text the string conversion gives the bytes a run of bits
   // holds, as it gives a packed value holding them, which is how an unpacked
   // array of bytes of any kind prints, its stream being its characters.
@@ -1761,6 +1766,10 @@ enum class BuiltinFn : std::uint16_t {
   kToPosition,
   // A string out of an integral value's bytes (LRM 6.16).
   kStringFromBits,
+  // A string out of text taken as a string literal assigned to a string
+  // variable, which drops every NUL (LRM 6.16): what text a format wrote is
+  // once a string variable holds it (LRM 21.3.3).
+  kStringFromLiteralText,
   // The opposite direction, under the LRM 5.9 string-literal assignment rules:
   // an integral destination takes the text right-justified, and is as wide as
   // the type the call answers with.
@@ -2122,6 +2131,16 @@ enum class AnswerTold : std::uint8_t {
   kTypeCalledAt,
 };
 
+// The types an entry is generic over, which its operands do not settle: none,
+// one -- a conversion's destination, the bits of a part, as many copies as
+// fill the answer -- or a list of any length, a C++ template parameter pack:
+// the type of each value a scan converts a field to (LRM 21.3.4.3).
+enum class TypeParameters : std::uint8_t {
+  kNone,
+  kOne,
+  kPack,
+};
+
 // What an entry generic over a type is told of it where the call is written:
 // the type itself, or the signature a closure of no known type is called at,
 // which is what a box or a borrow of one is named by.
@@ -2190,14 +2209,12 @@ struct RuntimeEntry {
   // Where the library declares the entry, and what the code reaching it
   // writes.
   EntryDeclaration declaration;
-  // Whether the entry is generic over a type its operands do not settle: a
-  // conversion's destination, the bits of a part, as many copies as fill the
-  // answer. A call to such an entry states that type on its callee, as a call
-  // to a generic function states its type arguments, and each target tells the
-  // entry the way it tells a type -- one that resolves types where the call is
-  // written names it there, and one calling code compiled once for every type
-  // hands over what that code needs of it.
-  bool takes_a_type_argument = false;
+  // The types the entry is generic over. A call to such an entry states them
+  // on its callee, as a call to a generic function states its type arguments,
+  // and each target tells the entry the way it tells a type -- one that
+  // resolves types where the call is written names them there, and one calling
+  // code compiled once for every type hands over what that code needs of them.
+  TypeParameters type_parameters = TypeParameters::kNone;
   // What a target resolving types where the call is written names for that
   // type. A target laying values out itself reads what it needs off the type.
   TypeArgumentNamed type_argument_named = TypeArgumentNamed::kTheType;

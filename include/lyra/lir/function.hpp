@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -178,14 +179,43 @@ using Operand = std::variant<
 // the call itself fixes it, carried on the callee rather than among the
 // arguments because the part named has a type of its own. A target whose calls
 // take only values writes it as one more argument; one that resolves types
-// writes it where it resolves them. `type_argument` is the type an entry
-// generic over one is called at, which is part of which code is called: a
+// writes it where it resolves them. `type_arguments` are the types an entry
+// generic over types is called at, which are part of which code is called: a
 // target calling code compiled once for every type hands that code what it
-// needs of the type.
+// needs of them.
 struct BuiltinTarget {
   support::BuiltinFn fn;
   std::optional<base::ComponentIndex> position = std::nullopt;
-  std::optional<TypeId> type_argument = std::nullopt;
+  std::vector<TypeId> type_arguments = {};
+
+  // The type an entry generic over one type is called at; none for an entry
+  // generic over none or over a list.
+  [[nodiscard]] auto OptionalTypeArgument() const -> std::optional<TypeId> {
+    switch (support::RuntimeEntryOf(fn).type_parameters) {
+      case support::TypeParameters::kOne:
+        if (type_arguments.size() != 1) {
+          throw InternalError(
+              "lir: a call of an entry generic over one type states other "
+              "than one");
+        }
+        return type_arguments.front();
+      case support::TypeParameters::kNone:
+      case support::TypeParameters::kPack:
+        return std::nullopt;
+    }
+    std::unreachable();
+  }
+
+  // The same, of a call whose entry is known to be generic over one type.
+  [[nodiscard]] auto TypeArgument() const -> TypeId {
+    const std::optional<TypeId> type = OptionalTypeArgument();
+    if (!type.has_value()) {
+      throw InternalError(
+          "lir: a type is asked of a call of an entry generic over no single "
+          "type");
+    }
+    return *type;
+  }
 };
 
 // A function of this unit, named outright. The callee is static, so it is

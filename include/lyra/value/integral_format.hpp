@@ -1,11 +1,49 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
+#include <string_view>
 
 #include "lyra/value/format.hpp"
+#include "lyra/value/integral_fwd.hpp"
 #include "lyra/value/integral_words.hpp"
 
 namespace lyra::value {
+
+// Which way a value lying exactly halfway between the two nearest it rounds,
+// named as LLVM's `RoundingMode` names them.
+enum class RoundingMode : std::uint8_t {
+  kNearestTiesToEven,
+  kNearestTiesToAway,
+};
+
+// `number` (decimal digits after an optional '-') times 10^`shift`, written
+// with `precision` fraction digits. The text is moved and never converted, so
+// the result is exact at any width; digits past the precision round to the
+// nearest, a tie as `ties` says.
+[[nodiscard]] auto ShiftDecimalPoint(
+    std::string_view number, std::int32_t shift, std::int32_t precision,
+    RoundingMode ties) -> std::string;
+
+// The unformatted form %u and %z write and read a value in (LRM 21.2.1.1,
+// 21.3.4.3): the value in 32-bit units, the unit holding the least significant
+// bit first, each unit in the machine's own byte order. %u writes its 2-value
+// form, each unit's bits with an unknown or high-impedance bit as zero; %z its
+// 4-value form, each unit as VPI's `s_vpi_vecval` holds it (LRM 38.15), its
+// value bits and then its unknown bits, which are the planes a value is held
+// in.
+inline constexpr std::uint64_t kUnformattedUnitBits = 32;
+
+// How many units the unformatted form of a value `width` bits wide takes.
+[[nodiscard]] constexpr auto UnformattedUnits(std::uint64_t width)
+    -> std::uint64_t {
+  return (width + kUnformattedUnitBits - 1) / kUnformattedUnitBits;
+}
+
+// The bytes of `value` in that form, in `domain`; the bits of the last unit
+// past the value's width are zero.
+[[nodiscard]] auto UnformattedBytes(
+    const ConstIntegralView& value, StateDomain domain) -> std::string;
 
 // Integer-leaf format algorithm, reading the operand's planes directly -- the
 // singular 4-state / sized / signed / X-Z-propagating algorithms (decimal,

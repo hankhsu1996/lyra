@@ -21,7 +21,6 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/stmt.hpp"
-#include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::mir_to_lir {
 
@@ -600,8 +599,8 @@ class FunctionLowerer {
   // object where it lies, and answers with whatever result of its own the
   // method states -- a queue pop yields the element it removed (LRM 7.10.2.4).
   auto LowerMutatingCall(
-      const mir::Block& block, const mir::CallExpr& call, support::BuiltinFn fn,
-      mir::TypeId type) -> diag::Result<lir::Operand>;
+      const mir::Block& block, const mir::CallExpr& call, mir::TypeId type)
+      -> diag::Result<lir::Operand>;
   auto LowerConditional(
       const mir::Block& block, const mir::ConditionalExpr& cond,
       mir::TypeId type) -> diag::Result<lir::Operand>;

@@ -1413,22 +1413,41 @@ auto HasUnknown(const void* value) -> bool {
   return Read<T>(value).HasUnknown();
 }
 
+void FormatBorrowedIntegral(
+    const value::FormatSpec& spec, const value::FormatArg& operand,
+    value::FormatContext& ctx) {
+  const value::LoadedWords words =
+      value::LoadedWords::Load(operand.ptr, operand.read_as);
+  ctx.out.append(
+      value::FormatIntegralOperand(spec, words.View(), &ctx.time_format.get()));
+}
+
 // A format operand borrowing an integral value, which reads under a conversion
 // through its planes (LRM 21.2.1) as the number its shape makes of them.
 auto IntegralFormatArg(const void* value, value::IntegralShape shape)
     -> value::FormatArg {
-  value::FormatArg arg;
-  arg.ptr = value;
+  value::FormatArg arg{value, &FormatBorrowedIntegral};
   arg.read_as = shape;
-  arg.format_fn = [](const value::FormatSpec& spec,
-                     const value::FormatArg& operand,
-                     value::FormatContext& ctx) {
-    const value::LoadedWords words =
-        value::LoadedWords::Load(operand.ptr, operand.read_as);
-    ctx.out.append(
-        value::FormatIntegralOperand(
-            spec, words.View(), &ctx.time_format.get()));
+  return arg;
+}
+
+// A format operand borrowing the integral value whose unformatted form is an
+// unpacked structure's or union's members', which only the unformatted
+// conversions read (LRM 21.2.1.1), and only where `every_member_read`.
+auto RecordFormatArg(
+    const void* members, value::IntegralShape shape, bool every_member_read)
+    -> value::FormatArg {
+  const value::FormatArg::FormatFn read = [](const value::FormatSpec& spec,
+                                             const value::FormatArg& operand,
+                                             value::FormatContext& ctx) {
+    value::RequireUnformattedConversion(spec.kind);
+    FormatBorrowedIntegral(spec, operand, ctx);
   };
+  const value::FormatArg::FormatFn unread =
+      [](const value::FormatSpec& spec, const value::FormatArg&,
+         value::FormatContext&) { value::RefuseUnreadMembers(spec.kind); };
+  value::FormatArg arg{members, every_member_read ? read : unread};
+  arg.read_as = shape;
   return arg;
 }
 
@@ -1451,74 +1470,120 @@ auto EmplaceCompletion(
   if (components.size() != stated.size()) {
     throw InternalError(
         "a completion is built from a component count its type does not "
-        "have -- please report this as a bug");
+        "have");
   }
   for (std::size_t i = 0; i < components.size(); ++i) {
     value::AnyValue& component = components[i];
     if (!value::SameType(*stated[i].type, component.Type())) {
       throw InternalError(
           "a completion's component is a value of a type its tuple type does "
-          "not state -- please report this as a bug");
+          "not state");
     }
     std::move(component).RelocateInto(type.ComponentAt(out, i));
   }
   return out;
 }
 
-// Where a scan's completion puts its first parsed value: the matched-conversion
-// count leads it.
-constexpr std::size_t kScanFirstValue = 1;
+// A value of a type a scan or `$value$plusargs` converts a field to -- an
+// integral value, a real of either precision, a string, which are what the
+// library defines and so what a variable of any type is read at (LRM 21.3.4.3,
+// 21.6) -- held here while a field is stored into it, then laid out where the
+// completion's type puts it. Until a field is stored it is its type's zero or
+// empty string.
+class ConvertedValue {
+ public:
+  explicit ConvertedValue(const value::ValueType& type) : held_(Zero(type)) {
+  }
 
-// The matched-conversion count and one value per conversion (LRM 21.3.4.3).
-// Each value starts as the prototype the call supplied and is parsed in place,
-// so a conversion that never ran carries its prototype back and the caller's
-// own destination stays as it was. A scan destination is an integral or a
-// string and lowering rejects anything else, so a value of any other type
-// reaching here is a compiler bug. An integral one is parsed in its planes,
-// which are laid back out in the value once the scan is over.
+  [[nodiscard]] auto Target() -> value::ScanTarget {
+    return std::visit(
+        Overloaded{
+            [](value::WrittenWords& words) -> value::ScanTarget {
+              return words.MutableView();
+            },
+            [](value::Real& held) -> value::ScanTarget { return &held; },
+            [](value::ShortReal& held) -> value::ScanTarget { return &held; },
+            [](value::String& held) -> value::ScanTarget { return &held; },
+        },
+        held_);
+  }
+
+  void LayOut(void* at) && {
+    std::visit(
+        Overloaded{
+            [&](value::WrittenWords& words) { words.StoreTo(at); },
+            [&](value::Real& held) { Held(std::move(held)).RelocateInto(at); },
+            [&](value::ShortReal& held) {
+              Held(std::move(held)).RelocateInto(at);
+            },
+            [&](value::String& held) {
+              Held(std::move(held)).RelocateInto(at);
+            },
+        },
+        held_);
+  }
+
+ private:
+  using Storage = std::variant<
+      value::WrittenWords, value::Real, value::ShortReal, value::String>;
+
+  static auto Zero(const value::ValueType& type) -> Storage {
+    if (const value::IntegralValueType* integral = type.AsIntegral()) {
+      return value::WrittenWords(integral->Shape());
+    }
+    if (value::SameType(type, value::LibraryTypeOf<value::String>())) {
+      return value::String();
+    }
+    if (value::SameType(type, value::LibraryTypeOf<value::Real>())) {
+      return value::Real{0.0};
+    }
+    if (value::SameType(type, value::LibraryTypeOf<value::ShortReal>())) {
+      return value::ShortReal{0.0F};
+    }
+    throw InternalError(
+        "ConvertedValue: a field is converted to a type the library does not "
+        "define");
+  }
+
+  Storage held_;
+};
+
+// The count of input items, the count of outputs written, and one value per
+// output, each of the type the completion states for it (LRM 21.3.4.3); a
+// value no conversion reached is its type's default, which the caller stores
+// nowhere.
 auto EmplaceScan(
     void* out, const value::TupleType& type, value::ScanInput& input,
-    const value::String& format, const void* prototypes,
-    const value::TupleType& prototypes_type, base::SourceLocation at) -> void* {
+    const value::String& format, const value::String& scope_path,
+    const value::TimeFormat& time_format, std::int64_t timeunit_power,
+    base::SourceLocation at) -> void* {
   const base::SourceLocationScope bound(at);
-  const std::span<const value::TupleComponent> stated =
-      prototypes_type.Components();
-  std::vector<value::AnyValue> components;
-  components.reserve(stated.size() + 1);
-  components.emplace_back();
-  for (std::size_t i = 0; i < stated.size(); ++i) {
-    components.push_back(
-        value::AnyValue::CopyOf(
-            *stated[i].type, prototypes_type.ComponentAt(prototypes, i)));
+  const std::span<const value::TupleComponent> stated = type.Components();
+  // The two counts lead the completion.
+  constexpr std::size_t kCounts = 2;
+  const std::span<const value::TupleComponent> converted =
+      stated.subspan(kCounts);
+  std::vector<ConvertedValue> held;
+  held.reserve(converted.size());
+  for (const value::TupleComponent& component : converted) {
+    held.emplace_back(*component.type);
   }
-  std::deque<value::WrittenWords> parsed;
   std::vector<value::ScanTarget> targets;
-  targets.reserve(stated.size());
-  for (std::size_t i = kScanFirstValue; i < components.size(); ++i) {
-    value::AnyValue& component = components[i];
-    if (const value::IntegralValueType* integral =
-            component.Type().AsIntegral()) {
-      parsed.push_back(
-          value::WrittenWords::CopyOf(component.Bytes(), integral->Shape()));
-      targets.emplace_back(parsed.back().MutableView());
-    } else if (&component.Type() == &value::lyra_rt_string_value_type) {
-      targets.emplace_back(static_cast<value::String*>(component.Bytes()));
-    } else {
-      throw InternalError(
-          "a scan parses into an integral or a string (LRM 21.3.4.3)");
-    }
+  targets.reserve(held.size());
+  for (ConvertedValue& one : held) {
+    targets.push_back(one.Target());
   }
-
-  const std::int64_t items = value::detail::ScanImpl(input, format, targets);
-  auto words = parsed.cbegin();
-  for (std::size_t i = kScanFirstValue; i < components.size(); ++i) {
-    if (components[i].Type().AsIntegral() != nullptr) {
-      words->StoreTo(components[i].Bytes());
-      ++words;
-    }
+  const value::ScanCount count = value::detail::ScanImpl(
+      input, format, scope_path, time_format, timeunit_power, targets);
+  Held(value::Integer::FromInt(count.items))
+      .RelocateInto(type.ComponentAt(out, 0));
+  Held(
+      value::Integer::FromInt(static_cast<std::int64_t>(count.outputs_written)))
+      .RelocateInto(type.ComponentAt(out, 1));
+  for (std::size_t i = 0; i < held.size(); ++i) {
+    std::move(held[i]).LayOut(type.ComponentAt(out, i + kCounts));
   }
-  components[0] = Held(value::Integer::FromInt(items));
-  return EmplaceCompletion(out, type, std::move(components));
+  return out;
 }
 
 // A completion of a value the library types and an integral value of a type
@@ -1545,41 +1610,15 @@ auto EmplaceWithWords(
 // A matched plusarg's converted field laid out at `at` as a value of
 // `destination`, the type `$value$plusargs` converts it to, or that type's zero
 // or empty string where nothing was converted -- no plusarg matched, or none
-// had a string remaining (LRM 21.6). The type is one the library defines -- an
-// integral value, a real, a string -- since a variable of any other type takes
-// text, which the store converts.
+// had a string remaining (LRM 21.6).
 void EmplacePlusargValue(
     void* at, const value::ValueType& destination,
     const value::ScanField* converted) {
-  if (const value::IntegralValueType* integral = destination.AsIntegral()) {
-    value::WrittenWords written(integral->Shape());
-    if (converted != nullptr) {
-      value::StoreField(*converted, written.MutableView());
-    }
-    written.StoreTo(at);
-    return;
+  ConvertedValue held(destination);
+  if (converted != nullptr) {
+    value::StoreField(*converted, held.Target());
   }
-  if (value::SameType(destination, value::LibraryTypeOf<value::String>())) {
-    Held(
-        converted != nullptr ? PlusargFieldAsText(*converted) : value::String())
-        .RelocateInto(at);
-    return;
-  }
-  const auto real = [&] {
-    return converted != nullptr ? PlusargFieldAsReal(*converted)
-                                : value::Real{0.0};
-  };
-  if (value::SameType(destination, value::LibraryTypeOf<value::Real>())) {
-    Held(real()).RelocateInto(at);
-    return;
-  }
-  if (value::SameType(destination, value::LibraryTypeOf<value::ShortReal>())) {
-    Held(value::Convert<value::ShortReal>(real())).RelocateInto(at);
-    return;
-  }
-  throw InternalError(
-      "$value$plusargs converted to a type the library does not define -- "
-      "please report this as a bug");
+  std::move(held).LayOut(at);
 }
 
 // A completion the runtime already assembled as a pair, laid out component by
@@ -2136,15 +2175,16 @@ auto lyra_rt_file_gets(
 }
 
 auto lyra_rt_file_scan(
-    void* files, std::int64_t fd, const void* format, const void* prototypes,
-    const void* prototypes_type, const void* location, const void* answer_type,
-    void* out) -> void* {
+    void* files, std::int64_t fd, const void* format, const void* scope_path,
+    const void* time_format, std::int64_t timeunit_power, const void* location,
+    const void* answer_type, void* out) -> void* {
   lyra::runtime::FileScanInput source =
       static_cast<FileTable*>(files)->ScanInputOf(fd);
   return lyra::runtime::EmplaceScan(
       out, lyra::runtime::TupleTypeAt(answer_type), source,
-      Read<String>(format), prototypes,
-      lyra::runtime::TupleTypeAt(prototypes_type), SourceLocationAt(location));
+      Read<String>(format), Read<String>(scope_path),
+      Read<TimeFormat>(time_format), timeunit_power,
+      SourceLocationAt(location));
 }
 
 auto lyra_rt_file_error(
@@ -5048,6 +5088,10 @@ auto lyra_rt_string_from_bits(
   return Emplace(out, String::FromIntegral(words.View()));
 }
 
+auto lyra_rt_string_from_literal_text(const void* text, void* out) -> void* {
+  return Emplace(out, String::FromLiteralText(Read<String>(text)));
+}
+
 auto lyra_rt_string_cstr(const void* value) -> const char* {
   return Read<String>(value).CStr();
 }
@@ -5170,14 +5214,15 @@ void lyra_rt_string_realtoa(void* value, const void* number) {
 }
 
 auto lyra_rt_string_scan_string(
-    const void* input, const void* format, const void* prototypes,
-    const void* prototypes_type, const void* location, const void* answer_type,
-    void* out) -> void* {
+    const void* input, const void* format, const void* scope_path,
+    const void* time_format, std::int64_t timeunit_power, const void* location,
+    const void* answer_type, void* out) -> void* {
   lyra::value::StringScanInput source(Read<String>(input).View());
   return lyra::runtime::EmplaceScan(
       out, lyra::runtime::TupleTypeAt(answer_type), source,
-      Read<String>(format), prototypes,
-      lyra::runtime::TupleTypeAt(prototypes_type), SourceLocationAt(location));
+      Read<String>(format), Read<String>(scope_path),
+      Read<TimeFormat>(time_format), timeunit_power,
+      SourceLocationAt(location));
 }
 
 auto lyra_rt_string_of_characters(const void* run, void* out) -> void* {
@@ -6738,6 +6783,19 @@ auto lyra_rt_characters_format_arg_make(
     const void* text, const void* pattern, void* out) -> void* {
   return Emplace(
       out, FormatArg::Characters(Read<String>(text), Read<String>(pattern)));
+}
+
+auto lyra_rt_record_format_arg_make(
+    const void* value, std::int64_t value_width, bool value_is_signed,
+    bool value_is_four_state, bool every_member_read, const void* pattern,
+    void* out) -> void* {
+  FormatArg arg = lyra::runtime::RecordFormatArg(
+      value,
+      lyra::runtime::NumberShape(
+          value_width, value_is_signed, value_is_four_state),
+      every_member_read);
+  arg.pattern = &Read<String>(pattern);
+  return Emplace(out, arg);
 }
 
 auto lyra_rt_string_conversion_text(const void* run, void* out) -> void* {

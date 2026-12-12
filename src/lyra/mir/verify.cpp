@@ -802,13 +802,22 @@ void VerifyTypeArguments(
       continue;
     }
     const support::RuntimeEntry declared = support::RuntimeEntryOf(*entry);
-    if (direct->type_arguments.size() !=
-        (declared.takes_a_type_argument ? 1U : 0U)) {
-      refuse(
-          id, declared.takes_a_type_argument
-                  ? "calls an entry generic over one type and states other "
-                    "than one"
-                  : "states a type argument to an entry generic over none");
+    switch (declared.type_parameters) {
+      case support::TypeParameters::kNone:
+        if (!direct->type_arguments.empty()) {
+          refuse(id, "states a type argument to an entry generic over none");
+        }
+        break;
+      case support::TypeParameters::kOne:
+        if (direct->type_arguments.size() != 1) {
+          refuse(
+              id,
+              "calls an entry generic over one type and states other than "
+              "one");
+        }
+        break;
+      case support::TypeParameters::kPack:
+        break;
     }
     if (!direct->type_arguments.empty() &&
         std::holds_alternative<support::StaticFactory>(declared.declaration) &&

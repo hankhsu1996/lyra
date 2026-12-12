@@ -185,15 +185,21 @@ class CallWriter {
 auto FactoryType(
     const support::RuntimeEntry& entry, const mir::Direct& direct,
     mir::TypeId result_type) -> mir::TypeId {
-  if (!entry.takes_a_type_argument) {
-    return result_type;
+  switch (entry.type_parameters) {
+    case support::TypeParameters::kNone:
+      return result_type;
+    case support::TypeParameters::kOne:
+      if (direct.type_arguments.size() != 1) {
+        throw InternalError(
+            "Direct call: a factory generic over one type is called with "
+            "another number of type arguments");
+      }
+      return direct.type_arguments.front();
+    case support::TypeParameters::kPack:
+      throw InternalError(
+          "Direct call: a factory is generic over a list of types");
   }
-  if (direct.type_arguments.size() != 1) {
-    throw InternalError(
-        "Direct call: a factory generic over the type it builds is called at "
-        "other than one -- please report this as a bug");
-  }
-  return direct.type_arguments.front();
+  std::unreachable();
 }
 
 // A runtime library function, spelled the way its shared declaration says: a

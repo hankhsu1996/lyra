@@ -1,6 +1,5 @@
 #pragma once
 
-#include <concepts>
 #include <optional>
 #include <span>
 #include <string>
@@ -9,7 +8,6 @@
 
 #include "lyra/base/source_location.hpp"
 #include "lyra/value/integral.hpp"
-#include "lyra/value/real.hpp"
 #include "lyra/value/scan.hpp"
 #include "lyra/value/string.hpp"
 #include "lyra/value/tuple.hpp"
@@ -59,37 +57,12 @@ struct MatchedPlusarg {
     RuntimeEffects& runtime, const value::String& user_string)
     -> std::optional<MatchedPlusarg>;
 
-// The field as a real or as text, converted as the language converts its kind
-// to that one: a number becomes the real nearest it (LRM 6.12.1). A field the
-// language converts to no value of that kind -- a number or a real as text,
-// text as a real (LRM 6.16) -- is refused when the run meets it, since only the
-// run knows which conversion the format names (LRM 21.6).
-[[nodiscard]] auto PlusargFieldAsReal(const value::ScanField& field)
-    -> value::Real;
-[[nodiscard]] auto PlusargFieldAsText(const value::ScanField& field)
-    -> value::String;
-
-// The field stored into `out` as a value of its type, written where it lies,
-// since an integral value may be too wide for a frame to hold a second copy.
-template <value::IntegralValue T>
-void StorePlusargField(const value::ScanField& field, T& out) {
-  value::StoreField(field, out.AsMutableWords().MutableView());
-}
-template <typename T>
-  requires value::kIsReal<T>
-void StorePlusargField(const value::ScanField& field, T& out) {
-  out = value::Convert<T>(PlusargFieldAsReal(field));
-}
-template <std::same_as<value::String> T>
-void StorePlusargField(const value::ScanField& field, T& out) {
-  out = PlusargFieldAsText(field);
-}
-
 // LRM 21.6 $value$plusargs converting to `T`, a type the library defines:
-// whether a plusarg matched, beside the field converted to `T` -- or `T`'s zero
-// or empty string where nothing was converted, which the variable takes where
-// no string remained and nothing reads where no plusarg matched. A format
-// refused is reported where the call is written.
+// whether a plusarg matched, beside the field converted to `T` as a scan
+// converts one -- or `T`'s zero or empty string where nothing was converted,
+// which the variable takes where no string remained and nothing reads where no
+// plusarg matched. A format refused, and a conversion the language does not
+// have, are reported where the call is written.
 template <typename T>
 auto ValuePlusargs(
     RuntimeEffects& runtime, const value::String& user_string,
@@ -100,7 +73,7 @@ auto ValuePlusargs(
       MatchValuePlusarg(runtime, user_string);
   answer.template Component<0>() = value::Int::FromBool(match.has_value());
   if (match.has_value() && match->converted.has_value()) {
-    StorePlusargField(*match->converted, answer.template Component<1>());
+    value::StoreField(*match->converted, answer.template Component<1>());
   }
   return answer;
 }

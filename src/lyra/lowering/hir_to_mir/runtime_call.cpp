@@ -355,28 +355,30 @@ void AppendToolReportStmt(
               unit, frame, entries, diagnostic_id, text_id))});
 }
 
-auto BuildFormatCallExpr(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    mir::ExprId items_array) -> mir::Expr {
-  const auto& builtins = unit.builtins;
-  const mir::ExprId time_format_id = block.Add(
+auto BuildTimeFormatExpr(const mir::CompilationUnit& unit, mir::Builder block)
+    -> mir::ExprId {
+  return block.Add(
       mir::Expr{
           .data =
               mir::CallExpr{
                   .callee =
                       mir::Direct{
                           .target = support::BuiltinFn::kTimeFormat,
-                          .receiver = block.Add(
-                              mir::MakeCurrentRuntimeCallExpr(
-                                  builtins.effects))},
+                          .receiver =
+                              block.Add(BuildCurrentRuntimeCallExpr(unit))},
                   .arguments = {}},
-          .type = builtins.time_format});
+          .type = unit.builtins.time_format});
+}
+
+auto BuildFormatCallExpr(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    mir::ExprId items_array) -> mir::Expr {
   return mir::Expr{
       .data =
           mir::CallExpr{
               .callee = mir::Direct{.target = support::BuiltinFn::kFormat},
-              .arguments = {items_array, time_format_id}},
-      .type = builtins.string};
+              .arguments = {items_array, BuildTimeFormatExpr(unit, block)}},
+      .type = unit.builtins.string};
 }
 
 auto ReadDelayAmount(

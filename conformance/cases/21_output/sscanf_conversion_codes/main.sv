@@ -6,7 +6,9 @@
 // unknown digit standing for the whole destination. %c matches one character
 // and yields its 8-bit ASCII value, and %s matches a run of nonwhitespace
 // characters (LRM 21.3.4.3). An output holds a number of any length the
-// language supports, and one too small keeps its least significant bits.
+// language supports, and one too small keeps its least significant bits. The
+// integer and string letters the clause names in upper case read as their lower
+// case does.
 module Top;
   bit [3:0] binary_known;
   logic [3:0] binary_unknown;
@@ -26,6 +28,14 @@ module Top;
   logic [7:0] hexadecimal_z_digit;
   byte character;
   string word;
+
+  bit [3:0] upper_binary;
+  bit [8:0] upper_octal;
+  int upper_decimal;
+  int upper_hexadecimal;
+  byte upper_character;
+  string upper_word;
+  int in_upper_case;
 
   int matched_total;
 
@@ -50,6 +60,9 @@ module Top;
     matched_total += $sscanf("3z", "%h", hexadecimal_z_digit);
     matched_total += $sscanf("A", "%c", character);
     matched_total += $sscanf("hello", "%s", word);
+    in_upper_case = $sscanf("101 17 -9 ff B up", "%B %O %D %H %C %S",
+                            upper_binary, upper_octal, upper_decimal,
+                            upper_hexadecimal, upper_character, upper_word);
   end
 
   final begin
@@ -103,6 +116,17 @@ module Top;
       $fatal(1, "%%c of A was %0d, expected 65", character);
     if (word != "hello")
       $fatal(1, "%%s of hello was '%s', expected 'hello'", word);
+
+    if (in_upper_case !== 6)
+      $fatal(1, "six upper-case conversions returned %0d, expected 6",
+             in_upper_case);
+    if (upper_binary !== 4'b0101 || upper_octal !== 9'o17 ||
+        upper_decimal !== -9 || upper_hexadecimal !== 32'hff)
+      $fatal(1, "%%B %%O %%D %%H read %b %o %0d %h", upper_binary, upper_octal,
+             upper_decimal, upper_hexadecimal);
+    if (upper_character !== 66 || upper_word != "up")
+      $fatal(1, "%%C %%S read %0d and '%s', expected 66 and 'up'",
+             upper_character, upper_word);
     $display("All checks passed");
   end
 endmodule

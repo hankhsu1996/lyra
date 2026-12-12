@@ -1,8 +1,10 @@
 #include "lyra/value/integral_format.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <format>
 #include <ranges>
 #include <span>
@@ -255,45 +257,6 @@ void IncrementDigits(std::string& digits) {
   digits.insert(digits.begin(), '1');
 }
 
-// `number` (decimal digits after an optional '-') times 10^`shift`, written
-// with `precision` fraction digits. The text is moved and never converted, so
-// the result is exact at any width; digits past the precision round to the
-// nearest, a half to the even digit, as a real operand's do.
-auto ShiftDecimalPoint(
-    std::string_view number, std::int32_t shift, std::int32_t precision)
-    -> std::string {
-  const bool negative = number.starts_with('-');
-  std::string digits{negative ? number.substr(1) : number};
-  if (shift > 0) digits.append(static_cast<std::size_t>(shift), '0');
-  const auto fraction = static_cast<std::size_t>(shift < 0 ? -shift : 0);
-  const auto kept = static_cast<std::size_t>(precision);
-  if (fraction > kept) {
-    const std::size_t dropped = fraction - kept;
-    if (digits.size() <= dropped) {
-      digits.insert(0, dropped + 1 - digits.size(), '0');
-    }
-    const std::size_t cut = digits.size() - dropped;
-    const bool exact_half =
-        digits[cut] == '5' &&
-        digits.find_first_not_of('0', cut + 1) == std::string::npos;
-    const bool round_up =
-        exact_half ? (digits[cut - 1] - '0') % 2 != 0 : digits[cut] >= '5';
-    digits.resize(digits.size() - dropped);
-    if (round_up) IncrementDigits(digits);
-  } else {
-    digits.append(kept - fraction, '0');
-  }
-  // `digits` is now the result times 10^kept.
-  if (digits.size() <= kept) digits.insert(0, kept + 1 - digits.size(), '0');
-  const std::size_t whole = digits.size() - kept;
-  const std::size_t first_nonzero = digits.find_first_not_of('0');
-  digits.erase(0, std::min(first_nonzero, whole - 1));
-  if (kept > 0) digits.insert(digits.size() - kept, ".");
-  // A count that rounds to zero has no sign.
-  const bool written_negative = negative && first_nonzero != std::string::npos;
-  return written_negative ? "-" + digits : digits;
-}
-
 // `$timeformat`'s suffix follows the number, and its width is the field a
 // directive gets where it writes none (LRM 20.4.3), as a type's size is for
 // another conversion (LRM 21.2.1.2).
@@ -303,10 +266,6 @@ auto TimeField(const FormatSpec& spec, std::string body, const TimeFormat& tf)
   FormatSpec field = spec;
   if (field.width < 0) field.width = tf.min_width;
   return ApplyFieldWidth(std::move(body), field);
-}
-
-auto TimePrecision(const TimeFormat& tf) -> std::int32_t {
-  return tf.precision >= 0 ? tf.precision : 0;
 }
 
 // Decimal digits of the largest value `bit_width` bits can hold, which is the
@@ -347,12 +306,85 @@ auto AutoWidthFor(FormatKind kind, const ConstIntegralView& value)
     case FormatKind::kRealGeneral:
     case FormatKind::kAssignmentPattern:
     case FormatKind::kTime:
+    case FormatKind::kUnformattedTwoState:
+    case FormatKind::kUnformattedFourState:
       return -1;
   }
   std::unreachable();
 }
 
 }  // namespace
+
+auto ShiftDecimalPoint(
+    std::string_view number, std::int32_t shift, std::int32_t precision,
+    RoundingMode ties) -> std::string {
+  const bool negative = number.starts_with('-');
+  std::string digits{negative ? number.substr(1) : number};
+  if (shift > 0) digits.append(static_cast<std::size_t>(shift), '0');
+  const auto fraction = static_cast<std::size_t>(shift < 0 ? -shift : 0);
+  const auto kept = static_cast<std::size_t>(precision);
+  if (fraction > kept) {
+    const std::size_t dropped = fraction - kept;
+    if (digits.size() <= dropped) {
+      digits.insert(0, dropped + 1 - digits.size(), '0');
+    }
+    const std::size_t cut = digits.size() - dropped;
+    const bool exact_half =
+        digits[cut] == '5' &&
+        digits.find_first_not_of('0', cut + 1) == std::string::npos;
+    const bool round_up = [&] {
+      if (!exact_half) return digits[cut] >= '5';
+      switch (ties) {
+        case RoundingMode::kNearestTiesToEven:
+          return (digits[cut - 1] - '0') % 2 != 0;
+        case RoundingMode::kNearestTiesToAway:
+          return true;
+      }
+      std::unreachable();
+    }();
+    digits.resize(digits.size() - dropped);
+    if (round_up) IncrementDigits(digits);
+  } else {
+    digits.append(kept - fraction, '0');
+  }
+  // `digits` is now the result times 10^kept.
+  if (digits.size() <= kept) digits.insert(0, kept + 1 - digits.size(), '0');
+  const std::size_t whole = digits.size() - kept;
+  const std::size_t first_nonzero = digits.find_first_not_of('0');
+  digits.erase(0, std::min(first_nonzero, whole - 1));
+  if (kept > 0) digits.insert(digits.size() - kept, ".");
+  // A count that rounds to zero has no sign.
+  const bool written_negative = negative && first_nonzero != std::string::npos;
+  return written_negative ? "-" + digits : digits;
+}
+
+auto UnformattedBytes(const ConstIntegralView& value, StateDomain domain)
+    -> std::string {
+  std::string out;
+  const auto write_unit = [&](std::uint64_t bits) {
+    const auto unit = static_cast<std::uint32_t>(bits);
+    std::array<char, sizeof(unit)> bytes{};
+    std::memcpy(bytes.data(), &unit, bytes.size());
+    out.append(bytes.data(), bytes.size());
+  };
+  for (std::uint64_t offset = 0; offset < value.width;
+       offset += kUnformattedUnitBits) {
+    const std::uint64_t count =
+        std::min(kUnformattedUnitBits, value.width - offset);
+    const std::uint64_t value_bits = BitsAt(value.value, offset, count);
+    const std::uint64_t unknown_bits = BitsAt(value.unknown, offset, count);
+    switch (domain) {
+      case StateDomain::kTwoState:
+        write_unit(value_bits & ~unknown_bits);
+        break;
+      case StateDomain::kFourState:
+        write_unit(value_bits);
+        write_unit(unknown_bits);
+        break;
+    }
+  }
+  return out;
+}
 
 auto FormatStringBody(const ConstIntegralView& value) -> std::string {
   std::string out = BytesOf(value);
@@ -364,10 +396,11 @@ auto FormatStringBody(const ConstIntegralView& value) -> std::string {
 auto FormatIntegralTime(
     const FormatSpec& spec, const ConstIntegralView& value,
     const TimeFormat& tf) -> std::string {
+  // A tie rounds to the even digit, as a real operand's does.
   std::string body = DecimalOrUnknownLetter(value, [&] {
     return ShiftDecimalPoint(
         FormatDecimalNumeric(value), spec.timeunit_power - tf.units_power,
-        TimePrecision(tf));
+        tf.FractionDigits(), RoundingMode::kNearestTiesToEven);
   });
   return TimeField(spec, std::move(body), tf);
 }
@@ -376,7 +409,8 @@ auto FormatRealTime(const FormatSpec& spec, double value, const TimeFormat& tf)
     -> std::string {
   const double scaled =
       value * Pow10Double(spec.timeunit_power - tf.units_power);
-  return TimeField(spec, std::format("{:.{}f}", scaled, TimePrecision(tf)), tf);
+  return TimeField(
+      spec, std::format("{:.{}f}", scaled, tf.FractionDigits()), tf);
 }
 
 auto FormatIntegral(const FormatSpec& spec, const ConstIntegralView& value)
@@ -414,6 +448,11 @@ auto FormatIntegral(const FormatSpec& spec, const ConstIntegralView& value)
     case FormatKind::kTime:
       throw InternalError(
           "FormatIntegral: kTime must route through FormatIntegralTime");
+    // Unformatted data fills no field.
+    case FormatKind::kUnformattedTwoState:
+      return UnformattedBytes(value, StateDomain::kTwoState);
+    case FormatKind::kUnformattedFourState:
+      return UnformattedBytes(value, StateDomain::kFourState);
   }
 
   FormatSpec effective = spec;

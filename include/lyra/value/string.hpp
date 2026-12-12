@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <string>
@@ -54,20 +55,24 @@ class String {
     return String{BytesOf(run.View())};
   }
 
-  // LRM 6.16: a string value holds no NUL, so building one from bits strips
-  // every NUL byte -- which is also why the empty `""` (the packed `8'h00`
-  // of LRM 11.10.3) strips to the empty string.
+  // LRM 6.16: an integral value cast to a string is taken as a string literal
+  // is, so every NUL byte in it is dropped -- which is also why the empty `""`
+  // (the packed `8'h00` of LRM 11.10.3) strips to the empty string.
   [[nodiscard]] static auto FromIntegral(const ConstIntegralView& bits)
       -> String {
-    std::string out;
-    for (const char c : BytesOf(bits)) {
-      if (c != '\0') out.push_back(c);
-    }
-    return String{std::move(out)};
+    return WithoutNul(BytesOf(bits));
   }
   template <IntegralValue Bits>
   [[nodiscard]] static auto FromIntegral(const Bits& bits) -> String {
     return FromIntegral(bits.AsWords().View());
+  }
+
+  // LRM 6.16: `text` taken as a string literal assigned to a string variable,
+  // which holds no NUL, so every NUL in it is dropped. Text a format wrote, or
+  // a scan read from a file, may hold one -- binary data, a character of zero
+  // -- which a file holds and a string value does not.
+  [[nodiscard]] static auto FromLiteralText(const String& text) -> String {
+    return WithoutNul(text.impl_);
   }
 
   // LRM 11.4.5 `==` / `!=`: string equality is exact content equality (strings
@@ -380,6 +385,14 @@ class String {
   void SetBinary(std::int64_t i);
 
  private:
+  // The string value `text` makes once every NUL is dropped (LRM 6.16).
+  [[nodiscard]] static auto WithoutNul(std::string_view text) -> String {
+    std::string out;
+    std::ranges::copy_if(
+        text, std::back_inserter(out), [](char c) { return c != '\0'; });
+    return String{std::move(out)};
+  }
+
   // Hand-rolled to avoid std::from_chars's pointer-pair API; accumulates one
   // digit at a time. Underscores are skipped per the LRM atoi family rules.
   [[nodiscard]] auto ParseInt(std::uint64_t base) const -> std::int32_t {

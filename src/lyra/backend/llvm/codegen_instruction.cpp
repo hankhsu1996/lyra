@@ -1714,15 +1714,8 @@ auto CodeGenFunction::LowerIntegralCall(
   }
   // An operation generic over the type it answers at is called at that type,
   // and any other answers at the type its operands settle, which the call has.
-  if (!support::RuntimeEntryOf(target.fn).takes_a_type_argument) {
-    return LowerIntegral(op, *operands, result_type, out);
-  }
-  if (!target.type_argument.has_value()) {
-    throw InternalError(
-        "llvm codegen: an entry generic over the type it answers at is "
-        "called at none -- please report this as a bug");
-  }
-  return LowerIntegral(op, *operands, *target.type_argument, out);
+  return LowerIntegral(
+      op, *operands, target.OptionalTypeArgument().value_or(result_type), out);
 }
 
 auto CodeGenFunction::EmitCallOrInvoke(

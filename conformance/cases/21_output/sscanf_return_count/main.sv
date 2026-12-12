@@ -3,7 +3,9 @@
 // ends before any matching failure or conversion. White space in the control
 // string matches any run of white space in the input, an ordinary character
 // must match itself, and %% matches one %. An output argument no conversion
-// reached keeps the value it already held (LRM 21.3.4.3).
+// reached keeps the value it already held. A field the input ends inside, after
+// some of its characters were read, is a matching failure rather than the end
+// of the input, so it returns 0 and not EOF (LRM 21.3.4.3).
 module Top;
   int both;
   int first_of_two;
@@ -31,6 +33,13 @@ module Top;
   int with_percent;
   int percent_value;
 
+  int cut_real;
+  real real_value;
+  int cut_strength;
+  logic strength_value;
+  int cut_binary;
+  int binary_value;
+
   initial begin
     both = $sscanf("12 34", "%d %d", first_of_two, second_of_two);
 
@@ -50,6 +59,10 @@ module Top;
                                  second_spaced, third_spaced);
 
     with_percent = $sscanf("100%", "%d%%", percent_value);
+
+    cut_real = $sscanf("1e", "%f", real_value);
+    cut_strength = $sscanf("St", "%v", strength_value);
+    cut_binary = $sscanf("ab", "%u", binary_value);
   end
 
   final begin
@@ -104,6 +117,10 @@ module Top;
     if (percent_value !== 100)
       $fatal(1, "the value before the %%%% was %0d, expected 100",
              percent_value);
+
+    if (cut_real !== 0 || cut_strength !== 0 || cut_binary !== 0)
+      $fatal(1, "fields the input ends inside returned %0d %0d %0d, expected 0",
+             cut_real, cut_strength, cut_binary);
     $display("All checks passed");
   end
 endmodule

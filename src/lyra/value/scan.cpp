@@ -1,8 +1,13 @@
 #include "lyra/value/scan.hpp"
 
+#include <algorithm>
+#include <array>
+#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
+#include <format>
 #include <optional>
 #include <span>
 #include <string>
@@ -14,6 +19,7 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/value/integral.hpp"
+#include "lyra/value/integral_format.hpp"
 #include "lyra/value/integral_words.hpp"
 #include "lyra/value/real.hpp"
 #include "lyra/value/string.hpp"
@@ -33,6 +39,15 @@ namespace {
 
 constexpr int kNoByte = ScanInput::kNoByte;
 
+// What a scan reads of the place its call is written, which no format states:
+// the hierarchical name a `%m` answers (LRM 21.2.1.5), and the `$timeformat`
+// and the scope's time unit a `%t` reads its number against (LRM 20.4.3).
+struct ScanCallSite {
+  std::string_view scope_path;
+  const TimeFormat* time_format;
+  std::int32_t timeunit_power;
+};
+
 void SkipSourceWhitespace(ScanInput& src) {
   while (true) {
     const int ch = src.Peek();
@@ -43,28 +58,15 @@ void SkipSourceWhitespace(ScanInput& src) {
   }
 }
 
-[[nodiscard]] auto RequireIntegralTarget(
-    const ScanTarget& target, std::string_view spec) -> const IntegralView& {
-  const auto* slot = std::get_if<IntegralView>(&target);
-  if (slot == nullptr) {
-    throw SimulationError(
-        "the '$sscanf' or '$fscanf' conversion '%{}' expects an integral "
-        "output argument, but the corresponding actual is not integral",
-        spec);
-  }
-  return *slot;
-}
-
-[[nodiscard]] auto RequireStringTarget(
-    const ScanTarget& target, std::string_view spec) -> value::String* {
-  auto* const* slot = std::get_if<value::String*>(&target);
-  if (slot == nullptr) {
-    throw SimulationError(
-        "the '$sscanf' or '$fscanf' conversion '%{}' expects a string output "
-        "argument, but the corresponding actual is not a string",
-        spec);
-  }
-  return *slot;
+// An unsigned number of `width` bits, zero until it is written: what a
+// character's code, a strength's value or binary data is read into.
+[[nodiscard]] auto UnsignedNumber(std::uint64_t width, StateDomain domain)
+    -> WrittenWords {
+  return WrittenWords(
+      IntegralShape{
+          .width = width,
+          .signedness = Signedness::kUnsigned,
+          .domain = domain});
 }
 
 // LRM 21.3.4.3 Table 21-7 `%d`. Either a sign-prefixed decimal digit run
@@ -159,11 +161,10 @@ void SkipSourceWhitespace(ScanInput& src) {
   return number;
 }
 
-// Standard scanf `%s`: skip leading whitespace, then read non-whitespace
-// chars until whitespace or EOF.
+// LRM 21.3.4.3 Table 21-7 `%s`: a sequence of characters that are not white
+// space.
 [[nodiscard]] auto ReadString(ScanInput& src, std::size_t max_width)
-    -> std::optional<std::string> {
-  SkipSourceWhitespace(src);
+    -> std::optional<ScanField> {
   std::string buf;
   while (true) {
     if (max_width != 0 && buf.size() >= max_width) {
@@ -177,33 +178,321 @@ void SkipSourceWhitespace(ScanInput& src) {
     src.Consume();
   }
   if (buf.empty()) return std::nullopt;
-  return buf;
+  return String(std::move(buf));
 }
 
-// Standard scanf `%c`: no whitespace skip, one byte. The scanf `%5c`
-// extension (read N bytes into a char array) needs a string-slot output
-// shape, which is a separate feature; reject it here so the gap stays
-// visible.
-[[nodiscard]] auto ReadChar(ScanInput& src, std::size_t max_width)
-    -> std::optional<unsigned char> {
-  if (max_width > 1U) {
-    throw SimulationError(
-        "a maximum field width on a '$sscanf' or '$fscanf' '%c' conversion is "
-        "not yet supported");
-  }
+// LRM 21.3.4.3 Table 21-7 `%c`: a single character, white space included,
+// whose 8-bit code is the value. The field is one character, so a width,
+// which only bounds a field, leaves it one.
+[[nodiscard]] auto ReadChar(ScanInput& src) -> std::optional<ScanField> {
   const int ch = src.Consume();
   if (ch == kNoByte) return std::nullopt;
-  return static_cast<unsigned char>(ch & 0xFF);
+  return Character{.code = static_cast<unsigned char>(ch)};
 }
 
-void WriteChar(unsigned char ch, const IntegralView& dest) {
-  FromInt(dest, static_cast<std::int64_t>(ch));
+// The 8-bit number a character's code is.
+[[nodiscard]] auto CodeOf(Character character) -> WrittenWords {
+  constexpr std::uint64_t kCharacterBits = 8;
+  WrittenWords code = UnsignedNumber(kCharacterBits, StateDomain::kTwoState);
+  FromInt(code.MutableView(), std::int64_t{character.code});
+  return code;
+}
+
+// LRM 21.3.4.3 Table 21-7 `%e`, `%f`, `%g`, `%t`: an optional sign, a run of
+// decimal digits holding at most one decimal point, then an optional exponent
+// of `e` or `E`, an optional sign and a run of decimal digits. As C's scanf
+// reads a floating-point field (C17 7.21.6.2), what it took is taken, and a
+// field that stops short of a number -- a sign or point with no digit, an
+// exponent with none -- is no value.
+[[nodiscard]] auto ReadFloatingText(ScanInput& src, std::size_t max_width)
+    -> std::optional<std::string> {
+  std::string run;
+  const auto can_take = [&] {
+    return max_width == 0 || run.size() < max_width;
+  };
+  const auto take_if = [&](auto accepts) {
+    const int ch = src.Peek();
+    if (ch == kNoByte || !can_take() || !accepts(ch)) return false;
+    run.push_back(static_cast<char>(ch));
+    src.Consume();
+    return true;
+  };
+  const auto is_sign = [](int ch) { return ch == '+' || ch == '-'; };
+  const auto take_digits = [&] {
+    std::size_t taken = 0;
+    while (take_if(IsDecDigit)) ++taken;
+    return taken;
+  };
+  take_if(is_sign);
+  std::size_t mantissa = take_digits();
+  if (take_if([](int ch) { return ch == '.'; })) {
+    mantissa += take_digits();
+  }
+  if (mantissa == 0) return std::nullopt;
+  if (take_if([](int ch) { return ch == 'e' || ch == 'E'; })) {
+    take_if(is_sign);
+    if (take_digits() == 0) return std::nullopt;
+  }
+  return run;
+}
+
+// A floating-point field's text as its digits and the power of ten they are
+// scaled by, the sign leading the digits where it is negative: what moving its
+// decimal point exactly works on.
+struct DecimalText {
+  std::string digits;
+  std::int32_t exponent = 0;
+};
+
+auto DecimalTextOf(std::string_view text) -> DecimalText {
+  DecimalText decimal;
+  std::size_t at = 0;
+  if (text[at] == '+' || text[at] == '-') {
+    if (text[at] == '-') decimal.digits.push_back('-');
+    ++at;
+  }
+  std::int32_t fraction_digits = 0;
+  bool after_point = false;
+  for (; at < text.size() && text[at] != 'e' && text[at] != 'E'; ++at) {
+    if (text[at] == '.') {
+      after_point = true;
+      continue;
+    }
+    decimal.digits.push_back(text[at]);
+    fraction_digits += after_point ? 1 : 0;
+  }
+  // An exponent past what any double reaches decides nothing more, so it is
+  // held within a bound that keeps the digits' every position in reach.
+  const auto bound = static_cast<std::int64_t>(text.size()) + 4096;
+  std::int64_t exponent = 0;
+  if (at < text.size()) {
+    ++at;
+    const bool negative = text[at] == '-';
+    if (text[at] == '+' || text[at] == '-') ++at;
+    for (; at < text.size(); ++at) {
+      exponent = std::min(bound, (exponent * 10) + (text[at] - '0'));
+    }
+    exponent = negative ? -exponent : exponent;
+  }
+  decimal.exponent = static_cast<std::int32_t>(exponent - fraction_digits);
+  return decimal;
+}
+
+// LRM 21.3.4.3 Table 21-7 `%t`: a floating-point number of the `$timeformat`
+// unit, rounded to the `$timeformat` precision and then counted in the time
+// unit of the scope the call is written in. Both steps are exact on the
+// digits, so 10.345 at a precision of two is 10.35, a tie rounding away from
+// zero, as the clause's own example reads it.
+[[nodiscard]] auto ReadTimeField(
+    ScanInput& src, std::size_t max_width, const ScanCallSite& site)
+    -> std::optional<ScanField> {
+  const std::optional<std::string> text = ReadFloatingText(src, max_width);
+  if (!text.has_value()) return std::nullopt;
+  const DecimalText decimal = DecimalTextOf(*text);
+  const TimeFormat& format = *site.time_format;
+  const std::string rounded = ShiftDecimalPoint(
+      decimal.digits, decimal.exponent, format.FractionDigits(),
+      RoundingMode::kNearestTiesToAway);
+  const std::string counted =
+      std::format("{}e{}", rounded, format.units_power - site.timeunit_power);
+  return Real{std::strtod(counted.c_str(), nullptr)};
+}
+
+// LRM 21.2.1.4: what the two strength characters of a `%v` field are, where
+// they are a mnemonic of Table 21-4 or two decimal digits each naming a level.
+enum class StrengthForm : std::uint8_t {
+  kDriveOrCharge,
+  kHighImpedance,
+  kRangeOfLevels,
+};
+
+auto StrengthFormOf(int first, int second) -> std::optional<StrengthForm> {
+  const auto is_level = [](int ch) { return ch >= '0' && ch <= '7'; };
+  if (is_level(first) && is_level(second)) {
+    return StrengthForm::kRangeOfLevels;
+  }
+  constexpr std::array<std::string_view, 7> kDriveOrCharge = {
+      "Su", "St", "Pu", "La", "We", "Me", "Sm"};
+  const std::array<char, 2> written = {
+      static_cast<char>(first), static_cast<char>(second)};
+  const std::string_view mnemonic(written.data(), written.size());
+  if (mnemonic == "Hi") return StrengthForm::kHighImpedance;
+  if (std::ranges::find(kDriveOrCharge, mnemonic) != kDriveOrCharge.end()) {
+    return StrengthForm::kDriveOrCharge;
+  }
+  return std::nullopt;
+}
+
+// Whether a strength's first character can open a `%v` field, so a character
+// that cannot is left unread.
+auto OpensStrength(int ch) -> bool {
+  return (ch >= '0' && ch <= '7') ||
+         std::string_view("SPLWMH").find(static_cast<char>(ch)) !=
+             std::string_view::npos;
+}
+
+// The value a strength's third character names, as the 4-state value a
+// variable takes of it: L and H each name a value that may be high impedance,
+// which no single 4-state value is, and so read as x. A value the strength
+// before it cannot carry -- high impedance at any strength but `Hi`, a known
+// value at `Hi`, L or H after two digits -- is none.
+auto StrengthValueOf(StrengthForm form, int ch) -> std::optional<FourStateBit> {
+  const auto driven = [](int value) -> std::optional<FourStateBit> {
+    switch (value) {
+      case '0':
+        return FourStateBit::kZero;
+      case '1':
+        return FourStateBit::kOne;
+      case 'X':
+        return FourStateBit::kUnknown;
+      default:
+        return std::nullopt;
+    }
+  };
+  switch (form) {
+    case StrengthForm::kHighImpedance:
+      if (ch == 'Z') return FourStateBit::kHighImpedance;
+      return std::nullopt;
+    case StrengthForm::kRangeOfLevels:
+      return driven(ch);
+    case StrengthForm::kDriveOrCharge:
+      if (ch == 'L' || ch == 'H') return FourStateBit::kUnknown;
+      return driven(ch);
+  }
+  std::unreachable();
+}
+
+// LRM 21.3.4.3 Table 21-7 `%v`: the three characters of a strength (LRM
+// 21.2.1.4), read as the one-bit 4-state value they name (LRM 21.3.4.3: "if
+// assigned to integral variables, the values are converted to the 4-value
+// equivalent"). The field is three characters, so a width below three leaves
+// none to match.
+[[nodiscard]] auto ReadStrengthField(ScanInput& src, std::size_t max_width)
+    -> std::optional<ScanField> {
+  constexpr std::size_t kStrengthCharacters = 3;
+  if (max_width != 0 && max_width < kStrengthCharacters) return std::nullopt;
+  const int first = src.Peek();
+  if (first == kNoByte || !OpensStrength(first)) return std::nullopt;
+  src.Consume();
+  const int second = src.Peek();
+  const std::optional<StrengthForm> form =
+      second == kNoByte ? std::nullopt : StrengthFormOf(first, second);
+  if (!form.has_value()) return std::nullopt;
+  src.Consume();
+  const int third = src.Peek();
+  const std::optional<FourStateBit> bit =
+      third == kNoByte ? std::nullopt : StrengthValueOf(*form, third);
+  if (!bit.has_value()) return std::nullopt;
+  src.Consume();
+  WrittenWords value = UnsignedNumber(1, StateDomain::kFourState);
+  FillScalar(value.MutableView(), *bit);
+  return value;
+}
+
+// What `%u` and `%z` read (LRM 21.3.4.3 Table 21-7), in the form they write a
+// value of `domain` in. A target is filled, so as many units are read as its
+// width needs.
+[[nodiscard]] auto ReadUnformatted(
+    ScanInput& src, std::uint64_t width, StateDomain domain)
+    -> std::optional<ScanField> {
+  constexpr std::uint64_t kWordBits = 64;
+  const std::uint64_t units = UnformattedUnits(width);
+  WrittenWords number = UnsignedNumber(units * kUnformattedUnitBits, domain);
+  const IntegralView planes = number.MutableView();
+  const auto read_unit = [&](std::span<std::uint64_t> plane,
+                             std::uint64_t unit) {
+    std::array<unsigned char, sizeof(std::uint32_t)> bytes{};
+    for (unsigned char& byte : bytes) {
+      const int ch = src.Consume();
+      if (ch == kNoByte) return false;
+      byte = static_cast<unsigned char>(ch);
+    }
+    std::uint32_t read = 0;
+    std::memcpy(&read, bytes.data(), bytes.size());
+    const std::uint64_t at = unit * kUnformattedUnitBits;
+    plane[static_cast<std::size_t>(at / kWordBits)] |= std::uint64_t{read}
+                                                       << (at % kWordBits);
+    return true;
+  };
+  for (std::uint64_t unit = 0; unit < units; ++unit) {
+    if (!read_unit(planes.value, unit)) return std::nullopt;
+    if (domain == StateDomain::kFourState && !read_unit(planes.unknown, unit)) {
+      return std::nullopt;
+    }
+  }
+  return number;
+}
+
+[[nodiscard]] auto FieldAsText(const ScanField& field) -> String {
+  return std::visit(
+      Overloaded{
+          [](const WrittenWords&) -> String {
+            throw SimulationError(
+                "the number read does not convert to a string");
+          },
+          [](const Real&) -> String {
+            throw SimulationError(
+                "the real number read does not convert to a string");
+          },
+          // A string holds no NUL, which input read under `$fscanf` may (LRM
+          // 6.16).
+          [](const String& text) { return String::FromLiteralText(text); },
+          [](Character character) {
+            return String::FromIntegral(CodeOf(character).View());
+          },
+      },
+      field);
+}
+
+template <typename R>
+[[nodiscard]] auto FieldAsReal(const ScanField& field) -> R {
+  return std::visit(
+      Overloaded{
+          [](const WrittenWords& number) {
+            return R::ConvertFromIntegral(number.View());
+          },
+          [](const Real& real) { return Convert<R>(real); },
+          [](const String&) -> R {
+            throw SimulationError(
+                "the text read does not convert to a real number");
+          },
+          [](Character character) {
+            return R::ConvertFromIntegral(CodeOf(character).View());
+          },
+      },
+      field);
+}
+
+void StoreIntoIntegral(const ScanField& field, const IntegralView& out) {
+  std::visit(
+      Overloaded{
+          [&](const WrittenWords& number) { Convert(out, number.View()); },
+          [&](const Real& real) { real.RoundInto(out); },
+          [&](const String& text) {
+            FromBytes(out, std::span<const char>(text.View()));
+          },
+          [&](Character character) { Convert(out, CodeOf(character).View()); },
+      },
+      field);
+}
+
+// The width of the integral variable an unformatted conversion fills; that
+// width is how much it reads, so a target of any other kind gives it nothing to
+// read.
+[[nodiscard]] auto UnformattedWidthOf(const ScanTarget& target, char spec)
+    -> std::uint64_t {
+  const auto* integral = std::get_if<IntegralView>(&target);
+  if (integral == nullptr) {
+    throw SimulationError(
+        "'%{}' reads binary data, which only an integral variable takes", spec);
+  }
+  return integral->width;
 }
 
 [[nodiscard]] auto ScanFromSource(
-    ScanInput& src, std::string_view fmt, std::span<const ScanTarget> targets)
-    -> std::int32_t {
-  std::int32_t items = 0;
+    ScanInput& src, std::string_view fmt, const ScanCallSite& site,
+    std::span<const ScanTarget> targets) -> ScanCount {
+  std::int64_t items = 0;
   std::size_t target_ix = 0;
   bool first_conversion = true;
   std::size_t fmt_ix = 0;
@@ -220,11 +509,13 @@ void WriteChar(unsigned char ch, const IntegralView& dest) {
     if (fc != '%') {
       const int ch = src.Peek();
       if (ch == kNoByte) {
-        return first_conversion ? -1 : items;
+        return {
+            .items = first_conversion ? -1 : items,
+            .outputs_written = target_ix};
       }
       const int fc_byte = static_cast<unsigned char>(fc);
       if (ch != fc_byte) {
-        return items;
+        return {.items = items, .outputs_written = target_ix};
       }
       src.Consume();
       ++fmt_ix;
@@ -274,10 +565,12 @@ void WriteChar(unsigned char ch, const IntegralView& dest) {
       }
       const int ch = src.Peek();
       if (ch == kNoByte) {
-        return first_conversion ? -1 : items;
+        return {
+            .items = first_conversion ? -1 : items,
+            .outputs_written = target_ix};
       }
       if (ch != '%') {
-        return items;
+        return {.items = items, .outputs_written = target_ix};
       }
       src.Consume();
       continue;
@@ -289,72 +582,93 @@ void WriteChar(unsigned char ch, const IntegralView& dest) {
           "assign than output arguments");
     }
 
-    // White space leading a field is ignored for every conversion but %c
-    // (LRM 21.3.4.3).
-    const auto read_number = [&](NumberBase base) {
-      SkipSourceWhitespace(src);
-      std::optional<ScanField> parsed = ReadNumberField(src, base, max_width);
-      if (parsed.has_value() && !suppress) {
-        StoreField(
-            *parsed, RequireIntegralTarget(
-                         targets[target_ix], std::string_view(&spec, 1)));
-      }
-      return parsed.has_value();
-    };
-    bool ok = false;
-    switch (spec) {
-      case 'd':
-        ok = read_number(NumberBase::kDecimal);
-        break;
-      case 'h':
-      case 'x':
-        ok = read_number(NumberBase::kHexadecimal);
-        break;
-      case 'b':
-        ok = read_number(NumberBase::kBinary);
-        break;
-      case 'o':
-        ok = read_number(NumberBase::kOctal);
-        break;
-      case 's': {
-        if (auto parsed = ReadString(src, max_width); parsed.has_value()) {
-          ok = true;
-          if (!suppress) {
-            auto* dest = RequireStringTarget(targets[target_ix], "s");
-            *dest = value::String(std::move(*parsed));
-          }
-        }
-        break;
-      }
-      case 'c': {
-        if (auto parsed = ReadChar(src, max_width); parsed.has_value()) {
-          ok = true;
-          if (!suppress) {
-            WriteChar(*parsed, RequireIntegralTarget(targets[target_ix], "c"));
-          }
-        }
-        break;
-      }
-      default:
-        throw SimulationError(
-            "the '$sscanf' or '$fscanf' conversion specifier '%{}' is not yet "
-            "supported",
-            spec);
+    // The clause names an upper-case letter for the integer and string
+    // conversions and leaves a letter it does not list to the tool, so every
+    // letter is read in either case, as the display tasks write them (LRM
+    // 21.3.4.3, 21.2.1).
+    const auto letter =
+        static_cast<char>(std::tolower(static_cast<unsigned char>(spec)));
+    // An unformatted conversion reads as much as its variable holds, so a
+    // width bounding its field would contradict it, and a suppressed one has
+    // no variable to say how much it reads.
+    const bool unformatted = letter == 'u' || letter == 'z';
+    if (unformatted && max_width != 0) {
+      throw SimulationError(
+          "a field width on a '%{}' conversion has no meaning", spec);
+    }
+    if (unformatted && suppress) {
+      throw SimulationError(
+          "'%*{}' names no variable to read the size of", spec);
     }
 
-    if (!ok) {
-      if (first_conversion && src.Peek() == kNoByte) {
-        return -1;
-      }
-      return items;
+    // White space leading a field is ignored for every conversion but %c
+    // (LRM 21.3.4.3), and unformatted data and `%m` have no field of
+    // characters.
+    if (letter != 'c' && letter != 'm' && !unformatted) {
+      SkipSourceWhitespace(src);
     }
-    first_conversion = false;
+    const std::size_t read_before_field = src.CharsRead();
+    const std::optional<ScanField> field = [&]() -> std::optional<ScanField> {
+      switch (letter) {
+        case 'd':
+          return ReadNumberField(src, NumberBase::kDecimal, max_width);
+        case 'h':
+        case 'x':
+          return ReadNumberField(src, NumberBase::kHexadecimal, max_width);
+        case 'b':
+          return ReadNumberField(src, NumberBase::kBinary, max_width);
+        case 'o':
+          return ReadNumberField(src, NumberBase::kOctal, max_width);
+        case 'e':
+        case 'f':
+        case 'g':
+          return ReadRealField(src, max_width);
+        case 't':
+          return ReadTimeField(src, max_width, site);
+        case 'v':
+          return ReadStrengthField(src, max_width);
+        case 'c':
+          return ReadChar(src);
+        case 's':
+          return ReadString(src, max_width);
+        case 'm':
+          return String(std::string(site.scope_path));
+        case 'u':
+          return ReadUnformatted(
+              src, UnformattedWidthOf(targets[target_ix], spec),
+              StateDomain::kTwoState);
+        case 'z':
+          return ReadUnformatted(
+              src, UnformattedWidthOf(targets[target_ix], spec),
+              StateDomain::kFourState);
+        default:
+          throw SimulationError(
+              "'%{}' is not a conversion of '$sscanf' or '$fscanf'", spec);
+      }
+    }();
+
+    // The input ending before any character of the field was read is an input
+    // failure, and ending inside one is a matching failure, as a character the
+    // field does not take is (LRM 21.3.4.3).
+    if (!field.has_value()) {
+      const bool input_failure =
+          src.CharsRead() == read_before_field && src.Peek() == kNoByte;
+      return {
+          .items = first_conversion && input_failure ? -1 : items,
+          .outputs_written = target_ix};
+    }
+    // `%m` reads no input item, so it is neither counted nor a conversion the
+    // input could end before, as C's `%n` is neither (C17 7.21.6.2).
+    if (letter != 'm') {
+      first_conversion = false;
+    }
     if (!suppress) {
-      ++items;
+      StoreField(*field, targets[target_ix]);
+      items += letter == 'm' ? 0 : 1;
       ++target_ix;
     }
   }
-  return items;
+  return {.items = items, .outputs_written = target_ix};
 }
 
 }  // namespace
@@ -374,47 +688,15 @@ auto ReadNumberField(ScanInput& input, NumberBase base, std::size_t max_width)
   std::unreachable();
 }
 
-// LRM 21.3.4.3 Table 21-7 `%e`, `%f`, `%g`: an optional sign, a run of decimal
-// digits holding at most one decimal point, then an optional exponent of `e`
-// or `E`, an optional sign and a run of decimal digits. As C's scanf reads a
-// floating-point field (C17 7.21.6.2), what it took is taken, and a field that
-// stops short of a number -- a sign or point with no digit, an exponent with
-// none -- is no value.
-auto ReadRealField(ScanInput& src, std::size_t max_width)
+auto ReadRealField(ScanInput& input, std::size_t max_width)
     -> std::optional<ScanField> {
-  std::string run;
-  const auto can_take = [&] {
-    return max_width == 0 || run.size() < max_width;
-  };
-  const auto take_if = [&](auto accepts) {
-    const int ch = src.Peek();
-    if (ch == kNoByte || !can_take() || !accepts(ch)) return false;
-    run.push_back(static_cast<char>(ch));
-    src.Consume();
-    return true;
-  };
-  const auto is_sign = [](int ch) { return ch == '+' || ch == '-'; };
-  const auto take_digits = [&] {
-    std::size_t taken = 0;
-    while (take_if(IsDecDigit)) ++taken;
-    return taken;
-  };
-  take_if(is_sign);
-  std::size_t mantissa = take_digits();
-  if (take_if([](int ch) { return ch == '.'; })) {
-    mantissa += take_digits();
-  }
-  if (mantissa == 0) return std::nullopt;
-  if (take_if([](int ch) { return ch == 'e' || ch == 'E'; })) {
-    take_if(is_sign);
-    if (take_digits() == 0) return std::nullopt;
-  }
+  const std::optional<std::string> text = ReadFloatingText(input, max_width);
+  if (!text.has_value()) return std::nullopt;
   // The run is a floating-point number in the C locale's form, which `strtod`
   // reads to the nearest double: one past what a double holds is an
   // infinity, as LRM 21.3.4.3 transfers for a real too small for the value,
   // and one nearer zero than any double is the double nearest it.
-  const double number = std::strtod(run.c_str(), nullptr);
-  return Real{number};
+  return Real{std::strtod(text->c_str(), nullptr)};
 }
 
 auto FilledField(FourStateBit bit) -> ScanField {
@@ -428,16 +710,15 @@ auto FilledField(FourStateBit bit) -> ScanField {
   return filled;
 }
 
-void StoreField(const ScanField& field, const IntegralView& out) {
+void StoreField(const ScanField& field, const ScanTarget& target) {
   std::visit(
       Overloaded{
-          [&](const WrittenWords& number) { Convert(out, number.View()); },
-          [&](const Real& real) { real.RoundInto(out); },
-          [&](const String& text) {
-            FromBytes(out, std::span<const char>(text.View()));
-          },
+          [&](const IntegralView& out) { StoreIntoIntegral(field, out); },
+          [&](Real* out) { *out = FieldAsReal<Real>(field); },
+          [&](ShortReal* out) { *out = FieldAsReal<ShortReal>(field); },
+          [&](String* out) { *out = FieldAsText(field); },
       },
-      field);
+      target);
 }
 
 auto StringScanInput::Peek() -> int {
@@ -447,7 +728,7 @@ auto StringScanInput::Peek() -> int {
   return static_cast<unsigned char>(text_[next_]);
 }
 
-auto StringScanInput::Consume() -> int {
+auto StringScanInput::ConsumeByte() -> int {
   const int byte = Peek();
   if (byte != kNoByte) {
     ++next_;
@@ -455,13 +736,24 @@ auto StringScanInput::Consume() -> int {
   return byte;
 }
 
-void StringScanInput::Unget(int byte) {
+void StringScanInput::UngetByte(int byte) {
   if (next_ == 0 || static_cast<unsigned char>(text_[next_ - 1]) != byte) {
-    throw InternalError(
-        "a scan ungot a byte it had not just consumed -- please report this "
-        "as a bug");
+    throw InternalError("a scan ungot a byte it had not just consumed");
   }
   --next_;
+}
+
+auto ScanInput::Consume() -> int {
+  const int byte = ConsumeByte();
+  if (byte != kNoByte) {
+    ++chars_read_;
+  }
+  return byte;
+}
+
+void ScanInput::Unget(int byte) {
+  UngetByte(byte);
+  --chars_read_;
 }
 
 auto ScanInput::IsWhitespace(int byte) const -> bool {
@@ -474,9 +766,16 @@ auto ScanInput::IsWhitespace(int byte) const -> bool {
 namespace detail {
 
 auto ScanImpl(
-    ScanInput& input, const value::String& format,
-    std::span<const ScanTarget> targets) -> std::int64_t {
-  return ScanFromSource(input, format.View(), targets);
+    ScanInput& input, const String& format, const String& scope_path,
+    const TimeFormat& time_format, std::int64_t timeunit_power,
+    std::span<const ScanTarget> targets) -> ScanCount {
+  return ScanFromSource(
+      input, format.View(),
+      ScanCallSite{
+          .scope_path = scope_path.View(),
+          .time_format = &time_format,
+          .timeunit_power = static_cast<std::int32_t>(timeunit_power)},
+      targets);
 }
 
 }  // namespace detail

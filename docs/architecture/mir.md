@@ -406,9 +406,9 @@ what the construct means.
   ([callable.md](callable.md) invariant 3); so does the part an entry acts on where the call fixes
   it -- a component, a tagged union's member, a property, by its declaring class and slot -- since
   its type is a function of which part it is, as LLVM's `extractvalue` index is no operand; and so
-  do the types a library entry generic over a type is called at, as a C++ call names a template's
-  arguments. The arguments are then exactly the operands the source wrote, plus what the entry's
-  declaration says it takes beyond them.
+  do the types a library entry generic over types is called at, one or a list of them, as a C++ call
+  names a template's arguments. The arguments are then exactly the operands the source wrote, plus
+  what the entry's declaration says it takes beyond them.
 - What a runtime effect is: an ordinary direct call of a runtime library entry. The entries are one
   closed set every layer names alike, the receiver's type supplying the type-side context, so each
   form of one of LRM 7.12's array methods, with a `with` clause and without, is one entry whichever

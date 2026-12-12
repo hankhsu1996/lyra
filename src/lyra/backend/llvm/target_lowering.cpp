@@ -138,35 +138,20 @@ auto TargetLowering::CallFormOf(
       return GenerationElementAddress{};
     }
     if (builtin->fn == support::BuiltinFn::kTypeRecordOf) {
-      if (!builtin->type_argument.has_value()) {
-        throw InternalError(
-            "llvm codegen: a type's record is asked at no type -- please "
-            "report this as a bug");
-      }
-      return TypeRecordAddress{.type = *builtin->type_argument};
+      return TypeRecordAddress{.type = builtin->TypeArgument()};
     }
     if (builtin->fn == support::BuiltinFn::kSizeOf ||
         builtin->fn == support::BuiltinFn::kAlignOf) {
-      if (!builtin->type_argument.has_value()) {
-        throw InternalError(
-            "llvm codegen: a type's size is asked at no type -- please report "
-            "this as a bug");
-      }
       if (builtin->fn == support::BuiltinFn::kSizeOf) {
-        return TypeSize{.type = *builtin->type_argument};
+        return TypeSize{.type = builtin->TypeArgument()};
       }
-      return TypeAlignment{.type = *builtin->type_argument};
+      return TypeAlignment{.type = builtin->TypeArgument()};
     }
     if (builtin->fn == support::BuiltinFn::kElementDefault ||
         builtin->fn == support::BuiltinFn::kDiscardedWrite) {
-      if (!builtin->type_argument.has_value()) {
-        throw InternalError(
-            "llvm codegen: where no element lies is asked at no element type "
-            "-- please report this as a bug");
-      }
       return NoElementAnswer{
           .entry = NoElementCall(
-              unit_->types, *builtin->type_argument,
+              unit_->types, builtin->TypeArgument(),
               builtin->fn == support::BuiltinFn::kElementDefault
                   ? PlaceAccess::kRead
                   : PlaceAccess::kWrite)};
@@ -880,7 +865,7 @@ auto TargetLowering::FnAbiOf(
                 entry->realization, named_part_of(t, declared),
                 AnswerTypeArgs(
                     types, entry->realization, declared.answer_told,
-                    t.type_argument, result_type, in_storage));
+                    t.OptionalTypeArgument(), result_type, in_storage));
           },
           [&](const lir::ConstructTarget&) -> Arranged {
             auto construction = ConstructionOf(call, result_type);
