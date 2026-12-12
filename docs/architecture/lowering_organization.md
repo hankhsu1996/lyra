@@ -255,11 +255,14 @@ Position").
 14. Whoever walks says what it is working on, and nothing at a failing site does. The unit step
     names the unit; each lowering names the declaration, the statement and the expression it is
     translating, by the place in the source each was lowered from where it was lowered from one;
-    each stage below HIR also names the function. A failure leaving such a walk collects what was
-    said above it, innermost first, and nothing is composed unless that happens. _Requirement: a
-    broken invariant on a design of a thousand units is reported at the part of the design being
-    worked on ([`compiler_overview.md`](compiler_overview.md)), while the several hundred sites that
-    can fail each hold only an id or a type, and saying where costs nothing when nothing fails._
+    each stage below HIR also says which body it is working on, by the place the body was declared
+    at where it was declared somewhere, and each rewrite of MIR names itself. Below MIR the body is
+    a function with a name, which is said too, since several functions may be lowered from one
+    declaration and one from none. A failure leaving such a walk collects what was said above it,
+    innermost first, and nothing is composed unless that happens. _Requirement: a broken invariant
+    on a design of a thousand units is reported at the part of the design being worked on
+    ([`compiler_overview.md`](compiler_overview.md)), while the several hundred sites that can fail
+    each hold only an id or a type, and saying where costs nothing when nothing fails._
 
     _Current implementation:_ each walk pushes a scope object on its thread naming its work, and an
     error unwinding through one adds what it named to the thread's trail; the trail is read where

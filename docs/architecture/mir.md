@@ -642,7 +642,16 @@ what the construct means.
   carries a span on every expression. A node is given it as it is built, by whatever lowers that
   piece of source, and a rewrite gives what it builds the span of the node it answers, so a node
   moved by a rewrite keeps it. It changes nothing a node means; each consumer says it to what fails
-  while that node is translated, and only the front end opens it.
+  while that node is translated, and only the front end opens it. A body carries one too, as rustc's
+  MIR body does: a subroutine's, a constructor's or a procedure's is its declaration, and a body
+  built for a design element, a package, a generate block or a class as a whole -- its lifecycle,
+  the constructor the language gives a class, a class's hooks -- is that declaration's, as a C++
+  compiler places the members it declares implicitly at the class. A body built to reach a
+  subroutine from elsewhere -- the C entry an export adds, the object a module hands an interface
+  for a subroutine it defines -- is that subroutine's. Every stage reports there what fails in the
+  body that no node places. A body built for nothing the source declares -- a type's operation, a
+  library entry -- carries none, and so does one built from what a unit publishes, whose signature
+  names no place so that a referrer does not depend on where the text sits.
 - Where a call that can fail the design was written, handed to the callee as its last argument: a
   value of the library's location type, one word, either the address of the unit's constant for
   where the call starts, read as that type -- the unit holds one constant per distinct file, line

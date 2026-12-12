@@ -89,6 +89,8 @@ auto CodeGenModule::Run(diag::DiagnosticSink& sink)
   // Every function is declared before any body is generated, because a body may
   // call one whose own body is generated later, including itself.
   for (const lir::FunctionId id : unit_->functions.Ids()) {
+    const lir::Function& fn = unit_->functions.Get(id);
+    const auto in_function = diag::FailureContext::InFunction(fn.name, fn.span);
     functions_.Append(DeclareCallable(id));
   }
   for (const lir::StaticStorage& storage : unit_->static_storage) {
@@ -100,11 +102,13 @@ auto CodeGenModule::Run(diag::DiagnosticSink& sink)
   // is refused before any body is generated, as a closure is.
   if (sink.HasErrors()) return std::nullopt;
   for (const lir::FunctionId id : unit_->functions.Ids()) {
-    const auto in_function =
-        diag::FailureContext::InFunction(unit_->functions.Get(id).name);
+    const lir::Function& fn = unit_->functions.Get(id);
+    const auto in_function = diag::FailureContext::InFunction(fn.name, fn.span);
     const profiling::TimeTraceScope span(
-        "emit function", [&] { return unit_->functions.Get(id).name; });
-    if (auto generated = CodeGenFunction(*this, id).Run(); !generated) {
+        "emit function", [&] { return fn.name; });
+    if (auto generated =
+            diag::PlacedAt(CodeGenFunction(*this, id).Run(), fn.span);
+        !generated) {
       sink.Report(std::move(generated.error()));
     }
   }

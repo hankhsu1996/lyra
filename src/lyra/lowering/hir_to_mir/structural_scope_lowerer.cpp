@@ -1557,11 +1557,12 @@ auto ExternOf(
 }
 
 // Makes the callback for `definition`, the method of the scope's class lowering
-// `defined`, on the object being resolved, and hands it to the interface's
-// object, which keeps it.
+// `defined`, declared at `declared_at`, on the object being resolved, and hands
+// it to the interface's object, which keeps it.
 void InstallExternDefinition(
     const StructuralScopeLowerer& lowerer, const WalkFrame& resolve_frame,
-    const hir::ExternDefinition& defined, mir::CallableId definition) {
+    const hir::ExternDefinition& defined, mir::CallableId definition,
+    diag::SourceSpan declared_at) {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   const mir::ClassId published =
@@ -1569,7 +1570,7 @@ void InstallExternDefinition(
   const ExternBinding& binding =
       unit_lowerer.ExternBindingsOf(published)[defined.of.value];
   const mir::ClassId callback =
-      DefineExternCallback(unit_lowerer, definition, binding);
+      DefineExternCallback(unit_lowerer, definition, declared_at, binding);
   const mir::ExprId interface =
       lowerer.RouteEnd(resolve_frame, defined.target.id);
 
@@ -3510,7 +3511,7 @@ void StructuralScopeLowerer::PopulateBodies() {
   // Each lifecycle phase is a callable like any other: `self` is the receiver
   // binding seeded into its `locals`, and every nested block's `self` read
   // resolves through that one binding.
-  mir::CallableCode ctor_code = mir::CallableCode::Defined(diag::SourceSpan{});
+  mir::CallableCode ctor_code = mir::CallableCode::Defined(hir_scope.span);
   CallableBindings ctor_bindings(unit_lowerer.Unit(), ctor_code);
   const mir::LocalId self_id = seed_self(ctor_bindings);
   // Each prefix param the base contract demands lands as an ordinary local
@@ -3576,7 +3577,7 @@ void StructuralScopeLowerer::PopulateBodies() {
   }
 
   mir::CallableCode initialize_code =
-      mir::CallableCode::Defined(diag::SourceSpan{});
+      mir::CallableCode::Defined(hir_scope.span);
   CallableBindings init_bindings(unit_lowerer.Unit(), initialize_code);
   const mir::LocalId init_self_id = seed_self(init_bindings);
   // Initialize runs what the source assigned and nothing else (LRM 10.5). An
@@ -3588,16 +3589,14 @@ void StructuralScopeLowerer::PopulateBodies() {
       scope_frame.WithBlock(&initialize_block_builder.Body())
           .WithBindings(&init_bindings);
 
-  mir::CallableCode resolve_code =
-      mir::CallableCode::Defined(diag::SourceSpan{});
+  mir::CallableCode resolve_code = mir::CallableCode::Defined(hir_scope.span);
   CallableBindings resolve_bindings(unit_lowerer.Unit(), resolve_code);
   const mir::LocalId resolve_self_id = seed_self(resolve_bindings);
   mir::Builder resolve_block(resolve_code.Body(), scope_frame.span);
   const WalkFrame resolve_frame = scope_frame.WithBlock(&resolve_block.Body())
                                       .WithBindings(&resolve_bindings);
 
-  mir::CallableCode activate_code =
-      mir::CallableCode::Defined(diag::SourceSpan{});
+  mir::CallableCode activate_code = mir::CallableCode::Defined(hir_scope.span);
   CallableBindings activate_bindings(unit_lowerer.Unit(), activate_code);
   const mir::LocalId activate_self_id = seed_self(activate_bindings);
   mir::Builder activate_block(activate_code.Body(), scope_frame.span);
@@ -4094,7 +4093,8 @@ void StructuralScopeLowerer::PopulateBodies() {
   for (const hir::ExternDefinition& defined : hir_scope.extern_definitions) {
     InstallExternDefinition(
         *this, resolve_frame, defined,
-        subroutine_callables[defined.definition.value]);
+        subroutine_callables[defined.definition.value],
+        hir_scope.structural_subroutines.Get(defined.definition).span);
   }
 
   for (const hir::ContinuousAssignId id : hir_scope.continuous_assigns.Ids()) {
@@ -4359,7 +4359,7 @@ void StructuralScopeLowerer::PopulateBodies() {
 
 auto StructuralScopeLowerer::PublishBlockEntry() const -> mir::CallableId {
   mir::CompilationUnit& unit = owner_->Unit();
-  mir::CallableCode code = mir::CallableCode::Defined(diag::SourceSpan{});
+  mir::CallableCode code = mir::CallableCode::Defined(hir_scope_->span);
   const mir::TypeId table_type = mir::ConstructionTablePointer(unit.types);
   const mir::LocalId parent = code.AddLocal(unit.builtins.scope_ptr);
   const mir::LocalId segment = code.AddLocal(unit.builtins.hierarchy_segment);

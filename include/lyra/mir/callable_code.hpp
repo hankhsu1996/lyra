@@ -54,8 +54,9 @@ struct CallableCode {
   std::optional<Block> body;
   // The piece of source the body as a whole was lowered from, which what runs
   // around its statements -- entering it, suspending, ending what it holds on
-  // every way out -- stands at, as rustc's MIR body carries a span of its own;
-  // no place where it was lowered from none.
+  // every way out -- stands at, and so does whatever fails in the body that no
+  // node places, as rustc's MIR body carries a span of its own; no place where
+  // it was lowered from none.
   diag::SourceSpan span{};
   // Where the body was called, for a body that reports a failure of the
   // design at its caller rather than at its own lines -- rustc's

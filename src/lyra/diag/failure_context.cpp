@@ -10,10 +10,8 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
-#include <variant>
 
 #include "lyra/base/internal_error.hpp"
-#include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/source_span.hpp"
@@ -65,8 +63,10 @@ auto Work() -> ThreadWork& {
 // piece of work, so what an earlier exception left behind is not about it. That
 // happens when something caught the exception and went on without asking what
 // it had passed through.
-FailureContext::FailureContext(Said said)
-    : said_(said), exceptions_in_flight_(std::uncaught_exceptions()) {
+FailureContext::FailureContext(std::optional<Named> named, SourceSpan place)
+    : named_(named),
+      place_(place),
+      exceptions_in_flight_(std::uncaught_exceptions()) {
   ThreadWork& work = Work();
   if (work.in_progress == 0 && exceptions_in_flight_ == 0) {
     work.trail = Trail{};
@@ -75,23 +75,24 @@ FailureContext::FailureContext(Said said)
 }
 
 FailureContext::FailureContext(SourceSpan place)
-    : FailureContext(Said{Place{.at = place}}) {
-}
-
-FailureContext::FailureContext(std::string_view what, std::string_view name)
-    : FailureContext(Said{Named{.what = what, .name = name}}) {
+    : FailureContext(std::nullopt, place) {
 }
 
 auto FailureContext::InUnit(std::string_view name) -> FailureContext {
-  return {"in unit", name};
+  return {Named{.what = "in unit", .name = name}, SourceSpan{}};
 }
 
 auto FailureContext::InLowering(std::string_view name) -> FailureContext {
-  return {"in lowering", name};
+  return {Named{.what = "in lowering", .name = name}, SourceSpan{}};
 }
 
-auto FailureContext::InFunction(std::string_view name) -> FailureContext {
-  return {"in function", name};
+auto FailureContext::InPass(std::string_view name) -> FailureContext {
+  return {Named{.what = "in pass", .name = name}, SourceSpan{}};
+}
+
+auto FailureContext::InFunction(std::string_view name, SourceSpan declared_at)
+    -> FailureContext {
+  return {Named{.what = "in function", .name = name}, declared_at};
 }
 
 FailureContext::~FailureContext() {
@@ -101,20 +102,15 @@ FailureContext::~FailureContext() {
     return;
   }
   Trail& trail = work.trail;
-  std::visit(
-      Overloaded{
-          [&](const Place& place) {
-            if (!trail.place.has_value() && place.at != SourceSpan{}) {
-              trail.place = place.at;
-            }
-          },
-          [&](const Named& named) {
-            if (trail.names_length != 0) {
-              trail.Append(", ");
-            }
-            trail.Append("{} '{}'", named.what, named.name);
-          }},
-      said_);
+  if (!trail.place.has_value() && place_ != SourceSpan{}) {
+    trail.place = place_;
+  }
+  if (named_.has_value()) {
+    if (trail.names_length != 0) {
+      trail.Append(", ");
+    }
+    trail.Append("{} '{}'", named_->what, named_->name);
+  }
 }
 
 auto InternalFailure(const std::exception& failure) -> Diagnostic {

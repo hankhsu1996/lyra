@@ -196,7 +196,10 @@ below LIR, at LIR-to-LLVM.
   type, carried unchanged from MIR, and nothing else restates it.
 - Where in the source each instruction and terminator came from, as rustc's MIR statements and
   terminators carry a span: that of the innermost MIR node naming one whose lowering emitted it, so
-  what the code generator fails on or refuses is reported there.
+  what the code generator fails on or refuses is reported there. A function carries the span of the
+  MIR body it was lowered from, as rustc's MIR body carries one, and what fails or is refused in it
+  outside any instruction that names a place is reported there; where that body carries none, such a
+  failure names the function alone.
 - Where a call that can fail the design was written: the address of the unit's constant for that
   location, which is data like any other constant of the unit, read as a value of the library's
   location type, the one word the value is, as the call's last operand, ahead of what the target

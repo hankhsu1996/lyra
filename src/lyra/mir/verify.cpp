@@ -19,6 +19,7 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/mir/binary_op.hpp"
 #include "lyra/mir/block_id.hpp"
 #include "lyra/mir/callable.hpp"
@@ -4728,6 +4729,9 @@ void RequireLegalized(const CompilationUnit& unit, std::string_view reader) {
 void VerifyBody(
     const CompilationUnit& unit, Phase phase, const CodeSource& at,
     const CallableCode& code, std::string_view when, Checks checks) {
+  // A broken body is reported where it was declared, as the walk over every
+  // body reports it; the message names the node it breaks at.
+  const diag::FailureContext declared_at(code.span);
   VerifyCode(unit, phase, code, checks, [&unit, &at, when] {
     return std::format("{}, {}", Describe(unit, at), when);
   });

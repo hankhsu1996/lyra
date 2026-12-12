@@ -35,8 +35,8 @@ void Break() {
 TEST(FailureContext, AFailureStandsAtTheInnermostPlaceAndCarriesEveryName) {
   try {
     const auto unit = FailureContext::InUnit("Top");
-    const FailureContext declaration(At(10, 90));
-    const auto function = FailureContext::InFunction("f");
+    const auto pass = FailureContext::InPass("Rewrite");
+    const auto function = FailureContext::InFunction("f", At(10, 90));
     const FailureContext statement(At(30, 60));
     const FailureContext operand(At(34, 36));
     Break();
@@ -47,14 +47,31 @@ TEST(FailureContext, AFailureStandsAtTheInnermostPlaceAndCarriesEveryName) {
     EXPECT_EQ(report.primary.span, lyra::diag::DiagSpan{At(34, 36)});
     EXPECT_EQ(
         report.primary.message,
-        "an invariant broke (in function 'f', in unit 'Top')");
+        "an invariant broke (in function 'f', in pass 'Rewrite', in unit "
+        "'Top')");
     EXPECT_TRUE(report.notes.empty());
+  }
+}
+
+TEST(FailureContext, AFailureInAFunctionOutsideAnyPlaceStandsWhereItsBodyIs) {
+  try {
+    const auto unit = FailureContext::InUnit("Top");
+    const auto function = FailureContext::InFunction("f", At(10, 90));
+    const FailureContext nowhere(SourceSpan{});
+    Break();
+    FAIL() << "the break did not throw";
+  } catch (const std::exception& failure) {
+    const lyra::diag::Diagnostic report = lyra::diag::InternalFailure(failure);
+    EXPECT_EQ(report.primary.span, lyra::diag::DiagSpan{At(10, 90)});
+    EXPECT_EQ(
+        report.primary.message,
+        "an invariant broke (in function 'f', in unit 'Top')");
   }
 }
 
 TEST(FailureContext, AFailureOutsideAnyPlaceStandsNowhere) {
   try {
-    const auto function = FailureContext::InFunction("t");
+    const auto function = FailureContext::InFunction("t", SourceSpan{});
     Break();
   } catch (const std::exception& failure) {
     const lyra::diag::Diagnostic report = lyra::diag::InternalFailure(failure);

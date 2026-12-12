@@ -293,10 +293,10 @@ struct BodyOfExecution {
 };
 
 auto LowerStraightLineProcedure(
-    ProcessLowerer& process, const BodyOfExecution& body)
-    -> diag::Result<mir::CallableCode> {
+    ProcessLowerer& process, diag::SourceSpan declared_at,
+    const BodyOfExecution& body) -> diag::Result<mir::CallableCode> {
   const WalkFrame& parent = process.OwnerCtorFrame();
-  mir::CallableCode code = mir::CallableCode::Defined(parent.span);
+  mir::CallableCode code = mir::CallableCode::Defined(declared_at);
   CallableBindings bindings(process.Owner().Unit(), code);
   const mir::LocalId self_id = bindings.Declare(
       ReceiverOrigin{}, parent.current_class.cls->self_pointer_type);
@@ -321,14 +321,16 @@ auto LowerStraightLineProcedure(
 // body's block.
 using AfterBody = std::function<void(mir::Builder)>;
 
-// Wraps the body in a `forever` loop. `ahead` adds what the process does once,
-// before the loop, to the block the frame it is handed is writing, and
-// answers what follows the body each time round.
+// Wraps the body of the process declared at `declared_at` in a `forever`
+// loop. `ahead` adds what the process does once, before the loop, to the block
+// the frame it is handed is writing, and answers what follows the body each
+// time round.
 template <typename Ahead>
-auto LowerForeverProcess(ProcessLowerer& process, Ahead ahead)
+auto LowerForeverProcess(
+    ProcessLowerer& process, diag::SourceSpan declared_at, Ahead ahead)
     -> diag::Result<mir::CallableCode> {
   const WalkFrame& parent = process.OwnerCtorFrame();
-  mir::CallableCode code = mir::CallableCode::Defined(parent.span);
+  mir::CallableCode code = mir::CallableCode::Defined(declared_at);
   CallableBindings bindings(process.Owner().Unit(), code);
   const mir::LocalId self_id = bindings.Declare(
       ReceiverOrigin{}, parent.current_class.cls->self_pointer_type);
@@ -361,20 +363,22 @@ auto LowerForeverProcess(ProcessLowerer& process, Ahead ahead)
 
 // An `always` / `always_ff`: the body carries whatever timing it has, so
 // nothing follows it.
-auto LowerAlwaysProcess(ProcessLowerer& process)
+auto LowerAlwaysProcess(ProcessLowerer& process, diag::SourceSpan declared_at)
     -> diag::Result<mir::CallableCode> {
   return LowerForeverProcess(
-      process, [](const WalkFrame&) -> diag::Result<AfterBody> {
+      process, declared_at, [](const WalkFrame&) -> diag::Result<AfterBody> {
         return AfterBody{[](mir::Builder) {}};
       });
 }
 
 // An `always_comb` / `always_latch` (LRM 9.2.2.2.1): its list is collected
 // once, ahead of the loop, and waited on after the body each time round.
-auto LowerImplicitListProcess(ProcessLowerer& process, const hir::Reads& reads)
-    -> diag::Result<mir::CallableCode> {
+auto LowerImplicitListProcess(
+    ProcessLowerer& process, diag::SourceSpan declared_at,
+    const hir::Reads& reads) -> diag::Result<mir::CallableCode> {
   return LowerForeverProcess(
-      process, [&](const WalkFrame& entry_frame) -> diag::Result<AfterBody> {
+      process, declared_at,
+      [&](const WalkFrame& entry_frame) -> diag::Result<AfterBody> {
         auto held = HoldImplicitList(entry_frame, process, reads);
         if (!held) return std::unexpected(std::move(held.error()));
         return AfterBody{[&process, held = *held](mir::Builder body) {
@@ -449,23 +453,29 @@ auto ProcessLowerer::Run(const hir::Process& src)
           // body is the coroutine a thread runs.
           [&](const hir::InitialProcess&) {
             return LowerStraightLineProcedure(
-                *this, BodyOfExecution{.runs_as_function_call = false});
+                *this, src.span,
+                BodyOfExecution{.runs_as_function_call = false});
           },
           // The final procedures are function calls one process makes in turn
           // (LRM 9.2.3).
           [&](const hir::FinalProcess&) {
             return LowerStraightLineProcedure(
-                *this, BodyOfExecution{.runs_as_function_call = true});
+                *this, src.span,
+                BodyOfExecution{.runs_as_function_call = true});
           },
-          [&](const hir::AlwaysProcess&) { return LowerAlwaysProcess(*this); },
+          [&](const hir::AlwaysProcess&) {
+            return LowerAlwaysProcess(*this, src.span);
+          },
           [&](const hir::AlwaysFfProcess&) {
-            return LowerAlwaysProcess(*this);
+            return LowerAlwaysProcess(*this, src.span);
           },
           [&](const hir::AlwaysCombProcess& comb) {
-            return LowerImplicitListProcess(*this, comb.implicit_reads);
+            return LowerImplicitListProcess(
+                *this, src.span, comb.implicit_reads);
           },
           [&](const hir::AlwaysLatchProcess& latch) {
-            return LowerImplicitListProcess(*this, latch.implicit_reads);
+            return LowerImplicitListProcess(
+                *this, src.span, latch.implicit_reads);
           }},
       src.kind);
 }
@@ -505,7 +515,7 @@ auto ProcessLowerer::LowerSubroutine(
     const hir::SubroutineDecl& src, std::optional<CallableForm> member_form,
     std::span<const SubroutineStatic> made_anew, AfterFormals after_formals)
     -> diag::Result<mir::CallableCode> {
-  mir::CallableCode code = mir::CallableCode::Defined(owner_ctor_frame_.span);
+  mir::CallableCode code = mir::CallableCode::Defined(src.span);
   CallableBindings bindings(owner_->Unit(), code);
   BoundImplicitParameters bound =
       EnterSubroutineBody(src, member_form, code, bindings);

@@ -254,6 +254,7 @@ auto UnitLowerer::LowerBodies(
     // What the unit states of its definition still carries the time unit its
     // scope declares (LRM 3.14), with or without an object.
     unit_.builds_objects = false;
+    unit_.root_scope.span = frontend::PointSpanOf(scope_->asSymbol().location);
     StateTimeResolution(*scope_, unit_.root_scope);
   }
   if (auto covergroups = ReadSignaturesOfNamedCovergroups(); !covergroups) {

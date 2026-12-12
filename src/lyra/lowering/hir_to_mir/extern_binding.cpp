@@ -459,7 +459,8 @@ auto ExternBindCode(
 
 auto DefineExternCallback(
     UnitLowerer& unit_lowerer, mir::CallableId definition,
-    const ExternBinding& binding) -> mir::ClassId {
+    diag::SourceSpan declared_at, const ExternBinding& binding)
+    -> mir::ClassId {
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   const mir::ClassId owner = mir::DeclaringClassOf(unit, definition);
   const mir::ClassId id = unit.DeclareClass();
@@ -476,8 +477,7 @@ auto DefineExternCallback(
       cls.fields.Add(mir::FieldDecl{.type = owner_pointer});
 
   // Made with the object it runs on, which outlives it.
-  mir::CallableCode constructor =
-      mir::CallableCode::Defined(diag::SourceSpan{});
+  mir::CallableCode constructor = mir::CallableCode::Defined(declared_at);
   const mir::LocalId self = constructor.AddLocal(self_pointer);
   const mir::LocalId object = constructor.AddLocal(owner_pointer);
   constructor.params = {self, object};
@@ -499,7 +499,7 @@ auto DefineExternCallback(
   unit.AddClassConstructor(id, std::move(constructor));
 
   mir::CallableCode invoke =
-      BodyOfPrototype(unit_lowerer, binding.invoke, id, binding.invoke.span);
+      BodyOfPrototype(unit_lowerer, binding.invoke, id, declared_at);
   {
     mir::Builder block(invoke.Body(), invoke.span);
     const mir::ExprId object_held = block.Read(block.Add(

@@ -60,9 +60,10 @@ auto WriteExternTaskBody(
 // The class of what the class declaring the method `definition` hands over for
 // it: it implements the abstract class `binding` states, holds the object it
 // was made for, and its `invoke` runs the method on that object. It is the
-// code of the one body defining it, so nothing outside the body names it.
+// code of the one body defining it, so nothing outside the body names it, and
+// it stands at `declared_at`, where that body is declared.
 [[nodiscard]] auto DefineExternCallback(
     UnitLowerer& unit_lowerer, mir::CallableId definition,
-    const ExternBinding& binding) -> mir::ClassId;
+    diag::SourceSpan declared_at, const ExternBinding& binding) -> mir::ClassId;
 
 }  // namespace lyra::lowering::hir_to_mir

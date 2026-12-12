@@ -1666,7 +1666,6 @@ class UnitLowerer {
   struct PendingClassBody {
     const slang::ast::ClassType* cls = nullptr;
     hir::ClassId id;
-    diag::SourceSpan span;
     const slang::ast::Scope* replicating_scope = nullptr;
     // Held by pointer because its identity is its address: the procedural
     // scopes a body may name are minted into `decl->procedural_scopes` in the

@@ -10,6 +10,9 @@
 
 #include "lyra/base/component_index.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/failure_context.hpp"
+#include "lyra/diag/source_span.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/function.hpp"
 #include "lyra/lir/record_id.hpp"
@@ -131,6 +134,34 @@ TEST(LirVerifyTest, AnAggregateIsBuiltOfEveryPartItsTypePlaces) {
   building(false, 3, "every part its type places");
   building(true, 2, "");
   building(true, 1, "every part its type places");
+}
+
+// A broken function is reported where its body was declared, the instruction
+// it breaks at having been lowered from no piece of source of its own, and by
+// its name alone where its body was declared nowhere.
+TEST(LirVerifyTest, ABrokenFunctionIsReportedWhereItsBodyWasDeclared) {
+  const auto reported = [](diag::SourceSpan declared) {
+    PairBody body;
+    body.fn.span = declared;
+    const AggregateOperand x = MoveOperand{.value = Use{.value = body.x}};
+    try {
+      body.VerifyRunning(
+          Instr{
+              .data = AssignInstr{
+                  .destination = body.Transient(body.pair),
+                  .value = AggregateInstr{.parts = {x, x, x}}}});
+    } catch (const InternalError& error) {
+      return diag::InternalFailure(error).primary;
+    }
+    ADD_FAILURE() << "the verifier accepted it";
+    return diag::PrimaryDiagItem{};
+  };
+  constexpr diag::SourceSpan kDeclared{.start = 10, .end = 90};
+  EXPECT_EQ(reported(kDeclared).span, diag::DiagSpan{kDeclared});
+  const diag::PrimaryDiagItem nowhere = reported(diag::SourceSpan{});
+  EXPECT_EQ(nowhere.span, diag::DiagSpan{diag::UnknownSpan{}});
+  EXPECT_TRUE(nowhere.message.ends_with("(in function 'f')"))
+      << nowhere.message;
 }
 
 // A read makes no value: what it answers is owned by the storage it read, so

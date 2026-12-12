@@ -145,6 +145,12 @@ struct RunTimeClassLinkage {
 // coordinate: a property's is where the class places it, and a method's is its
 // position among the methods the class declares.
 //
+// `span` is where the source declares the class. What is built for the class
+// as a whole -- the code linking its run-time class and running its static
+// initializers, and what `randomize()` and a copy run -- was written nowhere of
+// its own and is reported there, as a C++ compiler places the members it
+// declares implicitly at the class.
+//
 // `constructor` is the class's `new` (LRM 8.7). Every regular class has
 // one: the user-written `function new` when the source declares it, the
 // implicit one taking every argument of the constructor it extends where the
@@ -197,6 +203,7 @@ struct RunTimeClassLinkage {
 // processes', so a body reaches its scope tree the same way wherever it was
 // declared.
 struct ClassDecl {
+  diag::SourceSpan span;
   base::Registry<SubroutineDecl, MethodId> methods;
   SubroutineDecl constructor;
   BaseCall base_call;

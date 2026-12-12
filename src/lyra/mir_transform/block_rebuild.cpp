@@ -10,6 +10,7 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/diag/source_span.hpp"
 #include "lyra/mir/block_id.hpp"
 #include "lyra/mir/builder.hpp"
@@ -46,6 +47,7 @@ auto BlockRebuild::Expr(mir::ExprId old) -> mir::ExprId {
     carried_exprs_.at(old.value) = id;
     return id;
   }
+  const diag::FailureContext at(expr.span);
   const diag::SourceSpan around = std::exchange(span_, expr.span);
   std::optional<mir::Expr> replaced = rules_->expr(*this, old);
   mir::Expr standing =
@@ -70,6 +72,7 @@ auto BlockRebuild::Stmt(mir::StmtId old) -> mir::StmtId {
     return *carried;
   }
   const mir::Stmt& stmt = from_->stmts.Get(old);
+  const diag::FailureContext at(stmt.span);
   const diag::SourceSpan around = std::exchange(span_, stmt.span);
   std::optional<mir::StmtData> replaced = rules_->stmt(*this, stmt);
   const mir::StmtId id = to_.stmts.Add(

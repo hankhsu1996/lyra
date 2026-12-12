@@ -663,7 +663,7 @@ void VerifyDefaults(const CompilationUnit& unit) {
 
 void VerifyFunction(
     const CompilationUnit& unit, FunctionId id, const Function& fn) {
-  const auto in_function = diag::FailureContext::InFunction(fn.name);
+  const auto in_function = diag::FailureContext::InFunction(fn.name, fn.span);
   const bool cannot_unwind = !unit.functions.Attributes(id).can_unwind;
   const bool is_coroutine = unit.types.Get(fn.result_type).Is<CoroutineType>();
   const std::vector<bool> allocated = AllocatedStorage(fn);

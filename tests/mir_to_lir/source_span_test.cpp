@@ -2,17 +2,23 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <exception>
 #include <gtest/gtest.h>
 #include <optional>
+#include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
+#include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/function.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
@@ -24,6 +30,8 @@ namespace {
 constexpr diag::SourceSpan kFirst{.start = 1, .end = 2};
 constexpr diag::SourceSpan kSecond{.start = 3, .end = 9};
 constexpr diag::SourceSpan kInsideSecond{.start = 5, .end = 6};
+
+constexpr diag::SourceSpan kDeclared{.start = 0, .end = 20};
 
 // A namespace unit whose one named body declares two shared pointers, each a
 // statement lowered from a piece of source of its own; the object the second
@@ -98,6 +106,47 @@ TEST(MirToLirSourceSpanTest, AnInstructionNamesTheSourceOfWhatItLowers) {
         << "instruction " << i << " names " << spans[i].start;
   }
   EXPECT_NE(std::ranges::find(spans, kInsideSecond), spans.end());
+}
+
+// A namespace unit whose one named body, declared at `kDeclared`, runs one
+// statement naming an expression its block does not hold, lowered from no
+// piece of source of its own.
+auto UnitOfABrokenStatement() -> mir::CompilationUnit {
+  mir::CompilationUnit unit = NamespaceUnit();
+  mir::CallableCode code = mir::CallableCode::Defined(kDeclared);
+  code.result_type = unit.builtins.void_type;
+  mir::Builder(code.Body(), diag::SourceSpan{})
+      .AppendStmt(mir::ExprStmt{.expr = mir::ExprId{999}});
+  AddNamedBody(unit, "f", std::move(code));
+  return unit;
+}
+
+// A function states the piece of source its body was declared at, and a
+// failure lowering it that no narrower piece places stands there.
+TEST(MirToLirSourceSpanTest, AFunctionStandsWhereItsBodyWasDeclared) {
+  mir::CompilationUnit declared = NamespaceUnit();
+  mir::CallableCode code = mir::CallableCode::Defined(kDeclared);
+  code.result_type = declared.builtins.void_type;
+  AddNamedBody(declared, "f", std::move(code));
+  const std::optional<lir::CompilationUnit> lowered = Lowered(declared);
+  ASSERT_TRUE(lowered.has_value());
+  std::vector<diag::SourceSpan> declared_at;
+  for (const lir::Function& function : lowered->functions) {
+    if (function.name.ends_with(":f")) {
+      declared_at.push_back(function.span);
+    }
+  }
+  EXPECT_EQ(declared_at, std::vector<diag::SourceSpan>{kDeclared});
+
+  try {
+    std::ignore = Lowered(UnitOfABrokenStatement());
+    FAIL() << "a statement naming no expression was lowered";
+  } catch (const std::exception& failure) {
+    const diag::Diagnostic report = diag::InternalFailure(failure);
+    EXPECT_EQ(report.primary.span, diag::DiagSpan{kDeclared});
+    EXPECT_NE(report.primary.message.find("(in function '"), std::string::npos)
+        << report.primary.message;
+  }
 }
 
 }  // namespace
