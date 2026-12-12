@@ -36,11 +36,11 @@ the design is read; a claim dropped unfinished removes what it began, so a place
 holds the whole file or what it held before. The program, the time trace and the statistics are such
 files, and an emitted project's claim is its directory, made at the same moment. A program that
 takes its name from the design is claimed once the design has one, which is after elaboration and
-before anything is lowered: the name of the library its `lyra.toml` declares, or else the design's
-one top. A design named on the command line alone with several tops has no name to take, so `build`
-refuses it unless `-o` names the program, rather than choosing one of the tops. A directory that is
-only missing is made, for every one of these; a file's place that holds a directory is refused,
-since writing the file there would replace a tree the request never named.
+before anything is lowered: the name its `lyra.toml` gives the library, or else the design's one
+top. A design with several tops and no library name has no name to take, so `build` refuses it
+unless `-o` names the program, rather than choosing one of the tops. A directory that is only
+missing is made, for every one of these; a file's place that holds a directory is refused, since
+writing the file there would replace a tree the request never named.
 
 **What the process holds, it gives up on every ending it can act in.** The process keeps a list of
 what it would have to remove -- the directories it builds in, the claims it has not finished -- and

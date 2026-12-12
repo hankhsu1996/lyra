@@ -27,13 +27,19 @@ read, the foreign code only they link -- which a dependent never receives.
 **The declared library is the build's default library, under its own name.** Every cell compiled
 where the file is, the library's and the design's alike, belongs to it, so roots, checking and
 selection behave as for any source; a library a build depends on is a named library beside it, as
-Cargo checks the root package whole and treats only its dependencies as libraries. The name is
-required and is an identifier: the front end is told it as the name of the library the cells are in,
-a configuration in the source may name it (`design soc.soc_tb; default liblist soc;`), and a
-dependent's declaration names the library by it. **What `[design]` holds is added to what
-`[library]` holds**, so a define of the design's reaches the library's sources in the build made
-here, as a `-D` does. `[design]` is optional; without it the roots are the standard's, every cell
-nothing instantiates (LRM 23.3.1).
+Cargo checks the root package whole and treats only its dependencies as libraries. **A name is what
+something else calls the library by.** The front end is told it as the name of the library the cells
+are in, a configuration in the source may name it (`design soc.soc_tb; default liblist soc;`), and a
+dependent's declaration names the library by it, as a program carrying the library's notices heads
+them with it. So a library something depends on gives one, an identifier, as does one naming its
+`license_files`, and a declaration reached as a dependency with none is refused where the dependent
+names it. A design nothing depends on needs none, as Bazel lets only the root module leave its name
+out: its cells are then in the library the standard names `work`, where a cell no library claims is
+compiled (LRM 33.3.1), and the program built of it is named after its top, as one a command line
+names is. Such a design need not write `[library]` either, which is only what a dependent receives.
+**What `[design]` holds is added to what `[library]` holds**, so a define of the design's reaches
+the library's sources in the build made here, as a `-D` does. `[design]` is optional; without it the
+roots are the standard's, every cell nothing instantiates (LRM 23.3.1).
 
 **A command line naming sources compiles an anonymous design**, which stays the ordinary case. There
 is one way to run the compiler, and a manifest that is absent is no declaration, never a mode and
@@ -225,7 +231,7 @@ as `cargo run --bin x` selects among the binaries a manifest declares.
 | Field                                      | Kind      | `lyra.toml` says | command line says               | result      |
 | ------------------------------------------ | --------- | ---------------- | ------------------------------- | ----------- |
 | `defines`, `incdir`, `searchdir`           | material  | `TRACE`          | `-D DEBUG`                      | both        |
-| `files`, `dpi`                             | material  | the source list  | (none: naming one skips it)     | the file's  |
+| `files`, `command_files`, `dpi`            | material  | the source list  | (none: naming one skips it)     | the file's  |
 | `dpi_defines`, `dpi_incdir`                | material  | `MODEL_TRACE`    | (none)                          | the file's  |
 | `top`                                      | selection | `soc_tb`         | `--top alu`                     | `alu` alone |
 | `std`, `single_unit`, `assertions`         | selection | `check`          | `--assertions skip`             | `skip`      |
@@ -283,6 +289,28 @@ rather than of its declaration, and leaves source order to the filesystem where 
 significant. Finding a cell by name is what `searchdir` and `searchext` are for, the search every
 Verilog tool spells `-y` and `+libext+`.
 
+**A source set may name the command files a build flow already writes, so the flow's list of sources
+is the library's list and is not written twice.** Each is read as the front end reads one given with
+`-F`, which is what its maintainer reads it as: its comments, quoting and environment variables are
+the front end's, a relative path in it is spelled from the directory the command file lies in,
+reached as the operating system reaches it, which is what the front end's changing into that
+directory gives, and a nested `-f` keeps that directory and a nested `-F` moves it to the nested
+file's, as LLVM resolves a nested response file from within a configuration file. **What a command
+file lists stands beneath what its table lists itself**, as the library's material stands beneath
+the design's: its sources come first, and of a macro both define, the table's definition is the one
+read, since the statement naming a command file is the more specific one, as the front end's own
+command line stands over a command file's. A command file is read only where its set is read into a
+build, so a dependency's `[design]` names files nothing opens. A source set is one library's
+material, so a command file may list only what a set holds -- sources, include directories, defines
+and undefines, search directories and extensions -- as the front end's own listing of one
+compilation unit (`-C`) admits only the options that unit's text is read under, and anything else is
+the front end's own refusal where the file writes it, as it is in such a listing. A library file, a
+library map or a listing of a unit of its own is refused as not yet supported, since a source set
+does not yet carry one. A pattern is refused there as in `files`, though the front end would expand
+it, for the reason above. A kept build is found by what each of its steps reads
+([incremental_build.md](incremental_build.md)), and what a command file changes, a source or a
+define, is something a step reads, so the file needs no place of its own in that.
+
 **The manifest supplies compiler inputs and nothing else.** It never changes the simulation's
 environment: the program runs in the user's working directory, with the argv given after `--`,
 identically whether or not a manifest was used. Every text of a build -- the library being built, a
@@ -307,7 +335,8 @@ file is named as the front end opens it, its links followed.
 # Every relative path below resolves against this file's own directory.
 
 [library]
-name      = "soc"                                    # identity, required, an identifier
+name      = "soc"                                    # identity, an identifier; required of a dependency
+command_files = ["flow/soc.f"]                       # material, ordered, beneath the keys below
 files     = ["rtl/alu.sv", "rtl/regfile.sv", "..."]  # material, ordered
 incdir    = ["rtl/include"]                          # material, this library's alone
 export_incdir = ["include"]                          # material, a dependent's too
@@ -345,16 +374,16 @@ translate_off_format = ["pragma,translate_off,translate_on"]  # material
 bad-procedural-force = "warn"                        # selection: "ignore", "warn" or "error"
 ```
 
-The keys from `files` to `dpi_incdir` are one thing, a source set: source text and what reading it
-needs, the SystemVerilog and the foreign code its imports call alike. `[library]` holds one beside
-its name and `[design]` one beside its roots, the same keys meaning the same in both, and `params`
-is the design's alone, because a parameter override is applied to a root. The foreign half's macros
-and include directories are its own, since its preprocessor is another program with another name
-space of macros, and they are the part of a C build true for everyone who builds it, as Bazel's
-`defines` and `includes` stand beside `copts`; there is no key for a compiler flag. A `config` block
-(LRM 33.4) chooses which definition an instance binds to and is SystemVerilog source the front end
-reads; the manifest says which library is built and what it is made of, and never grows a field for
-a configuration's work.
+The keys from `command_files` to `dpi_incdir` are one thing, a source set: source text and what
+reading it needs, the SystemVerilog and the foreign code its imports call alike. `[library]` holds
+one beside its name and `[design]` one beside its roots, the same keys meaning the same in both, and
+`params` is the design's alone, because a parameter override is applied to a root. The foreign
+half's macros and include directories are its own, since its preprocessor is another program with
+another name space of macros, and they are the part of a C build true for everyone who builds it, as
+Bazel's `defines` and `includes` stand beside `copts`; there is no key for a compiler flag. A
+`config` block (LRM 33.4) chooses which definition an instance binds to and is SystemVerilog source
+the front end reads; the manifest says which library is built and what it is made of, and never
+grows a field for a configuration's work.
 
 `license_files` names the files a library's notices are in -- its license, and the attributions it
 asks a copy to keep -- as Cargo's `license-file` does for one. It is the library's alone and no

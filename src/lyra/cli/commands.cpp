@@ -853,9 +853,9 @@ auto PlaceProgram(
 }
 
 // Where `build` writes the program when it was not told: the working
-// directory, under the name of the library a declaration was read for, or the
-// design's top when no declaration was read and it has one. Several tops with
-// no declaration have no name to take, so the program has to be given one.
+// directory, under the name the declaration read gives its library, or the
+// design's top where no name was given and it has one. Several tops and no
+// name leave nothing to take, so the program has to be given one.
 auto DefaultProgramPath(const CommandContext& ctx)
     -> std::optional<std::filesystem::path> {
   if (ctx.args->library_name) {
@@ -1060,11 +1060,10 @@ auto ResolveRequest(const Invocation& invocation) -> std::optional<Request> {
     // declaration at all unless the message says which one applied -- and the
     // one that applied may be several directories above the caller.
     if (declared != nullptr) {
-      diagnostic =
-          std::move(diagnostic)
-              .WithNote(
-                  "library '{}' at '{}' declares no source files",
-                  declared->root.library.name, declared->root.path.string());
+      diagnostic = std::move(diagnostic)
+                       .WithNote(
+                           "'{}' declares no source files",
+                           declared->root.path.string());
     }
     report(std::move(diagnostic));
     return std::nullopt;

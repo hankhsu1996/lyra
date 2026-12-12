@@ -714,6 +714,13 @@ auto ReadStrings(
   return {};
 }
 
+// A pattern names whatever the filesystem happens to hold, which also leaves
+// source order undefined, and source order is significant.
+auto IsPattern(std::string_view path) -> bool {
+  return path.find_first_of("*?[") != std::string_view::npos ||
+         path.find("...") != std::string_view::npos;
+}
+
 // A path is resolved here rather than where it is used, because the base is the
 // declaring file's directory and nothing downstream knows it. An entry that is
 // already absolute is kept as written. A pattern is refused with `instead`,
@@ -729,10 +736,7 @@ auto ReadPathsWithAdvice(
   const fs::path base = file.Path().parent_path();
   for (std::size_t i = 0; i < written.size(); ++i) {
     const std::string& entry = written[i];
-    // A pattern names whatever the filesystem happens to hold, which also
-    // leaves source order undefined, and source order is significant.
-    if (entry.find_first_of("*?[") != std::string::npos ||
-        entry.find("...") != std::string::npos) {
+    if (IsPattern(entry)) {
       return std::unexpected(
           Refusal(
               file, (*node->as_array())[i].source(),
@@ -762,6 +766,192 @@ auto ReadSourceFiles(
       "list the files, and find a cell by name with 'searchdir' and "
       "'searchext'");
 }
+
+// `path` as the operating system reaches it, so a '..' after a link climbs from
+// where the link leads, as it does for the front end, which changes into a
+// command file's directory to read the paths in it.
+auto Reached(const fs::path& path) -> diag::Result<fs::path> {
+  std::error_code ec;
+  fs::path reached = fs::weakly_canonical(path, ec);
+  if (ec) {
+    return diag::Fail(
+        diag::DiagCode::kHostInvalidManifest, "cannot resolve '{}' ({})",
+        path.string(), ec.message());
+  }
+  return reached;
+}
+
+// Reads command files into one library's material, a relative path spelled
+// from the directory the file naming it lies in, which a nested '-f' keeps and
+// a nested '-F' moves to the nested file's own. The front end's parser is
+// given only what a set holds, and a pattern is refused as it is in a source
+// list.
+class CommandFileReader {
+ public:
+  explicit CommandFileReader(slang::SourceManager& sources)
+      : sources_(&sources) {
+  }
+
+  // Reads `path`, spelling each relative path it lists from `base`.
+  auto Read(const fs::path& path, const fs::path& base) -> diag::Result<void> {
+    auto buffer = sources_->readSource(path);
+    if (!buffer) {
+      return diag::Fail(
+          diag::DiagCode::kHostInvalidManifest,
+          "cannot read command file '{}' ({})", path.string(),
+          buffer.error().message());
+    }
+    if (!reading_.insert(path).second) {
+      return diag::Fail(
+          diag::DiagCode::kHostInvalidManifest,
+          "'{}' is named again while it is being read", path.string());
+    }
+    auto read = ReadWords(*buffer, base);
+    reading_.erase(path);
+    return read;
+  }
+
+  auto Listed() && -> SourceSet {
+    return std::move(listed_);
+  }
+
+ private:
+  auto ReadWords(const slang::SourceBuffer& buffer, const fs::path& base)
+      -> diag::Result<void> {
+    // The front end's parser takes a refusal as text and places it at the word
+    // it refuses, so the refusal itself, note and all, waits here until the
+    // parser says where that was.
+    std::vector<diag::Diagnostic> objections;
+    const auto object = [&](diag::Diagnostic objection) {
+      std::string message = objection.primary.message;
+      objections.push_back(std::move(objection));
+      return message;
+    };
+    const auto add_path = [&](std::string_view word,
+                              std::vector<std::string>& into) -> std::string {
+      if (IsPattern(word)) {
+        return object(
+            diag::Make(
+                diag::DiagCode::kHostInvalidManifest,
+                "'{}' is a pattern; which files it reads, and in what order, "
+                "would be whatever the filesystem holds",
+                word)
+                .WithNote("list each path"));
+      }
+      auto reached = Reached(base / word);
+      if (!reached) {
+        return object(std::move(reached.error()));
+      }
+      into.push_back(reached->string());
+      return {};
+    };
+    const auto add_value = [](std::string_view word,
+                              std::vector<std::string>& into) -> std::string {
+      into.emplace_back(word);
+      return {};
+    };
+    const auto read_nested = [&](const fs::path& path,
+                                 const fs::path& nested_base) -> std::string {
+      auto read = Read(path, nested_base);
+      return read ? std::string{} : object(std::move(read.error()));
+    };
+    const auto not_yet = [&](std::string_view option) {
+      return object(
+          diag::Make(
+              diag::DiagCode::kHostInvalidManifest,
+              "'{}' in a command file a 'lyra.toml' names is not yet supported",
+              option));
+    };
+    constexpr auto kList = slang::CommandLineFlags::CommaList;
+
+    slang::CommandLine words;
+    words.setPositional(
+        [&](std::string_view word) { return add_path(word, listed_.files); },
+        "files");
+    words.add(
+        "-I,--include-directory,+incdir",
+        [&](std::string_view word) { return add_path(word, listed_.incdir); },
+        "", "", kList);
+    words.add(
+        "-D,--define-macro,+define",
+        [&](std::string_view word) { return add_value(word, listed_.defines); },
+        "", "");
+    words.add(
+        "-U,--undefine-macro",
+        [&](std::string_view word) {
+          return add_value(word, listed_.undefines);
+        },
+        "", "", kList);
+    words.add(
+        "-y,--libdir",
+        [&](std::string_view word) {
+          return add_path(word, listed_.searchdir);
+        },
+        "", "", kList);
+    words.add(
+        "-Y,--libext,+libext",
+        [&](std::string_view word) {
+          return add_value(word, listed_.searchext);
+        },
+        "", "", kList);
+    words.add(
+        "-f",
+        [&](std::string_view word) { return read_nested(base / word, base); },
+        "", "", kList);
+    words.add(
+        "-F",
+        [&](std::string_view word) {
+          const fs::path named = base / word;
+          auto lies_in = Reached(named.parent_path());
+          if (!lies_in) {
+            return object(std::move(lies_in.error()));
+          }
+          return read_nested(named, *lies_in);
+        },
+        "", "", kList);
+    for (const std::string_view names : {"-v,--libfile", "--libmap", "-C"}) {
+      words.add(
+          names,
+          [&not_yet, spelled = std::string(names.substr(0, names.find(',')))](
+              std::string_view) { return not_yet(spelled); },
+          "", "");
+    }
+
+    slang::CommandLine::ParseOptions how;
+    how.supportComments = true;
+    how.ignoreProgramName = true;
+    how.expandEnvVars = true;
+    how.ignoreDuplicates = true;
+    how.sourceBuffer = buffer;
+    if (words.parse(buffer.data, how)) {
+      return {};
+    }
+    const slang::CommandLine::Error& first = words.getErrors().front();
+    const diag::SourceSpan at = frontend::PointSpanOf(first.location);
+    const auto objection = std::ranges::find(
+        objections, first.message,
+        [](const diag::Diagnostic& d) -> const std::string& {
+          return d.primary.message;
+        });
+    if (objection != objections.end()) {
+      return std::unexpected(diag::PlacedAt(*objection, at));
+    }
+    // The front end's own refusal, which knows nothing of what a declaration
+    // lets the file list.
+    return std::unexpected(
+        Refusal(at, "{}", first.message)
+            .WithNote(
+                "a command file a 'lyra.toml' names lists only sources, "
+                "include directories, macros, and where a cell is searched "
+                "for"));
+  }
+
+  slang::SourceManager* sources_;
+  SourceSet listed_;
+  // The files being read, each from within the one before, so a file reached
+  // again from within itself is refused rather than read without end.
+  std::set<fs::path> reading_;
+};
 
 auto ReadString(
     const ManifestText& file, std::string_view where, const toml::node* node,
@@ -942,8 +1132,11 @@ struct SourceSetField {
   std::vector<std::string> SourceSet::* member;
 };
 
-constexpr std::array<SourceSetField, 9> kSourceSetFields = {
-    {{.key = "files", .read = ReadSourceFiles, .member = &SourceSet::files},
+constexpr std::array<SourceSetField, 10> kSourceSetFields = {
+    {{.key = "command_files",
+      .read = ReadPaths,
+      .member = &SourceSet::command_files},
+     {.key = "files", .read = ReadSourceFiles, .member = &SourceSet::files},
      {.key = "incdir", .read = ReadPaths, .member = &SourceSet::incdir},
      {.key = "defines", .read = ReadStrings, .member = &SourceSet::defines},
      {.key = "undefines", .read = ReadStrings, .member = &SourceSet::undefines},
@@ -1001,12 +1194,28 @@ auto ReadLibrary(
       !ok) {
     return std::unexpected(std::move(ok.error()));
   }
-  std::optional<std::string> name;
-  if (auto ok = ReadString(file, "[library] name", table.get("name"), name);
-      !ok) {
+  const toml::node* name = table.get("name");
+  if (auto ok = ReadString(file, "[library] name", name, out.name); !ok) {
     return std::unexpected(std::move(ok.error()));
   }
-  out.name = name.value_or("");
+  // A library's name is an identifier (LRM 33.3.1).
+  if (out.name && !support::IsSimpleIdentifier(*out.name)) {
+    return Fail(
+        file, name->source(),
+        "library name '{}' is not an identifier, which a library's name has to "
+        "be",
+        *out.name);
+  }
+  // A program carrying the notices heads them with the library's name, which
+  // is another thing calling the library by it.
+  if (!out.name && !out.license_files.empty()) {
+    return std::unexpected(
+        Refusal(
+            file, table.get("license_files")->source(),
+            "a library naming the files its notices are in has to give itself "
+            "a name, which heads those notices in every program built of it")
+            .WithNote("state it as '[library] name'"));
+  }
   return {};
 }
 
@@ -1191,7 +1400,7 @@ class ReachedLibraries {
         lock_path_(std::move(lock_path)),
         lock_(&lock) {
     declared_by_.emplace(
-        root.library.name,
+        LibraryName(root.library),
         FoundDeclaration{
             .file = Canonical(root.path),
             .shown =
@@ -1200,8 +1409,9 @@ class ReachedLibraries {
   }
 
   auto Follow(const Manifest& from) -> diag::Result<void> {
-    following_.push_back(from.library.name);
-    const FoundDeclaration& found = declared_by_.at(from.library.name);
+    const std::string name = LibraryName(from.library);
+    following_.push_back(name);
+    const FoundDeclaration& found = declared_by_.at(name);
     for (const DeclaredDependency& dependency : from.dependencies) {
       if (auto ok = Reach(dependency, found); !ok) {
         return std::unexpected(std::move(ok.error()));
@@ -1306,12 +1516,25 @@ class ReachedLibraries {
     if (!loaded) {
       return std::unexpected(std::move(loaded.error()));
     }
-    if (loaded->library.name != dependency.name) {
+    // The dependent's key is the name it calls the library by, so the library
+    // has to give itself that name.
+    if (!loaded->library.name) {
+      return std::unexpected(
+          Refusal(
+              at,
+              "'[dependencies] {}' names a library whose declaration gives it "
+              "no name",
+              dependency.name)
+              .WithNote(
+                  "name it in '{}' with '{}'", manifest.string(),
+                  std::format("[library] name = \"{}\"", dependency.name)));
+    }
+    if (*loaded->library.name != dependency.name) {
       return std::unexpected(Refusal(
           at, "'[dependencies] {}' names '{}', which declares library '{}'",
-          dependency.name, manifest.string(), loaded->library.name));
+          dependency.name, manifest.string(), *loaded->library.name));
     }
-    if (auto ok = CheckReadableInTheBuild(*loaded, at); !ok) {
+    if (auto ok = CheckReadableInTheBuild(*loaded, dependency); !ok) {
       return std::unexpected(std::move(ok.error()));
     }
     declared_by_.emplace(
@@ -1332,9 +1555,12 @@ class ReachedLibraries {
   // stating it is read as it declares exactly where the front end reads every
   // setting the statement decides the same under the library's statements and
   // under the build's reading. A warning's level decides the severity of each
-  // diagnostic its name stands for.
+  // diagnostic its name stands for. A refusal is shown where `dependency`
+  // names the library.
   [[nodiscard]] auto CheckReadableInTheBuild(
-      const Manifest& library, diag::SourceSpan at) -> diag::Result<void> {
+      const Manifest& library, const DeclaredDependency& dependency)
+      -> diag::Result<void> {
+    const diag::SourceSpan at = dependency.declared_at;
     auto declared =
         ProcessedFrontEnd({}, library.front_end_options, library.warnings);
     if (!declared) {
@@ -1356,8 +1582,8 @@ class ReachedLibraries {
               "{} as {}, and the build reads it as {}; reading the libraries "
               "of one build under different warning levels is not yet "
               "supported",
-              warning.name, LevelName(warning.level), library.library.name,
-              setting, Quoted(library_value), Quoted(build_value)));
+              warning.name, LevelName(warning.level), dependency.name, setting,
+              Quoted(library_value), Quoted(build_value)));
         }
       }
     }
@@ -1384,7 +1610,7 @@ class ReachedLibraries {
               "'[compile] {}' is {} for library '{}', and the build is read "
               "under {}; reading the libraries of one build under different "
               "values of it is not yet supported",
-              row.key, Quoted(library_value), library.library.name,
+              row.key, Quoted(library_value), dependency.name,
               Quoted(build_value)));
         }
         return std::unexpected(Refusal(
@@ -1392,7 +1618,7 @@ class ReachedLibraries {
             "'[compile] {}' is {} for library '{}', which reads {} as {}, and "
             "the build reads it as {}; reading the libraries of one build "
             "under different values of it is not yet supported",
-            row.key, Quoted(given), library.library.name, setting,
+            row.key, Quoted(given), dependency.name, setting,
             Quoted(library_value), Quoted(build_value)));
       }
     }
@@ -1585,8 +1811,8 @@ auto LoadManifest(const fs::path& path, slang::SourceManager& sources)
 
   Manifest manifest;
   manifest.path = path;
-  const auto* library = root.get_as<toml::table>("library");
-  if (library != nullptr) {
+  if (const auto* library = root.get_as<toml::table>("library");
+      library != nullptr) {
     if (auto ok = ReadLibrary(file, *library, manifest.library); !ok) {
       return std::unexpected(std::move(ok.error()));
     }
@@ -1647,35 +1873,32 @@ auto LoadManifest(const fs::path& path, slang::SourceManager& sources)
     }
   }
 
-  // Checked last, so a misspelled table or key is reported as the mistake it is
-  // rather than as a missing name. A file with no name is the shape this one is
-  // not: a bag of options, which the command line already carries better. With
-  // no library table there is nothing in the file to point at.
-  if (library == nullptr) {
-    return diag::Fail(
-        diag::DiagCode::kHostInvalidManifest,
-        "'{}' has no '[library]' table, and a library has to say what it is "
-        "called",
-        path.string());
-  }
-  if (manifest.library.name.empty()) {
-    return Fail(
-        file, library->source(),
-        "'[library]' has no name, and a library has to say what it is called");
-  }
-  // A library's name is an identifier (LRM 33.3.1).
-  if (!support::IsSimpleIdentifier(manifest.library.name)) {
-    return Fail(
-        file, library->get("name")->source(),
-        "library name '{}' is not an identifier, which a library's name has to "
-        "be",
-        manifest.library.name);
-  }
-
   return manifest;
 }
 
 }  // namespace
+
+auto ReadCommandFiles(
+    std::span<const std::string> paths, const fs::path& declared_by,
+    slang::SourceManager& sources) -> diag::Result<SourceSet> {
+  CommandFileReader reader(sources);
+  for (const std::string& named : paths) {
+    const fs::path path = named;
+    auto read = Reached(path.parent_path()).and_then([&](const fs::path& base) {
+      return reader.Read(path, base);
+    });
+    if (!read) {
+      return std::unexpected(
+          std::move(read.error())
+              .WithNote("named in '{}'", declared_by.string()));
+    }
+  }
+  return std::move(reader).Listed();
+}
+
+auto LibraryName(const DeclaredLibrary& library) -> std::string {
+  return library.name.value_or("work");
+}
 
 auto FindManifest(const fs::path& start) -> ManifestSearch {
   std::error_code ec;

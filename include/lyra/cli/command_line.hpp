@@ -74,7 +74,8 @@ struct ParsedArgs {
   std::optional<std::filesystem::path> store;
   // Build as though the store held nothing, and keep what was built.
   bool rebuild = false;
-  // The name of the library a declaration was read for, when one was.
+  // The name the declaration gives the library being built, where one was read
+  // and gives one.
   std::optional<std::string> library_name;
   // The simulation's own arguments, which is where LRM 21.6 plusargs land: the
   // program takes them as its argv. Everything after a standalone `--`, so a
