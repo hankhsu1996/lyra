@@ -13,6 +13,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "lyra/value/element_policy.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/layout.hpp"
 #include "lyra/value/pack_element.hpp"
