@@ -1098,12 +1098,26 @@ auto AddLibrary(
       .searchDirectories = {},
       .searchExtensions = {},
       .standalone = true};
+  // What a set's command files list stands beneath the set itself, as the
+  // library's own sources stand beneath the design's.
+  std::vector<SourceSet> listed;
+  listed.reserve(library.sets.size());
+  std::vector<const SourceSet*> sets;
+  for (const SourceSet* set : library.sets) {
+    auto read = ReadCommandFiles(
+        set->command_files, manifest.path, driver.sourceManager);
+    if (!read) {
+      return std::unexpected(std::move(read.error()));
+    }
+    sets.push_back(&listed.emplace_back(*std::move(read)));
+    sets.push_back(set);
+  }
   std::vector<std::string> files;
   const auto add = [](std::vector<std::string>& to,
                       std::span<const std::string> more) {
     to.insert(to.end(), more.begin(), more.end());
   };
-  for (const SourceSet* set : library.sets) {
+  for (const SourceSet* set : sets) {
     add(files, set->files);
     add(how.includePaths, set->incdir);
     add(how.undefines, set->undefines);
@@ -1121,7 +1135,7 @@ auto AddLibrary(
       }
     }
   }
-  for (const SourceSet* set : library.sets | std::views::reverse) {
+  for (const SourceSet* set : sets | std::views::reverse) {
     add(how.defines, set->defines);
   }
   add(how.includePaths, manifest.library.export_incdir);
@@ -1151,9 +1165,9 @@ auto ApplyDeclarations(
   }
 
   // Every cell compiled here belongs to the declared library: it is this
-  // build's default library (LRM 33.3.1), under its own name.
+  // build's default library (LRM 33.3.1).
   if (!driver.options.defaultLibName) {
-    driver.options.defaultLibName = root.library.name;
+    driver.options.defaultLibName = LibraryName(root.library);
   }
   driver.options.libraryLiblists[*driver.options.defaultLibName] =
       LibraryListOf(root, *driver.options.defaultLibName);
@@ -1168,12 +1182,12 @@ auto ApplyDeclarations(
     return std::unexpected(std::move(ok.error()));
   }
   for (const Manifest& reached : declared.dependencies) {
-    driver.options.libraryLiblists[reached.library.name] =
-        LibraryListOf(reached, reached.library.name);
+    const std::string name = LibraryName(reached.library);
+    driver.options.libraryLiblists[name] = LibraryListOf(reached, name);
     if (auto ok = AddLibrary(
             {.declaration = &reached,
              .sets = {&reached.library.sources},
-             .front_end_library = reached.library.name,
+             .front_end_library = name,
              .single_unit = reached.single_unit.value_or(false)},
             invocation, driver);
         !ok) {
@@ -1297,13 +1311,13 @@ auto ResolveCliOptions(
       }
       out.library_notices.push_back(
           driver::LibraryNotices{
-              .name = library.name,
+              .name = LibraryName(library),
               .files = {
                   library.license_files.begin(), library.license_files.end()}});
     };
     for (const Manifest& reached : declared->dependencies) {
       link(reached.library.sources);
-      state_dialect(reached, reached.library.name);
+      state_dialect(reached, LibraryName(reached.library));
       note(reached.library);
     }
     state_dialect(root, root_library);

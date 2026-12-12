@@ -466,12 +466,13 @@ TEST(LyraManifest, RefusesWhatAFileCannotDeclare) {
         .body = "[compile]\nassertions = \"loud\"\n",
         .expected = "bad-policy.toml:2:14: error: 'loud' given to '[compile] "
                     "assertions' is neither 'check' nor 'skip'"},
-       {.name = "no-name.toml",
-        .body = "[design]\ntop = [\"a\"]\n",
-        .expected = "a library has to say what it is called"},
        {.name = "name-not-an-identifier.toml",
         .body = "[library]\nname = \"riscv-cpu\"\n",
-        .expected = "is not an identifier"}}};
+        .expected = "is not an identifier"},
+       {.name = "notices-of-no-name.toml",
+        .body = "[library]\nlicense_files = [\"LICENSE\"]\n",
+        .expected = "notices-of-no-name.toml:2:17: error: a library naming "
+                    "the files its notices are in has to give itself a name"}}};
 
   for (const auto& refusal : kRefusals) {
     const auto path = *tmp_or / refusal.name;
@@ -483,6 +484,216 @@ TEST(LyraManifest, RefusesWhatAFileCannotDeclare) {
     EXPECT_NE(checked.stderr_text.find(refusal.expected), std::string::npos)
         << refusal.name << ": " << checked.stderr_text;
   }
+}
+
+// A build flow lists a library's sources in command files, and a declaration
+// names those files rather than listing the sources again. Each is read as the
+// front end reads one given with '-F': comments, environment variables, a
+// nested '-f' whose paths are spelled from the file naming it and a nested
+// '-F' whose paths are spelled from the directory it lies in, reached through
+// a link as the front end reaches it. What a command file lists stands beneath
+// what the table lists itself: its sources come first, and the table's
+// definition of a macro is the one read. Each table that holds sources may name
+// them, in the library being built, in what is run of it and in a library
+// depended on, whose design is never read. A design nobody depends on needs no
+// name: its cells are the build's default library, and the program it builds
+// is named after its top.
+TEST(LyraManifest, ReadsTheCommandFilesABuildFlowWrites) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const std::filesystem::path soc = *tmp_or / "soc";
+  const std::filesystem::path app = *tmp_or / "app";
+
+  WriteFile(
+      soc / "flow" / "files.f",
+      "// what the build flow lists for the library\n"
+      "+incdir+../include\n"
+      "+define+FLOW_WIDTH=4\n"
+      "-U FLOW_UNUSED\n"
+      "${LYRA_FLOW_RTL}/alu.sv\n"
+      "-f nested.f\n"
+      "-F ../ip/ip.f\n"
+      "-y ../cells +libext+.sv\n");
+  WriteFile(soc / "flow" / "nested.f", "../rtl/adder.sv\n");
+  // The IP is reached through a link, and a '..' in its command file climbs
+  // from where the IP really lies.
+  WriteFile(*tmp_or / "vendor" / "ip" / "ip.f", "../common/ip_core.sv\n");
+  std::filesystem::create_directory_symlink(
+      *tmp_or / "vendor" / "ip", soc / "ip");
+  WriteFile(soc / "include" / "width.svh", "`define FLOW_DEPTH 3\n");
+  WriteFile(
+      soc / "rtl" / "alu.sv",
+      "`include \"width.svh\"\n"
+      "module alu;\n"
+      "  leaf_cell u_leaf ();\n"
+      "  initial $display(\"alu width %0d depth %0d\", `FLOW_WIDTH,\n"
+      "                   `FLOW_DEPTH);\n"
+      "endmodule\n");
+  WriteFile(
+      soc / "rtl" / "adder.sv",
+      "module adder;\n  initial $display(\"adder\");\nendmodule\n");
+  WriteFile(
+      *tmp_or / "vendor" / "common" / "ip_core.sv",
+      "module ip_core;\n  initial $display(\"ip core\");\nendmodule\n");
+  WriteFile(
+      soc / "cells" / "leaf_cell.sv",
+      "module leaf_cell;\n  initial $display(\"leaf cell\");\nendmodule\n");
+  WriteFile(
+      soc / "rtl" / "extra.sv",
+      "module extra;\n  initial $display(\"extra\");\nendmodule\n");
+  WriteFile(
+      soc / "lyra.toml",
+      "[library]\nname = \"soc\"\ncommand_files = [\"flow/files.f\"]\n"
+      "files = [\"rtl/extra.sv\"]\ndefines = [\"FLOW_WIDTH=8\"]\n"
+      "\n[design]\ncommand_files = [\"bench/never_written.f\"]\n");
+
+  WriteFile(app / "flow" / "lib.f", "../rtl/bridge.sv\n");
+  WriteFile(
+      app / "rtl" / "bridge.sv",
+      "module bridge;\n  initial $display(\"bridge\");\nendmodule\n");
+  WriteFile(app / "bench" / "tb.f", "tb.sv\n");
+  // A trailing comma in a list of arguments is read only under the tolerant
+  // reading the declaration asks for.
+  WriteFile(
+      app / "bench" / "tb.sv",
+      "module tb;\n"
+      "  function automatic int add(\n"
+      "    input int a,\n"
+      "    input int b,\n"
+      "  );\n"
+      "    return a + b;\n"
+      "  endfunction\n"
+      "  alu u_alu ();\n"
+      "  adder u_adder ();\n"
+      "  ip_core u_ip ();\n"
+      "  extra u_extra ();\n"
+      "  bridge u_bridge ();\n"
+      "  initial $display(\"tb sum %0d\", add(2, 3));\n"
+      "endmodule\n");
+  const auto declare_app = [&](std::string_view compile) {
+    WriteFile(
+        app / "lyra.toml",
+        std::format(
+            "[library]\ncommand_files = [\"flow/lib.f\"]\n"
+            "\n[design]\ntop = [\"tb\"]\ncommand_files = [\"bench/tb.f\"]\n"
+            "\n[dependencies]\nsoc = {{ path = \"../soc\" }}\n{}",
+            compile));
+  };
+  const auto lyra_in = [&](const std::filesystem::path& dir,
+                           std::string_view args) {
+    return RunShellScript(
+        std::format(
+            "cd '{}' && LYRA_FLOW_RTL='{}' '{}' {}", dir.string(),
+            (soc / "rtl").string(), lyra.string(), args));
+  };
+
+  declare_app("\n[compile]\ncompat = \"all\"\n");
+  const auto run = lyra_in(app / "bench", "run --backend llvm");
+  ASSERT_THAT(run, ExitedWithCode(0)) << run.stderr_text;
+  for (const std::string_view line :
+       {"alu width 8 depth 3", "leaf cell", "adder", "ip core", "extra",
+        "bridge", "tb sum 5"}) {
+    EXPECT_NE(run.stdout_text.find(line), std::string::npos)
+        << line << ": " << run.stdout_text;
+  }
+
+  const auto named = lyra_in(
+      *tmp_or,
+      std::format("check --config '{}'", (app / "lyra.toml").string()));
+  EXPECT_THAT(named, ExitedWithCode(0)) << named.stderr_text;
+
+  const auto built = lyra_in(app, "build");
+  ASSERT_THAT(built, ExitedWithCode(0)) << built.stderr_text;
+  EXPECT_TRUE(std::filesystem::is_regular_file(app / "tb"))
+      << "the program was not named after the top: " << built.stderr_text;
+
+  declare_app("");
+  const auto strict = lyra_in(app, "check");
+  EXPECT_THAT(strict, ExitedWithCode(Ne(0)))
+      << "the declared tolerance was not what read the testbench";
+
+  // The build's default library is called what the standard calls it, so a
+  // library depended on cannot take that name as well.
+  WriteFile(*tmp_or / "work" / "lyra.toml", "[library]\nname = \"work\"\n");
+  WriteFile(
+      app / "lyra.toml",
+      "[design]\ntop = [\"tb\"]\ncommand_files = [\"bench/tb.f\"]\n"
+      "\n[dependencies]\nwork = { path = \"../work\" }\n");
+  const auto clash = lyra_in(app, "check");
+  EXPECT_THAT(clash, ExitedWithCode(Ne(0)));
+  EXPECT_NE(
+      clash.stderr_text.find("the build already holds a library of that name"),
+      std::string::npos)
+      << clash.stderr_text;
+}
+
+// A command file a declaration names lists what the library is made of and
+// nothing else, so anything else in it, a flag included, is refused where the
+// file writes it.
+TEST(LyraManifest, RefusesWhatACommandFileCannotList) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  WriteFile(
+      *tmp_or / "lyra.toml",
+      "[design]\ntop = [\"t\"]\ncommand_files = [\"files.f\"]\n");
+  WriteFile(*tmp_or / "t.sv", "module t;\nendmodule\n");
+
+  struct Refusal {
+    std::string_view listed;
+    std::string_view expected;
+  };
+  static constexpr std::array<Refusal, 8> kRefusals = {
+      {{.listed = "t.sv\nrtl/*.sv\n",
+        .expected = "files.f:2:1: error: 'rtl/*.sv' is a pattern"},
+       {.listed = "t.sv\n--top t\n",
+        .expected = "files.f:2:1: error: unknown command line argument "
+                    "'--top'"},
+       {.listed = "--timescale 1ns/1ps\nt.sv\n",
+        .expected = "note: a command file a 'lyra.toml' names lists only "
+                    "sources, include directories, macros, and where a cell "
+                    "is searched for"},
+       {.listed = "t.sv\n--single-unit\n",
+        .expected = "files.f:2:1: error: unknown command line argument "
+                    "'--single-unit'"},
+       {.listed = "-v lib.v\n",
+        .expected = "files.f:1:4: error: '-v' in a command file a "
+                    "'lyra.toml' names is not yet supported"},
+       {.listed = "-f missing.f\n",
+        .expected = "files.f:1:4: error: cannot read command file"},
+       {.listed = "-f files.f\n", .expected = "is named again"},
+       {.listed = "--no-such-option\n",
+        .expected = "files.f:1:1: error: unknown command line argument"}}};
+
+  for (const auto& refusal : kRefusals) {
+    WriteFile(*tmp_or / "files.f", refusal.listed);
+    const auto checked = RunLyraFrom(lyra, *tmp_or, "check");
+    EXPECT_THAT(checked, ExitedWithCode(Ne(0)))
+        << refusal.listed << ": accepted";
+    EXPECT_NE(checked.stderr_text.find(refusal.expected), std::string::npos)
+        << refusal.listed << ": " << checked.stderr_text;
+  }
+
+  WriteFile(
+      *tmp_or / "lyra.toml",
+      "[design]\ntop = [\"t\"]\ncommand_files = [\"absent.f\"]\n");
+  const auto absent = RunLyraFrom(lyra, *tmp_or, "check");
+  EXPECT_THAT(absent, ExitedWithCode(Ne(0)));
+  EXPECT_NE(
+      absent.stderr_text.find(
+          std::format(
+              "error: cannot read command file '{}'",
+              (*tmp_or / "absent.f").string())),
+      std::string::npos)
+      << absent.stderr_text;
+  EXPECT_NE(
+      absent.stderr_text.find(
+          std::format("note: named in '{}'", (*tmp_or / "lyra.toml").string())),
+      std::string::npos)
+      << absent.stderr_text;
 }
 
 // A foreign source is compiled once (LRM J.4), so the library and the design
@@ -1477,12 +1688,13 @@ TEST(LyraManifest, RefusesADependencyThatIsNotOneLibrary) {
   WriteFile(
       *tmp_or / "older" / "lyra.toml",
       "[library]\nname = \"older\"\n\n[compile]\nstd = \"1800-2017\"\n");
+  WriteFile(*tmp_or / "nameless" / "lyra.toml", "[library]\nfiles = []\n");
 
   struct Refusal {
     std::string_view dependencies;
     std::string_view expected;
   };
-  static constexpr std::array<Refusal, 9> kRefusals = {
+  static constexpr std::array<Refusal, 10> kRefusals = {
       {{.dependencies = "prim = \"../prim\"\n",
         .expected = "is not a table saying where the library is declared"},
        {.dependencies = "prim = { git = \"https://example.com/prim\" }\n",
@@ -1503,7 +1715,10 @@ TEST(LyraManifest, RefusesADependencyThatIsNotOneLibrary) {
         .expected = "makes a library depend on itself (app -> loop -> app)"},
        {.dependencies = "older = { path = \"../older\" }\n",
         .expected = "'[compile] std' is '1800-2017' for library 'older', and "
-                    "the build is read under '1800-2023'"}}};
+                    "the build is read under '1800-2023'"},
+       {.dependencies = "nameless = { path = \"../nameless\" }\n",
+        .expected = "lyra.toml:5:1: error: '[dependencies] nameless' names "
+                    "a library whose declaration gives it no name"}}};
 
   for (const auto& refusal : kRefusals) {
     WriteFile(
@@ -2494,10 +2709,12 @@ TEST(LyraManifest, ReportsNoInputAndWhyThereIsNone) {
   std::ofstream(*tmp_or / "lyra.toml") << "[library]\nname = \"hollow\"\n";
   const auto declared = RunLyraFrom(lyra, *tmp_or, "check");
   EXPECT_THAT(declared, ExitedWithCode(Ne(0))) << declared.stdout_text;
-  EXPECT_NE(declared.stderr_text.find("library 'hollow'"), std::string::npos)
-      << declared.stderr_text;
   EXPECT_NE(
-      declared.stderr_text.find("declares no source files"), std::string::npos)
+      declared.stderr_text.find(
+          std::format(
+              "'{}' declares no source files",
+              (*tmp_or / "lyra.toml").string())),
+      std::string::npos)
       << declared.stderr_text;
 }
 

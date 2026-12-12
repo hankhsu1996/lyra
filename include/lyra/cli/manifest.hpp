@@ -33,6 +33,9 @@ namespace lyra::cli {
 // from any working directory -- which is what lets the file be found from a
 // subdirectory at all.
 struct SourceSet {
+  // Files a build flow writes to list a library's material, read only where
+  // the set is read into a build.
+  std::vector<std::string> command_files;
   std::vector<std::string> files;
   std::vector<std::string> incdir;
   std::vector<std::string> defines;
@@ -44,10 +47,23 @@ struct SourceSet {
   std::vector<std::string> dpi_incdir;
 };
 
+// What the command files at `paths`, named by the declaration at
+// `declared_by`, list, each read as the front end reads a command file given
+// with '-F': its comments, quoting and environment variables are the front
+// end's, and a relative path in it is spelled from the directory it lies in, as
+// the operating system reaches that directory. What it lists is one library's
+// material, as a command file the front end reads as one compilation unit's
+// listing ('-C') is, so anything else in it is refused where it is written.
+auto ReadCommandFiles(
+    std::span<const std::string> paths,
+    const std::filesystem::path& declared_by, slang::SourceManager& sources)
+    -> diag::Result<SourceSet>;
+
 // A named collection of cells (LRM 33.2.1): what something depending on this
-// library is given.
+// library is given. Its name is what a dependent and a configuration call it,
+// so a library nothing names, the one being built, may give none.
 struct DeclaredLibrary {
-  std::string name;
+  std::optional<std::string> name;
   SourceSet sources;
   // Include directories of this library that a library depending on it
   // searches too. The ones in `sources` are searched by this library alone.
@@ -57,6 +73,10 @@ struct DeclaredLibrary {
   // project holding it carries.
   std::vector<std::string> license_files;
 };
+
+// What a build calls `library`: the name it gives, or else `work`, the library
+// a cell no library claims is compiled into (LRM 33.3.1).
+auto LibraryName(const DeclaredLibrary& library) -> std::string;
 
 // A library of the project's own, declared by the file at `manifest`.
 struct LocalLibrary {
