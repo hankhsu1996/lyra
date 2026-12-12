@@ -1013,6 +1013,10 @@ struct Function {
   std::optional<ValueId> return_place;
   std::vector<BasicBlock> blocks;
   support::Linkage linkage = support::Linkage::kExternal;
+  // The piece of source the body was declared at, or no place where it was
+  // declared nowhere, as rustc's MIR body carries one: what a failure in the
+  // body that no narrower piece places stands at. Only the front end opens it.
+  diag::SourceSpan span{};
 };
 
 // The type of an operand: the type of the value a use names, or the `type` a

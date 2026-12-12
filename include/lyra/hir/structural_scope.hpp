@@ -19,6 +19,7 @@
 #include "lyra/base/registry.hpp"
 #include "lyra/base/time.hpp"
 #include "lyra/base/translation.hpp"
+#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/class_decl.hpp"
 #include "lyra/hir/class_id.hpp"
 #include "lyra/hir/clocking_block.hpp"
@@ -862,6 +863,11 @@ struct ExternDefinition {
 };
 
 struct StructuralScope {
+  // Where the source declares the scope: the design element an instance is of,
+  // the package, or the generate block. The code built for the scope as a whole
+  // -- what constructs its object, and what runs once it is built -- was
+  // written nowhere of its own, and is reported there.
+  diag::SourceSpan span;
   // The time unit and precision in force in the scope: its own, the one it
   // inherits, or the default where the source states none (LRM 3.14.2.3).
   TimeResolution time_resolution;

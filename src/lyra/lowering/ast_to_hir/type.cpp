@@ -1183,6 +1183,7 @@ auto UnitLowerer::InternOwnClass(
 
   auto decl_owner = std::make_unique<hir::ClassDecl>();
   hir::ClassDecl& decl = *decl_owner;
+  decl.span = frontend::PointSpanOf(cls.location);
   decl.fixed_name = FixedNameOf(cls);
 
   // A class is the declaration scope that owns the lexical scopes of every
@@ -1602,7 +1603,6 @@ auto UnitLowerer::InternOwnClass(
       UnitLowerer::PendingClassBody{
           .cls = &cls,
           .id = id,
-          .span = span,
           .replicating_scope = &replicating,
           .decl = std::move(decl_owner),
           .members = &members});
@@ -1664,8 +1664,10 @@ void UnitLowerer::ReadPendingDeclarations() {
 auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
     -> hir::ClassDecl {
   const slang::ast::ClassType& cls = *pending.cls;
-  const diag::SourceSpan span = pending.span;
   hir::ClassDecl& decl = *pending.decl;
+  // What lowering the class's body states or refuses without a place of its
+  // own stands at the class.
+  const diag::SourceSpan span = decl.span;
   const ClassMethods& members = *pending.members;
   const auto& defined_methods = members.defined;
   const auto& pure_prototypes = members.pure_prototypes;

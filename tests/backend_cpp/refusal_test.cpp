@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <tuple>
 #include <utility>
 
@@ -28,11 +29,11 @@ constexpr std::array<diag::SourceSpan, 2> kWrittenAt = {
     diag::SourceSpan{.start = 1, .end = 2},
     diag::SourceSpan{.start = 3, .end = 4}};
 
-// A namespace unit whose one body evaluates a null of `type` twice, each
-// lowered from a piece of source of its own, so a refusal that stopped at the
-// first would be seen reporting one.
-auto UnitWithNullOf(mir::TypeId (*type_of)(mir::CompilationUnit&))
-    -> mir::CompilationUnit {
+// A namespace unit whose one body, declared at `declared`, evaluates a null of
+// `type` once for each piece of source in `written_at`, lowered from it.
+auto UnitWithNullOf(
+    mir::TypeId (*type_of)(mir::CompilationUnit&), diag::SourceSpan declared,
+    std::span<const diag::SourceSpan> written_at) -> mir::CompilationUnit {
   mir::CompilationUnit unit;
   unit.name = "U";
   unit.phase = mir::Phase::kLegalized;
@@ -48,10 +49,10 @@ auto UnitWithNullOf(mir::TypeId (*type_of)(mir::CompilationUnit&))
       .scope_declarations = std::nullopt};
 
   const mir::TypeId type = type_of(unit);
-  mir::CallableCode code = mir::CallableCode::Defined(diag::SourceSpan{});
+  mir::CallableCode code = mir::CallableCode::Defined(declared);
   code.result_type = unit.builtins.void_type;
-  for (const diag::SourceSpan written_at : kWrittenAt) {
-    mir::Builder code_body(code.Body(), written_at);
+  for (const diag::SourceSpan at : written_at) {
+    mir::Builder code_body(code.Body(), at);
     const mir::ExprId null =
         code_body.Add(mir::Expr{.data = mir::NullLiteral{}, .type = type});
     code_body.AppendStmt(mir::ExprStmt{.expr = null});
@@ -61,16 +62,19 @@ auto UnitWithNullOf(mir::TypeId (*type_of)(mir::CompilationUnit&))
   return unit;
 }
 
+// A type a null of which this target has no form for.
+auto RealOf(mir::CompilationUnit& unit) -> mir::TypeId {
+  return unit.types.Intern(
+      mir::Type{mir::RealType{.width = support::FloatWidth::k64}});
+}
+
 // A node this target has no form for is reported as unsupported, at the piece
 // of source it was lowered from, every one of them in one emission, rather than
 // written as text a host compiler rejects; a node it does have a form for
 // reports nothing.
 TEST(CppBackendRefusal, ANodeWithNoFormIsReportedAsUnsupported) {
   const mir::CompilationUnit refused =
-      UnitWithNullOf([](mir::CompilationUnit& unit) {
-        return unit.types.Intern(
-            mir::Type{mir::RealType{.width = support::FloatWidth::k64}});
-      });
+      UnitWithNullOf(RealOf, diag::SourceSpan{}, kWrittenAt);
   diag::DiagnosticSink refusals;
   std::ignore = EmitCppUnit(refused, {}, refusals);
   ASSERT_EQ(refusals.Diagnostics().size(), kWrittenAt.size());
@@ -82,15 +86,29 @@ TEST(CppBackendRefusal, ANodeWithNoFormIsReportedAsUnsupported) {
         << refusal.primary.message;
   }
 
-  const mir::CompilationUnit written =
-      UnitWithNullOf([](mir::CompilationUnit& unit) {
+  const mir::CompilationUnit written = UnitWithNullOf(
+      [](mir::CompilationUnit& unit) {
         return unit.types.Intern(
             mir::Type{
                 mir::UnmanagedRefType{.pointee = unit.builtins.void_type}});
-      });
+      },
+      diag::SourceSpan{}, kWrittenAt);
   diag::DiagnosticSink none;
   std::ignore = EmitCppUnit(written, {}, none);
   EXPECT_FALSE(none.HasErrors());
+}
+
+// A node lowered from no piece of source of its own is refused where the body
+// holding it was declared.
+TEST(CppBackendRefusal, ANodeOfNoPlaceIsRefusedWhereItsBodyWasDeclared) {
+  constexpr diag::SourceSpan kDeclared{.start = 10, .end = 90};
+  constexpr std::array<diag::SourceSpan, 1> kNowhere{};
+  diag::DiagnosticSink refusals;
+  std::ignore =
+      EmitCppUnit(UnitWithNullOf(RealOf, kDeclared, kNowhere), {}, refusals);
+  ASSERT_EQ(refusals.Diagnostics().size(), 1U);
+  EXPECT_EQ(
+      refusals.Diagnostics().front().primary.span, diag::DiagSpan{kDeclared});
 }
 
 }  // namespace

@@ -43,6 +43,10 @@ class FunctionLowerer {
   auto Run() -> diag::Result<lir::Function>;
 
  private:
+  // The function, its signature and its body, built once what the work is on
+  // has been said, so a failure anywhere in them is reported in that function.
+  auto Lower() -> diag::Result<lir::Function>;
+
   // The branch targets of one statement a `break` leaves: a loop, which a
   // `continue` inside it also transfers to the next pass of, or a labeled
   // block, which it does not. A labeled statement is the target of a break

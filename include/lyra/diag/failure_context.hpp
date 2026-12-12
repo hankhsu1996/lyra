@@ -4,7 +4,6 @@
 #include <optional>
 #include <string_view>
 #include <type_traits>
-#include <variant>
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/sink.hpp"
@@ -17,15 +16,19 @@ namespace lyra::diag {
 // location nor the unit, so the walk says where it is and the failure collects
 // what was said above it.
 //
-// What is said is one of two things. A place is a piece of source being worked
-// on -- a declaration, a statement, an expression -- and a failure is reported
-// at the innermost one, the rest only being wider views of the same spot. Work
-// on what was lowered from no source says no place, which leaves the failure
-// standing where the work around it does. A name is what the source cannot
-// show: which unit, since one module may be compiled as several, which lowering
-// of a design element, before the units are found, or which function, since
-// what was lowered from no source has no place to stand at.
-// Every name is kept and the report carries them on its one line.
+// What is said is a place, a name, or both. A place is a piece of source being
+// worked on -- a declaration, a statement, an expression -- and a failure is
+// reported at the innermost one, the rest only being wider views of the same
+// spot. Work on what was lowered from no source says no place, which leaves the
+// failure standing where the work around it does. A name is what the source
+// cannot show: which unit, since one module may be compiled as several, which
+// lowering of a design element, before the units are found, which rewrite of a
+// unit, or which function, since several functions may be lowered from one
+// piece of source and one may be lowered from none. A function says both, as
+// clang's crash report names a declaration together with where it stands: its
+// name, and the piece of source its body was declared at, which a failure in it
+// that nothing narrower places stands at. Every name is kept and the report
+// carries them on its one line.
 //
 // One of these lives on the stack for as long as the work it names. When an
 // exception leaves the work through it, it adds what it said to its thread's
@@ -39,11 +42,15 @@ class FailureContext {
 
   // Work on something named, which the name outlives. A unit is named as it is
   // compiled; a lowering is named by the instance it is lowered for, which is
-  // all there is to name it by until units are found; a function is one of the
-  // lowered program, which the compiler may have named.
+  // all there is to name it by until units are found; a pass is one rewrite of
+  // a unit; a function is one of the lowered program, which the compiler may
+  // have named, standing at `declared_at`, its body's piece of source, or at no
+  // place where its body was declared nowhere.
   static auto InUnit(std::string_view name) -> FailureContext;
   static auto InLowering(std::string_view name) -> FailureContext;
-  static auto InFunction(std::string_view name) -> FailureContext;
+  static auto InPass(std::string_view name) -> FailureContext;
+  static auto InFunction(std::string_view name, SourceSpan declared_at)
+      -> FailureContext;
 
   FailureContext(const FailureContext&) = delete;
   auto operator=(const FailureContext&) -> FailureContext& = delete;
@@ -51,19 +58,15 @@ class FailureContext {
   auto operator=(FailureContext&&) -> FailureContext& = delete;
 
  private:
-  struct Place {
-    SourceSpan at;
-  };
   struct Named {
     std::string_view what;
     std::string_view name;
   };
-  using Said = std::variant<Place, Named>;
 
-  explicit FailureContext(Said said);
-  FailureContext(std::string_view what, std::string_view name);
+  FailureContext(std::optional<Named> named, SourceSpan place);
 
-  Said said_;
+  std::optional<Named> named_;
+  SourceSpan place_;
   int exceptions_in_flight_;
 };
 

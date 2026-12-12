@@ -236,6 +236,7 @@ cc_test(
     copts = LYRA_COPTS,
     deps = [
         "//:base",
+        "//:diag",
         "//:lir",
         "@googletest//:gtest_main",
     ],
@@ -264,11 +265,26 @@ cc_test(
 )
 
 cc_test(
+    name = "mir_transform_failure_place_test",
+    srcs = ["mir_transform/failure_place_test.cpp"],
+    copts = LYRA_COPTS,
+    deps = [
+        "//:diag",
+        "//:frontend",
+        "//:mir",
+        "//:mir_transform",
+        "@googletest//:gtest_main",
+        "@slang",
+    ],
+)
+
+cc_test(
     name = "mir_verify_test",
     srcs = ["mir/verify_test.cpp"],
     copts = LYRA_COPTS,
     deps = [
         "//:base",
+        "//:diag",
         "//:mir",
         "@googletest//:gtest_main",
     ],
@@ -532,6 +548,18 @@ cc_test(
         "//:base",
         "//:lir",
         "//:support",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "backend_llvm_failure_place_test",
+    srcs = ["backend_llvm/failure_place_test.cpp"],
+    copts = LYRA_COPTS,
+    deps = [
+        "//:backend_llvm",
+        "//:diag",
+        "//:lir",
         "@googletest//:gtest_main",
     ],
 )

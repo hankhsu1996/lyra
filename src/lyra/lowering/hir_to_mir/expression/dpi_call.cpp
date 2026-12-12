@@ -1834,6 +1834,9 @@ auto SynthesizeForeignExportEntry(
   // before the scope joins the formals.
   const mir::TypeId signature = mir::FunctionTypeOf(unit.types, code);
 
+  // The entry was written nowhere of its own, so it stands where the subroutine
+  // it calls is declared.
+  code.span = unit.callables.Get(target.callable).code.span;
   code.body.emplace();
   CallableBindings bindings(unit, code);
   mir::Builder entry(code.Body(), diag::SourceSpan{});

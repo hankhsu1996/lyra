@@ -307,9 +307,15 @@ auto FunctionLowerer::EmitInitialSuspend() -> diag::Result<void> {
 
 auto FunctionLowerer::Run() -> diag::Result<lir::Function> {
   fn_.name = std::move(name_);
-  const auto in_function = diag::FailureContext::InFunction(fn_.name);
+  fn_.span = code_->span;
+  const auto in_function =
+      diag::FailureContext::InFunction(fn_.name, code_->span);
   const profiling::TimeTraceScope span(
       "lower function", [&] { return fn_.name; });
+  return diag::PlacedAt(Lower(), code_->span);
+}
+
+auto FunctionLowerer::Lower() -> diag::Result<lir::Function> {
   // A coroutine-bodied callable keeps its coroutine result type: coroutine-ness
   // is the call protocol carried by the type, so a backend realizes suspension
   // and completion from the type, never from a separate flag.

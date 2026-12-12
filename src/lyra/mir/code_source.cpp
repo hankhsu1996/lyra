@@ -10,6 +10,7 @@
 #include <variant>
 
 #include "lyra/base/overloaded.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/mir/callable.hpp"
 #include "lyra/mir/callable_id.hpp"
 #include "lyra/mir/callable_ordinal.hpp"
@@ -121,15 +122,18 @@ auto IsEnteredForeign(const CompilationUnit& unit, const CodeSource& at)
       at);
 }
 
+// What fails while a body is visited, at no narrower place, is reported where
+// the body was declared, whichever pass or check is walking.
 void ForEachCode(const CompilationUnit& unit, const CodeVisit& visit) {
   for (const CallableId callable : unit.callables.Ids()) {
     if (!IsDefinedElsewhere(unit, callable)) {
-      visit(
-          CallableTarget{.callable = callable},
-          unit.callables.Get(callable).code);
+      const CallableCode& code = unit.callables.Get(callable).code;
+      const diag::FailureContext declared_at(code.span);
+      visit(CallableTarget{.callable = callable}, code);
     }
   }
   for (const ForeignScopeEntry& entry : unit.foreign_scope_entries) {
+    const diag::FailureContext declared_at(entry.definition.span);
     visit(
         ForeignScopeEntrySource{.foreign_name = entry.linkage.foreign_name},
         entry.definition);

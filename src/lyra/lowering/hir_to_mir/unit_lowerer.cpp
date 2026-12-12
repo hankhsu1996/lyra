@@ -401,10 +401,11 @@ void PublishNamespaceStorageBringUp(
 // Beside where the object hangs, it takes the construction table the object
 // is built with -- handed in by whoever asks, unless `table` says the unit
 // states its own -- and the values an instance is handed at construction, and
-// passes them on.
+// passes them on. It stands where the unit's design element is declared, at
+// `declared_at`.
 auto PublishObjectEntry(
-    mir::CompilationUnit& unit, mir::ClassId root, mir::ClassId published,
-    std::span<const ConstructionValue> handed,
+    mir::CompilationUnit& unit, diag::SourceSpan declared_at, mir::ClassId root,
+    mir::ClassId published, std::span<const ConstructionValue> handed,
     const ConstructionTableSource& table) -> mir::CallableId {
   const auto object_of = [&](mir::ClassId cls) {
     return unit.types.Intern(mir::Type{mir::ObjectType{.of = cls}});
@@ -417,7 +418,7 @@ auto PublishObjectEntry(
   const mir::TypeId made = owning_pointer(root);
   const mir::TypeId owning = owning_pointer(published);
 
-  mir::CallableCode code = mir::CallableCode::Defined(diag::SourceSpan{});
+  mir::CallableCode code = mir::CallableCode::Defined(declared_at);
   const mir::TypeId table_type = mir::ConstructionTablePointer(unit.types);
   const mir::LocalId parent = code.AddLocal(unit.builtins.scope_ptr);
   const mir::LocalId segment = code.AddLocal(unit.builtins.hierarchy_segment);
@@ -1134,7 +1135,8 @@ void UnitLowerer::PopulateModuleRoot(
   unit_.content = mir::RootedTree{
       .root = *top_r,
       .object_entry = PublishObjectEntry(
-          unit_, *top_r, published, handed, root.ConstructionTable()),
+          unit_, hir_->root_scope.span, *top_r, published, handed,
+          root.ConstructionTable()),
       .block_entries = std::move(block_entries)};
   StateObjectDefinitions(unit_);
 }
@@ -1246,7 +1248,7 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
   // them -- its own variables and the type-associated cells of the classes it
   // declares -- and the class lowering writes into them as it goes.
   mir::CallableCode install_code =
-      mir::CallableCode::Defined(namespace_frame.span);
+      mir::CallableCode::Defined(hir_->root_scope.span);
   install_code.result_type = unit_.builtins.void_type;
   CallableBindings install_bindings(unit_, install_code);
   const WalkFrame install_frame =
@@ -1254,7 +1256,7 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
           .WithBindings(&install_bindings);
 
   mir::CallableCode value_code =
-      mir::CallableCode::Defined(namespace_frame.span);
+      mir::CallableCode::Defined(hir_->root_scope.span);
   value_code.result_type = unit_.builtins.void_type;
   CallableBindings value_bindings(unit_, value_code);
   const WalkFrame value_frame = namespace_frame.WithBlock(&value_code.Body())

@@ -16,6 +16,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/registry.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/mir/block_id.hpp"
 #include "lyra/mir/callable.hpp"
 #include "lyra/mir/callable_code.hpp"
@@ -818,6 +819,7 @@ auto SplitReactions(mir::CompilationUnit unit) -> mir::CompilationUnit {
       if (!IsEnteredOnItsObjectAlone(unit, process)) {
         continue;
       }
+      const diag::FailureContext declared_at(process.code.span);
       if (std::optional<ReactionShape> shape = MatchReaction(unit, process)) {
         setups.emplace(callable, SetupOf(unit, process.code, *shape));
         shapes.emplace(callable, *std::move(shape));

@@ -69,16 +69,17 @@ namespace {
 // object a shallow copy makes goes, or the object a copy assignment copies.
 class HookBody {
  public:
-  // A body handed that value, and where the call of `randomize()` or the copy
-  // was written where `reports_at_the_call`, which every call in it that
-  // reports takes as its own.
+  // A body of the class declared at `declared_at`, handed that value, and
+  // where the call of `randomize()` or the copy was written where
+  // `reports_at_the_call`, which every call in it that reports takes as its
+  // own.
   template <typename MakeFrame>
   HookBody(
-      UnitLowerer& unit_lowerer, const ClassShape& shape,
-      const MakeFrame& make_frame, std::optional<mir::TypeId> handed_type,
-      bool reports_at_the_call)
+      UnitLowerer& unit_lowerer, diag::SourceSpan declared_at,
+      const ClassShape& shape, const MakeFrame& make_frame,
+      std::optional<mir::TypeId> handed_type, bool reports_at_the_call)
       : unit_lowerer_(&unit_lowerer),
-        code_(mir::CallableCode::Defined(diag::SourceSpan{})),
+        code_(mir::CallableCode::Defined(declared_at)),
         bindings_(unit_lowerer.Unit(), code_),
         bound_(BindImplicitParameters(
             unit_lowerer,
@@ -712,7 +713,8 @@ void ClassDeclLowerer::DefineRandomizationHooks(
   };
 
   {
-    HookBody body(unit_lowerer, shape, make_frame, handed, true);
+    HookBody body(
+        unit_lowerer, hir_class_->span, shape, make_frame, handed, true);
     begin(body, support::LibraryCallback::kClassRandVariables);
     each_random_variable(
         body, [&](const AccessPath& path, hir::TypeId hir_type,
@@ -738,7 +740,8 @@ void ClassDeclLowerer::DefineRandomizationHooks(
   }
 
   {
-    HookBody body(unit_lowerer, shape, make_frame, handed, false);
+    HookBody body(
+        unit_lowerer, hir_class_->span, shape, make_frame, handed, false);
     begin(body, support::LibraryCallback::kClassConstrain);
     for (const hir::MethodId id : hir_class.methods.Ids()) {
       const hir::SubroutineDecl& method = hir_class.methods.Get(id);
@@ -811,7 +814,8 @@ void ClassDeclLowerer::DefineRandomizationHooks(
   }
 
   {
-    HookBody body(unit_lowerer, shape, make_frame, handed, true);
+    HookBody body(
+        unit_lowerer, hir_class_->span, shape, make_frame, handed, true);
     begin(body, support::LibraryCallback::kClassRandObjects);
     each_random_variable(
         body, [&](const AccessPath& path, hir::TypeId hir_type,
@@ -835,7 +839,9 @@ void ClassDeclLowerer::DefineRandomizationHooks(
           return;
         }
         const hir::MethodId method = hook->method;
-        HookBody body(unit_lowerer, shape, make_frame, std::nullopt, false);
+        HookBody body(
+            unit_lowerer, hir_class_->span, shape, make_frame, std::nullopt,
+            false);
         std::vector<mir::ExprId> arguments;
         if (ReportParamTypeOf(body.Unit(), hir_class.methods.Get(method).kind)
                 .has_value()) {
@@ -883,7 +889,8 @@ void ClassDeclLowerer::DefineCopy(
 
   {
     HookBody body(
-        unit_lowerer, shape, make_frame, shape.self_pointer_type, false);
+        unit_lowerer, hir_class_->span, shape, make_frame,
+        shape.self_pointer_type, false);
     mir::Builder block = body.Block();
     if (declared.base.has_value()) {
       body.Run(
@@ -924,7 +931,7 @@ void ClassDeclLowerer::DefineCopy(
   {
     const mir::TypeId held_as = mir::ObjectRootHandle(unit.types);
     HookBody body(
-        unit_lowerer, shape, make_frame,
+        unit_lowerer, hir_class_->span, shape, make_frame,
         mir::BorrowedPointerTo(
             unit.types, held_as, support::Mutability::kMutable),
         true);
@@ -994,7 +1001,7 @@ auto ClassDeclLowerer::DefineRunTimeClassBodies(
   // 8.10), and runs on no object.
   const auto define = [&](mir::CallableId callable,
                           const auto& write) -> diag::Result<void> {
-    mir::CallableCode code = mir::CallableCode::Defined(diag::SourceSpan{});
+    mir::CallableCode code = mir::CallableCode::Defined(hir_class_->span);
     CallableBindings bindings(unit, code);
     ScopeChainNode link{};
     BoundImplicitParameters bound = BindImplicitParameters(
@@ -1165,8 +1172,8 @@ void ClassDeclLowerer::PopulateBodies(
   mir_class.conforming = unit_lowerer.ConformanceOf(hir_class_id_);
   CompiledClassCode compiled;
 
-  mir::CallableCode ctor_code =
-      mir::CallableCode::Defined(declaring_frame.span);
+  const hir::SubroutineDecl& ctor = hir_class.constructor;
+  mir::CallableCode ctor_code = mir::CallableCode::Defined(ctor.span);
   CallableBindings ctor_bindings(unit_lowerer.Unit(), ctor_code);
   mir::Builder ctor_block(ctor_code.Body(), declaring_frame.span);
   ScopeChainNode scope_link{};
@@ -1182,7 +1189,6 @@ void ClassDeclLowerer::PopulateBodies(
   const WalkFrame& frame = bound.frame;
   std::vector<mir::LocalId> ctor_params = std::move(bound.params);
 
-  const hir::SubroutineDecl& ctor = hir_class.constructor;
   ProcessLowerer ctor_lowerer(
       unit_lowerer, declaring_scope_, ctor.body, ctor.root_stmt, frame, scopes_,
       ctor_static_bindings_);

@@ -12,6 +12,7 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/code_source.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -95,6 +96,7 @@ auto Timed(
     const Pass& pass, mir::CompilationUnit unit,
     const diag::SourceManager& sources) -> mir::CompilationUnit {
   const profiling::TimeTraceScope span(pass.name, [&] { return unit.name; });
+  const auto in_pass = diag::FailureContext::InPass(pass.name);
   if (pass.run_on_unit != nullptr) {
     unit = pass.run_on_unit(std::move(unit));
   }
@@ -195,12 +197,14 @@ auto TransformBody(
     mir::CallableCode code, const PassOptions& options,
     const diag::SourceManager& sources) -> mir::CallableCode {
   const PassContext context{.unit = &unit, .sources = &sources, .at = &at};
+  const diag::FailureContext declared_at(code.span);
   WalkPipeline(
       options,
       [&](const Pass& pass) {
         if (pass.run_on_body == nullptr) {
           return false;
         }
+        const auto in_pass = diag::FailureContext::InPass(pass.name);
         if (std::optional<mir::CallableCode> answer =
                 pass.run_on_body(context, code)) {
           code = *std::move(answer);

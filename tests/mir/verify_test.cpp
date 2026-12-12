@@ -14,6 +14,8 @@
 #include "lyra/abi/records.hpp"
 #include "lyra/base/component_index.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/diag/source_span.hpp"
 #include "lyra/mir/binary_op.hpp"
 #include "lyra/mir/block_id.hpp"
@@ -1468,6 +1470,32 @@ TEST(MirVerifyTest, AnAssignmentLandsOnAPlace) {
 
   EXPECT_NO_THROW(Verify(assigning(true)));
   ExpectRefused(assigning(false), "which names no place");
+}
+
+// A broken body is reported where the body was declared, the nodes it breaks
+// at having been lowered from no piece of source of their own.
+TEST(MirVerifyTest, ABrokenBodyIsReportedWhereItWasDeclared) {
+  constexpr diag::SourceSpan kDeclared{.start = 10, .end = 90};
+  const CompilationUnit unit =
+      UnitWithCode([&](CompilationUnit& u, CallableCode& code) {
+        code.span = kDeclared;
+        Builder body(code.Body(), diag::SourceSpan{});
+        const ExprId value =
+            body.Add(Expr{.data = NullLiteral{}, .type = u.builtins.int_type});
+        body.AppendStmt(
+            ExprStmt{
+                .expr = body.Add(
+                    Expr{
+                        .data = AssignExpr{.target = value, .value = value},
+                        .type = u.builtins.int_type})});
+      });
+  try {
+    Verify(unit);
+    FAIL() << "a body assigning to no place was accepted";
+  } catch (const InternalError& error) {
+    EXPECT_EQ(
+        diag::InternalFailure(error).primary.span, diag::DiagSpan{kDeclared});
+  }
 }
 
 // A move hands a local's value on together with the local's end, so it is the
