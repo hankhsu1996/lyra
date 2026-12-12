@@ -166,11 +166,9 @@ struct ValueOption {
 // An option given one string, choosing one of a fixed set of modes, `modes` as
 // the option spells each, where a mode gives other settings a value wherever
 // their own options are not given. No part of the front end reads the mode
-// once its options are processed, only what it gave. `chosen` says whether a
-// front end already holds a mode.
+// once its options are processed, only what it gave.
 struct ModeOption {
   auto (*modes)() -> std::vector<std::string>;
-  auto (*chosen)(const slang::driver::Driver::Options& given) -> bool;
 };
 
 // The name the front end's `--compat` takes for `mode`.
@@ -193,10 +191,6 @@ auto CompatModes() -> std::vector<std::string> {
     modes.emplace_back(CompatName(mode));
   }
   return modes;
-}
-
-auto CompatChosen(const slang::driver::Driver::Options& given) -> bool {
-  return given.compat.has_value();
 }
 
 auto LanguageVersionOf(const ProcessedOptions& processed)
@@ -399,8 +393,7 @@ constexpr std::array<FrontEndOptionKey, 29> kFrontEndOptions = {{
      .kind = ListOption{.resolved = TranslateOffFormatsOf}},
     {.key = "ignore_directive",
      .kind = ListOption{.resolved = IgnoredDirectivesOf}},
-    {.key = "compat",
-     .kind = ModeOption{.modes = CompatModes, .chosen = CompatChosen}},
+    {.key = "compat", .kind = ModeOption{.modes = CompatModes}},
 }};
 
 // What a front end that has processed its options reads, setting by setting,
@@ -1709,11 +1702,10 @@ auto FindManifest(const fs::path& start) -> ManifestSearch {
   }
 }
 
-// Told to ignore a duplicate, the front end keeps the first value it is given
-// of every option that takes one, except a mode, whose last value it keeps, so
-// a mode is given only where the front end has none. Of two `-W` options
-// naming one warning it keeps the later, so the file's go before the command
-// line's.
+// Told to ignore a duplicate, the front end reads these as it reads a command
+// file: of every option that takes one value it keeps the command line's over
+// the file's. Of two `-W` options naming one warning it keeps the later, so the
+// file's go before the command line's.
 void ApplyReading(
     std::span<const FrontEndOption> options,
     std::span<const DeclaredWarning> warnings,
@@ -1730,18 +1722,6 @@ void ApplyReading(
   how.ignoreProgramName = true;
   how.ignoreDuplicates = true;
   for (const FrontEndOption& statement : options) {
-    const bool already_chosen = std::visit(
-        Overloaded{
-            [](const FlagOption&) { return false; },
-            [](const ListOption&) { return false; },
-            [](const ValueOption&) { return false; },
-            [&](const ModeOption& mode) {
-              return mode.chosen(front_end.options);
-            }},
-        statement.option->kind);
-    if (already_chosen) {
-      continue;
-    }
     const std::size_t before = front_end.cmdLine.getErrors().size();
     const std::string word = WordOf(statement);
     const std::array<std::string_view, 1> words = {word};
@@ -1758,7 +1738,7 @@ void ApplyReading(
 
 auto LoadDeclarations(
     const fs::path& path, slang::SourceManager& sources,
-    const slang::driver::Driver& invocation, const PortStoreChoice& ports)
+    slang::driver::Driver& invocation, const PortStoreChoice& ports)
     -> diag::Result<Declarations> {
   // Read from its directory as that lies, however the command named it, so
   // every path it and the libraries it reaches name is spelled from the root
@@ -1779,9 +1759,9 @@ auto LoadDeclarations(
     return std::unexpected(std::move(lock.error()));
   }
   // The build is read under what the command line gave its front end, and
-  // then the root's own statements.
-  auto build = ProcessedFrontEnd(
-      invocation.options, root->front_end_options, root->warnings);
+  // then the root's own statements, which the front end puts beneath it.
+  ApplyReading(root->front_end_options, root->warnings, invocation);
+  auto build = ProcessedFrontEnd(invocation.options, {}, {});
   if (!build) {
     return std::unexpected(std::move(build.error()));
   }

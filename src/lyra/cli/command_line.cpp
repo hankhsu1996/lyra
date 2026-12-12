@@ -1181,10 +1181,6 @@ auto ApplyDeclarations(
     }
   }
 
-  // The front end reads these options and warning levels once over the whole
-  // build, so the root's declaration is the build's, beneath the command line.
-  ApplyReading(root.front_end_options, root.warnings, driver);
-
   // The front end keeps the first override it is given of a parameter, so the
   // command line's go ahead of the declared ones.
   driver.options.paramOverrides.insert(
