@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/hir/array_iterator_method.hpp"
 #include "lyra/hir/binary_op.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/condition.hpp"
@@ -20,7 +21,6 @@
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/callable_id.hpp"
-#include "lyra/mir/code_source.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/stmt.hpp"
@@ -78,52 +78,52 @@ class ArrayMethodBodies : public OperationBodies {
             {.name = BuiltinFn::kSum,
              .build =
                  [](Bodies& b, const Source& s) {
-                   return b.Reduction(s, hir::BinaryOp::kAdd);
+                   return b.Reduction(s, hir::ArrayIteratorMethod::kSum);
                  }},
             {.name = BuiltinFn::kProduct,
              .build =
                  [](Bodies& b, const Source& s) {
-                   return b.Reduction(s, hir::BinaryOp::kMul);
+                   return b.Reduction(s, hir::ArrayIteratorMethod::kProduct);
                  }},
             {.name = BuiltinFn::kAnd,
              .build =
                  [](Bodies& b, const Source& s) {
-                   return b.Reduction(s, hir::BinaryOp::kBitwiseAnd);
+                   return b.Reduction(s, hir::ArrayIteratorMethod::kAnd);
                  }},
             {.name = BuiltinFn::kOr,
              .build =
                  [](Bodies& b, const Source& s) {
-                   return b.Reduction(s, hir::BinaryOp::kBitwiseOr);
+                   return b.Reduction(s, hir::ArrayIteratorMethod::kOr);
                  }},
             {.name = BuiltinFn::kXor,
              .build =
                  [](Bodies& b, const Source& s) {
-                   return b.Reduction(s, hir::BinaryOp::kBitwiseXor);
+                   return b.Reduction(s, hir::ArrayIteratorMethod::kXor);
                  }},
             {.name = BuiltinFn::kSumWith,
              .build =
                  [](Bodies& b, const Source& s) {
-                   return b.Reduction(s, hir::BinaryOp::kAdd);
+                   return b.Reduction(s, hir::ArrayIteratorMethod::kSum);
                  }},
             {.name = BuiltinFn::kProductWith,
              .build =
                  [](Bodies& b, const Source& s) {
-                   return b.Reduction(s, hir::BinaryOp::kMul);
+                   return b.Reduction(s, hir::ArrayIteratorMethod::kProduct);
                  }},
             {.name = BuiltinFn::kAndWith,
              .build =
                  [](Bodies& b, const Source& s) {
-                   return b.Reduction(s, hir::BinaryOp::kBitwiseAnd);
+                   return b.Reduction(s, hir::ArrayIteratorMethod::kAnd);
                  }},
             {.name = BuiltinFn::kOrWith,
              .build =
                  [](Bodies& b, const Source& s) {
-                   return b.Reduction(s, hir::BinaryOp::kBitwiseOr);
+                   return b.Reduction(s, hir::ArrayIteratorMethod::kOr);
                  }},
             {.name = BuiltinFn::kXorWith,
              .build =
                  [](Bodies& b, const Source& s) {
-                   return b.Reduction(s, hir::BinaryOp::kBitwiseXor);
+                   return b.Reduction(s, hir::ArrayIteratorMethod::kXor);
                  }},
             {.name = BuiltinFn::kFind,
              .build =
@@ -377,11 +377,14 @@ class ArrayMethodBodies : public OperationBodies {
         code, block, array, from, until, each);
   }
 
-  // LRM 7.12.3: the keys folded by `op`, the first seeding the fold, at the
-  // type the method answers; an array with no entries answers that type's
-  // default, which LRM 7.12.3 leaves unstated.
-  auto Reduction(const mir::TypeOperationTarget& source, hir::BinaryOp op)
+  // LRM 7.12.3: the keys folded by the operator of `method`, the first seeding
+  // the fold, at the type the method answers; an array with no entries answers
+  // that type's default, which LRM 7.12.3 leaves unstated. A constraint folds
+  // the terms of its keys the same way (LRM 18.5.7.2).
+  auto Reduction(
+      const mir::TypeOperationTarget& source, hir::ArrayIteratorMethod method)
       -> mir::CallableCode {
+    const hir::BinaryOp op = hir::ReducingOperator(method).value();
     return Defined(
         Declaration(source), [&](mir::CallableCode& code, mir::Builder block,
                                  const std::vector<mir::LocalId>& p) {

@@ -1,14 +1,17 @@
 #pragma once
 
 #include <span>
+#include <vector>
 
 // Lowering of operator-family expressions (LRM 11.4): unary, binary,
 // conditional (`?:`) and conversion. An increment or decrement is a write and
 // lowers with assignments.
 
+#include "lyra/base/arena.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/binary_op.hpp"
 #include "lyra/hir/expr.hpp"
+#include "lyra/hir/expr_id.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/binary_op.hpp"
@@ -70,36 +73,48 @@ auto AccumulateMirLogicalOr(
     const mir::CompilationUnit& unit, mir::Builder block, mir::LocalId held,
     mir::TypeId type, std::span<const mir::ExprId> tests) -> mir::ExprId;
 
-// An operator's meaning is independent of the enclosing scope, so one template
-// over the pass class serves both the procedural and structural contexts. The
-// pass class is reached through a uniform `HirExprs` / `LowerExpr` surface, so
-// the body deduces from the argument; explicit instantiations for the two pass
-// classes live in the implementation file.
-template <ExprLowerer Lowerer>
+// The operands of the run `root` heads, in the order the source wrote them: an
+// operand that is the same operator stands for its own operands, unless
+// `frame` binds it to a value it was evaluated to. Sound for an operator whose
+// answer and whose evaluated operands are the same however a run of it is
+// grouped, which `&&`, `||` and `<->` are (LRM 11.4.7) and `->` is not; a
+// constraint's `&&` states each operand of its run as a constraint of its own
+// (LRM 18.5).
+auto RunOperands(
+    const base::Arena<hir::Expr, hir::ExprId>& exprs, const WalkFrame& frame,
+    const hir::BinaryExpr& root) -> std::vector<hir::ExprId>;
+
+// An operator means the same wherever it is written, so one template over the
+// pass class states it: which operations it makes of which operands, and which
+// operands are evaluated only where the standard calls for them. The pass
+// class's evaluation domain carries each operation out, so a constraint's
+// solver reads the operator as a running program computes it. Explicit
+// instantiations for the pass classes live in the implementation file.
+template <ValueLowerer Lowerer>
 auto LowerHirUnaryExpr(
     Lowerer& lowerer, WalkFrame frame, const hir::UnaryExpr& u,
-    mir::TypeId result_type) -> diag::Result<mir::Expr>;
-template <ExprLowerer Lowerer>
+    mir::TypeId result_type) -> diag::Result<ValueOf<Lowerer>>;
+template <ValueLowerer Lowerer>
 auto LowerHirBinaryExpr(
     Lowerer& lowerer, WalkFrame frame, const hir::BinaryExpr& b,
-    mir::TypeId result_type) -> diag::Result<mir::Expr>;
-template <ExprLowerer Lowerer>
+    mir::TypeId result_type) -> diag::Result<ValueOf<Lowerer>>;
+template <ValueLowerer Lowerer>
 auto LowerHirConditionalExpr(
     Lowerer& lowerer, WalkFrame frame, const hir::ConditionalExpr& c,
-    mir::TypeId result_type) -> diag::Result<mir::Expr>;
+    mir::TypeId result_type) -> diag::Result<ValueOf<Lowerer>>;
 // An expression of `null`'s type taken as a value of `type` (LRM 8.4, 6.14,
 // 25.9): `null` itself is the null of `type`, decided by nothing it carries,
 // and a conditional choosing among `null`s is the conditional at `type`, its
 // predicate evaluated as written and each arm taken the same way. `null`'s
 // type is no MIR type: it is a value of whichever type refers where it is
 // used, so it reaches MIR only here, at the type its use gives it.
-template <ExprLowerer Lowerer>
+template <ValueLowerer Lowerer>
 auto LowerNullAt(
     Lowerer& lowerer, WalkFrame frame, const hir::Expr& source,
-    mir::TypeId type) -> diag::Result<mir::Expr>;
-template <ExprLowerer Lowerer>
+    mir::TypeId type) -> diag::Result<ValueOf<Lowerer>>;
+template <ValueLowerer Lowerer>
 auto LowerHirConversionExpr(
     Lowerer& lowerer, WalkFrame frame, const hir::ConversionExpr& cv,
-    mir::TypeId result_type) -> diag::Result<mir::Expr>;
+    mir::TypeId result_type) -> diag::Result<ValueOf<Lowerer>>;
 
 }  // namespace lyra::lowering::hir_to_mir

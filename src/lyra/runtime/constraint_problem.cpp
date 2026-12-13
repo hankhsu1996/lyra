@@ -382,15 +382,17 @@ void ConstraintProblem::Unstated(std::int64_t term) {
                 "ConstraintProblem: a term with a value is set aside -- please "
                 "report this as a bug");
           },
-          // One error is reported, the first the call meets, which is all
-          // the clause asks of a guard that evaluates to one (LRM 18.5.12).
+          // One error is reported, the first that stands once nothing is
+          // left to settle, which is all the clause asks of a guard that
+          // evaluates to one (LRM 18.5.12).
           [&](const EvaluationError& error) {
-            if (failed_) {
+            if (!settled_first_) {
+              if (!unsettled_error_.has_value()) {
+                unsettled_error_ = error;
+              }
               return;
             }
-            failed_ = true;
-            runtime_->Diagnostic().ReportAt(
-                error.at, Severity::kError, error.message);
+            Fail(error);
           },
           [&](const StatedAfterSizes&) { after_sizes_ = true; }},
       Stated(term));
@@ -712,11 +714,21 @@ void Keep(std::vector<T>& items, const std::vector<bool>& taken) {
 
 }  // namespace
 
+void ConstraintProblem::Fail(const EvaluationError& error) {
+  if (failed_) {
+    return;
+  }
+  failed_ = true;
+  runtime_->Diagnostic().ReportAt(error.at, Severity::kError, error.message);
+}
+
 auto ConstraintProblem::SettleFirst() -> bool {
-  if (settled_first_ || failed_) {
+  if (settled_first_) {
     return false;
   }
   settled_first_ = true;
+  const std::optional<EvaluationError> unsettled =
+      std::exchange(unsettled_error_, std::nullopt);
   const std::uint32_t inputs = circuit_.InputCount();
   // The inputs of what is chosen first: a size, and what a constraint reaching
   // one reads, and a variable a function is handed; and those of every random
@@ -738,6 +750,9 @@ auto ConstraintProblem::SettleFirst() -> bool {
     // Nothing is chosen first, and a constraint over the elements of an array
     // whose size no constraint reaches is stated once that size is held.
     if (!after_sizes_) {
+      if (unsettled.has_value()) {
+        Fail(*unsettled);
+      }
       return false;
     }
     Restart();
@@ -944,6 +959,15 @@ auto ConstraintProblem::NoElement(base::SourceLocation at) -> std::int64_t {
       EvaluationError{
           .message = base::DiagMessage(
               "a constraint reads an element its random array does not hold"),
+          .at = at});
+}
+
+auto ConstraintProblem::WrongTag(base::SourceLocation at) -> std::int64_t {
+  return Make(
+      EvaluationError{
+          .message = base::DiagMessage(
+              "a constraint reads a member of a tagged union its tag does not "
+              "name"),
           .at = at});
 }
 
@@ -1172,6 +1196,27 @@ auto ConstraintProblem::Slice(
   for (std::int64_t i = 0; i < width; ++i) {
     const auto at = static_cast<std::size_t>(offset + i);
     out.push_back(at < bits.size() ? bits[at] : kFalseLiteral);
+  }
+  return Make(std::move(out));
+}
+
+// The block at bit 0 comes out most significant, so the blocks are laid from
+// the top down in the order they are cut.
+auto ConstraintProblem::ReverseBlocks(std::int64_t a, std::int64_t block)
+    -> std::int64_t {
+  if (const auto pending = Unevaluated({a})) {
+    return *pending;
+  }
+  const CircuitBits& bits = Bits(a);
+  const auto size = static_cast<std::size_t>(block);
+  CircuitBits out(bits.size());
+  std::size_t top = bits.size();
+  for (std::size_t start = 0; start < bits.size(); start += size) {
+    const std::size_t count = std::min(size, bits.size() - start);
+    top -= count;
+    std::copy_n(
+        bits.begin() + static_cast<std::ptrdiff_t>(start), count,
+        out.begin() + static_cast<std::ptrdiff_t>(top));
   }
   return Make(std::move(out));
 }

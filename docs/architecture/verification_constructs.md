@@ -241,7 +241,7 @@ a library.
 
 - **A problem is a runtime object made by each call.** A variable enters it through a reference to
   its storage, so a random variable is the storage it names and an object reached twice is one
-  variable; a value a constraint reads that names no storage enters as a constant; each operator is
+  variable; a value a constraint reads that names no storage enters as a constant; each operation is
   a call answering a term, and each constraint a requirement or a preference on one. A random array
   is walked by its own type's code: the call begins a walk on the variable's reference, and the
   array type's body names the array to the problem -- one whose size the program chooses before its
@@ -249,6 +249,39 @@ a library.
   element at its position by a reference formed from the array's as a write through it would form
   one. So the runtime is handed references and positions and never a type to walk, and a write the
   solver makes is told at the element it wrote.
+- **An expression in a constraint means what it means anywhere else (LRM 18.3), so it has one
+  lowering, and the constraint carries out the operations that lowering states.** Which operations
+  an operator, a conditional, a conversion, a concatenation, a replication, a streaming
+  concatenation, an assignment pattern or a set membership is -- each operand sized and signed by
+  clause 11, each conversion of the kind the front end states, and which operands are evaluated only
+  where another leaves them in question -- is stated once, by the lowering a program's expression
+  has; a program carries each operation out as MIR, a constraint as a term of its problem, as LLVM's
+  `IRBuilder` emits an instruction or folds it through the same call. A subexpression that reads no
+  random variable is a value of the program, so the program evaluates it before any of this and it
+  enters as a constant. So is an operation reading a value the solver does not hold -- characters, a
+  handle, an unpacked aggregate -- since what the solver solves is over integral and real values
+  (LRM 18.3): the program computes it where the constraint is stated, after the random variables it
+  reads are chosen, as it computes a function's answer (LRM 18.5.11). A condition is read for its
+  truth alone -- an operand of `&&`, `||` and `->`, the condition of `?:`, a guard, and a constraint
+  held of its own -- so each is a term whatever its type, one of a value the solver does not hold
+  entering as the truth the program computes of it (where the standard allows no such operand,
+  [language_conformance.md](language_conformance.md) holds the ruling); and a set membership asks
+  only of the value it matches, each item matching by its own kind. So the shared lowering meets a
+  value of characters or of elements, or a null handle, only in a program, and builds it there; a
+  constraint's forms are those of bits. A structure holds a chosen value only in a member declared
+  random (LRM 18.4), so one with none is a value of the program. A name and a select reach their
+  storage by the path a program's lowering gives them, and what only a constraint reads differently
+  is whether that storage is a variable the solver chooses and which positions on the way the call
+  chooses (next point); beside storage, it reads differently the elements of an array a set names
+  and the bounds of a range a random variable decides; the bits a stream joins, each operand being
+  its own; and the element a keyed pattern writes, which a program stores over the value it builds
+  and a constraint, whose value has no storage, writes into the value itself, as clang's constant
+  evaluator builds an initializer's value where its code generator emits stores. The rule a select's
+  receiver numbers its parts by is the same rule in both, applied in the problem's arithmetic. The
+  problem holds no real random variable, so a call that would choose one is refused before it
+  chooses anything, and nothing waits on a real. An operation the problem has no term for -- a real
+  value read from a variable, a relative tolerance range a random variable decides, a
+  pattern-matching condition -- is refused in the constraint where the shared lowering meets it.
 - **An operand reaches its part one way: by the place it names in HIR, from the value its selects
   begin from through each select, member and property on the way, as rustc's analyses read a place
   off its typed source tree.** The constraint only tells the place's parts apart: what the way
@@ -280,13 +313,15 @@ a library.
   while the description is stated -- and, at a position it does not hold, the term of what a read
   there gives, the element type's default, the array's own, or 0 for a character of a string (LRM
   6.16, 7.4.5, 7.8.6, 7.9.11). A member reached through a handle that is null at a position the call
-  may take holds zero, since a null handle names no object (LRM 8.4), and a position the index's
-  type cannot hold is one it never takes. Each position's term is the same expression stated with
-  the index standing for that position, so a size, a reduction, a member or a further select past
-  the element is carried with it, and a name selecting at two such positions is a choice of choices,
-  the one nearest its variable outermost. Whether the call chooses the index is known only as the
-  description is stated, by the object's modes and the call's list, so the description asks the
-  problem, and an index the call holds names the one part at its value.
+  may take holds zero, as a position past the elements does, where the standard leaves the result of
+  such an access to the tool (LRM 8.4; the ruling is in `language_conformance.md`), and so does a
+  member of a tagged union whose tag, at such a position, names another (LRM 11.9); a position the
+  index's type cannot hold is one it never takes. Each position's term is the same expression stated
+  with the index standing for that position, so a size, a reduction, a member or a further select
+  past the element is carried with it, and a name selecting at two such positions is a choice of
+  choices, the one nearest its variable outermost. Whether the call chooses the index is known only
+  as the description is stated, by the object's modes and the call's list, so the description asks
+  the problem, and an index the call holds names the one part at its value.
 - **A position the description holds names a part only where the selected value holds that
   position**, as a C++ program reads a map by looking a key up rather than by indexing it, which
   would add the entry. Elsewhere the select names no storage, so the constraint reads it as any read
@@ -299,18 +334,23 @@ a library.
   variable the array lies in, which only that variable named whole overlaps, and a variable the call
   wants ahead is wanted only where the value holds its position. A name reached through a handle
   that is null names no part at all, the handle naming no object (LRM 8.4), so an ordering or a
-  disable naming it does nothing, while a position it is selected at that cannot be evaluated fails
-  the call as a constraint's error does (the ruling is in `language_conformance.md`). A position a
-  function's argument reaches, a part-select's included, is wanted ahead of the call (LRM 18.5.11),
-  and so is one a method call in the argument reaches the object or value it acts on by. What such a
-  method reads of a string, an array or an object -- characters, keys, a length, the object's state
-  -- is never a value the call chooses (LRM 18.4), so it reads them as they are.
+  disable naming it does nothing; a member of a tagged union lying among a variable's bits names
+  those bits whatever member the tag holds, since naming a place reads no tag (LRM 7.3.2, 11.9),
+  while a position it is selected at that cannot be evaluated fails the call as a constraint's error
+  does (the ruling is in `language_conformance.md`). A position a function's argument reaches, a
+  part-select's included, is wanted ahead of the call (LRM 18.5.11), and so is one a method call in
+  the argument reaches the object or value it acts on by. What such a method reads of a string, an
+  array or an object -- characters, keys, a length, the object's state -- is never a value the call
+  chooses (LRM 18.4), so it reads them as they are; an operation over integral values, `$clog2` say,
+  reads the bits of the value it is handed, which a random variable may be, so that value is wanted
+  ahead as an argument is.
 - **A term is bits, an evaluation error, or a value over elements whose array's size is still to be
   chosen**, and the operators combine them as Figure 18-3 combines a guard's values (LRM 18.5.12):
   `&&`, `||`, `->` and `?:` whose deciding operand holds a value never look at the operand it makes
-  irrelevant, and any other operator with an operand that is no bits is no bits either. A member
-  read or a method called through a null handle, and an element a random array does not hold at a
-  position the description holds, is an evaluation error, placed where the source reads it.
+  irrelevant, and any other operator with an operand that is no bits is no bits either. At a
+  position the description holds, a member read or a method called through a null handle, a member
+  of a tagged union its tag does not name, and an element a random array does not hold, is an
+  evaluation error, placed where the source reads it.
 - **A value a constraint reads before anything is solved is evaluated where the description is
   stated, and an evaluation that meets an error stops there**, as a Rust expression with `?` does:
   what consumes the value -- an operator, an index, a function's argument, the object a method acts
@@ -322,20 +362,22 @@ a library.
   before the solve. An operand that decides `&&`, `||` or `->` decides it from either side even
   where the other is an error, by Figure 18-3 at every depth, the conjunction a hard constraint is
   split into included (the rulings are in `language_conformance.md`). Each handle the value reads
-  through, a function's argument and an operand nested in one included, is evaluated once and
-  tested, and the read goes through the value tested. The random variables a function's argument is
-  written with are wanted by its text, wherever in it they stand, through the handles the call reads
-  through where those are still held; where they are not -- inside an operand of an operation that
-  may leave it unevaluated -- wanting reaches the handles again, as does naming the parts a soft
-  constraint reads and the operands a decided operation leaves out, since a function in a constraint
-  may run any number of times, at least once (LRM 18.5.11). A part wanting cannot reach is not
-  wanted, and the constraint reading it meets the error, if it reads it at all. A function's body
-  runs as procedural code, which a constraint does not reach into. A guard -- the condition of an
-  implication or an `if` -- is asked of the problem as the description is stated, so the constraints
-  under one that holds false are never stated and can generate no error, and those under one reading
-  a random variable hold where it does. An error that reaches a constraint, hard or soft, or a guard
-  is reported once and fails the call, which answers 0 and leaves every variable as it was (LRM
-  18.6.3); the run goes on.
+  through, and each tagged union whose member it reads, a function's argument and an operand nested
+  in one included, is evaluated once and tested, and the read goes through the value tested. The
+  random variables a function's argument is written with are wanted by its text, wherever in it they
+  stand -- each random variable within a whole array or structure it names, an element once the
+  array's size is chosen and a member where it is declared random -- through the handles the call
+  reads through where those are still held; where they are not -- inside an operand of an operation
+  that may leave it unevaluated -- wanting reaches the handles again, as does naming the parts a
+  soft constraint reads and the operands a decided operation leaves out, since a function in a
+  constraint may run any number of times, at least once (LRM 18.5.11). A part wanting cannot reach
+  is not wanted, and the constraint reading it meets the error, if it reads it at all. A function's
+  body runs as procedural code, which a constraint does not reach into. A guard -- the condition of
+  an implication or an `if` -- is asked of the problem as the description is stated, so the
+  constraints under one that holds false are never stated and can generate no error, and those under
+  one reading a random variable hold where it does. An error that reaches a constraint, hard or
+  soft, or a guard is reported once and fails the call, which answers 0 and leaves every variable as
+  it was (LRM 18.6.3); the run goes on.
 - **Every class object starts with the part the runtime library declares for it**, holding the
   object's generator beside the modes every object keeps, and its class's definition states five
   bodies: declare the random variables, state the constraints, name the random objects its handles
@@ -352,16 +394,19 @@ a library.
   positions its selects name, which the compiler states.
 - **A call of `randomize()`** runs `pre_randomize` on the object and each object a random handle
   reaches, has every object declare its variables before any states a constraint, adds the inline
-  constraints, settles what has to be chosen first, and solves. A hard constraint whose expression
-  is a conjunction is stated as each of its operands, so a size and a constraint over the elements
-  joined by `&&` are two constraints, except where the description holds one operand false: then the
-  conjunction is false whatever the others give, as `&&` is. While the call still chooses an array's
-  size, a constraint over its elements -- an element at a position, a reduction, `unique`, a
-  `foreach` -- waits rather than holding of the elements the array has now (LRM 18.5.7.1). Settling
-  chooses array sizes and the variables functions are handed (LRM 18.5.11) by the constraints those
-  reach, resizes and writes them, and states the description again with them held, which a
-  constraint that waited asks for even where no constraint names a size. A call that fails puts back
-  what settling changed.
+  constraints, settles what has to be chosen first, and solves. An error the description meets
+  before anything is settled fails the call only where nothing is to be settled and the description
+  is not stated again, since a value computed before what it reads is chosen is not the value the
+  constraint reads (LRM 18.5.11); stated again, it meets an error that still stands. A hard
+  constraint whose expression is a conjunction is stated as each of its operands, so a size and a
+  constraint over the elements joined by `&&` are two constraints, except where the description
+  holds one operand false: then the conjunction is false whatever the others give, as `&&` is. While
+  the call still chooses an array's size, a constraint over its elements -- an element at a
+  position, a reduction, `unique`, a `foreach` -- waits rather than holding of the elements the
+  array has now (LRM 18.5.7.1). Settling chooses array sizes and the variables functions are handed
+  (LRM 18.5.11) by the constraints those reach, resizes and writes them, and states the description
+  again with them held, which a constraint that waited asks for even where no constraint names a
+  size. A call that fails puts back what settling changed.
 - **A call that lists what it chooses** chooses each listed variable as it would be were it declared
   random with its mode on (LRM 18.11): a structure as its members declared random, at any depth, the
   same walk a class's declaration takes, and a value declared `randc` cyclically, since the list
@@ -474,6 +519,11 @@ happened to find.
 - **The runtime walking a random array from its type's description.** It fails the requirement that
   an array's layout is stated once, by its type's own code, and names no part, so a write the solver
   made would be told as a change of the whole variable.
+- **A constraint's own lowering of an operator, a conversion, a concatenation or an assignment
+  pattern, beside the program's.** It fails LRM 18.3's requirement that an expression in a
+  constraint means what it means elsewhere: two lowerings of one operator answer differently
+  wherever they disagree about how an operand is sized, signed or evaluated, and nothing compares
+  them.
 - **Solving at compile time.** It fails LRM 18: what a constraint reads, which variables are chosen
   and which blocks are on are values of the running program.
 - **An external solver process.** It fails the requirement that a built program runs with nothing
@@ -485,5 +535,5 @@ happened to find.
   follows from the problem and the generator alone: whether a condition fits the budget would come
   to depend on what the package did before.
 - **A compiled table of each constraint read by an interpreter in the runtime.** It fails the
-  requirement that each expression has one evaluator: the table needs a second evaluator of every
+  requirement that each expression has one lowering: the table needs a second lowering of every
   expression a constraint may contain, where code calling the problem reuses the lowering of each.

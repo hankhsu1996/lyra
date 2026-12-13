@@ -39,6 +39,34 @@ auto Arithmetic(
   return block.Add(mir::MakeBinary(unit, block.Body(), op, lhs, rhs, type));
 }
 
+// Positions as the program computes them: values of the position type.
+class PositionArithmetic {
+ public:
+  PositionArithmetic(const mir::CompilationUnit& unit, mir::Builder block)
+      : unit_(&unit), block_(block) {
+  }
+
+  [[nodiscard]] auto Constant(std::int64_t position) const -> mir::ExprId {
+    return BuildConstantPosition(*unit_, block_, position);
+  }
+  [[nodiscard]] auto Subtract(mir::ExprId lhs, mir::ExprId rhs) const
+      -> mir::ExprId {
+    return Arithmetic(*unit_, block_, mir::BinaryOp::kSub, lhs, rhs);
+  }
+  [[nodiscard]] auto Multiply(mir::ExprId lhs, mir::ExprId rhs) const
+      -> mir::ExprId {
+    return Arithmetic(*unit_, block_, mir::BinaryOp::kMul, lhs, rhs);
+  }
+  [[nodiscard]] auto Add(mir::ExprId lhs, mir::ExprId rhs) const
+      -> mir::ExprId {
+    return Arithmetic(*unit_, block_, mir::BinaryOp::kAdd, lhs, rhs);
+  }
+
+ private:
+  const mir::CompilationUnit* unit_;
+  mir::Builder block_;
+};
+
 }  // namespace
 
 auto BuildOrdinalPosition(
@@ -164,27 +192,9 @@ auto WrapIndexAsPosition(
     const mir::CompilationUnit& unit, mir::Builder block,
     const PositionMap& map, mir::ExprId index, std::int64_t shift)
     -> mir::ExprId {
-  mir::ExprId position = BuildOrdinalPosition(unit, block, index);
-  if (map.reversed) {
-    position = Arithmetic(
-        unit, block, mir::BinaryOp::kSub,
-        BuildConstantPosition(unit, block, map.origin), position);
-  } else if (map.origin != 0) {
-    position = Arithmetic(
-        unit, block, mir::BinaryOp::kSub, position,
-        BuildConstantPosition(unit, block, map.origin));
-  }
-  if (map.step != 1) {
-    position = Arithmetic(
-        unit, block, mir::BinaryOp::kMul, position,
-        BuildConstantPosition(unit, block, map.step));
-  }
-  if (shift != 0) {
-    position = Arithmetic(
-        unit, block, mir::BinaryOp::kAdd, position,
-        BuildConstantPosition(unit, block, shift));
-  }
-  return position;
+  return PositionOfIndex(
+      map, BuildOrdinalPosition(unit, block, index), shift,
+      PositionArithmetic(unit, block));
 }
 
 auto BuildSpanEnd(

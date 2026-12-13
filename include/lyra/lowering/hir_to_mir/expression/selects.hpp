@@ -116,6 +116,13 @@ template <ExprLowerer Lowerer>
     hir::TypeId base_type, mir::ExprId idx_id, mir::TypeId result_type)
     -> mir::Expr;
 
+// The tag a step into member `index` of `aggregate` needs the union to hold
+// (LRM 11.9): none outside a tagged union, nor in a packed one of one member,
+// whose tag has no bits (LRM 7.3.2).
+[[nodiscard]] auto TagRequiredByMember(
+    const UnitLowerer& unit_lowerer, const hir::Type& aggregate,
+    base::ComponentIndex index) -> std::optional<mir::TagRequirement>;
+
 // Whether `subject`, a tagged union of type `subject_type`, holds the member at
 // `index`, as a machine boolean, its tag compared as `keyword` compares; a
 // packed union of one member carries a tag of no bits (LRM 7.3.2) and always

@@ -1530,20 +1530,23 @@ enum class BuiltinFn : std::uint16_t {
   kConstraintSelect,
   kConstraintResize,
   kConstraintSlice,
+  kConstraintReverseBlocks,
   // LRM 18.4: whether the call chooses a term, and the value a term it does
   // not choose holds, which decide what a select at a position the term
   // gives stands for.
   kConstraintChooses,
   kConstraintHeldValue,
   // LRM 18.5.12 and 18.5.7.1: the terms that have no value -- a member read
-  // through a null handle, an element a random array does not hold, a value
-  // over the elements of an array whose size is still to be chosen -- whether
+  // through a null handle, an element a random array does not hold, a member
+  // of a tagged union its tag does not name (LRM 11.9), a value over the
+  // elements of an array whose size is still to be chosen -- whether
   // the call may still choose an array's size and whether it chooses its
   // elements, whether a guard lets the constraints under it be stated,
   // whether a term is held at a truth, and whether a condition leaves out what
   // it selects at a truth (LRM 11.3.5, 11.4.11).
   kConstraintNoObject,
   kConstraintNoElement,
+  kConstraintWrongTag,
   kConstraintAfterSizes,
   kConstraintSizeOpen,
   kConstraintChoosesElementsOf,

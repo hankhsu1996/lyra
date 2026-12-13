@@ -2860,6 +2860,12 @@ auto lyra_rt_constraint_slice(
       Read<ObjectRef>(problem), a, offset, bits);
 }
 
+auto lyra_rt_constraint_reverse_blocks(
+    const void* problem, std::int64_t a, std::int64_t block) -> std::int64_t {
+  return lyra::runtime::ConstraintReverseBlocks(
+      Read<ObjectRef>(problem), a, block);
+}
+
 auto lyra_rt_constraint_chooses(const void* problem, std::int64_t term)
     -> bool {
   return lyra::runtime::ConstraintChooses(Read<ObjectRef>(problem), term);
@@ -2917,6 +2923,12 @@ auto lyra_rt_constraint_no_object(const void* problem, const void* location)
 auto lyra_rt_constraint_no_element(const void* problem, const void* location)
     -> std::int64_t {
   return lyra::runtime::ConstraintNoElement(
+      Read<ObjectRef>(problem), SourceLocationAt(location));
+}
+
+auto lyra_rt_constraint_wrong_tag(const void* problem, const void* location)
+    -> std::int64_t {
+  return lyra::runtime::ConstraintWrongTag(
       Read<ObjectRef>(problem), SourceLocationAt(location));
 }
 

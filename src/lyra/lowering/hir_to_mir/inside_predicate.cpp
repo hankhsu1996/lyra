@@ -2,6 +2,7 @@
 
 #include <array>
 #include <expected>
+#include <initializer_list>
 #include <optional>
 #include <utility>
 #include <variant>
@@ -14,7 +15,9 @@
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
+#include "lyra/lowering/hir_to_mir/constraint/constraint_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/entry_walk.hpp"
+#include "lyra/lowering/hir_to_mir/expression/evaluation_domain.hpp"
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
@@ -36,31 +39,37 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-namespace {
-
-// Whether `left` matches the single value `value` (LRM 11.4.13): by wildcard
-// equality where the comparison is of integral values, so an x or z bit of
-// `value` is a do-not-care and one of `left` is not, and by equality where it
-// is not. The front end brings the left operand and every member that is no
-// array to the type the comparison is made at; an element of an array is
-// reached only while the program runs, so it is brought there here.
-auto BuildMatch(
-    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId left,
-    mir::ExprId value) -> mir::ExprId {
-  const mir::TypeId compared_at = block.Get(left).type;
+template <typename Domain>
+auto MatchesSingleValue(
+    const mir::CompilationUnit& unit, const Domain& domain,
+    typename Domain::Operand left, typename Domain::Operand value)
+    -> diag::Result<typename Domain::Operand> {
+  const mir::TypeId compared_at = domain.TypeOf(left);
   const mir::Type& type = unit.types.Get(compared_at);
   const bool integral = type.IsIntegral();
   if (integral || type.Is<mir::RealType>() ||
       type.IsDeclaredBy(support::LibraryDecl::kString)) {
-    value = ConvertToType(unit, block, value, compared_at);
+    auto converted = domain.AtType(value, compared_at);
+    if (!converted) return std::unexpected(std::move(converted.error()));
+    value = *converted;
   }
-  return block.Add(BuildMirBinaryExpr(
-      unit, block,
+  auto matched = domain.Binary(
       integral ? hir::BinaryOp::kWildcardEquality : hir::BinaryOp::kEquality,
       left, value,
       mir::OneBitAnswerType(
-          unit, std::array{compared_at, block.Get(value).type})));
+          unit, std::array{compared_at, domain.TypeOf(value)}));
+  if (!matched) return std::unexpected(std::move(matched.error()));
+  return domain.Add(*std::move(matched));
 }
+
+template auto MatchesSingleValue(
+    const mir::CompilationUnit&, const ConcreteDomain&, mir::ExprId,
+    mir::ExprId) -> diag::Result<mir::ExprId>;
+template auto MatchesSingleValue(
+    const mir::CompilationUnit&, const SymbolicDomain&, SymbolicValue,
+    SymbolicValue) -> diag::Result<SymbolicValue>;
+
+namespace {
 
 // Whether `left` matches any single value `value` holds, both already in the
 // frame's block, `value` being of the static type `value_type`. An unpacked
@@ -75,7 +84,7 @@ auto BuildMatchAnywhereIn(
   mir::Builder block = frame.Builder();
   const mir::TypeId held = block.Get(value).type;
   if (!unit.types.Get(held).ContainerElementType().has_value()) {
-    return BuildMatch(unit, block, left, value);
+    return MatchesSingleValue(unit, ConcreteDomain(unit, frame), left, value);
   }
 
   const mir::TypeId left_type = block.Get(left).type;
@@ -118,59 +127,84 @@ auto BuildMatchAnywhereIn(
   return block.Add(steps.Build(body.ReadLocal(any, bit)));
 }
 
-}  // namespace
+// A body a program runs evaluates a range's bounds as values, and reaches an
+// array's elements one by one as it runs.
+template <ExprLowerer Lowerer>
+auto ValueRangeBoundsOf(Lowerer& lowerer, WalkFrame frame, hir::ExprId range)
+    -> diag::Result<ValueRangeBounds<mir::ExprId>> {
+  return ValueRangeBoundsOf(
+      lowerer, std::move(frame),
+      std::get<hir::ValueRangeExpr>(lowerer.HirExprs().Get(range).data));
+}
 
 template <ExprLowerer Lowerer>
-auto BuildSetMemberTest(
-    Lowerer& lowerer, WalkFrame frame, mir::ExprId left, hir::ExprId member,
-    mir::TypeId result_type) -> diag::Result<mir::ExprId> {
-  const auto& hir_exprs = lowerer.HirExprs();
-  mir::Builder block = frame.Builder();
-  auto& unit = lowerer.Owner().Unit();
-  const auto lower = [&](hir::ExprId id) -> diag::Result<mir::ExprId> {
-    auto lowered = lowerer.LowerExpr(hir_exprs.Get(id), frame);
-    if (!lowered) return std::unexpected(std::move(lowered.error()));
-    return block.Add(*std::move(lowered));
-  };
+auto AnyElementMatches(
+    Lowerer& lowerer, WalkFrame frame, mir::ExprId left, hir::ExprId array)
+    -> diag::Result<mir::ExprId> {
+  auto value = LowerAndAddOperand(lowerer, frame, array);
+  if (!value) return std::unexpected(std::move(value.error()));
+  return BuildMatchAnywhereIn(
+      lowerer.Owner(), frame, left, *value, lowerer.HirExprs().Get(array).type);
+}
 
-  const auto* range =
-      std::get_if<hir::ValueRangeExpr>(&hir_exprs.Get(member).data);
-  if (range == nullptr) {
-    auto value = lower(member);
-    if (!value) return std::unexpected(std::move(value.error()));
-    auto matched = BuildMatchAnywhereIn(
-        lowerer.Owner(), frame, left, *value, hir_exprs.Get(member).type);
+}  // namespace
+
+template <ValueLowerer Lowerer>
+auto SetMemberTest(
+    Lowerer& lowerer, WalkFrame frame, OperandOf<Lowerer> left,
+    hir::ExprId member, mir::TypeId result_type)
+    -> diag::Result<OperandOf<Lowerer>> {
+  using Operand = OperandOf<Lowerer>;
+  const auto domain = lowerer.DomainAt(frame);
+  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
+  const hir::Expr& written = lowerer.HirExprs().Get(member);
+
+  if (!std::holds_alternative<hir::ValueRangeExpr>(written.data)) {
+    auto matched = [&]() -> diag::Result<Operand> {
+      if (lowerer.Owner()
+              .Hir()
+              .types.Get(written.type)
+              .ContainerElementType()
+              .has_value()) {
+        return AnyElementMatches(lowerer, frame, left, member);
+      }
+      auto value = LowerAndAddOperand(lowerer, frame, member);
+      if (!value) return std::unexpected(std::move(value.error()));
+      return MatchesSingleValue(unit, domain, left, *value);
+    }();
     if (!matched) return std::unexpected(std::move(matched.error()));
-    return ConvertToType(unit, block, *matched, result_type);
+    return domain.AtType(*matched, result_type);
   }
 
   // A range holds what lies between its bounds, each included, and a side
   // without one excludes nothing (LRM 11.4.13).
-  auto bounds = LowerValueRange(lowerer, frame, *range);
+  auto bounds = ValueRangeBoundsOf(lowerer, frame, member);
   if (!bounds) return std::unexpected(std::move(bounds.error()));
-  std::vector<mir::TypeId> compared{block.Get(left).type};
-  for (const std::optional<mir::ExprId>& limit : {bounds->lo, bounds->hi}) {
-    if (limit.has_value()) compared.push_back(block.Get(*limit).type);
+  std::vector<mir::TypeId> compared{domain.TypeOf(left)};
+  for (const std::optional<Operand>& limit : {bounds->lo, bounds->hi}) {
+    if (limit.has_value()) compared.push_back(domain.TypeOf(*limit));
   }
   const mir::TypeId type = mir::OneBitAnswerType(unit, compared);
-  std::vector<mir::ExprId> tests;
-  const auto admits = [&](hir::BinaryOp relation,
-                          const std::optional<mir::ExprId>& limit) {
-    if (!limit.has_value()) return;
-    tests.push_back(block.Add(
-        BuildMirBinaryExpr(unit, block, relation, left, *limit, type)));
-  };
-  admits(hir::BinaryOp::kGreaterEqual, bounds->lo);
-  admits(hir::BinaryOp::kLessEqual, bounds->hi);
-  return ConvertToType(
-      unit, block, BuildMirLogicalAnd(unit, block, type, tests), result_type);
+  std::vector<Operand> tests;
+  for (const auto& [relation, limit] :
+       {std::pair{hir::BinaryOp::kGreaterEqual, bounds->lo},
+        std::pair{hir::BinaryOp::kLessEqual, bounds->hi}}) {
+    if (!limit.has_value()) continue;
+    auto test = domain.Binary(relation, left, *limit, type);
+    if (!test) return std::unexpected(std::move(test.error()));
+    tests.push_back(domain.Add(*std::move(test)));
+  }
+  return domain.AtType(domain.AllOf(tests, type), result_type);
 }
 
-template auto BuildSetMemberTest(
+template auto SetMemberTest(
     ProcessLowerer&, WalkFrame, mir::ExprId, hir::ExprId, mir::TypeId)
     -> diag::Result<mir::ExprId>;
-template auto BuildSetMemberTest(
+template auto SetMemberTest(
     const StructuralScopeLowerer&, WalkFrame, mir::ExprId, hir::ExprId,
     mir::TypeId) -> diag::Result<mir::ExprId>;
+template auto SetMemberTest(
+    const ConstraintLowerer&, WalkFrame, SymbolicValue, hir::ExprId,
+    mir::TypeId) -> diag::Result<SymbolicValue>;
 
 }  // namespace lyra::lowering::hir_to_mir

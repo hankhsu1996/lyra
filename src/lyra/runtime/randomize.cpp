@@ -470,6 +470,11 @@ auto ConstraintNoElement(const value::ObjectRef& p, base::SourceLocation at)
   return ProblemOf(p).NoElement(at);
 }
 
+auto ConstraintWrongTag(const value::ObjectRef& p, base::SourceLocation at)
+    -> std::int64_t {
+  return ProblemOf(p).WrongTag(at);
+}
+
 auto ConstraintAfterSizes(const value::ObjectRef& p) -> std::int64_t {
   return ProblemOf(p).AfterSizes();
 }
@@ -611,6 +616,11 @@ auto ConstraintSlice(
     const value::ObjectRef& p, std::int64_t a, std::int64_t offset,
     std::int64_t width) -> std::int64_t {
   return ProblemOf(p).Slice(a, offset, width);
+}
+auto ConstraintReverseBlocks(
+    const value::ObjectRef& p, std::int64_t a, std::int64_t block)
+    -> std::int64_t {
+  return ProblemOf(p).ReverseBlocks(a, block);
 }
 auto ConstraintChooses(const value::ObjectRef& p, std::int64_t term) -> bool {
   return ProblemOf(p).Chooses(term);

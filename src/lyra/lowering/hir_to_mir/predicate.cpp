@@ -36,6 +36,20 @@
 
 namespace lyra::lowering::hir_to_mir {
 
+// A condition holds only for a known nonzero value (LRM 12.4), so being known
+// false is asked of the negation.
+auto BuildIsKnownTrue(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId value)
+    -> mir::ExprId {
+  return ReduceToCondition(unit, block, value);
+}
+
+auto BuildIsKnownFalse(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId value)
+    -> mir::ExprId {
+  return ReduceToCondition(unit, block, BuildLogicalNot(unit, block, value));
+}
+
 namespace {
 
 // LRM 11.4.11 compares the results of two arms neither of which was selected
@@ -74,21 +88,6 @@ auto BuildCombinedArms(
   const mir::ExprId otherwise =
       block.Add(BuildDefaultValueExpr(unit, block, result_type));
   return BuildSelectionChain(block, shared, otherwise, result_type);
-}
-
-// Whether the truth `value` is known to be true, and whether it is known to be
-// false. A condition holds only for a known nonzero value (LRM 12.4), so being
-// known false is asked of the negation.
-auto BuildIsKnownTrue(
-    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId value)
-    -> mir::ExprId {
-  return ReduceToCondition(unit, block, value);
-}
-
-auto BuildIsKnownFalse(
-    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId value)
-    -> mir::ExprId {
-  return ReduceToCondition(unit, block, BuildLogicalNot(unit, block, value));
 }
 
 // The selection where no predicate can be unknown, which is the chain of its
@@ -514,7 +513,7 @@ auto ClauseSeriesPredicate(
   for (const hir::ConditionClause& clause : clauses) {
     terms.push_back(ClausePredicate(lowerer, declared_in, clause));
   }
-  return SeriesPredicate(lowerer.Owner().Unit(), std::move(terms));
+  return lowerer.DomainAt(declared_in).Series(std::move(terms));
 }
 
 auto BuildSelection(

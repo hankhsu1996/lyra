@@ -216,24 +216,6 @@ auto TagInBitsOf(const PackedProjection& projection, base::ComponentIndex index)
   return mir::TagInBits{.tag_bits = projection.tag_bits, .member = index};
 }
 
-// The tag a step into member `index` of `aggregate` needs the union to hold
-// (LRM 11.9): none outside a tagged union, nor in a packed one of one member,
-// whose tag has no bits (LRM 7.3.2).
-auto TagRequiredByMember(
-    const UnitLowerer& unit_lowerer, const hir::Type& aggregate,
-    base::ComponentIndex index) -> std::optional<mir::TagRequirement> {
-  if (const auto* unpacked = aggregate.As<hir::UnpackedUnionType>()) {
-    if (!unit_lowerer.Hir().DefinitionOf(*unpacked).tagged) {
-      return std::nullopt;
-    }
-    return mir::TagInDiscriminant{.member = index};
-  }
-  if (!aggregate.Is<hir::PackedUnionType>()) {
-    return std::nullopt;
-  }
-  return TagInBitsOf(ProjectPackedAggregate(unit_lowerer, aggregate), index);
-}
-
 // The step member `index` of a packed aggregate takes: the bits of the
 // aggregate's vector the member occupies (LRM 7.2.1, 7.3.1), and the tag the
 // step needs the aggregate to carry, where it needs one.
@@ -715,6 +697,21 @@ auto TestedMemberStep(
   throw InternalError(
       "TestedMemberStep: asked a member of a type that is no unpacked "
       "structure or union -- please report this as a bug");
+}
+
+auto TagRequiredByMember(
+    const UnitLowerer& unit_lowerer, const hir::Type& aggregate,
+    base::ComponentIndex index) -> std::optional<mir::TagRequirement> {
+  if (const auto* unpacked = aggregate.As<hir::UnpackedUnionType>()) {
+    if (!unit_lowerer.Hir().DefinitionOf(*unpacked).tagged) {
+      return std::nullopt;
+    }
+    return mir::TagInDiscriminant{.member = index};
+  }
+  if (!aggregate.Is<hir::PackedUnionType>()) {
+    return std::nullopt;
+  }
+  return TagInBitsOf(ProjectPackedAggregate(unit_lowerer, aggregate), index);
 }
 
 auto BuildHoldsMember(

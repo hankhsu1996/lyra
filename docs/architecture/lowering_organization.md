@@ -233,24 +233,30 @@ Position").
     (the recursion entry point, the sub-node accessor) rather than a shared base class. A handler
     stays per-pass-class only where the two genuinely differ: name resolution, where a bare name
     maps to different storage depending on the enclosing scope, and kinds that exist in only one
-    context. The pass classes themselves stay two, and the node types stay typed: a procedural body
+    context. The program's pass classes stay two, and the node types stay typed: a procedural body
     lowers to a callable and a structural scope to a class, a distinction MIR carries, so merging
-    them would push a which-kind branch into every consumer the type system now carries.
+    them would push a which-kind branch into every consumer the type system now carries. What a
+    handler builds is the pass class's evaluation domain's to decide: a program's carries each
+    operation out as MIR, and a constraint's, whose expression means what it means anywhere else
+    (LRM 18.3), as a term of the problem the call solves, so the handler states an operation once
+    for both.
 
     _Current implementation:_ the context-free expression handlers (operators, selects, aggregate
     value-builds) are single function templates over the pass class on both lowering boundaries. At
     HIR-to-MIR the template recurses through `LowerExpr` / `LowerAccessPath` and reaches
     sub-expressions through a uniform `HirExprs()` accessor; at AST-to-HIR it recurses through
     `LowerExpr` and interns through the walk position's single expression arena, so the pass class's
-    own surface is just `LowerExpr` and the accessor reaching the enclosing unit. Each is
-    constrained on an `ExprLowerer` concept, with explicit instantiations for the two pass classes
-    in the subsystem `.cpp`. Name resolution (`references.cpp` on each boundary) stays a
-    per-pass-class pair, because a name is the one thing that means something different in the two
-    contexts. An expression that writes is not: what a write puts where is decided by the write, so
-    an assignment and an increment are shared like everything else, and a loop generate's step is
-    the structural one (LRM 27.4). The kinds still handled in one context alone are a queue's `$`
-    bound and, at HIR-to-MIR, a call of `rand_mode()` or `constraint_mode()`, and that is this
-    walk's reach rather than anything the language confines to a procedure.
+    own surface is just `LowerExpr` and the accessor reaching the enclosing unit. At HIR-to-MIR a
+    handler that builds a value from values is constrained on a `ValueLowerer` concept, whose pass
+    class names its `Domain` and hands out a domain where an operation is written, and one that also
+    names storage on `ExprLowerer`, with explicit instantiations for each pass class it serves in
+    the subsystem `.cpp`. Name resolution (`references.cpp` on each boundary) stays a per-pass-class
+    pair, because a name is the one thing that means something different in the two contexts. An
+    expression that writes is not: what a write puts where is decided by the write, so an assignment
+    and an increment are shared like everything else, and a loop generate's step is the structural
+    one (LRM 27.4). The kinds still handled in one context alone are a queue's `$` bound and, at
+    HIR-to-MIR, a call of `rand_mode()` or `constraint_mode()`, and that is this walk's reach rather
+    than anything the language confines to a procedure.
 
 14. Whoever walks says what it is working on, and nothing at a failing site does. The unit step
     names the unit; each lowering names the declaration, the statement and the expression it is

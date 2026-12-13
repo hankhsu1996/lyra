@@ -515,6 +515,8 @@ auto lyra_rt_constraint_resize(
 auto lyra_rt_constraint_slice(
     const void* problem, std::int64_t a, std::int64_t offset, std::int64_t bits)
     -> std::int64_t;
+auto lyra_rt_constraint_reverse_blocks(
+    const void* problem, std::int64_t a, std::int64_t block) -> std::int64_t;
 auto lyra_rt_constraint_chooses(const void* problem, std::int64_t term) -> bool;
 auto lyra_rt_constraint_held_value(const void* problem, std::int64_t term)
     -> std::int64_t;
@@ -535,6 +537,8 @@ void lyra_rt_constraint_primary_placed_by(
 auto lyra_rt_constraint_no_object(const void* problem, const void* location)
     -> std::int64_t;
 auto lyra_rt_constraint_no_element(const void* problem, const void* location)
+    -> std::int64_t;
+auto lyra_rt_constraint_wrong_tag(const void* problem, const void* location)
     -> std::int64_t;
 auto lyra_rt_constraint_after_sizes(const void* problem) -> std::int64_t;
 auto lyra_rt_constraint_size_open(const void* problem, const void* reference)

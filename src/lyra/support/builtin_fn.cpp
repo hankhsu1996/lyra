@@ -2953,6 +2953,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "constraint_slice",
           .declaration = RuntimeFunction("ConstraintSlice"),
           .takes_the_location = false};
+    case BuiltinFn::kConstraintReverseBlocks:
+      return {
+          .name = "constraint_reverse_blocks",
+          .declaration = RuntimeFunction("ConstraintReverseBlocks"),
+          .takes_the_location = false};
     case BuiltinFn::kConstraintChooses:
       return {
           .name = "constraint_chooses",
@@ -2971,6 +2976,10 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "constraint_no_element",
           .declaration = RuntimeFunction("ConstraintNoElement")};
+    case BuiltinFn::kConstraintWrongTag:
+      return {
+          .name = "constraint_wrong_tag",
+          .declaration = RuntimeFunction("ConstraintWrongTag")};
     case BuiltinFn::kConstraintAfterSizes:
       return {
           .name = "constraint_after_sizes",

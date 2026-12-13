@@ -1472,10 +1472,12 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kConstraintSelect:
     case support::BuiltinFn::kConstraintResize:
     case support::BuiltinFn::kConstraintSlice:
+    case support::BuiltinFn::kConstraintReverseBlocks:
     case support::BuiltinFn::kConstraintChooses:
     case support::BuiltinFn::kConstraintHeldValue:
     case support::BuiltinFn::kConstraintNoObject:
     case support::BuiltinFn::kConstraintNoElement:
+    case support::BuiltinFn::kConstraintWrongTag:
     case support::BuiltinFn::kConstraintAfterSizes:
     case support::BuiltinFn::kConstraintSizeOpen:
     case support::BuiltinFn::kConstraintChoosesElementsOf:

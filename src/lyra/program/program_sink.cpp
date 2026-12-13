@@ -1064,6 +1064,7 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_constraint_select", &lyra_rt_constraint_select);
   add("lyra_rt_constraint_resize", &lyra_rt_constraint_resize);
   add("lyra_rt_constraint_slice", &lyra_rt_constraint_slice);
+  add("lyra_rt_constraint_reverse_blocks", &lyra_rt_constraint_reverse_blocks);
   add("lyra_rt_constraint_chooses", &lyra_rt_constraint_chooses);
   add("lyra_rt_constraint_held_value", &lyra_rt_constraint_held_value);
   add("lyra_rt_constraint_primary_bits", &lyra_rt_constraint_primary_bits);
@@ -1078,6 +1079,7 @@ void BindValueEntries(const auto& add) {
       &lyra_rt_constraint_primary_placed_by);
   add("lyra_rt_constraint_no_object", &lyra_rt_constraint_no_object);
   add("lyra_rt_constraint_no_element", &lyra_rt_constraint_no_element);
+  add("lyra_rt_constraint_wrong_tag", &lyra_rt_constraint_wrong_tag);
   add("lyra_rt_constraint_after_sizes", &lyra_rt_constraint_after_sizes);
   add("lyra_rt_constraint_size_open", &lyra_rt_constraint_size_open);
   add("lyra_rt_constraint_chooses_elements_of",
