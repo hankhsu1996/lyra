@@ -253,10 +253,10 @@ auto StandingOf(const LoweredDesign& design) -> StandingOn {
 // Every function lowered for something the source declares stands where it is
 // declared -- the design element's own bodies at the design element, the
 // class's at the class, a constructor, a subroutine, the C entry an export
-// adds to it and a procedure at theirs -- so a failure in it that no narrower
-// piece places is reported there. Each line is held to how many functions
-// stand on it, so one standing nowhere, or at the wrong declaration, moves a
-// count.
+// adds to it, and a procedure and what it states it writes at theirs -- so a
+// failure in it that no narrower piece places is reported there. Each line is
+// held to how many functions stand on it, so one standing nowhere, or at the
+// wrong declaration, moves a count.
 TEST(
     CompilerSourceSpanTest, AFunctionStandsWhereWhatItWasLoweredForIsDeclared) {
   const LoweredDesign design(kDeclarations, "declared_at_test.sv");
@@ -265,7 +265,7 @@ TEST(
   EXPECT_EQ(
       standing.counts,
       (std::map<std::uint32_t, std::size_t>{
-          {2, 5}, {3, 7}, {5, 1}, {6, 2}, {9, 4}, {11, 1}, {16, 8}, {17, 8}}))
+          {2, 5}, {3, 7}, {5, 1}, {6, 2}, {9, 4}, {11, 2}, {16, 8}, {17, 8}}))
       << standing.names;
 }
 
