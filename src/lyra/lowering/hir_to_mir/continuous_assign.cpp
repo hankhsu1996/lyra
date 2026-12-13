@@ -51,6 +51,7 @@
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/callable_bounds.hpp"
 #include "lyra/support/library_decl.hpp"
+#include "lyra/support/process_hints.hpp"
 #include "lyra/value/integral_words.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -662,6 +663,12 @@ class ContinuousDriveLowerer {
   [[nodiscard]] auto BuildBody(const WalkFrame& ctor_frame) const
       -> diag::Result<mir::CallableCode>;
 
+  // The hints the drive states to the run before it runs: the places it
+  // writes as each pass of it runs, none for a delayed drive, which writes
+  // them from a timer, or where the unit states no such hint.
+  [[nodiscard]] auto BuildHints(const WalkFrame& ctor_frame) const
+      -> diag::Result<std::optional<mir::CallableCode>>;
+
  private:
   ContinuousDriveLowerer(
       const StructuralScopeLowerer& lowerer, const ContinuousDrive& drive)
@@ -1214,13 +1221,26 @@ auto ContinuousDriveLowerer::BuildBody(const WalkFrame& ctor_frame) const
           -> diag::Result<void> { return AppendBody(entry_frame); });
 }
 
+auto ContinuousDriveLowerer::BuildHints(const WalkFrame& ctor_frame) const
+    -> diag::Result<std::optional<mir::CallableCode>> {
+  if (drive_->delay.has_value() ||
+      !lowerer_->Owner().ProcessHints().States(support::ProcessHint::kWrites)) {
+    return std::nullopt;
+  }
+  return ProcessHintsCode(
+      Unit(), ctor_frame, ctor_frame.span,
+      [this](const WalkFrame& frame, mir::LocalId report) {
+        return ReportDriveWritten(Unit(), frame, drive_->destination, report);
+      });
+}
+
 }  // namespace
 
 auto LowerContinuousAssign(
     const StructuralScopeLowerer& lowerer, const WalkFrame& ctor_frame,
     const WalkFrame& resolve_frame, const WalkFrame& init_frame,
     const hir::ContinuousAssign& src)
-    -> diag::Result<std::optional<mir::CallableCode>> {
+    -> diag::Result<std::optional<ProcessCode>> {
   const hir::StructuralScope& hir_scope = lowerer.HirScope();
   const hir::Expr& hir_lhs = hir_scope.exprs.Get(src.lhs);
   // LRM 10.3.3 and 28.16 say which of several delays a change takes only of a
@@ -1253,8 +1273,7 @@ auto LowerContinuousAssign(
 auto LowerContinuousDrive(
     const StructuralScopeLowerer& lowerer, const WalkFrame& ctor_frame,
     const WalkFrame& resolve_frame, const WalkFrame& init_frame,
-    const ContinuousDrive& drive)
-    -> diag::Result<std::optional<mir::CallableCode>> {
+    const ContinuousDrive& drive) -> diag::Result<std::optional<ProcessCode>> {
   auto named = drive.destination(resolve_frame);
   if (!named) return std::unexpected(std::move(named.error()));
   auto carried = TryAttachCarriedDrive(lowerer, resolve_frame, drive, *named);
@@ -1265,7 +1284,11 @@ auto LowerContinuousDrive(
   if (auto told = lowering.TellVariablesDriven(init_frame); !told) {
     return std::unexpected(std::move(told.error()));
   }
-  return lowering.BuildBody(ctor_frame);
+  auto hints = lowering.BuildHints(ctor_frame);
+  if (!hints) return std::unexpected(std::move(hints.error()));
+  auto body = lowering.BuildBody(ctor_frame);
+  if (!body) return std::unexpected(std::move(body.error()));
+  return ProcessCode{.body = *std::move(body), .hints = *std::move(hints)};
 }
 
 }  // namespace lyra::lowering::hir_to_mir

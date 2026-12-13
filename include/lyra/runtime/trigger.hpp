@@ -16,7 +16,15 @@
 namespace lyra::runtime {
 
 class Observable;
+class NetName;
 struct ErasedReference;
+
+// The storage a write lands in, named so that every wait the write reaches can
+// be found once the design has settled: none, for storage reached through a
+// reference that nothing is told about; the place that reports what happens
+// there; or a net by the name the writer's text used, whose positions every
+// name of the physical nets they are shows (LRM 23.3.3.7, 10.11).
+using WrittenStorage = std::variant<std::monostate, Observable*, NetName*>;
 
 // A place a wait watches, as the one word it crosses to the library in: where
 // occurrences are reported; the member of a scope a reference was bound into
@@ -38,6 +46,8 @@ class WatchedPlace {
   // Where occurrences at the place are reported now, none for storage nothing
   // is told about.
   [[nodiscard]] auto ReportedTo() const -> Observable*;
+  // The storage a write at the place lands in.
+  [[nodiscard]] auto WrittenTo() const -> WrittenStorage;
   // The member the place was reached through, none where it was reached by
   // itself.
   [[nodiscard]] auto Member() const -> const ErasedReference*;

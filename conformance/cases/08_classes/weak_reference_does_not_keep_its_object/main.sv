@@ -5,7 +5,9 @@
 // 8.30.2), and two weak references to one object are two objects that answer
 // the same referent. `get_id()` answers 0 for null and one nonzero number for
 // one object, whichever class of its lineage the handle names it as (LRM
-// 8.30.5). The class is an ordinary one, which a class may extend.
+// 8.30.5), in any procedure, an `always_comb` among them, whose implicit list
+// holds what its argument reads (LRM 9.2.2.2.1). The class is an ordinary one,
+// which a class may extend.
 //
 // `get()` in a wait detects the clearing (LRM 8.30.3). The standard leaves when
 // the memory manager clears to the tool, so each wait here has no deadline and
@@ -101,6 +103,25 @@ module Top;
       $fatal(1, "get_id of one object differs through another specialization");
     if (c_ref::get_id(d) !== id) $fatal(1, "get_id of one object changed between calls");
     if (c_ref::get_id(other) === id) $fatal(1, "two live objects share an id");
+    checks_done++;
+  end
+
+  // Identity, computed again whenever which object it is asked of changes.
+  C first_identified = new(4);
+  C second_identified = new(5);
+  int which_identified = 0;
+  longint identified_id;
+  always_comb
+    identified_id = c_ref::get_id(which_identified == 0 ? first_identified : second_identified);
+
+  initial begin
+    #1;
+    if (identified_id === 0 || identified_id !== c_ref::get_id(first_identified))
+      $fatal(1, "get_id in an always_comb answered %0d", identified_id);
+    which_identified = 1;
+    #1;
+    if (identified_id !== c_ref::get_id(second_identified))
+      $fatal(1, "get_id in an always_comb did not follow its argument");
     checks_done++;
   end
 
@@ -307,7 +328,7 @@ module Top;
   end
 
   final begin
-    if (checks_done !== 13) $fatal(1, "%0d of 13 groups of checks ran", checks_done);
+    if (checks_done !== 14) $fatal(1, "%0d of 14 groups of checks ran", checks_done);
     $display("All checks passed");
   end
 endmodule

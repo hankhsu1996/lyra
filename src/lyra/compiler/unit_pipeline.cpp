@@ -46,6 +46,7 @@ void RecordSemanticForm(const mir::CompilationUnit& unit) {
 auto LowerUnitToSemantic(
     const hir::CompilationUnit& unit,
     support::CombinationalUpdates combinational_updates,
+    support::ProcessHints process_hints,
     const mir_transform::PassOptions& passes,
     const diag::SourceManager& sources, diag::DiagnosticSink& sink)
     -> std::optional<mir::CompilationUnit> {
@@ -53,7 +54,7 @@ auto LowerUnitToSemantic(
       "lower to MIR", [&] { return unit.body_name; });
   const base::WorkStage stage("mir");
   lowering::hir_to_mir::UnitLowerer lowerer(
-      unit, combinational_updates, sources, sink);
+      unit, combinational_updates, process_hints, sources, sink);
   auto semantic = [&] {
     if (!hir::RootsAnObject(unit.definition)) return lowerer.RunNamespace();
     if (!unit.builds_objects) return lowerer.RunUninstantiated();

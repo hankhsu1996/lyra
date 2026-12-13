@@ -36,30 +36,14 @@ namespace {
 
 using Node = NodeRef;
 
-auto ReceiverOf(const mir::CallExpr& call) -> mir::ExprId {
-  return *mir::CalleeReceiver(call.callee);
-}
-
 // Whether `expr` calls an entry that computes a value and changes nothing:
 // reaching what a cell holds, a value as a position, and a value at another
 // integral type.
 auto CallsOnlyToCompute(const mir::Expr& expr) -> bool {
-  return BuiltinCallOf(expr, support::BuiltinFn::kGet) != nullptr ||
-         BuiltinCallOf(expr, support::BuiltinFn::kToPosition) != nullptr ||
-         BuiltinCallOf(expr, support::BuiltinFn::kIntegralConvert) != nullptr;
-}
-
-// The call `expr` makes to reach storage a write lands in: a write in
-// progress opened on it, or the whole of what that write holds.
-auto ReachesWritten(const mir::Expr& expr) -> const mir::CallExpr* {
-  for (const support::BuiltinFn reaching :
-       {support::BuiltinFn::kDesignateWhole,
-        support::BuiltinFn::kOpenForWrite}) {
-    if (const mir::CallExpr* call = BuiltinCallOf(expr, reaching)) {
-      return call;
-    }
-  }
-  return nullptr;
+  return mir::BuiltinCallOf(expr, support::BuiltinFn::kGet) != nullptr ||
+         mir::BuiltinCallOf(expr, support::BuiltinFn::kToPosition) != nullptr ||
+         mir::BuiltinCallOf(expr, support::BuiltinFn::kIntegralConvert) !=
+             nullptr;
 }
 
 // A loop storing one bit a pass of what it loads, as LLVM's
@@ -195,9 +179,9 @@ class LoopReading {
       return write.At(assign->value);
     }
     const mir::CallExpr* set =
-        BuiltinCallOf(write.Get(), support::BuiltinFn::kSet);
+        mir::BuiltinCallOf(write.Get(), support::BuiltinFn::kSet);
     if (set == nullptr || !induction.in_cell || set->arguments.size() != 1 ||
-        UnderlyingObjectOf(*unit_, write.At(ReceiverOf(*set))) !=
+        UnderlyingObjectOf(*unit_, write.At(mir::ReceiverOf(*set))) !=
             induction.object) {
       return std::nullopt;
     }
@@ -292,11 +276,11 @@ class LoopReading {
       value = chain.value.At(assign->value);
     } else if (
         const mir::CallExpr* set =
-            BuiltinCallOf(write, support::BuiltinFn::kSet)) {
+            mir::BuiltinCallOf(write, support::BuiltinFn::kSet)) {
       if (!found_.induction.in_cell || set->arguments.size() != 1) {
         return false;
       }
-      target = chain.value.At(ReceiverOf(*set));
+      target = chain.value.At(mir::ReceiverOf(*set));
       value = chain.value.At(set->arguments.front());
     } else {
       return false;
@@ -418,7 +402,7 @@ class LoopReading {
         break;
       }
       effects_.push_back(reached);
-      reached = reached.At(ReceiverOf(*call));
+      reached = reached.At(mir::ReceiverOf(*call));
     }
     return true;
   }

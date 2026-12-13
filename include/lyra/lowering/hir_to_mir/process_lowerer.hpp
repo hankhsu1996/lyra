@@ -29,6 +29,7 @@
 #include "lyra/lowering/hir_to_mir/expression/evaluation_domain.hpp"
 #include "lyra/lowering/hir_to_mir/kept_piece.hpp"
 #include "lyra/lowering/hir_to_mir/passing.hpp"
+#include "lyra/lowering/hir_to_mir/process_code.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/static_cell_binding.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
@@ -204,9 +205,10 @@ class ProcessLowerer {
   }
 
   // Lowers an entire HIR process (initial / final / always / always_ff /
-  // always_comb / always_latch) into its callable code -- a coroutine body the
-  // caller registers.
-  auto Run(const hir::Process& src) -> diag::Result<mir::CallableCode>;
+  // always_comb / always_latch) into its code -- a coroutine body the caller
+  // registers, and the hints it states of what it writes as it runs, where the
+  // unit states that hint and the process writes anything it can state.
+  auto Run(const hir::Process& src) -> diag::Result<ProcessCode>;
 
   // Lowers a HIR subroutine declaration into its callable code. Binds each
   // formal where its lifetime puts it -- the parameter, a frame variable, its
@@ -244,12 +246,12 @@ class ProcessLowerer {
   auto LowerConstructorBodyInto(const WalkFrame& frame) -> diag::Result<void>;
 
   // What a construction does first where it is handed a report (LRM 9.4.2):
-  // it states the cells constructing reads, `reads`, before what the
+  // it states the cells `accesses` says constructing reads, before what the
   // construction reaches through a handle is stated as it is reached. `report`
   // is the parameter it is handed it by.
   auto BuildConstructionReport(
-      const WalkFrame& frame, const hir::Reads& reads, mir::LocalId report)
-      -> diag::Result<void>;
+      const WalkFrame& frame, const hir::Accesses& accesses,
+      mir::LocalId report) -> diag::Result<void>;
 
   // Central expression dispatcher. One switch over `hir::Expr::data` routing
   // each kind to its per-family handler; handlers recurse through this
@@ -537,9 +539,11 @@ class ProcessLowerer {
   // followed by each `output` / `inout` formal. A subroutine always carries
   // one, a product of no components included, so the caller never decides
   // whether a return has a value; nullopt means the body is a process, which
-  // completes for no caller. `explicit_value` is the lowered `return expr`
-  // operand, absent for a bare `return;`. Reads each variable where `frame`
-  // stands, the way any reference to it there does.
+  // completes for no caller. `explicit_value` is the result where the result
+  // variable does not carry it -- a `return expr` operand, or the reference a
+  // result passed back by reference starts at -- and absent otherwise. Reads
+  // each variable where `frame` stands, the way any reference to it there
+  // does.
   [[nodiscard]] auto BuildReturnPayload(
       const WalkFrame& frame, std::optional<mir::ExprId> explicit_value)
       -> std::optional<mir::ExprId>;
@@ -563,15 +567,15 @@ class ProcessLowerer {
       -> diag::Result<mir::CallableCode>;
 
   // What the form of a function a waited evaluation runs does first with the
-  // report it is handed: for an implicit list being collected (LRM 9.2.2.2.1)
-  // it states what its text reads, what it writes and the static variables it
-  // declares, and what the functions it calls do, and returns the defaults its
-  // result and outputs start at; for a waited evaluation (LRM 9.4.2) it states
-  // the cells its text reads, and its body then states what it reaches through
-  // a handle as it reaches it.
+  // report it is handed: for an implicit list being collected (LRM 9.2.2.2.1),
+  // or what a process writes, it states what its text reads, what it writes
+  // and the static variables it declares, and what the functions it calls do,
+  // and returns the defaults its result and outputs start at; for a waited
+  // evaluation (LRM 9.4.2) it states the cells its text reads, and its body
+  // then states what it reaches through a handle as it reaches it.
   auto BuildRecordingPrologue(
-      const WalkFrame& frame, const hir::Reads& reads, mir::LocalId report)
-      -> diag::Result<void>;
+      const WalkFrame& frame, const hir::Accesses& accesses,
+      mir::LocalId report) -> diag::Result<void>;
 
   // What the form every call runs does first: where it is handed a report, it
   // answers with what another of its forms answers for `params`, which are all
@@ -584,11 +588,11 @@ class ProcessLowerer {
       std::span<const mir::LocalId> params, mir::LocalId report,
       mir::DirectTarget recording, std::optional<mir::DirectTarget> constant);
 
-  // States the cells of `reads` into `report`. Where they cannot be stated,
-  // the design fails here, at the wait that asked.
+  // States the cells `accesses` says are read into `report`. Where they cannot
+  // be stated, the design fails here, at the wait that asked.
   auto ReportCellsRead(
-      const WalkFrame& frame, const hir::Reads& reads, mir::LocalId report)
-      -> diag::Result<void>;
+      const WalkFrame& frame, const hir::Accesses& accesses,
+      mir::LocalId report) -> diag::Result<void>;
 
   UnitLowerer* owner_;
   const StructuralScopeLowerer* enclosing_scope_lowerer_;

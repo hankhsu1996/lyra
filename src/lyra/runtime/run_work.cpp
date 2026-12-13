@@ -71,6 +71,9 @@ auto CountsOf(const RunWork& work) -> std::vector<Count> {
         {.kind = std::format("{} executions run again", region),
          .count = done.executions_run_again});
     counts.push_back(
+        {.kind = std::format("{} executions set aside", region),
+         .count = done.executions_set_aside});
+    counts.push_back(
         {.kind = std::format("{} deferred effects run", region),
          .count = done.deferred_effects_run});
     counts.push_back(
@@ -85,6 +88,8 @@ auto CountsOf(const RunWork& work) -> std::vector<Count> {
       {.kind = "memberships reached", .count = work.memberships_reached});
   counts.push_back(
       {.kind = "executions woken", .count = work.executions_woken});
+  counts.push_back(
+      {.kind = "reactions ranked", .count = work.reactions_ranked});
   return counts;
 }
 

@@ -12,6 +12,7 @@
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir_transform/pass.hpp"
 #include "lyra/support/combinational_updates.hpp"
+#include "lyra/support/process_hints.hpp"
 
 namespace lyra::compiler {
 
@@ -26,6 +27,7 @@ namespace lyra::compiler {
 auto LowerUnitToSemantic(
     const hir::CompilationUnit& unit,
     support::CombinationalUpdates combinational_updates,
+    support::ProcessHints process_hints,
     const mir_transform::PassOptions& passes,
     const diag::SourceManager& sources, diag::DiagnosticSink& sink)
     -> std::optional<mir::CompilationUnit>;

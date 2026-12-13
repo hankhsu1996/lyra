@@ -11,7 +11,6 @@
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
-#include "lyra/support/builtin_fn.hpp"
 
 // What a rewrite of a loop asks of the values the loop's passes compute, in
 // the terms LLVM's loop analyses answer it: which object a place is part of
@@ -38,9 +37,10 @@ struct NodeRef {
   auto operator==(const NodeRef&) const -> bool = default;
 };
 
-// The call `expr` makes of the library entry `entry`, if that is what it is.
-[[nodiscard]] auto BuiltinCallOf(
-    const mir::Expr& expr, support::BuiltinFn entry) -> const mir::CallExpr*;
+// The call `expr` makes to reach storage a write lands in: a write in progress
+// opened on it, or the whole of what that write holds.
+[[nodiscard]] auto ReachesWritten(const mir::Expr& expr)
+    -> const mir::CallExpr*;
 
 // A member taken on the way to a place, and whether it lies where its sibling
 // members do, as a union's members do (LRM 7.3).

@@ -1452,10 +1452,10 @@ Current implementation: the rewrites are named `InstSimplify` and `LoopIdiomReco
 the built unit), the conversion into the legalized phase `ExpandWideIntegrals`,
 `ElaborateHandleDerefs`, `StateCallerLocations`, `OrderEvaluation` and `BoundFrames`, and
 `SplitReactions` (optional, on the legalized unit). `--mir-enable-passes=-<name>` skips an optional
-one and `--mir-verify-each` asks for every check, each rewrite being a span of `--time-trace`. The
-runtime library's entries are the closed enumeration `support::BuiltinFn`, each with one row of
-`support::RuntimeEntry`. `tools/policy/check_architecture.py` holds part of invariant 19: A013 that
-some `switch` names an enumeration's alternatives, A020 against a `default:` arm, A021 against a
-visit arm naming no alternative, and A016 both consumers to every node alternative. No rule finds a
-consumer comparing with `==`, and A020's standing list names the switches still carrying a
-catch-all.
+one, `--mir-enable-passes=none` every one, and `--mir-verify-each` asks for every check, each
+rewrite being a span of `--time-trace`. The runtime library's entries are the closed enumeration
+`support::BuiltinFn`, each with one row of `support::RuntimeEntry`.
+`tools/policy/check_architecture.py` holds part of invariant 19: A013 that some `switch` names an
+enumeration's alternatives, A020 against a `default:` arm, A021 against a visit arm naming no
+alternative, and A016 both consumers to every node alternative. No rule finds a consumer comparing
+with `==`, and A020's standing list names the switches still carrying a catch-all.

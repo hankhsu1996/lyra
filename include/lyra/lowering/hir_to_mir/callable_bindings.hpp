@@ -83,6 +83,12 @@ class CallableBindings {
       -> mir::LocalId;
   auto Declare(BindingOriginId origin, mir::TypeId type) -> mir::LocalId;
 
+  // Declare the object a body reaches but is not entered on: one a function
+  // shared by every class's objects is handed erased, which the body restores
+  // to `type`. A reference to the object resolves to it as to a receiver, and
+  // the body has no receiver.
+  auto DeclareRestoredObject(mir::TypeId type) -> mir::LocalId;
+
   // Declare a binding for one variable of a procedural body, under whatever the
   // front end recorded for it. That layer names a variable the source declared
   // and leaves one it introduced itself unnamed, so this is the single place

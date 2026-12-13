@@ -835,6 +835,16 @@ struct Expr {
   return fn != nullptr ? std::optional{*fn} : std::nullopt;
 }
 
+// The call `expr` makes of the library entry `entry`, if that is what it is.
+[[nodiscard]] inline auto BuiltinCallOf(
+    const Expr& expr, support::BuiltinFn entry) -> const CallExpr* {
+  const auto* call = std::get_if<CallExpr>(&expr.data);
+  if (call == nullptr || DirectBuiltinFn(*call) != entry) {
+    return nullptr;
+  }
+  return call;
+}
+
 // The callee of a call to the library entry `entry` that answers with a value
 // of `answer`, for an entry generic over nothing or over the type it answers
 // with. An entry generic over the type of something it reads into -- the
@@ -911,6 +921,9 @@ struct CompilationUnit;
 // type.
 [[nodiscard]] auto CalleeReceiver(const Callee& callee)
     -> std::optional<ExprId>;
+
+// The receiver of `call`, which a caller asks only of a call made on one.
+[[nodiscard]] auto ReceiverOf(const CallExpr& call) -> ExprId;
 
 // `callee(arguments...)`, answering `type`.
 [[nodiscard]] inline auto MakeCallExpr(

@@ -1,7 +1,6 @@
 #include "lyra/lowering/ast_to_hir/sensitivity.hpp"
 
 #include <cstddef>
-#include <optional>
 #include <span>
 #include <type_traits>
 #include <unordered_map>
@@ -45,13 +44,15 @@ namespace {
 
 // One name a text reaches a declaration by: the declaration, the longest
 // static prefix the source wrote, the expression the name starts at, whether
-// the name goes on past its prefix, and whether the text writes it.
+// the name goes on past its prefix, whether the text writes it, and when that
+// write lands.
 struct NameInText {
   const slang::ast::ValueSymbol* symbol = nullptr;
   const slang::ast::Expression* prefix = nullptr;
   const slang::ast::Expression* start = nullptr;
   bool ends_at_prefix = false;
   bool written = false;
+  hir::WriteLands lands = hir::WriteLands::kAsTheBodyRuns;
 };
 
 // A static class property is where a path through it starts (LRM 8.9).
@@ -72,18 +73,19 @@ auto IsThroughHandle(const slang::ast::MemberAccessExpression& access) -> bool {
 
 // Every name in a node's text, in the order the text has them, each marked
 // read or written as LRM 9.2.2.2.1 and 9.4.2.2 count it: an assignment's
-// target and an output argument are written; a compound assignment's target
-// and an `++` / `--` operand, which read the value they replace (LRM 11.4.1,
-// 11.4.2), an `inout` and a by-reference argument are both; what selects inside
-// any name, a procedural `force` target, and everything else is read. An
-// argument a call leaves to its default is the callee's code, evaluated where
-// the callee is declared (LRM 13.5.3), so it is no text of the node's and
-// counts for neither, and nor does a timing control's own expression
-// (LRM 9.2.2.2.1 c) or what runs apart from the statement: a concurrent
-// assertion, a deferred assertion's action, and the reads of an immediate
-// assertion's action. Every name counts wherever the text has it, so a branch
-// that a value the body is built with never takes still counts, and so does a
-// select that value puts past its value's end.
+// target and an output argument are written, a nonblocking assignment's as its
+// update lands (LRM 10.4.2); a compound assignment's target and an `++` / `--`
+// operand, which read the value they replace (LRM 11.4.1, 11.4.2), an `inout`
+// and a by-reference argument are both; what selects inside any name, a
+// procedural `force` target, and everything else is read. An argument a call
+// leaves to its default is the callee's code, evaluated where the callee is
+// declared (LRM 13.5.3), so it is no text of the node's and counts for neither,
+// and nor does a timing control's own expression (LRM 9.2.2.2.1 c) or what runs
+// apart from the statement: a concurrent assertion, a deferred assertion's
+// action, and the reads of an immediate assertion's action. Every name counts
+// wherever the text has it, so a branch that a value the body is built with
+// never takes still counts, and so does a select that value puts past its
+// value's end.
 class NameCollector : public slang::ast::ASTVisitor<
                           NameCollector, slang::ast::VisitFlags::AllGood> {
  public:
@@ -116,9 +118,12 @@ class NameCollector : public slang::ast::ASTVisitor<
               .prefix = prefix,
               .start = path.rootExpr,
               .ends_at_prefix = path.fullExpr == prefix,
-              .written = written});
+              .written = written,
+              .lands = nonblocking_ ? hir::WriteLands::kInTheNbaRegion
+                                    : hir::WriteLands::kAsTheBodyRuns});
     }
     const bool outer_writing = std::exchange(writing_, false);
+    const bool outer_nonblocking = std::exchange(nonblocking_, false);
     for (const slang::ast::Expression& elem : path) {
       if (const auto* select =
               elem.as_if<slang::ast::ElementSelectExpression>()) {
@@ -138,6 +143,7 @@ class NameCollector : public slang::ast::ASTVisitor<
       }
     }
     writing_ = outer_writing;
+    nonblocking_ = outer_nonblocking;
   }
 
   void handle(const slang::ast::AssignmentExpression& assign) {
@@ -145,11 +151,15 @@ class NameCollector : public slang::ast::ASTVisitor<
       Write(assign.left());
       return;
     }
+    // A nonblocking assignment's update lands in the NBA region (LRM 10.4.2),
+    // while what selects inside its target is read as it runs.
+    const bool outer = std::exchange(nonblocking_, assign.isNonBlocking());
     if (assign.isCompound()) {
       ReadAndWrite(assign.left());
     } else {
       Write(assign.left());
     }
+    nonblocking_ = outer;
     assign.right().visit(*this);
   }
 
@@ -345,6 +355,7 @@ class NameCollector : public slang::ast::ASTVisitor<
   slang::ast::EvalContext* eval_context_;
   std::vector<NameInText>* names_;
   bool writing_ = false;
+  bool nonblocking_ = false;
   bool in_action_ = false;
 };
 
@@ -453,27 +464,31 @@ auto IsStateOutside(
 
 // What `name` states of its declaration: all of it where its prefix is the
 // name itself, or where the declaration has no part a select states; the part
-// its prefix names otherwise. A write that goes on past its prefix into a
-// value whose parts are stated by selects -- an entry of an associative array,
-// an element at an index the program computes -- writes only some of what the
-// prefix names, so it states nothing, since what a write states is taken out
-// of what is read.
-auto PartNamed(const NameInText& name) -> std::optional<StatedPart> {
+// its prefix names otherwise.
+auto PartNamed(const NameInText& name) -> StatedPart {
   const PartAddressing addressing = PartAddressingOf(name.symbol->getType());
   if (name.prefix == name.start || addressing == PartAddressing::kWholeOnly) {
     return WholePart{};
   }
-  if (name.written && !name.ends_at_prefix &&
-      addressing == PartAddressing::kSelects) {
-    return std::nullopt;
-  }
   return SelectedParts{.prefixes = {name.prefix}};
 }
 
-// One access per declaration `names` read, or wrote, in the order the text
-// first names each, holding every prefix it names that declaration by once;
-// all of the declaration where any name reaches all of it.
-auto AccessesOf(std::span<const NameInText> names, bool written)
+// How much of the part `name` states its write reaches. A write that goes on
+// past a prefix that is a select into a value whose parts are stated by
+// selects -- an entry of an associative array, an element at an index the
+// program computes -- writes only somewhere inside what the prefix names.
+auto WriteReachOf(const NameInText& name) -> hir::WriteReach {
+  const bool inside =
+      name.prefix != name.start && !name.ends_at_prefix &&
+      PartAddressingOf(name.symbol->getType()) == PartAddressing::kSelects;
+  return inside ? hir::WriteReach::kSomewhereInside : hir::WriteReach::kWhole;
+}
+
+// One access per declaration of the `names` `kept` keeps, in the order the
+// text first names each, holding every prefix it names that declaration by
+// once; all of the declaration where any name reaches all of it.
+template <typename Keep>
+auto AccessesOf(std::span<const NameInText> names, const Keep& kept)
     -> std::vector<AccessedPart> {
   std::vector<AccessedPart> out;
   // Where each declaration's access stands in `out`. A prefix and the start
@@ -482,27 +497,26 @@ auto AccessesOf(std::span<const NameInText> names, bool written)
   std::unordered_map<const slang::ast::ValueSymbol*, std::size_t> access_of;
   std::unordered_set<const slang::ast::Expression*> prefixes_kept;
   for (const NameInText& name : names) {
-    if (name.written != written) continue;
-    std::optional<StatedPart> part = PartNamed(name);
-    if (!part.has_value()) continue;
+    if (!kept(name)) continue;
+    StatedPart part = PartNamed(name);
     const auto [at, first] = access_of.try_emplace(name.symbol, out.size());
     if (first) {
-      if (const auto* selected = std::get_if<SelectedParts>(&*part)) {
+      if (const auto* selected = std::get_if<SelectedParts>(&part)) {
         prefixes_kept.insert(selected->prefixes.front());
       }
       out.push_back(
-          {.symbol = name.symbol, .part = *std::move(part), .reached_by = {}});
+          {.symbol = name.symbol, .part = std::move(part), .reached_by = {}});
       continue;
     }
     AccessedPart& access = out[at->second];
     auto* named = std::get_if<SelectedParts>(&access.part);
     if (named == nullptr) continue;
-    if (std::holds_alternative<WholePart>(*part)) {
+    if (std::holds_alternative<WholePart>(part)) {
       access.part = WholePart{};
       continue;
     }
     const slang::ast::Expression* prefix =
-        std::get<SelectedParts>(*part).prefixes.front();
+        std::get<SelectedParts>(part).prefixes.front();
     if (prefixes_kept.insert(prefix).second) named->prefixes.push_back(prefix);
   }
   // Every name the text reaches a declaration by, read or written, is one it
@@ -531,8 +545,25 @@ auto AccessesCollected(
   std::erase_if(names, [&](const NameInText& name) {
     return !IsStateOutside(*name.symbol, declarations);
   });
-  return NodeAccesses{
-      .reads = AccessesOf(names, false), .writes = AccessesOf(names, true)};
+  NodeAccesses accesses{
+      .reads = AccessesOf(
+          names, [](const NameInText& name) { return !name.written; }),
+      .writes = {}};
+  for (const hir::WriteLands lands :
+       {hir::WriteLands::kAsTheBodyRuns, hir::WriteLands::kInTheNbaRegion}) {
+    for (const hir::WriteReach reach :
+         {hir::WriteReach::kWhole, hir::WriteReach::kSomewhereInside}) {
+      accesses.writes.push_back(
+          WriteGroup{
+              .lands = lands,
+              .reach = reach,
+              .parts = AccessesOf(names, [&](const NameInText& name) {
+                return name.written && name.lands == lands &&
+                       WriteReachOf(name) == reach;
+              })});
+    }
+  }
+  return accesses;
 }
 
 // What `node` reads and writes of the state there before it runs.

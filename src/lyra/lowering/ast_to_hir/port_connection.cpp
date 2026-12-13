@@ -581,7 +581,7 @@ auto ConnectDataPort(
   const support::PortDirection direction = data.direction;
   hir::PortEndpoint endpoint;
   hir::ExprId peer{};
-  std::vector<hir::SensitivityEntry> sensitivity;
+  std::vector<hir::StaticPrefix> sensitivity;
 
   switch (direction) {
     case support::PortDirection::kInput: {
@@ -610,12 +610,13 @@ auto ConnectDataPort(
       auto peer_or = scope.LowerExpr(*expr, frame);
       if (!peer_or) return std::unexpected(std::move(peer_or.error()));
       peer = frame.Exprs().Add(*std::move(peer_or));
-      auto entries = unit_lowerer.SensitivityEntriesOf(
+      auto static_prefixes = unit_lowerer.StaticPrefixesOf(
           scope,
           unit_lowerer.Sensitivity().AnalyzeReads(*expr, *child.instance),
           frame);
-      if (!entries) return std::unexpected(std::move(entries.error()));
-      sensitivity = *std::move(entries);
+      if (!static_prefixes)
+        return std::unexpected(std::move(static_prefixes.error()));
+      sensitivity = *std::move(static_prefixes);
       break;
     }
     case support::PortDirection::kOutput: {
@@ -635,9 +636,9 @@ auto ConnectDataPort(
       auto peer_or = scope.LowerExpr(*target, frame);
       if (!peer_or) return std::unexpected(std::move(peer_or.error()));
       peer = frame.Exprs().Add(*std::move(peer_or));
-      sensitivity = {hir::SensitivityEntry{
+      sensitivity = {hir::StaticPrefix{
           .cell = unit_lowerer.RoutedMemberCell(child.home_frame, port_route),
-          .part = hir::WatchedWhole{}}};
+          .part = hir::WholeCell{}}};
       break;
     }
     case support::PortDirection::kRef: {

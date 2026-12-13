@@ -1185,14 +1185,14 @@ auto LowerDisableWatcher(
   // An attempt reads its own saved copy of each variable it saved (LRM
   // 16.14.6.1), so a later change to the variable reaches no attempt; only the
   // rest of what the condition reads is watched.
-  std::vector<hir::SensitivityEntry> watched;
-  for (const hir::SensitivityEntry& entry : disable.sensitivity) {
-    const auto* var = std::get_if<hir::ProceduralVarRef>(&entry.cell);
+  std::vector<hir::StaticPrefix> watched;
+  for (const hir::StaticPrefix& static_prefix : disable.sensitivity) {
+    const auto* var = std::get_if<hir::ProceduralVarRef>(&static_prefix.cell);
     const bool is_saved =
         var != nullptr && std::ranges::any_of(saved, [&](hir::ExprId id) {
           return ProceduralVarRead(action.HirBody().exprs.Get(id)) == var->var;
         });
-    if (!is_saved) watched.push_back(entry);
+    if (!is_saved) watched.push_back(static_prefix);
   }
   auto waited =
       BuildValueChangeWaitStmt(body_block_builder, body_frame, action, watched);

@@ -630,13 +630,10 @@ auto OnlySetupOf(
 }
 
 // A registration of a process that was rewritten: the call, how its entry
-// hands the run a body, the started call that body is, and what that call
-// names.
+// hands the run a body, and the process that body is.
 struct RewrittenRegistration {
   const mir::CallExpr* registration;
   support::HandsTheRunABody hands;
-  const mir::CallExpr* started;
-  const mir::Direct* started_direct;
   mir::CallableId process;
 };
 
@@ -679,11 +676,7 @@ auto RewrittenRegistrationOf(
         "alone -- please report this as a bug");
   }
   return RewrittenRegistration{
-      .registration = call,
-      .hands = *hands,
-      .started = started,
-      .started_direct = started_direct,
-      .process = target->callable};
+      .registration = call, .hands = *hands, .process = target->callable};
 }
 
 // Whether `block`, at any depth, registers a process that was rewritten.
@@ -747,10 +740,10 @@ auto InternReactionDefinition(
   return std::move(record).Intern();
 }
 
-// `register_coroutine(scope, instance, runs_as, &definition, body(*object))`
-// becomes `register_reaction(scope, instance, runs_as, &definition, &reaction,
-// (void*)&*object)`: the same process, handed to the run as the parts its body
-// was split into.
+// `register_coroutine(scope, instance, runs_as, &definition, object,
+// body(*self))` becomes `register_reaction(scope, instance, runs_as,
+// &definition, object, &reaction)`: the same process, handed to the run as the
+// parts its body was split into.
 auto RewriteRegistrations(
     const mir::CompilationUnit& unit, const mir::CallableCode& code,
     const RewrittenProcesses& rewritten) -> mir::CallableCode {
@@ -764,30 +757,14 @@ auto RewriteRegistrations(
         if (!registration.has_value()) {
           return std::nullopt;
         }
-        const mir::ExprId receiver = *registration->started_direct->receiver;
-        const mir::TypeId object_type = from.exprs.Get(receiver).type;
-        const mir::ExprId object = rebuild.Add(
-            mir::Expr{
-                .data =
-                    mir::CastExpr{
-                        .operand = rebuild.Add(
-                            mir::MakeAddressOfExpr(
-                                rebuild.Expr(receiver),
-                                unit.types.Intern(
-                                    mir::Type{mir::PointerType{
-                                        .pointee = object_type,
-                                        .ownership = mir::PointerOwnership::
-                                            kBorrowed}})))},
-                .type = mir::ErasedPointer(unit.types)});
-        const mir::ExprId reaction_address = mir::BuildConstantAddress(
-            unit, rewritten.at(registration->process), rebuild);
         std::vector<mir::ExprId> operands;
         for (std::size_t i = 0; i < registration->hands.body_at; ++i) {
           operands.push_back(
               rebuild.Expr(registration->registration->arguments.at(i)));
         }
-        operands.push_back(reaction_address);
-        operands.push_back(object);
+        operands.push_back(
+            mir::BuildConstantAddress(
+                unit, rewritten.at(registration->process), rebuild));
         return mir::MakeCallExpr(
             mir::Direct{.target = registration->hands.as_a_reaction},
             std::move(operands), expr.type);
@@ -852,8 +829,8 @@ auto SplitReactions(mir::CompilationUnit unit) -> mir::CompilationUnit {
     }
   }
 
-  // Each process split around its loop becomes its pass, one that never stops
-  // its own setup, and every code registering either hands it to the run as a
+  // Each process split around its loop becomes its pass, and one that never
+  // stops its own setup; every code registering one hands it to the run as a
   // reaction.
   return mir::RewriteEachCode(
       std::move(unit),

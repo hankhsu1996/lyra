@@ -1274,6 +1274,39 @@ parallel_cc_test(
     ],
 )
 
+# The same corpus on the same path, built with every optional rewrite of MIR
+# skipped and no process stating a hint, so the run has nothing to rank either.
+# None of that work may change what the standard requires, so the path's
+# records hold it as they hold the gate's run. Lyra's own choices are left out:
+# where the standard leaves the answer to the tool, as the order of a pass
+# (LRM 4.7), that work is what made the choice. It answers nothing a change
+# asks, so it is `manual` and runs on a schedule.
+parallel_cc_test(
+    name = "llvm_unoptimized_tests",
+    srcs = ["conformance_test.cpp"],
+    args = [
+        "--path",
+        "llvm",
+        "--cases",
+        "standard",
+        "--build-option",
+        "--mir-enable-passes=none",
+        "--build-option",
+        "--process-hints=none",
+    ],
+    compiles_at_once = _COMPILES_AT_ONCE,
+    copts = LYRA_COPTS,
+    data = CONFORMANCE_DATA,
+    shard_count = 48,
+    tags = ["manual"],
+    deps = [
+        ":framework",
+        "@bazel_tools//tools/cpp/runfiles",
+        "@fmt",
+        "@googletest//:gtest",
+    ],
+)
+
 # The corpus read as a set of designs rather than as a set of claims about
 # IEEE 1800: every one of them compiled twice, to hold the compiler to answering
 # the same way both times, and the text it wrote to nesting no deeper than a C++

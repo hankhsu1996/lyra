@@ -13,6 +13,7 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/base/function_ref.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/simulation_error.hpp"
@@ -1051,12 +1052,24 @@ void StoreInto(T& storage, const T& value) {
   storage = value;
 }
 
+// What a net keeps of itself, once, for the references to its own value: where
+// its waits are told, and what a write to it lands in. What a driver of a
+// resolved net writes is positions of physical nets, which every name reaching
+// them shows (LRM 23.3.3.7, 10.11), so a write lands in its name there; one
+// with no resolution is decided by its one driver and joined to nothing
+// (LRM 6.6.7), so a write lands in the net itself.
+struct NetHolding {
+  Observable* reports_to;
+  WrittenStorage written_to;
+};
+
 // The value a net shows of its own, held by that net (LRM 6.5). Only the net
 // changes it -- resolving, taking its one driver's value, or a forced one --
 // and the net tells its own waits when it does, so a wait reached through a
 // reference to it enrols on the net, and a write through one never happens.
+// One word, as every other holder is, since every reference carries one.
 struct HeldByNet {
-  Observable* net;
+  const NetHolding* holding;
 };
 
 // What holds the storage a reference names, which is what a write through the
@@ -1114,7 +1127,7 @@ struct ErasedReference {
               return object->Quiet();
             },
             [] [[gnu::always_inline]] (const HeldByNet& net) {
-              return net.net->Quiet();
+              return net.holding->reports_to->Quiet();
             }},
         holder);
   }
@@ -1154,6 +1167,19 @@ struct ErasedReference {
   // variable or the object's event source. Storage that belongs to nothing
   // answers with none, since no write to it is ever told.
   [[nodiscard]] auto ReportsTo() const -> Observable*;
+
+  // Visits each membership a change of the part at `within`, from the part the
+  // reference names, reaches where what holds the storage tells its waits, as
+  // one telling only that the part may have changed visits them.
+  void ForEachWaitReachedBy(
+      const VariablePart& within,
+      base::FunctionRef<void(WaitMembership&)> visit) const;
+
+  // The storage a write through the reference lands in, as the design names
+  // it: none where nothing is told about the storage, the place that reports
+  // it, or the net, by the name the reference was bound to, wherever its member
+  // is bound later.
+  [[nodiscard]] auto WrittenTo() const -> WrittenStorage;
 
   // States that something drives the storage continuously (LRM 10.3), which
   // is what decides what a variable shows once nothing overrides it (LRM

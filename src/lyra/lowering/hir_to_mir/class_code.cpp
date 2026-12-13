@@ -109,7 +109,7 @@ auto ClassConstructorPrototype(UnitLowerer& unit_lowerer, hir::ClassId cls)
       params.push_back(*type);
     }
   }
-  params.push_back(unit.builtins.read_report_ptr);
+  params.push_back(unit.builtins.access_report_ptr);
   const bool track_caller = unit_lowerer.Hir()
                                 .classes.Declaration(cls)
                                 .constructor->interface.track_caller;

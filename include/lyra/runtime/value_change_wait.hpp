@@ -3,8 +3,8 @@
 #include <span>
 #include <vector>
 
+#include "lyra/runtime/access_report.hpp"
 #include "lyra/runtime/observation.hpp"
-#include "lyra/runtime/read_report.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/wait.hpp"
 
@@ -155,7 +155,7 @@ class ReachedPlacesAwaiter : public WatchingAwaiter {
 
   // Watches what `reports` reached, leaving each empty for the evaluation
   // after.
-  void WatchReached(std::span<ReadReport* const> reports);
+  void WatchReached(std::span<AccessReport* const> reports);
 };
 
 // Waiting for a condition the body itself tests (LRM 9.4.3). It watches the
@@ -179,7 +179,7 @@ class LevelConditionAwaiter final : public ReachedPlacesAwaiter {
   ~LevelConditionAwaiter() override;
 
   // Watches what the test just made reached, as `reports` hold it.
-  void Watch(std::span<ReadReport* const> reports);
+  void Watch(std::span<AccessReport* const> reports);
 
   void StopAgain(Stopping& stopping) override;
 };
@@ -205,7 +205,7 @@ class RecollectingEventAwaiter final : public ReachedPlacesAwaiter {
   // Watches what the evaluation of `observations` just made reached, as
   // `reports` hold it, one report per observation.
   void Watch(
-      std::span<ReadReport* const> reports,
+      std::span<AccessReport* const> reports,
       std::span<const Observation* const> observations);
 
   void StopAgain(Stopping& stopping) override;
@@ -227,9 +227,9 @@ class RecollectingEventAwaiter final : public ReachedPlacesAwaiter {
 // settled, for each dialect: a per-change observer, and a per-interval one.
 // Each states the dialect of the process making it, whose executions are then
 // intervals or not.
-[[nodiscard]] auto WaitPerChangeOnImplicitList(const ReadReport* report)
+[[nodiscard]] auto WaitPerChangeOnImplicitList(const AccessReport* report)
     -> StandingAwaiter;
-[[nodiscard]] auto WaitPerIntervalOnImplicitList(const ReadReport* report)
+[[nodiscard]] auto WaitPerIntervalOnImplicitList(const AccessReport* report)
     -> PerIntervalAwaiter;
 
 // The wait of a continuous assignment or a procedural continuous assignment,

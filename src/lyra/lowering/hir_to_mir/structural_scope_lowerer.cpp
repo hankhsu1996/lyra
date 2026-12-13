@@ -56,6 +56,7 @@
 #include "lyra/lowering/hir_to_mir/net_declaration.hpp"
 #include "lyra/lowering/hir_to_mir/path_select.hpp"
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
+#include "lyra/lowering/hir_to_mir/process_code.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/sampled_history.hpp"
@@ -1179,11 +1180,33 @@ auto StartedBody(
       unit_lowerer.Unit().builtins.coroutine_void);
 }
 
+// The callables of a static process on the scope's class: the body it runs,
+// and the hints it states to the run before it runs, where it states any.
+struct ProcessCallables {
+  mir::CallableId body;
+  std::optional<mir::CallableId> hints;
+};
+
+// Adds the code of a static process to `owner` as methods of it.
+auto AddProcessCallables(
+    mir::CompilationUnit& unit, mir::ClassId owner, ProcessCode code)
+    -> ProcessCallables {
+  std::optional<mir::CallableId> hints;
+  if (code.hints.has_value()) {
+    hints = unit.AddClassCallable(owner, std::nullopt, *std::move(code.hints));
+  }
+  return ProcessCallables{
+      .body = unit.AddClassCallable(owner, std::nullopt, std::move(code.body)),
+      .hints = hints};
+}
+
 // The unit's record of a static process it starts: what kind of process it
-// is and where the source writes it, which every instance starting it shares.
+// is, where the source writes it and the hints it states, which every
+// instance starting it shares.
 auto InternProcessDefinition(
     UnitLowerer& unit_lowerer, support::StartKind kind,
-    diag::SourceSpan written_at) -> mir::ConstantId {
+    diag::SourceSpan written_at, std::optional<mir::CallableId> hints)
+    -> mir::ConstantId {
   using Record = abi::ProcessDefinition;
   const mir::CompilationUnit& unit = unit_lowerer.Unit();
   const mir::ConstantId location =
@@ -1196,19 +1219,30 @@ auto InternProcessDefinition(
       &Record::written_at, mir::ConstantValue{mir::PointerValue{
                                .to = mir::ConstantRef{.constant = location},
                                .type = unit.constants.Get(location).type}});
+  record.Set(
+      &Record::state_hints,
+      hints.has_value() ? mir::ConstantValue{mir::PointerValue{
+                              .to = mir::FunctionRef{.callable = *hints},
+                              .type = record.TypeOf(&Record::state_hints)}}
+                        : mir::ConstantValue{mir::NullValue{}});
   return std::move(record).Intern();
 }
 
-// Hands `body` to the run, in the scope's `activate` body, as a static process
-// of `kind` that evaluates the code of `runs_as` (LRM 9.2, 24.3.1). Every
+// Hands `process` to the run, in the scope's `activate` body, as a static
+// process of `kind` that evaluates the code of `runs_as` (LRM 9.2, 24.3.1),
+// with the object its body runs on, which its hints are stated on. Every
 // process is handed over as the coroutine it is; the rewrite of a body that
 // stops only at its head hands it over as a reaction instead.
 void AppendRegistration(
     UnitLowerer& unit_lowerer, const WalkFrame& activate_frame,
-    mir::ExprId runs_as, mir::CallableId body, support::StartKind kind,
+    mir::ExprId runs_as, ProcessCallables process, support::StartKind kind,
     diag::SourceSpan written_at) {
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder block = activate_frame.Builder();
+  const mir::ExprId object = block.Add(
+      mir::Expr{
+          .data = mir::CastExpr{.operand = OwningScope(activate_frame)},
+          .type = mir::ErasedPointer(unit.types)});
   block.AppendStmt(
       mir::ExprStmt{
           .expr = block.Add(
@@ -1218,16 +1252,18 @@ void AppendRegistration(
                    CreatingInstance(unit_lowerer, activate_frame), runs_as,
                    mir::BuildConstantAddress(
                        unit,
-                       InternProcessDefinition(unit_lowerer, kind, written_at),
+                       InternProcessDefinition(
+                           unit_lowerer, kind, written_at, process.hints),
                        block),
-                   StartedBody(unit_lowerer, activate_frame, body)},
+                   object,
+                   StartedBody(unit_lowerer, activate_frame, process.body)},
                   unit.builtins.void_type))});
 }
 
-// Registers the body of a continuous driver as a method of `owner`, where the
-// drive runs one, which the drives the run carries do not; the unit's
+// Registers the code of a continuous driver as methods of `owner`, where the
+// drive runs a process, which the drives the run carries do not; the unit's
 // callables are added here, at their owner, so a drive's lowering answers its
-// body rather than adding it. A continuous driver, alone among static
+// code rather than adding it. A continuous driver, alone among static
 // processes, may be created by one instance's text and evaluate another's
 // code: the drive across a child's output port is created by the
 // instantiation and reads the child's port (LRM 4.9.6). It is seeded from the
@@ -1235,26 +1271,36 @@ void AppendRegistration(
 // 18.14.1, 24.3.2).
 void AppendDriverRegistration(
     UnitLowerer& unit_lowerer, const WalkFrame& activate_frame,
-    mir::ClassId owner, mir::ExprId runs_as,
-    std::optional<mir::CallableCode> body, diag::SourceSpan written_at) {
-  if (!body.has_value()) return;
+    mir::ClassId owner, mir::ExprId runs_as, std::optional<ProcessCode> code,
+    diag::SourceSpan written_at) {
+  if (!code.has_value()) return;
   AppendRegistration(
       unit_lowerer, activate_frame, runs_as,
-      unit_lowerer.Unit().AddClassCallable(
-          owner, std::nullopt, *std::move(body)),
+      AddProcessCallables(unit_lowerer.Unit(), owner, *std::move(code)),
       support::StartKind::kContinuousDriver, written_at);
 }
 
-// Registers `body` in the scope's `activate` body as a process of `kind`, which
-// says which turn it starts in with the scope (LRM 9.2), evaluating the code of
-// the instance whose text holds it.
+// Registers `process` in the scope's `activate` body as a process of `kind`,
+// which says which turn it starts in with the scope (LRM 9.2), evaluating the
+// code of the instance whose text holds it.
+void AppendProcessRegistration(
+    UnitLowerer& unit_lowerer, const WalkFrame& activate_frame,
+    ProcessCallables process, support::StartKind kind,
+    diag::SourceSpan written_at) {
+  AppendRegistration(
+      unit_lowerer, activate_frame,
+      CreatingInstance(unit_lowerer, activate_frame), process, kind,
+      written_at);
+}
+
+// The same for a process the tool synthesizes, which states no hints.
 void AppendProcessRegistration(
     UnitLowerer& unit_lowerer, const WalkFrame& activate_frame,
     mir::CallableId body, support::StartKind kind,
     diag::SourceSpan written_at) {
-  AppendRegistration(
+  AppendProcessRegistration(
       unit_lowerer, activate_frame,
-      CreatingInstance(unit_lowerer, activate_frame), body, kind, written_at);
+      ProcessCallables{.body = body, .hints = std::nullopt}, kind, written_at);
 }
 
 // Registers `body`, a final procedure of the scope, to be called at the end of
@@ -4010,8 +4056,8 @@ void StructuralScopeLowerer::PopulateBodies() {
       Refuse(std::move(code_or.error()));
       continue;
     }
-    const mir::CallableId body = unit_lowerer.Unit().AddClassCallable(
-        class_id_, std::nullopt, *std::move(code_or));
+    const ProcessCallables process = AddProcessCallables(
+        unit_lowerer.Unit(), class_id_, *std::move(code_or));
     // A final procedure is called when the simulation ends, and every other
     // kind starts with the scope (LRM 9.2), registered as the kind it is. What
     // an `always_comb` is at time zero holds of an `always_latch` too (LRM
@@ -4019,7 +4065,7 @@ void StructuralScopeLowerer::PopulateBodies() {
     using support::StartKind;
     const auto starts_as = [&](StartKind kind) {
       AppendProcessRegistration(
-          unit_lowerer, activate_frame, body, kind, p.span);
+          unit_lowerer, activate_frame, process, kind, p.span);
     };
     std::visit(
         Overloaded{
@@ -4028,7 +4074,7 @@ void StructuralScopeLowerer::PopulateBodies() {
             },
             [&](const hir::FinalProcess&) {
               AppendFinalRegistration(
-                  unit_lowerer, activate_frame, body, p.span);
+                  unit_lowerer, activate_frame, process.body, p.span);
             },
             [&](const hir::AlwaysProcess&) {
               starts_as(StartKind::kAlwaysProcedure);
@@ -4123,10 +4169,10 @@ void StructuralScopeLowerer::PopulateBodies() {
       Refuse(std::move(drives.error()));
       continue;
     }
-    for (std::optional<mir::CallableCode>& body : *drives) {
+    for (std::optional<ProcessCode>& code : *drives) {
       AppendDriverRegistration(
           unit_lowerer, activate_frame, class_id_,
-          CreatingInstance(unit_lowerer, activate_frame), std::move(body),
+          CreatingInstance(unit_lowerer, activate_frame), std::move(code),
           gate.span);
     }
   }

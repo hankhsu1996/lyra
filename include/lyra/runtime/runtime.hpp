@@ -19,6 +19,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/base/time.hpp"
+#include "lyra/runtime/access_report.hpp"
 #include "lyra/runtime/assertion_control.hpp"
 #include "lyra/runtime/bound_members.hpp"
 #include "lyra/runtime/carried_drives.hpp"
@@ -39,8 +40,10 @@
 #include "lyra/runtime/program_threads.hpp"
 #include "lyra/runtime/randomization.hpp"
 #include "lyra/runtime/reaction.hpp"
+#include "lyra/runtime/reaction_order.hpp"
 #include "lyra/runtime/region.hpp"
 #include "lyra/runtime/rng.hpp"
+#include "lyra/runtime/run_optimizations.hpp"
 #include "lyra/runtime/run_time_class.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
@@ -179,6 +182,19 @@ class Runtime final : public RuntimeEffects {
   // an update. It is kept for as long as it or anything it started runs.
   // Public because the free registration functions live outside this class.
   void AdoptProcess(std::shared_ptr<RuntimeProcess> process);
+
+  // Takes the hints `definition` states of the process `writer`, said on
+  // `object`, where something the run does has a use for them: what it writes
+  // as it runs, which orders the reactions those writes reach after it. Public
+  // because the free registration functions live outside this class.
+  void TakeHints(
+      const abi::ProcessDefinition& definition, void* object,
+      ReactionOrder::Writer writer);
+
+  // What the reactions watch, or which of them run, changed: a reaction's
+  // setup has built its wait, whose places a write may reach, or a reaction
+  // ended, so the order ranks them afresh.
+  void MarkReactionOrderStale() noexcept;
 
   // Runs an assertion's pass or fail statement as an execution of no lineage
   // (LRM 16.4, 16.14.1), here and to its first stop, and keeps it until it
@@ -398,7 +414,8 @@ class Runtime final : public RuntimeEffects {
   auto LaterSlotAt(SimTime when) -> TimeSlot&;
   // LRM 4.4, 4.5: moves time to the earliest later slot that holds something
   // and makes its events the current slot's, or answers false where none is
-  // left.
+  // left. The reactions are ranked afresh here, between two slots, where what
+  // they watch, or what writes it, changed since they last were.
   auto AdvanceToNextSlot() -> bool;
 
   void EnsureReadyToRun();
@@ -557,6 +574,14 @@ class Runtime final : public RuntimeEffects {
   BoundMembers bound_members_;
   CarriedDrives carried_drives_;
   std::unordered_set<const VariableCell*> driven_continuously_;
+  // What the run may do to cost less, as its command line leaves it.
+  RunOptimizations optimizations_;
+  // The order a pass takes the reactions woken in it in, whose lists of
+  // reactions set aside outlive every reaction.
+  ReactionOrder order_;
+  // What each static process's hints are said into as it is registered, one
+  // after another, emptied for each.
+  AccessReport hints_ = AccessReport::ForWrites();
   // Every reaction of the run, released after the processes made for them
   // and before the queues above, which one still waiting sits in.
   ReactionTable reactions_;
@@ -640,14 +665,17 @@ class Runtime final : public RuntimeEffects {
 // The two are one operation over the two ways a body is compiled: a coroutine
 // the run resumes where it stopped, and a body that runs to its end each time
 // it is triggered, which `reaction` says how the body was split into, and whose
-// parts the run calls on `object`.
+// parts the run calls on `object`, the object either body runs on. The hints
+// the definition states are taken here, on `object`, where every reference is
+// bound and no process has run yet.
 void RegisterCoroutine(
     Scope* owning_scope, Scope* unit_instance, Scope* runs_as,
-    const abi::ProcessDefinition* definition, Coroutine<void> coroutine);
+    const abi::ProcessDefinition* definition, void* object,
+    Coroutine<void> coroutine);
 void RegisterReaction(
     Scope* owning_scope, Scope* unit_instance, Scope* runs_as,
-    const abi::ProcessDefinition* definition,
-    const abi::ReactionDefinition* reaction, void* object);
+    const abi::ProcessDefinition* definition, void* object,
+    const abi::ReactionDefinition* reaction);
 
 // Reached by the generated registration of a final procedure: keeps `call`, a
 // final procedure bound to its instance, to be called at the end of

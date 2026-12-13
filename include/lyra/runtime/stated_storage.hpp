@@ -7,6 +7,7 @@
 #include <type_traits>
 #include <variant>
 
+#include "lyra/runtime/access_report.hpp"
 #include "lyra/runtime/any.hpp"
 #include "lyra/runtime/assertion_control.hpp"
 #include "lyra/runtime/cancellation.hpp"
@@ -26,7 +27,6 @@
 #include "lyra/runtime/open_write.hpp"
 #include "lyra/runtime/process_control.hpp"
 #include "lyra/runtime/property_wait.hpp"
-#include "lyra/runtime/read_report.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/shared_pointer.hpp"
 #include "lyra/runtime/timer.hpp"
@@ -99,7 +99,7 @@ constexpr void ForEachDeclaredObjectClass(const Visit& visit) {
   using support::LibraryDecl;
   visit(LibraryDecl::kTrigger, BuiltIn<Trigger>{});
   visit(LibraryDecl::kObservation, BuiltIn<Observation>{});
-  visit(LibraryDecl::kReadReport, BuiltIn<ReadReport>{});
+  visit(LibraryDecl::kAccessReport, BuiltIn<AccessReport>{});
   visit(LibraryDecl::kDelayWait, BuiltIn<DelayAwaiter>{});
   visit(LibraryDecl::kNbaRegionWait, BuiltIn<NbaRegionAwaiter>{});
   visit(LibraryDecl::kNamedRegionWait, BuiltIn<NamedRegionAwaiter>{});

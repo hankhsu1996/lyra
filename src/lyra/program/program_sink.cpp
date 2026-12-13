@@ -236,28 +236,35 @@ void BindEngineEntries(const auto& add) {
       &lyra_rt_wait_on_property_evaluation);
   add("lyra_rt_attempts_of", &lyra_rt_attempts_of);
   add("lyra_rt_bind_property_evaluation", &lyra_rt_bind_property_evaluation);
-  add("lyra_rt_read_report_for_waited_evaluation",
-      &lyra_rt_read_report_for_waited_evaluation);
-  add("lyra_rt_read_report_for_implicit_list",
-      &lyra_rt_read_report_for_implicit_list);
-  add("lyra_rt_read_report_for_constant_evaluation",
-      &lyra_rt_read_report_for_constant_evaluation);
-  add("lyra_rt_read_report_add", &lyra_rt_read_report_add);
-  add("lyra_rt_read_report_add_compared", &lyra_rt_read_report_add_compared);
-  add("lyra_rt_read_report_add_object", &lyra_rt_read_report_add_object);
-  add("lyra_rt_read_report_exclude", &lyra_rt_read_report_exclude);
-  add("lyra_rt_read_report_settle_as_implicit_list",
-      &lyra_rt_read_report_settle_as_implicit_list);
-  add("lyra_rt_read_report_enter", &lyra_rt_read_report_enter);
-  add("lyra_rt_read_report_leave", &lyra_rt_read_report_leave);
-  add("lyra_rt_read_report_runs_the_body", &lyra_rt_read_report_runs_the_body);
-  add("lyra_rt_read_report_evaluates_as_constant",
-      &lyra_rt_read_report_evaluates_as_constant);
-  add("lyra_rt_read_report_begin_evaluation",
-      &lyra_rt_read_report_begin_evaluation);
-  add("lyra_rt_read_report_end_evaluation",
-      &lyra_rt_read_report_end_evaluation);
-  add("lyra_rt_read_report_clear", &lyra_rt_read_report_clear);
+  add("lyra_rt_access_report_for_waited_evaluation",
+      &lyra_rt_access_report_for_waited_evaluation);
+  add("lyra_rt_access_report_for_implicit_list",
+      &lyra_rt_access_report_for_implicit_list);
+  add("lyra_rt_access_report_for_constant_evaluation",
+      &lyra_rt_access_report_for_constant_evaluation);
+  add("lyra_rt_access_report_add", &lyra_rt_access_report_add);
+  add("lyra_rt_access_report_add_compared",
+      &lyra_rt_access_report_add_compared);
+  add("lyra_rt_access_report_add_object", &lyra_rt_access_report_add_object);
+  add("lyra_rt_access_report_exclude", &lyra_rt_access_report_exclude);
+  add("lyra_rt_access_report_add_written", &lyra_rt_access_report_add_written);
+  add("lyra_rt_access_report_add_written_somewhere_inside",
+      &lyra_rt_access_report_add_written_somewhere_inside);
+  add("lyra_rt_access_report_settle_as_implicit_list",
+      &lyra_rt_access_report_settle_as_implicit_list);
+  add("lyra_rt_access_report_enter", &lyra_rt_access_report_enter);
+  add("lyra_rt_access_report_leave", &lyra_rt_access_report_leave);
+  add("lyra_rt_access_report_runs_the_body",
+      &lyra_rt_access_report_runs_the_body);
+  add("lyra_rt_access_report_states_reads",
+      &lyra_rt_access_report_states_reads);
+  add("lyra_rt_access_report_evaluates_as_constant",
+      &lyra_rt_access_report_evaluates_as_constant);
+  add("lyra_rt_access_report_begin_evaluation",
+      &lyra_rt_access_report_begin_evaluation);
+  add("lyra_rt_access_report_end_evaluation",
+      &lyra_rt_access_report_end_evaluation);
+  add("lyra_rt_access_report_clear", &lyra_rt_access_report_clear);
   add("lyra_rt_evaluation_in_progress", &lyra_rt_evaluation_in_progress);
   add("lyra_rt_refuse_report", &lyra_rt_refuse_report);
   add("lyra_rt_event_new", &lyra_rt_event_new);
@@ -833,7 +840,7 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_hierarchy_segment_destroy", &lyra_rt_hierarchy_segment_destroy);
   add("lyra_rt_trigger_destroy", &lyra_rt_trigger_destroy);
   add("lyra_rt_observation_destroy", &lyra_rt_observation_destroy);
-  add("lyra_rt_read_report_destroy", &lyra_rt_read_report_destroy);
+  add("lyra_rt_access_report_destroy", &lyra_rt_access_report_destroy);
   add("lyra_rt_delay_wait_destroy", &lyra_rt_delay_wait_destroy);
   add("lyra_rt_nba_region_wait_destroy", &lyra_rt_nba_region_wait_destroy);
   add("lyra_rt_named_region_wait_destroy", &lyra_rt_named_region_wait_destroy);
@@ -897,7 +904,7 @@ void BindValueEntries(const auto& add) {
       &lyra_rt_hierarchy_segment_relocate);
   add("lyra_rt_trigger_relocate", &lyra_rt_trigger_relocate);
   add("lyra_rt_observation_relocate", &lyra_rt_observation_relocate);
-  add("lyra_rt_read_report_relocate", &lyra_rt_read_report_relocate);
+  add("lyra_rt_access_report_relocate", &lyra_rt_access_report_relocate);
   add("lyra_rt_dpi_open_array_relocate", &lyra_rt_dpi_open_array_relocate);
   add("lyra_rt_channel_cancellation_relocate",
       &lyra_rt_channel_cancellation_relocate);
@@ -1325,6 +1332,8 @@ void BindMemberOperationEntries(const auto& add) {
   add("lyra_rt_receive_any", &lyra_rt_receive_any);
   add("lyra_rt_any_default", &lyra_rt_any_default);
   add("lyra_rt_any_reference_default", &lyra_rt_any_reference_default);
+  add("lyra_rt_variable_reference_default",
+      &lyra_rt_variable_reference_default);
   add("lyra_rt_weak_reference_default", &lyra_rt_weak_reference_default);
   add("lyra_rt_any_copy", &lyra_rt_any_copy);
   add("lyra_rt_any_relocate", &lyra_rt_any_relocate);

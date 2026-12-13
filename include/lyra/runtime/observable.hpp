@@ -3,6 +3,7 @@
 #include <memory>
 #include <vector>
 
+#include "lyra/base/function_ref.hpp"
 #include "lyra/runtime/interval_accumulator.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/owned_call.hpp"
@@ -231,6 +232,13 @@ class Observable {
   };
   // Every wait enrolled on this place and on any part of it.
   [[nodiscard]] auto EveryEnrolled() -> std::vector<Enrolled>;
+
+  // Visits each membership a write of `written` reaches, whatever it changes
+  // there, as a write telling only that `written` may have changed visits
+  // them.
+  void ForEachWaitReachedBy(
+      const VariablePart& written,
+      base::FunctionRef<void(WaitMembership&)> visit);
 
  protected:
   // What a variable keeps once it is sampled or taken over, none until then;

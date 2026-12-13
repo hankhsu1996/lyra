@@ -76,12 +76,12 @@ auto AddSum(CompilationUnit& unit, ExprId lhs, ExprId rhs) -> ExprId {
 void Assign(
     CompilationUnit& unit, ExprId lhs, ExprId rhs,
     const std::vector<ExprId>& watched) {
-  std::vector<SensitivityEntry> sensitivity;
+  std::vector<StaticPrefix> sensitivity;
   for (const ExprId prefix : watched) {
     sensitivity.push_back(
-        SensitivityEntry{
+        StaticPrefix{
             .cell = ValueTarget{RoutedValueRef{}},
-            .part = WatchedSelect{
+            .part = PrefixSelect{
                 .prefix = prefix, .place = base::ComponentIndex{0}}});
   }
   unit.root_scope.continuous_assigns.Add(

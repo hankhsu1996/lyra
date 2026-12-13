@@ -20,12 +20,13 @@ CarriedDrives::CarriedDrives() = default;
 CarriedDrives::~CarriedDrives() = default;
 
 auto CarriedDrives::Add(
-    CarriedDriveNet& net, WholeDriver driver, CarriedObject object)
-    -> const ErasedReference& {
+    CarriedDriveNet& net, WholeDriver driver, CarriedObject object,
+    WrittenStorage written) -> const ErasedReference& {
   Drive& drive = drives_.emplace_back(
       Drive{
           .net = &net,
           .driver = std::move(driver),
+          .written = written,
           .variable = std::nullopt,
           .object = nullptr,
           .follower = nullptr});
@@ -49,10 +50,11 @@ auto CarriedDrives::RunQueued(RuntimeEffects& effects) -> bool {
       continue;
     }
     drive.driver(effects, drive.object->storage);
-    drive.follower =
-        std::make_unique<SourceFollower>(*drive.object, OwnedCall([&drive] {
+    drive.follower = std::make_unique<SourceFollower>(
+        *drive.object, OwnedCall([&drive] {
           drive.driver(current_runtime(), drive.object->storage);
-        }));
+        }),
+        drive.written);
   }
   return false;
 }

@@ -23,20 +23,6 @@ namespace lyra::mir_transform {
 
 namespace {
 
-// The call `expr` makes of the library entry `entry`, if that is what it is.
-auto CallOf(const mir::Expr& expr, support::BuiltinFn entry)
-    -> const mir::CallExpr* {
-  const auto* call = std::get_if<mir::CallExpr>(&expr.data);
-  if (call == nullptr || mir::DirectBuiltinFn(*call) != entry) {
-    return nullptr;
-  }
-  return call;
-}
-
-auto ReceiverOf(const mir::CallExpr& call) -> mir::ExprId {
-  return *std::get<mir::Direct>(call.callee).receiver;
-}
-
 // The call `expr` is where it is a run operation of an array's type -- its
 // own body for the run, at the run's type -- which it is handed by reference.
 auto RunCallOf(const mir::Expr& expr, support::BuiltinFn operation)
@@ -124,17 +110,18 @@ auto WholeSliceAt(
 // whole of what it holds designated within that write.
 auto WrapperWrittenWhole(const mir::Block& block, mir::ExprId designation)
     -> std::optional<mir::ExprId> {
-  const mir::CallExpr* whole =
-      CallOf(block.exprs.Get(designation), support::BuiltinFn::kDesignateWhole);
+  const mir::CallExpr* whole = mir::BuiltinCallOf(
+      block.exprs.Get(designation), support::BuiltinFn::kDesignateWhole);
   if (whole == nullptr) {
     return std::nullopt;
   }
-  const mir::CallExpr* opened = CallOf(
-      block.exprs.Get(ReceiverOf(*whole)), support::BuiltinFn::kOpenForWrite);
+  const mir::CallExpr* opened = mir::BuiltinCallOf(
+      block.exprs.Get(mir::ReceiverOf(*whole)),
+      support::BuiltinFn::kOpenForWrite);
   if (opened == nullptr) {
     return std::nullopt;
   }
-  return ReceiverOf(*opened);
+  return mir::ReceiverOf(*opened);
 }
 
 // Which nodes of `block` are taken as the storage itself where they stand.
@@ -176,7 +163,7 @@ class Simplifier {
       return IsFirstPosition(
                  *unit_, block, Handed(block, read->arguments[0])) &&
              RunTypeOf(*read) ==
-                 block.exprs.Get(Handed(block, ReceiverOf(*read))).type;
+                 block.exprs.Get(Handed(block, mir::ReceiverOf(*read))).type;
     }
     if (const auto* write = std::get_if<mir::AssignExpr>(&expr.data)) {
       return WholeSliceAt(*unit_, block, write->target) != nullptr;
@@ -253,7 +240,7 @@ class Simplifier {
     if (const mir::CallExpr* run =
             RunCallOf(expr, support::BuiltinFn::kElementSlice);
         run != nullptr && Fires(block, expr)) {
-      return Handed(block, ReceiverOf(*run));
+      return Handed(block, mir::ReceiverOf(*run));
     }
     const auto* read = std::get_if<mir::CopyExpr>(&expr.data);
     if (read == nullptr || !Fires(block, expr)) {

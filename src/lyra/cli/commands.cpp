@@ -223,7 +223,8 @@ auto DesignOf(const CommandContext& ctx)
           .assertions = ctx.args->assertions,
           .force_targets = ctx.elaborated->force_targets,
           .combinational_updates = ctx.args->combinational_updates,
-          .parameters = ParameterPropagationAt(ctx.args->optimization)},
+          .parameters = ParameterPropagationAt(ctx.args->optimization),
+          .process_hints = ctx.args->process_hints},
       *ctx.sink, ctx.elaborated->diag_sources);
 }
 

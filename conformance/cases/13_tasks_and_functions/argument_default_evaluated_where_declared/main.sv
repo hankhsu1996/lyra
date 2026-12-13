@@ -1,10 +1,11 @@
 // A formal's default is evaluated in the scope containing the subroutine
-// declaration, each time a call omits the argument, and not at all when the
-// call passes it (LRM 13.5.3). So whatever the call is made from -- another
-// instance, an interface port, a virtual interface, a package, an object --
-// a default naming a variable reads the callee's own, as it stands when the
-// call is made, and a `%m` in a default prints the name of that scope (LRM
-// 21.2.1.5). A default of an output or an inout formal names the variable
+// declaration, once each time a call omits the argument, and not at all when
+// the call passes it (LRM 13.5.3), so a default that writes as it is
+// evaluated writes once for each such call. Whatever the call is made from --
+// another instance, an interface port, a virtual interface, a package, an
+// object -- a default naming a variable reads the callee's own, as it stands
+// when the call is made, and a `%m` in a default prints the name of that scope
+// (LRM 21.2.1.5). A default of an output or an inout formal names the variable
 // the call writes back to, so another instance's call writes back into the
 // declaring instance (LRM 13.5.3). Called through a handle of the class it is
 // declared in, a method takes its own default; which default an override
@@ -77,6 +78,11 @@ module Child;
   endtask
   function automatic void raise(ref int r = shared);
     r = r + 1;
+  endfunction
+  int slots[2] = '{0, 0};
+  int picked = 0;
+  function automatic void fill(ref int r = slots[picked++]);
+    r = 8;
   endfunction
   int own_call;
   always_comb own_call = g();
@@ -215,6 +221,10 @@ module Top;
     c.raise();
     if (c.shared !== 5)
       $fatal(1, "a ref default holds %0d, expected 5", c.shared);
+    c.fill();
+    if (c.picked !== 1 || c.slots[0] !== 8 || c.slots[1] !== 0)
+      $fatal(1, "a ref default writing as it names ran %0d times, leaving %p",
+             c.picked, c.slots);
 
     m = new;
     if (m.got !== 77)

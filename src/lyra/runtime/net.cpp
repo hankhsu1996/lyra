@@ -455,6 +455,17 @@ auto CoveredByReach(const NetReach& reach, value::BitPositions within)
 
 }  // namespace
 
+void NetName::ForEachWaitReachedBy(
+    const VariablePart& written,
+    base::FunctionRef<void(WaitMembership&)> visit) {
+  const value::BitPositions within = PositionsWrittenBy(written);
+  const auto [begin, end] = ReachesWithin(within);
+  for (std::size_t r = begin; r < end; ++r) {
+    reaches_[r].physical->ForEachWaitReachedAt(
+        CoveredByReach(reaches_[r], within), visit);
+  }
+}
+
 auto NetName::BeginTakeover(
     support::TakeoverLevel level, value::BitPositions held) -> std::uint32_t {
   NameTakeover takeover{
@@ -665,6 +676,16 @@ void PhysicalNet::Reresolve(RuntimeEffects& runtime) {
   }
   for (const NetPlacement& placement : placements_) {
     placement.net->ShowPositions(runtime, placement.net_offset, next);
+  }
+}
+
+void PhysicalNet::ForEachWaitReachedAt(
+    value::BitPositions positions,
+    base::FunctionRef<void(WaitMembership&)> visit) const {
+  for (const NetPlacement& placement : placements_) {
+    placement.net->ForEachWaitReachedUnderThisName(
+        {.lsb = placement.net_offset + positions.lsb, .width = positions.width},
+        visit);
   }
 }
 

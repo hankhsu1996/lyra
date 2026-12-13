@@ -107,7 +107,7 @@ auto ReportParamTypeOf(
     -> std::optional<mir::TypeId> {
   switch (kind) {
     case hir::SubroutineKind::kFunction:
-      return unit.builtins.read_report_ptr;
+      return unit.builtins.access_report_ptr;
     // A task is no evaluation, and a constraint block is called only by the
     // randomization of its object, which is none either.
     case hir::SubroutineKind::kTask:

@@ -8,7 +8,7 @@
 // @each-adds: bytes, files 1 along cpp, mir.callables 12, mir.classes 1,
 // @each-adds: mir.constants 6, mir.constructors 1, mir.declared callables 1,
 // @each-adds: mir.declared classes 1, mir.fields 1,
-// @each-adds: mir.referenced declarations 1, mir.statements 51,
+// @each-adds: mir.referenced declarations 1, mir.statements 52,
 // @each-adds: mir.static properties 1, mir.static variables 2, mir.types 9,
 // @each-adds: lir.classes 1, lir.constants 6, lir.declared classes 1,
 // @each-adds: lir.definitions 1, lir.functions 17, lir.members 1,

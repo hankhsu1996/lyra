@@ -11,6 +11,7 @@
 # in two.
 08_classes/a_specialization_is_a_type_of_every_instance_its_parts_belong_to: "ERROR: LeakSanitizer: detected memory leaks"
 08_classes/class_names_a_class_of_its_own_scope: "ERROR: LeakSanitizer: detected memory leaks"
+19_functional_coverage/a_copy_holds_no_embedded_covergroup: "ERROR: LeakSanitizer: detected memory leaks"
 19_functional_coverage/an_extension_replaces_an_item_of_its_kind_and_name: "ERROR: LeakSanitizer: detected memory leaks"
 19_functional_coverage/block_events_sample_at_begin_and_end: "ERROR: LeakSanitizer: detected memory leaks"
 19_functional_coverage/covergroup_extended_across_units: "ERROR: LeakSanitizer: detected memory leaks"

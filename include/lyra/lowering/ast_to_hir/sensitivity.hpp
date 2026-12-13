@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "lyra/hir/param_direction.hpp"
+#include "lyra/hir/timing.hpp"
 
 namespace slang::analysis {
 class AnalysisContext;
@@ -72,11 +73,19 @@ struct AccessedPart {
   std::vector<const slang::ast::Expression*> reached_by;
 };
 
+// The parts a node writes whose writes land alike and reach alike.
+struct WriteGroup {
+  hir::WriteLands lands{};
+  hir::WriteReach reach{};
+  std::vector<AccessedPart> parts;
+};
+
 // What a node reads and what it writes, from outside itself, each stated the
-// same way because what consumes a write is a comparison against a read.
+// same way because what consumes a write is a comparison against a read. The
+// writes come in one group for each way a write can land and reach.
 struct NodeAccesses {
   std::vector<AccessedPart> reads;
-  std::vector<AccessedPart> writes;
+  std::vector<WriteGroup> writes;
 };
 
 // Every variable `function` declares that a call of it does not bring into

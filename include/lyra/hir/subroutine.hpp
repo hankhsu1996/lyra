@@ -95,7 +95,7 @@ struct SubroutineDecl {
   std::optional<SubroutineVariable> result_var;
   ProceduralBody body;
   std::optional<StmtId> root_stmt;
-  Reads reads;
+  Accesses accesses;
   bool track_caller = false;
   diag::SourceSpan span;
 

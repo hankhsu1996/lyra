@@ -22,26 +22,36 @@ struct ProcessId {
 // inside the body's timing control -- while an `always_comb` and an
 // `always_latch` wait, after the body, on a list the procedure states
 // (LRM 9.2.2.2.1, 9.2.2.3): what it reads, what it writes, and the function
-// calls it makes, which report what their functions read and write.
+// calls it makes, which report what their functions read and write. An
+// `initial`, a general `always` and an `always_ff` state what they write as
+// their body runs, and the calls whose functions state theirs, for the run to
+// order what those writes wake after them; they state no read. A `final` runs
+// once nothing else will (LRM 9.2.3), so what it writes wakes nothing to order.
 struct InitialProcess {
+  Accesses writes;
+
   auto operator==(const InitialProcess&) const -> bool = default;
 };
 struct FinalProcess {
   auto operator==(const FinalProcess&) const -> bool = default;
 };
 struct AlwaysProcess {
+  Accesses writes;
+
   auto operator==(const AlwaysProcess&) const -> bool = default;
 };
 struct AlwaysFfProcess {
+  Accesses writes;
+
   auto operator==(const AlwaysFfProcess&) const -> bool = default;
 };
 struct AlwaysCombProcess {
-  Reads implicit_reads;
+  Accesses accesses;
 
   auto operator==(const AlwaysCombProcess&) const -> bool = default;
 };
 struct AlwaysLatchProcess {
-  Reads implicit_reads;
+  Accesses accesses;
 
   auto operator==(const AlwaysLatchProcess&) const -> bool = default;
 };

@@ -77,8 +77,7 @@ auto WholeRoutedTarget(
   return route.parts.front();
 }
 
-auto WholeWatchedStorage(const hir::Expr& expr)
-    -> std::optional<hir::WatchedStorage> {
+auto CellNamedWhole(const hir::Expr& expr) -> std::optional<hir::PrefixCell> {
   const auto* primary = std::get_if<hir::PrimaryExpr>(&expr.data);
   if (primary == nullptr) return std::nullopt;
   if (const auto* named = std::get_if<hir::RoutedValueRef>(&primary->data)) {

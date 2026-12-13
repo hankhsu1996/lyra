@@ -111,7 +111,7 @@ RE_TABLE_DEFINITION = re.compile(
 HANDLE_PARAMETER = "runtime"
 HANDLE_PROPERTY = ".takes_the_runtime_handle = true"
 REPORT_PARAMETER = "evaluation"
-REPORT_PROPERTY = ".takes_the_read_report = true"
+REPORT_PROPERTY = ".takes_the_access_report = true"
 LOCATION_PARAMETER = "location"
 NO_LOCATION_PROPERTY = ".takes_the_location = false"
 # What the module hands after every operand: what an entry is told of a type,
@@ -538,7 +538,7 @@ def run_self_tests() -> bool:
         "R004 says nothing about an entry the ABI does not declare by name")
 
     reports = "auto lyra_rt_a(const void* p, void* evaluation) -> void*;"
-    states_report = row.format(", .takes_the_read_report = true")
+    states_report = row.format(", .takes_the_access_report = true")
     ok &= expect(
         len(check_r010(abi(header=takes_none, entries=states_report))) == 1,
         "R010 reports a row claiming a report the prototype does not take")

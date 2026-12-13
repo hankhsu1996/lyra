@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "lyra/base/fixed_array.hpp"
+#include "lyra/base/function_ref.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/source_location.hpp"
@@ -18,6 +19,7 @@
 #include "lyra/runtime/carried_drives.hpp"
 #include "lyra/runtime/observable.hpp"
 #include "lyra/runtime/owned_call.hpp"
+#include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/storage_for.hpp"
 #include "lyra/runtime/takeover.hpp"
@@ -388,8 +390,9 @@ class ResolvedNet;
 template <class HeldAs>
 class NetShowing {
  public:
-  explicit NetShowing(Observable& net)
-      : own_{.holder = HeldByNet{&net}, .storage = nullptr, .whole = true},
+  NetShowing(Observable& net, WrittenStorage written_to)
+      : holding_{.reports_to = &net, .written_to = written_to},
+        own_{.holder = HeldByNet{&holding_}, .storage = nullptr, .whole = true},
         shown_(own_) {
     shown_.member = &shown_;
   }
@@ -422,6 +425,11 @@ class NetShowing {
   // showing this one is bound from.
   [[nodiscard]] auto Member() const noexcept -> const ErasedReference& {
     return shown_;
+  }
+
+  // The net as a write to it lands.
+  [[nodiscard]] auto WrittenTo() const noexcept -> WrittenStorage {
+    return holding_.written_to;
   }
 
   // Records, while the design resolves, what the net shows once it shows
@@ -484,7 +492,7 @@ class NetShowing {
     const void* next =
         forced ? bound.DriverOf(shown_).storage : LiveSource().storage;
     ShowDriverValue(
-        current_runtime(), *std::get<HeldByNet>(own_.holder).net, *own_value_,
+        current_runtime(), *holding_.reports_to, *own_value_,
         [&] { return own_value_->IsBitIdenticalTo(next); },
         [&] { own_value_->AssignBytes(next); });
     if (forced) {
@@ -521,6 +529,7 @@ class NetShowing {
   // The net's own value, and the reference to it, which the member is until the
   // driver's turn and while something covers the net.
   HeldAs* own_value_ = nullptr;
+  NetHolding holding_;
   ErasedReference own_;
   ErasedReference shown_;
   // What the net shows in place of its own value, none where nothing was
@@ -667,6 +676,14 @@ class NetName {
   // Recomputes every resolution some of `within` takes part in.
   void Reresolve(RuntimeEffects& runtime, value::BitPositions within);
 
+  // Visits each membership a write of `written` of this name reaches, as one
+  // telling only that the part may have changed visits them: under every name
+  // of the physical nets its positions are, as their resolution shows them
+  // under each.
+  void ForEachWaitReachedBy(
+      const VariablePart& written,
+      base::FunctionRef<void(WaitMembership&)> visit);
+
   // Whether a procedural continuous assignment in force covers any of the
   // positions this name reaches, or any of `within` (LRM 10.6.2).
   [[nodiscard]] auto Overridden() const -> bool;
@@ -761,6 +778,15 @@ class NetName {
   // Settles what decides the value this name shows, which a physical net whose
   // names are one simulated net asks of every other name as the first settles.
   virtual void SettleDecision() = 0;
+
+  // Which of this name's own positions a write of `written` of it lands in,
+  // which only the net's type says, and the memberships a change of
+  // `positions` of them reaches under this name alone, each visited.
+  [[nodiscard]] virtual auto PositionsWrittenBy(
+      const VariablePart& written) const -> value::BitPositions = 0;
+  virtual void ForEachWaitReachedUnderThisName(
+      value::BitPositions positions,
+      base::FunctionRef<void(WaitMembership&)> visit) = 0;
 
   // The reach holding `position`.
   [[nodiscard]] auto ReachHolding(std::uint32_t position) const -> std::size_t;
@@ -881,6 +907,12 @@ class PhysicalNet {
   // first of them stands at. A name already here at that offset is already
   // saying this, which is what an alias repeated in two statements states.
   void Admit(const NetPlacement& placement);
+
+  // Visits each membership a change of `positions` of these positions reaches,
+  // under every name over them, each at its own positions.
+  void ForEachWaitReachedAt(
+      value::BitPositions positions,
+      base::FunctionRef<void(WaitMembership&)> visit) const;
 
   // These positions cut in two at `cut`, which keeps the low part and hands
   // back the high one. Every name here covers the whole of these positions, so
@@ -1201,7 +1233,7 @@ class PositionalNet : public ConnectableNet {
             [this, index](RuntimeEffects& runtime, const void* bytes) {
               GiveWhole(runtime, index, bytes);
             },
-            CarriedObjectOf(source)));
+            CarriedObjectOf(source), showing_.WrittenTo()));
   }
 
  protected:
@@ -1270,6 +1302,15 @@ class PositionalNet : public ConnectableNet {
     void SettleDecision() override {
       net_->Settle();
     }
+    [[nodiscard]] auto PositionsWrittenBy(const VariablePart& written) const
+        -> value::BitPositions override {
+      return net_->PositionsWrittenBy(written);
+    }
+    void ForEachWaitReachedUnderThisName(
+        value::BitPositions positions,
+        base::FunctionRef<void(WaitMembership&)> visit) override {
+      net_->ForEachWaitReachedUnderThisName(positions, visit);
+    }
 
     PositionalNet* net_;
   };
@@ -1330,6 +1371,44 @@ class PositionalNet : public ConnectableNet {
     Itself().LayPositions(offset, positions, [&](const Change& change) {
       runtime.WakeParkedOn(*this, PartPath{}, change);
     });
+  }
+
+  // Which of the net's own positions a write of `written` lands in, and the
+  // memberships a change of `positions` of them reaches, each visited: those
+  // on whatever the member names now, which every wait enrolled through
+  // the member follows as it is bound, and those on the net itself, where a
+  // wait reached by any other way stays. An integral net's positions are bits
+  // of its value, so a run a write names of the whole is those bits, the ones
+  // the net has (LRM 11.5.1). An aggregate's are numbered part by part as only
+  // its type knows, while a run names elements (LRM 7.4.5), so a write or a
+  // change of some of them is taken as one of the whole: a reader more and
+  // never one fewer.
+  [[nodiscard]] auto PositionsWrittenBy(const VariablePart& written) const
+      -> value::BitPositions {
+    const std::uint64_t count = name_.Count();
+    if constexpr (BitAddressed<T>) {
+      if (written.path.IsWhole() && written.run.has_value()) {
+        const PositionRun landed = Within(
+            *written.run,
+            {.first = 0, .count = static_cast<std::int64_t>(count)});
+        return {
+            .lsb = static_cast<std::uint64_t>(landed.first),
+            .width = static_cast<std::uint64_t>(landed.count)};
+      }
+    }
+    return {.lsb = 0, .width = count};
+  }
+  void ForEachWaitReachedUnderThisName(
+      value::BitPositions positions,
+      base::FunctionRef<void(WaitMembership&)> visit) {
+    VariablePart part{};
+    if constexpr (BitAddressed<T>) {
+      part.run = PositionRun{
+          .first = static_cast<std::int64_t>(positions.lsb),
+          .count = static_cast<std::int64_t>(positions.width)};
+    }
+    this->ForEachWaitReachedBy(part, visit);
+    Member().ForEachWaitReachedBy(part, visit);
   }
 
   // An override has come to cover the net. A driver keeps its contribution
@@ -1485,14 +1564,14 @@ class PositionalNet : public ConnectableNet {
     Give(index, given, skip);
   }
 
-  NetShowing<HeldAs> showing_{*this};
+  NamePart name_{*this};
+  DrivenPart driven_{*this};
+  NetShowing<HeldAs> showing_{*this, static_cast<NetName*>(&name_)};
   bool installed_ = false;
   std::optional<NetDecision> decision_;
   // Whether each contribution alone decides the positions it drives, settled
   // with the decision.
   std::vector<bool> alone_;
-  NamePart name_{*this};
-  DrivenPart driven_{*this};
 };
 
 // A net of an integral type, whose positions are its value's bits.
@@ -1942,7 +2021,7 @@ class UnresolvedNet : public Observable {
             [this](RuntimeEffects& runtime, const void* bytes) {
               GiveWhole(runtime, bytes);
             },
-            CarriedObjectOf(source)));
+            CarriedObjectOf(source), showing_.WrittenTo()));
   }
 
  private:
@@ -2158,7 +2237,7 @@ class UnresolvedNet : public Observable {
     return *driven_;
   }
 
-  NetShowing<HeldAs> showing_{*this};
+  NetShowing<HeldAs> showing_{*this, static_cast<Observable*>(this)};
   // What the net shows where nothing drives it, its type's default.
   T nondriving_{};
   bool installed_ = false;

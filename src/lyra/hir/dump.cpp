@@ -1000,8 +1000,7 @@ class HirDumper {
         cell);
   }
 
-  static auto FormatWatchedStorage(const WatchedStorage& storage)
-      -> std::string {
+  static auto FormatPrefixCell(const PrefixCell& storage) -> std::string {
     return std::visit(
         Overloaded{
             [](const ValueTarget& cell) -> std::string {
@@ -1013,50 +1012,85 @@ class HirDumper {
         storage);
   }
 
-  static auto FormatWatchedPart(const WatchedPart& part) -> std::string {
+  static auto FormatPrefixPart(const PrefixPart& part) -> std::string {
     return std::visit(
         Overloaded{
-            [](const WatchedWhole&) -> std::string { return "whole"; },
-            [](const WatchedSelect& s) -> std::string {
+            [](const WholeCell&) -> std::string { return "whole"; },
+            [](const PrefixSelect& s) -> std::string {
               return std::format("Expr[{}].{}", s.prefix.value, s.place.value);
             }},
         part);
   }
 
-  static auto FormatSensitivityEntry(const SensitivityEntry& entry)
+  static auto FormatStaticPrefix(const StaticPrefix& static_prefix)
       -> std::string {
     return std::format(
-        "{} part={}", FormatWatchedStorage(entry.cell),
-        FormatWatchedPart(entry.part));
+        "{} part={}", FormatPrefixCell(static_prefix.cell),
+        FormatPrefixPart(static_prefix.part));
   }
 
-  static auto FormatSensitivityList(std::span<const SensitivityEntry> entries)
-      -> std::string {
+  static auto FormatSensitivityList(
+      std::span<const StaticPrefix> static_prefixes) -> std::string {
     std::string out = "[";
-    for (std::size_t i = 0; i < entries.size(); ++i) {
+    for (std::size_t i = 0; i < static_prefixes.size(); ++i) {
       if (i != 0) out += ", ";
-      out += std::format("{{{}}}", FormatSensitivityEntry(entries[i]));
+      out += std::format("{{{}}}", FormatStaticPrefix(static_prefixes[i]));
     }
     out += "]";
     return out;
   }
 
-  static auto FormatCells(std::span<const SensitivityEntry> cells)
-      -> std::string {
+  static auto FormatCells(std::span<const StaticPrefix> cells) -> std::string {
     return std::format("cells={}", FormatSensitivityList(cells));
   }
 
-  static auto FormatReads(const Reads& reads) -> std::string {
-    std::string out = std::format(
-        "reads={} excluded={} calls=[", FormatSensitivityList(reads.cells),
-        FormatSensitivityList(reads.excluded));
-    for (std::size_t i = 0; i < reads.calls.size(); ++i) {
+  static auto FormatWriteLands(WriteLands lands) -> std::string_view {
+    switch (lands) {
+      case WriteLands::kAsTheBodyRuns:
+        return "as-run";
+      case WriteLands::kInTheNbaRegion:
+        return "nba";
+    }
+    throw InternalError("HirDumper::FormatWriteLands: unknown WriteLands");
+  }
+
+  static auto FormatWriteReach(WriteReach reach) -> std::string_view {
+    switch (reach) {
+      case WriteReach::kWhole:
+        return "whole";
+      case WriteReach::kSomewhereInside:
+        return "inside";
+    }
+    throw InternalError("HirDumper::FormatWriteReach: unknown WriteReach");
+  }
+
+  static auto FormatWritten(std::span<const WrittenPart> written)
+      -> std::string {
+    std::string out = "[";
+    for (std::size_t i = 0; i < written.size(); ++i) {
       if (i != 0) out += ", ";
-      out += std::format("Expr[{}]", reads.calls[i].value);
+      out += std::format(
+          "{{{} lands={} reach={}}}", FormatStaticPrefix(written[i].prefix),
+          FormatWriteLands(written[i].lands),
+          FormatWriteReach(written[i].reach));
     }
     out += "]";
-    if (reads.unreportable.has_value()) {
-      out += std::format(" unreportable=\"{}\"", reads.unreportable->why);
+    return out;
+  }
+
+  static auto FormatAccesses(const Accesses& accesses) -> std::string {
+    std::string out = std::format(
+        "reads={} written={} declared={} calls=[",
+        FormatSensitivityList(accesses.read_parts),
+        FormatWritten(accesses.written_parts),
+        FormatSensitivityList(accesses.declared_statics));
+    for (std::size_t i = 0; i < accesses.calls.size(); ++i) {
+      if (i != 0) out += ", ";
+      out += std::format("Expr[{}]", accesses.calls[i].value);
+    }
+    out += "]";
+    if (accesses.unreportable.has_value()) {
+      out += std::format(" unreportable=\"{}\"", accesses.unreportable->why);
     }
     return out;
   }
@@ -3000,7 +3034,7 @@ class HirDumper {
     if (d.result_var.has_value()) {
       Line(std::format("Result var={}", format_variable(*d.result_var)));
     }
-    Line(FormatReads(d.reads));
+    Line(FormatAccesses(d.accesses));
     // A pure virtual method is a prototype with no implementation (LRM 8.21):
     // its formals and the scope owning them are real declarations, but there
     // is no statement tree behind the signature to walk.
@@ -3075,21 +3109,34 @@ class HirDumper {
       const base::Registry<ProceduralScopeDecl, ProceduralScopeId>& scopes) {
     std::visit(
         Overloaded{
-            [&](const InitialProcess&) { Line("Process (Initial)"); },
+            [&](const InitialProcess& initial) {
+              Line(
+                  std::format(
+                      "Process (Initial) {}", FormatAccesses(initial.writes)));
+            },
             [&](const FinalProcess&) { Line("Process (Final)"); },
-            [&](const AlwaysProcess&) { Line("Process (Always)"); },
-            [&](const AlwaysFfProcess&) { Line("Process (AlwaysFf)"); },
+            [&](const AlwaysProcess& always) {
+              Line(
+                  std::format(
+                      "Process (Always) {}", FormatAccesses(always.writes)));
+            },
+            [&](const AlwaysFfProcess& always_ff) {
+              Line(
+                  std::format(
+                      "Process (AlwaysFf) {}",
+                      FormatAccesses(always_ff.writes)));
+            },
             [&](const AlwaysCombProcess& comb) {
               Line(
                   std::format(
                       "Process (AlwaysComb) implicit {}",
-                      FormatReads(comb.implicit_reads)));
+                      FormatAccesses(comb.accesses)));
             },
             [&](const AlwaysLatchProcess& latch) {
               Line(
                   std::format(
                       "Process (AlwaysLatch) implicit {}",
-                      FormatReads(latch.implicit_reads)));
+                      FormatAccesses(latch.accesses)));
             }},
         p.kind);
     Indent();
@@ -3309,13 +3356,13 @@ class HirDumper {
         StrengthLevelLabel(strength.strength1));
   }
 
-  void DumpSensitivityList(std::span<const SensitivityEntry> list) {
+  void DumpSensitivityList(std::span<const StaticPrefix> list) {
     if (list.empty()) return;
     Indent();
     Line("SensitivityList:");
     Indent();
     for (const auto& r : list) {
-      Line(FormatSensitivityEntry(r));
+      Line(FormatStaticPrefix(r));
     }
     Dedent();
     Dedent();

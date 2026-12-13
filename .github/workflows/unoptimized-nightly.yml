@@ -1,0 +1,40 @@
+name: Unoptimized Corpus (Nightly)
+
+# The conformance corpus on the LLVM path, built with every optional rewrite of
+# MIR skipped and no process stating a hint to the run. That work exists only
+# to do less work, so a case answering differently without it is a defect in
+# the work, and the gate's run, which always has it, cannot see one.
+#
+# It runs on a schedule and never on a pull request: it asks nothing of the
+# change in front of it, only whether every answer still stands without the
+# optional work.
+on:
+  schedule:
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+
+jobs:
+  unoptimized:
+    name: Run the corpus with no optional work
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Setup Bazel
+        uses: bazel-contrib/setup-bazel@0.18.0
+        with:
+          bazelisk-cache: true
+          disk-cache: ${{ github.workflow }}-${{ hashFiles('MODULE.bazel') }}
+          repository-cache: true
+
+      # Remote execution where the key is set, and the runner otherwise.
+      - name: Test
+        env:
+          BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+        run: |
+          RBE_FLAGS=""
+          if [[ -n "$BUILDBUDDY_API_KEY" ]]; then
+            RBE_FLAGS="--config=rbe --remote_header=x-buildbuddy-api-key=$BUILDBUDDY_API_KEY"
+          fi
+          bazel test //tests:llvm_unoptimized_tests --verbose_failures $RBE_FLAGS

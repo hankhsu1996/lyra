@@ -5,8 +5,8 @@
 #include <memory>
 #include <utility>
 
+#include "lyra/runtime/access_report.hpp"
 #include "lyra/runtime/object_ref.hpp"
-#include "lyra/runtime/read_report.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/managed_ref.hpp"
 
@@ -16,7 +16,7 @@ auto Downgrade(const value::ObjectRef& strong) -> WeakObjectRef {
   return WeakObjectRef(strong.Handle().Share());
 }
 
-auto Upgrade(const WeakObjectRef& weak, ReadReport* report)
+auto Upgrade(const WeakObjectRef& weak, AccessReport* report)
     -> value::ObjectRef {
   std::shared_ptr<void> share = weak.Share().lock();
   if (share == nullptr) return value::ObjectRef{};

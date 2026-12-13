@@ -584,7 +584,7 @@ struct StepPosition {
     const AccessPath& path) -> PositionsOfPart;
 
 // Which part of its owner a path names, as a wait or a report is told of it,
-// the form `hir::WatchedPart` takes once its select is lowered. A part of an
+// the form `hir::PrefixPart` takes once its select is lowered. A part of an
 // unpacked value is named by the steps that reach it: an element or a
 // character of a string by its ordinal and a component by its index (LRM 7.4,
 // 6.16, 7.2). Where the path goes on into a packed value, the part is bits of

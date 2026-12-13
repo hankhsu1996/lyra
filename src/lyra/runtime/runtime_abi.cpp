@@ -24,6 +24,7 @@
 #include "lyra/base/saturating_add.hpp"
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
+#include "lyra/runtime/access_report.hpp"
 #include "lyra/runtime/ambient_run_context.hpp"
 #include "lyra/runtime/any.hpp"
 #include "lyra/runtime/assertion_control.hpp"
@@ -57,7 +58,6 @@
 #include "lyra/runtime/random.hpp"
 #include "lyra/runtime/randomize.hpp"
 #include "lyra/runtime/reaction.hpp"
-#include "lyra/runtime/read_report.hpp"
 #include "lyra/runtime/reflection.hpp"
 #include "lyra/runtime/run_time_class.hpp"
 #include "lyra/runtime/runtime.hpp"
@@ -1894,6 +1894,7 @@ using lyra::abi::ConstructionTable;
 using lyra::abi::ElaboratedScopeRecord;
 using lyra::abi::ObjectDefinition;
 using lyra::abi::ScopeDeclarations;
+using lyra::runtime::AccessReport;
 using lyra::runtime::Activation;
 using lyra::runtime::AdoptClosure;
 using lyra::runtime::AdoptObject;
@@ -2035,7 +2036,6 @@ using lyra::runtime::QueueStepAppends;
 using lyra::runtime::QueueTypeAt;
 using lyra::runtime::RaiseDeclinedDeparture;
 using lyra::runtime::Read;
-using lyra::runtime::ReadReport;
 using lyra::runtime::RealTimeInUnit;
 using lyra::runtime::RecollectingEventAwaiter;
 using lyra::runtime::RefArmSampling;
@@ -2565,7 +2565,7 @@ auto lyra_rt_weak_upgrade(const void* weak, void* evaluation, void* out)
   return Emplace(
       out,
       lyra::runtime::Upgrade(
-          Read<WeakObjectRef>(weak), static_cast<ReadReport*>(evaluation)));
+          Read<WeakObjectRef>(weak), static_cast<AccessReport*>(evaluation)));
 }
 
 auto lyra_rt_weak_refers_to(const void* weak, const void* strong) -> bool {
@@ -3411,7 +3411,7 @@ void lyra_rt_wait_recollecting_watch(
     void* wait, void* reports, std::uint64_t reports_count, void* observations,
     std::uint64_t observations_count) {
   static_cast<RecollectingEventAwaiter*>(wait)->Watch(
-      SpanAt<ReadReport* const>(reports, reports_count),
+      SpanAt<AccessReport* const>(reports, reports_count),
       SpanAt<const Observation* const>(observations, observations_count));
 }
 
@@ -3423,7 +3423,7 @@ auto lyra_rt_wait_until(void* out) -> void* {
 void lyra_rt_wait_until_watch(
     void* wait, void* reports, std::uint64_t reports_count) {
   static_cast<LevelConditionAwaiter*>(wait)->Watch(
-      SpanAt<ReadReport* const>(reports, reports_count));
+      SpanAt<AccessReport* const>(reports, reports_count));
 }
 
 auto lyra_rt_wait_on(void* triggers, std::uint64_t triggers_count, void* out)
@@ -3437,7 +3437,8 @@ auto lyra_rt_wait_on(void* triggers, std::uint64_t triggers_count, void* out)
 auto lyra_rt_wait_per_change_on_implicit_list(const void* report, void* out)
     -> void* {
   BuildWait<StandingAwaiter>(out, [&] {
-    return WaitPerChangeOnImplicitList(static_cast<const ReadReport*>(report));
+    return WaitPerChangeOnImplicitList(
+        static_cast<const AccessReport*>(report));
   });
   return out;
 }
@@ -3446,7 +3447,7 @@ auto lyra_rt_wait_per_interval_on_implicit_list(const void* report, void* out)
     -> void* {
   BuildWait<PerIntervalAwaiter>(out, [&] {
     return WaitPerIntervalOnImplicitList(
-        static_cast<const ReadReport*>(report));
+        static_cast<const AccessReport*>(report));
   });
   return out;
 }
@@ -3496,76 +3497,98 @@ void lyra_rt_reaction_wait_built(void* wait) {
   lyra::runtime::ReactionWaitBuilt(wait);
 }
 
-auto lyra_rt_read_report_for_waited_evaluation(void* out) -> void* {
-  return Emplace(out, ReadReport::ForWaitedEvaluation());
+auto lyra_rt_access_report_for_waited_evaluation(void* out) -> void* {
+  return Emplace(out, AccessReport::ForWaitedEvaluation());
 }
 
-auto lyra_rt_read_report_for_implicit_list(void* out) -> void* {
-  return Emplace(out, ReadReport::ForImplicitList());
+auto lyra_rt_access_report_for_implicit_list(void* out) -> void* {
+  return Emplace(out, AccessReport::ForImplicitList());
 }
 
-auto lyra_rt_read_report_for_constant_evaluation(void* out) -> void* {
-  return Emplace(out, ReadReport::ForConstantEvaluation());
+auto lyra_rt_access_report_for_constant_evaluation(void* out) -> void* {
+  return Emplace(out, AccessReport::ForConstantEvaluation());
 }
 
-void lyra_rt_read_report_add(
+void lyra_rt_access_report_add(
     void* report, void* place, void* steps, std::uint64_t steps_count,
     std::int64_t first, std::int64_t count) noexcept {
-  static_cast<ReadReport*>(report)->Add(
+  static_cast<AccessReport*>(report)->Add(
       WatchedPlace::FromWord(place),
       SpanAt<const std::int64_t>(steps, steps_count), first, count);
 }
 
-void lyra_rt_read_report_add_compared(
+void lyra_rt_access_report_add_compared(
     void* report, void* place, void* steps, std::uint64_t steps_count,
     std::int64_t first, std::int64_t count, const void* part) noexcept {
-  static_cast<ReadReport*>(report)->AddCompared(
+  static_cast<AccessReport*>(report)->AddCompared(
       WatchedPlace::FromWord(place),
       SpanAt<const std::int64_t>(steps, steps_count), first, count,
       Read<Observation>(part));
 }
 
-void lyra_rt_read_report_add_object(void* report, void* object) {
-  static_cast<ReadReport*>(report)->AddObject(static_cast<GcObject*>(object));
+void lyra_rt_access_report_add_object(void* report, void* object) {
+  static_cast<AccessReport*>(report)->AddObject(static_cast<GcObject*>(object));
 }
 
-void lyra_rt_read_report_exclude(
+void lyra_rt_access_report_exclude(
     void* report, void* place, void* steps, std::uint64_t steps_count,
     std::int64_t first, std::int64_t count) noexcept {
-  static_cast<ReadReport*>(report)->Exclude(
+  static_cast<AccessReport*>(report)->Exclude(
       WatchedPlace::FromWord(place),
       SpanAt<const std::int64_t>(steps, steps_count), first, count);
 }
 
-void lyra_rt_read_report_settle_as_implicit_list(void* report) {
-  static_cast<ReadReport*>(report)->SettleAsImplicitList();
+void lyra_rt_access_report_add_written(
+    void* report, void* place, void* steps, std::uint64_t steps_count,
+    std::int64_t first, std::int64_t count) noexcept {
+  static_cast<AccessReport*>(report)->AddWritten(
+      WatchedPlace::FromWord(place),
+      SpanAt<const std::int64_t>(steps, steps_count), first, count);
 }
 
-auto lyra_rt_read_report_enter(void* report) noexcept -> std::int64_t {
-  return static_cast<ReadReport*>(report)->Enter();
+void lyra_rt_access_report_add_written_somewhere_inside(
+    void* report, void* place, void* steps, std::uint64_t steps_count,
+    std::int64_t first, std::int64_t count) noexcept {
+  static_cast<AccessReport*>(report)->AddWrittenSomewhereInside(
+      WatchedPlace::FromWord(place),
+      SpanAt<const std::int64_t>(steps, steps_count), first, count);
 }
 
-void lyra_rt_read_report_leave(void* report) noexcept {
-  static_cast<ReadReport*>(report)->Leave();
+void lyra_rt_access_report_settle_as_implicit_list(void* report) {
+  static_cast<AccessReport*>(report)->SettleAsImplicitList();
 }
 
-auto lyra_rt_read_report_runs_the_body(const void* report) noexcept
+auto lyra_rt_access_report_enter(void* report) noexcept -> std::int64_t {
+  return static_cast<AccessReport*>(report)->Enter();
+}
+
+void lyra_rt_access_report_leave(void* report) noexcept {
+  static_cast<AccessReport*>(report)->Leave();
+}
+
+auto lyra_rt_access_report_runs_the_body(const void* report) noexcept
     -> std::int64_t {
-  return static_cast<const ReadReport*>(report)->RunsTheBody();
+  return static_cast<const AccessReport*>(report)->RunsTheBody();
 }
 
-auto lyra_rt_read_report_evaluates_as_constant(const void* report) noexcept
+auto lyra_rt_access_report_states_reads(const void* report) noexcept
     -> std::int64_t {
-  return static_cast<const ReadReport*>(report)->EvaluatesAsConstant();
+  return static_cast<const AccessReport*>(report)->StatesReads();
 }
 
-void lyra_rt_read_report_begin_evaluation(void* report, void* runtime) {
-  static_cast<ReadReport*>(report)->BeginEvaluation(
+auto lyra_rt_access_report_evaluates_as_constant(const void* report) noexcept
+    -> std::int64_t {
+  return static_cast<const AccessReport*>(report)->EvaluatesAsConstant();
+}
+
+void lyra_rt_access_report_begin_evaluation(void* report, void* runtime) {
+  static_cast<AccessReport*>(report)->BeginEvaluation(
       *static_cast<RuntimeEffects*>(runtime));
 }
 
-void lyra_rt_read_report_end_evaluation(void* report, void* runtime) noexcept {
-  static_cast<ReadReport*>(report)->EndEvaluation(
+void lyra_rt_access_report_end_evaluation(
+    void* report, void* runtime) noexcept {
+  static_cast<AccessReport*>(report)->EndEvaluation(
       *static_cast<RuntimeEffects*>(runtime));
 }
 
@@ -3574,8 +3597,8 @@ auto lyra_rt_evaluation_in_progress(void* runtime) -> void* {
       *static_cast<RuntimeEffects*>(runtime));
 }
 
-void lyra_rt_read_report_clear(void* report) noexcept {
-  static_cast<ReadReport*>(report)->Clear();
+void lyra_rt_access_report_clear(void* report) noexcept {
+  static_cast<AccessReport*>(report)->Clear();
 }
 
 void lyra_rt_refuse_report(const void* why, const void* location) {
@@ -3627,13 +3650,13 @@ auto lyra_rt_triggered(
   return Emplace(
       out, lyra::runtime::EventTriggered(
                Read<ObjectRef>(event), *static_cast<RuntimeEffects*>(runtime),
-               static_cast<ReadReport*>(evaluation)));
+               static_cast<AccessReport*>(evaluation)));
 }
 
 auto lyra_rt_event_occurrences(const void* event, void* evaluation)
     -> std::int64_t {
   return lyra::runtime::EventOccurrences(
-      Read<ObjectRef>(event), static_cast<ReadReport*>(evaluation));
+      Read<ObjectRef>(event), static_cast<AccessReport*>(evaluation));
 }
 
 auto lyra_rt_event_reports_to(const void* event) -> void* {
@@ -4049,22 +4072,22 @@ auto lyra_rt_dist_erlang(
 
 void lyra_rt_register_coroutine(
     void* self, void* unit_instance, void* runs_as, const void* definition,
-    void* coroutine) {
+    void* object, void* coroutine) {
   RegisterCoroutine(
       static_cast<Scope*>(self), static_cast<Scope*>(unit_instance),
       static_cast<Scope*>(runs_as),
-      static_cast<const lyra::abi::ProcessDefinition*>(definition),
+      static_cast<const lyra::abi::ProcessDefinition*>(definition), object,
       lyra::runtime::AdoptExecution(coroutine));
 }
 
 void lyra_rt_register_reaction(
     void* self, void* unit_instance, void* runs_as, const void* definition,
-    const void* reaction, void* object) {
+    void* object, const void* reaction) {
   RegisterReaction(
       static_cast<Scope*>(self), static_cast<Scope*>(unit_instance),
       static_cast<Scope*>(runs_as),
-      static_cast<const lyra::abi::ProcessDefinition*>(definition),
-      static_cast<const lyra::abi::ReactionDefinition*>(reaction), object);
+      static_cast<const lyra::abi::ProcessDefinition*>(definition), object,
+      static_cast<const lyra::abi::ReactionDefinition*>(reaction));
 }
 
 void lyra_rt_register_final(
@@ -6029,6 +6052,9 @@ auto lyra_rt_any_default(void* out) -> void* {
 auto lyra_rt_any_reference_default(void* out) -> void* {
   return std::construct_at(static_cast<AnyReference*>(out));
 }
+auto lyra_rt_variable_reference_default(void* out) -> void* {
+  return std::construct_at(static_cast<ErasedReference*>(out));
+}
 auto lyra_rt_weak_reference_default(void* out) -> void* {
   return std::construct_at(static_cast<WeakObjectRef*>(out));
 }
@@ -7580,8 +7606,8 @@ void lyra_rt_trigger_destroy(void* object) {
 void lyra_rt_observation_destroy(void* object) {
   std::destroy_at(static_cast<Observation*>(object));
 }
-void lyra_rt_read_report_destroy(void* object) {
-  std::destroy_at(static_cast<ReadReport*>(object));
+void lyra_rt_access_report_destroy(void* object) {
+  std::destroy_at(static_cast<AccessReport*>(object));
 }
 void lyra_rt_delay_wait_destroy(void* object) {
   std::destroy_at(static_cast<DelayAwaiter*>(object));
@@ -7733,8 +7759,8 @@ auto lyra_rt_trigger_relocate(void* value, void* out) -> void* {
 auto lyra_rt_observation_relocate(void* value, void* out) -> void* {
   return Relocate<Observation>(value, out);
 }
-auto lyra_rt_read_report_relocate(void* value, void* out) -> void* {
-  return Relocate<ReadReport>(value, out);
+auto lyra_rt_access_report_relocate(void* value, void* out) -> void* {
+  return Relocate<AccessReport>(value, out);
 }
 auto lyra_rt_dpi_open_array_relocate(void* value, void* out) -> void* {
   return Relocate<DpiOpenArray>(value, out);

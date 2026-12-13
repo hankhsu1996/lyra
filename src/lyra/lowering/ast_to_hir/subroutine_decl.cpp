@@ -35,12 +35,11 @@
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/subroutine.hpp"
 #include "lyra/hir/value_ref.hpp"
+#include "lyra/lowering/ast_to_hir/accesses.hpp"
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
 #include "lyra/lowering/ast_to_hir/name_in_a_path.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
-#include "lyra/lowering/ast_to_hir/reads.hpp"
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
-#include "lyra/lowering/ast_to_hir/std_classes.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
@@ -563,10 +562,10 @@ auto LowerSubroutineDeclImpl(
   // by a procedure whose implicit list is collected (LRM 9.2.2.2.1), so it
   // states the cells it reads. A task never is, and a construction states its
   // own, from the class.
-  hir::Reads reads;
+  hir::Accesses accesses;
   if (sym.subroutineKind == slang::ast::SubroutineKind::Function &&
       !sym.flags.has(slang::ast::MethodFlags::Constructor)) {
-    reads = ReadsOfFunctionBody(lowerer, body_frame, sym);
+    accesses = AccessesOfFunctionBody(lowerer, body_frame, sym);
   }
 
   // The registry the root is defined in belongs to whichever declaration scope
@@ -584,7 +583,7 @@ auto LowerSubroutineDeclImpl(
               .result_var = result_var,
               .body = std::move(body),
               .root_stmt = root_stmt,
-              .reads = std::move(reads),
+              .accesses = std::move(accesses),
               .track_caller = TracksCaller(sym),
               .span = frontend::PointSpanOf(sym.location)},
       .base_arguments = std::move(base_arguments)};
@@ -656,9 +655,7 @@ auto DefaultExpansionOf(const slang::ast::SubroutineSymbol& constructor)
 
 auto EvaluatesItsOwnDefaults(const slang::ast::SubroutineSymbol& callee)
     -> bool {
-  if (IsBuiltInMethod(callee) || RuntimeCarriedMethodOf(callee).has_value()) {
-    return false;
-  }
+  if (IsBuiltInMethod(callee)) return false;
   const slang::ast::ClassType* cls = DeclaringClassOf(callee);
   return cls == nullptr || !cls->isInterface || !DeclaredInAnInstance(*cls);
 }
@@ -781,8 +778,8 @@ auto LowerEvaluatorDecl(
   // does an implicit list where the value is the default of a formal the call
   // it follows omits (LRM 13.5.3, 9.2.2.2.1); an expression a scope evaluates
   // reads that scope's own storage.
-  hir::Reads reads =
-      ReadsOfEvaluator(lowerer, body_frame, evaluated, result_direction);
+  hir::Accesses accesses =
+      AccessesOfEvaluator(lowerer, body_frame, evaluated, result_direction);
   hir::ExprId returned = body.exprs.Add(*std::move(value));
   switch (answer) {
     case EvaluatorAnswer::kValue:
@@ -813,7 +810,7 @@ auto LowerEvaluatorDecl(
       .result_var = result_var,
       .body = std::move(body),
       .root_stmt = root_stmt,
-      .reads = std::move(reads),
+      .accesses = std::move(accesses),
       .span = span};
 }
 
@@ -948,7 +945,7 @@ auto LowerMethodPrototypeDecl(
       .result_var = std::nullopt,
       .body = std::move(body),
       .root_stmt = std::nullopt,
-      .reads = {},
+      .accesses = {},
       .track_caller = DeclaredInLibraryText(proto),
       .span = frontend::PointSpanOf(proto.location),
   };

@@ -48,6 +48,7 @@
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/dpi_abi.hpp"
 #include "lyra/support/library_callback.hpp"
+#include "lyra/support/process_hints.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -319,11 +320,13 @@ class UnitLowerer {
   UnitLowerer(
       const hir::CompilationUnit& hir,
       support::CombinationalUpdates combinational_updates,
-      const diag::SourceManager& sources, diag::DiagnosticSink& sink)
+      support::ProcessHints process_hints, const diag::SourceManager& sources,
+      diag::DiagnosticSink& sink)
       : hir_(&hir),
         sources_(&sources),
         sink_(&sink),
-        combinational_updates_(combinational_updates) {
+        combinational_updates_(combinational_updates),
+        process_hints_(process_hints) {
     // The class of each scope of the design hierarchy the unit names -- its
     // own scopes' and those of other units it reaches -- takes its identity
     // first: building the tree of the unit's scopes names its own, and a type
@@ -411,6 +414,11 @@ class UnitLowerer {
   [[nodiscard]] auto CombinationalUpdates() const
       -> support::CombinationalUpdates {
     return combinational_updates_;
+  }
+
+  // Which hints the unit's static processes state to the run.
+  [[nodiscard]] auto ProcessHints() const -> support::ProcessHints {
+    return process_hints_;
   }
 
   // The record of the definition every scope of this unit comes from (LRM
@@ -935,6 +943,7 @@ class UnitLowerer {
   const diag::SourceManager* sources_;
   diag::DiagnosticSink* sink_;
   support::CombinationalUpdates combinational_updates_;
+  support::ProcessHints process_hints_;
   mir::CompilationUnit unit_;
   base::Translation<hir::TypeId, std::optional<mir::TypeId>> type_translations_;
   // The class each class the unit names is, of this unit or another, and the

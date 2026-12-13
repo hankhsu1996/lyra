@@ -38,26 +38,49 @@ class RuntimeEffects;
 // A constant function call hands one too (LRM 13.4.3), into which nothing is
 // stated: it tells each function it reaches that the call is a constant
 // function call, so the function runs the form such a call runs.
-class ReadReport {
+//
+// The hints the compiler states of a static process are said into one as well,
+// the way an implicit list is collected, as the run takes them where the
+// process is registered: what the process writes as it runs, which orders the
+// reactions those writes reach after it (`ReactionOrder`). Only a write that
+// lands as the process runs is stated, never a nonblocking one, whose update
+// lands in a region of its own (LRM 4.4.2.4).
+class AccessReport {
  public:
+  // A part of a place, as a body names one it declares or excludes.
+  struct PartOfPlace {
+    Observable* place = nullptr;
+    VariablePart part;
+  };
+
+  // A part of the storage a body writes, as the body names it.
+  struct PartOfStorage {
+    WrittenStorage storage;
+    VariablePart part;
+  };
+
   // The one a waited evaluation (LRM 9.4.2) hands each function it calls,
   // nothing stated into it yet.
-  [[nodiscard]] static auto ForWaitedEvaluation() -> ReadReport;
+  [[nodiscard]] static auto ForWaitedEvaluation() -> AccessReport;
   // The same for a procedure's implicit list (LRM 9.2.2.2.1), which no
   // evaluation makes: a function called to report into it states what it reads
   // and never runs, so collecting the list does nothing the procedure would
   // not.
-  [[nodiscard]] static auto ForImplicitList() -> ReadReport;
+  [[nodiscard]] static auto ForImplicitList() -> AccessReport;
   // The one a constant function call hands each function it calls (LRM
   // 13.4.3), into which nothing is stated: a function handed it runs the body
   // such a call runs, acting on nothing but its value.
-  [[nodiscard]] static auto ForConstantEvaluation() -> ReadReport;
+  [[nodiscard]] static auto ForConstantEvaluation() -> AccessReport;
+  // The one the run has a process's hints said into, which no evaluation makes
+  // either: a function called to report into it states what it accesses and
+  // never runs, and only what is written is read back.
+  [[nodiscard]] static auto ForWrites() -> AccessReport;
 
-  ReadReport(const ReadReport&) = delete;
-  auto operator=(const ReadReport&) -> ReadReport& = delete;
-  ReadReport(ReadReport&&) noexcept;
-  auto operator=(ReadReport&&) noexcept -> ReadReport&;
-  ~ReadReport();
+  AccessReport(const AccessReport&) = delete;
+  auto operator=(const AccessReport&) -> AccessReport& = delete;
+  AccessReport(AccessReport&&) noexcept;
+  auto operator=(AccessReport&&) noexcept -> AccessReport&;
+  ~AccessReport();
 
   // A place the expression reads: which part of it, by the steps that reach
   // the part, and which positions of that part, as a trigger reads them. A
@@ -85,13 +108,33 @@ class ReadReport {
   void AddExpiry(
       IntrusiveList<WaitMembership>& expiry, std::shared_ptr<void> referent);
 
-  // A place an implicit list excludes (LRM 9.2.2.2.1): one a body writes, or a
-  // static variable it declares, whole. Which part of it and which bits of
+  // A place an implicit list excludes (LRM 9.2.2.2.1) that no write of the
+  // pass lands on as it runs: a static variable a body declares, whole, or
+  // the target of a nonblocking assignment. Which part of it and which bits of
   // that part, as a read names them. Only a body collecting into an implicit
-  // list states these.
+  // list, or into what a pass writes, states these.
   void Exclude(
       WatchedPlace place, std::span<const std::int64_t> steps,
       std::int64_t first, std::int64_t count);
+
+  // A part a body writes as it runs, all of it, which an implicit list
+  // excludes and the run orders the readers of after the process.
+  void AddWritten(
+      WatchedPlace place, std::span<const std::int64_t> steps,
+      std::int64_t first, std::int64_t count);
+
+  // A part a body writes somewhere inside as it runs -- at an index a select
+  // names that no part path names, an entry of an associative array -- which
+  // excludes nothing, since it may leave most of the part alone, and orders
+  // every reader of the part.
+  void AddWrittenSomewhereInside(
+      WatchedPlace place, std::span<const std::int64_t> steps,
+      std::int64_t first, std::int64_t count);
+
+  // Every part stated written, all of it or somewhere inside.
+  [[nodiscard]] auto Written() const -> std::span<const PartOfStorage> {
+    return written_;
+  }
 
   // Makes what was reported a procedure's implicit list (LRM 9.2.2.2.1), once
   // everything is reported: what is excluded is taken out of what was read,
@@ -120,6 +163,12 @@ class ReadReport {
   // it.
   [[nodiscard]] auto RunsTheBody() const -> std::int64_t;
 
+  // Whether what a function handed this report reads is asked of it, one or
+  // zero: a waited evaluation and an implicit list ask it, and what a process
+  // writes does not, so a function reading what no wait can watch yet refuses
+  // only a report that asks.
+  [[nodiscard]] auto StatesReads() const -> std::int64_t;
+
   // Whether a function handed this report runs the body a constant function
   // call runs (LRM 13.4.3), one or zero.
   [[nodiscard]] auto EvaluatesAsConstant() const -> std::int64_t;
@@ -147,10 +196,10 @@ class ReadReport {
     return expiries_;
   }
 
-  // Leaves the report empty for the evaluation after, keeping its storage. The
-  // objects what was reached lies in are held only until the wait has enrolled
-  // on it, since a wait watching an object does not refer to it (LRM 8.29), so
-  // this lets them go.
+  // Leaves the report empty for whatever is stated into it next, keeping its
+  // storage. The objects what was reached lies in are held only until the wait
+  // has enrolled on it, since a wait watching an object does not refer to it
+  // (LRM 8.29), so this lets them go.
   void Clear() noexcept;
 
   // The implicit list, once settled.
@@ -159,11 +208,10 @@ class ReadReport {
   }
 
  private:
-  // A part of a place an implicit list excludes, which no wait watches.
-  struct Excluded {
-    Observable* place = nullptr;
-    VariablePart part;
-  };
+  // The part `steps` reach from `place`, and which positions of it.
+  static auto PartAt(
+      WatchedPlace place, std::span<const std::int64_t> steps,
+      std::int64_t first, std::int64_t count) -> VariablePart;
 
   // What the evaluation handing this report on to each function it calls is.
   enum class Purpose : std::uint8_t {
@@ -175,24 +223,30 @@ class ReadReport {
     // A constant function call (LRM 13.4.3), which needs the value of the
     // function it calls and runs the form acting on nothing else.
     kConstantEvaluation,
+    // What a process writes as it runs, which runs nothing.
+    kWrites,
   };
 
-  explicit ReadReport(Purpose purpose);
+  explicit AccessReport(Purpose purpose);
 
   std::vector<Trigger> reached_;
   std::vector<IntrusiveList<WaitMembership>*> expiries_;
   std::vector<std::shared_ptr<void>> held_;
-  std::vector<Excluded> excluded_;
+  // What an implicit list takes out of what was read.
+  std::vector<PartOfPlace> excluded_;
+  // What a process writes as it runs, which the run orders readers by.
+  std::vector<PartOfStorage> written_;
   std::int64_t depth_ = 0;
   Purpose purpose_;
   // The report of the evaluation in progress when this one's began.
-  ReadReport* displaced_ = nullptr;
+  AccessReport* displaced_ = nullptr;
 };
 
 // The report of the evaluation the running execution is making, and null
 // where it is making none: what an exported function called from foreign code
 // reports into (LRM 35.5.3).
-[[nodiscard]] auto EvaluationInProgress(RuntimeEffects& effects) -> ReadReport*;
+[[nodiscard]] auto EvaluationInProgress(RuntimeEffects& effects)
+    -> AccessReport*;
 
 // A body handed a report reads something no wait can watch yet. The body
 // compiled whether or not a wait reaches it, so the design's request fails

@@ -352,7 +352,7 @@ void RuntimeProcess::SettleTerminated(
     ProcessTerminationCause cause, RuntimeEffects& services) {
   terminated_ = true;
   termination_cause_ = cause;
-  execution_->ReleaseExecution();
+  execution_->ReleaseExecution(services);
   services.WakeParkedOn(termination_);
   if (owned_by_ == nullptr) {
     throw InternalError(
@@ -362,7 +362,7 @@ void RuntimeProcess::SettleTerminated(
   owned_by_->Ended(*this, services);
 }
 
-void CoroutineThread::ReleaseExecution() {
+void CoroutineThread::ReleaseExecution(RuntimeEffects& effects) {
   // The frame is parked at its final suspend point (normal completion) or at
   // some blocking point (a kill), and holds the only copies of this
   // activation's automatic storage, so it is released with the terminal state
@@ -377,7 +377,7 @@ void CoroutineThread::ReleaseExecution() {
   // whoever is running when it is killed. A frame awaiting a called activation
   // holds it among those, so the innermost frame goes first, as a C++
   // coroutine's awaited task goes with the frame awaiting it.
-  const RunnerGuard releasing(current_runtime(), *this);
+  const RunnerGuard releasing(effects, *this);
   coroutine_ = Coroutine<void>{};
   current_leaf_ = nullptr;
 }

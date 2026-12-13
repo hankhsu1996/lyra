@@ -16,7 +16,7 @@ namespace lyra::runtime {
 class ProgramThreads;
 class Reaction;
 class RuntimeProcess;
-class ReadReport;
+class AccessReport;
 class Scope;
 struct Activation;
 
@@ -242,7 +242,7 @@ struct RunningState {
   EnclosingTargets targets;
   ApplicationRoutineCalls application_calls;
   // Null where no evaluation is in progress.
-  ReadReport* evaluation_report = nullptr;
+  AccessReport* evaluation_report = nullptr;
   // Whether this ended the run -- by a task that ends it, by a `vpi_control`
   // carried out as an application routine returned, or by an error that ended
   // it -- so it leaves at the next point that asks, and nothing of the design

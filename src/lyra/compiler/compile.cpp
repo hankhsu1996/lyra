@@ -55,7 +55,8 @@ auto DeclareUnits(
   return ElaboratedDesign{
       .units = *std::move(units),
       .sources = &sources,
-      .combinational_updates = policy.combinational_updates};
+      .combinational_updates = policy.combinational_updates,
+      .process_hints = policy.process_hints};
 }
 
 }  // namespace lyra::compiler

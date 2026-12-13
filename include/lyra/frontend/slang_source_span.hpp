@@ -11,11 +11,12 @@ namespace lyra::frontend {
 
 // How one of slang's locations is held in a span and taken back out of it. A
 // location is a buffer and an offset into it; the two fit one word, and no
-// buffer is numbered zero, so zero is no location.
+// buffer is numbered zero, so zero is no location -- as is the location slang
+// gives what it declares itself, at no place in any text.
 inline constexpr unsigned kOffsetBits = 36;
 
 inline auto PackedLocation(slang::SourceLocation location) -> std::uint64_t {
-  if (!location.valid()) {
+  if (!location.valid() || location == slang::SourceLocation::NoLocation) {
     return 0;
   }
   return (std::uint64_t{location.buffer().getId()} << kOffsetBits) |

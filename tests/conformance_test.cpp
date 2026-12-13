@@ -54,8 +54,8 @@ auto HostCompiler() -> std::string {
 
 // The cases every tool is held to, the suite's checks of its own helpers, and
 // beside them, in the same shape, the ones holding Lyra to what it chose where
-// the standard leaves the answer to the tool. Lyra runs all three, and only the
-// first say anything of the standard.
+// the standard leaves the answer to the tool. Lyra runs all three unless asked
+// for the first two alone, and only the first say anything of the standard.
 struct Corpus {
   std::filesystem::path lyra_exe;
   std::filesystem::path cases_root;
@@ -229,12 +229,18 @@ auto main(int argc, char** argv) -> int {
       .choices_root = runfiles->Rlocation("_main/tests/choices"),
       .paths_root = runfiles->Rlocation("_main/tests/paths")};
 
-  // The path to run, and what each program it builds is checked for while it
-  // runs: a build of the same path, so the path's records still hold, and a
-  // report of a read of ended storage fails the case that made it.
+  // The path to run, what each program it builds is checked for while it
+  // runs, and whatever else every build is given: each a build of the same
+  // path, so the path's records still hold. A report of a read of ended storage
+  // fails the case that made it.
   const std::span<char* const> args{argv, static_cast<std::size_t>(argc)};
   std::string requested;
   std::optional<std::string> sanitizer;
+  std::vector<std::string> build_options;
+  // Whether Lyra's own choices are run beside what the standard requires: a
+  // run of builds that leave out work Lyra's choices were made with holds only
+  // the standard's answers.
+  bool with_choices = true;
   for (std::size_t i = 1; i + 1 < args.size(); ++i) {
     const std::string_view arg = args[i];
     const std::string_view value = args[i + 1];
@@ -243,6 +249,16 @@ auto main(int argc, char** argv) -> int {
     }
     if (arg == "--sanitize") {
       sanitizer = value;
+    }
+    if (arg == "--build-option") {
+      build_options.emplace_back(value);
+    }
+    if (arg == "--cases") {
+      if (value != "all" && value != "standard") {
+        fmt::print(stderr, "'--cases' takes 'all' or 'standard'\n");
+        return 1;
+      }
+      with_choices = value == "all";
     }
   }
   if (requested.empty()) {
@@ -259,13 +275,19 @@ auto main(int argc, char** argv) -> int {
     if (sanitizer) {
       path.selector.insert(path.selector.end(), {"--sanitize", *sanitizer});
     }
+    path.selector.insert(
+        path.selector.end(), build_options.begin(), build_options.end());
     return path;
   }();
 
-  static const std::vector<Case> kCases = [] {
+  static const std::vector<Case> kCases = [&] {
     std::vector<Case> cases;
-    for (const std::filesystem::path& root :
-         {kCorpus.cases_root, kCorpus.selftest_root, kCorpus.choices_root}) {
+    std::vector<std::filesystem::path> roots{
+        kCorpus.cases_root, kCorpus.selftest_root};
+    if (with_choices) {
+      roots.push_back(kCorpus.choices_root);
+    }
+    for (const std::filesystem::path& root : roots) {
       std::vector<Case> found = LoadCases(root, kCorpus.harness);
       cases.insert(
           cases.end(), std::make_move_iterator(found.begin()),

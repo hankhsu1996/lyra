@@ -1,4 +1,4 @@
-#include "lyra/runtime/read_report.hpp"
+#include "lyra/runtime/access_report.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -59,42 +59,47 @@ auto SameLeaf(const Trigger& a, const Trigger& b) -> bool {
 
 }  // namespace
 
-ReadReport::ReadReport(Purpose purpose) : purpose_(purpose) {
+AccessReport::AccessReport(Purpose purpose) : purpose_(purpose) {
 }
 
-auto ReadReport::ForWaitedEvaluation() -> ReadReport {
-  return ReadReport{Purpose::kWaitedEvaluation};
+auto AccessReport::ForWaitedEvaluation() -> AccessReport {
+  return AccessReport{Purpose::kWaitedEvaluation};
 }
 
-auto ReadReport::ForImplicitList() -> ReadReport {
-  return ReadReport{Purpose::kImplicitList};
+auto AccessReport::ForImplicitList() -> AccessReport {
+  return AccessReport{Purpose::kImplicitList};
 }
 
-auto ReadReport::ForConstantEvaluation() -> ReadReport {
-  return ReadReport{Purpose::kConstantEvaluation};
+auto AccessReport::ForConstantEvaluation() -> AccessReport {
+  return AccessReport{Purpose::kConstantEvaluation};
 }
 
-ReadReport::ReadReport(ReadReport&&) noexcept = default;
-auto ReadReport::operator=(ReadReport&&) noexcept -> ReadReport& = default;
-ReadReport::~ReadReport() = default;
+auto AccessReport::ForWrites() -> AccessReport {
+  return AccessReport{Purpose::kWrites};
+}
+
+AccessReport::AccessReport(AccessReport&&) noexcept = default;
+auto AccessReport::operator=(AccessReport&&) noexcept
+    -> AccessReport& = default;
+AccessReport::~AccessReport() = default;
 
 // A place is watched only for being reached. The process decides by its own
 // evaluation, so nothing is asked where the change happens. An implicit list
 // wakes on any change to what it lists, a per-interval observer on the net
 // change an interval leaves of it.
-void ReadReport::Add(
+void AccessReport::Add(
     WatchedPlace place, std::span<const std::int64_t> steps, std::int64_t first,
     std::int64_t count) {
   reached_.emplace_back(place, Observation::OnReaching(), steps, first, count);
 }
 
-void ReadReport::AddCompared(
+void AccessReport::AddCompared(
     WatchedPlace place, std::span<const std::int64_t> steps, std::int64_t first,
     std::int64_t count, Observation part) {
   reached_.emplace_back(place, std::move(part), steps, first, count);
 }
 
-void ReadReport::AddObject(GcObject* object) {
+void AccessReport::AddObject(GcObject* object) {
   std::shared_ptr<GcObject> owned = object->weak_from_this().lock();
   if (owned == nullptr) return;
   held_.push_back(std::move(owned));
@@ -103,23 +108,46 @@ void ReadReport::AddObject(GcObject* object) {
       std::span<const std::int64_t>{}, 0, 0);
 }
 
-void ReadReport::AddExpiry(
+void AccessReport::AddExpiry(
     IntrusiveList<WaitMembership>& expiry, std::shared_ptr<void> referent) {
   expiries_.push_back(&expiry);
   held_.push_back(std::move(referent));
 }
 
-void ReadReport::Exclude(
+auto AccessReport::PartAt(
+    WatchedPlace place, std::span<const std::int64_t> steps, std::int64_t first,
+    std::int64_t count) -> VariablePart {
+  return VariablePart{
+      .path = place.PathOf(steps), .run = RunInPart(first, count)};
+}
+
+void AccessReport::Exclude(
     WatchedPlace place, std::span<const std::int64_t> steps, std::int64_t first,
     std::int64_t count) {
   excluded_.push_back(
-      Excluded{
+      PartOfPlace{
           .place = place.ReportedTo(),
-          .part = VariablePart{
-              .path = place.PathOf(steps), .run = RunInPart(first, count)}});
+          .part = PartAt(place, steps, first, count)});
 }
 
-void ReadReport::SettleAsImplicitList() {
+void AccessReport::AddWritten(
+    WatchedPlace place, std::span<const std::int64_t> steps, std::int64_t first,
+    std::int64_t count) {
+  const VariablePart part = PartAt(place, steps, first, count);
+  excluded_.push_back(PartOfPlace{.place = place.ReportedTo(), .part = part});
+  written_.push_back(PartOfStorage{.storage = place.WrittenTo(), .part = part});
+}
+
+void AccessReport::AddWrittenSomewhereInside(
+    WatchedPlace place, std::span<const std::int64_t> steps, std::int64_t first,
+    std::int64_t count) {
+  written_.push_back(
+      PartOfStorage{
+          .storage = place.WrittenTo(),
+          .part = PartAt(place, steps, first, count)});
+}
+
+void AccessReport::SettleAsImplicitList() {
   // Positions `[first, end)` of a part: bits of a packed value, elements of
   // an array.
   using Interval = std::pair<std::uint64_t, std::uint64_t>;
@@ -146,7 +174,7 @@ void ReadReport::SettleAsImplicitList() {
       intervals.emplace_back(read_run->first, EndOf(*read_run));
     }
     bool taken_whole = false;
-    for (const Excluded& entry : excluded_) {
+    for (const PartOfPlace& entry : excluded_) {
       const PartPath& entry_path = entry.part.path;
       const std::optional<PositionRun>& entry_run = entry.part.run;
       // An inexact path says only that the entry lies somewhere in a part, so
@@ -261,7 +289,7 @@ void ReadReport::SettleAsImplicitList() {
   excluded_.clear();
 }
 
-void ReadReport::SettleAsReached() {
+void AccessReport::SettleAsReached() {
   std::ranges::sort(reached_, LeafBefore);
   const auto repeated_leaves = std::ranges::unique(reached_, SameLeaf);
   reached_.erase(repeated_leaves.begin(), repeated_leaves.end());
@@ -270,13 +298,15 @@ void ReadReport::SettleAsReached() {
   expiries_.erase(repeated_expiries.begin(), repeated_expiries.end());
 }
 
-void ReadReport::Clear() noexcept {
+void AccessReport::Clear() noexcept {
   reached_.clear();
   expiries_.clear();
   held_.clear();
+  excluded_.clear();
+  written_.clear();
 }
 
-auto ReadReport::Enter() -> std::int64_t {
+auto AccessReport::Enter() -> std::int64_t {
   if (depth_ == kReportDepthBound) {
     return 0;
   }
@@ -284,45 +314,59 @@ auto ReadReport::Enter() -> std::int64_t {
   return 1;
 }
 
-void ReadReport::Leave() {
+void AccessReport::Leave() {
   --depth_;
 }
 
-auto ReadReport::RunsTheBody() const -> std::int64_t {
+auto AccessReport::RunsTheBody() const -> std::int64_t {
   switch (purpose_) {
     case Purpose::kWaitedEvaluation:
     case Purpose::kConstantEvaluation:
       return 1;
     case Purpose::kImplicitList:
+    case Purpose::kWrites:
       return 0;
   }
-  throw InternalError("ReadReport::RunsTheBody: unknown purpose");
+  throw InternalError("AccessReport::RunsTheBody: unknown purpose");
 }
 
-auto ReadReport::EvaluatesAsConstant() const -> std::int64_t {
+auto AccessReport::StatesReads() const -> std::int64_t {
+  switch (purpose_) {
+    case Purpose::kWaitedEvaluation:
+    case Purpose::kImplicitList:
+      return 1;
+    case Purpose::kConstantEvaluation:
+    case Purpose::kWrites:
+      return 0;
+  }
+  throw InternalError("AccessReport::StatesReads: unknown purpose");
+}
+
+auto AccessReport::EvaluatesAsConstant() const -> std::int64_t {
   switch (purpose_) {
     case Purpose::kConstantEvaluation:
       return 1;
     case Purpose::kWaitedEvaluation:
     case Purpose::kImplicitList:
+    case Purpose::kWrites:
       return 0;
   }
-  throw InternalError("ReadReport::EvaluatesAsConstant: unknown purpose");
+  throw InternalError("AccessReport::EvaluatesAsConstant: unknown purpose");
 }
 
-void ReadReport::BeginEvaluation(RuntimeEffects& effects) {
+void AccessReport::BeginEvaluation(RuntimeEffects& effects) {
   displaced_ = std::exchange(effects.Running().evaluation_report, this);
 }
 
 // The end runs on every way out of the evaluation, one of which is the frame
 // being released where it stands as the run ends, with nothing running.
-void ReadReport::EndEvaluation(RuntimeEffects& effects) noexcept {
+void AccessReport::EndEvaluation(RuntimeEffects& effects) noexcept {
   if (RunningState* running = effects.TryRunning(); running != nullptr) {
     running->evaluation_report = displaced_;
   }
 }
 
-auto EvaluationInProgress(RuntimeEffects& effects) -> ReadReport* {
+auto EvaluationInProgress(RuntimeEffects& effects) -> AccessReport* {
   RunningState* running = effects.TryRunning();
   return running == nullptr ? nullptr : running->evaluation_report;
 }

@@ -67,8 +67,8 @@ class BoundMembers {
       -> std::shared_ptr<void>&;
 
   // Puts `member` under a force: it and what follows it name `forced`, and
-  // each change to what drives it runs what `follow` makes of that driver
-  // until the release.
+  // each change to what drives it runs what `follow` makes of that driver,
+  // which writes `forced`, until the release.
   void Force(
       ErasedReference& member, const ErasedReference& forced,
       const std::function<OwnedCall(const ErasedReference& driver)>& follow);

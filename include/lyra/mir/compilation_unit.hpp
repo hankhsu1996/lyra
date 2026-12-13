@@ -245,10 +245,10 @@ struct BuiltinMirTypes {
   TypeId hierarchy_segment;
   TypeId trigger;
   TypeId observation;
-  TypeId read_report;
+  TypeId access_report;
   // What a function is handed where a call of it is to report what it reads
   // (LRM 9.4.2), and null where it only runs.
-  TypeId read_report_ptr;
+  TypeId access_report_ptr;
   // The library's value naming where an operation was written, which a call
   // hands a callee that reports a failure of the design where the call was
   // written, and the record that value holds the address of.
@@ -421,8 +421,8 @@ struct CompilationUnit {
             .hierarchy_segment = LibraryTypeOf(types, support::LibraryDecl::kHierarchySegment),
             .trigger = LibraryTypeOf(types, support::LibraryDecl::kTrigger),
             .observation = LibraryTypeOf(types, support::LibraryDecl::kObservation),
-            .read_report = LibraryTypeOf(types, support::LibraryDecl::kReadReport),
-            .read_report_ptr = TypeId{},
+            .access_report = LibraryTypeOf(types, support::LibraryDecl::kAccessReport),
+            .access_report_ptr = TypeId{},
             .source_location =
                 LibraryTypeOf(types, support::LibraryDecl::kSourceLocation),
             .source_location_record = LibraryTypeOf(
@@ -436,7 +436,7 @@ struct CompilationUnit {
         },
         library_records(DeclareLibraryRecords(types)) {
     // `Coroutine<void>` is the completion type of a process or fork branch, and
-    // a pointer to a read report is what a function is handed. Each is built
+    // a pointer to an access report is what a function is handed. Each is built
     // in the constructor body because each reads back an already-interned
     // type; their member-list entries above are unused placeholders
     // overwritten here.
@@ -445,9 +445,9 @@ struct CompilationUnit {
     // this same id.
     builtins.coroutine_void = types.Intern(
         mir::Type{mir::CoroutineType{.payload = builtins.void_type}});
-    builtins.read_report_ptr = types.Intern(
+    builtins.access_report_ptr = types.Intern(
         mir::Type{mir::PointerType{
-            .pointee = builtins.read_report,
+            .pointee = builtins.access_report,
             .ownership = mir::PointerOwnership::kBorrowed}});
   }
 

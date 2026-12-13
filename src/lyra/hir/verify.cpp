@@ -59,11 +59,14 @@ namespace lyra::hir {
 
 namespace {
 
-// What a report of a body's reads names.
-void ReachReads(const Reads& reads, const auto& reach) {
-  ReachSensitivity(reads.cells, reach);
-  ReachSensitivity(reads.excluded, reach);
-  for (const ExprId call : reads.calls) {
+// What a report of a body's accesses names.
+void ReachAccesses(const Accesses& accesses, const auto& reach) {
+  ReachSensitivity(accesses.read_parts, reach);
+  for (const WrittenPart& written : accesses.written_parts) {
+    ReachStaticPrefix(written.prefix, reach);
+  }
+  ReachSensitivity(accesses.declared_statics, reach);
+  for (const ExprId call : accesses.calls) {
     reach(call, OperandSlot::kReport);
   }
 }
@@ -1270,8 +1273,9 @@ void VerifySubroutine(
   VerifyBody(
       unit, subroutine.body, entered_at,
       [&](ArenaReaches& reaches) {
-        ReachReads(
-            subroutine.reads, ReachFrom(reaches, std::nullopt, "a subroutine"));
+        ReachAccesses(
+            subroutine.accesses,
+            ReachFrom(reaches, std::nullopt, "a subroutine"));
         reach_from_owner(reaches);
       },
       where, lines);
@@ -1931,13 +1935,21 @@ void VerifyScope(
               ReachFrom(body_reaches, std::nullopt, "a process");
           std::visit(
               Overloaded{
-                  [](const InitialProcess&) {}, [](const FinalProcess&) {},
-                  [](const AlwaysProcess&) {}, [](const AlwaysFfProcess&) {},
+                  [&](const InitialProcess& initial) {
+                    ReachAccesses(initial.writes, from_process);
+                  },
+                  [](const FinalProcess&) {},
+                  [&](const AlwaysProcess& always) {
+                    ReachAccesses(always.writes, from_process);
+                  },
+                  [&](const AlwaysFfProcess& always_ff) {
+                    ReachAccesses(always_ff.writes, from_process);
+                  },
                   [&](const AlwaysCombProcess& comb) {
-                    ReachReads(comb.implicit_reads, from_process);
+                    ReachAccesses(comb.accesses, from_process);
                   },
                   [&](const AlwaysLatchProcess& latch) {
-                    ReachReads(latch.implicit_reads, from_process);
+                    ReachAccesses(latch.accesses, from_process);
                   }},
               process.kind);
         },

@@ -602,7 +602,7 @@ struct DataPortConnection {
   support::PortDirection direction;
   PortEndpoint endpoint;
   std::variant<ExprId, LeftUnconnected> peer;
-  std::vector<SensitivityEntry> sensitivity;
+  std::vector<StaticPrefix> sensitivity;
 
   auto operator==(const DataPortConnection&) const -> bool = default;
 };

@@ -21,23 +21,6 @@ namespace lyra::mir_transform {
 
 namespace {
 
-// The call `expr` makes to reach storage a write lands in: a write in
-// progress opened on it, or the whole of what that write holds.
-auto ReachesWritten(const mir::Expr& expr) -> const mir::CallExpr* {
-  for (const support::BuiltinFn reaching :
-       {support::BuiltinFn::kDesignateWhole,
-        support::BuiltinFn::kOpenForWrite}) {
-    if (const mir::CallExpr* call = BuiltinCallOf(expr, reaching)) {
-      return call;
-    }
-  }
-  return nullptr;
-}
-
-auto ReceiverOf(const mir::CallExpr& call) -> mir::ExprId {
-  return *mir::CalleeReceiver(call.callee);
-}
-
 // Whether a member of a value of `aggregate` lies where every other member
 // does: a member of a union (LRM 7.3).
 auto OverlaysSiblings(const mir::CompilationUnit& unit, mir::TypeId aggregate)
@@ -72,13 +55,15 @@ auto KeepsEveryValue(const mir::IntegralType& from, const mir::IntegralType& to)
 
 }  // namespace
 
-auto BuiltinCallOf(const mir::Expr& expr, support::BuiltinFn entry)
-    -> const mir::CallExpr* {
-  const auto* call = std::get_if<mir::CallExpr>(&expr.data);
-  if (call == nullptr || mir::DirectBuiltinFn(*call) != entry) {
-    return nullptr;
+auto ReachesWritten(const mir::Expr& expr) -> const mir::CallExpr* {
+  for (const support::BuiltinFn reaching :
+       {support::BuiltinFn::kDesignateWhole,
+        support::BuiltinFn::kOpenForWrite}) {
+    if (const mir::CallExpr* call = mir::BuiltinCallOf(expr, reaching)) {
+      return call;
+    }
   }
-  return call;
+  return nullptr;
 }
 
 auto UnderlyingObjectOf(const mir::CompilationUnit& unit, NodeRef place)
@@ -116,16 +101,16 @@ auto UnderlyingObjectOf(const mir::CompilationUnit& unit, NodeRef place)
           .root = *holder, .through_pointer = true, .members = {}};
     }
     if (const mir::CallExpr* contents =
-            BuiltinCallOf(pointer, support::BuiltinFn::kGet)) {
-      return UnderlyingObjectOf(unit, place.At(ReceiverOf(*contents)));
+            mir::BuiltinCallOf(pointer, support::BuiltinFn::kGet)) {
+      return UnderlyingObjectOf(unit, place.At(mir::ReceiverOf(*contents)));
     }
     if (const mir::CallExpr* written = ReachesWritten(pointer)) {
-      return UnderlyingObjectOf(unit, place.At(ReceiverOf(*written)));
+      return UnderlyingObjectOf(unit, place.At(mir::ReceiverOf(*written)));
     }
     return std::nullopt;
   }
   if (const mir::CallExpr* call = ReachesWritten(expr)) {
-    return UnderlyingObjectOf(unit, place.At(ReceiverOf(*call)));
+    return UnderlyingObjectOf(unit, place.At(mir::ReceiverOf(*call)));
   }
   return std::nullopt;
 }
@@ -171,10 +156,10 @@ auto InductionVariableReadBy(const mir::CompilationUnit& unit, NodeRef node)
   }
   const NodeRef place = node.At(read->place);
   if (const auto* deref = std::get_if<mir::DerefExpr>(&place.Get().data)) {
-    if (const mir::CallExpr* contents = BuiltinCallOf(
+    if (const mir::CallExpr* contents = mir::BuiltinCallOf(
             place.block->exprs.Get(deref->pointer), support::BuiltinFn::kGet)) {
       std::optional<UnderlyingObject> cell =
-          UnderlyingObjectOf(unit, place.At(ReceiverOf(*contents)));
+          UnderlyingObjectOf(unit, place.At(mir::ReceiverOf(*contents)));
       if (!cell.has_value()) {
         return std::nullopt;
       }
@@ -282,9 +267,9 @@ auto LoopEvolution::AddRecurrenceOf(NodeRef node) const
     return AddRecurrence{.wraps_at = type.Integral()};
   }
   const mir::CallExpr* convert =
-      BuiltinCallOf(expr, support::BuiltinFn::kToPosition);
+      mir::BuiltinCallOf(expr, support::BuiltinFn::kToPosition);
   if (convert == nullptr) {
-    convert = BuiltinCallOf(expr, support::BuiltinFn::kIntegralConvert);
+    convert = mir::BuiltinCallOf(expr, support::BuiltinFn::kIntegralConvert);
   }
   if (convert == nullptr || convert->arguments.size() != 1) {
     return std::nullopt;

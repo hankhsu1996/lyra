@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <span>
 #include <utility>
@@ -11,6 +12,7 @@
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/timing.hpp"
+#include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
@@ -55,10 +57,16 @@ struct ChangeOfItsPart {
 // unless the bit made that edge; any other leaf waits for any change, and the
 // observation decides.
 struct ObservedLeaf {
-  std::variant<hir::SensitivityEntry, HeldEvent> watched;
+  std::variant<hir::StaticPrefix, HeldEvent> watched;
   std::variant<mir::LocalId, ChangeOfItsPart> observation;
   support::EventEdge edge = support::EventEdge::kAnyChange;
 };
+
+// What a continuous drive writes, named in the body it is asked for: the
+// drive is stated once and written into its Resolve step, its Initialize step
+// and its own body, each a body of its own, and named again in the hints the
+// drive states of what it writes.
+using DriveDestination = std::function<diag::Result<Lvalue>(const WalkFrame&)>;
 
 // Each wait builder below is templated over the lowering the wait is built in
 // -- a procedural body's or a scope's own -- except an implicit list's, which
@@ -124,17 +132,27 @@ template <typename Lowerer>
 template <typename Lowerer>
 auto ReportCells(
     Lowerer& lowerer, const WalkFrame& frame, mir::LocalId report,
-    std::span<const hir::SensitivityEntry> cells) -> diag::Result<void>;
+    std::span<const hir::StaticPrefix> cells) -> diag::Result<void>;
 
 // States into the report `report` holds a pointer to what an implicit list
-// takes of `reads` (LRM 9.2.2.2.1), appending to the block `frame` is writing:
-// each cell and the bits read of it, with the watch of the part's value where
-// no write says whether the part changed, each cell and the bits written of
-// it, and each call, made so it states its own into the same report without
-// running.
+// takes of `accesses` (LRM 9.2.2.2.1), appending to the block `frame` is
+// writing: each cell and the bits read of it, with the watch of the part's
+// value where no write says whether the part changed, each cell and the bits
+// written of it, each static declared, and each call, made so it states its
+// own into the same report without running.
 template <typename Lowerer>
-auto ReportReads(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::Reads& reads,
+auto ReportAccesses(
+    Lowerer& lowerer, const WalkFrame& frame, const hir::Accesses& accesses,
+    mir::LocalId report) -> diag::Result<void>;
+
+// The same for what a body writes as it runs, and nothing else: each part a
+// write landing as the body runs reaches, all of it or somewhere inside, and
+// each call, made so it states its own into the same report without running.
+// A nonblocking assignment's update lands in a region of its own (LRM
+// 4.4.2.4), and is not stated.
+template <typename Lowerer>
+auto ReportWritten(
+    Lowerer& lowerer, const WalkFrame& frame, const hir::Accesses& accesses,
     mir::LocalId report) -> diag::Result<void>;
 
 // `entry(arguments)` acting on the report `report` holds a pointer to,
@@ -143,6 +161,13 @@ auto ReportReads(
     const mir::CompilationUnit& unit, mir::Builder block, mir::LocalId report,
     support::BuiltinFn entry, std::vector<mir::ExprId> arguments,
     mir::TypeId type) -> mir::ExprId;
+
+// A report the library entry `factory` makes, nothing stated yet, held where
+// `frame` is writing for as long as the block it writes, and a local holding a
+// pointer to it, which is what is stated into and what a wait takes.
+[[nodiscard]] auto DeclareReport(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    support::BuiltinFn factory) -> mir::LocalId;
 
 // Materialises an observation into a local of `block`, so every leaf watching
 // for one event names one value rather than one each. `entry` says which of the
@@ -181,7 +206,7 @@ auto ReportReads(
 // reached, which it does each time it is.
 [[nodiscard]] auto WaitReuseBlock(
     const WalkFrame& frame, mir::Builder stop_block,
-    std::span<const hir::SensitivityEntry> cells,
+    std::span<const hir::StaticPrefix> cells,
     const base::Arena<hir::Expr, hir::ExprId>& exprs,
     std::span<const hir::ExprId> evaluated, bool evaluates_where_reached)
     -> std::optional<mir::Builder>;
@@ -192,7 +217,7 @@ auto ReportReads(
 template <typename BuildStop>
 auto BuildStopAtWait(
     const WalkFrame& frame, mir::Builder stop_block,
-    std::span<const hir::SensitivityEntry> cells,
+    std::span<const hir::StaticPrefix> cells,
     const base::Arena<hir::Expr, hir::ExprId>& exprs,
     std::span<const hir::ExprId> evaluated, bool evaluates_where_reached,
     BuildStop build) -> diag::Result<mir::Stmt> {
@@ -238,7 +263,7 @@ auto BuildWaitOnStmt(
 // declared in `block`.
 [[nodiscard]] auto BuildValueChangeLeaves(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
-    mir::Builder block, std::span<const hir::SensitivityEntry> sensitivity)
+    mir::Builder block, std::span<const hir::StaticPrefix> sensitivity)
     -> std::vector<ObservedLeaf>;
 
 // The trigger a wait for a change of the whole of `watched` enrols, built in
@@ -247,7 +272,7 @@ auto BuildWaitOnStmt(
 template <typename Lowerer>
 auto BuildValueChangeTrigger(
     mir::Builder block, const WalkFrame& frame, Lowerer& lowerer,
-    const hir::WatchedStorage& watched) -> diag::Result<mir::ExprId>;
+    const hir::PrefixCell& watched) -> diag::Result<mir::ExprId>;
 
 // The trigger a wait for a change of the whole of the variable, net or
 // reference whose place is `storage` enrols, built in `block`, which a reader
@@ -263,7 +288,7 @@ auto BuildValueChangeTrigger(
 template <typename Lowerer>
 auto BuildValueChangeWaitStmt(
     mir::Builder stop_block, const WalkFrame& frame, Lowerer& lowerer,
-    std::span<const hir::SensitivityEntry> sensitivity_list)
+    std::span<const hir::StaticPrefix> sensitivity_list)
     -> diag::Result<mir::Stmt>;
 
 // The wait of a continuous assignment or a procedural continuous assignment on
@@ -274,17 +299,27 @@ auto BuildValueChangeWaitStmt(
 template <typename Lowerer>
 auto BuildContinuousWaitStmt(
     mir::Builder stop_block, const WalkFrame& frame, Lowerer& lowerer,
-    std::span<const hir::SensitivityEntry> sensitivity_list)
+    std::span<const hir::StaticPrefix> sensitivity_list)
     -> diag::Result<mir::Stmt>;
 
 // The wait on an implicit list, collected once into a report ahead of the
-// procedure's first run (LRM 9.2.2.2.1): everything `reads` names is recorded,
-// each call reporting what its function reads, writes and declares without
-// running, the report is settled as the list, and the wait is built on it.
-// Every statement lands in the block `frame` is writing; the answer is the
+// procedure's first run (LRM 9.2.2.2.1): everything `accesses` names is
+// recorded, each call reporting what its function reads, writes and declares
+// without running, the report is settled as the list, and the wait is built on
+// it. Every statement lands in the block `frame` is writing; the answer is the
 // wait as the body holds it.
 auto HoldImplicitList(
-    const WalkFrame& frame, ProcessLowerer& lowerer, const hir::Reads& reads)
-    -> diag::Result<HeldWait>;
+    const WalkFrame& frame, ProcessLowerer& lowerer,
+    const hir::Accesses& accesses) -> diag::Result<HeldWait>;
+
+// States into the report `report` holds a pointer to what a continuous drive
+// writes as it runs: the places `destination` names and nothing else, each as
+// much as its path names, appending to the block `frame` is writing. A place
+// on an object is no variable or net a process reads by name, and is not
+// stated.
+auto ReportDriveWritten(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    const DriveDestination& destination, mir::LocalId report)
+    -> diag::Result<void>;
 
 }  // namespace lyra::lowering::hir_to_mir

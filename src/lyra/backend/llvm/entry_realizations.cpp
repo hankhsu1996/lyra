@@ -1264,21 +1264,24 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kWaitRecollectingWatch:
     case support::BuiltinFn::kWaitUntil:
     case support::BuiltinFn::kWaitUntilWatch:
-    case support::BuiltinFn::kReadReportForWaitedEvaluation:
-    case support::BuiltinFn::kReadReportForImplicitList:
-    case support::BuiltinFn::kReadReportForConstantEvaluation:
-    case support::BuiltinFn::kReadReportAdd:
-    case support::BuiltinFn::kReadReportAddCompared:
-    case support::BuiltinFn::kReadReportAddObject:
-    case support::BuiltinFn::kReadReportExclude:
-    case support::BuiltinFn::kReadReportSettleAsImplicitList:
-    case support::BuiltinFn::kReadReportEnter:
-    case support::BuiltinFn::kReadReportLeave:
-    case support::BuiltinFn::kReadReportRunsTheBody:
-    case support::BuiltinFn::kReadReportEvaluatesAsConstant:
-    case support::BuiltinFn::kReadReportBeginEvaluation:
-    case support::BuiltinFn::kReadReportEndEvaluation:
-    case support::BuiltinFn::kReadReportClear:
+    case support::BuiltinFn::kAccessReportForWaitedEvaluation:
+    case support::BuiltinFn::kAccessReportForImplicitList:
+    case support::BuiltinFn::kAccessReportForConstantEvaluation:
+    case support::BuiltinFn::kAccessReportAdd:
+    case support::BuiltinFn::kAccessReportAddCompared:
+    case support::BuiltinFn::kAccessReportAddObject:
+    case support::BuiltinFn::kAccessReportExclude:
+    case support::BuiltinFn::kAccessReportAddWritten:
+    case support::BuiltinFn::kAccessReportAddWrittenSomewhereInside:
+    case support::BuiltinFn::kAccessReportSettleAsImplicitList:
+    case support::BuiltinFn::kAccessReportEnter:
+    case support::BuiltinFn::kAccessReportLeave:
+    case support::BuiltinFn::kAccessReportRunsTheBody:
+    case support::BuiltinFn::kAccessReportStatesReads:
+    case support::BuiltinFn::kAccessReportEvaluatesAsConstant:
+    case support::BuiltinFn::kAccessReportBeginEvaluation:
+    case support::BuiltinFn::kAccessReportEndEvaluation:
+    case support::BuiltinFn::kAccessReportClear:
     case support::BuiltinFn::kEvaluationInProgress:
     case support::BuiltinFn::kRefuseReport:
     case support::BuiltinFn::kSimTime:
@@ -1390,6 +1393,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kRunExportedTaskToCompletion:
     case support::BuiltinFn::kWeakReferenceDefault:
     case support::BuiltinFn::kAnyReferenceDefault:
+    case support::BuiltinFn::kVariableReferenceDefault:
     case support::BuiltinFn::kWildcardIndexMake:
     case support::BuiltinFn::kHierarchySegmentMake:
     case support::BuiltinFn::kTriggerMake:

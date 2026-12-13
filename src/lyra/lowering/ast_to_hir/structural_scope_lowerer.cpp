@@ -52,6 +52,7 @@
 #include "lyra/hir/subroutine.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/unit_definition.hpp"
+#include "lyra/lowering/ast_to_hir/accesses.hpp"
 #include "lyra/lowering/ast_to_hir/canonical_body.hpp"
 #include "lyra/lowering/ast_to_hir/clocking_block.hpp"
 #include "lyra/lowering/ast_to_hir/constant_value.hpp"
@@ -64,7 +65,6 @@
 #include "lyra/lowering/ast_to_hir/net_type.hpp"
 #include "lyra/lowering/ast_to_hir/port_direction.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
-#include "lyra/lowering/ast_to_hir/reads.hpp"
 #include "lyra/lowering/ast_to_hir/sampled_reads.hpp"
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/statement/assertions.hpp"
@@ -1258,9 +1258,9 @@ auto ClockvarOutputOf(
                 std::get<hir::PrimaryExpr>(read.data).data);
             return hir::NetSignal{
                 .driving = frame.Exprs().Add(read),
-                .reads = {hir::SensitivityEntry{
+                .reads = {hir::StaticPrefix{
                     .cell = hir::ValueTarget{read_ref},
-                    .part = hir::WatchedWhole{}}}};
+                    .part = hir::WholeCell{}}}};
           },
           // LRM 14.16.2: what the outputs onto a variable put onto it is taken
           // from the variable itself as each pass driving it ends, so this one

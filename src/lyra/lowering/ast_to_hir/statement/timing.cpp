@@ -20,9 +20,9 @@
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_builders.hpp"
 #include "lyra/hir/value_ref.hpp"
+#include "lyra/lowering/ast_to_hir/accesses.hpp"
 #include "lyra/lowering/ast_to_hir/expression/clocking_reach.hpp"
 #include "lyra/lowering/ast_to_hir/inferred_clocking.hpp"
-#include "lyra/lowering/ast_to_hir/reads.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 
@@ -185,7 +185,7 @@ auto LowerTimingControl(
     case slang::ast::TimingControlKind::ImplicitEvent: {
       const auto& reads = proc.Owner().Sensitivity().AnalyzeImplicitEventList(
           controlled, proc.ContainingSymbol());
-      auto sensitivity = proc.Owner().SensitivityEntriesOf(proc, reads, frame);
+      auto sensitivity = proc.Owner().StaticPrefixesOf(proc, reads, frame);
       if (!sensitivity) return std::unexpected(std::move(sensitivity.error()));
       return hir::TimingControl{hir::ImplicitEventControl{
           .sensitivity_list = *std::move(sensitivity)}};

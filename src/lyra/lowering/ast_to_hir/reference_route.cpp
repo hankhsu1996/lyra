@@ -41,6 +41,7 @@
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/ast_to_hir/climb.hpp"
 #include "lyra/lowering/ast_to_hir/connected_interface.hpp"
+#include "lyra/lowering/ast_to_hir/covergroup_access.hpp"
 #include "lyra/lowering/ast_to_hir/expression/references.hpp"
 #include "lyra/lowering/ast_to_hir/expression/view_names.hpp"
 #include "lyra/lowering/ast_to_hir/generate_construct.hpp"
@@ -1829,20 +1830,20 @@ auto UnitLowerer::WholeMembersAlong(
     const WalkFrame& frame, const ScopeRoute& route,
     hir::ScopeClassId scope_class,
     std::span<const hir::PublishedMemberId> members)
-    -> std::vector<hir::SensitivityEntry> {
-  std::vector<hir::SensitivityEntry> watched;
+    -> std::vector<hir::StaticPrefix> {
+  std::vector<hir::StaticPrefix> watched;
   watched.reserve(members.size());
   for (const hir::PublishedMemberId id : members) {
     const ScopeFrameId owner_frame = frame.Current();
     watched.push_back(
-        hir::SensitivityEntry{
+        hir::StaticPrefix{
             .cell = RoutedMemberCell(
                 owner_frame,
                 hir::ValueRoute{
                     .base = route.base,
                     .steps = route.steps,
                     .leaf = PublishedMemberLeafOf(scope_class, id)}),
-            .part = hir::WatchedWhole{}});
+            .part = hir::WholeCell{}});
   }
   return watched;
 }
@@ -1929,50 +1930,49 @@ auto UnitLowerer::PublishedClockingEntries(
 }
 
 template <typename PartsOf, typename DeclaredBy>
-auto UnitLowerer::WatchedEntriesOf(
-    const std::vector<AccessedPart>& reads, const WalkFrame& frame,
+auto UnitLowerer::StaticPrefixesWith(
+    const std::vector<AccessedPart>& accesses, const WalkFrame& frame,
     PartsOf parts_of, DeclaredBy declared_by)
-    -> diag::Result<std::vector<hir::SensitivityEntry>> {
-  std::vector<hir::SensitivityEntry> out;
-  out.reserve(reads.size());
-  // The entries `out` holds, so that a name a view defines adds an entry only
-  // where it is not there already.
-  std::set<hir::SensitivityEntry> held;
-  const auto append = [&](hir::SensitivityEntry entry) {
-    held.insert(entry);
-    out.push_back(std::move(entry));
+    -> diag::Result<std::vector<hir::StaticPrefix>> {
+  std::vector<hir::StaticPrefix> out;
+  out.reserve(accesses.size());
+  // The static prefixes `out` holds, so that a name a view defines adds one
+  // only where it is not there already.
+  std::set<hir::StaticPrefix> held;
+  const auto append = [&](hir::StaticPrefix static_prefix) {
+    held.insert(static_prefix);
+    out.push_back(std::move(static_prefix));
   };
   // The part was read off the symbol the analyzed text names, and what is
-  // watched is the storage that name reaches, which for a name through a port
+  // stated is the storage that name reaches, which for a name through a port
   // or a view may be of another type. Where that storage has no statable
-  // parts, the whole of it is watched.
+  // parts, the whole of it is stated.
   const auto observe =
-      [&](const AccessedPart& read, const hir::WatchedStorage& cell,
-          const slang::ast::Type& read_type) -> diag::Result<void> {
-    switch (PartAddressingOf(read_type)) {
+      [&](const AccessedPart& access, const hir::PrefixCell& cell,
+          const slang::ast::Type& reached_type) -> diag::Result<void> {
+    switch (PartAddressingOf(reached_type)) {
       case PartAddressing::kWholeOnly:
-        append(
-            hir::SensitivityEntry{.cell = cell, .part = hir::WatchedWhole{}});
+        append(hir::StaticPrefix{.cell = cell, .part = hir::WholeCell{}});
         return {};
       case PartAddressing::kBits:
       case PartAddressing::kSelects:
         break;
     }
-    auto parts = parts_of(read);
+    auto parts = parts_of(access);
     if (!parts) return std::unexpected(std::move(parts.error()));
-    for (hir::WatchedPart& part : *parts) {
-      append(hir::SensitivityEntry{.cell = cell, .part = std::move(part)});
+    for (hir::PrefixPart& part : *parts) {
+      append(hir::StaticPrefix{.cell = cell, .part = std::move(part)});
     }
     return {};
   };
-  for (const auto& read : reads) {
+  for (const auto& access : accesses) {
     // Nothing writes these while a wait stands, so none is watched: a foreach
     // loop variable is read-only (LRM 12.7.3), an array method's iterator
     // exists only inside its method's expression (LRM 7.12), and a pattern's
     // binding is set by the match (LRM 12.6), the front end refusing any other
     // write to it.
-    if (read.symbol->kind == slang::ast::SymbolKind::Iterator ||
-        read.symbol->kind == slang::ast::SymbolKind::PatternVar) {
+    if (access.symbol->kind == slang::ast::SymbolKind::Iterator ||
+        access.symbol->kind == slang::ast::SymbolKind::PatternVar) {
       continue;
     }
 
@@ -1984,30 +1984,30 @@ auto UnitLowerer::WatchedEntriesOf(
     // reads it by, a read of all of it by the first name that reaches it, and
     // the wait finds it inside whatever the actual names.
     if (const std::optional<hir::ProceduralVarId> var =
-            declared_by(*read.symbol)) {
-      AccessedPart named = read;
-      if (std::holds_alternative<WholePart>(read.part) &&
-          !read.reached_by.empty()) {
-        named.part = SelectedParts{.prefixes = {read.reached_by.front()}};
+            declared_by(*access.symbol)) {
+      AccessedPart named = access;
+      if (std::holds_alternative<WholePart>(access.part) &&
+          !access.reached_by.empty()) {
+        named.part = SelectedParts{.prefixes = {access.reached_by.front()}};
       }
       auto parts = parts_of(named);
       if (!parts) return std::unexpected(std::move(parts.error()));
-      for (hir::WatchedPart& part : *parts) {
+      for (hir::PrefixPart& part : *parts) {
         append(
-            hir::SensitivityEntry{
+            hir::StaticPrefix{
                 .cell = hir::ProceduralVarRef{.var = *var},
                 .part = std::move(part)});
       }
       continue;
     }
 
-    const auto span = frontend::PointSpanOf(read.symbol->location);
-    auto resolved = ResolveReferent(*read.symbol, span);
+    const auto span = frontend::PointSpanOf(access.symbol->location);
+    auto resolved = ResolveReferent(*access.symbol, span);
     if (!resolved) return std::unexpected(std::move(resolved.error()));
     const slang::ast::ValueSymbol& target = *resolved->symbol;
     const auto observe_cell =
         [&](const hir::ValueTarget& cell) -> diag::Result<void> {
-      return observe(read, cell, target.getType());
+      return observe(access, cell, target.getType());
     };
 
     switch (resolved->kind) {
@@ -2025,16 +2025,16 @@ auto UnitLowerer::WatchedEntriesOf(
         // place on it (LRM 9.2.2.2.1 b). A use of the whole name is its own
         // prefix. Each prefix is stated once and watched at every place it
         // reaches; a reader taking only whole cells watches each member whole.
-        AccessedPart named = read;
-        if (std::holds_alternative<WholePart>(read.part)) {
-          named.part = SelectedParts{.prefixes = read.reached_by};
+        AccessedPart named = access;
+        if (std::holds_alternative<WholePart>(access.part)) {
+          named.part = SelectedParts{.prefixes = access.reached_by};
         }
-        std::optional<std::vector<hir::WatchedPart>> stated;
+        std::optional<std::vector<hir::PrefixPart>> stated;
         bool prefixes_watched = false;
-        const auto append_new = [&](const hir::SensitivityEntry& entry) {
-          if (!held.contains(entry)) append(entry);
+        const auto append_new = [&](const hir::StaticPrefix& static_prefix) {
+          if (!held.contains(static_prefix)) append(static_prefix);
         };
-        for (RouteOrigin& origin : StartsOfNames(frame, read.reached_by)) {
+        for (RouteOrigin& origin : StartsOfNames(frame, access.reached_by)) {
           auto observed =
               ObservedThroughModport(offered, frame, std::move(origin));
           if (!observed) return std::unexpected(std::move(observed.error()));
@@ -2048,8 +2048,8 @@ auto UnitLowerer::WatchedEntriesOf(
             if (!asked) return std::unexpected(std::move(asked.error()));
             stated = *std::move(asked);
           }
-          for (const hir::WatchedPart& part : *stated) {
-            const auto* select = std::get_if<hir::WatchedSelect>(&part);
+          for (const hir::PrefixPart& part : *stated) {
+            const auto* select = std::get_if<hir::PrefixSelect>(&part);
             if (select == nullptr) {
               std::ranges::for_each(observed->members, append_new);
               continue;
@@ -2059,9 +2059,9 @@ auto UnitLowerer::WatchedEntriesOf(
                 ViewPlaceRouteOf(frame, select->prefix);
             for (std::uint32_t place = 0; place < route.parts.size(); ++place) {
               append_new(
-                  hir::SensitivityEntry{
+                  hir::StaticPrefix{
                       .cell = hir::ValueTarget{route.parts[place]},
-                      .part = hir::WatchedSelect{
+                      .part = hir::PrefixSelect{
                           .prefix = select->prefix,
                           .place = base::ComponentIndex{place}}});
             }
@@ -2080,7 +2080,7 @@ auto UnitLowerer::WatchedEntriesOf(
         break;
       case Referent::kPatternBinding:
         throw InternalError(
-            "WatchedEntriesOf: a pattern's binding is never watched, and is "
+            "StaticPrefixesWith: a pattern's binding is never watched, and is "
             "passed over before its referent is resolved");
       // LRM 9.2.2.2.1 excludes a reference to a class object, which a handle to
       // the invoking object is.
@@ -2093,6 +2093,14 @@ auto UnitLowerer::WatchedEntriesOf(
       case Referent::kClassProperty: {
         const auto& prop = target.as<slang::ast::ClassPropertySymbol>();
         if (prop.lifetime != slang::ast::VariableLifetime::Static) break;
+        // A covergroup's options are the coverage library's (LRM 19.7), held
+        // where no wait watches.
+        if (IsCovergroupMember(prop)) {
+          return diag::Fail(
+              span, diag::DiagCode::kUnsupportedClassFeature,
+              "watching a covergroup's options for a change is not yet "
+              "supported");
+        }
         auto property = ResolveStaticPropertyTarget(frame, prop, span);
         if (!property) return std::unexpected(std::move(property.error()));
         if (auto observed = observe_cell(*property); !observed) {
@@ -2108,7 +2116,7 @@ auto UnitLowerer::WatchedEntriesOf(
       // same storage in every instance, which is where the symbol sits.
       case Referent::kVariableStorage:
       case Referent::kNetStorage: {
-        auto cells = CellsReachedBy(frame, target, read.reached_by, span);
+        auto cells = CellsReachedBy(frame, target, access.reached_by, span);
         if (!cells) return std::unexpected(std::move(cells.error()));
         for (const hir::ValueTarget& cell : *cells) {
           if (auto observed = observe_cell(cell); !observed) {
@@ -2124,8 +2132,8 @@ auto UnitLowerer::WatchedEntriesOf(
         return FailOnUnsupportedReferent(resolved->kind, span);
       case Referent::kNotAValue:
         throw InternalError(
-            "WatchedEntriesOf: a read resolved to a declaration that denotes "
-            "no value");
+            "StaticPrefixesWith: an access resolved to a declaration that "
+            "denotes no value");
     }
   }
 
@@ -2134,19 +2142,19 @@ auto UnitLowerer::WatchedEntriesOf(
 
 namespace {
 
-// The parts of a bit vector `read` watches: the whole of it, or the part each
-// select names, the select's prefix named by `name_prefix`.
+// The parts of a bit vector `access` reaches: the whole of it, or the part
+// each select names, the select's prefix named by `name_prefix`.
 template <typename NamePrefix>
-auto WatchedPartsOf(const AccessedPart& read, NamePrefix name_prefix)
-    -> diag::Result<std::vector<hir::WatchedPart>> {
+auto StatedPartsOf(const AccessedPart& access, NamePrefix name_prefix)
+    -> diag::Result<std::vector<hir::PrefixPart>> {
   return std::visit(
       Overloaded{
-          [](const WholePart&) -> diag::Result<std::vector<hir::WatchedPart>> {
-            return std::vector<hir::WatchedPart>{hir::WatchedWhole{}};
+          [](const WholePart&) -> diag::Result<std::vector<hir::PrefixPart>> {
+            return std::vector<hir::PrefixPart>{hir::WholeCell{}};
           },
           [&](const SelectedParts& named)
-              -> diag::Result<std::vector<hir::WatchedPart>> {
-            std::vector<hir::WatchedPart> parts;
+              -> diag::Result<std::vector<hir::PrefixPart>> {
+            std::vector<hir::PrefixPart> parts;
             parts.reserve(named.prefixes.size());
             for (const slang::ast::Expression* prefix : named.prefixes) {
               diag::Result<hir::ExprId> named_by = name_prefix(*prefix);
@@ -2154,12 +2162,12 @@ auto WatchedPartsOf(const AccessedPart& read, NamePrefix name_prefix)
                 return std::unexpected(std::move(named_by.error()));
               }
               parts.emplace_back(
-                  hir::WatchedSelect{
+                  hir::PrefixSelect{
                       .prefix = *named_by, .place = base::ComponentIndex{0}});
             }
             return parts;
           }},
-      read.part);
+      access.part);
 }
 
 // The variable of the procedure `lowerer` lowers that `symbol` names; none
@@ -2177,15 +2185,14 @@ auto ProceduralVarNamed(Lowerer& lowerer, const slang::ast::ValueSymbol& symbol)
 }  // namespace
 
 template <typename Lowerer>
-auto UnitLowerer::SensitivityEntriesOf(
-    Lowerer& lowerer, const std::vector<AccessedPart>& reads,
-    const WalkFrame& frame)
-    -> diag::Result<std::vector<hir::SensitivityEntry>> {
-  return WatchedEntriesOf(
-      reads, frame,
-      [&](const AccessedPart& read) {
-        return WatchedPartsOf(
-            read,
+auto UnitLowerer::StaticPrefixesOf(
+    Lowerer& lowerer, const std::vector<AccessedPart>& accesses,
+    const WalkFrame& frame) -> diag::Result<std::vector<hir::StaticPrefix>> {
+  return StaticPrefixesWith(
+      accesses, frame,
+      [&](const AccessedPart& access) {
+        return StatedPartsOf(
+            access,
             [&](const slang::ast::Expression& prefix)
                 -> diag::Result<hir::ExprId> {
               auto lowered = lowerer.LowerExpr(prefix, frame);
@@ -2199,15 +2206,15 @@ auto UnitLowerer::SensitivityEntriesOf(
 }
 
 template <typename Lowerer>
-auto UnitLowerer::SensitivityEntriesOf(
-    Lowerer& lowerer, const std::vector<AccessedPart>& reads,
+auto UnitLowerer::StaticPrefixesOf(
+    Lowerer& lowerer, const std::vector<AccessedPart>& accesses,
     const WalkFrame& frame, const slang::ast::Expression& operand,
-    hir::ExprId signal) -> diag::Result<std::vector<hir::SensitivityEntry>> {
-  return WatchedEntriesOf(
-      reads, frame,
-      [&](const AccessedPart& read) {
-        return WatchedPartsOf(
-            read,
+    hir::ExprId signal) -> diag::Result<std::vector<hir::StaticPrefix>> {
+  return StaticPrefixesWith(
+      accesses, frame,
+      [&](const AccessedPart& access) {
+        return StatedPartsOf(
+            access,
             [&](const slang::ast::Expression& prefix)
                 -> diag::Result<hir::ExprId> {
               if (&prefix == &operand) return signal;
@@ -2221,20 +2228,20 @@ auto UnitLowerer::SensitivityEntriesOf(
       });
 }
 
-template auto UnitLowerer::SensitivityEntriesOf(
+template auto UnitLowerer::StaticPrefixesOf(
     ProcessLowerer&, const std::vector<AccessedPart>&, const WalkFrame&)
-    -> diag::Result<std::vector<hir::SensitivityEntry>>;
-template auto UnitLowerer::SensitivityEntriesOf(
+    -> diag::Result<std::vector<hir::StaticPrefix>>;
+template auto UnitLowerer::StaticPrefixesOf(
     StructuralScopeLowerer&, const std::vector<AccessedPart>&, const WalkFrame&)
-    -> diag::Result<std::vector<hir::SensitivityEntry>>;
-template auto UnitLowerer::SensitivityEntriesOf(
+    -> diag::Result<std::vector<hir::StaticPrefix>>;
+template auto UnitLowerer::StaticPrefixesOf(
     ProcessLowerer&, const std::vector<AccessedPart>&, const WalkFrame&,
     const slang::ast::Expression&, hir::ExprId)
-    -> diag::Result<std::vector<hir::SensitivityEntry>>;
-template auto UnitLowerer::SensitivityEntriesOf(
+    -> diag::Result<std::vector<hir::StaticPrefix>>;
+template auto UnitLowerer::StaticPrefixesOf(
     StructuralScopeLowerer&, const std::vector<AccessedPart>&, const WalkFrame&,
     const slang::ast::Expression&, hir::ExprId)
-    -> diag::Result<std::vector<hir::SensitivityEntry>>;
+    -> diag::Result<std::vector<hir::StaticPrefix>>;
 
 auto UnitLowerer::CellsReachedBy(
     const WalkFrame& frame, const slang::ast::ValueSymbol& target,
@@ -2272,16 +2279,17 @@ auto UnitLowerer::CellsRead(
   }
   // A variable of a body answers for a sampled value with what it holds (LRM
   // 16.5.1) and is never armed, so every read here is resolved as a cell.
-  auto entries = WatchedEntriesOf(
+  auto static_prefixes = StaticPrefixesWith(
       watched, frame,
-      [](const AccessedPart&) -> diag::Result<std::vector<hir::WatchedPart>> {
-        return std::vector<hir::WatchedPart>{hir::WatchedWhole{}};
+      [](const AccessedPart&) -> diag::Result<std::vector<hir::PrefixPart>> {
+        return std::vector<hir::PrefixPart>{hir::WholeCell{}};
       },
       [](const slang::ast::ValueSymbol&)
           -> std::optional<hir::ProceduralVarId> { return std::nullopt; });
-  if (!entries) return std::unexpected(std::move(entries.error()));
-  cells.reserve(cells.size() + entries->size());
-  for (hir::SensitivityEntry& entry : *entries) {
+  if (!static_prefixes)
+    return std::unexpected(std::move(static_prefixes.error()));
+  cells.reserve(cells.size() + static_prefixes->size());
+  for (hir::StaticPrefix& static_prefix : *static_prefixes) {
     cells.push_back(
         std::visit(
             Overloaded{
@@ -2291,7 +2299,7 @@ auto UnitLowerer::CellsRead(
                       "CellsRead: a read resolved as a cell named a variable "
                       "of a body");
                 }},
-            entry.cell));
+            static_prefix.cell));
   }
   return cells;
 }

@@ -37,16 +37,16 @@ statement of the pass, and the evaluation stops the process at the wait its setu
 returns, as the loop would have at its head. A body that never stops is its setup alone. What a
 region's queue holds is an execution of either kind, or work of the run's own that belongs to no
 procedure, such as the drives the run carries taking the continuous drivers' turn at time zero, in
-one queue, so every kind keeps the order it was placed in. The engine runs each through one entry --
-a frame resumed, a reaction evaluated, the run's own work done -- except the evaluation nearly every
-reaction makes, a call of its pass and nothing else, which the engine's loop makes itself, as a
-kernel calls a process that never suspends directly and dispatches only those that do. What unwinds
-out of such a pass ends that reaction, and the region goes on, as for any evaluation. Such a process
-is still one (Annex P): its object, which `process::self()` returns and process control acts on, is
-made the first time the language asks for it, and its generator is drawn as it is created (LRM
-18.14.1). The runtime holds one thing as running at a time -- a thread of frames, a reaction's
-evaluation, or code on no thread. The code running reads what is in force from it, and a stop parks
-it.
+one queue, so every kind keeps the order it was placed in, but for the reactions a pass takes by
+rank (below). The engine runs each through one entry -- a frame resumed, a reaction evaluated, the
+run's own work done -- except the evaluation nearly every reaction makes, a call of its pass and
+nothing else, which the engine's loop makes itself, as a kernel calls a process that never suspends
+directly and dispatches only those that do. What unwinds out of such a pass ends that reaction, and
+the region goes on, as for any evaluation. Such a process is still one (Annex P): its object, which
+`process::self()` returns and process control acts on, is made the first time the language asks for
+it, and its generator is drawn as it is created (LRM 18.14.1). The runtime holds one thing as
+running at a time -- a thread of frames, a reaction's evaluation, or code on no thread. The code
+running reads what is in force from it, and a stop parks it.
 
 Every wait is part of that state too. A body stops in exactly one way, at a wait it holds, through
 the one entry every timing control shares, which is handed the frame stopping, as a C++ awaiter is
@@ -347,7 +347,7 @@ observation of an expression's value keeps that value itself; a per-interval obs
 the originals its interval keeps (below). The engine keeps no earlier value of anything.
 
 Where a wait on a place watches is asked of the type that stands for the place's storage, and every
-place a wait or a read report names is handed to that one question however it was reached: a
+place a wait or an access report names is handed to that one question however it was reached: a
 variable's cell answers itself, a net what it shows its value through, and a reference the member it
 was bound into, so a wait built on a port follows a force on it (LRM 10.6.2). A place that is no
 variable, net or reference is storage nothing is told a write to.
@@ -396,7 +396,9 @@ The engine does three things: it holds queues of runnable executions, it runs th
 each one on whichever queue the code it just ran asked for. It never inspects why an execution
 stopped or what it waits for, and the one fact it reads of what an execution represents is whether
 its next evaluation is a call of a reaction's pass alone, which the reaction keeps as what decides
-it changes. A coroutine frame is opaque to it, and so is what a reaction's pass does.
+it changes, and of such a reaction the rank the run gave it, which says where in a pass it runs as a
+region says where in a slot. A coroutine frame is opaque to it, and so is what a reaction's pass
+does.
 
 Construct semantics live entirely in what an execution waits for. Each suspending construct builds
 one of those for the body to stop at, and the one stop hands the wait what stops, which the wait
@@ -642,9 +644,9 @@ is what puts a process resumed by a second `#0` behind the Active work its first
 4.4.2.3), and what makes a pass of Re-NBA one iteration of the loop through it, the iteration whose
 drives LRM 14.16.2 settles as one.
 
-Beyond whether its evaluation is a call of a reaction's pass alone, and whether that call left
-anything to let go of, nothing is asked of an execution as the engine runs it. A slot counts the
-executions it runs, and from the execution that passes a bound far beyond what a settling slot
+Beyond whether its evaluation is a call of a reaction's pass alone, its rank, and whether that call
+left anything to let go of, nothing is asked of an execution as the engine runs it. A slot counts
+the executions it runs, and from the execution that passes a bound far beyond what a settling slot
 reaches -- or from the next one once the run has been asked to end, or from the first of a pass
 among the slot's last before the bound on its passes -- each execution it runs is checked until time
 moves on. A checked execution meets the run's state, so none resumes once the run has stopped; a
@@ -692,6 +694,104 @@ makes the same as taking it in the next slot's Preponed region, so no sample is 
 already-pending active work finish first, then come back at this same simulation time. Pushing
 `#0`-suspended processes to the back of Active would let them re-enter ahead of work that arrived
 earlier, defeating the intent.
+
+### The order a pass takes reactions in
+
+LRM 4.7 lets a pass of Active or Reactive take its executions in any order, and the order decides
+what a change costs: a reaction that reads both the changed value and what another woken reaction
+computes from it, run first, reads the old input and runs again once the new one lands. So a pass
+runs a reaction that it can wake more than once after every reaction writing what it reads, unless
+the two wake each other, and every other execution keeps the order it was placed in and runs before
+every ranked one.
+
+Each static process states what it writes as it runs as a hint the run takes as the process is
+registered, before any process runs and once every reference the process reaches through is bound:
+its definition carries a function the run calls on the process's object, which says into an access
+report what the text writes -- a blocking write's target, the actual of an `output` or `inout`
+formal -- and, for each call the process makes, what the function states it writes (above). A
+continuous assignment or a port's drive with no delay states its target. Every process states it,
+whether it runs as a reaction, a reaction that runs once, or an activation that waits anywhere but
+at the head of its loop, since a process the run never ranks can still wake one it does. A `final`
+states nothing, since it runs as the simulation ends and nothing scheduled runs after it (LRM
+9.2.3), and neither does a drive with a delay, whose writes a timer makes and no pass orders. A
+process that has ended writes nothing more, so what it stated orders nothing once the run ranks
+again (below). A nonblocking write's target lands in the NBA region and orders nothing; a write
+whose path is inexact is stated as reaching somewhere inside the part it names, which orders its
+readers. A write through a class handle or a virtual interface is stated by nothing, since which
+storage it reaches is known only as the pass runs (LRM 11.5.3). Nor is a write of a covergroup's
+options, which no wait watches (LRM 19.7): a wait on them is not yet supported. A function whose
+accesses cannot be stated yet, one reading those options say, states nothing either: it refuses a
+wait or an implicit list that asks what it reads, never a process asking what it writes. Stating a
+process's writes runs nothing of it -- a function called states what its text writes and returns the
+defaults its result starts at, one returning a reference handing back a reference bound to nothing,
+which no caller stating writes reads -- so a default with an effect has it only when a call
+evaluates it (LRM 13.5.3).
+
+From those hints the run finds the waits each write reaches, and so which reactions each process
+wakes, across the whole design. A hint names the storage as the writer's text names it, and the run
+asks that storage which waits a write reaches only when it ranks, once every connection is made and
+every net has settled what decides it. A variable answers with its own waits. A net answers under
+every name of the physical nets the written positions are, each at its own positions, whichever of
+those names the writer and the reader used (LRM 10.11, 23.3.3.7) -- a child's output port driven bit
+by bit reaches a reader of the part of the parent's net it is joined to, and an alias reaches a
+reader of the other name. The written positions are the bits written of an integral net, those of
+them the net has (LRM 11.5.1), and every position of an aggregate one, whose type alone numbers its
+positions while a write names elements (LRM 7.4.5) -- a reader more, never one fewer. Storage that
+copies a place at each change of it, at once -- a net a drive the run carries gives an object's
+value to, where the net does not show that object, or the storage a force gives a port -- is written
+whenever the place is, so a write of the place reaches that storage's readers as well. Reactions
+that wake each other in a strongly connected set share one rank, and each set's rank is its height
+over the sets that write into it, and a reaction writing what it reads is such a set by itself; a
+process that is not a reaction is a writer there and is never ranked itself. A reaction is ranked
+where it is in such a set, where at least two writers can wake it, or where a writer in such a set
+can, since the set may run that writer again before the pass is done and a reader taken at once
+would run after each. The places a reaction watches that no stated write reaches count together as
+one writer more, since only a writer that states nothing writes them -- a write through a handle, a
+delayed drive. A reaction only one writer outside every set wakes runs once for each run of that
+writer whatever the order, so a rank would cost it a step and save nothing; Incremental recomputes a
+node with one child directly for the same reason, leaving it out of the heap that orders the rest. A
+process run as a coroutine waits wherever its body has reached, which no ranking between two slots
+sees, so how often a pass can wake it is unknown there: a reaction it writes is ranked by its other
+sources alone, and runs again where one pass wakes that process twice.
+
+The run ranks afresh between two time slots if a process stated what it writes, a reaction's wait
+was built or a reaction ended since it last ranked. Ranking costs the whole design, and a reaction's
+wait is built by its first evaluation, which at time zero spreads over several passes as one
+evaluation wakes the next; so time zero runs every execution in the order it was placed, and the
+design is ranked once after it rather than once for each of its passes. An activation that has ended
+is left out the next time the run ranks, and until then what it stated costs at most a rank that
+need not be. A wait that enrols afresh on what each evaluation reaches (LRM 9.4.2) is ranked by what
+it watched when the reactions were last ranked, so a place it reaches only later costs a run more.
+
+The order is applied where an execution is taken, never where one is placed: taking a ranked
+reaction off the queue sets it aside under its rank, and once the queue is empty the pass takes the
+one set aside under the lowest rank. So every wake places as it would with no order, and where
+nothing is ranked the order costs a pass a test of the rank of each execution taken. Which ranks
+hold a reaction is kept as one bit per rank, as a priority run queue keeps it, and a reaction taken
+off from outside leaves its rank's list as it leaves any queue; a pass left before it has run what
+it set aside puts those back on the queue, lowest rank first. Jane Street's Incremental recomputes
+what a change reaches the same way, lowest height first.
+
+The order is no meaning of any construct: a write nothing stated costs a reaction a run again, and
+an edge that need not be one costs a rank, never a value (`north_star.md` invariant 3). The order is
+three separate steps: the compiled program states what each process writes, the run ranks from those
+hints, afresh between two slots where they changed, and the engine takes a ranked reaction last. The
+build can leave out the first, and the run the other two together. A program built with
+`--process-hints=none` states nothing, so the run ranks nothing; a run given
+`+lyra+optimize=-OrderWakeups` keeps no hint, ranks nothing and takes every execution in the order
+it was queued. Either way the run takes an order LRM 4.7 allows, so a design whose answer that order
+does not decide answers the same, which is how a run shows what the order saves. A design whose
+answer it does decide is racing, and may answer differently, as it may under any two orders the
+standard allows.
+
+`+lyra+optimize=` names what the run does to cost less, each as `+Name` to turn on or `-Name` to
+turn off, separated by commas, or `none` to turn off every one; each is on unless turned off, and
+`OrderWakeups` is the order above. A name the run does not know is warned of and ignored, since a
+program may outlive the work its runtime offers. The build takes switches of the same form for what
+it offers, `--process-hints` for what each process states (`Writes`) and `--mir-enable-passes` for
+MIR's optional rewrites, and refuses a name it does not know, since the build is the one that knows
+them. A scheduled run of the whole corpus builds with both at `none`, so the run has nothing to
+rank, and holds every case of the standard to the answer the gate's run gives.
 
 ### Which region set a thread runs in
 
@@ -868,12 +968,13 @@ A program built with `--runtime-statistics` counts each kind of scheduling work 
 slots; for each region, its passes, the executions it ran -- activations resumed and reactions
 evaluated -- those run again in the same execution of a region (LRM 4.5's `execute_region`: one
 begins with a pass of a region other than the one last executed, or with a move of another region's
-events into it, and the region's own passes after that continue it), the deferred effects it ran and
-the timers it fired; the executions run at an occurrence; and the changes told, the memberships they
-reached, and the executions woken. Run with `+lyra+stats=<file>`, it writes them as it ends, as a
-JSON object whose `work` maps each kind to its count, the shape of the compiler's own
-`--stats-file`, and `tools/trace/report.py` reads and compares either. A file it cannot write fails
-the run as the tool's failure.
+events into it, and the region's own passes after that continue it), those it set aside to run by
+rank, the deferred effects it ran and the timers it fired; the executions run at an occurrence; the
+changes told, the memberships they reached, and the executions woken; and how many reactions the
+last ranking ranked. Run with `+lyra+stats=<file>`, it writes them as it ends, as a JSON object
+whose `work` maps each kind to its count, the shape of the compiler's own `--stats-file`, and
+`tools/trace/report.py` reads and compares either. A file it cannot write fails the run as the
+tool's failure.
 
 Only a program built to count carries any counting, because a count is work on every event
 ([building_a_program.md](building_a_program.md)). The counts are kept by region, never by the

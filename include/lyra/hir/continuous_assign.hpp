@@ -38,7 +38,7 @@ struct ContinuousAssign {
   ExprId rhs;
   support::DriveStrength strength;
   std::optional<Delay3> delay;
-  std::vector<SensitivityEntry> sensitivity_list;
+  std::vector<StaticPrefix> sensitivity_list;
 
   auto operator==(const ContinuousAssign&) const -> bool = default;
 };

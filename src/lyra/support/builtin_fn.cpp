@@ -635,13 +635,13 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "triggered",
           .declaration = RuntimeFunction("EventTriggered"),
           .takes_the_runtime_handle = true,
-          .takes_the_read_report = true,
+          .takes_the_access_report = true,
           .takes_the_location = false};
     case BuiltinFn::kEventOccurrences:
       return {
           .name = "event_occurrences",
           .declaration = RuntimeFunction("EventOccurrences"),
-          .takes_the_read_report = true,
+          .takes_the_access_report = true,
           .takes_the_location = false};
     case BuiltinFn::kEventReportsTo:
       return {
@@ -2081,90 +2081,108 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = RuntimeFunction("WaitContinuouslyOn"),
           .builds_wait = LibraryDecl::kContinuousWait,
           .takes_the_location = false};
-    case BuiltinFn::kReadReportForWaitedEvaluation:
+    case BuiltinFn::kAccessReportForWaitedEvaluation:
       return {
-          .name = "read_report_for_waited_evaluation",
+          .name = "access_report_for_waited_evaluation",
           .declaration = StaticFactory{"ForWaitedEvaluation"},
           .takes_the_location = false};
-    case BuiltinFn::kReadReportForImplicitList:
+    case BuiltinFn::kAccessReportForImplicitList:
       return {
-          .name = "read_report_for_implicit_list",
+          .name = "access_report_for_implicit_list",
           .declaration = StaticFactory{"ForImplicitList"},
           .takes_the_location = false};
-    case BuiltinFn::kReadReportForConstantEvaluation:
+    case BuiltinFn::kAccessReportForConstantEvaluation:
       return {
-          .name = "read_report_for_constant_evaluation",
+          .name = "access_report_for_constant_evaluation",
           .declaration = StaticFactory{"ForConstantEvaluation"},
           .takes_the_location = false};
-    case BuiltinFn::kReadReportAdd:
+    case BuiltinFn::kAccessReportAdd:
       return {
-          .name = "read_report_add",
+          .name = "access_report_add",
           .declaration = Method{"Add"},
           .takes_the_location = false,
           .can_unwind = false};
-    case BuiltinFn::kReadReportAddCompared:
+    case BuiltinFn::kAccessReportAddCompared:
       return {
-          .name = "read_report_add_compared",
+          .name = "access_report_add_compared",
           .declaration = Method{"AddCompared"},
           .takes_the_location = false,
           .can_unwind = false};
-    case BuiltinFn::kReadReportAddObject:
+    case BuiltinFn::kAccessReportAddObject:
       return {
-          .name = "read_report_add_object",
+          .name = "access_report_add_object",
           .declaration = Method{"AddObject"},
           .acts_on_object_as = LibraryDecl::kObjectRoot,
           .takes_the_location = false};
-    case BuiltinFn::kReadReportExclude:
+    case BuiltinFn::kAccessReportExclude:
       return {
-          .name = "read_report_exclude",
+          .name = "access_report_exclude",
           .declaration = Method{"Exclude"},
           .takes_the_location = false,
           .can_unwind = false};
-    case BuiltinFn::kReadReportSettleAsImplicitList:
+    case BuiltinFn::kAccessReportAddWritten:
       return {
-          .name = "read_report_settle_as_implicit_list",
+          .name = "access_report_add_written",
+          .declaration = Method{"AddWritten"},
+          .takes_the_location = false,
+          .can_unwind = false};
+    case BuiltinFn::kAccessReportAddWrittenSomewhereInside:
+      return {
+          .name = "access_report_add_written_somewhere_inside",
+          .declaration = Method{"AddWrittenSomewhereInside"},
+          .takes_the_location = false,
+          .can_unwind = false};
+    case BuiltinFn::kAccessReportSettleAsImplicitList:
+      return {
+          .name = "access_report_settle_as_implicit_list",
           .declaration = Method{"SettleAsImplicitList"},
           .takes_the_location = false};
-    case BuiltinFn::kReadReportEnter:
+    case BuiltinFn::kAccessReportEnter:
       return {
-          .name = "read_report_enter",
+          .name = "access_report_enter",
           .declaration = Method{"Enter"},
           .takes_the_location = false,
           .can_unwind = false};
-    case BuiltinFn::kReadReportLeave:
+    case BuiltinFn::kAccessReportLeave:
       return {
-          .name = "read_report_leave",
+          .name = "access_report_leave",
           .declaration = Method{"Leave"},
           .takes_the_location = false,
           .can_unwind = false};
-    case BuiltinFn::kReadReportRunsTheBody:
+    case BuiltinFn::kAccessReportRunsTheBody:
       return {
-          .name = "read_report_runs_the_body",
+          .name = "access_report_runs_the_body",
           .declaration = Method{"RunsTheBody"},
           .takes_the_location = false,
           .can_unwind = false};
-    case BuiltinFn::kReadReportEvaluatesAsConstant:
+    case BuiltinFn::kAccessReportStatesReads:
       return {
-          .name = "read_report_evaluates_as_constant",
+          .name = "access_report_states_reads",
+          .declaration = Method{"StatesReads"},
+          .takes_the_location = false,
+          .can_unwind = false};
+    case BuiltinFn::kAccessReportEvaluatesAsConstant:
+      return {
+          .name = "access_report_evaluates_as_constant",
           .declaration = Method{"EvaluatesAsConstant"},
           .takes_the_location = false,
           .can_unwind = false};
-    case BuiltinFn::kReadReportBeginEvaluation:
+    case BuiltinFn::kAccessReportBeginEvaluation:
       return {
-          .name = "read_report_begin_evaluation",
+          .name = "access_report_begin_evaluation",
           .declaration = Method{"BeginEvaluation"},
           .takes_the_runtime_handle = true,
           .takes_the_location = false};
-    case BuiltinFn::kReadReportEndEvaluation:
+    case BuiltinFn::kAccessReportEndEvaluation:
       return {
-          .name = "read_report_end_evaluation",
+          .name = "access_report_end_evaluation",
           .declaration = Method{"EndEvaluation"},
           .takes_the_runtime_handle = true,
           .takes_the_location = false,
           .can_unwind = false};
-    case BuiltinFn::kReadReportClear:
+    case BuiltinFn::kAccessReportClear:
       return {
-          .name = "read_report_clear",
+          .name = "access_report_clear",
           .declaration = Method{"Clear"},
           .takes_the_location = false,
           .can_unwind = false};
@@ -2642,7 +2660,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "weak_upgrade",
           .declaration = RuntimeFunction("Upgrade"),
-          .takes_the_read_report = true,
+          .takes_the_access_report = true,
           .takes_the_location = false};
     case BuiltinFn::kWeakRefersTo:
       return {
@@ -3157,7 +3175,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .takes_the_location = false,
           .callables = {kStartedStatic},
           .hands_the_run_a_body = HandsTheRunABody{
-              .body_at = 4, .as_a_reaction = BuiltinFn::kRegisterReaction}};
+              .body_at = 5, .as_a_reaction = BuiltinFn::kRegisterReaction}};
     case BuiltinFn::kRegisterReaction:
       return {
           .name = "register_reaction",
@@ -3682,6 +3700,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
     case BuiltinFn::kAnyReferenceDefault:
       return {
           .name = "any_reference_default",
+          .declaration = Constructor{},
+          .takes_the_location = false};
+    case BuiltinFn::kVariableReferenceDefault:
+      return {
+          .name = "variable_reference_default",
           .declaration = Constructor{},
           .takes_the_location = false};
     case BuiltinFn::kStringFromText:
