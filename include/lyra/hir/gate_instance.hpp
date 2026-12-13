@@ -103,7 +103,7 @@ struct GateInstance {
   GateKind kind;
   support::DriveStrength strength;
   std::optional<Delay3> delay;
-  std::vector<SensitivityEntry> sensitivity_list;
+  std::vector<StaticPrefix> sensitivity_list;
 
   auto operator==(const GateInstance&) const -> bool = default;
 };

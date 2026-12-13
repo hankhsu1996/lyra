@@ -3,7 +3,8 @@
 // are of different types each of those is an assignment between them, so the
 // value is truncated, extended by the sign of where it comes from, rounded, or
 // loses its unknown bits as an assignment would have it (LRM 10.7, 6.12.1,
-// 6.11.2), whatever kind of subroutine is called and whatever the actual names.
+// 6.11.2), whatever kind of subroutine is called, whatever the actual names,
+// and whichever procedure calls it, an `always_comb` among them.
 // An array passes to one of another kind (LRM 7.6), an enumeration to an
 // integer, and a handle to one of a class it extends (LRM 8.15).
 package conversions;
@@ -84,6 +85,9 @@ module Top;
   Maker held_as_base;
   int from_dynamic[3];
   int from_fixed[];
+  int comb_fixed[] = '{1, 2, 3};
+
+  always_comb fixed_both(comb_fixed);
 
   function automatic void byte_out(output bit [7:0] answer);
     answer = 8'hA7;
@@ -251,6 +255,9 @@ module Top;
     if (from_fixed.size() != 3 || from_fixed[0] !== 14 || from_fixed[1] !== 5 ||
         from_fixed[2] !== 6)
       $fatal(1, "from_fixed was %p, expected '{14, 5, 6}", from_fixed);
+    if (comb_fixed.size() != 3 || comb_fixed[0] !== 11 || comb_fixed[1] !== 2 ||
+        comb_fixed[2] !== 3)
+      $fatal(1, "comb_fixed was %p, expected '{11, 2, 3}", comb_fixed);
 
     if (from_task !== 4'h7) $fatal(1, "from_task was %h, expected 7", from_task);
     if (byte_seen_from_task !== 8'h03)

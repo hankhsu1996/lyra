@@ -1480,18 +1480,21 @@ auto EmitReportingFunctionCall(
       case hir::ParamDirection::kOutput:
         held.HoldStartValue(frame, i, formal.type);
         break;
-      // An `inout` actual is of its own type, and the function takes the
-      // formal's.
+      // A formal starts at its own type's default, which it can always hold,
+      // as an actual of another type -- an `inout` one of another number of
+      // elements -- need not convert to it. One taking a value of any type
+      // keeps the type it is handed, so it starts at the actual's default.
       case hir::ParamDirection::kInput:
       case hir::ParamDirection::kInOut: {
-        const mir::ExprId value = block.Add(
-            BuildDefaultValueFromHir(lowerer.Owner(), block, actual_type));
-        call_args.push_back(held.HoldValue(
-            frame, i,
+        const mir::ExprId value =
             TakenAsAny(lowerer.Owner(), formal.type, actual_type)
                 ? MadeAny(
-                      lowerer.Owner(), block, actual_type, value, formal.type)
-                : ConvertToType(unit, block, value, formal.type)));
+                      lowerer.Owner(), block, actual_type,
+                      block.Add(BuildDefaultValueFromHir(
+                          lowerer.Owner(), block, actual_type)),
+                      formal.type)
+                : block.Add(BuildDefaultValueExpr(unit, block, formal.type));
+        call_args.push_back(held.HoldValue(frame, i, value));
         break;
       }
       // What the function reads through a `ref` formal is what the call binds
@@ -1550,7 +1553,7 @@ auto EmitReportingFunctionCall(
                         plan, i, *handle, held.Before(i))
                         .answer});
   }
-  call_args.push_back(block.ReadLocal(report, unit.builtins.read_report_ptr));
+  call_args.push_back(block.ReadLocal(report, unit.builtins.access_report_ptr));
   block.AppendStmt(
       mir::ExprStmt{
           .expr = block.Add(

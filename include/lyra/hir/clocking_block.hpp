@@ -58,7 +58,7 @@ struct ClockingInput {
 // read watches.
 struct NetSignal {
   ExprId driving;
-  std::vector<SensitivityEntry> reads;
+  std::vector<StaticPrefix> reads;
 
   auto operator==(const NetSignal&) const -> bool = default;
 };
@@ -92,7 +92,7 @@ struct Clockvar {
   std::string name;
   diag::SourceSpan span;
   ExprId signal;
-  std::vector<SensitivityEntry> signal_reads;
+  std::vector<StaticPrefix> signal_reads;
   std::optional<ClockingInput> input;
   std::optional<ClockingOutput> output;
 

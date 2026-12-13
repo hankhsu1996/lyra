@@ -100,6 +100,12 @@ auto CallableBindings::Declare(BindingOriginId origin, mir::TypeId type)
   return id;
 }
 
+auto CallableBindings::DeclareRestoredObject(mir::TypeId type) -> mir::LocalId {
+  const mir::LocalId id = code_->AddLocal(type);
+  available_.insert_or_assign(ReceiverOrigin{}, BodyBindingRef{.ref = id});
+  return id;
+}
+
 auto CallableBindings::RootBlock() const -> mir::Block& {
   return code_->Body();
 }

@@ -12,7 +12,7 @@
 namespace lyra::runtime {
 
 class Observable;
-class ReadReport;
+class AccessReport;
 class RuntimeEffects;
 
 // What an event variable is a handle to (LRM 6.17, 15.5): the object a trigger
@@ -73,14 +73,14 @@ void EventTrigger(const value::ObjectRef& event, RuntimeEffects& runtime);
 // event naming no object answers is left undefined by LRM 15.5.5.2; it answers
 // 0 and states nothing, since nothing can trigger it.
 [[nodiscard]] auto EventTriggered(
-    const value::ObjectRef& event, RuntimeEffects& runtime, ReadReport* report)
-    -> value::Bit;
+    const value::ObjectRef& event, RuntimeEffects& runtime,
+    AccessReport* report) -> value::Bit;
 
 // The triggers so far of the object `event` names, which a wait on the event
 // compares across a candidacy, stating the object in `report` the same way.
 // None for an event naming no object.
 [[nodiscard]] auto EventOccurrences(
-    const value::ObjectRef& event, ReadReport* report) -> std::int64_t;
+    const value::ObjectRef& event, AccessReport* report) -> std::int64_t;
 
 // What a wait on `event` is put on: the object's own event source, or none for
 // an event that names no object, where the wait is put on nothing and so waits

@@ -70,8 +70,8 @@ auto FileNameOperand(
 // name a modport defines for one whole variable (LRM 25.5.4), a variable of a
 // namespace or a class, or a variable of the running body.
 auto WatchedVariable(const ProcessLowerer& process, const hir::Expr& named)
-    -> std::optional<hir::WatchedStorage> {
-  if (std::optional<hir::WatchedStorage> storage = WholeWatchedStorage(named)) {
+    -> std::optional<hir::PrefixCell> {
+  if (std::optional<hir::PrefixCell> storage = CellNamedWhole(named)) {
     return storage;
   }
   if (const std::optional<hir::RoutedValueRef> view_named = WholeRoutedTarget(
@@ -96,7 +96,7 @@ auto DumpVarsItem(
         process, block, support::BuiltinFn::kDumpVarsOf,
         {levels, ScopeAtRouteEnd(process, frame, instance->id)});
   }
-  const std::optional<hir::WatchedStorage> variable =
+  const std::optional<hir::PrefixCell> variable =
       WatchedVariable(process, named);
   if (!variable.has_value()) {
     return diag::Fail(

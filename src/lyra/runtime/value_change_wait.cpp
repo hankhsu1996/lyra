@@ -4,9 +4,9 @@
 #include <span>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/runtime/access_report.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/observation.hpp"
-#include "lyra/runtime/read_report.hpp"
 #include "lyra/runtime/region.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
@@ -164,14 +164,15 @@ void ReachedPlacesAwaiter::Stop(Stopping& stopping) {
   stopping.UntilAnOccurrence();
 }
 
-void ReachedPlacesAwaiter::WatchReached(std::span<ReadReport* const> reports) {
+void ReachedPlacesAwaiter::WatchReached(
+    std::span<AccessReport* const> reports) {
   std::size_t places = 0;
-  for (ReadReport* report : reports) {
+  for (AccessReport* report : reports) {
     report->SettleAsReached();
     places += report->Reached().size() + report->Expiries().size();
   }
   WatchAfresh(places);
-  for (ReadReport* report : reports) {
+  for (AccessReport* report : reports) {
     for (const Trigger& trigger : report->Reached()) {
       EnrolOnLeaf(trigger);
     }
@@ -186,7 +187,7 @@ LevelConditionAwaiter::LevelConditionAwaiter() = default;
 
 LevelConditionAwaiter::~LevelConditionAwaiter() = default;
 
-void LevelConditionAwaiter::Watch(std::span<ReadReport* const> reports) {
+void LevelConditionAwaiter::Watch(std::span<AccessReport* const> reports) {
   WatchReached(reports);
 }
 
@@ -199,7 +200,7 @@ RecollectingEventAwaiter::RecollectingEventAwaiter() = default;
 RecollectingEventAwaiter::~RecollectingEventAwaiter() = default;
 
 void RecollectingEventAwaiter::Watch(
-    std::span<ReadReport* const> reports,
+    std::span<AccessReport* const> reports,
     std::span<const Observation* const> observations) {
   WatchReached(reports);
   observations_.clear();
@@ -226,13 +227,14 @@ auto WaitOn(std::span<const Trigger* const> triggers) -> StandingAwaiter {
 // Each wait is made where the procedure begins, before it first runs, by the
 // process the procedure runs as, which from then on runs combinational logic
 // in the dialect the wait states.
-auto WaitPerChangeOnImplicitList(const ReadReport* report) -> StandingAwaiter {
+auto WaitPerChangeOnImplicitList(const AccessReport* report)
+    -> StandingAwaiter {
   ProcessExecution& execution = current_runtime().RunningProcessExecution();
   execution.SetCombinationalUpdates(support::CombinationalUpdates::kPerChange);
   return StandingAwaiter{execution, report->ImplicitList()};
 }
 
-auto WaitPerIntervalOnImplicitList(const ReadReport* report)
+auto WaitPerIntervalOnImplicitList(const AccessReport* report)
     -> PerIntervalAwaiter {
   ProcessExecution& execution = current_runtime().RunningProcessExecution();
   execution.SetCombinationalUpdates(

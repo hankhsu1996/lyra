@@ -84,8 +84,9 @@ enum class LibraryDecl : std::uint8_t {
   kObservation,
   // LRM 9.4.2 what one evaluation a waiting process makes reached, which every
   // function it calls reports what it reads into; an `always_comb` or
-  // `always_latch` collects its implicit list into one (LRM 9.2.2.2.1).
-  kReadReport,
+  // `always_latch` collects its implicit list into one (LRM 9.2.2.2.1), and a
+  // static process states into one what it writes as it runs.
+  kAccessReport,
   // The wait each construct a body stops at builds, which the body holds and
   // stops at: a delay (LRM 9.4.1), the NBA region an event-controlled update
   // waits for (LRM 9.4.5), a region a construct names itself, a fork's join
@@ -1332,13 +1333,13 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           "lyra::runtime::Observation", LifetimeCategory::kNotAPointer);
       return &kObservation;
     }
-    // A report of what a read reached refers to the places it was handed,
-    // and keeps a share only of the objects it was handed whole.
-    case LibraryDecl::kReadReport: {
-      static constexpr LibraryDeclData kReadReport = kPayload(
-          "read report", "read_report", kWordsNeedingEnd(120),
-          "lyra::runtime::ReadReport", LifetimeCategory::kPointer);
-      return &kReadReport;
+    // A report of what an evaluation reached refers to the places it was
+    // handed, and keeps a share only of the objects it was handed whole.
+    case LibraryDecl::kAccessReport: {
+      static constexpr LibraryDeclData kAccessReport = kPayload(
+          "access report", "access_report", kWordsNeedingEnd(144),
+          "lyra::runtime::AccessReport", LifetimeCategory::kPointer);
+      return &kAccessReport;
     }
     case LibraryDecl::kDelayWait: {
       static constexpr LibraryDeclData kDelayWait =
@@ -1920,6 +1921,8 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         declaration.movability = Movability::kCopyable;
         declaration.dereference = DereferenceReaches::kStorage;
         declaration.borrows = true;
+        declaration.constructor =
+            LibraryConstructor{.entry = BuiltinFn::kVariableReferenceDefault};
         return declaration;
       }();
       return &kVariableReference;

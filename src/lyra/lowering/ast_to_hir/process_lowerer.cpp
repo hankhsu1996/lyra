@@ -19,9 +19,9 @@
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_var.hpp"
 #include "lyra/hir/process.hpp"
+#include "lyra/lowering/ast_to_hir/accesses.hpp"
 #include "lyra/lowering/ast_to_hir/lifetime_extension.hpp"
 #include "lyra/lowering/ast_to_hir/name_in_a_path.hpp"
-#include "lyra/lowering/ast_to_hir/reads.hpp"
 #include "lyra/lowering/ast_to_hir/statement/assertions.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
@@ -87,14 +87,15 @@ auto ProcessLowerer::KindOf(
     const slang::ast::ProceduralBlockSymbol& proc, const WalkFrame& frame)
     -> diag::Result<hir::ProcessKind> {
   const auto always_comb = [&]() -> diag::Result<hir::ProcessKind> {
-    auto reads = ReadsOfProcedure(*this, frame, proc);
-    if (!reads) return std::unexpected(std::move(reads.error()));
+    auto accesses = AccessesOfProcedure(*this, frame, proc);
+    if (!accesses) return std::unexpected(std::move(accesses.error()));
     return hir::ProcessKind{
-        hir::AlwaysCombProcess{.implicit_reads = *std::move(reads)}};
+        hir::AlwaysCombProcess{.accesses = *std::move(accesses)}};
   };
   switch (proc.procedureKind) {
     case slang::ast::ProceduralBlockKind::Initial:
-      return hir::ProcessKind{hir::InitialProcess{}};
+      return hir::ProcessKind{
+          hir::InitialProcess{.writes = WritesOfProcedure(*this, frame, proc)}};
     case slang::ast::ProceduralBlockKind::Final:
       return hir::ProcessKind{hir::FinalProcess{}};
     case slang::ast::ProceduralBlockKind::Always:
@@ -103,16 +104,18 @@ auto ProcessLowerer::KindOf(
       // 16.4.3), and the front end presents it as an `always` it marks as made
       // for that assertion.
       if (proc.isFromAssertion) return always_comb();
-      return hir::ProcessKind{hir::AlwaysProcess{}};
+      return hir::ProcessKind{
+          hir::AlwaysProcess{.writes = WritesOfProcedure(*this, frame, proc)}};
     case slang::ast::ProceduralBlockKind::AlwaysFF:
-      return hir::ProcessKind{hir::AlwaysFfProcess{}};
+      return hir::ProcessKind{hir::AlwaysFfProcess{
+          .writes = WritesOfProcedure(*this, frame, proc)}};
     case slang::ast::ProceduralBlockKind::AlwaysComb:
       return always_comb();
     case slang::ast::ProceduralBlockKind::AlwaysLatch: {
-      auto reads = ReadsOfProcedure(*this, frame, proc);
-      if (!reads) return std::unexpected(std::move(reads.error()));
+      auto accesses = AccessesOfProcedure(*this, frame, proc);
+      if (!accesses) return std::unexpected(std::move(accesses.error()));
       return hir::ProcessKind{
-          hir::AlwaysLatchProcess{.implicit_reads = *std::move(reads)}};
+          hir::AlwaysLatchProcess{.accesses = *std::move(accesses)}};
     }
   }
   throw InternalError("ProcessLowerer::KindOf: unknown ProceduralBlockKind");

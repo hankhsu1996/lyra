@@ -69,9 +69,11 @@ class CarriedDrives final : public Schedulable {
 
   // Keeps, while the design resolves, a drive of `net` through `driver` that
   // gives it the whole of `object`, and answers the object as a reference to
-  // it that lasts the run, which the net keeps to show it.
-  auto Add(CarriedDriveNet& net, WholeDriver driver, CarriedObject object)
-      -> const ErasedReference&;
+  // it that lasts the run, which the net keeps to show it. `written` is the
+  // net as a write to it lands, which `driver` writes.
+  auto Add(
+      CarriedDriveNet& net, WholeDriver driver, CarriedObject object,
+      WrittenStorage written) -> const ErasedReference&;
 
   [[nodiscard]] auto Context() const -> const ExecutionContext& override;
   auto RunQueued(RuntimeEffects& effects) -> bool override;
@@ -83,6 +85,7 @@ class CarriedDrives final : public Schedulable {
   struct Drive {
     CarriedDriveNet* net;
     WholeDriver driver;
+    WrittenStorage written;
     // The variable the drive carries, where it carries one, which `object`
     // then names.
     std::optional<ErasedReference> variable;

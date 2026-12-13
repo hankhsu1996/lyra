@@ -140,21 +140,16 @@ void WriteOne(TargetText& out, const CppConstQualifier& qualifier) {
   throw InternalError("backend::cpp: unknown mutability");
 }
 
+namespace {
+
+// The library's class a library type stands for, at the type's arguments
+// where they make it different classes.
 void WriteLibraryClass(
     TargetText& out, const mir::CompilationUnit& unit,
     const mir::LibraryType& type) {
   const support::LibraryDeclData& declaration =
       support::DeclarationOf(type.decl);
   out += declaration.cpp_spelling;
-  // Whether a reference may be written through qualifies the reference object
-  // rather than naming another class; one its binding writes after its object
-  // is built is never a const object, whatever it may write through.
-  const std::optional<support::Mutability> qualified =
-      support::ParamOf(type.decl, support::LibraryParam::kMutability)
-                  .has_value() &&
-              !type.Defines(support::BuiltinFn::kBindMember)
-          ? std::optional{type.MutabilityArg()}
-          : std::nullopt;
   if (declaration.cpp_spelling_takes_args) {
     std::vector<const mir::LibraryType::Arg*> written;
     for (const mir::LibraryType::Arg& arg : type.args) {
@@ -179,10 +174,22 @@ void WriteLibraryClass(
     });
     out += ">";
   }
-  if (qualified.has_value()) {
-    Write(out, CppConstQualifier{*qualified});
-  }
 }
+
+// Whether a reference may be written through qualifies the reference object
+// rather than naming another class; one its binding writes after its object is
+// built is never a const object, whatever it may write through.
+auto ObjectQualifierOf(const mir::LibraryType& type)
+    -> std::optional<support::Mutability> {
+  if (!support::ParamOf(type.decl, support::LibraryParam::kMutability)
+           .has_value() ||
+      type.Defines(support::BuiltinFn::kBindMember)) {
+    return std::nullopt;
+  }
+  return type.MutabilityArg();
+}
+
+}  // namespace
 
 void WriteOne(TargetText& out, const CppType& spelling) {
   const mir::CompilationUnit& unit = spelling.Unit();
@@ -254,6 +261,10 @@ void WriteOne(TargetText& out, const CppType& spelling) {
           [&](const mir::LibraryType& l) {
             if (!mir::IsLaidOutContainer(unit.types, type_id)) {
               WriteLibraryClass(out, unit, l);
+              if (const std::optional<support::Mutability> qualified =
+                      ObjectQualifierOf(l)) {
+                Write(out, CppConstQualifier{*qualified});
+              }
               return;
             }
             Write(
@@ -717,7 +728,16 @@ void WriteOne(TargetText& out, const CppConstructorName& constructor) {
           [&](const mir::UnpackedArrayType& t) { by_naming_itself(t); },
           [&](const mir::ObjectType& t) { by_naming_itself(t); },
           [&](const mir::RecordType& t) { by_naming_itself(t); },
-          [&](const mir::LibraryType& t) { by_naming_itself(t); },
+          // A library type is constructed by naming its class: whether the
+          // object made may be written through qualifies an object, which a
+          // functional cast cannot spell, and the value made converts to it.
+          [&](const mir::LibraryType& t) {
+            if (mir::IsLaidOutContainer(unit.types, type_id)) {
+              by_naming_itself(t);
+              return;
+            }
+            WriteLibraryClass(out, unit, t);
+          },
           [&](const mir::CoroutineType& t) { by_naming_itself(t); },
           [&](const mir::VoidType& t) { by_naming_itself(t); },
           [&](const mir::TupleType& t) { by_naming_itself(t); },

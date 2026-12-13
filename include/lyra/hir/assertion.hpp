@@ -201,7 +201,7 @@ struct PropertyExpr {
 // condition that rises and falls between two ticks.
 struct DisableCondition {
   ExprId condition;
-  std::vector<SensitivityEntry> sensitivity;
+  std::vector<StaticPrefix> sensitivity;
 
   auto operator==(const DisableCondition&) const -> bool = default;
 };

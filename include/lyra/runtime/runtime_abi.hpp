@@ -252,15 +252,16 @@ auto lyra_rt_promise_final_suspend(void* storage, void* frame) noexcept
 auto lyra_rt_await_suspend(void* awaiting, void* execution) -> bool;
 void lyra_rt_await_resume(void* execution);
 
-// A static process handed to the run to start with its instance: a coroutine
-// the run resumes, or an object the run calls the parts of its reaction on.
-// `definition` and `reaction` are the unit's constant records of it.
+// A static process handed to the run to start with its instance, with the
+// object its body runs on: a coroutine the run resumes, or a reaction whose
+// parts the run calls on the object. `definition` and `reaction` are the
+// unit's constant records of it.
 void lyra_rt_register_coroutine(
     void* self, void* unit_instance, void* runs_as, const void* definition,
-    void* coroutine);
+    void* object, void* coroutine);
 void lyra_rt_register_reaction(
     void* self, void* unit_instance, void* runs_as, const void* definition,
-    const void* reaction, void* object);
+    void* object, const void* reaction);
 void lyra_rt_register_final(
     void* self, void* unit_instance, void* closure, const void* written_at);
 void lyra_rt_run_assertion_action(
@@ -999,43 +1000,52 @@ void lyra_rt_reaction_wait_built(void* wait);
 
 // What an evaluation states the places it reached in: the report a waited
 // evaluation hands on, one an implicit list is collected into, and one a
-// constant function call hands on, which nothing is stated into; a place
-// read and the bits of it read, and the same with the observation of a part
-// whose value an implicit list compares; an object a property is read on; a
-// place an implicit list excludes; each place with the part of it meant, as a
-// leaf names one; settling it as a procedure's implicit list once all is
-// reported; the bracket a function collecting into the list takes, which
-// answers one or zero for whether it goes on; one or zero for whether a
-// function handed it runs, and for whether it runs the body a constant
-// function call runs; the bracket an evaluation takes around itself; and the
-// report of the evaluation in progress, which an exported function foreign
-// code calls is handed; and emptying a waited evaluation's report as its
-// statement is left, so it holds no object past it. A body reading something
-// no wait can watch yet refuses the report, and the design fails there.
-auto lyra_rt_read_report_for_waited_evaluation(void* out) -> void*;
-auto lyra_rt_read_report_for_implicit_list(void* out) -> void*;
-auto lyra_rt_read_report_for_constant_evaluation(void* out) -> void*;
-void lyra_rt_read_report_add(
+// constant function call hands on, which nothing is stated into; a place read
+// and the bits of it read, and the same with the observation of a part whose
+// value an implicit list compares; an object a property is read on; a place an
+// implicit list excludes; a part written all of it or somewhere inside; each
+// place with the part of it meant, as a leaf names one; settling it as a
+// procedure's implicit list once all is reported; the bracket a function
+// collecting into the list takes, which answers one or zero for whether it
+// goes on; one or zero for whether a function handed it runs, for whether
+// what it reads is asked, and for whether it runs the body a constant function
+// call runs; the bracket an evaluation takes around itself; and the report of
+// the evaluation in progress, which an exported function foreign code calls is
+// handed; and emptying a waited evaluation's report as its statement is left,
+// so it holds no object past it. A body reading something no wait can watch
+// yet refuses a report that asks what it reads, and the design fails there.
+auto lyra_rt_access_report_for_waited_evaluation(void* out) -> void*;
+auto lyra_rt_access_report_for_implicit_list(void* out) -> void*;
+auto lyra_rt_access_report_for_constant_evaluation(void* out) -> void*;
+void lyra_rt_access_report_add(
     void* report, void* place, void* steps, std::uint64_t steps_count,
     std::int64_t first, std::int64_t count) noexcept;
-void lyra_rt_read_report_add_compared(
+void lyra_rt_access_report_add_compared(
     void* report, void* place, void* steps, std::uint64_t steps_count,
     std::int64_t first, std::int64_t count, const void* part) noexcept;
-void lyra_rt_read_report_add_object(void* report, void* object);
-void lyra_rt_read_report_exclude(
+void lyra_rt_access_report_add_object(void* report, void* object);
+void lyra_rt_access_report_exclude(
     void* report, void* place, void* steps, std::uint64_t steps_count,
     std::int64_t first, std::int64_t count) noexcept;
-void lyra_rt_read_report_settle_as_implicit_list(void* report);
-auto lyra_rt_read_report_enter(void* report) noexcept -> std::int64_t;
-void lyra_rt_read_report_leave(void* report) noexcept;
-auto lyra_rt_read_report_runs_the_body(const void* report) noexcept
+void lyra_rt_access_report_add_written(
+    void* report, void* place, void* steps, std::uint64_t steps_count,
+    std::int64_t first, std::int64_t count) noexcept;
+void lyra_rt_access_report_add_written_somewhere_inside(
+    void* report, void* place, void* steps, std::uint64_t steps_count,
+    std::int64_t first, std::int64_t count) noexcept;
+void lyra_rt_access_report_settle_as_implicit_list(void* report);
+auto lyra_rt_access_report_enter(void* report) noexcept -> std::int64_t;
+void lyra_rt_access_report_leave(void* report) noexcept;
+auto lyra_rt_access_report_runs_the_body(const void* report) noexcept
     -> std::int64_t;
-auto lyra_rt_read_report_evaluates_as_constant(const void* report) noexcept
+auto lyra_rt_access_report_states_reads(const void* report) noexcept
     -> std::int64_t;
-void lyra_rt_read_report_begin_evaluation(void* report, void* runtime);
-void lyra_rt_read_report_end_evaluation(void* report, void* runtime) noexcept;
+auto lyra_rt_access_report_evaluates_as_constant(const void* report) noexcept
+    -> std::int64_t;
+void lyra_rt_access_report_begin_evaluation(void* report, void* runtime);
+void lyra_rt_access_report_end_evaluation(void* report, void* runtime) noexcept;
 auto lyra_rt_evaluation_in_progress(void* runtime) -> void*;
-void lyra_rt_read_report_clear(void* report) noexcept;
+void lyra_rt_access_report_clear(void* report) noexcept;
 void lyra_rt_refuse_report(const void* why, const void* location);
 
 // An event (LRM 15.5), which crosses as the address of its value, a reference
@@ -2371,6 +2381,7 @@ auto lyra_rt_see_as_any(
 auto lyra_rt_receive_any(const void* reference, const void* value) -> bool;
 auto lyra_rt_any_default(void* out) -> void*;
 auto lyra_rt_any_reference_default(void* out) -> void*;
+auto lyra_rt_variable_reference_default(void* out) -> void*;
 auto lyra_rt_weak_reference_default(void* out) -> void*;
 auto lyra_rt_any_copy(const void* value, void* out) -> void*;
 auto lyra_rt_any_relocate(void* value, void* out) -> void*;
@@ -2705,7 +2716,7 @@ void lyra_rt_managedref_unresolved_net_drive_from_reference(
 void lyra_rt_laidout_unresolved_net_drive_from_reference(
     void* net, void* reference, const void* location);
 // Where occurrences at the storage a capability wrapper stands for are
-// reported, which a wait enrols on and a read report names, as the word a
+// reported, which a wait enrols on and an access report names, as the word a
 // watched place crosses in: a variable's cell answers itself; a reference what
 // a write through it is told to, by the member it was bound into where it was
 // (LRM 13.5.2, 23.3.3, 10.6.2), and null for storage nothing is told about; a
@@ -2851,7 +2862,7 @@ void lyra_rt_managedref_destroy(void* object);
 void lyra_rt_hierarchy_segment_destroy(void* object);
 void lyra_rt_trigger_destroy(void* object);
 void lyra_rt_observation_destroy(void* object);
-void lyra_rt_read_report_destroy(void* object);
+void lyra_rt_access_report_destroy(void* object);
 void lyra_rt_delay_wait_destroy(void* object);
 void lyra_rt_nba_region_wait_destroy(void* object);
 void lyra_rt_named_region_wait_destroy(void* object);
@@ -2900,7 +2911,7 @@ auto lyra_rt_format_arg_relocate(void* value, void* out) -> void*;
 auto lyra_rt_hierarchy_segment_relocate(void* value, void* out) -> void*;
 auto lyra_rt_trigger_relocate(void* value, void* out) -> void*;
 auto lyra_rt_observation_relocate(void* value, void* out) -> void*;
-auto lyra_rt_read_report_relocate(void* value, void* out) -> void*;
+auto lyra_rt_access_report_relocate(void* value, void* out) -> void*;
 auto lyra_rt_dpi_open_array_relocate(void* value, void* out) -> void*;
 auto lyra_rt_channel_cancellation_relocate(void* value, void* out) -> void*;
 auto lyra_rt_no_thread_context_relocate(void* value, void* out) -> void*;

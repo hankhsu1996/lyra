@@ -179,7 +179,8 @@ void BoundMembers::Force(
   state.driver = std::make_unique<ErasedReference>(member);
   Move(Following(member), member.ReportsTo(), forced);
   const ErasedReference& driver = *state.driver;
-  state.follower = std::make_unique<SourceFollower>(driver, follow(driver));
+  state.follower = std::make_unique<SourceFollower>(
+      driver, follow(driver), forced.WrittenTo());
 }
 
 auto BoundMembers::DriverOf(const ErasedReference& member) const

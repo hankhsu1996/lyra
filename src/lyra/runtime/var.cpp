@@ -105,6 +105,13 @@ auto WatchedPlace::ReportedTo() const -> Observable* {
   return std::bit_cast<Observable*>(word_);
 }
 
+auto WatchedPlace::WrittenTo() const -> WrittenStorage {
+  if (const ErasedReference* reference = ReachedThrough()) {
+    return reference->WrittenTo();
+  }
+  return std::bit_cast<Observable*>(word_);
+}
+
 auto ErasedReference::OverridesWrites() const -> bool {
   return std::visit(
       Overloaded{
@@ -123,7 +130,9 @@ auto ErasedReference::Watched() const -> bool {
           [](std::monostate) { return false; },
           [](const VariableCell* variable) { return variable->Watched(); },
           [](const GcObject* object) { return object->Watched(); },
-          [](const HeldByNet& net) { return net.net->HasEnrolled(); }},
+          [](const HeldByNet& net) {
+            return net.holding->reports_to->HasEnrolled();
+          }},
       holder);
 }
 
@@ -162,7 +171,32 @@ auto ErasedReference::ReportsTo() const -> Observable* {
           [](GcObject* object) -> Observable* {
             return &object->EventSource();
           },
-          [](HeldByNet held) -> Observable* { return held.net; }},
+          [](HeldByNet held) -> Observable* {
+            return held.holding->reports_to;
+          }},
+      holder);
+}
+
+void ErasedReference::ForEachWaitReachedBy(
+    const VariablePart& within,
+    base::FunctionRef<void(WaitMembership&)> visit) const {
+  Observable* const reported_to = ReportsTo();
+  if (reported_to == nullptr) {
+    return;
+  }
+  reported_to->ForEachWaitReachedBy(
+      VariablePart{.path = path.Join(within.path), .run = within.run}, visit);
+}
+
+auto ErasedReference::WrittenTo() const -> WrittenStorage {
+  return std::visit(
+      Overloaded{
+          [](std::monostate) -> WrittenStorage { return std::monostate{}; },
+          [](VariableCell* variable) -> WrittenStorage { return variable; },
+          [](GcObject* object) -> WrittenStorage {
+            return &object->EventSource();
+          },
+          [](HeldByNet held) { return held.holding->written_to; }},
       holder);
 }
 

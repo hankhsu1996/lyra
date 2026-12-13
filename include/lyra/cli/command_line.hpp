@@ -24,6 +24,7 @@
 #include "lyra/status/status.hpp"
 #include "lyra/support/assertion_policy.hpp"
 #include "lyra/support/combinational_updates.hpp"
+#include "lyra/support/process_hints.hpp"
 #include "lyra/support/sanitizer.hpp"
 
 namespace lyra::cli {
@@ -95,6 +96,8 @@ struct ParsedArgs {
   // Which optional rewrites of MIR run, and whether the unit is checked after
   // each, where a compiler developer asked.
   mir_transform::PassOptions mir_passes;
+  // Which hints each static process states to the run before it runs.
+  support::ProcessHints process_hints = support::ProcessHints::Every();
 };
 
 // What Lyra adds to the front end's command line. Every field is optional
@@ -129,6 +132,7 @@ struct CliOptions {
   std::optional<std::string> progress;
   std::optional<std::string> mir_enable_passes;
   std::optional<bool> mir_verify_each;
+  std::optional<std::string> process_hints;
 };
 
 // What Lyra parses and what it hands the simulation, told apart by a standalone

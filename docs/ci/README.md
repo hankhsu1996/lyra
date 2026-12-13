@@ -108,18 +108,19 @@ once.
 
 Each moment answers a different question, and the answers are not interchangeable.
 
-| Moment     | Question                            | Command                                      |
-| ---------- | ----------------------------------- | -------------------------------------------- |
-| edit loop  | did that edit do what I meant       | one case, or the binary on one file directly |
-| pre-commit | will this land green                | `bazel test //...`                           |
-| merge gate | is `main` still correct             | `bazel test //...`                           |
-| merge gate | does it still build optimized       | `bazel build -c opt //...`                   |
-| merge gate | does it still build under GCC       | `bazel build //... --config=gcc`             |
-| nightly    | is the C++ path still correct       | `bazel test //... --config=nightly`          |
-| nightly    | is any of it reading freed bits     | `bazel test //... --config=asan`             |
-| nightly    | how far does a real design get      | `bazel test //tests:external_design_tests`   |
-| nightly    | what does each configuration answer | `bazel run //conformance/runner:conformance` |
-| each merge | how much more work does it make     | `instruction-count.yml`, base against head   |
+| Moment     | Question                             | Command                                      |
+| ---------- | ------------------------------------ | -------------------------------------------- |
+| edit loop  | did that edit do what I meant        | one case, or the binary on one file directly |
+| pre-commit | will this land green                 | `bazel test //...`                           |
+| merge gate | is `main` still correct              | `bazel test //...`                           |
+| merge gate | does it still build optimized        | `bazel build -c opt //...`                   |
+| merge gate | does it still build under GCC        | `bazel build //... --config=gcc`             |
+| nightly    | is the C++ path still correct        | `bazel test //... --config=nightly`          |
+| nightly    | is any of it reading freed bits      | `bazel test //... --config=asan`             |
+| nightly    | does an answer rest on optional work | `bazel test //tests:llvm_unoptimized_tests`  |
+| nightly    | how far does a real design get       | `bazel test //tests:external_design_tests`   |
+| nightly    | what does each configuration answer  | `bazel run //conformance/runner:conformance` |
+| each merge | how much more work does it make      | `instruction-count.yml`, base against head   |
 
 Pre-commit and the merge gate run the same tests, and that is the whole point: a green run before
 committing means "this lands green" only while the two sets are identical. Any change that makes the
@@ -544,6 +545,14 @@ the targets tagged `cost` are left out of its set: each bounds what the compiler
 built, costs as it ships -- time, stack, memory -- which is not what a sanitizer build is. And every
 size's time limit is doubled, since the instrumentation makes each test about twice as slow and
 Bazel's override of the limits is meant for a condition known to be slow.
+
+`unoptimized-nightly.yml` runs `llvm_unoptimized_tests`: the corpus on the LLVM path, built with
+every optional rewrite of MIR skipped and no process stating a hint to the run, held to the path's
+own records. It leaves out `tests/choices/`, since where the standard leaves an answer to the tool
+-- the order of a pass among them -- that work is what made the choice. That work exists only to do
+less work, so the gate's run, which always has it, cannot see an answer that rests on it. It **gates
+its own run**, since a case answering differently here is a defect in that work. It is `manual`, as
+`external_design_tests` is, because it asks nothing of the change in front of it.
 
 `external-designs-nightly.yml` runs `external_design_tests`, one job per case, with the compiler
 built optimized. It **gates its own run**: a case that stops somewhere other than where it is

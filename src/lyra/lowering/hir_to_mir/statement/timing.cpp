@@ -180,7 +180,7 @@ auto EvaluatedReporting(
                 unit.builtins.void_type)});
   };
   mir::Builder block = frame.Builder();
-  on_the_report(block, support::BuiltinFn::kReadReportBeginEvaluation);
+  on_the_report(block, support::BuiltinFn::kAccessReportBeginEvaluation);
   mir::Block evaluated;
   mir::Builder evaluated_builder = block.Into(evaluated);
   auto value = lower_value(frame.WithBlock(&evaluated));
@@ -198,7 +198,7 @@ auto EvaluatedReporting(
   mir::Block cleanup;
   on_the_report(
       evaluated_builder.Into(cleanup),
-      support::BuiltinFn::kReadReportEndEvaluation);
+      support::BuiltinFn::kAccessReportEndEvaluation);
   block.AppendFinally(std::move(evaluated), std::move(cleanup));
   return block.ReadLocal(held, type);
 }
@@ -206,7 +206,7 @@ auto EvaluatedReporting(
 // What an entry's leaves watch: the cells a value change reads, or the object
 // an event named where the control was reached.
 using EntryWatches =
-    std::variant<std::span<const hir::SensitivityEntry>, HeldEvent>;
+    std::variant<std::span<const hir::StaticPrefix>, HeldEvent>;
 
 // What the watch of one entry reads where it is asked, evaluated in the
 // closure's body (`now`); what it keeps before it is first asked, built where
@@ -234,8 +234,7 @@ template <ExprLowerer Lowerer>
 auto ReadingOfValueChange(
     Lowerer& lowerer, const WalkFrame& frame, const WalkFrame& evaluation,
     hir::ExprId signal, support::EventEdge edge,
-    std::span<const hir::SensitivityEntry> cells)
-    -> diag::Result<EntryReading> {
+    std::span<const hir::StaticPrefix> cells) -> diag::Result<EntryReading> {
   auto& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
   const auto watched_part =
@@ -609,24 +608,6 @@ auto WaitUntilOneFires(
           .condition = none, .scope = block.AddScope(std::move(waiting))}};
 }
 
-// The report a waited evaluation states into, nothing stated yet, declared in
-// `frame`'s block, and a local holding a pointer to it, which is what the
-// evaluation states into and what a wait takes.
-auto DeclareReport(const mir::CompilationUnit& unit, const WalkFrame& frame)
-    -> mir::LocalId {
-  mir::Builder block = frame.Builder();
-  const mir::ExprId held = MaterializedTemporary(
-      frame,
-      block.Add(
-          mir::MakeCallExpr(
-              mir::Direct{
-                  .target = support::BuiltinFn::kReadReportForWaitedEvaluation},
-              {}, unit.builtins.read_report)));
-  return DeclareLocal(
-      frame,
-      block.Add(mir::MakeAddressOfExpr(held, unit.builtins.read_report_ptr)));
-}
-
 // `elements`, each built in `block` from one local, as a machine array of
 // `element` -- the form a span crosses into a runtime entry as.
 auto LocalsAsArray(
@@ -662,7 +643,9 @@ auto HoldRecollectingWait(
   std::vector<mir::LocalId> reports;
   reports.reserve(count);
   for (std::size_t i = 0; i < count; ++i) {
-    reports.push_back(DeclareReport(unit, held_frame));
+    reports.push_back(DeclareReport(
+        unit, held_frame,
+        support::BuiltinFn::kAccessReportForWaitedEvaluation));
   }
   const mir::TypeId wait_type = mir::WaitBuiltBy(unit.types, maker);
   const mir::LocalId wait = DeclareLocal(
@@ -687,7 +670,7 @@ void AppendLettingReportsGo(
         mir::ExprStmt{
             .expr = BuildReportCall(
                 unit, cleanup_builder, report,
-                support::BuiltinFn::kReadReportClear, {},
+                support::BuiltinFn::kAccessReportClear, {},
                 unit.builtins.void_type)});
   }
   outer.AppendFinally(std::move(body), std::move(cleanup));
@@ -729,9 +712,10 @@ auto BuildProcessDecidedEventWaitStmt(
   mir::Block waiting;
   mir::Builder waiting_builder = frame.Builder().Into(waiting);
   const mir::ExprId reports_id = LocalsAsArray(
-      unit, waiting_builder, unit.builtins.read_report_ptr, held.reports,
+      unit, waiting_builder, unit.builtins.access_report_ptr, held.reports,
       [&](mir::LocalId report) {
-        return waiting_builder.ReadLocal(report, unit.builtins.read_report_ptr);
+        return waiting_builder.ReadLocal(
+            report, unit.builtins.access_report_ptr);
       });
   const mir::TypeId observation_ptr = unit.types.Intern(
       mir::Type{mir::PointerType{
@@ -775,7 +759,7 @@ auto BuildChangeDecidedEventWaitStmt(
     Lowerer& lowerer, WalkFrame frame, mir::Builder block,
     const hir::EventControl& ec, std::span<const hir::ExprId> evaluated)
     -> diag::Result<mir::Stmt> {
-  std::vector<hir::SensitivityEntry> cells;
+  std::vector<hir::StaticPrefix> cells;
   bool evaluates_where_reached = false;
   for (const hir::EventEntry& entry : ec.entries) {
     std::visit(
@@ -810,13 +794,13 @@ auto EdgeOfItsPart(
   if (change.cells.size() != 1) {
     return support::EventEdge::kAnyChange;
   }
-  const hir::SensitivityEntry& cell = change.cells.front();
+  const hir::StaticPrefix& cell = change.cells.front();
   const bool operand_is_the_part = std::visit(
       Overloaded{
-          [&](const hir::WatchedWhole&) {
-            return WholeWatchedStorage(exprs.Get(change.signal)) == cell.cell;
+          [&](const hir::WholeCell&) {
+            return CellNamedWhole(exprs.Get(change.signal)) == cell.cell;
           },
-          [&](const hir::WatchedSelect& select) {
+          [&](const hir::PrefixSelect& select) {
             return select.prefix == change.signal;
           }},
       cell.part);
@@ -896,8 +880,8 @@ auto BuildEventLeaves(
         entry.occurrence);
     std::visit(
         Overloaded{
-            [&](std::span<const hir::SensitivityEntry> cells) {
-              for (const hir::SensitivityEntry& cell : cells) {
+            [&](std::span<const hir::StaticPrefix> cells) {
+              for (const hir::StaticPrefix& cell : cells) {
                 leaves.push_back(
                     ObservedLeaf{
                         .watched = cell,
@@ -1185,10 +1169,10 @@ auto LowerWaitStmt(
   mir::Block inner_block;
   mir::Builder inner_block_builder = test_block.Into(inner_block);
   const mir::ExprId reports_id = LocalsAsArray(
-      unit, inner_block_builder, unit.builtins.read_report_ptr, held.reports,
+      unit, inner_block_builder, unit.builtins.access_report_ptr, held.reports,
       [&](mir::LocalId reported) {
         return inner_block_builder.ReadLocal(
-            reported, unit.builtins.read_report_ptr);
+            reported, unit.builtins.access_report_ptr);
       });
   inner_block_builder.AppendStmt(
       mir::ExprStmt{

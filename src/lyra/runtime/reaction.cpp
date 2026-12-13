@@ -56,7 +56,8 @@ auto Reaction::Waited() const -> Awaiter& {
 }
 
 void ReactionWaitBuilt(void* wait) {
-  Runner* const running = current_runtime().RunningExecution();
+  RuntimeEffects& effects = current_runtime();
+  Runner* const running = effects.RunningExecution();
   Reaction* const reaction =
       running != nullptr ? running->ToldDirectly() : nullptr;
   if (reaction == nullptr) {
@@ -65,6 +66,7 @@ void ReactionWaitBuilt(void* wait) {
         "reaction runs -- please report this as a bug");
   }
   reaction->WaitBuilt(AwaiterAt(wait));
+  AsRuntime(effects).MarkReactionOrderStale();
 }
 
 ReactionTable::~ReactionTable() {
@@ -113,6 +115,10 @@ auto ReactionTable::WaitStorage(std::size_t size, std::size_t alignment)
 
 auto Reaction::Context() const noexcept -> const ExecutionContext& {
   return context_;
+}
+
+auto Reaction::PlacesWatched() const noexcept -> std::size_t {
+  return wait_ == nullptr ? 0 : wait_->PlacesWatched();
 }
 
 void Reaction::KeepWhetherPassAlone() {
@@ -314,7 +320,7 @@ auto Reaction::Process() -> RuntimeProcess* {
 void Reaction::End(RuntimeEffects& effects, bool killed) {
   RuntimeProcess* const made = ProcessIfMade();
   if (made == nullptr) {
-    ReleaseExecution();
+    ReleaseExecution(effects);
     return;
   }
   // Ending the process tells what awaits it and what owns it, and one told may
@@ -336,12 +342,14 @@ void Reaction::Land(RuntimeEffects& effects, const Unwound& unwound) {
   }
 }
 
-void Reaction::ReleaseExecution() {
+void Reaction::ReleaseExecution(RuntimeEffects& effects) {
   Schedulable::Unlink();
   disposition_ = Disposition::kTerminal;
   EndWait();
   process_ = Ended{};
   KeepWhetherPassAlone();
+  // It writes nothing more, so it orders no reaction after it.
+  AsRuntime(effects).MarkReactionOrderStale();
 }
 
 void Reaction::StopFromOutside() {

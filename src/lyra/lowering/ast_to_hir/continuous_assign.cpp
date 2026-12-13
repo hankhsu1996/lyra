@@ -87,7 +87,7 @@ auto StructuralScopeLowerer::BuildContinuousAssign(
   // drives the target. slang treats the symbol holding it as the procedural
   // scope for analysis purposes.
   const auto& reads = owner_->Sensitivity().AnalyzeReads(driving, containing);
-  auto sensitivity = owner_->SensitivityEntriesOf(*this, reads, frame);
+  auto sensitivity = owner_->StaticPrefixesOf(*this, reads, frame);
   if (!sensitivity) return std::unexpected(std::move(sensitivity.error()));
   const hir::ExprId lhs_id = frame.Exprs().Add(std::move(lhs));
   const hir::ExprId rhs_id = frame.Exprs().Add(std::move(rhs));

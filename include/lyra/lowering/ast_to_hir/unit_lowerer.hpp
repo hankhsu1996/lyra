@@ -1946,32 +1946,31 @@ class UnitLowerer {
       const slang::ast::HierarchicalReference& reference)
       -> diag::Result<std::optional<ScopeRoute>>;
 
-  // A set of accesses as the entries naming what each reaches -- the reads a
-  // wait watches, or the writes an implicit list leaves out. What each access
-  // contributes follows from what its name denotes: a value fixed before
-  // simulation starts contributes nothing, so a constant read alongside a
-  // signal leaves only the signal watched (LRM 9.2.2.2.1). An access this
-  // compiler cannot name is refused, because a process that does not wake
-  // answers wrongly and shows nothing.
+  // A set of accesses as the static prefixes naming what each reaches -- the
+  // reads a wait watches, or the writes an implicit list leaves out and the run
+  // orders by. What each access contributes follows from what its name
+  // denotes: a value fixed before simulation starts contributes nothing, so a
+  // constant read alongside a signal leaves only the signal watched (LRM
+  // 9.2.2.2.1). An access this compiler cannot name is refused, because a
+  // process that does not wake answers wrongly and shows nothing.
   //
   // An access to part of a bit vector names that part as the source selected
   // it, lowered by `lowerer` into the arena `frame` adds to, so an index that
   // is a value each construction is given stays that value.
   template <typename Lowerer>
-  [[nodiscard]] auto SensitivityEntriesOf(
-      Lowerer& lowerer, const std::vector<AccessedPart>& reads,
-      const WalkFrame& frame)
-      -> diag::Result<std::vector<hir::SensitivityEntry>>;
+  [[nodiscard]] auto StaticPrefixesOf(
+      Lowerer& lowerer, const std::vector<AccessedPart>& accesses,
+      const WalkFrame& frame) -> diag::Result<std::vector<hir::StaticPrefix>>;
 
   // The same for the reads of `operand`, the expression a wait is on, which
   // lowering already added as `signal`: a part whose select is `operand`
   // itself is named by `signal` rather than by a second lowering, so a reader
   // can tell the part is the operand.
   template <typename Lowerer>
-  [[nodiscard]] auto SensitivityEntriesOf(
-      Lowerer& lowerer, const std::vector<AccessedPart>& reads,
+  [[nodiscard]] auto StaticPrefixesOf(
+      Lowerer& lowerer, const std::vector<AccessedPart>& accesses,
       const WalkFrame& frame, const slang::ast::Expression& operand,
-      hir::ExprId signal) -> diag::Result<std::vector<hir::SensitivityEntry>>;
+      hir::ExprId signal) -> diag::Result<std::vector<hir::StaticPrefix>>;
 
   // The cells a set of reads names, whatever part of each it reads: what a
   // sampled value arms is the whole cell (LRM 16.5.1). A read naming no cell
@@ -2083,7 +2082,7 @@ class UnitLowerer {
   // change to it is a change to.
   struct ObservedViewName {
     const hir::ViewDefinedName* meaning = nullptr;
-    std::vector<hir::SensitivityEntry> members;
+    std::vector<hir::StaticPrefix> members;
   };
 
   // What a process waiting on a name a modport offers observes, each member
@@ -2104,7 +2103,7 @@ class UnitLowerer {
       const WalkFrame& frame, const ScopeRoute& route,
       hir::ScopeClassId scope_class,
       std::span<const hir::PublishedMemberId> members)
-      -> std::vector<hir::SensitivityEntry>;
+      -> std::vector<hir::StaticPrefix>;
 
   // Where each of `names`, the names a read was reached by, starts: once per
   // name leaving the reader's instance or selecting a loop's block, which
@@ -2123,14 +2122,14 @@ class UnitLowerer {
       std::span<const slang::ast::Expression* const> names,
       diag::SourceSpan span) -> diag::Result<std::vector<hir::ValueTarget>>;
 
-  // The entries a set of reads watches, with `parts_of` saying which parts of
-  // a bit vector a read of one watches and `declared_by` which variable of the
-  // reading body a name binds, where it binds one.
+  // The static prefixes a set of accesses names, with `parts_of` saying which
+  // parts of a bit vector an access of one reaches and `declared_by` which
+  // variable of the accessing body a name binds, where it binds one.
   template <typename PartsOf, typename DeclaredBy>
-  auto WatchedEntriesOf(
-      const std::vector<AccessedPart>& reads, const WalkFrame& frame,
+  auto StaticPrefixesWith(
+      const std::vector<AccessedPart>& accesses, const WalkFrame& frame,
       PartsOf parts_of, DeclaredBy declared_by)
-      -> diag::Result<std::vector<hir::SensitivityEntry>>;
+      -> diag::Result<std::vector<hir::StaticPrefix>>;
 
   // The reader-relative route to a cell in an instantiated scope: a count of
   // parent edges when the target sits on the reader's own scope or one

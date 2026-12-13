@@ -39,6 +39,7 @@
 #include "lyra/hir/subroutine.hpp"
 #include "lyra/hir/subroutine_prototype.hpp"
 #include "lyra/hir/type_definition.hpp"
+#include "lyra/lowering/ast_to_hir/accesses.hpp"
 #include "lyra/lowering/ast_to_hir/class_methods.hpp"
 #include "lyra/lowering/ast_to_hir/constant_value.hpp"
 #include "lyra/lowering/ast_to_hir/constraint_block.hpp"
@@ -50,7 +51,6 @@
 #include "lyra/lowering/ast_to_hir/name_in_a_path.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/random_qualifier.hpp"
-#include "lyra/lowering/ast_to_hir/reads.hpp"
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/std_classes.hpp"
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
@@ -723,7 +723,7 @@ auto SynthesizeDefaultConstructor(
       .result_var = std::nullopt,
       .body = std::move(body),
       .root_stmt = root_stmt,
-      .reads = {},
+      .accesses = {},
       .track_caller = track_caller,
       .span = span};
 }
@@ -889,7 +889,7 @@ auto LowerConstraintBlockDecl(
       .result_var = std::nullopt,
       .body = std::move(body),
       .root_stmt = root_stmt,
-      .reads = {},
+      .accesses = {},
       .span = span};
 }
 
@@ -1929,7 +1929,7 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
   // reads (LRM 9.4.2), stated for whichever waited evaluation constructs one.
   // They are read off the code above, which a refused member leaves incomplete.
   if (!Reported()) {
-    constructor.reads = ReadsOfConstruction(
+    constructor.accesses = AccessesOfConstruction(
         init_lowerer, init_frame, cls, constructor_sym, base_clause);
   }
   decl.constructor = std::move(constructor);

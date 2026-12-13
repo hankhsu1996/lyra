@@ -578,7 +578,7 @@ enum class BuiltinFn : std::uint16_t {
   kAssocReferElementLeased,
   kLeasedReference,
   // Where occurrences at the storage a capability wrapper stands for are
-  // reported, which is what a wait on it enrols on and what a read report
+  // reported, which is what a wait on it enrols on and what an access report
   // names (LRM 9.4.2): a variable answers itself; a net whatever it shows its
   // value through, its own value or the object its one driver carries; and a
   // reference whatever a write through it is told to -- the variable, or the
@@ -1082,7 +1082,7 @@ enum class BuiltinFn : std::uint16_t {
   // loop to test the condition, which is also what a restart does, since a
   // condition is a state the body reads rather than an occurrence. Each is
   // built watching nothing, once for the body holding it, and each stop at it
-  // first has it watch what one read report per expression evaluated reached
+  // first has it watch what one access report per expression evaluated reached
   // -- with the observations, for an event control -- which empties the
   // reports.
   kWaitRecollecting,
@@ -1096,33 +1096,38 @@ enum class BuiltinFn : std::uint16_t {
   // into; a place it reads and the bits it reads there, and the same with the
   // watch of a part whose value an implicit list compares; an object a
   // property is read on, which the wait watches without keeping it; a place
-  // the list excludes and its bits -- one the body writes, or a static it
-  // declares; settling what was reported as a procedure's implicit list (LRM
-  // 9.2.2.2.1), which keeps what was read less what it excludes; the bracket a
-  // function takes around collecting into the list, which answers whether to
-  // go on at all; whether a function handed a report runs -- one an
-  // evaluation or a constant function call handed it does -- and whether it
-  // runs the body a constant function call runs; and the extent of the
-  // evaluation itself, while which an exported function foreign code calls
-  // reports into it, together with the report that exported function asks for
-  // (LRM 35.5.3); and emptying a waited evaluation's report as its statement
-  // is left, so what it was handed whole is not kept past the statement. A
-  // body reading something no wait can watch yet refuses the report instead.
-  kReadReportForWaitedEvaluation,
-  kReadReportForImplicitList,
-  kReadReportForConstantEvaluation,
-  kReadReportAdd,
-  kReadReportAddCompared,
-  kReadReportAddObject,
-  kReadReportExclude,
-  kReadReportSettleAsImplicitList,
-  kReadReportEnter,
-  kReadReportLeave,
-  kReadReportRunsTheBody,
-  kReadReportEvaluatesAsConstant,
-  kReadReportBeginEvaluation,
-  kReadReportEndEvaluation,
-  kReadReportClear,
+  // the list excludes that no write landing as the body runs reaches -- a
+  // static it declares, a nonblocking target; a part the body writes as it
+  // runs, all of it or somewhere inside; settling what was reported as a
+  // procedure's implicit list (LRM 9.2.2.2.1), which keeps what was read less
+  // what it excludes; the bracket a function takes around collecting into the
+  // list, which answers whether to go on at all; whether a function handed a
+  // report runs -- one an evaluation or a constant function call handed it
+  // does -- whether what it reads is asked, and whether it runs the body a
+  // constant function call runs; and the extent of the evaluation itself,
+  // while which an exported function foreign code calls reports into it,
+  // together with the report that exported function asks for (LRM 35.5.3);
+  // and emptying a waited evaluation's report as its statement is left, so
+  // what it was handed whole is not kept past the statement. A body reading
+  // something no wait can watch yet refuses a report that asks what it reads.
+  kAccessReportForWaitedEvaluation,
+  kAccessReportForImplicitList,
+  kAccessReportForConstantEvaluation,
+  kAccessReportAdd,
+  kAccessReportAddCompared,
+  kAccessReportAddObject,
+  kAccessReportExclude,
+  kAccessReportAddWritten,
+  kAccessReportAddWrittenSomewhereInside,
+  kAccessReportSettleAsImplicitList,
+  kAccessReportEnter,
+  kAccessReportLeave,
+  kAccessReportRunsTheBody,
+  kAccessReportStatesReads,
+  kAccessReportEvaluatesAsConstant,
+  kAccessReportBeginEvaluation,
+  kAccessReportEndEvaluation,
+  kAccessReportClear,
   kEvaluationInProgress,
   kRefuseReport,
   // LRM 20.3 simulation-time read functions. Each takes the runtime handle
@@ -1830,12 +1835,14 @@ enum class BuiltinFn : std::uint16_t {
   // The values the types the library declares start as, each built out of no
   // operands and called at the type it builds: a string of no characters, a
   // value of any type holding none and a run of no bits (LRM Table 6-7,
-  // 15.4.9, 11.4.14.1); a weak reference referring to nothing (LRM 8.30); and
-  // a reference to a value of any type referring to nothing, which receives
-  // nothing (LRM 15.4.9).
+  // 15.4.9, 11.4.14.1); a weak reference referring to nothing (LRM 8.30); a
+  // reference to a value of any type referring to nothing, which receives
+  // nothing (LRM 15.4.9); and a reference to a variable bound to none, which
+  // nothing reads through.
   kDefault,
   kWeakReferenceDefault,
   kAnyReferenceDefault,
+  kVariableReferenceDefault,
   // The constructors of the types the library declares, each reached by a
   // construction of the type it builds and by no call. A string is built from
   // the host text it holds, and a wildcard index from the integral value it
@@ -2167,8 +2174,8 @@ using ObjectView = std::variant<TheClassReached, LibraryDecl>;
 // How an entry hands the run a static process whose body it starts: which of
 // its operands is the started body, its last, and the entry handing the run
 // the same process as a reaction once a rewrite compiles the body that way,
-// which takes the operands before the body, then the reaction's definition and
-// the object its parts run on.
+// which takes the operands before the body, the object the body runs on among
+// them, then the reaction's definition.
 struct HandsTheRunABody {
   std::size_t body_at;
   BuiltinFn as_a_reaction;
@@ -2242,7 +2249,7 @@ struct RuntimeEntry {
   // Whether the entry is handed the report the evaluation calling it states
   // what it reaches in (LRM 9.4.2), null where that evaluation makes none. It
   // rides after the engine handle and ahead of the operands the source wrote.
-  bool takes_the_read_report = false;
+  bool takes_the_access_report = false;
   // Whether the entry is handed where the operation calling it was written:
   // rustc's `track_caller`, as the default. It rides last, after every operand
   // the source wrote, as a value of the library's location type, and the entry

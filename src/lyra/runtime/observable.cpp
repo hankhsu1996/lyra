@@ -489,4 +489,21 @@ auto Observable::EveryEnrolled() -> std::vector<Enrolled> {
   return enrolled;
 }
 
+void Observable::ForEachWaitReachedBy(
+    const VariablePart& written,
+    base::FunctionRef<void(WaitMembership&)> visit) {
+  const Change change = written.run.has_value() && !written.path.IsInexact()
+                            ? Change::Elements(written.run)
+                            : Change::Whole();
+  TellAround(
+      written.path, change,
+      Overloaded{
+          [&](IntrusiveList<WaitMembership>& enrolled) {
+            enrolled.ForEach(visit);
+          },
+          [&](PartWaits& enrolled, std::int64_t, const Change&) {
+            enrolled.ForEach([](support::EventEdge) { return true; }, visit);
+          }});
+}
+
 }  // namespace lyra::runtime

@@ -8,7 +8,7 @@
 
 namespace lyra::runtime {
 
-class ReadReport;
+class AccessReport;
 
 // A reference to an object that does not keep it (LRM 8.29, 8.30): the
 // object's ownership held weakly. It answers no object once the object has
@@ -34,7 +34,7 @@ class WeakObjectRef {
 // The object `weak` refers to while it has not expired, and null after. An
 // evaluation a wait makes (LRM 8.30.3) is handed `report`, and is told to watch
 // the object's expiry, which changes this answer; null where no wait asks.
-[[nodiscard]] auto Upgrade(const WeakObjectRef& weak, ReadReport* report)
+[[nodiscard]] auto Upgrade(const WeakObjectRef& weak, AccessReport* report)
     -> value::ObjectRef;
 
 // Whether `weak` refers to the object `strong` names: both to none, or both to

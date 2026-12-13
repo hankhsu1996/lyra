@@ -167,7 +167,7 @@ auto LowerToSemantic(
         auto unit = LowerUnitToSemantic(
             lowered.body,
             design.combinational_updates.Of(lowered.body.definition.library),
-            passes, *design.sources, diagnostics);
+            design.process_hints, passes, *design.sources, diagnostics);
         if (!unit) {
           return std::nullopt;
         }
@@ -193,8 +193,8 @@ auto LowerToSemantic(
     const profiling::StageScope stage("design root");
     return SynthesizeDesignRoot(
         design.units.Tops(), design.units.Signatures(),
-        std::move(instantiations), design.combinational_updates, passes,
-        *design.sources, sink);
+        std::move(instantiations), design.combinational_updates,
+        design.process_hints, passes, *design.sources, sink);
   }();
   if (!root) {
     return std::nullopt;

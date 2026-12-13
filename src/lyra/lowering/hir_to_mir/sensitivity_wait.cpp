@@ -1,5 +1,6 @@
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <expected>
@@ -141,7 +142,7 @@ auto BuildReportCall(
     argument = block.AsValue(unit.types, argument);
   }
   const mir::ExprId object = BuildObjectDeref(
-      unit, block, block.LocalPlace(report, unit.builtins.read_report_ptr));
+      unit, block, block.LocalPlace(report, unit.builtins.access_report_ptr));
   return block.Add(
       mir::Expr{
           .data =
@@ -151,16 +152,31 @@ auto BuildReportCall(
           .type = type});
 }
 
+auto DeclareReport(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    support::BuiltinFn factory) -> mir::LocalId {
+  mir::Builder block = frame.Builder();
+  const mir::ExprId report = MaterializedTemporary(
+      frame, block.Add(
+                 mir::MakeCallExpr(
+                     mir::Direct{.target = factory}, {},
+                     unit.builtins.access_report)));
+  return DeclareLocal(
+      frame,
+      block.Add(
+          mir::MakeAddressOfExpr(report, unit.builtins.access_report_ptr)));
+}
+
 namespace {
 
 // The select naming the part `part` watches, none where it is the whole cell.
-auto SelectOf(const hir::WatchedPart& part) -> std::optional<hir::ExprId> {
+auto SelectOf(const hir::PrefixPart& part) -> std::optional<hir::ExprId> {
   return std::visit(
       Overloaded{
-          [](const hir::WatchedWhole&) -> std::optional<hir::ExprId> {
+          [](const hir::WholeCell&) -> std::optional<hir::ExprId> {
             return std::nullopt;
           },
-          [](const hir::WatchedSelect& select) -> std::optional<hir::ExprId> {
+          [](const hir::PrefixSelect& select) -> std::optional<hir::ExprId> {
             return select.prefix;
           }},
       part);
@@ -218,13 +234,13 @@ template <typename Lowerer>
 auto LowerWatchedPart(
     mir::Builder block, const WalkFrame& frame,
     const mir::CompilationUnit& unit, Lowerer& lowerer,
-    const hir::WatchedPart& part) -> diag::Result<WatchedPart> {
+    const hir::PrefixPart& part) -> diag::Result<WatchedPart> {
   return std::visit(
       Overloaded{
-          [&](const hir::WatchedWhole&) -> diag::Result<WatchedPart> {
+          [&](const hir::WholeCell&) -> diag::Result<WatchedPart> {
             return WatchedPart{};
           },
-          [&](const hir::WatchedSelect& select) -> diag::Result<WatchedPart> {
+          [&](const hir::PrefixSelect& select) -> diag::Result<WatchedPart> {
             const hir::Expr& prefix = lowerer.HirExprs().Get(select.prefix);
             const WalkFrame block_frame = frame.WithBlock(&block.Body());
             auto places = PlacesNamed(lowerer, prefix, block_frame);
@@ -249,7 +265,7 @@ struct ReportedCell {
 
 template <typename Lowerer>
 auto ReportedCellOf(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::SensitivityEntry& cell)
+    Lowerer& lowerer, const WalkFrame& frame, const hir::StaticPrefix& cell)
     -> diag::Result<ReportedCell> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
@@ -286,11 +302,11 @@ template <typename Lowerer>
 auto BuildTriggerExpr(
     mir::Builder block, const WalkFrame& frame,
     const mir::CompilationUnit& unit, Lowerer& lowerer,
-    const hir::SensitivityEntry& entry,
+    const hir::StaticPrefix& static_prefix,
     const std::variant<mir::LocalId, ChangeOfItsPart>& decided_by,
     support::EventEdge edge) -> diag::Result<mir::ExprId> {
   const WalkFrame block_frame = frame.WithBlock(&block.Body());
-  auto cell = ReportedCellOf(lowerer, block_frame, entry);
+  auto cell = ReportedCellOf(lowerer, block_frame, static_prefix);
   if (!cell) return std::unexpected(std::move(cell.error()));
   auto observation = std::visit(
       Overloaded{
@@ -348,6 +364,19 @@ void ReportCell(
       {cell.place, part.steps, part.first, part.count});
 }
 
+// Whether `written` writes all of the part `cell` names: a write of the whole
+// part its static prefix names, where that prefix names the part exactly.
+auto WritesAllOf(const hir::WrittenPart& written, const ReportedCell& cell)
+    -> bool {
+  switch (written.reach) {
+    case hir::WriteReach::kWhole:
+      return !cell.part.inexact;
+    case hir::WriteReach::kSomewhereInside:
+      return false;
+  }
+  throw InternalError("WritesAllOf: unknown WriteReach");
+}
+
 // `value` as the evaluation `frame` is lowering goes on to read through it,
 // having had `state` state it as reached, where the evaluation is handed a
 // report (LRM 9.4.2). A body is handed one only by an evaluation, so the
@@ -403,10 +432,10 @@ auto BuildReportHanded(
     const mir::CompilationUnit& unit, mir::Builder block, mir::LocalId report)
     -> mir::ExprId {
   const mir::ExprId lhs =
-      block.ReadLocal(report, unit.builtins.read_report_ptr);
+      block.ReadLocal(report, unit.builtins.access_report_ptr);
   const mir::ExprId rhs = block.Add(
       mir::Expr{
-          .data = mir::NullLiteral{}, .type = unit.builtins.read_report_ptr});
+          .data = mir::NullLiteral{}, .type = unit.builtins.access_report_ptr});
   return block.Add(
       mir::MakeBinary(
           unit, block.Body(), mir::BinaryOp::kInequality, lhs, rhs,
@@ -416,7 +445,7 @@ auto BuildReportHanded(
 auto BuildReportHandedOn(
     const mir::CompilationUnit& unit, const WalkFrame& frame) -> mir::ExprId {
   mir::Builder block = frame.Builder();
-  const mir::TypeId report = unit.builtins.read_report_ptr;
+  const mir::TypeId report = unit.builtins.access_report_ptr;
   return std::visit(
       Overloaded{
           [&](PotentiallyEvaluated) {
@@ -435,8 +464,8 @@ auto BuildReportHandedOn(
                            mir::MakeCallExpr(
                                mir::Direct{
                                    .target = support::BuiltinFn::
-                                       kReadReportForConstantEvaluation},
-                               {}, unit.builtins.read_report)));
+                                       kAccessReportForConstantEvaluation},
+                               {}, unit.builtins.access_report)));
             return block.Add(mir::MakeAddressOfExpr(held, report));
           },
           [&](const ImmediateFunctionContext& within) {
@@ -450,7 +479,7 @@ auto ClosureFrameWithin(
     const EvaluationContext& context) -> WalkFrame {
   const WalkFrame& inner = closure.Frame();
   const auto captured = [&](mir::LocalId report) {
-    const mir::TypeId pointer = unit_lowerer.Unit().builtins.read_report_ptr;
+    const mir::TypeId pointer = unit_lowerer.Unit().builtins.access_report_ptr;
     const mir::ExprId held = SnapshotValueIntoClosure(
         unit_lowerer, outer, closure,
         outer.Builder().ReadLocal(report, pointer));
@@ -482,7 +511,8 @@ auto ReportedObject(
       unit, frame, object,
       [&](mir::Builder at, mir::LocalId report, mir::ExprId held) {
         ActOnReport(
-            unit, at, report, support::BuiltinFn::kReadReportAddObject, {held});
+            unit, at, report, support::BuiltinFn::kAccessReportAddObject,
+            {held});
       });
 }
 
@@ -498,7 +528,7 @@ auto ReportedPlace(
         const mir::ExprId watched = WatchedPlaceOf(unit, at, storage);
         const PartOperands whole = OperandsOf(unit, at, WatchedPart{});
         ActOnReport(
-            unit, at, report, support::BuiltinFn::kReadReportAdd,
+            unit, at, report, support::BuiltinFn::kAccessReportAdd,
             {watched, whole.steps, whole.first, whole.count});
       });
 }
@@ -506,23 +536,23 @@ auto ReportedPlace(
 template <typename Lowerer>
 auto ReportCells(
     Lowerer& lowerer, const WalkFrame& frame, mir::LocalId report,
-    std::span<const hir::SensitivityEntry> cells) -> diag::Result<void> {
-  for (const hir::SensitivityEntry& cell : cells) {
+    std::span<const hir::StaticPrefix> cells) -> diag::Result<void> {
+  for (const hir::StaticPrefix& cell : cells) {
     auto read = ReportedCellOf(lowerer, frame, cell);
     if (!read) return std::unexpected(std::move(read.error()));
     ReportCell(
         lowerer.Owner().Unit(), frame.Builder(), report,
-        support::BuiltinFn::kReadReportAdd, *read);
+        support::BuiltinFn::kAccessReportAdd, *read);
   }
   return {};
 }
 
 template <typename Lowerer>
-auto ReportReads(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::Reads& reads,
+auto ReportAccesses(
+    Lowerer& lowerer, const WalkFrame& frame, const hir::Accesses& accesses,
     mir::LocalId report) -> diag::Result<void> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
-  for (const hir::SensitivityEntry& cell : reads.cells) {
+  for (const hir::StaticPrefix& cell : accesses.read_parts) {
     auto read = ReportedCellOf(lowerer, frame, cell);
     if (!read) return std::unexpected(std::move(read.error()));
     // A part of a cell elaboration sealed whose value its leaf compares is
@@ -537,7 +567,7 @@ auto ReportReads(
         cell.cell);
     if (!read->compared.has_value() || !sealed) {
       ReportCell(
-          unit, frame.Builder(), report, support::BuiltinFn::kReadReportAdd,
+          unit, frame.Builder(), report, support::BuiltinFn::kAccessReportAdd,
           *read);
       continue;
     }
@@ -546,22 +576,66 @@ auto ReportReads(
     mir::Builder block = frame.Builder();
     const PartOperands part = OperandsOf(unit, block, read->part);
     ActOnReport(
-        unit, block, report, support::BuiltinFn::kReadReportAddCompared,
+        unit, block, report, support::BuiltinFn::kAccessReportAddCompared,
         {read->place, part.steps, part.first, part.count,
          block.ReadLocal(*observation, unit.builtins.observation)});
   }
-  for (const hir::SensitivityEntry& entry : reads.excluded) {
-    auto excluded = ReportedCellOf(lowerer, frame, entry);
-    if (!excluded) return std::unexpected(std::move(excluded.error()));
-    // What is excluded is taken out of what the list reads (LRM 9.2.2.2.1),
-    // so an entry naming a larger part than the one it reaches is not stated:
-    // it would take out more than the list excludes.
-    if (excluded->part.inexact) continue;
+  // What is excluded is taken out of what the list reads (LRM 9.2.2.2.1), so
+  // only a static the body declares, or a part it writes all of, is excluded,
+  // and only where it names no larger part than that, which would take out
+  // more than the list excludes. A write that lands as the body runs is stated
+  // written, which excludes it as well.
+  for (const hir::StaticPrefix& static_prefix : accesses.declared_statics) {
+    auto declared = ReportedCellOf(lowerer, frame, static_prefix);
+    if (!declared) return std::unexpected(std::move(declared.error()));
+    if (declared->part.inexact) continue;
     ReportCell(
-        lowerer.Owner().Unit(), frame.Builder(), report,
-        support::BuiltinFn::kReadReportExclude, *excluded);
+        unit, frame.Builder(), report, support::BuiltinFn::kAccessReportExclude,
+        *declared);
   }
-  for (const hir::ExprId call : reads.calls) {
+  for (const hir::WrittenPart& written : accesses.written_parts) {
+    switch (written.lands) {
+      case hir::WriteLands::kAsTheBodyRuns:
+        continue;
+      case hir::WriteLands::kInTheNbaRegion:
+        break;
+    }
+    auto cell = ReportedCellOf(lowerer, frame, written.prefix);
+    if (!cell) return std::unexpected(std::move(cell.error()));
+    if (WritesAllOf(written, *cell)) {
+      ReportCell(
+          unit, frame.Builder(), report,
+          support::BuiltinFn::kAccessReportExclude, *cell);
+    }
+  }
+  return ReportWritten(lowerer, frame, accesses, report);
+}
+
+template <typename Lowerer>
+auto ReportWritten(
+    Lowerer& lowerer, const WalkFrame& frame, const hir::Accesses& accesses,
+    mir::LocalId report) -> diag::Result<void> {
+  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
+  // A static prefix naming a larger part than is written, or a write somewhere
+  // inside one, is stated as a write somewhere inside that part, which orders
+  // every reader of it.
+  for (const hir::WrittenPart& written : accesses.written_parts) {
+    switch (written.lands) {
+      case hir::WriteLands::kAsTheBodyRuns:
+        break;
+      case hir::WriteLands::kInTheNbaRegion:
+        continue;
+    }
+    auto cell = ReportedCellOf(lowerer, frame, written.prefix);
+    if (!cell) return std::unexpected(std::move(cell.error()));
+    ReportCell(
+        unit, frame.Builder(), report,
+        WritesAllOf(written, *cell)
+            ? support::BuiltinFn::kAccessReportAddWritten
+            : support::BuiltinFn::kAccessReportAddWrittenSomewhereInside,
+        *cell);
+  }
+  for (const hir::ExprId call : accesses.calls) {
     auto made = EmitReportingCall(lowerer, frame, call, report);
     if (!made) return std::unexpected(std::move(made.error()));
   }
@@ -582,12 +656,12 @@ auto DeclareObservation(
 
 auto WaitReuseBlock(
     const WalkFrame& frame, mir::Builder stop_block,
-    std::span<const hir::SensitivityEntry> cells,
+    std::span<const hir::StaticPrefix> cells,
     const base::Arena<hir::Expr, hir::ExprId>& exprs,
     std::span<const hir::ExprId> evaluated, bool evaluates_where_reached)
     -> std::optional<mir::Builder> {
   const bool watches_a_body_variable =
-      std::ranges::any_of(cells, [](const hir::SensitivityEntry& cell) {
+      std::ranges::any_of(cells, [](const hir::StaticPrefix& cell) {
         return std::visit(
             Overloaded{
                 [](const hir::ValueTarget&) { return false; },
@@ -627,10 +701,11 @@ auto BuildTrigger(
   auto& unit = lowerer.Owner().Unit();
   return std::visit(
       Overloaded{
-          [&](const hir::SensitivityEntry& entry) -> diag::Result<mir::ExprId> {
+          [&](const hir::StaticPrefix& static_prefix)
+              -> diag::Result<mir::ExprId> {
             return BuildTriggerExpr(
-                target_block, frame, unit, lowerer, entry, leaf.observation,
-                leaf.edge);
+                target_block, frame, unit, lowerer, static_prefix,
+                leaf.observation, leaf.edge);
           },
           [&](const HeldEvent& event) -> diag::Result<mir::ExprId> {
             const mir::LocalId observation = std::visit(
@@ -709,16 +784,16 @@ auto BuildWaitOnStmt(
 
 auto BuildValueChangeLeaves(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
-    mir::Builder block, std::span<const hir::SensitivityEntry> sensitivity)
+    mir::Builder block, std::span<const hir::StaticPrefix> sensitivity)
     -> std::vector<ObservedLeaf> {
   const mir::LocalId reaching = DeclareObservation(
       unit, frame, block, support::BuiltinFn::kObservationOnReaching, {});
   std::vector<ObservedLeaf> leaves;
   leaves.reserve(sensitivity.size());
-  for (const hir::SensitivityEntry& entry : sensitivity) {
+  for (const hir::StaticPrefix& static_prefix : sensitivity) {
     leaves.push_back(
         ObservedLeaf{
-            .watched = entry,
+            .watched = static_prefix,
             .observation = ChangeOfItsPart{.reaching = reaching}});
   }
   return leaves;
@@ -738,9 +813,9 @@ auto BuildStorageChangeTrigger(
 template <typename Lowerer>
 auto BuildValueChangeTrigger(
     mir::Builder block, const WalkFrame& frame, Lowerer& lowerer,
-    const hir::WatchedStorage& watched) -> diag::Result<mir::ExprId> {
+    const hir::PrefixCell& watched) -> diag::Result<mir::ExprId> {
   const std::array whole{
-      hir::SensitivityEntry{.cell = watched, .part = hir::WatchedWhole{}}};
+      hir::StaticPrefix{.cell = watched, .part = hir::WholeCell{}}};
   const std::vector<ObservedLeaf> leaves =
       BuildValueChangeLeaves(lowerer.Owner().Unit(), frame, block, whole);
   return BuildTrigger(block, frame, lowerer, leaves.front());
@@ -753,7 +828,7 @@ namespace {
 template <typename Lowerer>
 auto BuildSensitivityWaitStmt(
     support::BuiltinFn entry, mir::Builder stop_block, const WalkFrame& frame,
-    Lowerer& lowerer, std::span<const hir::SensitivityEntry> sensitivity_list)
+    Lowerer& lowerer, std::span<const hir::StaticPrefix> sensitivity_list)
     -> diag::Result<mir::Stmt> {
   return BuildStopAtWait(
       frame, stop_block, sensitivity_list, lowerer.HirExprs(), {}, false,
@@ -770,7 +845,7 @@ auto BuildSensitivityWaitStmt(
 template <typename Lowerer>
 auto BuildValueChangeWaitStmt(
     mir::Builder stop_block, const WalkFrame& frame, Lowerer& lowerer,
-    std::span<const hir::SensitivityEntry> sensitivity_list)
+    std::span<const hir::StaticPrefix> sensitivity_list)
     -> diag::Result<mir::Stmt> {
   return BuildSensitivityWaitStmt(
       support::BuiltinFn::kWaitOn, stop_block, frame, lowerer,
@@ -780,7 +855,7 @@ auto BuildValueChangeWaitStmt(
 template <typename Lowerer>
 auto BuildContinuousWaitStmt(
     mir::Builder stop_block, const WalkFrame& frame, Lowerer& lowerer,
-    std::span<const hir::SensitivityEntry> sensitivity_list)
+    std::span<const hir::StaticPrefix> sensitivity_list)
     -> diag::Result<mir::Stmt> {
   return BuildSensitivityWaitStmt(
       support::BuiltinFn::kWaitContinuouslyOn, stop_block, frame, lowerer,
@@ -788,27 +863,19 @@ auto BuildContinuousWaitStmt(
 }
 
 auto HoldImplicitList(
-    const WalkFrame& frame, ProcessLowerer& lowerer, const hir::Reads& reads)
-    -> diag::Result<HeldWait> {
+    const WalkFrame& frame, ProcessLowerer& lowerer,
+    const hir::Accesses& accesses) -> diag::Result<HeldWait> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
   // A report no evaluation makes, so a function called to report into it runs
   // nothing of its body.
-  const mir::ExprId report = MaterializedTemporary(
-      frame,
-      block.Add(
-          mir::MakeCallExpr(
-              mir::Direct{
-                  .target = support::BuiltinFn::kReadReportForImplicitList},
-              {}, unit.builtins.read_report)));
-  const mir::LocalId pointer = DeclareLocal(
-      frame,
-      block.Add(mir::MakeAddressOfExpr(report, unit.builtins.read_report_ptr)));
-  auto reported = ReportReads(lowerer, frame, reads, pointer);
+  const mir::LocalId pointer = DeclareReport(
+      unit, frame, support::BuiltinFn::kAccessReportForImplicitList);
+  auto reported = ReportAccesses(lowerer, frame, accesses, pointer);
   if (!reported) return std::unexpected(std::move(reported.error()));
   ActOnReport(
-      unit, block, pointer, support::BuiltinFn::kReadReportSettleAsImplicitList,
-      {});
+      unit, block, pointer,
+      support::BuiltinFn::kAccessReportSettleAsImplicitList, {});
   const support::BuiltinFn waiting = [&] {
     switch (lowerer.Owner().CombinationalUpdates()) {
       case support::CombinationalUpdates::kPerChange:
@@ -825,9 +892,33 @@ auto HoldImplicitList(
           block.Add(
               mir::MakeCallExpr(
                   mir::Direct{.target = waiting},
-                  {block.ReadLocal(pointer, unit.builtins.read_report_ptr)},
+                  {block.ReadLocal(pointer, unit.builtins.access_report_ptr)},
                   wait_type))),
       .type = wait_type};
+}
+
+auto ReportDriveWritten(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    const DriveDestination& destination, mir::LocalId report)
+    -> diag::Result<void> {
+  mir::Builder block = frame.Builder();
+  auto named = destination(frame);
+  if (!named) return std::unexpected(std::move(named.error()));
+  for (const AccessPath& place : PlacesWritten(unit, block, *named)) {
+    const auto* storage = std::get_if<mir::ExprId>(&place.owner);
+    if (storage == nullptr) continue;
+    const ReportedCell cell{
+        .place = WatchedPlaceOf(unit, block, *storage),
+        .part = WatchedPartOf(unit, block, place),
+        .compared = std::nullopt};
+    ReportCell(
+        unit, block, report,
+        cell.part.inexact
+            ? support::BuiltinFn::kAccessReportAddWrittenSomewhereInside
+            : support::BuiltinFn::kAccessReportAddWritten,
+        cell);
+  }
+  return {};
 }
 
 // One instantiation per lowering a wait is built in.
@@ -837,14 +928,17 @@ template auto BuildObservableCellExpr(
 template auto BuildObservableCellExpr(
     mir::Builder, const WalkFrame&, const mir::CompilationUnit&,
     const StructuralScopeLowerer&, const hir::ValueTarget&) -> mir::ExprId;
-template auto ReportReads(
-    ProcessLowerer&, const WalkFrame&, const hir::Reads&, mir::LocalId)
+template auto ReportAccesses(
+    ProcessLowerer&, const WalkFrame&, const hir::Accesses&, mir::LocalId)
     -> diag::Result<void>;
-template auto ReportReads(
-    const StructuralScopeLowerer&, const WalkFrame&, const hir::Reads&,
+template auto ReportAccesses(
+    const StructuralScopeLowerer&, const WalkFrame&, const hir::Accesses&,
     mir::LocalId) -> diag::Result<void>;
+template auto ReportWritten(
+    ProcessLowerer&, const WalkFrame&, const hir::Accesses&, mir::LocalId)
+    -> diag::Result<void>;
 template auto BuildValueChangeTrigger(
-    mir::Builder, const WalkFrame&, ProcessLowerer&, const hir::WatchedStorage&)
+    mir::Builder, const WalkFrame&, ProcessLowerer&, const hir::PrefixCell&)
     -> diag::Result<mir::ExprId>;
 template auto BuildTriggerArray(
     mir::Builder, const WalkFrame&, ProcessLowerer&,
@@ -860,21 +954,21 @@ template auto BuildWaitOnStmt(
     std::span<const ObservedLeaf>) -> diag::Result<mir::Stmt>;
 template auto ReportCells(
     ProcessLowerer&, const WalkFrame&, mir::LocalId,
-    std::span<const hir::SensitivityEntry>) -> diag::Result<void>;
+    std::span<const hir::StaticPrefix>) -> diag::Result<void>;
 template auto ReportCells(
     const StructuralScopeLowerer&, const WalkFrame&, mir::LocalId,
-    std::span<const hir::SensitivityEntry>) -> diag::Result<void>;
+    std::span<const hir::StaticPrefix>) -> diag::Result<void>;
 template auto BuildValueChangeWaitStmt(
     mir::Builder, const WalkFrame&, ProcessLowerer&,
-    std::span<const hir::SensitivityEntry>) -> diag::Result<mir::Stmt>;
+    std::span<const hir::StaticPrefix>) -> diag::Result<mir::Stmt>;
 template auto BuildValueChangeWaitStmt(
     mir::Builder, const WalkFrame&, const StructuralScopeLowerer&,
-    std::span<const hir::SensitivityEntry>) -> diag::Result<mir::Stmt>;
+    std::span<const hir::StaticPrefix>) -> diag::Result<mir::Stmt>;
 template auto BuildContinuousWaitStmt(
     mir::Builder, const WalkFrame&, ProcessLowerer&,
-    std::span<const hir::SensitivityEntry>) -> diag::Result<mir::Stmt>;
+    std::span<const hir::StaticPrefix>) -> diag::Result<mir::Stmt>;
 template auto BuildContinuousWaitStmt(
     mir::Builder, const WalkFrame&, const StructuralScopeLowerer&,
-    std::span<const hir::SensitivityEntry>) -> diag::Result<mir::Stmt>;
+    std::span<const hir::StaticPrefix>) -> diag::Result<mir::Stmt>;
 
 }  // namespace lyra::lowering::hir_to_mir

@@ -143,6 +143,33 @@ class Reaction final : public ProcessExecution, public Schedulable {
     return *woken_into_;
   }
 
+  // Where a pass of its region takes it among the reactions woken there
+  // (`ReactionOrder`): zero where it stays where it was placed.
+  [[nodiscard]] auto Rank() const noexcept -> std::uint32_t {
+    return rank_;
+  }
+  void SetRank(std::uint32_t rank) noexcept {
+    rank_ = rank;
+  }
+
+  // Its number among the nodes of the graph the order ranks over, which the
+  // order believes only where the node of that number is this reaction, so a
+  // number left by an earlier ranking needs no clearing.
+  [[nodiscard]] auto OrderNode() const noexcept -> std::uint32_t {
+    return order_node_;
+  }
+  void SetOrderNode(std::uint32_t node) noexcept {
+    order_node_ = node;
+  }
+
+  // How many places its wait watches, none before its setup builds one.
+  [[nodiscard]] auto PlacesWatched() const noexcept -> std::size_t;
+
+  // Whether it has ended, after which nothing runs it again.
+  [[nodiscard]] auto HasEnded() const noexcept -> bool {
+    return disposition_ == Disposition::kTerminal;
+  }
+
   // Whether being reached through a membership `observation` decides for is
   // all that wakes it there, and a wake places it in a queue: what a
   // membership answers once as it is enrolled.
@@ -195,8 +222,9 @@ class Reaction final : public ProcessExecution, public Schedulable {
     wait_ = &wait;
   }
 
-  // Nothing of it runs again, and the wait it held ends.
-  void ReleaseExecution() override;
+  // Nothing of it runs again, the wait it held ends, and what it writes no
+  // longer orders the reactions.
+  void ReleaseExecution(RuntimeEffects& effects) override;
   // Blocked, its wait is told it stops listening; runnable, it leaves its
   // queue.
   void StopFromOutside() override;
@@ -332,6 +360,8 @@ class Reaction final : public ProcessExecution, public Schedulable {
   // one made before is, since the evaluation's own ending may drop every other
   // hold on it.
   std::shared_ptr<RuntimeProcess> made_in_run_;
+  std::uint32_t rank_ = 0;
+  std::uint32_t order_node_ = 0;
   // Queued to start, as every static process is (LRM Annex P).
   Disposition disposition_ = Disposition::kRunnable;
   bool set_up_ = false;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <compare>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <variant>
@@ -23,12 +24,12 @@ struct DelayControl {
   auto operator==(const DelayControl&) const -> bool = default;
 };
 
-// A leaf reads the whole of its cell.
-struct WatchedWhole {
-  auto operator<=>(const WatchedWhole&) const -> std::strong_ordering = default;
+// The prefix is the cell's name alone, so the access reaches all of it.
+struct WholeCell {
+  auto operator<=>(const WholeCell&) const -> std::strong_ordering = default;
 };
 
-// A leaf reads the part of its cell the source selected: the longest static
+// The prefix is the part of its cell the source selected: the longest static
 // prefix the source wrote (LRM 11.5.3), a select whose indices are constants,
 // over the cell or over a name a view defines for storage the cell is part of;
 // or, for a variable the reading body declares, the name itself where the read
@@ -41,65 +42,92 @@ struct WatchedWhole {
 // prefix over it reaches one place in each; `place` says which of them this
 // leaf is about, counted from the most significant as the view's expression
 // joins them. A prefix reaching one place has only the first.
-struct WatchedSelect {
+struct PrefixSelect {
   ExprId prefix;
   base::ComponentIndex place;
 
-  auto operator<=>(const WatchedSelect&) const
-      -> std::strong_ordering = default;
+  auto operator<=>(const PrefixSelect&) const -> std::strong_ordering = default;
 };
 
-using WatchedPart = std::variant<WatchedWhole, WatchedSelect>;
+using PrefixPart = std::variant<WholeCell, PrefixSelect>;
 
-// Where a read set's storage is, fixed for as long as a wait on it lasts: a
-// cell elaboration sealed; or a variable the running body declares, which lives
+// The cell a static prefix starts at, fixed for as long as a wait on it lasts:
+// one elaboration sealed; or a variable the running body declares, which lives
 // as long as a call or a block and so has no place on the design hierarchy to
 // be routed to (LRM 6.21) -- where it is a `ref` formal, what it watches is
 // whatever its actual reports to (LRM 13.5.2).
-using WatchedStorage = std::variant<ValueTarget, ProceduralVarRef>;
+using PrefixCell = std::variant<ValueTarget, ProceduralVarRef>;
 
-// One cell of a read set, and which part of it the read reaches.
-struct SensitivityEntry {
-  WatchedStorage cell;
-  WatchedPart part;
+// The longest static prefix of an access (LRM 11.5.3): the cell it names, and
+// the part of that cell its constant selects reach.
+struct StaticPrefix {
+  PrefixCell cell;
+  PrefixPart part;
 
-  auto operator<=>(const SensitivityEntry&) const
-      -> std::strong_ordering = default;
+  auto operator<=>(const StaticPrefix&) const -> std::strong_ordering = default;
 };
 
-// Why what a body reads cannot be stated, and the part of it that cannot, which
-// is where the refusal is made.
-struct UnreportableReads {
+// When a write a body makes lands: as the body runs, or as the update a
+// nonblocking assignment schedules, in a region of its own (LRM 4.4.2.4,
+// 10.4.2).
+enum class WriteLands : std::uint8_t { kAsTheBodyRuns, kInTheNbaRegion };
+
+// How much of the part it names a write reaches: all of it, or somewhere
+// inside it -- past its longest static prefix into a value whose parts only a
+// select states, at an index the body computes.
+enum class WriteReach : std::uint8_t { kWhole, kSomewhereInside };
+
+// The static prefix of a write a body makes, when the write lands and how much
+// of the part the prefix names it reaches.
+struct WrittenPart {
+  StaticPrefix prefix;
+  WriteLands lands{};
+  WriteReach reach{};
+
+  auto operator<=>(const WrittenPart&) const -> std::strong_ordering = default;
+};
+
+// Why what a body accesses cannot be stated, and the part of it that cannot,
+// which is where the refusal is made.
+struct UnreportableAccesses {
   std::string why;
   diag::SourceSpan span;
 
-  auto operator==(const UnreportableReads&) const -> bool = default;
+  auto operator==(const UnreportableAccesses&) const -> bool = default;
 };
 
-// The cells a body's text reads, which are the same however it runs, and so
-// are stated where it is entered.
+// The static prefixes of what a body's text reads and writes, which are the
+// same however it runs, and so are stated where it is entered.
 //
-// A waited evaluation is handed these from every function and construction it
-// runs, beside what the body reaches through a handle, which it states as it
-// reaches it (LRM 9.4.2). An `always_comb` / `always_latch` collects its
-// implicit list from them once, before it first runs (LRM 9.2.2.2.1): it
-// follows `calls` without running any body, and takes out `excluded` -- what
-// the body writes (exception b) and every static variable it declares
+// A waited evaluation is handed `read_parts` from every function and
+// construction it runs, beside what the body reaches through a handle, which
+// it states as it reaches it (LRM 9.4.2). An `always_comb` / `always_latch`
+// collects its implicit list from them once, before it first runs (LRM
+// 9.2.2.2.1): it follows `calls` without running any body, and takes out what
+// the body writes, `written_parts`, where a write reaches all of its part
+// (exception b), and every static variable it declares, `declared_statics`
 // (exception a). `calls` are the calls of functions the clause analyzes as
 // functions -- never one made on a class object, which adds nothing to the
 // list but its arguments, nor one through a virtual interface.
 //
+// A static process states to the run, before it runs, the writes of
+// `written_parts` that land as its body runs, following the same calls, so the
+// run can order the reactions those writes wake after it. A procedure that
+// collects no implicit list states only those.
+//
 // `unreportable` says why the set cannot be stated, where the body reads,
 // writes, declares or calls something no wait can watch yet. A body is
 // compiled whether or not a wait reaches it, so that is not an error of the
-// body's; it is raised where a wait asks.
-struct Reads {
-  std::vector<SensitivityEntry> cells;
-  std::vector<SensitivityEntry> excluded;
+// body's; it is raised where a wait or an implicit list asks what it reads,
+// and what a process states of its writes then leaves the body out.
+struct Accesses {
+  std::vector<StaticPrefix> read_parts;
+  std::vector<WrittenPart> written_parts;
+  std::vector<StaticPrefix> declared_statics;
   std::vector<ExprId> calls;
-  std::optional<UnreportableReads> unreportable;
+  std::optional<UnreportableAccesses> unreportable;
 
-  auto operator==(const Reads&) const -> bool = default;
+  auto operator==(const Accesses&) const -> bool = default;
 };
 
 // What an entry of an explicit `@(...)` event control (LRM 9.4.2) waits for
@@ -114,7 +142,7 @@ struct Reads {
 struct ValueChange {
   ExprId signal;
   support::EventEdge edge{};
-  std::vector<SensitivityEntry> cells;
+  std::vector<StaticPrefix> cells;
 
   auto operator==(const ValueChange&) const -> bool = default;
 };
@@ -156,7 +184,7 @@ struct EventControl {
 // LRM 9.4.2.2 `@*` / `@(*)`: the controlled statement waits on what its text
 // reads.
 struct ImplicitEventControl {
-  std::vector<SensitivityEntry> sensitivity_list;
+  std::vector<StaticPrefix> sensitivity_list;
 
   auto operator==(const ImplicitEventControl&) const -> bool = default;
 };

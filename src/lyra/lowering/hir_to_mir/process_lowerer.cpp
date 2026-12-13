@@ -41,6 +41,7 @@
 #include "lyra/lowering/hir_to_mir/statement/loops.hpp"
 #include "lyra/lowering/hir_to_mir/statement/procedural_continuous.hpp"
 #include "lyra/lowering/hir_to_mir/statement/timing.hpp"
+#include "lyra/lowering/hir_to_mir/synthesized_body.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -49,6 +50,7 @@
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/process_hints.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -371,15 +373,49 @@ auto LowerAlwaysProcess(ProcessLowerer& process, diag::SourceSpan declared_at)
       });
 }
 
+// The hints a process states to the run before it runs: what it writes as it
+// runs, `accesses` saying what that is. None where the unit states no such
+// hint, where what it writes cannot be stated, or where it writes nothing and
+// makes no call, since a write left unsaid costs a reader a run more and
+// never a value.
+auto LowerProcessHints(ProcessLowerer& process, const hir::Accesses& accesses)
+    -> diag::Result<std::optional<mir::CallableCode>> {
+  if (!process.Owner().ProcessHints().States(support::ProcessHint::kWrites) ||
+      accesses.unreportable.has_value() ||
+      (accesses.written_parts.empty() && accesses.calls.empty())) {
+    return std::nullopt;
+  }
+  const WalkFrame& parent = process.OwnerCtorFrame();
+  return ProcessHintsCode(
+      process.Owner().Unit(), process.InRootScope(parent), parent.span,
+      [&](const WalkFrame& frame, mir::LocalId report) {
+        return ReportWritten(process, frame, accesses, report);
+      });
+}
+
+// A process's body, and its hints, `accesses` saying what it writes as it
+// runs. The hints are lowered first, as a body of their own that names what
+// the process writes ahead of anything its statements declare.
+template <typename LowerBody>
+auto LowerProcessCode(
+    ProcessLowerer& process, const hir::Accesses& accesses,
+    LowerBody lower_body) -> diag::Result<ProcessCode> {
+  auto hints = LowerProcessHints(process, accesses);
+  if (!hints) return std::unexpected(std::move(hints.error()));
+  auto body = lower_body();
+  if (!body) return std::unexpected(std::move(body.error()));
+  return ProcessCode{.body = *std::move(body), .hints = *std::move(hints)};
+}
+
 // An `always_comb` / `always_latch` (LRM 9.2.2.2.1): its list is collected
 // once, ahead of the loop, and waited on after the body each time round.
 auto LowerImplicitListProcess(
     ProcessLowerer& process, diag::SourceSpan declared_at,
-    const hir::Reads& reads) -> diag::Result<mir::CallableCode> {
+    const hir::Accesses& accesses) -> diag::Result<mir::CallableCode> {
   return LowerForeverProcess(
       process, declared_at,
       [&](const WalkFrame& entry_frame) -> diag::Result<AfterBody> {
-        auto held = HoldImplicitList(entry_frame, process, reads);
+        auto held = HoldImplicitList(entry_frame, process, accesses);
         if (!held) return std::unexpected(std::move(held.error()));
         return AfterBody{[&process, held = *held](mir::Builder body) {
           body.AppendStmt(BuildParkStmt(process.Owner(), body, held));
@@ -444,38 +480,47 @@ auto RunsAsFunctionCall(hir::SubroutineKind kind) -> bool {
 
 }  // namespace
 
-auto ProcessLowerer::Run(const hir::Process& src)
-    -> diag::Result<mir::CallableCode> {
+auto ProcessLowerer::Run(const hir::Process& src) -> diag::Result<ProcessCode> {
   const diag::FailureContext at(src.span);
   return std::visit(
       Overloaded{
           // An initial procedure is a process of its own (LRM 9.5), and its
           // body is the coroutine a thread runs.
-          [&](const hir::InitialProcess&) {
-            return LowerStraightLineProcedure(
-                *this, src.span,
-                BodyOfExecution{.runs_as_function_call = false});
+          [&](const hir::InitialProcess& initial) {
+            return LowerProcessCode(*this, initial.writes, [&] {
+              return LowerStraightLineProcedure(
+                  *this, src.span,
+                  BodyOfExecution{.runs_as_function_call = false});
+            });
           },
           // The final procedures are function calls one process makes in turn
-          // (LRM 9.2.3).
-          [&](const hir::FinalProcess&) {
-            return LowerStraightLineProcedure(
+          // (LRM 9.2.3), which the run is told nothing of ahead.
+          [&](const hir::FinalProcess&) -> diag::Result<ProcessCode> {
+            auto body = LowerStraightLineProcedure(
                 *this, src.span,
                 BodyOfExecution{.runs_as_function_call = true});
+            if (!body) return std::unexpected(std::move(body.error()));
+            return ProcessCode{.body = *std::move(body), .hints = std::nullopt};
           },
-          [&](const hir::AlwaysProcess&) {
-            return LowerAlwaysProcess(*this, src.span);
+          [&](const hir::AlwaysProcess& always) {
+            return LowerProcessCode(*this, always.writes, [&] {
+              return LowerAlwaysProcess(*this, src.span);
+            });
           },
-          [&](const hir::AlwaysFfProcess&) {
-            return LowerAlwaysProcess(*this, src.span);
+          [&](const hir::AlwaysFfProcess& always_ff) {
+            return LowerProcessCode(*this, always_ff.writes, [&] {
+              return LowerAlwaysProcess(*this, src.span);
+            });
           },
           [&](const hir::AlwaysCombProcess& comb) {
-            return LowerImplicitListProcess(
-                *this, src.span, comb.implicit_reads);
+            return LowerProcessCode(*this, comb.accesses, [&] {
+              return LowerImplicitListProcess(*this, src.span, comb.accesses);
+            });
           },
           [&](const hir::AlwaysLatchProcess& latch) {
-            return LowerImplicitListProcess(
-                *this, src.span, latch.implicit_reads);
+            return LowerProcessCode(*this, latch.accesses, [&] {
+              return LowerImplicitListProcess(*this, src.span, latch.accesses);
+            });
           }},
       src.kind);
 }
@@ -750,8 +795,8 @@ auto ProcessLowerer::Run(
           std::vector<mir::LocalId>& params) -> diag::Result<void> {
         const mir::LocalId report = bindings.DeclareAnonymous(*report_type);
         params.push_back(report);
-        auto stated =
-            recording_lowerer.BuildRecordingPrologue(frame, src.reads, report);
+        auto stated = recording_lowerer.BuildRecordingPrologue(
+            frame, src.accesses, report);
         if (!stated) return std::unexpected(std::move(stated.error()));
         frame =
             frame.WithEvaluationContext(ReportingEvaluation{.report = report});
@@ -979,23 +1024,23 @@ void AppendRefuseReport(
 }  // namespace
 
 auto ProcessLowerer::ReportCellsRead(
-    const WalkFrame& frame, const hir::Reads& reads, mir::LocalId report)
+    const WalkFrame& frame, const hir::Accesses& accesses, mir::LocalId report)
     -> diag::Result<void> {
-  if (reads.unreportable.has_value()) {
+  if (accesses.unreportable.has_value()) {
     AppendRefuseReport(
-        owner_->Unit(), frame.WithSpan(reads.unreportable->span).Builder(),
-        reads.unreportable->why);
+        owner_->Unit(), frame.WithSpan(accesses.unreportable->span).Builder(),
+        accesses.unreportable->why);
     return {};
   }
-  return ReportCells(*this, frame, report, reads.cells);
+  return ReportCells(*this, frame, report, accesses.read_parts);
 }
 
 auto ProcessLowerer::BuildConstructionReport(
-    const WalkFrame& frame, const hir::Reads& reads, mir::LocalId report)
+    const WalkFrame& frame, const hir::Accesses& accesses, mir::LocalId report)
     -> diag::Result<void> {
   mir::Builder block = frame.Builder();
   mir::Block asked;
-  auto reported = ReportCellsRead(frame.WithBlock(&asked), reads, report);
+  auto reported = ReportCellsRead(frame.WithBlock(&asked), accesses, report);
   if (!reported) return std::unexpected(std::move(reported.error()));
   const mir::ExprId handed = BuildReportHanded(owner_->Unit(), block, report);
   block.AppendIfThen(handed, std::move(asked));
@@ -1003,35 +1048,55 @@ auto ProcessLowerer::BuildConstructionReport(
 }
 
 auto ProcessLowerer::BuildRecordingPrologue(
-    const WalkFrame& frame, const hir::Reads& reads, mir::LocalId report)
+    const WalkFrame& frame, const hir::Accesses& accesses, mir::LocalId report)
     -> diag::Result<void> {
   mir::CompilationUnit& unit = owner_->Unit();
   mir::Builder block = frame.Builder();
 
-  // An implicit list is collected without running anything (LRM 9.2.2.2.1):
-  // the function states what its text reads, what it writes and the static
-  // variables it declares, has each function the list follows do the same, one
-  // level deeper, and hands back the defaults its result and outputs start at.
-  // Past the depth bound the functions are ones a shallower level of the same
-  // cycle already stated. A result passed back by reference starts at nothing,
-  // there being no reference to nothing, so a body passing one has no such
-  // form: it names a place, which a list reads where the call binds it.
-  if (!reads.unreportable.has_value() && result_passing_ == Passing::kByValue) {
+  // An implicit list is collected without running anything (LRM 9.2.2.2.1),
+  // and so is what a process writes: the function states what its text reads,
+  // what it writes and the static variables it declares, has each function the
+  // list follows do the same, one level deeper, and hands back the defaults its
+  // result and outputs start at. Past the depth bound the functions are ones a
+  // shallower level of the same cycle already stated. A body reading what no
+  // wait can watch yet states nothing, and refuses only a report that asks
+  // what it reads.
+  mir::Block collecting;
+  mir::Builder collecting_builder = block.Into(collecting);
+  if (accesses.unreportable.has_value()) {
+    mir::Block refused;
+    AppendRefuseReport(
+        unit,
+        frame.WithBlock(&refused)
+            .WithSpan(accesses.unreportable->span)
+            .Builder(),
+        accesses.unreportable->why);
+    const mir::ExprId asks = collecting_builder.Add(
+        mir::MakeBinary(
+            unit, collecting_builder.Body(), mir::BinaryOp::kInequality,
+            BuildReportCall(
+                unit, collecting_builder, report,
+                support::BuiltinFn::kAccessReportStatesReads, {},
+                unit.builtins.machine_int64),
+            mir::BuildMachineIntLiteral(unit, collecting_builder, 0),
+            unit.builtins.machine_bool));
+    collecting_builder.AppendIfThen(asks, std::move(refused));
+  } else {
     mir::Block entered;
     mir::Builder entered_builder = block.Into(entered);
-    auto listed = ReportReads(*this, frame.WithBlock(&entered), reads, report);
+    auto listed =
+        ReportAccesses(*this, frame.WithBlock(&entered), accesses, report);
     if (!listed) return std::unexpected(std::move(listed.error()));
     entered_builder.AppendStmt(
         mir::ExprStmt{
             .expr = BuildReportCall(
                 unit, entered_builder, report,
-                support::BuiltinFn::kReadReportLeave, {},
+                support::BuiltinFn::kAccessReportLeave, {},
                 unit.builtins.void_type)});
-    mir::Block collecting;
-    mir::Builder collecting_builder = block.Into(collecting);
     const mir::ExprId entered_at = BuildReportCall(
-        unit, collecting_builder, report, support::BuiltinFn::kReadReportEnter,
-        {}, unit.builtins.machine_int64);
+        unit, collecting_builder, report,
+        support::BuiltinFn::kAccessReportEnter, {},
+        unit.builtins.machine_int64);
     const mir::ExprId enters = collecting_builder.Add(
         mir::MakeBinary(
             unit, collecting_builder.Body(), mir::BinaryOp::kInequality,
@@ -1039,25 +1104,35 @@ auto ProcessLowerer::BuildRecordingPrologue(
             mir::BuildMachineIntLiteral(unit, collecting_builder, 0),
             unit.builtins.machine_bool));
     collecting_builder.AppendIfThen(enters, std::move(entered));
-    collecting_builder.AppendStmt(
-        mir::ReturnStmt{
-            .value = BuildReturnPayload(
-                frame.WithBlock(&collecting), std::nullopt)});
-    const mir::ExprId runs_the_body = BuildReportCall(
-        unit, block, report, support::BuiltinFn::kReadReportRunsTheBody, {},
-        unit.builtins.machine_int64);
-    const mir::ExprId collects = block.Add(
-        mir::MakeBinary(
-            unit, block.Body(), mir::BinaryOp::kEquality, runs_the_body,
-            mir::BuildMachineIntLiteral(unit, block, 0),
-            unit.builtins.machine_bool));
-    block.AppendIfThen(collects, std::move(collecting));
   }
+  // A result passed back by reference starts at the reference to nothing,
+  // which no caller collecting reads.
+  std::optional<mir::ExprId> starts_at;
+  if (result_passing_ != Passing::kByValue) {
+    starts_at = collecting_builder.Add(
+        mir::Expr{
+            .data = mir::CallExpr{.callee = mir::Construct{}, .arguments = {}},
+            .type =
+                PassedTypeOf(unit, declared_result_type_, result_passing_)});
+  }
+  collecting_builder.AppendStmt(
+      mir::ReturnStmt{
+          .value =
+              BuildReturnPayload(frame.WithBlock(&collecting), starts_at)});
+  const mir::ExprId runs_the_body = BuildReportCall(
+      unit, block, report, support::BuiltinFn::kAccessReportRunsTheBody, {},
+      unit.builtins.machine_int64);
+  const mir::ExprId collects = block.Add(
+      mir::MakeBinary(
+          unit, block.Body(), mir::BinaryOp::kEquality, runs_the_body,
+          mir::BuildMachineIntLiteral(unit, block, 0),
+          unit.builtins.machine_bool));
+  block.AppendIfThen(collects, std::move(collecting));
 
   // A waited evaluation runs the function, since it needs its value, and the
   // function states the cells its text reads before its body states what it
   // reaches through a handle.
-  return ReportCellsRead(frame, reads, report);
+  return ReportCellsRead(frame, accesses, report);
 }
 
 void ProcessLowerer::ForwardToOtherForms(
@@ -1098,7 +1173,7 @@ void ProcessLowerer::ForwardToOtherForms(
           unit, forwarding_builder.Body(), mir::BinaryOp::kInequality,
           BuildReportCall(
               unit, forwarding_builder, report,
-              support::BuiltinFn::kReadReportEvaluatesAsConstant, {},
+              support::BuiltinFn::kAccessReportEvaluatesAsConstant, {},
               unit.builtins.machine_int64),
           mir::BuildMachineIntLiteral(unit, forwarding_builder, 0),
           unit.builtins.machine_bool));

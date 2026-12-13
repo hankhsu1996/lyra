@@ -408,7 +408,7 @@ struct EventTriggerStmt {
 struct WaitStmt {
   ExprId cond;
   StmtId body;
-  std::vector<SensitivityEntry> cells;
+  std::vector<StaticPrefix> cells;
 
   auto operator==(const WaitStmt&) const -> bool = default;
 };
@@ -451,7 +451,7 @@ struct ProceduralContinuousAssignStmt {
   support::TakeoverLevel level;
   ExprId target;
   ExprId source;
-  std::vector<SensitivityEntry> sensitivity_list;
+  std::vector<StaticPrefix> sensitivity_list;
 
   auto operator==(const ProceduralContinuousAssignStmt&) const
       -> bool = default;

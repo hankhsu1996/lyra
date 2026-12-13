@@ -31,6 +31,7 @@
 // is handed over whole.
 
 namespace lyra::runtime {
+class AccessReport;
 class GcObject;
 struct RunTimeClass;
 class Scope;
@@ -491,15 +492,26 @@ struct ConstructionTable {
   value::ConstantSpan<std::int32_t> elaboration_constants;
 };
 
+// What the compiler can tell the run of a static process before it runs, said
+// into `report`, entered on the object the process belongs to, erased, since
+// one run serves the processes of every class. The storage the process may
+// write as it runs is one such hint. What it says is a subset of what holds: a
+// hint the run may leave unused, and one left unsaid costs the run what it
+// would have saved, never an answer.
+using StateProcessHints =
+    void (*)(void* receiver, runtime::AccessReport* report);
+
 // A static process as compiled (Annex P): what kind of process it is, which
 // says when it starts with its instance and what created its thread (LRM 9.2,
-// 9.7), and where the source writes it. Every instance starting the process
-// shares it, as does every process alike in kind and place, since a unit
-// holds each distinct constant once. The kind is held as the number a constant
-// record writes.
+// 9.7), where the source writes it, and the hints it states, none where the
+// build states none. Every instance starting the process shares it, as does
+// every process alike in kind, place and hints, since a unit holds each
+// distinct constant once. The kind is held as the number a constant record
+// writes.
 struct ProcessDefinition {
   std::uint8_t kind = 0;
   const base::SourceLocation::Impl* written_at = nullptr;
+  StateProcessHints state_hints = nullptr;
 
   [[nodiscard]] auto Kind() const -> support::StartKind {
     return static_cast<support::StartKind>(kind);
@@ -673,9 +685,10 @@ constexpr void ForEachField(const ScopeCallable& record, const Visit& visit) {
 template <typename Visit>
 constexpr void ForEachField(
     const ProcessDefinition& record, const Visit& visit) {
-  const auto& [kind, written_at] = record;
+  const auto& [kind, written_at, state_hints] = record;
   visit(kind);
   visit(written_at);
+  visit(state_hints);
 }
 
 template <typename Visit>

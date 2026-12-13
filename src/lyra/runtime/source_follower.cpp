@@ -9,8 +9,9 @@
 
 namespace lyra::runtime {
 
-SourceFollower::SourceFollower(const ErasedReference& source, OwnedCall changed)
-    : changed_(std::move(changed)) {
+SourceFollower::SourceFollower(
+    const ErasedReference& source, OwnedCall changed, WrittenStorage gives)
+    : changed_(std::move(changed)), gives_(gives) {
   Trigger watched(WatchedPlace{source.ReportsTo()}, Observation{}, {}, 0, 0);
   watched.through = &source;
   watched.part.path = source.path;

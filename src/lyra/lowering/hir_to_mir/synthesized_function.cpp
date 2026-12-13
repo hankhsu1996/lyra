@@ -54,7 +54,8 @@ void SynthesizedFunction::AddFormalLocal(mir::LocalId local) {
 auto SynthesizedFunction::Finish(std::optional<mir::ExprId> result)
     -> mir::CallableCode {
   mir::CompilationUnit& unit = unit_lowerer_->Unit();
-  params_.push_back(bindings_.DeclareAnonymous(unit.builtins.read_report_ptr));
+  params_.push_back(
+      bindings_.DeclareAnonymous(unit.builtins.access_report_ptr));
   const mir::TypeId payload =
       PayloadOf(unit, result.transform([&](mir::ExprId e) {
         return code_.Body().exprs.Get(e).type;

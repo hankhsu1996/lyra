@@ -3194,9 +3194,10 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
   const std::filesystem::path dir = *tmp_or;
 
-  // `d` reads `a` and, through two assignments, `a` again, so a change of `a`
-  // runs it once before `c` has settled and once after. A nonblocking write,
-  // a `#0`, a program's procedure and an event put work in other regions.
+  // `d` reads `a`, and `c`, which an assignment written after it computes from
+  // `a`. The first evaluations, at time zero, run in the order written, so `d`
+  // runs once before `c` has a value and once after. A nonblocking write, a
+  // `#0`, a program's procedure and an event put work in other regions.
   WriteFile(
       dir / "work.sv",
       "program prog;\n"
@@ -3204,10 +3205,9 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
       "endprogram\n"
       "module Test;\n"
       "  logic [3:0] a = 0;\n"
-      "  wire [3:0] b, c, d;\n"
-      "  assign b = a + 1;\n"
-      "  assign c = b + 1;\n"
+      "  wire [3:0] c, d;\n"
       "  assign d = a + c;\n"
+      "  assign c = a + 1;\n"
       "  logic [3:0] q;\n"
       "  event e;\n"
       "  always @(d) q <= d;\n"
@@ -3251,6 +3251,105 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
       "    #1 a = 2;\n"
       "  end\n"
       "endmodule\n");
+  // `d` reads `a` and, through two assignments, `a` again, and is written
+  // first. Two sources can wake it, so it runs after every process writing
+  // what it reads, and a change of `a` runs it once, after `c` has settled; it
+  // is the one process ranked, and each change sets it aside once. The first
+  // evaluations, at time zero, are what build each reaction's wait, so they
+  // run in the order written, and every run again the run counts is one of
+  // theirs.
+  WriteFile(
+      dir / "ordered.sv",
+      "module Test;\n"
+      "  logic [3:0] a = 0;\n"
+      "  wire [3:0] b, c, d;\n"
+      "  assign d = a + c;\n"
+      "  assign c = b + 1;\n"
+      "  assign b = a + 1;\n"
+      "  initial begin\n"
+      "    #1 a = 1;\n"
+      "    #1 a = 2;\n"
+      "  end\n"
+      "endmodule\n");
+  // `d` reads what an initial procedure writes and what an always procedure,
+  // woken through `z` by that same write, computes from it. Neither writer is
+  // a reaction -- one runs once, the other waits in the middle of its body --
+  // and each still states what it writes, so `d` is ranked after both, set
+  // aside once, and runs once for the change. With nothing stated it runs as
+  // soon as `x` changes, and again once `y` does.
+  WriteFile(
+      dir / "activations.sv",
+      "module Test;\n"
+      "  logic [3:0] x = 0, y = 0;\n"
+      "  wire [3:0] d, z;\n"
+      "  assign d = x + y;\n"
+      "  assign z = x;\n"
+      "  always @(z) begin\n"
+      "    y = z + 1;\n"
+      "    #1;\n"
+      "  end\n"
+      "  initial #1 x = 1;\n"
+      "endmodule\n");
+  // `d` reads what two reactions and the initial procedure write, so the
+  // change of `go` sets it aside once. Both reactions are then killed, and once
+  // they have ended only the initial procedure writes what `d` reads, so it is
+  // no longer ranked and the procedure's later write sets nothing aside.
+  WriteFile(
+      dir / "ended.sv",
+      "module Test;\n"
+      "  logic [3:0] x = 0, y = 0, go = 0;\n"
+      "  wire [3:0] d;\n"
+      "  process px, py;\n"
+      "  assign d = x + y;\n"
+      "  always @(go) begin\n"
+      "    px = process::self();\n"
+      "    x = go;\n"
+      "  end\n"
+      "  always @(go) begin\n"
+      "    py = process::self();\n"
+      "    y = go;\n"
+      "  end\n"
+      "  initial begin\n"
+      "    #1 go = 1;\n"
+      "    #1 px.kill();\n"
+      "    py.kill();\n"
+      "    #1 {x, y} = 2;\n"
+      "  end\n"
+      "endmodule\n");
+  // Readers of two values one computed from the other: one in a generate
+  // block, one in another module reading them through its input ports, one
+  // there reading the changed value itself as well, one reading what a child
+  // drives out through its output port beside a value of its own, and a chain
+  // through the blocks of a generate loop. None runs again for a change, so
+  // the runs again a run counts are those of time zero, whatever the number of
+  // changes after it.
+  const auto readers = [](int changes) {
+    return std::format(
+        "module Xor2 (input [3:0] x, y, output [3:0] z);\n"
+        "  assign z = x ^ y;\n"
+        "endmodule\n"
+        "module Test;\n"
+        "  logic [3:0] a = 0;\n"
+        "  wire [3:0] b, c, e, f, h, k;\n"
+        "  wire [3:0] w [4];\n"
+        "  assign b = a + 1;\n"
+        "  assign c = b + 1;\n"
+        "  if (1) begin : g\n"
+        "    assign e = b ^ c;\n"
+        "  end\n"
+        "  Xor2 u (.x(b), .y(c), .z(f));\n"
+        "  Xor2 s (.x(a), .y(c), .z(h));\n"
+        "  assign k = f ^ b;\n"
+        "  assign w[0] = a;\n"
+        "  for (genvar i = 0; i < 3; i++) begin : up\n"
+        "    assign w[i + 1] = w[i] + 1;\n"
+        "  end\n"
+        "  initial repeat ({}) #1 a = a + 1;\n"
+        "endmodule\n",
+        changes);
+  };
+  WriteFile(dir / "readers1.sv", readers(1));
+  WriteFile(dir / "readers3.sv", readers(3));
   // Moving the Inactive region's events into Active begins an execution of
   // Active, which runs the work they place there too (LRM 4.5): `p` and `q`
   // are moved together and run in the order they were placed, so `p` waits
@@ -3300,16 +3399,18 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
 
   const auto run_on = [&](std::string_view path, std::string_view source,
                           const std::string& stats,
-                          std::string_view build = "--runtime-statistics") {
+                          std::string_view build = "--runtime-statistics",
+                          std::string_view plusargs = "") {
     return RunLyraFrom(
         lyra, dir,
         std::format(
-            "run --backend {} {} --top Test {} -- +lyra+stats={}", path, build,
-            source, stats));
+            "run --backend {} {} --top Test {} -- +lyra+stats={} {}", path,
+            build, source, stats, plusargs));
   };
   const auto run = [&](std::string_view source, const std::string& stats,
-                       std::string_view build = "--runtime-statistics") {
-    return run_on(backend, source, stats, build);
+                       std::string_view build = "--runtime-statistics",
+                       std::string_view plusargs = "") {
+    return run_on(backend, source, stats, build, plusargs);
   };
 
   const std::filesystem::path file = dir / "work.json";
@@ -3341,6 +3442,92 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   ASSERT_TRUE(chain.contains("work")) << chain.dump(2);
   EXPECT_EQ(chain["work"].value("Active executions run again", -1), 0)
       << chain.dump(2);
+
+  const std::filesystem::path ordered_file = dir / "ordered.json";
+  const auto ordered = run("ordered.sv", ordered_file.string());
+  ASSERT_THAT(ordered, ExitedWithCode(0))
+      << ordered.stdout_text << ordered.stderr_text;
+  const nlohmann::json ordered_stats = ReadJson(ordered_file);
+  const nlohmann::json& ordered_work = ordered_stats["work"];
+  EXPECT_EQ(ordered_work.value("Active executions run again", -1), 3)
+      << ordered_work.dump(2);
+  EXPECT_EQ(ordered_work.value("reactions ranked", -1), 1)
+      << ordered_work.dump(2);
+  EXPECT_EQ(ordered_work.value("Active executions set aside", -1), 2)
+      << ordered_work.dump(2);
+
+  // The same program run taking each woken reaction in the order it was
+  // queued, or built with no process stating what it writes, ranks nothing and
+  // sets nothing aside, so `d` runs before `c` has settled and runs again for
+  // each change. Built with no reaction split from its process, every process
+  // is an activation, which the run never ranks.
+  for (const auto& [name, build, plusargs] :
+       {std::tuple{
+            "queued", "--runtime-statistics", "+lyra+optimize=-OrderWakeups"},
+        std::tuple{"unhinted", "--runtime-statistics --process-hints=none", ""},
+        std::tuple{
+            "unsplit",
+            "--runtime-statistics --mir-enable-passes=-SplitReactions", ""}}) {
+    SCOPED_TRACE(name);
+    const std::filesystem::path unordered_file =
+        dir / std::format("{}.json", name);
+    const auto unordered =
+        run("ordered.sv", unordered_file.string(), build, plusargs);
+    ASSERT_THAT(unordered, ExitedWithCode(0))
+        << unordered.stdout_text << unordered.stderr_text;
+    const nlohmann::json unordered_stats = ReadJson(unordered_file);
+    const nlohmann::json& unordered_work = unordered_stats["work"];
+    EXPECT_EQ(unordered_work.value("reactions ranked", -1), 0)
+        << unordered_work.dump(2);
+    EXPECT_EQ(unordered_work.value("Active executions set aside", -1), 0)
+        << unordered_work.dump(2);
+    EXPECT_GT(
+        unordered_work.value("Active executions run again", -1),
+        ordered_work.value("Active executions run again", -1))
+        << unordered_work.dump(2);
+  }
+
+  // A reaction two processes that are not reactions can wake is ranked after
+  // both; with nothing stated it is not, and runs once for each.
+  const auto activations = [&](std::string_view name, std::string_view build) {
+    const std::filesystem::path stats_file =
+        dir / std::format("activations_{}.json", name);
+    const auto ran = run("activations.sv", stats_file.string(), build);
+    EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+    return ReadJson(stats_file)["work"];
+  };
+  const nlohmann::json hinted = activations("hinted", "--runtime-statistics");
+  EXPECT_EQ(hinted.value("reactions ranked", -1), 1) << hinted.dump(2);
+  EXPECT_EQ(hinted.value("Active executions set aside", -1), 1)
+      << hinted.dump(2);
+  const nlohmann::json unhinted =
+      activations("unhinted", "--runtime-statistics --process-hints=-Writes");
+  EXPECT_EQ(unhinted.value("reactions ranked", -1), 0) << unhinted.dump(2);
+  EXPECT_GT(
+      unhinted.value("Active executions run again", -1),
+      hinted.value("Active executions run again", -1))
+      << unhinted.dump(2);
+
+  const std::filesystem::path ended_file = dir / "ended.json";
+  const auto ended = run("ended.sv", ended_file.string());
+  ASSERT_THAT(ended, ExitedWithCode(0))
+      << ended.stdout_text << ended.stderr_text;
+  const nlohmann::json ended_stats = ReadJson(ended_file);
+  const nlohmann::json& ended_work = ended_stats["work"];
+  EXPECT_EQ(ended_work.value("reactions ranked", -1), 0) << ended_work.dump(2);
+  EXPECT_EQ(ended_work.value("Active executions set aside", -1), 1)
+      << ended_work.dump(2);
+
+  const auto active_work = [&](std::string_view source, const char* count) {
+    const std::filesystem::path stats_file =
+        dir / std::filesystem::path(source).replace_extension(".json");
+    const auto ran = run(source, stats_file.string());
+    EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+    return ReadJson(stats_file)["work"].value(count, -1);
+  };
+  EXPECT_EQ(
+      active_work("readers1.sv", "Active executions run again"),
+      active_work("readers3.sv", "Active executions run again"));
 
   const std::filesystem::path moved_file = dir / "moved.json";
   const auto moved = run("moved.sv", moved_file.string());
@@ -4877,8 +5064,9 @@ TEST(LyraRun, AReportFollowsWhatTheDesignPrintedBeforeIt) {
 // A build may skip an optional rewrite of MIR and check the unit after each
 // one, and a program comes out the same with every optional rewrite skipped,
 // since none changes what it does. A rewrite the program needs, a name no
-// rewrite has, and a name with no sign are each refused.
-TEST(LyraCommandLine, NamesWhichOptionalRewritesOfMirRun) {
+// rewrite has, and a name with no sign are each refused, and so are a name no
+// hint of a process has and a hint named with no sign.
+TEST(LyraCommandLine, NamesWhichOptionalWorkABuildDoes) {
   const std::string& backend = ThePathName();
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
@@ -4905,27 +5093,40 @@ TEST(LyraCommandLine, NamesWhichOptionalRewritesOfMirRun) {
   const std::string store = "--cache-dir=" + (*tmp_or / "store").string();
 
   struct Refusal {
+    std::string option;
     std::string value;
     std::string expected;
   };
   const std::vector<Refusal> refusals = {
-      {.value = "-BoundFrames",
+      {.option = "--mir-enable-passes",
+       .value = "-BoundFrames",
        .expected = "'BoundFrames' given to '--mir-enable-passes' names no "
                    "rewrite a build may skip"},
-      {.value = "-OrderEvaluation",
+      {.option = "--mir-enable-passes",
+       .value = "-OrderEvaluation",
        .expected = "'OrderEvaluation' given to '--mir-enable-passes' names no "
                    "rewrite a build may skip"},
-      {.value = "-Nothing",
+      {.option = "--mir-enable-passes",
+       .value = "-Nothing",
        .expected = "'Nothing' given to '--mir-enable-passes' names no "
                    "rewrite a build may skip"},
-      {.value = "InstSimplify",
+      {.option = "--mir-enable-passes",
+       .value = "InstSimplify",
        .expected = "'InstSimplify' given to '--mir-enable-passes' does not "
-                   "start with '+' or '-'"}};
+                   "start with '+' or '-'"},
+      {.option = "--process-hints",
+       .value = "-Reads",
+       .expected = "'Reads' given to '--process-hints' names no hint a "
+                   "process states"},
+      {.option = "--process-hints",
+       .value = "Writes",
+       .expected = "'Writes' given to '--process-hints' does not start with "
+                   "'+' or '-'"}};
   for (const Refusal& refusal : refusals) {
     const auto refused = RunChildProcess(
-        lyra, std::vector<std::string>{
-                  "dump", "mir", "--mir-enable-passes=" + refusal.value,
-                  src.string()});
+        lyra,
+        std::vector<std::string>{
+            "dump", "mir", refusal.option + "=" + refusal.value, src.string()});
     EXPECT_THAT(refused, ExitedWithCode(Ne(0)))
         << refusal.expected << ": accepted";
     EXPECT_NE(refused.stderr_text.find(refusal.expected), std::string::npos)
@@ -4940,8 +5141,7 @@ TEST(LyraCommandLine, NamesWhichOptionalRewritesOfMirRun) {
       std::string::npos)
       << not_lowered.stderr_text;
 
-  const std::string disabled =
-      "--mir-enable-passes=-InstSimplify,-LoopIdiomRecognize,-SplitReactions";
+  const std::string disabled = "--mir-enable-passes=none";
   const auto every = RunChildProcess(
       lyra, std::vector<std::string>{
                 "run", "--backend", backend, store, "--mir-verify-each",
@@ -4984,6 +5184,12 @@ TEST(LyraCommandLine, NamesWhichOptionalRewritesOfMirRun) {
   const std::set<std::string> asked_back =
       spans_of("-InstSimplify,+InstSimplify");
   EXPECT_TRUE(asked_back.contains("InstSimplify"));
+  const std::set<std::string> required_only = spans_of("none");
+  EXPECT_FALSE(required_only.contains("InstSimplify"));
+  EXPECT_FALSE(required_only.contains("LoopIdiomRecognize"));
+  EXPECT_FALSE(required_only.contains("SplitReactions"));
+  EXPECT_TRUE(required_only.contains("OrderEvaluation"));
+  EXPECT_TRUE(required_only.contains("BoundFrames"));
 }
 
 // What a design built with the option does.

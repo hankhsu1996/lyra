@@ -26,6 +26,7 @@
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/base/time.hpp"
+#include "lyra/runtime/access_report.hpp"
 #include "lyra/runtime/cancellation.hpp"
 #include "lyra/runtime/design.hpp"
 #include "lyra/runtime/evaluation_attempts.hpp"
@@ -196,7 +197,9 @@ Runtime::Runtime() : Runtime(RuntimeOptions{}) {
 Runtime::Runtime(RuntimeOptions options)
     : command_line_(std::move(options.command_line)),
       dumps_(command_line_.Plusargs()),
-      randomize_settings_(command_line_.Plusargs()) {
+      randomize_settings_(command_line_.Plusargs()),
+      optimizations_(command_line_.Plusargs()),
+      order_(optimizations_.Enabled(RunOptimization::kOrderWakeups)) {
   diagnostic_.SetContextSource([this] { return ReportContext(); });
 }
 
@@ -250,6 +253,15 @@ auto Runtime::Run() -> int {
     TheKeptWork() = KeptWork{};
   }
   ResolveGlobalTimePrecision();
+  for (const std::string& word : optimizations_.Unrecognized()) {
+    // An option of the run's own command line, which no statement wrote.
+    diagnostic_.Report(
+        base::kNoSourceLocation, Severity::kWarning,
+        base::DiagMessage(
+            "'{}' given to '+lyra+optimize=' turns no optimization of the run "
+            "on or off; it is ignored",
+            word));
+  }
   dumps_.Begin(*this, design_->Root(), global_precision_power_);
   RunSimulation();
   // The dump file is complete once the run is: what it recorded is written
@@ -727,6 +739,7 @@ auto Runtime::AdvanceToNextSlot() -> bool {
   event_queue_.Current()[support::Region::kPreActive].PlaceAll(
       due_at_next_slot_);
   executions_before_checking_ = kExecutionsBeforeChecking;
+  order_.RankIfStale();
   return true;
 }
 
@@ -934,12 +947,33 @@ void Runtime::FireTimers(support::Region region) {
   }
 }
 
+void Runtime::TakeHints(
+    const abi::ProcessDefinition& definition, void* object,
+    ReactionOrder::Writer writer) {
+  if (definition.state_hints == nullptr || !order_.KeepsWrites()) {
+    return;
+  }
+  hints_.Clear();
+  definition.state_hints(object, &hints_);
+  order_.AddWrites(std::move(writer), hints_.Written());
+}
+
+void Runtime::MarkReactionOrderStale() noexcept {
+  order_.MarkStale();
+}
+
 // What unwinds out of an evaluation of a reaction's pass alone ends that
 // reaction (LRM 9.6.2, 20.10), and the region goes on with the rest. The
 // handler for it stands once around the loop rather than around each
 // evaluation, so an evaluation is a call of the pass with nothing beside it: an
 // unwind leaves the loop, the reaction it left lands, and the loop is entered
 // again where it was.
+//
+// A ranked reaction whose evaluation is a call of its pass alone is set aside
+// under its rank as it is taken off the queue, and the one set aside under the
+// lowest rank runs only once the queue is empty; anything else taken is what
+// runs. Where the order ranks nothing, that costs a test of the rank of each
+// execution taken.
 void Runtime::RunExecutions(
     support::Region region, IntrusiveList<Schedulable>& runs_from,
     SlotPasses* noting) {
@@ -1000,10 +1034,23 @@ void Runtime::RunExecutions(
     }
     return std::holds_alternative<Running>(state_);
   };
+  const auto take = [&]() -> Schedulable* {
+    while (Schedulable* const taken = runs_from.PopFront()) {
+      const Reaction* const reaction = taken->pass_alone;
+      if (reaction == nullptr || reaction->Rank() == 0) [[likely]] {
+        return taken;
+      }
+      order_.SetAside(*taken, reaction->Rank());
+      if constexpr (kKeepsStatistics) {
+        ++TheKeptWork().WorkOf(region).executions_set_aside;
+      }
+    }
+    return order_.TakeLowest();
+  };
   // Once the count reaches zero it is held at one, so every execution after
   // it in the slot is checked, by the same test that counts.
   auto run_executions = [&] {
-    while (Schedulable* const scheduled = runs_from.PopFront()) {
+    while (Schedulable* const scheduled = take()) {
       if (--executions_before_checking_ == 0) [[unlikely]] {
         executions_before_checking_ = 1;
         if (!runs_checked(*scheduled)) {
@@ -1023,6 +1070,7 @@ void Runtime::RunExecutions(
       break;
     }
     if (evaluating == nullptr) {
+      order_.PutBack(runs_from);
       ResumeUnwind(ran.error());
     }
     std::exchange(evaluating, nullptr)->LandUnwound(*this, ran.error());
@@ -1205,12 +1253,14 @@ auto StaticContextOf(
 
 void RegisterCoroutine(
     Scope* owning_scope, Scope* unit_instance, Scope* runs_as,
-    const abi::ProcessDefinition* definition, Coroutine<void> coroutine) {
+    const abi::ProcessDefinition* definition, void* object,
+    Coroutine<void> coroutine) {
   Runtime& rt = AsRuntime(current_runtime());
   const ExecutionContext context =
       StaticContextOf(rt, *definition, owning_scope, unit_instance, runs_as);
   auto process = CoroutineProcess::Create(
       context, std::move(coroutine), context.SplitInitializationRng());
+  rt.TakeHints(*definition, object, std::weak_ptr<RuntimeProcess>(process));
   rt.QueueStart(definition->Kind(), process->Thread().TopActivation());
   if (context.program != nullptr) {
     context.program->AdoptRoot(std::move(process));
@@ -1225,13 +1275,14 @@ void RegisterCoroutine(
 // from the start, which the program keeps.
 void RegisterReaction(
     Scope* owning_scope, Scope* unit_instance, Scope* runs_as,
-    const abi::ProcessDefinition* definition,
-    const abi::ReactionDefinition* reaction, void* object) {
+    const abi::ProcessDefinition* definition, void* object,
+    const abi::ReactionDefinition* reaction) {
   Runtime& rt = AsRuntime(current_runtime());
   const ExecutionContext context =
       StaticContextOf(rt, *definition, owning_scope, unit_instance, runs_as);
   Reaction& made = rt.AdoptReaction(
       *reaction, object, context, context.SplitInitializationRng());
+  rt.TakeHints(*definition, object, &made);
   rt.QueueStart(definition->Kind(), &made);
   if (context.program != nullptr) {
     context.program->AdoptRoot(made.MakeProcess());

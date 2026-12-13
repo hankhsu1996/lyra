@@ -3,11 +3,11 @@
 #include <cstdint>
 #include <memory>
 
+#include "lyra/runtime/access_report.hpp"
 #include "lyra/runtime/object_change.hpp"
 #include "lyra/runtime/object_ref.hpp"
 #include "lyra/runtime/observable.hpp"
 #include "lyra/runtime/part_path.hpp"
-#include "lyra/runtime/read_report.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/value/integral.hpp"
@@ -42,7 +42,7 @@ auto SynchronizationObject::Occurrences() const -> std::int64_t {
 
 namespace {
 
-void StateReached(const value::ObjectRef& event, ReadReport* report) {
+void StateReached(const value::ObjectRef& event, AccessReport* report) {
   if (report != nullptr && event) {
     report->AddObject(ObjectRootOf(event));
   }
@@ -58,29 +58,29 @@ auto EventNew() -> value::ObjectRef {
 }
 
 void EventTrigger(const value::ObjectRef& event, RuntimeEffects& runtime) {
-  if (SynchronizationObject* object = event.Get<SynchronizationObject>()) {
+  if (auto* object = event.Get<SynchronizationObject>()) {
     object->Trigger(runtime);
   }
 }
 
 auto EventTriggered(
-    const value::ObjectRef& event, RuntimeEffects& runtime, ReadReport* report)
-    -> value::Bit {
+    const value::ObjectRef& event, RuntimeEffects& runtime,
+    AccessReport* report) -> value::Bit {
   StateReached(event, report);
-  const SynchronizationObject* object = event.Get<SynchronizationObject>();
+  const auto* object = event.Get<SynchronizationObject>();
   return object == nullptr ? value::Bit::FromBool(false)
                            : object->Triggered(runtime);
 }
 
-auto EventOccurrences(const value::ObjectRef& event, ReadReport* report)
+auto EventOccurrences(const value::ObjectRef& event, AccessReport* report)
     -> std::int64_t {
   StateReached(event, report);
-  const SynchronizationObject* object = event.Get<SynchronizationObject>();
+  const auto* object = event.Get<SynchronizationObject>();
   return object == nullptr ? 0 : object->Occurrences();
 }
 
 auto EventReportsTo(const value::ObjectRef& event) -> WatchedPlace {
-  SynchronizationObject* const object = event.Get<SynchronizationObject>();
+  auto* const object = event.Get<SynchronizationObject>();
   return WatchedPlace{object == nullptr ? nullptr : &object->EventSource()};
 }
 

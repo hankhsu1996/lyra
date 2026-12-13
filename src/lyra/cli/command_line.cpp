@@ -78,6 +78,7 @@ enum class LyraOption : std::uint8_t {
   kProgress,
   kMirEnablePasses,
   kMirVerifyEach,
+  kProcessHints,
   kSimulationArgs,
 };
 
@@ -131,13 +132,13 @@ constexpr OptionSet kLowersADesign =
     kReadsADesign | OptionSet{LyraOption::kAssertions};
 // What every command taking the design to MIR and past it acts on besides:
 // what triggers a combinational procedure, which the wait MIR states for it
-// says, which of MIR's optional rewrites run, and how often the result is
-// checked.
+// says, which hints MIR states of each process, which of MIR's optional
+// rewrites run, and how often the result is checked.
 constexpr OptionSet kRewritesMir =
     kLowersADesign |
     OptionSet{
-        LyraOption::kCoalesceCombUpdates, LyraOption::kMirEnablePasses,
-        LyraOption::kMirVerifyEach};
+        LyraOption::kCoalesceCombUpdates, LyraOption::kProcessHints,
+        LyraOption::kMirEnablePasses, LyraOption::kMirVerifyEach};
 // What building the design's program acts on besides.
 constexpr OptionSet kBuildsAProgram =
     kRewritesMir |
@@ -313,6 +314,8 @@ auto Spelling(LyraOption option) -> std::string_view {
       return "--mir-enable-passes";
     case LyraOption::kMirVerifyEach:
       return "--mir-verify-each";
+    case LyraOption::kProcessHints:
+      return "--process-hints";
     case LyraOption::kSimulationArgs:
       return "--";
   }
@@ -391,6 +394,8 @@ auto IsGiven(
       return opts.mir_enable_passes.has_value();
     case LyraOption::kMirVerifyEach:
       return opts.mir_verify_each.has_value();
+    case LyraOption::kProcessHints:
+      return opts.process_hints.has_value();
     case LyraOption::kSimulationArgs:
       return has_simulation_args;
   }
@@ -564,37 +569,95 @@ auto QuotedList(
   return out;
 }
 
-// The rewrites `--mir-enable-passes` asks to have run or skipped, each written
-// as its name after '+' or '-', the words separated by commas. A required
-// rewrite is no rewrite a build may skip, so naming one is refused as an
-// unknown name is.
-auto ParseMirPassOverrides(std::string_view list)
-    -> diag::Result<std::vector<mir_transform::PassOverride>> {
-  const std::vector<std::string> optional = mir_transform::OptionalPasses();
-  std::vector<mir_transform::PassOverride> overrides;
+// One word of a list an option of optional work takes: the work it names, and
+// whether it turns that on.
+template <typename Work>
+struct SwitchedWork {
+  Work work;
+  bool on = false;
+};
+
+// The words of the list `option` takes, each the name of one of `every` after
+// '+' (on) or '-' (off), separated by commas. A word with no sign, or naming
+// none of `every` -- each a `kind`, named by `name_of` -- is refused.
+template <typename Work, typename NameOf>
+auto ParseSwitchedWork(
+    std::string_view option, std::string_view list, std::span<const Work> every,
+    NameOf name_of, std::string_view kind)
+    -> diag::Result<std::vector<SwitchedWork<Work>>> {
+  std::vector<SwitchedWork<Work>> switched;
   for (const auto word : std::views::split(list, ',')) {
     const std::string_view asked(word.begin(), word.end());
     if (!asked.starts_with('+') && !asked.starts_with('-')) {
       return diag::Fail(
           diag::DiagCode::kHostInvalidCliArgs,
-          "'{}' given to '--mir-enable-passes' does not start with '+' or '-'",
-          asked);
+          "'{}' given to '{}' does not start with '+' or '-'", asked, option);
     }
     const std::string_view name = asked.substr(1);
-    if (!std::ranges::contains(optional, name)) {
+    const auto named = std::ranges::find_if(
+        every, [&](const Work& each) { return name_of(each) == name; });
+    if (named == every.end()) {
+      std::vector<std::string> names;
+      for (const Work& each : every) {
+        names.emplace_back(name_of(each));
+      }
       return std::unexpected(
           diag::Make(
               diag::DiagCode::kHostInvalidCliArgs,
-              "'{}' given to '--mir-enable-passes' names no rewrite a build "
-              "may skip",
-              name)
-              .WithNote("name one of {}", QuotedList(optional, "or")));
+              "'{}' given to '{}' names no {}", name, option, kind)
+              .WithNote("name one of {}", QuotedList(names, "or")));
     }
+    switched.push_back(
+        SwitchedWork<Work>{.work = *named, .on = asked.starts_with('+')});
+  }
+  return switched;
+}
+
+// The rewrites `--mir-enable-passes` asks to have run or skipped, or `none`,
+// which skips every one. A required rewrite is no rewrite a build may skip, so
+// naming one is refused as an unknown name is.
+auto ParseMirPassOverrides(std::string_view list)
+    -> diag::Result<std::vector<mir_transform::PassOverride>> {
+  const std::vector<std::string> optional = mir_transform::OptionalPasses();
+  std::vector<mir_transform::PassOverride> overrides;
+  if (list == "none") {
+    for (const std::string& name : optional) {
+      overrides.push_back(
+          mir_transform::PassOverride{.name = name, .runs = false});
+    }
+    return overrides;
+  }
+  auto switched = ParseSwitchedWork(
+      "--mir-enable-passes", list, std::span<const std::string>(optional),
+      [](const std::string& name) -> std::string_view { return name; },
+      "rewrite a build may skip");
+  if (!switched) return std::unexpected(std::move(switched.error()));
+  for (SwitchedWork<std::string>& each : *switched) {
     overrides.push_back(
         mir_transform::PassOverride{
-            .name = std::string(name), .runs = asked.starts_with('+')});
+            .name = std::move(each.work), .runs = each.on});
   }
   return overrides;
+}
+
+// The hints `--process-hints` asks each static process to state: every one
+// but those it leaves out, or none for `none`.
+auto ParseProcessHints(std::string_view list)
+    -> diag::Result<support::ProcessHints> {
+  if (list == "none") {
+    return support::ProcessHints::None();
+  }
+  auto switched = ParseSwitchedWork(
+      "--process-hints", list,
+      std::span<const support::ProcessHint>(support::kEveryProcessHint),
+      [](support::ProcessHint hint) { return support::NameOf(hint); },
+      "hint a process states");
+  if (!switched) return std::unexpected(std::move(switched.error()));
+  support::ProcessHints hints = support::ProcessHints::Every();
+  for (const SwitchedWork<support::ProcessHint>& each : *switched) {
+    hints.Set(each.work, each.on);
+  }
+  return hints;
 }
 
 // What a caller reads when the command line names no command it has.
@@ -772,9 +835,15 @@ void RegisterCliOptions(slang::CommandLine& cmd, CliOptions& opts) {
       "auto|plain|none");
   cmd.add(
       "--mir-enable-passes", opts.mir_enable_passes,
-      "run (+Name) or skip (-Name) each named optional rewrite of MIR, for "
-      "finding which one changed an answer",
-      "<+Name|-Name,...>");
+      "run (+Name) or skip (-Name) each named optional rewrite of MIR, or "
+      "skip every one (none), for finding which one changed an answer",
+      "<+Name|-Name,...>|none");
+  cmd.add(
+      "--process-hints", opts.process_hints,
+      "state (+Name) or leave out (-Name) each named hint a process gives the "
+      "run before it runs, which the run may use to do less work, or leave "
+      "out every one (none); every one is stated unless left out",
+      "<+Name|-Name,...>|none");
   cmd.add(
       "--mir-verify-each", opts.mir_verify_each,
       "check MIR with every check, as lowered, after every optional rewrite "
@@ -1375,6 +1444,13 @@ auto ResolveCliOptions(
       return std::unexpected(std::move(overrides.error()));
     }
     out.mir_passes.overrides = *std::move(overrides);
+  }
+  if (opts.process_hints) {
+    auto hints = ParseProcessHints(*opts.process_hints);
+    if (!hints) {
+      return std::unexpected(std::move(hints.error()));
+    }
+    out.process_hints = *hints;
   }
   out.mir_passes.verifier = opts.mir_verify_each.value_or(false)
                                 ? mir_transform::VerifierKind::kEachStep

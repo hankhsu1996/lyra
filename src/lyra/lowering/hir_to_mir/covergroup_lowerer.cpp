@@ -1460,7 +1460,7 @@ class ClassWriter {
       inputs.emplace_back(std::pair{local, value});
     }
     const mir::LocalId report =
-        bindings.DeclareAnonymous(unit.builtins.read_report_ptr);
+        bindings.DeclareAnonymous(unit.builtins.access_report_ptr);
     params.push_back(report);
     const Writer e(
         *u_, library_, lowerer, *decl_,
@@ -1670,7 +1670,8 @@ class ClassWriter {
       if (!bound) return std::unexpected(std::move(bound.error()));
       arguments.push_back(*bound);
     }
-    arguments.push_back(block.ReadLocal(report, unit.builtins.read_report_ptr));
+    arguments.push_back(
+        block.ReadLocal(report, unit.builtins.access_report_ptr));
     e.Do(
         mir::MakeCallExpr(
             mir::Direct{
@@ -2321,7 +2322,7 @@ auto CovergroupOperationPrototype(
   // A synthesized function is handed where to report what it reads after
   // its formals, and answers its completion (LRM 9.4.2).
   const auto function = [&](std::optional<mir::TypeId> result) {
-    params.push_back(unit.builtins.read_report_ptr);
+    params.push_back(unit.builtins.access_report_ptr);
     return OperationPrototype(
         params,
         SubroutineCallType(
@@ -2354,7 +2355,7 @@ auto CovergroupOperationPrototype(
                   unit_lowerer, own, *own.layout.embedding));
             }
             formals(published.formals);
-            params.push_back(unit.builtins.read_report_ptr);
+            params.push_back(unit.builtins.access_report_ptr);
             return on_object(
                 OperationPrototype(params, unit.builtins.void_type));
           },

@@ -459,7 +459,7 @@ auto LowerBuiltinMethodCall(
   const auto lower_operands = [&]() -> diag::Result<std::vector<mir::ExprId>> {
     std::vector<mir::ExprId> args;
     args.reserve(c.arguments.size() + 1);
-    if (entry.takes_the_read_report) {
+    if (entry.takes_the_access_report) {
       args.push_back(BuildReportHandedOn(unit, frame));
     }
     for (const hir::ExprId operand : RequiredOperands(c)) {

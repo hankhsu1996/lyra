@@ -332,18 +332,19 @@ Rules:
         Scope: src/lyra/runtime/, include/lyra/runtime/, src/lyra/value/,
         include/lyra/value/.
 
-  A033  A read set a body states for a wait or an implicit list (LRM 9.4.2,
-        9.2.2.2.1) is built in one place, from one statement of what the
-        body's code reads, writes, declares and calls. A read set put together
-        elsewhere states some of that and silently drops the rest -- a list
-        that follows none of a default's calls, or excludes no function's own
-        variables -- so nothing outside that place builds one with braces,
-        names its `excluded` field where one is built (the compiler refuses a
-        designated build that omits a field, so every build names it), or adds
-        to what it excludes. An empty one, for a body no wait or list asks, is
-        the default value and is not built.
+  A033  An access set a body states for a wait, an implicit list or the run's
+        order (LRM 9.4.2, 9.2.2.2.1, 4.7) is built in one place, from one
+        statement of what the body's code reads, writes, declares and calls.
+        An access set put together elsewhere states some of that and silently
+        drops the rest -- a list that follows none of a default's calls, or
+        excludes no function's own variables -- so nothing outside that place
+        builds one with braces, names its `written_parts` or
+        `declared_statics` field where one is built (the compiler refuses a
+        designated build that omits a field, so every build names them), or
+        adds to what it writes or declares. An empty one, for a body nothing
+        asks, is the default value and is not built.
         Scope: src/lyra/, include/lyra/, except
-        src/lyra/lowering/ast_to_hir/reads.cpp.
+        src/lyra/lowering/ast_to_hir/accesses.cpp.
 
   A034  A test keeps no more compiles going at once than its target reserves
         cores for. Bazel runs tests side by side on as many cores as it has,
@@ -1558,7 +1559,7 @@ HIR_TEXT_FIELDS = {
     ("structural_scope.hpp", "StructuralScope", "declared_classes"): SPELLING,
     ("subroutine.hpp", "SubroutineDecl", "name"): FOUND_AT_RUN_TIME,
     ("subroutine_prototype.hpp", "SubroutinePrototype", "name"): SPELLING,
-    ("timing.hpp", "UnreportableReads", "why"): SPELLING,
+    ("timing.hpp", "UnreportableAccesses", "why"): SPELLING,
     ("type.hpp", "TypeDeclarationRef", "unit_name"): FOUND_IN_TYPES,
     ("type.hpp", "TypeDeclarationRef", "path"): FOUND_IN_TYPES,
     ("type.hpp", "PackedAggregateField", "name"): SPELLING,
@@ -1805,13 +1806,14 @@ def check_a032(repo_root: Path) -> list[str]:
 
 
 # Rule A033
-A033_HOME = "src/lyra/lowering/ast_to_hir/reads.cpp"
+A033_HOME = "src/lyra/lowering/ast_to_hir/accesses.cpp"
 A033_PATTERN = re.compile(
     r"(?<!->\s)(?<!->)(?<!::)(?<!struct\s)(?<!class\s)"
-    r"\b(hir::)?Reads\s*(\w+\s*)?(=\s*)?\{"
-    r"|(\.|->)excluded\s*(=[^=]|\[|\.(push_back|emplace_back|emplace|insert"
-    r"|assign|append_range|insert_range|clear|resize|swap)\b)"
-    r"|\bback_inserter\(\s*[\w.>*-]*excluded\b")
+    r"\b(hir::)?Accesses\s*(\w+\s*)?(=\s*)?\{"
+    r"|(\.|->)(written_parts|declared_statics)\s*(=[^=]|\[|\.(push_back"
+    r"|emplace_back|emplace|insert|assign|append_range|insert_range|clear"
+    r"|resize|swap)\b)"
+    r"|\bback_inserter\(\s*[\w.>*-]*(written_parts|declared_statics)\b")
 
 
 def check_a033(repo_root: Path) -> list[str]:
@@ -1822,7 +1824,7 @@ def check_a033(repo_root: Path) -> list[str]:
         for lineno, line in enumerate(path.read_text().splitlines(), 1):
             if A033_PATTERN.search(strip_comment(line)):
                 errors.append(
-                    f"  {rel}:{lineno}: A033 puts a read set together outside "
+                    f"  {rel}:{lineno}: A033 puts an access set together outside "
                     f"{A033_HOME}; state what the body's code reads, writes, "
                     f"declares and calls there, so the set is built whole")
     return errors
@@ -2602,27 +2604,28 @@ def run_self_tests() -> bool:
 
     # A033
     for built in (
-            "  hir::Reads reads{.cells = {}, .excluded = {},",
-            "  return hir::Reads{",
-            "  hir::Reads reads = {.cells = c, .excluded = e,",
-            "  return Reads{.cells = c,",
-            "  return {.cells = c, .excluded = {}, .calls = {},",
-            "      .excluded = {},",
-            "  reads->excluded.push_back(entry);",
-            "  reads.excluded[0] = entry;",
-            "  reads.excluded.assign(first, last);",
-            "  reads.excluded.append_range(more);",
-            "  std::ranges::move(x, std::back_inserter(reads->excluded));"):
+            "  hir::Accesses set{.read_parts = {}, .written_parts = {},",
+            "  return hir::Accesses{",
+            "  hir::Accesses set = {.read_parts = r, .written_parts = w,",
+            "  return Accesses{.read_parts = r,",
+            "  return {.read_parts = r, .written_parts = {}, .calls = {},",
+            "      .declared_statics = {},",
+            "  set->written_parts.push_back(entry);",
+            "  set.declared_statics[0] = entry;",
+            "  set.written_parts.assign(first, last);",
+            "  set.declared_statics.append_range(more);",
+            "  std::ranges::move(x, std::back_inserter(set->written_parts));"):
         ok &= expect(A033_PATTERN.search(built), f"A033 builds: {built}")
     for kept in (
-            "  hir::Reads reads;",
-            "  for (const auto& e : reads.excluded) {",
-            "  if (reads.excluded == other) {",
-            "auto ReadsOfProcedure(Lowerer& lowerer) -> hir::Reads {",
-            "auto Reach(const Reads& reads) ->Reads{",
-            "  return hir::UnreportableReads{",
-            "struct Reads {",
-            "  auto excluded = ReportedCellOf(lowerer, frame, entry);"):
+            "  hir::Accesses set;",
+            "  for (const auto& e : set.written_parts) {",
+            "  if (set.declared_statics == other) {",
+            "auto AccessesOf(Lowerer& lowerer) -> hir::Accesses {",
+            "auto Reach(const Accesses& set) ->Accesses{",
+            "  return hir::UnreportableAccesses{",
+            "struct Accesses {",
+            "  hir::DeclaredStaticProperties declared_statics;",
+            "  auto written_parts = ReportedCellOf(lowerer, frame, entry);"):
         ok &= expect(not A033_PATTERN.search(kept), f"A033 keeps: {kept}")
 
     # A034
@@ -2734,7 +2737,7 @@ CHECKS = [
     ("A030 declaration found by name below AST-to-HIR", check_a030),
     ("A031 backend chooses a type's operations", check_a031),
     ("A032 library reads a composed type", check_a032),
-    ("A033 read set put together outside its home", check_a033),
+    ("A033 access set put together outside its home", check_a033),
     ("A034 test runs more at once than it reserves", check_a034),
     ("A035 scope's members read around the counted entry", check_a035),
     ("A036 lowering reads the front end's syntax", check_a036),

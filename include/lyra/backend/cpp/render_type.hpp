@@ -50,12 +50,6 @@ class CppType {
 
 void WriteOne(TargetText& out, const CppType& spelling);
 
-// The library's class a library type stands for, at the type's arguments
-// where they make it different classes.
-void WriteLibraryClass(
-    TargetText& out, const mir::CompilationUnit& unit,
-    const mir::LibraryType& type);
-
 // What follows a type to say whether it may be written through, ` const` for
 // read-only and nothing otherwise. It is written after the type, so it
 // qualifies that type whatever the type is, a pointer included.
@@ -91,9 +85,10 @@ void WriteOne(TargetText& out, const CppMachineIntLiteral& literal);
 [[nodiscard]] auto PrecedenceOf(const CppMachineIntLiteral& literal)
     -> Precedence;
 
-// What a construction call names before its argument list. Usually the type
-// itself, `T(args)`; for a sequence the library function that takes the
-// elements, since the container type takes no element list.
+// What a construction call names before its argument list: usually the type
+// itself, `T(args)`; for a shared pointer the function that allocates what it
+// holds, and for a library type its class without the qualifier saying whether
+// it may be written through, which a functional cast cannot spell.
 struct CppConstructorName {
   CppType of;
 };

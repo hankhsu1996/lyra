@@ -115,7 +115,7 @@ class ProcessExecution : public Runner {
 
   // Releases it, once its process has terminated: nothing of it runs or is
   // resumed again, and every wait it held ends.
-  virtual void ReleaseExecution() = 0;
+  virtual void ReleaseExecution(RuntimeEffects& effects) = 0;
 
   // LRM 9.7 `suspend`: it stops listening for what it waits for -- what it
   // waits on told first, while it still listens -- and comes off whatever
@@ -534,7 +534,7 @@ class CoroutineThread final : public ProcessExecution {
 
   // Releasing a frame destroys it, and with it every wait it held and its place
   // in any queue.
-  void ReleaseExecution() override;
+  void ReleaseExecution(RuntimeEffects& effects) override;
   // Its innermost frame comes off the awaiter it is parked on, which is told
   // first, or off the queue it sits in.
   void StopFromOutside() override;

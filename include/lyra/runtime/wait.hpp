@@ -314,6 +314,12 @@ class Awaiter {
   virtual void ReachedWhileNotWaiting() {
   }
 
+  // How many places it is enrolled on: none for a wait on time or on a region
+  // being reached.
+  [[nodiscard]] virtual auto PlacesWatched() const noexcept -> std::size_t {
+    return 0;
+  }
+
  protected:
   explicit Awaiter(OnResuming on_resuming) : on_resuming_(on_resuming) {
   }
@@ -357,6 +363,10 @@ class WatchingAwaiter : public Awaiter {
       return nullptr;
     }
     return parked;
+  }
+
+  [[nodiscard]] auto PlacesWatched() const noexcept -> std::size_t final {
+    return enrolled_;
   }
 
  protected:

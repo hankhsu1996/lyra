@@ -50,8 +50,8 @@ using MemberPlace = std::variant<MemberAtHops, MemberThroughSlot>;
 // The storage `expr` is the name of, whole: a declaration a route reaches, one
 // a namespace keeps, a static property, or a variable of the body it is in.
 // None for a part of one, a name a view defines, and anything else.
-[[nodiscard]] auto WholeWatchedStorage(const hir::Expr& expr)
-    -> std::optional<hir::WatchedStorage>;
+[[nodiscard]] auto CellNamedWhole(const hir::Expr& expr)
+    -> std::optional<hir::PrefixCell>;
 
 // Resolves a value reference to the member it ends at. Pure: it reads
 // identities and types and mutates no block.

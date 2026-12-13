@@ -127,6 +127,14 @@ auto CalleeReceiver(const Callee& callee) -> std::optional<ExprId> {
       callee);
 }
 
+auto ReceiverOf(const CallExpr& call) -> ExprId {
+  const std::optional<ExprId> receiver = CalleeReceiver(call.callee);
+  if (!receiver.has_value()) {
+    throw InternalError("mir: a receiver asked of a call made on none");
+  }
+  return *receiver;
+}
+
 auto RunWrittenOnDesignation(
     const CompilationUnit& unit, const Block& block, const Direct& direct)
     -> const TypeOperationTarget* {

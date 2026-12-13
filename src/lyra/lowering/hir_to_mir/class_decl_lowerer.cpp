@@ -1205,12 +1205,12 @@ void ClassDeclLowerer::PopulateBodies(
   // arguments, its property initializers, its body -- states there what it
   // reaches through a handle as it reaches it.
   const mir::LocalId report = ctor_bindings.DeclareAnonymous(
-      unit_lowerer.Unit().builtins.read_report_ptr);
+      unit_lowerer.Unit().builtins.access_report_ptr);
   ctor_params.push_back(report);
   DeclareCallerLocation(
       unit_lowerer.Unit(), ctor.track_caller, ctor_bindings, ctor_code,
       ctor_params);
-  lowered(ctor_lowerer.BuildConstructionReport(frame, ctor.reads, report));
+  lowered(ctor_lowerer.BuildConstructionReport(frame, ctor.accesses, report));
   const WalkFrame reporting =
       frame.WithEvaluationContext(ReportingEvaluation{.report = report});
 
@@ -1228,7 +1228,7 @@ void ClassDeclLowerer::PopulateBodies(
     // The base's construction is part of this one, so it reports where this
     // one does.
     base_args.push_back(ctor_block.ReadLocal(
-        report, unit_lowerer.Unit().builtins.read_report_ptr));
+        report, unit_lowerer.Unit().builtins.access_report_ptr));
     mir::Builder entering_base = ctor_block.At(hir_class.base_call.span);
     const mir::ExprId object = BuildObjectDeref(
         unit_lowerer.Unit(), entering_base,

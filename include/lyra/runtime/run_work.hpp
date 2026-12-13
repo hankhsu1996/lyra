@@ -25,6 +25,9 @@ struct RegionWork {
   // the region's own passes after that continue it. The runs an order of the
   // region's work could have saved.
   std::uint64_t executions_run_again = 0;
+  // Reactions taken off its queue and set aside under their rank, to run once
+  // the queue is empty (`ReactionOrder`).
+  std::uint64_t executions_set_aside = 0;
   std::uint64_t deferred_effects_run = 0;
   std::uint64_t timers_fired = 0;
 };
@@ -42,6 +45,8 @@ struct RunWork {
   std::uint64_t changes_told = 0;
   std::uint64_t memberships_reached = 0;
   std::uint64_t executions_woken = 0;
+  // How many reactions the order last ranked.
+  std::uint64_t reactions_ranked = 0;
 };
 
 // What a counting run keeps: its counts, and the region whose execution is

@@ -73,20 +73,20 @@ inline auto IgnoreImplicitConversions(
   }
 }
 
-void ReachSensitivityEntry(const SensitivityEntry& entry, const auto& reach) {
+void ReachStaticPrefix(const StaticPrefix& static_prefix, const auto& reach) {
   std::visit(
       Overloaded{
-          [](const WatchedWhole&) {},
-          [&](const WatchedSelect& part) {
+          [](const WholeCell&) {},
+          [&](const PrefixSelect& part) {
             reach(part.prefix, OperandSlot::kSensitivity);
           }},
-      entry.part);
+      static_prefix.part);
 }
 
 void ReachSensitivity(
-    std::span<const SensitivityEntry> entries, const auto& reach) {
-  for (const SensitivityEntry& entry : entries) {
-    ReachSensitivityEntry(entry, reach);
+    std::span<const StaticPrefix> static_prefixes, const auto& reach) {
+  for (const StaticPrefix& static_prefix : static_prefixes) {
+    ReachStaticPrefix(static_prefix, reach);
   }
 }
 

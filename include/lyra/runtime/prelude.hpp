@@ -35,6 +35,7 @@
 #include <string>      // IWYU pragma: keep
 #include <vector>      // IWYU pragma: keep
 
+#include "lyra/runtime/access_report.hpp"           // IWYU pragma: keep
 #include "lyra/runtime/ambient_run_context.hpp"     // IWYU pragma: keep
 #include "lyra/runtime/any.hpp"                     // IWYU pragma: keep
 #include "lyra/runtime/bound_members.hpp"           // IWYU pragma: keep
@@ -65,7 +66,6 @@
 #include "lyra/runtime/random.hpp"                  // IWYU pragma: keep
 #include "lyra/runtime/randomize.hpp"               // IWYU pragma: keep
 #include "lyra/runtime/reaction.hpp"                // IWYU pragma: keep
-#include "lyra/runtime/read_report.hpp"             // IWYU pragma: keep
 #include "lyra/runtime/reflection.hpp"              // IWYU pragma: keep
 #include "lyra/runtime/run_time_class.hpp"          // IWYU pragma: keep
 #include "lyra/runtime/runtime.hpp"                 // IWYU pragma: keep

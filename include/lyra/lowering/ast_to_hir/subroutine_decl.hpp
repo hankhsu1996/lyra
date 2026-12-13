@@ -117,10 +117,11 @@ auto ClockingDrivingVariableName(std::string_view named_after) -> std::string;
 // Whether `method` is a built-in method, which the front end supplies for a
 // facility of its own -- a class's generator, its constraints and the hooks
 // `randomize()` runs (LRM 18.6, 18.8, 18.9, 18.13.3 -- 18.13.5), the methods of
-// a `std` class -- so no declaration of the design stands behind it. The
-// implicit `new` of a class that extends `B(default)` and declares none is not
-// one, though the front end makes it too: the standard declares it for the
-// class, with the arguments of the constructor it extends (LRM 8.17).
+// a `std` class and of a covergroup (LRM 19.8) -- so no declaration of the
+// design stands behind it. The implicit `new` of a class that extends
+// `B(default)` and declares none is not one, though the front end makes it
+// too: the standard declares it for the class, with the arguments of the
+// constructor it extends (LRM 8.17).
 auto IsBuiltInMethod(const slang::ast::SubroutineSymbol& method) -> bool;
 
 // What the `default` keyword in a constructor's argument list expands to (LRM
@@ -147,11 +148,11 @@ auto DefaultExpansionOf(const slang::ast::SubroutineSymbol& constructor)
 // Whether whatever declares `callee` evaluates the defaults of its formals in a
 // function of its own, which a call omitting a formal calls (LRM 13.5.3). A
 // subroutine of a scope or a namespace, an import, and a method or a
-// constructor of a class, do. A method the front end or the runtime supplies
-// has no declaration of the design's, and an interface class a design element
-// declares has no code in any body, its default being a constant the same for
-// every class implementing it (LRM 8.26.8); each of those has its default
-// lowered as written where the call stands.
+// constructor of a class, do. A built-in method has no declaration of the
+// design's to hold one, and an interface class a design element declares has
+// no code in any body, its default being a constant the same for every class
+// implementing it (LRM 8.26.8); each of those has its default lowered as
+// written where the call stands.
 auto EvaluatesItsOwnDefaults(const slang::ast::SubroutineSymbol& callee)
     -> bool;
 

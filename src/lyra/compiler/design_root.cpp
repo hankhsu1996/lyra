@@ -295,6 +295,7 @@ auto SynthesizeDesignRoot(
     const hir::UnitSignatures& published,
     lowering::hir_to_mir::DesignInstantiations instantiations,
     const support::CombinationalUpdatesByLibrary& combinational_updates,
+    support::ProcessHints process_hints,
     const mir_transform::PassOptions& passes,
     const diag::SourceManager& sources, diag::DiagnosticSink& sink)
     -> std::optional<mir::CompilationUnit> {
@@ -316,7 +317,7 @@ auto SynthesizeDesignRoot(
   const base::WorkStage building_mir("mir");
   lowering::hir_to_mir::UnitLowerer root_lowerer(
       root_unit, combinational_updates.Of(root_unit.definition.library),
-      sources, sink);
+      process_hints, sources, sink);
   auto root_mir = root_lowerer.RunDesignRoot(
       lowering::hir_to_mir::DesignRootInputs{
           .namespaces =
