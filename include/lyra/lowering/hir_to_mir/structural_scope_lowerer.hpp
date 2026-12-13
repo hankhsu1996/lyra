@@ -28,6 +28,7 @@
 #include "lyra/lowering/hir_to_mir/declared_callable.hpp"
 #include "lyra/lowering/hir_to_mir/declared_scope.hpp"
 #include "lyra/lowering/hir_to_mir/design_root_inputs.hpp"
+#include "lyra/lowering/hir_to_mir/expression/evaluation_domain.hpp"
 #include "lyra/lowering/hir_to_mir/object_change.hpp"
 #include "lyra/lowering/hir_to_mir/scope_table.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
@@ -215,6 +216,21 @@ class StructuralScopeLowerer {
   // that place, unread, and any other expression is its value.
   [[nodiscard]] auto LowerAsPlace(const hir::Expr& expr, WalkFrame frame) const
       -> diag::Result<mir::Expr>;
+
+  // A scope's bodies evaluate what they compute as the program runs.
+  using Domain = ConcreteDomain;
+  [[nodiscard]] auto DomainAt(const WalkFrame& frame) const -> ConcreteDomain {
+    return {owner_->Unit(), frame};
+  }
+  // The operand `id` read, and named, as the shared handlers recurse into it.
+  [[nodiscard]] auto LowerOperand(hir::ExprId id, WalkFrame frame) const
+      -> diag::Result<mir::Expr> {
+    return LowerExpr(HirExprs().Get(id), std::move(frame));
+  }
+  [[nodiscard]] auto LowerNamedOperand(hir::ExprId id, WalkFrame frame) const
+      -> diag::Result<mir::Expr> {
+    return LowerAsPlace(HirExprs().Get(id), std::move(frame));
+  }
 
   // The same expression where nothing reads its value: a loop generate's step.
   // A write is then the write alone.

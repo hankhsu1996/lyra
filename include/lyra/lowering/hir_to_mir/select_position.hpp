@@ -92,10 +92,34 @@ auto IndexedRangeStart(
     const hir::PublishedRange& range, const PositionMap& map,
     std::uint64_t count) -> SliceStart<std::int32_t>;
 
-// The position `index` names under `map`, moved by `shift` positions. The index
-// is brought to the position type and moved there, where no shift a declaration
-// can ask for wraps it. A constant index yields a constant position, which the
-// unit states rather than the program computing it.
+// The position `index` names under `map`, moved by `shift` positions, computed
+// in the arithmetic of the lowering that turns the select into one:
+// `arithmetic` answers a constant position, and the difference, product and
+// sum of two positions.
+template <typename Position, typename Arithmetic>
+auto PositionOfIndex(
+    const PositionMap& map, Position index, std::int64_t shift,
+    const Arithmetic& arithmetic) -> Position {
+  Position position = index;
+  if (map.reversed) {
+    position = arithmetic.Subtract(arithmetic.Constant(map.origin), position);
+  } else if (map.origin != 0) {
+    position = arithmetic.Subtract(position, arithmetic.Constant(map.origin));
+  }
+  if (map.step != 1) {
+    position = arithmetic.Multiply(position, arithmetic.Constant(map.step));
+  }
+  if (shift != 0) {
+    position = arithmetic.Add(position, arithmetic.Constant(shift));
+  }
+  return position;
+}
+
+// The position `index` names under `map`, moved by `shift` positions, as the
+// program computes it. The index is brought to the position type and moved
+// there, where no shift a declaration can ask for wraps it. A constant index
+// yields a constant position, which the unit states rather than the program
+// computing it.
 [[nodiscard]] auto WrapIndexAsPosition(
     const mir::CompilationUnit& unit, mir::Builder block,
     const PositionMap& map, mir::ExprId index, std::int64_t shift)

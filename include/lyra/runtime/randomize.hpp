@@ -255,13 +255,15 @@ template <value::LyraValue T>
 }
 
 // The terms with no value (LRM 18.5.12): a member read or a method called
-// through a null handle and an element a random array does not hold, each an
-// evaluation
-// error where the operation was written; and a value over the elements of an
-// array whose size the call has still to choose (LRM 18.5.7.1).
+// through a null handle, an element a random array does not hold, and a member
+// of a tagged union its tag does not name (LRM 11.9), each an evaluation error
+// where the operation was written; and a value over the elements of an array
+// whose size the call has still to choose (LRM 18.5.7.1).
 [[nodiscard]] auto ConstraintNoObject(
     const value::ObjectRef& p, base::SourceLocation at) -> std::int64_t;
 [[nodiscard]] auto ConstraintNoElement(
+    const value::ObjectRef& p, base::SourceLocation at) -> std::int64_t;
+[[nodiscard]] auto ConstraintWrongTag(
     const value::ObjectRef& p, base::SourceLocation at) -> std::int64_t;
 [[nodiscard]] auto ConstraintAfterSizes(const value::ObjectRef& p)
     -> std::int64_t;
@@ -350,6 +352,9 @@ template <value::LyraValue T>
 [[nodiscard]] auto ConstraintSlice(
     const value::ObjectRef& p, std::int64_t a, std::int64_t offset,
     std::int64_t width) -> std::int64_t;
+[[nodiscard]] auto ConstraintReverseBlocks(
+    const value::ObjectRef& p, std::int64_t a, std::int64_t block)
+    -> std::int64_t;
 
 // Whether the call chooses some bit of `term`, and the value of a term it
 // chooses none of (LRM 18.4).

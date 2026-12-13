@@ -20,7 +20,6 @@
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
-#include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -65,7 +64,19 @@ struct Predicate {
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId value)
     -> mir::ExprId;
 
-// An expression of the source as a predicate: its own value.
+// Whether the truth `value`, as BuildTruth makes it, is known to be true, and
+// whether it is known to be false, each as a condition: an unknown truth is
+// neither.
+[[nodiscard]] auto BuildIsKnownTrue(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId value)
+    -> mir::ExprId;
+[[nodiscard]] auto BuildIsKnownFalse(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId value)
+    -> mir::ExprId;
+
+// An expression of the source as a predicate in a body a program runs: its own
+// value, of whatever type, which the search or selection reading it takes the
+// truth of.
 template <ExprLowerer Lowerer>
 auto ExpressionPredicate(Lowerer& lowerer, hir::ExprId id) -> Predicate;
 

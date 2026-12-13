@@ -1,8 +1,11 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <utility>
 
+#include "lyra/hir/binary_op.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/with_clause_depth.hpp"
 
@@ -33,6 +36,39 @@ enum class ArrayIteratorMethod : std::uint8_t {
   kUniqueIndex,
   kMap,
 };
+
+// The operator a reduction method folds the values it reduces by (LRM 7.12.3),
+// and none for a method that reduces nothing.
+constexpr auto ReducingOperator(ArrayIteratorMethod method)
+    -> std::optional<BinaryOp> {
+  switch (method) {
+    case ArrayIteratorMethod::kSum:
+      return BinaryOp::kAdd;
+    case ArrayIteratorMethod::kProduct:
+      return BinaryOp::kMul;
+    case ArrayIteratorMethod::kAnd:
+      return BinaryOp::kBitwiseAnd;
+    case ArrayIteratorMethod::kOr:
+      return BinaryOp::kBitwiseOr;
+    case ArrayIteratorMethod::kXor:
+      return BinaryOp::kBitwiseXor;
+    case ArrayIteratorMethod::kSort:
+    case ArrayIteratorMethod::kRsort:
+    case ArrayIteratorMethod::kFind:
+    case ArrayIteratorMethod::kFindIndex:
+    case ArrayIteratorMethod::kFindFirst:
+    case ArrayIteratorMethod::kFindFirstIndex:
+    case ArrayIteratorMethod::kFindLast:
+    case ArrayIteratorMethod::kFindLastIndex:
+    case ArrayIteratorMethod::kMin:
+    case ArrayIteratorMethod::kMax:
+    case ArrayIteratorMethod::kUnique:
+    case ArrayIteratorMethod::kUniqueIndex:
+    case ArrayIteratorMethod::kMap:
+      return std::nullopt;
+  }
+  std::unreachable();
+}
 
 // An array method's `with` clause (LRM 7.12, Syntax 7-5). `depth` names this
 // clause among those enclosing it; the element (`item`) and its index

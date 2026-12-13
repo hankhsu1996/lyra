@@ -282,7 +282,11 @@ class ConstraintProblem final : public GcObject {
   // again to a problem holding nothing, as it is where only a constraint over
   // elements was left until the sizes were fixed. False where nothing had to
   // be, which leaves the problem as it is, or where nothing could be, after
-  // which the call fails.
+  // which the call fails. An evaluation error the description met before
+  // anything was settled fails the call only where nothing is to be settled and
+  // the description is not stated again, since a value computed before what it
+  // reads is chosen is not the value the constraint reads (LRM 18.5.11);
+  // stated again, it meets an error that still stands.
   [[nodiscard]] auto SettleFirst() -> bool;
   [[nodiscard]] auto Failed() const -> bool {
     return failed_;
@@ -299,12 +303,14 @@ class ConstraintProblem final : public GcObject {
   [[nodiscard]] auto Constant(const void* value, const value::ValueType& type)
       -> std::int64_t;
   // A term with no value: a member or a method reached through a handle that
-  // is null, or an element of an array the call chooses the elements of that
-  // the array does not hold, each an evaluation error at `at` (LRM 18.5.12);
-  // and a value over the elements of an array whose size is still to be
-  // chosen (LRM 18.5.7.1).
+  // is null, an element of an array the call chooses the elements of that
+  // the array does not hold, or a member of a tagged union its tag does not
+  // name (LRM 11.9), each an evaluation error at `at` (LRM 18.5.12); and a
+  // value over the elements of an array whose size is still to be chosen (LRM
+  // 18.5.7.1).
   [[nodiscard]] auto NoObject(base::SourceLocation at) -> std::int64_t;
   [[nodiscard]] auto NoElement(base::SourceLocation at) -> std::int64_t;
+  [[nodiscard]] auto WrongTag(base::SourceLocation at) -> std::int64_t;
   [[nodiscard]] auto AfterSizes() -> std::int64_t;
 
   // Operations over terms (LRM 11.4), each as wide as its operands, which the
@@ -347,6 +353,12 @@ class ConstraintProblem final : public GcObject {
   // `width` bits of a term from bit `offset` up.
   [[nodiscard]] auto Slice(
       std::int64_t a, std::int64_t offset, std::int64_t width) -> std::int64_t;
+  // A term's bits cut into blocks of `block` from bit 0 up, the last short
+  // where the width is no multiple of it, and the blocks put in reverse order,
+  // each keeping its bits: the stream `{<<block{a}}` makes. A slice size of
+  // zero or below is an error (LRM 11.4.14.2), so `block` is at least 1.
+  [[nodiscard]] auto ReverseBlocks(std::int64_t a, std::int64_t block)
+      -> std::int64_t;
 
   // Whether the call chooses some bit of `term`, and the value of a term it
   // chooses none of, its bits above 64 dropped. A select at a position such a
@@ -599,9 +611,12 @@ class ConstraintProblem final : public GcObject {
   [[nodiscard]] auto HeldFalse(std::int64_t term) -> bool;
   [[nodiscard]] auto HeldTrue(std::int64_t term) -> bool;
   // A constraint reading `term`, which has no value, is not stated: the call
-  // fails where it is an evaluation error, and the description is stated
-  // again once the sizes are fixed where it waits for them.
+  // fails where it is an evaluation error that stands once settling is done,
+  // and the description is stated again once the sizes are fixed where it
+  // waits for them.
   void Unstated(std::int64_t term);
+  // The call fails with `error`, reported unless an earlier one was.
+  void Fail(const EvaluationError& error);
   [[nodiscard]] auto VariableOf(std::int64_t term) const
       -> std::optional<std::size_t>;
   [[nodiscard]] auto PrimaryAt(std::int64_t primary) const
@@ -704,6 +719,8 @@ class ConstraintProblem final : public GcObject {
   // How to put back each change settling made, in the order made.
   std::vector<std::function<void()>> undo_;
   bool settled_first_ = false;
+  // The first error the description met before anything was settled.
+  std::optional<EvaluationError> unsettled_error_;
   bool failed_ = false;
   // Whether some draw of the call was made past the budget.
   bool drew_past_budget_ = false;

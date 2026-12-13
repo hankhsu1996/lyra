@@ -26,6 +26,7 @@
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/declared_scope.hpp"
+#include "lyra/lowering/hir_to_mir/expression/evaluation_domain.hpp"
 #include "lyra/lowering/hir_to_mir/kept_piece.hpp"
 #include "lyra/lowering/hir_to_mir/passing.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
@@ -262,6 +263,21 @@ class ProcessLowerer {
   // that place, unread, and any other expression is its value.
   auto LowerAsPlace(const hir::Expr& expr, WalkFrame frame)
       -> diag::Result<mir::Expr>;
+
+  // A body a program runs evaluates what it computes as the program runs.
+  using Domain = ConcreteDomain;
+  [[nodiscard]] auto DomainAt(const WalkFrame& frame) const -> ConcreteDomain {
+    return {owner_->Unit(), frame};
+  }
+  // The operand `id` read, and named, as the shared handlers recurse into it.
+  auto LowerOperand(hir::ExprId id, WalkFrame frame)
+      -> diag::Result<mir::Expr> {
+    return LowerExpr(HirExprs().Get(id), std::move(frame));
+  }
+  auto LowerNamedOperand(hir::ExprId id, WalkFrame frame)
+      -> diag::Result<mir::Expr> {
+    return LowerAsPlace(HirExprs().Get(id), std::move(frame));
+  }
 
   // The same expression where nothing reads its value: a statement, a loop's
   // initializer or step. A write is then the write alone.

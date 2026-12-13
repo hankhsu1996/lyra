@@ -332,8 +332,8 @@ class Writer {
 
   // The values of the bounds of the declaration's value range `range`.
   [[nodiscard]] auto Bounds(const hir::ValueRangeExpr& range) const
-      -> diag::Result<ValueRangeBounds> {
-    return LowerValueRange(*lowerer_, frame_, range);
+      -> diag::Result<ValueRangeBounds<mir::ExprId>> {
+    return ValueRangeBoundsOf(*lowerer_, frame_, range);
   }
 
   [[nodiscard]] auto Int(std::int64_t value) const -> mir::ExprId {

@@ -861,32 +861,58 @@ strength, or, for a strength on each bit, an array of buffers,
 `buf (weak0, weak1) b[3:0] (bus, 4'b0101)` (28.3.6). The two agree while no delay is written, since
 each buffer of the array chooses its own delay by the bit it gives.
 
-#### A constraint's set member of array type that reads a random variable
+#### A constraint's operand that is neither integral nor real, where the standard does not allow one
 
 ```systemverilog
 localparam int A[2] = '{1, 2};
 localparam int B[2] = '{3, 4};
+typedef bit [3:0] row_t[2];
+class Item;
+endclass
 class C;
-  rand bit pick;
+  rand bit pick, same;
   rand int n;
-  constraint c { n inside {pick ? A : B}; }
+  rand bit [3:0] x, a, b;
+  rand row_t row;
+  rand bit [7:0] total;
+  Item h;
+  constraint set_member { n inside {pick ? A : B}; }
+  constraint compared { same == (row == row_t'{1, 2}); }
+  constraint handed { total == sum(row); }
+  constraint condition { x == (h ? a : b); }
+  constraint guard { if (h) x == 1; }
+  constraint held { h; }
+  function bit [7:0] sum(row_t v);
+    return v[0] + v[1];
+  endfunction
 endclass
 ```
 
 18.3: "A constraint may be any expression containing operands of integral or real types only.
 Subexpressions of a constraint may include operands that are neither integral nor real if the
 subexpression contains no random variables and the result of the subexpression has an integral or
-real type." `pick ? A : B` is an unpacked array and reads the random variable `pick`. Forbidden.
+real type." `pick ? A : B` is an unpacked array and reads the random variable `pick`; the random
+array `row` is an operand of a comparison and an argument of a call; and `h ? a : b` has the handle
+`h` for an operand and reads the random variables `a` and `b`. Of a guard, 18.5.5 and 18.5.6 each
+say "The expression can be any integral or real expression", and `h` is neither; nor is `h` held as
+a constraint of its own. 8.4 lists the operators valid on an object handle, and taking its truth is
+not one, though 6.14 allows it of a chandle; the conditional operator it lists chooses between
+handles, and 11.4.11 says nothing of a handle as its condition. Forbidden, all six.
 
-The front end accepts it with no diagnostic. It asks whether an operand's type is one a random
-variable may have, and an unpacked array may be one (18.4). The standard still gives the text a
-meaning. 11.4.11 and 11.4.13 define its value: the conditional returns one array, and the set holds
-each element of it. A subexpression whose type is not integral or real is no part of what the solver
-solves (18.3), so its value is computed before the constraints are solved, as a function's answer
-is, and the random variables it reads are chosen first (18.5.11). Lyra carries it out that way:
-`pick` is chosen before `n`, so a call fails where the `pick` chosen leaves `n` no value. The text
-`if (pick) n inside {A}; else n inside {B};` (18.5.6) solves `pick` and `n` together. Write the
-`if`.
+The front end accepts each with no diagnostic. For an array it asks whether an operand's type is one
+a random variable may have, and an unpacked array may be one (18.4); a handle it takes as a
+condition in a constraint as it does in a procedure. The standard gives the arrays a meaning:
+11.4.11 and 11.4.13 define the set's value, the conditional returning one array and the set holding
+each element of it; 7.4.6 allows the comparison of two unpacked arrays; and 18.5.11 defines a call
+whose argument reads random variables. A handle read as a condition takes the meaning of the nearest
+text allowed, `h != null` (8.4), as Lyra reads `if (h)` in a procedure. A subexpression whose type
+is not integral or real, and the truth of a condition of such a type, are no part of what the solver
+solves (18.3), so each is computed before the constraints are solved, as a function's answer is, and
+the random variables it reads are chosen first (18.5.11). Lyra carries them out that way. `pick` is
+chosen before `n`, so a call fails where the `pick` chosen leaves `n` no value; the text
+`if (pick) n inside {A}; else n inside {B};` (18.5.6) solves `pick` and `n` together, so write the
+`if`. `row` is chosen before `same` and `total` are, which then follow it. The truth of `h` is a
+state variable to the solver, which solves `a`, `b` and `x` together around it.
 
 ### Forbidden or not settled, accepted by the front end, and refused by Lyra
 
@@ -1421,6 +1447,32 @@ whichever position its answer takes. At a position the description holds, a guar
 handle, so the same read there is the evaluation error 18.5.12 names, and fails the call. Bound the
 index, `k < 4`, or guard on the handle, `items[k] != null -> items[k].x == 0`, where such a position
 is not meant.
+
+#### A member of a tagged union whose tag the call chooses
+
+```systemverilog
+typedef union tagged packed { bit [3:0] a; bit [3:0] b; } u_t;
+class Holder;
+  u_t us[4];
+  rand bit [1:0] k;
+  rand bit [3:0] y;
+  constraint c { y == us[k].a; }
+endclass
+```
+
+11.9 says a read of a member "inconsistent with the tag results in a run-time error", and 18.5.12
+names the errors a constraint's evaluation may hit and how a guard keeps them from being reached. A
+union the call chooses the tag of -- an element at a position the call chooses, an operand of `?:`
+whose condition reads a random variable, a member of a packed structure declared random -- has no
+tag a guard can test before the answer exists, as a handle at such a position has no object to test
+(above). 18.4 forbids declaring a tagged union random, but not a packed structure holding one, whose
+bits the call chooses, the tag's among them. Not settled.
+
+Lyra gives such a member the value zero where the tag the answer reaches names another member, as it
+does a member through `null` at a position the call chooses, so an answer may take such a position
+where the constraint holds of zero. Where the description holds the tag, the read is the run-time
+error 11.9 names, which is the evaluation error 18.5.12 names, and fails the call. Bound the index
+where a position holding another member is not meant.
 
 #### An operand a constraint's expression may not need
 

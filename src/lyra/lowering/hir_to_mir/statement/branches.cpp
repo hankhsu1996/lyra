@@ -388,7 +388,7 @@ auto LowerCaseStmt(
                 lowering.conditions.emplace_back(
                     [&process, &unit, subject,
                      label_expr](const WalkFrame& at) {
-                      return BuildSetMemberTest(
+                      return SetMemberTest(
                           process, at,
                           at.Builder().ReadLocal(subject.local, subject.type),
                           label_expr, unit.builtins.bit1);

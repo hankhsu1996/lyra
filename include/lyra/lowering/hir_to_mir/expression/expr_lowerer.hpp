@@ -1,6 +1,8 @@
 #pragma once
 
 #include <concepts>
+#include <expected>
+#include <utility>
 
 #include "lyra/base/arena.hpp"
 #include "lyra/diag/diagnostic.hpp"
@@ -14,37 +16,84 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-// The duck-typed contract a pass class fulfils for context-free expression
-// lowering: recurse into a sub-expression (read or lhs context), reach the
-// HIR expression arena, and reach the enclosing module. The procedural-body
-// pass and the structural-scope pass both satisfy it; the shared per-expression
-// handler templates are constrained on it so
-// the surface they depend on is named and checked rather than surfacing as a
-// deep template error. It is deliberately not a base class -- the two pass
-// classes build different things and share no v-table.
+// What the expression lowering needs of a pass class to state what an
+// expression means: recurse into an operand, read or named, reach the HIR
+// expression arena and the enclosing module, and hand each operation the
+// expression means to the pass class's evaluation domain, which realizes it.
+// The handler of each form is one template constrained on this, so a form
+// means one thing whichever domain carries it out -- the program a process
+// runs, or the terms a constraint's solver reads. It is deliberately not a
+// base class: the pass classes build different things and share no v-table.
 template <typename L>
-concept ExprLowerer = requires(
-    L& lowerer, const hir::Expr& expr, WalkFrame frame) {
-  { lowerer.LowerExpr(expr, frame) } -> std::same_as<diag::Result<mir::Expr>>;
+concept ValueLowerer = requires(L& lowerer, hir::ExprId id, WalkFrame frame) {
+  typename L::Domain;
   {
-    lowerer.LowerAsPlace(expr, frame)
-  } -> std::same_as<diag::Result<mir::Expr>>;
+    lowerer.LowerOperand(id, frame)
+  } -> std::same_as<diag::Result<typename L::Domain::Value>>;
   {
-    lowerer.LowerIgnoredExpr(expr, frame)
-  } -> std::same_as<diag::Result<mir::Expr>>;
-  {
-    lowerer.LowerAccessPath(expr, frame)
-  } -> std::same_as<diag::Result<AccessPath>>;
-  {
-    lowerer.LowerLhsExpr(expr, frame)
-  } -> std::same_as<diag::Result<AccessPath>>;
+    lowerer.LowerNamedOperand(id, frame)
+  } -> std::same_as<diag::Result<typename L::Domain::Value>>;
+  { lowerer.DomainAt(frame) } -> std::same_as<typename L::Domain>;
   {
     lowerer.HirExprs()
   } -> std::convertible_to<const base::Arena<hir::Expr, hir::ExprId>&>;
-  {
-    lowerer.HirPatterns()
-  } -> std::convertible_to<const base::Arena<hir::Pattern, hir::PatternId>&>;
   lowerer.Owner();
 };
+
+// The value an expression lowered by `L` is, and the operand an operation of
+// its domain takes once that value is added where the operation is written.
+template <typename L>
+using ValueOf = typename L::Domain::Value;
+template <typename L>
+using OperandOf = typename L::Domain::Operand;
+
+// The operand `id` evaluated where `frame` stands.
+template <ValueLowerer L>
+auto LowerAndAddOperand(L& lowerer, const WalkFrame& frame, hir::ExprId id)
+    -> diag::Result<OperandOf<L>> {
+  auto lowered = lowerer.LowerOperand(id, frame);
+  if (!lowered) return std::unexpected(std::move(lowered.error()));
+  return lowerer.DomainAt(frame).Add(*std::move(lowered));
+}
+
+// The same operand named rather than read -- a place where it names storage --
+// for an operation that settles how it takes the operand once it knows which
+// operation it is.
+template <ValueLowerer L>
+auto LowerAndAddNamed(L& lowerer, const WalkFrame& frame, hir::ExprId id)
+    -> diag::Result<OperandOf<L>> {
+  auto lowered = lowerer.LowerNamedOperand(id, frame);
+  if (!lowered) return std::unexpected(std::move(lowered.error()));
+  return lowerer.DomainAt(frame).Add(*std::move(lowered));
+}
+
+// A pass class that lowers into a body a program runs: besides evaluating, it
+// names storage -- a part as a place, the target of a write -- and evaluates
+// for effect alone. The procedural-body pass and the structural-scope pass
+// both satisfy it.
+template <typename L>
+concept ExprLowerer =
+    ValueLowerer<L> &&
+    requires(L& lowerer, const hir::Expr& expr, WalkFrame frame) {
+      {
+        lowerer.LowerExpr(expr, frame)
+      } -> std::same_as<diag::Result<mir::Expr>>;
+      {
+        lowerer.LowerAsPlace(expr, frame)
+      } -> std::same_as<diag::Result<mir::Expr>>;
+      {
+        lowerer.LowerIgnoredExpr(expr, frame)
+      } -> std::same_as<diag::Result<mir::Expr>>;
+      {
+        lowerer.LowerAccessPath(expr, frame)
+      } -> std::same_as<diag::Result<AccessPath>>;
+      {
+        lowerer.LowerLhsExpr(expr, frame)
+      } -> std::same_as<diag::Result<AccessPath>>;
+      {
+        lowerer.HirPatterns()
+      }
+      -> std::convertible_to<const base::Arena<hir::Pattern, hir::PatternId>&>;
+    };
 
 }  // namespace lyra::lowering::hir_to_mir

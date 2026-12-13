@@ -1632,13 +1632,18 @@ HIR_TO_MIR = "src/lyra/lowering/hir_to_mir/"
 HIR_TO_MIR_HEADER = "include/lyra/lowering/hir_to_mir/"
 HIR_LOOKUPS_BELOW = {
     (HIR_TO_MIR + "class_definition.cpp", "DefinitionOf"): FOUND_IN_TYPES,
+    (HIR_TO_MIR + "constraint/named_variables.cpp", "DefinitionOf"):
+        FOUND_IN_TYPES,
+    (HIR_TO_MIR + "constraint/random_variables.cpp", "DefinitionOf"):
+        FOUND_IN_TYPES,
+    (HIR_TO_MIR + "constraint/randomize_call.cpp", "DefinitionOf"):
+        FOUND_IN_TYPES,
     (HIR_TO_MIR + "covergroup_lowerer.cpp", "DefinitionOf"): FOUND_IN_TYPES,
     (HIR_TO_MIR + "declared_initial_value.cpp", "DefinitionOf"):
         FOUND_IN_TYPES,
     (HIR_TO_MIR + "expression/selects.cpp", "DefinitionOf"): FOUND_IN_TYPES,
     (HIR_TO_MIR + "pattern.cpp", "DefinitionOf"): FOUND_IN_TYPES,
     (HIR_TO_MIR + "pattern_rendering.cpp", "DefinitionOf"): FOUND_IN_TYPES,
-    (HIR_TO_MIR + "randomization.cpp", "DefinitionOf"): FOUND_IN_TYPES,
     (HIR_TO_MIR + "select_position.cpp", "DefinitionOf"): FOUND_IN_TYPES,
     (HIR_TO_MIR + "translate_type.cpp", "DefinitionOf"): FOUND_IN_TYPES,
     (HIR_TO_MIR + "class_code.cpp", "PublishedClassOf"): FOUND_IN_SCOPES,
