@@ -685,15 +685,113 @@ TEST(LyraManifest, RefusesWhatACommandFileCannotList) {
   EXPECT_NE(
       absent.stderr_text.find(
           std::format(
-              "error: cannot read command file '{}'",
+              "lyra.toml:3:18: error: cannot read command file '{}'",
               (*tmp_or / "absent.f").string())),
       std::string::npos)
       << absent.stderr_text;
-  EXPECT_NE(
-      absent.stderr_text.find(
-          std::format("note: named in '{}'", (*tmp_or / "lyra.toml").string())),
-      std::string::npos)
-      << absent.stderr_text;
+}
+
+// A path a declaration names, in its own keys or in a command file it lists,
+// means what the front end makes of the same path on its command line: an
+// include directory that names no directory is a warning, and a search
+// directory or a source that names nothing is an error. Each is reported where
+// it is written.
+TEST(LyraManifest, ReportsAPathNamingNothingWhereItIsWritten) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  WriteFile(*tmp_or / "t.sv", "module t;\nendmodule\n");
+  WriteFile(*tmp_or / "more.f", "+incdir+no/such\n");
+
+  constexpr std::string_view kListing =
+      "[design]\ntop = [\"t\"]\ncommand_files = [\"files.f\"]\n";
+  struct Position {
+    std::string_view declared;
+    std::string_view listed;
+    std::string_view expected;
+    bool accepted;
+    std::string_view args = "check";
+  };
+  static constexpr std::array<Position, 10> kPositions = {
+      {{.declared = kListing,
+        .listed = "+incdir+no/such\nt.sv\n",
+        .expected = "files.f:1:1: warning: cannot read include directory",
+        .accepted = true},
+       {.declared = kListing,
+        .listed = "+incdir+t.sv\nt.sv\n",
+        .expected = "files.f:1:1: warning: cannot read include directory",
+        .accepted = true},
+       {.declared = kListing,
+        .listed = "-f more.f\nt.sv\n",
+        .expected = "more.f:1:1: warning: cannot read include directory",
+        .accepted = true},
+       {.declared = kListing,
+        .listed = "-y no/such\nt.sv\n",
+        .expected = "files.f:1:4: error: cannot read search directory",
+        .accepted = false},
+       {.declared = kListing,
+        .listed = "t.sv\nabsent.sv\n",
+        .expected = "files.f:2:1: error: cannot read source file",
+        .accepted = false},
+       {.declared = "[design]\ntop = [\"t\"]\nfiles = [\"t.sv\"]\n"
+                    "incdir = [\"no/such\"]\n",
+        .listed = "",
+        .expected = "lyra.toml:4:11: warning: cannot read include directory",
+        .accepted = true},
+       {.declared =
+            "[library]\nfiles = [\"t.sv\"]\n"
+            "export_incdir = [\"no/such\"]\n\n[design]\ntop = [\"t\"]\n",
+        .listed = "",
+        .expected = "lyra.toml:3:18: warning: cannot read include directory",
+        .accepted = true},
+       {.declared = "[design]\ntop = [\"t\"]\nfiles = [\"t.sv\"]\n"
+                    "searchdir = [\"no/such\"]\n",
+        .listed = "",
+        .expected = "lyra.toml:4:14: error: cannot read search directory",
+        .accepted = false},
+       {.declared = "[design]\ntop = [\"t\"]\n"
+                    "files = [\"t.sv\", \"absent.sv\"]\n",
+        .listed = "",
+        .expected = "lyra.toml:3:18: error: cannot read source file",
+        .accepted = false},
+       // The same command file named on the command line, which the front end
+       // reads itself.
+       {.declared = kListing,
+        .listed = "+incdir+no/such\nt.sv\n",
+        .expected = "files.f:1:1: warning: include directory",
+        .accepted = true,
+        .args = "check --top t -F files.f"}}};
+
+  for (const auto& position : kPositions) {
+    WriteFile(*tmp_or / "lyra.toml", position.declared);
+    WriteFile(*tmp_or / "files.f", position.listed);
+    const auto checked = RunLyraFrom(lyra, *tmp_or, position.args);
+    if (position.accepted) {
+      EXPECT_THAT(checked, ExitedWithCode(0))
+          << position.declared << position.listed << checked.stderr_text;
+    } else {
+      EXPECT_THAT(checked, ExitedWithCode(Ne(0)))
+          << position.declared << position.listed << ": accepted";
+    }
+    EXPECT_NE(checked.stderr_text.find(position.expected), std::string::npos)
+        << position.declared << position.listed << checked.stderr_text;
+  }
+
+  // A dependency's design is never read into the build, so nothing it names
+  // is opened.
+  WriteFile(
+      *tmp_or / "dep" / "lyra.toml",
+      "[library]\nname = \"dep\"\n\n[design]\nincdir = [\"no/such\"]\n"
+      "searchdir = [\"no/such\"]\nfiles = [\"absent.sv\"]\n");
+  WriteFile(
+      *tmp_or / "lyra.toml",
+      "[design]\ntop = [\"t\"]\nfiles = [\"t.sv\"]\n\n"
+      "[dependencies]\ndep = { path = \"dep\" }\n");
+  const auto unread = RunLyraFrom(lyra, *tmp_or, "check");
+  EXPECT_THAT(unread, ExitedWithCode(0)) << unread.stderr_text;
+  EXPECT_EQ(unread.stderr_text.find("no/such"), std::string::npos)
+      << unread.stderr_text;
 }
 
 // A foreign source is compiled once (LRM J.4), so the library and the design

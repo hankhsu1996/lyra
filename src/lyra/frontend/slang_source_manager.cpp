@@ -83,11 +83,7 @@ auto SlangSourceManager::PositionOf(diag::SourceSpan span) const
 auto SlangSourceManager::Show(
     diag::DiagKind kind, diag::SourceSpan span, std::string_view message,
     bool use_color) const -> std::string {
-  // No place is a place slang has a name for, and it shows a message there as
-  // it shows any other, without the lines that say where.
-  const slang::SourceLocation written = UnpackedLocation(span.start);
-  const slang::SourceLocation start =
-      written.valid() ? written : slang::SourceLocation::NoLocation;
+  const slang::SourceLocation start = ShownLocation(span);
 
   printer_->client->clear();
   printer_->client->showColors(use_color);

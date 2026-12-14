@@ -311,6 +311,16 @@ it, for the reason above. A kept build is found by what each of its steps reads
 ([incremental_build.md](incremental_build.md)), and what a command file changes, a source or a
 define, is something a step reads, so the file needs no place of its own in that.
 
+**A path the front end reads that names nothing means what the same path means on the front end's
+command line, and is reported where the declaration writes it**, whether in the manifest's own keys
+or in a command file it lists. An include directory that names no directory is warned of under the
+front end's own `command-line` warning, and reading goes on, as the front end and clang both treat
+one; a search directory, a source file or a command file that names nothing stops the build. The
+units the front end reads a declared set into look in a directory only when an include or a cell is
+searched for, so what each path names is asked as the set is read into a build, and a dependency's
+`[design]`, never read, is never asked. The paths of the foreign code and of a library's notices are
+read by the foreign compiler and by the build, each of which reports them by path alone.
+
 **The manifest supplies compiler inputs and nothing else.** It never changes the simulation's
 environment: the program runs in the user's working directory, with the argv given after `--`,
 identically whether or not a manifest was used. Every text of a build -- the library being built, a

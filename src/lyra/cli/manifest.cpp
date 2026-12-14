@@ -727,7 +727,7 @@ auto IsPattern(std::string_view path) -> bool {
 // which says how the key names what a pattern would have.
 auto ReadPathsWithAdvice(
     const ManifestText& file, std::string_view where, const toml::node* node,
-    std::vector<std::string>& out, std::string_view instead)
+    std::vector<DeclaredPath>& out, std::string_view instead)
     -> diag::Result<void> {
   std::vector<std::string> written;
   if (auto read = ReadStrings(file, where, node, written); !read) {
@@ -736,31 +736,50 @@ auto ReadPathsWithAdvice(
   const fs::path base = file.Path().parent_path();
   for (std::size_t i = 0; i < written.size(); ++i) {
     const std::string& entry = written[i];
+    const toml::source_region& written_at = (*node->as_array())[i].source();
     if (IsPattern(entry)) {
       return std::unexpected(
           Refusal(
-              file, (*node->as_array())[i].source(),
+              file, written_at,
               "'{}' names '{}', which is a pattern; which files it reads, and "
               "in what order, would be whatever the filesystem holds",
               where, entry)
               .WithNote("{}", instead));
     }
-    out.push_back((base / entry).lexically_normal().string());
+    out.push_back(
+        {.path = (base / entry).lexically_normal().string(),
+         .declared_at = file.SpanOf(written_at)});
   }
   return {};
 }
 
 auto ReadPaths(
     const ManifestText& file, std::string_view where, const toml::node* node,
-    std::vector<std::string>& out) -> diag::Result<void> {
+    std::vector<DeclaredPath>& out) -> diag::Result<void> {
   return ReadPathsWithAdvice(file, where, node, out, "list each path");
+}
+
+// The paths of a key the front end does not read -- the foreign compiler's,
+// or the files a program's notices are in -- which keep no place, since
+// whatever reads them reports on them as paths alone.
+auto ReadOtherPaths(
+    const ManifestText& file, std::string_view where, const toml::node* node,
+    std::vector<std::string>& out) -> diag::Result<void> {
+  std::vector<DeclaredPath> declared;
+  if (auto read = ReadPaths(file, where, node, declared); !read) {
+    return read;
+  }
+  for (DeclaredPath& named : declared) {
+    out.push_back(std::move(named.path));
+  }
+  return {};
 }
 
 // The source files, where a cell a pattern would have reached is found by name
 // instead.
 auto ReadSourceFiles(
     const ManifestText& file, std::string_view where, const toml::node* node,
-    std::vector<std::string>& out) -> diag::Result<void> {
+    std::vector<DeclaredPath>& out) -> diag::Result<void> {
   return ReadPathsWithAdvice(
       file, where, node, out,
       "list the files, and find a cell by name with 'searchdir' and "
@@ -827,8 +846,13 @@ class CommandFileReader {
       objections.push_back(std::move(objection));
       return message;
     };
+    // The parser says, while it hands a word over, where the word is written.
+    slang::CommandLine words;
+    const auto word_at = [&] {
+      return frontend::PointSpanOf(words.getCurrentLocation());
+    };
     const auto add_path = [&](std::string_view word,
-                              std::vector<std::string>& into) -> std::string {
+                              std::vector<DeclaredPath>& into) -> std::string {
       if (IsPattern(word)) {
         return object(
             diag::Make(
@@ -842,7 +866,7 @@ class CommandFileReader {
       if (!reached) {
         return object(std::move(reached.error()));
       }
-      into.push_back(reached->string());
+      into.push_back({.path = reached->string(), .declared_at = word_at()});
       return {};
     };
     const auto add_value = [](std::string_view word,
@@ -864,7 +888,6 @@ class CommandFileReader {
     };
     constexpr auto kList = slang::CommandLineFlags::CommaList;
 
-    slang::CommandLine words;
     words.setPositional(
         [&](std::string_view word) { return add_path(word, listed_.files); },
         "files");
@@ -1124,30 +1147,35 @@ auto ReadWarnings(
   return {};
 }
 
+// A key of a source set and the list it fills: paths the front end reads, each
+// with its place, or text.
+template <typename Entry>
 struct SourceSetField {
   std::string_view key;
   diag::Result<void> (*read)(
       const ManifestText&, std::string_view, const toml::node*,
-      std::vector<std::string>&);
-  std::vector<std::string> SourceSet::* member;
+      std::vector<Entry>&);
+  std::vector<Entry> SourceSet::* member;
 };
 
-constexpr std::array<SourceSetField, 10> kSourceSetFields = {
+constexpr std::array<SourceSetField<DeclaredPath>, 4> kSourceSetPaths = {
     {{.key = "command_files",
       .read = ReadPaths,
       .member = &SourceSet::command_files},
      {.key = "files", .read = ReadSourceFiles, .member = &SourceSet::files},
      {.key = "incdir", .read = ReadPaths, .member = &SourceSet::incdir},
-     {.key = "defines", .read = ReadStrings, .member = &SourceSet::defines},
+     {.key = "searchdir", .read = ReadPaths, .member = &SourceSet::searchdir}}};
+
+constexpr std::array<SourceSetField<std::string>, 6> kSourceSetTexts = {
+    {{.key = "defines", .read = ReadStrings, .member = &SourceSet::defines},
      {.key = "undefines", .read = ReadStrings, .member = &SourceSet::undefines},
-     {.key = "searchdir", .read = ReadPaths, .member = &SourceSet::searchdir},
      {.key = "searchext", .read = ReadStrings, .member = &SourceSet::searchext},
-     {.key = "dpi", .read = ReadPaths, .member = &SourceSet::dpi},
+     {.key = "dpi", .read = ReadOtherPaths, .member = &SourceSet::dpi},
      {.key = "dpi_defines",
       .read = ReadStrings,
       .member = &SourceSet::dpi_defines},
      {.key = "dpi_incdir",
-      .read = ReadPaths,
+      .read = ReadOtherPaths,
       .member = &SourceSet::dpi_incdir}}};
 
 // A table that holds a source set takes the set's keys beside its own.
@@ -1156,17 +1184,27 @@ auto ReadSourceSet(
     const toml::table& table, std::span<const std::string_view> own_keys,
     SourceSet& out) -> diag::Result<void> {
   std::vector<std::string_view> known(own_keys.begin(), own_keys.end());
-  for (const SourceSetField& field : kSourceSetFields) {
+  for (const auto& field : kSourceSetPaths) {
+    known.push_back(field.key);
+  }
+  for (const auto& field : kSourceSetTexts) {
     known.push_back(field.key);
   }
   if (auto ok = CheckKeys(file, table_name, table, known); !ok) {
     return std::unexpected(std::move(ok.error()));
   }
-  for (const SourceSetField& field : kSourceSetFields) {
-    if (auto ok = field.read(
-            file, std::format("[{}] {}", table_name, field.key),
-            table.get(field.key), out.*field.member);
-        !ok) {
+  const auto read = [&](const auto& field) {
+    return field.read(
+        file, std::format("[{}] {}", table_name, field.key),
+        table.get(field.key), out.*field.member);
+  };
+  for (const auto& field : kSourceSetPaths) {
+    if (auto ok = read(field); !ok) {
+      return std::unexpected(std::move(ok.error()));
+    }
+  }
+  for (const auto& field : kSourceSetTexts) {
+    if (auto ok = read(field); !ok) {
       return std::unexpected(std::move(ok.error()));
     }
   }
@@ -1188,7 +1226,7 @@ auto ReadLibrary(
       !ok) {
     return std::unexpected(std::move(ok.error()));
   }
-  if (auto ok = ReadPaths(
+  if (auto ok = ReadOtherPaths(
           file, "[library] license_files", table.get("license_files"),
           out.license_files);
       !ok) {
@@ -1879,18 +1917,17 @@ auto LoadManifest(const fs::path& path, slang::SourceManager& sources)
 }  // namespace
 
 auto ReadCommandFiles(
-    std::span<const std::string> paths, const fs::path& declared_by,
-    slang::SourceManager& sources) -> diag::Result<SourceSet> {
+    std::span<const DeclaredPath> paths, slang::SourceManager& sources)
+    -> diag::Result<SourceSet> {
   CommandFileReader reader(sources);
-  for (const std::string& named : paths) {
-    const fs::path path = named;
+  for (const DeclaredPath& named : paths) {
+    const fs::path path = named.path;
     auto read = Reached(path.parent_path()).and_then([&](const fs::path& base) {
       return reader.Read(path, base);
     });
     if (!read) {
       return std::unexpected(
-          std::move(read.error())
-              .WithNote("named in '{}'", declared_by.string()));
+          diag::PlacedAt(std::move(read.error()), named.declared_at));
     }
   }
   return std::move(reader).Listed();
