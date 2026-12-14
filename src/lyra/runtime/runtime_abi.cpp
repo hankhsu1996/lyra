@@ -3589,12 +3589,9 @@ void lyra_rt_access_report_settle_as_implicit_list(void* report) {
   static_cast<AccessReport*>(report)->SettleAsImplicitList();
 }
 
-auto lyra_rt_access_report_enter(void* report) noexcept -> std::int64_t {
-  return static_cast<AccessReport*>(report)->Enter();
-}
-
-void lyra_rt_access_report_leave(void* report) noexcept {
-  static_cast<AccessReport*>(report)->Leave();
+auto lyra_rt_access_report_visit(
+    void* report, const char* form, const void* on) noexcept -> std::int64_t {
+  return static_cast<AccessReport*>(report)->Visit(form, on);
 }
 
 auto lyra_rt_access_report_runs_the_body(const void* report) noexcept

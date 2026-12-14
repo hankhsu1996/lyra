@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "lyra/base/hash.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
@@ -26,11 +27,6 @@
 namespace lyra::runtime {
 
 namespace {
-
-// How deep the functions an implicit list follows may nest before it stops
-// following calls. It bounds only a cycle of calls: no program without one
-// nests past the depth its own calls nest, which is far below this.
-constexpr std::int64_t kReportDepthBound = 64;
 
 // An order on what a reached place is watched for -- the place, the part of
 // it, the positions of that part -- so that one reached many times, by every
@@ -287,6 +283,7 @@ void AccessReport::SettleAsImplicitList() {
       std::make_move_iterator(compared.end()));
   reached_ = std::move(left);
   excluded_.clear();
+  visited_.clear();
 }
 
 void AccessReport::SettleAsReached() {
@@ -304,18 +301,19 @@ void AccessReport::Clear() noexcept {
   held_.clear();
   excluded_.clear();
   written_.clear();
+  visited_.clear();
 }
 
-auto AccessReport::Enter() -> std::int64_t {
-  if (depth_ == kReportDepthBound) {
-    return 0;
-  }
-  ++depth_;
-  return 1;
+auto AccessReport::VisitedHash::operator()(
+    const Visited& visited) const noexcept -> std::size_t {
+  std::size_t seed = 0;
+  base::HashField(seed, visited.form);
+  base::HashField(seed, visited.on);
+  return seed;
 }
 
-void AccessReport::Leave() {
-  --depth_;
+auto AccessReport::Visit(const char* form, const void* on) -> std::int64_t {
+  return visited_.insert(Visited{.form = form, .on = on}).second ? 1 : 0;
 }
 
 auto AccessReport::RunsTheBody() const -> std::int64_t {

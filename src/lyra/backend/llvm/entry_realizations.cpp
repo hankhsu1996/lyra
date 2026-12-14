@@ -1274,8 +1274,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kAccessReportAddWritten:
     case support::BuiltinFn::kAccessReportAddWrittenSomewhereInside:
     case support::BuiltinFn::kAccessReportSettleAsImplicitList:
-    case support::BuiltinFn::kAccessReportEnter:
-    case support::BuiltinFn::kAccessReportLeave:
+    case support::BuiltinFn::kAccessReportVisit:
     case support::BuiltinFn::kAccessReportRunsTheBody:
     case support::BuiltinFn::kAccessReportStatesReads:
     case support::BuiltinFn::kAccessReportEvaluatesAsConstant:

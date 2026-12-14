@@ -252,8 +252,7 @@ void BindEngineEntries(const auto& add) {
       &lyra_rt_access_report_add_written_somewhere_inside);
   add("lyra_rt_access_report_settle_as_implicit_list",
       &lyra_rt_access_report_settle_as_implicit_list);
-  add("lyra_rt_access_report_enter", &lyra_rt_access_report_enter);
-  add("lyra_rt_access_report_leave", &lyra_rt_access_report_leave);
+  add("lyra_rt_access_report_visit", &lyra_rt_access_report_visit);
   add("lyra_rt_access_report_runs_the_body",
       &lyra_rt_access_report_runs_the_body);
   add("lyra_rt_access_report_states_reads",

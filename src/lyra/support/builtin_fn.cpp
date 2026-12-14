@@ -2137,16 +2137,10 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "access_report_settle_as_implicit_list",
           .declaration = Method{"SettleAsImplicitList"},
           .takes_the_location = false};
-    case BuiltinFn::kAccessReportEnter:
+    case BuiltinFn::kAccessReportVisit:
       return {
-          .name = "access_report_enter",
-          .declaration = Method{"Enter"},
-          .takes_the_location = false,
-          .can_unwind = false};
-    case BuiltinFn::kAccessReportLeave:
-      return {
-          .name = "access_report_leave",
-          .declaration = Method{"Leave"},
+          .name = "access_report_visit",
+          .declaration = Method{"Visit"},
           .takes_the_location = false,
           .can_unwind = false};
     case BuiltinFn::kAccessReportRunsTheBody:

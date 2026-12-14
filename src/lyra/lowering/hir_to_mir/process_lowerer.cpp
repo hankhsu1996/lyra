@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <expected>
+#include <format>
 #include <functional>
 #include <map>
 #include <optional>
@@ -49,6 +50,7 @@
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/mir/type_builders.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/process_hints.hpp"
 
@@ -539,7 +541,8 @@ auto ProcessLowerer::EnterSubroutineBody(
       InRootScope(parent.WithBlock(&code.Body()).WithBindings(&bindings))
           .WithRunsAsFunctionCall(RunsAsFunctionCall(src.kind));
   if (!member_form.has_value()) {
-    return BoundImplicitParameters{.params = {}, .frame = entry_frame};
+    return BoundImplicitParameters{
+        .params = {}, .runs_on = std::nullopt, .frame = entry_frame};
   }
   return BindImplicitParameters(
       *owner_, entry_frame, owner_->GetClassShape(parent.current_class.id),
@@ -566,6 +569,7 @@ auto ProcessLowerer::LowerSubroutine(
       EnterSubroutineBody(src, member_form, code, bindings);
   WalkFrame body_frame = bound.frame;
   std::vector<mir::LocalId> params = std::move(bound.params);
+  runs_on_ = bound.runs_on;
   const mir::CompilationUnit& unit = owner_->Unit();
 
   // A formal or the result a detached branch names lives in a cell the body's
@@ -788,15 +792,41 @@ auto ProcessLowerer::Run(
   // first where it is handed a report to state what it reads into, so a body
   // run for no evaluation carries nothing of what one does, and hands the
   // functions it calls none.
+  //
+  // Each other form is declared beside the form that enters it -- a member of
+  // the class that declares the function, or of the unit where none does -- so
+  // it is entered on the same object. The form collecting into a report hands
+  // the report its own name, so its number is taken before its body is lowered.
+  const auto take = [&](const std::optional<TakenForm>& at) {
+    if (at.has_value()) return at->callable;
+    if (owner_ctor_frame_.current_class.cls != nullptr) {
+      return owner_->Unit().TakeClassCallable(
+          owner_ctor_frame_.current_class.id);
+    }
+    return owner_->Unit().TakeNamespaceCallable();
+  };
+  const auto state = [&](const std::optional<TakenForm>& at,
+                         mir::CallableId form, mir::CallableCode code) {
+    if (at.has_value()) {
+      at->compiled->callables.emplace(form, std::move(code));
+    } else if (owner_ctor_frame_.current_class.cls != nullptr) {
+      owner_->Unit().StateClassCallable(form, std::nullopt, std::move(code));
+    } else {
+      owner_->Unit().StateCallable(form, std::move(code));
+    }
+    return mir::DirectTarget{mir::CallableTarget{.callable = form}};
+  };
+
+  const mir::CallableId recording_form = take(reporting_at);
   ProcessLowerer recording_lowerer = *this;
   auto recording_code = recording_lowerer.LowerSubroutine(
       src, member_form, {},
-      [&](mir::CallableCode&, CallableBindings& bindings, WalkFrame& frame,
+      [&](mir::CallableCode& code, CallableBindings& bindings, WalkFrame& frame,
           std::vector<mir::LocalId>& params) -> diag::Result<void> {
         const mir::LocalId report = bindings.DeclareAnonymous(*report_type);
         params.push_back(report);
         auto stated = recording_lowerer.BuildRecordingPrologue(
-            frame, src.accesses, report);
+            frame, code, recording_form, src.accesses, report);
         if (!stated) return std::unexpected(std::move(stated.error()));
         frame =
             frame.WithEvaluationContext(ReportingEvaluation{.report = report});
@@ -805,26 +835,8 @@ auto ProcessLowerer::Run(
   if (!recording_code) {
     return std::unexpected(std::move(recording_code.error()));
   }
-  // Each other form is declared beside the form that enters it -- a member of
-  // the class that declares the function, or of the unit where none does -- so
-  // it is entered on the same object.
-  const auto place = [&](const std::optional<TakenForm>& at,
-                         mir::CallableCode form) -> mir::DirectTarget {
-    if (at.has_value()) {
-      at->compiled->callables.emplace(at->callable, std::move(form));
-      return mir::CallableTarget{.callable = at->callable};
-    }
-    if (owner_ctor_frame_.current_class.cls != nullptr) {
-      return mir::CallableTarget{
-          .callable = owner_->Unit().AddClassCallable(
-              owner_ctor_frame_.current_class.id, std::nullopt,
-              std::move(form))};
-    }
-    return mir::CallableTarget{
-        .callable = owner_->Unit().AddNamespaceCallable(std::move(form))};
-  };
   const mir::DirectTarget recording =
-      place(reporting_at, *std::move(recording_code));
+      state(reporting_at, recording_form, *std::move(recording_code));
 
   // The form a constant function call runs (LRM 13.4.3) is the same body
   // acting on nothing but its value: it makes anew each variable the function
@@ -847,7 +859,8 @@ auto ProcessLowerer::Run(
     if (!constant_code) {
       return std::unexpected(std::move(constant_code.error()));
     }
-    evaluating_as_constant = place(constant->at, *std::move(constant_code));
+    evaluating_as_constant =
+        state(constant->at, take(constant->at), *std::move(constant_code));
   }
 
   return LowerSubroutine(
@@ -1048,19 +1061,22 @@ auto ProcessLowerer::BuildConstructionReport(
 }
 
 auto ProcessLowerer::BuildRecordingPrologue(
-    const WalkFrame& frame, const hir::Accesses& accesses, mir::LocalId report)
-    -> diag::Result<void> {
+    const WalkFrame& frame, const mir::CallableCode& code, mir::CallableId form,
+    const hir::Accesses& accesses, mir::LocalId report) -> diag::Result<void> {
   mir::CompilationUnit& unit = owner_->Unit();
   mir::Builder block = frame.Builder();
 
   // An implicit list is collected without running anything (LRM 9.2.2.2.1),
   // and so is what a process writes: the function states what its text reads,
   // what it writes and the static variables it declares, has each function the
-  // list follows do the same, one level deeper, and hands back the defaults its
-  // result and outputs start at. Past the depth bound the functions are ones a
-  // shallower level of the same cycle already stated. A body reading what no
-  // wait can watch yet states nothing, and refuses only a report that asks
-  // what it reads.
+  // list follows do the same, and hands back the defaults its result and
+  // outputs start at. What it states depends on nothing but its text and what
+  // it runs on -- its object, or, for a function run on none, the instances its
+  // class belongs to -- so it states it the first time the report reaches it
+  // on that, and a function reached again -- through a cycle of calls, or by a
+  // second path -- states nothing more. A body reading what no wait can
+  // watch yet states nothing, and refuses only a report that asks what it
+  // reads.
   mir::Block collecting;
   mir::Builder collecting_builder = block.Into(collecting);
   if (accesses.unreportable.has_value()) {
@@ -1082,28 +1098,38 @@ auto ProcessLowerer::BuildRecordingPrologue(
             unit.builtins.machine_bool));
     collecting_builder.AppendIfThen(asks, std::move(refused));
   } else {
-    mir::Block entered;
-    mir::Builder entered_builder = block.Into(entered);
-    auto listed =
-        ReportAccesses(*this, frame.WithBlock(&entered), accesses, report);
+    mir::Block first_reached;
+    auto listed = ReportAccesses(
+        *this, frame.WithBlock(&first_reached), accesses, report);
     if (!listed) return std::unexpected(std::move(listed.error()));
-    entered_builder.AppendStmt(
-        mir::ExprStmt{
-            .expr = BuildReportCall(
-                unit, entered_builder, report,
-                support::BuiltinFn::kAccessReportLeave, {},
-                unit.builtins.void_type)});
-    const mir::ExprId entered_at = BuildReportCall(
+    // The form's name: its unit's body and its number there, which no other
+    // function of the program has.
+    const mir::ExprId name = collecting_builder.Add(
+        mir::MakeStringLiteral(
+            unit.builtins.machine_c_string,
+            std::format("{}#{}", unit.body_name, form.value)));
+    const mir::TypeId erased = mir::ErasedPointer(unit.types);
+    const mir::ExprId on =
+        runs_on_.has_value()
+            ? collecting_builder.Add(
+                  mir::Expr{
+                      .data =
+                          mir::CastExpr{
+                              .operand = collecting_builder.ReadLocal(
+                                  *runs_on_, code.locals.Get(*runs_on_).type)},
+                      .type = erased})
+            : collecting_builder.Add(
+                  mir::Expr{.data = mir::NullLiteral{}, .type = erased});
+    const mir::ExprId visited = BuildReportCall(
         unit, collecting_builder, report,
-        support::BuiltinFn::kAccessReportEnter, {},
+        support::BuiltinFn::kAccessReportVisit, {name, on},
         unit.builtins.machine_int64);
-    const mir::ExprId enters = collecting_builder.Add(
+    const mir::ExprId first = collecting_builder.Add(
         mir::MakeBinary(
             unit, collecting_builder.Body(), mir::BinaryOp::kInequality,
-            entered_at,
-            mir::BuildMachineIntLiteral(unit, collecting_builder, 0),
+            visited, mir::BuildMachineIntLiteral(unit, collecting_builder, 0),
             unit.builtins.machine_bool));
-    collecting_builder.AppendIfThen(enters, std::move(entered));
+    collecting_builder.AppendIfThen(first, std::move(first_reached));
   }
   // A result passed back by reference starts at the reference to nothing,
   // which no caller collecting reads.
