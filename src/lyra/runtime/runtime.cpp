@@ -767,9 +767,11 @@ auto Runtime::CanSchedule(SimTime at, support::Region region) const -> bool {
 // to end, and not the one under way once that was given up.
 auto Runtime::TimeQueues() const -> std::vector<SimTime> {
   std::vector<SimTime> times;
-  // What a pass holds is still the slot's, and ahead of read-only
-  // synchronization unless the pass is the Postponed region's own (LRM 37.81).
-  const bool pass_holds = phase_ != Phase::kInPostponed && !pass_.Empty();
+  // What a pass holds is still the slot's, what it set aside included, and
+  // ahead of read-only synchronization unless the pass is the Postponed
+  // region's own (LRM 37.81).
+  const bool pass_holds = phase_ != Phase::kInPostponed &&
+                          (!pass_.Empty() || order_.HoldsSetAside());
   if (!slot_given_up_ &&
       (pass_holds ||
        event_queue_.Current()
@@ -966,10 +968,10 @@ void Runtime::MarkReactionOrderStale() noexcept {
 // unwind leaves the loop, the reaction it left lands, and the loop is entered
 // again where it was.
 //
-// A ranked reaction whose evaluation is a call of its pass alone is set aside
-// under its rank as it is taken off the queue, and the one set aside under the
-// lowest rank runs only once the queue is empty; anything else taken is what
-// runs. Where the order ranks nothing, that costs a test of the rank of each
+// A ranked reaction is set aside under its rank as it is taken off the queue,
+// and the one set aside under the lowest rank runs only once the queue is
+// empty; anything else taken is what runs. The rank is read off what was just
+// taken, so where the order ranks nothing that costs one test of each
 // execution taken.
 void Runtime::RunExecutions(
     support::Region region, IntrusiveList<Schedulable>& runs_from,
@@ -1031,23 +1033,23 @@ void Runtime::RunExecutions(
     }
     return std::holds_alternative<Running>(state_);
   };
-  const auto take = [&]() -> Schedulable* {
-    while (Schedulable* const taken = runs_from.PopFront()) {
-      const Reaction* const reaction = taken->pass_alone;
-      if (reaction == nullptr || reaction->Rank() == 0) [[likely]] {
-        return taken;
-      }
-      order_.SetAside(*taken, reaction->Rank());
-      if constexpr (kKeepsStatistics) {
-        ++TheKeptWork().WorkOf(region).executions_set_aside;
-      }
-    }
-    return order_.TakeLowest();
-  };
   // Once the count reaches zero it is held at one, so every execution after
   // it in the slot is checked, by the same test that counts.
   auto run_executions = [&] {
-    while (Schedulable* const scheduled = take()) {
+    while (true) {
+      Schedulable* scheduled = runs_from.PopFront();
+      if (scheduled == nullptr) [[unlikely]] {
+        scheduled = order_.TakeLowest();
+        if (scheduled == nullptr) {
+          return;
+        }
+      } else if (scheduled->rank != 0) [[unlikely]] {
+        order_.SetAside(*scheduled);
+        if constexpr (kKeepsStatistics) {
+          ++TheKeptWork().WorkOf(region).executions_set_aside;
+        }
+        continue;
+      }
       if (--executions_before_checking_ == 0) [[unlikely]] {
         executions_before_checking_ = 1;
         if (!runs_checked(*scheduled)) {

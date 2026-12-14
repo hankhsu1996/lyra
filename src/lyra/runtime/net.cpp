@@ -455,14 +455,25 @@ auto CoveredByReach(const NetReach& reach, value::BitPositions within)
 
 }  // namespace
 
-void NetName::ForEachWaitReachedBy(
-    const VariablePart& written,
-    base::FunctionRef<void(WaitMembership&)> visit) {
+void NetName::ForEachWaitListReachedBy(
+    const VariablePart& written, base::FunctionRef<void(WaitsReached)> visit) {
   const value::BitPositions within = PositionsWrittenBy(written);
+  if (within.lsb == 0 && within.width == Count()) {
+    visit(WholeNet{.net = this});
+    return;
+  }
   const auto [begin, end] = ReachesWithin(within);
   for (std::size_t r = begin; r < end; ++r) {
-    reaches_[r].physical->ForEachWaitReachedAt(
+    reaches_[r].physical->ForEachWaitListReachedAt(
         CoveredByReach(reaches_[r], within), visit);
+  }
+}
+
+void NetName::ForEachWaitListOfWhole(
+    base::FunctionRef<void(WaitsReached)> visit) {
+  for (const NetReach& reach : reaches_) {
+    reach.physical->ForEachWaitListReachedAt(
+        {.lsb = 0, .width = reach.count}, visit);
   }
 }
 
@@ -679,11 +690,11 @@ void PhysicalNet::Reresolve(RuntimeEffects& runtime) {
   }
 }
 
-void PhysicalNet::ForEachWaitReachedAt(
+void PhysicalNet::ForEachWaitListReachedAt(
     value::BitPositions positions,
-    base::FunctionRef<void(WaitMembership&)> visit) const {
+    base::FunctionRef<void(WaitsReached)> visit) const {
   for (const NetPlacement& placement : placements_) {
-    placement.net->ForEachWaitReachedUnderThisName(
+    placement.net->ForEachWaitListReachedUnderThisName(
         {.lsb = placement.net_offset + positions.lsb, .width = positions.width},
         visit);
   }

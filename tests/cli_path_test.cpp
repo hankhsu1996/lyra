@@ -3274,12 +3274,12 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
       "  end\n"
       "endmodule\n");
   // `d` reads `a` and, through two assignments, `a` again, and is written
-  // first. Two sources can wake it, so it runs after every process writing
-  // what it reads, and a change of `a` runs it once, after `c` has settled; it
-  // is the one process ranked, and each change sets it aside once. The first
-  // evaluations, at time zero, are what build each reaction's wait, so they
-  // run in the order written, and every run again the run counts is one of
-  // theirs.
+  // first. A change of `a` reaches it at once and two reactions later, so it
+  // runs after every process writing what it reads, and a change of `a` runs
+  // it once, after `c` has settled; it is the one process ranked, and each
+  // change sets it aside once. The first evaluations, at time zero, are what
+  // build each reaction's wait, so they run in the order written, and every
+  // run again the run counts is one of theirs.
   WriteFile(
       dir / "ordered.sv",
       "module Test;\n"
@@ -3293,29 +3293,30 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
       "    #1 a = 2;\n"
       "  end\n"
       "endmodule\n");
-  // `d` reads what an initial procedure writes and what an always procedure,
-  // woken through `z` by that same write, computes from it. Neither writer is
-  // a reaction -- one runs once, the other waits in the middle of its body --
-  // and each still states what it writes, so `d` is ranked after both, set
-  // aside once, and runs once for the change. With nothing stated it runs as
-  // soon as `x` changes, and again once `y` does.
+  // `d` reads only `y`, which an initial procedure writes and then, through
+  // its write of `x`, a reaction writes again. The procedure is no reaction,
+  // and still states what it writes, so `y` is known to change at the start
+  // of the pass and again one reaction later: `d` is ranked after the
+  // reaction, set aside once, and runs once for the change. With nothing
+  // stated it runs as soon as `y` changes, and again once the reaction writes
+  // it.
   WriteFile(
       dir / "activations.sv",
       "module Test;\n"
       "  logic [3:0] x = 0, y = 0;\n"
-      "  wire [3:0] d, z;\n"
-      "  assign d = x + y;\n"
-      "  assign z = x;\n"
-      "  always @(z) begin\n"
-      "    y = z + 1;\n"
-      "    #1;\n"
+      "  wire [3:0] d;\n"
+      "  assign d = y + 1;\n"
+      "  always @(x) y = x + 1;\n"
+      "  initial begin\n"
+      "    #1 y = 5;\n"
+      "    x = 1;\n"
       "  end\n"
-      "  initial #1 x = 1;\n"
       "endmodule\n");
-  // `d` reads what two reactions and the initial procedure write, so the
-  // change of `go` sets it aside once. Both reactions are then killed, and once
-  // they have ended only the initial procedure writes what `d` reads, so it is
-  // no longer ranked and the procedure's later write sets nothing aside.
+  // `d` reads what the initial procedure writes at the start of a pass and
+  // what two reactions write one reaction into it, so the change of `go` sets
+  // it aside once. Both reactions are then killed, and once they have ended
+  // only the initial procedure writes what `d` reads, so it is no longer ranked
+  // and the procedure's later write sets nothing aside.
   WriteFile(
       dir / "ended.sv",
       "module Test;\n"
@@ -3509,8 +3510,9 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
         << unordered_work.dump(2);
   }
 
-  // A reaction two processes that are not reactions can wake is ranked after
-  // both; with nothing stated it is not, and runs once for each.
+  // A reaction reading what a process that is no reaction writes, and what a
+  // reaction writes again after it, is ranked after the reaction; with nothing
+  // stated it is not, and runs once for each.
   const auto activations = [&](std::string_view name, std::string_view build) {
     const std::filesystem::path stats_file =
         dir / std::format("activations_{}.json", name);
@@ -3609,6 +3611,185 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
       << both.stderr_text;
 }
 
+// A reaction is ranked only where one pass can run it twice: one change
+// reaches what it waits on along two ways arriving at different times, or
+// through a loop. A ranked reaction is set aside each time a pass takes it,
+// which no other reaction pays.
+TEST(LyraRun, OnlyAReactionOnePassCanRunTwiceIsRanked) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const std::filesystem::path dir = *tmp_or;
+
+  // Flops reset apart from their clock, the clock and the reset each written
+  // by a procedure of its own: a change of either reaches a flop at the start
+  // of the pass, so none runs twice and none is ranked.
+  WriteFile(
+      dir / "flops.sv",
+      "module Test;\n"
+      "  logic clk = 0, rst_n = 0;\n"
+      "  logic [3:0] q [4];\n"
+      "  for (genvar i = 0; i < 4; i++) begin : ff\n"
+      "    always @(posedge clk or negedge rst_n)\n"
+      "      if (!rst_n) q[i] <= 0;\n"
+      "      else q[i] <= q[i] + 4'(i);\n"
+      "  end\n"
+      "  initial #3 rst_n = 1;\n"
+      "  initial repeat (20) #1 clk = ~clk;\n"
+      "endmodule\n");
+  // `d` reads two values each one reaction from a procedure of its own, so
+  // both arrive one reaction into the pass and `d` runs once.
+  WriteFile(
+      dir / "even.sv",
+      "module Test;\n"
+      "  logic [3:0] x = 0, y = 0;\n"
+      "  wire [3:0] a, b, d;\n"
+      "  assign a = x + 1;\n"
+      "  assign b = y + 1;\n"
+      "  assign d = a ^ b;\n"
+      "  initial repeat (10) #1 x = x + 1;\n"
+      "  initial repeat (10) #1 y = y + 2;\n"
+      "endmodule\n");
+  // `out` reads `in` and the end of a chain computed from it, so a change of
+  // `in` reaches it at once and three reactions later: it is ranked, and set
+  // aside once each change. `tail` reads `out` alone, whose writes arrive
+  // once, so it is not. `n` waits on a rise of `clk` and of a value an
+  // assignment computes from it, so each rise reaches it twice, one reaction
+  // apart.
+  WriteFile(
+      dir / "uneven.sv",
+      "module Test;\n"
+      "  logic [3:0] in = 0;\n"
+      "  wire [3:0] s1, s2, s3, out, tail;\n"
+      "  assign s1 = in + 1;\n"
+      "  assign s2 = s1 + 1;\n"
+      "  assign s3 = s2 + 1;\n"
+      "  assign out = s3 ^ in;\n"
+      "  assign tail = out + 1;\n"
+      "  logic clk = 0, en = 1;\n"
+      "  wire dclk;\n"
+      "  assign dclk = clk & en;\n"
+      "  int n = 0;\n"
+      "  always @(posedge clk or posedge dclk) n = n + 1;\n"
+      "  initial repeat (10) #1 in = in + 1;\n"
+      "  initial repeat (20) #1 clk = ~clk;\n"
+      "endmodule\n");
+  // `o1` and `o2` each read `in` and what a reaction computes from it, so both
+  // are ranked, at one rank. A pass takes them one at a time and runs what
+  // each wakes before it takes the other, so `x`, reading both, is reached
+  // twice and is ranked after them.
+  WriteFile(
+      dir / "peers.sv",
+      "module Test;\n"
+      "  logic [3:0] in = 0;\n"
+      "  wire [3:0] s, o1, o2, x;\n"
+      "  assign s = in + 1;\n"
+      "  assign o1 = s ^ in;\n"
+      "  assign o2 = s & in;\n"
+      "  assign x = o1 | o2;\n"
+      "  initial repeat (10) #1 in = in + 1;\n"
+      "endmodule\n");
+
+  const auto work_of = [&](std::string_view source) {
+    const std::filesystem::path stats =
+        dir / std::filesystem::path(source).replace_extension(".json");
+    const auto ran = RunLyraFrom(
+        lyra, dir,
+        std::format(
+            "run --backend {} --runtime-statistics --top Test {} -- "
+            "+lyra+stats={}",
+            backend, source, stats.string()));
+    EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+    return ReadJson(stats)["work"];
+  };
+
+  for (const std::string_view source : {"flops.sv", "even.sv"}) {
+    SCOPED_TRACE(source);
+    const nlohmann::json work = work_of(source);
+    EXPECT_EQ(work.value("reactions ranked", -1), 0) << work.dump(2);
+    EXPECT_EQ(work.value("Active executions set aside", -1), 0) << work.dump(2);
+  }
+  const nlohmann::json uneven = work_of("uneven.sv");
+  EXPECT_EQ(uneven.value("reactions ranked", -1), 2) << uneven.dump(2);
+  EXPECT_EQ(uneven.value("Active executions set aside", -1), 20)
+      << uneven.dump(2);
+  const nlohmann::json peers = work_of("peers.sv");
+  EXPECT_EQ(peers.value("reactions ranked", -1), 3) << peers.dump(2);
+}
+
+// Ranking the reactions costs what the design states: the writes, the waits
+// they reach and the waits there. Each design here takes N steps of writers
+// and readers of one piece of storage -- an array net written and read
+// element by element, a bus written bit by bit and read whole, a variable
+// array -- and is run at N, at half again and at twice N, where the second
+// step adds no more ranking visits than the first.
+TEST(LyraRun, RankingTheReactionsFollowsWhatTheDesignStates) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const std::filesystem::path dir = *tmp_or;
+
+  const std::array<std::pair<std::string_view, std::string_view>, 3> designs{{
+      {"array_net",
+       "  logic [3:0] a [N];\n"
+       "  wire [3:0] w [N];\n"
+       "  wire [3:0] r [N];\n"
+       "  for (genvar i = 0; i < N; i++) begin : link\n"
+       "    assign w[i] = a[i];\n"
+       "    assign r[i] = w[i] + 1;\n"
+       "  end\n"
+       "  initial #1 a[0] = 1;\n"},
+      {"bus",
+       "  logic [N-1:0] a = 0;\n"
+       "  wire [N-1:0] bus;\n"
+       "  wire [N-1:0] r;\n"
+       "  for (genvar i = 0; i < N; i++) begin : link\n"
+       "    assign bus[i] = a[i];\n"
+       "    assign r[i] = ^bus;\n"
+       "  end\n"
+       "  initial #1 a[0] = 1;\n"},
+      {"variable_array",
+       "  logic [3:0] a [N];\n"
+       "  logic [3:0] v [N];\n"
+       "  wire [3:0] r [N];\n"
+       "  for (genvar i = 0; i < N; i++) begin : link\n"
+       "    always @(a[i]) v[i] = a[i];\n"
+       "    assign r[i] = v[i] + 1;\n"
+       "  end\n"
+       "  initial #1 a[0] = 1;\n"},
+  }};
+  constexpr std::array<int, 3> kSizes = {32, 48, 64};
+  for (const auto& [name, body] : designs) {
+    SCOPED_TRACE(name);
+    std::array<std::int64_t, 3> visits{};
+    for (std::size_t at = 0; at < kSizes.size(); ++at) {
+      const std::string stem = std::format("{}_{}", name, kSizes.at(at));
+      WriteFile(
+          dir / (stem + ".sv"),
+          std::format(
+              "module Test;\n  localparam int N = {};\n{}endmodule\n",
+              kSizes.at(at), body));
+      const std::filesystem::path stats = dir / (stem + ".json");
+      const auto ran = RunLyraFrom(
+          lyra, dir,
+          std::format(
+              "run --backend {} --runtime-statistics --top Test {}.sv -- "
+              "+lyra+stats={}",
+              backend, stem, stats.string()));
+      ASSERT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+      visits.at(at) = ReadJson(stats)["work"].value("ranking visits", -1);
+    }
+    EXPECT_LT(visits[0], visits[1]);
+    EXPECT_LE(visits[2] - visits[1], visits[1] - visits[0])
+        << visits[0] << " -> " << visits[1] << " -> " << visits[2]
+        << " at N = 32, 48, 64";
+  }
+}
+
 // A chain of continuous assignments, each reading the one before it, settles
 // in the time slot its first operand changes in, however long it is: the
 // Active region runs until nothing is left in it (LRM 4.5), and a process
@@ -3647,21 +3828,41 @@ TEST(LyraRun, AChainOfContinuousAssignmentsSettlesInOneTimeSlot) {
 }
 
 // An iteration of the time queues returns the current one while the slot
-// holds an event ahead of its read-only synchronization (LRM 37.81), however
-// many executions the slot has run. Two processes wake each other in one time
-// slot for more rounds than a slot runs before the engine checks each
-// execution -- two executions a round, against the engine's 1 << 20 -- past
-// which a process woken again in the pass it already ran in waits for the
-// region's next pass. In the last rounds each one, having woken the other, has
-// a third process ask while the other still has to run, which leaves out the
-// final wake of the one that ends.
-TEST(LyraRun, ALongTimeSlotStillQueuesWhatItHasYetToRun) {
+// holds an event ahead of its read-only synchronization (LRM 37.81), wherever
+// the slot keeps it.
+TEST(LyraRun, ATimeSlotStillQueuesWhatItHasYetToRun) {
   const std::string& backend = ThePathName();
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
   auto tmp_or = MakeScratchDir();
   ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
 
+  // One change of `a` reaches `d` at once and through `c`, so `d` runs only
+  // once nothing else of the pass is left to run; the process asking is woken
+  // by `c`, so it asks after everything else of the pass has run and while `d`
+  // has still to.
+  WriteFile(
+      *tmp_or / "ordered.sv",
+      "module Test;\n"
+      "  import \"DPI-C\" context function int current_time_is_queued();\n"
+      "  logic a = 0;\n"
+      "  logic c, d;\n"
+      "  int found = -1;\n"
+      "  always @* d = c ^ a;\n"
+      "  assign c = ~a;\n"
+      "  always @(c) found = current_time_is_queued();\n"
+      "  initial begin\n"
+      "    #1 a = 1;\n"
+      "    #1 $display(\"found %0d\", found);\n"
+      "  end\n"
+      "endmodule\n");
+  // Two processes wake each other in one time slot for more rounds than a slot
+  // runs before the engine checks each execution -- two executions a round,
+  // against the engine's 1 << 20 -- past which a process woken again in the
+  // pass it already ran in waits for the region's next pass. In the last
+  // rounds each one, having woken the other, has a third process ask while the
+  // other still has to run, which leaves out the final wake of the one that
+  // ends.
   WriteFile(
       *tmp_or / "long.sv",
       "module Test;\n"
@@ -3720,6 +3921,16 @@ TEST(LyraRun, ALongTimeSlotStillQueuesWhatItHasYetToRun) {
   ASSERT_THAT(run, ExitedWithCode(0)) << run.stdout_text << run.stderr_text;
   EXPECT_TRUE(run.stdout_text.contains("asked 7, missed 0"))
       << backend << ": " << run.stdout_text;
+
+  const auto ordered = RunLyraFrom(
+      lyra, *tmp_or,
+      std::format(
+          "run --backend {} --dpi-link foreign.c --top Test ordered.sv",
+          backend));
+  ASSERT_THAT(ordered, ExitedWithCode(0))
+      << ordered.stdout_text << ordered.stderr_text;
+  EXPECT_TRUE(ordered.stdout_text.contains("found 1"))
+      << backend << ": " << ordered.stdout_text;
 }
 
 // The event control of a nonblocking assignment is executed by the statement

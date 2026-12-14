@@ -56,6 +56,17 @@ class PartWaits {
         fn);
   }
 
+  // Visits each list holding a wait, whatever the waits in it wait for.
+  template <class Fn>
+  void ForEachList(Fn fn) {
+    for (IntrusiveList<WaitMembership>* const waits :
+         std::array{&any_change_, &posedge_, &negedge_, &both_edges_}) {
+      if (!waits->Empty()) {
+        fn(*waits);
+      }
+    }
+  }
+
  private:
   [[nodiscard]] auto For(support::EventEdge edge) noexcept
       -> IntrusiveList<WaitMembership>& {

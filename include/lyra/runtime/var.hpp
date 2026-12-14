@@ -31,6 +31,7 @@
 #include "lyra/runtime/takeover.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/value_storage_core.hpp"
+#include "lyra/runtime/waits_reached.hpp"
 #include "lyra/runtime/words_storage.hpp"
 #include "lyra/support/region.hpp"
 #include "lyra/value/concepts.hpp"
@@ -1168,12 +1169,12 @@ struct ErasedReference {
   // answers with none, since no write to it is ever told.
   [[nodiscard]] auto ReportsTo() const -> Observable*;
 
-  // Visits each membership a change of the part at `within`, from the part the
-  // reference names, reaches where what holds the storage tells its waits, as
-  // one telling only that the part may have changed visits them.
-  void ForEachWaitReachedBy(
+  // Visits each list of waits a change of the part at `within`, from the part
+  // the reference names, reaches where what holds the storage tells its waits,
+  // as one telling only that the part may have changed visits them.
+  void ForEachWaitListReachedBy(
       const VariablePart& within,
-      base::FunctionRef<void(WaitMembership&)> visit) const;
+      base::FunctionRef<void(WaitsReached)> visit) const;
 
   // The storage a write through the reference lands in, as the design names
   // it: none where nothing is told about the storage, the place that reports

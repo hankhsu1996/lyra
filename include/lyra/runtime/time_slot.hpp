@@ -165,7 +165,9 @@ inline constexpr RegionRange kReactiveIteration{
 // What the region pass running now holds of its slot, held apart from the
 // region it came out of, which meanwhile collects what the pass places there
 // and does not run itself. It is still the slot's (LRM 4.5), so whoever asks
-// what the slot holds while a pass runs asks this too, and asks it whole.
+// what the slot holds while a pass runs asks this too, and asks it whole,
+// with the reactions the pass set aside to run by rank, which the order of the
+// reactions holds.
 struct PassHoldings {
   explicit PassHoldings(EffectStorage& storage)
       : effects(storage), at_end(storage) {

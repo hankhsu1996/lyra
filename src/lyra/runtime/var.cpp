@@ -177,14 +177,14 @@ auto ErasedReference::ReportsTo() const -> Observable* {
       holder);
 }
 
-void ErasedReference::ForEachWaitReachedBy(
+void ErasedReference::ForEachWaitListReachedBy(
     const VariablePart& within,
-    base::FunctionRef<void(WaitMembership&)> visit) const {
+    base::FunctionRef<void(WaitsReached)> visit) const {
   Observable* const reported_to = ReportsTo();
   if (reported_to == nullptr) {
     return;
   }
-  reported_to->ForEachWaitReachedBy(
+  reported_to->ForEachWaitListReachedBy(
       VariablePart{.path = path.Join(within.path), .run = within.run}, visit);
 }
 

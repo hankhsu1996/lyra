@@ -143,13 +143,10 @@ class Reaction final : public ProcessExecution, public Schedulable {
     return *woken_into_;
   }
 
-  // Where a pass of its region takes it among the reactions woken there
-  // (`ReactionOrder`): zero where it stays where it was placed.
-  [[nodiscard]] auto Rank() const noexcept -> std::uint32_t {
-    return rank_;
-  }
-  void SetRank(std::uint32_t rank) noexcept {
-    rank_ = rank;
+  // Whether a wake places it in a queue, rather than running it at the
+  // occurrence.
+  [[nodiscard]] auto WokenIntoAQueue() const noexcept -> bool {
+    return woken_into_ != nullptr;
   }
 
   // Its number among the nodes of the graph the order ranks over, which the
@@ -175,7 +172,7 @@ class Reaction final : public ProcessExecution, public Schedulable {
   // membership answers once as it is enrolled.
   [[nodiscard]] auto WokenByReachingAlone(
       const Observation& observation) const noexcept -> bool {
-    return woken_into_ != nullptr && observation.DecidesNothing();
+    return WokenIntoAQueue() && observation.DecidesNothing();
   }
 
   // Wakes it as an occurrence reaching such a membership does where it is
@@ -360,7 +357,6 @@ class Reaction final : public ProcessExecution, public Schedulable {
   // one made before is, since the evaluation's own ending may drop every other
   // hold on it.
   std::shared_ptr<RuntimeProcess> made_in_run_;
-  std::uint32_t rank_ = 0;
   std::uint32_t order_node_ = 0;
   // Queued to start, as every static process is (LRM Annex P).
   Disposition disposition_ = Disposition::kRunnable;

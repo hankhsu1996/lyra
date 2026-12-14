@@ -25,6 +25,7 @@
 #include "lyra/runtime/takeover.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/var.hpp"
+#include "lyra/runtime/waits_reached.hpp"
 #include "lyra/support/strength_level.hpp"
 #include "lyra/value/concepts.hpp"
 #include "lyra/value/element_type.hpp"
@@ -676,13 +677,23 @@ class NetName {
   // Recomputes every resolution some of `within` takes part in.
   void Reresolve(RuntimeEffects& runtime, value::BitPositions within);
 
-  // Visits each membership a write of `written` of this name reaches, as one
+  // Visits each list of waits a write of `written` of this name reaches, as one
   // telling only that the part may have changed visits them: under every name
   // of the physical nets its positions are, as their resolution shows them
-  // under each.
-  void ForEachWaitReachedBy(
-      const VariablePart& written,
-      base::FunctionRef<void(WaitMembership&)> visit);
+  // under each. A write of every position of the name is handed as the whole
+  // net.
+  void ForEachWaitListReachedBy(
+      const VariablePart& written, base::FunctionRef<void(WaitsReached)> visit);
+
+  // Visits each list of waits a write of every position of the name reaches,
+  // under every name of its physical nets: what the whole net handed over by
+  // the walk above stands for.
+  void ForEachWaitListOfWhole(base::FunctionRef<void(WaitsReached)> visit);
+
+  // Visits each list of waits enrolled under this name alone, as a change of
+  // every position of it reaches them.
+  virtual void ForEachWaitListUnderThisNameAlone(
+      base::FunctionRef<void(WaitsReached)> visit) = 0;
 
   // Whether a procedural continuous assignment in force covers any of the
   // positions this name reaches, or any of `within` (LRM 10.6.2).
@@ -780,13 +791,13 @@ class NetName {
   virtual void SettleDecision() = 0;
 
   // Which of this name's own positions a write of `written` of it lands in,
-  // which only the net's type says, and the memberships a change of
+  // which only the net's type says, and the lists of waits a change of
   // `positions` of them reaches under this name alone, each visited.
   [[nodiscard]] virtual auto PositionsWrittenBy(
       const VariablePart& written) const -> value::BitPositions = 0;
-  virtual void ForEachWaitReachedUnderThisName(
+  virtual void ForEachWaitListReachedUnderThisName(
       value::BitPositions positions,
-      base::FunctionRef<void(WaitMembership&)> visit) = 0;
+      base::FunctionRef<void(WaitsReached)> visit) = 0;
 
   // The reach holding `position`.
   [[nodiscard]] auto ReachHolding(std::uint32_t position) const -> std::size_t;
@@ -908,11 +919,11 @@ class PhysicalNet {
   // saying this, which is what an alias repeated in two statements states.
   void Admit(const NetPlacement& placement);
 
-  // Visits each membership a change of `positions` of these positions reaches,
-  // under every name over them, each at its own positions.
-  void ForEachWaitReachedAt(
+  // Visits each list of waits a change of `positions` of these positions
+  // reaches, under every name over them, each at its own positions.
+  void ForEachWaitListReachedAt(
       value::BitPositions positions,
-      base::FunctionRef<void(WaitMembership&)> visit) const;
+      base::FunctionRef<void(WaitsReached)> visit) const;
 
   // These positions cut in two at `cut`, which keeps the low part and hands
   // back the high one. Every name here covers the whole of these positions, so
@@ -1306,10 +1317,14 @@ class PositionalNet : public ConnectableNet {
         -> value::BitPositions override {
       return net_->PositionsWrittenBy(written);
     }
-    void ForEachWaitReachedUnderThisName(
+    void ForEachWaitListReachedUnderThisName(
         value::BitPositions positions,
-        base::FunctionRef<void(WaitMembership&)> visit) override {
-      net_->ForEachWaitReachedUnderThisName(positions, visit);
+        base::FunctionRef<void(WaitsReached)> visit) override {
+      net_->ForEachWaitListReachedUnderThisName(positions, visit);
+    }
+    void ForEachWaitListUnderThisNameAlone(
+        base::FunctionRef<void(WaitsReached)> visit) override {
+      net_->ForEachWaitListUnderThisNameAlone(visit);
     }
 
     PositionalNet* net_;
@@ -1374,15 +1389,16 @@ class PositionalNet : public ConnectableNet {
   }
 
   // Which of the net's own positions a write of `written` lands in, and the
-  // memberships a change of `positions` of them reaches, each visited: those
-  // on whatever the member names now, which every wait enrolled through
+  // lists of waits a change of `positions` of them reaches, each visited:
+  // those on whatever the member names now, which every wait enrolled through
   // the member follows as it is bound, and those on the net itself, where a
   // wait reached by any other way stays. An integral net's positions are bits
   // of its value, so a run a write names of the whole is those bits, the ones
   // the net has (LRM 11.5.1). An aggregate's are numbered part by part as only
   // its type knows, while a run names elements (LRM 7.4.5), so a write or a
   // change of some of them is taken as one of the whole: a reader more and
-  // never one fewer.
+  // never one fewer. Such a change is handed as the whole name, which every
+  // change of the net's positions reaches alike.
   [[nodiscard]] auto PositionsWrittenBy(const VariablePart& written) const
       -> value::BitPositions {
     const std::uint64_t count = name_.Count();
@@ -1398,17 +1414,25 @@ class PositionalNet : public ConnectableNet {
     }
     return {.lsb = 0, .width = count};
   }
-  void ForEachWaitReachedUnderThisName(
+  void ForEachWaitListReachedUnderThisName(
       value::BitPositions positions,
-      base::FunctionRef<void(WaitMembership&)> visit) {
-    VariablePart part{};
+      base::FunctionRef<void(WaitsReached)> visit) {
     if constexpr (BitAddressed<T>) {
-      part.run = PositionRun{
-          .first = static_cast<std::int64_t>(positions.lsb),
-          .count = static_cast<std::int64_t>(positions.width)};
+      const VariablePart part{
+          .path = {},
+          .run = PositionRun{
+              .first = static_cast<std::int64_t>(positions.lsb),
+              .count = static_cast<std::int64_t>(positions.width)}};
+      this->ForEachWaitListReachedBy(part, visit);
+      Member().ForEachWaitListReachedBy(part, visit);
+    } else {
+      visit(WholeNameAlone{.name = &name_});
     }
-    this->ForEachWaitReachedBy(part, visit);
-    Member().ForEachWaitReachedBy(part, visit);
+  }
+  void ForEachWaitListUnderThisNameAlone(
+      base::FunctionRef<void(WaitsReached)> visit) {
+    this->ForEachWaitListReachedBy({}, visit);
+    Member().ForEachWaitListReachedBy({}, visit);
   }
 
   // An override has come to cover the net. A driver keeps its contribution

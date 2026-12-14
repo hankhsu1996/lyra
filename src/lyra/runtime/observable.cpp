@@ -489,9 +489,12 @@ auto Observable::EveryEnrolled() -> std::vector<Enrolled> {
   return enrolled;
 }
 
-void Observable::ForEachWaitReachedBy(
-    const VariablePart& written,
-    base::FunctionRef<void(WaitMembership&)> visit) {
+void Observable::ForEachWaitListReachedBy(
+    const VariablePart& written, base::FunctionRef<void(WaitsReached)> visit) {
+  if (written.path.IsWhole() && !written.run.has_value()) {
+    visit(WholePlace{.place = this});
+    return;
+  }
   const Change change = written.run.has_value() && !written.path.IsInexact()
                             ? Change::Elements(written.run)
                             : Change::Whole();
@@ -499,11 +502,40 @@ void Observable::ForEachWaitReachedBy(
       written.path, change,
       Overloaded{
           [&](IntrusiveList<WaitMembership>& enrolled) {
-            enrolled.ForEach(visit);
+            if (!enrolled.Empty()) {
+              visit(&enrolled);
+            }
           },
           [&](PartWaits& enrolled, std::int64_t, const Change&) {
-            enrolled.ForEach([](support::EventEdge) { return true; }, visit);
+            enrolled.ForEachList(
+                [&](IntrusiveList<WaitMembership>& waits) { visit(&waits); });
           }});
+}
+
+void Observable::ForEachWaitList(base::FunctionRef<void(WaitsReached)> visit) {
+  if (!reached_alone_.Empty()) {
+    visit(&reached_alone_);
+  }
+  if (extension_ == nullptr) {
+    return;
+  }
+  const auto visit_list = [&](IntrusiveList<WaitMembership>& waits) {
+    visit(&waits);
+  };
+  const auto visit_node = [&](const auto& self, Node& node) -> void {
+    node.whole.ForEachList(visit_list);
+    if (node.runs != nullptr) {
+      for (auto& [run, waits] : node.runs->by_run) {
+        waits.ForEachList(visit_list);
+      }
+    }
+    if (node.children != nullptr) {
+      for (auto& [step, inside] : node.children->by_step) {
+        self(self, inside);
+      }
+    }
+  };
+  visit_node(visit_node, extension_->root);
 }
 
 }  // namespace lyra::runtime

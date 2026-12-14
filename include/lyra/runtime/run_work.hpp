@@ -45,8 +45,10 @@ struct RunWork {
   std::uint64_t changes_told = 0;
   std::uint64_t memberships_reached = 0;
   std::uint64_t executions_woken = 0;
-  // How many reactions the order last ranked.
+  // How many reactions the order last ranked, and how many waits and lists of
+  // waits all its rankings visited together.
   std::uint64_t reactions_ranked = 0;
+  std::uint64_t ranking_visits = 0;
 };
 
 // What a counting run keeps: its counts, and the region whose execution is
