@@ -24,14 +24,15 @@ namespace lyra::runtime {
 class RuntimeEffects;
 
 // A call of `randomize()` (LRM 18.6, 18.7, 18.11, 18.12) is the steps below,
-// which the code calling it runs in order: begin, name the handles the call
-// lists, reach the objects the handles name, name the other variables the
-// call lists, let the objects state their constraints, add those written with
-// the call, and finish. Beginning runs `pre_randomize()` on the object and
-// answers the problem the call fills; reaching runs it on every random object
-// the call has joined and on each object their own handles reach (LRM
-// 18.6.2); finishing solves it, lands the answer, runs `post_randomize()`
-// where there was one, and answers 1 or 0 (LRM 18.6.1, 18.6.3).
+// which the code calling it runs in order: begin; then state the description
+// -- name the handles the call lists, reach the objects the handles name, name
+// the other variables the call lists, let the objects state their constraints,
+// add those written with the call -- and end the statement, stating it again
+// for as long as ending it takes a step; and finish. Beginning runs
+// `pre_randomize()` on the object and answers the problem the call fills;
+// reaching runs it, once, on every random object the call has joined (LRM
+// 18.6.2); finishing lands the answer, runs `post_randomize()` where there was
+// one, and answers 1 or 0 (LRM 18.6.1, 18.6.3).
 //
 // A class's `randomize()` draws from the object's own generator (LRM 18.14.3);
 // `std::randomize()` from the running thread's (LRM 18.14.2) and always names
@@ -88,28 +89,35 @@ void RandomWalkLeaf(
     const value::ValueType* type);
 void RandomWalkEnd(const value::ObjectRef& problem);
 
-// How the array the storage `whole` names, of type `type`, is resized: kept
-// as far as it reaches and grown by elements at their default (LRM 7.5.1),
-// written as an assignment to it is, and put back by writing what it held.
-// The array is a dynamic array or a queue, made a count long by its type's
-// own body: the one the record states, or, where the type is named, the one
-// the type itself has.
+// How the array the storage `whole` names, of type `type`, is counted and
+// resized: its elements as far as the new count reaches stay, the rest grown
+// at their default (LRM 7.5.1), written as an assignment to it is; and copied
+// whole, the copy written back to put it back. The array is a dynamic array or
+// a queue, made a count long by its type's own body: the one the record
+// states, or, where the type is named, the one the type itself has.
 [[nodiscard]] auto ResizeOf(
     const ErasedReference& whole, const value::ValueType& type) -> ArrayResizer;
 template <value::LyraValue T>
 [[nodiscard]] auto ResizeOf(
     const ErasedReference& whole, const value::ValueType& type)
     -> ArrayResizer {
-  return [whole, &type](std::size_t count) -> std::function<void()> {
-    const T& current = *static_cast<const T*>(whole.storage);
-    auto before = std::make_shared<T>(current);
-    T resized = current.Resized(
-        static_cast<std::int64_t>(count), base::SourceLocation{});
-    WriteLaidOutThrough(whole, type, &resized);
-    return [whole, &type, before] {
-      WriteLaidOutThrough(whole, type, before.get());
-    };
-  };
+  return ArrayResizer{
+      .count =
+          [whole] { return static_cast<const T*>(whole.storage)->Count(); },
+      .resize =
+          [whole, &type](std::size_t count) {
+            T resized = static_cast<const T*>(whole.storage)
+                            ->Resized(
+                                static_cast<std::int64_t>(count),
+                                base::SourceLocation{});
+            WriteLaidOutThrough(whole, type, &resized);
+          },
+      .snapshot = [whole, &type]() -> std::function<void()> {
+        auto now = std::make_shared<T>(*static_cast<const T*>(whole.storage));
+        return [whole, &type, now] {
+          WriteLaidOutThrough(whole, type, now.get());
+        };
+      }};
 }
 
 template <value::LyraValue T>
@@ -235,10 +243,11 @@ template <value::LyraValue T>
   return ConstraintArraySize(problem, array.Erased(), count);
 }
 
-// Whether the call may still choose the size of the array `array` names, so
-// that a value over its elements is stated once that size is held (LRM
-// 18.5.7.1), and whether it chooses the elements, so that reading one the
-// array does not hold is an evaluation error (LRM 18.5.12).
+// Whether the size of the array `array` names is open in this statement, so
+// that what it holds now is not what the answer gives it (LRM 18.4): an
+// element is read where the size holds its position, as `holds` says, and a
+// position past what it holds reads a value nothing constrains, past where
+// `past storage` says the size reaches.
 [[nodiscard]] auto ConstraintSizeOpen(
     const value::ObjectRef& problem, const ErasedReference& array) -> bool;
 template <value::LyraValue T>
@@ -246,34 +255,73 @@ template <value::LyraValue T>
     const value::ObjectRef& problem, const VariableRef<T>& array) -> bool {
   return ConstraintSizeOpen(problem, array.Erased());
 }
-[[nodiscard]] auto ConstraintChoosesElementsOf(
+[[nodiscard]] auto ConstraintHolds(
+    const value::ObjectRef& problem, const ErasedReference& array,
+    std::int64_t position) -> std::int64_t;
+template <value::LyraValue T>
+[[nodiscard]] auto ConstraintHolds(
+    const value::ObjectRef& problem, const VariableRef<T>& array,
+    std::int64_t position) -> std::int64_t {
+  return ConstraintHolds(problem, array.Erased(), position);
+}
+[[nodiscard]] auto ConstraintPastStorage(
+    const value::ObjectRef& problem, const ErasedReference& array)
+    -> std::int64_t;
+template <value::LyraValue T>
+[[nodiscard]] auto ConstraintPastStorage(
+    const value::ObjectRef& problem, const VariableRef<T>& array)
+    -> std::int64_t {
+  return ConstraintPastStorage(problem, array.Erased());
+}
+// A value as wide as `like` that nothing chooses: what a position past the
+// array's storage reads, and a reduction over an array whose size is open.
+[[nodiscard]] auto ConstraintUnknown(
+    const value::ObjectRef& p, std::int64_t like) -> std::int64_t;
+// A `foreach` or a reduction over the array `array` names, whose size is open,
+// is stated once its size is chosen and held (LRM 18.5.7.1); and the
+// constraints of a `foreach` over it are stated between entering and leaving.
+void ConstraintIterate(
+    const value::ObjectRef& problem, const ErasedReference& array);
+template <value::LyraValue T>
+void ConstraintIterate(
+    const value::ObjectRef& problem, const VariableRef<T>& array) {
+  ConstraintIterate(problem, array.Erased());
+}
+void ConstraintEnterIteration(
+    const value::ObjectRef& problem, const ErasedReference& array);
+template <value::LyraValue T>
+void ConstraintEnterIteration(
+    const value::ObjectRef& problem, const VariableRef<T>& array) {
+  ConstraintEnterIteration(problem, array.Erased());
+}
+void ConstraintLeaveIteration(const value::ObjectRef& problem);
+// Whether reading an element the array `array` names does not hold is an
+// evaluation error (LRM 18.5.12).
+[[nodiscard]] auto ConstraintPastEndFails(
     const value::ObjectRef& problem, const ErasedReference& array) -> bool;
 template <value::LyraValue T>
-[[nodiscard]] auto ConstraintChoosesElementsOf(
+[[nodiscard]] auto ConstraintPastEndFails(
     const value::ObjectRef& problem, const VariableRef<T>& array) -> bool {
-  return ConstraintChoosesElementsOf(problem, array.Erased());
+  return ConstraintPastEndFails(problem, array.Erased());
 }
 
 // The terms with no value (LRM 18.5.12): a member read or a method called
 // through a null handle, an element a random array does not hold, and a member
 // of a tagged union its tag does not name (LRM 11.9), each an evaluation error
-// where the operation was written; and a value over the elements of an array
-// whose size the call has still to choose (LRM 18.5.7.1).
+// where the operation was written.
 [[nodiscard]] auto ConstraintNoObject(
     const value::ObjectRef& p, base::SourceLocation at) -> std::int64_t;
 [[nodiscard]] auto ConstraintNoElement(
     const value::ObjectRef& p, base::SourceLocation at) -> std::int64_t;
 [[nodiscard]] auto ConstraintWrongTag(
     const value::ObjectRef& p, base::SourceLocation at) -> std::int64_t;
-[[nodiscard]] auto ConstraintAfterSizes(const value::ObjectRef& p)
-    -> std::int64_t;
 
-// Settles what is chosen first -- the size of every random array a constraint
-// sized (LRM 18.5.7.1), and every variable a function a constraint calls is
-// handed (LRM 18.5.11) -- answering whether the call has to state its
-// description again, now with those held.
-[[nodiscard]] auto RandomizeSettleFirst(const value::ObjectRef& problem)
-    -> bool;
+// Ends a statement of the description, answering whether the call takes a
+// step and states it again: grows an array the constraints read past, or
+// chooses and holds what a function is handed (LRM 18.5.11), a size an
+// iteration waits for (LRM 18.5.7.1), or an answer's size past what its array
+// holds; otherwise draws the answer.
+[[nodiscard]] auto RandomizeNextStep(const value::ObjectRef& problem) -> bool;
 // The variable `variable` is handed to a function a constraint calls.
 void ConstraintWant(const value::ObjectRef& p, std::int64_t variable);
 
@@ -446,7 +494,8 @@ void ConstraintDistributionDefault(
 [[nodiscard]] auto ConstraintUniqueSet(const value::ObjectRef& p)
     -> std::int64_t;
 void ConstraintUniqueMember(
-    const value::ObjectRef& p, std::int64_t set, std::int64_t term);
+    const value::ObjectRef& p, std::int64_t set, std::int64_t term,
+    std::int64_t present);
 void ConstraintUniqueRequire(
     const value::ObjectRef& p, std::int64_t set, std::int64_t guard);
 

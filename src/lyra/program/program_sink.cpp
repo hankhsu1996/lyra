@@ -1087,10 +1087,16 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_constraint_no_object", &lyra_rt_constraint_no_object);
   add("lyra_rt_constraint_no_element", &lyra_rt_constraint_no_element);
   add("lyra_rt_constraint_wrong_tag", &lyra_rt_constraint_wrong_tag);
-  add("lyra_rt_constraint_after_sizes", &lyra_rt_constraint_after_sizes);
   add("lyra_rt_constraint_size_open", &lyra_rt_constraint_size_open);
-  add("lyra_rt_constraint_chooses_elements_of",
-      &lyra_rt_constraint_chooses_elements_of);
+  add("lyra_rt_constraint_holds", &lyra_rt_constraint_holds);
+  add("lyra_rt_constraint_past_storage", &lyra_rt_constraint_past_storage);
+  add("lyra_rt_constraint_unknown", &lyra_rt_constraint_unknown);
+  add("lyra_rt_constraint_iterate", &lyra_rt_constraint_iterate);
+  add("lyra_rt_constraint_enter_iteration",
+      &lyra_rt_constraint_enter_iteration);
+  add("lyra_rt_constraint_leave_iteration",
+      &lyra_rt_constraint_leave_iteration);
+  add("lyra_rt_constraint_past_end_fails", &lyra_rt_constraint_past_end_fails);
   add("lyra_rt_constraint_admits", &lyra_rt_constraint_admits);
   add("lyra_rt_constraint_held_as", &lyra_rt_constraint_held_as);
   add("lyra_rt_constraint_unselected", &lyra_rt_constraint_unselected);
@@ -1110,7 +1116,7 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_constraint_unique_require", &lyra_rt_constraint_unique_require);
   add("lyra_rt_constraint_array_size", &lyra_rt_constraint_array_size);
   add("lyra_rt_constraint_want", &lyra_rt_constraint_want);
-  add("lyra_rt_randomize_settle_first", &lyra_rt_randomize_settle_first);
+  add("lyra_rt_randomize_next_step", &lyra_rt_randomize_next_step);
   add("lyra_rt_rand_mode_set", &lyra_rt_rand_mode_set);
   add("lyra_rt_rand_mode_get", &lyra_rt_rand_mode_get);
   add("lyra_rt_object_rand_mode_set", &lyra_rt_object_rand_mode_set);

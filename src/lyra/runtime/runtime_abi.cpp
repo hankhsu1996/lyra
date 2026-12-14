@@ -2932,19 +2932,48 @@ auto lyra_rt_constraint_wrong_tag(const void* problem, const void* location)
       Read<ObjectRef>(problem), SourceLocationAt(location));
 }
 
-auto lyra_rt_constraint_after_sizes(const void* problem) -> std::int64_t {
-  return lyra::runtime::ConstraintAfterSizes(Read<ObjectRef>(problem));
-}
-
 auto lyra_rt_constraint_size_open(const void* problem, const void* reference)
     -> bool {
   return lyra::runtime::ConstraintSizeOpen(
       Read<ObjectRef>(problem), ErasedAt(reference));
 }
 
-auto lyra_rt_constraint_chooses_elements_of(
+auto lyra_rt_constraint_holds(
+    const void* problem, const void* reference, std::int64_t position)
+    -> std::int64_t {
+  return lyra::runtime::ConstraintHolds(
+      Read<ObjectRef>(problem), ErasedAt(reference), position);
+}
+
+auto lyra_rt_constraint_past_storage(const void* problem, const void* reference)
+    -> std::int64_t {
+  return lyra::runtime::ConstraintPastStorage(
+      Read<ObjectRef>(problem), ErasedAt(reference));
+}
+
+auto lyra_rt_constraint_unknown(const void* problem, std::int64_t like)
+    -> std::int64_t {
+  return lyra::runtime::ConstraintUnknown(Read<ObjectRef>(problem), like);
+}
+
+void lyra_rt_constraint_iterate(const void* problem, const void* reference) {
+  lyra::runtime::ConstraintIterate(
+      Read<ObjectRef>(problem), ErasedAt(reference));
+}
+
+void lyra_rt_constraint_enter_iteration(
+    const void* problem, const void* reference) {
+  lyra::runtime::ConstraintEnterIteration(
+      Read<ObjectRef>(problem), ErasedAt(reference));
+}
+
+void lyra_rt_constraint_leave_iteration(const void* problem) {
+  lyra::runtime::ConstraintLeaveIteration(Read<ObjectRef>(problem));
+}
+
+auto lyra_rt_constraint_past_end_fails(
     const void* problem, const void* reference) -> bool {
-  return lyra::runtime::ConstraintChoosesElementsOf(
+  return lyra::runtime::ConstraintPastEndFails(
       Read<ObjectRef>(problem), ErasedAt(reference));
 }
 
@@ -3019,8 +3048,10 @@ auto lyra_rt_constraint_unique_set(const void* problem) -> std::int64_t {
 }
 
 void lyra_rt_constraint_unique_member(
-    const void* problem, std::int64_t set, std::int64_t term) {
-  lyra::runtime::ConstraintUniqueMember(Read<ObjectRef>(problem), set, term);
+    const void* problem, std::int64_t set, std::int64_t term,
+    std::int64_t present) {
+  lyra::runtime::ConstraintUniqueMember(
+      Read<ObjectRef>(problem), set, term, present);
 }
 
 void lyra_rt_constraint_unique_require(
@@ -3039,8 +3070,8 @@ void lyra_rt_constraint_want(const void* problem, std::int64_t variable) {
   lyra::runtime::ConstraintWant(Read<ObjectRef>(problem), variable);
 }
 
-auto lyra_rt_randomize_settle_first(const void* problem) -> bool {
-  return lyra::runtime::RandomizeSettleFirst(Read<ObjectRef>(problem));
+auto lyra_rt_randomize_next_step(const void* problem) -> bool {
+  return lyra::runtime::RandomizeNextStep(Read<ObjectRef>(problem));
 }
 
 void lyra_rt_rand_mode_set(

@@ -14,9 +14,15 @@
 
 namespace lyra::runtime {
 
-// Makes a random array `count` elements big, answering how to make it what it
-// was again.
-using ArrayResizer = std::function<std::function<void()>(std::size_t count)>;
+// How a random array's size is read and changed: `count` answers how many
+// elements it holds now, `resize` makes it `count` elements big, and
+// `snapshot` answers how to make it what it holds now again, its elements at
+// any depth included.
+struct ArrayResizer {
+  std::function<std::size_t()> count;
+  std::function<void(std::size_t count)> resize;
+  std::function<std::function<void()>()> snapshot;
+};
 
 // What a run's command line says of how `randomize()` draws, and whether the
 // run has already told the user a call drew past what it can count.
@@ -40,14 +46,16 @@ class RandomizeSettings {
   bool past_budget_reported_ = false;
 };
 
-// A random variable as its owner keeps its mode and its cycle: the variable the
-// class declares, by where its storage lies -- a property by its offset within
-// its object, where every property lies at a place its class fixes, so a copy
-// of the object (LRM 8.12) names its own alike, and what the run keeps by its
-// address -- and the positions that reach an element of it, at any depth,
-// empty for the variable itself. An element is named by its positions rather
-// than its own storage, which moves when an array holding it is resized and is
-// then free for another variable (LRM 18.8).
+// A random variable as whatever keeps something of it names it: the variable
+// the source declares, by where its storage lies, and the positions that reach
+// an element of it, at any depth, empty for the variable itself. An owner
+// keeping modes and cycles names a property by its offset within its object,
+// where every property lies at a place its class fixes, so a copy of the
+// object (LRM 8.12) names its own alike, and a static property by its address;
+// a call, which spans objects, names every variable it holds by its address.
+// An element is named by its positions rather than its own storage, which
+// moves when an array holding it is resized and is then free for another
+// variable (LRM 18.8).
 struct RandomVariablePath {
   std::uintptr_t declared;
   std::vector<std::size_t> positions;

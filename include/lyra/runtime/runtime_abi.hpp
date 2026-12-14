@@ -541,10 +541,20 @@ auto lyra_rt_constraint_no_element(const void* problem, const void* location)
     -> std::int64_t;
 auto lyra_rt_constraint_wrong_tag(const void* problem, const void* location)
     -> std::int64_t;
-auto lyra_rt_constraint_after_sizes(const void* problem) -> std::int64_t;
 auto lyra_rt_constraint_size_open(const void* problem, const void* reference)
     -> bool;
-auto lyra_rt_constraint_chooses_elements_of(
+auto lyra_rt_constraint_holds(
+    const void* problem, const void* reference, std::int64_t position)
+    -> std::int64_t;
+auto lyra_rt_constraint_past_storage(const void* problem, const void* reference)
+    -> std::int64_t;
+auto lyra_rt_constraint_unknown(const void* problem, std::int64_t like)
+    -> std::int64_t;
+void lyra_rt_constraint_iterate(const void* problem, const void* reference);
+void lyra_rt_constraint_enter_iteration(
+    const void* problem, const void* reference);
+void lyra_rt_constraint_leave_iteration(const void* problem);
+auto lyra_rt_constraint_past_end_fails(
     const void* problem, const void* reference) -> bool;
 auto lyra_rt_constraint_admits(const void* problem, std::int64_t guard) -> bool;
 auto lyra_rt_constraint_held_as(
@@ -572,14 +582,15 @@ void lyra_rt_constraint_distribution_default(
     const void* problem, std::int64_t distribution, std::int64_t weight);
 auto lyra_rt_constraint_unique_set(const void* problem) -> std::int64_t;
 void lyra_rt_constraint_unique_member(
-    const void* problem, std::int64_t set, std::int64_t term);
+    const void* problem, std::int64_t set, std::int64_t term,
+    std::int64_t present);
 void lyra_rt_constraint_unique_require(
     const void* problem, std::int64_t set, std::int64_t guard);
 auto lyra_rt_constraint_array_size(
     const void* problem, const void* reference, std::int64_t count)
     -> std::int64_t;
 void lyra_rt_constraint_want(const void* problem, std::int64_t variable);
-auto lyra_rt_randomize_settle_first(const void* problem) -> bool;
+auto lyra_rt_randomize_next_step(const void* problem) -> bool;
 
 // LRM 18.8 and 18.9. A variable crosses as a reference to it, which names the
 // object or the run owning it; a block by its name on an object, or a static

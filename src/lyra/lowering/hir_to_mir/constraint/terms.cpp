@@ -176,6 +176,13 @@ auto ChoiceTerm(
   };
   auto index_term = IndexTerm(w, element, array);
   if (!index_term) return std::unexpected(std::move(index_term.error()));
+  // Where the call may choose the array's size, a position is the element
+  // there where the answer's size holds it, and what a read past the array
+  // gives where it does not (LRM 7.4.5); past what the array holds now, it is
+  // a value nothing constrains where the size passes that, until the array is
+  // grown.
+  const VariablePlace* sized =
+      SizeChosenIn(w, array, HirExpr(w, element.from).type);
   return TermStated(w, [&](mir::LocalId result) {
     return ByIndexChoice(
         w, element, *index_term,
@@ -188,12 +195,24 @@ auto ChoiceTerm(
                   MirTypeOf(at, element.select)),
               reached);
           if (!past_end) return std::unexpected(std::move(past_end.error()));
-          const mir::LocalId so_far = at.Bind(term_type, *past_end);
+          const mir::LocalId absent = at.Bind(term_type, *past_end);
+          const mir::LocalId so_far = at.Bind(
+              term_type, sized == nullptr
+                             ? at.ReadTerm(absent)
+                             : PastStorageRead(at, *sized, absent));
           auto each = AtEachPosition(
               at, element, array,
               [&](const ConstraintWriter& in) -> diag::Result<void> {
                 auto arm = reached(in);
                 if (!arm) return std::unexpected(std::move(arm.error()));
+                if (sized != nullptr) {
+                  auto count = BoundPosition(in, element);
+                  if (!count) return std::unexpected(std::move(count.error()));
+                  arm = in.Term(
+                      BuiltinFn::kConstraintSelect,
+                      {HoldsTerm(in, *sized, *count), *arm,
+                       in.ReadTerm(absent)});
+                }
                 auto position = TermOf(in, element.index.expr);
                 if (!position) {
                   return std::unexpected(std::move(position.error()));
@@ -221,36 +240,6 @@ auto ChoiceTerm(
   });
 }
 
-// The array `array` names, of the HIR type `type`, where the call may choose
-// its size: only a dynamic array's or a queue's that is a variable of the
-// problem (LRM 18.4, 18.5.7.1).
-auto SizeChosenIn(
-    const ConstraintWriter& w, const Place& array, hir::TypeId type)
-    -> const VariablePlace* {
-  const hir::Type& held = w.Lowerer().Owner().Hir().types.Get(type);
-  if (!held.Is<hir::DynamicArrayType>() && !held.Is<hir::QueueType>()) {
-    return nullptr;
-  }
-  return std::get_if<VariablePlace>(&array);
-}
-
-// The term `form` makes of what reads the elements of the array `array`, of
-// the HIR type `type`, once its size is settled.
-auto WhereSizeIsHeld(
-    const ConstraintWriter& w, const Place& array, hir::TypeId type,
-    const PartForm& form) -> diag::Result<mir::ExprId> {
-  if (SizeChosenIn(w, array, type) == nullptr) {
-    return form(w);
-  }
-  const PartForm waits = [](const ConstraintWriter& at) {
-    return diag::Result<mir::ExprId>{AfterSizesTerm(at)};
-  };
-  return TermStated(w, [&](mir::LocalId result) {
-    return WhereSizeIsSettled(
-        w, array, type, Assigning(result, waits), Assigning(result, form));
-  });
-}
-
 // The term `form` makes of the part the name `name` reaches through `element`,
 // selected from `array`, `width` bits wide: by the choice among positions
 // where the call may choose the index, and otherwise at the position the
@@ -268,9 +257,8 @@ auto PositionedTerm(
 }
 
 // The term `form` makes of the part the name `name` reaches through `element`,
-// `width` bits wide, where the name is reached and the size of the array the
-// element lies in is settled (LRM 18.5.7.1). Where a handle on the way names no
-// object, the term is the error of reading through it (LRM 8.4, 18.5.12).
+// `width` bits wide, where the name is reached. Where a handle on the way names
+// no object, the term is the error of reading through it (LRM 8.4, 18.5.12).
 auto ReachedPositionedTerm(
     const ConstraintWriter& w, hir::ExprId name,
     const PositionedElement& element, std::int64_t width, const PartForm& form)
@@ -279,11 +267,7 @@ auto ReachedPositionedTerm(
       w, name, [&](const ConstraintWriter& at) -> diag::Result<mir::ExprId> {
         auto array = PlaceOf(at, element.from);
         if (!array) return std::unexpected(std::move(array.error()));
-        return WhereSizeIsHeld(
-            at, *array, HirExpr(at, element.from).type,
-            [&](const ConstraintWriter& in) {
-              return PositionedTerm(in, name, element, *array, width, form);
-            });
+        return PositionedTerm(at, name, element, *array, width, form);
       });
 }
 
@@ -526,33 +510,43 @@ auto SubjectExtremeTerm(
        w.Bool(written_signed)});
 }
 
-// A walk over the elements of an array, writing a statement for each it
-// visits: those at one level, or the singular ones at any depth.
-using ElementWalk = auto (*)(
-    const ConstraintWriter&, const Place&, hir::TypeId, diag::SourceSpan,
-    const ElementStatement&) -> diag::Result<void>;
+// The term made of an array, written where the writer it is handed is, given
+// the array's place.
+using ArrayForm = std::function<diag::Result<mir::ExprId>(
+    const ConstraintWriter&, const Place& array)>;
+
+// The term `form` makes of the array `array_id` names, written where the array
+// can be reached.
+auto ArrayTerm(
+    const ConstraintWriter& w, hir::ExprId array_id, const ArrayForm& form)
+    -> diag::Result<mir::ExprId> {
+  if (IsArraySlice(w, array_id)) {
+    return Unsupported(
+        HirExpr(w, array_id).span, "a slice of an unpacked array");
+  }
+  return ReachedTerm(
+      w, array_id,
+      [&](const ConstraintWriter& at) -> diag::Result<mir::ExprId> {
+        auto place = PlaceOf(at, array_id);
+        if (!place) return std::unexpected(std::move(place.error()));
+        return form(at, *place);
+      });
+}
 
 using ElementFold = std::function<diag::Result<mir::ExprId>(
     const WalkedElement&, mir::ExprId so_far)>;
 
-// The elements `walk` visits of the array `array_id` names, folded into one
-// term from `start`: `fold` answers the term after one more element, given the
-// element and the term so far. The elements are those the array holds where
-// the description is stated, so a size a constraint chose is the one walked
-// (LRM 18.5.7.1).
-auto FoldElements(
-    const ConstraintWriter& w, hir::ExprId array_id, mir::ExprId start,
-    const ElementFold& fold, ElementWalk walk) -> diag::Result<mir::ExprId>;
-
-// The fold over each element `walk` visits of the array `array`, of the HIR
-// type `type`, where `w` is, the array reached and its size held (LRM
-// 18.5.7.1).
+// The elements of the array `array`, of the HIR type `type`, folded into one
+// term from `start` where `w` is: `fold` answers the term after one more
+// element, given the element and the term so far. The elements are those the
+// array holds where the description is stated, so a size a step chose is the
+// one walked (LRM 18.5.7.1).
 auto FoldEachElement(
     const ConstraintWriter& w, const Place& array, hir::TypeId type,
-    diag::SourceSpan span, mir::ExprId start, const ElementFold& fold,
-    ElementWalk walk) -> diag::Result<mir::ExprId> {
+    diag::SourceSpan span, mir::ExprId start, const ElementFold& fold)
+    -> diag::Result<mir::ExprId> {
   const mir::LocalId acc = w.Bind(w.Unit().builtins.machine_int64, start);
-  auto walked = walk(
+  auto walked = AtEachElement(
       w, array, type, span, [&](const WalkedElement& e) -> diag::Result<void> {
         auto next = fold(e, e.writer->ReadTerm(acc));
         if (!next) return std::unexpected(std::move(next.error()));
@@ -566,36 +560,64 @@ auto FoldEachElement(
 // Whether `left` matches any single value the unpacked array `array` names
 // holds, at any depth, each element the problem holds where `w` is (LRM
 // 11.4.13): each element matched as the program matches one, the answers
-// joined by OR.
+// joined by OR. Where a size the call chooses is open, an element matches only
+// where the answer holds it, and past what an array holds now, a match is a
+// bit nothing constrains until the array is grown.
 auto ElementsMatch(
     const ConstraintWriter& w, SymbolicValue left, hir::ExprId array)
     -> diag::Result<mir::ExprId> {
   const mir::LocalId held = w.Bind(w.Unit().builtins.machine_int64, left.term);
   const mir::TypeId bit = w.Unit().builtins.bit1;
-  const ElementFold equal_to =
-      [&](const WalkedElement& e,
-          mir::ExprId so_far) -> diag::Result<mir::ExprId> {
-    const ConstraintWriter& at = *e.writer;
-    const SymbolicDomain domain = ConstraintLowerer(at).DomainAt(at.Frame());
-    auto matched = MatchesSingleValue(
-        at.Unit(), domain,
-        SymbolicValue{.term = at.ReadTerm(held), .type = left.type},
-        SymbolicValue{
-            .term = PlaceTerm(at, e.element),
-            .type = at.Lowerer().Owner().TranslateType(e.element_type)});
-    if (!matched) return std::unexpected(std::move(matched.error()));
-    auto as_bit = domain.AtType(*matched, bit);
-    if (!as_bit) return std::unexpected(std::move(as_bit.error()));
-    auto any = domain.Binary(
-        hir::BinaryOp::kBitwiseOr, SymbolicValue{.term = so_far, .type = bit},
-        *as_bit, bit);
-    if (!any) return std::unexpected(std::move(any.error()));
-    return any->term;
+  const ArrayForm found_in_place =
+      [&](const ConstraintWriter& at,
+          const Place& place) -> diag::Result<mir::ExprId> {
+    const mir::LocalId any =
+        at.Bind(at.Unit().builtins.machine_int64, NumberTermOfWidth(at, 0, 1));
+    const mir::LocalId whole =
+        at.Bind(at.Unit().builtins.machine_int64, NumberTermOfWidth(at, 1, 1));
+    auto walked = AtEachSingularElement(
+        at, place, HirExpr(at, array).type, HirExpr(at, array).span, whole,
+        [&](const WalkedElement& e, mir::ExprId present) -> diag::Result<void> {
+          const ConstraintWriter& in = *e.writer;
+          const SymbolicDomain domain =
+              ConstraintLowerer(in).DomainAt(in.Frame());
+          auto matched = MatchesSingleValue(
+              in.Unit(), domain,
+              SymbolicValue{.term = in.ReadTerm(held), .type = left.type},
+              SymbolicValue{
+                  .term = PlaceTerm(in, e.element),
+                  .type = in.Lowerer().Owner().TranslateType(e.element_type)});
+          if (!matched) return std::unexpected(std::move(matched.error()));
+          auto as_bit = domain.AtType(*matched, bit);
+          if (!as_bit) return std::unexpected(std::move(as_bit.error()));
+          auto found = domain.Binary(
+              hir::BinaryOp::kBitwiseAnd,
+              SymbolicValue{.term = present, .type = bit}, *as_bit, bit);
+          if (!found) return std::unexpected(std::move(found.error()));
+          auto either = domain.Binary(
+              hir::BinaryOp::kBitwiseOr,
+              SymbolicValue{.term = in.ReadTerm(any), .type = bit}, *found,
+              bit);
+          if (!either) return std::unexpected(std::move(either.error()));
+          in.AssignTerm(any, either->term);
+          return {};
+        },
+        [&](const ConstraintWriter& in,
+            mir::ExprId present) -> diag::Result<void> {
+          in.AssignTerm(
+              any,
+              in.Term(
+                  BuiltinFn::kConstraintSelect,
+                  {present,
+                   in.Term(BuiltinFn::kConstraintUnknown, {in.ReadTerm(any)}),
+                   in.ReadTerm(any)}));
+          return {};
+        });
+    if (!walked) return std::unexpected(std::move(walked.error()));
+    return at.ReadTerm(any);
   };
   const PartForm found_in = [&](const ConstraintWriter& at) {
-    return FoldElements(
-        at, array, NumberTermOfWidth(at, 0, 1), equal_to,
-        AtEachSingularElement);
+    return ArrayTerm(at, array, found_in_place);
   };
   const std::optional<PositionedElement> element =
       PositionedElementOf(w, array);
@@ -657,10 +679,7 @@ auto ArraySizeTerm(const ConstraintWriter& w, hir::ExprId array)
       w, array, [&](const ConstraintWriter& at) -> diag::Result<mir::ExprId> {
         auto place = VariablePlaceOf(at, array);
         if (!place) return std::unexpected(std::move(place.error()));
-        const NamedReference named = ReferenceTo(at, *place);
-        return at.Term(
-            BuiltinFn::kConstraintArraySize,
-            {named.Reference(at.Block()), SizeNow(at, named)});
+        return SizeTerm(at, *place);
       });
 }
 
@@ -751,28 +770,6 @@ auto ComputedFirst(
   });
 }
 
-auto FoldElements(
-    const ConstraintWriter& w, hir::ExprId array_id, mir::ExprId start,
-    const ElementFold& fold, ElementWalk walk) -> diag::Result<mir::ExprId> {
-  const hir::Expr& array = HirExpr(w, array_id);
-  if (IsArraySlice(w, array_id)) {
-    return Unsupported(array.span, "a slice of an unpacked array");
-  }
-  const mir::LocalId first = w.Bind(w.Unit().builtins.machine_int64, start);
-  return ReachedTerm(
-      w, array_id,
-      [&](const ConstraintWriter& at) -> diag::Result<mir::ExprId> {
-        auto place = PlaceOf(at, array_id);
-        if (!place) return std::unexpected(std::move(place.error()));
-        return WhereSizeIsHeld(
-            at, *place, array.type, [&](const ConstraintWriter& in) {
-              return FoldEachElement(
-                  in, *place, array.type, array.span, in.ReadTerm(first), fold,
-                  walk);
-            });
-      });
-}
-
 // The writer for the `with` clause `clause` at the element `e` (LRM 7.12.4):
 // the clause's element is the array's own element there. The element and the
 // index are also declared as the variables the clause names, as the closure a
@@ -816,65 +813,90 @@ auto ReductionTerm(
   const mir::TypeId result = MirTypeOf(w, id);
   const mir::LocalId seeded =
       w.Bind(w.Unit().builtins.machine_bool, w.Bool(false));
-  return FoldElements(
-      w, reduction.array, NumberTermOfWidth(w, 0, WidthOf(w, id)),
+  const mir::LocalId start = w.Bind(
+      w.Unit().builtins.machine_int64, NumberTermOfWidth(w, 0, WidthOf(w, id)));
+  const ElementFold fold =
       [&](const WalkedElement& e,
           mir::ExprId so_far) -> diag::Result<mir::ExprId> {
-        const ConstraintWriter& at = *e.writer;
-        SymbolicValue key{
-            .term = PlaceTerm(at, e.element),
-            .type = at.Lowerer().Owner().TranslateType(e.element_type)};
-        if (reduction.method->with_clause.has_value()) {
-          const hir::WithClause& clause = *reduction.method->with_clause;
-          if (!at.Unit().types.Get(e.index_type).IsIntegral()) {
-            return Unsupported(
-                HirExpr(w, reduction.array).span,
-                "a reduction with a 'with' clause over an array whose index is "
-                "not integral");
-          }
-          const ConstraintWriter bound = BindIteration(at, clause, e);
-          auto term = TermOf(bound, clause.expr);
-          if (!term) return term;
-          key =
-              SymbolicValue{.term = *term, .type = MirTypeOf(at, clause.expr)};
-        }
-        auto converted = ConstraintLowerer(at)
-                             .DomainAt(at.Frame())
-                             .ValueConversion(key, result);
-        if (!converted) return std::unexpected(std::move(converted.error()));
-        const mir::LocalId before =
-            at.Bind(at.Unit().builtins.machine_int64, so_far);
-        const mir::LocalId held =
-            at.Bind(at.Unit().builtins.machine_int64, converted->term);
-        auto next = TermStated(at, [&](mir::LocalId folded) {
-          return WhereHolds(
-              at, at.Block().ReadLocal(seeded, at.Unit().builtins.machine_bool),
-              [&](const ConstraintWriter& in) -> diag::Result<void> {
-                auto combined =
-                    ConstraintLowerer(in)
-                        .DomainAt(in.Frame())
-                        .Binary(
-                            reduction.op,
-                            SymbolicValue{
-                                .term = in.ReadTerm(before), .type = result},
-                            SymbolicValue{
-                                .term = in.ReadTerm(held), .type = result},
-                            result);
-                if (!combined) {
-                  return std::unexpected(std::move(combined.error()));
-                }
-                in.AssignTerm(folded, combined->term);
+    const ConstraintWriter& at = *e.writer;
+    SymbolicValue key{
+        .term = PlaceTerm(at, e.element),
+        .type = at.Lowerer().Owner().TranslateType(e.element_type)};
+    if (reduction.method->with_clause.has_value()) {
+      const hir::WithClause& clause = *reduction.method->with_clause;
+      if (!at.Unit().types.Get(e.index_type).IsIntegral()) {
+        return Unsupported(
+            HirExpr(w, reduction.array).span,
+            "a reduction with a 'with' clause over an array whose index is "
+            "not integral");
+      }
+      const ConstraintWriter bound = BindIteration(at, clause, e);
+      auto term = TermOf(bound, clause.expr);
+      if (!term) return term;
+      key = SymbolicValue{.term = *term, .type = MirTypeOf(at, clause.expr)};
+    }
+    auto converted =
+        ConstraintLowerer(at).DomainAt(at.Frame()).ValueConversion(key, result);
+    if (!converted) return std::unexpected(std::move(converted.error()));
+    const mir::LocalId before =
+        at.Bind(at.Unit().builtins.machine_int64, so_far);
+    const mir::LocalId held =
+        at.Bind(at.Unit().builtins.machine_int64, converted->term);
+    auto next = TermStated(at, [&](mir::LocalId folded) {
+      return WhereHolds(
+          at, at.Block().ReadLocal(seeded, at.Unit().builtins.machine_bool),
+          [&](const ConstraintWriter& in) -> diag::Result<void> {
+            auto combined =
+                ConstraintLowerer(in)
+                    .DomainAt(in.Frame())
+                    .Binary(
+                        reduction.op,
+                        SymbolicValue{
+                            .term = in.ReadTerm(before), .type = result},
+                        SymbolicValue{
+                            .term = in.ReadTerm(held), .type = result},
+                        result);
+            if (!combined) {
+              return std::unexpected(std::move(combined.error()));
+            }
+            in.AssignTerm(folded, combined->term);
+            return {};
+          },
+          [&](const ConstraintWriter& in) -> diag::Result<void> {
+            in.AssignTerm(folded, in.ReadTerm(held));
+            return {};
+          });
+    });
+    at.Assign(seeded, at.Unit().builtins.machine_bool, at.Bool(true));
+    return next;
+  };
+  const hir::Expr& array = HirExpr(w, reduction.array);
+  return ArrayTerm(
+      w, reduction.array,
+      [&](const ConstraintWriter& at,
+          const Place& place) -> diag::Result<mir::ExprId> {
+        return TermStated(at, [&](mir::LocalId folded) {
+          return WhereSizeIsOpen(
+              at, place, array.type,
+              // A reduction over an array whose size is open is a value
+              // nothing constrains until a step has chosen and held the size
+              // (LRM 18.5.7.1, 18.5.7.2).
+              [&](const ConstraintWriter& in,
+                  const VariablePlace& sized) -> diag::Result<void> {
+                IterationWaits(in, sized);
+                in.AssignTerm(
+                    folded,
+                    in.Term(
+                        BuiltinFn::kConstraintUnknown, {in.ReadTerm(start)}));
                 return {};
               },
-              [&](const ConstraintWriter& in) -> diag::Result<void> {
-                in.AssignTerm(folded, in.ReadTerm(held));
-                return {};
-              });
+              Assigning(folded, [&](const ConstraintWriter& in) {
+                return FoldEachElement(
+                    in, place, array.type, array.span, in.ReadTerm(start),
+                    fold);
+              }));
         });
-        at.Assign(seeded, at.Unit().builtins.machine_bool, at.Bool(true));
-        return next;
-      },
-      AtEachElement);
+      });
 }
 
 // The term of the member `id` reads of a packed tagged union whose term the
@@ -978,23 +1000,70 @@ auto PlaceTerm(const ConstraintWriter& w, const Place& place) -> mir::ExprId {
       place);
 }
 
-auto WhereSizeIsSettled(
-    const ConstraintWriter& w, const Place& array, hir::TypeId type,
-    const PartStatement& waits, const PartStatement& held)
-    -> diag::Result<void> {
-  const VariablePlace* chosen = SizeChosenIn(w, array, type);
-  if (chosen == nullptr) {
-    return held(w);
+auto SizeChosenIn(
+    const ConstraintWriter& w, const Place& array, hir::TypeId type)
+    -> const VariablePlace* {
+  const hir::Type& held = w.Lowerer().Owner().Hir().types.Get(type);
+  if (!held.Is<hir::DynamicArrayType>() && !held.Is<hir::QueueType>()) {
+    return nullptr;
   }
-  const mir::ExprId open = w.Call(
-      BuiltinFn::kConstraintSizeOpen,
-      {w.Problem(), ReferenceTo(w, *chosen).Reference(w.Block())},
-      w.Unit().builtins.machine_bool);
-  return WhereHolds(w, open, waits, held);
+  return std::get_if<VariablePlace>(&array);
 }
 
-auto AfterSizesTerm(const ConstraintWriter& w) -> mir::ExprId {
-  return w.Term(BuiltinFn::kConstraintAfterSizes, {});
+auto WhereSizeIsOpen(
+    const ConstraintWriter& w, const Place& array, hir::TypeId type,
+    const SizedStatement& open, const PartStatement& closed)
+    -> diag::Result<void> {
+  const VariablePlace* sized = SizeChosenIn(w, array, type);
+  if (sized == nullptr) {
+    return closed(w);
+  }
+  const mir::ExprId is_open = w.Call(
+      BuiltinFn::kConstraintSizeOpen,
+      {w.Problem(), ReferenceTo(w, *sized).Reference(w.Block())},
+      w.Unit().builtins.machine_bool);
+  return WhereHolds(
+      w, is_open, [&](const ConstraintWriter& at) { return open(at, *sized); },
+      closed);
+}
+
+auto SizeTerm(const ConstraintWriter& w, const VariablePlace& array)
+    -> mir::ExprId {
+  const NamedReference named = ReferenceTo(w, array);
+  return w.Term(
+      BuiltinFn::kConstraintArraySize,
+      {named.Reference(w.Block()), SizeNow(w, named)});
+}
+
+auto HoldsTerm(
+    const ConstraintWriter& w, const VariablePlace& array, mir::ExprId position)
+    -> mir::ExprId {
+  return w.Term(
+      BuiltinFn::kConstraintHolds,
+      {ReferenceTo(w, array).Reference(w.Block()), position});
+}
+
+auto PastStorageTerm(const ConstraintWriter& w, const VariablePlace& array)
+    -> mir::ExprId {
+  return w.Term(
+      BuiltinFn::kConstraintPastStorage,
+      {ReferenceTo(w, array).Reference(w.Block())});
+}
+
+auto PastStorageRead(
+    const ConstraintWriter& w, const VariablePlace& array, mir::LocalId absent)
+    -> mir::ExprId {
+  const mir::ExprId past = PastStorageTerm(w, array);
+  return w.Term(
+      BuiltinFn::kConstraintSelect,
+      {past, w.Term(BuiltinFn::kConstraintUnknown, {w.ReadTerm(absent)}),
+       w.ReadTerm(absent)});
+}
+
+void IterationWaits(const ConstraintWriter& w, const VariablePlace& array) {
+  w.Effect(
+      BuiltinFn::kConstraintIterate,
+      {ReferenceTo(w, array).Reference(w.Block())});
 }
 
 auto DistItemBounds(

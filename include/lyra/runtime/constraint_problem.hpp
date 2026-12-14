@@ -130,16 +130,13 @@ using ConstraintPrimary = std::variant<
     PartPlacedByCall, NoPart>;
 
 // What stating one value of the description gave (LRM 18.5.12): its bits, a
-// constant's or ones the solver decides; an evaluation error, as the call
-// reports it and where the design wrote what failed; or nothing yet, for a
-// value over the elements of an array whose size the call has still to
-// choose, which is stated once that size is (LRM 18.5.7.1).
+// constant's or ones the solver decides, or an evaluation error, as the call
+// reports it and where the design wrote what failed.
 struct EvaluationError {
   base::DiagMessage message;
   base::SourceLocation at;
 };
-struct StatedAfterSizes {};
-using StatedTerm = std::variant<CircuitBits, EvaluationError, StatedAfterSizes>;
+using StatedTerm = std::variant<CircuitBits, EvaluationError>;
 
 // One question a `randomize()` asks (LRM 18.6.1, 18.12): which values the
 // variables it may choose take so that every constraint in force holds. Code
@@ -150,20 +147,32 @@ using StatedTerm = std::variant<CircuitBits, EvaluationError, StatedAfterSizes>;
 // Every value of the description is a term: a variable's bits, a constant's,
 // or an operation's over terms, numbered in the order made. Stating is the
 // evaluation, before anything is solved, of every value the call does not
-// choose (LRM 18.5.12), so a term may instead be an evaluation error, or a
-// value left until the sizes the call chooses are fixed (LRM 18.5.7.1); an
-// operation over such a term is that term, except where Figure 18-3 lets a
-// logical operation's other operand decide it, and a constraint reading one
-// is not stated: the call fails at the first error, reported, and the
-// description is otherwise stated again once the sizes are. A variable is
-// named by a reference to its storage, so two names of one storage are one
-// variable. Whether it is chosen or held at what it holds is the call's to
-// say: for the variables of the object the call is made on, or of the scope
-// `std::randomize()` is called in, by the variables the call lists (LRM 18.11,
-// 18.12), and otherwise by how the variable is declared and whether its mode
-// is on (LRM 18.8), which is all the call asks of every other object it
-// reaches. A variable held is a constant. Constraints are two-state (LRM
-// 18.3), so an unknown bit a variable holds reads as zero.
+// choose (LRM 18.5.12), so a term may instead be an evaluation error; an
+// operation over one is that error, except where Figure 18-3 lets a logical
+// operation's other operand decide it, and a constraint reading one is not
+// stated. A variable is named by a reference to its storage, so two names of
+// one storage are one variable. Whether it is chosen or held at what it holds
+// is the call's to say: for the variables of the object the call is made on,
+// or of the scope `std::randomize()` is called in, by the variables the call
+// lists (LRM 18.11, 18.12), and otherwise by how the variable is declared and
+// whether its mode is on (LRM 18.8), which is all the call asks of every other
+// object it reaches. A variable held is a constant. Constraints are two-state
+// (LRM 18.3), so an unknown bit a variable holds reads as zero.
+//
+// The size of a random array is chosen where a constraint reads it (LRM
+// 18.4), together with what the constraints ask of the elements: an element
+// is read where the size holds its position and reads as its type's default
+// where it does not (LRM 7.4.5), and a position past what the array holds now
+// reads a value nothing constrains until the array is grown to the largest
+// size the constraints allow. A call is answered in steps, the description
+// stated again after each: the array is grown so; what a function is handed
+// is chosen ahead of the constraints its answer enters (LRM 18.5.11); a size
+// a `foreach` or a reduction iterates over is chosen against everything
+// stated, and held, before the iteration is stated (LRM 18.5.7.1); and an
+// answer whose size passes what an array holds holds what it drew while the
+// array is grown to it and its new elements are chosen. A step holds what it
+// chose, so no later one draws it again, and the call fails at the first
+// error the last statement meets, reported, or where a step finds no answer.
 //
 // An answer is drawn from a generator split from the one the problem is
 // handed -- the object's own for a class's `randomize()` (LRM 18.14.3), the
@@ -172,8 +181,9 @@ using StatedTerm = std::variant<CircuitBits, EvaluationError, StatedAfterSizes>;
 // each soft constraint that can still hold, the latest stated first (LRM
 // 18.5.13.1), and choosing the bits an ordering names before those it names
 // after them, each set as late as the orderings let it be and among the values
-// the later sets can complete (LRM 18.5.9). Nothing is written until the
-// answer is landed, and where there is none nothing is (LRM 18.6.3).
+// the later sets can complete (LRM 18.5.9), a size in a set above the
+// elements it holds (LRM 18.4). What a step writes is put back where the call
+// finds no answer, which leaves every variable as it was (LRM 18.6.3).
 class ConstraintProblem final : public GcObject {
  public:
   // A problem of a call made in `runtime` drawing from `generator`, for a call
@@ -210,55 +220,79 @@ class ConstraintProblem final : public GcObject {
       -> const value::Enumeration*;
 
   // A variable the call lists, chosen whether or not it is declared random
-  // (LRM 18.11, 18.12), as an integral part of one, of the enumeration
-  // `members` declares where it is one, running through `cycle` where it is
-  // declared `randc`: an element of the array `within` answers where it is one
-  // of an array whose size the program chooses. Only `chosen_bits` of it are
-  // chosen where the call names bits of it, the rest held as they are. And
-  // such an array, listed, answered as which array it is.
+  // (LRM 18.11, 18.12), as an integral part of one at `path`, of the
+  // enumeration `members` declares where it is one, running through `cycle`
+  // where it is declared `randc`: an element of the array `within` answers
+  // where it is one of an array whose size the program chooses. Only
+  // `chosen_bits` of it are chosen where the call names bits of it, the rest
+  // held as they are. And such an array, listed, lying within the array
+  // `within` where it lies within one, answered as which array it is.
   void List(
-      const ErasedReference& lent, const void* value,
-      const value::ValueType& type, ConstraintCycle* cycle,
+      const ErasedReference& lent, const RandomVariablePath& path,
+      const void* value, const value::ValueType& type, ConstraintCycle* cycle,
       const value::Enumeration* members, std::optional<std::int64_t> within,
       std::optional<value::BitPositions> chosen_bits);
   [[nodiscard]] auto ListArray(
-      const ErasedReference& whole, ArrayResizer resize) -> std::int64_t;
+      const ErasedReference& whole, const RandomVariablePath& path,
+      ArrayResizer resize, std::optional<std::int64_t> within) -> std::int64_t;
   // Once every variable is listed, and before any constraint reads one, each
   // bit of a listed variable the call did not choose holds what it holds now
   // (LRM 18.3: as two-state), a constant to whatever reads it.
   void HoldWhatIsNotChosen();
 
-  // The storage `lent` names, holding `value` now, of the integral type
-  // `type`, declared random as `declared` says with its mode `enabled`;
-  // `cycle` is the order a `randc` variable runs through, which its owner
-  // keeps; `members`, where the variable's type is an enumeration, the
+  // The storage `lent` names, the part at `path`, holding `value` now, of the
+  // integral type `type`, declared random as `declared` says with its mode
+  // `enabled`; `cycle` is the order a `randc` variable runs through, which its
+  // owner keeps; `members`, where the variable's type is an enumeration, the
   // members it declares. Every random variable is declared before any
   // constraint names one, so a constraint never reads one as the value it
   // holds. Storage declared already stays as it was. `within` is the array the
   // storage is an element of, where it is an element of one declared as an
   // array is below.
   void Declare(
-      const ErasedReference& lent, const void* value,
-      const value::ValueType& type, support::RandomQualifier declared,
-      bool enabled, ConstraintCycle* cycle, const value::Enumeration* members,
+      const ErasedReference& lent, const RandomVariablePath& path,
+      const void* value, const value::ValueType& type,
+      support::RandomQualifier declared, bool enabled, ConstraintCycle* cycle,
+      const value::Enumeration* members,
       std::optional<std::int64_t> within = std::nullopt);
 
-  // A dynamic array or a queue declared random (LRM 18.4), answered as which
-  // array it is; its elements are declared after it, within it. Whether its
-  // size is chosen is whether a constraint names it and its mode is
-  // `enabled`.
+  // A dynamic array or a queue declared random (LRM 18.4), the part at
+  // `path`, answered as which array it is; its elements are declared after it,
+  // within it. Whether its size is chosen is whether a constraint names it and
+  // its mode is `enabled`. `within` is the array it is an element of, where it
+  // lies in one whose size the program chooses.
   [[nodiscard]] auto DeclareArray(
-      const ErasedReference& whole, ArrayResizer resize, bool enabled)
+      const ErasedReference& whole, const RandomVariablePath& path,
+      ArrayResizer resize, bool enabled, std::optional<std::int64_t> within)
       -> std::int64_t;
   // The term for the size of the array the storage `whole` names, holding
-  // `count` elements now: a variable where the array was declared random and
-  // its size is not yet settled, and the size it has otherwise.
+  // `count` elements now: a variable where the call may choose it, and the
+  // size it has otherwise. A size is chosen only where some constraint reads
+  // it, so its variable is made here.
   [[nodiscard]] auto ArraySize(const ErasedReference& whole, std::size_t count)
       -> std::int64_t;
-  // Whether the call may still choose the size of the array the storage
-  // `array` names, so that what it holds is not yet what an iteration over it
-  // visits (LRM 18.5.7.1).
-  [[nodiscard]] auto SizeOpen(const ErasedReference& array) const -> bool;
+  // Whether the size of the array the storage `array` names is a variable of
+  // this statement, so what the array holds now is not what the answer gives
+  // it: an element is read where the size holds its position, and a position
+  // past what it holds now reads a value nothing constrains (LRM 18.4). A
+  // size found open only once something read the array as closed has the
+  // description stated again, the size open from its start.
+  [[nodiscard]] auto SizeOpen(const ErasedReference& array) -> bool;
+  // One bit: whether the size the answer gives the array `array` names holds
+  // `position`, one the array holds now -- true where the size is closed.
+  [[nodiscard]] auto Holds(const ErasedReference& array, std::int64_t position)
+      -> std::int64_t;
+  // One bit: whether the size the answer gives the array `array` names passes
+  // what the array holds now, past which a position reads a value nothing
+  // constrains until the array is grown -- false where the size is closed.
+  [[nodiscard]] auto PastStorage(const ErasedReference& array) -> std::int64_t;
+  // A value as wide as `like` that no variable is and no answer draws: what a
+  // position past the array's storage reads, and what a reduction over an
+  // array whose size is open gives, until a later statement knows it.
+  [[nodiscard]] auto Unknown(std::int64_t like) -> std::int64_t;
+  // A `foreach` or a reduction over the array `array` names, whose size is
+  // open, is stated once that size is chosen and held (LRM 18.5.7.1).
+  void Iterate(const ErasedReference& array);
   // The array the storage `array` names is walked as a part of a variable
   // declared random as `declared` says, its elements chosen where `enabled`
   // is set, or as a part of one the call lists; whether the call chooses its
@@ -267,31 +301,29 @@ class ConstraintProblem final : public GcObject {
       const ErasedReference& array, support::RandomQualifier declared,
       bool enabled);
   void ListElementsOf(const ErasedReference& array);
-  [[nodiscard]] auto ChoosesElementsOf(const ErasedReference& array) const
-      -> bool;
+  // The constraints stated between these two are within a `foreach` over the
+  // array `array` names.
+  void EnterIteration(const ErasedReference& array);
+  void LeaveIteration();
+  // Whether reading an element the array `array` names does not hold is an
+  // evaluation error (LRM 18.5.12): where the call chooses its elements,
+  // unless the call chooses its size too, past which an element reads as its
+  // type's default, as at a position the call chooses -- except within a
+  // `foreach` over the array, where the size is a state variable (LRM
+  // 18.5.7.1).
+  [[nodiscard]] auto PastEndFails(const ErasedReference& array) -> bool;
   // The variable `term` is one a function a constraint calls is handed, so
   // it is chosen before the constraints the call's answer enters (LRM
   // 18.5.11).
   void Want(std::int64_t term);
-  // Settles what has to be chosen first: the size of every random array, by
-  // the constraints stated so far that reach one (LRM 18.5.7.1), and every
-  // variable a function is handed, by the constraints reading no other random
-  // variable (LRM 18.5.11). An array is resized only where a hard constraint
-  // or a soft one the answer keeps reaches its size (LRM 18.4), and each
-  // variable is written, held from then on. The description is then stated
-  // again to a problem holding nothing, as it is where only a constraint over
-  // elements was left until the sizes were fixed. False where nothing had to
-  // be, which leaves the problem as it is, or where nothing could be, after
-  // which the call fails. An evaluation error the description met before
-  // anything was settled fails the call only where nothing is to be settled and
-  // the description is not stated again, since a value computed before what it
-  // reads is chosen is not the value the constraint reads (LRM 18.5.11);
-  // stated again, it meets an error that still stands.
-  [[nodiscard]] auto SettleFirst() -> bool;
+  // Ends a statement of the description: whether the call takes a step and
+  // states the description again, or has its answer, or has failed. The
+  // answer, where there is one, is drawn and kept for landing.
+  [[nodiscard]] auto NextStep() -> bool;
   [[nodiscard]] auto Failed() const -> bool {
     return failed_;
   }
-  // Puts back what settling changed, for a call that fails (LRM 18.6.3).
+  // Puts back what the steps changed, for a call that fails (LRM 18.6.3).
   void Abandon();
   // The term for the storage `lent` names, holding `value` now: the variable
   // declared there, or, where none was, a variable not declared random (LRM
@@ -305,13 +337,10 @@ class ConstraintProblem final : public GcObject {
   // A term with no value: a member or a method reached through a handle that
   // is null, an element of an array the call chooses the elements of that
   // the array does not hold, or a member of a tagged union its tag does not
-  // name (LRM 11.9), each an evaluation error at `at` (LRM 18.5.12); and a
-  // value over the elements of an array whose size is still to be chosen (LRM
-  // 18.5.7.1).
+  // name (LRM 11.9), each an evaluation error at `at` (LRM 18.5.12).
   [[nodiscard]] auto NoObject(base::SourceLocation at) -> std::int64_t;
   [[nodiscard]] auto NoElement(base::SourceLocation at) -> std::int64_t;
   [[nodiscard]] auto WrongTag(base::SourceLocation at) -> std::int64_t;
-  [[nodiscard]] auto AfterSizes() -> std::int64_t;
 
   // Operations over terms (LRM 11.4), each as wide as its operands, which the
   // description has brought to one width; a comparison and a logical
@@ -392,9 +421,8 @@ class ConstraintProblem final : public GcObject {
   void PrimaryPlacedBy(std::int64_t primary, std::int64_t position);
 
   // Whether the constraints under the guard `guard` are stated (LRM 18.5.12):
-  // not where it is false, nor where it has no value, which fails the call or
-  // leaves them until the sizes are fixed; where it reads a random variable
-  // they hold where it does.
+  // not where it is false, nor where it has no value, which fails the call;
+  // where it reads a random variable they hold where it does.
   [[nodiscard]] auto Admits(std::int64_t guard) -> bool;
   // Whether the description holds `term` at the truth `truth`, a value the
   // call does not choose (LRM 18.5.12).
@@ -443,10 +471,11 @@ class ConstraintProblem final : public GcObject {
   void DistributionDefault(std::int64_t distribution, std::int64_t weight);
 
   // A set of values that differ pairwise (LRM 18.5.4), answered as which set
-  // it is; its members follow, and it is required, where `guard` holds, once
-  // they are all named.
+  // it is; its members follow, each a member where `present` holds -- an
+  // element of an array whose size is open, where the size holds it -- and
+  // it is required, where `guard` holds, once they are all named.
   [[nodiscard]] auto UniqueSet() -> std::int64_t;
-  void UniqueMember(std::int64_t set, std::int64_t term);
+  void UniqueMember(std::int64_t set, std::int64_t term, std::int64_t present);
   void UniqueRequire(std::int64_t set, std::int64_t guard);
 
   // The object a class's `randomize()` was called on, none for
@@ -485,6 +514,33 @@ class ConstraintProblem final : public GcObject {
   // `nested` is named by a handle of the object whose code is stated, and
   // joins the call's objects unless it is one already.
   void AddNested(const value::ObjectRef& nested);
+  // How many of the call's other objects have run `pre_randomize()`, which
+  // each runs once, before the objects its handles reach are asked for, however
+  // many statements the call makes (LRM 18.6.2).
+  [[nodiscard]] auto Prepared() const -> std::size_t {
+    return prepared_;
+  }
+  void MarkPrepared() {
+    ++prepared_;
+  }
+  // The array of handles the storage `array` names, the part at `path`, its
+  // mode `enabled`, lying within the array `within` where it lies within one,
+  // walked to join the objects its elements name (LRM 18.4), answered as
+  // which array it is: where the call may choose its size, the objects join
+  // once the size is chosen and held, since which objects join is settled
+  // before any constraint of theirs is solved (LRM 18.6.2).
+  [[nodiscard]] auto JoinsElementsOf(
+      const ErasedReference& array, const RandomVariablePath& path,
+      ArrayResizer resize, bool enabled, std::optional<std::int64_t> within)
+      -> std::int64_t;
+  // Whether the objects named by elements lying within the array `array` join
+  // once the size of it, or of an array around it, is held, rather than now.
+  [[nodiscard]] auto JoinsLater(std::int64_t array) const -> bool;
+  // Whether the call lists what it chooses of the object or scope it is made
+  // on (LRM 18.11, 18.12).
+  [[nodiscard]] auto Lists() const -> bool {
+    return listed_.has_value();
+  }
   // The call's objects in the order their constraints are stated, the lowest
   // ranked first, since one stated later outranks one stated earlier: below
   // each object, the objects its handles reach, those of a later handle
@@ -523,13 +579,32 @@ class ConstraintProblem final : public GcObject {
     // call names only some of them; none where it chooses every bit. A bit not
     // chosen holds what it holds now and is not written.
     std::optional<std::vector<bool>> chosen = std::nullopt;
+    // The part of a random variable it is, which a step holds it by; none for
+    // a variable the source does not declare random and the call does not
+    // list.
+    std::optional<RandomVariablePath> path = std::nullopt;
   };
+  // An array whose size the program chooses: its elements, and the variable
+  // its size is where a constraint reads it while the call may choose it. A
+  // read of the array as closed before that, in this statement, has the
+  // description stated again.
   struct RandomArray {
     ErasedReference whole;
+    RandomVariablePath path;
     ArrayResizer resize;
     bool enabled;
+    // The array it lies within, where it lies within one whose size the
+    // program chooses.
+    std::optional<std::size_t> within;
     std::vector<std::size_t> elements;
     std::optional<std::size_t> size;
+    bool read_closed = false;
+    // Whether the description reads a position past what the array holds.
+    bool read_past_storage = false;
+    // Whether a `foreach` or a reduction over it waits for its size.
+    bool iterated = false;
+    // Whether the objects its elements name wait for its size to join.
+    bool joins_later = false;
   };
   // Where a soft constraint stands among the others, which is its priority
   // (LRM 18.5.13.1), what its own text names, and where a disable drops it:
@@ -565,14 +640,17 @@ class ConstraintProblem final : public GcObject {
   // for.
   [[nodiscard]] auto ChooseDistributions(CircuitLiteral& condition) -> bool;
 
+  // Whether the call chooses the storage `storage` as its declaration, its
+  // mode and the call's list say; a step may hold it all the same.
   [[nodiscard]] auto Chosen(
       support::RandomQualifier declared, bool enabled,
       const void* storage) const -> bool;
-  // A new variable, answering its term.
+  // A new variable, the part at `path` where it is one, answering its term.
   auto AddVariable(
-      const ErasedReference& lent, const void* value,
-      const value::ValueType& type, bool random, ConstraintCycle* cycle,
-      const value::Enumeration* members) -> std::int64_t;
+      const ErasedReference& lent, std::optional<RandomVariablePath> path,
+      const void* value, const value::ValueType& type, bool random,
+      ConstraintCycle* cycle, const value::Enumeration* members)
+      -> std::int64_t;
   // The generator every draw of the call takes from.
   [[nodiscard]] auto CallGenerator() -> DrawRng&;
   // The values `variable` may take where it is chosen: the members its
@@ -583,9 +661,79 @@ class ConstraintProblem final : public GcObject {
   [[nodiscard]] auto Pin(
       const Variable& variable, const std::vector<bool>& bits)
       -> CircuitLiteral;
-  // Forgets everything stated, keeping which objects the call reaches and
-  // what it lists.
+  // Forgets everything stated, keeping which objects the call has joined and
+  // what its steps hold.
   void Restart();
+  // The steps a call takes before its last statement, each answering whether
+  // it was taken, or, for one that had to be taken, whether it found an
+  // answer, which fails the call where it did not. An array whose size may
+  // pass what it holds is grown to the largest size the hard constraints
+  // allow; what a function is handed
+  // is chosen by the constraints reading it alone (LRM 18.5.11); a size an
+  // iteration waits for is chosen against everything stated, and held with
+  // whatever is chosen with it or before it (LRM 18.5.7.1, 18.5.9).
+  [[nodiscard]] auto Grow() -> bool;
+  [[nodiscard]] auto ChooseWanted() -> bool;
+  [[nodiscard]] auto ChooseIterated() -> bool;
+  // After the last solve, an answer whose size passes what its array holds:
+  // what was drawn is held, the array grown to the size, and its new
+  // elements chosen in a statement of their own.
+  [[nodiscard]] auto GrowToAnswer() -> bool;
+  // Holds each of `held` at the value drawn for it, written now and put back
+  // where the call fails; a size by resizing its array.
+  void Hold(std::span<const std::size_t> held);
+  // The array `array` lies within at the outermost, which is `array` itself
+  // where it lies within none.
+  [[nodiscard]] auto Outermost(std::size_t array) const -> std::size_t;
+  // Whether the array `inner` is the array `outer` or lies within it.
+  [[nodiscard]] auto LiesWithin(std::size_t inner, std::size_t outer) const
+      -> bool;
+  // The inputs of what the array `array` holds that the call chooses: its
+  // elements, and the size and the elements of each array within it.
+  [[nodiscard]] auto HeldInputs(std::size_t array) const
+      -> std::vector<std::uint32_t>;
+  // The size of an array at a position of an array around it whose size is
+  // open is pinned to its length where the answer does not hold that
+  // position: the array is then no part of the answer (LRM 18.4), so nothing
+  // else bounds it.
+  void PinSizesTheAnswerDrops();
+  // Snapshots what the outermost array around `array` holds now, once a call,
+  // so that a call that fails puts back that array with every array and
+  // element within it: resizing an array moves what it holds, so nothing
+  // within it is put back by where it lay.
+  void SnapshotOutermost(std::size_t array);
+  // Resizes each array named to the count beside it, an array within another
+  // first, since resizing the other moves it; a count past what the run can
+  // count fails the run, whose elements no constraint could then be stated
+  // over.
+  void ResizeArrays(std::vector<std::pair<std::size_t, std::uint64_t>> counts);
+  // Which group each input of the circuit is in, joined wherever a hard or
+  // soft constraint or an ordering reads two of them, so that independent
+  // groups are drawn apart: a uniform draw over a product is a uniform draw
+  // of each factor.
+  [[nodiscard]] auto Groups() -> std::vector<std::uint32_t>;
+  // How late each input is chosen (LRM 18.5.9): its height is the longest run
+  // of orderings from it to one nothing is ordered after, so an input no
+  // ordering names is chosen with the last set. A size is ordered before the
+  // elements its array holds (LRM 18.4), so it is chosen in a set above the
+  // last whether or not the array holds any yet. A circle of orderings is an
+  // error of the call.
+  [[nodiscard]] auto Heights() const -> std::vector<std::size_t>;
+  // The orderings in force, each as what is chosen first and what after it:
+  // those the description states, in the order it states them, then a size
+  // before the elements its array holds.
+  [[nodiscard]] auto Orderings() const -> std::vector<
+      std::pair<std::vector<std::uint32_t>, std::vector<std::uint32_t>>>;
+  // The value drawn for `variable`, its bits least significant first, and
+  // the count a size's bits give.
+  [[nodiscard]] auto DrawnBits(const Variable& variable) const
+      -> std::vector<bool>;
+  [[nodiscard]] auto DrawnCount(const Variable& variable) const -> std::size_t;
+  // A one-bit term the problem defines as `condition`, an input of its own
+  // tied to it by a hard constraint the program does not state, so that what
+  // reads it reads no variable the condition does: which constraints read a
+  // size is then whether the program's text does (LRM 18.4).
+  [[nodiscard]] auto Defined(CircuitLiteral condition) -> std::int64_t;
   // Chooses each `randc` variable's next value before anything else (LRM
   // 18.4.2), pinning it in `condition`; false where one has none left.
   [[nodiscard]] auto ChooseCycles(CircuitLiteral& condition) -> bool;
@@ -593,16 +741,12 @@ class ConstraintProblem final : public GcObject {
   [[nodiscard]] auto Bits(std::int64_t term) const -> const CircuitBits&;
   [[nodiscard]] auto Make(StatedTerm stated) -> std::int64_t;
   [[nodiscard]] auto Truth(std::int64_t term) -> CircuitLiteral;
-  // The first of `terms` that is an evaluation error, else the first left
-  // until the sizes are fixed, which an operation over them is; none where
-  // each has a value.
+  // The first of `terms` that is an evaluation error, which an operation over
+  // them is; none where each has a value.
   [[nodiscard]] auto Unevaluated(std::initializer_list<std::int64_t> terms)
       const -> std::optional<std::int64_t>;
   [[nodiscard]] auto Unevaluated(std::span<const std::int64_t> terms) const
       -> std::optional<std::int64_t>;
-  // The first of `terms` left until the sizes are fixed, where one is.
-  [[nodiscard]] auto AfterSizesAmong(std::initializer_list<std::int64_t> terms)
-      const -> std::optional<std::int64_t>;
   // A distribution over `subject`, hard or soft as `soft` says.
   [[nodiscard]] auto StateDistribution(
       std::int64_t subject, std::int64_t guard, bool is_signed,
@@ -610,10 +754,8 @@ class ConstraintProblem final : public GcObject {
   // Whether `term` is a truth the description holds false.
   [[nodiscard]] auto HeldFalse(std::int64_t term) -> bool;
   [[nodiscard]] auto HeldTrue(std::int64_t term) -> bool;
-  // A constraint reading `term`, which has no value, is not stated: the call
-  // fails where it is an evaluation error that stands once settling is done,
-  // and the description is stated again once the sizes are fixed where it
-  // waits for them.
+  // A constraint reading `term`, which is an evaluation error, is not stated:
+  // the call fails where the error stands in its last statement.
   void Unstated(std::int64_t term);
   // The call fails with `error`, reported unless an earlier one was.
   void Fail(const EvaluationError& error);
@@ -629,8 +771,7 @@ class ConstraintProblem final : public GcObject {
   // places, which the construct cannot act on until the answer has placed it
   // (LRM 18.5.9 orders variables, and such a part is none of them until then).
   // The first construct naming one is kept for `Solve` to fail the call by;
-  // settling first can still place it, and the description is then stated
-  // again.
+  // a step can still place it, and the description is then stated again.
   [[nodiscard]] auto Unplaced(std::int64_t primary, std::string_view construct)
       -> bool;
   // The inputs of the bits `primary` names that the call chooses, least
@@ -638,12 +779,17 @@ class ConstraintProblem final : public GcObject {
   [[nodiscard]] auto InputsOf(const ConstraintPrimary& primary) const
       -> std::vector<std::uint32_t>;
   // Whether two primaries share a part: bits of one storage that meet, the
-  // size of one array or the elements it holds, an element one names and the
-  // other holds, or anything of a declared variable every part of which one
-  // of them stands for. No part is shared with anything.
+  // size of one array or the elements it holds, an element or an array's size
+  // one names and the other holds, or anything of a declared variable every
+  // part of which one of them stands for. No part is shared with anything.
   [[nodiscard]] auto Overlaps(
       const ConstraintPrimary& a, const ConstraintPrimary& b) const -> bool;
-  // Whether the storage `storage` is an element the array `array` holds.
+  // Whether the array whose storage is `outer` holds the array whose storage
+  // is `inner`, at any depth below it.
+  [[nodiscard]] auto HoldsArray(const void* outer, const void* inner) const
+      -> bool;
+  // Whether the storage `storage` is an element the array `array` holds, or
+  // an array within it holds.
   [[nodiscard]] auto HoldsElement(const void* array, const void* storage) const
       -> bool;
   [[nodiscard]] auto SameWidth(std::int64_t a, std::int64_t b) const
@@ -680,10 +826,10 @@ class ConstraintProblem final : public GcObject {
   // How many soft constraints and soft distributions are stated so far.
   std::size_t softs_stated_ = 0;
   std::vector<ConstraintPrimary> primaries_;
-  // Each ordering, as the inputs of the bits it names that the call chooses:
-  // what is chosen first, and what after it.
-  std::vector<std::pair<std::vector<std::uint32_t>, std::vector<std::uint32_t>>>
-      order_;
+  // Each ordering, as the primaries it names: what is chosen first, and what
+  // after it. They are read as inputs when the call solves, since a variable a
+  // primary names may be declared after the ordering is stated.
+  std::vector<std::pair<ConstraintPrimary, ConstraintPrimary>> order_;
   // The first ordering or disable stated that names a part the call places.
   std::optional<std::string_view> unplaced_;
   struct WeightedValues {
@@ -703,24 +849,48 @@ class ConstraintProblem final : public GcObject {
     bool stated = true;
   };
   std::vector<WeightedChoice> distributions_;
-  std::vector<std::vector<std::int64_t>> unique_;
+  // Each uniqueness set: its members, each with the bit saying it is one.
+  struct UniqueMemberTerm {
+    std::int64_t term;
+    std::int64_t present;
+  };
+  std::vector<std::vector<UniqueMemberTerm>> unique_;
   std::vector<RandomArray> arrays_;
   std::unordered_map<const void*, std::size_t> array_at_;
   // The arrays whose elements the call chooses.
   std::unordered_set<const void*> chosen_elements_;
-  // Whether some constraint was left until the sizes are fixed.
-  bool after_sizes_ = false;
+  // The arrays the `foreach` constraints being stated iterate over.
+  std::vector<const void*> iterating_;
+  // The bit saying an open size holds a position, by array and position.
+  std::unordered_map<
+      std::size_t, std::unordered_map<std::int64_t, std::int64_t>>
+      holds_;
   // Which soft constraints the last answer kept, by their place in `soft_`.
   std::vector<bool> kept_;
-  // The variables wanted first, by their index, until settled.
+  // The variables a function is handed, by their index, in this statement.
   std::unordered_set<std::size_t> wanted_;
-  // The storage settled first, held from then on.
-  std::unordered_set<const void*> settled_;
-  // How to put back each change settling made, in the order made.
+  // The first error this statement met.
+  std::optional<EvaluationError> statement_error_;
+  // Whether this statement found a size open after reading its array as
+  // closed.
+  bool restate_ = false;
+  // What the call's steps hold, from one statement to the next: values, and
+  // the sizes of arrays; and the sizes found open in an earlier statement.
+  std::unordered_set<RandomVariablePath, RandomVariablePath::Hash> held_;
+  std::unordered_set<RandomVariablePath, RandomVariablePath::Hash> opened_;
+  // How many elements each array whose size the call may choose held before
+  // the call grew it, which a size no constraint reads keeps (LRM 18.4).
+  std::unordered_map<RandomVariablePath, std::size_t, RandomVariablePath::Hash>
+      length_before_;
+  // How to put back each change a step made, in the order made.
   std::vector<std::function<void()>> undo_;
-  bool settled_first_ = false;
-  // The first error the description met before anything was settled.
-  std::optional<EvaluationError> unsettled_error_;
+  // The outermost arrays whose snapshot from before the call `undo_` holds, by
+  // their storage.
+  std::unordered_set<const void*> snapshotted_;
+  // The positions `randc` variables a step held took, which landing takes
+  // from their cycles.
+  std::vector<std::pair<ConstraintCycle*, std::uint64_t>> held_cycles_;
+  std::size_t prepared_ = 0;
   bool failed_ = false;
   // Whether some draw of the call was made past the budget.
   bool drew_past_budget_ = false;

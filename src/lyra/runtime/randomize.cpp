@@ -89,14 +89,8 @@ auto Begin(
       runtime, object->Generator(), SelfHandle(object), listed, at);
   value::ObjectRef handle = AdoptObject(made.release());
   // `pre_randomize()` runs on the object before its random handles are asked
-  // for the objects they reach, since the hook may make them (LRM 18.6.2). A
-  // call listing what it chooses makes every handle it does not list a state
-  // variable (LRM 18.11), so the object's own handles reach nothing, and the
-  // call names the ones it lists.
+  // for the objects they reach, since the hook may make them (LRM 18.6.2).
   ObjectPreRandomize(object);
-  if (!listed) {
-    ObjectRandObjects(*object, handle, at);
-  }
   return handle;
 }
 
@@ -121,17 +115,27 @@ auto RandomizeScope(RuntimeEffects& runtime, base::SourceLocation at)
   return AdoptObject(made.release());
 }
 
-// Every object the call has joined so far runs `pre_randomize()` and is asked
-// for the objects its own random handles reach, by their own modes (LRM
-// 18.5.8, 18.6.2), each after its hook, since the hook may make them. The list
-// grows as it is walked, so it is walked by position.
+// The object the call is made on, and every object the call has joined, is
+// asked for the objects its own random handles reach, by their own modes (LRM
+// 18.5.8, 18.6.2), each after its hook, since the hook may make them; a hook
+// runs once however many statements the call makes. A call listing what it
+// chooses makes every handle it does not list a state variable (LRM 18.11), so
+// the object's own handles reach nothing, and the call names the ones it
+// lists. The list grows as it is walked, so it is walked by position.
 void RandomizeReachObjects(const value::ObjectRef& problem) {
   ConstraintProblem& p = ProblemOf(problem);
+  if (GcObject* object = ObjectRootOf(p.Object());
+      object != nullptr && !p.Lists()) {
+    ObjectRandObjects(*object, problem, p.WrittenAt());
+  }
   std::size_t position = 0;
   while (position < p.Nested().size()) {
     const value::ObjectRef reached = p.Nested()[position];
     GcObject& nested = *ObjectRootOf(reached);
-    ObjectPreRandomize(&nested);
+    if (position == p.Prepared()) {
+      ObjectPreRandomize(&nested);
+      p.MarkPrepared();
+    }
     const ConstraintProblem::StatingScope stating(p, reached);
     ObjectRandObjects(nested, problem, p.WrittenAt());
     ++position;
@@ -161,7 +165,7 @@ void RandomizeConstrain(const value::ObjectRef& problem) {
 
 auto RandomizeFinish(const value::ObjectRef& problem) -> value::Int {
   ConstraintProblem& p = ProblemOf(problem);
-  if (p.Failed() || !p.Solve()) {
+  if (p.Failed()) {
     p.Abandon();
     return value::Int::FromInt(0);
   }
@@ -177,30 +181,41 @@ auto RandomizeFinish(const value::ObjectRef& problem) -> value::Int {
 
 auto ResizeOf(const ErasedReference& whole, const value::ValueType& type)
     -> ArrayResizer {
-  const auto resizer = [&](auto resized_into) -> ArrayResizer {
-    return [whole, &type,
-            resized_into](std::size_t count) -> std::function<void()> {
-      auto before = std::make_shared<value::AnyValue>(
-          value::AnyValue::CopyOf(type, whole.storage));
-      const value::AnyValue resized = value::AnyValue::Built(
-          type, [&](void* out) { resized_into(whole.storage, count, out); });
-      WriteLaidOutThrough(whole, type, resized.Bytes());
-      return [whole, &type, before] {
-        WriteLaidOutThrough(whole, type, before->Bytes());
-      };
-    };
+  const auto resizer =
+      [&](auto resized_into,
+          std::size_t (*count_of)(const void*)) -> ArrayResizer {
+    return ArrayResizer{
+        .count = [whole, count_of] { return count_of(whole.storage); },
+        .resize =
+            [whole, &type, resized_into](std::size_t count) {
+              const value::AnyValue resized = value::AnyValue::Built(
+                  type,
+                  [&](void* out) { resized_into(whole.storage, count, out); });
+              WriteLaidOutThrough(whole, type, resized.Bytes());
+            },
+        .snapshot = [whole, &type]() -> std::function<void()> {
+          auto now = std::make_shared<value::AnyValue>(
+              value::AnyValue::CopyOf(type, whole.storage));
+          return [whole, &type, now] {
+            WriteLaidOutThrough(whole, type, now->Bytes());
+          };
+        }};
   };
   switch (type.Kind()) {
     case value::ValueTypeKind::kDynamicArray:
-      return resizer([dynamic = type.AsDynamicArray()](
-                         const void* array, std::size_t count, void* out) {
-        dynamic->Resized(array, count, out);
-      });
+      return resizer(
+          [dynamic = type.AsDynamicArray()](
+              const void* array, std::size_t count, void* out) {
+            dynamic->Resized(array, count, out);
+          },
+          &value::DynamicArrayType::Count);
     case value::ValueTypeKind::kQueue:
-      return resizer([queue = type.AsQueue()](
-                         const void* array, std::size_t count, void* out) {
-        queue->Resized(array, count, out);
-      });
+      return resizer(
+          [queue = type.AsQueue()](
+              const void* array, std::size_t count, void* out) {
+            queue->Resized(array, count, out);
+          },
+          &value::QueueType::Count);
     case value::ValueTypeKind::kAssociativeArray:
     case value::ValueTypeKind::kIntegral:
     case value::ValueTypeKind::kFixedArray:
@@ -261,6 +276,15 @@ auto PartAt(RandomWalk& walk) -> WalkedPart& {
         "please report this as a bug");
   }
   return walk.parts.back();
+}
+
+// The part the walk is at, by the variable it lies in and its positions there,
+// which outlive any array around it being resized. A call spans objects, so it
+// keeps the variable by its address.
+auto PartPathOf(RandomWalk& walk) -> RandomVariablePath {
+  return RandomVariablePath{
+      .declared = std::bit_cast<std::uintptr_t>(walk.whole.storage),
+      .positions = PartAt(walk).part.path.positions};
 }
 
 }  // namespace
@@ -331,23 +355,30 @@ void RandomWalkFixedArray(
 
 // One whose size the program chooses is declared, or listed, before its
 // elements, as the array they lie within, and made as long as the solve
-// chooses by `resize`.
+// chooses by `resize`. One of handles whose size the call may choose joins the
+// objects its elements name once that size is chosen (LRM 18.4, 18.6.2).
 void RandomWalkResizableArray(
     const value::ObjectRef& problem, const ErasedReference& array,
     const ArrayResizer& resize) {
   ConstraintProblem& p = ProblemOf(problem);
   RandomWalk& walk = p.Walk();
+  const RandomVariablePath path = PartPathOf(walk);
   WalkedPart& at = EnterArrayPart(p, array);
   std::visit(
       Overloaded{
           [&](const DeclaringWalk&) {
-            at.elements_within =
-                p.DeclareArray(array, resize, at.elements_chosen);
+            at.elements_within = p.DeclareArray(
+                array, path, resize, at.elements_chosen, at.part.within);
           },
           [&](const ListingWalk&) {
-            at.elements_within = p.ListArray(array, resize);
+            at.elements_within =
+                p.ListArray(array, path, resize, at.part.within);
           },
-          [](const NestingWalk&) {}},
+          [&](const NestingWalk& nesting) {
+            at.elements_within = p.JoinsElementsOf(
+                array, path, resize, nesting.listed || at.elements_chosen,
+                at.part.within);
+          }},
       walk.purpose);
 }
 
@@ -391,6 +422,11 @@ void RandomWalkLeaf(
   std::visit(
       Overloaded{
           [&](const DeclaringWalk& declaring) {
+            // A handle declared random is a variable of no value the call
+            // chooses: the object it names joins the call instead (LRM 18.4).
+            if (type == &value::LibraryTypeOf<value::ObjectRef>()) {
+              return;
+            }
             if (integral == nullptr) {
               const base::SourceLocationScope bound(p.WrittenAt());
               throw SimulationError(
@@ -399,8 +435,8 @@ void RandomWalkLeaf(
             }
             const bool chosen = part.enabled && modes.RandEnabled(part.path);
             p.Declare(
-                lent, storage, *type, declaring.declared, chosen,
-                cycle_of(declaring.declared, *integral), part.members,
+                lent, PartPathOf(walk), storage, *type, declaring.declared,
+                chosen, cycle_of(declaring.declared, *integral), part.members,
                 part.within);
           },
           [&](const ListingWalk& listing) {
@@ -411,12 +447,16 @@ void RandomWalkLeaf(
                   "supported");
             }
             p.List(
-                lent, storage, *type, cycle_of(listing.declared, *integral),
-                part.members, part.within, listing.chosen_bits);
+                lent, PartPathOf(walk), storage, *type,
+                cycle_of(listing.declared, *integral), part.members,
+                part.within, listing.chosen_bits);
           },
           [&](const NestingWalk& nesting) {
             if (!nesting.listed &&
                 (!part.enabled || !modes.RandEnabled(part.path))) {
+              return;
+            }
+            if (part.within.has_value() && p.JoinsLater(*part.within)) {
               return;
             }
             const auto& reached =
@@ -455,9 +495,40 @@ auto ConstraintSizeOpen(
   return ProblemOf(problem).SizeOpen(array);
 }
 
-auto ConstraintChoosesElementsOf(
+auto ConstraintHolds(
+    const value::ObjectRef& problem, const ErasedReference& array,
+    std::int64_t position) -> std::int64_t {
+  return ProblemOf(problem).Holds(array, position);
+}
+
+auto ConstraintPastStorage(
+    const value::ObjectRef& problem, const ErasedReference& array)
+    -> std::int64_t {
+  return ProblemOf(problem).PastStorage(array);
+}
+
+auto ConstraintUnknown(const value::ObjectRef& p, std::int64_t like)
+    -> std::int64_t {
+  return ProblemOf(p).Unknown(like);
+}
+
+void ConstraintIterate(
+    const value::ObjectRef& problem, const ErasedReference& array) {
+  ProblemOf(problem).Iterate(array);
+}
+
+void ConstraintEnterIteration(
+    const value::ObjectRef& problem, const ErasedReference& array) {
+  ProblemOf(problem).EnterIteration(array);
+}
+
+void ConstraintLeaveIteration(const value::ObjectRef& problem) {
+  ProblemOf(problem).LeaveIteration();
+}
+
+auto ConstraintPastEndFails(
     const value::ObjectRef& problem, const ErasedReference& array) -> bool {
-  return ProblemOf(problem).ChoosesElementsOf(array);
+  return ProblemOf(problem).PastEndFails(array);
 }
 
 auto ConstraintNoObject(const value::ObjectRef& p, base::SourceLocation at)
@@ -475,21 +546,12 @@ auto ConstraintWrongTag(const value::ObjectRef& p, base::SourceLocation at)
   return ProblemOf(p).WrongTag(at);
 }
 
-auto ConstraintAfterSizes(const value::ObjectRef& p) -> std::int64_t {
-  return ProblemOf(p).AfterSizes();
-}
-
-auto RandomizeSettleFirst(const value::ObjectRef& problem) -> bool {
-  return ProblemOf(problem).SettleFirst();
+auto RandomizeNextStep(const value::ObjectRef& problem) -> bool {
+  return ProblemOf(problem).NextStep();
 }
 
 void ConstraintWant(const value::ObjectRef& p, std::int64_t variable) {
   ProblemOf(p).Want(variable);
-}
-
-auto RandEnabledErased(
-    const ErasedReference& variable, const RandomVariablePath& path) -> bool {
-  return ModesOf(variable).RandEnabled(path);
 }
 
 auto ConstraintVariableErased(
@@ -709,8 +771,9 @@ auto ConstraintUniqueSet(const value::ObjectRef& p) -> std::int64_t {
   return ProblemOf(p).UniqueSet();
 }
 void ConstraintUniqueMember(
-    const value::ObjectRef& p, std::int64_t set, std::int64_t term) {
-  ProblemOf(p).UniqueMember(set, term);
+    const value::ObjectRef& p, std::int64_t set, std::int64_t term,
+    std::int64_t present) {
+  ProblemOf(p).UniqueMember(set, term, present);
 }
 void ConstraintUniqueRequire(
     const value::ObjectRef& p, std::int64_t set, std::int64_t guard) {

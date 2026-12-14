@@ -245,10 +245,10 @@ a library.
   a call answering a term, and each constraint a requirement or a preference on one. A random array
   is walked by its own type's code: the call begins a walk on the variable's reference, and the
   array type's body names the array to the problem -- one whose size the program chooses before its
-  elements (LRM 18.5.7.1), with its type's own body making it a count long -- then enters each
-  element at its position by a reference formed from the array's as a write through it would form
-  one. So the runtime is handed references and positions and never a type to walk, and a write the
-  solver makes is told at the element it wrote.
+  elements (LRM 18.4), with its type's own body making it a count long -- then enters each element
+  at its position by a reference formed from the array's as a write through it would form one. So
+  the runtime is handed references and positions and never a type to walk, and a write the solver
+  makes is told at the element it wrote.
 - **An expression in a constraint means what it means anywhere else (LRM 18.3), so it has one
   lowering, and the constraint carries out the operations that lowering states.** Which operations
   an operator, a conditional, a conversion, a concatenation, a replication, a streaming
@@ -327,30 +327,33 @@ a library.
   would add the entry. Elsewhere the select names no storage, so the constraint reads it as any read
   does -- the element type's default or the array's own, with the warning a read of an associative
   array gives (LRM 7.4.5, 7.8.6, 7.9.11) -- and the array is as it was, since only a write or a
-  reference argument adds an entry (LRM 7.8.7); but where the call chooses the array's elements,
-  their values exist only at the positions it holds, so a read past them cannot be evaluated (LRM
-  18.5.12, below). Which positions a value holds is what a `foreach` over it would visit. A soft
-  constraint, an ordering or a `disable soft` naming such a part names a run of no bits of the
-  variable the array lies in, which only that variable named whole overlaps, and a variable the call
-  wants ahead is wanted only where the value holds its position. A name reached through a handle
-  that is null names no part at all, the handle naming no object (LRM 8.4), so an ordering or a
-  disable naming it does nothing; a member of a tagged union lying among a variable's bits names
-  those bits whatever member the tag holds, since naming a place reads no tag (LRM 7.3.2, 11.9),
-  while a position it is selected at that cannot be evaluated fails the call as a constraint's error
-  does (the ruling is in `language_conformance.md`). A position a function's argument reaches, a
-  part-select's included, is wanted ahead of the call (LRM 18.5.11), and so is one a method call in
-  the argument reaches the object or value it acts on by. What such a method reads of a string, an
-  array or an object -- characters, keys, a length, the object's state -- is never a value the call
-  chooses (LRM 18.4), so it reads them as they are; an operation over integral values, `$clog2` say,
-  reads the bits of the value it is handed, which a random variable may be, so that value is wanted
-  ahead as an argument is.
-- **A term is bits, an evaluation error, or a value over elements whose array's size is still to be
-  chosen**, and the operators combine them as Figure 18-3 combines a guard's values (LRM 18.5.12):
-  `&&`, `||`, `->` and `?:` whose deciding operand holds a value never look at the operand it makes
-  irrelevant, and any other operator with an operand that is no bits is no bits either. At a
-  position the description holds, a member read or a method called through a null handle, a member
-  of a tagged union its tag does not name, and an element a random array does not hold, is an
-  evaluation error, placed where the source reads it.
+  reference argument adds an entry (LRM 7.8.7). Where the call chooses the array's size, which
+  positions it holds is the answer's to say (a call of `randomize()`, below). Where it chooses the
+  elements and not the size, their values exist only at the positions the array holds, so a read
+  past them cannot be evaluated (LRM 18.5.12, below), and where it chooses the size too, neither can
+  a read past the size inside a `foreach` over the array, where the size is state (LRM 18.5.7.1).
+  Which positions a value holds is what a `foreach` over it would visit. A soft constraint, an
+  ordering or a `disable soft` naming such a part names a run of no bits of the variable the array
+  lies in, which only that variable named whole overlaps, and a variable the call wants ahead is
+  wanted only where the value holds its position. A name reached through a handle that is null names
+  no part at all, the handle naming no object (LRM 8.4), so an ordering or a disable naming it does
+  nothing; a member of a tagged union lying among a variable's bits names those bits whatever member
+  the tag holds, since naming a place reads no tag (LRM 7.3.2, 11.9), while a position it is
+  selected at that cannot be evaluated fails the call as a constraint's error does (the ruling is in
+  `language_conformance.md`). A position a function's argument reaches, a part-select's included, is
+  wanted ahead of the call (LRM 18.5.11), and so is one a method call in the argument reaches the
+  object or value it acts on by. What such a method reads of a string, an array or an object --
+  characters, keys, a length, the object's state -- is never a value the call chooses (LRM 18.4), so
+  it reads them as they are; an operation over integral values, `$clog2` say, reads the bits of the
+  value it is handed, which a random variable may be, so that value is wanted ahead as an argument
+  is.
+- **A term is bits or an evaluation error**, and the operators combine them as Figure 18-3 combines
+  a guard's values (LRM 18.5.12): `&&`, `||`, `->` and `?:` whose deciding operand holds a value
+  never look at the operand it makes irrelevant, and any other operator with an operand that is no
+  bits is no bits either. At a position the description holds, a member read or a method called
+  through a null handle, a member of a tagged union its tag does not name, and an element at a
+  position a random array does not hold -- where the call does not choose the array's size, or
+  inside a `foreach` over it -- is an evaluation error, placed where the source reads it.
 - **A value a constraint reads before anything is solved is evaluated where the description is
   stated, and an evaluation that meets an error stops there**, as a Rust expression with `?` does:
   what consumes the value -- an operator, an index, a function's argument, the object a method acts
@@ -392,21 +395,39 @@ a library.
   are kept for the variable the class declares and the positions of an element within it, never for
   an element's storage, which moves when its array is resized; `rand_mode()` on an element hands the
   positions its selects name, which the compiler states.
-- **A call of `randomize()`** runs `pre_randomize` on the object and each object a random handle
-  reaches, has every object declare its variables before any states a constraint, adds the inline
-  constraints, settles what has to be chosen first, and solves. An error the description meets
-  before anything is settled fails the call only where nothing is to be settled and the description
-  is not stated again, since a value computed before what it reads is chosen is not the value the
-  constraint reads (LRM 18.5.11); stated again, it meets an error that still stands. A hard
-  constraint whose expression is a conjunction is stated as each of its operands, so a size and a
-  constraint over the elements joined by `&&` are two constraints, except where the description
-  holds one operand false: then the conjunction is false whatever the others give, as `&&` is. While
-  the call still chooses an array's size, a constraint over its elements -- an element at a
-  position, a reduction, `unique`, a `foreach` -- waits rather than holding of the elements the
-  array has now (LRM 18.5.7.1). Settling chooses array sizes and the variables functions are handed
-  (LRM 18.5.11) by the constraints those reach, resizes and writes them, and states the description
-  again with them held, which a constraint that waited asks for even where no constraint names a
-  size. A call that fails puts back what settling changed.
+- **A call of `randomize()` is a series of steps**, each stating the description whole -- the
+  objects the call joins fixed first, `pre_randomize` run once on each, every object declaring its
+  variables before any states a constraint, then the inline constraints -- and ending in what the
+  problem answers next. A value the standard makes state to a constraint is chosen in a step of its
+  own and held: the variables a function is handed, with the size of an array one of them is an
+  element of, chosen before it, by the constraints reading only those (LRM 18.5.11); and the size of
+  an array a `foreach` or a reduction iterates over, chosen against everything stated, each value
+  the iteration would read standing for any value (LRM 18.5.7.1, 18.5.7.2). Those splits are the
+  only places a call that has an answer may fail: what is stated once they are held may not hold. A
+  size is otherwise solved with the elements and everything else, drawn before the elements it holds
+  (LRM 18.4): a constraint reading an element at a position, past the elements the array holds now,
+  in `inside` or `unique`, or at a position the call chooses, is one the size's draw meets, and an
+  element at a position the answer's size does not hold reads what a read past the elements gives
+  (the rulings are in `language_conformance.md`). Where the description reads past the elements the
+  array holds now, the array is first grown to the largest size the hard constraints allow, and
+  where the answer's size passes what it holds, what was drawn is held and the array grown to it,
+  its new elements free; a size past what the run can count fails the run. An array of handles whose
+  size the call chooses has its size chosen in a step before the objects its elements name join,
+  since those are fixed before anything is solved (LRM 18.6.2). Each soft constraint is kept or
+  dropped again in every statement, against what is held. An error met in a statement fails the call
+  only where it stands in the last one, since one met before what it reads is chosen is not met at
+  the values the constraint reads (LRM 18.5.11). A hard constraint whose expression is a conjunction
+  is stated as each of its operands, so a size and a constraint over the elements joined by `&&` are
+  two constraints, except where the description holds one operand false: then the conjunction is
+  false whatever the others give, as `&&` is. A size no hard constraint the program states and no
+  soft constraint the answer keeps reads keeps the length the array had (LRM 18.4). What an array
+  holds is its elements and, for each array within it, that array's size and elements, so its size
+  is drawn before all of them; an array within it at a position the answer's size does not hold is
+  no part of the answer, so its size keeps the length it had there. A call that fails puts back
+  everything a step held and every array it grew, and runs no `post_randomize` (LRM 18.6.3).
+  Resizing an array moves the arrays within it, so an array within another is resized first, and
+  what a failed call puts back within an array whose size it chooses is a copy of the outermost such
+  array, taken before the call first changes it.
 - **A call that lists what it chooses** chooses each listed variable as it would be were it declared
   random with its mode on (LRM 18.11): a structure as its members declared random, at any depth, the
   same walk a class's declaration takes, and a value declared `randc` cyclically, since the list
@@ -465,8 +486,13 @@ a library.
   higher ranks it (LRM 18.5.13.1). A part reached at a position the call chooses names every part of
   its variable in a soft constraint, as a part a reduction's `with` clause selects per element names
   what it is selected from, and fails an ordering or a disable naming it, since it is no variable
-  until the answer places it; a position the call settles first, or reads from bits a listing leaves
-  unchosen, is held by then, so what it reaches is ordered or disabled.
+  until the answer places it. A position reading nothing but array sizes has them chosen in a step
+  first, the sizes being drawn before the elements they hold (LRM 18.4), and one a function's
+  argument reads, or one reading bits a listing leaves unchosen, is held by then, so what it reaches
+  is ordered or disabled. An array's size is ordered before each element it holds, so ordering one
+  of its elements before it leads back to that element. An ordering names what its primaries reach
+  when the call solves, so one stated before the description declares the size it names orders that
+  size all the same.
 
 Two conditions decide the solver. A built program runs with nothing installed beside it, so the
 runtime links its solvers -- CUDD and CaDiCaL, built from source by the repository's own build

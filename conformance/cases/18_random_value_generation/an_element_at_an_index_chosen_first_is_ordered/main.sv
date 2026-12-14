@@ -1,6 +1,6 @@
 // An element of a random array is a random variable (LRM 18.4), so an
 // ordering may name one (LRM 18.5.9). Where its index is a value the call
-// settles before the rest -- an array's size (LRM 18.5.7.1), or a variable a
+// chooses before the rest -- an array's size (LRM 18.4), or a variable a
 // function is handed (LRM 18.5.11) -- the element is one fixed element by the
 // time the ordering is used, and it is chosen first. Under `e -> d == 0`,
 // choosing e first sets it about half the time, where drawing it with d would

@@ -2998,20 +2998,45 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "constraint_wrong_tag",
           .declaration = RuntimeFunction("ConstraintWrongTag")};
-    case BuiltinFn::kConstraintAfterSizes:
+    case BuiltinFn::kConstraintPastEndFails:
       return {
-          .name = "constraint_after_sizes",
-          .declaration = RuntimeFunction("ConstraintAfterSizes"),
+          .name = "constraint_past_end_fails",
+          .declaration = RuntimeFunction("ConstraintPastEndFails"),
           .takes_the_location = false};
     case BuiltinFn::kConstraintSizeOpen:
       return {
           .name = "constraint_size_open",
           .declaration = RuntimeFunction("ConstraintSizeOpen"),
           .takes_the_location = false};
-    case BuiltinFn::kConstraintChoosesElementsOf:
+    case BuiltinFn::kConstraintHolds:
       return {
-          .name = "constraint_chooses_elements_of",
-          .declaration = RuntimeFunction("ConstraintChoosesElementsOf"),
+          .name = "constraint_holds",
+          .declaration = RuntimeFunction("ConstraintHolds"),
+          .takes_the_location = false};
+    case BuiltinFn::kConstraintPastStorage:
+      return {
+          .name = "constraint_past_storage",
+          .declaration = RuntimeFunction("ConstraintPastStorage"),
+          .takes_the_location = false};
+    case BuiltinFn::kConstraintUnknown:
+      return {
+          .name = "constraint_unknown",
+          .declaration = RuntimeFunction("ConstraintUnknown"),
+          .takes_the_location = false};
+    case BuiltinFn::kConstraintIterate:
+      return {
+          .name = "constraint_iterate",
+          .declaration = RuntimeFunction("ConstraintIterate"),
+          .takes_the_location = false};
+    case BuiltinFn::kConstraintEnterIteration:
+      return {
+          .name = "constraint_enter_iteration",
+          .declaration = RuntimeFunction("ConstraintEnterIteration"),
+          .takes_the_location = false};
+    case BuiltinFn::kConstraintLeaveIteration:
+      return {
+          .name = "constraint_leave_iteration",
+          .declaration = RuntimeFunction("ConstraintLeaveIteration"),
           .takes_the_location = false};
     case BuiltinFn::kConstraintAdmits:
       return {
@@ -3118,10 +3143,10 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "constraint_array_size",
           .declaration = RuntimeFunction("ConstraintArraySize"),
           .takes_the_location = false};
-    case BuiltinFn::kRandomizeSettleFirst:
+    case BuiltinFn::kRandomizeNextStep:
       return {
-          .name = "randomize_settle_first",
-          .declaration = RuntimeFunction("RandomizeSettleFirst"),
+          .name = "randomize_next_step",
+          .declaration = RuntimeFunction("RandomizeNextStep"),
           .takes_the_location = false};
     case BuiltinFn::kConstraintWant:
       return {

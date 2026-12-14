@@ -2232,7 +2232,9 @@ TEST(LyraRun, AQueueSliceOfAnotherCountFailsWhereItWasWritten) {
 
 // Orderings in force that circle are an error of the program (LRM 18.5.9),
 // which only the call knows of, since which blocks are on is decided per
-// object as the program runs (LRM 18.9); and an ordering or a disable naming a
+// object as the program runs (LRM 18.9); one ordering an element before its
+// array's size circles through the size, which is chosen before the elements
+// it holds (LRM 18.4, 18.5.11), and says so. An ordering or a disable naming a
 // part at a position the call chooses names no variable until the answer
 // places it, a whole array a tolerant reading orders included. Each fails the
 // call that has it in force, placed at the call, after calls without it have
@@ -2259,6 +2261,22 @@ TEST(LyraRun, AnOrderingOrADisableTheCallCannotCarryOutFailsThatCall) {
       "    if (p.randomize() != 1) $fatal(1, \"one block\");\n"
       "    p.two.constraint_mode(1);\n"
       "    void'(p.randomize());\n"
+      "  end\n"
+      "endmodule\n");
+  WriteFile(
+      *tmp_or / "element_first.sv",
+      "class Sized;\n"
+      "  rand bit d[];\n"
+      "  constraint c { d.size() inside {[1:2]}; d[0] -> d.size() == 1; }\n"
+      "  constraint o { solve d[0] before d.size(); }\n"
+      "endclass\n"
+      "module Test;\n"
+      "  initial begin\n"
+      "    static Sized s = new;\n"
+      "    s.o.constraint_mode(0);\n"
+      "    if (s.randomize() != 1) $fatal(1, \"one block\");\n"
+      "    s.o.constraint_mode(1);\n"
+      "    void'(s.randomize());\n"
       "  end\n"
       "endmodule\n");
   const auto chosen = [](std::string_view item) {
@@ -2307,6 +2325,10 @@ TEST(LyraRun, AnOrderingOrADisableTheCallCannotCarryOutFailsThatCall) {
             "circle.sv",
             "circle.sv:13:11: error: the 'solve ... before' orderings in force "
             "order a random variable before itself"},
+        {"element_first.sv",
+         "element_first.sv:12:11: error: the 'solve ... before' orderings in "
+         "force order an element of an array before the array's size, which "
+         "is chosen before the elements it holds"},
         {"ordered.sv", placed("ordered.sv", "solve ... before")},
         {"disabled.sv", placed("disabled.sv", "disable soft")},
         {"sized.sv", placed("sized.sv", "solve ... before")},
