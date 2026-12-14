@@ -29,9 +29,13 @@ namespace lyra::lowering::hir_to_mir {
 class UnitLowerer;
 
 // A body once the parameters it takes ahead of its formals are bound: the
-// parameters in order, and the frame its statements lower under.
+// parameters in order; the one of them the body runs on, which says what
+// storage it reaches -- its object, or, for a body run on none, what its class
+// keeps of where an object was made -- absent where it takes none; and the
+// frame its statements lower under.
 struct BoundImplicitParameters {
   std::vector<mir::LocalId> params;
+  std::optional<mir::LocalId> runs_on;
   WalkFrame frame;
 };
 

@@ -1,9 +1,11 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 #include "lyra/base/source_location.hpp"
@@ -32,8 +34,8 @@ class RuntimeEffects;
 // too, once, before the procedure first runs (LRM 9.2.2.2.1), and is told what
 // it excludes as well as what is read. Nothing runs to collect it: each
 // function called states what its text reads, what it writes and the static
-// variables it declares, and has the functions it calls do the same; the list
-// excludes the last two.
+// variables it declares, and has the functions it calls do the same, each once
+// on each thing it runs on; the list excludes the last two.
 //
 // A constant function call hands one too (LRM 13.4.3), into which nothing is
 // stated: it tells each function it reaches that the call is a constant
@@ -147,14 +149,15 @@ class AccessReport {
   // is listed as it was read, unless what is excluded takes all of it.
   void SettleAsImplicitList();
 
-  // Whether a function collecting into an implicit list goes on to state what
-  // it reads and has its callees do the same: one or zero, the carrier a
-  // machine answer crosses as. The functions nest as deep as their calls, and
-  // a cycle of calls would nest without end, so past a bound they stop: every
-  // function past it is one a shallower level of the same cycle already
-  // stated.
-  auto Enter() -> std::int64_t;
-  void Leave();
+  // Whether a function collecting into this report goes on to state what it
+  // accesses and has its callees do the same, one or zero, the carrier a
+  // machine answer crosses as: one the first time the function named `form`,
+  // a name no other function of the program has, is reached on `on` -- what it
+  // runs on, or null where it runs on nothing -- and zero after. What it states
+  // is fixed by its text and what it runs on, so a function reached again, by a
+  // cycle of calls or by another path, adds nothing, and collecting costs what
+  // the functions reached state rather than how many paths reach them.
+  auto Visit(const char* form, const void* on) -> std::int64_t;
 
   // Whether a function handed this report runs its body, one or zero: one
   // handed it by a waited evaluation or a constant function call does, the
@@ -227,6 +230,18 @@ class AccessReport {
     kWrites,
   };
 
+  // A function a collecting report reached, by its name and what it ran on. The
+  // name is text the program holds for as long as it runs.
+  struct Visited {
+    std::string_view form;
+    const void* on = nullptr;
+
+    auto operator==(const Visited&) const -> bool = default;
+  };
+  struct VisitedHash {
+    auto operator()(const Visited& visited) const noexcept -> std::size_t;
+  };
+
   explicit AccessReport(Purpose purpose);
 
   std::vector<Trigger> reached_;
@@ -236,7 +251,7 @@ class AccessReport {
   std::vector<PartOfPlace> excluded_;
   // What a process writes as it runs, which the run orders readers by.
   std::vector<PartOfStorage> written_;
-  std::int64_t depth_ = 0;
+  std::unordered_set<Visited, VisitedHash> visited_;
   Purpose purpose_;
   // The report of the evaluation in progress when this one's began.
   AccessReport* displaced_ = nullptr;

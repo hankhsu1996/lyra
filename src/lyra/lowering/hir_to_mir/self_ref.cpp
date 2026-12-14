@@ -182,11 +182,13 @@ auto BindImplicitParameters(
     throw InternalError("BindImplicitParameters: unknown CallableForm");
   }();
   CallableBindings& bindings = *frame.bindings;
-  BoundImplicitParameters bound{.params = {}, .frame = frame};
+  BoundImplicitParameters bound{
+      .params = {}, .runs_on = std::nullopt, .frame = frame};
   if (takes.object) {
     const mir::LocalId receiver =
         bindings.Declare(ReceiverOrigin{}, owner.self_pointer_type);
     bound.params.push_back(receiver);
+    bound.runs_on = receiver;
     const support::ObjectLifetime lifetime = mir::LifetimeOfLineage(
         mir::ClassRef{frame.current_class.id},
         [&](mir::ClassId cls) { return unit_lowerer.BaseOf(cls); });
@@ -201,23 +203,28 @@ auto BindImplicitParameters(
   }
   if (takes.recorded && owner.declaring_instance.has_value()) {
     const DeclaringInstance& instance = *owner.declaring_instance;
-    bound.params.push_back(
-        bindings.Declare(DeclaringInstanceOrigin{}, instance.type));
+    const mir::LocalId handed =
+        bindings.Declare(DeclaringInstanceOrigin{}, instance.type);
+    bound.params.push_back(handed);
     bound.frame = bound.frame.WithStructuralBase(ScopeThroughParameter{});
     if (takes.object) {
       RecordDeclaringInstance(
           unit_lowerer.Unit(), bound.frame, instance.type, instance.member);
+    } else {
+      bound.runs_on = handed;
     }
   }
   // A body of a class of instances that no object records the run-time class
   // for is handed it -- every such body of an interface class, which has no
   // object -- and the instance the body counts from is reached through it.
   if (takes.recorded && owner.of_instances) {
-    bound.params.push_back(bindings.Declare(
+    const mir::LocalId handed = bindings.Declare(
         RunTimeClassOrigin{},
-        mir::RunTimeClassPointer(unit_lowerer.Unit().types)));
+        mir::RunTimeClassPointer(unit_lowerer.Unit().types));
+    bound.params.push_back(handed);
     bound.frame =
         bound.frame.WithOwnRunTimeClass(RunTimeClassThroughParameter{});
+    if (!takes.object) bound.runs_on = handed;
   }
   return bound;
 }

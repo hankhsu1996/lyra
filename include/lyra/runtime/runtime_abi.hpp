@@ -1016,15 +1016,16 @@ void lyra_rt_reaction_wait_built(void* wait);
 // value an implicit list compares; an object a property is read on; a place an
 // implicit list excludes; a part written all of it or somewhere inside; each
 // place with the part of it meant, as a leaf names one; settling it as a
-// procedure's implicit list once all is reported; the bracket a function
-// collecting into the list takes, which answers one or zero for whether it
-// goes on; one or zero for whether a function handed it runs, for whether
-// what it reads is asked, and for whether it runs the body a constant function
-// call runs; the bracket an evaluation takes around itself; and the report of
-// the evaluation in progress, which an exported function foreign code calls is
-// handed; and emptying a waited evaluation's report as its statement is left,
-// so it holds no object past it. A body reading something no wait can watch
-// yet refuses a report that asks what it reads, and the design fails there.
+// procedure's implicit list once all is reported; one or zero for whether a
+// function collecting into it goes on, which only the first time it is reached
+// on what it runs on does; one or zero for whether a function handed it runs,
+// for whether what it reads is asked, and for whether it runs the body a
+// constant function call runs; the bracket an evaluation takes around itself;
+// and the report of the evaluation in progress, which an exported function
+// foreign code calls is handed; and emptying a waited evaluation's report as
+// its statement is left, so it holds no object past it. A body reading
+// something no wait can watch yet refuses a report that asks what it reads, and
+// the design fails there.
 auto lyra_rt_access_report_for_waited_evaluation(void* out) -> void*;
 auto lyra_rt_access_report_for_implicit_list(void* out) -> void*;
 auto lyra_rt_access_report_for_constant_evaluation(void* out) -> void*;
@@ -1045,8 +1046,8 @@ void lyra_rt_access_report_add_written_somewhere_inside(
     void* report, void* place, void* steps, std::uint64_t steps_count,
     std::int64_t first, std::int64_t count) noexcept;
 void lyra_rt_access_report_settle_as_implicit_list(void* report);
-auto lyra_rt_access_report_enter(void* report) noexcept -> std::int64_t;
-void lyra_rt_access_report_leave(void* report) noexcept;
+auto lyra_rt_access_report_visit(
+    void* report, const char* form, const void* on) noexcept -> std::int64_t;
 auto lyra_rt_access_report_runs_the_body(const void* report) noexcept
     -> std::int64_t;
 auto lyra_rt_access_report_states_reads(const void* report) noexcept

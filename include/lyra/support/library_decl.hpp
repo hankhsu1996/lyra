@@ -1337,7 +1337,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     // handed, and keeps a share only of the objects it was handed whole.
     case LibraryDecl::kAccessReport: {
       static constexpr LibraryDeclData kAccessReport = kPayload(
-          "access report", "access_report", kWordsNeedingEnd(144),
+          "access report", "access_report", kWordsNeedingEnd(192),
           "lyra::runtime::AccessReport", LifetimeCategory::kPointer);
       return &kAccessReport;
     }

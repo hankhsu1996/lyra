@@ -568,14 +568,16 @@ class ProcessLowerer {
 
   // What the form of a function a waited evaluation runs does first with the
   // report it is handed: for an implicit list being collected (LRM 9.2.2.2.1),
-  // or what a process writes, it states what its text reads, what it writes
-  // and the static variables it declares, and what the functions it calls do,
-  // and returns the defaults its result and outputs start at; for a waited
+  // or what a process writes, it states, the first time the report reaches
+  // `form` on what the body runs on, what its text reads, what it writes and
+  // the static variables it declares, and what the functions it calls do, and
+  // returns the defaults its result and outputs start at; for a waited
   // evaluation (LRM 9.4.2) it states the cells its text reads, and its body
   // then states what it reaches through a handle as it reaches it.
   auto BuildRecordingPrologue(
-      const WalkFrame& frame, const hir::Accesses& accesses,
-      mir::LocalId report) -> diag::Result<void>;
+      const WalkFrame& frame, const mir::CallableCode& code,
+      mir::CallableId form, const hir::Accesses& accesses, mir::LocalId report)
+      -> diag::Result<void>;
 
   // What the form every call runs does first: where it is handed a report, it
   // answers with what another of its forms answers for `params`, which are all
@@ -620,6 +622,9 @@ class ProcessLowerer {
   Passing result_passing_ = Passing::kByValue;
   mir::TypeId declared_result_type_;
   std::vector<hir::SubroutineVariable> output_vars_;
+  // The parameter the body being lowered runs on, set as what it takes ahead
+  // of its formals is bound; absent where it takes none.
+  std::optional<mir::LocalId> runs_on_;
   BodyWriter body_writer_;
 
   std::map<hir::ProceduralVarId, PromotedVarBinding> pending_activation_;

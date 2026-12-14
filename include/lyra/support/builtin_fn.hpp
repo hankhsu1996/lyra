@@ -1100,16 +1100,17 @@ enum class BuiltinFn : std::uint16_t {
   // static it declares, a nonblocking target; a part the body writes as it
   // runs, all of it or somewhere inside; settling what was reported as a
   // procedure's implicit list (LRM 9.2.2.2.1), which keeps what was read less
-  // what it excludes; the bracket a function takes around collecting into the
-  // list, which answers whether to go on at all; whether a function handed a
-  // report runs -- one an evaluation or a constant function call handed it
-  // does -- whether what it reads is asked, and whether it runs the body a
-  // constant function call runs; and the extent of the evaluation itself,
-  // while which an exported function foreign code calls reports into it,
-  // together with the report that exported function asks for (LRM 35.5.3);
-  // and emptying a waited evaluation's report as its statement is left, so
-  // what it was handed whole is not kept past the statement. A body reading
-  // something no wait can watch yet refuses a report that asks what it reads.
+  // what it excludes; whether a function collecting into a report, by its name
+  // and what it runs on, goes on at all, which only the first time it is
+  // reached does; whether a function handed a report runs -- one an evaluation
+  // or a constant function call handed it does -- whether what it reads is
+  // asked, and whether it runs the body a constant function call runs; and the
+  // extent of the evaluation itself, while which an exported function foreign
+  // code calls reports into it, together with the report that exported
+  // function asks for (LRM 35.5.3); and emptying a waited evaluation's report
+  // as its statement is left, so what it was handed whole is not kept past the
+  // statement. A body reading something no wait can watch yet refuses a report
+  // that asks what it reads.
   kAccessReportForWaitedEvaluation,
   kAccessReportForImplicitList,
   kAccessReportForConstantEvaluation,
@@ -1120,8 +1121,7 @@ enum class BuiltinFn : std::uint16_t {
   kAccessReportAddWritten,
   kAccessReportAddWrittenSomewhereInside,
   kAccessReportSettleAsImplicitList,
-  kAccessReportEnter,
-  kAccessReportLeave,
+  kAccessReportVisit,
   kAccessReportRunsTheBody,
   kAccessReportStatesReads,
   kAccessReportEvaluatesAsConstant,

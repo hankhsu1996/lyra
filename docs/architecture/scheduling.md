@@ -200,18 +200,23 @@ any state, since what it waits on is the function's value (LRM 9.4.3). Read from
 - **A called function reports what it reads where the call reaches it.** Ahead of the procedure's
   first run, each call it makes is handed the report parameter a wait hands (below), told to run
   nothing: the function states what its text reads, what it writes and every static variable it
-  declares, and makes each call the list follows, with every formal bound to what it starts as. Each
-  default the call leaves is part of what the call reads and writes, so the function evaluating it
-  is asked the same way, whatever its formal's direction: it states what its text reads, the place
-  an `output`, `inout` or `ref` default names, read or written as the call does, and the calls it
-  makes. A DPI-C import is a function the list follows: its foreign body states nothing, and its
-  defaults are its declaring scope's (LRM 35.5.4). A call on a class object or through a virtual
-  interface adds only the arguments its caller wrote (LRM 9.2.2.2.1): the clause analyzes such a
-  call as no function, so its body adds nothing and nothing it declares is left out, and its
-  defaults, which the object evaluates, add nothing, as a task's and a construction's do not, a
-  reading the standard does not settle ([language_conformance.md](language_conformance.md)). The
-  list follows no handle, so it is collected once at time zero, each place listed once, and no unit
-  reads another's body (`north_star.md` invariants 4 and 5).
+  declares, and makes each call the list follows, with every formal bound to what it starts as. What
+  a function states this way depends on nothing but its text and what it runs on -- its object, or,
+  for a function run on none, the instances its class belongs to (LRM 6.22) -- so it states it the
+  first time the report reaches it on that, and reached again -- through a cycle of calls or by a
+  second path -- it states nothing more: collecting costs what the functions reached state, never
+  how many paths reach them. Each default the call leaves is part of what the call reads and writes,
+  so the function evaluating it is asked the same way, whatever its formal's direction: it states
+  what its text reads, the place an `output`, `inout` or `ref` default names, read or written as the
+  call does, and the calls it makes. A DPI-C import is a function the list follows: its foreign body
+  states nothing, and its defaults are its declaring scope's (LRM 35.5.4). A call on a class object
+  or through a virtual interface adds only the arguments its caller wrote (LRM 9.2.2.2.1): the
+  clause analyzes such a call as no function, so its body adds nothing and nothing it declares is
+  left out, and its defaults, which the object evaluates, add nothing, as a task's and a
+  construction's do not, a reading the standard does not settle
+  ([language_conformance.md](language_conformance.md)). The list follows no handle, so it is
+  collected once at time zero, each place listed once, and no unit reads another's body
+  (`north_star.md` invariants 4 and 5).
 
 ### Who evaluates
 
