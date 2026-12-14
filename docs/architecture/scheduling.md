@@ -744,38 +744,62 @@ them the net has (LRM 11.5.1), and every position of an aggregate one, whose typ
 positions while a write names elements (LRM 7.4.5) -- a reader more, never one fewer. Storage that
 copies a place at each change of it, at once -- a net a drive the run carries gives an object's
 value to, where the net does not show that object, or the storage a force gives a port -- is written
-whenever the place is, so a write of the place reaches that storage's readers as well. Reactions
-that wake each other in a strongly connected set share one rank, and each set's rank is its height
-over the sets that write into it, and a reaction writing what it reads is such a set by itself; a
-process that is not a reaction is a writer there and is never ranked itself. A reaction is ranked
-where it is in such a set, where at least two writers can wake it, or where a writer in such a set
-can, since the set may run that writer again before the pass is done and a reader taken at once
-would run after each. The places a reaction watches that no stated write reaches count together as
-one writer more, since only a writer that states nothing writes them -- a write through a handle, a
-delayed drive. A reaction only one writer outside every set wakes runs once for each run of that
-writer whatever the order, so a rank would cost it a step and save nothing; Incremental recomputes a
-node with one child directly for the same reason, leaving it out of the heap that orders the rest. A
-process run as a coroutine waits wherever its body has reached, which no ranking between two slots
-sees, so how often a pass can wake it is unknown there: a reaction it writes is ranked by its other
-sources alone, and runs again where one pass wakes that process twice.
+whenever the place is, so a write of the place reaches that storage's readers as well.
+
+A pass runs a reaction again where what it waits on changes after it ran. A pass begins with what
+changed before it; a reaction no rank orders runs one step after what woke it, in the order it was
+placed; and a ranked reaction runs once every lower rank has, so what it writes arrives then,
+whatever came before it. The pass takes ranked reactions one at a time and runs what each wakes
+before it takes the next, so what two ranked reactions write arrives apart even at one rank, unless
+they are one strongly connected set. So every change has an arrival -- the last ranked set on its
+way, and how many reactions it went through since -- and a reaction is ranked where what reaches it
+arrives at two different times, or where a loop reaches it. Reactions that wake each other in a
+strongly connected set share one rank, at the set's height over the sets that write into it, and a
+reaction writing what it reads is such a set with its waits; a set may run again before the pass is
+done, so what it writes arrives without end, and a reader of it is ranked too. A process that is not
+a reaction is a writer there and is never ranked itself. It waits wherever its body has reached,
+which no ranking between two slots sees, so its writes are taken to arrive at the start of the pass,
+and a reaction one of its writes reaches in the middle of a pass runs again there. A reaction its
+wake runs at the occurrence runs inside what woke it, each time, so it is never ranked and adds no
+step: what it writes arrives when what woke it did. A place a reaction watches that no stated write
+reaches is written by a nonblocking write landing before the pass, by a delayed drive, or through a
+handle, and is taken to be written at the start of the pass too; only a write through a handle can
+land in the middle of one, and where it lands is known only as the pass runs (LRM 11.5.3). Taking a
+coroutine's write or a write through a handle as arriving apart from every other change would rank
+every reaction it reaches beside another source -- every flop whose reset a procedure drives through
+a virtual interface -- which costs each run of those a step to save a run again only where the write
+lands mid-pass. So a flop whose clock and reset two procedures write is reached by both at the start
+of a pass and never ranked, and a reaction reading a value and what a chain of reactions computes
+from it is. A reaction a pass cannot run twice runs once a change however it is taken, so a rank
+would cost it a step and save nothing; Incremental recomputes a node with one child at once for the
+same reason, leaving it out of the heap that orders the rest by height.
 
 The run ranks afresh between two time slots if a process stated what it writes, a reaction's wait
-was built or a reaction ended since it last ranked. Ranking costs the whole design, and a reaction's
-wait is built by its first evaluation, which at time zero spreads over several passes as one
-evaluation wakes the next; so time zero runs every execution in the order it was placed, and the
-design is ranked once after it rather than once for each of its passes. An activation that has ended
-is left out the next time the run ranks, and until then what it stated costs at most a rank that
-need not be. A wait that enrols afresh on what each evaluation reaches (LRM 9.4.2) is ranked by what
-it watched when the reactions were last ranked, so a place it reaches only later costs a run more.
+was built or a reaction ended since it last ranked. Ranking walks every write stated, the lists of
+waits it reaches and the waits in each, once each. A write of the whole of a storage -- a variable
+written whole, every position of a net, which is any write of an aggregate net -- reaches one node
+standing for every list of waits there, walked once however many writes reach it, so what ranking
+costs follows what the design states and never the writes times the waits. A reaction's wait is
+built by its first evaluation, which at time zero spreads over several passes as one evaluation
+wakes the next; so time zero runs every execution in the order it was placed, and the design is
+ranked once after it rather than once for each of its passes. An activation that has ended is left
+out the next time the run ranks, and until then what it stated costs at most a rank that need not
+be. A wait that enrols afresh on what each evaluation reaches (LRM 9.4.2) is ranked by what it
+watched when the reactions were last ranked, so a place it reaches only later costs a run more.
 
 The order is applied where an execution is taken, never where one is placed: taking a ranked
 reaction off the queue sets it aside under its rank, and once the queue is empty the pass takes the
-one set aside under the lowest rank. So every wake places as it would with no order, and where
-nothing is ranked the order costs a pass a test of the rank of each execution taken. Which ranks
-hold a reaction is kept as one bit per rank, as a priority run queue keeps it, and a reaction taken
-off from outside leaves its rank's list as it leaves any queue; a pass left before it has run what
-it set aside puts those back on the queue, lowest rank first. Jane Street's Incremental recomputes
-what a change reaches the same way, lowest height first.
+one set aside under the lowest rank. Linux's O(1) scheduler (`enqueue_task`) and Jane Street's
+Incremental (`Recompute_heap.add`), which also takes the lowest height first, read a priority as a
+task is queued instead, because each has one way into its queue. A region's queue has several: a
+wake, a wait placing its own reaction again, a pass handing on what it met twice, and the move of a
+region's events as a whole (LRM 4.5), which splices a list rather than placing each event. Taking is
+the one point every execution passes. The rank is held on the execution itself, so the take reads it
+off what it just took, and where nothing is ranked the order costs a pass one test of each execution
+taken. Which ranks hold a reaction is kept as one bit per rank, as a priority run queue keeps it,
+and a reaction taken off from outside leaves its rank's list as it leaves any queue. What a pass set
+aside is still the slot's, so a foreign question of which times hold work counts it (LRM 37.81), and
+a pass left before it has run what it set aside puts those back on the queue, lowest rank first.
 
 The order is no meaning of any construct: a write nothing stated costs a reaction a run again, and
 an edge that need not be one costs a rank, never a value (`north_star.md` invariant 3). The order is
@@ -975,11 +999,11 @@ evaluated -- those run again in the same execution of a region (LRM 4.5's `execu
 begins with a pass of a region other than the one last executed, or with a move of another region's
 events into it, and the region's own passes after that continue it), those it set aside to run by
 rank, the deferred effects it ran and the timers it fired; the executions run at an occurrence; the
-changes told, the memberships they reached, and the executions woken; and how many reactions the
-last ranking ranked. Run with `+lyra+stats=<file>`, it writes them as it ends, as a JSON object
-whose `work` maps each kind to its count, the shape of the compiler's own `--stats-file`, and
-`tools/trace/report.py` reads and compares either. A file it cannot write fails the run as the
-tool's failure.
+changes told, the memberships they reached, and the executions woken; how many reactions the last
+ranking ranked, and how many waits and lists of waits every ranking visited. Run with
+`+lyra+stats=<file>`, it writes them as it ends, as a JSON object whose `work` maps each kind to its
+count, the shape of the compiler's own `--stats-file`, and `tools/trace/report.py` reads and
+compares either. A file it cannot write fails the run as the tool's failure.
 
 Only a program built to count carries any counting, because a count is work on every event
 ([building_a_program.md](building_a_program.md)). The counts are kept by region, never by the

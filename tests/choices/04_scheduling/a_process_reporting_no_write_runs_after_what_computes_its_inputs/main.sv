@@ -1,11 +1,12 @@
 // The standard leaves the order of the processes one change wakes open
-// (LRM 4.7). Lyra runs a process that more than one source can wake after
-// every process writing what it reads, and that holds of a process that writes
-// nothing it can report: the reader here writes only through a class handle,
-// where the storage a write reaches is known only as it runs (LRM 11.5.3), and
-// it begins its wait after every writer has reported what it writes. Two writers
-// stand between the change and it, so had it run as it was placed it would run
-// before the second, read the old value, and run again.
+// (LRM 4.7). Lyra runs a process that one change reaches along two ways, one
+// through more processes than the other, after every process writing what it
+// reads, and that holds of a process that writes nothing it can report: the
+// reader here writes only through a class handle, where the storage a write
+// reaches is known only as it runs (LRM 11.5.3), and it begins its wait after
+// every writer has reported what it writes. The change reaches it at once and
+// through two processes, so had it run as it was placed it would run before
+// the second, read the old value, and run again.
 class Counter;
   int runs;
 endclass

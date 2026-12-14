@@ -10,6 +10,7 @@
 #include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/part_waits.hpp"
 #include "lyra/runtime/wait.hpp"
+#include "lyra/runtime/waits_reached.hpp"
 #include "lyra/value/integral_words.hpp"
 
 namespace lyra::runtime {
@@ -233,12 +234,14 @@ class Observable {
   // Every wait enrolled on this place and on any part of it.
   [[nodiscard]] auto EveryEnrolled() -> std::vector<Enrolled>;
 
-  // Visits each membership a write of `written` reaches, whatever it changes
+  // Visits each list of waits a write of `written` reaches, whatever it changes
   // there, as a write telling only that `written` may have changed visits
-  // them.
-  void ForEachWaitReachedBy(
-      const VariablePart& written,
-      base::FunctionRef<void(WaitMembership&)> visit);
+  // them; a write of the whole place is handed as the whole place.
+  void ForEachWaitListReachedBy(
+      const VariablePart& written, base::FunctionRef<void(WaitsReached)> visit);
+
+  // Visits each list holding a wait enrolled on this place or any part of it.
+  void ForEachWaitList(base::FunctionRef<void(WaitsReached)> visit);
 
  protected:
   // What a variable keeps once it is sampled or taken over, none until then;

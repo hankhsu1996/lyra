@@ -1,17 +1,18 @@
 // The standard leaves the order of the processes one change wakes open
 // (LRM 4.7), so a process that reads both the changed value and what another
 // woken process computes from it may run before that process, read the old
-// value, and run again once the new one lands. Lyra runs a process that more
-// than one source can wake after every process writing what it reads, wherever
-// in the design each is, so each of the readers here runs once for the change,
-// though every one is written before its writer and begins its wait first. The
-// writer is a continuous assignment, an `always_comb`, a procedure that writes
-// through a function of the module, a continuous assignment to a net, a pair
-// inside a generate block, an `always_latch`, a procedure writing the actual
-// of a function's `output` formal, a gate, and an `initial` procedure waiting
-// at the head of its loop; the two are apart, the writer in the module and the
-// reader in a generate block, and the other way round; and one reader waits on
-// a list it names.
+// value, and run again once the new one lands. Lyra runs a process that one
+// change reaches along two ways, one through more processes than the other,
+// after every process writing what it reads, wherever in the design each is,
+// so each of the readers here runs once for the change, though every one is
+// written before its writer and begins its wait first. The writer is a
+// continuous assignment, an `always_comb`, a procedure that writes through a
+// function of the module, a continuous assignment to a net, a pair inside a
+// generate block, an `always_latch`, a procedure writing the actual of a
+// function's `output` formal, a gate, and an `initial` procedure waiting at
+// the head of its loop; the two are apart, the writer in the module and the
+// reader in a generate block, and the other way round; and one reader waits
+// on a list it names.
 //
 // A net several names reach is one storage (LRM 10.11, 23.3.3.7), so the
 // writer may drive one name of it and the reader wait on another: a child's
