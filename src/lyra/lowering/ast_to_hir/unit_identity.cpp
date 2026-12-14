@@ -14,7 +14,6 @@
 #include <variant>
 #include <vector>
 
-#include <slang/ast/Compilation.h>
 #include <slang/ast/Scope.h>
 #include <slang/ast/SemanticFacts.h>
 #include <slang/ast/Symbol.h>
@@ -34,8 +33,6 @@
 #include <slang/ast/types/Type.h>
 #include <slang/numeric/ConstantValue.h>
 #include <slang/numeric/SVInt.h>
-#include <slang/text/SourceLocation.h>
-#include <slang/text/SourceManager.h>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
@@ -771,31 +768,19 @@ auto CompilationUnitName(
   }
   if (unit.kind == SymbolKind::CompilationUnit) {
     // The anonymous $unit scope has no source name; its distinguishing identity
-    // is the compilation-unit input it belongs to, named by the source buffer
-    // its declarations live in. Folding the name `__FILE__` gives at that
-    // buffer's start, before any line directive renames it, yields a name
-    // stable across edits to the scope's body (the property a module's
-    // specialization name has), distinct per input, and the same wherever the
-    // build runs from, with no shared table. A text of Lyra's own is an input
-    // that names itself.
+    // is the compilation-unit input it belongs to, named by the source it was
+    // read from. What that source includes is part of the same input (LRM
+    // 3.12.1). Folding the name `__FILE__` gives at that source's start, before
+    // any line directive renames it, yields a name stable across edits to the
+    // scope's body (the property a module's specialization name has), distinct
+    // per input, and the same wherever the build runs from, with no shared
+    // table. A text of Lyra's own is an input that names itself.
     const auto& cu = unit.as<slang::ast::CompilationUnitSymbol>();
     if (const frontend::LibraryText* text = frontend::LibraryTextOf(cu)) {
       return std::string(text->unit);
     }
-    const slang::SourceManager* sources =
-        cu.getCompilation().getSourceManager();
-    if (sources == nullptr) {
-      throw InternalError(
-          "CompilationUnitName: compilation has no source manager");
-    }
-    const std::optional<slang::BufferID> buffer = frontend::BufferOf(cu);
-    if (!buffer.has_value()) {
-      throw InternalError(
-          "CompilationUnitName: compilation unit has no located member");
-    }
     return std::format(
-        "$unit__{:016x}", NameDigest(sources->getPathForFileMacro(
-                              slang::SourceLocation(*buffer, 0))));
+        "$unit__{:016x}", NameDigest(frontend::SourceFileNameOf(cu)));
   }
   throw InternalError(
       "CompilationUnitName: symbol is not a package, module body, compilation "
