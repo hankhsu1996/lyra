@@ -22,41 +22,50 @@ class Driver;
 
 namespace lyra::cli {
 
+// A path a declaration names for the front end to read, and where it writes
+// it: an entry of the file's own, or a word of a command file it lists. What
+// the path turns out to name is reported there.
+//
+// The path is absolute. A relative one is resolved as it is read: from the
+// declaring file's directory, or in a command file from the directory the
+// front end spells that file's paths from. So a declaration means the same
+// thing from any working directory -- which is what lets the file be found
+// from a subdirectory at all.
+struct DeclaredPath {
+  std::string path;
+  diag::SourceSpan declared_at;
+};
+
 // Source text and everything reading it needs: where an include is searched
 // for, what is defined before the first line, where a cell no file lists is
 // found by name, and the foreign code its DPI-C imports resolve against
 // (LRM 35) with the macros and include directories that code is compiled
 // with, which are its own and not the ones the SystemVerilog text is read with.
-//
-// Every path here is absolute. A relative path in the file is resolved against
-// the file's own directory as it is read, so a declaration means the same thing
-// from any working directory -- which is what lets the file be found from a
-// subdirectory at all.
+// A path of the foreign code's is absolute, resolved as a `DeclaredPath` is.
 struct SourceSet {
   // Files a build flow writes to list a library's material, read only where
   // the set is read into a build.
-  std::vector<std::string> command_files;
-  std::vector<std::string> files;
-  std::vector<std::string> incdir;
+  std::vector<DeclaredPath> command_files;
+  std::vector<DeclaredPath> files;
+  std::vector<DeclaredPath> incdir;
   std::vector<std::string> defines;
   std::vector<std::string> undefines;
-  std::vector<std::string> searchdir;
+  std::vector<DeclaredPath> searchdir;
   std::vector<std::string> searchext;
   std::vector<std::string> dpi;
   std::vector<std::string> dpi_defines;
   std::vector<std::string> dpi_incdir;
 };
 
-// What the command files at `paths`, named by the declaration at
-// `declared_by`, list, each read as the front end reads a command file given
-// with '-F': its comments, quoting and environment variables are the front
-// end's, and a relative path in it is spelled from the directory it lies in, as
-// the operating system reaches that directory. What it lists is one library's
-// material, as a command file the front end reads as one compilation unit's
-// listing ('-C') is, so anything else in it is refused where it is written.
+// What the command files at `paths` list, each read as the front end reads a
+// command file given with '-F': its comments, quoting and environment
+// variables are the front end's, and a relative path in it is spelled from the
+// directory it lies in, as the operating system reaches that directory. What it
+// lists is one library's material, as a command file the front end reads as
+// one compilation unit's listing ('-C') is, so anything else in it is refused
+// where it is written.
 auto ReadCommandFiles(
-    std::span<const std::string> paths,
-    const std::filesystem::path& declared_by, slang::SourceManager& sources)
+    std::span<const DeclaredPath> paths, slang::SourceManager& sources)
     -> diag::Result<SourceSet>;
 
 // A named collection of cells (LRM 33.2.1): what something depending on this
@@ -67,7 +76,7 @@ struct DeclaredLibrary {
   SourceSet sources;
   // Include directories of this library that a library depending on it
   // searches too. The ones in `sources` are searched by this library alone.
-  std::vector<std::string> export_incdir;
+  std::vector<DeclaredPath> export_incdir;
   // The files the library's notices are in -- its license, the attributions
   // it asks a copy to keep -- which a program built from it prints and a
   // project holding it carries.

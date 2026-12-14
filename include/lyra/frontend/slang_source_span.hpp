@@ -45,4 +45,11 @@ inline auto PointSpanOf(slang::SourceLocation location) -> diag::SourceSpan {
   return SpanOf(slang::SourceRange{location, location});
 }
 
+// Where slang shows a message placed at `span`: its start, or slang's own
+// no-place, which it shows without the lines that say where.
+inline auto ShownLocation(diag::SourceSpan span) -> slang::SourceLocation {
+  const slang::SourceLocation written = UnpackedLocation(span.start);
+  return written.valid() ? written : slang::SourceLocation::NoLocation;
+}
+
 }  // namespace lyra::frontend

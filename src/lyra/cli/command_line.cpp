@@ -23,9 +23,14 @@
 #include <vector>
 
 #include <fmt/format.h>
+#include <slang/diagnostics/Diagnostics.h>
+#include <slang/diagnostics/DriverDiags.h>
 #include <slang/driver/Driver.h>
+#include <slang/text/Glob.h>
 #include <slang/util/CommandLine.h>
+#include <slang/util/SmallVector.h>
 
+#include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/cli/lock_file.hpp"
 #include "lyra/cli/manifest.hpp"
@@ -36,6 +41,7 @@
 #include "lyra/driver/dpi_boundary.hpp"
 #include "lyra/driver/pch.hpp"
 #include "lyra/driver/project_layout.hpp"
+#include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/mir_transform/pass.hpp"
 #include "lyra/mir_transform/transform.hpp"
 #include "lyra/status/status.hpp"
@@ -1098,22 +1104,90 @@ auto ResolveDesignDeclaration(
 
 namespace {
 
-// A directory every unit of the build searches, after the ones given to that
-// unit alone and after any added before it: the first directory holding a file
-// wins.
-auto AddIncludeDirectories(
-    const Manifest& manifest, std::span<const std::string> dirs,
-    slang::driver::Driver& driver) -> diag::Result<void> {
-  for (const auto& dir : dirs) {
+// The paths a declaration names, without where it names them.
+auto PathsOf(std::span<const DeclaredPath> declared)
+    -> std::vector<std::string> {
+  std::vector<std::string> paths;
+  paths.reserve(declared.size());
+  for (const DeclaredPath& named : declared) {
+    paths.push_back(named.path);
+  }
+  return paths;
+}
+
+// An include directory naming no directory stops nothing: the front end warns
+// of one on its command line and reads on. This warns where the declaration
+// writes it, under the front end's name for that warning.
+void WarnOfIncludeDirectory(
+    const DeclaredPath& dir, std::error_code ec,
+    slang::driver::Driver& driver) {
+  slang::Diagnostic warning(
+      slang::diag::CommandLineWarning,
+      frontend::ShownLocation(dir.declared_at));
+  warning << base::DiagMessage(
+                 "cannot read include directory '{}' ({})", dir.path,
+                 ec.message())
+                 .TakeText();
+  driver.diagEngine.issue(warning);
+}
+
+// The error the front end's reading of `path` on its command line meets, where
+// the path names nothing it takes; none where it names something.
+auto GlobError(const std::string& path, slang::GlobMode wanted)
+    -> std::error_code {
+  slang::SmallVector<std::filesystem::path> named;
+  std::error_code ec;
+  slang::svGlob({}, path, wanted, named, false, ec);
+  return ec;
+}
+
+// The units the front end reads a set into look in a directory only when an
+// include or a cell is searched for, and report a source file without the
+// place the declaration writes it. So each path is asked here what the front
+// end asks of the same path on its command line, and answered where the
+// declaration writes it: an include directory naming none is warned of, and a
+// search directory or a source file naming nothing stops the build.
+auto CheckWhatEachPathNames(const SourceSet& set, slang::driver::Driver& driver)
+    -> diag::Result<void> {
+  for (const DeclaredPath& dir : set.incdir) {
     if (const std::error_code ec =
-            driver.sourceManager.addUserDirectories(dir)) {
-      return diag::Fail(
-          diag::DiagCode::kHostInvalidManifest,
-          "include directory '{}' named in '{}' cannot be used ({})", dir,
-          manifest.path.string(), ec.message());
+            GlobError(dir.path, slang::GlobMode::Directories)) {
+      WarnOfIncludeDirectory(dir, ec, driver);
+    }
+  }
+  for (const DeclaredPath& dir : set.searchdir) {
+    if (const std::error_code ec =
+            GlobError(dir.path, slang::GlobMode::Directories)) {
+      return std::unexpected(
+          diag::Make(
+              dir.declared_at, diag::DiagCode::kHostInvalidManifest,
+              "cannot read search directory '{}' ({})", dir.path,
+              ec.message()));
+    }
+  }
+  for (const DeclaredPath& file : set.files) {
+    if (const std::error_code ec =
+            GlobError(file.path, slang::GlobMode::Files)) {
+      return std::unexpected(
+          diag::Make(
+              file.declared_at, diag::DiagCode::kHostInvalidManifest,
+              "cannot read source file '{}' ({})", file.path, ec.message()));
     }
   }
   return {};
+}
+
+// A directory every unit of the build searches, after the ones given to that
+// unit alone and after any added before it: the first directory holding a file
+// wins.
+void AddIncludeDirectories(
+    std::span<const DeclaredPath> dirs, slang::driver::Driver& driver) {
+  for (const DeclaredPath& dir : dirs) {
+    if (const std::error_code ec =
+            driver.sourceManager.addUserDirectories(dir.path)) {
+      WarnOfIncludeDirectory(dir, ec, driver);
+    }
+  }
 }
 
 // What a cell of this library may name: its own library's cells first, then
@@ -1173,8 +1247,7 @@ auto AddLibrary(
   listed.reserve(library.sets.size());
   std::vector<const SourceSet*> sets;
   for (const SourceSet* set : library.sets) {
-    auto read = ReadCommandFiles(
-        set->command_files, manifest.path, driver.sourceManager);
+    auto read = ReadCommandFiles(set->command_files, driver.sourceManager);
     if (!read) {
       return std::unexpected(std::move(read.error()));
     }
@@ -1187,27 +1260,19 @@ auto AddLibrary(
     to.insert(to.end(), more.begin(), more.end());
   };
   for (const SourceSet* set : sets) {
-    add(files, set->files);
-    add(how.includePaths, set->incdir);
-    add(how.undefines, set->undefines);
-    add(how.searchDirectories, set->searchdir);
-    add(how.searchExtensions, set->searchext);
-    // A directory given to a unit alone is not looked at until an include is
-    // searched for, so one that does not exist would otherwise go unreported.
-    for (const auto& dir : set->incdir) {
-      std::error_code ec;
-      if (!std::filesystem::is_directory(dir, ec)) {
-        return diag::Fail(
-            diag::DiagCode::kHostInvalidManifest,
-            "include directory '{}' named in '{}' is not a directory", dir,
-            manifest.path.string());
-      }
+    if (auto checked = CheckWhatEachPathNames(*set, driver); !checked) {
+      return checked;
     }
+    add(files, PathsOf(set->files));
+    add(how.includePaths, PathsOf(set->incdir));
+    add(how.undefines, set->undefines);
+    add(how.searchDirectories, PathsOf(set->searchdir));
+    add(how.searchExtensions, set->searchext);
   }
   for (const SourceSet* set : sets | std::views::reverse) {
     add(how.defines, set->defines);
   }
-  add(how.includePaths, manifest.library.export_incdir);
+  add(how.includePaths, PathsOf(manifest.library.export_incdir));
 
   const std::span<const std::string> all_files = files;
   const std::size_t files_per_unit = library.single_unit ? files.size() : 1;
@@ -1215,8 +1280,8 @@ auto AddLibrary(
     driver.sourceLoader.addSeparateUnit(
         all_files.subspan(at, files_per_unit), how);
   }
-  return AddIncludeDirectories(
-      manifest, manifest.library.export_incdir, driver);
+  AddIncludeDirectories(manifest.library.export_incdir, driver);
+  return {};
 }
 
 }  // namespace
