@@ -5,6 +5,8 @@
 #include <cstddef>
 #include <optional>
 #include <pthread.h>
+#include <span>
+#include <string_view>
 #include <vector>
 
 #include "lyra/runtime/wakeup.hpp"
@@ -23,16 +25,17 @@ inline constexpr std::array kStopSignals{SIGINT, SIGTERM};
 // A run stopped from outside -- by the keyboard's interrupt or by a request to
 // terminate -- ends where the design was when the stop reached it: each file
 // holds what the design's finished output calls wrote to it, each dump holds
-// every time step it recorded and ends at that time, and the run says the time
-// and where the procedure running then is written. It then ends as the signal
-// would have ended it, and no final procedure runs, since the simulation did
-// not reach its end (LRM 9.2.3). A procedure that never stops to wait is legal
-// text (LRM 9.2.2, 12.7.6) and cannot be told from one that is only taking
-// long, so the run never decides for itself that it is stuck. Whoever is
-// waiting on it decides, and this is what they are told when they do; a second
-// stop ends the process at once, whatever the first one's ending is still
-// waiting on. A signal the program was started with ignored stays ignored,
-// which is how a job put in the background is kept clear of the keyboard.
+// every time step it recorded and ends at that time, and the run says, as any
+// report of it does, where the procedure running then is written, its scope and
+// the time. It then ends as the signal would have ended it, and no final
+// procedure runs, since the simulation did not reach its end (LRM 9.2.3). A
+// procedure that never stops to wait is legal text (LRM 9.2.2, 12.7.6) and
+// cannot be told from one that is only taking long, so the run never decides
+// for itself that it is stuck. Whoever is waiting on it decides, and this is
+// what they are told when they do; a second stop ends the process at once,
+// whatever the first one's ending is still waiting on. A signal the program
+// was started with ignored stays ignored, which is how a job put in the
+// background is kept clear of the keyboard.
 //
 // The stop is taken by the thread running the design, whichever thread the
 // system delivered it to, and only between two of its output operations
@@ -69,6 +72,40 @@ class SignalWatcher {
 
   // The signals noted since this was last asked, each once.
   static auto TakeNoted() -> std::vector<int>;
+
+  // What a crash says of why the process ends: its message, and the notes
+  // that follow the line saying where and when.
+  struct CrashReport {
+    std::string_view message;
+    std::span<const std::string_view> notes;
+  };
+
+  // What a crash on the calling thread does before the process ends -- a fault
+  // of an instruction, the checker's report, a request for memory refused.
+  //
+  // A crash takes the run's ending, unless one already holds it: another
+  // crash, a stop that has cut the design's output, or the run's own end. A
+  // stop not yet taken gives way, its report replaced by the crash's. A crash
+  // holding the ending delivers what the run had finished: each file's
+  // finished bytes, and each dump's recorded time steps, the file ended where
+  // the run was, wherever its writer can still end it. A crash on another
+  // thread meeting a crash's ending waits on its thread for that ending to end
+  // the process, and never returns: ending it its own way would cut off what
+  // the first is delivering. A crash on the thread whose ending it meets -- a
+  // fault inside that ending, or a report another handler makes once that
+  // ending has handed the fault back -- is not let in, and ends the process its
+  // own way.
+  //
+  // Then `why`, where the crash says one, is said as any report of the run is:
+  // placed where the procedure running on this thread is written, its scope
+  // and the time as a note. Only a crash holding the ending reads the run,
+  // since the run's end waits for that crash and for no other; one that meets
+  // an ending already held says `why` alone, and one on a thread running no
+  // procedure names the time alone.
+  //
+  // It asks for no memory and calls nothing a signal handler may not; work
+  // that is, a dump's thread does.
+  static void EndForACrash(std::optional<CrashReport> why) noexcept;
 
  private:
   friend class OutputOperation;
@@ -133,19 +170,5 @@ class OutputOperation {
 
   bool output_cut_;
 };
-
-// A crash -- a fault of an instruction, the checker's report, a request for
-// memory refused -- takes the run's ending, unless one already holds it:
-// another crash, a stop that has cut the design's output, or the run's own
-// end. A stop not yet taken gives way, its report replaced by the crash's.
-// Answers whether the crash holds the ending, and so delivers what the run
-// finished. A crash on another thread meeting a crash's ending waits on its
-// thread for that ending to end the process, and never returns: ending it its
-// own way would cut off what the first is delivering. A crash on the thread
-// whose ending it meets -- a fault inside that ending, or a report another
-// handler makes once that ending has handed the fault back -- is not let in,
-// and ends the process its own way. Nothing here is beyond what a signal
-// handler may call.
-auto CrashTakesTheEnding() noexcept -> bool;
 
 }  // namespace lyra::runtime

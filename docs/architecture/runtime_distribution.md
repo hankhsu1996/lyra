@@ -368,6 +368,18 @@ thread of the library's own that is the place of what the thread works for, and 
 none, since keeping the place of every door it passes would cost each door a step on its way out, so
 the report names the procedure alone.
 
+**A run the machine refused memory or stack says where it was.** It names the procedure running on
+the thread that was refused, as a panic names its thread: placed where the procedure is written, its
+scope and the time as the note, in the one form every report of the run takes, read where the
+refusal lands and written without allocating, since nothing more can be had. It names no operation:
+one that asks for storage and cannot otherwise fail the design binds no place, and binding one would
+cost every such call a step. A thread that runs no procedure -- a dump's writer, a thread foreign
+code started -- names the time alone, since which procedure the design's thread is running is that
+thread's own to read. The run is read only by the crash that holds its ending, which the run's end
+waits for; a crash that meets an ending already held says why it ends and nothing of a run that may
+be gone. This holds from the moment the design starts being built, where a large design asks for
+most of its memory, as it holds for every report made there.
+
 ## Out of scope
 
 - The install layout and packaging of a `lyra` distribution: where the runtime sits relative to the

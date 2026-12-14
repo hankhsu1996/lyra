@@ -24,11 +24,11 @@
 
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/output_stream.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/base/time.hpp"
-#include "lyra/base/write_all.hpp"
 #include "lyra/runtime/dump_scope_kind.hpp"
 #include "lyra/runtime/dump_writer.hpp"
 #include "lyra/runtime/hierarchical_name.hpp"
@@ -1136,17 +1136,16 @@ void ValueDump::BeginFinishing(SimTime at) noexcept {
   output_->BeginFinishing(at);
 }
 
-// Said straight to the error stream's descriptor, in pieces: an ending has no
-// formatting library to build the line with.
+// Said straight to the error stream's descriptor: an ending may ask for no
+// memory to build the line in.
 void ValueDump::AwaitFinished() const noexcept {
   if (output_->AwaitFinished()) {
     return;
   }
-  for (const std::string_view piece :
-       {std::string_view{"error: the run ended before the dump file '"},
-        std::string_view{file_}, std::string_view{"' could be finished\n"}}) {
-    base::WriteAsMuchAsTaken(STDERR_FILENO, piece);
-  }
+  base::DescriptorOutputStream out(STDERR_FILENO);
+  out.Write("error: the run ended before the dump file '");
+  out.Write(file_);
+  out.Write("' could be finished\n");
 }
 
 void ValueDump::Publish() {

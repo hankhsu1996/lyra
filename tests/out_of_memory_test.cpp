@@ -1,12 +1,14 @@
 // A built program, and the compiler building it, that is refused memory says
-// so in one line and exits with a failing status, whatever it was doing when it
-// asked. What is held here is that under any address limit each either
-// finishes or ends that way, and never by a signal or as a report of its own
-// defect.
+// so in words and exits with a failing status, whatever it was doing when it
+// asked; the program says the time in a note after it, as every report of the
+// run does, the design being built included. What is held here is that under
+// any address limit each either finishes or ends that way, and never by a
+// signal or as a report of its own defect.
 //
 // Where a limit falls among the requests belongs to the build of the runtime
 // and of the compiler, so this is a statement about each as it is shipped.
 
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <gmock/gmock.h>
@@ -82,7 +84,8 @@ endmodule
 )";
 
 constexpr std::string_view kSaidInWords =
-    "error: the simulation ran out of memory";
+    "error: the simulation ran out of memory\nnote: ";
+constexpr std::string_view kSaidWhen = "at time ";
 
 TEST(OutOfMemory, IsSaidInWordsWhereverTheRequestWasMade) {
   const auto lyra = ResolveLyra();
@@ -124,7 +127,11 @@ TEST(OutOfMemory, IsSaidInWordsWhereverTheRequestWasMade) {
     ++refused;
     EXPECT_THAT(ran, ExitedWithCode(1)) << "under " << limit << " KiB\n"
                                         << ran.stderr_text;
-    EXPECT_NE(ran.stderr_text.find(kSaidInWords), std::string::npos)
+    const std::size_t said = ran.stderr_text.find(kSaidInWords);
+    EXPECT_NE(said, std::string::npos)
+        << "under " << limit << " KiB the program said:\n"
+        << ran.stderr_text;
+    EXPECT_NE(ran.stderr_text.find(kSaidWhen, said), std::string::npos)
         << "under " << limit << " KiB the program said:\n"
         << ran.stderr_text;
   }

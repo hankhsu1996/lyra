@@ -7,6 +7,10 @@
 
 #include "lyra/abi/records.hpp"
 
+namespace lyra::base {
+class OutputStream;
+}  // namespace lyra::base
+
 namespace lyra::runtime {
 
 // The declaration of the implicit `$root` (LRM 23.3.1), which no source
@@ -51,9 +55,11 @@ class HierarchySegment {
     return indices_;
   }
 
-  // The LRM 27.6 display form: `name[i0][i1]...`. Empty indices yield the
-  // bare name, which is all a scalar instance renders as.
+  // The LRM 27.6 display form: `name[i0][i1]...`, kept as a string or written
+  // into `out`. Empty indices yield the bare name, which is all a scalar
+  // instance renders as.
   [[nodiscard]] auto Display() const -> std::string;
+  void Print(base::OutputStream& out) const;
 
  private:
   const abi::ElaboratedScopeRecord* declaration_;

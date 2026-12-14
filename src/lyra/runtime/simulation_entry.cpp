@@ -7,11 +7,11 @@
 #include <cstdlib>
 #include <exception>
 #include <memory>
+#include <optional>
 #include <sanitizer/common_interface_defs.h>
 #include <span>
 #include <string>
 #include <string_view>
-#include <unistd.h>
 #include <utility>
 #include <vector>
 
@@ -21,7 +21,6 @@
 #include "lyra/base/memory_watch.hpp"
 #include "lyra/runtime/ambient_run_context.hpp"
 #include "lyra/runtime/design.hpp"
-#include "lyra/runtime/finished_output.hpp"
 #include "lyra/runtime/hierarchy_segment.hpp"
 #include "lyra/runtime/plusargs.hpp"
 #include "lyra/runtime/runtime.hpp"
@@ -97,7 +96,6 @@ auto RunSimulation(Runtime& runtime) -> int {
     // state, since a context import can already be reached from there (LRM
     // 10.5, 35.5.3).
     const AmbientRunContext run_context{runtime.DesignRoot(), runtime};
-    const SignalWatcher signal_watcher{runtime};
     const ArrayReports array_reports;
     return runtime.Run();
   } catch (const std::exception&) {
@@ -106,15 +104,28 @@ auto RunSimulation(Runtime& runtime) -> int {
   }
 }
 
-constexpr std::string_view kOutOfStack =
-    "error: the simulation ran out of stack\n"
-    "note: what the design was running needed more stack than the program "
-    "was started with; start it with a larger one\n";
+// A fault that is no overflow says nothing of why: the signal's own action
+// does.
+void EndOnFault() noexcept {
+  SignalWatcher::EndForACrash(std::nullopt);
+}
+
+void EndOnOverflow() noexcept {
+  constexpr std::array<std::string_view, 1> kAdvice{
+      "what the design was running needed more stack than the program was "
+      "started with; start it with a larger one"};
+  SignalWatcher::EndForACrash(
+      SignalWatcher::CrashReport{
+          .message = "the simulation ran out of stack", .notes = kAdvice});
+}
+
+void EndOnRefusal() noexcept {
+  SignalWatcher::EndForACrash(
+      SignalWatcher::CrashReport{
+          .message = "the simulation ran out of memory", .notes = {}});
+}
 
 constexpr std::string_view kLicensesOption = "lyra+licenses";
-
-constexpr std::string_view kOutOfMemory =
-    "error: the simulation ran out of memory\n";
 
 }  // namespace
 
@@ -130,14 +141,14 @@ auto RunDesignRoot(
   // Every ending the process can still act on -- a fault, a report of the
   // checker, a refused request for memory, and, for as long as the run lasts,
   // a stop from outside -- delivers what the run had finished before it ends.
-  base::InstallOutOfMemoryHandler(kOutOfMemory, DeliverFinishedOutput);
+  base::InstallOutOfMemoryHandler(EndOnRefusal);
   // The simulation runs on the stack of the thread the program starts on. A
   // foreign task runs on a stack of its own, which is not registered.
   static std::array<std::byte, base::kAltStackSize> alt_stack;
-  base::InstallFaultHandler(kOutOfStack, DeliverFinishedOutput);
+  base::InstallFaultHandler(EndOnFault, EndOnOverflow);
   base::RegisterThreadStack(alt_stack);
   if (__sanitizer_set_death_callback != nullptr) {
-    __sanitizer_set_death_callback(DeliverFinishedOutput);
+    __sanitizer_set_death_callback(EndOnFault);
   }
 
   const std::span<char*> args{argv, static_cast<std::size_t>(argc)};
@@ -147,6 +158,11 @@ auto RunDesignRoot(
     return EXIT_SUCCESS;
   }
   Runtime runtime{RuntimeOptions{.command_line = std::move(words)}};
+  // The run owns the process's signals from the moment it can be asked where
+  // it is, as its reports can: building the design is where a large one asks
+  // for most of its memory, and an ending there says the time as a report made
+  // there does.
+  const SignalWatcher signal_watcher{runtime};
 
   // Building the design and resolving its references precede the simulation
   // (LRM 3.12). An error here has no activation to leave and no final procedure

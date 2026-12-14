@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstdint>
-#include <string_view>
 
 #include "lyra/support/scope_execution.hpp"
 
@@ -25,8 +24,9 @@ enum class DefinitionKind : std::uint8_t {
 // the run's own root scope answers and the unit that builds it is called. The
 // leading `$` keeps it distinct from every source unit (an SV identifier
 // cannot begin with `$`); a backend maps it to a target-language identifier
-// when emitting.
-inline constexpr std::string_view kDesignRootName = "$root";
+// when emitting. It ends in a NUL, as the record the runtime declares the root
+// by states a name.
+inline constexpr const char* kDesignRootName = "$root";
 
 // How what an instance of a definition of `kind` starts is run: a program's in
 // the reactive region set and every other's in the active one (LRM 24.3.1).

@@ -6,15 +6,21 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <variant>
 
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/base/time.hpp"
 #include "lyra/value/string.hpp"
 
+namespace lyra::base {
+class OutputStream;
+}  // namespace lyra::base
+
 namespace lyra::runtime {
 
 class FileTable;
+class Scope;
 
 enum class Severity : std::uint8_t {
   kInfo,
@@ -22,6 +28,29 @@ enum class Severity : std::uint8_t {
   kError,
   kFatal,
 };
+
+// The scope a report's context note names: the hierarchical name the design's
+// code handed over (LRM 20.10), a scope of the run, written as its path, or
+// none.
+using ReportScope = std::variant<
+    std::monostate, std::string_view, std::reference_wrapper<const Scope>>;
+
+// The note a report of the run gives its context in, where a run is under
+// way: the scope it was made in, and the time.
+struct ContextNote {
+  ReportScope scope;
+  SimTime time = 0;
+};
+
+// Writes a report of the run in its one form: `<place>: <word>: <body>`, the
+// place left out where `at` is none; then `note: in '<scope>' at time <t>`,
+// or `note: at time <t>` where it names no scope, wherever `context` holds;
+// then each of `notes`, a line each. It asks for no memory of its own, so a
+// report made where none may be had is written by it as well.
+void PrintReport(
+    base::OutputStream& out, base::SourceLocation at, std::string_view word,
+    std::string_view body, const std::optional<ContextNote>& context,
+    std::span<const std::string_view> notes);
 
 // LRM 20.10 severity emit surface. The four EmitX methods, and the four
 // EmitXAtCaller methods below them, are the generated-code entry points: each
@@ -42,7 +71,7 @@ class DiagnosticDispatcher {
   struct Context {
     // The scope the procedure runs in; none for a namespace's initializer and
     // for an action it started.
-    std::optional<std::string> scope;
+    const Scope* scope = nullptr;
     SimTime time = 0;
     // Where the procedure is written; no place where none is running or no
     // source text states it.
@@ -132,17 +161,22 @@ class DiagnosticDispatcher {
   void EmitUnderProcedure(
       Severity severity, std::string_view word, base::SourceLocation at,
       std::string_view body, std::span<const base::DiagMessage> notes);
-  // `scope` is what the note names, none where the report is made in no scope.
+  // A report outside every run has no context note.
   void Emit(
       Severity severity, std::string_view word, base::SourceLocation at,
-      std::string_view body, std::optional<std::string_view> scope,
-      SimTime time, std::span<const base::DiagMessage> notes);
+      std::string_view body, const std::optional<ContextNote>& context,
+      std::span<const base::DiagMessage> notes);
   void Write(std::string_view text);
 
   FileTable* files_;
   ContextSource context_;
   bool reported_fatal_ = false;
 };
+
+// The context note of a report made under the procedure `context` names: its
+// scope, none where the procedure runs in no scope, and the time.
+[[nodiscard]] auto ContextNoteOf(
+    const DiagnosticDispatcher::Context& context) noexcept -> ContextNote;
 
 // The place a report names for `at`, as "file:line:col" (LRM 20.10); empty
 // where `at` is no place.

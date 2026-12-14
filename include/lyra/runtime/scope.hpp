@@ -63,10 +63,12 @@ class Scope : public GcObject {
   [[nodiscard]] auto DisplaySegment() const -> std::string;
 
   // Joins each ancestor's display segment with `.`, ordered from the outermost
-  // inward (LRM 23.6). The walk stops at the implicit `$root` so multi-top
-  // output reads `Top.mid.x` rather than `$root.Top.mid.x`. Walked on demand
-  // rather than kept: a scope's place is fixed once its constructor gives it.
+  // inward (LRM 23.6), kept as a string or written into `out`. The walk stops
+  // at the implicit `$root` so multi-top output reads `Top.mid.x` rather than
+  // `$root.Top.mid.x`. Walked on demand rather than kept: a scope's place is
+  // fixed once its constructor gives it.
   [[nodiscard]] auto HierarchicalPath() const -> lyra::value::String;
+  void PrintHierarchicalPath(base::OutputStream& out) const;
 
   // The hierarchical name of what `below` names inside this scope: this
   // scope's own, then `below` joined by `.`, where it names anything (LRM

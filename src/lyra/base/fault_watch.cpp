@@ -8,10 +8,6 @@
 #include <mutex>
 #include <pthread.h>
 #include <span>
-#include <string_view>
-#include <unistd.h>
-
-#include "lyra/base/write_all.hpp"
 
 namespace lyra::base {
 
@@ -33,16 +29,15 @@ auto StackEnd() -> std::uintptr_t& {
   return end;
 }
 
-// What an overflow is reported with.
-auto OverflowMessage() -> std::string_view& {
-  static std::string_view message;
-  return message;
+// What a fault runs before the process ends, and what an overflow runs in its
+// place, once something is installed.
+auto FaultHook() -> EndingHook& {
+  static EndingHook hook = [] noexcept {};
+  return hook;
 }
-
-// What runs before the process ends, once something is installed.
-auto BeforeEndingAction() -> BeforeEnding& {
-  static BeforeEnding action = &NothingBeforeEnding;
-  return action;
+auto OverflowHook() -> EndingHook& {
+  static EndingHook hook = [] noexcept {};
+  return hook;
 }
 
 // What handled each fault signal before the handler below was installed, so
@@ -53,20 +48,21 @@ auto PreviousFaultActions()
   return previous;
 }
 
-// Runs what was installed to run before an ending, says the stack ran out
-// where that is what the fault is, then hands the signal back: returning runs
-// the faulting instruction again, and whatever handled the signal before this
-// ends the process. An abort raises its signal again once a handler returns,
-// which comes to the same. A handler that is given the fault's address takes
-// a third argument, which this one does not read.
+// Runs what was installed for an overflow where that is what the fault is, and
+// for a fault otherwise, then hands the signal back: returning runs the
+// faulting instruction again, and whatever handled the signal before this ends
+// the process. An abort raises its signal again once a handler returns, which
+// comes to the same. A handler that is given the fault's address takes a third
+// argument, which this one does not read.
 // NOLINTNEXTLINE(readability-named-parameter)
 void ReportFault(int signal, siginfo_t* info, void*) {
-  BeforeEndingAction()();
   const auto fault = std::bit_cast<std::uintptr_t>(info->si_addr);
   const std::uintptr_t end = StackEnd();
   if (signal == SIGSEGV && end != 0 && fault + kBelowStackEnd >= end &&
       fault < end + kAboveStackEnd) {
-    WriteAsMuchAsTaken(STDERR_FILENO, OverflowMessage());
+    OverflowHook()();
+  } else {
+    FaultHook()();
   }
   for (std::size_t i = 0; i < kFaultSignals.size(); ++i) {
     if (kFaultSignals.at(i) == signal) {
@@ -77,15 +73,11 @@ void ReportFault(int signal, siginfo_t* info, void*) {
 
 }  // namespace
 
-void NothingBeforeEnding() noexcept {
-}
-
-void InstallFaultHandler(
-    std::string_view overflow_message, BeforeEnding before_ending) {
+void InstallFaultHandler(EndingHook on_fault, EndingHook on_overflow) {
   static std::once_flag installed;
   std::call_once(installed, [&] {
-    OverflowMessage() = overflow_message;
-    BeforeEndingAction() = before_ending;
+    FaultHook() = on_fault;
+    OverflowHook() = on_overflow;
     struct sigaction action{};
     action.sa_sigaction = ReportFault;
     action.sa_flags = SA_SIGINFO | SA_ONSTACK;

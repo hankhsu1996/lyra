@@ -307,8 +307,8 @@ class Runtime final : public RuntimeEffects {
   // The procedure what is running belongs to: the running process's or that
   // of the code running on no thread, or that of whatever made the effect or
   // bound the timer a region is running, no process running then. None where
-  // the run's own work is running. Read by a run stopped from outside, so it
-  // reads only what such a reader may.
+  // the run's own work is running. Read by a run stopped from outside and by
+  // a crash's report, so it reads only what a signal handler may.
   [[nodiscard]] auto RunningProcedure() const noexcept
       -> const ProcedureContext&;
 
@@ -492,8 +492,11 @@ class Runtime final : public RuntimeEffects {
   // activity at time zero, so a run-time error raised by either is the design's
   // and ends the run the same way one raised later does.
   void RunSimulation();
-  // When a report is being made, and the procedure it is made under.
-  [[nodiscard]] auto ReportContext() const -> DiagnosticDispatcher::Context;
+  // When a report is being made, and the procedure it is made under. Read by a
+  // run stopped from outside and by a crash's report too, so it reads only what
+  // a signal handler may.
+  [[nodiscard]] auto ReportContext() const noexcept
+      -> DiagnosticDispatcher::Context;
   // LRM 16.3 requires a tool to report immediate cover results at the end of
   // simulation where it offers no assertion API to ask for them on demand.
   void ReportCoverage();
@@ -595,8 +598,9 @@ class Runtime final : public RuntimeEffects {
   // What is running: what a randomization call draws from (LRM 18.13,
   // 18.14), what a DPI-C foreign call reports its scope through (LRM 35.5.3),
   // and what a stop parks. Atomic, as the current time is, because a run
-  // stopped from outside is asked where it is from a signal handler, which may
-  // read nothing else. Each is stored with release and read with acquire, so
+  // stopped from outside, or ended by a crash, is asked where it is from a
+  // signal handler, which may read nothing else. Each is stored with release
+  // and read with acquire, so
   // what a handler reads through one was whole before it was published there,
   // and lives until the one storing it is put back.
   std::atomic<Runner*> running_ = nullptr;

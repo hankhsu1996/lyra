@@ -1,20 +1,17 @@
 #include "lyra/runtime/signal_watcher.hpp"
 
-#include <array>
 #include <atomic>
 #include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <pthread.h>
-#include <string_view>
 #include <unistd.h>
 #include <utility>
 #include <vector>
 
-#include "lyra/base/source_location.hpp"
-#include "lyra/base/time.hpp"
-#include "lyra/base/write_all.hpp"
+#include "lyra/base/output_stream.hpp"
+#include "lyra/runtime/diagnostic.hpp"
 #include "lyra/runtime/file_table.hpp"
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/value_dumps.hpp"
@@ -110,8 +107,7 @@ auto OutputIsCut() noexcept -> bool {
 // the design's thread before the ending says it is cut, and read by the run's
 // own thread only after.
 struct Cut {
-  SimTime time = 0;
-  base::SourceLocation running;
+  DiagnosticDispatcher::Context where;
   int signal = 0;
 };
 auto TheCut() noexcept -> Cut& {
@@ -215,30 +211,33 @@ auto AnotherThreadsCrashHoldsTheEnding(Ending found) noexcept -> bool {
   ::_exit(128 + signal);
 }
 
-// What an ending writes goes straight to the error stream's descriptor.
-void Write(std::string_view text) noexcept {
-  base::WriteAsMuchAsTaken(STDERR_FILENO, text);
-}
-
-void WriteDecimal(std::uint64_t value) noexcept {
-  // The digits of the largest 64-bit value.
-  std::array<char, 20> digits{};
-  std::size_t first = digits.size();
-  while (true) {
-    digits.at(--first) = static_cast<char>('0' + (value % 10));
-    value /= 10;
-    if (value == 0) {
-      break;
-    }
-  }
-  Write(std::string_view{digits.data(), digits.size()}.substr(first));
-}
-
 // A signal reporting a fault of the instruction that raised it: returning from
 // its handler raises it again, so no program carries on past one.
 auto ReportsAFault(int signal) -> bool {
   return signal == SIGSEGV || signal == SIGBUS || signal == SIGFPE ||
          signal == SIGILL;
+}
+
+// Whether a crash on the calling thread holds the ending, having taken it
+// where it may. One on another thread meeting a crash's ending waits here, and
+// the waiting crash holds no signal, so a stop from outside still ends the
+// process while the first crash's ending runs.
+auto CrashTakesTheEnding() noexcept -> bool {
+  Ending ending = TheEnding().load();
+  while (CrashMayTake(ending)) {
+    if (TheEnding().compare_exchange_weak(ending, Ending::kCrash)) {
+      CrashingThread().store(::pthread_self());
+      return true;
+    }
+  }
+  if (AnotherThreadsCrashHoldsTheEnding(ending)) {
+    sigset_t nothing{};
+    ::sigemptyset(&nothing);
+    while (true) {
+      ::sigsuspend(&nothing);
+    }
+  }
+  return false;
 }
 
 }  // namespace
@@ -405,10 +404,7 @@ void SignalWatcher::Stop(int signal) {
 
 void SignalWatcher::TakeTheCut(int signal) noexcept {
   const SignalWatcher* watcher = Watching().load();
-  TheCut() = {
-      .time = watcher->run_->now_.load(),
-      .running = watcher->run_->RunningProcedure().written_at,
-      .signal = signal};
+  TheCut() = {.where = watcher->run_->ReportContext(), .signal = signal};
   Ending requested = Ending::kStopRequested;
   if (!TheEnding().compare_exchange_strong(
           requested, Ending::kCut, std::memory_order_release)) {
@@ -442,22 +438,49 @@ auto SignalWatcher::AwaitTheCut(void* self) -> void* {
 // stream's after.
 void SignalWatcher::EndAtTheCut() noexcept {
   const Cut& cut = TheCut();
-  BeginFinishingDumps(cut.time);
+  BeginFinishingDumps(cut.where.time);
   DeliverFinishedFiles();
   DeliverForeignOutput();
   AwaitFinishedDumps();
-  Write("note: interrupted at time ");
-  WriteDecimal(cut.time);
-  Write("\n");
-  if (cut.running.IsValid()) {
-    Write(cut.running.File());
-    Write(":");
-    WriteDecimal(cut.running.Line());
-    Write(":");
-    WriteDecimal(cut.running.Column());
-    Write(": note: this process was running\n");
-  }
+  base::DescriptorOutputStream out(STDERR_FILENO);
+  PrintReport(
+      out, cut.where.written_at, "note", "interrupted",
+      ContextNoteOf(cut.where), {});
+  out.Flush();
   EndBy(cut.signal);
+}
+
+// The dumps are finished around the files' hand-over as a stop's ending
+// finishes them, and for the same reason.
+//
+// A crash is placed where the procedure running then is written, as a report
+// the run makes for no operation is, and never at a place bound when it struck:
+// an operation that asks for storage and cannot otherwise fail the design
+// binds none, so which refusals had one would be an accident of the operation,
+// and a stack runs out under whichever call met its end. Only the design's
+// thread runs a procedure, and only it may read which one.
+void SignalWatcher::EndForACrash(std::optional<CrashReport> why) noexcept {
+  const bool holds_the_ending = CrashTakesTheEnding();
+  if (holds_the_ending) {
+    BeginFinishingDumps();
+    DeliverFinishedFiles();
+    AwaitFinishedDumps();
+  }
+  if (!why.has_value()) {
+    return;
+  }
+  const SignalWatcher* watcher = holds_the_ending ? Watching().load() : nullptr;
+  std::optional<DiagnosticDispatcher::Context> where;
+  if (watcher != nullptr) {
+    where =
+        OnTheDesignThread()
+            ? watcher->run_->ReportContext()
+            : DiagnosticDispatcher::Context{.time = watcher->run_->now_.load()};
+  }
+  base::DescriptorOutputStream out(STDERR_FILENO);
+  PrintReport(
+      out, where.value_or(DiagnosticDispatcher::Context{}).written_at, "error",
+      why->message, where.transform(ContextNoteOf), why->notes);
 }
 
 OutputOperation::OutputOperation() noexcept
@@ -491,26 +514,6 @@ OutputOperation::~OutputOperation() {
 
 auto OutputOperation::StopWaiting() noexcept -> bool {
   return StopArrivedDuringOperation().load(std::memory_order_relaxed) != 0;
-}
-
-// The waiting crash holds no signal, so a stop from outside still ends the
-// process while the first crash's ending runs.
-auto CrashTakesTheEnding() noexcept -> bool {
-  Ending ending = TheEnding().load();
-  while (CrashMayTake(ending)) {
-    if (TheEnding().compare_exchange_weak(ending, Ending::kCrash)) {
-      CrashingThread().store(::pthread_self());
-      return true;
-    }
-  }
-  if (AnotherThreadsCrashHoldsTheEnding(ending)) {
-    sigset_t nothing{};
-    ::sigemptyset(&nothing);
-    while (true) {
-      ::sigsuspend(&nothing);
-    }
-  }
-  return false;
 }
 
 }  // namespace lyra::runtime

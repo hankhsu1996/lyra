@@ -61,14 +61,15 @@ enum class ThreadCreator : std::uint8_t {
 // after it has ended.
 struct ProcedureContext {
   // The scope a report raised while it runs names -- a run-time warning or
-  // error, and the note on a slot that never settles. Borrowed, and held for
-  // the run. Null for a namespace's initializer, which has no scope.
+  // error, the note on a slot that never settles, and a stop's or a crash's
+  // ending. Borrowed, and held for the run. Null for a namespace's
+  // initializer, which has no scope.
   Scope* scope = nullptr;
   // Where the source writes what it runs: a constant of the program's, which
   // lasts the whole run, and no place where no source text states one. Read
-  // as it is, because the one reader that cannot wait for a safe moment -- the
-  // run being stopped from outside -- may neither allocate nor call anything
-  // that does.
+  // as it is, because the readers that cannot wait for a safe moment -- a stop
+  // from outside, and a crash -- may neither allocate nor call anything that
+  // does.
   base::SourceLocation written_at{};
 
   auto operator<=>(const ProcedureContext&) const
@@ -273,7 +274,8 @@ class Runner {
   // What is in force while it runs.
   [[nodiscard]] virtual auto State() -> RunningState& = 0;
   // What it runs in: its region set, its procedure, what created its thread.
-  // Read by a run stopped from outside, so it may not throw.
+  // Read by a run stopped from outside and by a crash's report, so it may not
+  // throw.
   [[nodiscard]] virtual auto Context() const noexcept
       -> const ExecutionContext& = 0;
   // The process it runs as, where that has an object: none for code on no
