@@ -105,6 +105,10 @@ directive has to say:
 - Every other `.sv` in the directory is compiled **before** `main.sv`, in name order. A reference
   reaches only the part of a compilation-unit scope declared before it (LRM 3.12.1), so a case is
   written against what its companions declare rather than the other way round.
+- A `.svh` is compiled only where a source includes it (LRM 22.4). The standard searches for a
+  relative name in the working directory and in locations the user gives. A case is not built from
+  its own directory, so a runner gives that directory as one of those locations, and a source
+  includes a header by its file name alone.
 - Every `.c` and `.cpp` is built and linked as a source of foreign symbols (LRM 35.4). It includes
   only the headers the standard defines -- `svdpi.h` (Annex I) and, for VPI, `vpi_user.h` and
   `sv_vpi_user.h` (Annexes K and M) -- and declares the exported subroutines it calls itself, by the

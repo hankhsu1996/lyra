@@ -277,6 +277,11 @@ auto DesignArguments(const Case& test_case) -> std::vector<std::string> {
     args.emplace_back("--libmap");
     args.push_back(test_case.library_map->string());
   }
+  // A file a source includes by a relative name is searched for in the working
+  // directory and in locations the user gives (LRM 22.4). A case is not built
+  // from its own directory, where its headers sit, so that directory is given.
+  args.emplace_back("-I");
+  args.push_back(test_case.directory.string());
   // A reference reaches only the part of a compilation-unit scope declared
   // before it (LRM 3.12.1), so the sources the case is written against come
   // ahead of the one holding its checks.

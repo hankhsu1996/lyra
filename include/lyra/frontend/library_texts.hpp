@@ -1,10 +1,9 @@
 #pragma once
 
-#include <optional>
+#include <string>
 #include <string_view>
 
 #include <slang/ast/symbols/CompilationUnitSymbols.h>
-#include <slang/text/SourceLocation.h>
 
 // The texts of SystemVerilog Lyra reads into a compilation beside the design's
 // sources, each read as a compilation unit of its own (LRM 3.12.1).
@@ -28,10 +27,11 @@ inline constexpr LibraryText kStdDefinitions{.buffer = "<std>", .unit = "std"};
 inline constexpr LibraryText kCoverageLibrary{
     .buffer = "<coverage>", .unit = "$unit__coverage"};
 
-// The buffer the members of `unit` were read from, where it has a located
-// member.
-auto BufferOf(const slang::ast::CompilationUnitSymbol& unit)
-    -> std::optional<slang::BufferID>;
+// The name `__FILE__` gives at the start of the source `unit` was read from,
+// before any line directive renames it, or of the last of them where it was
+// read from several.
+auto SourceFileNameOf(const slang::ast::CompilationUnitSymbol& unit)
+    -> std::string;
 
 // The text of Lyra's own `unit` was read from, or none where `unit` is the
 // design's.

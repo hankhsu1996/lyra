@@ -320,9 +320,10 @@ reaches it as storage. `Sum` is offered only for reading, so it is published as 
 
 The scope of a compilation-unit input holds the declarations that lie outside any design element
 (LRM 3.12.1). It has no name in the source and no parameters, so it is named by the one property the
-standard defines it by, its input: a digest of the path of the source text its declarations lie in.
-That name is stable across edits to the scope's body, differs between inputs, and is computed alike
-by the unit and by every referrer, with no table between them.
+standard defines it by, its input: a digest of the path of the source it was read from, never of a
+file that source includes, whose text is part of the same input (LRM 3.12.1). That name is stable
+across edits to the scope's body, differs between inputs, and is computed alike by the unit and by
+every referrer, with no table between them.
 
 The term "compilation unit" here is the compiler's own: a module, interface, program, package,
 `$unit` scope, specialization of a package's or a `$unit` scope's generic, the design's root, or a

@@ -373,6 +373,10 @@ auto Reader::Observe(
     build.emplace_back("-libmap");
     build.push_back(test_case.library_map->string());
   }
+  // A file a source includes by a relative name is searched for in the working
+  // directory and in locations the user gives (LRM 22.4). A case is not built
+  // from its own directory, where its headers sit, so that directory is given.
+  build.push_back("-I" + test_case.directory.string());
   for (const std::filesystem::path& supporting : test_case.supporting_sources) {
     build.push_back(supporting.string());
   }

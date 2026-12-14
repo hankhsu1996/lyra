@@ -10,6 +10,7 @@ filegroup(
     srcs = glob(
         [
             "cases/**/*.sv",
+            "cases/**/*.svh",
             "cases/**/*.c",
             "cases/**/*.cpp",
             "cases/**/expected/*",
