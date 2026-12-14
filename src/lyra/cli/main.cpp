@@ -4,6 +4,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unistd.h>
 #include <utility>
 #include <vector>
 
@@ -14,6 +15,7 @@
 
 #include "lyra/base/memory_watch.hpp"
 #include "lyra/base/stack_thread.hpp"
+#include "lyra/base/write_all.hpp"
 #include "lyra/cli/command_line.hpp"
 #include "lyra/cli/commands.hpp"
 #include "lyra/diag/diagnostic.hpp"
@@ -26,21 +28,22 @@
 
 namespace {
 
-constexpr std::string_view kOutOfMemory =
-    "error: the compiler ran out of memory\n";
+// What the command had written to standard output reaches it before the
+// process ends for lack of memory, and the reason it ends is said last. A
+// refused request arrives in ordinary code, where the standard streams may be
+// flushed.
+void EndOnRefusal() noexcept {
+  std::fflush(stdout);
+  constexpr std::string_view kOutOfMemory =
+      "error: the compiler ran out of memory\n";
+  lyra::base::WriteAsMuchAsTaken(STDERR_FILENO, kOutOfMemory);
+}
 
 // The code generator's own allocator answers a refused request here rather
 // than through `operator new`, and its code cannot be unwound through.
 // NOLINTNEXTLINE(readability-named-parameter)
 void EndForLackOfMemoryInCodeGenerator(void*, const char*, bool) {
   lyra::base::EndForLackOfMemory();
-}
-
-// What the command had written to standard output reaches it before the
-// process ends for lack of memory. A refused request arrives in ordinary code,
-// where the standard streams may be flushed.
-void DeliverWhatTheCommandWrote() noexcept {
-  std::fflush(stdout);
 }
 
 auto RunLyra(int argc, char** argv) -> int {
@@ -140,8 +143,7 @@ auto ShowFailure(const std::exception& failure) -> int {
 // Everything a command does is done on a thread with the stack compiling
 // takes, so the process's own limit stays what its invoker set.
 auto main(int argc, char** argv) -> int {
-  lyra::base::InstallOutOfMemoryHandler(
-      kOutOfMemory, DeliverWhatTheCommandWrote);
+  lyra::base::InstallOutOfMemoryHandler(EndOnRefusal);
   llvm::install_bad_alloc_error_handler(EndForLackOfMemoryInCodeGenerator);
   try {
     lyra::driver::EndOnSignal();

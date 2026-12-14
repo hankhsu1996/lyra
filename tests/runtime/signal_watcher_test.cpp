@@ -35,8 +35,9 @@ void Say(std::string_view text) {
 // A stop arriving while an output operation stands waits for the outermost to
 // end, and is then taken: the run says the time it was at and ends by the
 // stop's signal. Once taken, every later operation is told the output is cut;
-// the run's own thread says where it was meanwhile, so the two lines come in
-// either order, and the process may end before the later one.
+// the run's own thread says where it was meanwhile, in one write, so the
+// design's line comes before or after that report, and the process may end
+// before it.
 TEST(SignalWatcherDeathTest, AStopWaitsForTheOutermostOperation) {
   EXPECT_EXIT(
       {
@@ -56,8 +57,8 @@ TEST(SignalWatcherDeathTest, AStopWaitsForTheOutermostOperation) {
         AwaitTheEnd();
       },
       testing::KilledBySignal(SIGTERM),
-      "^inside both\ninside the outer\n(cut\n)?note: interrupted at time "
-      "0\n(cut\n)?$");
+      "^inside both\ninside the outer\n(cut\n)?note: interrupted\nnote: at "
+      "time 0\n(cut\n)?$");
 }
 
 // A stop the system hands to another of the process's threads is taken by the
@@ -76,7 +77,7 @@ TEST(SignalWatcherDeathTest, AStopOnAnotherThreadIsTakenByTheDesignsThread) {
         AwaitTheEnd();
       },
       testing::KilledBySignal(SIGTERM),
-      "^standing\nnote: interrupted at time 0\n$");
+      "^standing\nnote: interrupted\nnote: at time 0\n$");
 }
 
 // A second stop ends the process at once, whatever the first is still waiting
@@ -124,7 +125,7 @@ TEST(SignalWatcherDeathTest, AStopWhoseCopyWasLostIsTakenWhereTheRunEnds) {
         Say("past the end\n");
       },
       testing::KilledBySignal(SIGTERM),
-      "^ending\nnote: interrupted at time 0\n$");
+      "^ending\nnote: interrupted\nnote: at time 0\n$");
 }
 
 }  // namespace

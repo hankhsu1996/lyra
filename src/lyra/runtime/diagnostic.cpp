@@ -1,17 +1,24 @@
 #include "lyra/runtime/diagnostic.hpp"
 
+#include <cstdint>
 #include <format>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
+#include <vector>
 
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/output_stream.hpp"
+#include "lyra/base/overloaded.hpp"
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/file_table.hpp"
+#include "lyra/runtime/scope.hpp"
 #include "lyra/value/string.hpp"
 
 namespace lyra::runtime {
@@ -158,8 +165,11 @@ void DiagnosticDispatcher::EmitInScope(
     Severity severity, std::string_view body, std::string_view scope,
     base::SourceLocation at) {
   Emit(
-      severity, SeverityText(severity), at, body, scope,
-      context_ ? context_().time : 0, {});
+      severity, SeverityText(severity), at, body,
+      context_ ? std::optional<
+                     ContextNote>{{.scope = scope, .time = context_().time}}
+               : std::nullopt,
+      {});
 }
 
 // A report of the tool's own is placed where the operation it is about was
@@ -171,39 +181,78 @@ void DiagnosticDispatcher::EmitUnderProcedure(
   const Context context = context_ ? context_() : Context{};
   Emit(
       severity, word, at.IsValid() ? at : context.written_at, body,
-      context.scope, context.time, notes);
+      context_ ? std::optional{ContextNoteOf(context)} : std::nullopt, notes);
 }
 
 void DiagnosticDispatcher::Emit(
     Severity severity, std::string_view word, base::SourceLocation at,
-    std::string_view body, std::optional<std::string_view> scope, SimTime time,
+    std::string_view body, const std::optional<ContextNote>& context,
     std::span<const base::DiagMessage> notes) {
   if (severity == Severity::kFatal) {
     reported_fatal_ = true;
   }
-  const std::string place = SourceLocationText(at);
-
-  // Which scope and what time are context, so they are a note of their own.
-  std::string text;
-  if (!place.empty()) {
-    text += std::format("{}: ", place);
-  }
-  text += std::format("{}: {}\n", word, body);
-  if (context_) {
-    text += scope ? std::format("note: in '{}' at time {}\n", *scope, time)
-                  : std::format("note: at time {}\n", time);
-  }
+  std::vector<std::string_view> note_texts;
+  note_texts.reserve(notes.size());
   for (const base::DiagMessage& note : notes) {
-    text += std::format("note: {}\n", note.Text());
+    note_texts.push_back(note.Text());
   }
-  Write(text);
+  base::StringOutputStream text;
+  PrintReport(text, at, word, body, context, note_texts);
+  Write(std::move(text).Text());
+}
+
+auto ContextNoteOf(const DiagnosticDispatcher::Context& context) noexcept
+    -> ContextNote {
+  if (context.scope == nullptr) {
+    return {.scope = std::monostate{}, .time = context.time};
+  }
+  return {.scope = std::cref(*context.scope), .time = context.time};
+}
+
+// Which scope and what time are context, so they are a note of their own.
+void PrintReport(
+    base::OutputStream& out, base::SourceLocation at, std::string_view word,
+    std::string_view body, const std::optional<ContextNote>& context,
+    std::span<const std::string_view> notes) {
+  if (at.IsValid()) {
+    at.Print(out);
+    out.Write(": ");
+  }
+  out.Write(word);
+  out.Write(": ");
+  out.Write(body);
+  out.Write("\n");
+  if (context.has_value()) {
+    out.Write("note: ");
+    std::visit(
+        Overloaded{
+            [](std::monostate) {},
+            [&](std::string_view named) {
+              out.Write("in '");
+              out.Write(named);
+              out.Write("' ");
+            },
+            [&](std::reference_wrapper<const Scope> scope) {
+              out.Write("in '");
+              scope.get().PrintHierarchicalPath(out);
+              out.Write("' ");
+            }},
+        context->scope);
+    out.Write("at time ");
+    out.WriteDecimal(std::uint64_t{context->time});
+    out.Write("\n");
+  }
+  for (const std::string_view note : notes) {
+    out.Write("note: ");
+    out.Write(note);
+    out.Write("\n");
+  }
 }
 
 auto SourceLocationText(base::SourceLocation at) -> std::string {
-  if (!at.IsValid()) {
-    return {};
-  }
-  return std::format("{}:{}:{}", at.File(), at.Line(), at.Column());
+  base::StringOutputStream out;
+  at.Print(out);
+  return std::move(out).Text();
 }
 
 }  // namespace lyra::runtime

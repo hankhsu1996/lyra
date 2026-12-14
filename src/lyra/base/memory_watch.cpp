@@ -2,38 +2,27 @@
 
 #include <cstdlib>
 #include <new>
-#include <string_view>
-#include <unistd.h>
 
 #include "lyra/base/fault_watch.hpp"
-#include "lyra/base/write_all.hpp"
 
 namespace lyra::base {
 
 namespace {
 
-auto OutOfMemoryMessage() -> std::string_view& {
-  static std::string_view message;
-  return message;
-}
-
-auto BeforeEndingAction() -> BeforeEnding& {
-  static BeforeEnding action = &NothingBeforeEnding;
-  return action;
+auto RefusalHook() -> EndingHook& {
+  static EndingHook hook = [] noexcept {};
+  return hook;
 }
 
 }  // namespace
 
-void InstallOutOfMemoryHandler(
-    std::string_view message, BeforeEnding before_ending) {
-  OutOfMemoryMessage() = message;
-  BeforeEndingAction() = before_ending;
+void InstallOutOfMemoryHandler(EndingHook on_refusal) {
+  RefusalHook() = on_refusal;
   std::set_new_handler(EndForLackOfMemory);
 }
 
 void EndForLackOfMemory() {
-  BeforeEndingAction()();
-  WriteAsMuchAsTaken(STDERR_FILENO, OutOfMemoryMessage());
+  RefusalHook()();
   std::_Exit(EXIT_FAILURE);
 }
 

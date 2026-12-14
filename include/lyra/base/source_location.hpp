@@ -5,6 +5,8 @@
 
 namespace lyra::base {
 
+class OutputStream;
+
 // Where in the design's source an operation was written, so a failure the
 // library raises for the design is reported there (LRM 20.10 asks this of a
 // severity task's own report, and a run-time error of the design is reported
@@ -40,6 +42,9 @@ class SourceLocation {
 
   constexpr auto operator<=>(const SourceLocation&) const
       -> std::strong_ordering = default;
+
+  // `file:line:col`, as a compiler places a diagnostic; nothing for no place.
+  void Print(OutputStream& out) const;
 
  private:
   const Impl* impl_ = nullptr;

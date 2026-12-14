@@ -2,13 +2,11 @@
 
 #include <cstdint>
 #include <format>
-#include <memory>
-#include <ranges>
 #include <string>
 #include <utility>
-#include <vector>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/output_stream.hpp"
 #include "lyra/runtime/class_definition.hpp"
 
 namespace lyra::runtime {
@@ -54,30 +52,30 @@ auto Scope::HierarchicalPath() const -> lyra::value::String {
 
 auto Scope::HierarchicalPathOf(const lyra::value::String& below) const
     -> lyra::value::String {
-  // Each segment is the scope's own LRM display form (carrying any per-dim
-  // bracketed index it acquired at construction). Stopping at
-  // `parent_ == nullptr` drops the implicit `$root` from the joined output
-  // -- the root anchors top-level adoption but is not part of a
-  // user-visible hierarchical path.
-  //
-  // What `below` names is innermost, and it adds nothing where it names
-  // nothing.
-  std::vector<std::string> parts;
+  base::StringOutputStream out;
+  PrintHierarchicalPath(out);
+  std::string path = std::move(out).Text();
   if (!below.View().empty()) {
-    parts.emplace_back(below.View());
-  }
-  for (const Scope* cur = this; cur != nullptr && cur->parent_ != nullptr;
-       cur = cur->parent_) {
-    parts.push_back(cur->segment_.Display());
-  }
-  std::string out;
-  for (const std::string& part : std::views::reverse(parts)) {
-    if (!out.empty()) {
-      out.push_back('.');
+    if (!path.empty()) {
+      path.push_back('.');
     }
-    out.append(part);
+    path.append(below.View());
   }
-  return lyra::value::String(std::move(out));
+  return lyra::value::String(std::move(path));
+}
+
+// Each segment is the scope's own LRM 27.6 display form, indices included.
+// Written outermost first by recursing up the tree, so writing the path asks
+// for no memory.
+void Scope::PrintHierarchicalPath(base::OutputStream& out) const {
+  if (parent_ == nullptr) {
+    return;
+  }
+  if (parent_->parent_ != nullptr) {
+    parent_->PrintHierarchicalPath(out);
+    out.Write(".");
+  }
+  segment_.Print(out);
 }
 
 void Scope::Enter(abi::ScopePhase abi::ScopeInfo::* phase) {

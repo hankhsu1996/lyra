@@ -439,13 +439,10 @@ void Runtime::ReportSimulationControl(
   diagnostic_.Line(line);
 }
 
-auto Runtime::ReportContext() const -> DiagnosticDispatcher::Context {
+auto Runtime::ReportContext() const noexcept -> DiagnosticDispatcher::Context {
   const ProcedureContext& procedure = RunningProcedure();
   return {
-      .scope = procedure.scope == nullptr
-                   ? std::nullopt
-                   : std::optional<std::string>{std::string{
-                         procedure.scope->HierarchicalPath().View()}},
+      .scope = procedure.scope,
       .time = now_.load(),
       .written_at = procedure.written_at};
 }

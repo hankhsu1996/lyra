@@ -4210,11 +4210,8 @@ TEST(LyraRun, ARunStoppedFromOutsideSaysWhichProcedureWasRunning) {
   EXPECT_TRUE(EndedBy(run, SIGTERM))
       << backend << ": " << Describe(run.end) << "\n"
       << run.stderr_text;
-  EXPECT_NE(run.stderr_text.find("interrupted at time 7"), std::string::npos)
-      << backend << ": " << run.stderr_text;
-  EXPECT_NE(
-      run.stderr_text.find("test.sv:4:3: note: this process was running"),
-      std::string::npos)
+  EXPECT_TRUE(run.stderr_text.contains(
+      "test.sv:4:3: note: interrupted\nnote: in 'Test' at time 7\n"))
       << backend << ": " << run.stderr_text;
   EXPECT_EQ(run.stdout_text, "reached time 7\n")
       << backend << ": " << run.stdout_text;
@@ -4283,7 +4280,7 @@ TEST(LyraRun, ARunStoppedFromOutsideWritesNothingPastTheTimeItSays) {
     return counts;
   };
   const std::vector<std::uint64_t> said =
-      counts_in(run.stderr_text, "note: interrupted at time ");
+      counts_in(run.stderr_text, "note: in 'Test' at time ");
   ASSERT_EQ(said.size(), 1U) << backend << ": " << run.stderr_text;
   const std::uint64_t stopped_at = said.front();
   const std::vector<std::uint64_t> traced =
@@ -4440,7 +4437,9 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
                                   std::string_view how) {
     EXPECT_TRUE(EndedBy(run, signal)) << how << Describe(run.end) << "\n"
                                       << run.stderr_text;
-    EXPECT_TRUE(run.stderr_text.contains("interrupted at time 7"))
+    EXPECT_TRUE(run.stderr_text.contains("note: interrupted\n"))
+        << how << run.stderr_text;
+    EXPECT_TRUE(run.stderr_text.contains(" at time 7\n"))
         << how << run.stderr_text;
     expect_finished(how);
   };
@@ -4498,8 +4497,8 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
       << backend << ": " << Describe(finishing.end) << "\n"
       << finishing.stderr_text;
   EXPECT_EQ(
-      finishing.stderr_text.find("interrupted at time"),
-      finishing.stderr_text.rfind("interrupted at time"))
+      finishing.stderr_text.find("note: interrupted\n"),
+      finishing.stderr_text.rfind("note: interrupted\n"))
       << backend << ": " << finishing.stderr_text;
 
   // A file nobody reads holds its own hand-over, and the stop's ending with
@@ -4551,11 +4550,13 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
       "error: the simulation ran out of stack"))
       << backend << ": " << faulted_once_stopped.stderr_text;
 
+  // A crash says, as any report of the run does, where the running process is
+  // written and the time.
   const auto faulted = RunChildProcess(
       program, std::vector<std::string>{"+recurse"}, std::nullopt, *tmp_or);
-  EXPECT_NE(
-      faulted.stderr_text.find("error: the simulation ran out of stack"),
-      std::string::npos)
+  EXPECT_TRUE(faulted.stderr_text.contains(
+      "test.sv:18:3: error: the simulation ran out of stack\n"
+      "note: in 'Test' at time 7\n"))
       << backend << ": " << faulted.stderr_text;
   expect_finished(std::format("{}, faulted: ", backend));
 
@@ -4589,8 +4590,9 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
   EXPECT_THAT(refused, ExitedWithCode(1))
       << backend << ": " << Describe(refused.end) << "\n"
       << refused.stderr_text;
-  EXPECT_TRUE(
-      refused.stderr_text.contains("error: the simulation ran out of memory"))
+  EXPECT_TRUE(refused.stderr_text.contains(
+      "test.sv:18:3: error: the simulation ran out of memory\n"
+      "note: in 'Test' at time 7\n"))
       << backend << ": " << refused.stderr_text;
   expect_finished(std::format("{}, refused memory: ", backend));
 
@@ -4636,7 +4638,9 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
           "error: the run ended before the dump file '{}' could be finished\n",
           stalled.string())))
       << backend << ": " << stopped_stalled.stderr_text;
-  EXPECT_TRUE(stopped_stalled.stderr_text.contains("interrupted at time 7"))
+  EXPECT_TRUE(stopped_stalled.stderr_text.contains("note: interrupted\n"))
+      << backend << ": " << stopped_stalled.stderr_text;
+  EXPECT_TRUE(stopped_stalled.stderr_text.contains(" at time 7\n"))
       << backend << ": " << stopped_stalled.stderr_text;
 }
 
@@ -4681,7 +4685,7 @@ TEST(LyraRun, ARunStoppedAsADumpStartsEndsWithTheDumpFinished) {
   EXPECT_TRUE(EndedBy(run, SIGTERM))
       << backend << ": " << Describe(run.end) << "\n"
       << run.stderr_text;
-  EXPECT_TRUE(run.stderr_text.contains("interrupted at time"))
+  EXPECT_TRUE(run.stderr_text.contains("note: interrupted\n"))
       << backend << ": " << run.stderr_text;
   const auto dump = *tmp_or / "start.fst";
   if (std::filesystem::exists(dump)) {
@@ -4725,9 +4729,8 @@ TEST(LyraRun, ARunStoppedInDeferredWorkSaysWhichProcedureDeferredIt) {
   EXPECT_TRUE(EndedBy(run, SIGTERM))
       << backend << ": " << Describe(run.end) << "\n"
       << run.stderr_text;
-  EXPECT_NE(
-      run.stderr_text.find("test.sv:8:3: note: this process was running"),
-      std::string::npos)
+  EXPECT_TRUE(run.stderr_text.contains(
+      "test.sv:8:3: note: interrupted\nnote: in 'Test' at time 0\n"))
       << backend << ": " << run.stderr_text;
 }
 

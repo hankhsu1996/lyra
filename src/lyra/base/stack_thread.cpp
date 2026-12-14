@@ -7,10 +7,12 @@
 #include <pthread.h>
 #include <string_view>
 #include <sys/resource.h>
+#include <unistd.h>
 #include <utility>
 
 #include "lyra/base/fault_watch.hpp"
 #include "lyra/base/memory_watch.hpp"
+#include "lyra/base/write_all.hpp"
 
 namespace lyra::base {
 
@@ -20,10 +22,13 @@ namespace {
 // an unoptimized build of the compiler.
 constexpr std::size_t kCompileStackSize = std::size_t{64} << 20;
 
-constexpr std::string_view kOutOfStack =
-    "error: the compiler ran out of stack\n"
-    "note: an expression in the design is longer, or nested more deeply, than "
-    "Lyra can compile yet\n";
+void EndOnOverflow() noexcept {
+  constexpr std::string_view kOutOfStack =
+      "error: the compiler ran out of stack\n"
+      "note: an expression in the design is longer, or nested more deeply, "
+      "than Lyra can compile yet\n";
+  WriteAsMuchAsTaken(STDERR_FILENO, kOutOfStack);
+}
 
 // How much stack a thread that compiles is given: the amount compiling takes,
 // or what whoever started the process allows any stack where that is less.
@@ -68,7 +73,7 @@ auto StackThread::Run(void* self) -> void* {
   auto& thread = *static_cast<StackThread*>(self);
   // A command's output is held by the C library's streams, which a signal
   // handler may not flush, so a fault has nothing it can deliver.
-  InstallFaultHandler(kOutOfStack, NothingBeforeEnding);
+  InstallFaultHandler([] noexcept {}, EndOnOverflow);
   RegisterThreadStack(thread.alt_stack_);
   thread.work_();
   return nullptr;
