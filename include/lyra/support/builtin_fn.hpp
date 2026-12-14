@@ -1541,20 +1541,26 @@ enum class BuiltinFn : std::uint16_t {
   // gives stands for.
   kConstraintChooses,
   kConstraintHeldValue,
-  // LRM 18.5.12 and 18.5.7.1: the terms that have no value -- a member read
-  // through a null handle, an element a random array does not hold, a member
-  // of a tagged union its tag does not name (LRM 11.9), a value over the
-  // elements of an array whose size is still to be chosen -- whether
-  // the call may still choose an array's size and whether it chooses its
-  // elements, whether a guard lets the constraints under it be stated,
-  // whether a term is held at a truth, and whether a condition leaves out what
-  // it selects at a truth (LRM 11.3.5, 11.4.11).
+  // LRM 18.5.12: the terms that have no value -- a member read through a null
+  // handle, an element a random array does not hold, a member of a tagged
+  // union its tag does not name (LRM 11.9) -- and whether reading past an
+  // array is one. LRM 18.4 and 18.5.7.1: whether an array's size is open, the
+  // bit saying it holds a position or passes what the array holds, a value
+  // nothing chooses, and an iteration over an array, which waits for its
+  // size. Whether a guard lets the constraints under it be stated, whether a
+  // term is held at a truth, and whether a condition leaves out what it
+  // selects at a truth (LRM 11.3.5, 11.4.11).
   kConstraintNoObject,
   kConstraintNoElement,
   kConstraintWrongTag,
-  kConstraintAfterSizes,
+  kConstraintPastEndFails,
   kConstraintSizeOpen,
-  kConstraintChoosesElementsOf,
+  kConstraintHolds,
+  kConstraintPastStorage,
+  kConstraintUnknown,
+  kConstraintIterate,
+  kConstraintEnterIteration,
+  kConstraintLeaveIteration,
   kConstraintAdmits,
   kConstraintHeldAs,
   kConstraintUnselected,
@@ -1582,12 +1588,12 @@ enum class BuiltinFn : std::uint16_t {
   kConstraintUniqueSet,
   kConstraintUniqueMember,
   kConstraintUniqueRequire,
-  // LRM 18.5.7.1 and 18.5.11: the size of an array a constraint reads, a
-  // variable a function a constraint calls is handed, and settling those
-  // before the rest, answering whether the description is stated again.
+  // LRM 18.4 and 18.5.11: the size of an array a constraint reads, a variable
+  // a function a constraint calls is handed, and the end of a statement,
+  // answering whether the description is stated again.
   kConstraintArraySize,
   kConstraintWant,
-  kRandomizeSettleFirst,
+  kRandomizeNextStep,
   // LRM 18.8 and 18.9: a random variable's mode, through the variable the
   // class declares, its value and a reference to the part named, or every one
   // of an object's at once; a constraint block's, by its name on an

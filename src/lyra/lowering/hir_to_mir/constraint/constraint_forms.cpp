@@ -1,4 +1,5 @@
 #include <expected>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -14,6 +15,7 @@
 #include "lyra/hir/constraint_id.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/stmt.hpp"
+#include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/constraint/constraint_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/constraint/constraint_writer.hpp"
@@ -43,6 +45,19 @@ auto LowerConstraintInto(
 auto GuardTerm(const ConstraintWriter& w, std::optional<mir::LocalId> guard)
     -> mir::ExprId {
   return guard.has_value() ? w.ReadTerm(*guard) : NumberTerm(w, 1);
+}
+
+// The width of one singular element of an array of the HIR type `type`, at any
+// depth.
+auto SingularElementWidth(const ConstraintWriter& w, hir::TypeId type)
+    -> std::int64_t {
+  UnitLowerer& unit_lowerer = w.Lowerer().Owner();
+  hir::TypeId element = type;
+  while (const std::optional<hir::TypeId> inner =
+             unit_lowerer.Hir().types.Get(element).ContainerElementType()) {
+    element = *inner;
+  }
+  return WidthOfType(w, unit_lowerer.TranslateType(element));
 }
 
 // The primaries `primaries` holds, as the one list a constraint names.
@@ -94,9 +109,7 @@ auto LowerGuardedInto(
 }
 
 // The expressions a constraint `id` states is the conjunction of, each a
-// constraint of its own (LRM 18.5): `a && b` holds exactly where both do, so a
-// size it states is one the call settles before the elements another reads
-// (LRM 18.5.7.1).
+// constraint of its own (LRM 18.5): `a && b` holds exactly where both do.
 auto Conjuncts(const ConstraintWriter& w, hir::ExprId id)
     -> std::vector<hir::ExprId> {
   const auto* e = std::get_if<hir::BinaryExpr>(&HirExpr(w, id).data);
@@ -280,13 +293,21 @@ auto LowerConstraintInto(
             const mir::LocalId set = w.Bind(
                 w.Unit().builtins.machine_int64,
                 w.Term(BuiltinFn::kConstraintUniqueSet, {}));
+            // A member is one where `present` holds.
+            const auto member = [&](const ConstraintWriter& at,
+                                    mir::ExprId term, mir::ExprId present) {
+              at.Effect(
+                  BuiltinFn::kConstraintUniqueMember,
+                  {at.ReadTerm(set), term, present});
+            };
+            const auto always = [](const ConstraintWriter& at) {
+              return NumberTerm(at, 1);
+            };
             for (const hir::ExprId item : c.items) {
               if (IsIntegral(w, item)) {
                 auto term = TermOf(w, item);
                 if (!term) return std::unexpected(std::move(term.error()));
-                w.Effect(
-                    BuiltinFn::kConstraintUniqueMember,
-                    {w.ReadTerm(set), *term});
+                member(w, *term, always(w));
                 continue;
               }
               // An array that cannot be reached, or one past the elements the
@@ -295,13 +316,17 @@ auto LowerConstraintInto(
               const ErrorStatement member_error =
                   [&](const ConstraintWriter& at,
                       mir::ExprId error) -> diag::Result<void> {
-                at.Effect(
-                    BuiltinFn::kConstraintUniqueMember,
-                    {at.ReadTerm(set), error});
+                member(at, error, always(at));
                 return {};
               };
-              const PartStatement walk =
-                  [&](const ConstraintWriter& at) -> diag::Result<void> {
+              // The members the array `item` names stand for, each a member
+              // where the term the local `present` holds says the answer holds
+              // that array.
+              std::function<diag::Result<void>(
+                  const ConstraintWriter&, mir::LocalId)>
+                  walk_where;
+              walk_where = [&](const ConstraintWriter& at,
+                               mir::LocalId present) -> diag::Result<void> {
                 const std::optional<PositionedElement> element =
                     PositionedElementOf(at, item);
                 if (!element.has_value()) {
@@ -311,33 +336,36 @@ auto LowerConstraintInto(
                   }
                   // Each leaf element of the array is a member (LRM 18.5.4).
                   // A row past the array's elements is bound to the value a
-                  // read of it gives, so its leaves are values.
+                  // read of it gives, so its leaves are values. Where a size
+                  // the call chooses is open, an element is a member where
+                  // the answer holds it, and the elements past what an array
+                  // holds now stand as one value nothing constrains, a member
+                  // where the answer holds any of them, until the array is
+                  // grown (LRM 18.4).
                   auto array = PlaceOf(at, item);
                   if (!array) return std::unexpected(std::move(array.error()));
                   const hir::Expr& named = HirExpr(at, item);
-                  const PartStatement members =
-                      [&](const ConstraintWriter& in) -> diag::Result<void> {
-                    return AtEachSingularElement(
-                        in, *array, named.type, named.span,
-                        [&](const WalkedElement& e) -> diag::Result<void> {
-                          e.writer->Effect(
-                              BuiltinFn::kConstraintUniqueMember,
-                              {e.writer->ReadTerm(set),
-                               PlaceTerm(*e.writer, e.element)});
-                          return {};
-                        });
-                  };
-                  // The elements are those the array holds once its size is
-                  // settled (LRM 18.5.7.1).
-                  return WhereSizeIsSettled(
-                      at, *array, named.type,
-                      [&](const ConstraintWriter& in) -> diag::Result<void> {
-                        in.Effect(
-                            BuiltinFn::kConstraintUniqueMember,
-                            {in.ReadTerm(set), AfterSizesTerm(in)});
+                  return AtEachSingularElement(
+                      at, *array, named.type, named.span, present,
+                      [&](const WalkedElement& e,
+                          mir::ExprId present) -> diag::Result<void> {
+                        member(
+                            *e.writer, PlaceTerm(*e.writer, e.element),
+                            present);
                         return {};
                       },
-                      members);
+                      [&](const ConstraintWriter& in,
+                          mir::ExprId present) -> diag::Result<void> {
+                        member(
+                            in,
+                            in.Term(
+                                BuiltinFn::kConstraintUnknown,
+                                {NumberTermOfWidth(
+                                    in, 0,
+                                    SingularElementWidth(in, named.type))}),
+                            present);
+                        return {};
+                      });
                 }
                 if (element->index.chosen) {
                   return Unsupported(
@@ -347,20 +375,103 @@ auto LowerConstraintInto(
                 }
                 auto array = PlaceOf(at, element->from);
                 if (!array) return std::unexpected(std::move(array.error()));
-                auto position = PositionReadNow(at, *element, *array);
-                if (!position) {
-                  return std::unexpected(std::move(position.error()));
-                }
-                return AtHeldPosition(
-                    at, *element, *array, *position, walk,
+                auto read = PositionReadNow(at, *element, *array);
+                if (!read) return std::unexpected(std::move(read.error()));
+                const mir::TypeId position_type = at.Block().Get(*read).type;
+                const mir::LocalId position = at.Bind(position_type, *read);
+                const PartStatement held = [&](const ConstraintWriter& in) {
+                  return walk_where(in, present);
+                };
+                // Both of `present` and `also`, bound for what reads it.
+                const auto present_and = [&](const ConstraintWriter& in,
+                                             mir::ExprId also) {
+                  return in.Bind(
+                      in.Unit().builtins.machine_int64,
+                      in.Term(
+                          BuiltinFn::kConstraintLogicalAnd,
+                          {in.ReadTerm(present), also}));
+                };
+                // An array at a position of an array whose size is open is
+                // the answer's own where the answer's size holds that
+                // position; past what the array holds now, its elements stand
+                // as one value nothing constrains, a member where the answer
+                // holds any of them, until the array is grown (LRM 18.4).
+                return WhereSizeIsOpen(
+                    at, *array, HirExpr(at, element->from).type,
+                    [&](const ConstraintWriter& in,
+                        const VariablePlace& sized) -> diag::Result<void> {
+                      return AtHeldPosition(
+                          in, *element, *array,
+                          in.Block().ReadLocal(position, position_type),
+                          [&](const ConstraintWriter& x) -> diag::Result<void> {
+                            auto count = BoundPosition(x, *element);
+                            if (!count) {
+                              return std::unexpected(std::move(count.error()));
+                            }
+                            const mir::LocalId holds = x.Bind(
+                                x.Unit().builtins.machine_int64,
+                                HoldsTerm(x, sized, *count));
+                            if (auto r = walk_where(
+                                    x, present_and(x, x.ReadTerm(holds)));
+                                !r) {
+                              return r;
+                            }
+                            // Where the answer's size does not hold the
+                            // position, the members are what a read past the
+                            // array gives (LRM 7.4.5).
+                            return WithBound(
+                                x, element->select,
+                                BuildAbsentElementExpr(
+                                    x.Lowerer().Owner(), x.Frame(),
+                                    HirExpr(x, element->from).type,
+                                    NamedIn(
+                                        x.Unit(), PathOf(*array), x.Block()),
+                                    MirTypeOf(x, element->select)),
+                                [&](const ConstraintWriter& y) {
+                                  return walk_where(
+                                      y,
+                                      present_and(
+                                          y,
+                                          y.Term(
+                                              BuiltinFn::kConstraintLogicalNot,
+                                              {y.ReadTerm(holds)})));
+                                });
+                          },
+                          [&](const ConstraintWriter& x) -> diag::Result<void> {
+                            const mir::LocalId past =
+                                present_and(x, PastStorageTerm(x, sized));
+                            member(
+                                x,
+                                x.Term(
+                                    BuiltinFn::kConstraintUnknown,
+                                    {NumberTermOfWidth(
+                                        x, 0,
+                                        SingularElementWidth(
+                                            x, HirExpr(x, element->select)
+                                                   .type))}),
+                                x.ReadTerm(past));
+                            return {};
+                          });
+                    },
                     [&](const ConstraintWriter& in) {
-                      return WithoutElement(
-                          in, *element, *array, walk,
+                      return AtHeldPosition(
+                          in, *element, *array,
+                          in.Block().ReadLocal(position, position_type), held,
                           [&](const ConstraintWriter& x) {
-                            return member_error(
-                                x, NoElementTerm(x, element->select));
+                            return WithoutElement(
+                                x, *element, *array, held,
+                                [&](const ConstraintWriter& y) {
+                                  return member_error(
+                                      y, NoElementTerm(y, element->select));
+                                });
                           });
                     });
+              };
+              const PartStatement walk = [&](const ConstraintWriter& at) {
+                return walk_where(
+                    at, at.Bind(
+                            at.Unit().builtins.machine_int64,
+                            NumberTermOfWidth(at, 1, 1)));
               };
               if (auto r =
                       WhereNamed(w, item, walk, member_error, member_error);
@@ -375,9 +486,11 @@ auto LowerConstraintInto(
           },
           // LRM 18.5.7: the body once for each tuple of indices, in the loops
           // a `foreach` statement over the array has, over the elements the
-          // array holds once its size is settled (LRM 18.5.7.1). An array
-          // that cannot be reached cannot be iterated, which fails the call
-          // where the constraint applies (LRM 18.5.12).
+          // array holds once a step has chosen and held its size, which until
+          // then the constraint waits for (LRM 18.5.7.1). While it is stated,
+          // a read past those elements cannot be evaluated. An array that
+          // cannot be reached cannot be iterated, which fails the call where
+          // the constraint applies (LRM 18.5.12).
           [&](const hir::ForeachConstraint& c) -> diag::Result<void> {
             const PartStatement each =
                 [&](const ConstraintWriter& at) -> diag::Result<void> {
@@ -402,14 +515,27 @@ auto LowerConstraintInto(
                 [&](const ConstraintWriter& at) -> diag::Result<void> {
               auto array = PlaceOf(at, c.array);
               if (!array) return std::unexpected(std::move(array.error()));
-              return WhereSizeIsSettled(
+              const auto* variable = std::get_if<VariablePlace>(&*array);
+              if (variable == nullptr) {
+                return each(at);
+              }
+              const auto reference = [&](const ConstraintWriter& in) {
+                return ReferenceTo(in, *variable).Reference(in.Block());
+              };
+              return WhereSizeIsOpen(
                   at, *array, HirExpr(at, c.array).type,
-                  [](const ConstraintWriter& in) -> diag::Result<void> {
-                    in.Effect(
-                        BuiltinFn::kConstraintRequire, {AfterSizesTerm(in)});
+                  [](const ConstraintWriter& in,
+                     const VariablePlace& sized) -> diag::Result<void> {
+                    IterationWaits(in, sized);
                     return {};
                   },
-                  each);
+                  [&](const ConstraintWriter& in) -> diag::Result<void> {
+                    in.Effect(
+                        BuiltinFn::kConstraintEnterIteration, {reference(in)});
+                    if (auto r = each(in); !r) return r;
+                    in.Effect(BuiltinFn::kConstraintLeaveIteration, {});
+                    return {};
+                  });
             };
             const ErrorStatement fails = Failing(guard);
             return WhereNamed(w, c.array, once_sized, fails, fails);

@@ -33,10 +33,18 @@ namespace {
 
 using support::BuiltinFn;
 
+// The size of `array`, an array whose size the call chooses, wanted ahead of
+// the constraints it enters (LRM 18.5.11).
+auto WantSize(const ConstraintWriter& w, const VariablePlace& array)
+    -> diag::Result<void> {
+  w.Effect(BuiltinFn::kConstraintWant, {SizeTerm(w, array)});
+  return {};
+}
+
 // Each variable of the problem within the variable `place`, of the HIR type
 // `type`, wanted ahead of the constraints it enters (LRM 18.5.11): the variable
 // itself where it is integral, each element an unpacked array holds once its
-// size is settled (LRM 18.5.7.1), and each member a structure's type declares
+// size is chosen (LRM 18.4), and each member a structure's type declares
 // random (LRM 18.4). A string, a handle, a chandle, an event and a union are
 // never chosen. `span` is where the source names it.
 auto WantEveryPart(
@@ -54,9 +62,11 @@ auto WantEveryPart(
   if (held.IsFloating()) {
     return {};
   }
+  // An array whose size is open has its size wanted first; its elements are
+  // wanted once a step has chosen and held it.
   if (held.ContainerElementType().has_value()) {
-    return WhereSizeIsSettled(
-        w, place, type, StatesNothing(), [&](const ConstraintWriter& at) {
+    return WhereSizeIsOpen(
+        w, place, type, WantSize, [&](const ConstraintWriter& at) {
           return AtEachElement(
               at, place, type, span, [&](const WalkedElement& e) {
                 return WantEveryPart(
@@ -106,6 +116,15 @@ auto WantVariablesIn(const ConstraintWriter& w, hir::ExprId id)
   return WantVariables(w, id);
 }
 
+// The size of `array`, which the HIR expression `named` names, wanted where
+// the call chooses it.
+auto WantSizeWhereOpen(
+    const ConstraintWriter& w, const Place& array, hir::ExprId named)
+    -> diag::Result<void> {
+  return WhereSizeIsOpen(
+      w, array, HirExpr(w, named).type, WantSize, StatesNothing());
+}
+
 auto WantNamed(const ConstraintWriter& w, hir::ExprId id)
     -> diag::Result<void> {
   const std::optional<hir::ExprId> sized = SizedArray(w, id);
@@ -125,6 +144,11 @@ auto WantNamed(const ConstraintWriter& w, hir::ExprId id)
         [&](const ConstraintWriter& at) -> diag::Result<void> {
       auto array = PlaceOf(at, element->from);
       if (!array) return std::unexpected(std::move(array.error()));
+      // Whether the array holds the element is its size's to say, which is
+      // wanted with it and chosen before it (LRM 18.4).
+      if (auto r = WantSizeWhereOpen(at, *array, element->from); !r) {
+        return r;
+      }
       const PositionStatement at_position = [&](const ConstraintWriter& in,
                                                 mir::ExprId position) {
         return AtHeldPosition(
@@ -148,9 +172,14 @@ auto WantNamed(const ConstraintWriter& w, hir::ExprId id)
     // meets the error.
     return WhereReachable(w, name, reached, StatesNoError(), StatesNoError());
   }
-  // A size is chosen ahead of every other variable (LRM 18.5.7.1).
   if (sized.has_value()) {
-    return {};
+    const PartStatement size =
+        [&](const ConstraintWriter& at) -> diag::Result<void> {
+      auto array = PlaceOf(at, *sized);
+      if (!array) return std::unexpected(std::move(array.error()));
+      return WantSizeWhereOpen(at, *array, *sized);
+    };
+    return WhereReachable(w, *sized, size, StatesNoError(), StatesNoError());
   }
   // What the name cannot reach is not wanted; the constraint reading it meets
   // the error.

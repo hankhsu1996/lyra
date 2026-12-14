@@ -472,6 +472,10 @@ auto PositionReadNow(
     const ConstraintWriter& w, const PositionedElement& element,
     const Place& array) -> diag::Result<mir::ExprId>;
 
+// The position the frame binds the index of `element` to, as a machine count.
+auto BoundPosition(const ConstraintWriter& w, const PositionedElement& element)
+    -> diag::Result<mir::ExprId>;
+
 // What a term of a part is made by, written where the writer it is handed is.
 using PartForm =
     std::function<diag::Result<mir::ExprId>(const ConstraintWriter&)>;
@@ -504,9 +508,9 @@ auto AtHeldPosition(
 // What is stated of the part `element` selects from `array` where the array
 // holds no element at its position: `state` with the element standing for
 // what a read of the select gives (LRM 7.4.5, 7.8.6) -- unless the call
-// chooses the array's elements, whose values exist only for the elements it
-// holds, so that what reads one past them cannot be evaluated, and `missing`
-// is stated instead (LRM 18.5.12).
+// chooses the array's elements and either does not choose its size or is
+// stating a `foreach` over it, so that what reads one past them cannot be
+// evaluated, and `missing` is stated instead (LRM 18.5.7.1, 18.5.12).
 auto WithoutElement(
     const ConstraintWriter& w, const PositionedElement& element,
     const Place& array, const PartStatement& state,
@@ -515,7 +519,10 @@ auto WithoutElement(
 // The term `form` makes of the part reached through `element`, selected from
 // `array`, at `position`, a value the description holds: of the part there
 // where the selected value holds the position, and otherwise of what the
-// array gives there.
+// array gives there. Where the call may choose the array's size, the part is
+// the one there where the answer's size holds the position and what a read
+// past the array gives where it does not (LRM 7.4.5), and past what the array
+// holds now it is a value nothing constrains until the array is grown.
 auto TermAtHeldPosition(
     const ConstraintWriter& w, const PositionedElement& element,
     const Place& array, mir::ExprId position, const PartForm& form)
@@ -711,19 +718,53 @@ auto SearchTerms(
     const ConstraintWriter& w, SettledBy rule, std::span<const Predicate> terms)
     -> diag::Result<SearchedTerms>;
 
-// `held` written where the size of the array `array`, of the HIR type `type`,
-// is settled, and `waits` where the call still chooses it: a size is settled
-// before any constraint over the elements is solved (LRM 18.5.7.1), and
-// whether the call chooses it is known only as the call runs. An array whose
-// size the call cannot choose holds it.
-auto WhereSizeIsSettled(
+// The array `array` names, of the HIR type `type`, where the call may choose
+// its size: a dynamic array or a queue that is a variable of the problem (LRM
+// 18.4).
+auto SizeChosenIn(
+    const ConstraintWriter& w, const Place& array, hir::TypeId type)
+    -> const VariablePlace*;
+
+// What is written of an array whose size the call may choose, handed it.
+using SizedStatement = std::function<diag::Result<void>(
+    const ConstraintWriter&, const VariablePlace&)>;
+
+// `open` written where the size of the array `array`, of the HIR type `type`,
+// is open in this statement, so what the array holds now is not what the
+// answer gives it (LRM 18.4), and `closed` where it is not. Whether it is
+// open is known only as the call runs; an array whose size the call cannot
+// choose is closed.
+auto WhereSizeIsOpen(
     const ConstraintWriter& w, const Place& array, hir::TypeId type,
-    const PartStatement& waits, const PartStatement& held)
+    const SizedStatement& open, const PartStatement& closed)
     -> diag::Result<void>;
 
-// The term of a constraint over the elements of an array whose size the call
-// still chooses, which is stated once the size is settled (LRM 18.5.7.1).
-auto AfterSizesTerm(const ConstraintWriter& w) -> mir::ExprId;
+// The term of the size of `array`, an array whose size the call may choose.
+auto SizeTerm(const ConstraintWriter& w, const VariablePlace& array)
+    -> mir::ExprId;
+
+// One bit: whether the size the answer gives `array`, an array whose size the
+// call may choose, holds `position`, a machine count -- the problem's own term,
+// which reads no variable a constraint states, and a constant where the size
+// is closed. And whether it passes what the array holds now, past which a
+// position reads a value nothing constrains until the array is grown.
+auto HoldsTerm(
+    const ConstraintWriter& w, const VariablePlace& array, mir::ExprId position)
+    -> mir::ExprId;
+auto PastStorageTerm(const ConstraintWriter& w, const VariablePlace& array)
+    -> mir::ExprId;
+
+// The term a read of `array` past what it holds now gives, the local `absent`
+// holding what a read past the array gives (LRM 7.4.5): a value nothing
+// constrains where the answer's size passes what the array holds, so the
+// constraints reading it do not hold the size back before the array is grown.
+auto PastStorageRead(
+    const ConstraintWriter& w, const VariablePlace& array, mir::LocalId absent)
+    -> mir::ExprId;
+
+// A `foreach` or a reduction over `array`, whose size is open, waits until a
+// step has chosen and held it (LRM 18.5.7.1).
+void IterationWaits(const ConstraintWriter& w, const VariablePlace& array);
 
 // What the name `id` reaches, settled: the path, the storage of its own it
 // lies in (LRM 18.4), and, where it selects bits of that storage, the run it
@@ -796,13 +837,31 @@ auto AtEachElement(
     const ConstraintWriter& w, const Place& array, hir::TypeId type,
     diag::SourceSpan span, const ElementStatement& each) -> diag::Result<void>;
 
+// What is written of one element, handed the bit saying whether the answer
+// holds it.
+using PresentElementStatement =
+    std::function<diag::Result<void>(const WalkedElement&, mir::ExprId)>;
+
+// What is written of the elements an array whose size the call chooses may
+// hold past what it holds now, handed the bit saying whether the answer holds
+// any of them.
+using PastElementsStatement =
+    std::function<diag::Result<void>(const ConstraintWriter&, mir::ExprId)>;
+
 // `each` written once for each singular element the array `array`, of the HIR
 // type `type`, holds where `w` is: an element that is itself an unpacked array
 // stands for each of its own, at any depth, as an array in a set does (LRM
-// 11.4.13) and one a uniqueness constraint names (LRM 18.5.4).
+// 11.4.13) and one a uniqueness constraint names (LRM 18.5.4). Each is handed
+// whether the answer holds it: where the term the local `present` holds says
+// it holds the array, and at every level whose size the call chooses, where
+// that size holds its position (LRM 18.4). `past` is written once for each
+// such level, where `w` is for the array itself and once for each element of
+// the level above.
 auto AtEachSingularElement(
     const ConstraintWriter& w, const Place& array, hir::TypeId type,
-    diag::SourceSpan span, const ElementStatement& each) -> diag::Result<void>;
+    diag::SourceSpan span, mir::LocalId present,
+    const PresentElementStatement& each, const PastElementsStatement& past)
+    -> diag::Result<void>;
 
 // The term of the condition `id`: its value, where the solver holds it, and
 // otherwise the truth the program computes of it.

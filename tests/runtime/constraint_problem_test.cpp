@@ -1,6 +1,7 @@
 #include "lyra/runtime/constraint_problem.hpp"
 
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -31,6 +32,7 @@ using lyra::runtime::ConstraintProblem;
 using lyra::runtime::DrawRng;
 using lyra::runtime::ErasedReference;
 using lyra::runtime::RandomSeed;
+using lyra::runtime::RandomVariablePath;
 using lyra::value::BitVector;
 using lyra::value::IntegralValueType;
 
@@ -52,6 +54,13 @@ auto Lent(T& storage) -> ErasedReference {
   return ErasedReference{.holder = {}, .storage = &storage};
 }
 
+// The path naming the whole of the variable `storage`.
+template <typename T>
+auto PathOf(T& storage) -> RandomVariablePath {
+  return RandomVariablePath{
+      .declared = std::bit_cast<std::uintptr_t>(&storage), .positions = {}};
+}
+
 // The term of `storage` once it is declared as `declared` says, as a
 // constraint naming it reads it.
 template <typename T>
@@ -60,7 +69,8 @@ auto TermOf(
     lyra::support::RandomQualifier declared,
     lyra::runtime::ConstraintCycle* cycle = nullptr) -> std::int64_t {
   problem.Declare(
-      Lent(storage), &storage, TypeOf<T>(), declared, true, cycle, nullptr);
+      Lent(storage), PathOf(storage), &storage, TypeOf<T>(), declared, true,
+      cycle, nullptr);
   return problem.Named(Lent(storage), &storage, TypeOf<T>());
 }
 
@@ -324,7 +334,7 @@ TEST(ConstraintProblemTest, AUniqueSetDiffersPairwise) {
     const std::int64_t limit = problem.Constant(&three, TypeOf<BitVector<2>>());
     for (BitVector<2>& value : values) {
       const std::int64_t term = TermOf(problem, value, kRand);
-      problem.UniqueMember(set, term);
+      problem.UniqueMember(set, term, Always(problem));
       problem.Require(problem.Less(term, limit, false));
     }
     problem.UniqueRequire(set, problem.Constant(&on, TypeOf<BitVector<1>>()));
@@ -352,7 +362,7 @@ TEST(ConstraintProblemTest, WhatIsChosenFirstIsHeldThenPutBack) {
   problem.Require(
       problem.Equal(first_y, problem.Constant(&seven, TypeOf<BitVector<8>>())));
   problem.Require(problem.Less(first_x, first_y, false));
-  ASSERT_TRUE(problem.SettleFirst());
+  ASSERT_TRUE(problem.NextStep());
   EXPECT_EQ(y.ToInt64(), 7);
 
   // The description is stated again, `y` held at what was chosen.
@@ -365,8 +375,8 @@ TEST(ConstraintProblemTest, WhatIsChosenFirstIsHeldThenPutBack) {
   EXPECT_EQ(y.ToInt64(), 0);
 }
 
-// LRM 18.5.7.1 with 18.5.13: a size is chosen first under the soft
-// constraints that reach it.
+// LRM 18.5.7.1 with 18.5.13: a size a `foreach` waits for is chosen first
+// under the soft constraints that reach it.
 TEST(ConstraintProblemTest, ASizeChosenFirstKeepsItsSoftConstraints) {
   DrawRng rng{RandomSeed{31}};
   int whole = 0;
@@ -376,19 +386,20 @@ TEST(ConstraintProblemTest, ASizeChosenFirstKeepsItsSoftConstraints) {
         TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
     std::size_t chosen = 0;
     const std::int64_t array = problem.DeclareArray(
-        Lent(whole),
-        [&](std::size_t count) -> std::function<void()> {
-          chosen = count;
-          return [] {};
-        },
-        true);
+        Lent(whole), PathOf(whole),
+        lyra::runtime::ArrayResizer{
+            .count = [] { return std::size_t{0}; },
+            .resize = [&](std::size_t count) { chosen = count; },
+            .snapshot = []() -> std::function<void()> { return [] {}; }},
+        true, std::nullopt);
     EXPECT_EQ(array, 0);
     const std::int64_t size = problem.ArraySize(Lent(whole), 0);
     const std::array named{problem.PrimarySize(Lent(whole), Lent(whole))};
     problem.Prefer(
         problem.Equal(size, problem.Constant(&three, TypeOf<BitVector<32>>())),
         named);
-    ASSERT_TRUE(problem.SettleFirst());
+    problem.Iterate(Lent(whole));
+    ASSERT_TRUE(problem.NextStep());
     EXPECT_EQ(chosen, 3U);
   }
 }
@@ -502,7 +513,7 @@ TEST(ConstraintProblemTest, ACircleOfOrderingsIsAnError) {
 
 // A part reached at a position the call chooses names no bits until the
 // answer places it, which LRM 18.5.9 does not settle, so an ordering naming it
-// fails the call. A position the call settles first -- a variable a function
+// fails the call. A position the call chooses first -- a variable a function
 // is handed (LRM 18.5.11) -- is held by the time the description is stated
 // again, and the ordering then names the bits it reaches.
 TEST(ConstraintProblemTest, AnOrderingOfAPartTheCallPlacesIsAnError) {
@@ -519,8 +530,7 @@ TEST(ConstraintProblemTest, AnOrderingOfAPartTheCallPlacesIsAnError) {
     const std::int64_t part = Bits(problem, v, 0, 1);
     problem.PrimaryPlacedBy(part, tk);
     problem.SolveBefore(part, Whole(problem, d));
-    EXPECT_FALSE(problem.SettleFirst());
-    EXPECT_THROW(std::ignore = problem.Solve(), lyra::SimulationError);
+    EXPECT_THROW(std::ignore = problem.NextStep(), lyra::SimulationError);
   }
   {
     BitVector<4> v = BitVector<4>::FromInt(0);
@@ -538,9 +548,10 @@ TEST(ConstraintProblemTest, AnOrderingOfAPartTheCallPlacesIsAnError) {
       problem.SolveBefore(part, Whole(problem, d));
     };
     state();
-    ASSERT_TRUE(problem.SettleFirst());
+    ASSERT_TRUE(problem.NextStep());
     state();
-    EXPECT_TRUE(problem.Solve());
+    EXPECT_FALSE(problem.NextStep());
+    EXPECT_FALSE(problem.Failed());
   }
 }
 
@@ -557,14 +568,14 @@ TEST(ConstraintProblemTest, APositionReadFromBitsAListingHoldsIsHeld) {
     ConstraintProblem problem(
         TheRun(), rng, lyra::value::ObjectRef{}, true, kWrittenAt);
     problem.List(
-        Lent(k), &k, TypeOf<BitVector<4>>(), nullptr, nullptr, std::nullopt,
-        lyra::value::BitPositions{.lsb = 0, .width = 1});
+        Lent(k), PathOf(k), &k, TypeOf<BitVector<4>>(), nullptr, nullptr,
+        std::nullopt, lyra::value::BitPositions{.lsb = 0, .width = 1});
     problem.List(
-        Lent(v), &v, TypeOf<BitVector<4>>(), nullptr, nullptr, std::nullopt,
-        std::nullopt);
+        Lent(v), PathOf(v), &v, TypeOf<BitVector<4>>(), nullptr, nullptr,
+        std::nullopt, std::nullopt);
     problem.List(
-        Lent(d), &d, TypeOf<BitVector<4>>(), nullptr, nullptr, std::nullopt,
-        std::nullopt);
+        Lent(d), PathOf(d), &d, TypeOf<BitVector<4>>(), nullptr, nullptr,
+        std::nullopt, std::nullopt);
     problem.HoldWhatIsNotChosen();
     const std::int64_t tk = problem.Named(Lent(k), &k, TypeOf<BitVector<4>>());
     const std::int64_t part = Bits(problem, v, 0, 1);

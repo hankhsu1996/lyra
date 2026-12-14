@@ -431,20 +431,19 @@ auto LowerRandomizeExpr(
   if (object.has_value()) {
     within = within.WithRandomizedObject(*object);
   }
-  // The objects the call joins are fixed before the description is stated:
-  // those the handles it lists name, and then what every object it has joined
-  // reaches by its own handles.
-  const ConstraintWriter joining(lowerer, within);
-  if (auto r = ListHandles(joining, ranked); !r) {
-    return std::unexpected(std::move(r.error()));
-  }
-  joining.Effect(BuiltinFn::kRandomizeReachObjects, {});
-  // The description is stated again once what is chosen first is settled --
-  // the sizes a constraint chose (LRM 18.5.7.1), the variables a function is
-  // handed (LRM 18.5.11) -- with those held; a call choosing neither states it
-  // once.
+  // The call is a series of steps, each stating the description whole and
+  // ending in what the problem answers next: hold what is chosen first -- a
+  // size a `foreach` or a reduction waits for (LRM 18.5.7.1), the variables a
+  // function is handed (LRM 18.5.11) -- grow an array a constraint reads past,
+  // or solve. Each statement first fixes the objects the call joins: those the
+  // handles it lists name, and then what every object it has joined reaches by
+  // its own handles, an array of them once its size is held.
   mir::Block pass;
   const ConstraintWriter w(lowerer, within.WithBlock(&pass));
+  if (auto r = ListHandles(w, ranked); !r) {
+    return std::unexpected(std::move(r.error()));
+  }
+  w.Effect(BuiltinFn::kRandomizeReachObjects, {});
   if (auto r = ListValues(w, listed); !r) {
     return std::unexpected(std::move(r.error()));
   }
@@ -458,7 +457,7 @@ auto LowerRandomizeExpr(
   after.Block().AppendStmt(
       mir::DoWhileStmt{
           .condition = after.Call(
-              BuiltinFn::kRandomizeSettleFirst, {after.Problem()},
+              BuiltinFn::kRandomizeNextStep, {after.Problem()},
               unit.builtins.machine_bool),
           .scope = after.Block().AddScope(std::move(pass))});
   const mir::ExprId answer =

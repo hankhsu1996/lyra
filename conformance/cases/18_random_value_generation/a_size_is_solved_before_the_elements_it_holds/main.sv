@@ -1,5 +1,5 @@
-// The size of a random dynamic array or queue is solved first and the
-// constraints over its elements next, with that size held (LRM 18.5.7.1), and
+// The size of a random dynamic array or queue is solved before a `foreach` or
+// a reduction over its elements, with that size held (LRM 18.5.7.1), and
 // a set of constraints is their conjunction (LRM 18.5), so a size joined by
 // `&&` to a constraint over the elements is a size constraint of its own --
 // written alone, under an implication or under an `if` -- and so is one that a
@@ -54,7 +54,10 @@ module Top;
   class Mixed;
     rand bit [3:0] q[$];
     rand bit [3:0] x;
-    constraint c { (q.size() == 2 && q.sum() with (int'(item)) == 5) || x == 1; }
+    constraint c {
+      (q.size() == 2 && q.sum() with (int'(item)) == 5) || x == 1;
+      q.size() <= 3;
+    }
   endclass
 
   initial begin

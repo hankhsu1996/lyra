@@ -1,4 +1,5 @@
 #include <expected>
+#include <functional>
 #include <optional>
 #include <utility>
 #include <variant>
@@ -73,6 +74,63 @@ auto ElementTypeOf(const ConstraintWriter& w, hir::TypeId array_type)
 
 }  // namespace
 
+auto AtEachSingularElement(
+    const ConstraintWriter& w, const Place& array, hir::TypeId type,
+    diag::SourceSpan span, mir::LocalId present,
+    const PresentElementStatement& each, const PastElementsStatement& past)
+    -> diag::Result<void> {
+  const auto both = [&](const ConstraintWriter& at, mir::ExprId also) {
+    return at.Term(
+        BuiltinFn::kConstraintLogicalAnd, {at.ReadTerm(present), also});
+  };
+  // `held_at` answers the local holding whether the answer holds an element.
+  const auto elements =
+      [&](const ConstraintWriter& at,
+          const std::function<mir::LocalId(const WalkedElement&)>& held_at) {
+        return AtEachElement(
+            at, array, type, span,
+            [&](const WalkedElement& e) -> diag::Result<void> {
+              const ConstraintWriter& in = *e.writer;
+              const mir::LocalId held = held_at(e);
+              if (ElementTypeOf(in, e.element_type).has_value()) {
+                return AtEachSingularElement(
+                    in, e.element, e.element_type, span, held, each, past);
+              }
+              if (!in.Unit()
+                       .types
+                       .Get(in.Lowerer().Owner().TranslateType(e.element_type))
+                       .IsIntegral()) {
+                return Unsupported(
+                    span, "an array whose elements are not integral");
+              }
+              return each(e, in.ReadTerm(held));
+            });
+      };
+  return WhereSizeIsOpen(
+      w, array, type,
+      [&](const ConstraintWriter& at,
+          const VariablePlace& sized) -> diag::Result<void> {
+        if (auto r = past(at, both(at, PastStorageTerm(at, sized))); !r) {
+          return r;
+        }
+        return elements(at, [&](const WalkedElement& e) {
+          const ConstraintWriter& in = *e.writer;
+          mir::Builder block = in.Block();
+          return in.Bind(
+              in.Unit().builtins.machine_int64,
+              both(
+                  in, HoldsTerm(
+                          in, sized,
+                          BuildToInt64Call(
+                              in.Unit(), block,
+                              block.ReadLocal(e.index, e.index_type)))));
+        });
+      },
+      [&](const ConstraintWriter& at) {
+        return elements(at, [&](const WalkedElement&) { return present; });
+      });
+}
+
 auto PositionReadNow(
     const ConstraintWriter& w, const PositionedElement& element,
     const Place& array) -> diag::Result<mir::ExprId> {
@@ -98,6 +156,14 @@ auto AtHeldPosition(
       });
 }
 
+auto BoundPosition(const ConstraintWriter& w, const PositionedElement& element)
+    -> diag::Result<mir::ExprId> {
+  auto index = Evaluated(w, element.index.expr);
+  if (!index) return index;
+  mir::Builder block = w.Block();
+  return BuildToInt64Call(w.Unit(), block, *index);
+}
+
 auto WithoutElement(
     const ConstraintWriter& w, const PositionedElement& element,
     const Place& array, const PartStatement& state,
@@ -108,11 +174,11 @@ auto WithoutElement(
   return std::visit(
       Overloaded{
           [&](const VariablePlace& variable) -> diag::Result<void> {
-            const mir::ExprId chosen = w.Call(
-                BuiltinFn::kConstraintChoosesElementsOf,
+            const mir::ExprId fails = w.Call(
+                BuiltinFn::kConstraintPastEndFails,
                 {w.Problem(), ReferenceTo(w, variable).Reference(w.Block())},
                 w.Unit().builtins.machine_bool);
-            return WhereHolds(w, chosen, missing, read);
+            return WhereHolds(w, fails, missing, read);
           },
           [&](const ValuePlace&) { return read(w); }},
       array);
@@ -122,17 +188,78 @@ auto TermAtHeldPosition(
     const ConstraintWriter& w, const PositionedElement& element,
     const Place& array, mir::ExprId position, const PartForm& form)
     -> diag::Result<mir::ExprId> {
+  const VariablePlace* sized =
+      SizeChosenIn(w, array, HirExpr(w, element.from).type);
+  // The position is evaluated once, ahead of the branch on whether the size is
+  // open, since either arm reads it.
+  const mir::TypeId position_type = w.Block().Get(position).type;
+  const mir::LocalId held_position = w.Bind(position_type, position);
+  const auto at_position = [&](const ConstraintWriter& at,
+                               const PartStatement& held,
+                               const PartStatement& not_held) {
+    return AtHeldPosition(
+        at, element, array, at.Block().ReadLocal(held_position, position_type),
+        held, not_held);
+  };
   return TermStated(w, [&](mir::LocalId result) {
     const PartStatement assign = Assigning(result, form);
-    const PartStatement not_held = [&](const ConstraintWriter& at) {
-      return WithoutElement(
-          at, element, array, assign,
-          [&](const ConstraintWriter& in) -> diag::Result<void> {
-            in.AssignTerm(result, NoElementTerm(in, element.select));
-            return {};
-          });
+    const PartStatement missing =
+        [&](const ConstraintWriter& in) -> diag::Result<void> {
+      in.AssignTerm(result, NoElementTerm(in, element.select));
+      return {};
     };
-    return AtHeldPosition(w, element, array, position, assign, not_held);
+    const PartStatement closed = [&](const ConstraintWriter& at) {
+      return at_position(at, assign, [&](const ConstraintWriter& in) {
+        return WithoutElement(in, element, array, assign, missing);
+      });
+    };
+    if (sized == nullptr) {
+      return closed(w);
+    }
+    // What a read past the array gives, which a position the answer's size
+    // does not hold reads (LRM 7.4.5).
+    const auto absent =
+        [&](const ConstraintWriter& at) -> diag::Result<mir::LocalId> {
+      auto term = WithBound(
+          at, element.select,
+          BuildAbsentElementExpr(
+              at.Lowerer().Owner(), at.Frame(), HirExpr(at, element.from).type,
+              NamedIn(at.Unit(), PathOf(array), at.Block()),
+              MirTypeOf(at, element.select)),
+          form);
+      if (!term) return std::unexpected(std::move(term.error()));
+      return at.Bind(at.Unit().builtins.machine_int64, *term);
+    };
+    const PartStatement held =
+        [&](const ConstraintWriter& at) -> diag::Result<void> {
+      auto present = form(at);
+      if (!present) return std::unexpected(std::move(present.error()));
+      const mir::LocalId element_term =
+          at.Bind(at.Unit().builtins.machine_int64, *present);
+      auto past = absent(at);
+      if (!past) return std::unexpected(std::move(past.error()));
+      auto count = BoundPosition(at, element);
+      if (!count) return std::unexpected(std::move(count.error()));
+      at.AssignTerm(
+          result, at.Term(
+                      BuiltinFn::kConstraintSelect,
+                      {HoldsTerm(at, *sized, *count), at.ReadTerm(element_term),
+                       at.ReadTerm(*past)}));
+      return {};
+    };
+    const PartStatement past_storage =
+        [&](const ConstraintWriter& at) -> diag::Result<void> {
+      auto past = absent(at);
+      if (!past) return std::unexpected(std::move(past.error()));
+      at.AssignTerm(result, PastStorageRead(at, *sized, *past));
+      return {};
+    };
+    return WhereSizeIsOpen(
+        w, array, HirExpr(w, element.from).type,
+        [&](const ConstraintWriter& at, const VariablePlace&) {
+          return at_position(at, held, past_storage);
+        },
+        closed);
   });
 }
 
@@ -283,25 +410,6 @@ auto AtEachElement(
       w, type, PathOf(array), index_local, index_type,
       block.AddScope(std::move(pass))));
   return {};
-}
-
-auto AtEachSingularElement(
-    const ConstraintWriter& w, const Place& array, hir::TypeId type,
-    diag::SourceSpan span, const ElementStatement& each) -> diag::Result<void> {
-  return AtEachElement(
-      w, array, type, span, [&](const WalkedElement& e) -> diag::Result<void> {
-        const ConstraintWriter& at = *e.writer;
-        if (ElementTypeOf(at, e.element_type).has_value()) {
-          return AtEachSingularElement(
-              at, e.element, e.element_type, span, each);
-        }
-        if (!at.Unit()
-                 .types.Get(at.Lowerer().Owner().TranslateType(e.element_type))
-                 .IsIntegral()) {
-          return Unsupported(span, "an array whose elements are not integral");
-        }
-        return each(e);
-      });
 }
 
 }  // namespace lyra::lowering::hir_to_mir

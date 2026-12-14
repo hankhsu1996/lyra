@@ -73,7 +73,7 @@ module Top;
     endfunction
   endclass
 
-  // Arrays whose size the call chooses first (LRM 18.5.7.1).
+  // Arrays whose size the call chooses, drawn before their elements (LRM 18.4).
   class Sized;
     rand bit [3:0] d[];
     rand bit [3:0] q[$];

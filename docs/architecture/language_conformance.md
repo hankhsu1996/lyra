@@ -1195,10 +1195,11 @@ to its variable passes such a position: the size `a[k].size()` of an element tha
 member `h[k].x` of the object a handle at it names. Whether `k` is chosen is decided per object as
 the program runs (18.8), or by the call's own list (18.11), so the call refuses it, as an error
 placed at the call, and orders or disables the element `k` names where `k` is held -- by its mode,
-or because the call settles it first, as an array's size (18.5.7.1) or a variable a function is
-handed (18.5.11). In a soft constraint's own expression the same `a[k]` stands for every element of
-`a`, and names `k` as well, since whichever element the answer takes, `a` and `k` appear there
-directly. Name the elements in turn, or hold the index.
+because it is a variable a function is handed (18.5.11), or because it reads nothing but array
+sizes, which the call then chooses in a step of their own, as it draws a size before the elements it
+holds (18.4). In a soft constraint's own expression the same `a[k]` stands for every element of `a`,
+and names `k` as well, since whichever element the answer takes, `a` and `k` appear there directly.
+Name the elements in turn, or hold the index.
 
 ### Not settled by the standard, accepted by the front end
 
@@ -1346,6 +1347,64 @@ the string literal assignment to variable rules". Lyra stores the text as an ass
 its first character at the left bound, a shorter text leaving zero elements after it and a longer
 one losing its last characters. A dynamic array or a queue takes one element per character, which no
 reading disputes.
+
+#### Which constraints over an array's elements wait for its size
+
+```systemverilog
+class C;
+  rand bit [3:0] d[];
+  constraint c {
+    d.size() inside {[1:2]};
+    (d.size() == 2) -> (d[0] == 1 && d[0] == 0);
+    foreach (d[i]) d[i] != 7;
+  }
+endclass
+```
+
+18.4 says a dynamic array or queue "shall be resized according to the size constraint, and then all
+the array elements shall be randomized", and of its example that the randomizer "computes a random
+value for the len variable ... and then randomizes the first len elements". 18.5.7.1 says that where
+an array is constrained by both size constraints and iterative constraints, "the size constraints
+are solved first and the iterative constraints next", the size "treated as a state variable within
+the foreach block", and that "this implicit ordering can cause the solver to fail in some
+situations"; 18.5.7.2 says the same of a reduction. Neither says whether a constraint reading an
+element any other way -- at a position, past the elements the array holds, in `inside` or `unique`,
+at a position the call chooses -- is a size constraint, an iterative one, or neither, nor how the
+size's draw is weighed.
+
+Lyra reads 18.4 as an order of draws and 18.5.7 as a split. The size is drawn before the elements,
+each size as likely as another where some assignment of the elements and the rest completes it, as
+`solve d.size() before d` would draw it (18.5.9). Only a `foreach` or a reduction over the array
+makes its size a state variable: the size is chosen first against everything stated, each value the
+iteration would read standing for any value, and held, and the iteration is then stated over it, so
+only there may a call that has an answer fail. What is held is that size, with whatever an ordering
+puts before it; another size, and a variable ordered before something else, is chosen again with the
+elements. Every other constraint reading an element is solved with the size, so the call above never
+fails: it answers size 1. Write `solve ... before` where a further order is meant. Ordering an
+element before its array's size closes a circle through the size, which 18.5.9 forbids ("There shall
+be no circular dependencies in the ordering") and 18.5.11 makes an error where an implicit ordering
+closes it, so it is an error of the call, which says the size closed it.
+
+#### A position past the elements an array holds, where the call chooses its size
+
+```systemverilog
+class C;
+  rand bit [3:0] d[];
+  constraint c { d.size() inside {[1:2]}; d[1] == 7; }
+endclass
+```
+
+7.4.5 says "Reading from an unpacked array of any kind with an invalid index shall return the value
+specified in Table 7-1", and an index past the end is invalid. 18.5.12 makes an evaluation error of
+what a constraint cannot evaluate, and 18.5.7.1 says "Invalid or out-of-bounds array indices are not
+automatically eliminated; users have to explicitly exclude these indices using predicates". Where
+the call chooses the size, whether `d[1]` lies in the array is decided by the answer itself.
+
+Lyra reads a position past the elements the answer's size holds as 7.4.5 reads it, the element
+type's default, so the call above answers size 2 with `d[1]` 7, however many elements `d` held
+before it. Inside a `foreach` over the array the size is a state variable (18.5.7.1), so a position
+past it there is the evaluation error 18.5.12 names, and fails the call, as such a read does in an
+array whose elements the call chooses and whose size it does not.
 
 #### The indices of a value an operation returns
 
