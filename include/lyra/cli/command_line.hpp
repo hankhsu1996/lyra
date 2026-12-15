@@ -22,6 +22,7 @@
 #include "lyra/driver/project_layout.hpp"
 #include "lyra/driver/runtime_export.hpp"
 #include "lyra/mir_transform/pass.hpp"
+#include "lyra/source/span_table.hpp"
 #include "lyra/status/status.hpp"
 #include "lyra/support/assertion_policy.hpp"
 #include "lyra/support/combinational_updates.hpp"
@@ -210,7 +211,8 @@ using DesignDeclaration =
 // and only when the command line named no source of its own --
 // which is what makes an invocation independent of every file outside the
 // inputs it names. A declaration read is held by the driver's source manager,
-// so a refusal of it is shown at its place in the file.
+// and each place in it a declaration or a refusal names is numbered in
+// `numbering`, so a refusal of it is shown at its place in the file.
 //
 // Resolving a declaration settles which port of each supported library the
 // build takes, and the root's lock is written to say so once the whole graph
@@ -220,7 +222,8 @@ using DesignDeclaration =
 // its command line's, since the front end reads them once over the whole build.
 auto ResolveDesignDeclaration(
     const CliOptions& opts, slang::driver::Driver& driver,
-    std::string_view binary_path) -> diag::Result<DesignDeclaration>;
+    std::string_view binary_path, source::SpanTableBuilder& numbering)
+    -> diag::Result<DesignDeclaration>;
 
 // Adds the declared material to what the command line already named, and makes
 // a selection only where the command line left one unmade.
@@ -234,10 +237,11 @@ auto ResolveDesignDeclaration(
 // on, in the order it wrote them, and nowhere else.
 //
 // Call this after the command line is parsed, since what it selects is only
-// what the command line left unselected.
+// what the command line left unselected. `numbering` is the one `declared` was
+// read in, where each place in the command files it names is numbered too.
 auto ApplyDeclarations(
-    const Declarations& declared, slang::driver::Driver& driver)
-    -> diag::Result<void>;
+    const Declarations& declared, slang::driver::Driver& driver,
+    source::SpanTableBuilder& numbering) -> diag::Result<void>;
 
 // Turns what the parser recorded into the choices the rest of the run needs,
 // applying Lyra's defaults and rejecting a value no command can act on. A

@@ -10,10 +10,10 @@
 #include <slang/ast/SemanticFacts.h>
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/stmt.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span.hpp"
 #include "lyra/support/event_edge.hpp"
 
 namespace slang::ast {
@@ -37,7 +37,7 @@ auto LowerEventEdge(slang::ast::EdgeKind kind) -> support::EventEdge;
 // region the effect lands in.
 auto LowerDelayOrEventControl(
     ProcessLowerer& proc, WalkFrame frame, const slang::ast::TimingControl& tc,
-    diag::SourceSpan span) -> diag::Result<hir::DelayOrEventControl>;
+    source::Span span) -> diag::Result<hir::DelayOrEventControl>;
 
 // An `event_control` (LRM 9.4.2), each of whose entries waits for a change in a
 // value or for an event to be triggered (LRM 15.5.2). A clocking event is one
@@ -49,27 +49,27 @@ auto LowerDelayOrEventControl(
 template <typename Lowerer>
 auto LowerEventControl(
     Lowerer& lowerer, WalkFrame frame, const ClockingEvent& clock,
-    diag::SourceSpan span) -> diag::Result<hir::EventControl>;
+    source::Span span) -> diag::Result<hir::EventControl>;
 
 // LRM 9.4.5 Table 9-3: a blocking assignment carrying an intra-assignment
 // timing control is the same program as holding the right-hand side in a
 // temporary, applying the control, and then assigning.
 auto LowerIntraAssignmentStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::AssignmentExpression& as, diag::SourceSpan span)
+    const slang::ast::AssignmentExpression& as, source::Span written)
     -> diag::Result<hir::Stmt>;
 
 auto LowerTimedStmt(
     ProcessLowerer& proc, WalkFrame frame, const slang::ast::TimedStatement& ts,
-    diag::SourceSpan span) -> diag::Result<hir::Stmt>;
+    source::Span span) -> diag::Result<hir::Stmt>;
 
 auto LowerEventTriggerStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::EventTriggerStatement& et, diag::SourceSpan span)
+    const slang::ast::EventTriggerStatement& et, source::Span span)
     -> diag::Result<hir::Stmt>;
 
 auto LowerWaitStmt(
     ProcessLowerer& proc, WalkFrame frame, const slang::ast::WaitStatement& w,
-    diag::SourceSpan span) -> diag::Result<hir::Stmt>;
+    source::Span span) -> diag::Result<hir::Stmt>;
 
 }  // namespace lyra::lowering::ast_to_hir

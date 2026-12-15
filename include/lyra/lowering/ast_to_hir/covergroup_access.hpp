@@ -4,10 +4,10 @@
 #include <vector>
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span.hpp"
 
 namespace slang::ast {
 class CallExpression;
@@ -33,14 +33,14 @@ namespace lyra::lowering::ast_to_hir {
 template <ExprLowerer Lowerer>
 auto LowerCoverageOptions(
     Lowerer& lowerer, const WalkFrame& frame,
-    const slang::ast::Expression& options, diag::SourceSpan span)
+    const slang::ast::Expression& options, source::Span span)
     -> diag::Result<hir::Expr>;
 
 // The member `option` names of the options it is reached through.
 template <ExprLowerer Lowerer>
 auto LowerCoverageOption(
     Lowerer& lowerer, const WalkFrame& frame,
-    const slang::ast::MemberAccessExpression& option, diag::SourceSpan span)
+    const slang::ast::MemberAccessExpression& option, source::Span span)
     -> diag::Result<hir::Expr>;
 
 // Whether `member`, named without a handle in an expression of a covergroup a
@@ -49,8 +49,7 @@ auto LowerCoverageOption(
     const WalkFrame& frame, const slang::ast::Symbol& member) -> bool;
 
 // That object, as the covergroup's expressions reach it.
-auto EmbeddingObject(const WalkFrame& frame, diag::SourceSpan span)
-    -> hir::ExprId;
+auto EmbeddingObject(const WalkFrame& frame, source::Span span) -> hir::ExprId;
 
 // `new` of a covergroup (LRM 19.3), given what the source passed, already
 // lowered.
@@ -58,7 +57,7 @@ template <ExprLowerer Lowerer>
 auto LowerNewCovergroup(
     Lowerer& lowerer, const WalkFrame& frame,
     const slang::ast::NewCovergroupExpression& expr,
-    std::vector<hir::ExprId> arguments, diag::SourceSpan span)
+    std::vector<hir::ExprId> arguments, source::Span span)
     -> diag::Result<hir::Expr>;
 
 // A call of a built-in method of a covergroup, a coverpoint or a cross (LRM
@@ -67,7 +66,7 @@ template <ExprLowerer Lowerer>
 auto LowerCovergroupMethodCall(
     Lowerer& lowerer, const WalkFrame& frame,
     const slang::ast::CallExpression& call,
-    std::vector<std::optional<hir::ExprId>> arguments, diag::SourceSpan span)
+    std::vector<std::optional<hir::ExprId>> arguments, source::Span span)
     -> diag::Result<hir::Expr>;
 
 }  // namespace lyra::lowering::ast_to_hir

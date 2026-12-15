@@ -9,7 +9,6 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/binary_op.hpp"
 #include "lyra/hir/conversion.hpp"
 #include "lyra/hir/unary_op.hpp"
@@ -19,6 +18,7 @@
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/type_builders.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -482,7 +482,7 @@ auto SymbolicDomain::AtType(Operand operand, mir::TypeId type) const
 
 auto SymbolicDomain::Convert(
     hir::ConversionKind kind, Operand operand, mir::TypeId type,
-    diag::SourceSpan span) const -> diag::Result<Value> {
+    source::SpanId span) const -> diag::Result<Value> {
   const ConstraintWriter w = writer_->At(frame_);
   switch (kind) {
     // An operand the expression's type is propagated to is extended as that

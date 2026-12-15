@@ -76,7 +76,7 @@ auto OwnPart(const DeclaredClocking& declared, const ClockingPart& part)
       part);
 }
 
-auto NotReached(diag::SourceSpan span) -> std::unexpected<diag::Diagnostic> {
+auto NotReached(source::SpanId span) -> std::unexpected<diag::Diagnostic> {
   return diag::Fail(
       span, diag::DiagCode::kUnsupportedExpressionForm,
       "reaching a clocking block through this name is not yet supported");
@@ -156,7 +156,7 @@ auto ClockingNamingOf(
 template <ExprLowerer Lowerer>
 auto LowerClockingPart(
     Lowerer& lowerer, WalkFrame frame, const ClockingNaming& naming,
-    const ClockingPart& part, hir::TypeId type, diag::SourceSpan span)
+    const ClockingPart& part, hir::TypeId type, source::Span span)
     -> diag::Result<hir::Expr> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   const DrivingVariableNaming published_as = PartNaming(part);
@@ -184,7 +184,7 @@ auto LowerClockingPart(
         HolderPath(
             published_as,
             support::Extended(published.class_path, descent->place.within)));
-    if (!member.has_value()) return NotReached(span);
+    if (!member.has_value()) return NotReached(frame.InternSpan(span));
     return hir::Expr{
         .type = type,
         .data =
@@ -192,7 +192,7 @@ auto LowerClockingPart(
                 .instance = std::move(descent->instance),
                 .scope_class = descent->place.scope_class,
                 .component = *member},
-        .span = span};
+        .span = frame.InternSpan(span)};
   };
   const auto by_name =
       [&](const RouteOrigin& origin) -> diag::Result<hir::Expr> {
@@ -204,11 +204,11 @@ auto LowerClockingPart(
               .base = hir::InUnitBase{.hops = {}},
               .steps = {},
               .leaf = own_leaf(*own)},
-          span);
+          frame.InternSpan(span));
     }
     auto route = unit_lowerer.RouteToScope(frame, *naming.block, origin);
     if (!route) return std::unexpected(std::move(route.error()));
-    if (!route->has_value()) return NotReached(span);
+    if (!route->has_value()) return NotReached(frame.InternSpan(span));
     ScopeRoute& reached = **route;
     auto leaf = std::visit(
         Overloaded{
@@ -234,14 +234,14 @@ auto LowerClockingPart(
               return std::nullopt;
             }},
         reached.place);
-    if (!leaf.has_value()) return NotReached(span);
+    if (!leaf.has_value()) return NotReached(frame.InternSpan(span));
     return unit_lowerer.MakeRoutedMemberRef(
         frame.Current(),
         hir::ValueRoute{
             .base = std::move(reached.base),
             .steps = std::move(reached.steps),
             .leaf = *std::move(leaf)},
-        span);
+        frame.InternSpan(span));
   };
   return std::visit(Overloaded{through_handle, by_name}, naming.reach);
 }
@@ -249,7 +249,7 @@ auto LowerClockingPart(
 auto LandingOf(
     UnitLowerer& unit_lowerer, const WalkFrame& frame,
     const ClockingNaming& naming, const slang::ast::ClockVarSymbol& clockvar,
-    hir::ExprId written, diag::SourceSpan span)
+    hir::ExprId written, source::Span span)
     -> diag::Result<hir::ClockingLanding> {
   const std::string name =
       ClockingLandingName(naming.block->name, clockvar.name);
@@ -259,7 +259,7 @@ auto LandingOf(
     const auto callable = unit_lowerer.Unit()
                               .scope_classes.Get(scope_class)
                               .callables.IdOf(std::string{name});
-    if (!callable.has_value()) return NotReached(span);
+    if (!callable.has_value()) return NotReached(frame.InternSpan(span));
     return hir::PublishedLanding{
         .scope_class = scope_class,
         .callable = *callable,
@@ -291,11 +291,12 @@ auto LandingOf(
             auto route = unit_lowerer.RouteToScope(
                 frame, *naming.block->getParentScope(), origin);
             if (!route) return std::unexpected(std::move(route.error()));
-            if (!route->has_value()) return NotReached(span);
+            if (!route->has_value()) return NotReached(frame.InternSpan(span));
             const auto* on = std::get_if<InPublishedScope>(&(*route)->place);
             if (on == nullptr) {
               return diag::Fail(
-                  span, diag::DiagCode::kUnsupportedExpressionForm,
+                  frame.InternSpan(span),
+                  diag::DiagCode::kUnsupportedExpressionForm,
                   "a drive of a clocking block another scope of the same "
                   "design element declares is not yet supported");
             }
@@ -311,24 +312,23 @@ auto LandingOf(
 template <ExprLowerer Lowerer>
 auto LowerClockingBlockEvent(
     Lowerer& lowerer, WalkFrame frame, const ClockingNaming& naming,
-    diag::SourceSpan span) -> diag::Result<hir::Expr> {
+    source::Span span) -> diag::Result<hir::Expr> {
   return LowerClockingPart(
       lowerer, frame, naming, ClockingBlockEvent{},
       lowerer.Owner().Unit().types.Intern(hir::Type{hir::EventType{}}), span);
 }
 
 template auto LowerClockingBlockEvent(
-    ProcessLowerer&, WalkFrame, const ClockingNaming&, diag::SourceSpan)
+    ProcessLowerer&, WalkFrame, const ClockingNaming&, source::Span)
     -> diag::Result<hir::Expr>;
 template auto LowerClockingBlockEvent(
-    StructuralScopeLowerer&, WalkFrame, const ClockingNaming&, diag::SourceSpan)
+    StructuralScopeLowerer&, WalkFrame, const ClockingNaming&, source::Span)
     -> diag::Result<hir::Expr>;
 template auto LowerClockingPart(
     ProcessLowerer&, WalkFrame, const ClockingNaming&, const ClockingPart&,
-    hir::TypeId, diag::SourceSpan) -> diag::Result<hir::Expr>;
+    hir::TypeId, source::Span) -> diag::Result<hir::Expr>;
 template auto LowerClockingPart(
     StructuralScopeLowerer&, WalkFrame, const ClockingNaming&,
-    const ClockingPart&, hir::TypeId, diag::SourceSpan)
-    -> diag::Result<hir::Expr>;
+    const ClockingPart&, hir::TypeId, source::Span) -> diag::Result<hir::Expr>;
 
 }  // namespace lyra::lowering::ast_to_hir

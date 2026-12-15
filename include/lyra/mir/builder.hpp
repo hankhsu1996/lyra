@@ -4,7 +4,6 @@
 #include <variant>
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/mir/block_id.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
@@ -12,18 +11,19 @@
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::mir {
 
 // Where the nodes being built go, and the piece of source they are lowered
-// from: every node added through it takes that span, unless it already names
+// from: every node added through it takes that piece, unless it already names
 // one, as LLVM's `IRBuilder` gives every instruction it inserts its current
 // debug location. A node built outside the lowering of any source says no
-// place. It holds the block by address, so it is copied freely and never
+// span. It holds the block by address, so it is copied freely and never
 // outlives the block.
 class Builder {
  public:
-  Builder(Block& block, diag::SourceSpan span) : block_(&block), span_(span) {
+  Builder(Block& block, source::SpanId span) : block_(&block), span_(span) {
   }
 
   // Another block, building from the same piece of source.
@@ -32,13 +32,13 @@ class Builder {
   }
 
   // This block, building from `span`, or from the piece of source it builds
-  // from now where `span` is no place.
-  [[nodiscard]] auto At(diag::SourceSpan span) const -> Builder {
-    return {*block_, span == diag::SourceSpan{} ? span_ : span};
+  // from now where `span` names none.
+  [[nodiscard]] auto At(source::SpanId span) const -> Builder {
+    return {*block_, span.IsValid() ? span : span_};
   }
 
   // The piece of source nodes built here are lowered from.
-  [[nodiscard]] auto Span() const -> diag::SourceSpan {
+  [[nodiscard]] auto CurrentSpan() const -> source::SpanId {
     return span_;
   }
 
@@ -47,7 +47,7 @@ class Builder {
   }
 
   auto Add(Expr expr) -> ExprId {
-    if (expr.span == diag::SourceSpan{}) {
+    if (!expr.span.IsValid()) {
       expr.span = span_;
     }
     return block_->exprs.Add(std::move(expr));
@@ -155,7 +155,7 @@ class Builder {
   // synthesized statement cannot be added to the block yet left out of what
   // it runs.
   auto AppendStmt(Stmt stmt) -> StmtId {
-    if (stmt.span == diag::SourceSpan{}) {
+    if (!stmt.span.IsValid()) {
       stmt.span = span_;
     }
     const StmtId id = block_->stmts.Add(std::move(stmt));
@@ -186,19 +186,19 @@ class Builder {
 
  private:
   Block* block_;
-  diag::SourceSpan span_;
+  source::SpanId span_;
 };
 
 // What lowering the source at `span` answered: a node made there names that
 // piece of source, unless a lowering inside it already named a narrower one,
-// and a refusal naming no place of its own stands there too.
+// and a refusal naming no span of its own stands there too.
 template <typename Node>
-auto LoweredFrom(diag::Result<Node> lowered, diag::SourceSpan span)
+auto LoweredFrom(diag::Result<Node> lowered, source::SpanId span)
     -> diag::Result<Node> {
   if (!lowered) {
-    return diag::PlacedAt(std::move(lowered), span);
+    return diag::WithFallbackSpan(std::move(lowered), span);
   }
-  if (lowered->span == diag::SourceSpan{}) {
+  if (!lowered->span.IsValid()) {
     lowered->span = span;
   }
   return lowered;

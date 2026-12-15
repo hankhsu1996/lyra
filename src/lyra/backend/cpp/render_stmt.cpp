@@ -241,7 +241,7 @@ void RenderDoWhileStmt(
 // after an `else`, or on a line the caller already started.
 void RenderStmtInPlace(
     const ScopeView& view, const mir::Stmt& stmt, TargetText& out) {
-  const diag::ApplySourceSpan at = view.WritingFrom(stmt.span);
+  const diag::ApplySpanId from = view.WritingFrom(stmt.span);
   if (stmt.label.has_value()) {
     Write(out, *stmt.label, ":\n");
     out.OpenLine();

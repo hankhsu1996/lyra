@@ -368,8 +368,8 @@ auto LowerParameterAssignments(
             [&](const GivenElsewhere&)
                 -> diag::Result<std::optional<hir::ExprId>> {
               auto constant = MakeConstantValueExpr(
-                  source.parameter->getValue(), source.parameter->getType(),
-                  type, span);
+                  frame, source.parameter->getValue(),
+                  source.parameter->getType(), type, span);
               if (!constant) {
                 return std::unexpected(std::move(constant.error()));
               }
@@ -458,11 +458,13 @@ void StructuralScopeLowerer::Refuse(diag::Diagnostic refused) {
 
 auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
     -> std::optional<BuiltScope> {
-  const profiling::TimeTraceScope span("lower scope", [this] {
+  const profiling::TimeTraceScope traced("lower scope", [this] {
     return slang_scope_->asSymbol().getHierarchicalPath();
   });
   hir::StructuralScope scope;
-  scope.span = frontend::PointSpanOf(slang_scope_->asSymbol().location);
+  const auto [scope_owner, declared_at] =
+      owner_->EnterOwner(slang_scope_->asSymbol());
+  scope.span = declared_at;
   owner_->BeginScope(frame_, *this, scope);
   // Filling a declaration is defining the identity a peer may already hold,
   // which is why this scope takes the pools rather than growing its own.
@@ -481,7 +483,7 @@ auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
   const WalkFrame frame =
       parent_frame
           .WithStructuralFrame(
-              frame_, slang_scope_, &scope,
+              frame_, slang_scope_, &scope, scope_owner,
               hir::RootsAnObject(owner_->Unit().definition)
                   ? &construction_.elaboration_constants
                   : nullptr)
@@ -674,7 +676,8 @@ auto StructuralScopeLowerer::DeclareSettledValue(
 auto StructuralScopeLowerer::PopulateMember(
     const slang::ast::Symbol& member, WalkFrame frame) -> diag::Result<void> {
   using slang::ast::SymbolKind;
-  const diag::FailureContext at(frontend::PointSpanOf(member.location));
+  const diag::FailureContext at(
+      frame.InternSpan(frontend::PointSpanOf(member.location)));
   switch (member.kind) {
     case SymbolKind::Variable:
       return PopulateVariableMember(
@@ -755,7 +758,7 @@ auto StructuralScopeLowerer::PopulateMember(
       }
       return std::unexpected(
           diag::Make(
-              frontend::PointSpanOf(member.location),
+              frame.InternSpan(frontend::PointSpanOf(member.location)),
               diag::DiagCode::kUnsupportedStructuralMember,
               "an assertion or checker declaration is not yet supported")
               .WithNote("pass '--assertions skip' to leave it out"));
@@ -765,7 +768,7 @@ auto StructuralScopeLowerer::PopulateMember(
     case SymbolKind::RandSeqProduction:
     case SymbolKind::UninstantiatedDef:
       return diag::Fail(
-          frontend::PointSpanOf(member.location),
+          frame.InternSpan(frontend::PointSpanOf(member.location)),
           diag::DiagCode::kUnsupportedStructuralMember,
           "this kind of declaration is not yet supported");
 
@@ -902,12 +905,12 @@ auto StructuralScopeLowerer::PopulateMember(
     // otherwise.
     case SymbolKind::TimingPath:
       return diag::Fail(
-          frontend::PointSpanOf(member.location),
+          frame.InternSpan(frontend::PointSpanOf(member.location)),
           diag::DiagCode::kUnsupportedStructuralMember,
           "a module path delay is not yet supported");
     case SymbolKind::SystemTimingCheck:
       return diag::Fail(
-          frontend::PointSpanOf(member.location),
+          frame.InternSpan(frontend::PointSpanOf(member.location)),
           diag::DiagCode::kUnsupportedStructuralMember,
           "the timing check '{}' is not yet supported",
           TimingCheckName(member.as<slang::ast::SystemTimingCheckSymbol>()));
@@ -949,7 +952,7 @@ auto StructuralScopeLowerer::PopulateVariableMember(
     -> diag::Result<void> {
   if (var.lifetime != slang::ast::VariableLifetime::Static) {
     return diag::Fail(
-        frontend::PointSpanOf(var.location),
+        frame.InternSpan(frontend::PointSpanOf(var.location)),
         diag::DiagCode::kUnsupportedNonStaticVariableLifetime,
         "an automatic variable is not yet supported here");
   }
@@ -1009,10 +1012,10 @@ auto StructuralScopeLowerer::PopulateInterfacePortMember(
 
 auto StructuralScopeLowerer::PopulateNetMember(
     const slang::ast::NetSymbol& net, WalkFrame frame) -> diag::Result<void> {
-  const auto span = frontend::PointSpanOf(net.location);
-  auto type_id_or = owner_->InternType(net.getType(), span);
+  const auto written = frontend::PointSpanOf(net.location);
+  auto type_id_or = owner_->InternType(net.getType(), written);
   if (!type_id_or) return std::unexpected(std::move(type_id_or.error()));
-  auto declared = NetDeclOf(net, span);
+  auto declared = NetDeclOf(net, frame.InternSpan(written));
   if (!declared) return std::unexpected(std::move(declared.error()));
 
   // A delay on a net declaration that does not assign is a net delay: the time
@@ -1024,25 +1027,25 @@ auto StructuralScopeLowerer::PopulateNetMember(
   const auto* init = net.getInitializer();
   if (net.getDelay() != nullptr && init == nullptr) {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedTypeKind,
+        frame.InternSpan(written), diag::DiagCode::kUnsupportedTypeKind,
         "a net delay is not yet supported");
   }
   if (HoldsType(net.getType(), IsTaggedUnion)) {
     // LRM 6.7.1, 7.3.2.
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedTypeKind,
+        frame.InternSpan(written), diag::DiagCode::kUnsupportedTypeKind,
         "a net holding a tagged union is not yet supported");
   }
   if (HoldsType(net.getType(), IsDynamicOrEvent)) {
     // LRM 23.2.2.3, 6.6.7.
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedTypeKind,
+        frame.InternSpan(written), diag::DiagCode::kUnsupportedTypeKind,
         "an input port with no port kind holding a dynamic array, a queue, an "
         "associative array or an event is a net, which is not yet supported; "
         "'input var' declares the variable port");
   }
 
-  auto typespec = TypespecOf(*owner_, net.getType(), span);
+  auto typespec = TypespecOf(*owner_, net.getType(), written);
   if (!typespec) return std::unexpected(std::move(typespec.error()));
   frame.current_structural_scope->structural_data_objects.Define(
       owner_->ReservedDataObject(net), hir::StructuralDataObjectDecl{
@@ -1065,6 +1068,7 @@ auto StructuralScopeLowerer::PopulateNetMember(
     auto net_ref =
         owner_->MakeRoutedValueRef(net, frame_, ScopeRoute::Enclosing({}));
     if (!net_ref) return std::unexpected(std::move(net_ref.error()));
+    const source::SpanId span = frame.InternSpan(written);
     auto assign = BuildContinuousAssign(
         span, hir::MakeRefExpr(*net_ref, *type_id_or, span), *std::move(rhs_or),
         *init, net, TranslateDriveStrength(net.getDriveStrength()),
@@ -1121,7 +1125,7 @@ namespace {
 // what a driver a clocking block creates holds until a drive sets it (LRM
 // 14.16).
 auto HighImpedanceOf(
-    const slang::ast::Type& declared, hir::TypeId type, diag::SourceSpan span)
+    const slang::ast::Type& declared, hir::TypeId type, source::SpanId span)
     -> hir::Expr {
   return MakeIntegralLiteralExpr(
       slang::SVInt::createFillZ(
@@ -1148,7 +1152,7 @@ void DefineBlockVariable(
 struct TypedClockvar {
   const slang::ast::ClockVarSymbol* symbol = nullptr;
   hir::TypeId type;
-  diag::SourceSpan at;
+  source::Span span;
 };
 
 // The delay a skew writes, as the source wrote it (LRM 14.4).
@@ -1177,7 +1181,7 @@ auto ClockvarInputOf(
           [&](const OneStepSkewed&) -> diag::Result<hir::ClockingInputSkew> {
             auto armed = ArmSampledReads(
                 lowerer.Owner(), frame, *clockvar.symbol->getInitializer(),
-                clockvar.at);
+                clockvar.span);
             if (!armed) return std::unexpected(std::move(armed.error()));
             return hir::OneStepSkew{};
           },
@@ -1242,7 +1246,8 @@ auto ClockvarOutputOf(
             DefineBlockVariable(
                 scope, driving, name, clockvar.type,
                 frame.Exprs().Add(HighImpedanceOf(
-                    clockvar.symbol->getType(), clockvar.type, clockvar.at)));
+                    clockvar.symbol->getType(), clockvar.type,
+                    frame.InternSpan(clockvar.span))));
             const hir::Expr read = lowerer.Owner().MakeRoutedMemberRef(
                 frame.Current(),
                 hir::ValueRoute{
@@ -1253,7 +1258,7 @@ auto ClockvarOutputOf(
                             .object = driving,
                             .storage = hir::VariableStorage{},
                             .type = clockvar.type}},
-                clockvar.at);
+                frame.InternSpan(clockvar.span));
             const auto& read_ref = std::get<hir::RoutedValueRef>(
                 std::get<hir::PrimaryExpr>(read.data).data);
             return hir::NetSignal{
@@ -1334,9 +1339,9 @@ auto StructuralScopeLowerer::PopulateClockingMember(
   clockvars.reserve(declared.clockvars.size());
   for (const auto& clockvar :
        MembersOfType<slang::ast::ClockVarSymbol>(block)) {
-    const auto at = frontend::PointSpanOf(clockvar.location);
+    const auto written = frontend::PointSpanOf(clockvar.location);
     const DeclaredClockvar& parts = declared.clockvars.at(&clockvar);
-    auto type = owner_->InternType(clockvar.getType(), at);
+    auto type = owner_->InternType(clockvar.getType(), written);
     if (!type) return std::unexpected(std::move(type.error()));
     const slang::ast::Expression* signal = clockvar.getInitializer();
     if (signal == nullptr) {
@@ -1350,7 +1355,8 @@ auto StructuralScopeLowerer::PopulateClockingMember(
     auto signal_reads =
         CellsOfWaitedExpression(*this, frame, *signal, signal_expr);
     if (!signal_reads) return std::unexpected(std::move(signal_reads.error()));
-    const TypedClockvar typed{.symbol = &clockvar, .type = *type, .at = at};
+    const TypedClockvar typed{
+        .symbol = &clockvar, .type = *type, .span = written};
     std::optional<hir::ClockingInput> input;
     if (parts.sample.has_value()) {
       auto half = ClockvarInputOf(*this, frame, typed, *parts.sample);
@@ -1366,7 +1372,7 @@ auto StructuralScopeLowerer::PopulateClockingMember(
     clockvars.push_back(
         hir::Clockvar{
             .name = std::string{clockvar.name},
-            .span = at,
+            .span = frame.InternSpan(written),
             .signal = signal_expr,
             .signal_reads = *std::move(signal_reads),
             .input = std::move(input),
@@ -1378,7 +1384,7 @@ auto StructuralScopeLowerer::PopulateClockingMember(
   scope.clocking_blocks.Define(
       declared.id, hir::ClockingBlockDecl{
                        .name = NameInAPath(block),
-                       .span = span,
+                       .span = frame.InternSpan(span),
                        .event = *std::move(event),
                        .block_event = declared.block_event,
                        .clockvars = {count, std::move(clockvars)}});
@@ -1601,7 +1607,7 @@ auto StructuralScopeLowerer::PopulatePrimitiveArrayMember(
 auto StructuralScopeLowerer::PopulateNetAliasMember(
     const slang::ast::NetAliasSymbol& alias, WalkFrame frame)
     -> diag::Result<void> {
-  const diag::SourceSpan span = frontend::PointSpanOf(alias.location);
+  const source::Span span = frontend::PointSpanOf(alias.location);
   // LRM 10.11 overlays the bits of an alias's members as a packed union's,
   // which no unpacked aggregate can be a member of, so where a member is one
   // the standard gives its bits no order against a net of another type. Nets
@@ -1618,7 +1624,7 @@ auto StructuralScopeLowerer::PopulateNetAliasMember(
       })) {
     return std::unexpected(
         diag::Make(
-            span, diag::DiagCode::kErrorAliasAcrossTypes,
+            frame.InternSpan(span), diag::DiagCode::kErrorAliasAcrossTypes,
             base::DiagMessage(
                 "an alias names a net of an unpacked aggregate type beside a "
                 "net of another type, whose bits the standard gives no order "
@@ -1636,7 +1642,7 @@ auto StructuralScopeLowerer::PopulateNetAliasMember(
     sides.push_back(*std::move(side));
   }
   frame.current_structural_scope->net_joins.push_back(
-      hir::NetJoin{.span = span, .sides = std::move(sides)});
+      hir::NetJoin{.span = frame.InternSpan(span), .sides = std::move(sides)});
   return {};
 }
 

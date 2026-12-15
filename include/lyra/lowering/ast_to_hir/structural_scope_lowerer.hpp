@@ -30,6 +30,7 @@
 #include "lyra/lowering/ast_to_hir/evaluator_answer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/data_object.hpp"
 #include "lyra/support/strength_level.hpp"
 
@@ -232,7 +233,7 @@ class StructuralScopeLowerer {
       const slang::ast::ContinuousAssignSymbol& sym, WalkFrame frame)
       -> diag::Result<hir::ContinuousAssign>;
   auto BuildContinuousAssign(
-      diag::SourceSpan span, hir::Expr lhs, hir::Expr rhs,
+      source::SpanId span, hir::Expr lhs, hir::Expr rhs,
       const slang::ast::Expression& driving,
       const slang::ast::Symbol& containing, support::DriveStrength strength,
       const slang::ast::TimingControl* delay, WalkFrame frame)

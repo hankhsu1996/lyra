@@ -275,7 +275,7 @@ auto Renderer::Render(
 }
 
 auto Renderer::BuildCode(hir::TypeId type) -> mir::CallableCode {
-  mir::CallableCode code = mir::CallableCode::Defined(diag::SourceSpan{});
+  mir::CallableCode code = mir::CallableCode::Defined(source::SpanId{});
   CallableBindings bindings(Unit(), code);
   const mir::LocalId value = code.AddLocal(Owner().TranslateType(type));
   code.params = {value};

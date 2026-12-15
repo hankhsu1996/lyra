@@ -11,7 +11,7 @@
 
 #include "lyra/base/work_counter.hpp"
 #include "lyra/compiler/unit_pipeline.hpp"
-#include "lyra/diag/source_span.hpp"
+#include "lyra/diag/sink.hpp"
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/construction_table.hpp"
 #include "lyra/hir/expr_builders.hpp"
@@ -36,6 +36,10 @@
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir_transform/transform.hpp"
+#include "lyra/source/source_manager.hpp"
+#include "lyra/source/span.hpp"
+#include "lyra/source/span_id.hpp"
+#include "lyra/source/span_table.hpp"
 #include "lyra/support/port_direction.hpp"
 #include "lyra/support/scope_kind.hpp"
 
@@ -52,7 +56,7 @@ namespace {
 void OmitEveryInput(
     hir::CompilationUnit& root, const hir::PublishedDesignElement& element,
     hir::TypeImporter& importer, hir::ScopeClassId scope_class,
-    hir::InstanceMemberId instance, diag::SourceSpan span) {
+    hir::InstanceMemberId instance, source::SpanId span) {
   const hir::ScopeClassSignature& imported =
       root.scope_classes.Get(scope_class);
   const hir::OwnedChildStep step{.names = instance, .selects = {}};
@@ -135,6 +139,7 @@ auto BuildDesignRootHir(
           hir::CompilationUnit{
               std::string{support::kDesignRootName},
               std::string{support::kDesignRootName}},
+      .spans = {},
       .reads = {}};
   hir::CompilationUnit& root = lowered.body;
   root.definition =
@@ -152,6 +157,8 @@ auto BuildDesignRootHir(
       .modports = {},
       .clocking_blocks = {}};
   std::vector<hir::PublishedDecl> instances;
+  source::SpanTableBuilder numbering;
+  const source::OwnerId owner = numbering.Enter(source::Span{}).owner;
   for (const lowering::ast_to_hir::TopLevelUnit& top : tops) {
     // The root reaches a top the way any parent reaches a child it builds:
     // through its own record of the class that unit's signature published.
@@ -195,7 +202,9 @@ auto BuildDesignRootHir(
                       .taken = {0}});
     lowered.construction.instances.push_back(
         {hir::LoweringRef{.unit = top.unit_name, .lowering = top.lowering}});
-    OmitEveryInput(root, element, importer, scope_class, instance, top.span);
+    OmitEveryInput(
+        root, element, importer, scope_class, instance,
+        numbering.Intern(owner, top.span));
     const std::array kind{hir::UnitObjectType{.scope_class = scope_class}};
     published.members.Add(
         hir::PublishedMember{
@@ -215,6 +224,7 @@ auto BuildDesignRootHir(
       .choices = {},
       .disable_targets = {},
       .callables = {}};
+  lowered.spans = numbering.Table();
   return lowered;
 }
 
@@ -297,8 +307,8 @@ auto SynthesizeDesignRoot(
     const support::CombinationalUpdatesByLibrary& combinational_updates,
     support::ProcessHints process_hints,
     const mir_transform::PassOptions& passes,
-    const diag::SourceManager& sources, diag::DiagnosticSink& sink)
-    -> std::optional<mir::CompilationUnit> {
+    const source::SourceManager& sources, diag::DiagnosticSink& sink)
+    -> std::optional<SemanticDesign> {
   // The root states every unit's construction table, so it is made from the
   // whole design and is built again whenever anything is: what it reads of the
   // published signatures decides nothing about whether it is.
@@ -307,7 +317,8 @@ auto SynthesizeDesignRoot(
       published, std::string{support::kDesignRootName});
   hir::Lowering root_hir = BuildDesignRootHir(tops, signatures);
   instantiations.by_lowering.emplace(
-      root_hir.name, lowering::hir_to_mir::LoweringMade::Of(root_hir));
+      root_hir.name, lowering::hir_to_mir::LoweringMade::Of(
+                         root_hir.body, root_hir.construction));
   hir::LoweringRef root{.unit = root_hir.body.name, .lowering = root_hir.name};
   hir::CompilationUnit& root_unit = root_hir.body;
   auto object_entries = PublishedObjectEntries(
@@ -315,24 +326,33 @@ auto SynthesizeDesignRoot(
       root_unit.covergroups, root_unit.scope_classes);
   ReadTypeDefinitions(root_unit, signatures);
   const base::WorkStage building_mir("mir");
-  lowering::hir_to_mir::UnitLowerer root_lowerer(
-      root_unit, combinational_updates.Of(root_unit.definition.library),
-      process_hints, sources, sink);
-  auto root_mir = root_lowerer.RunDesignRoot(
-      lowering::hir_to_mir::DesignRootInputs{
-          .namespaces =
-              lowering::hir_to_mir::DesignNamespaces{
-                  .units = signatures.NamespaceUnitNames()},
-          .instantiations = std::move(instantiations),
-          .root = std::move(root),
-          .object_entries = std::move(object_entries)});
-  if (!root_mir) {
+  auto transformed = WorkOnDesignRoot(
+      root_hir.spans, sources, sink,
+      [&](const source::PresumedLocs& positions, diag::DiagnosticSink& refusals)
+          -> std::optional<mir::CompilationUnit> {
+        lowering::hir_to_mir::UnitLowerer root_lowerer(
+            root_unit, combinational_updates.Of(root_unit.definition.library),
+            process_hints, positions, refusals);
+        auto root_mir = root_lowerer.RunDesignRoot(
+            lowering::hir_to_mir::DesignRootInputs{
+                .namespaces =
+                    lowering::hir_to_mir::DesignNamespaces{
+                        .units = signatures.NamespaceUnitNames()},
+                .instantiations = std::move(instantiations),
+                .root = std::move(root),
+                .object_entries = std::move(object_entries)});
+        if (!root_mir) {
+          return std::nullopt;
+        }
+        return mir_transform::Transform(
+            *std::move(root_mir), passes, positions);
+      });
+  if (!transformed) {
     return std::nullopt;
   }
-  mir::CompilationUnit transformed =
-      mir_transform::Transform(*std::move(root_mir), passes, sources);
-  RecordSemanticForm(transformed);
-  return transformed;
+  RecordSemanticForm(*transformed);
+  return SemanticDesign{
+      .root = *std::move(transformed), .root_spans = std::move(root_hir.spans)};
 }
 
 }  // namespace lyra::compiler

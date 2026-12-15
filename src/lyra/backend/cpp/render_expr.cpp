@@ -715,7 +715,7 @@ void WriteCommaSeparated(
 void RenderExpr(
     const ScopeView& view, const mir::Expr& expr, Precedence at_least,
     TargetText& out) {
-  const diag::ApplySourceSpan at = view.WritingFrom(expr.span);
+  const diag::ApplySpanId from = view.WritingFrom(expr.span);
   std::visit(
       Overloaded{
           [&](const mir::StringLiteral& s) {

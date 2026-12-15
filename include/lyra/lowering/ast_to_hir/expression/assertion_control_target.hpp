@@ -3,10 +3,10 @@
 #include <optional>
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span.hpp"
 
 namespace slang::ast {
 class ArbitrarySymbolExpression;
@@ -27,7 +27,7 @@ namespace lyra::lowering::ast_to_hir {
 // sequence, a type -- selects nothing, and is answered with nothing.
 [[nodiscard]] auto LowerAssertionControlTarget(
     UnitLowerer& unit_lowerer, WalkFrame frame,
-    const slang::ast::ArbitrarySymbolExpression& named, diag::SourceSpan span)
+    const slang::ast::ArbitrarySymbolExpression& named, source::Span span)
     -> diag::Result<std::optional<hir::Expr>>;
 
 }  // namespace lyra::lowering::ast_to_hir

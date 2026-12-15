@@ -7,10 +7,10 @@
 #include <vector>
 
 #include "lyra/base/pool_id.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/delay3.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/timing.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/strength_level.hpp"
 
 namespace lyra::hir {
@@ -99,7 +99,7 @@ using GateKind = std::variant<NInputGate, NOutputGate, EnableGate, PullGate>;
 // `delay` where it has one (LRM 28.16), and evaluates again whenever something
 // in `sensitivity_list` changes, which is what its inputs read.
 struct GateInstance {
-  diag::SourceSpan span;
+  source::SpanId span;
   GateKind kind;
   support::DriveStrength strength;
   std::optional<Delay3> delay;

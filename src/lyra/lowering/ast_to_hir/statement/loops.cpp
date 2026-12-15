@@ -15,7 +15,7 @@ namespace lyra::lowering::ast_to_hir {
 
 auto LowerForLoopStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::ForLoopStatement& fs, diag::SourceSpan span)
+    const slang::ast::ForLoopStatement& fs, source::Span span)
     -> diag::Result<hir::Stmt> {
   // slang elaborates `for (int i = 0; ...)` as an independent preceding
   // VariableDeclStatement plus a ForLoopStatement whose `initializers` is
@@ -54,12 +54,12 @@ auto LowerForLoopStmt(
               .condition = cond_id,
               .step = std::move(step_ids),
               .body = body_id},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 auto LowerWhileLoopStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::WhileLoopStatement& ws, diag::SourceSpan span)
+    const slang::ast::WhileLoopStatement& ws, source::Span span)
     -> diag::Result<hir::Stmt> {
   auto cond_or = proc.LowerExpr(ws.cond, frame);
   if (!cond_or) return std::unexpected(std::move(cond_or.error()));
@@ -71,12 +71,12 @@ auto LowerWhileLoopStmt(
   return hir::Stmt{
       .label = std::nullopt,
       .data = hir::WhileStmt{.condition = cond_id, .body = body_id},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 auto LowerRepeatLoopStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::RepeatLoopStatement& rs, diag::SourceSpan span)
+    const slang::ast::RepeatLoopStatement& rs, source::Span span)
     -> diag::Result<hir::Stmt> {
   auto count_or = proc.LowerExpr(rs.count, frame);
   if (!count_or) return std::unexpected(std::move(count_or.error()));
@@ -88,12 +88,12 @@ auto LowerRepeatLoopStmt(
   return hir::Stmt{
       .label = std::nullopt,
       .data = hir::RepeatStmt{.count = count_id, .body = body_id},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 auto LowerDoWhileLoopStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::DoWhileLoopStatement& ds, diag::SourceSpan span)
+    const slang::ast::DoWhileLoopStatement& ds, source::Span span)
     -> diag::Result<hir::Stmt> {
   auto body_or = proc.LowerStmt(ds.body, frame);
   if (!body_or) return std::unexpected(std::move(body_or.error()));
@@ -105,12 +105,12 @@ auto LowerDoWhileLoopStmt(
   return hir::Stmt{
       .label = std::nullopt,
       .data = hir::DoWhileStmt{.condition = cond_id, .body = body_id},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 auto LowerForeverLoopStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::ForeverLoopStatement& fs, diag::SourceSpan span)
+    const slang::ast::ForeverLoopStatement& fs, source::Span span)
     -> diag::Result<hir::Stmt> {
   auto body_or = proc.LowerStmt(fs.body, frame);
   if (!body_or) return std::unexpected(std::move(body_or.error()));
@@ -119,7 +119,7 @@ auto LowerForeverLoopStmt(
   return hir::Stmt{
       .label = std::nullopt,
       .data = hir::ForeverStmt{.body = body_id},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 }  // namespace lyra::lowering::ast_to_hir

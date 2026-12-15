@@ -29,7 +29,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/sink.hpp"
-#include "lyra/diag/source_span.hpp"
+#include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/hir/class_ref.hpp"
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/expr.hpp"
@@ -64,6 +64,8 @@
 #include "lyra/lowering/ast_to_hir/std_classes.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span.hpp"
+#include "lyra/source/span_table.hpp"
 #include "lyra/stable_hash/fingerprint.hpp"
 #include "lyra/support/assertion_policy.hpp"
 #include "lyra/support/def_path.hpp"
@@ -773,12 +775,14 @@ class UnitLowerer {
 
   // The declaration phase: everything this unit states about itself, including
   // the signature it publishes. Reads no other unit, so a body that later
-  // references one cannot observe whether it had been declared yet.
-  auto Declare() -> diag::Result<void>;
+  // references one cannot observe whether it had been declared yet. What it
+  // refuses, and the compiler's own failure while it declares, is reported into
+  // `sink`, and it answers whether it declared.
+  auto Declare(diag::DiagnosticSink& sink) -> bool;
 
   // The same declaration, made to compare what one specialization publishes
   // with what another does before any unit is named, which declares no unit.
-  auto DescribeForGrouping() -> diag::Result<void>;
+  auto DescribeForGrouping(diag::DiagnosticSink& sink) -> bool;
 
   // What this unit publishes, moved out once its declaration phase has run.
   // The design collects these before any body lowers and hands each unit the
@@ -803,20 +807,46 @@ class UnitLowerer {
   // other instance of it. A member holding what is not yet supported is
   // reported into `sink` and the walk goes on to the next, so every such
   // member is named; then nothing comes back. What it finds to warn of goes
-  // into `sink` too, as it is found.
+  // into `sink` too, as it is found, and so does the compiler's own failure
+  // while it lowers, after which nothing comes back either.
   auto LowerBodies(
       const hir::UnitSignatures& signatures, Bodies& implementations,
       const ParametersHeldAlike& held_alike, diag::DiagnosticSink& sink)
       -> std::optional<hir::Lowering>;
 
-  // Reports what a member holds that is not yet supported, or what it finds to
-  // warn of, where the body phase reports.
+  // The declaration `declaration` as an owner of the pieces of source lowered
+  // inside it, known by where the front end says it is declared.
+  auto EnterOwner(const slang::ast::Symbol& declaration)
+      -> source::EnteredOwner {
+    return numbering_.Enter(frontend::PointSpanOf(declaration.location));
+  }
+
+  // A frame for code a walk enters from no frame of its own -- the unit's own
+  // scope, a class's bodies, a covergroup's -- numbering what it meets in this
+  // lowering, within the unit's own declaration until something it enters
+  // declares an owner of its own.
+  [[nodiscard]] auto OutermostFrame() -> WalkFrame {
+    WalkFrame frame;
+    frame.numbering = &numbering_;
+    frame.source_owner = EnterOwner(scope_->asSymbol()).owner;
+    return frame;
+  }
+
+  // The piece of source at `span`, met by work that walks no code of its own
+  // -- a type, a published signature -- and so is numbered within the unit's
+  // own declaration.
+  [[nodiscard]] auto InternSpan(source::Span span) -> source::SpanId {
+    return OutermostFrame().InternSpan(span);
+  }
+
+  // Reports what the phase running refuses or warns of, into the sink that
+  // phase was handed.
   void Report(diag::Diagnostic reported) {
     sink_->Report(std::move(reported));
   }
 
-  // Whether anything the unit holds was reported, after which what reads the
-  // whole of a stage's work does not run.
+  // Whether the phase running has reported an error, after which what reads
+  // the whole of that phase's work does not run.
   [[nodiscard]] auto Reported() const -> bool {
     return sink_->HasErrors();
   }
@@ -867,7 +897,7 @@ class UnitLowerer {
   // structural, so what the frontend-keyed memo here adds is only a shortcut
   // past the translation work for a type already translated; two frontend
   // spellings of one type reach the same id whether or not either took it.
-  auto InternType(const slang::ast::Type& type, diag::SourceSpan span)
+  auto InternType(const slang::ast::Type& type, source::Span span)
       -> diag::Result<hir::TypeId>;
 
   // Records what a declared type of this unit's own declares, as `define`
@@ -911,9 +941,10 @@ class UnitLowerer {
   // The value the value parameter `param` holds where a name reaching it is
   // folded. One this unit or another instance declares is the constant the
   // front end settled it to, and one a namespace or a class specialization
-  // declares is the value that unit published.
+  // declares is the value that unit published. One it cannot hold is refused
+  // at `span`.
   [[nodiscard]] auto ParameterValueOf(
-      const slang::ast::ParameterSymbol& param, diag::SourceSpan span) const
+      const slang::ast::ParameterSymbol& param, source::SpanId span) const
       -> diag::Result<hir::ConstantValue>;
 
   // The type of `expr`, which is the one way an expression's type is interned.
@@ -926,7 +957,7 @@ class UnitLowerer {
   // which is as wide as its context (LRM 5.7.1), have no range of their own
   // and are typed as what an operation yields, below.
   auto InternExpressionType(
-      const slang::ast::Expression& expr, diag::SourceSpan span)
+      const slang::ast::Expression& expr, source::Span span)
       -> diag::Result<hir::TypeId>;
 
   // The type of a value with no range of its own -- what an operation yields
@@ -937,7 +968,7 @@ class UnitLowerer {
   // differs between two instances whose identity is one. The bounds of that
   // range are read as elaboration constants of the object, and an index the
   // program writes is moved into this numbering by its lowest one.
-  auto InternResultType(const slang::ast::Type& type, diag::SourceSpan span)
+  auto InternResultType(const slang::ast::Type& type, source::Span span)
       -> diag::Result<hir::TypeId>;
 
   // Adds a type the lowering itself composes rather than reads off the
@@ -949,7 +980,7 @@ class UnitLowerer {
   // The type a class property is held as: the type it was declared with, or a
   // weak handle of it where Lyra's definitions hold it weakly (LRM 8.30).
   auto InternPropertyType(
-      const slang::ast::ClassPropertySymbol& prop, diag::SourceSpan span)
+      const slang::ast::ClassPropertySymbol& prop, source::Span span)
       -> diag::Result<hir::TypeId>;
 
   // A type importer taking this unit's types into its own signature, naming
@@ -1030,7 +1061,7 @@ class UnitLowerer {
   // Which storage the declaration `value` holds. One answer, so what this unit
   // publishes about a declaration and what a route to it reaches cannot differ.
   [[nodiscard]] auto DeclarationStorage(
-      const slang::ast::ValueSymbol& value, diag::SourceSpan span) const
+      const slang::ast::ValueSymbol& value, source::SpanId span) const
       -> diag::Result<hir::PublishedStorage>;
 
   // What the interface port `port` stands for: instances of the unit the
@@ -1085,7 +1116,7 @@ class UnitLowerer {
   // A repeat call for the same class is idempotent: the cache entry the first
   // mint installed returns without re-work, which admits mutual reference
   // during body population.
-  auto InternOwnClass(const slang::ast::ClassType& cls, diag::SourceSpan span)
+  auto InternOwnClass(const slang::ast::ClassType& cls, source::Span span)
       -> diag::Result<hir::ClassId>;
 
   // The identity a slang class -- reached from an expression site or a
@@ -1095,15 +1126,15 @@ class UnitLowerer {
   // answer; every later encounter reads it. A class of this unit not yet
   // interned is minted lazily on this path, so a body reads the same identity
   // regardless of which route saw the class first.
-  auto ResolveClass(const slang::ast::ClassType& cls, diag::SourceSpan span)
+  auto ResolveClass(const slang::ast::ClassType& cls, source::Span span)
       -> diag::Result<hir::ClassId>;
 
   // The same for a covergroup (LRM 19.3), which is identified as a class is.
   auto ResolveCovergroup(
-      const slang::ast::CovergroupType& covergroup, diag::SourceSpan span)
+      const slang::ast::CovergroupType& covergroup, source::Span span)
       -> diag::Result<hir::CovergroupId>;
   auto InternOwnCovergroup(
-      const slang::ast::CovergroupType& covergroup, diag::SourceSpan span)
+      const slang::ast::CovergroupType& covergroup, source::Span span)
       -> diag::Result<hir::CovergroupId>;
 
   // What the covergroup `covergroup` declares, whichever unit declares it: this
@@ -1115,13 +1146,13 @@ class UnitLowerer {
   // The method a class embedding `covergroup` publishes for making it (LRM
   // 19.4.1).
   auto PublishedFactoryOf(
-      const slang::ast::CovergroupType& covergroup, diag::SourceSpan span)
+      const slang::ast::CovergroupType& covergroup, source::Span span)
       -> diag::Result<hir::DeclaredMethod>;
 
   // The method of the class embedding `covergroup` that makes it (LRM 19.4.1),
   // none where no class embeds `covergroup`.
   auto FactoryTargetOf(
-      const slang::ast::CovergroupType& covergroup, diag::SourceSpan span)
+      const slang::ast::CovergroupType& covergroup, source::Span span)
       -> diag::Result<std::optional<hir::ClassMethodTarget>>;
 
   // Records what each other unit published about every covergroup of its that
@@ -1131,7 +1162,7 @@ class UnitLowerer {
 
   // What this unit publishes about its own covergroup `covergroup`.
   auto PublishedCovergroupOf(
-      const slang::ast::CovergroupType& covergroup, diag::SourceSpan span)
+      const slang::ast::CovergroupType& covergroup, source::Span span)
       -> diag::Result<hir::PublishedCovergroup>;
 
   // Lowers every covergroup `scope` replicates, where a process of the scope
@@ -1143,7 +1174,7 @@ class UnitLowerer {
 
   // The classes of the coverage library this unit names, recorded once
   // anything of this unit is a covergroup or reads one's coverage (LRM 19).
-  auto NameCoverageLibrary(diag::SourceSpan span) -> diag::Result<void>;
+  auto NameCoverageLibrary(source::Span span) -> diag::Result<void>;
 
   // `counting`, the class counting the values of one of this unit's
   // coverpoints (LRM 19.5.7), whose methods the unit calls.
@@ -1163,10 +1194,9 @@ class UnitLowerer {
   // A coverpoint or a cross, by the covergroup declaring it and its place
   // there (LRM 19.5, 19.6).
   auto CoverpointRefOf(
-      const slang::ast::CoverpointSymbol& point, diag::SourceSpan span)
+      const slang::ast::CoverpointSymbol& point, source::Span span)
       -> diag::Result<hir::CoverpointRef>;
-  auto CrossRefOf(
-      const slang::ast::CoverCrossSymbol& cross, diag::SourceSpan span)
+  auto CrossRefOf(const slang::ast::CoverCrossSymbol& cross, source::Span span)
       -> diag::Result<hir::CrossRef>;
 
   // What a class `std` declares, or one of its methods, stands for: Lyra's
@@ -1181,24 +1211,24 @@ class UnitLowerer {
   // declaration.
   auto MakeClassMethodTarget(
       const slang::ast::ClassType& owner,
-      const slang::ast::SubroutineSymbol& method, diag::SourceSpan span)
+      const slang::ast::SubroutineSymbol& method, source::Span span)
       -> diag::Result<hir::ClassMethodTarget>;
 
   // The identity of the class the type `type` names.
-  auto ResolveClassType(const slang::ast::Type& type, diag::SourceSpan span)
+  auto ResolveClassType(const slang::ast::Type& type, source::Span span)
       -> diag::Result<hir::ClassId>;
 
   // What the class of `method` declares of it, or nothing for a method the
   // front end supplies every class (LRM 18.6, 18.8), which no declaration
   // lists.
   auto DeclaredMethodOf(
-      const slang::ast::SubroutineSymbol& method, diag::SourceSpan span)
+      const slang::ast::SubroutineSymbol& method, source::Span span)
       -> diag::Result<std::optional<hir::DeclaredMethod>>;
 
   // Whether the class method `method` is one of the class rather than of an
   // object of it (LRM 8.10), so a call hands it no object.
   auto IsTypeAssociatedMethod(
-      const slang::ast::SubroutineSymbol& method, diag::SourceSpan span)
+      const slang::ast::SubroutineSymbol& method, source::Span span)
       -> diag::Result<bool>;
 
   // The interface a subroutine's own declaration states: its call protocol and
@@ -1206,18 +1236,18 @@ class UnitLowerer {
   // what a unit publishes about a subroutine it declares, and what a call to
   // one of this unit's own namespace subroutines takes.
   auto MakeCalleeInterface(
-      const slang::ast::SubroutineSymbol& sym, diag::SourceSpan span)
+      const slang::ast::SubroutineSymbol& sym, source::Span span)
       -> diag::Result<hir::CalleeInterface>;
 
   // The interface of a function evaluating an expression for a caller that
   // hands it `parameters`, each taken as an evaluator takes a formal.
   auto MakeEvaluatorInterface(
       std::span<const slang::ast::FormalArgumentSymbol* const> parameters,
-      diag::SourceSpan span) -> diag::Result<hir::CalleeInterface>;
+      source::Span span) -> diag::Result<hir::CalleeInterface>;
 
   // The type the function evaluating `formal`'s default answers.
   auto InternDefaultType(
-      const slang::ast::FormalArgumentSymbol& formal, diag::SourceSpan span)
+      const slang::ast::FormalArgumentSymbol& formal, source::Span span)
       -> diag::Result<hir::TypeId>;
 
   // The type the function evaluating `clocking` answers: the operand's own,
@@ -1248,7 +1278,7 @@ class UnitLowerer {
   // that name has in the class's declaration, whichever unit declares it.
   [[nodiscard]] auto MakeClassPropertyTarget(
       const slang::ast::ClassType& owner,
-      const slang::ast::ClassPropertySymbol& prop, diag::SourceSpan span)
+      const slang::ast::ClassPropertySymbol& prop, source::Span span)
       -> diag::Result<hir::ClassPropertyTarget>;
 
   // Every member of `cls` holding a method position, in the order the class
@@ -1262,7 +1292,7 @@ class UnitLowerer {
   // of the constructor it extends that it was taken as, so a lineage of
   // `default`s reaches the class that wrote the default (LRM 8.17).
   [[nodiscard]] auto ConstructorDefaultsOf(
-      const slang::ast::ClassType& cls, diag::SourceSpan span)
+      const slang::ast::ClassType& cls, source::Span span)
       -> diag::Result<std::vector<std::optional<hir::ClassMethodTarget>>>;
 
   // The position `member` -- a method or a constraint block of `owner` -- has
@@ -1576,14 +1606,14 @@ class UnitLowerer {
   // this unit's instance, and to another instance only through an interface
   // port bound to it (LRM 6.18, 25.10) or to a scope enclosing the reader.
   [[nodiscard]] auto ReachInstance(
-      const slang::ast::Scope& scope, const WalkFrame& frame,
-      diag::SourceSpan span) -> diag::Result<hir::InstanceReach>;
+      const slang::ast::Scope& scope, const WalkFrame& frame, source::Span span)
+      -> diag::Result<hir::InstanceReach>;
 
   // How a body at `frame` reaches the instance an object of `covergroup`
   // belongs to (LRM 6.22, 19.3).
   [[nodiscard]] auto ReachDeclaringInstance(
       const slang::ast::CovergroupType& covergroup, const WalkFrame& frame,
-      diag::SourceSpan span) -> diag::Result<hir::InstanceReach>;
+      source::Span span) -> diag::Result<hir::InstanceReach>;
 
   // How a body at `frame` reaches the type the run loads of `cls` for the
   // instances its parts belong to (LRM 6.22, 8.25), for a construction, a call
@@ -1594,8 +1624,7 @@ class UnitLowerer {
   // namespace holds, as one that class's run-time class resolves.
   [[nodiscard]] auto RunTimeClassOf(
       const slang::ast::ClassType& cls, const WalkFrame& frame,
-      diag::SourceSpan span)
-      -> diag::Result<std::optional<hir::RunTimeClassReach>>;
+      source::Span span) -> diag::Result<std::optional<hir::RunTimeClassReach>>;
 
   // What `scope` published, in this unit's own identities: asked once the walk
   // lowering the scope has given every declaration it published its identity.
@@ -1719,7 +1748,7 @@ class UnitLowerer {
   // Builds a HIR Expr referring to the data `route` navigates to.
   // `owner_frame` is the frame whose routes hold it.
   auto MakeRoutedMemberRef(
-      ScopeFrameId owner_frame, hir::ValueRoute route, diag::SourceSpan span)
+      ScopeFrameId owner_frame, hir::ValueRoute route, source::SpanId span)
       -> hir::Expr;
   // The storage `route` reaches, as what a wait watches.
   auto RoutedMemberCell(ScopeFrameId owner_frame, hir::ValueRoute route)
@@ -1765,13 +1794,13 @@ class UnitLowerer {
   // statement the build leaves out opens.
   [[nodiscard]] auto DisableTargetOf(
       const WalkFrame& frame, const slang::ast::Symbol& target,
-      const slang::ast::HierarchicalReference& reference, diag::SourceSpan span)
+      const slang::ast::HierarchicalReference& reference, source::Span span)
       -> diag::Result<std::optional<hir::DisableTarget>>;
 
   // The same, for a name whose start is already known.
   [[nodiscard]] auto DisableTargetFrom(
       const WalkFrame& frame, const slang::ast::Symbol& target,
-      const RouteOrigin& origin, diag::SourceSpan span)
+      const RouteOrigin& origin, source::Span span)
       -> diag::Result<hir::DisableTarget>;
 
   // Where a declaration's cell lives, as this unit reaches it. One answer
@@ -1787,8 +1816,7 @@ class UnitLowerer {
   // a property of the compiler rather than of the name.
   [[nodiscard]] auto ResolveValueTarget(
       const WalkFrame& frame, const slang::ast::ValueSymbol& value,
-      RouteOrigin origin, diag::SourceSpan span)
-      -> diag::Result<hir::ValueTarget>;
+      RouteOrigin origin, source::Span span) -> diag::Result<hir::ValueTarget>;
 
   // The value a name denotes, where elaboration fills that value rather than
   // having folded it: a loop generate's index (LRM 27.4), and a parameter
@@ -1826,20 +1854,20 @@ class UnitLowerer {
   // asking about, having classified the name.
   [[nodiscard]] auto ResolveStaticPropertyTarget(
       const WalkFrame& frame, const slang::ast::ClassPropertySymbol& prop,
-      diag::SourceSpan span) -> diag::Result<hir::ValueTarget>;
+      source::Span span) -> diag::Result<hir::ValueTarget>;
   // The same for a static of `owner_class`, named `name` within it: a static
   // property, or a static variable one of its methods declares (LRM 6.21),
   // which is storage of the class in the same way.
   [[nodiscard]] auto ResolveClassStatic(
       const WalkFrame& frame, const slang::ast::ClassType& owner_class,
-      const support::QualifiedName& name, diag::SourceSpan span)
+      const support::QualifiedName& name, source::Span span)
       -> diag::Result<hir::ValueTarget>;
 
   // The walk below, with the one reason that walk can fail written where it is
   // known rather than at whichever caller met it.
   [[nodiscard]] auto RouteToScopeOrRefuse(
       const WalkFrame& frame, const slang::ast::Scope& target,
-      RouteOrigin origin, diag::SourceSpan span) -> diag::Result<ScopeRoute>;
+      RouteOrigin origin, source::Span span) -> diag::Result<ScopeRoute>;
 
   // How this reader reaches `target`, a scope elsewhere on the elaborated
   // hierarchy, from `origin`: the base it anchors at and the descent from
@@ -1871,7 +1899,7 @@ class UnitLowerer {
   // wrote a qualifier.
   [[nodiscard]] auto PublishedClockingEntries(
       const WalkFrame& frame, const ClockOfAnotherInstance& clock,
-      diag::SourceSpan span) -> diag::Result<std::vector<hir::EventEntry>>;
+      source::Span span) -> diag::Result<std::vector<hir::EventEntry>>;
 
   // Where a route to `target` starts when no name says so -- a scope reached
   // because a type belongs to it: at the reader where `target` stands in this
@@ -1990,8 +2018,20 @@ class UnitLowerer {
       -> std::optional<PublishedDescent>;
 
  private:
-  // What `Declare` and `DescribeForGrouping` both do.
-  auto DeclareOwn() -> diag::Result<void>;
+  // The declaration itself, whichever phase runs it, answering whether it
+  // declared.
+  auto DeclareOwn() -> bool;
+
+  // The body phase's work, once what it reads of other units is in hand.
+  auto LowerOwnBodies(Bodies& implementations) -> std::optional<hir::Lowering>;
+
+  // Runs `work`, one phase of this lowering, with what it reports going into
+  // `sink`. What it reports, and the compiler's own failure while it runs,
+  // stand at pieces of source only this lowering's spans read, so they are
+  // read here, and that failure stops here as the unit's own.
+  template <typename Work>
+  auto RunPhase(diag::DiagnosticSink& sink, Work work)
+      -> std::invoke_result_t<Work>;
 
   // Whether `scope` stands in an instance other than the one this unit's body
   // was elaborated for; a namespace's scope stands in none.
@@ -2119,8 +2159,8 @@ class UnitLowerer {
   // it was reached by start from.
   [[nodiscard]] auto CellsReachedBy(
       const WalkFrame& frame, const slang::ast::ValueSymbol& target,
-      std::span<const slang::ast::Expression* const> names,
-      diag::SourceSpan span) -> diag::Result<std::vector<hir::ValueTarget>>;
+      std::span<const slang::ast::Expression* const> names, source::Span span)
+      -> diag::Result<std::vector<hir::ValueTarget>>;
 
   // The static prefixes a set of accesses names, with `parts_of` saying which
   // parts of a bit vector an access of one reaches and `declared_by` which
@@ -2252,10 +2292,13 @@ class UnitLowerer {
   // reads as their values; unset until it starts, so nothing the declaration
   // phase publishes can depend on what other instances of the unit are handed.
   const ParametersHeldAlike* held_alike_ = nullptr;
-  // Where the body phase reports what it refuses; unset until it starts.
+  // Where the phase running reports what it refuses or warns of; unset outside
+  // one.
   diag::DiagnosticSink* sink_ = nullptr;
 
   hir::CompilationUnit unit_;
+  // What numbers the pieces of source `unit_` names, each within its owner.
+  source::SpanTableBuilder numbering_;
   // Each block body of `unit_`, by a digest of what it states, which sorts
   // them so a block is held against only those that could equal it.
   std::map<stable_hash::Fingerprint, std::vector<hir::BlockBodyId>>
@@ -2324,7 +2367,7 @@ class UnitLowerer {
   struct PendingCovergroup {
     const slang::ast::CovergroupType* covergroup = nullptr;
     hir::CovergroupId id;
-    diag::SourceSpan span;
+    source::Span span;
     const slang::ast::Scope* replicating_scope = nullptr;
   };
   std::unordered_map<const slang::ast::Scope*, std::vector<PendingCovergroup>>

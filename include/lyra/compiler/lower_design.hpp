@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <stop_token>
 #include <string>
@@ -21,22 +22,18 @@
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir_transform/pass.hpp"
 #include "lyra/profiling/time_trace.hpp"
+#include "lyra/source/source_manager.hpp"
+#include "lyra/source/span_table.hpp"
 #include "lyra/status/status.hpp"
 #include "lyra/support/scope_kind.hpp"
 
 namespace lyra::compiler {
 
-// What is left of a design once every unit has been modelled and handed on: the
-// synthesized design root, which is the one artifact no unit produced. Nothing
-// of the units survives here -- whatever a consumer wanted of one it took while
-// the unit was in its hands.
-struct SemanticDesign {
-  mir::CompilationUnit root;
-};
-
-// The same, for a design taken all the way to the form something runs.
+// What is left of a design taken all the way to the form something runs: the
+// design root in that form, and where each piece of source it names lies.
 struct ExecutableDesign {
   lir::CompilationUnit root;
+  std::shared_ptr<const source::SpanTable> root_spans;
 };
 
 // Lowers every declared unit's lowerings to HIR and hands each on. A
@@ -50,22 +47,25 @@ struct ExecutableDesign {
 // and what the body is called, is the same on every run.
 //
 // What a consumer does with a lowering is split along the same line.
-// `produce` takes one to whatever the consumer wants of it and runs beside the
-// other units' lowering, so it reads nothing another one's `produce` writes.
+// `produce` takes one to whatever the consumer wants of it, with where its
+// pieces of source are, and runs beside the other units' lowering, so it reads
+// nothing another one's `produce` writes.
 // `consume` receives what `produce` returned one at a time, in the order the
 // design lists them, so what a consumer assembles is the same whichever
 // happened to finish first. What is resident is what is in flight and one copy
-// of each body of the unit being lowered, so the design's size
-// reaches the peak only through what a consumer chooses to hold.
+// of each body of the unit being lowered, so the design's size reaches the
+// peak only through what a consumer chooses to hold.
 //
 // Every unit is lowered whatever the others reported, so one run accounts for
 // the whole design. A unit's diagnostics, every gap its stages reach and not
 // only the first, are kept apart from the others' while it is worked on and
 // join `sink` in the order the units are listed, so what a run says is the
-// same whichever unit finished first; whether any unit failed is the sink's
-// answer. `produce` reports into the unit's diagnostics too, for a consumer
-// that finds what it has no form for, and answers nothing where it reported
-// why, and then nothing is consumed of that unit.
+// same whichever unit finished first. What the work past HIR reports stands at
+// pieces of the unit's own lowering, so it goes into a sink that keeps the
+// lowering's spans beside it until it is shown. Whether any unit failed is
+// the sink's answer. `produce` reports there too, for a consumer that finds
+// what it has no form for, and answers nothing where it reported why, and then
+// nothing is consumed of that unit.
 //
 // The compiler's own failure while it works on a unit is that unit's failure
 // too. A unit reads nothing another unit writes, so one of them breaking an
@@ -79,8 +79,9 @@ template <typename Produce, typename Consume>
 void LowerToHir(
     ElaboratedDesign& design, diag::DiagnosticSink& sink, std::size_t width,
     Produce produce, Consume consume) {
-  using Produced =
-      std::invoke_result_t<Produce, hir::Lowering, diag::DiagnosticSink&>;
+  using Produced = std::invoke_result_t<
+      Produce, const hir::Lowering&, const source::PresumedLocs&,
+      diag::DiagnosticSink&>;
   // What one unit's work hands on: what it produced, and the diagnostics it
   // reported while producing it, which reach `sink` in the design's order.
   struct UnitResult {
@@ -98,18 +99,22 @@ void LowerToHir(
           design.units.PassOver(i);
           return result;
         }
-        result.produced =
-            diag::ContainFailure(result.diagnostics, [&]() -> Produced {
-              auto lowered = design.units.LowerAt(i, result.diagnostics);
-              if (!lowered) {
-                return std::nullopt;
-              }
-              // The lowering is handed on below, so its unit's name is a copy
-              // that lasts as long as the work on it.
-              const std::string name = lowered->body.name;
-              const auto in_unit = diag::FailureContext::InUnit(name);
+        const std::optional<hir::Lowering> lowered = diag::ContainFailure(
+            result.diagnostics,
+            [&] { return design.units.LowerAt(i, result.diagnostics); });
+        if (!lowered) {
+          return result;
+        }
+        result.produced = diag::ContainFailure(
+            lowered->spans, result.diagnostics,
+            [&](diag::DiagnosticSink& lowering_sink) -> Produced {
+              const auto in_unit =
+                  diag::FailureContext::InUnit(lowered->body.name);
               const status::Piece piece(lowered->body.source_name);
-              return produce(*std::move(lowered), result.diagnostics);
+              return produce(
+                  *lowered,
+                  source::PresumedLocs(*lowered->spans, *design.sources),
+                  lowering_sink);
             });
         return result;
       },
@@ -138,7 +143,8 @@ auto LowerToSemantic(
     diag::DiagnosticSink& sink, std::size_t width, Produce produce,
     Consume consume) -> std::optional<SemanticDesign> {
   using Produced = std::invoke_result_t<
-      Produce, mir::CompilationUnit, diag::DiagnosticSink&>;
+      Produce, mir::CompilationUnit, const source::PresumedLocs&,
+      diag::DiagnosticSink&>;
   // What a lowering builds is the one fact of it the design root reads,
   // so it travels with what the consumer made of its body, where it
   // is the first of one, and the two arrive together and in the design's
@@ -151,7 +157,7 @@ auto LowerToSemantic(
   lowering::hir_to_mir::DesignInstantiations instantiations;
   LowerToHir(
       design, sink, width,
-      [&](const hir::Lowering& lowered,
+      [&](const hir::Lowering& lowered, const source::PresumedLocs& positions,
           diag::DiagnosticSink& diagnostics) -> std::optional<Lowered> {
         // Reading what a lowering makes walks its HIR, so the walk is counted
         // with the work making HIR.
@@ -160,18 +166,19 @@ auto LowerToSemantic(
             .made =
                 [&] {
                   const base::WorkStage reading_hir("hir");
-                  return lowering::hir_to_mir::LoweringMade::Of(lowered);
+                  return lowering::hir_to_mir::LoweringMade::Of(
+                      lowered.body, lowered.construction);
                 }(),
             .produced = std::nullopt};
         if (!lowered.compiles_its_body) return out;
         auto unit = LowerUnitToSemantic(
             lowered.body,
             design.combinational_updates.Of(lowered.body.definition.library),
-            design.process_hints, passes, *design.sources, diagnostics);
+            design.process_hints, passes, positions, diagnostics);
         if (!unit) {
           return std::nullopt;
         }
-        out.produced = produce(*std::move(unit), diagnostics);
+        out.produced = produce(*std::move(unit), positions, diagnostics);
         if (!out.produced) {
           return std::nullopt;
         }
@@ -189,17 +196,11 @@ auto LowerToSemantic(
   }
 
   const auto in_unit = diag::FailureContext::InUnit(support::kDesignRootName);
-  auto root = [&] {
-    const profiling::StageScope stage("design root");
-    return SynthesizeDesignRoot(
-        design.units.Tops(), design.units.Signatures(),
-        std::move(instantiations), design.combinational_updates,
-        design.process_hints, passes, *design.sources, sink);
-  }();
-  if (!root) {
-    return std::nullopt;
-  }
-  return SemanticDesign{.root = *std::move(root)};
+  const profiling::StageScope stage("design root");
+  return SynthesizeDesignRoot(
+      design.units.Tops(), design.units.Signatures(), std::move(instantiations),
+      design.combinational_updates, design.process_hints, passes,
+      *design.sources, sink);
 }
 
 // The same design, taken one layer further: every unit reaches `produce` as
@@ -212,33 +213,39 @@ auto LowerToExecutable(
     std::size_t width, Produce produce, Consume consume)
     -> std::optional<ExecutableDesign> {
   using Produced = std::invoke_result_t<
-      Produce, lir::CompilationUnit, diag::DiagnosticSink&>;
+      Produce, lir::CompilationUnit, const source::PresumedLocs&,
+      diag::DiagnosticSink&>;
   auto semantic = LowerToSemantic(
       design, passes, sink, width,
-      [&](mir::CompilationUnit unit,
+      [&](mir::CompilationUnit unit, const source::PresumedLocs& positions,
           diag::DiagnosticSink& diagnostics) -> Produced {
         auto executable = LowerUnitToExecutable(
-            unit, passes, collection, *design.sources, diagnostics);
+            unit, passes, collection, positions, diagnostics);
         if (!executable) {
           return std::nullopt;
         }
-        return produce(*std::move(executable), diagnostics);
+        return produce(*std::move(executable), positions, diagnostics);
       },
       consume);
   if (!semantic) {
     return std::nullopt;
   }
 
-  const auto in_unit = diag::FailureContext::InUnit(support::kDesignRootName);
   auto root = [&] {
     const profiling::StageScope stage("lower root to LIR");
-    return LowerUnitToExecutable(
-        semantic->root, passes, collection, *design.sources, sink);
+    return WorkOnDesignRoot(
+        semantic->root_spans, *design.sources, sink,
+        [&](const source::PresumedLocs& positions,
+            diag::DiagnosticSink& refusals) {
+          return LowerUnitToExecutable(
+              semantic->root, passes, collection, positions, refusals);
+        });
   }();
   if (!root) {
     return std::nullopt;
   }
-  return ExecutableDesign{.root = *std::move(root)};
+  return ExecutableDesign{
+      .root = *std::move(root), .root_spans = std::move(semantic->root_spans)};
 }
 
 }  // namespace lyra::compiler

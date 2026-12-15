@@ -950,7 +950,7 @@ auto LowerStepOverAttempts(
 // attempt saved as that closure does (LRM 16.14.6.1).
 auto LowerActionStartInto(
     ProcessLowerer& action, const WalkFrame& frame, const ActionArm& arm,
-    diag::SourceSpan written_at) -> diag::Result<void> {
+    source::SpanId written_at) -> diag::Result<void> {
   if (std::holds_alternative<RunsNothing>(arm)) return {};
   mir::CompilationUnit& unit = action.Owner().Unit();
   ClosureBuilder body(unit, frame, support::ClosureKind::kFnOnce);
@@ -990,7 +990,7 @@ struct AttemptCode {
   const std::vector<bool>* reads_saved = nullptr;
   ActionArm pass;
   ActionArm fail;
-  diag::SourceSpan written_at;
+  source::SpanId written_at;
 };
 
 // The closure of one attempt, made where `frame` stands: the code of the
@@ -1409,7 +1409,7 @@ auto AnalyzeProceduralAssertion(
 // statement its outcome selects.
 auto InstalledAttemptCode(
     const hir::ProceduralBody& body, const AnalyzedAssertion& analyzed,
-    diag::SourceSpan written_at) -> AttemptCode {
+    source::SpanId written_at) -> AttemptCode {
   return AttemptCode{
       .spec = analyzed.dispositions.spec,
       .automaton = &analyzed.automaton,
@@ -1504,7 +1504,7 @@ auto LowerProceduralConcurrentAssertion(
 
 auto LowerExpectStmt(
     ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::ExpectStmt& expect, diag::SourceSpan span)
+    const hir::ExpectStmt& expect, source::SpanId span)
     -> diag::Result<mir::Stmt> {
   mir::CompilationUnit& unit = process.Owner().Unit();
   const mir::TypeId word_type = unit.builtins.machine_word;
@@ -1742,7 +1742,7 @@ void AppendConcurrentAssertionInstall(
 
 auto LowerProceduralConcurrentAssertionStmt(
     ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::ConcurrentAssertion& assertion, diag::SourceSpan span)
+    const hir::ConcurrentAssertion& assertion, source::SpanId span)
     -> diag::Result<mir::Stmt> {
   mir::CompilationUnit& unit = process.Owner().Unit();
   const hir::ProceduralBody& body = process.HirBody();

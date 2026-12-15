@@ -32,7 +32,7 @@ namespace {
 // read from a cell among them.
 auto AnswersFromArmedCell(
     const UnitLowerer& unit_lowerer, const slang::ast::Scope& reader,
-    const slang::ast::ValueSymbol& symbol, diag::SourceSpan span)
+    const slang::ast::ValueSymbol& symbol, source::SpanId span)
     -> diag::Result<bool> {
   if (symbol.kind == slang::ast::SymbolKind::ClockVar) {
     // The sample is computed where the block is declared, so a read through
@@ -93,11 +93,11 @@ auto AnswersFromArmedCell(
 
 auto ArmSampledReads(
     UnitLowerer& unit_lowerer, const WalkFrame& frame,
-    const slang::ast::Expression& expr, diag::SourceSpan span)
+    const slang::ast::Expression& expr, source::Span span)
     -> diag::Result<void> {
   if (frame.reader_scope == nullptr) {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedExpressionForm,
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
         "a sampled value read outside a design element's scope is not yet "
         "supported");
   }
@@ -106,14 +106,15 @@ auto ArmSampledReads(
   std::vector<AccessedPart> armed;
   for (const AccessedPart& read : reads) {
     auto answers = AnswersFromArmedCell(
-        unit_lowerer, *frame.reader_scope, *read.symbol, span);
+        unit_lowerer, *frame.reader_scope, *read.symbol,
+        frame.InternSpan(span));
     if (!answers) return std::unexpected(std::move(answers.error()));
     if (*answers) armed.push_back(read);
   }
   if (armed.empty()) return {};
   if (frame.current_structural_scope == nullptr) {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedExpressionForm,
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
         "a sampled value read outside a design element's scope is not yet "
         "supported");
   }
@@ -125,7 +126,7 @@ auto ArmSampledReads(
   // holds a cell of.
   if (cells->size() < armed.size()) {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedExpressionForm,
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
         "a sampled value of storage this design element does not hold is "
         "not yet supported");
   }

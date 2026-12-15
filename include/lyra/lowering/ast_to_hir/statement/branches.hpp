@@ -8,10 +8,10 @@
 //   - Randcase (LRM 18.16)
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/stmt.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span.hpp"
 
 namespace slang::ast {
 class CaseStatement;
@@ -24,21 +24,21 @@ namespace lyra::lowering::ast_to_hir {
 
 auto LowerConditionalStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::ConditionalStatement& cs, diag::SourceSpan span)
+    const slang::ast::ConditionalStatement& cs, source::Span span)
     -> diag::Result<hir::Stmt>;
 
 auto LowerCaseStmt(
     ProcessLowerer& proc, WalkFrame frame, const slang::ast::CaseStatement& cs,
-    diag::SourceSpan span) -> diag::Result<hir::Stmt>;
+    source::Span span) -> diag::Result<hir::Stmt>;
 
 auto LowerPatternCaseStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::PatternCaseStatement& cs, diag::SourceSpan span)
+    const slang::ast::PatternCaseStatement& cs, source::Span span)
     -> diag::Result<hir::Stmt>;
 
 auto LowerRandCaseStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::RandCaseStatement& rs, diag::SourceSpan span)
+    const slang::ast::RandCaseStatement& rs, source::Span span)
     -> diag::Result<hir::Stmt>;
 
 }  // namespace lyra::lowering::ast_to_hir

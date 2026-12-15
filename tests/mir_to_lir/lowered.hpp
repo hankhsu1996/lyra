@@ -5,7 +5,6 @@
 #include <utility>
 
 #include "lyra/diag/sink.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lowering/mir_to_lir/unit_lowerer.hpp"
 #include "lyra/mir/callable.hpp"
@@ -13,6 +12,7 @@
 #include "lyra/mir/callable_id.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/phase.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::mir_to_lir {
 
@@ -31,7 +31,7 @@ inline auto Lowered(const mir::CompilationUnit& unit)
 
 // A body of `unit`'s namespace that does nothing.
 inline auto AddEmptyBody(mir::CompilationUnit& unit) -> mir::CallableId {
-  mir::CallableCode code = mir::CallableCode::Defined(diag::SourceSpan{});
+  mir::CallableCode code = mir::CallableCode::Defined(source::SpanId{});
   code.result_type = unit.builtins.void_type;
   return unit.AddNamespaceCallable(std::move(code));
 }

@@ -8,10 +8,10 @@
 
 #include "lyra/base/arena.hpp"
 #include "lyra/base/internal_error.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::mir {
 
@@ -55,9 +55,9 @@ struct CallableCode {
   // The piece of source the body as a whole was lowered from, which what runs
   // around its statements -- entering it, suspending, ending what it holds on
   // every way out -- stands at, and so does whatever fails in the body that no
-  // node places, as rustc's MIR body carries a span of its own; no place where
+  // node locates, as rustc's MIR body carries a span of its own; no span where
   // it was lowered from none.
-  diag::SourceSpan span{};
+  source::SpanId span{};
   // Where the body was called, for a body that reports a failure of the
   // design at its caller rather than at its own lines -- rustc's
   // `track_caller` -- which is a body of the tool's own text, or one generated
@@ -79,7 +79,7 @@ struct CallableCode {
   // the safe default is the one whose mistake is loud -- a builder that forgets
   // this trips over the missing body at once, where a builder that forgot to
   // clear an always-present body would silently publish an empty definition.
-  [[nodiscard]] static auto Defined(diag::SourceSpan lowered_from)
+  [[nodiscard]] static auto Defined(source::SpanId lowered_from)
       -> CallableCode {
     CallableCode code{};
     code.body.emplace();

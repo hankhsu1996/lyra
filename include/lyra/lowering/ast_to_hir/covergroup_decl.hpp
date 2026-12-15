@@ -4,9 +4,9 @@
 #include <slang/ast/symbols/CoverSymbols.h>
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/covergroup.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -20,7 +20,7 @@ class UnitLowerer;
 // of that scope does.
 auto LowerCovergroupDecl(
     UnitLowerer& unit_lowerer, const slang::ast::CovergroupType& covergroup,
-    const WalkFrame& declaring_frame, diag::SourceSpan span)
+    const WalkFrame& declaring_frame, source::Span span)
     -> diag::Result<hir::CovergroupDecl>;
 
 // Whether `prop` is the variable of a covergroup a class embeds (LRM 19.4),

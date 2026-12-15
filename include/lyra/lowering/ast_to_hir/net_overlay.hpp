@@ -8,23 +8,26 @@
 
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/structural_data_object.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
 class StructuralScopeLowerer;
+class UnitLowerer;
 
 // For each operand of `expr`, in the order written, the declaration of the net
 // it names part of: a net or a constant select of one, with selects folded
 // against `eval_scope`, and nothing for an operand that names no net. A
 // concatenation nested in another contributes its own operands, so `expr` is a
 // net lvalue (LRM 10.11 `net_lvalue`) exactly where every one names a net. A
-// net named twice is listed twice.
+// net named twice is listed twice. A net whose kind no declaration here can
+// hold is refused where it is declared.
 auto NetsOfOperands(
-    const slang::ast::Symbol& eval_scope, const slang::ast::Expression& expr)
+    UnitLowerer& unit_lowerer, const slang::ast::Symbol& eval_scope,
+    const slang::ast::Expression& expr)
     -> diag::Result<std::vector<std::optional<hir::StructuralNetDecl>>>;
 
 // The parts of nets a net lvalue names, as one side of a join (LRM 10.11
@@ -35,7 +38,7 @@ auto NetsOfOperands(
 // belongs to whichever one it is.
 auto NetSideOfLvalue(
     StructuralScopeLowerer& scope, const slang::ast::Symbol& eval_scope,
-    const slang::ast::Expression& expr, diag::SourceSpan span,
-    diag::DiagCode code, WalkFrame frame) -> diag::Result<hir::NetSide>;
+    const slang::ast::Expression& expr, source::Span span, diag::DiagCode code,
+    WalkFrame frame) -> diag::Result<hir::NetSide>;
 
 }  // namespace lyra::lowering::ast_to_hir

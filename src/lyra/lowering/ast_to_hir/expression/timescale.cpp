@@ -32,6 +32,8 @@
 #include "lyra/lowering/ast_to_hir/expression/references.hpp"
 #include "lyra/lowering/ast_to_hir/integral_constant.hpp"
 #include "lyra/lowering/ast_to_hir/time_resolution.hpp"
+#include "lyra/source/span.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/system_subroutine.hpp"
 
 namespace lyra::lowering::ast_to_hir {
@@ -93,7 +95,7 @@ auto StartsWhereNoPlacementMovesIt(
 // so each is read where the run knows it, which is not yet supported.
 auto TimeScaleNamedBy(
     const UnitLowerer& unit_lowerer, const slang::ast::CallExpression& call,
-    diag::SourceSpan span) -> diag::Result<NamedTimeScale> {
+    source::SpanId span) -> diag::Result<NamedTimeScale> {
   const auto& info =
       std::get<slang::ast::CallExpression::SystemCallInfo>(call.subroutine);
   if (call.arguments().empty()) {
@@ -137,9 +139,10 @@ auto TimeScaleNamedBy(
 // `$timeunit` or `$timeprecision` as the power of ten its element's declaration
 // states (Table 20-2), in every context alike (LRM 11.2.1).
 auto LowerTimescaleQuery(
-    UnitLowerer& unit_lowerer, const slang::ast::CallExpression& call,
-    bool unit, diag::SourceSpan span) -> diag::Result<hir::Expr> {
-  auto named = TimeScaleNamedBy(unit_lowerer, call, span);
+    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    const slang::ast::CallExpression& call, bool unit, source::Span span)
+    -> diag::Result<hir::Expr> {
+  auto named = TimeScaleNamedBy(unit_lowerer, call, frame.InternSpan(span));
   if (!named) return std::unexpected(std::move(named.error()));
   const TimeResolution resolution = ResolveTimeResolution(named->scale);
   const std::int8_t power =
@@ -150,22 +153,23 @@ auto LowerTimescaleQuery(
       hir::ConstantValue{
           .data = LowerSVIntToIntegralConstant(
               slang::SVInt(32, static_cast<std::uint64_t>(power), true))},
-      *type_id, span);
+      *type_id, frame.InternSpan(span));
 }
 
 // `$printtimescale` as the write of its line (LRM 20.4.2), handed the element
 // it names and the unit and precision the elaboration settles for it.
 auto LowerPrintTimescale(
     UnitLowerer& unit_lowerer, WalkFrame frame,
-    const slang::ast::CallExpression& call, diag::SourceSpan span)
+    const slang::ast::CallExpression& call, source::Span span)
     -> diag::Result<hir::Expr> {
-  auto named = TimeScaleNamedBy(unit_lowerer, call, span);
+  auto named = TimeScaleNamedBy(unit_lowerer, call, frame.InternSpan(span));
   if (!named) return std::unexpected(std::move(named.error()));
   const hir::TypeId string_type =
       unit_lowerer.Unit().types.Intern(hir::Type{hir::StringType{}});
   const auto text = [&](std::string value) {
     return MakeConstantValueExpr(
-        hir::ConstantValue{.data = std::move(value)}, string_type, span);
+        hir::ConstantValue{.data = std::move(value)}, string_type,
+        frame.InternSpan(span));
   };
   auto element = std::visit(
       Overloaded{
@@ -193,7 +197,7 @@ auto LowerPrintTimescale(
               .arguments =
                   {frame.Exprs().Add(*std::move(element)),
                    frame.Exprs().Add(text(named->scale.toString()))}},
-      .span = span,
+      .span = frame.InternSpan(span),
   };
 }
 
@@ -201,7 +205,7 @@ auto LowerPrintTimescale(
 
 auto LowerTimescaleCall(
     UnitLowerer& unit_lowerer, WalkFrame frame,
-    const slang::ast::CallExpression& call, diag::SourceSpan span)
+    const slang::ast::CallExpression& call, source::Span span)
     -> diag::Result<std::optional<hir::Expr>> {
   if (!call.isSystemCall()) return std::optional<hir::Expr>{};
   const KnownSystemName known =
@@ -213,7 +217,7 @@ auto LowerTimescaleCall(
     return std::optional<hir::Expr>{};
   }
   auto lowered = queries ? LowerTimescaleQuery(
-                               unit_lowerer, call,
+                               unit_lowerer, frame, call,
                                known == KnownSystemName::TimeUnit, span)
                          : LowerPrintTimescale(unit_lowerer, frame, call, span);
   if (!lowered) return std::unexpected(std::move(lowered.error()));

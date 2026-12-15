@@ -7,7 +7,6 @@
 #include <variant>
 #include <vector>
 
-#include "lyra/diag/source_span.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/callable.hpp"
 #include "lyra/mir/callable_code.hpp"
@@ -26,6 +25,7 @@
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/library_decl.hpp"
@@ -62,9 +62,9 @@ auto UnitWithBody(const WriteBody& write_body) -> CompilationUnit {
   unit.AddClassCallable(derived, std::nullopt, CallableCode{});
   unit.AddClassConstructor(derived, CallableCode{});
   unit.DefineClass(derived, std::move(derived_class));
-  CallableCode code = CallableCode::Defined(diag::SourceSpan{});
+  CallableCode code = CallableCode::Defined(source::SpanId{});
   code.result_type = unit.builtins.void_type;
-  write_body(unit, Builder(code.Body(), diag::SourceSpan{}), derived);
+  write_body(unit, Builder(code.Body(), source::SpanId{}), derived);
   unit.AddNamespaceCallable(std::move(code));
   return unit;
 }

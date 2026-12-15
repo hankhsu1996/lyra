@@ -8,7 +8,6 @@
 #include <utility>
 #include <vector>
 
-#include "lyra/diag/source_manager.hpp"
 #include "lyra/mir/binary_op.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -20,6 +19,8 @@
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/unary_op.hpp"
+#include "lyra/source/source_manager.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::mir {
@@ -129,17 +130,16 @@ template <std::ranges::sized_range Ranges>
     const CompilationUnit& unit, TypeId type, const IntegralConstant& value)
     -> Expr;
 
-// What the front end answers for `span`, which a program reads. A span naming
-// no place is a producer that lost one, since an operation the design wrote has
-// one.
-[[nodiscard]] auto PositionOf(
-    const diag::SourceManager& sources, diag::SourceSpan span)
-    -> diag::SourcePosition;
+// Where `span` is, as a running program says it. An id naming no piece is a
+// producer that lost one, since an operation the design wrote has one.
+[[nodiscard]] auto PresumedLocOf(
+    const source::PresumedLocs& positions, source::SpanId span)
+    -> source::PresumedLoc;
 
 // The unit's constant holding what `position` says, a record of the library's
 // stating the file, the line and the column.
 [[nodiscard]] auto InternSourceLocation(
-    const CompilationUnit& unit, const diag::SourcePosition& position)
+    const CompilationUnit& unit, const source::PresumedLoc& position)
     -> ConstantId;
 
 // The address of `constant`, a constant of the unit, through which it is only
@@ -164,7 +164,7 @@ template <typename Into>
 // type that names it, each step added to `into`, a builder or a rebuild.
 template <typename Into>
 [[nodiscard]] auto BuildSourceLocation(
-    const CompilationUnit& unit, const diag::SourcePosition& position,
+    const CompilationUnit& unit, const source::PresumedLoc& position,
     Into& into) -> ExprId {
   return into.Add(
       Expr{

@@ -5,9 +5,9 @@
 #include <variant>
 
 #include "lyra/base/pool_id.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/timing.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::hir {
 
@@ -62,7 +62,7 @@ using ProcessKind = std::variant<
 
 struct Process {
   ProcessKind kind;
-  diag::SourceSpan span;
+  source::SpanId span;
   ProceduralBody body;
   StmtId root_stmt{};
 

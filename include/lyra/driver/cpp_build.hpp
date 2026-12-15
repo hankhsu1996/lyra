@@ -24,6 +24,7 @@
 #include "lyra/driver/runtime_export.hpp"
 #include "lyra/mir/code_source.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/source/source_manager.hpp"
 #include "lyra/stable_hash/fingerprint.hpp"
 #include "lyra/support/sanitizer.hpp"
 
@@ -109,12 +110,12 @@ struct WrittenUnit {
 class CppProjectSink {
  public:
   // How the body of an operation of one unit's type is built, as the pipeline
-  // builds it, which this target asks of each unit it writes.
-  using BodyBuilderFor =
-      std::function<backend::cpp::BodyBuilder(const mir::CompilationUnit&)>;
+  // builds it, which this target asks of each unit it writes, with where that
+  // unit's pieces of source are.
+  using BodyBuilderFor = std::function<backend::cpp::BodyBuilder(
+      const mir::CompilationUnit&, const source::PresumedLocs&)>;
 
-  // `sink` is the run's. What the design root holds that this target has no
-  // form for, and a file a collected unit or the root cannot write, are
+  // `sink` is the run's. A file a collected unit or the root cannot write is
   // reported into it; once it holds an error the program entry is not written,
   // because files short of the design are not a program.
   CppProjectSink(
@@ -126,15 +127,16 @@ class CppProjectSink {
         sink_(&sink) {
   }
 
-  // Writes the translation unit realizing one body of a unit and hands back
-  // the unit's declarations, among them the class of each run-time-sized
-  // container type it names; or nothing, every construct the unit holds that
-  // this target has no form for having been reported into `refusals`. Every
-  // file a body writes is named for it, and nothing here reads what the sink
-  // collects, so several bodies may be written at once.
+  // Writes the translation unit realizing one body of a unit, whose pieces of
+  // source lie where `positions` says, and hands back the unit's declarations,
+  // among them the class of each run-time-sized container type it names; or
+  // nothing, every construct the unit holds that this target has no form for
+  // having been reported into `refusals`. Every file a body writes is named for
+  // it, and nothing here reads what the sink collects, so several bodies may
+  // be written at once. The design root is written the same way.
   [[nodiscard]] auto Write(
-      const mir::CompilationUnit& unit, diag::DiagnosticSink& refusals) const
-      -> std::optional<WrittenUnit>;
+      const mir::CompilationUnit& unit, const source::PresumedLocs& positions,
+      diag::DiagnosticSink& refusals) const -> std::optional<WrittenUnit>;
 
   // Collects what writing a body left, in the order it is called, which is the
   // order a build compiles the units in. The declarations and the shared code
@@ -143,11 +145,13 @@ class CppProjectSink {
   // otherwise is this compiler's defect.
   void Collect(WrittenUnit written);
 
-  // Closes the project: the design root's own files and the program entry,
-  // which hands the runtime the program's `notices`. None of them may be
-  // written until every unit has been collected, nor once anything has been
-  // reported.
-  void Finish(const mir::CompilationUnit& root, std::string_view notices);
+  // Closes the project: the design root's own files, which writing `root` left
+  // as `written`, and the program entry, which hands the runtime the program's
+  // `notices`. None of them may be written until every unit has been
+  // collected, nor once anything has been reported.
+  void Finish(
+      const mir::CompilationUnit& root, WrittenUnit written,
+      std::string_view notices);
 
   // Hands over what emission produced, in the order the units were collected,
   // each translation unit with every file of the project it reaches.

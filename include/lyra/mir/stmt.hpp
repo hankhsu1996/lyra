@@ -9,11 +9,11 @@
 
 #include "lyra/base/arena.hpp"
 #include "lyra/base/pool_id.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/mir/block_id.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::mir {
 
@@ -179,12 +179,11 @@ using StmtData = std::variant<
     FinallyStmt, IfStmt, SwitchStmt, ForStmt, WhileStmt, DoWhileStmt, BreakStmt,
     ContinueStmt, ReturnStmt>;
 
-// `span` is the piece of source the statement was lowered from, as an
-// expression's is.
 struct Stmt {
   std::optional<std::string> label;
   StmtData data;
-  diag::SourceSpan span{};
+  // The piece of source the statement was lowered from, as an expression's is.
+  source::SpanId span{};
 };
 
 // Whether `expr` names storage holding a value, which is what a read reads.

@@ -6,10 +6,10 @@
 #include <vector>
 
 #include "lyra/base/pool_id.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/delay3.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/timing.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/strength_level.hpp"
 
 namespace lyra::hir {
@@ -33,7 +33,7 @@ struct ContinuousAssignId {
 // is computed first (LRM 10.3.3); an assignment carrying none assigns at once,
 // which is not the same as a delay of zero.
 struct ContinuousAssign {
-  diag::SourceSpan span;
+  source::SpanId span;
   ExprId lhs;
   ExprId rhs;
   support::DriveStrength strength;

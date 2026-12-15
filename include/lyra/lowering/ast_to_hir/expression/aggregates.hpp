@@ -8,10 +8,10 @@
 // structural contexts where applicable.
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span.hpp"
 
 namespace slang::ast {
 class AssignmentPatternExpressionBase;
@@ -33,28 +33,28 @@ namespace lyra::lowering::ast_to_hir {
 template <ExprLowerer Lowerer>
 auto LowerConcatExpr(
     Lowerer& lowerer, WalkFrame frame,
-    const slang::ast::ConcatenationExpression& cc, diag::SourceSpan span)
+    const slang::ast::ConcatenationExpression& cc, source::Span span)
     -> diag::Result<hir::Expr>;
 template <ExprLowerer Lowerer>
 auto LowerStreamingConcatExpr(
     Lowerer& lowerer, WalkFrame frame,
-    const slang::ast::StreamingConcatenationExpression& sc,
-    diag::SourceSpan span) -> diag::Result<hir::Expr>;
+    const slang::ast::StreamingConcatenationExpression& sc, source::Span span)
+    -> diag::Result<hir::Expr>;
 template <ExprLowerer Lowerer>
 auto LowerAssignmentPatternFromElements(
     Lowerer& lowerer, WalkFrame frame,
-    const slang::ast::AssignmentPatternExpressionBase& ap,
-    diag::SourceSpan span) -> diag::Result<hir::Expr>;
+    const slang::ast::AssignmentPatternExpressionBase& ap, source::Span span)
+    -> diag::Result<hir::Expr>;
 template <ExprLowerer Lowerer>
 auto LowerReplicatedAssignmentPatternExpr(
     Lowerer& lowerer, WalkFrame frame,
     const slang::ast::ReplicatedAssignmentPatternExpression& rp,
-    diag::SourceSpan span) -> diag::Result<hir::Expr>;
+    source::Span span) -> diag::Result<hir::Expr>;
 template <ExprLowerer Lowerer>
 auto LowerAssociativeAssignmentPattern(
     Lowerer& lowerer, WalkFrame frame,
     const slang::ast::StructuredAssignmentPatternExpression& ap,
-    diag::SourceSpan span) -> diag::Result<hir::Expr>;
+    source::Span span) -> diag::Result<hir::Expr>;
 
 // The assignment-pattern dispatch by slang kind: the positional `'{a, b}` form
 // and the structured `'{index: value}` form. Each selects its target-specific
@@ -63,13 +63,13 @@ auto LowerAssociativeAssignmentPattern(
 template <ExprLowerer Lowerer>
 auto LowerSimpleAssignmentPattern(
     Lowerer& lowerer, WalkFrame frame,
-    const slang::ast::SimpleAssignmentPatternExpression& ap,
-    diag::SourceSpan span) -> diag::Result<hir::Expr>;
+    const slang::ast::SimpleAssignmentPatternExpression& ap, source::Span span)
+    -> diag::Result<hir::Expr>;
 template <ExprLowerer Lowerer>
 auto LowerStructuredAssignmentPattern(
     Lowerer& lowerer, WalkFrame frame,
     const slang::ast::StructuredAssignmentPatternExpression& ap,
-    diag::SourceSpan span) -> diag::Result<hir::Expr>;
+    source::Span span) -> diag::Result<hir::Expr>;
 
 // Replication (LRM 11.4.12.1) is an ordinary value expression, legal wherever a
 // value is, so it is one template over the pass class like the other aggregate
@@ -77,7 +77,7 @@ auto LowerStructuredAssignmentPattern(
 template <ExprLowerer Lowerer>
 auto LowerReplicationExpr(
     Lowerer& lowerer, WalkFrame frame,
-    const slang::ast::ReplicationExpression& rp, diag::SourceSpan span)
+    const slang::ast::ReplicationExpression& rp, source::Span span)
     -> diag::Result<hir::Expr>;
 
 // The dynamic-array constructor `new[N]` (LRM 7.5.1), which the clause admits
@@ -88,7 +88,7 @@ auto LowerReplicationExpr(
 template <ExprLowerer Lowerer>
 auto LowerNewArrayExpr(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::NewArrayExpression& na,
-    diag::SourceSpan span) -> diag::Result<hir::Expr>;
+    source::Span span) -> diag::Result<hir::Expr>;
 
 // The class constructor `new` (LRM 8.5) yields a handle; the construction is
 // independent of the enclosing scope, so one template over the pass class
@@ -96,6 +96,6 @@ auto LowerNewArrayExpr(
 template <ExprLowerer Lowerer>
 auto LowerNewClassExpr(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::NewClassExpression& nc,
-    diag::SourceSpan span) -> diag::Result<hir::Expr>;
+    source::Span span) -> diag::Result<hir::Expr>;
 
 }  // namespace lyra::lowering::ast_to_hir

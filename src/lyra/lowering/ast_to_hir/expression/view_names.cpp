@@ -15,6 +15,7 @@
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/hir/expr_builders.hpp"
 #include "lyra/hir/published_modport.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -50,7 +51,7 @@ auto PublishedViewNameType(
 
 auto LowerRoutedViewName(
     UnitLowerer& unit_lowerer, WalkFrame frame,
-    const slang::ast::HierarchicalValueExpression& hve, diag::SourceSpan span)
+    const slang::ast::HierarchicalValueExpression& hve, source::Span written)
     -> diag::Result<hir::Expr> {
   // The view defining the name is the scope the port identifier is declared in
   // (LRM 25.5.4).
@@ -72,7 +73,7 @@ auto LowerRoutedViewName(
                        : nullptr;
   if (on == nullptr) {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedExpressionForm,
+        frame.InternSpan(written), diag::DiagCode::kUnsupportedExpressionForm,
         "a name a modport offers, reached this way, is not yet supported");
   }
   const hir::ScopeClassId scope_class = on->scope_class;
@@ -80,6 +81,7 @@ auto LowerRoutedViewName(
       unit_lowerer, scope_class, selected.name, hve.symbol.name);
   const hir::TypeId type =
       PublishedViewNameType(unit_lowerer, scope_class, name);
+  const source::SpanId span = frame.InternSpan(written);
   return std::visit(
       Overloaded{
           [&](const hir::ViewDefinedPlace& place) {

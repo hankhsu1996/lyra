@@ -297,7 +297,7 @@ struct BodyOfExecution {
 };
 
 auto LowerStraightLineProcedure(
-    ProcessLowerer& process, diag::SourceSpan declared_at,
+    ProcessLowerer& process, source::SpanId declared_at,
     const BodyOfExecution& body) -> diag::Result<mir::CallableCode> {
   const WalkFrame& parent = process.OwnerCtorFrame();
   mir::CallableCode code = mir::CallableCode::Defined(declared_at);
@@ -331,7 +331,7 @@ using AfterBody = std::function<void(mir::Builder)>;
 // time round.
 template <typename Ahead>
 auto LowerForeverProcess(
-    ProcessLowerer& process, diag::SourceSpan declared_at, Ahead ahead)
+    ProcessLowerer& process, source::SpanId declared_at, Ahead ahead)
     -> diag::Result<mir::CallableCode> {
   const WalkFrame& parent = process.OwnerCtorFrame();
   mir::CallableCode code = mir::CallableCode::Defined(declared_at);
@@ -367,7 +367,7 @@ auto LowerForeverProcess(
 
 // An `always` / `always_ff`: the body carries whatever timing it has, so
 // nothing follows it.
-auto LowerAlwaysProcess(ProcessLowerer& process, diag::SourceSpan declared_at)
+auto LowerAlwaysProcess(ProcessLowerer& process, source::SpanId declared_at)
     -> diag::Result<mir::CallableCode> {
   return LowerForeverProcess(
       process, declared_at, [](const WalkFrame&) -> diag::Result<AfterBody> {
@@ -412,7 +412,7 @@ auto LowerProcessCode(
 // An `always_comb` / `always_latch` (LRM 9.2.2.2.1): its list is collected
 // once, ahead of the loop, and waited on after the body each time round.
 auto LowerImplicitListProcess(
-    ProcessLowerer& process, diag::SourceSpan declared_at,
+    ProcessLowerer& process, source::SpanId declared_at,
     const hir::Accesses& accesses) -> diag::Result<mir::CallableCode> {
   return LowerForeverProcess(
       process, declared_at,

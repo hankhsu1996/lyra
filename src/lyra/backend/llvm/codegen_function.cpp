@@ -149,13 +149,13 @@ auto CodeGenFunction::Run() -> diag::Result<void> {
     // there.
     for (const lir::Instr& instr : block.instrs) {
       const diag::FailureContext at(instr.span);
-      auto lowered = diag::PlacedAt(LowerInstrInto(instr), instr.span);
+      auto lowered = diag::WithFallbackSpan(LowerInstrInto(instr), instr.span);
       if (!lowered) {
         return std::unexpected(std::move(lowered.error()));
       }
     }
     const diag::FailureContext at(block.terminator.span);
-    auto terminated = diag::PlacedAt(
+    auto terminated = diag::WithFallbackSpan(
         LowerTerminatorInto(block.terminator), block.terminator.span);
     if (!terminated) {
       return std::unexpected(std::move(terminated.error()));

@@ -267,7 +267,7 @@ auto RunTimeClassBody(
   mir::CallableCode code = ClassRunTimeClassPrototype(unit, self_pointer_type);
   code.body.emplace();
   const mir::LocalId self = *code.receiver;
-  mir::Builder block(code.Body(), diag::SourceSpan{});
+  mir::Builder block(code.Body(), source::SpanId{});
   block.AppendStmt(
       mir::ReturnStmt{
           .value = block.Read(BuildRunTimeClassMember(
@@ -304,8 +304,7 @@ namespace {
 // type starts, for the completion making the object to install.
 void DefineWithEmptyConstruction(
     mir::CompilationUnit& unit, mir::ClassId id, mir::Class stated) {
-  mir::CallableCode constructor =
-      mir::CallableCode::Defined(diag::SourceSpan{});
+  mir::CallableCode constructor = mir::CallableCode::Defined(source::SpanId{});
   const mir::LocalId self = constructor.AddLocal(stated.self_pointer_type);
   constructor.params = {self};
   constructor.receiver = self;
@@ -372,7 +371,7 @@ auto EntryThrough(
       unit_lowerer.ClassCodePrototypeOf(published, operation_of);
   const mir::CallableId slot =
       unit_lowerer.ClassCodeSlotOf(published, operation_of);
-  mir::CallableCode entry = mir::CallableCode::Defined(diag::SourceSpan{});
+  mir::CallableCode entry = mir::CallableCode::Defined(source::SpanId{});
   for (const mir::LocalId param : operation.params) {
     entry.params.push_back(entry.AddLocal(operation.locals.Get(param).type));
     // An operation reporting at its caller is entered through an entry that
@@ -384,7 +383,7 @@ auto EntryThrough(
   }
   if (operation.TakesReceiver()) entry.receiver = entry.params.front();
   entry.result_type = operation.result_type;
-  mir::Builder block(entry.Body(), diag::SourceSpan{});
+  mir::Builder block(entry.Body(), source::SpanId{});
   const auto read = [&](mir::LocalId param) {
     return block.ReadLocal(param, entry.locals.Get(param).type);
   };

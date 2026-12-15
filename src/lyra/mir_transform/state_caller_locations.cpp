@@ -16,6 +16,8 @@
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir_transform/block_rebuild.hpp"
 #include "lyra/mir_transform/pass.hpp"
+#include "lyra/source/source_manager.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::mir_transform {
@@ -39,7 +41,7 @@ auto HandsALocation(const mir::CompilationUnit& unit, const mir::Block& block)
 }
 
 auto WithLocationsStated(
-    const mir::CompilationUnit& unit, const diag::SourceManager& sources,
+    const mir::CompilationUnit& unit, const source::PresumedLocs& positions,
     const mir::CodeSource& at, const mir::CallableCode& code)
     -> mir::CallableCode {
   const RebuildRules rules{
@@ -55,7 +57,7 @@ auto WithLocationsStated(
             expr.data,
             [&](mir::ExprId operand) { return rebuild.Expr(operand); });
         std::get<mir::CallExpr>(carried).arguments.push_back(BuildCallLocation(
-            unit, sources, at, code, *call, expr.span, rebuild));
+            unit, positions, at, code, *call, expr.span, rebuild));
         return mir::Expr{.data = std::move(carried), .type = expr.type};
       }};
   return RebuildCode(code, rules);
@@ -64,9 +66,9 @@ auto WithLocationsStated(
 }  // namespace
 
 auto BuildCallLocation(
-    const mir::CompilationUnit& unit, const diag::SourceManager& sources,
+    const mir::CompilationUnit& unit, const source::PresumedLocs& positions,
     const mir::CodeSource& at, const mir::CallableCode& code,
-    const mir::CallExpr& call, diag::SourceSpan span, BlockRebuild& rebuild)
+    const mir::CallExpr& call, source::SpanId call_at, BlockRebuild& rebuild)
     -> mir::ExprId {
   const mir::TypeId location_type = unit.builtins.source_location;
   if (code.caller_location.has_value()) {
@@ -76,12 +78,12 @@ auto BuildCallLocation(
                 mir::MakeLocalRefExpr(*code.caller_location, location_type)),
             location_type));
   }
-  if (span == diag::SourceSpan{}) {
+  if (!call_at.IsValid()) {
     const std::optional<support::BuiltinFn> entry = mir::DirectBuiltinFn(call);
     throw InternalError(
         std::format(
             "mir_transform: {} calls {}, which reports where it was written, "
-            "and names no place in the source for the call -- please report "
+            "and names no piece of the source for the call -- please report "
             "this as a bug",
             mir::Describe(unit, at),
             entry.has_value() ? std::format(
@@ -90,7 +92,7 @@ auto BuildCallLocation(
                               : std::string("a body of the program")));
   }
   return mir::BuildSourceLocation(
-      unit, mir::PositionOf(sources, span), rebuild);
+      unit, mir::PresumedLocOf(positions, call_at), rebuild);
 }
 
 auto StateCallerLocationsOnBody(
@@ -100,7 +102,7 @@ auto StateCallerLocationsOnBody(
   if (!code.body.has_value() || !HandsALocation(unit, *code.body)) {
     return std::nullopt;
   }
-  return WithLocationsStated(unit, *context.sources, *context.at, code);
+  return WithLocationsStated(unit, *context.positions, *context.at, code);
 }
 
 }  // namespace lyra::mir_transform

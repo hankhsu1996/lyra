@@ -8,8 +8,8 @@
 
 #include "lyra/base/pool_id.hpp"
 #include "lyra/base/registry.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/procedural_var.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/assertion_control.hpp"
 
 namespace lyra::hir {
@@ -34,7 +34,7 @@ struct ControlledAssertionId {
 struct ControlledAssertionDecl {
   support::AssertionType type = support::AssertionType::kConcurrent;
   std::optional<support::AssertionDirectiveType> directive;
-  diag::SourceSpan span;
+  source::SpanId span;
 
   auto operator==(const ControlledAssertionDecl&) const -> bool = default;
 };

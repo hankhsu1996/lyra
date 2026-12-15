@@ -53,6 +53,8 @@
 #include "lyra/lowering/ast_to_hir/unit_grouping.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
+#include "lyra/source/span_id.hpp"
+#include "lyra/source/span_table.hpp"
 #include "lyra/support/lowering_policy.hpp"
 #include "lyra/support/parameter_propagation.hpp"
 
@@ -473,13 +475,23 @@ auto FindPulledInputWithoutBits(const slang::ast::InstanceBodySymbol& body)
 // Why the design's tops cannot stand where they are, if they cannot. A top is
 // where the design begins, so nothing instantiates it and its ports are
 // connected to nothing, which two kinds of port may not be, and which an input
-// its definition pulls can be only where the pull reaches every position.
-auto TopsStandAlone(const LowerCompilationFacts& facts) -> diag::Result<void> {
+// its definition pulls can be only where the pull reaches every position. No
+// lowering has run yet, so the refusal numbers the port it stands at in
+// `numbering`, under the top's definition.
+auto TopsStandAlone(
+    const LowerCompilationFacts& facts, source::SpanTableBuilder& numbering)
+    -> diag::Result<void> {
   for (const auto* inst : facts.Compilation().getRoot().topInstances) {
+    const source::OwnerId owner =
+        numbering.Enter(frontend::PointSpanOf(inst->getDefinition().location))
+            .owner;
+    const auto at = [&](const slang::ast::Symbol& port) {
+      return numbering.Intern(owner, frontend::PointSpanOf(port.location));
+    };
     if (const auto required = FindPortRequiringConnection(inst->body)) {
       return std::unexpected(
           diag::Make(
-              frontend::PointSpanOf(required->port->location),
+              at(*required->port),
               diag::DiagCode::kErrorTopLevelPortMustBeConnected,
               "'{}' cannot be a simulation top because nothing "
               "instantiates a top to connect its ports, and {}",
@@ -492,8 +504,7 @@ auto TopsStandAlone(const LowerCompilationFacts& facts) -> diag::Result<void> {
     if (const auto found = FindPulledInputWithoutBits(inst->body)) {
       return std::unexpected(
           PullOfAValueWithoutBits(
-              frontend::PointSpanOf(found->port->location), *found->port,
-              *found->missed)
+              at(*found->port), *found->port, *found->missed)
               .WithNote(
                   "instantiate '{}' from a module that connects this input "
                   "and make that module the top, or define '{}' after "
@@ -610,8 +621,7 @@ struct DeclaredDesign::Units {
         hir::LoweringRef{
             .unit = names.NameOf(instance),
             .lowering = LoweringNameOf(instance, generates)});
-    if (auto declared = lowerer.DescribeForGrouping(); !declared) {
-      sink.Report(std::move(declared.error()));
+    if (!lowerer.DescribeForGrouping(sink)) {
       return std::nullopt;
     }
     return lowerer.TakeSignature();
@@ -692,8 +702,7 @@ struct DeclaredDesign::Units {
     // already applies to its own declarations. A declaration reads only its own
     // unit, so nothing orders this pass and no cycle among units can arise.
     for (const auto& lowerer : lowerers) {
-      if (auto declared = lowerer->Declare(); !declared) {
-        sink.Report(std::move(declared.error()));
+      if (!lowerer->Declare(sink)) {
         continue;
       }
       signatures.PublishValues(lowerer->LoweringName(), lowerer->TakeValues());
@@ -712,8 +721,9 @@ auto DeclaredDesign::Declare(
   auto units = std::make_unique<Units>(std::move(front_end), policy);
   const LowerCompilationFacts facts(*units->front_end, policy.assertions);
 
-  if (auto stand = TopsStandAlone(facts); !stand) {
-    sink.Report(std::move(stand.error()));
+  source::SpanTableBuilder numbering;
+  if (auto stand = TopsStandAlone(facts, numbering); !stand) {
+    sink.Report(numbering.Table(), std::move(stand.error()));
     return std::nullopt;
   }
   const std::vector<const slang::ast::InstanceSymbol*> lowered =

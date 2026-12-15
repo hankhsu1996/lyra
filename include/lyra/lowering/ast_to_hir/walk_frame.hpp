@@ -22,6 +22,9 @@
 #include "lyra/hir/structural_hops.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/with_clause_depth.hpp"
+#include "lyra/source/span.hpp"
+#include "lyra/source/span_id.hpp"
+#include "lyra/source/span_table.hpp"
 
 namespace lyra::hir {
 struct Expr;
@@ -166,6 +169,13 @@ struct WalkFrame {
   base::Arena<hir::PropertyExpr, hir::PropertyExprId>* current_property_exprs =
       nullptr;
 
+  // What numbers the pieces of source the lowering's nodes name, and the
+  // declaration holding the code being lowered, within which every piece met
+  // here is numbered. The owner is set on entry to a structural scope, a class
+  // or a body.
+  source::SpanTableBuilder* numbering = nullptr;
+  source::OwnerId source_owner;
+
   // The current structural-scope write target for member and generate handlers.
   // Set when a StructuralScope task constructs its scope on the stack and
   // entered via `WithStructuralFrame`. Null outside structural-scope handlers.
@@ -278,6 +288,16 @@ struct WalkFrame {
     return std::nullopt;
   }
 
+  // The piece of source at `span`, numbered within the declaration whose code
+  // is being lowered.
+  [[nodiscard]] auto InternSpan(source::Span span) const -> source::SpanId {
+    if (numbering == nullptr) {
+      throw InternalError(
+          "WalkFrame::InternSpan: no lowering numbers the source");
+    }
+    return numbering->Intern(source_owner, span);
+  }
+
   // The expr arena the current scope or body appends lowered sub-expressions
   // into. Reached by every expression handler regardless of context.
   [[nodiscard]] auto Exprs() const -> base::Arena<hir::Expr, hir::ExprId>& {
@@ -360,11 +380,13 @@ struct WalkFrame {
   // target. The scope is owned by the caller's stack frame (typically a
   // Lowerer's Run); this frame just borrows it for the duration of the walk.
   // The expression and pattern arenas come off the scope itself, so no caller
-  // can pair one scope with another's arenas. `elaboration_constants` is the
-  // object's own, null where the scope is no constructed object's.
+  // can pair one scope with another's arenas. `owner` is the scope's
+  // declaration, within which the scope's pieces of source are numbered.
+  // `elaboration_constants` is the object's own, null where the scope is no
+  // constructed object's.
   [[nodiscard]] auto WithStructuralFrame(
       ScopeFrameId child_frame, const slang::ast::Scope* slang_scope,
-      hir::StructuralScope* scope,
+      hir::StructuralScope* scope, source::OwnerId owner,
       std::vector<std::int32_t>* elaboration_constants) const -> WalkFrame {
     WalkFrame next = *this;
     next.structural_chain.push_back(child_frame);
@@ -372,6 +394,7 @@ struct WalkFrame {
     next.current_structural_scope = scope;
     next.current_exprs = &scope->exprs;
     next.current_patterns = &scope->patterns;
+    next.source_owner = owner;
     next.elaboration_constants = elaboration_constants;
     return next;
   }
@@ -394,13 +417,26 @@ struct WalkFrame {
     return next;
   }
 
+  // Numbers what is met from here within `owner`, a declaration entered with no
+  // structural scope or procedural body of its own -- a class. Each member the
+  // class declares is an owner of its own, and what the class has without
+  // declaring it is numbered in the class.
+  [[nodiscard]] auto WithSourceOwner(source::OwnerId owner) const -> WalkFrame {
+    WalkFrame next = *this;
+    next.source_owner = owner;
+    return next;
+  }
+
   // Makes a procedural body the write target, for the whole of a process or
   // subroutine walk: nested control flow does not push a second body, because
   // HIR's procedural body is flat. Its arenas come off the body for the same
-  // reason as above.
-  [[nodiscard]] auto WithProceduralBody(hir::ProceduralBody* body) const
-      -> WalkFrame {
+  // reason as above. `owner` is the declaration the body is the code of: the
+  // process, subroutine, constraint block, covergroup or assertion, or the
+  // class for a body the class has without declaring it.
+  [[nodiscard]] auto WithProceduralBody(
+      hir::ProceduralBody* body, source::OwnerId owner) const -> WalkFrame {
     WalkFrame next = *this;
+    next.source_owner = owner;
     next.current_procedural_body = body;
     next.current_exprs = &body->exprs;
     next.current_patterns = &body->patterns;

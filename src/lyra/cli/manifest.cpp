@@ -44,11 +44,12 @@
 #include "lyra/cli/lock_file.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/driver/runtime_export.hpp"
 #include "lyra/frontend/load.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/ports/port.hpp"
+#include "lyra/source/span_id.hpp"
+#include "lyra/source/span_table.hpp"
 #include "lyra/support/assertion_policy.hpp"
 #include "lyra/support/simple_identifier.hpp"
 
@@ -578,11 +579,21 @@ auto InvocationOption(std::string_view key) -> std::optional<std::string_view> {
 
 // One declaration's text, as the source manager holds it, so a place in it is
 // shown the way a place in the design is: by file, line and column, with the
-// line under it.
+// line under it. Each place a declaration or a refusal names is numbered in
+// the reading's numbering, under the file.
 class ManifestText {
  public:
-  ManifestText(fs::path path, slang::SourceBuffer buffer)
-      : path_(std::move(path)), buffer_(buffer) {
+  ManifestText(
+      fs::path path, slang::SourceBuffer buffer,
+      source::SpanTableBuilder& numbering)
+      : path_(std::move(path)),
+        buffer_(buffer),
+        numbering_(&numbering),
+        owner_(
+            numbering
+                .Enter(
+                    frontend::PointSpanOf(slang::SourceLocation{buffer.id, 0}))
+                .owner) {
     std::string_view text = buffer.data;
     // The source manager ends every buffer with a terminating zero, which is
     // no part of the file.
@@ -607,15 +618,16 @@ class ManifestText {
   }
 
   // The piece of this text the parser placed a node or a key at.
-  [[nodiscard]] auto SpanOf(const toml::source_region& region) const
-      -> diag::SourceSpan {
+  [[nodiscard]] auto InternSpan(const toml::source_region& region) const
+      -> source::SpanId {
     const slang::SourceLocation begin = LocationOf(region.begin);
     const slang::SourceLocation end = LocationOf(region.end);
     if (!begin.valid()) {
       return {};
     }
-    return frontend::SpanOf(
-        slang::SourceRange{begin, end.valid() ? end : begin});
+    return numbering_->Intern(
+        owner_,
+        frontend::SpanOf(slang::SourceRange{begin, end.valid() ? end : begin}));
   }
 
  private:
@@ -640,16 +652,18 @@ class ManifestText {
 
   fs::path path_;
   slang::SourceBuffer buffer_;
+  source::SpanTableBuilder* numbering_;
+  source::OwnerId owner_;
   std::string_view text_;
   std::vector<std::size_t> line_starts_;
 };
 
 template <typename... Args>
 auto Refusal(
-    diag::SourceSpan at, base::DiagFormatFor<Args...> format, Args&&... args)
+    source::SpanId span, base::DiagFormatFor<Args...> format, Args&&... args)
     -> diag::Diagnostic {
   return diag::Make(
-      at, diag::DiagCode::kHostInvalidManifest, format,
+      span, diag::DiagCode::kHostInvalidManifest, format,
       std::forward<Args>(args)...);
 }
 
@@ -657,7 +671,7 @@ template <typename... Args>
 auto Refusal(
     const ManifestText& file, const toml::source_region& at,
     base::DiagFormatFor<Args...> format, Args&&... args) -> diag::Diagnostic {
-  return Refusal(file.SpanOf(at), format, std::forward<Args>(args)...);
+  return Refusal(file.InternSpan(at), format, std::forward<Args>(args)...);
 }
 
 template <typename... Args>
@@ -748,7 +762,7 @@ auto ReadPathsWithAdvice(
     }
     out.push_back(
         {.path = (base / entry).lexically_normal().string(),
-         .declared_at = file.SpanOf(written_at)});
+         .declared_at = file.InternSpan(written_at)});
   }
   return {};
 }
@@ -804,11 +818,13 @@ auto Reached(const fs::path& path) -> diag::Result<fs::path> {
 // from the directory the file naming it lies in, which a nested '-f' keeps and
 // a nested '-F' moves to the nested file's own. The front end's parser is
 // given only what a set holds, and a pattern is refused as it is in a source
-// list.
+// list. Where each word lies is numbered in `numbering`, under the file it is
+// written in.
 class CommandFileReader {
  public:
-  explicit CommandFileReader(slang::SourceManager& sources)
-      : sources_(&sources) {
+  CommandFileReader(
+      slang::SourceManager& sources, source::SpanTableBuilder& numbering)
+      : sources_(&sources), numbering_(&numbering) {
   }
 
   // Reads `path`, spelling each relative path it lists from `base`.
@@ -842,15 +858,20 @@ class CommandFileReader {
     // parser says where that was.
     std::vector<diag::Diagnostic> objections;
     const auto object = [&](diag::Diagnostic objection) {
-      std::string message = objection.primary.message;
+      std::string message = objection.message;
       objections.push_back(std::move(objection));
       return message;
     };
+    const source::OwnerId owner =
+        numbering_
+            ->Enter(frontend::PointSpanOf(slang::SourceLocation{buffer.id, 0}))
+            .owner;
+    const auto intern = [&](slang::SourceLocation location) {
+      return numbering_->Intern(owner, frontend::PointSpanOf(location));
+    };
     // The parser says, while it hands a word over, where the word is written.
     slang::CommandLine words;
-    const auto word_at = [&] {
-      return frontend::PointSpanOf(words.getCurrentLocation());
-    };
+    const auto word_at = [&] { return intern(words.getCurrentLocation()); };
     const auto add_path = [&](std::string_view word,
                               std::vector<DeclaredPath>& into) -> std::string {
       if (IsPattern(word)) {
@@ -950,19 +971,19 @@ class CommandFileReader {
       return {};
     }
     const slang::CommandLine::Error& first = words.getErrors().front();
-    const diag::SourceSpan at = frontend::PointSpanOf(first.location);
+    const source::SpanId span = intern(first.location);
     const auto objection = std::ranges::find(
         objections, first.message,
         [](const diag::Diagnostic& d) -> const std::string& {
-          return d.primary.message;
+          return d.message;
         });
     if (objection != objections.end()) {
-      return std::unexpected(diag::PlacedAt(*objection, at));
+      return std::unexpected(diag::WithFallbackSpan(*objection, span));
     }
     // The front end's own refusal, which knows nothing of what a declaration
     // lets the file list.
     return std::unexpected(
-        Refusal(at, "{}", first.message)
+        Refusal(span, "{}", first.message)
             .WithNote(
                 "a command file a 'lyra.toml' names lists only sources, "
                 "include directories, macros, and where a cell is searched "
@@ -970,6 +991,7 @@ class CommandFileReader {
   }
 
   slang::SourceManager* sources_;
+  source::SpanTableBuilder* numbering_;
   SourceSet listed_;
   // The files being read, each from within the one before, so a file reached
   // again from within itself is refused rather than read without end.
@@ -1352,7 +1374,7 @@ auto ReadDependencies(
          .dependency = {
              .name = name,
              .source = source,
-             .declared_at = file.SpanOf(entry.first.source())}});
+             .declared_at = file.InternSpan(entry.first.source())}});
   }
   std::ranges::sort(written, {}, [](const Written& entry) {
     return std::pair{entry.at.line, entry.at.column};
@@ -1363,8 +1385,9 @@ auto ReadDependencies(
   return {};
 }
 
-auto LoadManifest(const fs::path& path, slang::SourceManager& sources)
-    -> diag::Result<Manifest>;
+auto LoadManifest(
+    const fs::path& path, slang::SourceManager& sources,
+    source::SpanTableBuilder& numbering) -> diag::Result<Manifest>;
 
 // Values as prose naming each in quotes, or none.
 auto Quoted(const std::set<std::string>& values) -> std::string {
@@ -1430,9 +1453,10 @@ class ReachedLibraries {
  public:
   ReachedLibraries(
       const Manifest& root, slang::SourceManager& sources,
-      const slang::driver::Driver& build, const PortStoreChoice& ports,
-      fs::path lock_path, const LockFile& lock)
+      source::SpanTableBuilder& numbering, const slang::driver::Driver& build,
+      const PortStoreChoice& ports, fs::path lock_path, const LockFile& lock)
       : sources_(&sources),
+        numbering_(&numbering),
         build_settings_(SettingsOf(build)),
         ports_(&ports),
         lock_path_(std::move(lock_path)),
@@ -1496,13 +1520,13 @@ class ReachedLibraries {
   // package is published only once each of its dependencies names a release.
   auto Reach(const DeclaredDependency& dependency, const FoundDeclaration& from)
       -> diag::Result<void> {
-    const diag::SourceSpan at = dependency.declared_at;
+    const source::SpanId span = dependency.declared_at;
     auto found = std::visit(
         Overloaded{
             [&](const LocalLibrary& local) -> diag::Result<FoundDeclaration> {
               if (from.port) {
                 return std::unexpected(Refusal(
-                    at,
+                    span,
                     "'[dependencies] {}' names a path; {} is a published "
                     "release, which can depend only on another release",
                     dependency.name, from.shown));
@@ -1526,7 +1550,7 @@ class ReachedLibraries {
         met != declared_by_.end()) {
       if (met->second.file != file) {
         return std::unexpected(Refusal(
-            at,
+            span,
             "'[dependencies] {}' names {}, and the build already holds a "
             "library of that name, {}",
             dependency.name, found->shown, met->second.shown));
@@ -1538,7 +1562,7 @@ class ReachedLibraries {
           chain += *link + " -> ";
         }
         return std::unexpected(Refusal(
-            at, "'[dependencies] {}' makes a library depend on itself ({}{})",
+            span, "'[dependencies] {}' makes a library depend on itself ({}{})",
             dependency.name, chain, dependency.name));
       }
       return {};
@@ -1547,10 +1571,10 @@ class ReachedLibraries {
     std::error_code ec;
     if (!fs::exists(manifest, ec)) {
       return std::unexpected(Refusal(
-          at, "'[dependencies] {}' names '{}', which does not exist",
+          span, "'[dependencies] {}' names '{}', which does not exist",
           dependency.name, manifest.string()));
     }
-    auto loaded = LoadManifest(manifest, *sources_);
+    auto loaded = LoadManifest(manifest, *sources_, *numbering_);
     if (!loaded) {
       return std::unexpected(std::move(loaded.error()));
     }
@@ -1559,7 +1583,7 @@ class ReachedLibraries {
     if (!loaded->library.name) {
       return std::unexpected(
           Refusal(
-              at,
+              span,
               "'[dependencies] {}' names a library whose declaration gives it "
               "no name",
               dependency.name)
@@ -1569,7 +1593,7 @@ class ReachedLibraries {
     }
     if (*loaded->library.name != dependency.name) {
       return std::unexpected(Refusal(
-          at, "'[dependencies] {}' names '{}', which declares library '{}'",
+          span, "'[dependencies] {}' names '{}', which declares library '{}'",
           dependency.name, manifest.string(), *loaded->library.name));
     }
     if (auto ok = CheckReadableInTheBuild(*loaded, dependency); !ok) {
@@ -1598,7 +1622,7 @@ class ReachedLibraries {
   [[nodiscard]] auto CheckReadableInTheBuild(
       const Manifest& library, const DeclaredDependency& dependency)
       -> diag::Result<void> {
-    const diag::SourceSpan at = dependency.declared_at;
+    const source::SpanId span = dependency.declared_at;
     auto declared =
         ProcessedFrontEnd({}, library.front_end_options, library.warnings);
     if (!declared) {
@@ -1615,7 +1639,7 @@ class ReachedLibraries {
         const std::set<std::string>& build_value = build_settings_.at(setting);
         if (library_value != build_value) {
           return std::unexpected(Refusal(
-              at,
+              span,
               "'[compile.warnings] {}' is '{}' for library '{}', which reads "
               "{} as {}, and the build reads it as {}; reading the libraries "
               "of one build under different warning levels is not yet "
@@ -1644,7 +1668,7 @@ class ReachedLibraries {
         }
         if (setting == KeySetting(row.key)) {
           return std::unexpected(Refusal(
-              at,
+              span,
               "'[compile] {}' is {} for library '{}', and the build is read "
               "under {}; reading the libraries of one build under different "
               "values of it is not yet supported",
@@ -1652,7 +1676,7 @@ class ReachedLibraries {
               Quoted(build_value)));
         }
         return std::unexpected(Refusal(
-            at,
+            span,
             "'[compile] {}' is {} for library '{}', which reads {} as {}, and "
             "the build reads it as {}; reading the libraries of one build "
             "under different values of it is not yet supported",
@@ -1712,13 +1736,13 @@ class ReachedLibraries {
   auto TakePort(
       const DeclaredDependency& dependency, const SupportedLibrary& supported)
       -> diag::Result<FoundDeclaration> {
-    const diag::SourceSpan at = dependency.declared_at;
+    const source::SpanId span = dependency.declared_at;
     if (const auto met = declared_by_.find(dependency.name);
         met != declared_by_.end() && met->second.port &&
         met->second.port->identity.version == supported.version) {
       return met->second;
     }
-    auto store = Store(at);
+    auto store = Store(span);
     if (!store) {
       return std::unexpected(std::move(store.error()));
     }
@@ -1734,7 +1758,7 @@ class ReachedLibraries {
           ports::PortVersionsIn(*store, dependency.name, supported.version);
       if (held.empty()) {
         return std::unexpected(Refusal(
-            at,
+            span,
             "'[dependencies] {}' asks for version '{}', and '{}' holds no "
             "port of it",
             dependency.name, supported.version, store->string()));
@@ -1750,16 +1774,16 @@ class ReachedLibraries {
     if (!prepared) {
       if (locked != nullptr) {
         return std::unexpected(Refusal(
-            at, "'{}' records {}, which cannot be taken from '{}' ({})",
+            span, "'{}' records {}, which cannot be taken from '{}' ({})",
             lock_path_.string(), shown, store->string(), prepared.error()));
       }
       return std::unexpected(Refusal(
-          at, "'[dependencies] {}' cannot be taken from {} ({})",
+          span, "'[dependencies] {}' cannot be taken from {} ({})",
           dependency.name, shown, prepared.error()));
     }
     if (locked != nullptr && locked->digest != prepared->metadata.digest) {
       return std::unexpected(Refusal(
-          at,
+          span,
           "'{}' records {} with the digest {}, and the port this build would "
           "take has {}",
           lock_path_.string(), shown, locked->digest,
@@ -1773,7 +1797,7 @@ class ReachedLibraries {
 
   // The store a port is taken from, found once, as an absolute path so the
   // declarations read from it name their files absolutely.
-  auto Store(diag::SourceSpan at) -> diag::Result<fs::path> {
+  auto Store(source::SpanId span) -> diag::Result<fs::path> {
     if (store_) {
       return *store_;
     }
@@ -1783,7 +1807,8 @@ class ReachedLibraries {
     } else {
       auto shipped = driver::ResolveShippedPortStore(ports_->binary_path);
       if (!shipped) {
-        return std::unexpected(diag::PlacedAt(std::move(shipped.error()), at));
+        return std::unexpected(
+            diag::WithFallbackSpan(std::move(shipped.error()), span));
       }
       store = *std::move(shipped);
     }
@@ -1794,6 +1819,7 @@ class ReachedLibraries {
   }
 
   slang::SourceManager* sources_;
+  source::SpanTableBuilder* numbering_;
   Settings build_settings_;
   // What each key a library has stated decides, asked of the front end once.
   std::map<std::string_view, std::set<std::string>> decided_by_;
@@ -1806,8 +1832,9 @@ class ReachedLibraries {
   std::vector<std::string> following_;
 };
 
-auto LoadManifest(const fs::path& path, slang::SourceManager& sources)
-    -> diag::Result<Manifest> {
+auto LoadManifest(
+    const fs::path& path, slang::SourceManager& sources,
+    source::SpanTableBuilder& numbering) -> diag::Result<Manifest> {
   // Read through the source manager that shows every diagnostic, so a refusal
   // of this file is shown at its place in it.
   auto buffer = sources.readSource(path);
@@ -1816,7 +1843,7 @@ auto LoadManifest(const fs::path& path, slang::SourceManager& sources)
         diag::DiagCode::kHostInvalidManifest, "cannot read '{}' ({})",
         path.string(), buffer.error().message());
   }
-  const ManifestText file(path, *buffer);
+  const ManifestText file(path, *buffer, numbering);
   const toml::parse_result parsed = toml::parse(file.Text(), path.string());
   if (!parsed) {
     return Fail(
@@ -1917,9 +1944,9 @@ auto LoadManifest(const fs::path& path, slang::SourceManager& sources)
 }  // namespace
 
 auto ReadCommandFiles(
-    std::span<const DeclaredPath> paths, slang::SourceManager& sources)
-    -> diag::Result<SourceSet> {
-  CommandFileReader reader(sources);
+    std::span<const DeclaredPath> paths, slang::SourceManager& sources,
+    source::SpanTableBuilder& numbering) -> diag::Result<SourceSet> {
+  CommandFileReader reader(sources, numbering);
   for (const DeclaredPath& named : paths) {
     const fs::path path = named.path;
     auto read = Reached(path.parent_path()).and_then([&](const fs::path& base) {
@@ -1927,7 +1954,7 @@ auto ReadCommandFiles(
     });
     if (!read) {
       return std::unexpected(
-          diag::PlacedAt(std::move(read.error()), named.declared_at));
+          diag::WithFallbackSpan(std::move(read.error()), named.declared_at));
     }
   }
   return std::move(reader).Listed();
@@ -1998,8 +2025,8 @@ void ApplyReading(
 
 auto LoadDeclarations(
     const fs::path& path, slang::SourceManager& sources,
-    slang::driver::Driver& invocation, const PortStoreChoice& ports)
-    -> diag::Result<Declarations> {
+    slang::driver::Driver& invocation, const PortStoreChoice& ports,
+    source::SpanTableBuilder& numbering) -> diag::Result<Declarations> {
   // Read from its directory as that lies, however the command named it, so
   // every path it and the libraries it reaches name is spelled from the root
   // directory as the front end spells each file it opens, which a compiler's
@@ -2009,7 +2036,7 @@ auto LoadDeclarations(
   const fs::path dir_lies_at =
       fs::weakly_canonical(fs::absolute(path, ec).parent_path(), ec);
   const fs::path manifest = ec ? path : dir_lies_at / path.filename();
-  auto root = LoadManifest(manifest, sources);
+  auto root = LoadManifest(manifest, sources, numbering);
   if (!root) {
     return std::unexpected(std::move(root.error()));
   }
@@ -2025,7 +2052,8 @@ auto LoadDeclarations(
   if (!build) {
     return std::unexpected(std::move(build.error()));
   }
-  ReachedLibraries reached(*root, sources, **build, ports, lock_path, *lock);
+  ReachedLibraries reached(
+      *root, sources, numbering, **build, ports, lock_path, *lock);
   if (auto ok = reached.Follow(*root); !ok) {
     return std::unexpected(std::move(ok.error()));
   }

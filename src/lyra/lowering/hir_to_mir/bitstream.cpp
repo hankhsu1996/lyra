@@ -17,6 +17,7 @@
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
+#include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/value_parts.hpp"
@@ -138,7 +139,7 @@ auto StreamFillOf(const mir::CompilationUnit& unit, mir::TypeId type)
 
 auto BuildToBitstream(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId value_id,
-    diag::SourceSpan span) -> diag::Result<mir::ExprId> {
+    source::SpanId span) -> diag::Result<mir::ExprId> {
   const mir::TypeId type = block.Get(value_id).type;
   if (type == unit.builtins.bit_vec) {
     return value_id;

@@ -7,7 +7,6 @@
 #include <vector>
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
@@ -20,6 +19,7 @@
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -45,7 +45,7 @@ auto AppendForever(const WalkFrame& frame, Each each) -> diag::Result<void> {
 template <typename Write>
 auto ScopeCoroutine(
     const StructuralScopeLowerer& lowerer, const WalkFrame& ctor_frame,
-    diag::SourceSpan span, std::span<const mir::TypeId> params,
+    source::SpanId span, std::span<const mir::TypeId> params,
     mir::TypeId payload, Write write) -> diag::Result<mir::CallableCode> {
   mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::CallableCode code = mir::CallableCode::Defined(span);
@@ -79,7 +79,7 @@ auto ScopeCoroutine(
 template <typename State>
 auto ProcessHintsCode(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
-    diag::SourceSpan span, State state) -> diag::Result<mir::CallableCode> {
+    source::SpanId span, State state) -> diag::Result<mir::CallableCode> {
   mir::CallableCode code = mir::CallableCode::Defined(span);
   CallableBindings bindings(unit, code);
   const mir::TypeId erased = mir::ErasedPointer(unit.types);
@@ -113,7 +113,7 @@ auto ProcessHintsCode(
 template <typename Each>
 auto ScopeExecution(
     const StructuralScopeLowerer& lowerer, const WalkFrame& ctor_frame,
-    diag::SourceSpan span, Each each) -> diag::Result<mir::CallableCode> {
+    source::SpanId span, Each each) -> diag::Result<mir::CallableCode> {
   return ScopeCoroutine(
       lowerer, ctor_frame, span, {}, lowerer.Owner().Unit().builtins.void_type,
       [&](const WalkFrame& frame,

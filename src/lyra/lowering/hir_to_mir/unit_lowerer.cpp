@@ -298,7 +298,7 @@ void GuardNamespaceInitialization(
     const UnitLowerer& unit_lowerer, mir::CompilationUnit& unit,
     mir::CallableCode& code, std::span<const std::string> reads) {
   mir::Block outer;
-  mir::Builder outer_builder(outer, diag::SourceSpan{});
+  mir::Builder outer_builder(outer, source::SpanId{});
   const mir::ExprId runtime =
       outer_builder.Add(BuildCurrentRuntimeCallExpr(unit_lowerer.Unit()));
   const mir::ExprId name = outer_builder.Add(
@@ -320,7 +320,7 @@ void GuardNamespaceInitialization(
           unit.builtins.machine_bool));
 
   mir::Block bring_up;
-  mir::Builder bring_up_builder(bring_up, diag::SourceSpan{});
+  mir::Builder bring_up_builder(bring_up, source::SpanId{});
   for (const std::string& read : reads) {
     bring_up_builder.AppendStmt(
         mir::ExprStmt{
@@ -366,7 +366,7 @@ void GuardNamespaceInitialization(
 void PublishNamespaceStorageBringUp(
     UnitLowerer& unit_lowerer, mir::CompilationUnit& unit,
     mir::CallableCode install_code, mir::CallableCode value_code,
-    std::optional<mir::ScopeDeclarations> described, diag::SourceSpan span) {
+    std::optional<mir::ScopeDeclarations> described, source::SpanId span) {
   const std::vector<std::string> reads = UnitsReadBy(unit, value_code.Body());
   WrapInNamespaceStaticInitExtent(unit_lowerer, value_code.Body());
   GuardNamespaceInitialization(unit_lowerer, unit, value_code, reads);
@@ -404,7 +404,7 @@ void PublishNamespaceStorageBringUp(
 // passes them on. It stands where the unit's design element is declared, at
 // `declared_at`.
 auto PublishObjectEntry(
-    mir::CompilationUnit& unit, diag::SourceSpan declared_at, mir::ClassId root,
+    mir::CompilationUnit& unit, source::SpanId declared_at, mir::ClassId root,
     mir::ClassId published, std::span<const ConstructionValue> handed,
     const ConstructionTableSource& table) -> mir::CallableId {
   const auto object_of = [&](mir::ClassId cls) {
@@ -425,7 +425,7 @@ auto PublishObjectEntry(
   code.params = {parent, segment};
   code.result_type = owning;
 
-  mir::Builder body(code.Body(), diag::SourceSpan{});
+  mir::Builder body(code.Body(), source::SpanId{});
   std::vector<mir::ExprId> arguments{
       body.ReadLocal(parent, unit.builtins.scope_ptr),
       body.ReadLocal(segment, unit.builtins.hierarchy_segment),

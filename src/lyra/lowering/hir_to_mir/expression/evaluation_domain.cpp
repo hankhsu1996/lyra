@@ -9,7 +9,6 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/binary_op.hpp"
 #include "lyra/hir/conversion.hpp"
 #include "lyra/hir/unary_op.hpp"
@@ -31,6 +30,7 @@
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/unary_op.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -180,7 +180,7 @@ auto ConcreteDomain::Null(mir::TypeId type) -> diag::Result<Value> {
 
 auto ConcreteDomain::Convert(
     hir::ConversionKind kind, Operand operand, mir::TypeId type,
-    diag::SourceSpan span) const -> diag::Result<Value> {
+    source::SpanId span) const -> diag::Result<Value> {
   const mir::CompilationUnit& unit = *unit_;
   mir::Builder block = frame_.Builder();
   // A bit-stream cast reads its operand where it lies, which a structure's own

@@ -2317,16 +2317,17 @@ struct UnitModule {
 };
 
 auto EmitUnitModule(
-    const mir::CompilationUnit& unit, const ObjectBuild& build,
-    diag::DiagnosticSink& sink) -> std::optional<UnitModule> {
+    const mir::CompilationUnit& unit, const source::PresumedLocs& positions,
+    const ObjectBuild& build, diag::DiagnosticSink& sink)
+    -> std::optional<UnitModule> {
   auto lowered = compiler::LowerUnitToExecutable(
       unit, build.passes, backend::llvm_backend::TypeOperationCollectionOf,
-      *build.sources, sink);
+      positions, sink);
   if (!lowered) {
     return std::nullopt;
   }
   auto emitted = [&] {
-    const profiling::TimeTraceScope span(
+    const profiling::TimeTraceScope traced(
         "emit LLVM IR", [&] { return unit.body_name; });
     return backend::llvm_backend::EmitModule(*lowered, sink);
   }();
@@ -2399,16 +2400,16 @@ auto ArtifactOf(const driver::ActionResult& object)
 }  // namespace
 
 auto BuildUnit(
-    const mir::CompilationUnit& unit, const ObjectBuild& build,
-    driver::ActionCache& actions, diag::DiagnosticSink& sink)
-    -> std::optional<BuiltUnit> {
+    const mir::CompilationUnit& unit, const source::PresumedLocs& positions,
+    const ObjectBuild& build, driver::ActionCache& actions,
+    diag::DiagnosticSink& sink) -> std::optional<BuiltUnit> {
   const base::WorkStage stage("llvm");
-  auto emitted = EmitUnitModule(unit, build, sink);
+  auto emitted = EmitUnitModule(unit, positions, build, sink);
   if (!emitted) {
     return std::nullopt;
   }
   auto object = [&] {
-    const profiling::TimeTraceScope span(
+    const profiling::TimeTraceScope traced(
         "generate object", [&] { return unit.body_name; });
     return CompileObject(std::move(emitted->module), build, actions);
   }();
@@ -2438,11 +2439,12 @@ void ProgramSink::Collect(BuiltUnit unit) {
 }
 
 auto ProgramSink::Finish(
-    const mir::CompilationUnit& root, std::string_view notices,
-    const ObjectBuild& build, driver::ActionCache& actions,
+    const mir::CompilationUnit& root, const source::PresumedLocs& positions,
+    std::string_view notices, const ObjectBuild& build,
+    driver::ActionCache& actions,
     diag::DiagnosticSink& sink) && -> std::optional<ProgramObjects> {
   const base::WorkStage stage("llvm");
-  auto emitted = EmitUnitModule(root, build, sink);
+  auto emitted = EmitUnitModule(root, positions, build, sink);
   if (!emitted) {
     return std::nullopt;
   }

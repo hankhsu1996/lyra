@@ -60,8 +60,9 @@ auto ProcessLowerer::Run(
   OpenProceduralScope root{
       owner_->LookupProceduralScope(proc),
       hir::ProceduralScopeKind::kProcessRoot, std::nullopt};
+  const auto [body_owner, declared_at] = owner_->EnterOwner(proc);
   const WalkFrame frame =
-      parent_frame.WithProceduralBody(&body).WithOpenScope(&root);
+      parent_frame.WithProceduralBody(&body, body_owner).WithOpenScope(&root);
 
   AnalyzeLifetimeExtended({}, proc.getBody());
   auto root_stmt_or = LowerStmt(proc.getBody(), frame);
@@ -78,7 +79,7 @@ auto ProcessLowerer::Run(
 
   return hir::Process{
       .kind = *std::move(kind),
-      .span = frontend::PointSpanOf(proc.location),
+      .span = declared_at,
       .body = std::move(body),
       .root_stmt = root_stmt};
 }
@@ -131,8 +132,9 @@ auto ProcessLowerer::RunConcurrentAssertion(
   OpenProceduralScope root{
       owner_->LookupProceduralScope(proc),
       hir::ProceduralScopeKind::kProcessRoot, std::nullopt};
+  const auto [body_owner, declared_at] = owner_->EnterOwner(proc);
   const WalkFrame root_frame =
-      parent_frame.WithProceduralBody(&body).WithOpenScope(&root);
+      parent_frame.WithProceduralBody(&body, body_owner).WithOpenScope(&root);
 
   // A label puts a `begin` / `end` around the assertion (LRM 9.3.5), and the
   // statements an outcome selects stand inside it, so the walk descends into it
@@ -158,7 +160,7 @@ auto ProcessLowerer::RunConcurrentAssertion(
   body.root_scope = parent_frame.SealScope(std::move(root));
 
   return hir::ConcurrentAssertionDecl{
-      .span = span,
+      .span = declared_at,
       .assertion = *std::move(assertion_or),
       .action = std::move(body),
       .standing_scope = labelled_id.value_or(body.root_scope)};

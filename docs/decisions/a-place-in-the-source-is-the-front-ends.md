@@ -1,6 +1,7 @@
 # A place in the source is the front end's
 
-Status: Accepted, 2026-10-09.
+Status: Accepted, 2026-10-09. Its first choice and second consequence are replaced by
+[a-piece-of-source-is-named-by-its-lowering](a-piece-of-source-is-named-by-its-lowering.md).
 
 ## Requirement
 

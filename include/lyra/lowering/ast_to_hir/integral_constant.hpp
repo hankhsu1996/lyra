@@ -2,10 +2,10 @@
 
 #include <slang/numeric/SVInt.h>
 
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/integral_constant.hpp"
 #include "lyra/hir/type_id.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -21,7 +21,7 @@ auto LowerSVIntToIntegralConstant(const slang::SVInt& sv)
 // reached from a slang `SVInt` (after folding) or from an already-folded
 // `IntegralConstant`.
 auto MakeIntegerLiteralFromConstant(
-    hir::IntegralConstant value, hir::TypeId type, diag::SourceSpan span)
+    hir::IntegralConstant value, hir::TypeId type, source::SpanId span)
     -> hir::Expr;
 
 // Materialize an already-evaluated slang integral constant as an HIR
@@ -29,7 +29,6 @@ auto MakeIntegerLiteralFromConstant(
 // constant slang has folded into the HIR: parameter and enum-value references,
 // and defaulted port connections.
 auto MakeIntegralLiteralExpr(
-    const slang::SVInt& sv, hir::TypeId type, diag::SourceSpan span)
-    -> hir::Expr;
+    const slang::SVInt& sv, hir::TypeId type, source::SpanId span) -> hir::Expr;
 
 }  // namespace lyra::lowering::ast_to_hir

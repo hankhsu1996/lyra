@@ -8,15 +8,16 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/diag/sink.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/function.hpp"
 #include "lyra/lir/type.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::backend::llvm_backend {
 namespace {
 
-constexpr diag::SourceSpan kDeclared{.start = 10, .end = 90};
+constexpr source::SpanId kDeclared{
+    .owner = {.value = 0}, .local_id = {.value = 0}};
 
 // A unit holding one function `f`, declared at `kDeclared`, that reads a value
 // it does not hold, in an instruction lowered from no piece of source of its
@@ -52,7 +53,7 @@ auto UnitReadingAValueItLacks() -> lir::CompilationUnit {
 // A failure generating a function, at an instruction lowered from no piece of
 // source of its own, is reported where the function's body was declared,
 // naming the function.
-TEST(LlvmFailurePlace, AFailureInAFunctionStandsWhereItsBodyWasDeclared) {
+TEST(LlvmFailureSpan, AFailureInAFunctionStandsWhereItsBodyWasDeclared) {
   const lir::CompilationUnit unit = UnitReadingAValueItLacks();
   diag::DiagnosticSink sink;
   try {
@@ -60,10 +61,9 @@ TEST(LlvmFailurePlace, AFailureInAFunctionStandsWhereItsBodyWasDeclared) {
     FAIL() << "a read of a value the function lacks was generated";
   } catch (const std::exception& failure) {
     const diag::Diagnostic report = diag::InternalFailure(failure);
-    EXPECT_EQ(report.primary.span, diag::DiagSpan{kDeclared});
-    EXPECT_NE(
-        report.primary.message.find("(in function 'f')"), std::string::npos)
-        << report.primary.message;
+    EXPECT_EQ(report.span, kDeclared);
+    EXPECT_NE(report.message.find("(in function 'f')"), std::string::npos)
+        << report.message;
   }
 }
 

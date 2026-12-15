@@ -20,6 +20,7 @@
 #include "lyra/mir/counts.hpp"
 #include "lyra/mir_transform/transform.hpp"
 #include "lyra/profiling/time_trace.hpp"
+#include "lyra/source/source_manager.hpp"
 #include "lyra/statistics/statistics.hpp"
 
 namespace lyra::compiler {
@@ -48,13 +49,13 @@ auto LowerUnitToSemantic(
     support::CombinationalUpdates combinational_updates,
     support::ProcessHints process_hints,
     const mir_transform::PassOptions& passes,
-    const diag::SourceManager& sources, diag::DiagnosticSink& sink)
+    const source::PresumedLocs& positions, diag::DiagnosticSink& sink)
     -> std::optional<mir::CompilationUnit> {
-  const profiling::TimeTraceScope span(
+  const profiling::TimeTraceScope traced(
       "lower to MIR", [&] { return unit.body_name; });
   const base::WorkStage stage("mir");
   lowering::hir_to_mir::UnitLowerer lowerer(
-      unit, combinational_updates, process_hints, sources, sink);
+      unit, combinational_updates, process_hints, positions, sink);
   auto semantic = [&] {
     if (!hir::RootsAnObject(unit.definition)) return lowerer.RunNamespace();
     if (!unit.builds_objects) return lowerer.RunUninstantiated();
@@ -64,7 +65,7 @@ auto LowerUnitToSemantic(
     return std::nullopt;
   }
   mir::CompilationUnit transformed =
-      mir_transform::Transform(*std::move(semantic), passes, sources);
+      mir_transform::Transform(*std::move(semantic), passes, positions);
   RecordSemanticForm(transformed);
   return transformed;
 }
@@ -72,7 +73,7 @@ auto LowerUnitToSemantic(
 auto BuiltTypeOperationBody(
     const mir::CompilationUnit& unit, const mir::TypeOperationTarget& source,
     const mir_transform::PassOptions& passes,
-    const diag::SourceManager& sources) -> std::optional<mir::CallableCode> {
+    const source::PresumedLocs& positions) -> std::optional<mir::CallableCode> {
   const base::WorkStage stage("mir");
   std::optional<mir::CallableCode> built =
       lowering::hir_to_mir::MakeTypeOperationBody(unit, source);
@@ -80,15 +81,15 @@ auto BuiltTypeOperationBody(
     return std::nullopt;
   }
   return mir_transform::TransformBody(
-      unit, source, *std::move(built), passes, sources);
+      unit, source, *std::move(built), passes, positions);
 }
 
 auto LowerUnitToExecutable(
     const mir::CompilationUnit& unit, const mir_transform::PassOptions& passes,
     const TypeOperationCollection& collection,
-    const diag::SourceManager& sources, diag::DiagnosticSink& sink)
+    const source::PresumedLocs& positions, diag::DiagnosticSink& sink)
     -> std::optional<lir::CompilationUnit> {
-  const profiling::TimeTraceScope span(
+  const profiling::TimeTraceScope traced(
       "lower to LIR", [&] { return unit.body_name; });
   const base::WorkStage stage("lir");
   auto lowered = lowering::mir_to_lir::UnitLowerer::LowerUnit(unit, sink);
@@ -98,7 +99,7 @@ auto LowerUnitToExecutable(
   lowering::mir_to_lir::UnitLowerer& lowerer = *lowered;
   const auto transformed_body = [&](const mir::TypeOperationTarget& source)
       -> std::optional<mir::CallableCode> {
-    return BuiltTypeOperationBody(unit, source, passes, sources);
+    return BuiltTypeOperationBody(unit, source, passes, positions);
   };
   // What a body uses comes to light once it is LIR, and a body uses others in
   // turn, so the two alternate until a round finds nothing new.

@@ -25,6 +25,7 @@
 #include "lyra/diag/sink.hpp"
 #include "lyra/hir/dump.hpp"
 #include "lyra/hir/lowering.hpp"
+#include "lyra/source/source_manager.hpp"
 #include "tests/compiled_twice.hpp"
 
 namespace {
@@ -53,7 +54,7 @@ auto Lower(Compilation& compilation, std::size_t width)
       lyra::support::LoweringPolicy{
           .assertions = lyra::support::AssertionPolicy::kCheck,
           .force_targets = compilation.front.elaborated->force_targets},
-      sink, compilation.front.elaborated->diag_sources);
+      sink, compilation.front.elaborated->sources);
   if (!design.has_value()) {
     return std::nullopt;
   }
@@ -61,8 +62,10 @@ auto Lower(Compilation& compilation, std::size_t width)
   LoweredUnits units;
   lyra::compiler::LowerToHir(
       *design, sink, width,
-      [](lyra::hir::Lowering lowered, lyra::diag::DiagnosticSink&)
-          -> std::optional<lyra::hir::Lowering> { return lowered; },
+      [](lyra::hir::Lowering lowered, const lyra::source::PresumedLocs&,
+         lyra::diag::DiagnosticSink&) -> std::optional<lyra::hir::Lowering> {
+        return lowered;
+      },
       [&units](lyra::hir::Lowering lowered) {
         units.push_back(std::move(lowered));
       });
@@ -80,7 +83,12 @@ auto Describe(const LoweredUnits& first, const LoweredUnits& second)
         second.size());
   }
   for (std::size_t at = 0; at < first.size(); ++at) {
-    if (first[at] == second[at]) {
+    const lyra::hir::Lowering& one = first[at];
+    const lyra::hir::Lowering& other = second[at];
+    if (one.name == other.name && one.construction == other.construction &&
+        one.body == other.body && *one.spans == *other.spans &&
+        one.reads == other.reads &&
+        one.compiles_its_body == other.compiles_its_body) {
       continue;
     }
     return fmt::format(

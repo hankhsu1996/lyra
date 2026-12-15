@@ -4,11 +4,11 @@
 #include <variant>
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span.hpp"
 
 namespace slang::ast {
 class ClockingBlockSymbol;
@@ -61,7 +61,7 @@ using ClockingPart = std::variant<ClockingBlockEvent, ClockingDrivingVariable>;
 template <ExprLowerer Lowerer>
 auto LowerClockingPart(
     Lowerer& lowerer, WalkFrame frame, const ClockingNaming& naming,
-    const ClockingPart& part, hir::TypeId type, diag::SourceSpan span)
+    const ClockingPart& part, hir::TypeId type, source::Span span)
     -> diag::Result<hir::Expr>;
 
 // A reference to the event the block `naming` reaches stands for (LRM 14.10),
@@ -69,7 +69,7 @@ auto LowerClockingPart(
 template <ExprLowerer Lowerer>
 auto LowerClockingBlockEvent(
     Lowerer& lowerer, WalkFrame frame, const ClockingNaming& naming,
-    diag::SourceSpan span) -> diag::Result<hir::Expr>;
+    source::Span span) -> diag::Result<hir::Expr>;
 
 // What lands a drive of the output `clockvar` (LRM 14.16) on the instance of
 // the scope declaring its block that `naming` reaches. `written` is the part of
@@ -79,7 +79,7 @@ auto LowerClockingBlockEvent(
 auto LandingOf(
     UnitLowerer& unit_lowerer, const WalkFrame& frame,
     const ClockingNaming& naming, const slang::ast::ClockVarSymbol& clockvar,
-    hir::ExprId written, diag::SourceSpan span)
+    hir::ExprId written, source::Span span)
     -> diag::Result<hir::ClockingLanding>;
 
 }  // namespace lyra::lowering::ast_to_hir

@@ -10,7 +10,6 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/fixed_name.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
@@ -20,6 +19,7 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/field.hpp"
 #include "lyra/mir/stmt.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::mir {
 struct Class;
@@ -220,8 +220,8 @@ struct WalkFrame {
 
   // The piece of source being lowered: every node built into the current
   // block takes it, as the one it was lowered from. Set where the walk starts
-  // on a construct the source wrote, and no place where it starts on none.
-  diag::SourceSpan span;
+  // on a construct the source wrote, and none where it starts on none.
+  source::SpanId span;
 
   // Which value a read of an observable cell answers with while this subtree is
   // lowered. Set for the operand of a construct that reads sampled values (LRM
@@ -497,10 +497,10 @@ struct WalkFrame {
     return next;
   }
 
-  // Enters the lowering of what the source wrote at `at`.
-  [[nodiscard]] auto WithSpan(diag::SourceSpan at) const -> WalkFrame {
+  // Enters the lowering of what the source wrote at `span`.
+  [[nodiscard]] auto WithSpan(source::SpanId span) const -> WalkFrame {
     WalkFrame next = *this;
-    next.span = at;
+    next.span = span;
     return next;
   }
 

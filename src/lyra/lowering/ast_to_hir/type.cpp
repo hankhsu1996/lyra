@@ -30,7 +30,6 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/hir/class_decl.hpp"
 #include "lyra/hir/integral_constant.hpp"
@@ -56,6 +55,7 @@
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
+#include "lyra/source/span.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/random_qualifier.hpp"
 
@@ -138,7 +138,7 @@ auto LowerPredefinedInteger(
 // recursion, not flattened here.
 auto LowerExplicitPackedArray(
     UnitLowerer& unit_lowerer, const slang::ast::PackedArrayType& array,
-    bool outer_signed, diag::SourceSpan span)
+    bool outer_signed, source::Span span)
     -> diag::Result<hir::PackedArrayType> {
   auto element = unit_lowerer.InternType(array.elementType, span);
   if (!element) return std::unexpected(std::move(element.error()));
@@ -151,7 +151,7 @@ auto LowerExplicitPackedArray(
 }
 
 auto LowerPackedStruct(
-    const slang::ast::PackedStructType& struct_type, diag::SourceSpan decl_span,
+    const slang::ast::PackedStructType& struct_type, source::Span decl_span,
     UnitLowerer& unit_lowerer) -> diag::Result<hir::PackedStructType> {
   std::vector<hir::PackedAggregateField> fields;
   for (const auto& field :
@@ -174,7 +174,7 @@ auto LowerPackedStruct(
 }
 
 auto LowerPackedUnion(
-    const slang::ast::PackedUnionType& union_type, diag::SourceSpan decl_span,
+    const slang::ast::PackedUnionType& union_type, source::Span decl_span,
     UnitLowerer& unit_lowerer) -> diag::Result<hir::PackedUnionType> {
   std::vector<hir::PackedAggregateField> fields;
   for (const auto& field : MembersOfType<slang::ast::FieldSymbol>(union_type)) {
@@ -203,7 +203,7 @@ auto LowerPackedUnion(
 // default is a value the type holds, not an expression. The front end
 // evaluated it when the type was declared, so the value read here is that one.
 auto LowerMemberDefault(
-    const slang::ast::FieldSymbol& field, diag::SourceSpan span)
+    const slang::ast::FieldSymbol& field, source::SpanId span)
     -> diag::Result<std::optional<hir::ConstantValue>> {
   const auto* init = field.getInitializer();
   if (init == nullptr) {
@@ -230,7 +230,7 @@ auto LowerMemberDefault(
 // it to; an array's elements are each such a value.
 auto RandomQualifierOf(
     const slang::ast::Type& type, slang::ast::RandMode mode,
-    diag::SourceSpan span) -> diag::Result<support::RandomQualifier> {
+    source::SpanId span) -> diag::Result<support::RandomQualifier> {
   const support::RandomQualifier declared = DeclaredRandomQualifier(mode);
   switch (declared) {
     case support::RandomQualifier::kNone:
@@ -254,7 +254,7 @@ auto RandomQualifierOf(
 
 auto LowerUnpackedAggregateFields(
     std::span<const slang::ast::FieldSymbol* const> fields,
-    diag::SourceSpan decl_span, UnitLowerer& unit_lowerer)
+    source::Span decl_span, UnitLowerer& unit_lowerer)
     -> diag::Result<std::vector<hir::UnpackedAggregateField>> {
   std::vector<hir::UnpackedAggregateField> out;
   out.reserve(fields.size());
@@ -263,12 +263,12 @@ auto LowerUnpackedAggregateFields(
     if (!field_type_or) {
       return std::unexpected(std::move(field_type_or.error()));
     }
-    auto default_or = LowerMemberDefault(*field, decl_span);
+    const source::SpanId span = unit_lowerer.InternSpan(decl_span);
+    auto default_or = LowerMemberDefault(*field, span);
     if (!default_or) {
       return std::unexpected(std::move(default_or.error()));
     }
-    auto random =
-        RandomQualifierOf(field->getType(), field->randMode, decl_span);
+    auto random = RandomQualifierOf(field->getType(), field->randMode, span);
     if (!random) return std::unexpected(std::move(random.error()));
     out.push_back(
         hir::UnpackedAggregateField{
@@ -292,9 +292,8 @@ auto TypeDeclarationOf(
 }
 
 auto LowerUnpackedStruct(
-    const slang::ast::UnpackedStructType& struct_type,
-    diag::SourceSpan decl_span, UnitLowerer& unit_lowerer)
-    -> diag::Result<hir::UnpackedStructType> {
+    const slang::ast::UnpackedStructType& struct_type, source::Span decl_span,
+    UnitLowerer& unit_lowerer) -> diag::Result<hir::UnpackedStructType> {
   hir::TypeDeclarationRef declaration =
       TypeDeclarationOf(struct_type, unit_lowerer);
   auto defined = unit_lowerer.DefineType(
@@ -315,13 +314,14 @@ auto LowerUnpackedStruct(
 // order.
 auto TranslateCoverageOptions(
     UnitLowerer& unit_lowerer, const slang::ast::UnpackedStructType& declared,
-    CoverageOptions options, diag::SourceSpan decl_span)
+    CoverageOptions options, source::Span decl_span)
     -> diag::Result<hir::Type> {
   const CoverageLibrary& library = unit_lowerer.Coverage();
   for (const slang::ast::FieldSymbol* field : declared.fields) {
     if (!OptionMemberOf(library, options, field->name).has_value()) {
       return diag::Fail(
-          decl_span, diag::DiagCode::kUnsupportedTypeKind,
+          unit_lowerer.InternSpan(decl_span),
+          diag::DiagCode::kUnsupportedTypeKind,
           "the '{}' option is not yet supported", field->name);
     }
   }
@@ -334,7 +334,8 @@ auto TranslateCoverageOptions(
             return a->name == b->name && a->getType().isMatching(b->getType());
           })) {
     return diag::Fail(
-        decl_span, diag::DiagCode::kUnsupportedTypeKind,
+        unit_lowerer.InternSpan(decl_span),
+        diag::DiagCode::kUnsupportedTypeKind,
         "the type of '{}' is not yet supported under the edition of the "
         "standard asked for",
         options.type_option ? "type_option" : "option");
@@ -378,7 +379,7 @@ auto PartOnlyATaggedUnionMayHold(const slang::ast::Type& type)
 }
 
 auto LowerUnpackedUnion(
-    const slang::ast::UnpackedUnionType& union_type, diag::SourceSpan decl_span,
+    const slang::ast::UnpackedUnionType& union_type, source::Span decl_span,
     UnitLowerer& unit_lowerer) -> diag::Result<hir::UnpackedUnionType> {
   hir::TypeDeclarationRef declaration =
       TypeDeclarationOf(union_type, unit_lowerer);
@@ -397,7 +398,8 @@ auto LowerUnpackedUnion(
             if (const slang::ast::Type* part =
                     PartOnlyATaggedUnionMayHold(field->getType())) {
               return diag::Fail(
-                  decl_span, diag::DiagCode::kUnsupportedTypeKind,
+                  unit_lowerer.InternSpan(decl_span),
+                  diag::DiagCode::kUnsupportedTypeKind,
                   "an untagged union member cannot hold a '{}'; only a tagged "
                   "union may hold one",
                   part->toString());
@@ -420,7 +422,7 @@ auto LowerUnpackedUnion(
 // enumeration itself, the blocks declare different types and are compiled apart
 // for that reason rather than for this one.
 auto LowerEnum(
-    const slang::ast::EnumType& enum_type, diag::SourceSpan decl_span,
+    const slang::ast::EnumType& enum_type, source::Span decl_span,
     UnitLowerer& unit_lowerer) -> diag::Result<hir::EnumType> {
   hir::TypeDeclarationRef declaration =
       TypeDeclarationOf(enum_type, unit_lowerer);
@@ -449,7 +451,7 @@ auto LowerEnum(
 
 auto TranslateType(
     UnitLowerer& unit_lowerer, const slang::ast::Type& type,
-    diag::SourceSpan decl_span) -> diag::Result<hir::Type> {
+    source::Span decl_span) -> diag::Result<hir::Type> {
   const auto& canonical = type.getCanonicalType();
 
   switch (canonical.kind) {
@@ -632,7 +634,8 @@ auto TranslateType(
               canonical.as<slang::ast::VirtualInterfaceType>().iface)}};
     default:
       return diag::Fail(
-          decl_span, diag::DiagCode::kUnsupportedTypeKind,
+          unit_lowerer.InternSpan(decl_span),
+          diag::DiagCode::kUnsupportedTypeKind,
           "the type '{}' is not yet supported", canonical.toString());
   }
 }
@@ -699,18 +702,19 @@ auto FindOverriddenPureInExtendedInterfaces(
 // initialization every class performs. One extending `B(default)` is the
 // exception: its implicit `new` takes its base's arguments (LRM 8.17), and the
 // front end states it as a constructor of the class. This one is modeled as a
-// constructor with no
-// formals and an empty body; what construction does is composed onto that body
-// afterwards, the same way it is for a user-written constructor -- the property
-// initializers, and the arguments the base's construction is entered with.
+// constructor with no formals and an empty body; what construction does is
+// composed onto that body afterwards, the same way it is for a user-written
+// constructor -- the property initializers, and the arguments the base's
+// construction is entered with.
 auto SynthesizeDefaultConstructor(
-    hir::TypeId void_type, diag::SourceSpan span, const WalkFrame& class_frame,
-    bool track_caller) -> hir::SubroutineDecl {
+    hir::TypeId void_type, source::SpanId class_at,
+    const WalkFrame& class_frame, bool track_caller) -> hir::SubroutineDecl {
   hir::ProceduralBody body;
   // A default constructor runs nothing of its own; the class's field
   // initializers are composed into it afterwards.
   const hir::StmtId root_stmt = body.stmts.Add(
-      hir::Stmt{.label = std::nullopt, .data = hir::EmptyStmt{}, .span = span});
+      hir::Stmt{
+          .label = std::nullopt, .data = hir::EmptyStmt{}, .span = class_at});
   body.root_scope = class_frame.SealScope(
       OpenProceduralScope{
           class_frame.ProceduralScopes().Declare(),
@@ -725,7 +729,7 @@ auto SynthesizeDefaultConstructor(
       .root_stmt = root_stmt,
       .accesses = {},
       .track_caller = track_caller,
-      .span = span};
+      .span = class_at};
 }
 
 // The class declaring `member`, a method or a constraint block. A method
@@ -850,7 +854,7 @@ auto IntroducingOf(const slang::ast::Symbol& member)
 auto LowerConstraintBlockDecl(
     UnitLowerer& unit_lowerer, const slang::ast::ClassType& cls,
     const slang::ast::ConstraintBlockSymbol& block,
-    const WalkFrame& class_frame, diag::SourceSpan span)
+    const WalkFrame& class_frame, source::Span span)
     -> diag::Result<hir::SubroutineDecl> {
   auto void_type =
       unit_lowerer.InternType(cls.getCompilation().getVoidType(), span);
@@ -861,7 +865,9 @@ auto LowerConstraintBlockDecl(
       unit_lowerer.LookupProceduralScope(block),
       hir::ProceduralScopeKind::kConstraintBlock, NameInAPath(block)};
   const WalkFrame frame =
-      class_frame.WithProceduralBody(&body).WithOpenScope(&root);
+      class_frame
+          .WithProceduralBody(&body, unit_lowerer.EnterOwner(block).owner)
+          .WithOpenScope(&root);
   const bool is_pure = block.flags.has(slang::ast::ConstraintBlockFlags::Pure);
   const bool is_static =
       block.flags.has(slang::ast::ConstraintBlockFlags::Static);
@@ -876,7 +882,7 @@ auto LowerConstraintBlockDecl(
                 hir::ConstraintStmt{
                     .constraints =
                         body.constraints.Add(*std::move(constraints))},
-            .span = span});
+            .span = frame.InternSpan(span)});
   }
   body.root_scope = frame.SealScope(std::move(root));
 
@@ -890,7 +896,7 @@ auto LowerConstraintBlockDecl(
       .body = std::move(body),
       .root_stmt = root_stmt,
       .accesses = {},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 // The bodies of a class whose static variables the class keeps (LRM 6.21): its
@@ -950,7 +956,7 @@ auto UnitLowerer::MethodsOf(const slang::ast::ClassType& cls)
 }
 
 auto UnitLowerer::ConstructorDefaultsOf(
-    const slang::ast::ClassType& cls, diag::SourceSpan span)
+    const slang::ast::ClassType& cls, source::Span span)
     -> diag::Result<std::vector<std::optional<hir::ClassMethodTarget>>> {
   auto id = ResolveClass(cls, span);
   if (!id) return std::unexpected(std::move(id.error()));
@@ -1005,7 +1011,7 @@ auto UnitLowerer::StaticPropertyPositionOf(
 
 auto UnitLowerer::MakeClassMethodTarget(
     const slang::ast::ClassType& owner,
-    const slang::ast::SubroutineSymbol& method, diag::SourceSpan span)
+    const slang::ast::SubroutineSymbol& method, source::Span span)
     -> diag::Result<hir::ClassMethodTarget> {
   auto owner_id = ResolveClass(owner, span);
   if (!owner_id) return std::unexpected(std::move(owner_id.error()));
@@ -1014,7 +1020,7 @@ auto UnitLowerer::MakeClassMethodTarget(
 }
 
 auto UnitLowerer::DeclaredMethodOf(
-    const slang::ast::SubroutineSymbol& method, diag::SourceSpan span)
+    const slang::ast::SubroutineSymbol& method, source::Span span)
     -> diag::Result<std::optional<hir::DeclaredMethod>> {
   auto declaring = ResolveClass(OwningClassOf(method), span);
   if (!declaring) return std::unexpected(std::move(declaring.error()));
@@ -1027,7 +1033,7 @@ auto UnitLowerer::DeclaredMethodOf(
 }
 
 auto UnitLowerer::IsTypeAssociatedMethod(
-    const slang::ast::SubroutineSymbol& method, diag::SourceSpan span)
+    const slang::ast::SubroutineSymbol& method, source::Span span)
     -> diag::Result<bool> {
   auto published = DeclaredMethodOf(method, span);
   if (!published) return std::unexpected(std::move(published.error()));
@@ -1044,14 +1050,14 @@ auto UnitLowerer::IsTypeAssociatedMethod(
 }
 
 auto UnitLowerer::ResolveClassType(
-    const slang::ast::Type& type, diag::SourceSpan span)
+    const slang::ast::Type& type, source::Span span)
     -> diag::Result<hir::ClassId> {
   return ResolveClass(
       type.getCanonicalType().as<slang::ast::ClassType>(), span);
 }
 
 auto UnitLowerer::MakeCalleeInterface(
-    const slang::ast::SubroutineSymbol& sym, diag::SourceSpan span)
+    const slang::ast::SubroutineSymbol& sym, source::Span span)
     -> diag::Result<hir::CalleeInterface> {
   std::vector<hir::CalleeParam> params;
   params.reserve(sym.getArguments().size());
@@ -1069,7 +1075,7 @@ auto UnitLowerer::MakeCalleeInterface(
 }
 
 auto UnitLowerer::InternDefaultType(
-    const slang::ast::FormalArgumentSymbol& formal, diag::SourceSpan span)
+    const slang::ast::FormalArgumentSymbol& formal, source::Span span)
     -> diag::Result<hir::TypeId> {
   switch (ParamDirectionOf(formal)) {
     case hir::ParamDirection::kInput:
@@ -1085,7 +1091,7 @@ auto UnitLowerer::InternDefaultType(
 
 auto UnitLowerer::MakeEvaluatorInterface(
     std::span<const slang::ast::FormalArgumentSymbol* const> parameters,
-    diag::SourceSpan span) -> diag::Result<hir::CalleeInterface> {
+    source::Span span) -> diag::Result<hir::CalleeInterface> {
   std::vector<hir::CalleeParam> params;
   params.reserve(parameters.size());
   for (const slang::ast::FormalArgumentSymbol* parameter : parameters) {
@@ -1101,7 +1107,7 @@ auto UnitLowerer::MakeEvaluatorInterface(
 
 auto UnitLowerer::MakeClassPropertyTarget(
     const slang::ast::ClassType& owner,
-    const slang::ast::ClassPropertySymbol& prop, diag::SourceSpan span)
+    const slang::ast::ClassPropertySymbol& prop, source::Span span)
     -> diag::Result<hir::ClassPropertyTarget> {
   if (const auto* held = InheritedCovergroupProperty(prop)) {
     return MakeClassPropertyTarget(
@@ -1121,7 +1127,7 @@ auto UnitLowerer::MakeClassPropertyTarget(
 }
 
 auto UnitLowerer::ResolveClass(
-    const slang::ast::ClassType& cls, diag::SourceSpan span)
+    const slang::ast::ClassType& cls, source::Span span)
     -> diag::Result<hir::ClassId> {
   // A class `std` declares is the class Lyra's definition of it is, wherever
   // it is named.
@@ -1162,7 +1168,7 @@ auto UnitLowerer::Defining(const slang::ast::SubroutineSymbol& method) const
 }
 
 auto UnitLowerer::InternOwnClass(
-    const slang::ast::ClassType& cls, diag::SourceSpan span)
+    const slang::ast::ClassType& cls, source::Span span)
     -> diag::Result<hir::ClassId> {
   // Idempotent: a repeat call for the same class returns the id the first
   // mint installed. The cache entry is populated before body population, so a
@@ -1183,7 +1189,7 @@ auto UnitLowerer::InternOwnClass(
 
   auto decl_owner = std::make_unique<hir::ClassDecl>();
   hir::ClassDecl& decl = *decl_owner;
-  decl.span = frontend::PointSpanOf(cls.location);
+  decl.span = EnterOwner(cls).declared_at;
   decl.fixed_name = FixedNameOf(cls);
 
   // A class is the declaration scope that owns the lexical scopes of every
@@ -1249,7 +1255,8 @@ auto UnitLowerer::InternOwnClass(
     }
     auto prop_type = InternPropertyType(prop, span);
     if (!prop_type) return std::unexpected(std::move(prop_type.error()));
-    auto random = RandomQualifierOf(prop.getType(), prop.randMode, span);
+    auto random =
+        RandomQualifierOf(prop.getType(), prop.randMode, InternSpan(span));
     if (!random) return std::unexpected(std::move(random.error()));
     // LRM 8.9 / 8.10 keyword position: `static <T> x` marks a type-associated
     // property, whose storage the type owns rather than each object of it.
@@ -1665,9 +1672,10 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
     -> hir::ClassDecl {
   const slang::ast::ClassType& cls = *pending.cls;
   hir::ClassDecl& decl = *pending.decl;
-  // What lowering the class's body states or refuses without a place of its
+  // What lowering the class's body states or refuses without a span of its
   // own stands at the class.
-  const diag::SourceSpan span = decl.span;
+  const source::Span span = frontend::PointSpanOf(cls.location);
+  const source::OwnerId class_owner = EnterOwner(cls).owner;
   const ClassMethods& members = *pending.members;
   const auto& defined_methods = members.defined;
   const auto& pure_prototypes = members.pure_prototypes;
@@ -1676,10 +1684,11 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
   // the run-time classes its bodies name are its own run-time class's to
   // resolve.
   const WalkFrame class_frame =
-      WalkFrame{}
+      OutermostFrame()
           .WithDeclaringScope(
               DeclaringScopeChain(*pending.replicating_scope),
               pending.replicating_scope)
+          .WithSourceOwner(class_owner)
           .WithProceduralScopeOwner(&cls, &decl.procedural_scopes)
           .WithRunTimeClassReferences(
               IsInstanceScope(*pending.replicating_scope)
@@ -1760,7 +1769,8 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
     if (passes_back) {
       Report(
           diag::Make(
-              span, diag::DiagCode::kUnsupportedClassFeature,
+              class_frame.InternSpan(span),
+              diag::DiagCode::kUnsupportedClassFeature,
               "a constructor with an 'output' or 'inout' argument is not yet "
               "supported"));
       constructor_refused = true;
@@ -1780,7 +1790,7 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
       user_constructor.has_value()
           ? *std::move(user_constructor)
           : SynthesizeDefaultConstructor(
-                unit_.builtins.void_type, span, class_frame,
+                unit_.builtins.void_type, decl.span, class_frame,
                 DeclaredInLibraryText(cls));
 
   // A property initializer (LRM 8.7) runs during construction and may read
@@ -1788,10 +1798,10 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
   // -- the one that resolves a property name to a receiver-relative reference
   // -- into the constructor body's expression arena that holds it. The class is
   // the containing symbol so any structural name in the initializer routes from
-  // the class's position.
+  // the class's position, and its pieces of source are the class's.
   ProcessLowerer init_lowerer(*this, cls);
   const WalkFrame init_frame =
-      class_frame.WithProceduralBody(&constructor.body);
+      class_frame.WithProceduralBody(&constructor.body, class_owner);
 
   // A class that extends another always enters its base's construction, so the
   // arguments that construction carries are settled here whether or not the
@@ -1841,8 +1851,9 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
     decl.run_time_class_linkage.base = *std::move(base_class);
     decl.base_call = hir::BaseCall{
         .arguments = *std::move(base_arguments),
-        .span =
-            written != nullptr ? frontend::SpanOf(written->sourceRange) : span};
+        .span = init_frame.InternSpan(
+            written != nullptr ? frontend::SpanOf(written->sourceRange)
+                               : span)};
     return {};
   };
   if (const auto* base_type = cls.getBaseClass();
@@ -1875,7 +1886,7 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
   // static property of the same class reads it as `Cls::other_prop` (a
   // `StaticPropertyRef`), never through the constructor's receiver.
   const WalkFrame static_init_frame =
-      class_frame.WithProceduralBody(&decl.static_init);
+      class_frame.WithProceduralBody(&decl.static_init, class_owner);
   for (const auto& prop : MembersOfType<slang::ast::ClassPropertySymbol>(cls)) {
     if (prop.getParentScope() != &cls) continue;
     const auto* init = prop.getInitializer();
@@ -1941,15 +1952,14 @@ auto UnitLowerer::AddComposedType(hir::Type type) const -> hir::TypeId {
 }
 
 auto UnitLowerer::InternPropertyType(
-    const slang::ast::ClassPropertySymbol& prop, diag::SourceSpan span)
+    const slang::ast::ClassPropertySymbol& prop, source::Span span)
     -> diag::Result<hir::TypeId> {
   auto declared = InternType(prop.getType(), span);
   if (!declared || !IsHeldWeakly(prop)) return declared;
   return AddComposedType(hir::Type{hir::WeakHandleType{.handle = *declared}});
 }
 
-auto UnitLowerer::InternType(
-    const slang::ast::Type& type, diag::SourceSpan span)
+auto UnitLowerer::InternType(const slang::ast::Type& type, source::Span span)
     -> diag::Result<hir::TypeId> {
   const auto* canonical = &type.getCanonicalType();
   if (const auto it = type_cache_.find(canonical); it != type_cache_.end()) {
@@ -1963,14 +1973,14 @@ auto UnitLowerer::InternType(
 }
 
 auto UnitLowerer::InternExpressionType(
-    const slang::ast::Expression& expr, diag::SourceSpan span)
+    const slang::ast::Expression& expr, source::Span span)
     -> diag::Result<hir::TypeId> {
   return IsNumberedFromZero(expr) ? InternResultType(*expr.type, span)
                                   : InternType(*expr.type, span);
 }
 
 auto UnitLowerer::InternResultType(
-    const slang::ast::Type& type, diag::SourceSpan span)
+    const slang::ast::Type& type, source::Span span)
     -> diag::Result<hir::TypeId> {
   // The type the operand handed up is translated and not interned: its
   // outermost range is one a value outside the name may have placed, and a type

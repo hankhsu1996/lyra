@@ -10,7 +10,6 @@
 
 #include "lyra/base/component_index.hpp"
 #include "lyra/base/internal_error.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/mir/binary_op.hpp"
 #include "lyra/mir/block_body_ordinal.hpp"
 #include "lyra/mir/block_id.hpp"
@@ -26,6 +25,7 @@
 #include "lyra/mir/static_variable_id.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/unary_op.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/value_operation.hpp"
 
@@ -776,13 +776,13 @@ using ExprData = std::variant<
     FieldAccessExpr, SliceExpr, IndexExpr, ClosureExpr, CompositeExpr,
     TaggedUnionExpr, AwaitExpr, WaitExpr>;
 
-// `span` is the piece of source the node was lowered from, or no place where
-// it was lowered from none, as the front end gave it; only the front end opens
-// it.
 struct Expr {
   ExprData data;
   TypeId type;
-  diag::SourceSpan span{};
+  // The piece of source the node was lowered from, or none where it was
+  // lowered from none; where that piece lies is asked only of the spans of the
+  // lowering it came from.
+  source::SpanId span{};
 };
 
 [[nodiscard]] inline auto MakeLocalRefExpr(LocalId var, TypeId type) -> Expr {

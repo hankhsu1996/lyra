@@ -4,10 +4,10 @@
 // IncDec (LRM 11.4.2 increment/decrement).
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span.hpp"
 
 namespace slang::ast {
 class AssignmentExpression;
@@ -26,12 +26,12 @@ namespace lyra::lowering::ast_to_hir {
 template <ExprLowerer Lowerer>
 auto LowerAssignmentExpr(
     Lowerer& lowerer, WalkFrame frame,
-    const slang::ast::AssignmentExpression& as, diag::SourceSpan span)
+    const slang::ast::AssignmentExpression& as, source::Span span)
     -> diag::Result<hir::Expr>;
 
 template <ExprLowerer Lowerer>
 auto LowerIncDecExpr(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::UnaryExpression& un,
-    diag::SourceSpan span) -> diag::Result<hir::Expr>;
+    source::Span span) -> diag::Result<hir::Expr>;
 
 }  // namespace lyra::lowering::ast_to_hir

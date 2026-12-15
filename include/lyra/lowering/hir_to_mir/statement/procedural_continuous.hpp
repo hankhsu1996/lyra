@@ -7,7 +7,6 @@
 #include <string>
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/stmt.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
@@ -16,6 +15,7 @@
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/stmt.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/takeover_level.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -46,7 +46,7 @@ struct TakenPart {
 // where it was named.
 [[nodiscard]] auto TakeoverPart(
     mir::CompilationUnit& unit, const WalkFrame& frame, const AccessPath& place,
-    diag::SourceSpan span) -> diag::Result<TakenPart>;
+    source::SpanId span) -> diag::Result<TakenPart>;
 
 // What a takeover of `place` is driven with to show `value` there: a value of
 // the type its holder holds, of which the takeover reads the positions it

@@ -8,7 +8,6 @@
 #include "lyra/base/hash.hpp"
 #include "lyra/base/interner.hpp"
 #include "lyra/base/registry.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/class_id.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/field_id.hpp"
@@ -19,6 +18,7 @@
 #include "lyra/hir/static_property_id.hpp"
 #include "lyra/hir/subroutine.hpp"
 #include "lyra/hir/value_ref.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::hir {
 
@@ -64,11 +64,11 @@ struct StaticPropertyInit {
 // formal -- so an empty list means the base takes nothing rather than that
 // nobody computed one.
 //
-// `span` is where the source enters the base: the call it wrote, or the class
-// where it wrote none.
+// Its piece of source is where the source enters the base: the call it wrote,
+// or the class where it wrote none.
 struct BaseCall {
   std::vector<ExprId> arguments;
-  diag::SourceSpan span;
+  source::SpanId span;
 
   auto operator==(const BaseCall&) const -> bool = default;
 };
@@ -145,11 +145,11 @@ struct RunTimeClassLinkage {
 // coordinate: a property's is where the class places it, and a method's is its
 // position among the methods the class declares.
 //
-// `span` is where the source declares the class. What is built for the class
-// as a whole -- the code linking its run-time class and running its static
-// initializers, and what `randomize()` and a copy run -- was written nowhere of
-// its own and is reported there, as a C++ compiler places the members it
-// declares implicitly at the class.
+// Its piece of source is where the source declares the class. What is built
+// for the class as a whole -- the code linking its run-time class and running
+// its static initializers, and what `randomize()` and a copy run -- was written
+// nowhere of its own and is reported there, as a C++ compiler places the
+// members it declares implicitly at the class.
 //
 // `constructor` is the class's `new` (LRM 8.7). Every regular class has
 // one: the user-written `function new` when the source declares it, the
@@ -203,7 +203,7 @@ struct RunTimeClassLinkage {
 // processes', so a body reaches its scope tree the same way wherever it was
 // declared.
 struct ClassDecl {
-  diag::SourceSpan span;
+  source::SpanId span;
   base::Registry<SubroutineDecl, MethodId> methods;
   SubroutineDecl constructor;
   BaseCall base_call;

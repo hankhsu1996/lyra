@@ -7,13 +7,13 @@
 
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span.hpp"
 
 namespace slang::ast {
 class BinaryExpression;
@@ -31,15 +31,15 @@ namespace lyra::lowering::ast_to_hir {
 template <ExprLowerer Lowerer>
 auto LowerUnaryExpr(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::UnaryExpression& un,
-    diag::SourceSpan span) -> diag::Result<hir::Expr>;
+    source::Span span) -> diag::Result<hir::Expr>;
 template <ExprLowerer Lowerer>
 auto LowerBinaryExpr(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::BinaryExpression& bin,
-    diag::SourceSpan span) -> diag::Result<hir::Expr>;
+    source::Span span) -> diag::Result<hir::Expr>;
 template <ExprLowerer Lowerer>
 auto LowerConditionalExpr(
     Lowerer& lowerer, WalkFrame frame,
-    const slang::ast::ConditionalExpression& cond, diag::SourceSpan span)
+    const slang::ast::ConditionalExpression& cond, source::Span span)
     -> diag::Result<hir::Expr>;
 
 // `operand` as a value of `type`: a `null` converted to it, and any other
@@ -64,7 +64,7 @@ auto ComparandsOf(
 template <ExprLowerer Lowerer>
 auto LowerConversionExpr(
     Lowerer& lowerer, WalkFrame frame,
-    const slang::ast::ConversionExpression& conv, diag::SourceSpan span)
+    const slang::ast::ConversionExpression& conv, source::Span span)
     -> diag::Result<hir::Expr>;
 
 }  // namespace lyra::lowering::ast_to_hir

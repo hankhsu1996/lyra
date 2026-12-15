@@ -38,6 +38,7 @@
 #include "lyra/driver/runtime_export.hpp"
 #include "lyra/driver/subprocess.hpp"
 #include "lyra/profiling/time_trace.hpp"
+#include "lyra/source/source_manager.hpp"
 #include "lyra/stable_hash/fingerprint.hpp"
 #include "lyra/statistics/statistics.hpp"
 #include "lyra/status/status.hpp"
@@ -699,9 +700,9 @@ auto CompileEach(std::size_t count, std::size_t width, Compile compile)
             return;
           }
           failures->notes.push_back(
-              diag::NoteDiagItem{
-                  .span = result.error().primary.span,
-                  .message = std::move(result.error().primary.message)});
+              diag::Diagnostic::Note{
+                  .span = result.error().span,
+                  .message = std::move(result.error().message)});
           std::ranges::move(
               result.error().notes, std::back_inserter(failures->notes));
           return;
@@ -1301,13 +1302,15 @@ auto LinkProgram(
 }
 
 auto CppProjectSink::Write(
-    const mir::CompilationUnit& unit, diag::DiagnosticSink& refusals) const
-    -> std::optional<WrittenUnit> {
-  const profiling::TimeTraceScope span(
+    const mir::CompilationUnit& unit, const source::PresumedLocs& positions,
+    diag::DiagnosticSink& refusals) const -> std::optional<WrittenUnit> {
+  const profiling::TimeTraceScope traced(
       "emit C++", [&] { return unit.body_name; });
   const base::WorkStage stage("cpp");
   const backend::cpp::CppUnitArtifacts artifacts = backend::cpp::EmitCppUnit(
-      unit, backend::cpp::TypeOperationBodiesOf(unit, body_builder_for_(unit)),
+      unit,
+      backend::cpp::TypeOperationBodiesOf(
+          unit, body_builder_for_(unit, positions)),
       refusals);
   if (refusals.HasErrors()) {
     return std::nullopt;
@@ -1411,13 +1414,10 @@ void CppProjectSink::Collect(WrittenUnit written) {
 }
 
 void CppProjectSink::Finish(
-    const mir::CompilationUnit& root, std::string_view notices) {
+    const mir::CompilationUnit& root, WrittenUnit written,
+    std::string_view notices) {
   const base::WorkStage stage("cpp");
-  std::optional<WrittenUnit> written = Write(root, *sink_);
-  if (!written) {
-    return;
-  }
-  Collect(*std::move(written));
+  Collect(std::move(written));
   if (sink_->HasErrors()) {
     return;
   }

@@ -15,7 +15,6 @@
 #include "lyra/base/arena.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/diag/source_manager.hpp"
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/code_source.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -32,6 +31,7 @@
 #include "lyra/mir/verify.hpp"
 #include "lyra/mir_transform/block_rebuild.hpp"
 #include "lyra/mir_transform/state_caller_locations.hpp"
+#include "lyra/source/source_manager.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/movability.hpp"
@@ -78,8 +78,8 @@ struct ForEvaluationOrder {
   // What the order of the body's evaluations asks of its nodes.
   mir::EvaluationOrder* order;
   // Where the source a check reports at is found.
-  const diag::SourceManager* sources;
-  // What the body is the code of, which a check naming no place reports.
+  const source::PresumedLocs* positions;
+  // What the body is the code of, which a check naming no span reports.
   const mir::CodeSource* at;
 };
 
@@ -1137,7 +1137,7 @@ class BodyTemporaries {
     const ForEvaluationOrder& ordering = std::get<ForEvaluationOrder>(given_);
     auto& check = std::get<mir::CallExpr>(assertion.data);
     const mir::ExprId location = BuildCallLocation(
-        *unit_, *ordering.sources, *ordering.at, *code_, check, node.span,
+        *unit_, *ordering.positions, *ordering.at, *code_, check, node.span,
         rebuild);
     check.arguments.push_back(location);
     evaluations_.back().steps.push_back(rebuild.Add(
@@ -1252,7 +1252,7 @@ auto OrderEvaluationOnBody(
   }
   mir::EvaluationOrder order(unit.types, *code.body);
   const ForEvaluationOrder ordering{
-      .order = &order, .sources = context.sources, .at = context.at};
+      .order = &order, .positions = context.positions, .at = context.at};
   if (!HasOrderToMakeExplicit(unit, *code.body, ordering) &&
       !ReachesACheckedMember(unit, *code.body)) {
     return std::nullopt;

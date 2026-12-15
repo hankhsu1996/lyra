@@ -3,14 +3,13 @@
 #include <cstdint>
 #include <format>
 #include <string>
-#include <variant>
 
 #include "lyra/base/internal_error.hpp"
-#include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/diagnostic_renderer.hpp"
+#include "lyra/diag/kind.hpp"
 #include "lyra/diag/sink.hpp"
-#include "lyra/diag/source_manager.hpp"
-#include "lyra/diag/source_span.hpp"
+#include "lyra/source/span.hpp"
 
 namespace lyra::diag {
 
@@ -32,49 +31,39 @@ auto Said(DiagKind kind, const std::string& message) -> std::string {
   throw InternalError("diag::Said: invalid DiagKind");
 }
 
-// The place a message is about, where no place is the span that is none.
-auto PlaceOf(const DiagSpan& diag_span) -> SourceSpan {
-  return std::visit(
-      Overloaded{
-          [](const SourceSpan& span) { return span; },
-          [](UnknownSpan) { return SourceSpan{}; },
-      },
-      diag_span);
-}
-
 }  // namespace
 
 auto RenderDiagnostic(
-    const Diagnostic& diag, const SourceManager& source_manager,
-    const RenderOptions& opts) -> std::string {
-  std::string out = source_manager.Show(
-      diag.primary.kind, PlaceOf(diag.primary.span),
-      Said(diag.primary.kind, diag.primary.message), opts.use_color);
+    const DiagnosticSink::Entry& entry, const DiagnosticRenderer& renderer)
+    -> std::string {
+  const Diagnostic& diag = entry.diagnostic;
+  std::string out = renderer.EmitDiagnostic(
+      diag.Kind(), entry.SpanOf(diag.span), Said(diag.Kind(), diag.message));
   for (const auto& note : diag.notes) {
-    out += source_manager.Show(
-        DiagKind::kNote, PlaceOf(note.span), note.message, opts.use_color);
+    out += renderer.EmitDiagnostic(
+        DiagKind::kNote, entry.SpanOf(note.span), note.message);
   }
   return out;
 }
 
 auto RenderDiagnostics(
-    const DiagnosticSink& sink, const SourceManager& source_manager,
-    const RenderOptions& opts) -> std::string {
+    const DiagnosticSink& sink, const DiagnosticRenderer& renderer)
+    -> std::string {
   std::string out;
-  for (const auto& d : sink.Diagnostics()) {
-    out += RenderDiagnostic(d, source_manager, opts);
+  for (const DiagnosticSink::Entry& entry : sink.Entries()) {
+    out += RenderDiagnostic(entry, renderer);
   }
   const std::uint32_t error_count = sink.ErrorCount();
   const std::uint32_t warning_count = sink.WarningCount();
   // Said where the errors stop, and counted with none of them, so the count is
   // of what the reader was shown.
   if (sink.TooManyErrors()) {
-    out += source_manager.Show(
-        DiagKind::kError, SourceSpan{}, "too many errors emitted, stopping now",
-        opts.use_color);
-    out += source_manager.Show(
-        DiagKind::kNote, SourceSpan{},
-        "give '--error-limit 0' to show every error", opts.use_color);
+    out += renderer.EmitDiagnostic(
+        DiagKind::kError, source::Span{},
+        "too many errors emitted, stopping now");
+    out += renderer.EmitDiagnostic(
+        DiagKind::kNote, source::Span{},
+        "give '--error-limit 0' to show every error");
   }
   if (error_count == 0 && warning_count == 0) {
     return out;

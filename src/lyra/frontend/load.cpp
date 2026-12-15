@@ -136,7 +136,7 @@ auto Elaborate(slang::driver::Driver& driver) -> std::optional<ParseResult> {
   constexpr std::uint32_t kFrontEndErrorLimit = 20;
   return ParseResult{
       .compilation = driver.createCompilation(),
-      .diag_sources = SlangSourceManager(driver.sourceManager),
+      .sources = SlangSourceManager(driver.sourceManager),
       .force_targets = parts_forced ? support::ForceTargets::kParts
                                     : support::ForceTargets::kWholeVariables,
       .error_limit = driver.options.errorLimit.value_or(kFrontEndErrorLimit)};

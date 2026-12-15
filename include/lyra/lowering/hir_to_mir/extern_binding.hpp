@@ -37,8 +37,7 @@ void InitializeExternStorage(
 // declared, since it has no body of its own.
 [[nodiscard]] auto ExternFunctionCode(
     UnitLowerer& unit_lowerer, mir::ClassId owner, mir::FieldId storage,
-    const ExternBinding& binding, diag::SourceSpan declared)
-    -> mir::CallableCode;
+    const ExternBinding& binding, source::SpanId declared) -> mir::CallableCode;
 
 // The body of such a task, in `frame`: it runs what the object keeps in its
 // field `storage`, and every definition at once where there may be several
@@ -54,8 +53,7 @@ auto WriteExternTaskBody(
 // subroutine it binds is declared.
 [[nodiscard]] auto ExternBindCode(
     UnitLowerer& unit_lowerer, mir::ClassId owner, mir::FieldId storage,
-    const ExternBinding& binding, diag::SourceSpan declared)
-    -> mir::CallableCode;
+    const ExternBinding& binding, source::SpanId declared) -> mir::CallableCode;
 
 // The class of what the class declaring the method `definition` hands over for
 // it: it implements the abstract class `binding` states, holds the object it
@@ -64,6 +62,6 @@ auto WriteExternTaskBody(
 // it stands at `declared_at`, where that body is declared.
 [[nodiscard]] auto DefineExternCallback(
     UnitLowerer& unit_lowerer, mir::CallableId definition,
-    diag::SourceSpan declared_at, const ExternBinding& binding) -> mir::ClassId;
+    source::SpanId declared_at, const ExternBinding& binding) -> mir::ClassId;
 
 }  // namespace lyra::lowering::hir_to_mir

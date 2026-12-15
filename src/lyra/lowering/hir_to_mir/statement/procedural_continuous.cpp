@@ -25,7 +25,6 @@
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
-#include "lyra/mir/type.hpp"
 #include "lyra/support/callable_bounds.hpp"
 #include "lyra/support/takeover_level.hpp"
 
@@ -61,7 +60,7 @@ auto LevelOperand(
 
 auto TakeoverPart(
     mir::CompilationUnit& unit, const WalkFrame& frame, const AccessPath& place,
-    diag::SourceSpan span) -> diag::Result<TakenPart> {
+    source::SpanId span) -> diag::Result<TakenPart> {
   const std::expected<PositionsOfPart, UnnumberedPart> named =
       PositionsNamedBy(unit, frame, place);
   if (!named) {

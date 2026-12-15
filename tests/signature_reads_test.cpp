@@ -27,6 +27,7 @@
 #include "lyra/hir/lowering_values.hpp"
 #include "lyra/hir/unit_signature.hpp"
 #include "lyra/hir/unit_signatures.hpp"
+#include "lyra/source/source_manager.hpp"
 #include "tests/elaborated_text.hpp"
 
 namespace lyra::hir {
@@ -73,16 +74,15 @@ auto LowerDesign(std::string_view source) -> std::vector<Lowering> {
   diag::DiagnosticSink sink;
   auto design = compiler::DeclareUnits(
       std::move(text.front.elaborated->compilation), support::LoweringPolicy{},
-      sink, text.front.elaborated->diag_sources);
+      sink, text.front.elaborated->sources);
   EXPECT_TRUE(design.has_value()) << "the design did not declare";
   if (!design.has_value()) return {};
 
   std::vector<Lowering> lowerings;
   compiler::LowerToHir(
       *design, sink, 1,
-      [](Lowering lowered, diag::DiagnosticSink&) -> std::optional<Lowering> {
-        return lowered;
-      },
+      [](Lowering lowered, const source::PresumedLocs&,
+         diag::DiagnosticSink&) -> std::optional<Lowering> { return lowered; },
       [&lowerings](Lowering lowered) {
         lowerings.push_back(std::move(lowered));
       });

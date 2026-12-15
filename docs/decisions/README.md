@@ -24,9 +24,11 @@ Status line.
 - [front-end-semantic-boundary](front-end-semantic-boundary.md) -- the front end owns what a name
   denotes and what a procedure is sensitive to; Lyra translates what it resolved and never
   recomputes it.
-- [a-place-in-the-source-is-the-front-ends](a-place-in-the-source-is-the-front-ends.md) -- a place
-  is held as the front end gave it, the front end shows every message, and a message opens with
-  `error:`, `warning:` or `note:`.
+- [a-place-in-the-source-is-the-front-ends](a-place-in-the-source-is-the-front-ends.md) -- the front
+  end shows every message, and a message opens with `error:`, `warning:` or `note:`.
+- [a-piece-of-source-is-named-by-its-lowering](a-piece-of-source-is-named-by-its-lowering.md) -- a
+  construct names its piece of source by an owner and a number its lowering gives, the front end's
+  span is held once in the lowering's table, and a message stands at the id until it is shown.
 - [the-front-end-fork-keeps-a-branch-per-release](the-front-end-fork-keeps-a-branch-per-release.md)
   -- the slang fork keeps one branch per upstream release, which only grows, so every pinned commit
   stays fetchable.

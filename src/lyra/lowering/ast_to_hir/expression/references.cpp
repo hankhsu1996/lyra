@@ -88,8 +88,7 @@ auto IsValidOnlyForItsCall(const slang::ast::VariableSymbol& var) -> bool {
 // classification of each (a plausible referent like a specparam is a conscious
 // entry, not a silent omission), and a kind added by a future slang release
 // fails to compile until it is classified here.
-auto ResolveReferent(
-    const slang::ast::ValueSymbol& value, diag::SourceSpan span)
+auto ResolveReferent(const slang::ast::ValueSymbol& value, source::SpanId span)
     -> diag::Result<NamedReferent> {
   using slang::ast::SymbolKind;
   const auto declared = [&](Referent kind) -> diag::Result<NamedReferent> {
@@ -308,7 +307,7 @@ auto UnsupportedReferentMessage(Referent referent) -> base::DiagMessage {
 
 }  // namespace
 
-auto FailOnUnsupportedReferent(Referent referent, diag::SourceSpan span)
+auto FailOnUnsupportedReferent(Referent referent, source::SpanId span)
     -> std::unexpected<diag::Diagnostic> {
   return diag::Fail(
       span, diag::DiagCode::kUnsupportedNonVariableNamedReference,
@@ -323,9 +322,9 @@ namespace {
 // walked -- so one resolution serves the procedural, structural, and
 // hierarchical entries alike.
 auto MakePatternVarRefExpr(
-    UnitLowerer& unit_lowerer, const slang::ast::PatternVarSymbol& sym,
-    const slang::ast::Type& type, diag::SourceSpan span)
-    -> diag::Result<hir::Expr> {
+    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    const slang::ast::PatternVarSymbol& sym, const slang::ast::Type& type,
+    source::Span span) -> diag::Result<hir::Expr> {
   const auto pattern = unit_lowerer.LookupPatternVar(sym);
   if (!pattern.has_value()) {
     throw InternalError(
@@ -336,7 +335,8 @@ auto MakePatternVarRefExpr(
   auto type_id = unit_lowerer.InternType(type, span);
   if (!type_id) return std::unexpected(std::move(type_id.error()));
   return hir::MakeRefExpr(
-      hir::PatternVarRef{.pattern = *pattern}, *type_id, span);
+      hir::PatternVarRef{.pattern = *pattern}, *type_id,
+      frame.InternSpan(span));
 }
 
 // A name of a variable or a constant the body declares, typed by the type the
@@ -344,12 +344,13 @@ auto MakePatternVarRefExpr(
 // initializes (LRM 10.5), and that name is lowered before the declaration it
 // names is complete.
 auto MakeProceduralVarRefExpr(
-    UnitLowerer& unit_lowerer, hir::ProceduralVarId var,
-    const slang::ast::Type& type, diag::SourceSpan span)
+    UnitLowerer& unit_lowerer, const WalkFrame& frame, hir::ProceduralVarId var,
+    const slang::ast::Type& type, source::Span span)
     -> diag::Result<hir::Expr> {
   auto type_id = unit_lowerer.InternType(type, span);
   if (!type_id) return std::unexpected(std::move(type_id.error()));
-  return hir::MakeRefExpr(hir::ProceduralVarRef{.var = var}, *type_id, span);
+  return hir::MakeRefExpr(
+      hir::ProceduralVarRef{.var = var}, *type_id, frame.InternSpan(span));
 }
 
 // An enumeration's members are part of what the type is (LRM 6.19), so this
@@ -358,7 +359,7 @@ auto MakeProceduralVarRefExpr(
 // are compiled apart for that reason rather than for this one.
 auto MakeEnumValueExpr(
     const slang::ast::EnumValueSymbol& sym, hir::TypeId type,
-    diag::SourceSpan span) -> hir::Expr {
+    source::SpanId span) -> hir::Expr {
   const auto& cv = sym.getValue();
   if (!cv.isInteger()) {
     throw InternalError("MakeEnumValueExpr: enum value is not integral");
@@ -379,35 +380,38 @@ auto MakeEnumValueExpr(
 // holds. One of these that every object of this unit holds alike is folded
 // here too, each lowering folding its own value.
 auto MakeParameterConstantExpr(
-    UnitLowerer& unit_lowerer, const slang::ast::Symbol& sym,
-    const slang::ast::Type& type, diag::SourceSpan span)
-    -> diag::Result<hir::Expr> {
+    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    const slang::ast::Symbol& sym, const slang::ast::Type& type,
+    source::Span span) -> diag::Result<hir::Expr> {
   auto type_id = unit_lowerer.InternType(type, span);
   if (!type_id) return std::unexpected(std::move(type_id.error()));
   auto value = unit_lowerer.ParameterValueOf(
-      sym.as<slang::ast::ParameterSymbol>(), span);
+      sym.as<slang::ast::ParameterSymbol>(), frame.InternSpan(span));
   if (!value) return std::unexpected(std::move(value.error()));
-  return MakeConstantValueExpr(*std::move(value), *type_id, span);
+  return MakeConstantValueExpr(
+      *std::move(value), *type_id, frame.InternSpan(span));
 }
 
 }  // namespace
 
 auto MakeEnumConstantExpr(
-    UnitLowerer& unit_lowerer, const slang::ast::Symbol& sym,
-    const slang::ast::Type& type, diag::SourceSpan span)
-    -> diag::Result<hir::Expr> {
+    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    const slang::ast::Symbol& sym, const slang::ast::Type& type,
+    source::Span span) -> diag::Result<hir::Expr> {
   auto type_id = unit_lowerer.InternType(type, span);
   if (!type_id) return std::unexpected(std::move(type_id.error()));
   const auto* enumeration =
       unit_lowerer.Unit().types.Get(*type_id).As<hir::EnumType>();
   if (enumeration == nullptr) {
     return MakeEnumValueExpr(
-        sym.as<slang::ast::EnumValueSymbol>(), *type_id, span);
+        sym.as<slang::ast::EnumValueSymbol>(), *type_id,
+        frame.InternSpan(span));
   }
   for (const hir::EnumMember& member :
        unit_lowerer.DefinitionOf(*enumeration).members) {
     if (member.name == sym.name) {
-      return MakeIntegerLiteralFromConstant(member.value, *type_id, span);
+      return MakeIntegerLiteralFromConstant(
+          member.value, *type_id, frame.InternSpan(span));
     }
   }
   throw InternalError(
@@ -425,15 +429,15 @@ namespace {
 // iteration parameters, not a variable of the enclosing scope, so neither pass
 // class's variable storage is consulted.
 auto MakeIterationElementRefExpr(
-    UnitLowerer& unit_lowerer, const slang::ast::NamedValueExpression& named,
-    hir::WithClauseDepth clause, diag::SourceSpan span)
-    -> diag::Result<hir::Expr> {
+    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    const slang::ast::NamedValueExpression& named, hir::WithClauseDepth clause,
+    source::Span span) -> diag::Result<hir::Expr> {
   auto type_id = unit_lowerer.InternExpressionType(named, span);
   if (!type_id) return std::unexpected(std::move(type_id.error()));
   return MakeRefExpr(
       hir::IterationBindingRef{
           .clause = clause, .role = hir::IterationBindingRole::kElement},
-      *type_id, span);
+      *type_id, frame.InternSpan(span));
 }
 
 // A read of a property Lyra's definitions hold weakly (LRM 8.30.3): the object
@@ -441,8 +445,8 @@ auto MakeIterationElementRefExpr(
 auto LowerReadWeaklyHeld(
     UnitLowerer& unit_lowerer, const WalkFrame& frame,
     const slang::ast::ClassPropertySymbol& prop, hir::TypeId read_as,
-    diag::SourceSpan span) -> diag::Result<hir::Expr> {
-  auto stored = LowerWeaklyHeldStorage(unit_lowerer, prop, span);
+    source::Span span) -> diag::Result<hir::Expr> {
+  auto stored = LowerWeaklyHeldStorage(unit_lowerer, frame, prop, span);
   if (!stored) return std::unexpected(std::move(stored.error()));
   return hir::Expr{
       .type = read_as,
@@ -453,13 +457,13 @@ auto LowerReadWeaklyHeld(
                       .method = support::BuiltinFn::kWeakUpgrade,
                       .receiver = frame.Exprs().Add(*std::move(stored))},
               .arguments = {}},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 auto MakeClassPropertyRefExpr(
     UnitLowerer& unit_lowerer, const WalkFrame& frame,
     const slang::ast::Symbol& sym, const slang::ast::Type& type,
-    diag::SourceSpan span) -> diag::Result<hir::Expr> {
+    source::Span span) -> diag::Result<hir::Expr> {
   // A name of a covergroup's options is lowered as those options wherever it
   // is written (LRM 19.10), so it is no property of a class here.
   if (IsCovergroupMember(sym)) {
@@ -482,7 +486,8 @@ auto MakeClassPropertyRefExpr(
   if (prop.lifetime == slang::ast::VariableLifetime::Static) {
     auto property = unit_lowerer.ResolveStaticPropertyTarget(frame, prop, span);
     if (!property) return std::unexpected(std::move(property.error()));
-    return hir::MakeValueTargetRefExpr(*property, *type_id, span);
+    return hir::MakeValueTargetRefExpr(
+        *property, *type_id, frame.InternSpan(span));
   }
   if (IsHeldWeakly(prop)) {
     return LowerReadWeaklyHeld(unit_lowerer, frame, prop, *type_id, span);
@@ -502,10 +507,11 @@ auto MakeClassPropertyRefExpr(
             hir::ClassPropertyAccessExpr{
                 .base_value = EmbeddingObject(frame, span),
                 .target = *std::move(target)},
-        .span = span};
+        .span = frame.InternSpan(span)};
   }
   return hir::MakeRefExpr(
-      hir::ClassPropertyRef{.target = *std::move(target)}, *type_id, span);
+      hir::ClassPropertyRef{.target = *std::move(target)}, *type_id,
+      frame.InternSpan(span));
 }
 
 // LRM 8.11 `this` standing on its own: the source asks for the object itself
@@ -513,17 +519,18 @@ auto MakeClassPropertyRefExpr(
 // answered where the qualification is lowered, so what arrives here is the
 // handle, which is a primary of the expression grammar exactly as `null` is.
 auto MakeCurrentInstanceHandleExpr(
-    UnitLowerer& unit_lowerer, const slang::ast::Type& type,
-    diag::SourceSpan span) -> diag::Result<hir::Expr> {
+    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    const slang::ast::Type& type, source::Span span)
+    -> diag::Result<hir::Expr> {
   auto type_id = unit_lowerer.InternType(type, span);
   if (!type_id) return std::unexpected(std::move(type_id.error()));
-  return hir::MakeRefExpr(hir::ThisHandle{}, *type_id, span);
+  return hir::MakeRefExpr(hir::ThisHandle{}, *type_id, frame.InternSpan(span));
 }
 
 // The same keyword where no object is running. A structural expression and a
 // hierarchical path both reach a scope rather than an invocation, so there is
 // no receiver for the handle to refer to.
-auto FailOnCurrentInstanceHandle(diag::SourceSpan span)
+auto FailOnCurrentInstanceHandle(source::SpanId span)
     -> diag::Result<hir::Expr> {
   // LRM 8.11.
   return diag::Fail(
@@ -539,13 +546,13 @@ auto FailOnCurrentInstanceHandle(diag::SourceSpan span)
 auto LowerValueRef(
     UnitLowerer& unit_lowerer, WalkFrame frame,
     const slang::ast::ValueSymbol& value, const slang::ast::Type& type,
-    diag::SourceSpan span) -> diag::Result<hir::Expr> {
+    source::Span span) -> diag::Result<hir::Expr> {
   auto type_id = unit_lowerer.InternType(type, span);
   if (!type_id) return std::unexpected(std::move(type_id.error()));
   auto target = unit_lowerer.ResolveValueTarget(
       frame, value, unit_lowerer.StartOf(frame, value, {}), span);
   if (!target) return std::unexpected(std::move(target.error()));
-  return hir::MakeValueTargetRefExpr(*target, *type_id, span);
+  return hir::MakeValueTargetRefExpr(*target, *type_id, frame.InternSpan(span));
 }
 
 }  // namespace
@@ -558,7 +565,7 @@ auto NamesCurrentInstance(const slang::ast::Expression& expr) -> bool {
 auto LowerImplicitMemberExpr(
     UnitLowerer& unit_lowerer, WalkFrame frame,
     const slang::ast::Symbol& member, const slang::ast::Type& type,
-    diag::SourceSpan span) -> diag::Result<hir::Expr> {
+    source::Span span) -> diag::Result<hir::Expr> {
   if (member.kind == slang::ast::SymbolKind::ClassProperty) {
     return MakeClassPropertyRefExpr(unit_lowerer, frame, member, type, span);
   }
@@ -566,11 +573,11 @@ auto LowerImplicitMemberExpr(
   // specialization the class is, so it names a value already known and folds
   // exactly as the bare name does.
   if (member.kind == slang::ast::SymbolKind::Parameter) {
-    return MakeParameterConstantExpr(unit_lowerer, member, type, span);
+    return MakeParameterConstantExpr(unit_lowerer, frame, member, type, span);
   }
   // LRM 8.11.
   return diag::Fail(
-      span, diag::DiagCode::kUnsupportedExpressionForm,
+      frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
       "'this' qualifies a property, a value parameter, or a method of the "
       "current object, and this member is none of them");
 }
@@ -583,7 +590,8 @@ auto LowerNamedValueProc(
   const auto& sym = named.symbol;
 
   if (auto clause = frame.FindIterationClause(sym)) {
-    return MakeIterationElementRefExpr(unit_lowerer, named, *clause, span);
+    return MakeIterationElementRefExpr(
+        unit_lowerer, frame, named, *clause, span);
   }
   // The object a call of `randomize()` randomizes, named in the call's
   // constraints and listed arguments by the variable the front end gives it
@@ -591,13 +599,14 @@ auto LowerNamedValueProc(
   if (&sym == frame.randomized_object) {
     auto type_id = unit_lowerer.InternExpressionType(named, span);
     if (!type_id) return std::unexpected(std::move(type_id.error()));
-    return hir::MakeRefExpr(hir::RandomizedObject{}, *type_id, span);
+    return hir::MakeRefExpr(
+        hir::RandomizedObject{}, *type_id, frame.InternSpan(span));
   }
   if (const auto* filled = unit_lowerer.NameFilledDuringElaboration(sym)) {
     return LowerValueRef(unit_lowerer, frame, *filled, *named.type, span);
   }
 
-  auto resolved = ResolveReferent(sym, span);
+  auto resolved = ResolveReferent(sym, frame.InternSpan(span));
   if (!resolved) return std::unexpected(std::move(resolved.error()));
   const slang::ast::ValueSymbol& target = *resolved->symbol;
   const Referent referent = resolved->kind;
@@ -610,9 +619,11 @@ auto LowerNamedValueProc(
           "LowerNamedValueProc: a plain identifier does not reach a name a "
           "view offers");
     case Referent::kParameterConstant:
-      return MakeParameterConstantExpr(unit_lowerer, target, *named.type, span);
+      return MakeParameterConstantExpr(
+          unit_lowerer, frame, target, *named.type, span);
     case Referent::kEnumConstant:
-      return MakeEnumConstantExpr(unit_lowerer, target, *named.type, span);
+      return MakeEnumConstantExpr(
+          unit_lowerer, frame, target, *named.type, span);
     // Inside an instance method, a class property named without an explicit
     // handle (LRM 8.4) reaches the invoking object through the method's
     // receiver, so it lowers to a receiver-relative property reference.
@@ -620,11 +631,12 @@ auto LowerNamedValueProc(
       return MakeClassPropertyRefExpr(
           unit_lowerer, frame, target, *named.type, span);
     case Referent::kThisHandle:
-      return MakeCurrentInstanceHandleExpr(unit_lowerer, *named.type, span);
+      return MakeCurrentInstanceHandleExpr(
+          unit_lowerer, frame, *named.type, span);
     case Referent::kPatternBinding:
       return MakePatternVarRefExpr(
-          unit_lowerer, target.as<slang::ast::PatternVarSymbol>(), *named.type,
-          span);
+          unit_lowerer, frame, target.as<slang::ast::PatternVarSymbol>(),
+          *named.type, span);
     // Subroutine formals (LRM 13.5) and foreach iterators (LRM 12.7.3) are
     // variable-family symbols too, so this arm covers a name bound to the
     // enclosing body's own storage as well as one naming a cell elsewhere. The
@@ -641,7 +653,8 @@ auto LowerNamedValueProc(
       if (frame.within_detached_branch && IsValidOnlyForItsCall(var)) {
         return std::unexpected(
             diag::Make(
-                span, diag::DiagCode::kErrorInvalidFrontendSemantics,
+                frame.InternSpan(span),
+                diag::DiagCode::kErrorInvalidFrontendSemantics,
                 base::DiagMessage(
                     "'ref' argument '{}' cannot be used in a 'join_any' or "
                     "'join_none' branch, which can run after the call that "
@@ -653,7 +666,7 @@ auto LowerNamedValueProc(
       }
       if (auto local = proc.LookupProceduralVar(var)) {
         return MakeProceduralVarRefExpr(
-            unit_lowerer, *local, *named.type, span);
+            unit_lowerer, frame, *local, *named.type, span);
       }
       return LowerValueRef(unit_lowerer, frame, var, *named.type, span);
     }
@@ -665,7 +678,7 @@ auto LowerNamedValueProc(
     case Referent::kClockingOutput:
     case Referent::kAssertionLocal:
     case Referent::kStructureMember:
-      return FailOnUnsupportedReferent(referent, span);
+      return FailOnUnsupportedReferent(referent, frame.InternSpan(span));
     case Referent::kNotAValue:
       throw InternalError(
           "LowerNamedValueProc: a named value resolved to a declaration that "
@@ -684,7 +697,7 @@ auto LowerHierarchicalValue(
     -> diag::Result<hir::Expr> {
   const auto span = frontend::SpanOf(hve.sourceRange);
 
-  auto resolved = ResolveReferent(hve.symbol, span);
+  auto resolved = ResolveReferent(hve.symbol, frame.InternSpan(span));
   if (!resolved) return std::unexpected(std::move(resolved.error()));
   const slang::ast::ValueSymbol& target = *resolved->symbol;
   const Referent referent = resolved->kind;
@@ -708,12 +721,14 @@ auto LowerHierarchicalValue(
             frame, target, unit_lowerer.StartOf(frame, hve.symbol, hve.ref),
             span);
         if (!reached) return std::unexpected(std::move(reached.error()));
-        return hir::MakeValueTargetRefExpr(*reached, *type_id, span);
+        return hir::MakeValueTargetRefExpr(
+            *reached, *type_id, frame.InternSpan(span));
       }
-      return MakeParameterConstantExpr(unit_lowerer, target, *hve.type, span);
+      return MakeParameterConstantExpr(
+          unit_lowerer, frame, target, *hve.type, span);
     }
     case Referent::kEnumConstant:
-      return MakeEnumConstantExpr(unit_lowerer, target, *hve.type, span);
+      return MakeEnumConstantExpr(unit_lowerer, frame, target, *hve.type, span);
     // A path through the design hierarchy ends at an object, and a property is
     // reached from there by the member access that names it (LRM 8.4), so no
     // spelling makes a property the end of the path: the class scope resolution
@@ -724,21 +739,21 @@ auto LowerHierarchicalValue(
           "LowerHierarchicalValue: a hierarchical path ends at an object, not "
           "at a property of one");
     case Referent::kThisHandle:
-      return FailOnCurrentInstanceHandle(span);
+      return FailOnCurrentInstanceHandle(frame.InternSpan(span));
     case Referent::kSpecparam:
     case Referent::kPrimitivePort:
     case Referent::kClockingOutput:
     case Referent::kAssertionLocal:
     case Referent::kStructureMember:
-      return FailOnUnsupportedReferent(referent, span);
+      return FailOnUnsupportedReferent(referent, frame.InternSpan(span));
     case Referent::kNotAValue:
       throw InternalError(
           "hierarchical value lowering: a path resolved to a declaration that "
           "denotes no value");
     case Referent::kPatternBinding:
       return MakePatternVarRefExpr(
-          unit_lowerer, target.as<slang::ast::PatternVarSymbol>(), *hve.type,
-          span);
+          unit_lowerer, frame, target.as<slang::ast::PatternVarSymbol>(),
+          *hve.type, span);
     case Referent::kVariableStorage:
     case Referent::kNetStorage: {
       auto type_id = unit_lowerer.InternExpressionType(hve, span);
@@ -747,7 +762,8 @@ auto LowerHierarchicalValue(
           frame, target, unit_lowerer.StartOf(frame, hve.symbol, hve.ref),
           span);
       if (!reached) return std::unexpected(std::move(reached.error()));
-      return hir::MakeValueTargetRefExpr(*reached, *type_id, span);
+      return hir::MakeValueTargetRefExpr(
+          *reached, *type_id, frame.InternSpan(span));
     }
   }
   throw InternalError("LowerHierarchicalValue: unknown Referent");
@@ -759,12 +775,13 @@ auto LowerNamedValueStructural(
   const auto span = frontend::SpanOf(named.sourceRange);
   const auto& sym = named.symbol;
   if (auto clause = frame.FindIterationClause(sym)) {
-    return MakeIterationElementRefExpr(unit_lowerer, named, *clause, span);
+    return MakeIterationElementRefExpr(
+        unit_lowerer, frame, named, *clause, span);
   }
   if (const auto* filled = unit_lowerer.NameFilledDuringElaboration(sym)) {
     return LowerValueRef(unit_lowerer, frame, *filled, *named.type, span);
   }
-  auto resolved = ResolveReferent(sym, span);
+  auto resolved = ResolveReferent(sym, frame.InternSpan(span));
   if (!resolved) return std::unexpected(std::move(resolved.error()));
   const slang::ast::ValueSymbol& target = *resolved->symbol;
   const Referent referent = resolved->kind;
@@ -776,13 +793,15 @@ auto LowerNamedValueStructural(
           "LowerNamedValueStructural: a plain identifier does not reach a name "
           "a view offers");
     case Referent::kParameterConstant:
-      return MakeParameterConstantExpr(unit_lowerer, target, *named.type, span);
+      return MakeParameterConstantExpr(
+          unit_lowerer, frame, target, *named.type, span);
     case Referent::kEnumConstant:
-      return MakeEnumConstantExpr(unit_lowerer, target, *named.type, span);
+      return MakeEnumConstantExpr(
+          unit_lowerer, frame, target, *named.type, span);
     case Referent::kPatternBinding:
       return MakePatternVarRefExpr(
-          unit_lowerer, target.as<slang::ast::PatternVarSymbol>(), *named.type,
-          span);
+          unit_lowerer, frame, target.as<slang::ast::PatternVarSymbol>(),
+          *named.type, span);
     case Referent::kVariableStorage:
     case Referent::kNetStorage:
       return LowerValueRef(unit_lowerer, frame, target, *named.type, span);
@@ -799,18 +818,19 @@ auto LowerNamedValueStructural(
             unit_lowerer, frame, target, *named.type, span);
       }
       return diag::Fail(
-          span, diag::DiagCode::kUnsupportedStructuralExpressionForm,
+          frame.InternSpan(span),
+          diag::DiagCode::kUnsupportedStructuralExpressionForm,
           "a non-static class property is reached only through an object, "
           "and an expression outside procedural code has none");
     }
     case Referent::kThisHandle:
-      return FailOnCurrentInstanceHandle(span);
+      return FailOnCurrentInstanceHandle(frame.InternSpan(span));
     case Referent::kSpecparam:
     case Referent::kPrimitivePort:
     case Referent::kClockingOutput:
     case Referent::kAssertionLocal:
     case Referent::kStructureMember:
-      return FailOnUnsupportedReferent(referent, span);
+      return FailOnUnsupportedReferent(referent, frame.InternSpan(span));
     case Referent::kNotAValue:
       throw InternalError(
           "LowerNamedValueStructural: a named value resolved to a declaration "
@@ -821,18 +841,18 @@ auto LowerNamedValueStructural(
 
 auto LowerArbitrarySymbol(
     UnitLowerer& unit_lowerer, WalkFrame frame,
-    const slang::ast::ArbitrarySymbolExpression& named, diag::SourceSpan span)
+    const slang::ast::ArbitrarySymbolExpression& named, source::Span span)
     -> diag::Result<hir::Expr> {
   const RouteOrigin origin =
       unit_lowerer.StartOf(frame, *named.symbol, named.hierRef);
   const auto refuse = [&] {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedExpressionForm,
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
         "a name standing for a declaration other than a variable, a net or "
         "an instance is not yet supported here");
   };
   if (const auto* value = named.symbol->as_if<slang::ast::ValueSymbol>()) {
-    auto resolved = ResolveReferent(*value, span);
+    auto resolved = ResolveReferent(*value, frame.InternSpan(span));
     if (!resolved) return std::unexpected(std::move(resolved.error()));
     switch (resolved->kind) {
       case Referent::kVariableStorage:
@@ -842,7 +862,8 @@ auto LowerArbitrarySymbol(
         auto reached = unit_lowerer.ResolveValueTarget(
             frame, *resolved->symbol, origin, span);
         if (!reached) return std::unexpected(std::move(reached.error()));
-        return hir::MakeValueTargetRefExpr(*reached, *type_id, span);
+        return hir::MakeValueTargetRefExpr(
+            *reached, *type_id, frame.InternSpan(span));
       }
       case Referent::kParameterConstant:
       case Referent::kEnumConstant:
@@ -875,7 +896,7 @@ auto LowerArbitrarySymbol(
     return hir::MakeRefExpr(
         unit_lowerer.MakeRoutedObjectRef(
             frame.Current(), *std::move(route), object_type),
-        object_type, span);
+        object_type, frame.InternSpan(span));
   }
   // The type names the instance the name reached, whether it was written
   // directly, through a port bound to it, or with a modport selected; a
@@ -891,12 +912,13 @@ auto LowerArbitrarySymbol(
   return hir::MakeRefExpr(
       unit_lowerer.MakeRoutedObjectRef(
           frame.Current(), *std::move(route), object_type),
-      *type_id, span);
+      *type_id, frame.InternSpan(span));
 }
 
 auto LowerWeaklyHeldStorage(
-    UnitLowerer& unit_lowerer, const slang::ast::ClassPropertySymbol& prop,
-    diag::SourceSpan span) -> diag::Result<hir::Expr> {
+    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    const slang::ast::ClassPropertySymbol& prop, source::Span span)
+    -> diag::Result<hir::Expr> {
   auto held = unit_lowerer.InternPropertyType(prop, span);
   if (!held) return std::unexpected(std::move(held.error()));
   const auto& owner_class =
@@ -904,7 +926,8 @@ auto LowerWeaklyHeldStorage(
   auto target = unit_lowerer.MakeClassPropertyTarget(owner_class, prop, span);
   if (!target) return std::unexpected(std::move(target.error()));
   return hir::MakeRefExpr(
-      hir::ClassPropertyRef{.target = *std::move(target)}, *held, span);
+      hir::ClassPropertyRef{.target = *std::move(target)}, *held,
+      frame.InternSpan(span));
 }
 
 }  // namespace lyra::lowering::ast_to_hir

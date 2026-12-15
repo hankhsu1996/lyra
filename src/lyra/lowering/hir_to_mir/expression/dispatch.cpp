@@ -222,7 +222,7 @@ auto KeepsSampledValue(const hir::Expr& expr) -> bool {
 }
 
 // A call of randomization reached from a structural expression.
-auto OutsideAProcedure(diag::SourceSpan span) -> diag::Result<mir::Expr> {
+auto OutsideAProcedure(source::SpanId span) -> diag::Result<mir::Expr> {
   return diag::Fail(
       span, diag::DiagCode::kUnsupportedExpressionForm,
       "randomization outside a procedure is not yet supported");
@@ -635,7 +635,7 @@ auto LowerAccessPathImpl(L& lowerer, const hir::Expr& expr, WalkFrame frame)
         .owner = frame.WithSpan(expr.span).Builder().Add(**std::move(kept)),
         .descent = {}};
   }
-  return diag::PlacedAt(
+  return diag::WithFallbackSpan(
       LowerAccessPathAt(lowerer, expr, frame.WithSpan(expr.span)), expr.span);
 }
 

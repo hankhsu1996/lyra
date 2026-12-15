@@ -4,8 +4,9 @@
 #include <map>
 #include <string>
 
+#include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/construction_table.hpp"
-#include "lyra/hir/lowering.hpp"
+#include "lyra/hir/scope_construction.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -16,14 +17,15 @@ struct LoweringMade {
   std::string body;
   hir::ConstructionTable made;
 
-  // What `lowering` builds, read off it while its body is still held, since
-  // only the first lowering of a body keeps it past HIR.
-  [[nodiscard]] static auto Of(const hir::Lowering& lowering) -> LoweringMade {
-    const hir::CompilationUnit& body = lowering.body;
+  // What a lowering of `body` built as `construction` says builds, read off it
+  // while its body is still held, since only the first lowering of a body
+  // keeps it past HIR.
+  [[nodiscard]] static auto Of(
+      const hir::CompilationUnit& body,
+      const hir::ScopeConstruction& construction) -> LoweringMade {
     return LoweringMade{
         .body = body.body_name,
-        .made = hir::ConstructionTable(
-            body, body.root_scope, lowering.construction)};
+        .made = hir::ConstructionTable(body, body.root_scope, construction)};
   }
 };
 

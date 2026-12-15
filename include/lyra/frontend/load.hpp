@@ -14,7 +14,7 @@
 namespace lyra::frontend {
 
 // What the rest of the compiler reads once the front end has run: the
-// elaborated design, how its diagnostics name their sources, what a force
+// elaborated design, where each span of its source is, what a force
 // takes over as the front end was told to read the standard, and how many
 // errors a reader asked to be shown, every one where it is zero, which bounds
 // what the rest of the run reports as it bounds what the front end did. The
@@ -22,7 +22,7 @@ namespace lyra::frontend {
 // to outlive this.
 struct ParseResult {
   std::unique_ptr<slang::ast::Compilation> compilation;
-  SlangSourceManager diag_sources;
+  SlangSourceManager sources;
   support::ForceTargets force_targets;
   std::uint32_t error_limit;
 };

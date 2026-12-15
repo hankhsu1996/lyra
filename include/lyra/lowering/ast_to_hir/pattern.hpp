@@ -12,11 +12,11 @@
 #include <slang/ast/Patterns.h>
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/pattern.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -37,7 +37,7 @@ namespace lyra::lowering::ast_to_hir {
 template <ExprLowerer Lowerer>
 auto AddPattern(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::Pattern& pattern,
-    hir::TypeId subject, diag::SourceSpan span) -> diag::Result<hir::PatternId>;
+    hir::TypeId subject, source::Span span) -> diag::Result<hir::PatternId>;
 
 // Lowers a whole predicate clause sequence. One loop for every `if` / `?:`
 // in either context: the plain LRM 12.4 predicate is the one-clause,
@@ -45,7 +45,7 @@ auto AddPattern(
 template <ExprLowerer Lowerer, typename Conditions>
 auto LowerConditionClauses(
     Lowerer& lowerer, WalkFrame frame, const Conditions& conditions,
-    diag::SourceSpan span) -> diag::Result<std::vector<hir::ConditionClause>> {
+    source::Span span) -> diag::Result<std::vector<hir::ConditionClause>> {
   std::vector<hir::ConditionClause> clauses;
   clauses.reserve(conditions.size());
   for (const auto& condition : conditions) {

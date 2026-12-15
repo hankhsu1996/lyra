@@ -36,7 +36,7 @@ auto PartType(const slang::ast::Type& type, std::size_t index)
 
 auto MakeConstantValue(
     const slang::ConstantValue& cv, const slang::ast::Type& type,
-    diag::SourceSpan span) -> diag::Result<hir::ConstantValue> {
+    source::SpanId span) -> diag::Result<hir::ConstantValue> {
   const slang::ast::Type& held = type.getCanonicalType();
   // A settled value is lowered as data or as its parts composed, and an array
   // with no size of its own is neither: a construction settles its size.
@@ -77,15 +77,17 @@ auto MakeConstantValue(
 }
 
 auto MakeConstantValueExpr(
-    const slang::ConstantValue& cv, const slang::ast::Type& value_type,
-    hir::TypeId type, diag::SourceSpan span) -> diag::Result<hir::Expr> {
+    const WalkFrame& frame, const slang::ConstantValue& cv,
+    const slang::ast::Type& value_type, hir::TypeId type, source::Span written)
+    -> diag::Result<hir::Expr> {
+  const source::SpanId span = frame.InternSpan(written);
   auto value = MakeConstantValue(cv, value_type, span);
   if (!value) return std::unexpected(std::move(value.error()));
   return MakeConstantValueExpr(*std::move(value), type, span);
 }
 
 auto MakeConstantValueExpr(
-    hir::ConstantValue value, hir::TypeId type, diag::SourceSpan span)
+    hir::ConstantValue value, hir::TypeId type, source::SpanId span)
     -> hir::Expr {
   return hir::Expr{
       .type = type,

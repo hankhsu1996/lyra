@@ -81,7 +81,7 @@ TEST_P(PreparedHeader, IsNamedByEveryFileItReads) {
   ASSERT_FALSE(lyra_exe.empty());
   auto loc_or = lyra::driver::ResolveRuntimeLocation(
       lyra_exe.string(), lyra::driver::RuntimeStatistics::kNotKept);
-  ASSERT_TRUE(loc_or) << loc_or.error().primary.message;
+  ASSERT_TRUE(loc_or) << loc_or.error().message;
 
   // A project of this test's own, so the headers it rewrites are copies and the
   // store it fills is not the one the developer is using.
@@ -91,7 +91,7 @@ TEST_P(PreparedHeader, IsNamedByEveryFileItReads) {
   auto exported = lyra::driver::ExportRuntimeTree(
       *loc_or, project, lyra::driver::LinkTimeOptimization::kNone,
       lyra::support::Sanitizer::kNone);
-  ASSERT_TRUE(exported) << exported.error().primary.message;
+  ASSERT_TRUE(exported) << exported.error().message;
 
   const auto include_root = project / lyra::driver::kRuntimeIncludeDir;
   const auto prelude = include_root / lyra::support::kRuntimePreludeHeader;
@@ -124,7 +124,7 @@ TEST_P(PreparedHeader, IsNamedByEveryFileItReads) {
     auto inputs = lyra::driver::DigestOfPreludeInputs(
         Cxx(), include_root, optimization, sanitizer);
     if (!inputs) {
-      ADD_FAILURE() << inputs.error().primary.message;
+      ADD_FAILURE() << inputs.error().message;
       return std::nullopt;
     }
     return lyra::driver::pch::OfferPrelude(

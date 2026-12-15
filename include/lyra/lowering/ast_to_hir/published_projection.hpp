@@ -4,13 +4,13 @@
 #include <vector>
 
 #include "lyra/base/arena.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/published_target.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/hir/unit_signature.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -35,6 +35,6 @@ auto ImportPublishedPath(
 auto ProjectPublishedPath(
     base::Arena<hir::Expr, hir::ExprId>& exprs, hir::TypeId int_type,
     std::span<const hir::PublishedSelector> path, hir::Expr base,
-    diag::SourceSpan span) -> hir::Expr;
+    source::SpanId span) -> hir::Expr;
 
 }  // namespace lyra::lowering::ast_to_hir

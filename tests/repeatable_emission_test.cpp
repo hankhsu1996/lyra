@@ -43,6 +43,7 @@
 #include "lyra/driver/cpp_build.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir_transform/pass.hpp"
+#include "lyra/source/source_manager.hpp"
 #include "tests/compiled_twice.hpp"
 #include "tests/framework/emitted_nesting.hpp"
 
@@ -88,7 +89,7 @@ auto Emit(
   auto design = lyra::compiler::DeclareUnits(
       std::move(compilation.front.elaborated->compilation),
       lyra::support::LoweringPolicy{}, sink,
-      compilation.front.elaborated->diag_sources);
+      compilation.front.elaborated->sources);
   if (!design.has_value()) {
     return {};
   }
@@ -97,19 +98,21 @@ auto Emit(
   const lyra::mir_transform::PassOptions passes{};
   lyra::driver::CppProjectSink project(
       dir, lyra::driver::SourceFormatting::kOff,
-      [&](const lyra::mir::CompilationUnit& unit)
+      [&](const lyra::mir::CompilationUnit& unit,
+          const lyra::source::PresumedLocs& positions)
           -> lyra::backend::cpp::BodyBuilder {
         return [&](const lyra::mir::TypeOperationTarget& source) {
           return lyra::compiler::BuiltTypeOperationBody(
-              unit, source, passes, compilation.front.elaborated->diag_sources);
+              unit, source, passes, positions);
         };
       },
       sink);
   auto semantic = lyra::compiler::LowerToSemantic(
       *design, passes, sink, width,
       [&](lyra::mir::CompilationUnit unit,
+          const lyra::source::PresumedLocs& positions,
           lyra::diag::DiagnosticSink& refusals) {
-        return project.Write(unit, refusals);
+        return project.Write(unit, positions, refusals);
       },
       [&project](lyra::driver::WrittenUnit unit) {
         project.Collect(std::move(unit));
@@ -117,8 +120,17 @@ auto Emit(
   if (!semantic.has_value()) {
     return {};
   }
+  auto root = lyra::compiler::WorkOnDesignRoot(
+      semantic->root_spans, compilation.front.elaborated->sources, sink,
+      [&](const lyra::source::PresumedLocs& positions,
+          lyra::diag::DiagnosticSink& refusals) {
+        return project.Write(semantic->root, positions, refusals);
+      });
+  if (!root.has_value()) {
+    return {};
+  }
   // What the program's notices say is no part of what this asks.
-  project.Finish(semantic->root, "");
+  project.Finish(semantic->root, *std::move(root), "");
   if (sink.HasErrors()) {
     return {};
   }

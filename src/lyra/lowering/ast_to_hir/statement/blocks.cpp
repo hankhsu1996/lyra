@@ -163,7 +163,7 @@ auto ForkScopeKind(hir::JoinMode mode) -> hir::ProceduralScopeKind {
 // there; `join_none` spawns without awaiting and needs no coroutine host.
 auto LowerForkStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::BlockStatement& block, diag::SourceSpan span)
+    const slang::ast::BlockStatement& block, source::Span span)
     -> diag::Result<hir::Stmt> {
   const hir::JoinMode mode = JoinModeOf(block.blockKind);
   const hir::ProceduralScopeKind kind = ForkScopeKind(mode);
@@ -206,14 +206,14 @@ auto LowerForkStmt(
               .declarations = std::move(declarations),
               .branches = std::move(branches),
               .scope = scope.Seal()},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 }  // namespace
 
 auto LowerStatementListStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::StatementList& list, diag::SourceSpan span)
+    const slang::ast::StatementList& list, source::Span span)
     -> diag::Result<hir::Stmt> {
   // Statements the source wrote without a `begin ... end` around them, which
   // LRM 13.4 gives the same sequential meaning as a begin-end group. The
@@ -238,12 +238,12 @@ auto LowerStatementListStmt(
   return hir::Stmt{
       .label = std::nullopt,
       .data = hir::BlockStmt{.statements = std::move(kids), .scope = scope},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 auto LowerBlockStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::BlockStatement& block, diag::SourceSpan span)
+    const slang::ast::BlockStatement& block, source::Span span)
     -> diag::Result<hir::Stmt> {
   if (block.blockKind != slang::ast::StatementBlockKind::Sequential) {
     return LowerForkStmt(proc, frame, block, span);
@@ -273,7 +273,7 @@ auto LowerBlockStmt(
       .label = std::nullopt,
       .data =
           hir::BlockStmt{.statements = std::move(kids), .scope = scope.Seal()},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 }  // namespace lyra::lowering::ast_to_hir

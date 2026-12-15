@@ -6,11 +6,11 @@
 #include <vector>
 
 #include "lyra/base/translation.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/clocking_block_id.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/structural_data_object.hpp"
 #include "lyra/hir/timing.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/event_edge.hpp"
 
 namespace lyra::hir {
@@ -90,7 +90,7 @@ struct ClockingOutput {
 // signal is a change of; an inout has both halves.
 struct Clockvar {
   std::string name;
-  diag::SourceSpan span;
+  source::SpanId span;
   ExprId signal;
   std::vector<StaticPrefix> signal_reads;
   std::optional<ClockingInput> input;
@@ -106,7 +106,7 @@ struct Clockvar {
 // drive of an output lands where the output's skew says (LRM 14.16).
 struct ClockingBlockDecl {
   std::string name;
-  diag::SourceSpan span;
+  source::SpanId span;
   EventControl event;
   StructuralDataObjectId block_event;
   base::Translation<ClockvarId, Clockvar> clockvars;

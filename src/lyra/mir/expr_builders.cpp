@@ -13,7 +13,6 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/source_location.hpp"
-#include "lyra/diag/source_manager.hpp"
 #include "lyra/mir/binary_op.hpp"
 #include "lyra/mir/constant_id.hpp"
 #include "lyra/mir/constant_value.hpp"
@@ -26,6 +25,8 @@
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/unary_op.hpp"
 #include "lyra/mir/verify.hpp"
+#include "lyra/source/source_manager.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/integral_operation.hpp"
 #include "lyra/value/integral_words.hpp"
@@ -87,19 +88,19 @@ auto MakeIntegralLiteral(
               unit.types.Get(type).Integral(), value)}});
 }
 
-auto PositionOf(const diag::SourceManager& sources, diag::SourceSpan span)
-    -> diag::SourcePosition {
-  std::optional<diag::SourcePosition> position = sources.PositionOf(span);
+auto PresumedLocOf(const source::PresumedLocs& positions, source::SpanId span)
+    -> source::PresumedLoc {
+  std::optional<source::PresumedLoc> position = positions.PresumedLocOf(span);
   if (!position.has_value()) {
     throw InternalError(
-        "mir: an operation a program reports at names no place in the source "
+        "mir: an operation a program reports at names no piece of the source "
         "-- please report this as a bug");
   }
   return *std::move(position);
 }
 
 auto InternSourceLocation(
-    const CompilationUnit& unit, const diag::SourcePosition& position)
+    const CompilationUnit& unit, const source::PresumedLoc& position)
     -> ConstantId {
   using Record = base::SourceLocation::Impl;
   LibraryRecordBuilder<Record> record(unit);

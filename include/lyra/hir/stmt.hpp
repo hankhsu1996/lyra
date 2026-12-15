@@ -8,7 +8,6 @@
 #include <vector>
 
 #include "lyra/base/pool_id.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/assertion.hpp"
 #include "lyra/hir/case_keyword.hpp"
 #include "lyra/hir/constraint_id.hpp"
@@ -18,6 +17,7 @@
 #include "lyra/hir/procedural_var.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/hir/value_ref.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/takeover_level.hpp"
 
 namespace lyra::hir {
@@ -480,7 +480,7 @@ using StmtData = std::variant<
 struct Stmt {
   std::optional<std::string> label;
   StmtData data;
-  diag::SourceSpan span;
+  source::SpanId span;
 
   auto operator==(const Stmt&) const -> bool = default;
 };

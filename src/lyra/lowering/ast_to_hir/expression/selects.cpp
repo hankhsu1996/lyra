@@ -40,18 +40,18 @@ namespace lyra::lowering::ast_to_hir {
 // 11.4.13) is no value either and is settled with the range, so it never
 // reaches here.
 auto LowerUnboundedLiteralProc(
-    ProcessLowerer& proc, WalkFrame frame, diag::SourceSpan span)
+    ProcessLowerer& proc, WalkFrame frame, source::Span span)
     -> diag::Result<hir::Expr> {
   if (!frame.within_queue_select) {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedExpressionForm,
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
         "'$' is not yet supported except as a queue index, a slice bound, or "
         "a bound of a value range");
   }
   return hir::Expr{
       .type = proc.Owner().Unit().builtins.int_type,
       .data = hir::PrimaryExpr{.data = hir::QueueLastIndex{}},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 namespace {
@@ -87,10 +87,11 @@ auto RenumberedIndexType(
 
 auto ElaborationConstant(
     const WalkFrame& frame, const hir::BuiltinHirTypes& builtins,
-    std::int64_t bound, diag::SourceSpan span) -> hir::Expr {
+    std::int64_t bound, source::Span span) -> hir::Expr {
   const auto value = static_cast<std::int32_t>(bound);
   if (frame.elaboration_constants == nullptr) {
-    return hir::MakeIntLiteral(value, builtins.int_type, span);
+    return hir::MakeIntLiteral(
+        value, builtins.int_type, frame.InternSpan(span));
   }
   const hir::ElaborationConstantId constant{
       static_cast<std::uint32_t>(frame.elaboration_constants->size())};
@@ -98,13 +99,13 @@ auto ElaborationConstant(
   return hir::Expr{
       .type = builtins.int_type,
       .data = hir::ElaborationConstantExpr{.constant = constant},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 template <ExprLowerer Lowerer>
 auto LowerIndex(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::Expression& base,
-    const slang::ast::Expression& index, diag::SourceSpan span)
+    const slang::ast::Expression& index, source::Span span)
     -> diag::Result<hir::Expr> {
   if (!IsNumberedFromZero(base)) {
     return lowerer.LowerExpr(index, WithinSelectOf(frame, base));
@@ -121,29 +122,31 @@ auto LowerIndex(
           "LowerIndex: an index the front end built holds no int -- please "
           "report this as a bug");
     }
-    return hir::MakeIntLiteral(*written - lowest, builtins.int_type, span);
+    return hir::MakeIntLiteral(
+        *written - lowest, builtins.int_type, frame.InternSpan(span));
   }
   auto written = lowerer.LowerExpr(index, frame);
   if (!written) return std::unexpected(std::move(written.error()));
-  const hir::TypeId at = RenumberedIndexType(unit_lowerer, *index.type);
+  const hir::TypeId renumbered = RenumberedIndexType(unit_lowerer, *index.type);
   const hir::ExprId moved = frame.Exprs().Add(
       hir::MakeImplicitConversionExpr(
-          frame.Exprs().Add(*std::move(written)), at, span));
+          frame.Exprs().Add(*std::move(written)), renumbered,
+          frame.InternSpan(span)));
   const hir::ExprId by = frame.Exprs().Add(
       hir::MakeImplicitConversionExpr(
           frame.Exprs().Add(ElaborationConstant(frame, builtins, lowest, span)),
-          at, span));
+          renumbered, frame.InternSpan(span)));
   return hir::Expr{
-      .type = at,
+      .type = renumbered,
       .data =
           hir::BinaryExpr{.op = hir::BinaryOp::kSub, .lhs = moved, .rhs = by},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 template <ExprLowerer Lowerer>
 auto LowerRangeBounds(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::Expression& base,
-    const slang::ast::RangeSelectExpression& range, diag::SourceSpan span)
+    const slang::ast::RangeSelectExpression& range, source::Span span)
     -> diag::Result<hir::RangeBounds> {
   const auto index =
       [&](const slang::ast::Expression& bound) -> diag::Result<hir::ExprId> {
@@ -188,13 +191,13 @@ auto LowerRangeBounds(
 template <ExprLowerer Lowerer>
 auto LowerElementSelectExpr(
     Lowerer& lowerer, WalkFrame frame,
-    const slang::ast::ElementSelectExpression& sel, diag::SourceSpan span)
+    const slang::ast::ElementSelectExpression& sel, source::Span span)
     -> diag::Result<hir::Expr> {
   const auto& base_canonical = sel.value().type->getCanonicalType();
   if (!base_canonical.isString() && !sel.value().type->isIntegral() &&
       !sel.value().type->isUnpackedArray()) {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedExpressionForm,
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
         "an element select of a value that is not integral, a string, or an "
         "unpacked array is not yet supported");
   }
@@ -215,18 +218,18 @@ auto LowerElementSelectExpr(
               .base_value = base_id,
               .index = index_id,
           },
-      .span = span,
+      .span = frame.InternSpan(span),
   };
 }
 
 template <ExprLowerer Lowerer>
 auto LowerRangeSelectExpr(
     Lowerer& lowerer, WalkFrame frame,
-    const slang::ast::RangeSelectExpression& sel, diag::SourceSpan span)
+    const slang::ast::RangeSelectExpression& sel, source::Span span)
     -> diag::Result<hir::Expr> {
   if (!sel.value().type->isIntegral() && !sel.value().type->isUnpackedArray()) {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedExpressionForm,
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
         "a range select of a value that is neither integral nor an unpacked "
         "array is not yet supported");
   }
@@ -247,7 +250,7 @@ auto LowerRangeSelectExpr(
               .base_value = base_id,
               .bounds = *std::move(bounds),
           },
-      .span = span,
+      .span = frame.InternSpan(span),
   };
 }
 
@@ -268,7 +271,7 @@ auto IsStaticMember(const slang::ast::Symbol& member) -> bool {
 template <ExprLowerer Lowerer>
 auto LowerMemberAccessExpr(
     Lowerer& lowerer, WalkFrame frame,
-    const slang::ast::MemberAccessExpression& sel, diag::SourceSpan span)
+    const slang::ast::MemberAccessExpression& sel, source::Span span)
     -> diag::Result<hir::Expr> {
   // LRM 8.11: qualifying with `this` names the same member an unqualified name
   // reaches, so it resolves against the enclosing method's own receiver rather
@@ -301,7 +304,8 @@ auto LowerMemberAccessExpr(
     if (!member) return std::unexpected(std::move(member.error()));
     const hir::TypeId member_type = member->type;
     return hir::MakeStaticMemberAccessExpr(
-        base_id, frame.Exprs().Add(*std::move(member)), member_type, span);
+        base_id, frame.Exprs().Add(*std::move(member)), member_type,
+        frame.InternSpan(span));
   }
   auto type_id = lowerer.Owner().InternExpressionType(sel, span);
   if (!type_id) return std::unexpected(std::move(type_id.error()));
@@ -314,7 +318,7 @@ auto LowerMemberAccessExpr(
                 .field_index = base::ComponentIndex{static_cast<std::uint32_t>(
                     sel.member.as<slang::ast::FieldSymbol>().fieldIndex)},
             },
-        .span = span,
+        .span = frame.InternSpan(span),
     };
   }
   if (sel.member.kind == slang::ast::SymbolKind::ClassProperty) {
@@ -337,11 +341,11 @@ auto LowerMemberAccessExpr(
         .data =
             hir::ClassPropertyAccessExpr{
                 .base_value = base_id, .target = *std::move(target)},
-        .span = span,
+        .span = frame.InternSpan(span),
     };
   }
   return diag::Fail(
-      span, diag::DiagCode::kUnsupportedExpressionForm,
+      frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
       "a member access naming neither a structure member nor a class "
       "property is not yet supported");
 }
@@ -350,44 +354,44 @@ auto LowerMemberAccessExpr(
 // the dispatchers in lower.cpp link against the symbols emitted in this file.
 template auto LowerElementSelectExpr(
     ProcessLowerer&, WalkFrame, const slang::ast::ElementSelectExpression&,
-    diag::SourceSpan) -> diag::Result<hir::Expr>;
+    source::Span) -> diag::Result<hir::Expr>;
 template auto LowerElementSelectExpr(
     DriveTargetLowerer&, WalkFrame, const slang::ast::ElementSelectExpression&,
-    diag::SourceSpan) -> diag::Result<hir::Expr>;
+    source::Span) -> diag::Result<hir::Expr>;
 template auto LowerElementSelectExpr(
     StructuralScopeLowerer&, WalkFrame,
-    const slang::ast::ElementSelectExpression&, diag::SourceSpan)
+    const slang::ast::ElementSelectExpression&, source::Span)
     -> diag::Result<hir::Expr>;
 template auto LowerRangeSelectExpr(
     ProcessLowerer&, WalkFrame, const slang::ast::RangeSelectExpression&,
-    diag::SourceSpan) -> diag::Result<hir::Expr>;
+    source::Span) -> diag::Result<hir::Expr>;
 template auto LowerRangeSelectExpr(
     DriveTargetLowerer&, WalkFrame, const slang::ast::RangeSelectExpression&,
-    diag::SourceSpan) -> diag::Result<hir::Expr>;
+    source::Span) -> diag::Result<hir::Expr>;
 template auto LowerRangeSelectExpr(
     StructuralScopeLowerer&, WalkFrame,
-    const slang::ast::RangeSelectExpression&, diag::SourceSpan)
+    const slang::ast::RangeSelectExpression&, source::Span)
     -> diag::Result<hir::Expr>;
 template auto LowerMemberAccessExpr(
     ProcessLowerer&, WalkFrame, const slang::ast::MemberAccessExpression&,
-    diag::SourceSpan) -> diag::Result<hir::Expr>;
+    source::Span) -> diag::Result<hir::Expr>;
 template auto LowerMemberAccessExpr(
     StructuralScopeLowerer&, WalkFrame,
-    const slang::ast::MemberAccessExpression&, diag::SourceSpan)
+    const slang::ast::MemberAccessExpression&, source::Span)
     -> diag::Result<hir::Expr>;
 template auto LowerIndex(
     ProcessLowerer&, WalkFrame, const slang::ast::Expression&,
-    const slang::ast::Expression&, diag::SourceSpan) -> diag::Result<hir::Expr>;
+    const slang::ast::Expression&, source::Span) -> diag::Result<hir::Expr>;
 template auto LowerIndex(
     StructuralScopeLowerer&, WalkFrame, const slang::ast::Expression&,
-    const slang::ast::Expression&, diag::SourceSpan) -> diag::Result<hir::Expr>;
+    const slang::ast::Expression&, source::Span) -> diag::Result<hir::Expr>;
 template auto LowerRangeBounds(
     ProcessLowerer&, WalkFrame, const slang::ast::Expression&,
-    const slang::ast::RangeSelectExpression&, diag::SourceSpan)
+    const slang::ast::RangeSelectExpression&, source::Span)
     -> diag::Result<hir::RangeBounds>;
 template auto LowerRangeBounds(
     StructuralScopeLowerer&, WalkFrame, const slang::ast::Expression&,
-    const slang::ast::RangeSelectExpression&, diag::SourceSpan)
+    const slang::ast::RangeSelectExpression&, source::Span)
     -> diag::Result<hir::RangeBounds>;
 
 }  // namespace lyra::lowering::ast_to_hir

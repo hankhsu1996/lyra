@@ -40,7 +40,7 @@ namespace {
 // its bits, which cuts them among its own operands in turn.
 struct Recipient {
   std::variant<const StreamVariable*, const StreamTarget*> form;
-  diag::SourceSpan span;
+  source::SpanId span;
 };
 
 // The segment of the stream one operand takes, as a segment of an Erlang bit
@@ -558,7 +558,7 @@ template auto LowerStreamTarget(
 
 auto DistributeStreamTarget(
     UnitLowerer& unit_lowerer, const WalkFrame& frame,
-    const StreamTarget& stream, mir::ExprId value, diag::SourceSpan span,
+    const StreamTarget& stream, mir::ExprId value, source::SpanId span,
     const ShareSink& sink) -> diag::Result<void> {
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder block = frame.Builder();

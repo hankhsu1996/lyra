@@ -75,7 +75,7 @@ class HookBody {
   // own.
   template <typename MakeFrame>
   HookBody(
-      UnitLowerer& unit_lowerer, diag::SourceSpan declared_at,
+      UnitLowerer& unit_lowerer, source::SpanId declared_at,
       const ClassShape& shape, const MakeFrame& make_frame,
       std::optional<mir::TypeId> handed_type, bool reports_at_the_call)
       : unit_lowerer_(&unit_lowerer),

@@ -5,8 +5,8 @@
 #include <slang/ast/types/Type.h>
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/typespec.hpp"
+#include "lyra/source/span.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -18,7 +18,7 @@ class UnitLowerer;
 // base it is built from. None for a type no reader reaching the design by name
 // describes -- a covergroup's, which the coverage API reaches instead (LRM 40).
 auto TypespecOf(
-    UnitLowerer& owner, const slang::ast::Type& declared, diag::SourceSpan span)
+    UnitLowerer& owner, const slang::ast::Type& declared, source::Span span)
     -> diag::Result<std::optional<hir::TypespecId>>;
 
 }  // namespace lyra::lowering::ast_to_hir

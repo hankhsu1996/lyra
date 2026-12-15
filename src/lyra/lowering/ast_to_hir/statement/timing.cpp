@@ -25,6 +25,7 @@
 #include "lyra/lowering/ast_to_hir/inferred_clocking.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -65,7 +66,7 @@ auto LowerEventCondition(
 template <typename Lowerer>
 auto LowerValueChange(
     Lowerer& lowerer, WalkFrame frame,
-    const slang::ast::SignalEventControl& sig, diag::SourceSpan span)
+    const slang::ast::SignalEventControl& sig, source::Span span)
     -> diag::Result<hir::ValueChange> {
   auto expr_or = lowerer.LowerExpr(sig.expr, frame);
   if (!expr_or) return std::unexpected(std::move(expr_or.error()));
@@ -80,7 +81,7 @@ auto LowerValueChange(
   if (sig.edge == slang::ast::EdgeKind::None &&
       !expr_type.IsValueChangeObservable()) {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedEventTriggerForm,
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedEventTriggerForm,
         "an event control on a value of this type is not yet supported");
   }
 
@@ -118,7 +119,7 @@ auto LowerNamedEventTrigger(
 template <typename Lowerer>
 auto LowerEventEntry(
     Lowerer& lowerer, WalkFrame frame,
-    const slang::ast::SignalEventControl& sig, diag::SourceSpan span)
+    const slang::ast::SignalEventControl& sig, source::Span span)
     -> diag::Result<hir::EventEntry> {
   using Occurrence = std::variant<hir::ValueChange, hir::NamedEventTrigger>;
   auto occurrence = [&]() -> diag::Result<Occurrence> {
@@ -167,7 +168,7 @@ auto LowerDelayControl(
 // reference is resolved.
 auto LowerTimingControl(
     ProcessLowerer& proc, WalkFrame frame, const slang::ast::TimingControl& tc,
-    const slang::ast::Statement& controlled, diag::SourceSpan span)
+    const slang::ast::Statement& controlled, source::Span span)
     -> diag::Result<hir::TimingControl> {
   switch (tc.kind) {
     case slang::ast::TimingControlKind::Delay: {
@@ -223,7 +224,7 @@ auto LowerTimingControl(
           "timing, where the grammar does not put one");
     default:
       return diag::Fail(
-          span, diag::DiagCode::kUnsupportedTimingControlKind,
+          frame.InternSpan(span), diag::DiagCode::kUnsupportedTimingControlKind,
           "this kind of timing control is not yet supported");
   }
 }
@@ -234,7 +235,7 @@ auto LowerTimingControl(
 // source cannot have written.
 auto LowerTriggerTiming(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::EventTriggerStatement& et, diag::SourceSpan span)
+    const slang::ast::EventTriggerStatement& et, source::Span span)
     -> diag::Result<hir::EffectTiming> {
   if (!et.isNonBlocking) {
     if (et.timing != nullptr) {
@@ -267,7 +268,7 @@ auto LowerTriggerTiming(
 template <typename Lowerer>
 auto LowerEventControl(
     Lowerer& lowerer, WalkFrame frame, const ClockingEvent& clock,
-    diag::SourceSpan span) -> diag::Result<hir::EventControl> {
+    source::Span span) -> diag::Result<hir::EventControl> {
   auto events = ResolvedClockEntries(frame, clock, span);
   if (!events) return std::unexpected(std::move(events.error()));
   hir::EventControl control;
@@ -293,15 +294,15 @@ auto LowerEventControl(
 }
 
 template auto LowerEventControl(
-    ProcessLowerer&, WalkFrame, const ClockingEvent&, diag::SourceSpan)
+    ProcessLowerer&, WalkFrame, const ClockingEvent&, source::Span)
     -> diag::Result<hir::EventControl>;
 template auto LowerEventControl(
-    StructuralScopeLowerer&, WalkFrame, const ClockingEvent&, diag::SourceSpan)
+    StructuralScopeLowerer&, WalkFrame, const ClockingEvent&, source::Span)
     -> diag::Result<hir::EventControl>;
 
 auto LowerDelayOrEventControl(
     ProcessLowerer& proc, WalkFrame frame, const slang::ast::TimingControl& tc,
-    diag::SourceSpan span) -> diag::Result<hir::DelayOrEventControl> {
+    source::Span span) -> diag::Result<hir::DelayOrEventControl> {
   switch (tc.kind) {
     case slang::ast::TimingControlKind::Delay: {
       auto delay_or =
@@ -331,7 +332,7 @@ auto LowerDelayOrEventControl(
     }
     default:
       return diag::Fail(
-          span, diag::DiagCode::kUnsupportedTimingControlKind,
+          frame.InternSpan(span), diag::DiagCode::kUnsupportedTimingControlKind,
           "this kind of timing control is not yet supported where a delay or "
           "an event control may stand");
   }
@@ -339,9 +340,9 @@ auto LowerDelayOrEventControl(
 
 auto LowerIntraAssignmentStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::AssignmentExpression& as, diag::SourceSpan span)
+    const slang::ast::AssignmentExpression& as, source::Span written)
     -> diag::Result<hir::Stmt> {
-  auto assignment_type_or = proc.Owner().InternExpressionType(as, span);
+  auto assignment_type_or = proc.Owner().InternExpressionType(as, written);
   if (!assignment_type_or) {
     return std::unexpected(std::move(assignment_type_or.error()));
   }
@@ -363,6 +364,7 @@ auto LowerIntraAssignmentStmt(
       held, hir::ProceduralVarDecl{.name = std::nullopt, .type = held_type});
   inner.OpenScope().declarations.push_back(held);
 
+  const source::SpanId span = frame.InternSpan(written);
   const auto held_ref = [&] {
     return inner.Exprs().Add(
         hir::MakeRefExpr(hir::ProceduralVarRef{.var = held}, held_type, span));
@@ -408,7 +410,8 @@ auto LowerIntraAssignmentStmt(
   const hir::ExprId held_rhs = held_ref();
   const hir::StmtId assign = store(lhs, held_rhs, *assignment_type_or);
 
-  auto control = LowerDelayOrEventControl(proc, inner, *as.timingControl, span);
+  auto control =
+      LowerDelayOrEventControl(proc, inner, *as.timingControl, written);
   if (!control) return std::unexpected(std::move(control.error()));
 
   // Each form of the control says how the assignment reaches its own
@@ -455,7 +458,7 @@ auto LowerIntraAssignmentStmt(
 
 auto LowerTimedStmt(
     ProcessLowerer& proc, WalkFrame frame, const slang::ast::TimedStatement& ts,
-    diag::SourceSpan span) -> diag::Result<hir::Stmt> {
+    source::Span span) -> diag::Result<hir::Stmt> {
   // The controlled statement lowers first: a control whose sensitivity is
   // inferred from it needs each read's reference already resolved.
   auto inner_stmt = proc.LowerStmt(ts.stmt, frame);
@@ -467,13 +470,13 @@ auto LowerTimedStmt(
   return hir::Stmt{
       .label = std::nullopt,
       .data = hir::TimedStmt{.timing = *std::move(timing), .stmt = inner_id},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 // LRM 15.5.1 `-> e;` and `->> [ delay_or_event_control ] e;`.
 auto LowerEventTriggerStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::EventTriggerStatement& et, diag::SourceSpan span)
+    const slang::ast::EventTriggerStatement& et, source::Span span)
     -> diag::Result<hir::Stmt> {
   auto expr_or = proc.LowerExpr(et.target, frame);
   if (!expr_or) return std::unexpected(std::move(expr_or.error()));
@@ -486,7 +489,7 @@ auto LowerEventTriggerStmt(
               .event = frame.Exprs().Add(*std::move(expr_or)),
               .timing = *std::move(timing_or),
           },
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 // LRM 9.4.3 `wait (cond) body`. The wait re-evaluates when anything the
@@ -495,7 +498,7 @@ auto LowerEventTriggerStmt(
 // than inherited.
 auto LowerWaitStmt(
     ProcessLowerer& proc, WalkFrame frame, const slang::ast::WaitStatement& w,
-    diag::SourceSpan span) -> diag::Result<hir::Stmt> {
+    source::Span span) -> diag::Result<hir::Stmt> {
   auto cond_or = proc.LowerExpr(w.cond, frame);
   if (!cond_or) return std::unexpected(std::move(cond_or.error()));
   const hir::ExprId cond_id = frame.Exprs().Add(*std::move(cond_or));
@@ -510,7 +513,7 @@ auto LowerWaitStmt(
       .data =
           hir::WaitStmt{
               .cond = cond_id, .body = body_id, .cells = *std::move(cells)},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 }  // namespace lyra::lowering::ast_to_hir

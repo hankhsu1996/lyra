@@ -218,7 +218,7 @@ void RenderMemberFunctionDef(
     DefinedAs defined, const mir::CallableCode& code,
     const std::optional<ReceiverSpelling>& receiver, TargetText& out,
     const Qualified&... qualified) {
-  const diag::ApplySourceSpan declared_at(report.span, code.span);
+  const diag::ApplySpanId declared_at(report.span, code.span);
   Write(out, SpecifiersOf(defined), "auto ", qualified...);
   WriteMemberSignatureTail(
       unit, code, receiver, code.ParamsAfterReceiver(), out);
@@ -832,7 +832,7 @@ void RenderFreeCallableSignature(
 void RenderFreeCallable(
     const mir::CompilationUnit& unit, UnitRenderReport& report,
     mir::CallableId id, const mir::CallableDecl& callable, TargetText& out) {
-  const diag::ApplySourceSpan declared_at(report.span, callable.code.span);
+  const diag::ApplySpanId declared_at(report.span, callable.code.span);
   RenderFreeCallableSignature(unit, id, callable, out);
   out += " ";
   WriteBody(out, [&] {
@@ -957,7 +957,7 @@ auto RenderUnitClosures(
     const mir::CallableId body = unit.BodyOf(id);
     const mir::CallableCode& code = unit.callables.Get(body).code;
     const MintedName name = CppClosureName(id);
-    const diag::ApplySourceSpan declared_at(report.span, code.span);
+    const diag::ApplySpanId declared_at(report.span, code.span);
     if (!code.receiver.has_value()) {
       throw InternalError(
           "RenderUnitClosures: a closure's body reads its captures through the "
@@ -1232,7 +1232,7 @@ void RenderFreeFunctionDeclaration(
 void RenderFreeFunctionDefinition(
     const mir::CompilationUnit& unit, UnitRenderReport& report,
     std::string_view name, const mir::CallableCode& code, TargetText& out) {
-  const diag::ApplySourceSpan declared_at(report.span, code.span);
+  const diag::ApplySpanId declared_at(report.span, code.span);
   RenderFreeSignature(unit, "", VerbatimName{.text = name}, code, out);
   out += " ";
   WriteBody(out, [&] {

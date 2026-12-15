@@ -24,7 +24,6 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/lowering/ast_to_hir/covergroup_access.hpp"
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
@@ -32,6 +31,7 @@
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
+#include "lyra/source/span.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -190,18 +190,19 @@ auto AccessesStated(
 
 // A body is compiled whether or not a wait reaches it, so what it cannot state
 // yet is the wait's to refuse when it asks, never the body's. `body` is where
-// the refusal stands where what failed names no place of its own.
-auto RefusedWhenAsked(diag::Diagnostic diagnostic, diag::SourceSpan body)
+// the refusal stands where what failed names no span of its own.
+auto RefusedWhenAsked(
+    const WalkFrame& frame, diag::Diagnostic diagnostic, source::Span body)
     -> hir::Accesses {
-  diag::Diagnostic placed = diag::PlacedAt(std::move(diagnostic), body);
+  diag::Diagnostic refusal =
+      diag::WithFallbackSpan(std::move(diagnostic), frame.InternSpan(body));
   return hir::Accesses{
       .read_parts = {},
       .written_parts = {},
       .declared_statics = {},
       .calls = {},
       .unreportable = hir::UnreportableAccesses{
-          .why = std::move(placed.primary.message),
-          .span = std::get<diag::SourceSpan>(placed.primary.span)}};
+          .why = std::move(refusal.message), .span = refusal.span}};
 }
 
 }  // namespace
@@ -219,13 +220,13 @@ auto CellsOfWaitedExpression(
       return frame.reader_scope->asSymbol();
     }
   }();
-  // What it reads may be something the front end declares at no place of its
+  // What it reads may be something the front end declares with no span of its
   // own, so a refusal of it stands at the expression.
-  return diag::PlacedAt(
+  return diag::WithFallbackSpan(
       lowerer.Owner().StaticPrefixesOf(
           lowerer, lowerer.Owner().Sensitivity().AnalyzeReads(expr, holder),
           frame, expr, lowered),
-      frontend::SpanOf(expr.sourceRange));
+      frame.InternSpan(frontend::SpanOf(expr.sourceRange)));
 }
 
 template auto CellsOfWaitedExpression(
@@ -246,7 +247,8 @@ auto AccessesOfFunctionBody(
           .calls_in = &function.getBody()});
   if (!accesses) {
     return RefusedWhenAsked(
-        std::move(accesses.error()), frontend::PointSpanOf(function.location));
+        frame, std::move(accesses.error()),
+        frontend::PointSpanOf(function.location));
   }
   return *std::move(accesses);
 }
@@ -264,7 +266,7 @@ auto AccessesOfEvaluator(
           .calls_in = &expr});
   if (!accesses) {
     return RefusedWhenAsked(
-        std::move(accesses.error()),
+        frame, std::move(accesses.error()),
         frontend::PointSpanOf(proc.ContainingSymbol().location));
   }
   return *std::move(accesses);
@@ -310,7 +312,7 @@ auto AccessesOfConstruction(
           .calls_in = FollowsNoCalls{}});
   if (!stated) {
     return RefusedWhenAsked(
-        std::move(stated.error()), frontend::PointSpanOf(cls.location));
+        frame, std::move(stated.error()), frontend::PointSpanOf(cls.location));
   }
   return *std::move(stated);
 }
@@ -322,9 +324,9 @@ auto AccessesOfProcedure(
   // The procedure states what its own text reads and writes and the static
   // variables it declares, and each function it calls states its own once the
   // list is collected, wherever the function is declared. What it reads may be
-  // something the front end declares at no place of its own, so a refusal of
+  // something the front end declares with no span of its own, so a refusal of
   // it stands at the procedure.
-  return diag::PlacedAt(
+  return diag::WithFallbackSpan(
       AccessesStated(
           proc, frame,
           CodeAccesses{
@@ -332,7 +334,7 @@ auto AccessesOfProcedure(
                   proc.Owner().Sensitivity().AnalyzeProcedureText(procedure),
               .declared = StaticsDeclaredIn(procedure),
               .calls_in = &procedure.getBody()}),
-      frontend::PointSpanOf(procedure.location));
+      frame.InternSpan(frontend::PointSpanOf(procedure.location)));
 }
 
 auto WritesOfProcedure(
@@ -362,7 +364,8 @@ auto WritesOfProcedure(
           .calls_in = &procedure.getBody()});
   if (!writes) {
     return RefusedWhenAsked(
-        std::move(writes.error()), frontend::PointSpanOf(procedure.location));
+        frame, std::move(writes.error()),
+        frontend::PointSpanOf(procedure.location));
   }
   return *std::move(writes);
 }

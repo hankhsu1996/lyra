@@ -46,6 +46,7 @@
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/dump.hpp"
 #include "lyra/mir_transform/pass.hpp"
+#include "lyra/source/source_manager.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/lowering_policy.hpp"
 #include "lyra/support/parameter_propagation.hpp"
@@ -93,7 +94,7 @@ auto WithDeclaredDesign(std::string_view source, const Use& use) -> bool {
   auto design = lyra::compiler::DeclareUnits(
       std::move(text.front.elaborated->compilation),
       lyra::support::LoweringPolicy{.parameters = ThePropagationUnderTest()},
-      sink, text.front.elaborated->diag_sources);
+      sink, text.front.elaborated->sources);
   EXPECT_TRUE(design.has_value()) << "the probe design did not declare";
   if (!design.has_value()) return false;
 
@@ -112,7 +113,8 @@ auto LowerDesign(std::string_view source) -> std::optional<LoweredUnits> {
                   lyra::diag::DiagnosticSink& sink) {
         lyra::compiler::LowerToHir(
             design, sink, 1,
-            [](lyra::hir::Lowering lowered, lyra::diag::DiagnosticSink&)
+            [](lyra::hir::Lowering lowered, const lyra::source::PresumedLocs&,
+               lyra::diag::DiagnosticSink&)
                 -> std::optional<std::optional<lyra::hir::Lowering>> {
               if (!lowered.compiles_its_body) {
                 return std::make_optional(std::optional<lyra::hir::Lowering>{});
@@ -1616,7 +1618,8 @@ auto LowerBodiesToMir(std::string_view source)
                   lyra::diag::DiagnosticSink& sink) {
         const auto semantic = lyra::compiler::LowerToSemantic(
             design, lyra::mir_transform::PassOptions{}, sink, 1,
-            [](lyra::mir::CompilationUnit unit, lyra::diag::DiagnosticSink&)
+            [](lyra::mir::CompilationUnit unit,
+               const lyra::source::PresumedLocs&, lyra::diag::DiagnosticSink&)
                 -> std::optional<lyra::mir::CompilationUnit> { return unit; },
             [&bodies](lyra::mir::CompilationUnit unit) {
               bodies.push_back(std::move(unit));

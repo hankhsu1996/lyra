@@ -3,46 +3,38 @@
 #include <exception>
 #include <format>
 #include <gtest/gtest.h>
-#include <optional>
+#include <memory>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/diagnostic_renderer.hpp"
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/diag/kind.hpp"
 #include "lyra/diag/sink.hpp"
-#include "lyra/diag/source_manager.hpp"
-#include "lyra/diag/source_span.hpp"
+#include "lyra/source/span.hpp"
+#include "lyra/source/span_id.hpp"
+#include "lyra/source/span_table.hpp"
 
 namespace {
 
 using lyra::diag::DiagCode;
 using lyra::diag::DiagKind;
-using lyra::diag::RenderOptions;
-using lyra::diag::SourceSpan;
+using lyra::source::Span;
 
 // Stands for whatever read the source, and shows a message by writing down
 // everything it was asked to show.
-class AsksRecorded final : public lyra::diag::SourceManager {
+class RecordingRenderer final : public lyra::diag::DiagnosticRenderer {
  public:
-  [[nodiscard]] auto PositionOf(SourceSpan span) const
-      -> std::optional<lyra::diag::SourcePosition> override {
-    if (span == SourceSpan{}) {
-      return std::nullopt;
-    }
-    return lyra::diag::SourcePosition{
-        .file = "main.sv", .line = 1, .column = 1};
-  }
-
-  [[nodiscard]] auto Show(
-      DiagKind kind, SourceSpan span, std::string_view message,
-      bool use_color) const -> std::string override {
+  [[nodiscard]] auto EmitDiagnostic(
+      DiagKind kind, Span span, std::string_view message) const
+      -> std::string override {
     return std::format(
-        "{} at {}..{}{}: {}\n", NameOf(kind), span.start, span.end,
-        use_color ? " in color" : "", message);
+        "{} at {}..{}: {}\n", NameOf(kind), span.start, span.end, message);
   }
 
  private:
@@ -65,64 +57,63 @@ class AsksRecorded final : public lyra::diag::SourceManager {
   }
 };
 
-auto Shown(const lyra::diag::Diagnostic& diag, RenderOptions opts = {})
-    -> std::string {
-  const AsksRecorded sources;
-  opts.use_color = false;
-  return lyra::diag::RenderDiagnostic(diag, sources, opts);
+auto Shown(
+    std::shared_ptr<const lyra::source::SpanTable> spans,
+    lyra::diag::Diagnostic raised) -> std::string {
+  const RecordingRenderer renderer;
+  return lyra::diag::RenderDiagnostic(
+      lyra::diag::DiagnosticSink::Entry{
+          .spans = std::move(spans), .diagnostic = std::move(raised)},
+      renderer);
 }
 
-auto Shown(const lyra::diag::DiagnosticSink& sink, RenderOptions opts = {})
-    -> std::string {
-  const AsksRecorded sources;
-  opts.use_color = false;
-  return lyra::diag::RenderDiagnostics(sink, sources, opts);
+auto Shown(const lyra::diag::DiagnosticSink& sink) -> std::string {
+  const RecordingRenderer renderer;
+  return lyra::diag::RenderDiagnostics(sink, renderer);
 }
 
 // Every message is handed over whole to whatever read the source: its kind,
-// its place as it was given, and what it says. One about no place is handed
-// over the same way, as one about the place that is none, and a note follows
-// the message it is on.
+// the span each of its pieces lies at, and what it says. One about no piece is
+// handed over the same way, as one about the span that is none, and a note
+// follows the message it is on.
 TEST(DiagRender, EveryMessageIsShownByWhateverReadTheSource) {
-  const SourceSpan statement{.start = 41, .end = 52};
-  const SourceSpan declaration{.start = 7, .end = 7};
+  lyra::source::SpanTableBuilder numbering;
+  const lyra::source::EnteredOwner declaration =
+      numbering.Enter(Span{.start = 7, .end = 7});
+  const lyra::source::SpanId statement =
+      numbering.Intern(declaration.owner, Span{.start = 41, .end = 52});
   EXPECT_EQ(
       Shown(
+          numbering.Table(),
           lyra::diag::Make(
               statement, DiagCode::kUnsupportedTypeKind,
               "this type is not yet supported")
-              .WithNote(declaration, "declared here")
+              .WithNote(declaration.declared_at, "declared here")
               .WithNote("nothing to point at")),
       "unsupported at 41..52: this type is not yet supported\n"
       "note at 7..7: declared here\n"
       "note at 0..0: nothing to point at\n");
 
   EXPECT_EQ(
-      Shown(lyra::diag::Make(DiagCode::kHostNoInputFiles, "no input files")),
+      Shown(
+          nullptr,
+          lyra::diag::Make(DiagCode::kHostNoInputFiles, "no input files")),
       "host error at 0..0: no input files\n");
-}
-
-// Whether color is used is the asker's to say.
-TEST(DiagRender, ColorIsAskedForAndNeverAdded) {
-  const AsksRecorded sources;
-  EXPECT_EQ(
-      lyra::diag::RenderDiagnostic(
-          lyra::diag::Make(DiagCode::kHostIoError, "boom"), sources,
-          RenderOptions{.use_color = true}),
-      "host error at 0..0 in color: boom\n");
 }
 
 // The exception carries the invariant that was violated and the fact that it is
 // a bug; saying it is an internal error belongs to whichever surface reports
-// it, once, at a place or at none. The request to report it follows the count.
+// it, once, at a span or at none. The request to report it follows the count.
 TEST(DiagRender, AnInternalErrorSaysSoOnce) {
-  lyra::diag::DiagnosticSink sink;
+  lyra::source::SpanTableBuilder numbering;
+  const lyra::source::SpanId statement =
+      numbering.Enter(Span{.start = 3, .end = 9}).declared_at;
+  lyra::diag::DiagnosticSink sink(numbering.Table());
   sink.Report(
       lyra::diag::InternalFailure(
           lyra::InternalError("llvm codegen: no runtime domain")));
   try {
-    const lyra::diag::FailureContext statement(
-        SourceSpan{.start = 3, .end = 9});
+    const lyra::diag::FailureContext at_statement(statement);
     throw lyra::InternalError("an invariant broke");
   } catch (const std::exception& failure) {
     sink.Report(lyra::diag::InternalFailure(failure));
@@ -166,7 +157,7 @@ TEST(DiagRender, ASinkKeepsAsManyErrorsAsItsReaderAsked) {
   unit.Report(error(2));
   unit.Report(error(3));
 
-  lyra::diag::DiagnosticSink limited(2);
+  lyra::diag::DiagnosticSink limited(2U);
   limited.Report(error(0));
   limited.Merge(std::move(unit));
   limited.Report(lyra::diag::Make(DiagCode::kWarningPedantic, "pedantic"));
@@ -180,7 +171,7 @@ TEST(DiagRender, ASinkKeepsAsManyErrorsAsItsReaderAsked) {
       "note at 0..0: give '--error-limit 0' to show every error\n"
       "1 warning and 2 errors generated.\n");
 
-  lyra::diag::DiagnosticSink unlimited(0);
+  lyra::diag::DiagnosticSink unlimited(0U);
   for (const int which : {0, 1, 2}) {
     unlimited.Report(error(which));
   }
@@ -189,7 +180,7 @@ TEST(DiagRender, ASinkKeepsAsManyErrorsAsItsReaderAsked) {
 
   // The compiler's own failure is not the reader's to bound, so it is kept
   // past the limit, and the run still says it was a bug.
-  lyra::diag::DiagnosticSink closed(1);
+  lyra::diag::DiagnosticSink closed(1U);
   closed.Report(error(0));
   closed.Report(error(1));
   closed.Report(
@@ -206,25 +197,69 @@ TEST(DiagRender, ASinkKeepsAsManyErrorsAsItsReaderAsked) {
       "https://github.com/hankhsu1996/lyra/issues\n");
 }
 
-// One text lowered several times -- a block a loop builds once per index --
-// reports one gap each time, so a report the sink already holds is not kept
-// again, and the count is of distinct reports.
-TEST(DiagRender, ASinkKeepsOneReportOnce) {
-  const auto refused = [] {
+// One text lowered several times -- a block a loop builds once per index, or
+// two units each lowering it -- reports one gap each time, so a report the sink
+// already holds is not kept again, and the count is of distinct reports. Each
+// lowering numbers its pieces itself, so one report is the same text at the
+// same place whatever number either lowering gave the place, and two numbered
+// alike are two reports where they lie apart.
+TEST(DiagRender, ASinkKeepsOneReportAtOnePlaceOnce) {
+  constexpr Span kStatement{.start = 3, .end = 9};
+  constexpr Span kOther{.start = 20, .end = 24};
+  const auto gap = [](lyra::source::SpanId at) {
     return lyra::diag::Make(
-        SourceSpan{.start = 3, .end = 9}, DiagCode::kUnsupportedStatementForm,
+        at, DiagCode::kUnsupportedStatementForm,
         "this form is not yet supported");
   };
-  lyra::diag::DiagnosticSink unit;
-  unit.Report(refused());
-  unit.Report(refused());
-  lyra::diag::DiagnosticSink run(0);
-  run.Report(refused());
-  run.Merge(std::move(unit));
+
+  lyra::source::SpanTableBuilder first_numbering;
+  const lyra::source::SpanId first =
+      first_numbering.Enter(kStatement).declared_at;
+  lyra::diag::DiagnosticSink first_unit(first_numbering.Table());
+  for (int times = 0; times < 2; ++times) {
+    first_unit.Report(gap(first));
+  }
+  // The same place, met after another, so this lowering numbers it apart from
+  // the first.
+  lyra::source::SpanTableBuilder second_numbering;
+  const lyra::source::OwnerId second_owner =
+      second_numbering.Enter(kOther).owner;
+  const lyra::source::SpanId second =
+      second_numbering.Intern(second_owner, kStatement);
+  ASSERT_NE(second, first);
+  lyra::diag::DiagnosticSink second_unit(second_numbering.Table());
+  second_unit.Report(gap(second));
+  // Another place, numbered as the first lowering numbered its own.
+  lyra::source::SpanTableBuilder third_numbering;
+  const lyra::source::SpanId third = third_numbering.Enter(kOther).declared_at;
+  ASSERT_EQ(third, first);
+  lyra::diag::DiagnosticSink third_unit(third_numbering.Table());
+  third_unit.Report(gap(third));
+
+  lyra::diag::DiagnosticSink run(0U);
+  run.Merge(std::move(first_unit));
+  run.Merge(std::move(second_unit));
+  run.Merge(std::move(third_unit));
   EXPECT_EQ(
       Shown(run),
       "unsupported at 3..9: this form is not yet supported\n"
-      "1 error generated.\n");
+      "unsupported at 20..24: this form is not yet supported\n"
+      "2 errors generated.\n");
+}
+
+// A piece of a numbering means something only beside that numbering's spans,
+// so one kept without them has been carried past them, which is this
+// compiler's defect and never a message to show at no span.
+TEST(DiagRender, APieceReachingNoSpansIsTheCompilersDefect) {
+  lyra::source::SpanTableBuilder numbering;
+  const lyra::source::SpanId numbered =
+      numbering.Enter(Span{.start = 3, .end = 9}).declared_at;
+  lyra::diag::DiagnosticSink run;
+  run.Report(
+      lyra::diag::Make(
+          numbered, DiagCode::kUnsupportedStatementForm,
+          "this form is not yet supported"));
+  EXPECT_THROW(std::ignore = Shown(run), lyra::InternalError);
 }
 
 TEST(DiagRender, SinkEmptyHasNoSummary) {
@@ -232,26 +267,15 @@ TEST(DiagRender, SinkEmptyHasNoSummary) {
 }
 
 TEST(DiagRender, KindDerivesFromCode) {
-  using lyra::diag::DiagCodeKind;
   using lyra::diag::Make;
 
   EXPECT_EQ(
-      Make(DiagCode::kUnsupportedTypeKind, "x").primary.kind,
-      DiagKind::kUnsupported);
+      Make(DiagCode::kUnsupportedTypeKind, "x").Kind(), DiagKind::kUnsupported);
   EXPECT_EQ(
-      Make(DiagCode::kErrorTopLevelPortMustBeConnected, "x").primary.kind,
+      Make(DiagCode::kErrorTopLevelPortMustBeConnected, "x").Kind(),
       DiagKind::kError);
-  EXPECT_EQ(
-      Make(DiagCode::kHostIoError, "x").primary.kind, DiagKind::kHostError);
-  EXPECT_EQ(
-      Make(DiagCode::kWarningPedantic, "x").primary.kind, DiagKind::kWarning);
-
-  for (const DiagCode code :
-       {DiagCode::kUnsupportedTypeKind,
-        DiagCode::kErrorTopLevelPortMustBeConnected, DiagCode::kHostIoError,
-        DiagCode::kWarningPedantic}) {
-    EXPECT_EQ(Make(code, "x").primary.kind, DiagCodeKind(code));
-  }
+  EXPECT_EQ(Make(DiagCode::kHostIoError, "x").Kind(), DiagKind::kHostError);
+  EXPECT_EQ(Make(DiagCode::kWarningPedantic, "x").Kind(), DiagKind::kWarning);
 }
 
 }  // namespace

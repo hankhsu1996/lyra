@@ -7,9 +7,9 @@
 #include <vector>
 
 #include "lyra/base/pool_id.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/timing.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::hir {
 
@@ -73,7 +73,7 @@ using SequenceExprData =
 
 struct SequenceExpr {
   SequenceExprData data;
-  diag::SourceSpan span;
+  source::SpanId span;
 
   auto operator==(const SequenceExpr&) const -> bool = default;
 };
@@ -187,7 +187,7 @@ using PropertyExprData = std::variant<
 
 struct PropertyExpr {
   PropertyExprData data;
-  diag::SourceSpan span;
+  source::SpanId span;
 
   auto operator==(const PropertyExpr&) const -> bool = default;
 };

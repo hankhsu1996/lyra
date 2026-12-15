@@ -3,11 +3,11 @@
 #include <string>
 #include <vector>
 
-#include "lyra/diag/source_manager.hpp"
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/code_source.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir_transform/pass.hpp"
+#include "lyra/source/source_manager.hpp"
 
 namespace lyra::mir_transform {
 
@@ -25,7 +25,7 @@ namespace lyra::mir_transform {
 // rewrite and on reaching each phase as well where `options` asks.
 auto Transform(
     mir::CompilationUnit unit, const PassOptions& options,
-    const diag::SourceManager& sources) -> mir::CompilationUnit;
+    const source::PresumedLocs& positions) -> mir::CompilationUnit;
 
 // `code`, a body at `at` built after `unit` left its rewrites, taken through
 // the same pipeline alone, as rustc runs its passes over a shim it builds on
@@ -34,6 +34,6 @@ auto Transform(
 auto TransformBody(
     const mir::CompilationUnit& unit, const mir::CodeSource& at,
     mir::CallableCode code, const PassOptions& options,
-    const diag::SourceManager& sources) -> mir::CallableCode;
+    const source::PresumedLocs& positions) -> mir::CallableCode;
 
 }  // namespace lyra::mir_transform

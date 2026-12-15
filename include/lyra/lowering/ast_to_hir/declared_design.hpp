@@ -9,10 +9,10 @@
 #include <slang/ast/Compilation.h>
 
 #include "lyra/diag/sink.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/lowering.hpp"
 #include "lyra/hir/unit_definition.hpp"
 #include "lyra/hir/unit_signatures.hpp"
+#include "lyra/source/span.hpp"
 #include "lyra/support/assertion_policy.hpp"
 #include "lyra/support/lowering_policy.hpp"
 
@@ -67,7 +67,7 @@ struct TopLevelUnit {
   // Where its design element is declared. Nothing instantiates a top, so no
   // text writes the connections of its ports, and what is reported of one is
   // reported here.
-  diag::SourceSpan span;
+  source::Span span;
 };
 
 // The design once every unit has declared itself and before any unit's bodies
@@ -135,8 +135,9 @@ class DeclaredDesign {
   // body of its unit, shared with every earlier lowering of the unit, in that
   // order, that came out as it; the lowerings of one unit stand at
   // consecutive indices, so what is held to compare against is one unit's.
-  // Nothing comes back where the lowering holds what is not yet supported, and
-  // each place it does is reported into `sink`, with what it finds to warn of.
+  // Nothing comes back where the lowering holds what is not yet supported, or
+  // where the compiler fails while lowering it; each such place, and the
+  // failure, is reported into `sink`, with what it finds to warn of.
   auto LowerAt(std::size_t index, diag::DiagnosticSink& sink)
       -> std::optional<hir::Lowering>;
 

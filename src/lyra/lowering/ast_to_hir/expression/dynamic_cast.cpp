@@ -114,7 +114,7 @@ auto IsDynamicCast(const slang::ast::CallExpression& call) -> bool {
 template <ExprLowerer Lowerer>
 auto LowerDynamicCastExpr(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::CallExpression& call,
-    diag::SourceSpan span) -> diag::Result<hir::Expr> {
+    source::Span span) -> diag::Result<hir::Expr> {
   if (call.arguments().size() != 2) {
     throw InternalError(
         "a dynamic cast reached lowering with other than a destination and a "
@@ -172,17 +172,17 @@ auto LowerDynamicCastExpr(
                   call.arguments()[1]->type->getCanonicalType()),
               .destination_run_time_class =
                   std::move(destination_run_time_class)},
-      .span = span,
+      .span = frame.InternSpan(span),
   };
 }
 
 template auto LowerDynamicCastExpr(
     ProcessLowerer& lowerer, WalkFrame frame,
-    const slang::ast::CallExpression& call, diag::SourceSpan span)
+    const slang::ast::CallExpression& call, source::Span span)
     -> diag::Result<hir::Expr>;
 template auto LowerDynamicCastExpr(
     StructuralScopeLowerer& lowerer, WalkFrame frame,
-    const slang::ast::CallExpression& call, diag::SourceSpan span)
+    const slang::ast::CallExpression& call, source::Span span)
     -> diag::Result<hir::Expr>;
 
 }  // namespace lyra::lowering::ast_to_hir

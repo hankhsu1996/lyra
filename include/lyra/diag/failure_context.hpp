@@ -1,13 +1,16 @@
 #pragma once
 
 #include <exception>
+#include <memory>
 #include <optional>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/sink.hpp"
-#include "lyra/diag/source_span.hpp"
+#include "lyra/source/span_id.hpp"
+#include "lyra/source/span_table.hpp"
 
 namespace lyra::diag {
 
@@ -16,10 +19,10 @@ namespace lyra::diag {
 // location nor the unit, so the walk says where it is and the failure collects
 // what was said above it.
 //
-// What is said is a place, a name, or both. A place is a piece of source being
+// What is said is a span, a name, or both. A span is a piece of source being
 // worked on -- a declaration, a statement, an expression -- and a failure is
 // reported at the innermost one, the rest only being wider views of the same
-// spot. Work on what was lowered from no source says no place, which leaves the
+// spot. Work on what was lowered from no source says no span, which leaves the
 // failure standing where the work around it does. A name is what the source
 // cannot show: which unit, since one module may be compiled as several, which
 // lowering of a design element, before the units are found, which rewrite of a
@@ -27,7 +30,7 @@ namespace lyra::diag {
 // piece of source and one may be lowered from none. A function says both, as
 // clang's crash report names a declaration together with where it stands: its
 // name, and the piece of source its body was declared at, which a failure in it
-// that nothing narrower places stands at. Every name is kept and the report
+// that nothing narrower locates stands at. Every name is kept and the report
 // carries them on its one line.
 //
 // One of these lives on the stack for as long as the work it names. When an
@@ -37,7 +40,7 @@ namespace lyra::diag {
 class FailureContext {
  public:
   // The piece of source being worked on.
-  explicit FailureContext(SourceSpan place);
+  explicit FailureContext(source::SpanId span);
   ~FailureContext();
 
   // Work on something named, which the name outlives. A unit is named as it is
@@ -45,11 +48,11 @@ class FailureContext {
   // all there is to name it by until units are found; a pass is one rewrite of
   // a unit; a function is one of the lowered program, which the compiler may
   // have named, standing at `declared_at`, its body's piece of source, or at no
-  // place where its body was declared nowhere.
+  // span where its body was declared nowhere.
   static auto InUnit(std::string_view name) -> FailureContext;
   static auto InLowering(std::string_view name) -> FailureContext;
   static auto InPass(std::string_view name) -> FailureContext;
-  static auto InFunction(std::string_view name, SourceSpan declared_at)
+  static auto InFunction(std::string_view name, source::SpanId declared_at)
       -> FailureContext;
 
   FailureContext(const FailureContext&) = delete;
@@ -63,10 +66,10 @@ class FailureContext {
     std::string_view name;
   };
 
-  FailureContext(std::optional<Named> named, SourceSpan place);
+  FailureContext(std::optional<Named> named, source::SpanId span);
 
   std::optional<Named> named_;
-  SourceSpan place_;
+  source::SpanId span_;
   int exceptions_in_flight_;
 };
 
@@ -75,41 +78,43 @@ class FailureContext {
 // stands there too, as clang's `ApplyDebugLocation` sets the location code is
 // generated at for one construct. A node naming none leaves both to the node
 // around it.
-class ApplySourceSpan {
+class ApplySpanId {
  public:
-  ApplySourceSpan(SourceSpan& current, SourceSpan span)
-      : current_(&current), around_(current), at_(span) {
-    if (span != SourceSpan{}) {
+  ApplySpanId(source::SpanId& current, source::SpanId span)
+      : current_(&current), around_(current), failure_context_(span) {
+    if (span.IsValid()) {
       current = span;
     }
   }
-  ~ApplySourceSpan() {
+  ~ApplySpanId() {
     *current_ = around_;
   }
 
-  ApplySourceSpan(const ApplySourceSpan&) = delete;
-  auto operator=(const ApplySourceSpan&) -> ApplySourceSpan& = delete;
-  ApplySourceSpan(ApplySourceSpan&&) = delete;
-  auto operator=(ApplySourceSpan&&) -> ApplySourceSpan& = delete;
+  ApplySpanId(const ApplySpanId&) = delete;
+  auto operator=(const ApplySpanId&) -> ApplySpanId& = delete;
+  ApplySpanId(ApplySpanId&&) = delete;
+  auto operator=(ApplySpanId&&) -> ApplySpanId& = delete;
 
  private:
-  SourceSpan* current_;
-  SourceSpan around_;
-  FailureContext at_;
+  source::SpanId* current_;
+  source::SpanId around_;
+  FailureContext failure_context_;
 };
 
 // The compiler's own failure as a report: what `failure` says and the names the
 // work on this thread gave as the exception left it, standing at the innermost
-// place it gave. `failure` is anything that should not have been thrown -- a
+// span it gave. `failure` is anything that should not have been thrown -- a
 // broken invariant, or an exception from a library. What was said is taken, so
 // the next failure on this thread starts from nothing.
 auto InternalFailure(const std::exception& failure) -> Diagnostic;
 
-// Runs `work`, which answers with what it made or with nothing where it
-// reported why into `sink`, as a piece of work whose failure stays its own:
-// the compiler's own failure inside it is reported there too, and the work
-// answers nothing. This is where a failure stops unwinding, so it is used where
-// what lies outside the work is unaffected by the work having broken.
+// Runs `work`, which answers with what it made, or with the empty value of
+// what it answers -- no value, or false -- where it reported why into `sink`,
+// as a piece of work whose failure stays its own: the compiler's own failure
+// inside it is reported there too, and the work answers that empty value. This
+// is where a failure stops unwinding, so it is used where what lies outside the
+// work is unaffected by the work having broken, and `sink` has to read every
+// piece of source the work may be at.
 template <typename Work>
 auto ContainFailure(DiagnosticSink& sink, Work work)
     -> std::invoke_result_t<Work> {
@@ -117,8 +122,22 @@ auto ContainFailure(DiagnosticSink& sink, Work work)
     return work();
   } catch (const std::exception& failure) {
     sink.Report(InternalFailure(failure));
-    return std::nullopt;
+    return {};
   }
+}
+
+// The same for work on one lowering, whose pieces of source only that
+// lowering's `spans` read: `work` reports into a sink of its own whose
+// messages keep `spans` beside them, and what it reported then joins `sink`.
+template <typename Work>
+auto ContainFailure(
+    std::shared_ptr<const source::SpanTable> spans, DiagnosticSink& sink,
+    Work work) -> std::invoke_result_t<Work, DiagnosticSink&> {
+  DiagnosticSink lowering_sink(std::move(spans));
+  auto made =
+      ContainFailure(lowering_sink, [&] { return work(lowering_sink); });
+  sink.Merge(std::move(lowering_sink));
+  return made;
 }
 
 }  // namespace lyra::diag

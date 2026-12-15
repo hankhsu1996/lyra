@@ -19,7 +19,6 @@
 #include "lyra/base/registry.hpp"
 #include "lyra/base/time.hpp"
 #include "lyra/base/translation.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/class_decl.hpp"
 #include "lyra/hir/class_id.hpp"
 #include "lyra/hir/clocking_block.hpp"
@@ -47,6 +46,7 @@
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/unit_definition.hpp"
 #include "lyra/hir/value_ref.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/port_direction.hpp"
 #include "lyra/support/scope_kind.hpp"
 
@@ -477,7 +477,7 @@ struct ConcurrentAssertionId {
 // neither, so it names its own, and the name that scope carries is what a
 // report calls the assertion.
 struct ConcurrentAssertionDecl {
-  diag::SourceSpan span;
+  source::SpanId span;
   ConcurrentAssertion assertion;
   ProceduralBody action;
   ProceduralScopeId standing_scope;
@@ -625,7 +625,7 @@ struct InterfacePortConnection {
 // One connection of the instance `instance` names, as this scope reaches it --
 // the element of an instance array included (LRM 23.3.3, 23.3.3.5).
 struct PortConnection {
-  diag::SourceSpan span;
+  source::SpanId span;
   OwnedChildStep instance;
   std::variant<DataPortConnection, InterfacePortConnection> kind;
 
@@ -654,7 +654,7 @@ using NetSide = std::vector<ExprId>;
 // positions resolve together and state no direction, so one construct
 // spelling covers both.
 struct NetJoin {
-  diag::SourceSpan span;
+  source::SpanId span;
   std::vector<NetSide> sides;
 
   auto operator==(const NetJoin&) const -> bool = default;
@@ -867,7 +867,7 @@ struct StructuralScope {
   // the package, or the generate block. The code built for the scope as a whole
   // -- what constructs its object, and what runs once it is built -- was
   // written nowhere of its own, and is reported there.
-  diag::SourceSpan span;
+  source::SpanId span;
   // The time unit and precision in force in the scope: its own, the one it
   // inherits, or the default where the source states none (LRM 3.14.2.3).
   TimeResolution time_resolution;

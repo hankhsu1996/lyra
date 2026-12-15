@@ -631,7 +631,7 @@ void DescribeDataObjects(
 // and where the source writes it.
 [[nodiscard]] auto BuildAssertionActionStart(
     UnitLowerer& unit_lowerer, const WalkFrame& frame, mir::ExprId started,
-    diag::SourceSpan written_at) -> mir::ExprId;
+    source::SpanId written_at) -> mir::ExprId;
 
 // The time unit and precision of the time scope a declaration in `declaring`
 // lies in (LRM 3.14.2.2), or in the unit's own scope where `declaring` is

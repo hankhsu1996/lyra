@@ -9,7 +9,6 @@
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/fixed_name.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
@@ -24,6 +23,7 @@
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/file_descriptor.hpp"
 #include "lyra/support/float_width.hpp"
@@ -89,7 +89,7 @@ void WrapInNamespaceStaticInitExtent(
     const UnitLowerer& unit_lowerer, mir::Block& body) {
   const mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Block extent;
-  mir::Builder extent_builder(extent, diag::SourceSpan{});
+  mir::Builder extent_builder(extent, source::SpanId{});
   const mir::ExprId name = extent_builder.Add(
       mir::MakeStringLiteral(unit.builtins.machine_c_string, unit.name));
   AppendRuntimeEffectStmt(

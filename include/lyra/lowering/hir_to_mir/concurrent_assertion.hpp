@@ -77,7 +77,7 @@ void AppendConcurrentAssertionInstall(
 // holding the values the statement saved (LRM 16.14.6.1).
 auto LowerProceduralConcurrentAssertionStmt(
     ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::ConcurrentAssertion& assertion, diag::SourceSpan span)
+    const hir::ConcurrentAssertion& assertion, source::SpanId span)
     -> diag::Result<mir::Stmt>;
 
 // LRM 16.17: the process waits for one evaluation of the property, which its
@@ -86,7 +86,7 @@ auto LowerProceduralConcurrentAssertionStmt(
 // running the arm the answer selects.
 auto LowerExpectStmt(
     ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::ExpectStmt& expect, diag::SourceSpan span)
+    const hir::ExpectStmt& expect, source::SpanId span)
     -> diag::Result<mir::Stmt>;
 
 }  // namespace lyra::lowering::hir_to_mir

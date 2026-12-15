@@ -6,7 +6,6 @@
 #include <utility>
 #include <variant>
 
-#include "lyra/diag/source_span.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/function.hpp"
 #include "lyra/lir/verify.hpp"
@@ -17,6 +16,7 @@
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/source/span_id.hpp"
 #include "tests/mir_to_lir/lowered.hpp"
 
 namespace lyra::lowering::mir_to_lir {
@@ -28,7 +28,7 @@ namespace {
 // one is a slot of its own rather than a variable.
 auto UnitTakingASharedPointer(bool moved) -> mir::CompilationUnit {
   mir::CompilationUnit unit = NamespaceUnit();
-  mir::CallableCode code = mir::CallableCode::Defined(diag::SourceSpan{});
+  mir::CallableCode code = mir::CallableCode::Defined(source::SpanId{});
   code.result_type = unit.builtins.void_type;
   const mir::TypeId shared = unit.types.Intern(
       mir::Type{mir::PointerType{
@@ -36,7 +36,7 @@ auto UnitTakingASharedPointer(bool moved) -> mir::CompilationUnit {
           .ownership = mir::PointerOwnership::kShared}});
   const mir::LocalId source = code.locals.Add(mir::LocalDecl{.type = shared});
   const mir::LocalId taker = code.locals.Add(mir::LocalDecl{.type = shared});
-  mir::Builder body(code.Body(), diag::SourceSpan{});
+  mir::Builder body(code.Body(), source::SpanId{});
   const mir::ExprId zero = body.Add(
       mir::Expr{
           .data = mir::MachineIntLiteral{.value = 0},
@@ -63,7 +63,7 @@ auto UnitTakingASharedPointer(bool moved) -> mir::CompilationUnit {
 // moved out of it.
 auto UnitMovingOutOfABox() -> mir::CompilationUnit {
   mir::CompilationUnit unit = NamespaceUnit();
-  mir::CallableCode code = mir::CallableCode::Defined(diag::SourceSpan{});
+  mir::CallableCode code = mir::CallableCode::Defined(source::SpanId{});
   code.result_type = unit.builtins.void_type;
   const mir::TypeId shared = unit.types.Intern(
       mir::Type{mir::PointerType{
@@ -74,7 +74,7 @@ auto UnitMovingOutOfABox() -> mir::CompilationUnit {
           .pointee = shared, .ownership = mir::PointerOwnership::kUnique}});
   const mir::LocalId source = code.locals.Add(mir::LocalDecl{.type = box});
   const mir::LocalId taker = code.locals.Add(mir::LocalDecl{.type = shared});
-  mir::Builder body(code.Body(), diag::SourceSpan{});
+  mir::Builder body(code.Body(), source::SpanId{});
   const mir::ExprId zero = body.Add(
       mir::Expr{
           .data = mir::MachineIntLiteral{.value = 0},
