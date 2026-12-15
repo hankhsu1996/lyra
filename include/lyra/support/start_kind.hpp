@@ -10,12 +10,19 @@ namespace lyra::support {
 // what created its thread, which decides whether process control may act on it
 // (LRM 9.7). The runtime owns the order they start in.
 enum class StartKind : std::uint8_t {
-  kAlwaysProcedure,
+  // An `always` or `always_ff` procedure whose first action is to wait for a
+  // change, by an event control (LRM 9.4.2), or a process the compiler clocks
+  // as one: a concurrent assertion's, a sampled value function's.
+  kAlwaysWaitingFirst,
   // An execution of the scope that is no procedure and runs inside each
   // occurrence of what it waits for: a clocking block's sampling (LRM 14.13).
   kObserver,
   kContinuousDriver,
   kInitialProcedure,
+  // An `always` or `always_ff` procedure whose first action is anything but a
+  // wait for a change: a statement that executes, a delay or a cycle delay,
+  // whose length it reads, or a level-sensitive wait, whose condition it tests.
+  kAlwaysExecutingFirst,
   // An `always_comb` or `always_latch` (LRM 9.2.2.2, 9.2.2.3).
   kTriggeredProcedure,
 };

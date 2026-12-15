@@ -79,25 +79,31 @@ struct RuntimeOptions {
 // leaves the order of one slot's processes open (LRM 4.7), and this is the one
 // a design can lean on either way:
 //
-// - An `always` procedure is waiting before a continuous driver first
-//   evaluates, so the first value a driver gives a name is a change the
-//   procedure sees (LRM 4.9.1). A register whose only reset is tied to a
-//   constant is reset by that change.
-// - An `initial` procedure starts once the drivers have evaluated, so it reads
-//   what a constant drives and not the value the name held before.
+// - An `always` procedure that starts by waiting for a change is waiting
+//   before a continuous driver first evaluates, so the first value a driver
+//   gives a name is a change the procedure sees (LRM 4.9.1). A register whose
+//   only reset is tied to a constant is reset by that change.
+// - Every `initial` procedure, and every other `always` procedure, starts once
+//   the drivers have evaluated, so it reads what a constant drives and not the
+//   value the name held before. There is no implied order between the two
+//   kinds (LRM 9.2), so they share a turn and start in the order they were
+//   registered, as a SystemC kernel runs every process not marked to wait on
+//   its sensitivity in the order it was made.
 // - An `always_comb` or `always_latch` is triggered after all initial and
 //   always procedures have been started (LRM 9.2.2.2).
 // - An execution of the scope that is no procedure and runs inside each
-//   occurrence of what it waits for starts in the always procedures' turn, so
-//   it is waiting, as they are, before anything it waits for can occur.
+//   occurrence of what it waits for starts in the turn of the procedures
+//   waiting for a change, so it is waiting, as they are, before anything it
+//   waits for can occur.
 constexpr auto TurnOf(support::StartKind kind) -> std::size_t {
   switch (kind) {
-    case support::StartKind::kAlwaysProcedure:
+    case support::StartKind::kAlwaysWaitingFirst:
     case support::StartKind::kObserver:
       return 0;
     case support::StartKind::kContinuousDriver:
       return 1;
     case support::StartKind::kInitialProcedure:
+    case support::StartKind::kAlwaysExecutingFirst:
       return 2;
     case support::StartKind::kTriggeredProcedure:
       return 3;

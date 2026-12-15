@@ -217,14 +217,15 @@ topology assembled as the design is built, never a list the net's unit gathers.
     what it shows the way a port declared as a variable names its source, so the two follow binding
     and forcing by one rule.
 11. A driver's contribution starts at high impedance and the driver gives its first value at time
-    zero, in its turn after every `always` procedure is waiting (`elaboration_lifecycle.md`), so the
-    net's first value is a change a waiting procedure sees (LRM 4.9.1). Attaching is therefore not
-    itself driving, and N=0, N=1 and N>1 start alike. Nor is joining resolving: until a driver first
-    gives, the nets a join places in one resolution of one net type resolve to that type's own
-    contribution, which is what each already shows, so a join moves names from one physical net into
-    another and computes nothing. The physical net fewer names reach is the one moved, so a name
-    moves only when the physical net it reaches at least doubles, and a net joined to the ports of N
-    instances costs at most N log N moves, never N resolutions over N names.
+    zero, in its turn after every procedure that starts by waiting for a change is waiting
+    (`elaboration_lifecycle.md`), so the net's first value is a change a waiting procedure sees (LRM
+    4.9.1). Attaching is therefore not itself driving, and N=0, N=1 and N>1 start alike. Nor is
+    joining resolving: until a driver first gives, the nets a join places in one resolution of one
+    net type resolve to that type's own contribution, which is what each already shows, so a join
+    moves names from one physical net into another and computes nothing. The physical net fewer
+    names reach is the one moved, so a name moves only when the physical net it reaches at least
+    doubles, and a net joined to the ports of N instances costs at most N log N moves, never N
+    resolutions over N names.
 12. A procedural continuous assignment is not a driver. It overrides every driver (LRM 10.6.2), and
     no strength does that: a wired-logic fold combines contributions of equal strength, `supply`
     included, rather than choosing one (LRM 28.12.4). So a takeover is state on the target's

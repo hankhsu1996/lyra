@@ -848,7 +848,7 @@ one, after everything the pass held and before what it placed, as a clocking blo
 output's variable only the last value the pass's drives gave it (LRM 14.16.2). At time zero each set
 starts its processes in the same turns (`elaboration_lifecycle.md`, Activate), the reactive set's
 once the active set's have settled; an execution of a scope woken inside each occurrence of what it
-waits for, which is no procedure, starts in the always procedures' turn.
+waits for, which is no procedure, starts in the turn of the procedures waiting for a change.
 
 ### The current slot and the later ones
 
