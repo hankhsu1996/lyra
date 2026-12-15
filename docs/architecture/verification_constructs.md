@@ -144,14 +144,22 @@ embedding it that makes it, the covergroup it extends and the instance it belong
 class out by the same function the declaring unit lays its own out with, from that same published
 form.
 
-**Bin membership is data built at `new`, and matching is a library operation over it.** A bin's
-values are handed to the coverpoint's library object one range list element at a time; a `with`
-filter is a compiled loop over the values the library lists, and a cross's over each candidate
-tuple. The library takes no callable. The variables a filter declares for its value -- `item`, or
-one per crossed coverpoint -- are the filter's own, bound for every candidate whether or not its
-expression reads them, as a lambda's parameters are, and the front end states them on the filter. A
-coverpoint of an integral expression is the library's integral coverpoint specialized at the
-coverpoint's type (LRM 19.5.7), and a real one is the real coverpoint.
+**Bin membership is data built at `new`, and matching is a library operation over it.** The data
+grows with the text that gave it, never with the number of values it stands for: an integral
+coverpoint holds a set of values as pieces, each the values between two bounds whose known bits are
+fixed -- a range knows none, and a wildcard value knows the bits it compares (LRM 19.5.4). Removing
+ignored and illegal values, cutting a fixed array into its bins, a cross's `intersect` and removing
+excluded sequences (LRM 19.5.5, 19.5.6) each work on pieces and give pieces, as rustc's pattern
+analysis splits integer ranges rather than listing their values, so making a bin never costs the
+number of values it holds; only what the standard defines per value -- a bin per value, a `with`
+filter, a bin per sequence -- lists them. A bin's values are handed to the coverpoint's library
+object one range list element at a time; a `with` filter is a compiled loop over the values the
+library lists, and a cross's over each candidate tuple. The library takes no callable. The variables
+a filter declares for its value -- `item`, or one per crossed coverpoint -- are the filter's own,
+bound for every candidate whether or not its expression reads them, as a lambda's parameters are,
+and the front end states them on the filter. A coverpoint of an integral expression is the library's
+integral coverpoint specialized at the coverpoint's type (LRM 19.5.7), and a real one is the real
+coverpoint.
 
 **The record outlives the instance, and the options are fields of it.** The library keeps each
 instance's record, items and counts, and each type's record with every instance ever made of it. A

@@ -264,36 +264,36 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
   typedef bit [$bits(T)-1:0] key_t;
   typedef logic [$bits(T)-1:0] pattern_t;
   typedef bit [$bits(T)+31:0] size_t;
-  // A run of values, as keys: a value's key orders it as its type does.
+  // The values from `lo` to `hi` whose `known` bits are `bits`, as keys: a
+  // value's key orders it as its type does. A range knows no bit, and a
+  // wildcard value (LRM 19.5.4) is every value knowing the bits it compares.
+  // A set of values is a list of these, which every difference and
+  // intersection below keeps in this form, so what a bin holds grows with the
+  // text that gave it and never with how many values that text stands for.
   typedef struct {
     key_t lo;
     key_t hi;
-  } span_t;
-  // One element of a bin's range list: a range, or a value whose `care` bits
-  // alone are compared (a wildcard bin, LRM 19.5.4).
-  typedef struct {
-    T lo;
-    T hi;
-    key_t care;
-  } element_t;
+    key_t known;
+    key_t bits;
+  } bounded_pattern_t;
 
   // A bin of values (LRM 19.5.1), or an array of them, one per value (`b[]`).
   // `construct` is the number of the source construct that made it, which its
-  // `iff` names; an automatic bin has none.
+  // `iff` names; an automatic bin has none. Its values are disjoint.
   typedef struct {
     string name;
     coverage_bin_kind kind;
     int construct;
     bit per_value;
     bit gated;
-    span_t spans[$];
+    bounded_pattern_t values[$];
     longint count;
     int first_index;
   } value_bin_t;
 
   // One step of a transition (LRM 19.5.2).
   typedef struct {
-    span_t spans[$];
+    bounded_pattern_t values[$];
     coverage_repetition repetition;
     int least;
     int most;
@@ -342,7 +342,7 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
   local coverage_bin_kind pending_kind;
   local coverage_bin_array pending_array;
   local int pending_count;
-  local element_t pending[$];
+  local bounded_pattern_t pending[$];
   local bit filtering;
   local bit kept_values[key_t];
   local step_t pending_steps[$];
@@ -366,110 +366,245 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
     return $sformatf("%0d", value_of(key));
   endfunction
 
-  // The values an element stands for, as runs of keys. A wildcard value is
-  // one run per assignment of its compared bits above the lowest one that is
-  // not compared.
-  local function void spans_of(element_t element, ref span_t spans[$]);
-    key_t free;
-    int low_free;
-    key_t lo_key;
-    key_t hi_key;
-    if (element.care == '1) begin
-      lo_key = key_of(element.lo);
-      hi_key = key_of(element.hi);
-      if (lo_key <= hi_key) spans.push_back('{lo_key, hi_key});
+  local function bounded_pattern_t range_of(key_t lo, key_t hi);
+    return '{lo, hi, '0, '0};
+  endfunction
+
+  local function key_t bits_below(int position);
+    key_t ones = '1;
+    return ~(ones << position);
+  endfunction
+
+  // The least key from `from` up whose known bits are `pattern`'s, whatever
+  // its bounds, where there is one. Above the highest known bit `from` gets
+  // wrong, the key keeps `from`'s bits; at that bit it either raises `from` by
+  // taking the known bit, or must carry into the lowest unknown bit above it
+  // that `from` leaves 0. Below, it takes the least the pattern allows.
+  local function bit least_matching(bounded_pattern_t pattern, key_t from, output key_t least);
+    for (int i = $bits(T) - 1; i >= 0; i--) begin
+      if (!pattern.known[i] || from[i] == pattern.bits[i]) continue;
+      if (pattern.bits[i]) begin
+        least = (from & ~bits_below(i + 1)) | (pattern.bits & bits_below(i + 1));
+        return 1;
+      end
+      for (int j = i + 1; j < $bits(T); j++) begin
+        if (pattern.known[j] || from[j]) continue;
+        least = (from & ~bits_below(j + 1)) | (key_t'(1) << j) | (pattern.bits & bits_below(j));
+        return 1;
+      end
+      return 0;
+    end
+    least = from;
+    return 1;
+  endfunction
+
+  // The least value of `piece` from `from` up, where there is one.
+  local function bit least_in(bounded_pattern_t piece, key_t from, output key_t least);
+    if (!least_matching(piece, from > piece.lo ? from : piece.lo, least)) return 0;
+    return least <= piece.hi;
+  endfunction
+
+  local function bit holds_any(bounded_pattern_t piece);
+    key_t least;
+    return least_in(piece, piece.lo, least);
+  endfunction
+
+  // How many keys up to `last` have `pattern`'s known bits, whatever its
+  // bounds: walking down `last`'s bits, every key that agrees with it above a
+  // 1 and has a 0 there is below it, and those are as many as the unknown
+  // bits below that 1 allow.
+  local function size_t count_through(bounded_pattern_t pattern, key_t last);
+    size_t count = 0;
+    int unknown_below = $countones(~pattern.known);
+    for (int i = $bits(T) - 1; i >= 0; i--) begin
+      if (!pattern.known[i]) unknown_below--;
+      if (last[i]) begin
+        if (!pattern.known[i] || !pattern.bits[i]) count += size_t'(1) << unknown_below;
+        if (pattern.known[i] && !pattern.bits[i]) return count;
+      end else if (pattern.known[i] && pattern.bits[i]) begin
+        return count;
+      end
+    end
+    return count + 1;
+  endfunction
+
+  // A piece knowing no bit is a range, counted by its length: every sample of
+  // a bin per value counts the values below its own, and a range is then
+  // counted without a walk over its bits.
+  local function size_t count_of(bounded_pattern_t piece);
+    if (piece.lo > piece.hi) return 0;
+    if (piece.known == '0) return size_t'(piece.hi) - size_t'(piece.lo) + 1;
+    return count_through(piece, piece.hi) - (piece.lo == '0 ? 0 : count_through(piece, piece.lo - 1));
+  endfunction
+
+  // The values both pieces hold, where there are any.
+  local function bit intersection(bounded_pattern_t a, bounded_pattern_t b,
+                                  output bounded_pattern_t common);
+    if (((a.bits ^ b.bits) & a.known & b.known) != '0) return 0;
+    common.lo = a.lo > b.lo ? a.lo : b.lo;
+    common.hi = a.hi < b.hi ? a.hi : b.hi;
+    if (common.lo > common.hi) return 0;
+    common.known = a.known | b.known;
+    common.bits = a.bits | b.bits;
+    return holds_any(common);
+  endfunction
+
+  local function void keep_if_any(ref bounded_pattern_t values[$], input bounded_pattern_t piece);
+    if (holds_any(piece)) values.push_back(piece);
+  endfunction
+
+  // The values of `from` that `removed` does not hold, as disjoint pieces:
+  // those below its bounds, those above them, and, within them, for each bit
+  // `removed` knows and `from` does not, those differing from `removed` there
+  // while agreeing with it on every such bit above.
+  local function void difference(bounded_pattern_t from, bounded_pattern_t removed,
+                                 ref bounded_pattern_t left[$]);
+    bounded_pattern_t common;
+    bounded_pattern_t agreeing;
+    if (!intersection(from, removed, common)) begin
+      left.push_back(from);
       return;
     end
-    free = ~element.care;
-    low_free = 0;
-    while (low_free < $bits(T) && free[low_free]) low_free++;
-    begin
-      key_t high_free = free & ~((key_t'(1) << low_free) - 1);
-      key_t base = key_t'(element.lo) & element.care;
-      key_t subset = '0;
-      forever begin
-        key_t value = base | subset;
-        key_t lo_value = value;
-        key_t hi_value = value | ((key_t'(1) << low_free) - 1);
-        lo_key = key_of(T'(lo_value));
-        hi_key = key_of(T'(hi_value));
-        spans.push_back('{lo_key, hi_key});
-        if (subset == high_free) break;
-        subset = (subset - high_free) & high_free;
-      end
+    if (removed.lo > from.lo) keep_if_any(left, '{from.lo, removed.lo - 1, from.known, from.bits});
+    if (removed.hi < from.hi) keep_if_any(left, '{removed.hi + 1, from.hi, from.known, from.bits});
+    agreeing = '{common.lo, common.hi, from.known, from.bits};
+    for (int i = $bits(T) - 1; i >= 0; i--) begin
+      bounded_pattern_t differing;
+      if (!removed.known[i] || from.known[i]) continue;
+      differing = agreeing;
+      differing.known[i] = 1;
+      differing.bits[i] = !removed.bits[i];
+      keep_if_any(left, differing);
+      agreeing.known[i] = 1;
+      agreeing.bits[i] = removed.bits[i];
     end
   endfunction
 
-  // Sorts runs and joins those that touch or overlap.
-  local function void normalize(ref span_t spans[$]);
-    span_t sorted[$];
-    sorted = spans;
-    sorted.sort(s) with (s.lo);
-    spans.delete();
-    foreach (sorted[i]) begin
-      if (spans.size() > 0 && (spans[$].hi == '1 || sorted[i].lo <= spans[$].hi + 1)) begin
-        if (sorted[i].hi > spans[$].hi) spans[$].hi = sorted[i].hi;
-      end else begin
-        spans.push_back(sorted[i]);
+  // The values of `values` that `removed` does not hold. `removed` is in order
+  // of its lower bounds, so the pieces of it whose bounds reach a piece of
+  // `values` begin at the first whose greatest upper bound so far reaches it,
+  // and end before the first starting past it; only those are taken away.
+  local function void subtract(ref bounded_pattern_t values[$], input bounded_pattern_t removed[$]);
+    bounded_pattern_t left[$];
+    key_t reach[$];
+    foreach (removed[r])
+      reach.push_back(r == 0 || removed[r].hi > reach[r - 1] ? removed[r].hi : reach[r - 1]);
+    foreach (values[v]) begin
+      bounded_pattern_t remaining[$];
+      int first = 0;
+      int past = removed.size();
+      while (first < past) begin
+        int middle = (first + past) / 2;
+        if (reach[middle] < values[v].lo) first = middle + 1;
+        else past = middle;
       end
+      remaining.push_back(values[v]);
+      for (int r = first; r < removed.size() && removed[r].lo <= values[v].hi; r++) begin
+        bounded_pattern_t cut[$];
+        foreach (remaining[k]) difference(remaining[k], removed[r], cut);
+        remaining = cut;
+      end
+      foreach (remaining[k]) left.push_back(remaining[k]);
     end
+    values = left;
   endfunction
 
-  local function void subtract(ref span_t spans[$], input span_t removed[$]);
-    span_t remaining[$];
-    foreach (removed[r]) begin
-      remaining.delete();
-      foreach (spans[s]) begin
-        if (removed[r].hi < spans[s].lo || removed[r].lo > spans[s].hi) begin
-          remaining.push_back(spans[s]);
-          continue;
-        end
-        if (removed[r].lo > spans[s].lo) remaining.push_back('{spans[s].lo, removed[r].lo - 1});
-        if (removed[r].hi < spans[s].hi) remaining.push_back('{removed[r].hi + 1, spans[s].hi});
+  // Keeps of `values` only what `kept` also holds.
+  local function void keep_common(ref bounded_pattern_t values[$], input bounded_pattern_t kept[$]);
+    bounded_pattern_t common_values[$];
+    foreach (values[v]) begin
+      foreach (kept[k]) begin
+        bounded_pattern_t common;
+        if (intersection(values[v], kept[k], common)) common_values.push_back(common);
       end
-      spans = remaining;
     end
+    values = common_values;
   endfunction
 
-  local function bit contains(input span_t spans[$], key_t key);
-    foreach (spans[i]) if (key >= spans[i].lo && key <= spans[i].hi) return 1;
+  local function bit overlap(input bounded_pattern_t a[$], input bounded_pattern_t b[$]);
+    bounded_pattern_t common;
+    foreach (a[i]) foreach (b[j]) if (intersection(a[i], b[j], common)) return 1;
     return 0;
   endfunction
 
-  local function size_t size_of(input span_t spans[$]);
+  // Makes the pieces disjoint, and joins two of one pattern whose bounds touch
+  // or overlap. Taken in order of their lower bounds, a piece starting past
+  // every upper bound taken so far shares no value with what was taken, so
+  // only pieces whose bounds overlap are subtracted from one another.
+  local function void normalize(ref bounded_pattern_t values[$]);
+    bounded_pattern_t sorted[$] = values;
+    key_t reach;
+    sorted.sort(p) with (p.lo);
+    values.delete();
+    foreach (sorted[i]) begin
+      bounded_pattern_t fresh[$];
+      keep_if_any(fresh, sorted[i]);
+      if (values.size() > 0 && sorted[i].lo <= reach) subtract(fresh, values);
+      foreach (fresh[j]) begin
+        if (values.size() == 0 || fresh[j].hi > reach) reach = fresh[j].hi;
+        if (values.size() > 0 && values[$].known == fresh[j].known &&
+            values[$].bits == fresh[j].bits &&
+            (values[$].hi == '1 || fresh[j].lo <= values[$].hi + 1)) begin
+          if (fresh[j].hi > values[$].hi) values[$].hi = fresh[j].hi;
+        end else begin
+          values.push_back(fresh[j]);
+        end
+      end
+    end
+  endfunction
+
+  local function bit contains(input bounded_pattern_t values[$], key_t key);
+    foreach (values[i])
+      if (key >= values[i].lo && key <= values[i].hi && (key & values[i].known) == values[i].bits)
+        return 1;
+    return 0;
+  endfunction
+
+  // How many values disjoint pieces hold.
+  local function size_t size_of(input bounded_pattern_t values[$]);
     size_t total = 0;
-    foreach (spans[i]) total += size_t'(spans[i].hi) - size_t'(spans[i].lo) + 1;
+    foreach (values[i]) total += count_of(values[i]);
     return total;
   endfunction
 
-  local function int rank_of(input span_t spans[$], key_t key);
-    size_t preceding = 0;
-    foreach (spans[i]) begin
-      if (key >= spans[i].lo && key <= spans[i].hi) return int'(preceding + (key - spans[i].lo));
-      preceding +=size_t'(spans[i].hi) - size_t'(spans[i].lo) + 1;
+  // How many values of disjoint pieces are below `key`: its place among them,
+  // ascending.
+  local function size_t count_below(input bounded_pattern_t values[$], key_t key);
+    size_t below = 0;
+    if (key == '0) return 0;
+    foreach (values[i]) begin
+      bounded_pattern_t part = values[i];
+      if (part.hi >= key) part.hi = key - 1;
+      below += count_of(part);
     end
-    return -1;
+    return below;
   endfunction
 
-  local function key_t key_at(input span_t spans[$], size_t position);
-    size_t rank = position;
-    foreach (spans[i]) begin
-      size_t length = size_t'(spans[i].hi) - size_t'(spans[i].lo) + 1;
-      if (rank < length) return spans[i].lo + key_t'(rank);
-      rank -= length;
+  // The value at `position` among disjoint pieces' values, ascending: the
+  // greatest key with no more values below it than `position`.
+  local function key_t key_at(input bounded_pattern_t values[$], size_t position);
+    key_t key = '0;
+    for (int i = $bits(T) - 1; i >= 0; i--) begin
+      key_t higher = key | (key_t'(1) << i);
+      if (count_below(values, higher) <= position) key = higher;
     end
-    return '0;
+    return key;
   endfunction
 
-  // The values a bin covers before anything is ignored, in the order the
-  // range list gives them (LRM 19.5.1), each element's own values ascending.
-  local function void ordered_spans(element_t elements[$], ref span_t spans[$]);
-    foreach (elements[i]) begin
-      span_t own[$];
-      spans_of(elements[i], own);
-      normalize(own);
-      foreach (own[j]) spans.push_back(own[j]);
+  // Every value disjoint pieces hold, ascending: each piece's own in order,
+  // then sorted together.
+  local function void list_keys(input bounded_pattern_t values[$], ref key_t keys[$]);
+    keys.delete();
+    foreach (values[i]) begin
+      key_t key;
+      bit more = least_in(values[i], values[i].lo, key);
+      while (more) begin
+        keys.push_back(key);
+        if (key == values[i].hi) break;
+        more = least_in(values[i], key + 1, key);
+      end
     end
+    keys.sort();
   endfunction
 
   // Opens the bins one `bins`, `ignore_bins` or `illegal_bins` construct
@@ -488,51 +623,48 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
   endfunction
 
   function void add_value(T value);
-    pending.push_back('{value, value, '1});
+    pending.push_back(range_of(key_of(value), key_of(value)));
   endfunction
 
   function void add_range(T lo, T hi);
-    pending.push_back('{lo, hi, '1});
+    pending.push_back(range_of(key_of(lo), key_of(hi)));
   endfunction
 
   // A range one of whose ends is `$`: the least or the greatest value of the
   // coverpoint's type (LRM 19.5.1).
   function void add_range_from_least(T hi);
-    pending.push_back('{value_of('0), hi, '1});
+    pending.push_back(range_of('0, key_of(hi)));
   endfunction
 
   function void add_range_to_greatest(T lo);
-    pending.push_back('{lo, value_of('1), '1});
+    pending.push_back(range_of(key_of(lo), '1));
   endfunction
 
   // A value of a `wildcard` bin, whose x, z and ? bits match either value
   // (LRM 19.5.4).
   function void add_wildcard(pattern_t value);
-    key_t care;
-    for (int i = 0; i < $bits(T); i++) care[i] = !$isunknown(value[i]);
-    pending.push_back('{T'(value), T'(value), care});
+    key_t known;
+    for (int i = 0; i < $bits(T); i++) known[i] = !$isunknown(value[i]);
+    pending.push_back('{'0, '1, known, key_of(T'(value)) & known});
   endfunction
 
   // Every value of the coverpoint, for a bin naming the coverpoint itself
   // (LRM 19.5.1.1).
   function void add_every_value();
-    pending.push_back(every_value());
+    pending.push_back(range_of('0, '1));
   endfunction
 
-  // The values of the range list just given, in its order, for a `with`
-  // filter (LRM 19.5.1.1) to be evaluated over, each one's answer handed back
-  // by `keep_value`.
+  // The values of the range list just given, in its order, each element's own
+  // ascending, for a `with` filter (LRM 19.5.1.1) to be evaluated over, each
+  // one's answer handed back by `keep_value`.
   function values_t pending_values();
     values_t listed;
-    span_t ordered[$];
-    ordered_spans(pending, ordered);
-    foreach (ordered[i]) begin
-      key_t key = ordered[i].lo;
-      forever begin
-        listed.push_back(value_of(key));
-        if (key == ordered[i].hi) break;
-        key++;
-      end
+    foreach (pending[i]) begin
+      bounded_pattern_t element[$];
+      key_t keys[$];
+      element.push_back(pending[i]);
+      list_keys(element, keys);
+      foreach (keys[k]) listed.push_back(value_of(keys[k]));
     end
     return listed;
   endfunction
@@ -550,23 +682,18 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
     if (!filtering) begin
       make_value_bins(pending_name, pending_kind, pending_array, pending_count, pending);
     end else if (group_type.type_option.distribute_first) begin
-      span_t kept[$];
+      bounded_pattern_t kept[$];
       int first = value_bins.size();
       make_value_bins(pending_name, pending_kind, pending_array, pending_count, pending);
-      foreach (kept_values[key]) kept.push_back('{key, key});
+      foreach (kept_values[key]) kept.push_back(range_of(key, key));
       normalize(kept);
-      for (int i = first; i < value_bins.size(); i++) begin
-        span_t complement[$];
-        complement.push_back('{'0, '1});
-        subtract(complement, kept);
-        subtract(value_bins[i].spans, complement);
-      end
+      for (int i = first; i < value_bins.size(); i++) keep_common(value_bins[i].values, kept);
     end else begin
-      element_t listed[$];
+      bounded_pattern_t listed[$];
       values_t candidates = pending_values();
       foreach (candidates[i])
         if (kept_values.exists(key_of(candidates[i])))
-          listed.push_back('{candidates[i], candidates[i], '1});
+          listed.push_back(range_of(key_of(candidates[i]), key_of(candidates[i])));
       make_value_bins(pending_name, pending_kind, pending_array, pending_count, listed);
     end
     pending.delete();
@@ -575,17 +702,16 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
   endfunction
 
   // A bin of the values `elements` lists (LRM 19.5.1). An array of a fixed
-  // number of bins takes the values in order, B to a bin and the rest to the
-  // last; an open array is a bin per distinct value.
+  // number of bins takes the values in the list's order, each element's own
+  // ascending, B to a bin and the rest to the last; an open array is a bin per
+  // distinct value.
   local function void make_value_bins(string bin_name, coverage_bin_kind kind,
                                       coverage_bin_array array_kind, int count,
-                                      element_t elements[$]);
-    span_t ordered[$];
-    ordered_spans(elements, ordered);
+                                      bounded_pattern_t elements[$]);
     if (array_kind == COVERAGE_FIXED_BINS && kind == COVERAGE_BINS) begin
       size_t total = 0;
       size_t each;
-      foreach (ordered[i]) total += size_t'(ordered[i].hi) - size_t'(ordered[i].lo) + 1;
+      foreach (elements[i]) total += count_of(elements[i]);
       each = total / count;
       if (each == 0) each = 1;
       for (int b = 0; b < count; b++) begin
@@ -597,8 +723,8 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
         bin.kind = kind;
         bin.construct = pending_construct;
         bin.gated = 1;
-        if (first < total) take_positions(ordered, first, last, bin.spans);
-        normalize(bin.spans);
+        if (first < total) take_positions(elements, first, last, bin.values);
+        normalize(bin.values);
         value_bins.push_back(bin);
       end
       return;
@@ -610,24 +736,28 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
       bin.construct = pending_construct;
       bin.gated = 1;
       bin.per_value = array_kind != COVERAGE_ONE_BIN && kind == COVERAGE_BINS;
-      bin.spans = ordered;
-      normalize(bin.spans);
+      bin.values = elements;
+      normalize(bin.values);
       value_bins.push_back(bin);
     end
   endfunction
 
-  // The values at positions [first, last) of a sequence of runs.
-  local function void take_positions(input span_t ordered[$], size_t first, size_t last,
-                                     ref span_t taken[$]);
+  // The values at positions [first, last) of a list of elements, each
+  // element's own ascending. Those of one element are that element cut at the
+  // first and the last of them.
+  local function void take_positions(input bounded_pattern_t elements[$], size_t first,
+                                     size_t last, ref bounded_pattern_t taken[$]);
     size_t position = 0;
-    foreach (ordered[i]) begin
-      size_t length = size_t'(ordered[i].hi) - size_t'(ordered[i].lo) + 1;
+    foreach (elements[i]) begin
       size_t from = position;
-      size_t to = position + length;
-      if (to > first && from < last) begin
+      size_t to = position + count_of(elements[i]);
+      if (to > from && to > first && from < last) begin
+        bounded_pattern_t element[$];
         size_t lo = (first > from) ? first - from : 0;
         size_t hi = ((last < to) ? last : to) - from - 1;
-        taken.push_back('{ordered[i].lo + key_t'(lo), ordered[i].lo + key_t'(hi)});
+        element.push_back(elements[i]);
+        taken.push_back('{key_at(element, lo), key_at(element, hi), elements[i].known,
+                          elements[i].bits});
       end
       position = to;
     end
@@ -682,8 +812,8 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
 
   function void end_step(coverage_repetition repetition, int least, int most);
     step_t made;
-    foreach (pending[i]) spans_of(pending[i], made.spans);
-    normalize(made.spans);
+    made.values = pending;
+    normalize(made.values);
     made.repetition = repetition;
     made.least = least;
     made.most = most;
@@ -711,21 +841,37 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
   // Every sequence of values a sequence of steps of bounded length stands for:
   // each step one of its values, repeated as many times as it repeats.
   local function void expand(step_t steps[$], int at, key_t prefix[$], ref key_t out[$][$]);
+    key_t keys[$];
     if (at == steps.size()) begin
       out.push_back(prefix);
       return;
     end
-    for (int i = 0; i < steps[at].spans.size(); i++) begin
-      key_t key = steps[at].spans[i].lo;
-      forever begin
-        for (int times = steps[at].least; times <= steps[at].most; times++) begin
-          key_t longer[$] = prefix;
-          for (int k = 0; k < times; k++) longer.push_back(key);
-          expand(steps, at + 1, longer, out);
-        end
-        if (key == steps[at].spans[i].hi) break;
-        key++;
+    list_keys(steps[at].values, keys);
+    foreach (keys[i]) begin
+      for (int times = steps[at].least; times <= steps[at].most; times++) begin
+        key_t longer[$] = prefix;
+        for (int k = 0; k < times; k++) longer.push_back(keys[i]);
+        expand(steps, at + 1, longer, out);
       end
+    end
+  endfunction
+
+  // Every shape a sequence of steps of bounded length takes: each step
+  // repeated each number of times it may repeat, as one step a sample.
+  local function void shapes_of(step_t steps[$], int at, steps_t prefix, ref steps_t out[$]);
+    step_t once;
+    if (at == steps.size()) begin
+      out.push_back(prefix);
+      return;
+    end
+    once = steps[at];
+    once.repetition = COVERAGE_ONCE;
+    once.least = 1;
+    once.most = 1;
+    for (int times = steps[at].least; times <= steps[at].most; times++) begin
+      steps_t longer = prefix;
+      for (int k = 0; k < times; k++) longer.push_back(once);
+      shapes_of(steps, at + 1, longer, out);
     end
   endfunction
 
@@ -739,7 +885,7 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
   local function steps_t steps_of(key_t values[$]);
     foreach (values[i]) begin
       step_t one;
-      one.spans.push_back('{values[i], values[i]});
+      one.values.push_back(range_of(values[i], values[i]));
       one.repetition = COVERAGE_ONCE;
       one.least = 1;
       one.most = 1;
@@ -753,40 +899,63 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
     return spelled;
   endfunction
 
-  // Whether `inner` occurs in `outer` as a run of consecutive values.
-  local static function bit occurs_in(key_t inner[$], key_t outer[$]);
-    for (int start = 0; start + inner.size() <= outer.size(); start++) begin
-      bit all = 1;
-      foreach (inner[i]) if (outer[start + i] != inner[i]) all = 0;
-      if (all) return 1;
+  // The sequences of `shape` in which `excluded` does not occur from the
+  // sample `start` on: for each step of the occurrence, those that leave it
+  // there after staying in it at every step before.
+  local function void without_occurrence(steps_t shape, steps_t excluded, int start,
+                                         ref steps_t left[$]);
+    steps_t staying = shape;
+    for (int i = 0; i < excluded.size(); i++) begin
+      bounded_pattern_t leaving[$] = staying[start + i].values;
+      subtract(leaving, excluded[i].values);
+      if (leaving.size() > 0) begin
+        steps_t leaves = staying;
+        leaves[start + i].values = leaving;
+        left.push_back(leaves);
+      end
+      keep_common(staying[start + i].values, excluded[i].values);
+      if (staying[start + i].values.size() == 0) return;
     end
-    return 0;
+  endfunction
+
+  // The sequences of `shape` in which `excluded` occurs nowhere.
+  local function void without_excluded(steps_t shape, steps_t excluded, ref steps_t left[$]);
+    steps_t current[$];
+    current.push_back(shape);
+    for (int start = 0; start + excluded.size() <= shape.size(); start++) begin
+      steps_t next[$];
+      foreach (current[c]) without_occurrence(current[c], excluded, start, next);
+      current = next;
+    end
+    foreach (current[c]) left.push_back(current[c]);
   endfunction
 
   // Removes from every counting transition bin of bounded sequences each
   // sequence that cannot be matched without matching an ignored or illegal
-  // one (LRM 19.5.5, 19.5.6).
+  // one (LRM 19.5.5, 19.5.6). What is kept is a sequence of steps of one
+  // sample each, each a set of values.
   local function void remove_excluded_sequences();
-    key_t excluded[$][$];
+    steps_t excluded[$];
     foreach (sequences[t, s])
       if (transition_bins[t].kind != COVERAGE_BINS && bounded(sequences[t][s]))
-        expand(sequences[t][s], 0, {}, excluded);
+        shapes_of(sequences[t][s], 0, {}, excluded);
     if (excluded.size() == 0) return;
     foreach (transition_bins[t]) begin
-      step_t kept[$][$];
+      steps_t kept[$];
       if (transition_bins[t].kind != COVERAGE_BINS) continue;
       for (int s = 0; s < sequences[t].size(); s++) begin
-        key_t concrete[$][$];
+        steps_t shapes[$];
         if (!bounded(sequences[t][s])) begin
           kept.push_back(sequences[t][s]);
           continue;
         end
-        expand(sequences[t][s], 0, {}, concrete);
-        foreach (concrete[c]) begin
-          bit dropped = 0;
-          foreach (excluded[e]) if (occurs_in(excluded[e], concrete[c])) dropped = 1;
-          if (!dropped) kept.push_back(steps_of(concrete[c]));
+        shapes_of(sequences[t][s], 0, {}, shapes);
+        foreach (excluded[e]) begin
+          steps_t left[$];
+          foreach (shapes[k]) without_excluded(shapes[k], excluded[e], left);
+          shapes = left;
         end
+        foreach (shapes[k]) kept.push_back(shapes[k]);
       end
       sequences[t] = kept;
       attempts[t] = {};
@@ -811,25 +980,25 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
   // the source wrote none that count (LRM 19.5.3); and numbers the bins that
   // count, which a cross reads.
   function void finish();
-    span_t excluded[$];
+    bounded_pattern_t excluded[$];
     bit any_counting = 0;
     foreach (value_bins[i]) begin
       if (value_bins[i].kind == COVERAGE_IGNORE_BINS || value_bins[i].kind == COVERAGE_ILLEGAL_BINS)
-        for (int j = 0; j < value_bins[i].spans.size(); j++)
-          excluded.push_back(value_bins[i].spans[j]);
+        for (int j = 0; j < value_bins[i].values.size(); j++)
+          excluded.push_back(value_bins[i].values[j]);
       if (value_bins[i].kind == COVERAGE_BINS) any_counting = 1;
     end
     foreach (transition_bins[i]) if (transition_bins[i].kind == COVERAGE_BINS) any_counting = 1;
     normalize(excluded);
     if (!any_counting) add_automatic_bins();
-    foreach (value_bins[i]) if (value_bins[i].kind == COVERAGE_BINS) subtract(value_bins[i].spans, excluded);
+    foreach (value_bins[i]) if (value_bins[i].kind == COVERAGE_BINS) subtract(value_bins[i].values, excluded);
     remove_excluded_sequences();
     if (option.detect_overlap) report_overlaps();
     counting = 0;
     foreach (value_bins[i]) begin
       if (value_bins[i].kind != COVERAGE_BINS) continue;
       value_bins[i].first_index = counting;
-      counting += value_bins[i].per_value ? int'(size_of(value_bins[i].spans)) : 1;
+      counting += value_bins[i].per_value ? int'(size_of(value_bins[i].values)) : 1;
     end
     foreach (transition_bins[i]) begin
       if (transition_bins[i].kind != COVERAGE_BINS) continue;
@@ -847,7 +1016,7 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
         bin.kind = COVERAGE_BINS;
         bin.construct = -1;
         bin.gated = 1;
-        bin.spans.push_back('{key, key});
+        bin.values.push_back(range_of(key, key));
         value_bins.push_back(bin);
       end
       return;
@@ -866,7 +1035,7 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
         bin.kind = COVERAGE_BINS;
         bin.construct = -1;
         bin.gated = 1;
-        bin.spans.push_back('{lo, hi});
+        bin.values.push_back(range_of(lo, hi));
         value_bins.push_back(bin);
       end
     end
@@ -876,16 +1045,8 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
     for (int a = 0; a < value_bins.size(); a++) begin
       if (value_bins[a].kind != COVERAGE_BINS) continue;
       for (int b = a + 1; b < value_bins.size(); b++) begin
-        span_t common[$];
         if (value_bins[b].kind != COVERAGE_BINS) continue;
-        common = value_bins[a].spans;
-        begin
-          span_t complement[$];
-          complement.push_back('{'0, '1});
-          subtract(complement, value_bins[b].spans);
-          subtract(common, complement);
-        end
-        if (common.size() > 0)
+        if (overlap(value_bins[a].values, value_bins[b].values))
           $warning("bins '%s' and '%s' of coverpoint '%s' cover a value in common", value_bins[a].name, value_bins[b].name, name);
       end
     end
@@ -915,19 +1076,19 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
     end
     key = key_of(value);
     foreach (value_bins[i]) begin
-      if (value_bins[i].kind == COVERAGE_ILLEGAL_BINS && contains(value_bins[i].spans, key)) begin
+      if (value_bins[i].kind == COVERAGE_ILLEGAL_BINS && contains(value_bins[i].values, key)) begin
         $error("the value %s of coverpoint '%s' is in its illegal bin '%s'", spell(key), name, value_bins[i].name);
         return;
       end
     end
     foreach (value_bins[i]) begin
       if (value_bins[i].kind == COVERAGE_DEFAULT_BINS) continue;
-      if (!contains(value_bins[i].spans, key)) continue;
+      if (!contains(value_bins[i].values, key)) continue;
       in_any = 1;
       if (value_bins[i].kind != COVERAGE_BINS || !value_bins[i].gated) continue;
       if (value_bins[i].per_value) begin
         per_value_counts[i][key]++;
-        hits.push_back(value_bins[i].first_index + rank_of(value_bins[i].spans, key));
+        hits.push_back(value_bins[i].first_index + int'(count_below(value_bins[i].values, key)));
       end else begin
         value_bins[i].count++;
         hits.push_back(value_bins[i].first_index);
@@ -986,7 +1147,7 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
   local function void advance(input step_t steps[$], attempt_t at, key_t key,
                               ref attempt_t next[$], ref bit done);
     step_t now = steps[at.step];
-    bit fits = contains(now.spans, key);
+    bit fits = contains(now.values, key);
     if (fits && at.matched < now.most) arrive(steps, attempt_t'{at.step, at.matched + 1}, next, done);
     else if (!fits && at.matched < now.most && now.repetition != COVERAGE_CONSECUTIVE &&
              now.repetition != COVERAGE_ONCE)
@@ -995,7 +1156,7 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
       keep(next, at);
     if (at.matched >= now.least && at.step + 1 < steps.size()) begin
       step_t after = steps[at.step + 1];
-      if (contains(after.spans, key)) arrive(steps, attempt_t'{at.step + 1, 1}, next, done);
+      if (contains(after.values, key)) arrive(steps, attempt_t'{at.step + 1, 1}, next, done);
       else if (after.repetition == COVERAGE_GOTO || after.repetition == COVERAGE_NONCONSECUTIVE)
         if (at.step > 0 || at.matched > 0) keep(next, attempt_t'{at.step + 1, 0});
     end
@@ -1021,11 +1182,11 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
     foreach (value_bins[i]) begin
       int width;
       if (value_bins[i].kind != COVERAGE_BINS) continue;
-      width = value_bins[i].per_value ? int'(size_of(value_bins[i].spans)) : 1;
+      width = value_bins[i].per_value ? int'(size_of(value_bins[i].values)) : 1;
       if (index < value_bins[i].first_index + width && index >= value_bins[i].first_index) begin
         if (!value_bins[i].per_value) return value_bins[i].name;
         return $sformatf("%s[%s]", value_bins[i].name,
-                         spell(key_at(value_bins[i].spans, index - value_bins[i].first_index)));
+                         spell(key_at(value_bins[i].values, index - value_bins[i].first_index)));
       end
     end
     foreach (transition_bins[i])
@@ -1039,7 +1200,7 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
       int width;
       if (value_bins[i].kind != COVERAGE_BINS || value_bins[i].construct != construct)
         continue;
-      width = value_bins[i].per_value ? int'(size_of(value_bins[i].spans)) : 1;
+      width = value_bins[i].per_value ? int'(size_of(value_bins[i].values)) : 1;
       for (int w = 0; w < width; w++) indices.push_back(value_bins[i].first_index + w);
     end
     foreach (transition_bins[i])
@@ -1056,37 +1217,28 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
   // The counting bins with a value in the range list just given.
   function coverage_bin_numbers selected_bins();
     coverage_bin_numbers indices;
-    span_t wanted[$];
-    foreach (pending[i]) spans_of(pending[i], wanted);
-    pending.delete();
-    normalize(wanted);
     for (int index = 0; index < counting; index++) begin
-      span_t own[$];
-      span_t common[$];
-      span_t complement[$];
+      bounded_pattern_t own[$];
       values_of_bin(index, own);
-      common = own;
-      complement.push_back('{'0, '1});
-      subtract(complement, wanted);
-      subtract(common, complement);
-      if (common.size() > 0) indices.push_back(index);
+      if (overlap(own, pending)) indices.push_back(index);
     end
+    pending.delete();
     return indices;
   endfunction
 
-  // The values of one counting bin, as runs; a transition bin's are the
+  // The values of one counting bin, disjoint; a transition bin's are the
   // values its sequences end on (LRM 19.6.1).
-  local function void values_of_bin(int index, ref span_t spans[$]);
+  local function void values_of_bin(int index, ref bounded_pattern_t values[$]);
     foreach (value_bins[i]) begin
       int width;
       if (value_bins[i].kind != COVERAGE_BINS) continue;
-      width = value_bins[i].per_value ? int'(size_of(value_bins[i].spans)) : 1;
+      width = value_bins[i].per_value ? int'(size_of(value_bins[i].values)) : 1;
       if (index >= value_bins[i].first_index && index < value_bins[i].first_index + width) begin
         if (value_bins[i].per_value) begin
-          key_t key = key_at(value_bins[i].spans, index - value_bins[i].first_index);
-          spans.push_back('{key, key});
+          key_t key = key_at(value_bins[i].values, index - value_bins[i].first_index);
+          values.push_back(range_of(key, key));
         end else begin
-          spans = value_bins[i].spans;
+          values = value_bins[i].values;
         end
         return;
       end
@@ -1095,9 +1247,9 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
       if (transition_bins[t].kind != COVERAGE_BINS || transition_bins[t].first_index != index)
         continue;
       for (int s = 0; s < sequences[t].size(); s++)
-        for (int k = 0; k < sequences[t][s][$].spans.size(); k++)
-          spans.push_back(sequences[t][s][$].spans[k]);
-      normalize(spans);
+        for (int k = 0; k < sequences[t][s][$].values.size(); k++)
+          values.push_back(sequences[t][s][$].values[k]);
+      normalize(values);
       return;
     end
   endfunction
@@ -1105,25 +1257,20 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
   // The values of one counting bin, in order, for a cross's `with` filter
   // evaluated over them (LRM 19.6.1.2).
   function values_t values_in_bin(int index);
-    values_t values;
-    span_t spans[$];
-    values_of_bin(index, spans);
-    foreach (spans[i]) begin
-      key_t key = spans[i].lo;
-      forever begin
-        values.push_back(value_of(key));
-        if (key == spans[i].hi) break;
-        key++;
-      end
-    end
-    return values;
+    values_t listed;
+    bounded_pattern_t own[$];
+    key_t keys[$];
+    values_of_bin(index, own);
+    list_keys(own, keys);
+    foreach (keys[k]) listed.push_back(value_of(keys[k]));
+    return listed;
   endfunction
 
   virtual function longint bin_size(int index);
-    span_t spans[$];
+    bounded_pattern_t own[$];
     size_t size;
-    values_of_bin(index, spans);
-    size = size_of(spans);
+    values_of_bin(index, own);
+    size = size_of(own);
     return size > size_t'(64'h7FFF_FFFF_FFFF_FFFF) ? -1 : longint'(size);
   endfunction
 
@@ -1133,9 +1280,9 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
     coverage_bin_numbers numbers;
     key_t key = key_of(value);
     for (int index = 0; index < counting; index++) begin
-      span_t spans[$];
-      values_of_bin(index, spans);
-      if (contains(spans, key)) numbers.push_back(index);
+      bounded_pattern_t own[$];
+      values_of_bin(index, own);
+      if (contains(own, key)) numbers.push_back(index);
     end
     return numbers;
   endfunction
@@ -1144,24 +1291,14 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
     return spell(key_of(value));
   endfunction
 
-  // Every value of the coverpoint's type, for a bin that names the
-  // coverpoint itself (LRM 19.5.1.1).
-  function element_t every_value();
-    element_t all;
-    all.lo = value_of('0);
-    all.hi = value_of('1);
-    all.care = '1;
-    return all;
-  endfunction
-
   virtual function void parts(output int covered, output int total);
     covered = 0;
     total = 0;
     foreach (value_bins[i]) begin
       if (value_bins[i].kind != COVERAGE_BINS) continue;
       if (value_bins[i].per_value) begin
-        total += int'(size_of(value_bins[i].spans));
-      end else if (value_bins[i].spans.size() > 0) begin
+        total += int'(size_of(value_bins[i].values));
+      end else if (value_bins[i].values.size() > 0) begin
         total++;
         if (value_bins[i].count >= option.at_least) covered++;
       end
@@ -1181,15 +1318,15 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
     foreach (value_bins[i]) begin
       if (value_bins[i].kind != COVERAGE_BINS) continue;
       if (value_bins[i].per_value) begin
-        size_t width = size_of(value_bins[i].spans);
-        for (size_t w = 0; w < width; w++) begin
-          key_t key = key_at(value_bins[i].spans, w);
-          string bin_name = $sformatf("%s[%s]", value_bins[i].name, spell(key));
-          longint count = per_value_counts.exists(i) && per_value_counts[i].exists(key) ?
-              per_value_counts[i][key] : 0;
+        key_t keys[$];
+        list_keys(value_bins[i].values, keys);
+        foreach (keys[k]) begin
+          string bin_name = $sformatf("%s[%s]", value_bins[i].name, spell(keys[k]));
+          longint count = per_value_counts.exists(i) && per_value_counts[i].exists(keys[k]) ?
+              per_value_counts[i][keys[k]] : 0;
           counts[bin_name] = counts.exists(bin_name) ? counts[bin_name] + count : count;
         end
-      end else if (value_bins[i].spans.size() > 0) begin
+      end else if (value_bins[i].values.size() > 0) begin
         counts[value_bins[i].name] = counts.exists(value_bins[i].name) ?
             counts[value_bins[i].name] + value_bins[i].count : value_bins[i].count;
       end
