@@ -1,6 +1,5 @@
 #pragma once
 
-#include <compare>
 #include <cstdint>
 
 namespace lyra::base {
@@ -10,9 +9,12 @@ class OutputStream;
 // Where in the design's source an operation was written, so a failure the
 // library raises for the design is reported there (LRM 20.10 asks this of a
 // severity task's own report, and a run-time error of the design is reported
-// the same way). It is one word, the address of a record the program states as
-// a constant once per place, as `std::source_location` is, and it is copied and
-// handed on as a value. The default value is no place.
+// the same way). It is one word, the address of a record, as
+// `std::source_location` is, and it is copied and handed on as a value. The
+// code holding it names its record by the piece of source and the build states
+// what each record says, so moving text changes no code that holds one; two
+// records saying the same place are two addresses, so a place is read, never
+// compared. The default value is no place.
 class SourceLocation {
  public:
   // What a program states of a place: the file and the line `__FILE__ and
@@ -39,9 +41,6 @@ class SourceLocation {
   [[nodiscard]] constexpr auto Column() const -> std::uint32_t {
     return impl_->column;
   }
-
-  constexpr auto operator<=>(const SourceLocation&) const
-      -> std::strong_ordering = default;
 
   // `file:line:col`, as a compiler places a diagnostic; nothing for no place.
   void Print(OutputStream& out) const;

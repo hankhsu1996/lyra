@@ -98,12 +98,10 @@ auto Emit(
   const lyra::mir_transform::PassOptions passes{};
   lyra::driver::CppProjectSink project(
       dir, lyra::driver::SourceFormatting::kOff,
-      [&](const lyra::mir::CompilationUnit& unit,
-          const lyra::source::PresumedLocs& positions)
+      [&](const lyra::mir::CompilationUnit& unit)
           -> lyra::backend::cpp::BodyBuilder {
         return [&](const lyra::mir::TypeOperationTarget& source) {
-          return lyra::compiler::BuiltTypeOperationBody(
-              unit, source, passes, positions);
+          return lyra::compiler::BuiltTypeOperationBody(unit, source, passes);
         };
       },
       sink);

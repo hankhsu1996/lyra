@@ -17,14 +17,14 @@
 #include "lyra/value/enumeration.hpp"
 #include "lyra/value/object_ref.hpp"
 
-// The structures the runtime library reads out of constants a compiled design
+// The structures the runtime library reads out of the data a compiled design
 // states: what each class is, what a scope of the design hierarchy is and the
 // data objects it declares, how each object of the design is constructed, each
 // static process an instance starts, where an operation was written, and an
-// enumeration's members. Each is
-// declared once, here, or for the last two in the layer that reads them -- the
-// base layer's reports and the value layer -- and both sides read the
-// declaration: the library to read a constant, and the compiler, which is built
+// enumeration's members. Each is declared once, here, or for the last two in
+// the layer that reads them -- the base layer's reports and the value layer --
+// and both sides read the declaration: the library to read a value of one, and
+// the compiler, which is built
 // against it, to state one -- the type of each member it fills and where the
 // member lies. A record's members are the ones `ForEachField` hands over, in
 // the order the record declares them; a member that is a structure of its own

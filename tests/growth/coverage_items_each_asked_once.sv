@@ -11,7 +11,8 @@
 // @each-adds: mir.closures 1, mir.constants, mir.constructors 1, mir.fields 9,
 // @each-adds: mir.statements 94, mir.types 14, lir.classes 1, lir.closures 1,
 // @each-adds: lir.constants, lir.definitions 1, lir.functions 34,
-// @each-adds: lir.members 9, lir.type steps 5, lir.types 11
+// @each-adds: lir.members 9, lir.type steps 5, lir.types 11,
+// @each-adds: mir.static data
 module Top #(parameter int N = 4);
   logic clk = 0;
   logic [7:0] shared = 0;

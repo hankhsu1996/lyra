@@ -14,6 +14,7 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/diag/sink.hpp"
 #include "lyra/lir/class_id.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/constant_id.hpp"
@@ -35,6 +36,7 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/linkage.hpp"
 #include "lyra/mir/record_decl.hpp"
+#include "lyra/mir/static_data_id.hpp"
 #include "lyra/mir/static_variable_id.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_declaration_ref.hpp"
@@ -42,6 +44,7 @@
 #include "lyra/mir/verify.hpp"
 #include "lyra/support/library_callback.hpp"
 #include "lyra/support/library_decl.hpp"
+#include "lyra/support/linkage.hpp"
 #include "lyra/support/value_operation.hpp"
 
 namespace lyra::lowering::mir_to_lir {
@@ -97,6 +100,41 @@ auto UnitLowerer::LowerUnit(
   if (lowerer.Reported()) return std::nullopt;
   lowerer.StateClassSteps();
   return lowerer;
+}
+
+auto UnitLowerer::LowerStaticDataDefinitions(
+    const mir::CompilationUnit& mir,
+    const base::Translation<mir::StaticDataId, mir::ConstantValue>& values)
+    -> lir::CompilationUnit {
+  // A datum's value is the build's own, stating nothing a design could have
+  // this target refuse, so a refusal here is the compiler's.
+  diag::DiagnosticSink sink;
+  UnitLowerer lowerer(mir, sink);
+  // An artifact is named by what it holds, and two that one link composes
+  // cannot share a name; no body's name holds a space (LRM 5.6.1).
+  lowerer.out_.body_name = std::format("{} data", mir.body_name);
+  lowerer.DeclareLibraryRecords();
+  for (const mir::StaticDataId id : mir.static_data.Ids()) {
+    const mir::StaticDataDecl& data = mir.static_data.Get(id);
+    lowerer.out_.definitions.push_back(
+        lir::GlobalConstant{
+            .symbol = lir::StaticDataSymbol(mir.body_name, id.value),
+            .linkage = support::Linkage::kExternal,
+            .type = lowerer.TranslateType(data.type),
+            .initializer = lowerer.LowerConstant(data.type, values.Get(id))});
+  }
+  if (sink.HasErrors()) {
+    throw InternalError(
+        "mir_to_lir: the value of a body's static datum was refused -- please "
+        "report this as a bug");
+  }
+  return std::move(lowerer.out_);
+}
+
+void UnitLowerer::DeclareLibraryRecords() {
+  for (const mir::LibraryRecordDecl& record : mir_->library_records) {
+    out_.library_records.emplace(record.decl, TranslateTypes(record.members));
+  }
 }
 
 void UnitLowerer::Populate() {
@@ -155,9 +193,7 @@ void UnitLowerer::Populate() {
   }
   closure_identities_ = {mir_->closures.size(), std::move(closures)};
 
-  for (const mir::LibraryRecordDecl& record : mir_->library_records) {
-    out_.library_records.emplace(record.decl, TranslateTypes(record.members));
-  }
+  DeclareLibraryRecords();
 
   // What every record is made of is settled before any body lowers, since a
   // body reaching a member of one reads it -- a method of the record
@@ -772,6 +808,10 @@ auto UnitLowerer::ReferentOf(
           },
           [&](const mir::DefinitionRef& r) -> lir::Referent {
             return lir::DefinitionReferent{.cls = LirClass(r.of)};
+          },
+          [&](const mir::StaticDataRef& r) -> lir::Referent {
+            return lir::SharedStorageReferent{
+                .symbol = lir::StaticDataSymbol(mir_->body_name, r.data.value)};
           },
           [&](const mir::StaticVariableRef& r) -> lir::Referent {
             return lir::SharedStorageReferent{

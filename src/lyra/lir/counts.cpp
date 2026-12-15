@@ -7,8 +7,6 @@
 #include "lyra/lir/function.hpp"
 #include "lyra/lir/type.hpp"
 #include "lyra/statistics/statistics.hpp"
-#include "lyra/support/builtin_fn.hpp"
-#include "lyra/support/value_operation.hpp"
 
 namespace lyra::lir {
 

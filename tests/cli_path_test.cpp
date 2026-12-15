@@ -96,7 +96,8 @@ auto ThePathName() -> const std::string& {
 TEST(LyraRunOnAPath, ABuildIsOnThePathItsTargetNames) {
   const std::string& backend = ThePathName();
   const std::map<std::string, std::set<std::string>> kinds_of = {
-      {"llvm", {"object"}}, {"cpp", {"C++ header", "C++ source"}}};
+      {"llvm", {"object", "static data object"}},
+      {"cpp", {"C++ header", "C++ source", "C++ static data source"}}};
   const auto kinds = kinds_of.find(backend);
   ASSERT_NE(kinds, kinds_of.end()) << backend;
   const auto lyra = ResolveLyra();
@@ -2863,6 +2864,61 @@ TEST(LyraRun, AReportNamesTheFileItsPlaceExpandsTo) {
   EXPECT_NE(
       run.stderr_text.find("elsewhere.sv:41:5: info: there"), std::string::npos)
       << backend << ": " << run.stderr_text;
+}
+
+// A report names the line its statement is on as this build read the text
+// (LRM 20.10), so text put above it moves what every instance prints -- each
+// specialization of a module compiled to code of its own, and the method of
+// the class it declares.
+TEST(LyraRun, AReportFollowsItsStatementWhenTextAboveItMoves) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const auto source = *tmp_or / "rtl" / "moves.sv";
+  const std::string run_it = std::format(
+      "run --backend {} --cache-dir '{}' --top Test rtl/moves.sv", backend,
+      (*tmp_or / "store").string());
+  constexpr std::string_view kDesign =
+      "module Checks #(parameter type T = byte);\n"
+      "  class Checker;\n"
+      "    function void check();\n"
+      "      $info(\"checked %0d\", $bits(T));\n"
+      "    endfunction\n"
+      "  endclass\n"
+      "  initial begin\n"
+      "    Checker c;\n"
+      "    c = new;\n"
+      "    c.check();\n"
+      "    $info(\"ran %0d\", $bits(T));\n"
+      "  end\n"
+      "endmodule\n"
+      "\n"
+      "module Test;\n"
+      "  Checks #(.T(byte)) narrow ();\n"
+      "  Checks #(.T(int)) wide ();\n"
+      "endmodule\n";
+  struct Written {
+    std::string text;
+    int moved_by;
+  };
+  for (const auto& [text, moved_by] :
+       {Written{.text = std::string(kDesign), .moved_by = 0},
+        Written{.text = "\n\n\n" + std::string(kDesign), .moved_by = 3}}) {
+    WriteFile(source, text);
+    const auto run = RunLyraFrom(lyra, *tmp_or, run_it);
+    ASSERT_THAT(run, ExitedWithCode(0)) << backend << ": " << run.stderr_text;
+    for (const std::string& report :
+         {std::format("rtl/moves.sv:{}:7: info: checked 8", 4 + moved_by),
+          std::format("rtl/moves.sv:{}:7: info: checked 32", 4 + moved_by),
+          std::format("rtl/moves.sv:{}:5: info: ran 8", 11 + moved_by),
+          std::format("rtl/moves.sv:{}:5: info: ran 32", 11 + moved_by)}) {
+      EXPECT_NE(run.stderr_text.find(report), std::string::npos)
+          << backend << " moved by " << moved_by << ", expected " << report
+          << ": " << run.stderr_text;
+    }
+  }
 }
 
 // An immediate cover statement is one goal in each instance of the scope

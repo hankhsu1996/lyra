@@ -37,6 +37,7 @@
 #include "lyra/driver/project_layout.hpp"
 #include "lyra/driver/runtime_export.hpp"
 #include "lyra/driver/subprocess.hpp"
+#include "lyra/mir/expr_builders.hpp"
 #include "lyra/profiling/time_trace.hpp"
 #include "lyra/source/source_manager.hpp"
 #include "lyra/stable_hash/fingerprint.hpp"
@@ -1308,33 +1309,51 @@ auto CppProjectSink::Write(
       "emit C++", [&] { return unit.body_name; });
   const base::WorkStage stage("cpp");
   const backend::cpp::CppUnitArtifacts artifacts = backend::cpp::EmitCppUnit(
-      unit,
-      backend::cpp::TypeOperationBodiesOf(
-          unit, body_builder_for_(unit, positions)),
+      unit, backend::cpp::TypeOperationBodiesOf(unit, body_builder_for_(unit)),
       refusals);
   if (refusals.HasErrors()) {
     return std::nullopt;
   }
-  if (auto r = WriteArtifact(artifacts.code); !r) {
-    refusals.Report(std::move(r.error()));
-    return std::nullopt;
+  // The static data the body's code names, which code naming none does
+  // without; the code is written first, since what it built may count more.
+  std::optional<backend::cpp::CppArtifact> data;
+  if (!unit.static_data.empty()) {
+    data = backend::cpp::EmitCppStaticData(
+        unit, mir::StaticDataValues(unit, positions));
   }
-  statistics::RecordBody(
-      unit.body_name, {statistics::Artifact{
-                          .kind = statistics::ArtifactKind::kCppSource,
-                          .name = artifacts.code.relpath,
-                          .bytes = artifacts.code.content.size(),
-                          .made = true}});
-  return WrittenUnit{
+  std::vector<
+      std::pair<const backend::cpp::CppArtifact*, statistics::ArtifactKind>>
+      compiled{{&artifacts.code, statistics::ArtifactKind::kCppSource}};
+  if (data.has_value()) {
+    compiled.emplace_back(
+        &*data, statistics::ArtifactKind::kCppStaticDataSource);
+  }
+  WrittenUnit written{
       .body_name = unit.body_name,
-      .files = {artifacts.code.relpath},
-      .translation_unit =
-          {.relpath = artifacts.code.relpath,
-           .source_name = unit.source_name,
-           .includes = artifacts.code.includes},
+      .translation_units = {},
       .dpi_fragment = dpi::AbiFragmentOf(unit),
       .declarations = artifacts.declarations,
       .shared_code = artifacts.shared_code};
+  std::vector<statistics::Artifact> recorded;
+  for (const auto& [file, kind] : compiled) {
+    if (auto r = WriteArtifact(*file); !r) {
+      refusals.Report(std::move(r.error()));
+      return std::nullopt;
+    }
+    recorded.push_back(
+        statistics::Artifact{
+            .kind = kind,
+            .name = file->relpath,
+            .bytes = file->content.size(),
+            .made = true});
+    written.translation_units.push_back(
+        TranslationUnit{
+            .relpath = file->relpath,
+            .source_name = unit.source_name,
+            .includes = file->includes});
+  }
+  statistics::RecordBody(unit.body_name, std::move(recorded));
+  return written;
 }
 
 auto CppProjectSink::FirstStated(
@@ -1404,10 +1423,13 @@ void CppProjectSink::Collect(WrittenUnit written) {
   const base::WorkStage stage("cpp");
   WriteDeclarations(written);
   WriteSharedCode(written);
-  written_.insert(
-      written_.end(), std::make_move_iterator(written.files.begin()),
-      std::make_move_iterator(written.files.end()));
-  translation_units_.push_back(std::move(written.translation_unit));
+  for (const TranslationUnit& unit : written.translation_units) {
+    written_.push_back(unit.relpath);
+  }
+  translation_units_.insert(
+      translation_units_.end(),
+      std::make_move_iterator(written.translation_units.begin()),
+      std::make_move_iterator(written.translation_units.end()));
   if (written.dpi_fragment.has_value()) {
     dpi::AddAbiFragment(dpi_fragments_, *std::move(written.dpi_fragment));
   }
@@ -1430,11 +1452,10 @@ void CppProjectSink::Finish(
   Collect(
       WrittenUnit{
           .body_name = root.body_name,
-          .files = {host_main.relpath},
-          .translation_unit =
-              {.relpath = host_main.relpath,
-               .source_name = {},
-               .includes = host_main.includes},
+          .translation_units = {TranslationUnit{
+              .relpath = host_main.relpath,
+              .source_name = {},
+              .includes = host_main.includes}},
           .dpi_fragment = std::nullopt,
           .declarations = {},
           .shared_code = {}});

@@ -4682,9 +4682,10 @@ TEST(LyraCommandLine, AMessageIsInColorExactlyWhereItIsAskedFor) {
 }
 
 // The actions building a design of one module on the LLVM backend performs:
-// compiling the module's unit, the unit `std` every design holds, the design
-// root and the program's entry, and linking what they produced.
-constexpr std::size_t kActionsBuildingOneModule = 5;
+// compiling the module's unit and the static data its code names -- where its
+// process was written -- the unit `std` every design holds, the design root
+// and the program's entry, and linking what they produced.
+constexpr std::size_t kActionsBuildingOneModule = 6;
 
 // Every step of a build is kept under what it read, so building a design again
 // performs nothing new; compiling it at another level changes what every step
@@ -5541,14 +5542,17 @@ TEST(LyraBuild, ARunReportsWhereItsCostWent) {
       EXPECT_EQ(spans.at(std::string(per_unit)), declared) << per_unit;
     }
 
-    // Every body left objects behind, the design root's among them, and each
-    // was made by the first build and taken from the store by the second.
+    // Every body left objects behind, the design root's among them -- its
+    // code, and the static data that code names, where it names any -- and
+    // each was made by the first build and taken from the store by the second.
+    const std::set<std::string> objects = {"object", "static data object"};
     std::set<std::string> units;
     for (const nlohmann::json& unit : stats.at("bodies")) {
       units.insert(unit.at("name").get<std::string>());
       EXPECT_FALSE(unit.at("artifacts").empty()) << unit.at("name");
       for (const nlohmann::json& object : unit.at("artifacts")) {
-        EXPECT_EQ(object.at("kind"), "object");
+        EXPECT_TRUE(objects.contains(object.at("kind").get<std::string>()))
+            << unit.at("name") << ": " << object.at("kind");
         EXPECT_GT(object.at("bytes").get<std::uint64_t>(), 0U);
         EXPECT_EQ(object.at("made").get<bool>(), first) << unit.at("name");
       }
@@ -5584,7 +5588,8 @@ TEST(LyraBuild, ARunReportsWhereItsCostWent) {
 }
 
 // A build that names no backend is a build on the LLVM backend: every unit
-// leaves an object behind, and none of it is C++ text for a host compiler.
+// leaves objects behind -- its code, and the static data that code names,
+// where it names any -- and none of it is C++ text for a host compiler.
 TEST(LyraBuild, ABuildNamingNoBackendIsOnTheLlvmBackend) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
@@ -5612,10 +5617,12 @@ TEST(LyraBuild, ABuildNamingNoBackendIsOnTheLlvmBackend) {
   const nlohmann::json stats = ReadJson(stats_path);
   ASSERT_FALSE(stats.is_discarded());
   ASSERT_FALSE(stats.at("bodies").empty());
+  const std::set<std::string> objects = {"object", "static data object"};
   for (const nlohmann::json& unit : stats.at("bodies")) {
     EXPECT_FALSE(unit.at("artifacts").empty()) << unit.at("name");
     for (const nlohmann::json& artifact : unit.at("artifacts")) {
-      EXPECT_EQ(artifact.at("kind"), "object") << unit.at("name");
+      EXPECT_TRUE(objects.contains(artifact.at("kind").get<std::string>()))
+          << unit.at("name") << ": " << artifact.at("kind");
     }
   }
 }

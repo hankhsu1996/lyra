@@ -4,7 +4,7 @@
 // it writes; the drives are written at the one instance and share theirs.
 // @each-adds: bytes,
 // @each-adds: mir.callables 6, lir.functions 6, mir.fields 3, lir.members 3,
-// @each-adds: mir.constants 9, lir.constants 9
+// @each-adds: mir.constants 8, lir.constants 8, mir.static data 1
 // @each-adds: mir.statements 29
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
 // @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked

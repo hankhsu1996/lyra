@@ -45,6 +45,7 @@ enum class SymbolCategory : std::uint8_t {
   kBaseObjectDestructor,
   kDeletingDestructor,
   kDispatchTable,
+  kStaticData,
 };
 
 // One component of a symbol: a name the source wrote, an ordinal the compiler
@@ -171,6 +172,13 @@ auto NamespaceVariableSymbol(std::string_view unit_name, SymbolPart variable)
 // A closure is counted rather than named, having no declaration of the source
 // to take a name from, so its body's symbol is composed from its ordinal.
 auto ClosureInvokeSymbol(std::string_view unit_name, std::uint32_t ordinal)
+    -> std::string;
+
+// A static datum, which the code of the body `body_name` declares and the
+// artifact beside that code defines, by where it stands among the body's. Each
+// body counts its own, so the body qualifies the count, as a translation unit
+// qualifies a symbol it promotes out of its own scope.
+auto StaticDataSymbol(std::string_view body_name, std::uint32_t ordinal)
     -> std::string;
 
 // What a type contributes to a symbol: what it is -- its kind, what fixes it,

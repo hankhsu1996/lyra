@@ -162,10 +162,8 @@ names a scope of the running design.
     a subroutine it imports from C, and each procedural scope the front end made one (LRM 37.12) --
     holding the scope's name as a hierarchical name writes it, its kind, whether the name is the one
     LRM 27.6 gives, and the procedural scope it lies in; and one record of the definition its scopes
-    come from (LRM 37.10). A constructed scope's segment is the record it fills. No record states
-    where a scope was written, since a place stated as a constant of a unit would make text moved
-    above it recompile it with nothing changed ([`north_star.md`](north_star.md) invariant 4). A
-    procedural scope has no object of its own.
+    come from (LRM 37.10). A constructed scope's segment is the record it fills. A procedural scope
+    has no object of its own.
 15. A package and a compilation unit's scope (LRM 3.12.1, named `$unit`) are each one object of the
     run beside the instance tree, not a node of it. The design root brings each up as it installs
     the namespace's storage, which is where it hands the run the namespace's definition and records.
@@ -251,9 +249,6 @@ The test each shape answers to: does it break the one tree of invariant 1, its f
 - A runtime fallback for a reference whose route reaches a target no object stands for. It fails
   invariant 11: substituting a null, a default value, or an alternate object hides a defect, since
   the front end has already refused every such reference.
-- A record of where a scope was written held as a constant of a unit. It fails
-  [`north_star.md`](north_star.md) invariant 4: text moved above the unit would recompile it with
-  nothing it does changed.
 
 ## Notes / Examples
 

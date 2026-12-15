@@ -1,6 +1,7 @@
 #include "lyra/program/program_sink.hpp"
 
 #include <cstdint>
+#include <expected>
 #include <filesystem>
 #include <format>
 #include <map>
@@ -34,6 +35,7 @@
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/profiling/time_trace.hpp"
 #include "lyra/runtime/runtime_abi.hpp"
+#include "lyra/source/source_manager.hpp"
 #include "lyra/stable_hash/fingerprint.hpp"
 #include "lyra/statistics/statistics.hpp"
 #include "lyra/status/status.hpp"
@@ -2317,12 +2319,11 @@ struct UnitModule {
 };
 
 auto EmitUnitModule(
-    const mir::CompilationUnit& unit, const source::PresumedLocs& positions,
-    const ObjectBuild& build, diag::DiagnosticSink& sink)
-    -> std::optional<UnitModule> {
+    const mir::CompilationUnit& unit, const ObjectBuild& build,
+    diag::DiagnosticSink& sink) -> std::optional<UnitModule> {
   auto lowered = compiler::LowerUnitToExecutable(
       unit, build.passes, backend::llvm_backend::TypeOperationCollectionOf,
-      positions, sink);
+      sink);
   if (!lowered) {
     return std::nullopt;
   }
@@ -2378,10 +2379,11 @@ auto CompileObject(
       });
 }
 
-// What an object is to a run that records itself, and whether this run made
-// it or took it from the store, which is the difference between a unit that
-// cost the run its code generation and one that cost it nothing.
-auto ArtifactOf(const driver::ActionResult& object)
+// What an object of `kind` is to a run that records itself, and whether this
+// run made it or took it from the store, which is the difference between a
+// unit that cost the run its code generation and one that cost it nothing.
+auto ArtifactOf(
+    const driver::ActionResult& object, statistics::ArtifactKind kind)
     -> diag::Result<statistics::Artifact> {
   std::error_code ec;
   const std::uintmax_t bytes = std::filesystem::file_size(object.path, ec);
@@ -2391,10 +2393,77 @@ auto ArtifactOf(const driver::ActionResult& object)
         object.path.string(), ec.message());
   }
   return statistics::Artifact{
-      .kind = statistics::ArtifactKind::kObject,
+      .kind = kind,
       .name = stable_hash::HexOf(object.digest) + ".o",
       .bytes = static_cast<std::uint64_t>(bytes),
       .made = object.performed};
+}
+
+// `emitted`, the code of `unit`, compiled, and the static data it names
+// compiled beside it, its pieces of source lying where `positions` says.
+// Whatever stops either is reported into `sink`, and nothing comes back.
+auto CompileBody(
+    const mir::CompilationUnit& unit, UnitModule emitted,
+    const source::PresumedLocs& positions, const ObjectBuild& build,
+    driver::ActionCache& actions, diag::DiagnosticSink& sink)
+    -> std::optional<CompiledBody> {
+  auto code = CompileObject(std::move(emitted.module), build, actions);
+  if (!code) {
+    sink.Report(std::move(code.error()));
+    return std::nullopt;
+  }
+  CompiledBody compiled{.code = *std::move(code), .data = std::nullopt};
+  if (unit.static_data.empty()) {
+    return compiled;
+  }
+  auto module = backend::llvm_backend::EmitModule(
+      compiler::LowerStaticData(unit, positions), sink);
+  if (!module) {
+    return std::nullopt;
+  }
+  auto data = CompileObject(*std::move(module), build, actions);
+  if (!data) {
+    sink.Report(std::move(data.error()));
+    return std::nullopt;
+  }
+  compiled.data = *std::move(data);
+  return compiled;
+}
+
+// What each object `body` compiled to is to a run that records itself.
+auto ArtifactsOf(const CompiledBody& body)
+    -> diag::Result<std::vector<statistics::Artifact>> {
+  std::vector<statistics::Artifact> artifacts;
+  auto code = ArtifactOf(body.code, statistics::ArtifactKind::kObject);
+  if (!code) {
+    return std::unexpected(std::move(code.error()));
+  }
+  artifacts.push_back(*std::move(code));
+  if (body.data.has_value()) {
+    auto data =
+        ArtifactOf(*body.data, statistics::ArtifactKind::kStaticDataObject);
+    if (!data) {
+      return std::unexpected(std::move(data.error()));
+    }
+    artifacts.push_back(*std::move(data));
+  }
+  return artifacts;
+}
+
+// Whether `body` was taken whole from what an earlier build kept, each of its
+// objects compiled by nothing in this one.
+auto WasKept(const CompiledBody& body) -> bool {
+  return !body.code.performed &&
+         !(body.data.has_value() && body.data->performed);
+}
+
+// Adds what `body` compiled to, its code first, to what the program links.
+void AppendObjects(
+    std::vector<driver::ActionResult>& objects, CompiledBody body) {
+  objects.push_back(std::move(body.code));
+  if (body.data.has_value()) {
+    objects.push_back(*std::move(body.data));
+  }
 }
 
 }  // namespace
@@ -2404,35 +2473,36 @@ auto BuildUnit(
     const ObjectBuild& build, driver::ActionCache& actions,
     diag::DiagnosticSink& sink) -> std::optional<BuiltUnit> {
   const base::WorkStage stage("llvm");
-  auto emitted = EmitUnitModule(unit, positions, build, sink);
+  auto emitted = EmitUnitModule(unit, build, sink);
   if (!emitted) {
     return std::nullopt;
   }
-  auto object = [&] {
+  auto compiled = [&] {
     const profiling::TimeTraceScope traced(
         "generate object", [&] { return unit.body_name; });
-    return CompileObject(std::move(emitted->module), build, actions);
+    return CompileBody(
+        unit, *std::move(emitted), positions, build, actions, sink);
   }();
-  if (!object) {
-    sink.Report(std::move(object.error()));
+  if (!compiled) {
     return std::nullopt;
   }
-  if (!object->performed) {
+  if (WasKept(*compiled)) {
     status::UpToDate();
   }
-  auto artifact = ArtifactOf(*object);
-  if (!artifact) {
-    sink.Report(std::move(artifact.error()));
+  auto artifacts = ArtifactsOf(*compiled);
+  if (!artifacts) {
+    sink.Report(std::move(artifacts.error()));
     return std::nullopt;
   }
-  statistics::RecordBody(unit.body_name, {*std::move(artifact)});
+  statistics::RecordBody(unit.body_name, *std::move(artifacts));
   return BuiltUnit{
-      .object = *std::move(object), .dpi_fragment = dpi::AbiFragmentOf(unit)};
+      .compiled = *std::move(compiled),
+      .dpi_fragment = dpi::AbiFragmentOf(unit)};
 }
 
 void ProgramSink::Collect(BuiltUnit unit) {
   const base::WorkStage stage("llvm");
-  program_.objects.push_back(std::move(unit.object));
+  AppendObjects(program_.objects, std::move(unit.compiled));
   if (unit.dpi_fragment.has_value()) {
     dpi::AddAbiFragment(program_.dpi_fragments, *std::move(unit.dpi_fragment));
   }
@@ -2444,7 +2514,7 @@ auto ProgramSink::Finish(
     driver::ActionCache& actions,
     diag::DiagnosticSink& sink) && -> std::optional<ProgramObjects> {
   const base::WorkStage stage("llvm");
-  auto emitted = EmitUnitModule(root, positions, build, sink);
+  auto emitted = EmitUnitModule(root, build, sink);
   if (!emitted) {
     return std::nullopt;
   }
@@ -2454,9 +2524,9 @@ auto ProgramSink::Finish(
     sink.Report(std::move(checked.error()));
     return std::nullopt;
   }
-  auto root_object = CompileObject(std::move(emitted->module), build, actions);
-  if (!root_object) {
-    sink.Report(std::move(root_object.error()));
+  auto compiled =
+      CompileBody(root, *std::move(emitted), positions, build, actions, sink);
+  if (!compiled) {
     return std::nullopt;
   }
   auto entry_object = CompileObject(std::move(entry), build, actions);
@@ -2464,17 +2534,17 @@ auto ProgramSink::Finish(
     sink.Report(std::move(entry_object.error()));
     return std::nullopt;
   }
-  std::vector<statistics::Artifact> artifacts;
-  for (const driver::ActionResult* object : {&*root_object, &*entry_object}) {
-    auto artifact = ArtifactOf(*object);
-    if (!artifact) {
-      sink.Report(std::move(artifact.error()));
-      return std::nullopt;
-    }
-    artifacts.push_back(*std::move(artifact));
+  auto artifacts = ArtifactsOf(*compiled);
+  auto entry_artifact =
+      ArtifactOf(*entry_object, statistics::ArtifactKind::kObject);
+  if (!artifacts || !entry_artifact) {
+    sink.Report(
+        std::move(!artifacts ? artifacts.error() : entry_artifact.error()));
+    return std::nullopt;
   }
-  statistics::RecordBody(root.body_name, std::move(artifacts));
-  program_.objects.push_back(*std::move(root_object));
+  artifacts->push_back(*std::move(entry_artifact));
+  statistics::RecordBody(root.body_name, *std::move(artifacts));
+  AppendObjects(program_.objects, *std::move(compiled));
   program_.objects.push_back(*std::move(entry_object));
   return std::move(program_);
 }

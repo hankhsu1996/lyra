@@ -14,7 +14,9 @@
 
 #include "lyra/base/arena.hpp"
 #include "lyra/base/component_index.hpp"
+#include "lyra/base/hash.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/interner.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/registry.hpp"
 #include "lyra/mir/block_body_ordinal.hpp"
@@ -34,11 +36,13 @@
 #include "lyra/mir/phase.hpp"
 #include "lyra/mir/record_decl.hpp"
 #include "lyra/mir/record_id.hpp"
+#include "lyra/mir/static_data_id.hpp"
 #include "lyra/mir/static_variable_id.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_declaration_ref.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/float_width.hpp"
 #include "lyra/support/layout.hpp"
@@ -66,6 +70,32 @@ namespace lyra::mir {
 struct StaticVariableDecl {
   TypeId type;
   std::optional<std::string> defining_unit;
+};
+
+// A static datum the body's code names and does not define: read-only data of
+// `type`, declared in the code with no value and defined, with one, by the
+// artifact the build writes beside the code, as a C++ object is declared
+// `extern` where it is used and defined in one translation unit. The value is
+// the library's record of where the piece of source `piece` lies, which the
+// build reads from the lowering's table and no code holds, so text that only
+// moves changes the definition and leaves the code alone. Two requests for the
+// record of one piece at one type are one datum, as two occurrences of one
+// constant are one constant.
+struct StaticDataDecl {
+  TypeId type;
+  source::SpanId piece;
+
+  auto operator==(const StaticDataDecl&) const -> bool = default;
+
+  struct Hash {
+    auto operator()(const StaticDataDecl& decl) const -> std::size_t {
+      std::size_t seed = 0;
+      base::HashField(seed, decl.type.value);
+      base::HashField(seed, decl.piece.owner.value);
+      base::HashField(seed, decl.piece.local_id.value);
+      return seed;
+    }
+  };
 };
 
 // One entry of the relation between a unit's namespace and the storage it
@@ -286,9 +316,8 @@ struct CompilationUnit {
   TypePool types;
   // The values this unit settles before the program runs, each held once and
   // named by every occurrence: the integral values its bodies were built with,
-  // the member tables of the enumerations they ask about, the locations they
-  // hand the library where an operation that can fail was written, and every
-  // table a class's definition points at. Each fills as it is built.
+  // the member tables of the enumerations they ask about, and every table a
+  // class's definition points at. Each fills as it is built.
   ConstantPool constants;
   BuiltinMirTypes builtins;
   // Every structure of the runtime library a constant may be stated as, with
@@ -325,6 +354,12 @@ struct CompilationUnit {
   // another unit's this unit declares, under the name that unit published it.
   // A cell the compiler adds takes no part.
   std::vector<NamedStaticVariable> named_static_variables;
+  // The static data this body's code names and the build defines beside it,
+  // each held once and named by every occurrence, in the order the body's
+  // lowering first asked for it. Its lowering asks through a unit it holds
+  // `const`, as it does for a constant, so the table fills behind it.
+  base::Interner<StaticDataDecl, StaticDataId, StaticDataDecl::Hash>
+      static_data;
   // The foreign names this unit declares on a scope (LRM 35.5.3), each named
   // once and in declaration order. A name is program-global and lives in its
   // own name space, and a scope's entry is compiled once per body of its unit,

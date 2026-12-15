@@ -153,6 +153,18 @@ class MirDumper {
               FormatConstantValue(constant.value)));
     }
     Dedent();
+    // The data another artifact defines, which a reference names by position as
+    // it names a constant; what each holds is not the unit's to print.
+    Line("Static data:");
+    Indent();
+    for (const StaticDataId id : unit.static_data.Ids()) {
+      const StaticDataDecl& data = unit.static_data.Get(id);
+      Line(
+          std::format(
+              "[{}] Type[{}] piece {}.{}", id.value, data.type.value,
+              data.piece.owner.value, data.piece.local_id.value));
+    }
+    Dedent();
     Line("Class:");
     Indent();
     if (const RootedTree* tree = RootedTreeOf(unit)) {
@@ -645,6 +657,9 @@ class MirDumper {
             },
             [](const ConstantRef& r) -> std::string {
               return std::format("ConstantRef Const[{}]", r.constant.value);
+            },
+            [](const StaticDataRef& r) -> std::string {
+              return std::format("StaticDataRef Data[{}]", r.data.value);
             },
             [](const StaticPropertyRef& r) -> std::string {
               return std::format(

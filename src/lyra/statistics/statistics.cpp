@@ -121,6 +121,10 @@ auto KindName(ArtifactKind kind) -> std::string_view {
       return "C++ source";
     case ArtifactKind::kCppHeader:
       return "C++ header";
+    case ArtifactKind::kStaticDataObject:
+      return "static data object";
+    case ArtifactKind::kCppStaticDataSource:
+      return "C++ static data source";
   }
   throw InternalError("an artifact kind has no name");
 }

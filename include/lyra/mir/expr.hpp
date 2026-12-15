@@ -21,6 +21,7 @@
 #include "lyra/mir/constant_id.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/local_ref.hpp"
+#include "lyra/mir/static_data_id.hpp"
 #include "lyra/mir/static_property_id.hpp"
 #include "lyra/mir/static_variable_id.hpp"
 #include "lyra/mir/type_id.hpp"
@@ -643,13 +644,22 @@ struct DefinitionRef {
 };
 
 // A value the unit settled before the program runs, named by the entry holding
-// it: an integral value, an enumeration's member table, where an operation was
-// written, a table the library reads. It is shared by every use that reaches
-// it, so a use says which one. `Expr::type` is the entry's own type.
+// it: an integral value, an enumeration's member table, a table the library
+// reads. It is shared by every use that reaches it, so a use says which one.
+// `Expr::type` is the entry's own type.
 struct ConstantRef {
   ConstantId constant;
 
   auto operator==(const ConstantRef&) const -> bool = default;
+};
+
+// A static datum of the body, named by the entry declaring it, which the code
+// declares and another artifact defines, as a C++ object declared `extern` is
+// named. `Expr::type` is the datum's own type.
+struct StaticDataRef {
+  StaticDataId data;
+
+  auto operator==(const StaticDataRef&) const -> bool = default;
 };
 
 // A place naming a cell a class owns rather than an object of it: a static
@@ -752,13 +762,13 @@ struct InterfaceTableRef {
 
 // Which declared thing a reference names. The alternatives differ in the table
 // that resolves the name -- a body's own bindings, a class's arena, another
-// unit's signature, the constants this unit holds -- and that is the
-// referent's business: every one of them reaches storage, a constant or code
-// that exists whether or not this expression names it.
+// unit's signature, the constants and the static data this unit holds -- and
+// that is the referent's business: every one of them reaches storage, a
+// constant or code that exists whether or not this expression names it.
 using ReferenceTarget = std::variant<
-    LocalRef, DefinitionRef, ConstantRef, StaticPropertyRef, StaticVariableRef,
-    FunctionRef, DispatchEntryRef, DestructorRef, DispatchTableRef,
-    InterfaceTableRef, ExternalObjectEntryRef>;
+    LocalRef, DefinitionRef, ConstantRef, StaticDataRef, StaticPropertyRef,
+    StaticVariableRef, FunctionRef, DispatchEntryRef, DestructorRef,
+    DispatchTableRef, InterfaceTableRef, ExternalObjectEntryRef>;
 
 // Names a declared thing. Reading it loads what the name reaches, assigning to
 // it stores there, and taking its address yields a pointer to it -- one node

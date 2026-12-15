@@ -70,6 +70,8 @@ auto CategoryTag(SymbolCategory category) -> char {
       return 'k';
     case SymbolCategory::kDispatchTable:
       return 'w';
+    case SymbolCategory::kStaticData:
+      return 'c';
   }
   throw InternalError("SymbolName: unknown symbol category");
 }
@@ -232,6 +234,13 @@ auto ClosureInvokeSymbol(std::string_view unit_name, std::uint32_t ordinal)
   return SymbolName(
       SymbolCategory::kClosureInvoke,
       {SymbolPart::Name(unit_name), SymbolPart::Ordinal(ordinal)});
+}
+
+auto StaticDataSymbol(std::string_view body_name, std::uint32_t ordinal)
+    -> std::string {
+  return SymbolName(
+      SymbolCategory::kStaticData,
+      {SymbolPart::Name(body_name), SymbolPart::Ordinal(ordinal)});
 }
 
 namespace {

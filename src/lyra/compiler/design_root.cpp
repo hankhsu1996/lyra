@@ -328,11 +328,11 @@ auto SynthesizeDesignRoot(
   const base::WorkStage building_mir("mir");
   auto transformed = WorkOnDesignRoot(
       root_hir.spans, sources, sink,
-      [&](const source::PresumedLocs& positions, diag::DiagnosticSink& refusals)
+      [&](const source::PresumedLocs&, diag::DiagnosticSink& refusals)
           -> std::optional<mir::CompilationUnit> {
         lowering::hir_to_mir::UnitLowerer root_lowerer(
             root_unit, combinational_updates.Of(root_unit.definition.library),
-            process_hints, positions, refusals);
+            process_hints, refusals);
         auto root_mir = root_lowerer.RunDesignRoot(
             lowering::hir_to_mir::DesignRootInputs{
                 .namespaces =
@@ -344,8 +344,7 @@ auto SynthesizeDesignRoot(
         if (!root_mir) {
           return std::nullopt;
         }
-        return mir_transform::Transform(
-            *std::move(root_mir), passes, positions);
+        return mir_transform::Transform(*std::move(root_mir), passes);
       });
   if (!transformed) {
     return std::nullopt;

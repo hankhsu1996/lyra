@@ -12,7 +12,7 @@
 // @each-adds: mir.referenced declarations 1,
 // @each-adds: lir.classes, lir.constants, lir.definitions, lir.functions,
 // @each-adds: lir.members,
-// @each-adds: lir.type steps, lir.types
+// @each-adds: lir.type steps, lir.types, mir.static data
 // @each-adds: mir.statements 83
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
 // @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked

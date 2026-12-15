@@ -38,12 +38,9 @@
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/constant_id.hpp"
 #include "lyra/mir/expr.hpp"
-#include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/field.hpp"
 #include "lyra/mir/record_id.hpp"
 #include "lyra/mir/type.hpp"
-#include "lyra/source/source_manager.hpp"
-#include "lyra/source/span_id.hpp"
 #include "lyra/support/class_name.hpp"
 #include "lyra/support/combinational_updates.hpp"
 #include "lyra/support/def_path.hpp"
@@ -321,10 +318,8 @@ class UnitLowerer {
   UnitLowerer(
       const hir::CompilationUnit& hir,
       support::CombinationalUpdates combinational_updates,
-      support::ProcessHints process_hints,
-      const source::PresumedLocs& positions, diag::DiagnosticSink& sink)
+      support::ProcessHints process_hints, diag::DiagnosticSink& sink)
       : hir_(&hir),
-        positions_(&positions),
         sink_(&sink),
         combinational_updates_(combinational_updates),
         process_hints_(process_hints) {
@@ -389,22 +384,6 @@ class UnitLowerer {
   }
   [[nodiscard]] auto Unit() -> mir::CompilationUnit& {
     return unit_;
-  }
-
-  // The unit's constant for where `span` is in the source, a record of the
-  // library's.
-  [[nodiscard]] auto SourceLocationConstantAt(source::SpanId span)
-      -> mir::ConstantId {
-    return mir::InternSourceLocation(
-        unit_, mir::PresumedLocOf(*positions_, span));
-  }
-
-  // The unit's constant for where `span` is in the source, added to `block` as
-  // a value of the library's location type.
-  [[nodiscard]] auto BuildSourceLocationAt(
-      mir::Builder block, source::SpanId span) -> mir::ExprId {
-    return mir::BuildSourceLocation(
-        unit_, mir::PresumedLocOf(*positions_, span), block);
   }
 
   [[nodiscard]] auto Hir() const -> const hir::CompilationUnit& {
@@ -942,7 +921,6 @@ class UnitLowerer {
       const hir::Type& source, mir::RecordId id, mir::TypeId type);
 
   const hir::CompilationUnit* hir_;
-  const source::PresumedLocs* positions_;
   diag::DiagnosticSink* sink_;
   support::CombinationalUpdates combinational_updates_;
   support::ProcessHints process_hints_;

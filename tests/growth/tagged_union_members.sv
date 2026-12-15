@@ -2,7 +2,7 @@
 // written and read: every member is reached by its position, and copying the
 // union follows the member its tag names.
 // @each-adds: bytes,
-// @each-adds: mir.constants 3, lir.constants 3
+// @each-adds: mir.constants 2, lir.constants 2, mir.static data 1
 // @each-adds: mir.statements
 // @each-adds: hir.entries walked, mir.entries walked, lir.entries walked,
 // @each-adds: llvm.entries walked, cpp.entries walked

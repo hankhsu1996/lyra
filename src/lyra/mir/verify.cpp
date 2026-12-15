@@ -1754,6 +1754,7 @@ auto CodeNamed(
           [&](const LocalRef& r) { return none(r); },
           [&](const DefinitionRef& r) { return none(r); },
           [&](const ConstantRef& r) { return none(r); },
+          [&](const StaticDataRef& r) { return none(r); },
           [&](const StaticPropertyRef& r) { return none(r); },
           [&](const StaticVariableRef& r) { return none(r); }},
       target);
@@ -1840,6 +1841,12 @@ void VerifyExprsMeetTheirTypes(
         const TypeId held = unit.constants.Get(named->constant).type;
         if (held != expr.type) {
           refuse("a constant it names", held, expr.type);
+        }
+      }
+      if (const auto* named = std::get_if<StaticDataRef>(&reference->target)) {
+        const TypeId held = unit.static_data.Get(named->data).type;
+        if (held != expr.type) {
+          refuse("a static datum it names", held, expr.type);
         }
       }
     }
@@ -2194,6 +2201,12 @@ void VerifyConstantMeetsItsType(
                 named != nullptr &&
                 unit.constants.Get(named->constant).type != v.type) {
               refuse("the address of a constant at another type than its own");
+            }
+            if (const auto* named = std::get_if<StaticDataRef>(&v.to);
+                named != nullptr &&
+                unit.static_data.Get(named->data).type != v.type) {
+              refuse(
+                  "the address of a static datum at another type than its own");
             }
             if (const CallableCode* code = CodeNamed(unit, v.to, describe);
                 code != nullptr &&
@@ -3633,7 +3646,7 @@ void VerifyCallerLocationsStated(
   const auto names_a_location = [&](const Expr& expr) {
     const auto* named = std::get_if<ReferenceExpr>(&expr.data);
     return named != nullptr &&
-           std::holds_alternative<ConstantRef>(named->target) &&
+           std::holds_alternative<StaticDataRef>(named->target) &&
            expr.type == unit.builtins.source_location_record;
   };
   for (const ExprId id : block.exprs.Ids()) {
@@ -4572,7 +4585,9 @@ auto InternalCallable(const CompilationUnit& unit, CallableId callable)
 // What `target` names that is one body's own, or nothing. A constant of the
 // unit is the value it is, which every artifact holding it holds alike, so
 // naming one names nothing one body has alone; what it holds is followed
-// instead. An object entry is named by the body it makes.
+// instead. An object entry is named by the body it makes. A static datum is
+// named by where it stands among the body's own, and another body counts its
+// own otherwise.
 auto InternalNamedBy(const CompilationUnit& unit, const ReferenceTarget& target)
     -> Named {
   const auto of_class = [&](ClassId owner) {
@@ -4583,6 +4598,9 @@ auto InternalNamedBy(const CompilationUnit& unit, const ReferenceTarget& target)
           [](const LocalRef&) -> Named { return std::nullopt; },
           [&](const DefinitionRef& r) { return of_class(r.of); },
           [](const ConstantRef&) -> Named { return std::nullopt; },
+          [](const StaticDataRef&) -> Named {
+            return "a static datum only one body has";
+          },
           [&](const StaticPropertyRef& r) { return of_class(r.owner); },
           [](const StaticVariableRef&) -> Named { return std::nullopt; },
           [&](const FunctionRef& r) {

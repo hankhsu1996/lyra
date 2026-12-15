@@ -50,7 +50,8 @@ of the compile.
    or moving text no report prints a position of, does not change it. A name or a place the program
    does read is part of what it means and is included -- in SystemVerilog `%m` prints scope names
    (LRM 21.2.1.3), `%p` prints member names, and a report prints its file and line (LRM 20.10) -- as
-   is a name another unit links against.
+   is a name another unit links against. A place is a static datum of the body, defined apart from
+   the body's code, so text that only moves changes that datum and never the code.
 4. **Identity has two roles: matching and semantic equivalence.** A key answers "what is being
    computed" and matches a current entity to its previous self. A fingerprint answers "has the
    meaning changed" and decides whether the cached result can be reused. The two are distinct values
@@ -228,6 +229,7 @@ details and violates this contract.
 | A declaration U publishes           | U's stages, and the post-barrier stages of every consumer of U's signature                                                  |
 | A declaration U does not publish    | U's stages only; no consumer can read it, so none depends on it                                                             |
 | A value one instance of U is handed | the code of the parent handing it; above `-O0`, also U's bodies where it moves which values every instance of U holds alike |
+| Text moved, above or within U       | the static data of each body of U, never U's code                                                                           |
 
 The first and third rows are what the signature buys, and the first is the common edit. The last is
 what an optimized build pays for compiling a value every object of a unit holds alike as that value

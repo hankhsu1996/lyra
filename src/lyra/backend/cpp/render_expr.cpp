@@ -329,6 +329,13 @@ void WriteNamedEntity(
       Overloaded{
           [&](const mir::LocalRef&) { named_where_written(); },
           [&](const mir::ConstantRef&) { named_where_written(); },
+          // `::Top::sv_data_3`, in the body's namespace, which the body's code
+          // file declares and the body's data file defines.
+          [&](const mir::StaticDataRef& r) {
+            Write(
+                out, CppBodyScope(unit.name, unit.body_name),
+                "::", StaticDataName{.data = r.data});
+          },
           [&](const mir::DefinitionRef& r) {
             Write(out, CppDefinitionOf{.of = CppClassRef(unit, r.of)});
           },

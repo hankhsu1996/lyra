@@ -62,7 +62,16 @@ class StageMemory {
   std::optional<Recording> recording_;
 };
 
-enum class ArtifactKind : std::uint8_t { kObject, kCppSource, kCppHeader };
+// What a body leaves: its code, as an object or as C++ text, a header of its
+// unit, or the static data its code names, as an object or as C++ text, which
+// is kept apart from the code so that what the data say changes them alone.
+enum class ArtifactKind : std::uint8_t {
+  kObject,
+  kCppSource,
+  kCppHeader,
+  kStaticDataObject,
+  kCppStaticDataSource,
+};
 
 // A file a body left behind. A kept object is one this run took from the store
 // rather than made, which is why it cost the run nothing.

@@ -16,7 +16,6 @@
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir_transform/block_rebuild.hpp"
 #include "lyra/mir_transform/pass.hpp"
-#include "lyra/source/source_manager.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
@@ -41,9 +40,8 @@ auto HandsALocation(const mir::CompilationUnit& unit, const mir::Block& block)
 }
 
 auto WithLocationsStated(
-    const mir::CompilationUnit& unit, const source::PresumedLocs& positions,
-    const mir::CodeSource& at, const mir::CallableCode& code)
-    -> mir::CallableCode {
+    const mir::CompilationUnit& unit, const mir::CodeSource& at,
+    const mir::CallableCode& code) -> mir::CallableCode {
   const RebuildRules rules{
       .expr = [&](BlockRebuild& rebuild,
                   mir::ExprId id) -> std::optional<mir::Expr> {
@@ -56,8 +54,8 @@ auto WithLocationsStated(
         mir::ExprData carried = rebuild.WithOperandsTaken(
             expr.data,
             [&](mir::ExprId operand) { return rebuild.Expr(operand); });
-        std::get<mir::CallExpr>(carried).arguments.push_back(BuildCallLocation(
-            unit, positions, at, code, *call, expr.span, rebuild));
+        std::get<mir::CallExpr>(carried).arguments.push_back(
+            BuildCallLocation(unit, at, code, *call, expr.span, rebuild));
         return mir::Expr{.data = std::move(carried), .type = expr.type};
       }};
   return RebuildCode(code, rules);
@@ -66,10 +64,9 @@ auto WithLocationsStated(
 }  // namespace
 
 auto BuildCallLocation(
-    const mir::CompilationUnit& unit, const source::PresumedLocs& positions,
-    const mir::CodeSource& at, const mir::CallableCode& code,
-    const mir::CallExpr& call, source::SpanId call_at, BlockRebuild& rebuild)
-    -> mir::ExprId {
+    const mir::CompilationUnit& unit, const mir::CodeSource& at,
+    const mir::CallableCode& code, const mir::CallExpr& call,
+    source::SpanId call_at, BlockRebuild& rebuild) -> mir::ExprId {
   const mir::TypeId location_type = unit.builtins.source_location;
   if (code.caller_location.has_value()) {
     return rebuild.Add(
@@ -91,8 +88,7 @@ auto BuildCallLocation(
                                     support::RuntimeEntryOf(*entry).name)
                               : std::string("a body of the program")));
   }
-  return mir::BuildSourceLocation(
-      unit, mir::PresumedLocOf(positions, call_at), rebuild);
+  return mir::BuildSourceLocation(unit, call_at, rebuild);
 }
 
 auto StateCallerLocationsOnBody(
@@ -102,7 +98,7 @@ auto StateCallerLocationsOnBody(
   if (!code.body.has_value() || !HandsALocation(unit, *code.body)) {
     return std::nullopt;
   }
-  return WithLocationsStated(unit, *context.positions, *context.at, code);
+  return WithLocationsStated(unit, *context.at, code);
 }
 
 }  // namespace lyra::mir_transform

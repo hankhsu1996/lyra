@@ -34,9 +34,10 @@ struct DefinitionReferent {
   ClassId cls;
 };
 
-// Storage no instance owns, linked under `symbol`, which the unit declaring it
-// defines: a variable the whole program shares (LRM 26.2, 3.12.1) or one a
-// class shares among its objects (LRM 8.9).
+// Storage no instance owns, linked under `symbol`: a variable the whole
+// program shares (LRM 26.2, 3.12.1) or one a class shares among its objects
+// (LRM 8.9), which the unit declaring it defines, or a static datum a body's
+// code reads, which the artifact beside that code defines.
 struct SharedStorageReferent {
   std::string symbol;
 };

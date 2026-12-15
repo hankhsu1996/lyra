@@ -59,6 +59,7 @@ MAPPERS = [
     "UnitOpeningFileOf",
     "BodyHeaderFileOf",
     "BodyCodeFileOf",
+    "BodyDataFileOf",
     "UnitRecordFileOf",
     "ClassDefinitionFileOf",
     "CppRecordName",

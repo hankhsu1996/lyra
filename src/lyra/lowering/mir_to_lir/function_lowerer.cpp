@@ -2064,6 +2064,11 @@ auto FunctionLowerer::ReferenceValue(
                 "mir_to_lir: a class's definition is read whole, where only "
                 "its address is ever taken -- please report this as a bug");
           },
+          [&](const mir::StaticDataRef&) -> diag::Result<lir::Operand> {
+            throw InternalError(
+                "mir_to_lir: a static datum is read whole, where only its "
+                "address is ever taken -- please report this as a bug");
+          },
           // Only a constant names a body -- a class's definition, a
           // reaction's -- and a constant is data rather than a body.
           [&](const mir::FunctionRef&) -> diag::Result<lir::Operand> {
@@ -2161,6 +2166,11 @@ auto FunctionLowerer::ReferencePlace(
             return at_address(read_only_address());
           },
           [&](const mir::ConstantRef&) -> diag::Result<lir::Place> {
+            return at_address(read_only_address());
+          },
+          // A static datum is data defined beside the body's code, which the
+          // code only declares.
+          [&](const mir::StaticDataRef&) -> diag::Result<lir::Place> {
             return at_address(read_only_address());
           },
           // A function is code the unit holds, not storage anything writes
