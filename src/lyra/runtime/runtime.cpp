@@ -1216,8 +1216,9 @@ auto ContextIn(
 // always procedure (LRM 9.2).
 auto CreatorOf(support::StartKind kind) -> ThreadCreator {
   switch (kind) {
-    case support::StartKind::kAlwaysProcedure:
+    case support::StartKind::kAlwaysWaitingFirst:
     case support::StartKind::kInitialProcedure:
+    case support::StartKind::kAlwaysExecutingFirst:
     case support::StartKind::kTriggeredProcedure:
       return ThreadCreator::kInitialOrAlwaysProcedure;
     case support::StartKind::kContinuousDriver:
@@ -1250,8 +1251,9 @@ auto StaticContextOf(
           return context.InProgram(rt.ProgramOf(*unit_instance));
       }
       throw InternalError("StaticContextOf: an instance run no way");
-    case support::StartKind::kAlwaysProcedure:
+    case support::StartKind::kAlwaysWaitingFirst:
     case support::StartKind::kContinuousDriver:
+    case support::StartKind::kAlwaysExecutingFirst:
     case support::StartKind::kTriggeredProcedure:
       return context;
   }

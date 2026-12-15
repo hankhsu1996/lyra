@@ -1329,6 +1329,64 @@ void AppendFinalRegistration(
                   unit.builtins.void_type))});
 }
 
+// Whether the first thing `stmt` does is wait for a change, by an event control
+// (LRM 9.4.2) that is the statement, the first statement of the block it is,
+// or the body of the loop it is that repeats without a test. A delay first
+// reads its length, and a cycle delay its count: the clocking block's event a
+// cycle delay waits on is triggered in the Observed region (LRM 14.10), after
+// every procedure has started, so it waits as early as it needs to either way.
+auto OpensWaitingForAChange(const hir::ProceduralBody& body, hir::StmtId stmt)
+    -> bool {
+  return std::visit(
+      Overloaded{
+          [&](const hir::BlockStmt& block) {
+            return !block.statements.empty() &&
+                   OpensWaitingForAChange(body, block.statements.front());
+          },
+          [&](const hir::ForeverStmt& loop) {
+            return OpensWaitingForAChange(body, loop.body);
+          },
+          [](const hir::TimedStmt& timed) {
+            return std::visit(
+                Overloaded{
+                    [](const hir::DelayControl&) { return false; },
+                    [](const hir::EventControl&) { return true; },
+                    [](const hir::ImplicitEventControl&) { return true; },
+                    [](const hir::CycleDelay&) { return false; }},
+                timed.timing);
+          },
+          [](const hir::EmptyStmt&) { return false; },
+          [](const hir::VarDeclStmt&) { return false; },
+          [](const hir::ExprStmt&) { return false; },
+          [](const hir::ForkStmt&) { return false; },
+          [](const hir::IfStmt&) { return false; },
+          [](const hir::CaseStmt&) { return false; },
+          [](const hir::PatternCaseStmt&) { return false; },
+          [](const hir::RandCaseStmt&) { return false; },
+          [](const hir::AssertStmt&) { return false; },
+          [](const hir::CoverStmt&) { return false; },
+          [](const hir::ConcurrentAssertStmt&) { return false; },
+          [](const hir::ConcurrentCoverStmt&) { return false; },
+          [](const hir::ExpectStmt&) { return false; },
+          [](const hir::ForStmt&) { return false; },
+          [](const hir::ForeachStmt&) { return false; },
+          [](const hir::WhileStmt&) { return false; },
+          [](const hir::RepeatStmt&) { return false; },
+          [](const hir::DoWhileStmt&) { return false; },
+          [](const hir::BreakStmt&) { return false; },
+          [](const hir::ContinueStmt&) { return false; },
+          [](const hir::ReturnStmt&) { return false; },
+          [](const hir::EventTriggerStmt&) { return false; },
+          [](const hir::WaitStmt&) { return false; },
+          [](const hir::WaitForkStmt&) { return false; },
+          [](const hir::DisableForkStmt&) { return false; },
+          [](const hir::DisableStmt&) { return false; },
+          [](const hir::ProceduralContinuousAssignStmt&) { return false; },
+          [](const hir::ProceduralContinuousEndStmt&) { return false; },
+          [](const hir::ConstraintStmt&) { return false; }},
+      body.stmts.Get(stmt).data);
+}
+
 // Composes the value a port member takes from the handles its connection
 // supplies: the handle itself where the member stands for one object, held the
 // way the member holds it, and the sequence of what the dimension below holds
@@ -4041,7 +4099,7 @@ void StructuralScopeLowerer::PopulateBodies() {
       for (const mir::CallableId process : built->processes) {
         AppendProcessRegistration(
             unit_lowerer, activate_frame, process,
-            support::StartKind::kAlwaysProcedure, stmt.span);
+            support::StartKind::kAlwaysWaitingFirst, stmt.span);
       }
       installed_assertions.push_back(*std::move(built));
     }
@@ -4067,6 +4125,12 @@ void StructuralScopeLowerer::PopulateBodies() {
       AppendProcessRegistration(
           unit_lowerer, activate_frame, process, kind, p.span);
     };
+    const auto starts_as_always = [&] {
+      starts_as(
+          OpensWaitingForAChange(p.body, p.root_stmt)
+              ? StartKind::kAlwaysWaitingFirst
+              : StartKind::kAlwaysExecutingFirst);
+    };
     std::visit(
         Overloaded{
             [&](const hir::InitialProcess&) {
@@ -4076,12 +4140,8 @@ void StructuralScopeLowerer::PopulateBodies() {
               AppendFinalRegistration(
                   unit_lowerer, activate_frame, process.body, p.span);
             },
-            [&](const hir::AlwaysProcess&) {
-              starts_as(StartKind::kAlwaysProcedure);
-            },
-            [&](const hir::AlwaysFfProcess&) {
-              starts_as(StartKind::kAlwaysProcedure);
-            },
+            [&](const hir::AlwaysProcess&) { starts_as_always(); },
+            [&](const hir::AlwaysFfProcess&) { starts_as_always(); },
             [&](const hir::AlwaysCombProcess&) {
               starts_as(StartKind::kTriggeredProcedure);
             },
@@ -4217,7 +4277,7 @@ void StructuralScopeLowerer::PopulateBodies() {
     for (const mir::CallableId process : installed->processes) {
       AppendProcessRegistration(
           unit_lowerer, activate_frame, process,
-          support::StartKind::kAlwaysProcedure, assertion.span);
+          support::StartKind::kAlwaysWaitingFirst, assertion.span);
     }
     installed_assertions.push_back(*std::move(installed));
   }
@@ -4266,7 +4326,7 @@ void StructuralScopeLowerer::PopulateBodies() {
          KeepSampledHistories(*this, reader, ctor_frame, activate_frame)) {
       AppendProcessRegistration(
           unit_lowerer, activate_frame, sampler.body,
-          support::StartKind::kAlwaysProcedure, sampler.written_at);
+          support::StartKind::kAlwaysWaitingFirst, sampler.written_at);
     }
   };
   keep_histories(std::as_const(*this));

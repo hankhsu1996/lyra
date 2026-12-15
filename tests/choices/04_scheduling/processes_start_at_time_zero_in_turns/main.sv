@@ -8,15 +8,27 @@
 //
 // The standard leaves the order of the processes of one time slot open (LRM
 // 4.7), so whether a driver's first value reaches a procedure as a change is
-// Lyra's choice, and this case holds Lyra to it: an always procedure is
-// waiting before any continuous driver first evaluates, and an initial
-// procedure starts once the drivers have, so it reads what a constant drives.
-// An always_comb is triggered after all initial and always procedures have
-// been started (LRM 9.2.2.2), and Lyra runs it once the initial procedures
-// have run to their first wait, so it sees what one assigned at time zero.
+// Lyra's choice, and this case holds Lyra to it: an always procedure whose
+// first action is to wait for a change is waiting before any continuous
+// driver first evaluates; then every initial procedure and every other always
+// procedure starts once the drivers have, so it reads what a constant drives,
+// and these start in the order they are written, an instance's own before
+// those of the instances it holds. There is no implied order between initial
+// and always procedures (LRM 9.2), so an always procedure that does something
+// before it waits reads what an initial procedure written before it set, and
+// one opening with a delay waits as long as such a procedure says. An always_comb
+// is triggered after all initial and always procedures have been started (LRM
+// 9.2.2.2), and Lyra runs it once the initial procedures have run to their
+// first wait, so it sees what one assigned at time zero.
 //
 // A variable's declaration initializer is the contrast. It is set before any
 // procedure starts (LRM 6.8), so it is no change to anyone.
+
+// An object an initial procedure makes, for an always procedure to read.
+class Made;
+  int v = 5;
+endclass
+
 module EdgeOnPort (
     input logic r
 );
@@ -59,6 +71,16 @@ module Register (
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) q <= 1'b0;
     else q <= d;
+  end
+endmodule
+
+// Reads, before it waits, what the instance holding it set in an initial
+// procedure.
+module ReadsAbove;
+  int read = -1;
+  always begin
+    read = Top.set_by_initial;
+    @(Top.never);
   end
 endmodule
 
@@ -118,8 +140,52 @@ module Top;
     always @(negedge net_assigned) in_block_fell = 1;
   end
 
-  // A concurrent assertion is clocked like an always procedure, so a clock a
-  // constant drives ticks for it at time zero.
+  // An event control opening the block the statement is, or the loop that
+  // repeats without a test, still opens it.
+  logic opening_block_fell = 0;
+  always begin
+    @(negedge net_assigned) opening_block_fell = 1;
+  end
+  logic opening_loop_fell = 0;
+  always forever @(negedge net_assigned) opening_loop_fell = 1;
+
+  // Procedures that do something before they wait, around the initial
+  // procedure whose values they read.
+  event never;
+  int set_by_initial = 0;
+  Made made;
+  int read_before_set = -1;
+  int read_after_set = -1;
+  int member_read = -1;
+  always begin
+    read_before_set = set_by_initial;
+    @(never);
+  end
+  ReadsAbove reads_above ();
+  initial begin
+    set_by_initial = 3;
+    made = new;
+  end
+  always begin
+    read_after_set = set_by_initial;
+    member_read = made.v;
+    @(never);
+  end
+
+  // A delay opening the statement is no event control, so its procedure starts
+  // with the initial procedures and waits as long as one written before it
+  // says.
+  int delay_set = 0;
+  int delayed_to = -1;
+  initial delay_set = 2;
+  always begin
+    #(delay_set) delayed_to = int'($time);
+    @(never);
+  end
+
+  // A concurrent assertion waits on its clock as an always procedure opening
+  // with an event control does, so a clock a constant drives ticks for it at
+  // time zero.
   wire  rises = 1'b1;
   logic assertion_ticked = 0;
   assert property (@(posedge rises) 1'b1) assertion_ticked = 1;
@@ -143,7 +209,7 @@ module Top;
   endtask
 
   initial begin
-    #1;
+    #3;
     expect_seen("a net with a declaration assignment", net_declared_fell);
     expect_seen("a net with a continuous assignment", net_assigned_fell);
     expect_seen("a vector net, by a level-sensitive wait", net_vector_changed);
@@ -159,6 +225,8 @@ module Top;
     expect_seen("an input port fed by a module beside it",
                 fed_by_a_module_beside.fell);
     expect_seen("a procedure in a generate block", in_block_fell);
+    expect_seen("an event control opening a block", opening_block_fell);
+    expect_seen("an event control opening a loop", opening_loop_fell);
     expect_seen("a concurrent assertion's clock", assertion_ticked);
 
     if (q !== 1'b0)
@@ -172,6 +240,18 @@ module Top;
     if (reads_tied.read !== 10)
       $fatal(1, "an initial procedure read %0d from a tied input, expected 10",
              reads_tied.read);
+    if (read_before_set !== 0)
+      $fatal(1, "an always procedure written before an initial one read %0d, expected 0",
+             read_before_set);
+    if (read_after_set !== 3 || member_read !== 5)
+      $fatal(1, "an always procedure written after an initial one read %0d and %0d, expected 3 and 5",
+             read_after_set, member_read);
+    if (reads_above.read !== 3)
+      $fatal(1, "an always procedure of an instance held read %0d, expected 3",
+             reads_above.read);
+    if (delayed_to !== 2)
+      $fatal(1, "a procedure opening with a delay waited until %0d, expected 2",
+             delayed_to);
     if (comb_saw !== 7 || comb_runs !== 1)
       $fatal(1, "always_comb saw %0d in %0d runs, expected 7 in 1", comb_saw,
              comb_runs);

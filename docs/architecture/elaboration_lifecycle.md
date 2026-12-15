@@ -196,22 +196,33 @@ A continuous driver has produced nothing before this phase: a net holds what an 
 and a variable its declared initial value. At time zero the processes start in turn, each turn once
 the one before it has run to its first waits:
 
-1. every `always` and `always_ff` procedure, the clocked processes the compiler makes for a sampled
-   value function and a concurrent assertion, and each clocking block's sampling (LRM 14.13), so
-   each is waiting;
+1. every process that starts by waiting for a change -- an `always` or `always_ff` procedure whose
+   first action is an event control, the clocked processes the compiler makes for a sampled value
+   function and a concurrent assertion, and each clocking block's sampling (LRM 14.13) -- so each is
+   waiting;
 2. every continuous assignment and port connection, so the first value a driver produces is a change
    a waiting procedure sees (LRM 4.9.1, 4.9.6);
-3. every `initial` procedure, so it reads what a constant drives;
+3. every other `always` and `always_ff` procedure and every `initial` procedure, in the order they
+   are registered, so each reads what a constant drives;
 4. every `always_comb` and `always_latch`, triggered after all initial and always procedures have
    been started (LRM 9.2.2.2, 9.2.2.3).
 
 The standard leaves the rest of the order open (LRM 4.7, 9.2). A register whose only reset is an
 asynchronous one tied to a constant is reset by nothing but that constant's first value, which is
-why drivers follow the `always` procedures; an `initial` reading an input port tied to a parameter
-is why they precede it. A program's processes take the same turns in the reactive region set, once
-the design's have settled (LRM 24.3.1). Each process is registered as the kind it is, and nothing in
-a unit's code states a position: a turn is released into the Active region of its set and the next
-is placed where Inactive begins, so the engine's loop is unchanged (`scheduling.md`).
+why drivers follow the procedures waiting for a change; an `initial` reading an input port tied to a
+parameter is why they precede it. A cycle delay is not such a wait: the clocking block's event it
+waits on is triggered in the Observed region (LRM 14.10), after every procedure has started. Any
+other procedure starts with the `initial` procedures, so what it executes before its first wait
+reads what a constant drives, as theirs does, and a change made at time zero before it reaches that
+wait is one it does not see, as an `initial` procedure does not. There being no implied order
+between the two kinds (LRM 9.2), the third turn keeps the order they are registered in: a scope's
+own in the order its text writes them, then those of the scopes it holds, its generate blocks and
+instances. A SystemC kernel splits its processes the same way, by whether each is marked to wait on
+its sensitivity rather than run at initialization, and runs the rest in the order they were made. A
+program's processes take the same turns in the reactive region set, once the design's have settled
+(LRM 24.3.1). Each process is registered as the kind it is, and nothing in a unit's code states a
+position: a turn is released into the Active region of its set and the next is placed where Inactive
+begins, so the engine's loop is unchanged (`scheduling.md`).
 
 ## Core Invariants
 
@@ -249,8 +260,9 @@ is placed where Inactive begins, so the engine's loop is unchanged (`scheduling.
    traversal nor lookup. Whatever mechanism orders Resolve exists only at elaboration. Serves the
    iteration-time target (`north_star.md` invariant 1), which simulation time is part of.
 10. **The time-zero order is bring-up's.** Which turn a process starts in follows from the kind of
-    process it is and is placed by bring-up through the engine's existing placements; neither the
-    engine nor a unit's code states it.
+    process it is -- for an `always` procedure, whether its first action is to wait for a change --
+    and is placed by bring-up through the engine's existing placements; neither the engine nor a
+    unit's code states it.
 
 ## Boundary to Adjacent Layers
 
