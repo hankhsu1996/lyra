@@ -29,6 +29,7 @@
 #include "lyra/lowering/ast_to_hir/sampled_reads.hpp"
 #include "lyra/lowering/ast_to_hir/statement/timing.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -59,7 +60,7 @@ auto AssertStmtOf(
     hir::AssertionDirective directive, hir::AssertionTiming timing,
     hir::ExprId condition, std::optional<hir::StmtId> pass_stmt,
     std::optional<hir::StmtId> fail_stmt, hir::ControlledAssertionId control,
-    diag::SourceSpan span) -> hir::Stmt {
+    source::SpanId span) -> hir::Stmt {
   return hir::Stmt{
       .label = std::nullopt,
       .data =
@@ -102,15 +103,15 @@ auto ImmediateTypeOf(hir::AssertionTiming timing) -> support::AssertionType {
 // front end expanded a named instance into. A node the front end made with no
 // text behind it was written nowhere, and the nearest enclosing span answers
 // for it.
-auto NodeSpan(const slang::ast::AssertionExpr& expr, diag::SourceSpan enclosing)
-    -> diag::SourceSpan {
+auto NodeSpan(const slang::ast::AssertionExpr& expr, source::Span enclosing)
+    -> source::Span {
   if (!expr.sourceRange.start().valid()) {
     return enclosing;
   }
   return frontend::SpanOf(expr.sourceRange);
 }
 
-auto RefuseAssertionForm(diag::SourceSpan span, base::DiagFormat<> what)
+auto RefuseAssertionForm(source::SpanId span, base::DiagFormat<> what)
     -> std::unexpected<diag::Diagnostic> {
   return std::unexpected(
       diag::Make(
@@ -123,7 +124,7 @@ auto RefuseAssertionForm(diag::SourceSpan span, base::DiagFormat<> what)
 // LRM 16.7's `$` is a window with no end, which an automaton spelling a window
 // as one position per tick has no shape for. Nothing here carries that yet, so
 // it is refused where the bound is read.
-auto TickRangeOf(const slang::ast::SequenceRange& range, diag::SourceSpan span)
+auto TickRangeOf(const slang::ast::SequenceRange& range, source::SpanId span)
     -> diag::Result<hir::TickRange> {
   if (!range.max.has_value()) {
     return RefuseAssertionForm(span, "a '$' bound on a delay or repetition");
@@ -218,7 +219,7 @@ auto DeclaredClockOf(
 // than the one in force there, which makes the assertion multiclocked (LRM
 // 16.13). One identical to it changes nothing (LRM 16.13.3).
 auto BeginsAnotherClock(
-    const ClockingEvent& event, const WalkFrame& frame, diag::SourceSpan span)
+    const ClockingEvent& event, const WalkFrame& frame, source::Span span)
     -> diag::Result<bool> {
   if (!frame.assertion_clock.has_value()) {
     throw InternalError(
@@ -241,7 +242,7 @@ struct EnteredInstance {
 // read under the wrong clock.
 auto EnterNestedInstance(
     UnitLowerer& owner, const slang::ast::AssertionExpr& expr,
-    const WalkFrame& frame, diag::SourceSpan span)
+    const WalkFrame& frame, source::Span span)
     -> diag::Result<std::optional<EnteredInstance>> {
   const slang::ast::AssertionExpr* body = InstanceBodyOf(expr);
   if (body == nullptr) {
@@ -253,7 +254,7 @@ auto EnterNestedInstance(
     if (!another) return std::unexpected(std::move(another.error()));
     if (*another) {
       return RefuseAssertionForm(
-          span,
+          frame.InternSpan(span),
           "a sequence or property clocked by a clocking block other than "
           "the assertion's clock");
     }
@@ -282,29 +283,31 @@ auto AddProperty(const WalkFrame& frame, hir::PropertyExpr expr)
 auto ApplyRepetition(
     const WalkFrame& frame, hir::SequenceExpr body,
     const std::optional<slang::ast::SequenceRepetition>& repetition,
-    diag::SourceSpan span) -> diag::Result<hir::SequenceExpr> {
+    source::Span span) -> diag::Result<hir::SequenceExpr> {
   if (!repetition.has_value()) {
     return body;
   }
   if (repetition->kind != slang::ast::SequenceRepetition::Consecutive) {
     return RefuseAssertionForm(
-        span, "a nonconsecutive or goto repetition ('[=]', '[->]')");
+        frame.InternSpan(span),
+        "a nonconsecutive or goto repetition ('[=]', '[->]')");
   }
   if (repetition->range.min == 0) {
-    return RefuseAssertionForm(span, "a repetition that admits an empty match");
+    return RefuseAssertionForm(
+        frame.InternSpan(span), "a repetition that admits an empty match");
   }
-  auto count_or = TickRangeOf(repetition->range, span);
+  auto count_or = TickRangeOf(repetition->range, frame.InternSpan(span));
   if (!count_or) return std::unexpected(std::move(count_or.error()));
   return hir::SequenceExpr{
       .data =
           hir::SequenceRepetition{
               .body = AddSequence(frame, std::move(body)), .count = *count_or},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 auto LowerSequenceExpr(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::AssertionExpr& expr, diag::SourceSpan enclosing)
+    const slang::ast::AssertionExpr& expr, source::Span enclosing)
     -> diag::Result<hir::SequenceExpr>;
 
 // LRM 16.5.1: an expression an assertion reads is evaluated over the sampled
@@ -312,7 +315,7 @@ auto LowerSequenceExpr(
 // assertion is read, as a sampled value function arms what its operand reads.
 auto LowerSampledExpr(
     ProcessLowerer& proc, const WalkFrame& frame,
-    const slang::ast::Expression& expr, diag::SourceSpan span)
+    const slang::ast::Expression& expr, source::Span span)
     -> diag::Result<hir::Expr> {
   auto armed = ArmSampledReads(proc.Owner(), frame, expr, span);
   if (!armed) return std::unexpected(std::move(armed.error()));
@@ -323,8 +326,9 @@ auto LowerSampledExpr(
 // reads `##n s` as `` `true ##n s``, so the delay measures from a tick that
 // matches unconditionally rather than from nothing.
 auto BuildUnconditionalTick(
-    ProcessLowerer& proc, const WalkFrame& frame, diag::SourceSpan span)
+    ProcessLowerer& proc, const WalkFrame& frame, source::Span written)
     -> hir::SequenceExprId {
+  const source::SpanId span = frame.InternSpan(written);
   const hir::ExprId one = frame.Exprs().Add(
       hir::MakeIntLiteral(1, proc.Owner().Unit().builtins.int_type, span));
   return frame.SequenceExprs().Add(
@@ -334,7 +338,7 @@ auto BuildUnconditionalTick(
 
 auto LowerSequenceConcat(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::SequenceConcatExpr& concat, diag::SourceSpan span)
+    const slang::ast::SequenceConcatExpr& concat, source::Span span)
     -> diag::Result<hir::SequenceExpr> {
   if (concat.elements.empty()) {
     throw InternalError(
@@ -348,7 +352,7 @@ auto LowerSequenceConcat(
   // A leading delay measures from the unconditional tick above; a zero-length
   // one is the same sequence written either way, so it needs no case.
   if (first.delay.min != 0 || first.delay.max != 0) {
-    auto delay_or = TickRangeOf(first.delay, span);
+    auto delay_or = TickRangeOf(first.delay, frame.InternSpan(span));
     if (!delay_or) return std::unexpected(std::move(delay_or.error()));
     result = hir::SequenceExpr{
         .data =
@@ -356,13 +360,13 @@ auto LowerSequenceConcat(
                 .head = BuildUnconditionalTick(proc, frame, span),
                 .tail = AddSequence(frame, std::move(result)),
                 .delay = *delay_or},
-        .span = span};
+        .span = frame.InternSpan(span)};
   }
 
   for (const auto& element : concat.elements.subspan(1)) {
     auto tail_or = LowerSequenceExpr(proc, frame, *element.sequence, span);
     if (!tail_or) return std::unexpected(std::move(tail_or.error()));
-    auto delay_or = TickRangeOf(element.delay, span);
+    auto delay_or = TickRangeOf(element.delay, frame.InternSpan(span));
     if (!delay_or) return std::unexpected(std::move(delay_or.error()));
     result = hir::SequenceExpr{
         .data =
@@ -370,19 +374,19 @@ auto LowerSequenceConcat(
                 .head = AddSequence(frame, std::move(result)),
                 .tail = AddSequence(frame, *std::move(tail_or)),
                 .delay = *delay_or},
-        .span = span};
+        .span = frame.InternSpan(span)};
   }
   return result;
 }
 
 auto LowerSequenceExpr(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::AssertionExpr& expr, diag::SourceSpan enclosing)
+    const slang::ast::AssertionExpr& expr, source::Span enclosing)
     -> diag::Result<hir::SequenceExpr> {
-  const diag::SourceSpan span = NodeSpan(expr, enclosing);
+  const source::Span span = NodeSpan(expr, enclosing);
   // LRM 16.10.
   if (CarriesLocalVars(expr)) {
-    return RefuseAssertionForm(span, "a local variable");
+    return RefuseAssertionForm(frame.InternSpan(span), "a local variable");
   }
   auto entered_or = EnterNestedInstance(proc.Owner(), expr, frame, span);
   if (!entered_or) return std::unexpected(std::move(entered_or.error()));
@@ -400,7 +404,7 @@ auto LowerSequenceExpr(
           .data =
               hir::SequenceBoolean{
                   .condition = frame.Exprs().Add(*std::move(cond_or))},
-          .span = span};
+          .span = frame.InternSpan(span)};
       return ApplyRepetition(
           frame, std::move(boolean), simple.repetition, span);
     }
@@ -412,7 +416,8 @@ auto LowerSequenceExpr(
       if (!with.matchItems.empty()) {
         // LRM 16.11.
         return RefuseAssertionForm(
-            span, "a subroutine call or assignment attached to a match");
+            frame.InternSpan(span),
+            "a subroutine call or assignment attached to a match");
       }
       auto inner_or = LowerSequenceExpr(proc, frame, with.expr, span);
       if (!inner_or) return std::unexpected(std::move(inner_or.error()));
@@ -424,11 +429,11 @@ auto LowerSequenceExpr(
     // are the composition of sequences (LRM 16.9.5, 16.9.7).
     case slang::ast::AssertionExprKind::Binary:
       return RefuseAssertionForm(
-          span,
+          frame.InternSpan(span),
           "composing operands with 'and', 'or', 'intersect', 'throughout' or "
           "'within'");
     case slang::ast::AssertionExprKind::FirstMatch:
-      return RefuseAssertionForm(span, "'first_match'");
+      return RefuseAssertionForm(frame.InternSpan(span), "'first_match'");
     case slang::ast::AssertionExprKind::Clocking: {
       const auto& clocking = expr.as<slang::ast::ClockingAssertionExpr>();
       // LRM 16.13.
@@ -437,7 +442,8 @@ auto LowerSequenceExpr(
       if (!another) return std::unexpected(std::move(another.error()));
       if (*another) {
         return RefuseAssertionForm(
-            span, "a sequence carrying a clocking event of its own");
+            frame.InternSpan(span),
+            "a sequence carrying a clocking event of its own");
       }
       return LowerSequenceExpr(proc, frame, clocking.expr, span);
     }
@@ -462,7 +468,7 @@ auto LowerSequenceExpr(
 auto LowerPropertyExpr(
     ProcessLowerer& proc, WalkFrame frame,
     const slang::ast::AssertionExpr& expr, hir::SequenceStrength strength,
-    diag::SourceSpan enclosing) -> diag::Result<hir::PropertyExpr>;
+    source::Span enclosing) -> diag::Result<hir::PropertyExpr>;
 
 // The sequence an implication or a followed-by is triggered by and the
 // property it then asks of (LRM 16.12.7, 16.12.9).
@@ -474,7 +480,7 @@ struct AntecedentAndConsequent {
 auto LowerAntecedentAndConsequent(
     ProcessLowerer& proc, const WalkFrame& frame,
     const slang::ast::BinaryAssertionExpr& binary,
-    hir::SequenceStrength strength, diag::SourceSpan span)
+    hir::SequenceStrength strength, source::Span span)
     -> diag::Result<AntecedentAndConsequent> {
   auto antecedent_or = LowerSequenceExpr(proc, frame, binary.left, span);
   if (!antecedent_or) return std::unexpected(std::move(antecedent_or.error()));
@@ -489,7 +495,7 @@ auto LowerAntecedentAndConsequent(
 auto LowerImplication(
     ProcessLowerer& proc, const WalkFrame& frame,
     const slang::ast::BinaryAssertionExpr& binary, hir::ConsequentStart start,
-    hir::SequenceStrength strength, diag::SourceSpan span)
+    hir::SequenceStrength strength, source::Span span)
     -> diag::Result<hir::PropertyExpr> {
   auto joined_or =
       LowerAntecedentAndConsequent(proc, frame, binary, strength, span);
@@ -500,13 +506,13 @@ auto LowerImplication(
               .antecedent = joined_or->antecedent,
               .consequent = joined_or->consequent,
               .start = start},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 auto LowerFollowedBy(
     ProcessLowerer& proc, const WalkFrame& frame,
     const slang::ast::BinaryAssertionExpr& binary, hir::ConsequentStart start,
-    hir::SequenceStrength strength, diag::SourceSpan span)
+    hir::SequenceStrength strength, source::Span span)
     -> diag::Result<hir::PropertyExpr> {
   auto joined_or =
       LowerAntecedentAndConsequent(proc, frame, binary, strength, span);
@@ -517,7 +523,7 @@ auto LowerFollowedBy(
               .antecedent = joined_or->antecedent,
               .consequent = joined_or->consequent,
               .start = start},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 // Both operands are properties evaluated from the same start, a sequence among
@@ -530,7 +536,7 @@ auto LowerConnective(
     ProcessLowerer& proc, const WalkFrame& frame,
     const slang::ast::BinaryAssertionExpr& binary,
     hir::PropertyConnective connective, hir::SequenceStrength strength,
-    diag::SourceSpan span) -> diag::Result<hir::PropertyExpr> {
+    source::Span span) -> diag::Result<hir::PropertyExpr> {
   auto lhs_or = LowerPropertyExpr(proc, frame, binary.left, strength, span);
   if (!lhs_or) return std::unexpected(std::move(lhs_or.error()));
   auto rhs_or = LowerPropertyExpr(proc, frame, binary.right, strength, span);
@@ -541,7 +547,7 @@ auto LowerConnective(
               .connective = connective,
               .lhs = AddProperty(frame, *std::move(lhs_or)),
               .rhs = AddProperty(frame, *std::move(rhs_or))},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 // A property standing where the source may write none, such as an if
@@ -549,7 +555,7 @@ auto LowerConnective(
 auto LowerOptionalProperty(
     ProcessLowerer& proc, const WalkFrame& frame,
     const slang::ast::AssertionExpr* expr, hir::SequenceStrength strength,
-    diag::SourceSpan span) -> diag::Result<std::optional<hir::PropertyExpr>> {
+    source::Span span) -> diag::Result<std::optional<hir::PropertyExpr>> {
   if (expr == nullptr) {
     return std::optional<hir::PropertyExpr>{};
   }
@@ -569,7 +575,7 @@ auto AddOptionalProperty(
 auto LowerConditionalProperty(
     ProcessLowerer& proc, const WalkFrame& frame,
     const slang::ast::ConditionalAssertionExpr& conditional,
-    hir::SequenceStrength strength, diag::SourceSpan span)
+    hir::SequenceStrength strength, source::Span span)
     -> diag::Result<hir::PropertyExpr> {
   auto condition_or =
       LowerSampledExpr(proc, frame, conditional.condition, span);
@@ -586,13 +592,13 @@ auto LowerConditionalProperty(
               .condition = frame.Exprs().Add(*std::move(condition_or)),
               .then_property = AddProperty(frame, *std::move(then_or)),
               .else_property = AddOptionalProperty(frame, *std::move(else_or))},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 auto LowerCaseProperty(
     ProcessLowerer& proc, const WalkFrame& frame,
     const slang::ast::CaseAssertionExpr& case_property,
-    hir::SequenceStrength strength, diag::SourceSpan span)
+    hir::SequenceStrength strength, source::Span span)
     -> diag::Result<hir::PropertyExpr> {
   auto subject_or = LowerSampledExpr(proc, frame, case_property.expr, span);
   if (!subject_or) return std::unexpected(std::move(subject_or.error()));
@@ -622,13 +628,13 @@ auto LowerCaseProperty(
               .items = std::move(items),
               .default_property =
                   AddOptionalProperty(frame, *std::move(default_or))},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 auto LowerSequenceAsProperty(
     ProcessLowerer& proc, WalkFrame frame,
     const slang::ast::AssertionExpr& expr, hir::SequenceStrength strength,
-    diag::SourceSpan span) -> diag::Result<hir::PropertyExpr> {
+    source::Span span) -> diag::Result<hir::PropertyExpr> {
   auto sequence_or = LowerSequenceExpr(proc, frame, expr, span);
   if (!sequence_or) return std::unexpected(std::move(sequence_or.error()));
   return hir::PropertyExpr{
@@ -636,17 +642,17 @@ auto LowerSequenceAsProperty(
           hir::PropertySequence{
               .sequence = AddSequence(frame, *std::move(sequence_or)),
               .strength = strength},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 auto LowerPropertyExpr(
     ProcessLowerer& proc, WalkFrame frame,
     const slang::ast::AssertionExpr& expr, hir::SequenceStrength strength,
-    diag::SourceSpan enclosing) -> diag::Result<hir::PropertyExpr> {
-  const diag::SourceSpan span = NodeSpan(expr, enclosing);
+    source::Span enclosing) -> diag::Result<hir::PropertyExpr> {
+  const source::Span span = NodeSpan(expr, enclosing);
   // LRM 16.10.
   if (CarriesLocalVars(expr)) {
-    return RefuseAssertionForm(span, "a local variable");
+    return RefuseAssertionForm(frame.InternSpan(span), "a local variable");
   }
   auto entered_or = EnterNestedInstance(proc.Owner(), expr, frame, span);
   if (!entered_or) return std::unexpected(std::move(entered_or.error()));
@@ -696,7 +702,7 @@ auto LowerPropertyExpr(
         case slang::ast::BinaryAssertionOperator::UntilWith:
         case slang::ast::BinaryAssertionOperator::SUntilWith:
           return RefuseAssertionForm(
-              span,
+              frame.InternSpan(span),
               "a property operator over time ('until', 's_until', "
               "'until_with', 's_until_with')");
 
@@ -733,7 +739,7 @@ auto LowerPropertyExpr(
               .data =
                   hir::PropertyNot{
                       .operand = AddProperty(frame, *std::move(operand_or))},
-              .span = span};
+              .span = frame.InternSpan(span)};
         }
         case slang::ast::UnaryAssertionOperator::NextTime:
         case slang::ast::UnaryAssertionOperator::SNextTime:
@@ -744,7 +750,7 @@ auto LowerPropertyExpr(
           break;
       }
       return RefuseAssertionForm(
-          span,
+          frame.InternSpan(span),
           "a property operator over time ('nexttime', 'always', "
           "'eventually')");
     }
@@ -758,7 +764,8 @@ auto LowerPropertyExpr(
           span);
     case slang::ast::AssertionExprKind::Abort:
       return RefuseAssertionForm(
-          span, "an abort operator ('accept_on', 'reject_on')");
+          frame.InternSpan(span),
+          "an abort operator ('accept_on', 'reject_on')");
     case slang::ast::AssertionExprKind::Clocking: {
       const auto& clocking = expr.as<slang::ast::ClockingAssertionExpr>();
       // LRM 16.13.
@@ -767,13 +774,15 @@ auto LowerPropertyExpr(
       if (!another) return std::unexpected(std::move(another.error()));
       if (*another) {
         return RefuseAssertionForm(
-            span, "a property carrying more than one clocking event");
+            frame.InternSpan(span),
+            "a property carrying more than one clocking event");
       }
       return LowerPropertyExpr(proc, frame, clocking.expr, strength, span);
     }
     case slang::ast::AssertionExprKind::DisableIff:
       return RefuseAssertionForm(
-          span, "a 'disable iff' clause anywhere but on the property itself");
+          frame.InternSpan(span),
+          "a 'disable iff' clause anywhere but on the property itself");
 
     // A sequence standing where a property does, which LRM 16.12.2 reads at
     // the strength the statement gives it.
@@ -815,7 +824,7 @@ struct PropertySpecParts {
 auto SplitPropertySpec(
     ProcessLowerer& proc, const WalkFrame& frame,
     const slang::ast::AssertionExpr& spec,
-    const slang::ast::Expression* inherited_disable, diag::SourceSpan span)
+    const slang::ast::Expression* inherited_disable, source::Span span)
     -> diag::Result<PropertySpecParts> {
   std::optional<ClockingEvent> clock = ClockInForce(proc, frame);
   const slang::ast::Expression* written_disable = nullptr;
@@ -851,7 +860,7 @@ auto SplitPropertySpec(
   }
   if (!clock.has_value()) {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedStatementForm,
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedStatementForm,
         "this concurrent assertion names no clocking event and none is settled "
         "where it is written, so there are no ticks for it to be evaluated at");
   }
@@ -871,7 +880,7 @@ auto SplitPropertySpec(
 // requires (LRM 16.9.3).
 auto LowerPropertySpec(
     ProcessLowerer& proc, const PropertySpecParts& parts,
-    hir::SequenceStrength strength, diag::SourceSpan span)
+    hir::SequenceStrength strength, source::Span span)
     -> diag::Result<hir::PropertySpec> {
   const WalkFrame& frame = parts.body_frame;
   auto event_or = LowerEventControl(proc, frame, parts.clock, span);
@@ -913,7 +922,7 @@ auto LowerPropertySpec(
 // disable condition (LRM 16.15).
 auto LowerExpectStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::ConcurrentAssertionStatement& as, diag::SourceSpan span)
+    const slang::ast::ConcurrentAssertionStatement& as, source::Span span)
     -> diag::Result<hir::Stmt> {
   auto parts_or =
       SplitPropertySpec(proc, frame, as.propertySpec, nullptr, span);
@@ -942,19 +951,21 @@ auto LowerExpectStmt(
               .fail_stmt = AddActionArm(body, *std::move(fail_or)),
               .control = DeclareControlledAssertion(
                   frame, support::AssertionType::kExpect, std::nullopt, span)},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 }  // namespace
 
 auto DeclareControlledAssertion(
     const WalkFrame& frame, support::AssertionType type,
-    std::optional<support::AssertionDirectiveType> directive,
-    diag::SourceSpan span) -> hir::ControlledAssertionId {
+    std::optional<support::AssertionDirectiveType> directive, source::Span span)
+    -> hir::ControlledAssertionId {
   const hir::ControlledAssertionId id =
       frame.current_procedural_body->controlled_assertions.Add(
           hir::ControlledAssertionDecl{
-              .type = type, .directive = directive, .span = span});
+              .type = type,
+              .directive = directive,
+              .span = frame.InternSpan(span)});
   frame.OpenScope().controlled_assertions.push_back(id);
   return id;
 }
@@ -1100,7 +1111,7 @@ auto BlocksLeftOut(
 
 auto LowerImmediateAssertionStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::ImmediateAssertionStatement& as, diag::SourceSpan span)
+    const slang::ast::ImmediateAssertionStatement& as, source::Span span)
     -> diag::Result<hir::Stmt> {
   const hir::AssertionTiming timing = TimingOf(as);
 
@@ -1128,11 +1139,13 @@ auto LowerImmediateAssertionStmt(
     case slang::ast::AssertionKind::Assert:
       return AssertStmtOf(
           hir::AssertionDirective::kAssert, timing, condition, pass_stmt,
-          fail_stmt, control(support::AssertionDirectiveType::kAssert), span);
+          fail_stmt, control(support::AssertionDirectiveType::kAssert),
+          frame.InternSpan(span));
     case slang::ast::AssertionKind::Assume:
       return AssertStmtOf(
           hir::AssertionDirective::kAssume, timing, condition, pass_stmt,
-          fail_stmt, control(support::AssertionDirectiveType::kAssume), span);
+          fail_stmt, control(support::AssertionDirectiveType::kAssume),
+          frame.InternSpan(span));
     case slang::ast::AssertionKind::CoverProperty:
       return hir::Stmt{
           .label = std::nullopt,
@@ -1142,7 +1155,7 @@ auto LowerImmediateAssertionStmt(
                   .condition = condition,
                   .pass_stmt = pass_stmt,
                   .control = control(support::AssertionDirectiveType::kCover)},
-          .span = span};
+          .span = frame.InternSpan(span)};
     case slang::ast::AssertionKind::CoverSequence:
     case slang::ast::AssertionKind::Restrict:
     case slang::ast::AssertionKind::Expect:
@@ -1155,7 +1168,7 @@ auto LowerImmediateAssertionStmt(
 
 auto LowerConcurrentAssertion(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::ConcurrentAssertionStatement& as, diag::SourceSpan span)
+    const slang::ast::ConcurrentAssertionStatement& as, source::Span span)
     -> diag::Result<hir::ConcurrentAssertion> {
   // LRM 16.12.2: a sequence standing as the property is read weakly where the
   // statement states an obligation and strongly where it names a coverage goal.
@@ -1221,7 +1234,8 @@ auto LowerConcurrentAssertion(
     // A cover sequence counts every match of an attempt rather than the
     // attempt (LRM 16.14.3).
     case slang::ast::AssertionKind::CoverSequence:
-      return RefuseAssertionForm(span, "a 'cover sequence' statement");
+      return RefuseAssertionForm(
+          frame.InternSpan(span), "a 'cover sequence' statement");
     case slang::ast::AssertionKind::Restrict:
       throw InternalError(
           "LowerConcurrentAssertion: a restrict is not checked in simulation, "
@@ -1238,7 +1252,7 @@ auto LowerConcurrentAssertion(
 
 auto LowerConcurrentAssertionStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::ConcurrentAssertionStatement& as, diag::SourceSpan span)
+    const slang::ast::ConcurrentAssertionStatement& as, source::Span span)
     -> diag::Result<hir::Stmt> {
   if (as.assertionKind == slang::ast::AssertionKind::Expect) {
     return LowerExpectStmt(proc, frame, as, span);
@@ -1250,7 +1264,7 @@ auto LowerConcurrentAssertionStmt(
         return hir::Stmt{
             .label = std::nullopt,
             .data = hir::StmtData{std::move(form)},
-            .span = span};
+            .span = frame.InternSpan(span)};
       },
       *std::move(assertion_or));
 }

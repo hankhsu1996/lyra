@@ -30,7 +30,7 @@ using Target = diag::Result<std::optional<hir::ScopeArgument>>;
 // An instance, reached as the object it is.
 auto InstanceObject(
     UnitLowerer& unit_lowerer, WalkFrame frame,
-    const slang::ast::ArbitrarySymbolExpression& named, diag::SourceSpan span)
+    const slang::ast::ArbitrarySymbolExpression& named, source::Span span)
     -> Target {
   const auto& instance = named.symbol->as<slang::ast::InstanceSymbol>();
   const RouteOrigin origin =
@@ -47,7 +47,7 @@ auto InstanceObject(
 // A generate block, reached as the object it is, as an instance is.
 auto GenerateBlockObject(
     UnitLowerer& unit_lowerer, WalkFrame frame,
-    const slang::ast::ArbitrarySymbolExpression& named, diag::SourceSpan span)
+    const slang::ast::ArbitrarySymbolExpression& named, source::Span span)
     -> Target {
   const auto& block = named.symbol->as<slang::ast::GenerateBlockSymbol>();
   const RouteOrigin origin =
@@ -64,7 +64,7 @@ auto GenerateBlockObject(
 // an element's route follows the positions it stands at (LRM 23.3.2).
 auto ArrayObjects(
     UnitLowerer& unit_lowerer, WalkFrame frame,
-    const slang::ast::ArbitrarySymbolExpression& named, diag::SourceSpan span)
+    const slang::ast::ArbitrarySymbolExpression& named, source::Span span)
     -> Target {
   const auto& array = named.symbol->as<slang::ast::InstanceArraySymbol>();
   const RouteOrigin origin =
@@ -91,7 +91,7 @@ auto ArrayObjects(
 // name is the holder and the loop it published.
 auto LoopBlocks(
     UnitLowerer& unit_lowerer, WalkFrame frame,
-    const slang::ast::ArbitrarySymbolExpression& named, diag::SourceSpan span)
+    const slang::ast::ArbitrarySymbolExpression& named, source::Span span)
     -> Target {
   const auto& loop = named.symbol->as<slang::ast::GenerateBlockArraySymbol>();
   const slang::ast::Scope& holder = *loop.getParentScope();
@@ -112,7 +112,7 @@ auto LoopBlocks(
 // whose extent the controls registered within it stand in.
 auto ExtentOf(
     UnitLowerer& unit_lowerer, WalkFrame frame,
-    const slang::ast::ArbitrarySymbolExpression& named, diag::SourceSpan span)
+    const slang::ast::ArbitrarySymbolExpression& named, source::Span span)
     -> Target {
   auto target =
       unit_lowerer.DisableTargetOf(frame, *named.symbol, named.hierRef, span);
@@ -124,7 +124,7 @@ auto ExtentOf(
   return std::optional<hir::ScopeArgument>{**std::move(target)};
 }
 
-auto NotYetSupported(diag::SourceSpan span, std::string_view what) -> Target {
+auto NotYetSupported(source::SpanId span, std::string_view what) -> Target {
   return diag::Fail(
       span, diag::DiagCode::kUnsupportedExpressionForm,
       "{} named by an assertion control task is not yet supported", what);
@@ -134,7 +134,7 @@ auto NotYetSupported(diag::SourceSpan span, std::string_view what) -> Target {
 // the tasks control can stand in.
 auto TargetOf(
     UnitLowerer& unit_lowerer, WalkFrame frame,
-    const slang::ast::ArbitrarySymbolExpression& named, diag::SourceSpan span)
+    const slang::ast::ArbitrarySymbolExpression& named, source::Span span)
     -> Target {
   const auto nothing = [] { return Target{std::nullopt}; };
   // The front end binds every name of the list to a scope or an instance, so
@@ -190,24 +190,25 @@ auto TargetOf(
     case slang::ast::SymbolKind::GenerateBlockArray:
       return LoopBlocks(unit_lowerer, frame, named, span);
     case slang::ast::SymbolKind::ClassType:
-      return NotYetSupported(span, "a class");
+      return NotYetSupported(frame.InternSpan(span), "a class");
     case slang::ast::SymbolKind::Package:
-      return NotYetSupported(span, "a package");
+      return NotYetSupported(frame.InternSpan(span), "a package");
     case slang::ast::SymbolKind::CompilationUnit:
-      return NotYetSupported(span, "a compilation unit");
+      return NotYetSupported(frame.InternSpan(span), "a compilation unit");
     case slang::ast::SymbolKind::Root:
-      return NotYetSupported(span, "'$root'");
+      return NotYetSupported(frame.InternSpan(span), "'$root'");
     case slang::ast::SymbolKind::MethodPrototype:
-      return NotYetSupported(span, "a method prototype");
+      return NotYetSupported(frame.InternSpan(span), "a method prototype");
     case slang::ast::SymbolKind::Checker:
     case slang::ast::SymbolKind::CheckerInstanceBody:
-      return NotYetSupported(span, "a checker");
+      return NotYetSupported(frame.InternSpan(span), "a checker");
     case slang::ast::SymbolKind::AnonymousProgram:
-      return NotYetSupported(span, "an anonymous program");
+      return NotYetSupported(frame.InternSpan(span), "an anonymous program");
     case slang::ast::SymbolKind::RandSeqProduction:
-      return NotYetSupported(span, "a production of a 'randsequence'");
+      return NotYetSupported(
+          frame.InternSpan(span), "a production of a 'randsequence'");
     case slang::ast::SymbolKind::InstanceBody:
-      return NotYetSupported(span, "the body of an instance");
+      return NotYetSupported(frame.InternSpan(span), "the body of an instance");
 
     case slang::ast::SymbolKind::Unknown:
     case slang::ast::SymbolKind::Definition:
@@ -292,7 +293,7 @@ auto IsAssertionControlCall(const slang::ast::CallExpression& call) -> bool {
 
 auto LowerAssertionControlTarget(
     UnitLowerer& unit_lowerer, WalkFrame frame,
-    const slang::ast::ArbitrarySymbolExpression& named, diag::SourceSpan span)
+    const slang::ast::ArbitrarySymbolExpression& named, source::Span span)
     -> diag::Result<std::optional<hir::Expr>> {
   auto target = TargetOf(unit_lowerer, frame, named, span);
   if (!target) return std::unexpected(std::move(target.error()));
@@ -300,7 +301,8 @@ auto LowerAssertionControlTarget(
   auto type_id = unit_lowerer.InternExpressionType(named, span);
   if (!type_id) return std::unexpected(std::move(type_id.error()));
   return std::optional{hir::MakeRefExpr(
-      hir::ScopeArgumentRef{.scope = **std::move(target)}, *type_id, span)};
+      hir::ScopeArgumentRef{.scope = **std::move(target)}, *type_id,
+      frame.InternSpan(span))};
 }
 
 }  // namespace lyra::lowering::ast_to_hir

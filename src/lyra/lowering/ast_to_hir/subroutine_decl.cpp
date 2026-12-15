@@ -202,7 +202,7 @@ auto DefaultEvaluatorOf(
 // to a one-dimensional packed array, and that is how the foreign side sees it
 // (LRM 35.5.6) -- a packed array, a packed structure or union, a tagged one
 // with its tag above its members, and `integer` and `time`.
-auto RepresentationOf(const slang::ast::Type& type, diag::SourceSpan span)
+auto RepresentationOf(const slang::ast::Type& type, source::SpanId span)
     -> diag::Result<support::DpiRepresentation> {
   const auto& t = type.getCanonicalType();
   const auto scalar = [](support::DpiScalarAbi abi) {
@@ -328,7 +328,7 @@ auto OpenArrayShapeOf(const slang::ast::Type& type)
 // as that individual value is (Annex H.12.4) -- every element but a scalar
 // `bit` / `logic` and a predefined integer, whose individual value is a C
 // scalar.
-auto OpenArrayElementOf(const OpenArrayShape& shape, diag::SourceSpan span)
+auto OpenArrayElementOf(const OpenArrayShape& shape, source::SpanId span)
     -> diag::Result<std::pair<support::DpiRepresentation, bool>> {
   const slang::ast::Type& element = shape.element->getCanonicalType();
   if (shape.packed_unsized) {
@@ -359,8 +359,7 @@ auto OpenArrayElementOf(const OpenArrayShape& shape, diag::SourceSpan span)
 // Classifies a DPI-C function result. LRM 35.5.5 restricts a result to a small
 // value, a C scalar; the front end refuses a subroutine that returns anything
 // else.
-auto ClassifyDpiScalarResult(
-    const slang::ast::Type& type, diag::SourceSpan span)
+auto ClassifyDpiScalarResult(const slang::ast::Type& type, source::SpanId span)
     -> diag::Result<support::DpiScalarAbi> {
   auto rep = RepresentationOf(type, span);
   if (!rep) return std::unexpected(std::move(rep.error()));
@@ -492,8 +491,9 @@ auto LowerSubroutineDeclImpl(
   OpenProceduralScope root{
       unit_lowerer.LookupProceduralScope(sym),
       ToHirProceduralScopeKind(sym.subroutineKind), NameInAPath(sym)};
+  const auto [body_owner, declared_at] = unit_lowerer.EnterOwner(sym);
   const WalkFrame body_frame =
-      frame.WithProceduralBody(&body).WithOpenScope(&root);
+      frame.WithProceduralBody(&body, body_owner).WithOpenScope(&root);
 
   std::vector<hir::SubroutineParam> params;
   params.reserve(sym.getArguments().size());
@@ -532,13 +532,12 @@ auto LowerSubroutineDeclImpl(
   std::optional<std::vector<hir::ExprId>> base_arguments;
   const std::optional<DefaultExpansion> expansion = DefaultExpansionOf(sym);
   if (expansion.has_value() && WritesNoBaseArguments(base_call_ast)) {
-    const diag::SourceSpan span = frontend::PointSpanOf(sym.location);
     std::vector<hir::ExprId> handed;
     for (std::size_t k = 0; k < expansion->count; ++k) {
       const hir::SubroutineParam& param = params[expansion->first + k];
       handed.push_back(body.exprs.Add(
           hir::MakeRefExpr(
-              ReferenceToFormal(param.variable), param.type, span)));
+              ReferenceToFormal(param.variable), param.type, declared_at)));
     }
     base_arguments = std::move(handed);
   } else if (base_call_ast != nullptr) {
@@ -585,7 +584,7 @@ auto LowerSubroutineDeclImpl(
               .root_stmt = root_stmt,
               .accesses = std::move(accesses),
               .track_caller = TracksCaller(sym),
-              .span = frontend::PointSpanOf(sym.location)},
+              .span = declared_at},
       .base_arguments = std::move(base_arguments)};
 }
 
@@ -736,8 +735,11 @@ auto LowerEvaluatorDecl(
       frame.ProceduralScopes().Declare(), hir::ProceduralScopeKind::kImplicit,
       std::nullopt};
   ProcessLowerer lowerer(unit_lowerer, holder);
+  // An evaluator is no declaration the source writes, so its spans are
+  // numbered in the declaration it is made within.
   const WalkFrame body_frame =
-      frame.WithProceduralBody(&body).WithOpenScope(&root);
+      frame.WithProceduralBody(&body, frame.source_owner).WithOpenScope(&root);
+  const source::SpanId declared_at = body_frame.InternSpan(span);
   std::vector<hir::SubroutineParam> params;
   params.reserve(parameters.size());
   for (const slang::ast::FormalArgumentSymbol* parameter : parameters) {
@@ -768,7 +770,7 @@ auto LowerEvaluatorDecl(
   const slang::ast::Expression& evaluated = place != nullptr ? *place : expr;
   if (names_a_place && NamesNoSingleStorage(evaluated)) {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedExpressionForm,
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
         "a default of an 'output' or 'inout' formal naming part of a packed "
         "value is not yet supported");
   }
@@ -792,14 +794,14 @@ auto LowerEvaluatorDecl(
                   hir::ConversionExpr{
                       .kind = hir::ConversionKind::kCondition,
                       .operand = returned},
-              .span = span});
+              .span = declared_at});
       break;
   }
   const hir::StmtId root_stmt = body.stmts.Add(
       hir::Stmt{
           .label = std::nullopt,
           .data = hir::ReturnStmt{.value = returned},
-          .span = span});
+          .span = declared_at});
   body.root_scope = frame.SealScope(std::move(root));
   return hir::SubroutineDecl{
       .name = std::move(name),
@@ -811,15 +813,15 @@ auto LowerEvaluatorDecl(
       .body = std::move(body),
       .root_stmt = root_stmt,
       .accesses = std::move(accesses),
-      .span = span};
+      .span = declared_at};
 }
 
 template <ExprLowerer Lowerer>
 auto AddConstructionActuals(
     Lowerer& lowerer, const WalkFrame& frame,
     const slang::ast::SubroutineSymbol* constructor,
-    std::span<const slang::ast::Expression* const> actuals,
-    diag::SourceSpan span) -> diag::Result<std::vector<hir::ExprId>> {
+    std::span<const slang::ast::Expression* const> actuals, source::Span span)
+    -> diag::Result<std::vector<hir::ExprId>> {
   std::vector<hir::ExprId> lowered;
   lowered.reserve(actuals.size());
   for (std::size_t i = 0; i < actuals.size(); ++i) {
@@ -830,7 +832,9 @@ auto AddConstructionActuals(
       if (!type) return std::unexpected(std::move(type.error()));
       lowered.push_back(frame.Exprs().Add(
           hir::Expr{
-              .type = *type, .data = hir::CalleeDefaultExpr{}, .span = span}));
+              .type = *type,
+              .data = hir::CalleeDefaultExpr{},
+              .span = frame.InternSpan(span)}));
       continue;
     }
     auto actual = lowerer.LowerExpr(*actuals[i], frame);
@@ -842,12 +846,12 @@ auto AddConstructionActuals(
 
 template auto AddConstructionActuals(
     ProcessLowerer&, const WalkFrame&, const slang::ast::SubroutineSymbol*,
-    std::span<const slang::ast::Expression* const>, diag::SourceSpan)
+    std::span<const slang::ast::Expression* const>, source::Span)
     -> diag::Result<std::vector<hir::ExprId>>;
 template auto AddConstructionActuals(
     StructuralScopeLowerer&, const WalkFrame&,
     const slang::ast::SubroutineSymbol*,
-    std::span<const slang::ast::Expression* const>, diag::SourceSpan)
+    std::span<const slang::ast::Expression* const>, source::Span)
     -> diag::Result<std::vector<hir::ExprId>>;
 
 auto ConstructorEnteredBy(const slang::ast::Expression& base_call)
@@ -914,8 +918,9 @@ auto LowerMethodPrototypeDecl(
   OpenProceduralScope root{
       class_frame.ProceduralScopes().Declare(),
       ToHirProceduralScopeKind(proto.subroutineKind), NameInAPath(proto)};
+  const auto [body_owner, declared_at] = unit_lowerer.EnterOwner(proto);
   const WalkFrame body_frame =
-      class_frame.WithProceduralBody(&body).WithOpenScope(&root);
+      class_frame.WithProceduralBody(&body, body_owner).WithOpenScope(&root);
 
   std::vector<hir::SubroutineParam> params;
   params.reserve(proto.getArguments().size());
@@ -947,7 +952,7 @@ auto LowerMethodPrototypeDecl(
       .root_stmt = std::nullopt,
       .accesses = {},
       .track_caller = DeclaredInLibraryText(proto),
-      .span = frontend::PointSpanOf(proto.location),
+      .span = declared_at,
   };
 }
 
@@ -973,7 +978,7 @@ auto ClassifyDpiParams(
     auto param_type = unit_lowerer.InternType(crossing, floc);
     if (!param_type) return std::unexpected(std::move(param_type.error()));
     if (open.has_value()) {
-      auto element = OpenArrayElementOf(*open, floc);
+      auto element = OpenArrayElementOf(*open, unit_lowerer.InternSpan(floc));
       if (!element) return std::unexpected(std::move(element.error()));
       abi_params.push_back(
           hir::DpiParamAbi{
@@ -986,7 +991,7 @@ auto ClassifyDpiParams(
               .direction = direction});
       continue;
     }
-    auto rep = RepresentationOf(crossing, floc);
+    auto rep = RepresentationOf(crossing, unit_lowerer.InternSpan(floc));
     if (!rep) return std::unexpected(std::move(rep.error()));
     const bool small = support::CScalarOf(*rep).has_value();
     abi_params.push_back(
@@ -1017,7 +1022,8 @@ auto LowerForeignImport(
     -> diag::Result<hir::ForeignImportDecl> {
   const auto loc = frontend::PointSpanOf(sym.location);
   const bool is_task = sym.subroutineKind == slang::ast::SubroutineKind::Task;
-  auto ret_abi = ClassifyDpiScalarResult(sym.getReturnType(), loc);
+  auto ret_abi = ClassifyDpiScalarResult(
+      sym.getReturnType(), unit_lowerer.InternSpan(loc));
   if (!ret_abi) return std::unexpected(std::move(ret_abi.error()));
   auto ret_type = unit_lowerer.InternType(sym.getReturnType(), loc);
   if (!ret_type) return std::unexpected(std::move(ret_type.error()));
@@ -1041,7 +1047,8 @@ auto LowerForeignExport(
     hir::StructuralSubroutineId subroutine, std::string_view foreign_name)
     -> diag::Result<hir::ForeignExportDecl> {
   const auto loc = frontend::PointSpanOf(sym.location);
-  auto ret_abi = ClassifyDpiScalarResult(sym.getReturnType(), loc);
+  auto ret_abi = ClassifyDpiScalarResult(
+      sym.getReturnType(), unit_lowerer.InternSpan(loc));
   if (!ret_abi) return std::unexpected(std::move(ret_abi.error()));
   auto ret_type = unit_lowerer.InternType(sym.getReturnType(), loc);
   if (!ret_type) return std::unexpected(std::move(ret_type.error()));

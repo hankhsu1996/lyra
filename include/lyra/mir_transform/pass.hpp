@@ -7,21 +7,21 @@
 #include <string_view>
 #include <vector>
 
-#include "lyra/diag/source_manager.hpp"
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/code_source.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/phase.hpp"
+#include "lyra/source/source_manager.hpp"
 
 namespace lyra::mir_transform {
 
 // What a rewrite of one body reads besides the body: the unit holding it,
-// which code of the unit the body is, and the front end's answers about the
-// source the body was lowered from, as rustc hands every MIR pass the `TyCtxt`
-// holding the session's source map and a body that names its `MirSource`.
+// which code of the unit the body is, and where each piece of source the body
+// names lies, as rustc hands every MIR pass the `TyCtxt` holding the session's
+// source map and a body that names its `MirSource`.
 struct PassContext {
   const mir::CompilationUnit* unit;
-  const diag::SourceManager* sources;
+  const source::PresumedLocs* positions;
   const mir::CodeSource* at;
 };
 

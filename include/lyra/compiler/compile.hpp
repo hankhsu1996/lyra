@@ -8,9 +8,9 @@
 #include <slang/driver/Driver.h>
 
 #include "lyra/diag/sink.hpp"
-#include "lyra/diag/source_manager.hpp"
 #include "lyra/frontend/load.hpp"
 #include "lyra/lowering/ast_to_hir/declared_design.hpp"
+#include "lyra/source/source_manager.hpp"
 #include "lyra/support/combinational_updates.hpp"
 #include "lyra/support/lowering_policy.hpp"
 #include "lyra/support/process_hints.hpp"
@@ -25,7 +25,7 @@ namespace lyra::compiler {
 // is told of each static process, which lowering each body reads.
 struct ElaboratedDesign {
   lowering::ast_to_hir::DeclaredDesign units;
-  const diag::SourceManager* sources;
+  const source::SourceManager* sources;
   support::CombinationalUpdatesByLibrary combinational_updates;
   support::ProcessHints process_hints;
 };
@@ -59,8 +59,8 @@ auto RunFrontEnd(slang::driver::Driver& driver) -> FrontEndResult;
 //
 // The elaborated AST is taken because the units read it from here on, until
 // the last of them has been lowered, and nothing else does. No IR carries a
-// front-end node, and a diagnostic resolves its spans through the source
-// manager instead.
+// front-end node; what it names of the source is a piece its lowering
+// numbered.
 //
 // Lowering each unit's bodies, and everything below HIR, is per unit and
 // belongs to whoever consumes it, so it is driven separately over what comes
@@ -68,6 +68,6 @@ auto RunFrontEnd(slang::driver::Driver& driver) -> FrontEndResult;
 auto DeclareUnits(
     std::unique_ptr<slang::ast::Compilation> elaborated,
     support::LoweringPolicy policy, diag::DiagnosticSink& sink,
-    const diag::SourceManager& sources) -> std::optional<ElaboratedDesign>;
+    const source::SourceManager& sources) -> std::optional<ElaboratedDesign>;
 
 }  // namespace lyra::compiler

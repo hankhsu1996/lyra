@@ -107,7 +107,7 @@ namespace {
 
 auto WrittenClockEntries(
     const WalkFrame& frame, const slang::ast::TimingControl& written,
-    diag::SourceSpan span) -> diag::Result<std::vector<ClockEntry>> {
+    source::Span span) -> diag::Result<std::vector<ClockEntry>> {
   if (written.kind == slang::ast::TimingControlKind::EventList) {
     std::vector<ClockEntry> entries;
     for (const slang::ast::TimingControl* event :
@@ -143,7 +143,7 @@ auto WrittenClockEntries(
   }
   if (!instance->clock.has_value()) {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedTimingControlKind,
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedTimingControlKind,
         "this '$inferred_clock' names no clocking event, because none is in "
         "force where its sequence or property is instantiated");
   }
@@ -187,7 +187,7 @@ auto IsSameEntry(const ClockEntry& first, const ClockEntry& second) -> bool {
 }  // namespace
 
 auto ResolvedClockEntries(
-    const WalkFrame& frame, const ClockingEvent& clock, diag::SourceSpan span)
+    const WalkFrame& frame, const ClockingEvent& clock, source::Span span)
     -> diag::Result<std::vector<ClockEntry>> {
   return std::visit(
       Overloaded{
@@ -204,7 +204,7 @@ auto ResolvedClockEntries(
 
 auto IsSameClock(
     const WalkFrame& frame, const ClockingEvent& first,
-    const ClockingEvent& second, diag::SourceSpan span) -> diag::Result<bool> {
+    const ClockingEvent& second, source::Span span) -> diag::Result<bool> {
   auto first_entries = ResolvedClockEntries(frame, first, span);
   if (!first_entries) return std::unexpected(std::move(first_entries.error()));
   auto second_entries = ResolvedClockEntries(frame, second, span);

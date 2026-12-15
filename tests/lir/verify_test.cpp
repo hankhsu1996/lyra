@@ -12,12 +12,12 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/function.hpp"
 #include "lyra/lir/record_id.hpp"
 #include "lyra/lir/type.hpp"
 #include "lyra/lir/type_id.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/linkage.hpp"
 #include "lyra/support/value_operation.hpp"
 
@@ -140,7 +140,7 @@ TEST(LirVerifyTest, AnAggregateIsBuiltOfEveryPartItsTypePlaces) {
 // it breaks at having been lowered from no piece of source of its own, and by
 // its name alone where its body was declared nowhere.
 TEST(LirVerifyTest, ABrokenFunctionIsReportedWhereItsBodyWasDeclared) {
-  const auto reported = [](diag::SourceSpan declared) {
+  const auto reported = [](source::SpanId declared) {
     PairBody body;
     body.fn.span = declared;
     const AggregateOperand x = MoveOperand{.value = Use{.value = body.x}};
@@ -151,15 +151,16 @@ TEST(LirVerifyTest, ABrokenFunctionIsReportedWhereItsBodyWasDeclared) {
                   .destination = body.Transient(body.pair),
                   .value = AggregateInstr{.parts = {x, x, x}}}});
     } catch (const InternalError& error) {
-      return diag::InternalFailure(error).primary;
+      return diag::InternalFailure(error);
     }
     ADD_FAILURE() << "the verifier accepted it";
-    return diag::PrimaryDiagItem{};
+    return diag::Diagnostic{};
   };
-  constexpr diag::SourceSpan kDeclared{.start = 10, .end = 90};
-  EXPECT_EQ(reported(kDeclared).span, diag::DiagSpan{kDeclared});
-  const diag::PrimaryDiagItem nowhere = reported(diag::SourceSpan{});
-  EXPECT_EQ(nowhere.span, diag::DiagSpan{diag::UnknownSpan{}});
+  constexpr source::SpanId kDeclared{
+      .owner = {.value = 0}, .local_id = {.value = 0}};
+  EXPECT_EQ(reported(kDeclared).span, kDeclared);
+  const diag::Diagnostic nowhere = reported(source::SpanId{});
+  EXPECT_EQ(nowhere.span, source::SpanId{});
   EXPECT_TRUE(nowhere.message.ends_with("(in function 'f')"))
       << nowhere.message;
 }

@@ -190,7 +190,8 @@ Rules:
 
   A022  Nothing holds a sequence of compilation units. A unit is compiled
         alone and released as it is handed on, so a parameter, member or
-        local whose type is a sequence of them is a step able to read every
+        local whose type is a sequence of them, or of a record the same
+        file declares holding one whole, is a step able to read every
         unit's contents at once -- which is the one thing a unit boundary
         exists to forbid, and which costs a peak proportional to the design
         rather than to its largest unit. Whatever such a step actually reads
@@ -1156,10 +1157,38 @@ TEMPLATE_ARM_PATTERN = re.compile(
 
 # Rule A022
 # A compiled unit is one layer's compilation unit, and the rule is about
-# holding a sequence of whole units, so each layer's spelling is matched.
-A022_PATTERN = re.compile(
-    r"\b(?:std::)?(?:span\s*<\s*const\s+|vector\s*<\s*)"
-    r"(?:hir|mir|lir)::CompilationUnit\s*>")
+# holding a sequence of whole units, so each layer's spelling is matched, and
+# so is a sequence of a record a file declares holding one whole unit. Every
+# `CompilationUnit` is one of the three layers', so the name written inside
+# its own namespace is matched too.
+A022_UNIT = r"(?:(?:lyra::)?(?:hir|mir|lir)::)?CompilationUnit\b"
+A022_SEQUENCE = r"\b(?:std::)?(?:span\s*<\s*const\s+|vector\s*<\s*)"
+A022_PATTERN = re.compile(A022_SEQUENCE + A022_UNIT + r"\s*>")
+A022_RECORD_OPENING = re.compile(r"\b(?:struct|class)\s+(\w+)\b[^;{()]*\{")
+A022_MEMBER = re.compile(
+    r"^\s*" + A022_UNIT + r"\s+\w+\s*(?:;|\{|=)", re.MULTILINE)
+
+
+def a022_records(text: str) -> list[str]:
+    """Each record `text` declares with a whole compilation unit as a member,
+    read off the record's own braces, so a member's initializer or an inline
+    function before it does not end the record early."""
+    names = []
+    for opening in A022_RECORD_OPENING.finditer(text):
+        depth = 1
+        own = []
+        for char in text[opening.end():]:
+            if char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            elif depth == 1:
+                own.append(char)
+        if A022_MEMBER.search("".join(own)):
+            names.append(opening.group(1))
+    return names
 
 A022_ADMITTED: dict[str, str] = {
     "include/lyra/lowering/ast_to_hir/bodies.hpp": (
@@ -1242,9 +1271,15 @@ def check_a022(repo_root: Path) -> list[str]:
     errors = []
     seen: set[str] = set()
     for path, rel in iter_lyra_files(repo_root):
-        for lineno, line in enumerate(
-                path.read_text().splitlines(), start=1):
-            if not A022_PATTERN.search(strip_comment(line)):
+        text = path.read_text()
+        held = [
+            re.compile(A022_SEQUENCE + re.escape(name) + r"\s*>")
+            for name in a022_records(text)
+        ]
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            code = strip_comment(line)
+            if not A022_PATTERN.search(code) and not any(
+                    pattern.search(code) for pattern in held):
                 continue
             seen.add(rel)
             if rel in A022_ADMITTED:

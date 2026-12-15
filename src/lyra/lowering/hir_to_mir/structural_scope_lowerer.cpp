@@ -23,7 +23,6 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/construction_table.hpp"
 #include "lyra/hir/procedural_scope.hpp"
 #include "lyra/hir/structural_scope.hpp"
@@ -84,6 +83,7 @@
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/value_parts.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/library_callback.hpp"
 #include "lyra/support/library_decl.hpp"
@@ -196,7 +196,7 @@ auto BuildPublishedClass(
     const ClassShape& shape, const PublishedScope& published,
     std::span<const ExternBinding> externs) -> BuiltPublishedClass {
   mir::CompilationUnit& unit = unit_lowerer.Unit();
-  mir::CallableCode ctor = mir::CallableCode::Defined(diag::SourceSpan{});
+  mir::CallableCode ctor = mir::CallableCode::Defined(source::SpanId{});
   const mir::LocalId ctor_self = ctor.AddLocal(shape.self_pointer_type);
   std::vector<mir::LocalId> prefix;
   for (const mir::TypeId type :
@@ -1205,7 +1205,7 @@ auto AddProcessCallables(
 // instance starting it shares.
 auto InternProcessDefinition(
     UnitLowerer& unit_lowerer, support::StartKind kind,
-    diag::SourceSpan written_at, std::optional<mir::CallableId> hints)
+    source::SpanId written_at, std::optional<mir::CallableId> hints)
     -> mir::ConstantId {
   using Record = abi::ProcessDefinition;
   const mir::CompilationUnit& unit = unit_lowerer.Unit();
@@ -1236,7 +1236,7 @@ auto InternProcessDefinition(
 void AppendRegistration(
     UnitLowerer& unit_lowerer, const WalkFrame& activate_frame,
     mir::ExprId runs_as, ProcessCallables process, support::StartKind kind,
-    diag::SourceSpan written_at) {
+    source::SpanId written_at) {
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder block = activate_frame.Builder();
   const mir::ExprId object = block.Add(
@@ -1272,7 +1272,7 @@ void AppendRegistration(
 void AppendDriverRegistration(
     UnitLowerer& unit_lowerer, const WalkFrame& activate_frame,
     mir::ClassId owner, mir::ExprId runs_as, std::optional<ProcessCode> code,
-    diag::SourceSpan written_at) {
+    source::SpanId written_at) {
   if (!code.has_value()) return;
   AppendRegistration(
       unit_lowerer, activate_frame, runs_as,
@@ -1286,7 +1286,7 @@ void AppendDriverRegistration(
 void AppendProcessRegistration(
     UnitLowerer& unit_lowerer, const WalkFrame& activate_frame,
     ProcessCallables process, support::StartKind kind,
-    diag::SourceSpan written_at) {
+    source::SpanId written_at) {
   AppendRegistration(
       unit_lowerer, activate_frame,
       CreatingInstance(unit_lowerer, activate_frame), process, kind,
@@ -1296,8 +1296,7 @@ void AppendProcessRegistration(
 // The same for a process the tool synthesizes, which states no hints.
 void AppendProcessRegistration(
     UnitLowerer& unit_lowerer, const WalkFrame& activate_frame,
-    mir::CallableId body, support::StartKind kind,
-    diag::SourceSpan written_at) {
+    mir::CallableId body, support::StartKind kind, source::SpanId written_at) {
   AppendProcessRegistration(
       unit_lowerer, activate_frame,
       ProcessCallables{.body = body, .hints = std::nullopt}, kind, written_at);
@@ -1309,7 +1308,7 @@ void AppendProcessRegistration(
 // keeps what `atexit` is handed.
 void AppendFinalRegistration(
     UnitLowerer& unit_lowerer, const WalkFrame& activate_frame,
-    mir::CallableId body, diag::SourceSpan written_at) {
+    mir::CallableId body, source::SpanId written_at) {
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder block = activate_frame.Builder();
   ClosureBuilder call(unit, activate_frame, support::ClosureKind::kFn);
@@ -1495,7 +1494,7 @@ auto JoinedSideOf(
     if (!unit.types.Get(resolve_frame.Builder().Get(OwnerPlace(part)).type)
              .Defines(support::BuiltinFn::kNetJoin)) {
       return diag::Fail(
-          resolve_frame.Builder().Span(),
+          resolve_frame.Builder().CurrentSpan(),
           diag::DiagCode::kUnsupportedPortConnectionForm,
           "a connection or an alias reaching a net whose data type no net "
           "type resolves is not yet supported");
@@ -1666,7 +1665,7 @@ auto ExternOf(
 void InstallExternDefinition(
     const StructuralScopeLowerer& lowerer, const WalkFrame& resolve_frame,
     const hir::ExternDefinition& defined, mir::CallableId definition,
-    diag::SourceSpan declared_at) {
+    source::SpanId declared_at) {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   const mir::ClassId published =
@@ -1741,7 +1740,7 @@ auto InstallNetJoin(
   for (const std::vector<JoinedPart>& side : sides) {
     if (position_count(side) != position_count(sides.front())) {
       return diag::Fail(
-          block.Span(), diag::DiagCode::kUnsupportedPortConnectionForm,
+          block.CurrentSpan(), diag::DiagCode::kUnsupportedPortConnectionForm,
           "an inout port connected to a net of a different width is not "
           "yet supported");
     }
@@ -2925,7 +2924,7 @@ void DescribeDataObjects(
 
 auto BuildAssertionActionStart(
     UnitLowerer& unit_lowerer, const WalkFrame& frame, mir::ExprId started,
-    diag::SourceSpan written_at) -> mir::ExprId {
+    source::SpanId written_at) -> mir::ExprId {
   mir::Builder block = frame.Builder();
   return block.Add(
       mir::MakeCallExpr(
@@ -3507,7 +3506,7 @@ void ConstructBaseFirst(
     mir::CallableCode& ctor_code, mir::LocalId self,
     std::span<const mir::LocalId> prefix_local_ids) {
   mir::CompilationUnit& unit = unit_lowerer.Unit();
-  mir::Builder body(ctor_code.Body(), diag::SourceSpan{});
+  mir::Builder body(ctor_code.Body(), source::SpanId{});
   std::vector<mir::ExprId> base_args;
   base_args.reserve(prefix_local_ids.size());
   const mir::LocalId parent = prefix_local_ids[kParentPrefix.value];
@@ -4483,7 +4482,7 @@ auto StructuralScopeLowerer::PublishBlockEntry() const -> mir::CallableId {
   }
   code.result_type = entry_type.result;
 
-  mir::Builder body(code.Body(), diag::SourceSpan{});
+  mir::Builder body(code.Body(), source::SpanId{});
   std::vector<mir::ExprId> arguments{
       body.ReadLocal(parent, unit.builtins.scope_ptr),
       body.ReadLocal(segment, unit.builtins.hierarchy_segment),
@@ -4520,7 +4519,7 @@ void StructuralScopeLowerer::DefinePublishedClasses(UnitLowerer& unit_lowerer) {
     // the link where every body has it.
     if (const std::optional<mir::FieldId> enclosing =
             scope.layout.published.enclosing) {
-      mir::Builder body(published.ctor.Body(), diag::SourceSpan{});
+      mir::Builder body(published.ctor.Body(), source::SpanId{});
       const mir::LocalId self = published.ctor.params.front();
       const mir::ExprId target = body.Add(
           mir::MakeFieldAccessExpr(

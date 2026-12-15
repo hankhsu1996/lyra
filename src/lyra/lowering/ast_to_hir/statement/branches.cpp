@@ -27,7 +27,7 @@ namespace {
 // control tasks select its violation reports by (LRM 12.4.2, 20.11).
 auto LowerUniquePriorityCheck(
     const WalkFrame& frame, slang::ast::UniquePriorityCheck check,
-    diag::SourceSpan span) -> std::optional<hir::QualifiedCheck> {
+    source::Span span) -> std::optional<hir::QualifiedCheck> {
   const auto checked = [&](hir::UniquePriorityCheck keyword,
                            support::AssertionType type) {
     return hir::QualifiedCheck{
@@ -87,7 +87,7 @@ auto LowerPatternCaseKeyword(slang::ast::CaseStatementCondition condition)
 
 auto LowerCaseStmt(
     ProcessLowerer& proc, WalkFrame frame, const slang::ast::CaseStatement& cs,
-    diag::SourceSpan span) -> diag::Result<hir::Stmt> {
+    source::Span span) -> diag::Result<hir::Stmt> {
   const auto label_test = LowerLabelTest(cs.condition);
   const auto case_check = LowerUniquePriorityCheck(frame, cs.check, span);
   auto cond_expr = proc.LowerExpr(cs.expr, frame);
@@ -129,12 +129,12 @@ auto LowerCaseStmt(
               .items = std::move(items),
               .default_stmt = default_id,
               .check = case_check},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 auto LowerConditionalStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::ConditionalStatement& cs, diag::SourceSpan span)
+    const slang::ast::ConditionalStatement& cs, source::Span span)
     -> diag::Result<hir::Stmt> {
   const auto if_check = LowerUniquePriorityCheck(frame, cs.check, span);
   auto clauses_or = LowerConditionClauses(proc, frame, cs.conditions, span);
@@ -157,12 +157,12 @@ auto LowerConditionalStmt(
               .then_stmt = then_id,
               .else_stmt = else_id,
               .check = if_check},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 auto LowerPatternCaseStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::PatternCaseStatement& cs, diag::SourceSpan span)
+    const slang::ast::PatternCaseStatement& cs, source::Span span)
     -> diag::Result<hir::Stmt> {
   const auto case_check = LowerUniquePriorityCheck(frame, cs.check, span);
   const hir::CaseKeyword keyword = LowerPatternCaseKeyword(cs.condition);
@@ -205,12 +205,12 @@ auto LowerPatternCaseStmt(
               .items = std::move(items),
               .default_stmt = default_id,
               .check = case_check},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 auto LowerRandCaseStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::RandCaseStatement& rs, diag::SourceSpan span)
+    const slang::ast::RandCaseStatement& rs, source::Span span)
     -> diag::Result<hir::Stmt> {
   std::vector<hir::RandCaseItem> items;
   items.reserve(rs.items.size());
@@ -227,7 +227,7 @@ auto LowerRandCaseStmt(
   return hir::Stmt{
       .label = std::nullopt,
       .data = hir::RandCaseStmt{.items = std::move(items)},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 }  // namespace lyra::lowering::ast_to_hir

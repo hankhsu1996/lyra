@@ -208,6 +208,21 @@ cc_library(
     ],
 )
 
+# Where a piece of the source is: as the front end names it, as every form
+# past the front end names it, and as a reader is told it. Reports and every
+# intermediate form name pieces of it, so this sits beneath both.
+cc_library(
+    name = "source",
+    srcs = glob(["src/lyra/source/*.cpp"]),
+    hdrs = glob(["include/lyra/source/*.hpp"]),
+    copts = LYRA_COPTS,
+    includes = ["include"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":base",
+    ],
+)
+
 cc_library(
     name = "diag",
     srcs = glob(["src/lyra/diag/*.cpp"]),
@@ -217,6 +232,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":base",
+        ":source",
     ],
 )
 
@@ -227,7 +243,7 @@ cc_library(
     includes = ["include"],
     visibility = ["//visibility:public"],
     deps = [
-        ":diag",
+        ":source",
         "@slang",
     ],
 )

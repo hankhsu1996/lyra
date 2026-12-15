@@ -18,6 +18,7 @@
 #include "lyra/hir/structural_data_object.hpp"
 #include "lyra/lowering/ast_to_hir/net_type.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
+#include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -57,7 +58,8 @@ auto LeafOperands(const slang::ast::Expression& expr)
 }  // namespace
 
 auto NetsOfOperands(
-    const slang::ast::Symbol& eval_scope, const slang::ast::Expression& expr)
+    UnitLowerer& unit_lowerer, const slang::ast::Symbol& eval_scope,
+    const slang::ast::Expression& expr)
     -> diag::Result<std::vector<std::optional<hir::StructuralNetDecl>>> {
   slang::ast::EvalContext eval_context(eval_scope);
   std::vector<std::optional<hir::StructuralNetDecl>> nets;
@@ -67,7 +69,8 @@ auto NetsOfOperands(
       nets.emplace_back();
       continue;
     }
-    auto declared = NetDeclOf(*net, frontend::PointSpanOf(net->location));
+    auto declared = NetDeclOf(
+        *net, unit_lowerer.InternSpan(frontend::PointSpanOf(net->location)));
     if (!declared) return std::unexpected(std::move(declared.error()));
     nets.emplace_back(*std::move(declared));
   }
@@ -76,15 +79,15 @@ auto NetsOfOperands(
 
 auto NetSideOfLvalue(
     StructuralScopeLowerer& scope, const slang::ast::Symbol& eval_scope,
-    const slang::ast::Expression& expr, diag::SourceSpan span,
-    diag::DiagCode code, WalkFrame frame) -> diag::Result<hir::NetSide> {
+    const slang::ast::Expression& expr, source::Span span, diag::DiagCode code,
+    WalkFrame frame) -> diag::Result<hir::NetSide> {
   slang::ast::EvalContext eval_context(eval_scope);
   hir::NetSide parts;
   for (const slang::ast::Expression* operand : LeafOperands(expr)) {
     if (NetOfPart(eval_context, *operand) == nullptr) {
       // LRM 10.11.
       return diag::Fail(
-          span, code,
+          frame.InternSpan(span), code,
           "an operand that is neither a net nor a constant select of one is "
           "not yet supported where a connection or an alias names some of a "
           "net's bits");

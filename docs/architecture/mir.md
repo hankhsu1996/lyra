@@ -637,21 +637,23 @@ what the construct means.
 
 ### Source spans, caller locations and the dump
 
-- Where in the source each expression and statement came from: the front end's own value for the
-  piece of source it was lowered from, or no place where it was lowered from none, as rustc's THIR
-  carries a span on every expression. A node is given it as it is built, by whatever lowers that
-  piece of source, and a rewrite gives what it builds the span of the node it answers, so a node
-  moved by a rewrite keeps it. It changes nothing a node means; each consumer says it to what fails
-  while that node is translated, and only the front end opens it. A body carries one too, as rustc's
-  MIR body does: a subroutine's, a constructor's or a procedure's is its declaration, and a body
-  built for a design element, a package, a generate block or a class as a whole -- its lifecycle,
-  the constructor the language gives a class, a class's hooks -- is that declaration's, as a C++
-  compiler places the members it declares implicitly at the class. A body built to reach a
-  subroutine from elsewhere -- the C entry an export adds, the object a module hands an interface
-  for a subroutine it defines -- is that subroutine's. Every stage reports there what fails in the
-  body that no node places. A body built for nothing the source declares -- a type's operation, a
-  library entry -- carries none, and so does one built from what a unit publishes, whose signature
-  names no place so that a referrer does not depend on where the text sits.
+- Where in the source each expression and statement came from: the id HIR gave the piece of source
+  it was lowered from -- its owner and its number there ([hir.md](hir.md) invariant 12) -- or the id
+  that is no piece where it was lowered from none, as rustc's THIR carries a span on every
+  expression. A node is given it as it is built, by whatever lowers that piece of source, and a
+  rewrite gives what it builds the id of the node it answers, so a node moved by a rewrite keeps it.
+  It changes nothing a node means; each consumer says it to what fails while that node is
+  translated, and where the piece lies is read from the lowering's table only to show it to a person
+  or to state where a call was written. A body carries one too, as rustc's MIR body does: a
+  subroutine's, a constructor's or a procedure's is its declaration, and a body built for a design
+  element, a package, a generate block or a class as a whole -- its lifecycle, the constructor the
+  language gives a class, a class's hooks -- is that declaration's, as a C++ compiler places the
+  members it declares implicitly at the class. A body built to reach a subroutine from elsewhere --
+  the C entry an export adds, the object a module hands an interface for a subroutine it defines --
+  is that subroutine's. Every stage reports there what fails in the body that no node places. A body
+  built for nothing the source declares -- a type's operation, a library entry -- carries none, and
+  so does one built from what a unit publishes, whose signature names no place so that a referrer
+  does not depend on where the text sits.
 - Where a call that can fail the design was written, handed to the callee as its last argument: a
   value of the library's location type, one word, either the address of the unit's constant for
   where the call starts, read as that type -- the unit holds one constant per distinct file, line

@@ -59,11 +59,11 @@ class TimeTraceScope {
 // it ran.
 class StageScope {
  public:
-  explicit StageScope(std::string_view stage) : span_(stage), memory_(stage) {
+  explicit StageScope(std::string_view stage) : traced_(stage), memory_(stage) {
   }
 
  private:
-  TimeTraceScope span_;
+  TimeTraceScope traced_;
   statistics::StageMemory memory_;
 };
 

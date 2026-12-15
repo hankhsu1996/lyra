@@ -10,7 +10,6 @@
 #include "lyra/base/component_index.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/binary_op.hpp"
 #include "lyra/hir/case_keyword.hpp"
 #include "lyra/hir/type_definition.hpp"
@@ -38,6 +37,7 @@
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/type_interface.hpp"
 #include "lyra/mir/value_parts.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/value_operation.hpp"
 
@@ -354,7 +354,7 @@ auto ProductBodies::ToBitstream() -> mir::CallableCode {
         std::vector<mir::ExprId> streams;
         for (std::size_t i = 0; i < Members().size(); ++i) {
           auto member = BuildToBitstream(
-              Unit(), block, Member(block, p[0], i), diag::SourceSpan{});
+              Unit(), block, Member(block, p[0], i), source::SpanId{});
           if (!member) {
             throw InternalError(
                 "ProductBodies::ToBitstream: a component of a product whose "
@@ -405,7 +405,7 @@ auto ProductBodies::ToBitVec() -> mir::CallableCode {
         std::vector<mir::ExprId> streams;
         for (std::size_t i = 0; i < Members().size(); ++i) {
           auto member = BuildToBitstream(
-              Unit(), block, Member(block, p[0], i), diag::SourceSpan{});
+              Unit(), block, Member(block, p[0], i), source::SpanId{});
           if (!member) {
             throw InternalError(
                 "ProductBodies::ToBitVec: a component of a product holding a "

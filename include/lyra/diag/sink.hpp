@@ -1,18 +1,26 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
-#include <set>
+#include <map>
+#include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/source/span.hpp"
+#include "lyra/source/span_id.hpp"
+#include "lyra/source/span_table.hpp"
 
 namespace lyra::diag {
 
-// What a piece of work reported, kept in the order it was reported. One text
-// lowered several times -- a block a loop builds once per index -- reports the
-// same thing each time, so a report already kept is not kept again, as the
-// front end keeps one of a diagnostic every instance raises alike.
+// What a piece of work reported, kept in the order it was reported, each
+// message beside the spans that read where it stands, which the message keeps
+// alive until it is shown. One text lowered several times -- a block a loop
+// builds once per index -- reports the same thing at the same place each time,
+// so a report already kept is not kept again, as the front end keeps one of a
+// diagnostic every instance raises alike.
 //
 // A run's sink keeps as many errors as its reader asked to see: the one
 // after the last is not kept, and from then on no error or warning is, as a C++
@@ -21,7 +29,18 @@ namespace lyra::diag {
 // the design the reader is bounding and the run has to say it happened.
 class DiagnosticSink {
  public:
-  // A sink keeping every error.
+  // A message as it is kept: the message, and the spans of the numbering it
+  // stands in, which nothing has where it stands at no piece of source.
+  struct Entry {
+    std::shared_ptr<const source::SpanTable> spans;
+    Diagnostic diagnostic;
+
+    // The front end's span of `id`, a piece of this message's numbering.
+    [[nodiscard]] auto SpanOf(source::SpanId id) const -> source::Span;
+  };
+
+  // A sink keeping every error, for work whose messages stand at no piece of
+  // source.
   DiagnosticSink() = default;
 
   // A sink keeping at most `error_limit` errors, or every one where it is
@@ -30,40 +49,27 @@ class DiagnosticSink {
       : error_limit_(error_limit) {
   }
 
-  void Report(Diagnostic diag) {
-    if (kept_.contains(diag)) return;
-    switch (diag.primary.kind) {
-      case DiagKind::kError:
-      case DiagKind::kUnsupported:
-      case DiagKind::kHostError:
-        if (!too_many_errors_ && error_limit_ != 0 &&
-            error_count_ == error_limit_) {
-          too_many_errors_ = true;
-        }
-        if (too_many_errors_) return;
-        ++error_count_;
-        break;
-      case DiagKind::kInternalError:
-        ++error_count_;
-        has_internal_errors_ = true;
-        break;
-      case DiagKind::kWarning:
-        if (too_many_errors_) return;
-        ++warning_count_;
-        break;
-      case DiagKind::kNote:
-        if (too_many_errors_) return;
-        break;
-    }
-    kept_.insert(diag);
-    diagnostics_.push_back(std::move(diag));
+  // A sink for work that numbers the source it reports on in `spans`: a
+  // lowering, or a reader of a file outside every lowering.
+  explicit DiagnosticSink(std::shared_ptr<const source::SpanTable> spans)
+      : spans_(std::move(spans)) {
   }
 
+  // Keeps `raised`, which stands in this sink's numbering.
+  void Report(Diagnostic raised) {
+    Report(spans_, std::move(raised));
+  }
+
+  // Keeps `raised`, which stands in the numbering `spans` holds: work that
+  // numbers what it reports by itself, outside the work this sink is for.
+  void Report(
+      std::shared_ptr<const source::SpanTable> spans, Diagnostic raised);
+
   // Reports what `other` kept, in its order, as though each had been
-  // reported here.
+  // reported here, each still read through its own spans.
   void Merge(DiagnosticSink other) {
-    for (Diagnostic& diag : other.diagnostics_) {
-      Report(std::move(diag));
+    for (Entry& entry : other.entries_) {
+      Keep(std::move(entry));
     }
   }
 
@@ -91,13 +97,18 @@ class DiagnosticSink {
     return too_many_errors_;
   }
 
-  [[nodiscard]] auto Diagnostics() const -> const std::vector<Diagnostic>& {
-    return diagnostics_;
+  [[nodiscard]] auto Entries() const -> const std::vector<Entry>& {
+    return entries_;
   }
 
  private:
-  std::vector<Diagnostic> diagnostics_;
-  std::set<Diagnostic> kept_;
+  void Keep(Entry entry);
+
+  std::shared_ptr<const source::SpanTable> spans_;
+  std::vector<Entry> entries_;
+  // The entries kept so far by what they say, so a message raised again at
+  // the same place is found among those saying the same.
+  std::map<std::pair<DiagCode, std::string>, std::vector<std::size_t>> by_text_;
   std::uint32_t error_limit_ = 0;
   std::uint32_t error_count_ = 0;
   std::uint32_t warning_count_ = 0;

@@ -16,7 +16,6 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/pool_id.hpp"
 #include "lyra/base/registry.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/covergroup_ref.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/fixed_name.hpp"
@@ -28,6 +27,7 @@
 #include "lyra/hir/published_covergroup.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/hir/value_ref.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/def_path.hpp"
 
 namespace lyra::hir {
@@ -344,7 +344,7 @@ struct CovergroupDecl {
   // The name of the scope declaring the covergroup, as far as its text fixes
   // it, which the covergroup's own name follows (LRM 21.2.1.5).
   FixedName declared_in;
-  diag::SourceSpan span;
+  source::SpanId span;
 
   auto operator==(const CovergroupDecl&) const -> bool = default;
 };

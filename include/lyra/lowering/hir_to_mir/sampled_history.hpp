@@ -4,7 +4,6 @@
 #include <vector>
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/subroutine_ref.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
@@ -12,6 +11,7 @@
 #include "lyra/mir/callable_id.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -21,7 +21,7 @@ class StructuralScopeLowerer;
 // runs, and where the call it keeps the history for is written.
 struct HistorySampler {
   mir::CallableId body;
-  diag::SourceSpan written_at;
+  source::SpanId written_at;
 };
 
 // Keeps what every sampled value function `reader` lowers declares it keeps
@@ -61,6 +61,6 @@ template <ExprLowerer Lowerer>
 [[nodiscard]] auto LowerValueChangeCall(
     Lowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call,
     const hir::ValueChangeRef& ref, mir::TypeId result_type,
-    diag::SourceSpan span) -> diag::Result<mir::Expr>;
+    source::SpanId span) -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

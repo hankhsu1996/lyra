@@ -41,6 +41,8 @@
 #include "lyra/lowering/ast_to_hir/unconnected_input.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
+#include "lyra/source/span.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/data_object.hpp"
 #include "lyra/support/port_direction.hpp"
 #include "lyra/support/scope_kind.hpp"
@@ -49,8 +51,7 @@ namespace lyra::lowering::ast_to_hir {
 
 namespace {
 
-auto PortConnectionUnsupported(
-    diag::SourceSpan span, base::DiagFormat<> message)
+auto PortConnectionUnsupported(source::SpanId span, base::DiagFormat<> message)
     -> std::unexpected<diag::Diagnostic> {
   return diag::Fail(
       span, diag::DiagCode::kUnsupportedPortConnectionForm,
@@ -73,7 +74,7 @@ struct ConnectedChild {
   // standing alone.
   std::vector<hir::UnpackedRange> instance_dims;
   ScopeFrameId home_frame;
-  diag::SourceSpan span;
+  source::Span span;
 };
 
 // The route from this scope to a member the child published: one typed step
@@ -93,7 +94,7 @@ auto PublishedMemberRoute(
 // child object (LRM 23.2.2.4).
 auto ChildPortDefault(
     UnitLowerer& unit_lowerer, const ConnectedChild& child,
-    hir::PublishedCallableId evaluate) -> hir::Expr {
+    hir::PublishedCallableId evaluate, source::SpanId span) -> hir::Expr {
   const ScopeRoute onto_child{
       .base = hir::InUnitBase{.hops = {}},
       .steps = {hir::AsPathStep(child.step)},
@@ -105,7 +106,7 @@ auto ChildPortDefault(
       unit_lowerer.MakeRoutedObjectRef(
           child.home_frame, onto_child,
           unit_lowerer.ScopeClassTypeOf(child.scope_class)),
-      child.span);
+      span);
 }
 
 // The member and descent a port part reaches, or why no connection can be made
@@ -113,7 +114,7 @@ auto ChildPortDefault(
 // (LRM 23.2.2.2); a port defined to reach nothing inside the unit is the other
 // form the same clause admits.
 auto ConnectedProjection(
-    const hir::ConnectionTarget& target, diag::SourceSpan span)
+    const hir::ConnectionTarget& target, source::SpanId span)
     -> diag::Result<const hir::MemberProjection*> {
   return std::visit(
       Overloaded{
@@ -292,7 +293,7 @@ auto InterfaceActualRoutes(
     const slang::ast::PortConnection& conn, const hir::UnitObjectsType& behind,
     WalkFrame frame) -> diag::Result<std::vector<hir::ObjectRoute>> {
   const hir::TypePool& types = unit_lowerer.Unit().types;
-  const diag::SourceSpan span = child.span;
+  const source::SpanId span = frame.InternSpan(child.span);
   const slang::ast::Expression* actual = conn.getExpression();
   const auto* named =
       actual == nullptr
@@ -396,7 +397,7 @@ auto ConnectInterfacePort(
   if (!peers) return std::unexpected(std::move(peers.error()));
   frame.current_structural_scope->port_connections.Add(
       hir::PortConnection{
-          .span = child.span,
+          .span = frame.InternSpan(child.span),
           .instance = child.step,
           .kind = hir::InterfacePortConnection{
               .endpoint = PublishedMemberRoute(child, std::move(member)),
@@ -413,13 +414,13 @@ auto ConnectInterfacePort(
 auto MergedPortJoin(
     StructuralScopeLowerer& scope, const slang::ast::Symbol& eval_scope,
     const slang::ast::Expression& actual, hir::Expr child_part,
-    diag::SourceSpan span, WalkFrame frame) -> diag::Result<hir::NetJoin> {
+    source::Span span, WalkFrame frame) -> diag::Result<hir::NetJoin> {
   auto outside = NetSideOfLvalue(
       scope, eval_scope, actual, span,
       diag::DiagCode::kUnsupportedPortConnectionForm, frame);
   if (!outside) return std::unexpected(std::move(outside.error()));
   return hir::NetJoin{
-      .span = span,
+      .span = frame.InternSpan(span),
       .sides = {
           *std::move(outside), {frame.Exprs().Add(std::move(child_part))}}};
 }
@@ -436,12 +437,12 @@ auto MergedPortJoin(
 auto PortMerges(
     UnitLowerer& unit_lowerer, const slang::ast::PortSymbol& port,
     const hir::PublishedStorage& storage, const slang::ast::Symbol& eval_scope,
-    const slang::ast::Expression& far, diag::SourceSpan span)
+    const slang::ast::Expression& far, source::SpanId span)
     -> diag::Result<bool> {
   const auto* net = std::get_if<hir::NetStorage>(&storage);
   if (net == nullptr) return false;
   const hir::StructuralNetDecl& inside = net->declaration;
-  auto outside = NetsOfOperands(eval_scope, far);
+  auto outside = NetsOfOperands(unit_lowerer, eval_scope, far);
   if (!outside) return std::unexpected(std::move(outside.error()));
   const bool merges =
       far.type->getBitstreamWidth() == port.getType().getBitstreamWidth() &&
@@ -492,7 +493,7 @@ auto ConnectDataPort(
     const ConnectedChild& child, const hir::PortDecl& declared,
     const hir::DataPortPart& data, const slang::ast::PortConnection& conn,
     WalkFrame frame) -> diag::Result<void> {
-  const diag::SourceSpan span = child.span;
+  const source::SpanId span = frame.InternSpan(child.span);
   const auto* port = conn.port.as_if<slang::ast::PortSymbol>();
   if (port == nullptr) {
     return PortConnectionUnsupported(
@@ -559,8 +560,8 @@ auto ConnectDataPort(
   // connection at all, and is recorded as the join it is.
   const auto join =
       [&](const slang::ast::Expression& nets) -> diag::Result<void> {
-    auto joined =
-        MergedPortJoin(scope, *child.instance, nets, port_part(), span, frame);
+    auto joined = MergedPortJoin(
+        scope, *child.instance, nets, port_part(), child.span, frame);
     if (!joined) return std::unexpected(std::move(joined.error()));
     frame.current_structural_scope->net_joins.push_back(*std::move(joined));
     return {};
@@ -594,8 +595,8 @@ auto ConnectDataPort(
               "publishes the subroutine evaluating it");
         }
         endpoint = InputPortEndpoint(port_route, part_cell);
-        peer = frame.Exprs().Add(
-            ChildPortDefault(unit_lowerer, child, *declared.default_value));
+        peer = frame.Exprs().Add(ChildPortDefault(
+            unit_lowerer, child, *declared.default_value, span));
         break;
       }
       // What the connection names, inside the conversions the front end added

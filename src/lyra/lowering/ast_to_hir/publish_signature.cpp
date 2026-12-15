@@ -198,8 +198,7 @@ auto PeelPortExpression(const slang::ast::Expression& expr)
 // knowledge of what selecting from a type produces.
 auto PublishPath(
     UnitLowerer& lowerer, std::span<const slang::ast::Expression* const> steps,
-    diag::SourceSpan span)
-    -> diag::Result<std::vector<hir::PublishedSelector>> {
+    source::Span span) -> diag::Result<std::vector<hir::PublishedSelector>> {
   std::vector<hir::PublishedSelector> path;
   path.reserve(steps.size());
   for (const auto* step : std::views::reverse(steps)) {
@@ -210,7 +209,8 @@ auto PublishPath(
       const auto index = SelectCoordinate(select->selector());
       if (!index.has_value()) {
         return diag::Fail(
-            span, diag::DiagCode::kUnsupportedStructuralMember,
+            lowerer.InternSpan(span),
+            diag::DiagCode::kUnsupportedStructuralMember,
             "a port naming an element of an internal name at an index that "
             "is not constant is not yet supported");
       }
@@ -228,7 +228,8 @@ auto PublishPath(
     auto range = SelectRange(*select);
     if (!range.has_value()) {
       return diag::Fail(
-          span, diag::DiagCode::kUnsupportedStructuralMember,
+          lowerer.InternSpan(span),
+          diag::DiagCode::kUnsupportedStructuralMember,
           "a port naming a part of an internal name between bounds that are "
           "not constant is not yet supported");
     }
@@ -361,7 +362,7 @@ auto UnitLowerer::InternClockingAnswerType(
       // (LRM 25.9), so it has no type to publish.
       if (clocking.expression->bad()) {
         return diag::Fail(
-            span, diag::DiagCode::kUnsupportedStructuralMember,
+            InternSpan(span), diag::DiagCode::kUnsupportedStructuralMember,
             "a clocking event reading a name outside the interface declaring "
             "the block is not yet supported");
       }
@@ -383,7 +384,7 @@ auto UnitLowerer::PublishedCallableOf(
       [&](std::string name, diag::Result<hir::TypeId> result_type,
           hir::ParamDirection result_direction,
           std::span<const slang::ast::FormalArgumentSymbol* const> parameters,
-          diag::SourceSpan span) -> diag::Result<hir::SubroutinePrototype> {
+          source::Span span) -> diag::Result<hir::SubroutinePrototype> {
     if (!result_type) return std::unexpected(std::move(result_type.error()));
     auto interface = MakeEvaluatorInterface(parameters, span);
     if (!interface) return std::unexpected(std::move(interface.error()));
@@ -545,7 +546,7 @@ auto UnitLowerer::PublishSignature() -> diag::Result<void> {
     }
     if (!peeled.has_value()) {
       return diag::Fail(
-          span, diag::DiagCode::kUnsupportedStructuralMember,
+          InternSpan(span), diag::DiagCode::kUnsupportedStructuralMember,
           "a port naming this part of an internal name is not yet supported");
     }
 
@@ -693,10 +694,10 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
   const auto cell =
       [&](const slang::ast::ValueSymbol& declared,
           support::DefPath holder) -> diag::Result<hir::PublishedMember> {
-    const diag::SourceSpan span = frontend::PointSpanOf(declared.location);
+    const source::Span span = frontend::PointSpanOf(declared.location);
     auto interned = InternType(declared.getType(), span);
     if (!interned) return std::unexpected(std::move(interned.error()));
-    auto storage = DeclarationStorage(declared, span);
+    auto storage = DeclarationStorage(declared, InternSpan(span));
     if (!storage) return std::unexpected(std::move(storage.error()));
     return hir::PublishedMember{
         .name = std::string{declared.name},
@@ -752,7 +753,7 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
     const auto span = frontend::PointSpanOf(port.location);
     const auto refuse = [&](base::DiagFormat<> message) {
       return diag::Fail(
-          span, diag::DiagCode::kUnsupportedStructuralMember,
+          InternSpan(span), diag::DiagCode::kUnsupportedStructuralMember,
           base::DiagMessage(message));
     };
     const auto declared = port.getDeclaredRange();
@@ -881,12 +882,12 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
   // names to the interface's own declarations.
   const auto viewed_member =
       [&](const slang::ast::Symbol& declared,
-          diag::SourceSpan span) -> diag::Result<hir::PublishedMemberId> {
+          source::Span span) -> diag::Result<hir::PublishedMemberId> {
     const std::optional<hir::PublishedMemberId> id =
         published.members.IdOf(&declared);
     if (!id.has_value()) {
       return diag::Fail(
-          span, diag::DiagCode::kUnsupportedStructuralMember,
+          InternSpan(span), diag::DiagCode::kUnsupportedStructuralMember,
           "a modport naming '{}', which its interface does not declare where "
           "the modport is, is not yet supported",
           declared.name);
@@ -901,7 +902,7 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
   // name, which LRM 23.2.2.1 orders most significant first; a designator is
   // that shape with one part.
   const auto designated_parts = [&](const slang::ast::Expression& written,
-                                    diag::SourceSpan span)
+                                    source::Span span)
       -> diag::Result<std::vector<hir::MemberProjection>> {
     std::vector<const slang::ast::Expression*> written_parts;
     if (const auto* joined =
@@ -918,7 +919,7 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
       const auto peeled = PeelPortExpression(*written_part);
       if (!peeled.has_value()) {
         return diag::Fail(
-            span, diag::DiagCode::kUnsupportedStructuralMember,
+            InternSpan(span), diag::DiagCode::kUnsupportedStructuralMember,
             "a modport naming this part of one of its interface's "
             "declarations is not yet supported");
       }
@@ -1024,7 +1025,8 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
                 published.members.IdOf(&symbol);
             if (!id.has_value()) {
               return diag::Fail(
-                  span, diag::DiagCode::kUnsupportedStructuralMember,
+                  InternSpan(span),
+                  diag::DiagCode::kUnsupportedStructuralMember,
                   "a clocking event reading '{}', which the scope declaring "
                   "the block does not declare, is not yet supported",
                   symbol.name);
@@ -1047,7 +1049,7 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
 }
 
 auto UnitLowerer::DeclarationStorage(
-    const slang::ast::ValueSymbol& value, diag::SourceSpan span) const
+    const slang::ast::ValueSymbol& value, source::SpanId span) const
     -> diag::Result<hir::PublishedStorage> {
   if (const auto binding = ReferenceBindingOf(value)) {
     return hir::PublishedStorage{hir::ReferenceStorage{.binding = *binding}};
@@ -1175,7 +1177,7 @@ auto UnitLowerer::ReadOwnUnitDeclarations() -> diag::Result<void> {
     DeclarationOf(cls);
   }
   for (const hir::CovergroupId covergroup : covergroups) {
-    if (auto named = NameCoverageLibrary(diag::SourceSpan{}); !named) {
+    if (auto named = NameCoverageLibrary(source::Span{}); !named) {
       return std::unexpected(std::move(named.error()));
     }
     CovergroupDeclarationOf(covergroup);
@@ -1342,7 +1344,7 @@ auto HolderOf(
 }  // namespace
 
 auto UnitLowerer::ParameterValueOf(
-    const slang::ast::ParameterSymbol& param, diag::SourceSpan span) const
+    const slang::ast::ParameterSymbol& param, source::SpanId span) const
     -> diag::Result<hir::ConstantValue> {
   if (Owns(param)) {
     return MakeConstantValue(param.getValue(), param.getType(), span);
@@ -1375,7 +1377,7 @@ void UnitLowerer::PublishParameterValues() {
     }
     auto value = MakeConstantValue(
         param->getValue(), param->getType(),
-        frontend::PointSpanOf(param->location));
+        InternSpan(frontend::PointSpanOf(param->location)));
     if (!value) return;
     values_.parameters.Add(
         hir::PublishedParameter{

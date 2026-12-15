@@ -6,7 +6,6 @@
 #include <utility>
 #include <vector>
 
-#include "lyra/diag/source_span.hpp"
 #include "lyra/mir/block_id.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/callable_code.hpp"
@@ -14,6 +13,7 @@
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::mir_transform {
 
@@ -32,8 +32,7 @@ class BlockRebuild {
   // A rebuild of `from`, whose work answering no node of its own is lowered
   // from `around`: the body `from` is, or none.
   BlockRebuild(
-      const mir::Block& from, const RebuildRules& rules,
-      diag::SourceSpan around);
+      const mir::Block& from, const RebuildRules& rules, source::SpanId around);
 
   // A rebuild of `from`, a block nested in the node this one is answering, so
   // what the rewrite builds there names that node's piece of source until it
@@ -104,7 +103,7 @@ class BlockRebuild {
   // What runs before the statement being answered, placed when it is.
   std::vector<mir::StmtId> preceding_;
   // The piece of source the node being answered names.
-  diag::SourceSpan span_;
+  source::SpanId span_;
 };
 
 // What a rewrite says about the nodes of a block being rebuilt. Each is asked

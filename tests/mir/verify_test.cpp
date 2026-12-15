@@ -16,7 +16,6 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/mir/binary_op.hpp"
 #include "lyra/mir/block_id.hpp"
 #include "lyra/mir/builder.hpp"
@@ -48,6 +47,7 @@
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/type_interface.hpp"
 #include "lyra/mir/unary_op.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/class_name.hpp"
 #include "lyra/support/def_path.hpp"
@@ -74,19 +74,19 @@ void Verify(const CompilationUnit& unit) {
 // lowering writes most statements into a child scope rather than the body's
 // top level.
 void AddAwaitingBody(CompilationUnit& unit, TypeId result) {
-  CallableCode code = CallableCode::Defined(diag::SourceSpan{});
+  CallableCode code = CallableCode::Defined(source::SpanId{});
   code.result_type = result;
   const TypeId delay = WaitBuiltBy(unit.types, support::BuiltinFn::kDelay);
   const LocalId held = code.locals.Add(LocalDecl{.type = delay});
   Block inner;
-  Builder inner_at(inner, diag::SourceSpan{});
+  Builder inner_at(inner, source::SpanId{});
   const ExprId wait = inner_at.Add(
       Expr{
           .data = WaitExpr{.wait = inner_at.LocalPlace(held, delay)},
           .type = unit.builtins.void_type});
   inner_at.AppendStmt(ExprStmt{.expr = wait});
   const BlockId scope = code.Body().child_scopes.Add(std::move(inner));
-  Builder code_body(code.Body(), diag::SourceSpan{});
+  Builder code_body(code.Body(), source::SpanId{});
   code_body.AppendStmt(BlockStmt{.scope = scope});
   const CallableId id = unit.AddNamespaceCallable(std::move(code));
   unit.named_callables.push_back(NamedCallable{.name = "f", .body = id});
@@ -121,7 +121,7 @@ template <typename Fill>
 auto UnitWithCode(const Fill& fill) -> CompilationUnit {
   CompilationUnit unit;
   unit.name = "U";
-  CallableCode code = CallableCode::Defined(diag::SourceSpan{});
+  CallableCode code = CallableCode::Defined(source::SpanId{});
   code.result_type = unit.builtins.void_type;
   fill(unit, code);
   const CallableId id = unit.AddNamespaceCallable(std::move(code));
@@ -140,7 +140,7 @@ auto FourOf(const TypePool& types, TypeId element) -> TypeId {
 template <typename Fill>
 auto UnitWithBody(const Fill& fill) -> CompilationUnit {
   return UnitWithCode([&](CompilationUnit& unit, CallableCode& code) {
-    fill(unit, Builder(code.Body(), diag::SourceSpan{}));
+    fill(unit, Builder(code.Body(), source::SpanId{}));
   });
 }
 
@@ -207,11 +207,11 @@ TEST(MirVerifyTest, ASuspensionWaitsOnWhatItsKindWaitsOn) {
   const auto suspending_on = [](bool awaits) {
     CompilationUnit unit;
     unit.name = "U";
-    CallableCode code = CallableCode::Defined(diag::SourceSpan{});
+    CallableCode code = CallableCode::Defined(source::SpanId{});
     code.result_type = unit.builtins.coroutine_void;
     const LocalId held =
         code.locals.Add(LocalDecl{.type = unit.builtins.coroutine_void});
-    Builder code_body(code.Body(), diag::SourceSpan{});
+    Builder code_body(code.Body(), source::SpanId{});
     // An await takes a value, and a stop the place holding its wait.
     const ExprId operand =
         awaits ? code_body.Add(
@@ -347,7 +347,7 @@ TEST(MirVerifyTest, ANodeThatComputesNothingMayStandAtSeveralPlaces) {
       Verify(UnitWithCode([](CompilationUnit& u, CallableCode& code) {
         const LocalId local =
             code.locals.Add(LocalDecl{.type = u.builtins.int_type});
-        Builder body(code.Body(), diag::SourceSpan{});
+        Builder body(code.Body(), source::SpanId{});
         const ExprId read = body.ReadLocal(local, u.builtins.int_type);
         body.AppendStmt(ExprStmt{.expr = AddSum(u, body, read, read)});
       })));
@@ -386,7 +386,7 @@ TEST(MirVerifyTest, ANodeThatComputesNothingMayStandAtSeveralPlaces) {
           Type{PointerType{
               .pointee = u.builtins.int_type, .ownership = ownership}});
       const LocalId local = code.locals.Add(LocalDecl{.type = pointer});
-      Builder body(code.Body(), diag::SourceSpan{});
+      Builder body(code.Body(), source::SpanId{});
       const ExprId read = body.Read(body.Deref(
           u.types, body.LocalPlace(local, pointer), u.builtins.int_type));
       body.AppendStmt(ExprStmt{.expr = AddSum(u, body, read, read)});
@@ -412,7 +412,7 @@ TEST(MirVerifyTest, ANodeThatComputesNothingMayStandAtSeveralPlaces) {
       const TypeId type =
           u.types.Intern(Type{RecordType{.declaration = record}});
       const LocalId local = code.locals.Add(LocalDecl{.type = type});
-      Builder body(code.Body(), diag::SourceSpan{});
+      Builder body(code.Body(), source::SpanId{});
       const ExprId member = body.Add(
           Expr{
               .data =
@@ -548,7 +548,7 @@ TEST(MirVerifyTest, AValueBoundAmongStepsIsNamedAtEachPlace) {
   EXPECT_NO_THROW(
       Verify(UnitWithBody([](const CompilationUnit& u, Builder body) {
         Block steps;
-        Builder steps_at(steps, diag::SourceSpan{});
+        Builder steps_at(steps, source::SpanId{});
         const ExprId call = AddCall(u, steps_at);
         steps_at.AppendStmt(ExprStmt{.expr = call});
         const ExprId literal = steps_at.Add(
@@ -568,7 +568,7 @@ TEST(MirVerifyTest, AValueBoundAmongStepsIsNamedAtEachPlace) {
   EXPECT_THROW(
       Verify(UnitWithBody([](const CompilationUnit& u, Builder body) {
         Block steps;
-        Builder steps_at(steps, diag::SourceSpan{});
+        Builder steps_at(steps, source::SpanId{});
         const ExprId call = AddCall(u, steps_at);
         steps_at.AppendStmt(ExprStmt{.expr = call});
         const BlockId scope = body.AddScope(std::move(steps));
@@ -593,7 +593,7 @@ TEST(MirVerifyTest, AFieldIsAccessedOnTheObjectAPointerReaches) {
               .pointee = u.builtins.int_type,
               .ownership = PointerOwnership::kBorrowed}});
       Block inner;
-      Builder inner_at(inner, diag::SourceSpan{});
+      Builder inner_at(inner, source::SpanId{});
       const ExprId pointer =
           inner_at.Add(Expr{.data = NullLiteral{}, .type = pointer_type});
       const ExprId receiver =
@@ -645,7 +645,7 @@ TEST(MirVerifyTest, AMemberFunctionIsEnteredOnTheObjectAPointerReaches) {
       // The member function called, of a class of the unit, entered on its
       // object alone, with a body that does nothing.
       Class cls;
-      CallableCode member = CallableCode::Defined(diag::SourceSpan{});
+      CallableCode member = CallableCode::Defined(source::SpanId{});
       member.result_type = u.builtins.void_type;
       const ClassId owner = u.DeclareClass();
       const CallableId called =
@@ -727,7 +727,7 @@ TEST(MirVerifyTest, ALocalBorrowingStorageIsReseatedOnlyAsALoopsCursor) {
               .pointee = u.builtins.int_type,
               .ownership = PointerOwnership::kBorrowed}});
       const LocalId cursor = code.AddLocal(borrowed);
-      Builder body(code.Body(), diag::SourceSpan{});
+      Builder body(code.Body(), source::SpanId{});
       body.AppendStmt(
           LocalDeclStmt{
               .target = cursor,
@@ -983,7 +983,7 @@ TEST(MirVerifyTest, StorageIsWrittenOnlyThroughWhatMayWriteIt) {
           u.types, support::LibraryDecl::kVariableReference, held, mutability);
       const LocalId local = code.locals.Add(LocalDecl{.type = reference});
       code.params.push_back(local);
-      Builder body(code.Body(), diag::SourceSpan{});
+      Builder body(code.Body(), source::SpanId{});
       const ExprId receiver = body.LocalPlace(local, reference);
       std::vector<ExprId> arguments;
       TypeId answer = u.builtins.void_type;
@@ -1018,7 +1018,7 @@ TEST(MirVerifyTest, StorageIsWrittenOnlyThroughWhatMayWriteIt) {
           Type{ReferenceType{.referent = cell, .mutability = mutability}});
       const LocalId local = code.locals.Add(LocalDecl{.type = reference});
       code.params.push_back(local);
-      Builder body(code.Body(), diag::SourceSpan{});
+      Builder body(code.Body(), source::SpanId{});
       const ExprId receiver =
           body.Deref(u.types, body.LocalPlace(local, reference), cell);
       const ExprId value = body.Add(Expr{.data = NullLiteral{}, .type = held});
@@ -1044,7 +1044,7 @@ TEST(MirVerifyTest, StorageIsWrittenOnlyThroughWhatMayWriteIt) {
           FourOf(u.types, element), lender);
       const LocalId local = code.locals.Add(LocalDecl{.type = reference});
       code.params.push_back(local);
-      Builder body(code.Body(), diag::SourceSpan{});
+      Builder body(code.Body(), source::SpanId{});
       const ExprId at =
           body.Add(Expr{.data = NullLiteral{}, .type = PositionType(u.types)});
       const TypeId part = VariableReferenceTo(
@@ -1229,7 +1229,7 @@ TEST(MirVerifyTest, ABodyDeclaredNotToUnwindCallsOnlyWhatCannotUnwind) {
                           bool can_unwind) {
     return UnitWithCode([=](CompilationUnit& u, CallableCode& code) {
       code.can_unwind = can_unwind;
-      Builder body(code.Body(), diag::SourceSpan{});
+      Builder body(code.Body(), source::SpanId{});
       const TypeId container =
           keyed ? AssociativeArrayOf(
                       u.types, u.builtins.int_type, u.builtins.int_type)
@@ -1267,7 +1267,7 @@ TEST(MirVerifyTest, ABodyDeclaredNotToUnwindCallsOnlyWhatCannotUnwind) {
   const auto placing = [](support::BuiltinFn allocate) {
     return UnitWithCode([=](CompilationUnit& u, CallableCode& code) {
       code.can_unwind = false;
-      Builder body(code.Body(), diag::SourceSpan{});
+      Builder body(code.Body(), source::SpanId{});
       const TypeId held = u.builtins.int_type;
       const TypeId place = u.types.Intern(
           Type{PointerType{
@@ -1448,7 +1448,7 @@ TEST(MirVerifyTest, AnAssignmentLandsOnAPlace) {
     return UnitWithCode([to_a_place](CompilationUnit& u, CallableCode& code) {
       const LocalId local =
           code.locals.Add(LocalDecl{.type = u.builtins.int_type});
-      Builder body(code.Body(), diag::SourceSpan{});
+      Builder body(code.Body(), source::SpanId{});
       const ExprId named =
           body.Add(MakeLocalRefExpr(local, u.builtins.int_type));
       const ExprId target =
@@ -1475,11 +1475,12 @@ TEST(MirVerifyTest, AnAssignmentLandsOnAPlace) {
 // A broken body is reported where the body was declared, the nodes it breaks
 // at having been lowered from no piece of source of their own.
 TEST(MirVerifyTest, ABrokenBodyIsReportedWhereItWasDeclared) {
-  constexpr diag::SourceSpan kDeclared{.start = 10, .end = 90};
+  constexpr source::SpanId kDeclared{
+      .owner = {.value = 0}, .local_id = {.value = 0}};
   const CompilationUnit unit =
       UnitWithCode([&](CompilationUnit& u, CallableCode& code) {
         code.span = kDeclared;
-        Builder body(code.Body(), diag::SourceSpan{});
+        Builder body(code.Body(), source::SpanId{});
         const ExprId value =
             body.Add(Expr{.data = NullLiteral{}, .type = u.builtins.int_type});
         body.AppendStmt(
@@ -1493,8 +1494,7 @@ TEST(MirVerifyTest, ABrokenBodyIsReportedWhereItWasDeclared) {
     Verify(unit);
     FAIL() << "a body assigning to no place was accepted";
   } catch (const InternalError& error) {
-    EXPECT_EQ(
-        diag::InternalFailure(error).primary.span, diag::DiagSpan{kDeclared});
+    EXPECT_EQ(diag::InternalFailure(error).span, kDeclared);
   }
 }
 
@@ -1537,14 +1537,14 @@ TEST(MirVerifyTest, AMoveIsTheLastUseOfAWholeLocal) {
       const TypeId type = u.builtins.int_type;
       const LocalId moved = code.locals.Add(LocalDecl{.type = type});
       const LocalId taker = code.locals.Add(LocalDecl{.type = type});
-      Builder body(code.Body(), diag::SourceSpan{});
+      Builder body(code.Body(), source::SpanId{});
       // Declared by a block expression, whose value moves it and then names
       // it.
       if (shape == Shape::kNamedInItsBlocksValue) {
         const TypeId pair =
             u.types.Intern(Type{TupleType{.elements = {type, type}}});
         Block steps;
-        Builder steps_at(steps, diag::SourceSpan{});
+        Builder steps_at(steps, source::SpanId{});
         steps_at.AppendStmt(
             LocalDeclStmt{
                 .target = moved,
@@ -1606,7 +1606,7 @@ TEST(MirVerifyTest, AMoveIsTheLastUseOfAWholeLocal) {
       }
       if (shape == Shape::kAddressKeptInANestedBlock) {
         Block nested;
-        Builder nested_at(nested, diag::SourceSpan{});
+        Builder nested_at(nested, source::SpanId{});
         nested_at.AppendStmt(
             LocalDeclStmt{
                 .target = code.locals.Add(LocalDecl{.type = pointer}),
@@ -1674,7 +1674,7 @@ TEST(MirVerifyTest, AMoveIsTheLastUseOfAWholeLocal) {
           body.AppendStmt(ExprStmt{.expr = assign_address(body, kept)});
         } else {
           Block nested;
-          Builder nested_at(nested, diag::SourceSpan{});
+          Builder nested_at(nested, source::SpanId{});
           nested_at.AppendStmt(
               ExprStmt{.expr = assign_address(nested_at, kept)});
           body.AppendStmt(BlockStmt{.scope = body.AddScope(std::move(nested))});
@@ -1682,7 +1682,7 @@ TEST(MirVerifyTest, AMoveIsTheLastUseOfAWholeLocal) {
       }
       if (shape == Shape::kNamedInTheMovingStatement) {
         Block steps;
-        Builder steps_at(steps, diag::SourceSpan{});
+        Builder steps_at(steps, source::SpanId{});
         steps_at.AppendStmt(ExprStmt{.expr = copy_of_moved(steps_at)});
         const ExprId value = steps_at.Add(
             Expr{
@@ -1705,7 +1705,7 @@ TEST(MirVerifyTest, AMoveIsTheLastUseOfAWholeLocal) {
                           shape == Shape::kInABranch ||
                           shape == Shape::kInALoopBody;
       Block inner;
-      Builder inner_at(inner, diag::SourceSpan{});
+      Builder inner_at(inner, source::SpanId{});
       Builder at = inside ? inner_at : body;
       ExprId taken = at.Add(
           Expr{
@@ -1803,9 +1803,9 @@ TEST(MirVerifyTest, AMoveIsTheLastUseOfAWholeLocal) {
     const LocalId cursor = code.locals.Add(LocalDecl{.type = holder});
     const LocalId moved = code.locals.Add(LocalDecl{.type = type});
     const LocalId taker = code.locals.Add(LocalDecl{.type = type});
-    Builder body(code.Body(), diag::SourceSpan{});
+    Builder body(code.Body(), source::SpanId{});
     Block each;
-    Builder each_at(each, diag::SourceSpan{});
+    Builder each_at(each, source::SpanId{});
     each_at.AppendStmt(
         LocalDeclStmt{
             .target = moved,
@@ -1911,7 +1911,7 @@ TEST(MirVerifyTest, EveryBuildRefusesAMoveOfPartOfALocal) {
             u.types.Intern(Type{TupleType{.elements = {type, type}}});
         const LocalId local = code.locals.Add(LocalDecl{.type = pair});
         const LocalId taker = code.locals.Add(LocalDecl{.type = type});
-        Builder body(code.Body(), diag::SourceSpan{});
+        Builder body(code.Body(), source::SpanId{});
         body.AppendStmt(
             LocalDeclStmt{
                 .target = local,
@@ -1954,7 +1954,7 @@ TEST(MirVerifyTest, AMoveTakesAValueALocalHoldsInItsBox) {
           Type{PointerType{.pointee = type, .ownership = ownership}});
       const LocalId held = code.locals.Add(LocalDecl{.type = owner});
       const LocalId taker = code.locals.Add(LocalDecl{.type = type});
-      Builder body(code.Body(), diag::SourceSpan{});
+      Builder body(code.Body(), source::SpanId{});
       body.AppendStmt(
           LocalDeclStmt{
               .target = held,
@@ -2010,7 +2010,7 @@ TEST(MirVerifyTest, AValueHandedMeetsTheTypeItIsHandedTo) {
     return UnitWithCode([=](CompilationUnit& u, CallableCode& code) {
       const TypeId held = u.builtins.int_type;
       code.result_type = held;
-      Builder body(code.Body(), diag::SourceSpan{});
+      Builder body(code.Body(), source::SpanId{});
       const ExprId value = body.Add(
           Expr{
               .data = NullLiteral{},
@@ -2104,7 +2104,7 @@ TEST(MirVerifyTest, ALocalIsNamedAtTheTypeItIsDeclared) {
       const LocalId local = code.locals.Add(
           LocalDecl{.type = reference(support::Mutability::kMutable)});
       code.params.push_back(local);
-      Builder body(code.Body(), diag::SourceSpan{});
+      Builder body(code.Body(), source::SpanId{});
       const ExprId read = body.Read(body.Deref(
           u.types, body.LocalPlace(local, reference(named_as)),
           u.builtins.int_type));
@@ -2142,7 +2142,7 @@ TEST(MirVerifyTest, AnAddressMovesByACountAndYieldsWhatItPointsAt) {
           held, wrong == Wrong::kTakenThroughAnOwner
                     ? PointerOwnership::kUnique
                     : PointerOwnership::kBorrowed);
-      Builder body(code.Body(), diag::SourceSpan{});
+      Builder body(code.Body(), source::SpanId{});
       const ExprId start =
           body.Add(Expr{.data = NullLiteral{}, .type = address});
       const ExprId count = body.Add(
@@ -2210,7 +2210,7 @@ TEST(MirVerifyTest, ACompositesPartsAreOfTheirPositionsTypes) {
         case Built::kNeither:
           break;
       }
-      Builder body(code.Body(), diag::SourceSpan{});
+      Builder body(code.Body(), source::SpanId{});
       std::vector<ExprId> values;
       for (const bool of_its_type : of_position_type) {
         values.push_back(body.Add(
@@ -2393,7 +2393,7 @@ TEST(MirVerifyTest, CodeNamedAsAValueIsOfTheTypeTheCodeHas) {
         [named_as, at_its_own_type](CompilationUnit& u, CallableCode& code) {
           // A body of a class of the unit taking an `int` and doing nothing,
           // which is also the entry of itself where the class gives it one.
-          CallableCode named = CallableCode::Defined(diag::SourceSpan{});
+          CallableCode named = CallableCode::Defined(source::SpanId{});
           named.result_type = u.builtins.void_type;
           named.params.push_back(named.AddLocal(u.builtins.int_type));
           const TypeId own = FunctionTypeOf(u.types, named);
@@ -2415,7 +2415,7 @@ TEST(MirVerifyTest, CodeNamedAsAValueIsOfTheTypeTheCodeHas) {
               named_as == Named::kBody
                   ? ReferenceTarget{FunctionRef{.callable = slot}}
                   : ReferenceTarget{DispatchEntryRef{.method = slot}};
-          Builder body(code.Body(), diag::SourceSpan{});
+          Builder body(code.Body(), source::SpanId{});
           const ExprId reference = body.Add(
               Expr{.data = ReferenceExpr{.target = target}, .type = stated});
           body.AppendStmt(
@@ -2444,7 +2444,7 @@ TEST(MirVerifyTest, CodeNamedAsAValueIsOfTheTypeTheCodeHas) {
 TEST(MirVerifyTest, ACastReadsAValueAsATypeEveryTargetConvertsItTo) {
   const auto casting = [](auto from, auto to) {
     return UnitWithCode([=](CompilationUnit& u, CallableCode& code) {
-      Builder body(code.Body(), diag::SourceSpan{});
+      Builder body(code.Body(), source::SpanId{});
       const ExprId value =
           body.Add(Expr{.data = NullLiteral{}, .type = from(u)});
       const ExprId cast =
@@ -2580,7 +2580,7 @@ TEST(MirVerifyTest, ACallOfADeclaredOperationHandsWhatItsDeclarationTakes) {
       const TypeId type = type_of(u);
       const LocalId value = code.AddLocal(type);
       const LocalId other = code.AddLocal(u.builtins.int_type);
-      Builder body(code.Body(), diag::SourceSpan{});
+      Builder body(code.Body(), source::SpanId{});
       Handed handed = hand(
           u, body, body.LocalPlace(value, type),
           body.LocalPlace(other, u.builtins.int_type));
@@ -2717,7 +2717,7 @@ TEST(MirVerifyTest, ACallOfADeclaredOperationHandsWhatItsDeclarationTakes) {
       const LocalId start = code.AddLocal(position);
       const LocalId run = code.AddLocal(run_of(u));
       const LocalId written_at = code.AddLocal(u.builtins.source_location);
-      Builder body(code.Body(), diag::SourceSpan{});
+      Builder body(code.Body(), source::SpanId{});
       body.AppendStmt(
           ExprStmt{
               .expr = body.Add(
@@ -2780,14 +2780,14 @@ TEST(MirVerifyTest, ABlockExpressionYieldsNothingThatEndsWithIt) {
   const auto yielding = [](const auto& yield) {
     return UnitWithCode([&](CompilationUnit& u, CallableCode& code) {
       const TypeId array = FourOf(u.types, u.builtins.int_type);
-      Builder body(code.Body(), diag::SourceSpan{});
+      Builder body(code.Body(), source::SpanId{});
       const LocalId outer = code.locals.Add(LocalDecl{.type = array});
       body.AppendStmt(
           LocalDeclStmt{
               .target = outer,
               .init = body.Add(Expr{.data = NullLiteral{}, .type = array})});
       Block steps;
-      Builder steps_at(steps, diag::SourceSpan{});
+      Builder steps_at(steps, source::SpanId{});
       const LocalId own = code.locals.Add(LocalDecl{.type = array});
       steps_at.AppendStmt(
           LocalDeclStmt{
@@ -3074,7 +3074,7 @@ auto DeclareAClosure(
   ClosureDecl closure;
   const FieldId field = closure.fields.Add(FieldDecl{.type = captured});
   closure.field_order = {field};
-  CallableCode invoke = CallableCode::Defined(diag::SourceSpan{});
+  CallableCode invoke = CallableCode::Defined(source::SpanId{});
   invoke.receiver = invoke.AddLocal(u.types.Intern(
       Type{PointerType{
           .pointee = closure_type,
@@ -3088,7 +3088,7 @@ auto DeclareAClosure(
     invoke.params.push_back(invoke.AddLocal(param));
   }
   invoke.result_type = result;
-  Builder body(invoke.Body(), diag::SourceSpan{});
+  Builder body(invoke.Body(), source::SpanId{});
   body.AppendStmt(
       ReturnStmt{
           .value = result == u.builtins.void_type
@@ -3142,7 +3142,7 @@ void CommitAnEffect(
     CompilationUnit& u, CallableCode& code, TypeId captured,
     const Capture& capture) {
   const OneFieldClosure effect = DeclareAnEffect(u, captured);
-  Builder body(code.Body(), diag::SourceSpan{});
+  Builder body(code.Body(), source::SpanId{});
   const TypeId keeper_pointer = u.builtins.deferred_effects_ptr;
   const LocalId keeper = code.AddLocal(keeper_pointer);
   body.AppendStmt(
@@ -3213,7 +3213,7 @@ auto UnitPassingOnACapture(const Referent& referent, const Made& made)
     ClosureDecl closure;
     const FieldId field = closure.fields.Add(FieldDecl{.type = reference});
     closure.field_order = {field};
-    CallableCode invoke = CallableCode::Defined(diag::SourceSpan{});
+    CallableCode invoke = CallableCode::Defined(source::SpanId{});
     const TypeId receiver_type = u.types.Intern(
         Type{PointerType{
             .pointee = outer_type,
@@ -3237,11 +3237,11 @@ auto UnitPassingOnACapture(const Referent& referent, const Made& made)
                                   .owner = outer, .slot = field}},
                   .type = type}));
         });
-    Builder(invoke.Body(), diag::SourceSpan{})
+    Builder(invoke.Body(), source::SpanId{})
         .AppendStmt(ReturnStmt{.value = std::nullopt});
     u.AddClosureBody(outer, std::move(invoke));
     u.DefineClosure(outer, std::move(closure));
-    Builder body(code.Body(), diag::SourceSpan{});
+    Builder body(code.Body(), source::SpanId{});
     const ExprId init = made(u, code, body, reference);
     body.AppendStmt(
         ExprStmt{
@@ -3452,7 +3452,7 @@ TEST(MirVerifyTest, AnAnswerDependsOnWhatItsEntryBoundsByIt) {
     return UnitWithCode([=](CompilationUnit& u, CallableCode& code) {
       const TypeId value = u.builtins.int_type;
       const TypeId reference = ReadOnlyReferenceTo(u, value);
-      Builder body(code.Body(), diag::SourceSpan{});
+      Builder body(code.Body(), source::SpanId{});
       const ExprId captured =
           borrows_a_made_value
               ? BorrowOfAMadeValue(code, body, value, reference)
@@ -3510,11 +3510,11 @@ TEST(MirVerifyTest, AClosureAnObjectKeepsRefersToNothingEndingBeforeIt) {
       const TypeId reference = ReadOnlyReferenceTo(u, value);
       const TypeId wait =
           WaitBuiltBy(u.types, support::BuiltinFn::kWaitOnPropertyEvaluation);
-      Builder body(code.Body(), diag::SourceSpan{});
+      Builder body(code.Body(), source::SpanId{});
       const LocalId outer = DeclaredNull(code, body, value);
       const LocalId keeper = DeclaredNull(code, body, wait);
       Block steps;
-      Builder steps_at(steps, diag::SourceSpan{});
+      Builder steps_at(steps, source::SpanId{});
       const auto borrow_of = [&](LocalId local) {
         return steps_at.Add(
             Expr{
@@ -3601,7 +3601,7 @@ TEST(MirVerifyTest, AnEntryAnotherUnitDefinesHoldsNothingOfItsOwn) {
               .defining_unit = defining, .path = {}, .shape = StructRecord{}});
       if (declared.record_methods) {
         DeclareEquality(
-            u, RecordId{0}, CallableCode::Defined(diag::SourceSpan{}));
+            u, RecordId{0}, CallableCode::Defined(source::SpanId{}));
       }
       const CallableId subroutine = u.AddSubroutineOfUnit(defining);
       const StaticVariableId variable = u.static_variables.Add(
@@ -3636,15 +3636,15 @@ TEST(MirVerifyTest, AnEntryAnotherUnitDefinesHoldsNothingOfItsOwn) {
 TEST(MirVerifyTest, ADefinitionEveryBodyStatesNamesNothingOneBodyHas) {
   const auto unit_whose_method_calls = [](bool a_named_function) {
     return UnitWithCode([&](CompilationUnit& u, CallableCode&) {
-      CallableCode callee = CallableCode::Defined(diag::SourceSpan{});
+      CallableCode callee = CallableCode::Defined(source::SpanId{});
       callee.result_type = u.builtins.void_type;
       const CallableId called = u.AddNamespaceCallable(std::move(callee));
       if (a_named_function) {
         u.named_callables.push_back(NamedCallable{.name = "g", .body = called});
       }
-      CallableCode method = CallableCode::Defined(diag::SourceSpan{});
+      CallableCode method = CallableCode::Defined(source::SpanId{});
       method.result_type = u.builtins.void_type;
-      Builder body(method.Body(), diag::SourceSpan{});
+      Builder body(method.Body(), source::SpanId{});
       const ExprId call = body.Add(
           Expr{
               .data =
@@ -3741,9 +3741,9 @@ TEST(MirVerifyTest, WhatEveryBodyStatesReachesNoClassOneBodyHas) {
         const ClassId own = u.DeclareClass();
         u.DefineClass(
             own, class_named(support::UnnamedClass{.disambiguator = 0}));
-        CallableCode method = CallableCode::Defined(diag::SourceSpan{});
+        CallableCode method = CallableCode::Defined(source::SpanId{});
         method.result_type = u.builtins.void_type;
-        Builder body(method.Body(), diag::SourceSpan{});
+        Builder body(method.Body(), source::SpanId{});
         const ExprId object =
             body.Add(Expr{.data = NullLiteral{}, .type = u.builtins.int_type});
         const ExprId member = body.Add(
@@ -3791,7 +3791,7 @@ TEST(MirVerifyTest, ADeclaredClassHoldsNothingAndAnOwnBodyIsHere) {
         const ClassId id = u.DeclareClass();
         if (declared.method_body) {
           u.AddClassCallable(
-              id, std::nullopt, CallableCode::Defined(diag::SourceSpan{}));
+              id, std::nullopt, CallableCode::Defined(source::SpanId{}));
         }
         if (declared.object_record) {
           cls.definition = ConstantValue{NullValue{}};
@@ -3862,7 +3862,7 @@ TEST(MirVerifyTest, TheOwnersOfAUnitsCallablesCohere) {
       cls.base = ClassRef{ClassObjectRootRef{}};
       u.DefineClass(id, std::move(cls));
       const auto member = [&] {
-        CallableCode code = CallableCode::Defined(diag::SourceSpan{});
+        CallableCode code = CallableCode::Defined(source::SpanId{});
         code.result_type = u.builtins.void_type;
         return code;
       };
@@ -3920,8 +3920,8 @@ TEST(MirVerifyTest, ARecordThisUnitDefinesStatesEveryMethod) {
               .defining_unit = std::nullopt,
               .path = {},
               .shape = StructRecord{}});
-      CallableCode code = with_body ? CallableCode::Defined(diag::SourceSpan{})
-                                    : CallableCode{};
+      CallableCode code =
+          with_body ? CallableCode::Defined(source::SpanId{}) : CallableCode{};
       code.result_type = u.builtins.void_type;
       DeclareEquality(u, RecordId{0}, std::move(code));
     });
@@ -3948,7 +3948,7 @@ TEST(MirVerifyTest, OnlyDispatchReachesAMethodLeftAbstract) {
       Class cls;
       CallableCode member = left_abstract
                                 ? CallableCode{}
-                                : CallableCode::Defined(diag::SourceSpan{});
+                                : CallableCode::Defined(source::SpanId{});
       member.result_type = u.builtins.void_type;
       const ClassId owner = u.DeclareClass();
       const CallableId called = u.AddClassCallable(
@@ -4001,7 +4001,7 @@ TEST(MirVerifyTest, CodeNamedAsAValueIsAMethodOrANamespaceBody) {
       const ClassId owner = u.DeclareClass();
       Class cls;
       cls.base = ClassRef{ClassObjectRootRef{}};
-      CallableCode body = CallableCode::Defined(diag::SourceSpan{});
+      CallableCode body = CallableCode::Defined(source::SpanId{});
       body.result_type = u.builtins.void_type;
       const TypeId type = FunctionTypeOf(u.types, body);
       CallableCode decl = std::move(body);
@@ -4057,7 +4057,7 @@ TEST(MirVerifyTest, CodeNamedAsAValueIsAMethodOrANamespaceBody) {
       const ReferenceTarget target =
           as_entry ? ReferenceTarget{DispatchEntryRef{.method = callable}}
                    : ReferenceTarget{FunctionRef{.callable = callable}};
-      Builder at(code.Body(), diag::SourceSpan{});
+      Builder at(code.Body(), source::SpanId{});
       at.AppendStmt(
           LocalDeclStmt{
               .target = code.locals.Add(LocalDecl{.type = type}),
@@ -4098,7 +4098,7 @@ TEST(MirVerifyTest, CodeNamedAsAValueIsAMethodOrANamespaceBody) {
 TEST(MirVerifyTest, ACallReportingAtItsCallerIsHandedWhereThatIs) {
   const auto place_of_its_own = [](const CompilationUnit& u, Builder body) {
     return BuildSourceLocation(
-        u, diag::SourcePosition{.file = "test.sv", .line = 1, .column = 2},
+        u, source::PresumedLoc{.file = "test.sv", .line = 1, .column = 2},
         body);
   };
   const auto finish = [](const CompilationUnit& u, Builder body,
@@ -4122,7 +4122,7 @@ TEST(MirVerifyTest, ACallReportingAtItsCallerIsHandedWhereThatIs) {
           code.locals.Add(LocalDecl{.type = u.builtins.source_location});
       code.params.push_back(handed);
       code.caller_location = handed;
-      Builder body(code.Body(), diag::SourceSpan{});
+      Builder body(code.Body(), source::SpanId{});
       finish(
           u, body,
           body.Add(MakeCopyExpr(
@@ -4214,11 +4214,11 @@ template <typename Fill>
 auto UnitWhoseCleanupHolds(const Fill& fill) -> CompilationUnit {
   return UnitWithCode([&](CompilationUnit& unit, CallableCode& code) {
     Block labelled;
-    Builder labelled_at(labelled, diag::SourceSpan{});
+    Builder labelled_at(labelled, source::SpanId{});
     Block cleanup;
     fill(unit, code, labelled_at.Into(cleanup));
     labelled_at.AppendFinally(Block{}, std::move(cleanup));
-    Builder body(code.Body(), diag::SourceSpan{});
+    Builder body(code.Body(), source::SpanId{});
     body.AppendStmt(
         BlockStmt{
             .scope = body.AddScope(std::move(labelled)),
@@ -4246,7 +4246,7 @@ TEST(MirVerifyTest, ACleanupLeavesOnlyByRunningToItsEnd) {
   ExpectRefused(
       UnitWhoseCleanupHolds([](CompilationUnit& u, CallableCode&,
                                Builder cleanup) {
-        CallableCode callee = CallableCode::Defined(diag::SourceSpan{});
+        CallableCode callee = CallableCode::Defined(source::SpanId{});
         callee.result_type = u.builtins.void_type;
         const CallableId called = u.AddNamespaceCallable(std::move(callee));
         AppendCall(

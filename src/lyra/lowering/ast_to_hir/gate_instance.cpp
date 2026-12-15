@@ -64,13 +64,13 @@ auto StructuralScopeLowerer::LowerGateInstance(
   const slang::ast::PrimitiveSymbol& primitive = gate.primitiveType;
   if (primitive.primitiveKind == slang::ast::PrimitiveSymbol::UserDefined) {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedStructuralMember,
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedStructuralMember,
         "a user-defined primitive instance is not yet supported");
   }
   const std::optional<BuiltInGateType> type = BuiltInGateTypeOf(primitive.name);
   if (!type.has_value()) {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedStructuralMember,
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedStructuralMember,
         "a '{}' switch instance is not yet supported", primitive.name);
   }
 
@@ -177,7 +177,7 @@ auto StructuralScopeLowerer::LowerGateInstance(
   if (!sensitivity) return std::unexpected(std::move(sensitivity.error()));
 
   return hir::GateInstance{
-      .span = span,
+      .span = frame.InternSpan(span),
       .kind = *std::move(kind),
       .strength = strength,
       .delay = std::move(delay),

@@ -63,7 +63,7 @@ class SynthesizedFunction {
 
  private:
   UnitLowerer* unit_lowerer_;
-  mir::CallableCode code_ = mir::CallableCode::Defined(diag::SourceSpan{});
+  mir::CallableCode code_ = mir::CallableCode::Defined(source::SpanId{});
   CallableBindings bindings_;
   WalkFrame frame_;
   std::vector<mir::LocalId> params_;

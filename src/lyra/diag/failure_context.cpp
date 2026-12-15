@@ -14,22 +14,22 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::diag {
 
 namespace {
 
-// What an exception left behind on its way out: the innermost place, and the
+// What an exception left behind on its way out: the innermost span, and the
 // names from the innermost outward, already joined as a reader sees them, as
 // far as they fit. A trail is written while the exception unwinds, so writing
 // it allocates nothing, which an exception thrown because memory ran out could
 // not survive; and it is trivially destructible, so no thread-exit destructor
 // is registered with the C library, a registration that ends the process
 // outright where memory has run out. The names a trail keeps are the
-// innermost, which place the failure.
+// innermost, which say where the failure was.
 struct Trail {
-  std::optional<SourceSpan> place;
+  source::SpanId span;
   std::array<char, 1024> names{};
   std::size_t names_length = 0;
 
@@ -63,9 +63,9 @@ auto Work() -> ThreadWork& {
 // piece of work, so what an earlier exception left behind is not about it. That
 // happens when something caught the exception and went on without asking what
 // it had passed through.
-FailureContext::FailureContext(std::optional<Named> named, SourceSpan place)
+FailureContext::FailureContext(std::optional<Named> named, source::SpanId span)
     : named_(named),
-      place_(place),
+      span_(span),
       exceptions_in_flight_(std::uncaught_exceptions()) {
   ThreadWork& work = Work();
   if (work.in_progress == 0 && exceptions_in_flight_ == 0) {
@@ -74,24 +74,24 @@ FailureContext::FailureContext(std::optional<Named> named, SourceSpan place)
   ++work.in_progress;
 }
 
-FailureContext::FailureContext(SourceSpan place)
-    : FailureContext(std::nullopt, place) {
+FailureContext::FailureContext(source::SpanId span)
+    : FailureContext(std::nullopt, span) {
 }
 
 auto FailureContext::InUnit(std::string_view name) -> FailureContext {
-  return {Named{.what = "in unit", .name = name}, SourceSpan{}};
+  return {Named{.what = "in unit", .name = name}, source::SpanId{}};
 }
 
 auto FailureContext::InLowering(std::string_view name) -> FailureContext {
-  return {Named{.what = "in lowering", .name = name}, SourceSpan{}};
+  return {Named{.what = "in lowering", .name = name}, source::SpanId{}};
 }
 
 auto FailureContext::InPass(std::string_view name) -> FailureContext {
-  return {Named{.what = "in pass", .name = name}, SourceSpan{}};
+  return {Named{.what = "in pass", .name = name}, source::SpanId{}};
 }
 
-auto FailureContext::InFunction(std::string_view name, SourceSpan declared_at)
-    -> FailureContext {
+auto FailureContext::InFunction(
+    std::string_view name, source::SpanId declared_at) -> FailureContext {
   return {Named{.what = "in function", .name = name}, declared_at};
 }
 
@@ -102,8 +102,8 @@ FailureContext::~FailureContext() {
     return;
   }
   Trail& trail = work.trail;
-  if (!trail.place.has_value() && place_ != SourceSpan{}) {
-    trail.place = place_;
+  if (!trail.span.IsValid() && span_.IsValid()) {
+    trail.span = span_;
   }
   if (named_.has_value()) {
     if (trail.names_length != 0) {
@@ -118,17 +118,16 @@ auto InternalFailure(const std::exception& failure) -> Diagnostic {
   // defect to report as an invariant the compiler checked itself.
   const auto* checked = dynamic_cast<const InternalError*>(&failure);
   const Trail trail = std::exchange(Work().trail, Trail{});
-  const DiagSpan place = trail.place.has_value() ? DiagSpan{*trail.place}
-                                                 : DiagSpan{UnknownSpan{}};
+  const source::SpanId span = trail.span;
   const std::string names = trail.names_length == 0
                                 ? std::string{}
                                 : std::format(" ({})", trail.Names());
   if (checked != nullptr) {
     return Make(
-        place, DiagCode::kInternalFailure, "{}{}", checked->Invariant(), names);
+        span, DiagCode::kInternalFailure, "{}{}", checked->Invariant(), names);
   }
   return Make(
-      place, DiagCode::kInternalFailure, "an exception nothing handles ({}){}",
+      span, DiagCode::kInternalFailure, "an exception nothing handles ({}){}",
       failure.what(), names);
 }
 

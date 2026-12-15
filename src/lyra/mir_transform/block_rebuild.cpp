@@ -11,7 +11,6 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/failure_context.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/mir/block_id.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/callable_code.hpp"
@@ -19,11 +18,12 @@
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/operand_use.hpp"
 #include "lyra/mir/stmt.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::mir_transform {
 
 BlockRebuild::BlockRebuild(
-    const mir::Block& from, const RebuildRules& rules, diag::SourceSpan around)
+    const mir::Block& from, const RebuildRules& rules, source::SpanId around)
     : from_(&from),
       rules_(&rules),
       carried_exprs_(from.exprs.size()),
@@ -48,7 +48,7 @@ auto BlockRebuild::Expr(mir::ExprId old) -> mir::ExprId {
     return id;
   }
   const diag::FailureContext at(expr.span);
-  const diag::SourceSpan around = std::exchange(span_, expr.span);
+  const source::SpanId around = std::exchange(span_, expr.span);
   std::optional<mir::Expr> replaced = rules_->expr(*this, old);
   mir::Expr standing =
       replaced.has_value()
@@ -73,7 +73,7 @@ auto BlockRebuild::Stmt(mir::StmtId old) -> mir::StmtId {
   }
   const mir::Stmt& stmt = from_->stmts.Get(old);
   const diag::FailureContext at(stmt.span);
-  const diag::SourceSpan around = std::exchange(span_, stmt.span);
+  const source::SpanId around = std::exchange(span_, stmt.span);
   std::optional<mir::StmtData> replaced = rules_->stmt(*this, stmt);
   const mir::StmtId id = to_.stmts.Add(
       mir::Stmt{

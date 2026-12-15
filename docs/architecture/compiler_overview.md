@@ -135,11 +135,13 @@ diagnostics are kept apart from the others' while it is lowered, and join the ru
 order the design lists the units, so what is shown is the same whichever unit finished first. One
 text lowered several times, such as a block a generate loop builds once per index, reports the same
 gap each time, and the report keeps it once, as the front end keeps one of a diagnostic every
-instance raises alike. Once an error arrives past that many, the report keeps no error or warning
-more, says that it stopped, and no unit not yet started is lowered. A failure of the compiler's own
-is kept whatever the limit, since it is no gap of the design and the run's exit status says it
-happened. The limit decides only what is shown and when the run stops starting work; every unit that
-is started runs the same stages.
+instance raises alike. A report names its piece of source by the id its lowering gave it, and the id
+becomes a span only when the report is shown, so it is one report wherever it says the same thing at
+the same span, whatever id each lowering gave that piece. Once an error arrives past that many, the
+report keeps no error or warning more, says that it stopped, and no unit not yet started is lowered.
+A failure of the compiler's own is kept whatever the limit, since it is no gap of the design and the
+run's exit status says it happened. The limit decides only what is shown and when the run stops
+starting work; every unit that is started runs the same stages.
 
 **A request names the products it is answered with.** Asking the compiler for something is calling
 the entry for what is wanted -- the elaborated source, the design's HIR, every unit modelled

@@ -84,7 +84,7 @@ struct WrittenActuals {
   // The arguments of a call made through `interface`.
   auto Through(
       const hir::CalleeInterface& interface, WalkFrame frame,
-      diag::SourceSpan span) && -> std::vector<std::optional<hir::ExprId>> {
+      source::Span span) && -> std::vector<std::optional<hir::ExprId>> {
     for (const std::size_t position : omitted) {
       if (position >= interface.params.size()) {
         throw InternalError(
@@ -94,7 +94,7 @@ struct WrittenActuals {
           hir::Expr{
               .type = interface.params[position].type,
               .data = hir::CalleeDefaultExpr{},
-              .span = span});
+              .span = frame.InternSpan(span)});
     }
     return std::move(values);
   }
@@ -104,7 +104,7 @@ struct WrittenActuals {
   auto Omitting(
       const slang::ast::SubroutineSymbol& callee, UnitLowerer& unit_lowerer,
       WalkFrame frame,
-      diag::SourceSpan
+      source::Span
           span) && -> diag::Result<std::vector<std::optional<hir::ExprId>>> {
     for (const std::size_t position : omitted) {
       auto type = unit_lowerer.InternType(
@@ -112,7 +112,9 @@ struct WrittenActuals {
       if (!type) return std::unexpected(std::move(type.error()));
       values[position] = frame.Exprs().Add(
           hir::Expr{
-              .type = *type, .data = hir::CalleeDefaultExpr{}, .span = span});
+              .type = *type,
+              .data = hir::CalleeDefaultExpr{},
+              .span = frame.InternSpan(span)});
     }
     return std::move(values);
   }
@@ -157,7 +159,7 @@ auto RunningClass(const WalkFrame& frame) -> const slang::ast::ClassType& {
 template <ExprLowerer Lowerer>
 auto ObjectOfCall(
     Lowerer& lowerer, const WalkFrame& frame,
-    const slang::ast::Expression* handle, diag::SourceSpan span)
+    const slang::ast::Expression* handle, source::Span span)
     -> diag::Result<hir::ExprId> {
   if (handle != nullptr) {
     auto lowered = lowerer.LowerExpr(*handle, frame);
@@ -166,7 +168,8 @@ auto ObjectOfCall(
   }
   auto type = lowerer.Owner().InternType(RunningClass(frame), span);
   if (!type) return std::unexpected(std::move(type.error()));
-  return frame.Exprs().Add(hir::MakeRefExpr(hir::ThisHandle{}, *type, span));
+  return frame.Exprs().Add(
+      hir::MakeRefExpr(hir::ThisHandle{}, *type, frame.InternSpan(span)));
 }
 
 // The object an instance-method call runs on. A covergroup a class embeds calls
@@ -200,7 +203,7 @@ auto BuildStaticMemberCall(
   if (!lowered) return std::unexpected(std::move(lowered.error()));
   const hir::ExprId base_id = frame.Exprs().Add(*std::move(lowered));
   const hir::TypeId type = called.type;
-  const diag::SourceSpan span = called.span;
+  const source::SpanId span = called.span;
   return hir::MakeStaticMemberAccessExpr(
       base_id, frame.Exprs().Add(std::move(called)), type, span);
 }
@@ -214,7 +217,7 @@ template <ExprLowerer Lowerer>
 auto InvocationModeOf(
     Lowerer& lowerer, const WalkFrame& frame,
     const slang::ast::CallExpression& call, hir::ExprId receiver,
-    diag::SourceSpan span) -> diag::Result<hir::InvocationMode> {
+    source::Span span) -> diag::Result<hir::InvocationMode> {
   if (call.classQualifier == nullptr) return hir::InvocationMode::kVirtual;
   auto named = lowerer.Owner().InternType(*call.classQualifier, span);
   if (!named) return std::unexpected(std::move(named.error()));
@@ -230,7 +233,8 @@ auto InvocationModeOf(
       (*method)->flags.has(slang::ast::MethodFlags::Pure)) {
     return std::unexpected(
         diag::Make(
-            span, diag::DiagCode::kErrorInvalidFrontendSemantics,
+            frame.InternSpan(span),
+            diag::DiagCode::kErrorInvalidFrontendSemantics,
             base::DiagMessage(
                 "pure virtual method '{}' has no implementation for a call "
                 "through 'super' or a superclass scope to run",
@@ -246,7 +250,7 @@ auto InvocationModeOf(
 template <typename Lowerer>
 auto RecordSampledCells(
     Lowerer& lowerer, const WalkFrame& frame,
-    const slang::ast::CallExpression& call, diag::SourceSpan span)
+    const slang::ast::CallExpression& call, source::Span span)
     -> diag::Result<void> {
   if (call.arguments().empty()) {
     throw InternalError(
@@ -279,8 +283,7 @@ template <typename Lowerer>
 auto ResolveClockingEvent(
     Lowerer& lowerer, const WalkFrame& frame,
     const slang::ast::CallExpression& call, std::size_t clock_arg,
-    std::string_view name, diag::SourceSpan span)
-    -> diag::Result<ClockingEvent> {
+    std::string_view name, source::Span span) -> diag::Result<ClockingEvent> {
   if (const slang::ast::Expression* written = WrittenArgument(call, clock_arg);
       written != nullptr) {
     return ClockingEvent{
@@ -290,7 +293,7 @@ auto ResolveClockingEvent(
     return *std::move(clock);
   }
   return diag::Fail(
-      span, diag::DiagCode::kUnsupportedExpressionForm,
+      frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
       "'{}' names no clocking event and none is settled where it is "
       "written, so there is no event whose ticks it could count",
       name);
@@ -301,10 +304,10 @@ auto ResolveClockingEvent(
 template <typename Lowerer>
 auto LowerTicksBack(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::Expression* ticks_back,
-    diag::SourceSpan span) -> diag::Result<hir::Expr> {
+    source::Span span) -> diag::Result<hir::Expr> {
   if (ticks_back == nullptr) {
     return hir::MakeIntLiteral(
-        1, lowerer.Owner().Unit().builtins.int_type, span);
+        1, lowerer.Owner().Unit().builtins.int_type, frame.InternSpan(span));
   }
   return lowerer.LowerExpr(*ticks_back, frame);
 }
@@ -323,7 +326,7 @@ auto LowerSampledClock(
     Lowerer& lowerer, const WalkFrame& frame,
     const slang::ast::CallExpression& call, std::size_t clock_arg,
     const slang::ast::Expression* gate, std::string_view name,
-    diag::SourceSpan span) -> diag::Result<hir::EventControl> {
+    source::Span span) -> diag::Result<hir::EventControl> {
   auto clock_or =
       ResolveClockingEvent(lowerer, frame, call, clock_arg, name, span);
   if (!clock_or) return std::unexpected(std::move(clock_or.error()));
@@ -346,7 +349,7 @@ auto LowerSampledClock(
                     .op = hir::BinaryOp::kLogicalAnd,
                     .lhs = *entry.condition,
                     .rhs = gate_id},
-            .span = span,
+            .span = frame.InternSpan(span),
         });
   }
   return event_or;
@@ -365,7 +368,7 @@ auto LowerSampledClock(
 template <ExprLowerer Lowerer>
 auto LowerSampledHistoryExpr(
     Lowerer& lowerer, const WalkFrame& frame,
-    const slang::ast::CallExpression& call, diag::SourceSpan span)
+    const slang::ast::CallExpression& call, source::Span span)
     -> diag::Result<std::optional<hir::Expr>> {
   if (!call.isSystemCall()) {
     return std::optional<hir::Expr>{std::nullopt};
@@ -398,7 +401,7 @@ auto LowerSampledHistoryExpr(
       }));
   if (reads_triggered) {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedExpressionForm,
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
         "'{}' of an event's or a sequence's triggered state is not yet "
         "supported",
         name);
@@ -428,7 +431,7 @@ auto LowerSampledHistoryExpr(
                         .reading = change->reading},
                 .arguments = {operand},
             },
-        .span = span,
+        .span = frame.InternSpan(span),
     }};
   }
   auto ticks_or =
@@ -445,7 +448,7 @@ auto LowerSampledHistoryExpr(
           hir::CallExpr{
               .callee = hir::PastValueRef{.clock = *std::move(clock_or)},
               .arguments = {operand, ticks}},
-      .span = span,
+      .span = frame.InternSpan(span),
   }};
 }
 
@@ -487,12 +490,12 @@ struct ObjectOfScope {
 
 auto ObjectDeclaring(
     UnitLowerer& unit_lowerer, const WalkFrame& frame, RouteOrigin origin,
-    const slang::ast::SubroutineSymbol& sym, diag::SourceSpan span)
+    const slang::ast::SubroutineSymbol& sym, source::Span span)
     -> diag::Result<ObjectOfScope> {
   const slang::ast::Scope* owner = sym.getParentScope();
   if (owner == nullptr) {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedExpressionForm,
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
         "a subroutine declared in this kind of scope is not yet supported");
   }
   auto walked =
@@ -502,7 +505,7 @@ auto ObjectDeclaring(
   const auto* on = std::get_if<InPublishedScope>(&route.place);
   if (on == nullptr || !on->within.empty()) {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedExpressionForm,
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
         "a subroutine of another instance reached this way is not yet "
         "supported");
   }
@@ -524,10 +527,10 @@ auto ObjectDeclaring(
 auto LowerObjectSubroutineCall(
     UnitLowerer& unit_lowerer, WalkFrame frame, RouteOrigin origin,
     const slang::ast::SubroutineSymbol& sym, WrittenActuals actuals,
-    diag::SourceSpan span) -> diag::Result<hir::Expr> {
+    source::Span span) -> diag::Result<hir::Expr> {
   const auto refuse = [&](base::DiagFormat<> message) {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedExpressionForm,
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
         base::DiagMessage(message));
   };
   auto on = ObjectDeclaring(unit_lowerer, frame, std::move(origin), sym, span);
@@ -555,7 +558,7 @@ auto LowerObjectSubroutineCall(
                       .callable = *callable},
               .arguments =
                   std::move(actuals).Through(prototype.interface, frame, span)},
-      .span = span,
+      .span = frame.InternSpan(span),
   };
 }
 
@@ -568,7 +571,7 @@ auto ReachImportScope(
     UnitLowerer& unit_lowerer, const WalkFrame& frame,
     const slang::ast::CallExpression& call,
     const slang::ast::SubroutineSymbol& sym,
-    std::span<const std::size_t> omitted, diag::SourceSpan span)
+    std::span<const std::size_t> omitted, source::Span span)
     -> diag::Result<std::optional<hir::ImportDeclaringScope>> {
   const auto formals = sym.getArguments();
   const auto evaluator_name = [&](std::size_t position) {
@@ -647,7 +650,7 @@ auto LowerHeldInterfaceCall(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::Expression& held,
     const slang::ast::VirtualInterfaceType& handle_type,
     const slang::ast::SubroutineSymbol& sym, WrittenActuals actuals,
-    diag::SourceSpan span) -> diag::Result<hir::Expr> {
+    source::Span span) -> diag::Result<hir::Expr> {
   auto& unit_lowerer = lowerer.Owner();
   auto handle = lowerer.LowerExpr(held, frame);
   if (!handle) return std::unexpected(std::move(handle.error()));
@@ -676,7 +679,7 @@ auto LowerHeldInterfaceCall(
                       .callable = *callable},
               .arguments =
                   std::move(actuals).Through(prototype.interface, frame, span)},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 // A call to a system task or function (LRM 20, 21), or to a method the
@@ -687,7 +690,7 @@ template <ExprLowerer Lowerer>
 auto LowerSystemCall(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::CallExpression& call,
     std::vector<std::optional<hir::ExprId>> arg_ids,
-    std::optional<hir::TypeId> receiver_type, diag::SourceSpan span)
+    std::optional<hir::TypeId> receiver_type, source::Span span)
     -> diag::Result<hir::Expr> {
   auto& unit_lowerer = lowerer.Owner();
   const hir::TypePool& types = unit_lowerer.Unit().types;
@@ -721,7 +724,7 @@ auto LowerSystemCall(
                   .callee = hir::EnumMethodRef{.method = *enum_method},
                   .arguments = std::move(arg_ids),
               },
-          .span = span,
+          .span = frame.InternSpan(span),
       };
     }
   }
@@ -737,7 +740,7 @@ auto LowerSystemCall(
       return hir::Expr{
           .type = *type_id,
           .data = BuiltinCall(*kind, std::move(arg_ids)),
-          .span = span,
+          .span = frame.InternSpan(span),
       };
     }
   }
@@ -751,7 +754,7 @@ auto LowerSystemCall(
     return hir::Expr{
         .type = *type_id,
         .data = BuiltinCall(support::BuiltinFn::kTriggered, std::move(arg_ids)),
-        .span = span,
+        .span = frame.InternSpan(span),
     };
   }
 
@@ -769,7 +772,7 @@ auto LowerSystemCall(
       return hir::Expr{
           .type = *type_id,
           .data = BuiltinCall(*kind, std::move(arg_ids)),
-          .span = span,
+          .span = frame.InternSpan(span),
       };
     }
   }
@@ -789,7 +792,7 @@ auto LowerSystemCall(
       return hir::Expr{
           .type = *type_id,
           .data = BuiltinCall(*kind, std::move(arg_ids)),
-          .span = span,
+          .span = frame.InternSpan(span),
       };
     }
   }
@@ -818,7 +821,7 @@ auto LowerSystemCall(
       return hir::Expr{
           .type = *type_id,
           .data = BuiltinCall(*kind, std::move(arg_ids)),
-          .span = span,
+          .span = frame.InternSpan(span),
       };
     }
     if (auto iterator_method = LowerArrayIteratorMethodName(name);
@@ -865,7 +868,7 @@ auto LowerSystemCall(
                           .with_clause = std::move(with_clause),
                           .lowest_index = lowest_index},
                   .arguments = std::move(arg_ids)},
-          .span = span,
+          .span = frame.InternSpan(span),
       };
     }
   }
@@ -881,7 +884,7 @@ auto LowerSystemCall(
     return hir::Expr{
         .type = *type_id,
         .data = BuiltinCall(support::BuiltinFn::kClog2, std::move(arg_ids)),
-        .span = span,
+        .span = frame.InternSpan(span),
     };
   }
 
@@ -901,7 +904,7 @@ auto LowerSystemCall(
       return hir::Expr{
           .type = *type_id,
           .data = BuiltinCall(*real_fn, std::move(arg_ids)),
-          .span = span,
+          .span = frame.InternSpan(span),
       };
     }
   }
@@ -919,7 +922,7 @@ auto LowerSystemCall(
             hir::ConversionExpr{
                 .kind = hir::ConversionKind::kExplicit,
                 .operand = *arg_ids.front()},
-        .span = span,
+        .span = frame.InternSpan(span),
     };
   }
 
@@ -952,7 +955,7 @@ auto LowerSystemCall(
                     hir::IterationBindingRef{
                         .clause = *clause,
                         .role = hir::IterationBindingRole::kIndex}},
-        .span = span,
+        .span = frame.InternSpan(span),
     };
   }
 
@@ -966,7 +969,8 @@ auto LowerSystemCall(
            slang::parsing::KnownSystemName::Unsigned)) {
     auto type_id = unit_lowerer.InternExpressionType(call, span);
     if (!type_id) return std::unexpected(std::move(type_id.error()));
-    return hir::MakeImplicitConversionExpr(*arg_ids.front(), *type_id, span);
+    return hir::MakeImplicitConversionExpr(
+        *arg_ids.front(), *type_id, frame.InternSpan(span));
   }
 
   const auto* desc = support::FindSystemSubroutine(name);
@@ -974,7 +978,7 @@ auto LowerSystemCall(
     // slang resolved a system task / function that Lyra's registry does not
     // carry: a legitimate but unimplemented construct, not a compiler bug.
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedExpressionForm,
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
         "the system subroutine '{}' is not yet supported", name);
   }
   const auto frontend_kind = FromSlangSubroutineKind(info.subroutine->kind);
@@ -1017,7 +1021,7 @@ auto LowerSystemCall(
               .callee = hir::SystemSubroutineRef{.id = desc->id},
               .arguments = std::move(arg_ids),
           },
-      .span = span,
+      .span = frame.InternSpan(span),
   };
 }
 
@@ -1028,12 +1032,13 @@ auto LowerBuiltinClassMethodCall(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::CallExpression& call,
     const slang::ast::SubroutineSymbol& sym,
     const slang::ast::ClassType& declaring,
-    std::vector<std::optional<hir::ExprId>> arg_ids, diag::SourceSpan span)
+    std::vector<std::optional<hir::ExprId>> arg_ids, source::Span span)
     -> diag::Result<hir::Expr> {
   auto type = lowerer.Owner().InternExpressionType(call, span);
   if (!type) return std::unexpected(std::move(type.error()));
   const auto expr = [&](hir::ExprData data) {
-    return hir::Expr{.type = *type, .data = std::move(data), .span = span};
+    return hir::Expr{
+        .type = *type, .data = std::move(data), .span = frame.InternSpan(span)};
   };
   const std::optional<hir::RandomizationHook> hook =
       LowerRandomizationHookName(sym.name);
@@ -1097,7 +1102,7 @@ auto LowerBuiltinClassMethodCall(
         hir::ConstraintModeSetExpr{.target = target, .on = *arg_ids.front()});
   }
   return diag::Fail(
-      span, diag::DiagCode::kUnsupportedExpressionForm,
+      frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
       "the built-in method '{}' of '{}' is not yet supported", sym.name,
       declaring.name);
 }
@@ -1108,7 +1113,7 @@ auto LowerBuiltinClassMethodCall(
 template <ExprLowerer Lowerer>
 auto LowerSubroutineCall(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::CallExpression& call,
-    WrittenActuals actuals, diag::SourceSpan span) -> diag::Result<hir::Expr> {
+    WrittenActuals actuals, source::Span span) -> diag::Result<hir::Expr> {
   auto& unit_lowerer = lowerer.Owner();
   const auto* sym =
       std::get<const slang::ast::SubroutineSymbol*>(call.subroutine);
@@ -1141,7 +1146,7 @@ auto LowerSubroutineCall(
                         .method = *carried, .receiver = receiver},
                 .arguments = std::move(actuals).WithNoDefault(),
             },
-        .span = span,
+        .span = frame.InternSpan(span),
     };
     if (!is_static) return called;
     return BuildStaticMemberCall(lowerer, frame, call, std::move(called));
@@ -1207,7 +1212,7 @@ auto LowerSubroutineCall(
                             .run_time_class = *std::move(run_time_class)},
                     .arguments = std::move(arguments),
                 },
-            .span = span,
+            .span = frame.InternSpan(span),
         });
   }
 
@@ -1253,7 +1258,7 @@ auto LowerSubroutineCall(
                         .mode = *mode},
                 .arguments = std::move(arguments),
             },
-        .span = span,
+        .span = frame.InternSpan(span),
     };
   }
 
@@ -1284,7 +1289,7 @@ auto LowerSubroutineCall(
                         .id = *import_id, .declaring_scope = *std::move(scope)},
                 .arguments = *std::move(arguments),
             },
-        .span = span,
+        .span = frame.InternSpan(span),
     };
   }
 
@@ -1310,7 +1315,7 @@ auto LowerSubroutineCall(
         .type = *result_type,
         .data =
             hir::CallExpr{.callee = callee, .arguments = std::move(arguments)},
-        .span = span,
+        .span = frame.InternSpan(span),
     };
   }
 
@@ -1347,7 +1352,7 @@ auto LowerSubroutineCall(
                       .subroutine = binding->subroutine_id},
               .arguments = std::move(actuals).Through(*interface, frame, span),
           },
-      .span = span,
+      .span = frame.InternSpan(span),
   };
 }
 
@@ -1420,7 +1425,7 @@ auto ConstraintBlockOf(const slang::ast::Expression& named)
 template <ExprLowerer Lowerer>
 auto LowerRandomizationCall(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::CallExpression& call,
-    diag::SourceSpan span) -> diag::Result<std::optional<hir::Expr>> {
+    source::Span span) -> diag::Result<std::optional<hir::Expr>> {
   if (!call.isSystemCall()) {
     return std::nullopt;
   }
@@ -1442,13 +1447,14 @@ auto LowerRandomizationCall(
       [&](hir::ExprData data) -> diag::Result<std::optional<hir::Expr>> {
     auto type = result_type();
     if (!type) return std::unexpected(std::move(type.error()));
-    return hir::Expr{.type = *type, .data = std::move(data), .span = span};
+    return hir::Expr{
+        .type = *type, .data = std::move(data), .span = frame.InternSpan(span)};
   };
 
   if (known == slang::parsing::KnownSystemName::Randomize) {
     if constexpr (!std::same_as<Lowerer, ProcessLowerer>) {
       return diag::Fail(
-          span, diag::DiagCode::kUnsupportedExpressionForm,
+          frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
           "randomization outside a procedure is not yet supported");
     } else {
       const bool on_class = IsClassRandomize(call);
@@ -1567,7 +1573,7 @@ auto LowerRandomizationCall(
 template <ExprLowerer Lowerer>
 auto LowerCallExpr(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::CallExpression& call,
-    diag::SourceSpan span) -> diag::Result<hir::Expr> {
+    source::Span span) -> diag::Result<hir::Expr> {
   // The LRM 20.6 / 20.7 queries are resolved before the argument loop: their
   // operand is never evaluated and may be a data type, which has no value form
   // to lower.
@@ -1662,11 +1668,11 @@ auto LowerCallExpr(
 
 template auto LowerCallExpr(
     ProcessLowerer& lowerer, WalkFrame frame,
-    const slang::ast::CallExpression& call, diag::SourceSpan span)
+    const slang::ast::CallExpression& call, source::Span span)
     -> diag::Result<hir::Expr>;
 template auto LowerCallExpr(
     StructuralScopeLowerer& lowerer, WalkFrame frame,
-    const slang::ast::CallExpression& call, diag::SourceSpan span)
+    const slang::ast::CallExpression& call, source::Span span)
     -> diag::Result<hir::Expr>;
 
 }  // namespace lyra::lowering::ast_to_hir

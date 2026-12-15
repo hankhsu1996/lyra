@@ -90,7 +90,7 @@ auto IsClockingDrive(const slang::ast::AssignmentExpression& as) -> bool {
 
 auto LowerClockingDrive(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::AssignmentExpression& as, diag::SourceSpan span)
+    const slang::ast::AssignmentExpression& as, source::Span span)
     -> diag::Result<hir::Stmt> {
   UnitLowerer& unit_lowerer = proc.Owner();
   const ClockvarUnderSelects under = ClockvarUnderSelectsOf(as.left());
@@ -104,11 +104,12 @@ auto LowerClockingDrive(
   }
   if (const auto refused = OutputRefusal(clockvar)) {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedExpressionForm, *refused);
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
+        *refused);
   }
   if (under.selects_a_member) {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedExpressionForm,
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
         "a drive of a member of a clocking output is not yet supported");
   }
   auto type = unit_lowerer.InternType(clockvar.getType(), span);
@@ -158,11 +159,11 @@ auto LowerClockingDrive(
                   .lhs = lhs,
                   .compound = std::nullopt,
                   .rhs = frame.Exprs().Add(*std::move(value))},
-          .span = span});
+          .span = frame.InternSpan(span)});
   return hir::Stmt{
       .label = std::nullopt,
       .data = hir::ExprStmt{.expr = assignment},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 }  // namespace lyra::lowering::ast_to_hir

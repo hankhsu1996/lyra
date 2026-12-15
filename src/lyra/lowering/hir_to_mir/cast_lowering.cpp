@@ -10,7 +10,6 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/lowering/hir_to_mir/bitstream.hpp"
 #include "lyra/lowering/hir_to_mir/equivalence_identity.hpp"
 #include "lyra/mir/builder.hpp"
@@ -22,6 +21,7 @@
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/value_parts.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/value_operation.hpp"
@@ -438,7 +438,7 @@ auto CharactersOf(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId text)
     -> mir::ExprId {
   diag::Result<mir::ExprId> stream =
-      BuildToBitstream(unit, block, text, block.Span());
+      BuildToBitstream(unit, block, text, block.CurrentSpan());
   if (!stream) {
     throw InternalError(
         "CharactersOf: text has a stream of bits whatever its kind -- please "
@@ -544,8 +544,8 @@ auto BuildValueConversion(
           [&](const mir::ClosureType& t) { return none(t); },
           [&](const mir::ErasedCallableType& t) { return none(t); },
       });
-  if (converted.span == diag::SourceSpan{}) {
-    converted.span = block.Span();
+  if (!converted.span.IsValid()) {
+    converted.span = block.CurrentSpan();
   }
   return converted;
 }

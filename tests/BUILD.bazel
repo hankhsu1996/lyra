@@ -265,8 +265,8 @@ cc_test(
 )
 
 cc_test(
-    name = "mir_transform_failure_place_test",
-    srcs = ["mir_transform/failure_place_test.cpp"],
+    name = "mir_transform_failure_span_test",
+    srcs = ["mir_transform/failure_span_test.cpp"],
     copts = LYRA_COPTS,
     deps = [
         "//:diag",
@@ -380,6 +380,7 @@ cc_test(
     deps = [
         "//:base",
         "//:diag",
+        "//:source",
         "@googletest//:gtest_main",
     ],
 )
@@ -391,6 +392,16 @@ cc_test(
     deps = [
         "//:base",
         "//:diag",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "source_span_table_tests",
+    srcs = ["source/span_table_test.cpp"],
+    copts = LYRA_COPTS,
+    deps = [
+        "//:source",
         "@googletest//:gtest_main",
     ],
 )
@@ -471,6 +482,7 @@ cc_test(
         "//:base",
         "//:compiler",
         "//:diag",
+        "//:frontend",
         "//:hir",
         "@googletest//:gtest_main",
         "@slang",
@@ -553,8 +565,8 @@ cc_test(
 )
 
 cc_test(
-    name = "backend_llvm_failure_place_test",
-    srcs = ["backend_llvm/failure_place_test.cpp"],
+    name = "backend_llvm_failure_span_test",
+    srcs = ["backend_llvm/failure_span_test.cpp"],
     copts = LYRA_COPTS,
     deps = [
         "//:backend_llvm",

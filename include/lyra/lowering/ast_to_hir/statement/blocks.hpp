@@ -5,10 +5,10 @@
 // form), and the fork-join branch construction shared by both.
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/stmt.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span.hpp"
 
 namespace slang::ast {
 class BlockStatement;
@@ -19,12 +19,12 @@ namespace lyra::lowering::ast_to_hir {
 
 auto LowerStatementListStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::StatementList& list, diag::SourceSpan span)
+    const slang::ast::StatementList& list, source::Span span)
     -> diag::Result<hir::Stmt>;
 
 auto LowerBlockStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::BlockStatement& block, diag::SourceSpan span)
+    const slang::ast::BlockStatement& block, source::Span span)
     -> diag::Result<hir::Stmt>;
 
 }  // namespace lyra::lowering::ast_to_hir

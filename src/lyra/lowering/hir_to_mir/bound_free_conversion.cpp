@@ -43,7 +43,7 @@ namespace {
 auto ConversionBody(
     const mir::CompilationUnit& unit, support::BoundFreeItem answers,
     mir::TypeId from, mir::TypeId to) -> mir::CallableCode {
-  mir::CallableCode code = mir::CallableCode::Defined(diag::SourceSpan{});
+  mir::CallableCode code = mir::CallableCode::Defined(source::SpanId{});
   CallableBindings bindings(unit, code);
   const mir::TypeId reference = ReferenceTo(unit, from);
   const mir::LocalId param = code.AddLocal(reference);

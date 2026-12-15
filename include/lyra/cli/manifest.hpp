@@ -13,7 +13,8 @@
 
 #include "lyra/cli/lock_file.hpp"
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
+#include "lyra/source/span_id.hpp"
+#include "lyra/source/span_table.hpp"
 #include "lyra/support/assertion_policy.hpp"
 
 namespace slang::driver {
@@ -33,7 +34,7 @@ namespace lyra::cli {
 // from a subdirectory at all.
 struct DeclaredPath {
   std::string path;
-  diag::SourceSpan declared_at;
+  source::SpanId declared_at;
 };
 
 // Source text and everything reading it needs: where an include is searched
@@ -63,10 +64,11 @@ struct SourceSet {
 // directory it lies in, as the operating system reaches that directory. What it
 // lists is one library's material, as a command file the front end reads as
 // one compilation unit's listing ('-C') is, so anything else in it is refused
-// where it is written.
+// where it is written. Where each word lies is numbered in `numbering`, as the
+// declarations naming the files were.
 auto ReadCommandFiles(
-    std::span<const DeclaredPath> paths, slang::SourceManager& sources)
-    -> diag::Result<SourceSet>;
+    std::span<const DeclaredPath> paths, slang::SourceManager& sources,
+    source::SpanTableBuilder& numbering) -> diag::Result<SourceSet>;
 
 // A named collection of cells (LRM 33.2.1): what something depending on this
 // library is given. Its name is what a dependent and a configuration call it,
@@ -106,7 +108,7 @@ using DependencySource = std::variant<LocalLibrary, SupportedLibrary>;
 struct DeclaredDependency {
   std::string name;
   DependencySource source;
-  diag::SourceSpan declared_at;
+  source::SpanId declared_at;
 };
 
 // What is run where the library is developed: the cells elaboration starts at,
@@ -239,10 +241,12 @@ struct PortStoreChoice {
 // not what the lock recorded, is refused.
 //
 // Each file is read through `sources`, the source manager every diagnostic is
-// shown against, so a refusal is shown at its place in the file.
+// shown against, and where each piece of it a declaration or a refusal names
+// lies is numbered in `numbering`, so a refusal is shown at its place in the
+// file.
 auto LoadDeclarations(
     const std::filesystem::path& path, slang::SourceManager& sources,
-    slang::driver::Driver& invocation, const PortStoreChoice& ports)
-    -> diag::Result<Declarations>;
+    slang::driver::Driver& invocation, const PortStoreChoice& ports,
+    source::SpanTableBuilder& numbering) -> diag::Result<Declarations>;
 
 }  // namespace lyra::cli

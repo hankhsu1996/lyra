@@ -6,13 +6,13 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/diag/sink.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/constant_id.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/stmt.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/linkage.hpp"
 
 namespace lyra::backend::cpp {
@@ -25,7 +25,7 @@ struct UnitRenderReport {
   diag::DiagnosticSink* refusals;
   // The piece of source the innermost node being written was lowered from,
   // which a refusal naming none of its own stands at.
-  diag::SourceSpan span{};
+  source::SpanId span{};
   std::set<mir::ConstantId> constants_named;
 };
 
@@ -79,12 +79,13 @@ class ScopeView {
   // not write, and a unit that reported anything is not built.
   void Refuse(diag::Diagnostic refusal) const {
     report_->refusals->Report(
-        diag::PlacedAt(std::move(refusal), report_->span));
+        diag::WithFallbackSpan(std::move(refusal), report_->span));
   }
 
-  // Writes `span`'s node: what is refused or fails meanwhile stands there.
-  [[nodiscard]] auto WritingFrom(diag::SourceSpan span) const
-      -> diag::ApplySourceSpan {
+  // The node at `span` is being written: what is refused or fails meanwhile
+  // stands there.
+  [[nodiscard]] auto WritingFrom(source::SpanId span) const
+      -> diag::ApplySpanId {
     return {report_->span, span};
   }
 

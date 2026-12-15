@@ -11,7 +11,6 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/timing.hpp"
@@ -30,6 +29,7 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/stmt.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/system_subroutine.hpp"
 
@@ -147,7 +147,7 @@ constexpr std::string_view kEveryPortFile;
 // The instance a body stands in, which a `$dumpports` naming none dumps the
 // ports of (LRM 21.7.3.1): the instance of the unit its code belongs to.
 auto CallingInstance(
-    ProcessLowerer& process, const WalkFrame& frame, diag::SourceSpan span)
+    ProcessLowerer& process, const WalkFrame& frame, source::SpanId span)
     -> diag::Result<mir::ExprId> {
   if (!process.HasEnclosingScope()) {
     return diag::Fail(
@@ -165,7 +165,7 @@ auto CallingInstance(
 // file otherwise.
 auto LowerDumpPorts(
     ProcessLowerer& process, const WalkFrame& frame, const hir::CallExpr& call,
-    diag::SourceSpan span) -> diag::Result<mir::Expr> {
+    source::SpanId span) -> diag::Result<mir::Expr> {
   mir::Builder block = frame.Builder();
   std::vector<mir::ExprId> instances;
   std::optional<hir::ExprId> file;
@@ -215,7 +215,7 @@ auto LowerDumpPortsControl(
 
 auto LowerValueDumpSystemSubroutineCall(
     ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
-    const support::ValueDumpSystemSubroutineInfo& info, diag::SourceSpan span)
+    const support::ValueDumpSystemSubroutineInfo& info, source::SpanId span)
     -> diag::Result<mir::Expr> {
   mir::Builder block = frame.Builder();
   switch (info.task) {

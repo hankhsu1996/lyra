@@ -4,7 +4,6 @@
 #include <utility>
 #include <variant>
 
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/conversion.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
@@ -12,6 +11,7 @@
 #include "lyra/hir/primary.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/hir/value_ref.hpp"
+#include "lyra/source/span_id.hpp"
 
 // Pure builders for the synthetic HIR expressions a lowering reaches for
 // whenever it needs a counter, a bound, a sentinel or a conversion --
@@ -20,7 +20,7 @@ namespace lyra::hir {
 
 // A 2-state signed 32-bit literal, typed `int` (LRM 6.11.1).
 [[nodiscard]] inline auto MakeIntLiteral(
-    std::int64_t value, TypeId int_type, diag::SourceSpan span) -> Expr {
+    std::int64_t value, TypeId int_type, source::SpanId span) -> Expr {
   return Expr{
       .type = int_type,
       .data =
@@ -41,7 +41,7 @@ namespace lyra::hir {
 
 // `operand` converted to `type`, the type its context reads it at.
 [[nodiscard]] inline auto MakeImplicitConversionExpr(
-    ExprId operand, TypeId type, diag::SourceSpan span) -> Expr {
+    ExprId operand, TypeId type, source::SpanId span) -> Expr {
   return Expr{
       .type = type,
       .data =
@@ -53,14 +53,14 @@ namespace lyra::hir {
 // reference) as an Expr. The caller builds the specific primary; one builder
 // serves every reference family.
 [[nodiscard]] inline auto MakeRefExpr(
-    Primary ref, TypeId type, diag::SourceSpan span) -> Expr {
+    Primary ref, TypeId type, source::SpanId span) -> Expr {
   return Expr{
       .type = type, .data = PrimaryExpr{.data = std::move(ref)}, .span = span};
 }
 
 // A member `base`'s type fixes, named through `base`, typed as the member is.
 [[nodiscard]] inline auto MakeStaticMemberAccessExpr(
-    ExprId base, ExprId member, TypeId type, diag::SourceSpan span) -> Expr {
+    ExprId base, ExprId member, TypeId type, source::SpanId span) -> Expr {
   return Expr{
       .type = type,
       .data = StaticMemberAccessExpr{.base_value = base, .member = member},
@@ -72,7 +72,7 @@ namespace lyra::hir {
 // boundary, a static property's cell -- is a reference primary, so one wrap
 // serves them all.
 [[nodiscard]] inline auto MakeValueTargetRefExpr(
-    const ValueTarget& target, TypeId type, diag::SourceSpan span) -> Expr {
+    const ValueTarget& target, TypeId type, source::SpanId span) -> Expr {
   return std::visit(
       [&](const auto& reached) {
         return MakeRefExpr(Primary{reached}, type, span);

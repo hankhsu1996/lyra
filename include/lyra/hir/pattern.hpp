@@ -8,10 +8,10 @@
 #include <vector>
 
 #include "lyra/base/component_index.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/pattern_id.hpp"
 #include "lyra/hir/type_id.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::hir {
 
@@ -83,7 +83,7 @@ struct Pattern {
   // descending the tree reads each level's type here instead of walking the
   // subject's type in step with the pattern and keeping the two aligned.
   TypeId subject_type;
-  diag::SourceSpan span;
+  source::SpanId span;
 
   auto operator==(const Pattern&) const -> bool = default;
 };

@@ -163,7 +163,7 @@ auto LowerAssociativeEdgeQuery(
 // A structural context admits only a pure value query -- one that reads state
 // and sequences nothing. Every other family is an effect that needs a process
 // body, so it has no structural lowering.
-auto RejectStructuralEffect(diag::SourceSpan span) -> diag::Result<mir::Expr> {
+auto RejectStructuralEffect(source::SpanId span) -> diag::Result<mir::Expr> {
   return diag::Fail(
       span, diag::DiagCode::kUnsupportedStructuralExpressionForm,
       "this system subroutine is not yet supported in a continuous assignment");
@@ -178,7 +178,7 @@ auto RejectStructuralEffect(diag::SourceSpan span) -> diag::Result<mir::Expr> {
 template <ExprLowerer Lowerer>
 auto LowerSystemSubroutineCall(
     Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
-    const hir::SystemSubroutineRef& ref, diag::SourceSpan span)
+    const hir::SystemSubroutineRef& ref, source::SpanId span)
     -> diag::Result<mir::Expr> {
   constexpr bool kProcedural = std::same_as<Lowerer, ProcessLowerer>;
   const auto& desc = support::LookupSystemSubroutine(ref.id);
@@ -744,7 +744,7 @@ auto BuildAssociativeTraversal(
 template <ExprLowerer Lowerer>
 auto LowerHirCallExpr(
     Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
-    diag::SourceSpan span, mir::TypeId result_type) -> diag::Result<mir::Expr> {
+    source::SpanId span, mir::TypeId result_type) -> diag::Result<mir::Expr> {
   // A user subroutine call carries its completion through a payload the caller
   // projects its result and its writebacks out of (LRM 13.4, 13.5). The
   // dispatch below covers the callees that are not user subroutines and have
@@ -835,10 +835,10 @@ auto LowerHirCallExpr(
 
 template auto LowerHirCallExpr(
     ProcessLowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
-    diag::SourceSpan span, mir::TypeId result_type) -> diag::Result<mir::Expr>;
+    source::SpanId span, mir::TypeId result_type) -> diag::Result<mir::Expr>;
 template auto LowerHirCallExpr(
     const StructuralScopeLowerer& lowerer, WalkFrame frame,
-    const hir::CallExpr& c, diag::SourceSpan span, mir::TypeId result_type)
+    const hir::CallExpr& c, source::SpanId span, mir::TypeId result_type)
     -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

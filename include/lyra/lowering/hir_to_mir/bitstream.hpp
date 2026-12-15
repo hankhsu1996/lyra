@@ -1,18 +1,17 @@
 #pragma once
 
 #include <cstdint>
-#include <optional>
 #include <span>
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr_id.hpp"
-#include "lyra/mir/stmt.hpp"
-#include "lyra/mir/type.hpp"
+#include "lyra/mir/local.hpp"
+#include "lyra/mir/type_id.hpp"
 #include "lyra/mir/value_parts.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -51,7 +50,7 @@ struct StreamFill {
 // bits is its own.
 [[nodiscard]] auto BuildToBitstream(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId value_id,
-    diag::SourceSpan span) -> diag::Result<mir::ExprId>;
+    source::SpanId span) -> diag::Result<mir::ExprId>;
 
 // The stream `stream`, integral or a run of bits, as a run of bits.
 [[nodiscard]] auto BuildRunOf(

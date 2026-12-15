@@ -125,7 +125,7 @@ auto OperationsBuilder::Body(
     std::optional<support::TakeoverAnswer> otherwise, const Fill& fill)
     -> mir::CallableCode {
   mir::CompilationUnit& unit = Unit();
-  mir::CallableCode code = mir::CallableCode::Defined(diag::SourceSpan{});
+  mir::CallableCode code = mir::CallableCode::Defined(source::SpanId{});
   CallableBindings bindings(unit, code);
   const mir::TypeId untyped = unit.types.Intern(
       mir::Type{mir::PointerType{
@@ -318,7 +318,7 @@ void OperationsBuilder::WhereTaken(
         unit, at,
         AccessPath{
             .owner = storage.PlaceIn(unit.types, at.Builder()), .descent = {}},
-        diag::SourceSpan{});
+        source::SpanId{});
     if (!held) return std::nullopt;
     return *held;
   };

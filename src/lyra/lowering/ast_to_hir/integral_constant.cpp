@@ -73,7 +73,7 @@ auto LowerSVIntToIntegralConstant(const slang::SVInt& sv)
 }
 
 auto MakeIntegerLiteralFromConstant(
-    hir::IntegralConstant value, hir::TypeId type, diag::SourceSpan span)
+    hir::IntegralConstant value, hir::TypeId type, source::SpanId span)
     -> hir::Expr {
   return hir::Expr{
       .type = type,
@@ -88,7 +88,7 @@ auto MakeIntegerLiteralFromConstant(
 }
 
 auto MakeIntegralLiteralExpr(
-    const slang::SVInt& sv, hir::TypeId type, diag::SourceSpan span)
+    const slang::SVInt& sv, hir::TypeId type, source::SpanId span)
     -> hir::Expr {
   return MakeIntegerLiteralFromConstant(
       LowerSVIntToIntegralConstant(sv), type, span);

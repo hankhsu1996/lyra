@@ -26,7 +26,7 @@ auto EntryBody(
     const mir::CompilationUnit& unit, const mir::Class& cls,
     mir::CallableId callable, mir::TypeId entry) -> mir::CallableCode {
   const auto& prototype = unit.types.Get(entry).Get<mir::MachineFunctionType>();
-  mir::CallableCode code = mir::CallableCode::Defined(diag::SourceSpan{});
+  mir::CallableCode code = mir::CallableCode::Defined(source::SpanId{});
   for (const mir::TypeId param : prototype.params) {
     code.params.push_back(code.AddLocal(param));
   }
@@ -39,7 +39,7 @@ auto EntryBody(
     code.caller_location = code.params.back();
   }
 
-  mir::Builder body(code.Body(), diag::SourceSpan{});
+  mir::Builder body(code.Body(), source::SpanId{});
   const mir::ExprId self = body.Add(
       mir::Expr{
           .data =

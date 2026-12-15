@@ -75,7 +75,7 @@ auto OwnObject(
 // `declared`, where the subroutine it stands for is declared.
 auto BodyOfPrototype(
     UnitLowerer& unit_lowerer, const mir::CallableCode& prototype,
-    mir::ClassId cls, diag::SourceSpan declared) -> mir::CallableCode {
+    mir::ClassId cls, source::SpanId declared) -> mir::CallableCode {
   mir::CallableCode code = prototype;
   code.locals = {};
   code.named_locals = {};
@@ -406,7 +406,7 @@ void InitializeExternStorage(
 
 auto ExternFunctionCode(
     UnitLowerer& unit_lowerer, mir::ClassId owner, mir::FieldId storage,
-    const ExternBinding& binding, diag::SourceSpan declared)
+    const ExternBinding& binding, source::SpanId declared)
     -> mir::CallableCode {
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::CallableCode code =
@@ -426,7 +426,7 @@ auto ExternFunctionCode(
 
 auto ExternBindCode(
     UnitLowerer& unit_lowerer, mir::ClassId owner, mir::FieldId storage,
-    const ExternBinding& binding, diag::SourceSpan declared)
+    const ExternBinding& binding, source::SpanId declared)
     -> mir::CallableCode {
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::CallableCode code =
@@ -459,8 +459,7 @@ auto ExternBindCode(
 
 auto DefineExternCallback(
     UnitLowerer& unit_lowerer, mir::CallableId definition,
-    diag::SourceSpan declared_at, const ExternBinding& binding)
-    -> mir::ClassId {
+    source::SpanId declared_at, const ExternBinding& binding) -> mir::ClassId {
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   const mir::ClassId owner = mir::DeclaringClassOf(unit, definition);
   const mir::ClassId id = unit.DeclareClass();

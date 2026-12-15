@@ -28,7 +28,7 @@ namespace {
 template <ExprLowerer Lowerer>
 auto AddMemberPattern(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::Pattern& pattern,
-    const slang::ast::Type& member_type, diag::SourceSpan span)
+    const slang::ast::Type& member_type, source::Span span)
     -> diag::Result<hir::PatternId> {
   auto subject = lowerer.Owner().InternType(member_type, span);
   if (!subject) return std::unexpected(std::move(subject.error()));
@@ -38,18 +38,19 @@ auto AddMemberPattern(
 template <ExprLowerer Lowerer>
 auto LowerPattern(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::Pattern& pattern,
-    hir::TypeId subject, diag::SourceSpan span) -> diag::Result<hir::Pattern> {
+    hir::TypeId subject, source::Span span) -> diag::Result<hir::Pattern> {
   switch (pattern.kind) {
     case slang::ast::PatternKind::Invalid:
       return diag::Fail(
-          span, diag::DiagCode::kErrorInvalidFrontendSemantics,
+          frame.InternSpan(span),
+          diag::DiagCode::kErrorInvalidFrontendSemantics,
           "this pattern has no behaviour to simulate");
 
     case slang::ast::PatternKind::Wildcard:
       return hir::Pattern{
           .data = hir::WildcardPattern{},
           .subject_type = subject,
-          .span = span};
+          .span = frame.InternSpan(span)};
 
     case slang::ast::PatternKind::Constant: {
       const auto& c = pattern.as<slang::ast::ConstantPattern>();
@@ -59,7 +60,7 @@ auto LowerPattern(
       return hir::Pattern{
           .data = hir::ConstantPattern{.value = value_id},
           .subject_type = subject,
-          .span = span};
+          .span = frame.InternSpan(span)};
     }
 
     case slang::ast::PatternKind::Variable: {
@@ -67,7 +68,7 @@ auto LowerPattern(
       return hir::Pattern{
           .data = hir::VariablePattern{.name = std::string{v.variable.name}},
           .subject_type = subject,
-          .span = span};
+          .span = frame.InternSpan(span)};
     }
 
     case slang::ast::PatternKind::Tagged: {
@@ -93,7 +94,7 @@ auto LowerPattern(
                           static_cast<std::uint32_t>(field.fieldIndex)},
                   .value_pattern = payload},
           .subject_type = subject,
-          .span = span};
+          .span = frame.InternSpan(span)};
     }
 
     case slang::ast::PatternKind::Structure: {
@@ -109,7 +110,7 @@ auto LowerPattern(
       return hir::Pattern{
           .data = hir::StructurePattern{.field_patterns = std::move(fields)},
           .subject_type = subject,
-          .span = span};
+          .span = frame.InternSpan(span)};
     }
   }
   throw InternalError("LowerPattern: unknown slang PatternKind");
@@ -120,8 +121,7 @@ auto LowerPattern(
 template <ExprLowerer Lowerer>
 auto AddPattern(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::Pattern& pattern,
-    hir::TypeId subject, diag::SourceSpan span)
-    -> diag::Result<hir::PatternId> {
+    hir::TypeId subject, source::Span span) -> diag::Result<hir::PatternId> {
   auto lowered = LowerPattern(lowerer, frame, pattern, subject, span);
   if (!lowered) return std::unexpected(std::move(lowered.error()));
   const hir::PatternId id = frame.Patterns().Add(*std::move(lowered));
@@ -134,9 +134,9 @@ auto AddPattern(
 
 template auto AddPattern(
     ProcessLowerer&, WalkFrame, const slang::ast::Pattern&, hir::TypeId,
-    diag::SourceSpan) -> diag::Result<hir::PatternId>;
+    source::Span) -> diag::Result<hir::PatternId>;
 template auto AddPattern(
     StructuralScopeLowerer&, WalkFrame, const slang::ast::Pattern&, hir::TypeId,
-    diag::SourceSpan) -> diag::Result<hir::PatternId>;
+    source::Span) -> diag::Result<hir::PatternId>;
 
 }  // namespace lyra::lowering::ast_to_hir

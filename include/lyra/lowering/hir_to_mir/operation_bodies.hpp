@@ -14,7 +14,6 @@
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/binary_op.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
@@ -40,6 +39,7 @@
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/type_interface.hpp"
 #include "lyra/mir/value_parts.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/integral_operation.hpp"
 #include "lyra/support/value_operation.hpp"
@@ -221,7 +221,7 @@ class OperationBodies {
         locals.push_back(param);
       }
     }
-    mir::Builder block(code.Body(), diag::SourceSpan{});
+    mir::Builder block(code.Body(), source::SpanId{});
     build(code, block, locals);
     return code;
   }

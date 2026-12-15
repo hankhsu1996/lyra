@@ -1484,7 +1484,7 @@ class ClassWriter {
         auto named = lowerer.LowerLhsExpr(
             hir::MakeRefExpr(
                 hir::ProceduralVarRef{.var = var},
-                decl_->body.procedural_vars.Get(var).type, diag::SourceSpan{}),
+                decl_->body.procedural_vars.Get(var).type, source::SpanId{}),
             e.Frame());
         if (!named) return std::unexpected(std::move(named.error()));
         const mir::ExprId object = BuildObjectDeref(
@@ -1662,7 +1662,7 @@ class ClassWriter {
       const hir::CovergroupFormal& formal = decl_->formals[i];
       const hir::Expr named = hir::MakeRefExpr(
           hir::ProceduralVarRef{.var = formal.var},
-          decl_->body.procedural_vars.Get(formal.var).type, diag::SourceSpan{});
+          decl_->body.procedural_vars.Get(formal.var).type, source::SpanId{});
       auto bound = EmitBoundActual(
           e.Body(), e.Frame(), named,
           *ParamPassingOf(published.formals.at(i).direction),

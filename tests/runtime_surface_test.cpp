@@ -451,7 +451,7 @@ TEST(RuntimeSurface, AUnitOfAnotherCompilerFindsWhatItCallsInTheLibrary) {
   ASSERT_TRUE(dir_or) << dir_or.error();
   auto runtime_or = lyra::driver::ResolveRuntimeLocation(
       lyra_exe.string(), lyra::driver::RuntimeStatistics::kNotKept);
-  ASSERT_TRUE(runtime_or) << runtime_or.error().primary.message;
+  ASSERT_TRUE(runtime_or) << runtime_or.error().message;
 
   const auto symbols = [&](std::string_view which,
                            const std::filesystem::path& file) {
@@ -640,7 +640,7 @@ TEST(RuntimeSurface, TheLibraryNamesNoStandardStream) {
   ASSERT_FALSE(lyra_exe.empty());
   auto runtime_or = lyra::driver::ResolveRuntimeLocation(
       lyra_exe.string(), lyra::driver::RuntimeStatistics::kNotKept);
-  ASSERT_TRUE(runtime_or) << runtime_or.error().primary.message;
+  ASSERT_TRUE(runtime_or) << runtime_or.error().message;
 
   const std::vector<std::string> args = {
       "--undefined-only", "--format=just-symbols", runtime_or->lib.string()};

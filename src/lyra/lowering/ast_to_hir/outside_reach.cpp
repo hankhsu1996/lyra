@@ -260,7 +260,7 @@ auto OutsideReachOf(
   ReachedOutside reached(own.body);
   std::vector<const slang::ast::InstanceSymbol*> holds;
   {
-    const profiling::TimeTraceScope span(
+    const profiling::TimeTraceScope traced(
         "read instance context", [&] { return std::string{own.name}; });
     own.body.visit(reached);
     holds = InstancesHeldIn(own.body);

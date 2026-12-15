@@ -1,8 +1,8 @@
 #pragma once
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span.hpp"
 
 namespace slang::ast {
 class Expression;
@@ -26,7 +26,7 @@ class UnitLowerer;
 // coarser read set is safe here in a way it is not for a wake-up.
 auto ArmSampledReads(
     UnitLowerer& unit_lowerer, const WalkFrame& frame,
-    const slang::ast::Expression& expr, diag::SourceSpan span)
+    const slang::ast::Expression& expr, source::Span span)
     -> diag::Result<void>;
 
 }  // namespace lyra::lowering::ast_to_hir

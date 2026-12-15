@@ -6,7 +6,6 @@
 
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
@@ -21,6 +20,7 @@
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/stmt.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -76,7 +76,7 @@ auto ElementTypeOf(const ConstraintWriter& w, hir::TypeId array_type)
 
 auto AtEachSingularElement(
     const ConstraintWriter& w, const Place& array, hir::TypeId type,
-    diag::SourceSpan span, mir::LocalId present,
+    source::SpanId array_at, mir::LocalId present,
     const PresentElementStatement& each, const PastElementsStatement& past)
     -> diag::Result<void> {
   const auto both = [&](const ConstraintWriter& at, mir::ExprId also) {
@@ -88,20 +88,20 @@ auto AtEachSingularElement(
       [&](const ConstraintWriter& at,
           const std::function<mir::LocalId(const WalkedElement&)>& held_at) {
         return AtEachElement(
-            at, array, type, span,
+            at, array, type, array_at,
             [&](const WalkedElement& e) -> diag::Result<void> {
               const ConstraintWriter& in = *e.writer;
               const mir::LocalId held = held_at(e);
               if (ElementTypeOf(in, e.element_type).has_value()) {
                 return AtEachSingularElement(
-                    in, e.element, e.element_type, span, held, each, past);
+                    in, e.element, e.element_type, array_at, held, each, past);
               }
               if (!in.Unit()
                        .types
                        .Get(in.Lowerer().Owner().TranslateType(e.element_type))
                        .IsIntegral()) {
                 return Unsupported(
-                    span, "an array whose elements are not integral");
+                    array_at, "an array whose elements are not integral");
               }
               return each(e, in.ReadTerm(held));
             });
@@ -375,7 +375,7 @@ auto AtEachPosition(
 
 auto AtEachElement(
     const ConstraintWriter& w, const Place& array, hir::TypeId type,
-    diag::SourceSpan span, const ElementStatement& each) -> diag::Result<void> {
+    source::SpanId span, const ElementStatement& each) -> diag::Result<void> {
   UnitLowerer& unit_lowerer = w.Lowerer().Owner();
   mir::CompilationUnit& unit = w.Unit();
   mir::Builder block = w.Block();

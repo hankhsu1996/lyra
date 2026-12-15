@@ -13,10 +13,10 @@
 #include <slang/ast/types/Type.h>
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/typespec.hpp"
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
+#include "lyra/source/span.hpp"
 #include "lyra/support/data_object.hpp"
 
 namespace lyra::lowering::ast_to_hir {
@@ -93,7 +93,7 @@ auto PlainKindOf(const slang::ast::Type& type)
 
 class TypespecBuilder {
  public:
-  TypespecBuilder(UnitLowerer& owner, diag::SourceSpan span)
+  TypespecBuilder(UnitLowerer& owner, source::Span span)
       : owner_(&owner), span_(span) {
   }
 
@@ -322,7 +322,7 @@ class TypespecBuilder {
   }
 
   UnitLowerer* owner_;
-  diag::SourceSpan span_;
+  source::Span span_;
   std::unordered_map<const slang::ast::Type*, std::optional<hir::TypespecId>>
       built_;
 };
@@ -330,7 +330,7 @@ class TypespecBuilder {
 }  // namespace
 
 auto TypespecOf(
-    UnitLowerer& owner, const slang::ast::Type& declared, diag::SourceSpan span)
+    UnitLowerer& owner, const slang::ast::Type& declared, source::Span span)
     -> diag::Result<std::optional<hir::TypespecId>> {
   return TypespecBuilder(owner, span).Of(declared);
 }

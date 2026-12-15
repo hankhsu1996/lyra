@@ -12,7 +12,6 @@
 #include <vector>
 
 #include "lyra/base/arena.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -28,6 +27,7 @@
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir_transform/block_rebuild.hpp"
 #include "lyra/mir_transform/loop_analysis.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::mir_transform {
@@ -648,8 +648,7 @@ class RunBuilder {
   // The statements preceding the loop: where the run starts, as the loop's
   // first pass computes it, then the run moved where that is exact. Answers
   // the loop itself, carried over as it is.
-  auto Build(
-      BlockRebuild& rebuild, const mir::Stmt& loop, diag::SourceSpan span)
+  auto Build(BlockRebuild& rebuild, const mir::Stmt& loop, source::SpanId span)
       -> mir::StmtData {
     const Into into = [&](mir::Expr expr) {
       return rebuild.Add(std::move(expr));
@@ -805,7 +804,7 @@ class RunBuilder {
   // its bound. Each select names its bits as the one-bit selects of the passes
   // would (LRM 11.5.1), so the run reads x and writes nothing at the positions
   // the passes would.
-  [[nodiscard]] auto RunMoved(diag::SourceSpan span) const -> mir::Block {
+  [[nodiscard]] auto RunMoved(source::SpanId span) const -> mir::Block {
     mir::Block block;
     mir::Builder body(block, span);
     const Into into = [&](mir::Expr expr) { return body.Add(std::move(expr)); };

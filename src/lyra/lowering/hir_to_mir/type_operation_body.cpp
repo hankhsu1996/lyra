@@ -29,9 +29,9 @@ namespace {
 // and for any other type what its declaration or the library states.
 auto BuildDefaultBody(const mir::CompilationUnit& unit, mir::TypeId type)
     -> std::optional<mir::CallableCode> {
-  mir::CallableCode code = mir::CallableCode::Defined(diag::SourceSpan{});
+  mir::CallableCode code = mir::CallableCode::Defined(source::SpanId{});
   code.result_type = type;
-  mir::Builder block(code.Body(), diag::SourceSpan{});
+  mir::Builder block(code.Body(), source::SpanId{});
   std::expected<mir::Expr, std::string_view> built =
       DefaultValueOf(unit, block, type);
   if (!built) {

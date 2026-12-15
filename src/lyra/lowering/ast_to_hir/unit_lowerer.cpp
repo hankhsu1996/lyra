@@ -39,7 +39,6 @@
 #include "lyra/base/work_counter.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/frontend/library_texts.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/hir/compilation_unit.hpp"
@@ -67,6 +66,7 @@
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/profiling/time_trace.hpp"
+#include "lyra/source/span.hpp"
 #include "lyra/support/def_path.hpp"
 
 namespace lyra::lowering::ast_to_hir {
@@ -138,21 +138,37 @@ auto UnitLowerer::Owns(const slang::ast::Symbol& decl) const -> bool {
   return &UnitHomeOf(decl) == &home_->asSymbol();
 }
 
-auto UnitLowerer::Declare() -> diag::Result<void> {
-  const profiling::TimeTraceScope span(
+template <typename Work>
+auto UnitLowerer::RunPhase(diag::DiagnosticSink& sink, Work work)
+    -> std::invoke_result_t<Work> {
+  auto made = diag::ContainFailure(
+      numbering_.Table(), sink, [&](diag::DiagnosticSink& lowering_sink) {
+        sink_ = &lowering_sink;
+        return work();
+      });
+  sink_ = nullptr;
+  return made;
+}
+
+auto UnitLowerer::Declare(diag::DiagnosticSink& sink) -> bool {
+  const profiling::TimeTraceScope traced(
       "declare unit", [&] { return unit_.name; });
-  const auto in_unit = diag::FailureContext::InUnit(unit_.name);
-  return DeclareOwn();
+  return RunPhase(sink, [&] {
+    const auto in_unit = diag::FailureContext::InUnit(unit_.name);
+    return DeclareOwn();
+  });
 }
 
-auto UnitLowerer::DescribeForGrouping() -> diag::Result<void> {
-  const profiling::TimeTraceScope span(
+auto UnitLowerer::DescribeForGrouping(diag::DiagnosticSink& sink) -> bool {
+  const profiling::TimeTraceScope traced(
       "describe lowering", [&] { return lowering_; });
-  const auto in_lowering = diag::FailureContext::InLowering(lowering_);
-  return DeclareOwn();
+  return RunPhase(sink, [&] {
+    const auto in_lowering = diag::FailureContext::InLowering(lowering_);
+    return DeclareOwn();
+  });
 }
 
-auto UnitLowerer::DeclareOwn() -> diag::Result<void> {
+auto UnitLowerer::DeclareOwn() -> bool {
   {
     const profiling::TimeTraceScope step("declare structural identities");
     DeclareStructuralIdentities(*scope_, hir::UnitScopeClassPath());
@@ -160,17 +176,23 @@ auto UnitLowerer::DeclareOwn() -> diag::Result<void> {
   {
     const profiling::TimeTraceScope step("declare classes");
     if (auto r = InternOwnClassDeclarations(); !r) {
-      return std::unexpected(std::move(r.error()));
+      Report(std::move(r.error()));
+      return false;
     }
   }
   {
     const profiling::TimeTraceScope step("declare types");
     if (auto r = InternOwnTypeDeclarations(); !r) {
-      return std::unexpected(std::move(r.error()));
+      Report(std::move(r.error()));
+      return false;
     }
   }
   const profiling::TimeTraceScope step("publish signature");
-  return PublishSignature();
+  if (auto r = PublishSignature(); !r) {
+    Report(std::move(r.error()));
+    return false;
+  }
+  return true;
 }
 
 namespace {
@@ -234,8 +256,14 @@ auto UnitLowerer::LowerBodies(
     -> std::optional<hir::Lowering> {
   signatures_.emplace(signatures, unit_.name, reads_);
   held_alike_ = &held_alike;
-  sink_ = &sink;
-  const auto in_unit = diag::FailureContext::InUnit(unit_.name);
+  return RunPhase(sink, [&] {
+    const auto in_unit = diag::FailureContext::InUnit(unit_.name);
+    return LowerOwnBodies(implementations);
+  });
+}
+
+auto UnitLowerer::LowerOwnBodies(Bodies& implementations)
+    -> std::optional<hir::Lowering> {
   if (auto declared = ReadOwnUnitDeclarations(); !declared) {
     Report(std::move(declared.error()));
     return std::nullopt;
@@ -254,7 +282,7 @@ auto UnitLowerer::LowerBodies(
     // What the unit states of its definition still carries the time unit its
     // scope declares (LRM 3.14), with or without an object.
     unit_.builds_objects = false;
-    unit_.root_scope.span = frontend::PointSpanOf(scope_->asSymbol().location);
+    unit_.root_scope.span = EnterOwner(scope_->asSymbol()).declared_at;
     StateTimeResolution(*scope_, unit_.root_scope);
   }
   if (auto covergroups = ReadSignaturesOfNamedCovergroups(); !covergroups) {
@@ -265,7 +293,7 @@ auto UnitLowerer::LowerBodies(
   ReadPendingDeclarations();
   ReadTypeDefinitions();
   hir::Verify(unit_, construction);
-  InternedBody interned = implementations.Intern(unit_);
+  InternedBody interned = implementations.Intern(unit_, numbering_.Table());
   unit_.body_name = std::move(interned.name);
   // The record leaves with the lowering, so a read after this point would be
   // lost; with no reader it is refused instead.
@@ -274,6 +302,7 @@ auto UnitLowerer::LowerBodies(
       .name = std::move(lowering_),
       .construction = std::move(construction),
       .body = std::move(unit_),
+      .spans = numbering_.Table(),
       .reads = std::move(reads_),
       .compiles_its_body = interned.compiles_its_body};
 }
@@ -291,10 +320,10 @@ const base::WorkCounter kLowerings{"lowerings"};
 }  // namespace
 
 auto UnitLowerer::LowerOwnScope() -> std::optional<BuiltScope> {
-  const profiling::TimeTraceScope span(
+  const profiling::TimeTraceScope traced(
       "lower to HIR", [&] { return unit_.name; });
   kLowerings.Add(1);
-  WalkFrame frame;
+  WalkFrame frame = OutermostFrame();
   StructuralScopeLowerer root(*this, *scope_);
   return root.Run(frame);
 }
@@ -334,7 +363,7 @@ auto UnitLowerer::InternOwnClassDeclarations() -> diag::Result<void> {
   // reaches the class first (LRM 23.9 makes a class a scope of the name tree,
   // and a generate block declares its own).
   auto visit = [&](const slang::ast::Symbol& member) -> diag::Result<void> {
-    const diag::SourceSpan span = frontend::PointSpanOf(member.location);
+    const source::Span span = frontend::PointSpanOf(member.location);
     // A covergroup is a type of its scope as a class is (LRM 19.3), so it is
     // minted on the same walk.
     if (const auto* covergroup = member.as_if<slang::ast::CovergroupType>()) {

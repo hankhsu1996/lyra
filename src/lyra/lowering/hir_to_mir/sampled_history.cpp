@@ -326,7 +326,7 @@ template <ExprLowerer Lowerer>
 auto LowerValueChangeCall(
     Lowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call,
     const hir::ValueChangeRef& ref, mir::TypeId result_type,
-    diag::SourceSpan span) -> diag::Result<mir::Expr> {
+    source::SpanId span) -> diag::Result<mir::Expr> {
   if (call.arguments.size() != 1 || !call.arguments.front().has_value()) {
     throw InternalError(
         "LowerValueChangeCall: a value change function states the expression "
@@ -407,11 +407,11 @@ template auto LowerPastValueCall(
     -> diag::Result<mir::Expr>;
 template auto LowerValueChangeCall(
     ProcessLowerer&, const WalkFrame&, const hir::CallExpr&,
-    const hir::ValueChangeRef&, mir::TypeId, diag::SourceSpan)
+    const hir::ValueChangeRef&, mir::TypeId, source::SpanId)
     -> diag::Result<mir::Expr>;
 template auto LowerValueChangeCall(
     const StructuralScopeLowerer&, const WalkFrame&, const hir::CallExpr&,
-    const hir::ValueChangeRef&, mir::TypeId, diag::SourceSpan)
+    const hir::ValueChangeRef&, mir::TypeId, source::SpanId)
     -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

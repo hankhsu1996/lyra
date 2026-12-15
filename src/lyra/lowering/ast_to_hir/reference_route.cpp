@@ -31,7 +31,6 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/expr_builders.hpp"
@@ -55,6 +54,7 @@
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span.hpp"
 #include "lyra/support/def_path.hpp"
 
 namespace lyra::lowering::ast_to_hir {
@@ -207,7 +207,7 @@ auto AddCoordinate(DescentHop& hop, std::uint32_t position) -> bool {
 }
 
 // What a walk that found no route to a scope answers the name with.
-auto ScopeNotReached(diag::SourceSpan span) -> diag::Result<ScopeRoute> {
+auto ScopeNotReached(source::SpanId span) -> diag::Result<ScopeRoute> {
   return diag::Fail(
       span, diag::DiagCode::kUnsupportedExpressionForm,
       "a scope reached this way is not yet supported");
@@ -287,15 +287,15 @@ auto UnitLowerer::LoopSelects(
         for (const auto& [picked, position] : lowered) {
           if (picked == &block) return position;
         }
-        // No source text writes this select, so it stands at no place.
+        // No source text writes this select, so it has no span.
         return exprs->Add(
             hir::MakeIntLiteral(
-                LoopIndexOf(block), int_type, diag::SourceSpan{}));
+                LoopIndexOf(block), int_type, source::SpanId{}));
       }};
 }
 
 auto UnitLowerer::MakeRoutedMemberRef(
-    ScopeFrameId owner_frame, hir::ValueRoute route, diag::SourceSpan span)
+    ScopeFrameId owner_frame, hir::ValueRoute route, source::SpanId span)
     -> hir::Expr {
   const hir::TypeId type = hir::CellOf(route.leaf).type;
   return hir::MakeRefExpr(
@@ -328,7 +328,7 @@ auto UnitLowerer::ResolveRouteTarget(
   const auto span = frontend::PointSpanOf(value.location);
   const auto unsupported = [&] {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedExpressionForm,
+        InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
         "reaching '{}' this way is not yet supported", value.name);
   };
 
@@ -365,7 +365,7 @@ auto UnitLowerer::ResolveRouteTarget(
             if (!type) return std::unexpected(std::move(type.error()));
             if (const auto data_object =
                     LookupStructuralDataObjectBinding(value)) {
-              auto storage = DeclarationStorage(value, span);
+              auto storage = DeclarationStorage(value, InternSpan(span));
               if (!storage) return std::unexpected(std::move(storage.error()));
               return hir::StructuralDataObjectLeaf{
                   .object = data_object->var_id,
@@ -486,7 +486,7 @@ auto DefinitionThrough(
 
 auto UnitLowerer::DisableTargetOf(
     const WalkFrame& frame, const slang::ast::Symbol& target,
-    const slang::ast::HierarchicalReference& reference, diag::SourceSpan span)
+    const slang::ast::HierarchicalReference& reference, source::Span span)
     -> diag::Result<std::optional<hir::DisableTarget>> {
   // A block a statement the build leaves out opens, or one nested in it, is
   // out of the design with that statement: nothing of it runs to be ended and
@@ -520,11 +520,11 @@ auto UnitLowerer::DisableTargetOf(
 
 auto UnitLowerer::DisableTargetFrom(
     const WalkFrame& frame, const slang::ast::Symbol& target,
-    const RouteOrigin& origin, diag::SourceSpan span)
+    const RouteOrigin& origin, source::Span span)
     -> diag::Result<hir::DisableTarget> {
   const auto refuse = [&] {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedStatementForm,
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedStatementForm,
         "naming a block or task reached this way is not yet supported");
   };
   // A name leaving the instance or passing a generate block reaches a target
@@ -953,11 +953,11 @@ auto UnitLowerer::IsOwnScope(
 
 auto UnitLowerer::RouteToScopeOrRefuse(
     const WalkFrame& frame, const slang::ast::Scope& target, RouteOrigin origin,
-    diag::SourceSpan span) -> diag::Result<ScopeRoute> {
+    source::Span span) -> diag::Result<ScopeRoute> {
   auto walked = RouteToScope(frame, target, std::move(origin));
   if (!walked) return std::unexpected(std::move(walked.error()));
   if (!walked->has_value()) {
-    return ScopeNotReached(span);
+    return ScopeNotReached(frame.InternSpan(span));
   }
   return **std::move(walked);
 }
@@ -1422,8 +1422,7 @@ auto UnitLowerer::ReadsParameterFromCell(
 
 auto UnitLowerer::ResolveValueTarget(
     const WalkFrame& frame, const slang::ast::ValueSymbol& value,
-    RouteOrigin origin, diag::SourceSpan span)
-    -> diag::Result<hir::ValueTarget> {
+    RouteOrigin origin, source::Span span) -> diag::Result<hir::ValueTarget> {
   const auto in_namespace = [&](const slang::ast::Symbol& unit,
                                 const support::QualifiedName& name)
       -> diag::Result<hir::ValueTarget> {
@@ -1438,7 +1437,8 @@ auto UnitLowerer::ResolveValueTarget(
   // computes; a name reaching into it is where the promise fails.
   if (InBlockLeftOut(value)) {
     return diag::Fail(
-        span, diag::DiagCode::kErrorNamesWhatAnAssertionLeftOutDeclares,
+        frame.InternSpan(span),
+        diag::DiagCode::kErrorNamesWhatAnAssertionLeftOutDeclares,
         "'{}' is declared in an assertion that '--assertions skip' leaves out "
         "of the design",
         value.name);
@@ -1449,7 +1449,7 @@ auto UnitLowerer::ResolveValueTarget(
     if (!route) return std::unexpected(std::move(route.error()));
     if (!route->has_value()) {
       return diag::Fail(
-          span, diag::DiagCode::kUnsupportedExpressionForm,
+          frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
           "reaching the storage '{}' names from here is not yet supported",
           value.name);
     }
@@ -1624,8 +1624,8 @@ auto UnitLowerer::RouteToInstance(
 }
 
 auto UnitLowerer::ReachInstance(
-    const slang::ast::Scope& scope, const WalkFrame& frame,
-    diag::SourceSpan span) -> diag::Result<hir::InstanceReach> {
+    const slang::ast::Scope& scope, const WalkFrame& frame, source::Span span)
+    -> diag::Result<hir::InstanceReach> {
   if (!LaidOutByAnotherUnit(scope)) {
     if (const auto hops = frame.HopsTo(LookupScopeFrame(scope))) {
       return hir::InstanceReach{*hops};
@@ -1639,7 +1639,7 @@ auto UnitLowerer::ReachInstance(
                        : nullptr;
   if (on == nullptr) {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedClassFeature,
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedClassFeature,
         "reaching, from here, the instance that holds a type another "
         "instance declares is not yet supported");
   }
@@ -1650,13 +1650,12 @@ auto UnitLowerer::ReachInstance(
 
 auto UnitLowerer::ReachDeclaringInstance(
     const slang::ast::CovergroupType& covergroup, const WalkFrame& frame,
-    diag::SourceSpan span) -> diag::Result<hir::InstanceReach> {
+    source::Span span) -> diag::Result<hir::InstanceReach> {
   return ReachInstance(ReplicatingScope(covergroup), frame, span);
 }
 
 auto UnitLowerer::RunTimeClassOf(
-    const slang::ast::ClassType& cls, const WalkFrame& frame,
-    diag::SourceSpan span)
+    const slang::ast::ClassType& cls, const WalkFrame& frame, source::Span span)
     -> diag::Result<std::optional<hir::RunTimeClassReach>> {
   // A class of no instance has no run-time class, and a class the runtime
   // library defines is of none.
@@ -1723,7 +1722,7 @@ auto UnitLowerer::RunTimeClassOf(
 
 auto UnitLowerer::ResolveStaticPropertyTarget(
     const WalkFrame& frame, const slang::ast::ClassPropertySymbol& prop,
-    diag::SourceSpan span) -> diag::Result<hir::ValueTarget> {
+    source::Span span) -> diag::Result<hir::ValueTarget> {
   return ResolveClassStatic(
       frame, prop.getParentScope()->asSymbol().as<slang::ast::ClassType>(),
       support::UnqualifiedName(std::string{prop.name}), span);
@@ -1731,7 +1730,7 @@ auto UnitLowerer::ResolveStaticPropertyTarget(
 
 auto UnitLowerer::ResolveClassStatic(
     const WalkFrame& frame, const slang::ast::ClassType& owner_class,
-    const support::QualifiedName& name, diag::SourceSpan span)
+    const support::QualifiedName& name, source::Span span)
     -> diag::Result<hir::ValueTarget> {
   auto owner = ResolveClass(owner_class, span);
   if (!owner) return std::unexpected(std::move(owner.error()));
@@ -1760,7 +1759,7 @@ auto UnitLowerer::ObservedThroughModport(
   const auto span = frontend::PointSpanOf(offered.location);
   const auto refuse = [&](base::DiagFormat<> message) {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedExpressionForm,
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
         base::DiagMessage(message));
   };
   const slang::ast::Scope* view = offered.getParentScope();
@@ -1850,7 +1849,7 @@ auto UnitLowerer::WholeMembersAlong(
 
 auto UnitLowerer::PublishedClockingEntries(
     const WalkFrame& frame, const ClockOfAnotherInstance& clock,
-    diag::SourceSpan span) -> diag::Result<std::vector<hir::EventEntry>> {
+    source::Span span) -> diag::Result<std::vector<hir::EventEntry>> {
   // The instance declaring the block is reached the way a name in a body the
   // block declares reaches it (LRM 16.8).
   auto walked = RouteToScope(
@@ -1863,7 +1862,7 @@ auto UnitLowerer::PublishedClockingEntries(
                        : nullptr;
   if (on == nullptr) {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedTimingControlKind,
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedTimingControlKind,
         "a clocking block of another instance, reached by a path of this "
         "shape, is not yet supported");
   }
@@ -1898,7 +1897,7 @@ auto UnitLowerer::PublishedClockingEntries(
                             .scope_class = scope_class,
                             .callable = callable},
                     .arguments = {}},
-            .span = span});
+            .span = frame.InternSpan(span)});
   };
   std::vector<hir::EventEntry> entries;
   entries.reserve(block->events.size());
@@ -2002,7 +2001,7 @@ auto UnitLowerer::StaticPrefixesWith(
     }
 
     const auto span = frontend::PointSpanOf(access.symbol->location);
-    auto resolved = ResolveReferent(*access.symbol, span);
+    auto resolved = ResolveReferent(*access.symbol, frame.InternSpan(span));
     if (!resolved) return std::unexpected(std::move(resolved.error()));
     const slang::ast::ValueSymbol& target = *resolved->symbol;
     const auto observe_cell =
@@ -2097,7 +2096,7 @@ auto UnitLowerer::StaticPrefixesWith(
         // where no wait watches.
         if (IsCovergroupMember(prop)) {
           return diag::Fail(
-              span, diag::DiagCode::kUnsupportedClassFeature,
+              frame.InternSpan(span), diag::DiagCode::kUnsupportedClassFeature,
               "watching a covergroup's options for a change is not yet "
               "supported");
         }
@@ -2129,7 +2128,8 @@ auto UnitLowerer::StaticPrefixesWith(
       case Referent::kClockingOutput:
       case Referent::kAssertionLocal:
       case Referent::kStructureMember:
-        return FailOnUnsupportedReferent(resolved->kind, span);
+        return FailOnUnsupportedReferent(
+            resolved->kind, frame.InternSpan(span));
       case Referent::kNotAValue:
         throw InternalError(
             "StaticPrefixesWith: an access resolved to a declaration that "
@@ -2245,7 +2245,7 @@ template auto UnitLowerer::StaticPrefixesOf(
 
 auto UnitLowerer::CellsReachedBy(
     const WalkFrame& frame, const slang::ast::ValueSymbol& target,
-    std::span<const slang::ast::Expression* const> names, diag::SourceSpan span)
+    std::span<const slang::ast::Expression* const> names, source::Span span)
     -> diag::Result<std::vector<hir::ValueTarget>> {
   std::vector<hir::ValueTarget> cells;
   std::set<hir::ValueTarget> listed;

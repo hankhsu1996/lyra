@@ -81,7 +81,7 @@ TEST(ActionCache, AStepThatThrowsReleasesWhoeverWaitsOnIt) {
   }
   second.join();
   const auto result = answer.get();
-  ASSERT_TRUE(result.has_value()) << result.error().primary.message;
+  ASSERT_TRUE(result.has_value()) << result.error().message;
   EXPECT_TRUE(result->performed)
       << "the waiting thread was handed a result nobody produced";
 }
@@ -174,7 +174,7 @@ TEST(ActionCache, AStoreIsOpenedOrRefused) {
 
   const auto missing = dir / "made" / "on" / "the" / "way";
   const auto opened = lyra::driver::OpenStore(missing);
-  ASSERT_TRUE(opened.has_value()) << opened.error().primary.message;
+  ASSERT_TRUE(opened.has_value()) << opened.error().message;
   EXPECT_EQ(*opened, missing);
   EXPECT_TRUE(std::filesystem::is_directory(missing));
 
@@ -187,9 +187,8 @@ TEST(ActionCache, AStoreIsOpenedOrRefused) {
   const auto unmade = lyra::driver::OpenStore(under_a_file);
   ASSERT_FALSE(unmade.has_value()) << "a store under a regular file was made";
   EXPECT_NE(
-      unmade.error().primary.message.find(under_a_file.string()),
-      std::string::npos)
-      << unmade.error().primary.message;
+      unmade.error().message.find(under_a_file.string()), std::string::npos)
+      << unmade.error().message;
   EXPECT_TRUE(names_cache_dir(unmade.error()));
 
   const auto unnamed = lyra::driver::OpenStore(std::nullopt);
@@ -198,7 +197,7 @@ TEST(ActionCache, AStoreIsOpenedOrRefused) {
 
   const auto never_made = dir / "never" / "made";
   const auto cleared = lyra::driver::ClearStore(never_made);
-  ASSERT_TRUE(cleared.has_value()) << cleared.error().primary.message;
+  ASSERT_TRUE(cleared.has_value()) << cleared.error().message;
   EXPECT_EQ(*cleared, 0U);
   EXPECT_FALSE(std::filesystem::exists(dir / "never"))
       << "clearing a store that is not there made it";
@@ -237,9 +236,8 @@ TEST(ActionCache, AStoreItCannotWriteInIsRefused) {
   set_writable(true);
 
   ASSERT_FALSE(opened.has_value()) << "a store that takes no writes was opened";
-  EXPECT_NE(
-      opened.error().primary.message.find(store.string()), std::string::npos)
-      << opened.error().primary.message;
+  EXPECT_NE(opened.error().message.find(store.string()), std::string::npos)
+      << opened.error().message;
 }
 
 }  // namespace

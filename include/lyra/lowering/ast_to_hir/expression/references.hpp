@@ -14,6 +14,8 @@
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace slang::ast {
 class ArbitrarySymbolExpression;
@@ -78,15 +80,14 @@ struct NamedReferent {
 // A reach this compiler cannot express is not one of these. That is a property
 // of the compiler rather than of the name, so it is a refusal raised where the
 // reach is attempted.
-auto ResolveReferent(
-    const slang::ast::ValueSymbol& value, diag::SourceSpan span)
+auto ResolveReferent(const slang::ast::ValueSymbol& value, source::SpanId span)
     -> diag::Result<NamedReferent>;
 
 // The refusal for a declaration a value reference may denote and that nothing
 // here lowers. Every kind sent here is a construct, so every one names itself
 // and cites the clause that defines it -- a reader who meets one can search for
 // the construct and ask for it, which a shared sentence gives nobody.
-auto FailOnUnsupportedReferent(Referent referent, diag::SourceSpan span)
+auto FailOnUnsupportedReferent(Referent referent, source::SpanId span)
     -> std::unexpected<diag::Diagnostic>;
 
 // A member's value is part of what its enumeration declares (LRM 6.19), so it
@@ -95,9 +96,9 @@ auto FailOnUnsupportedReferent(Referent referent, diag::SourceSpan span)
 // here and declares nothing a unit states, so its member is read as the front
 // end folded it.
 auto MakeEnumConstantExpr(
-    UnitLowerer& unit_lowerer, const slang::ast::Symbol& sym,
-    const slang::ast::Type& type, diag::SourceSpan span)
-    -> diag::Result<hir::Expr>;
+    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    const slang::ast::Symbol& sym, const slang::ast::Type& type,
+    source::Span span) -> diag::Result<hir::Expr>;
 
 // True when `expr` is the `this` keyword (LRM 8.11) -- the handle to the object
 // the subroutine it appears in was invoked on. The front end spells it as an
@@ -115,7 +116,7 @@ auto NamesCurrentInstance(const slang::ast::Expression& expr) -> bool;
 auto LowerImplicitMemberExpr(
     UnitLowerer& unit_lowerer, WalkFrame frame,
     const slang::ast::Symbol& member, const slang::ast::Type& type,
-    diag::SourceSpan span) -> diag::Result<hir::Expr>;
+    source::Span span) -> diag::Result<hir::Expr>;
 
 auto LowerNamedValueProc(
     ProcessLowerer& proc, WalkFrame frame,
@@ -143,14 +144,15 @@ auto LowerNamedValueStructural(
 // is reached as a hierarchical reference to it is.
 auto LowerArbitrarySymbol(
     UnitLowerer& unit_lowerer, WalkFrame frame,
-    const slang::ast::ArbitrarySymbolExpression& named, diag::SourceSpan span)
+    const slang::ast::ArbitrarySymbolExpression& named, source::Span span)
     -> diag::Result<hir::Expr>;
 
 // A property Lyra's definitions hold weakly (LRM 8.30) as the storage a write
 // lands in: the weak handle itself, which a read reaches only through the
 // library, as the object the handle refers to.
 auto LowerWeaklyHeldStorage(
-    UnitLowerer& unit_lowerer, const slang::ast::ClassPropertySymbol& prop,
-    diag::SourceSpan span) -> diag::Result<hir::Expr>;
+    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    const slang::ast::ClassPropertySymbol& prop, source::Span span)
+    -> diag::Result<hir::Expr>;
 
 }  // namespace lyra::lowering::ast_to_hir

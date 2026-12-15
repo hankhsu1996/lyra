@@ -4,13 +4,13 @@
 #include <optional>
 
 #include "lyra/diag/sink.hpp"
-#include "lyra/diag/source_manager.hpp"
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/code_source.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir_transform/pass.hpp"
+#include "lyra/source/source_manager.hpp"
 #include "lyra/support/combinational_updates.hpp"
 #include "lyra/support/process_hints.hpp"
 
@@ -21,15 +21,17 @@ namespace lyra::compiler {
 // lowered in any order and in parallel. Whether the unit's instances exist as
 // objects selects the lowering: a unit that roots one composes a top class,
 // one that names only declarations composes a namespace of callables. The
-// model is rewritten as `passes` asks before anything reads it. Nothing comes
-// back where the unit holds what is not yet supported, and every such place
-// the lowering reached is reported into `sink`.
+// model is rewritten as `passes` asks before anything reads it. `positions`
+// says where the unit's pieces of source are, for what the program says of
+// itself. Nothing comes back where the unit holds what is not yet supported,
+// and every such construct the lowering reached is reported into `sink`, at
+// the unit's own pieces of source.
 auto LowerUnitToSemantic(
     const hir::CompilationUnit& unit,
     support::CombinationalUpdates combinational_updates,
     support::ProcessHints process_hints,
     const mir_transform::PassOptions& passes,
-    const diag::SourceManager& sources, diag::DiagnosticSink& sink)
+    const source::PresumedLocs& positions, diag::DiagnosticSink& sink)
     -> std::optional<mir::CompilationUnit>;
 
 // Tells a run that records itself what `unit` holds as a semantic model. A
@@ -43,7 +45,7 @@ void RecordSemanticForm(const mir::CompilationUnit& unit);
 auto BuiltTypeOperationBody(
     const mir::CompilationUnit& unit, const mir::TypeOperationTarget& source,
     const mir_transform::PassOptions& passes,
-    const diag::SourceManager& sources) -> std::optional<mir::CallableCode>;
+    const source::PresumedLocs& positions) -> std::optional<mir::CallableCode>;
 
 // What a target finds a unit uses of the operations of types no declaration
 // states them for, read off LIR as the unit grows: each call answers what the
@@ -64,7 +66,7 @@ using TypeOperationCollection =
 auto LowerUnitToExecutable(
     const mir::CompilationUnit& unit, const mir_transform::PassOptions& passes,
     const TypeOperationCollection& collection,
-    const diag::SourceManager& sources, diag::DiagnosticSink& sink)
+    const source::PresumedLocs& positions, diag::DiagnosticSink& sink)
     -> std::optional<lir::CompilationUnit>;
 
 }  // namespace lyra::compiler

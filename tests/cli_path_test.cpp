@@ -241,7 +241,7 @@ TEST(LyraNotices, AProgramPrintsTheNoticesOfWhatItHolds) {
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
   const auto runtime = lyra::driver::ResolveRuntimeLocation(
       lyra.string(), lyra::driver::RuntimeStatistics::kNotKept);
-  ASSERT_TRUE(runtime.has_value()) << runtime.error().primary.message;
+  ASSERT_TRUE(runtime.has_value()) << runtime.error().message;
   const std::string runtime_notices = ReadWholeFile(runtime->notices);
   ASSERT_FALSE(runtime_notices.empty()) << runtime->notices.string();
   auto tmp_or = MakeScratchDir();

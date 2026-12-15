@@ -8,13 +8,13 @@
 // running program decides, what the operands after it leave room for.
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/expr_id.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -29,7 +29,7 @@ template <ExprLowerer L>
 // cut.
 [[nodiscard]] auto DistributeStreamTarget(
     UnitLowerer& unit_lowerer, const WalkFrame& frame,
-    const StreamTarget& stream, mir::ExprId value, diag::SourceSpan span,
+    const StreamTarget& stream, mir::ExprId value, source::SpanId span,
     const ShareSink& sink) -> diag::Result<void>;
 
 }  // namespace lyra::lowering::hir_to_mir

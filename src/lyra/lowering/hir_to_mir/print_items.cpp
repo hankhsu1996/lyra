@@ -21,7 +21,6 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/primary.hpp"
 #include "lyra/hir/type.hpp"
@@ -50,6 +49,7 @@
 #include "lyra/mir/storage_part.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/value/format.hpp"
 #include "lyra/value/format_parse.hpp"
@@ -312,7 +312,7 @@ auto CallUnformattedForm(
 auto BuildUnformattedFormCode(UnitLowerer& owner, hir::TypeId type)
     -> mir::CallableCode {
   mir::CompilationUnit& unit = owner.Unit();
-  mir::CallableCode code = mir::CallableCode::Defined(diag::SourceSpan{});
+  mir::CallableCode code = mir::CallableCode::Defined(source::SpanId{});
   CallableBindings bindings(unit, code);
   const mir::TypeId aggregate_type = owner.TranslateType(type);
   const mir::LocalId value = code.AddLocal(aggregate_type);
@@ -698,7 +698,7 @@ auto LowerPrintItemForDirective(
 // and refuses what this grammar refuses, so a parse that fails names a
 // conversion not yet carried out.
 auto FailFormatParse(
-    const value::FormatParseResult& parsed, diag::SourceSpan span)
+    const value::FormatParseResult& parsed, source::SpanId span)
     -> std::unexpected<diag::Diagnostic> {
   switch (parsed.error) {
     case value::FormatParseError::kUnsupportedSpecifier:
@@ -720,7 +720,7 @@ auto FailFormatParse(
 
 struct LiteralFormatStringRef {
   std::string_view text;
-  diag::SourceSpan span;
+  source::SpanId span;
 };
 
 // A string literal the source wrote, which in a display list is a format

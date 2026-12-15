@@ -10,7 +10,6 @@
 #include <vector>
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/lir/function.hpp"
 #include "lyra/lir/type_id.hpp"
 #include "lyra/lowering/mir_to_lir/cleanups.hpp"
@@ -21,6 +20,7 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/stmt.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::mir_to_lir {
 
@@ -696,7 +696,7 @@ class FunctionLowerer {
   // The piece of source the innermost node being lowered names, which every
   // instruction and terminator emitted meanwhile is lowered from: the body's
   // own outside every statement of it.
-  diag::SourceSpan span_;
+  source::SpanId span_;
   std::vector<BreakableScope> breakable_scopes_;
   std::vector<StackedScope> scopes_;
   CleanupTree cleanups_;

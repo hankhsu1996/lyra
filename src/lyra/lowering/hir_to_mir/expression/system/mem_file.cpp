@@ -56,7 +56,7 @@ struct MemAddressing {
 auto DescribeMemory(
     ProcessLowerer& process, WalkFrame wrapper_frame, hir::TypeId mem_type,
     const std::optional<SliceIndices>& slice, std::string_view task,
-    diag::SourceSpan span) -> diag::Result<MemAddressing> {
+    source::SpanId span) -> diag::Result<MemAddressing> {
   UnitLowerer& unit_lowerer = process.Owner();
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder wrapper = wrapper_frame.Builder();

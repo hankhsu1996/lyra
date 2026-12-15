@@ -4,12 +4,12 @@
 #include <gtest/gtest.h>
 #include <variant>
 
-#include "lyra/diag/source_manager.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/constant_id.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/type_builders.hpp"
+#include "lyra/source/source_manager.hpp"
 
 namespace lyra::mir {
 namespace {
@@ -73,7 +73,7 @@ TEST(MirConstantValueTest, AnUnknownPlaneIsPartOfTheValue) {
 // library's record of the file, the line and the column.
 TEST(MirConstantValueTest, ALocationIsWhatItSays) {
   const CompilationUnit unit;
-  const diag::SourcePosition at{.file = "a.sv", .line = 1, .column = 2};
+  const source::PresumedLoc at{.file = "a.sv", .line = 1, .column = 2};
   const ConstantId first = InternSourceLocation(unit, at);
   EXPECT_EQ(first, InternSourceLocation(unit, at));
   EXPECT_NE(
@@ -98,7 +98,7 @@ TEST(MirConstantValueTest, ALocationIsWhatItSays) {
 TEST(MirConstantValueTest, ATableIsWhatItHolds) {
   const CompilationUnit unit;
   const ConstantId location = InternSourceLocation(
-      unit, diag::SourcePosition{.file = "a.sv", .line = 1, .column = 2});
+      unit, source::PresumedLoc{.file = "a.sv", .line = 1, .column = 2});
   const TypeId record = unit.builtins.source_location_record;
   const TypeId entry = unit.types.Intern(
       Type{PointerType{

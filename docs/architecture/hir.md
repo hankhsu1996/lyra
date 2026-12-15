@@ -52,7 +52,9 @@ visible. The translation away from that vocabulary is the next layer's job, not 
   statement names the scope it opens; nothing in the scope tree points back into the statements.
 - The canonical association between a declaration and its references within the same compilation
   unit.
-- Source locations for every construct that may produce a diagnostic.
+- For every construct that may produce a diagnostic, the piece of source it was lowered from, named
+  by the declaration that owns it and the piece's number in that owner, as rustc's `HirId` names a
+  node by its item and a number local to it (invariant 12).
 
 ## Does Not Own
 
@@ -66,6 +68,12 @@ visible. The translation away from that vocabulary is the next layer's job, not 
 - Where a variable of static lifetime is stored and which object holds it
   ([`lifetime.md`](lifetime.md)), and what a procedural scope keeps at run time, which is no object
   ([`hierarchy_and_generate.md`](hierarchy_and_generate.md)).
+- Where a piece of source lies. The front end's span of each piece is in a table the lowering
+  carries beside its HIR, one per lowering, compared where two lowerings could be one body, and
+  otherwise opened only to show a place to a person or to state where a design's own report was
+  called (LRM 20.10). A message stands at a piece and holds the table beside it until it is shown,
+  so the table lasts as long as the last thing that reads it, as rustc's source map holds each file
+  by a shared count.
 
 ## Core Invariants
 
@@ -159,10 +167,23 @@ that identity is the suspect, not the analysis.
 11. HIR equality is derived and exact: two pieces of HIR are equal only where every field is, and a
     real value is held as the bits that represent it, since 0.0 and -0.0 compare equal as numbers
     while dividing by each differs, and a NaN compares unequal to itself. Lowerings whose HIR is
-    equal are compiled as one body ([`specialization_model.md`](specialization_model.md) invariant
-    6), so an equality that merged two values differing in what a program computes would run one
-    lowering's code for the other. _Source-faithful consequence: equality of HIR is identity of the
-    source's meaning, field by field, and nothing a comparison chose to overlook._
+    equal, and whose pieces of source lie in the same places, are compiled as one body
+    ([`specialization_model.md`](specialization_model.md) invariant 6), so an equality that merged
+    two values differing in what a program computes would run one lowering's code for the other.
+    _Source-faithful consequence: equality of HIR is identity of the source's meaning, field by
+    field, and nothing a comparison chose to overlook._
+12. What a lowering means is stated without where its text lies. A construct names its piece of
+    source by its owner -- a design element, a generate block, a class, a procedure, a subroutine, a
+    constraint block, a covergroup or a concurrent assertion, each known by where the front end says
+    it is declared -- and the piece's number in that owner, so a change in one owner renumbers
+    nothing in another. A construct the compiler makes for a declaration -- a constructor the
+    language gives a class, an argument's default -- belongs to that declaration's owner, as rustc's
+    closures belong to the item around them. A piece is numbered by where it lies, so one text
+    lowered many times with different structure -- each block of a loop, each lowering of a
+    definition -- is numbered alike, and the default id is no piece at all. _Source-faithful
+    consequence: the source's meaning and its layout are two facts, and only the front end can open
+    the second, through its macro and include history, so HIR carries the meaning and a name for the
+    layout._
 
 ## Boundary to Adjacent Layers
 
@@ -232,6 +253,9 @@ names it.
 - **A node whose equality is written by hand, or a real held as the number it denotes**, fails
   invariant 11: a comparison that overlooks a field, or calls 0.0 and -0.0 one value, merges two
   lowerings into one body that computes differently for one of them.
+- **The front end's span held in a node, or a piece numbered by a counter of what a lowering
+  builds**, fails invariant 12: the first makes the meaning change when text moves, and the second
+  numbers one text two ways where two lowerings build different structure around it.
 
 ## Notes / Examples
 

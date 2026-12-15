@@ -122,7 +122,7 @@ auto IsEnteredForeign(const CompilationUnit& unit, const CodeSource& at)
       at);
 }
 
-// What fails while a body is visited, at no narrower place, is reported where
+// What fails while a body is visited, at no narrower span, is reported where
 // the body was declared, whichever pass or check is walking.
 void ForEachCode(const CompilationUnit& unit, const CodeVisit& visit) {
   for (const CallableId callable : unit.callables.Ids()) {

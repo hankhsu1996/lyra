@@ -27,7 +27,6 @@
 #include <slang/ast/symbols/InstanceSymbols.h>
 #include <slang/ast/symbols/ParameterSymbols.h>
 
-#include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/hir/constant_value.hpp"
 #include "lyra/lowering/ast_to_hir/canonical_body.hpp"
 #include "lyra/lowering/ast_to_hir/constant_value.hpp"
@@ -35,6 +34,7 @@
 #include "lyra/lowering/ast_to_hir/pattern_visitor.hpp"
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -286,8 +286,7 @@ void ParametersHeldAlike::MergeIn(const ParametersOfInstance& parameters) {
     }
     if (!param->location.valid()) continue;
     auto value = MakeConstantValue(
-        param->getValue(), param->getType(),
-        frontend::PointSpanOf(param->location));
+        param->getValue(), param->getType(), source::SpanId{});
     std::optional<hir::ConstantValue> held =
         value ? std::optional{*std::move(value)} : std::nullopt;
     const auto [kept, first] = values_.try_emplace(param->location, held);

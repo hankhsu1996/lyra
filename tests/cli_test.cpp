@@ -880,7 +880,7 @@ auto WriteGreetedProject(
 TEST(LyraSupportedLibrary, EveryShippedPortIsTheOnePublished) {
   const auto lyra = ResolveLyra();
   const auto store = lyra::driver::ResolveShippedPortStore(lyra.string());
-  ASSERT_TRUE(store.has_value()) << store.error().primary.message;
+  ASSERT_TRUE(store.has_value()) << store.error().message;
   std::size_t checked = 0;
   for (const auto& name : std::filesystem::directory_iterator(*store)) {
     for (const auto& version : std::filesystem::directory_iterator(name)) {
@@ -911,7 +911,7 @@ TEST(LyraSupportedLibrary, EveryShippedPortIsTheOnePublished) {
 TEST(LyraSupportedLibrary, TheLatestPortOfEveryShippedReleaseNamesItsNotices) {
   const auto lyra = ResolveLyra();
   const auto store = lyra::driver::ResolveShippedPortStore(lyra.string());
-  ASSERT_TRUE(store.has_value()) << store.error().primary.message;
+  ASSERT_TRUE(store.has_value()) << store.error().message;
   std::size_t checked = 0;
   for (const auto& name : std::filesystem::directory_iterator(*store)) {
     for (const auto& version : std::filesystem::directory_iterator(name)) {
@@ -1261,7 +1261,7 @@ TEST(LyraNotices, AnArtifactCarriesTheNoticesOfWhatItHolds) {
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
   const auto runtime = lyra::driver::ResolveRuntimeLocation(
       lyra.string(), lyra::driver::RuntimeStatistics::kNotKept);
-  ASSERT_TRUE(runtime.has_value()) << runtime.error().primary.message;
+  ASSERT_TRUE(runtime.has_value()) << runtime.error().message;
   const std::string runtime_notices = ReadWholeFile(runtime->notices);
   for (const std::string_view held :
        {"Lyra (Apache-2.0 WITH LLVM-exception)", "Boost (BSL-1.0)",
@@ -3423,6 +3423,38 @@ TEST(LyraRun, ARunWhoseTimeNeverAdvancesNamesTheProcessesKeepingItThere) {
           "inverting.sv:3:10: note: this process in 'Test' ran"),
       std::string::npos)
       << inverted.stderr_text;
+
+  // One module bound into two instances by two bind directives (LRM 23.11) is
+  // one definition whose two instances differ only in the text that binds
+  // them, and each instance's process is named at its own directive.
+  const auto bound = *tmp_or / "bound.sv";
+  std::ofstream(bound) << "module Probe (input int a, output int b);\n"
+                       << "  assign b = a + 1;\n"
+                       << "endmodule\n"
+                       << "module M;\n"
+                       << "  int x;\n"
+                       << "endmodule\n"
+                       << "module Test;\n"
+                       << "  M m0 ();\n"
+                       << "  M m1 ();\n"
+                       << "endmodule\n"
+                       << "bind Test.m0 Probe p (.a(x), .b(x));\n"
+                       << "bind Test.m1 Probe p (.a(x), .b(x));\n";
+  const std::vector<std::string> bound_args = {
+      "run", "--backend", "llvm", "--top", "Test", bound.string()};
+  const auto looped = RunChildProcess(lyra, bound_args);
+  ASSERT_THAT(looped, ExitedWithCode(Ne(0)))
+      << looped.stdout_text << looped.stderr_text;
+  EXPECT_NE(
+      looped.stderr_text.find(
+          "bound.sv:11:20: note: this process in 'Test.m0' ran"),
+      std::string::npos)
+      << looped.stderr_text;
+  EXPECT_NE(
+      looped.stderr_text.find(
+          "bound.sv:12:20: note: this process in 'Test.m1' ran"),
+      std::string::npos)
+      << looped.stderr_text;
 }
 
 // LRM 8.4 leaves the result of reaching a member through a null object handle
@@ -4357,6 +4389,30 @@ TEST(LyraCommandLine, RefusesAWordThatIsNoCommand) {
           "error: 'dump' requires 'ast', 'hir', 'mir', 'lir' or 'llvm'"),
       std::string::npos)
       << half.stderr_text;
+}
+
+// Whether a message is shown in color is the reader's to say, and the run says
+// every message the way it was told.
+TEST(LyraCommandLine, AMessageIsInColorExactlyWhereItIsAskedFor) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+
+  const auto colored =
+      RunChildProcess(lyra, std::vector<std::string>{"check", "--color"});
+  EXPECT_THAT(colored, ExitedWithCode(Ne(0)));
+  EXPECT_NE(colored.stderr_text.find("\x1b["), std::string::npos)
+      << colored.stderr_text;
+  EXPECT_NE(colored.stderr_text.find("no input files"), std::string::npos)
+      << colored.stderr_text;
+
+  const auto plain =
+      RunChildProcess(lyra, std::vector<std::string>{"check", "--no-color"});
+  EXPECT_THAT(plain, ExitedWithCode(Ne(0)));
+  EXPECT_EQ(plain.stderr_text.find("\x1b["), std::string::npos)
+      << plain.stderr_text;
+  EXPECT_NE(
+      plain.stderr_text.find("error: no input files\n"), std::string::npos)
+      << plain.stderr_text;
 }
 
 // The actions building a design of one module on the LLVM backend performs:

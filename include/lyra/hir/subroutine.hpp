@@ -13,6 +13,7 @@
 #include "lyra/hir/timing.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/hir/value_ref.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::hir {
 
@@ -76,16 +77,16 @@ struct SubroutineParam {
 // its own formals and the object it runs on so a wait calling it can ask. A
 // task is never called from an expression and states nothing.
 //
-// `track_caller` is whether a failure of the design this body reports is
-// placed at the call that reached it rather than at the body's own lines,
+// `track_caller` is whether a failure of the design this body reports
+// stands at the call that reached it rather than at the body's own lines,
 // which is so for a body no design wrote: one of the tool's own text, and the
 // one the tool writes for a subroutine an interface leaves to a connected
 // module (LRM 25.7). It says of the body what the callee interface says of a
 // call to it.
 //
-// `span` is where the subroutine is declared, which a body the tool writes for
-// a declaration with none of its own -- one an interface leaves to a connected
-// module (LRM 25.7) -- is lowered from.
+// Its piece of source is where the subroutine is declared, which a body the
+// tool writes for a declaration with none of its own -- one an interface leaves
+// to a connected module (LRM 25.7) -- is lowered from.
 struct SubroutineDecl {
   std::string name;
   SubroutineKind kind;
@@ -97,7 +98,7 @@ struct SubroutineDecl {
   std::optional<StmtId> root_stmt;
   Accesses accesses;
   bool track_caller = false;
-  diag::SourceSpan span;
+  source::SpanId span;
 
   auto operator==(const SubroutineDecl&) const -> bool = default;
 };

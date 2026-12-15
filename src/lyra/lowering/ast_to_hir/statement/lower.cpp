@@ -1,7 +1,6 @@
 #include <expected>
 #include <optional>
 #include <utility>
-#include <variant>
 
 #include <slang/ast/Expression.h>
 #include <slang/ast/Statement.h>
@@ -27,6 +26,7 @@
 #include "lyra/lowering/ast_to_hir/statement/timing.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/takeover_level.hpp"
 
 namespace lyra::lowering::ast_to_hir {
@@ -36,30 +36,30 @@ namespace {
 // Trivial statement handlers kept inline here -- each is a short literal
 // constructor, not large enough to warrant its own subsystem file.
 
-auto LowerEmptyStmt(diag::SourceSpan span) -> diag::Result<hir::Stmt> {
+auto LowerEmptyStmt(source::SpanId span) -> diag::Result<hir::Stmt> {
   return hir::Stmt{
       .label = std::nullopt, .data = hir::EmptyStmt{}, .span = span};
 }
 
-auto LowerBreakStmt(diag::SourceSpan span) -> diag::Result<hir::Stmt> {
+auto LowerBreakStmt(source::SpanId span) -> diag::Result<hir::Stmt> {
   return hir::Stmt{
       .label = std::nullopt, .data = hir::BreakStmt{}, .span = span};
 }
 
-auto LowerContinueStmt(diag::SourceSpan span) -> diag::Result<hir::Stmt> {
+auto LowerContinueStmt(source::SpanId span) -> diag::Result<hir::Stmt> {
   return hir::Stmt{
       .label = std::nullopt, .data = hir::ContinueStmt{}, .span = span};
 }
 
 auto LowerVariableDeclStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::VariableDeclStatement& vd, diag::SourceSpan span)
+    const slang::ast::VariableDeclStatement& vd, source::Span span)
     -> diag::Result<hir::Stmt> {
   const auto& sym = vd.symbol;
   // A static variable is a declaration of the scope or class around the body
   // wherever the body writes it, set up with that one's storage before any
   // process starts (LRM 6.21, 10.5), so it declares nothing of this body.
-  if (HasStaticStorage(sym)) return LowerEmptyStmt(span);
+  if (HasStaticStorage(sym)) return LowerEmptyStmt(frame.InternSpan(span));
   auto type_id_or = proc.Owner().InternType(
       sym.getType(), frontend::PointSpanOf(sym.location));
   if (!type_id_or) return std::unexpected(std::move(type_id_or.error()));
@@ -79,18 +79,20 @@ auto LowerVariableDeclStmt(
   return hir::Stmt{
       .label = std::nullopt,
       .data = hir::VarDeclStmt{.var = local_id},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 auto LowerExpressionStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::ExpressionStatement& es, diag::SourceSpan span)
+    const slang::ast::ExpressionStatement& es, source::Span span)
     -> diag::Result<hir::Stmt> {
   // Expressions the enclosing lowering has already consumed as a higher-
   // level semantic fact have no additional body-level effect, so the
   // wrapping statement lowers to empty. Pointer identity keeps this check
   // free of any per-kind knowledge of the consumed construct.
-  if (proc.ConsumedBodyExprs().contains(&es.expr)) return LowerEmptyStmt(span);
+  if (proc.ConsumedBodyExprs().contains(&es.expr)) {
+    return LowerEmptyStmt(frame.InternSpan(span));
+  }
   // LRM 9.4.5: an intra-assignment timing control on a blocking assignment
   // suspends the procedure between reading the right-hand side and making the
   // assignment, and a suspension is a statement. It is the statement position
@@ -108,13 +110,15 @@ auto LowerExpressionStmt(
   if (!expr) return std::unexpected(std::move(expr.error()));
   const hir::ExprId id = frame.Exprs().Add(*std::move(expr));
   return hir::Stmt{
-      .label = std::nullopt, .data = hir::ExprStmt{.expr = id}, .span = span};
+      .label = std::nullopt,
+      .data = hir::ExprStmt{.expr = id},
+      .span = frame.InternSpan(span)};
 }
 
 // LRM 9.6.2 `disable <named block or task>`.
 auto LowerDisableStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::DisableStatement& dis, diag::SourceSpan span)
+    const slang::ast::DisableStatement& dis, source::Span span)
     -> diag::Result<hir::Stmt> {
   // A disable names a block or a task and slang rejects every other target, so
   // what arrives here always denotes a procedural scope.
@@ -126,14 +130,11 @@ auto LowerDisableStmt(
   auto target =
       proc.Owner().DisableTargetOf(frame, *named.symbol, named.hierRef, span);
   if (!target) return std::unexpected(std::move(target.error()));
-  if (!target->has_value()) {
-    return hir::Stmt{
-        .label = std::nullopt, .data = hir::EmptyStmt{}, .span = span};
-  }
+  if (!target->has_value()) return LowerEmptyStmt(frame.InternSpan(span));
   return hir::Stmt{
       .label = std::nullopt,
       .data = hir::DisableStmt{.target = **std::move(target)},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 // LRM 10.6 `assign` and `force`. The keyword decides only which level the
@@ -144,11 +145,11 @@ auto LowerDisableStmt(
 // is in effect.
 auto LowerProceduralContinuousAssignStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::ProceduralAssignStatement& pa, diag::SourceSpan span)
+    const slang::ast::ProceduralAssignStatement& pa, source::Span span)
     -> diag::Result<hir::Stmt> {
   if (pa.assignment.kind != slang::ast::ExpressionKind::Assignment) {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedStatementForm,
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedStatementForm,
         "this form of procedural continuous assignment is not yet supported");
   }
   const auto& assign = pa.assignment.as<slang::ast::AssignmentExpression>();
@@ -169,14 +170,14 @@ auto LowerProceduralContinuousAssignStmt(
               .target = frame.Exprs().Add(*std::move(target_or)),
               .source = frame.Exprs().Add(*std::move(source_or)),
               .sensitivity_list = *std::move(sensitivity)},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 // LRM 10.6 `deassign` and `release`. Each ends the level its partner keyword
 // installed, and names only the target.
 auto LowerProceduralContinuousEndStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::ProceduralDeassignStatement& pd, diag::SourceSpan span)
+    const slang::ast::ProceduralDeassignStatement& pd, source::Span span)
     -> diag::Result<hir::Stmt> {
   auto target_or = proc.LowerExpr(pd.lvalue, frame);
   if (!target_or) return std::unexpected(std::move(target_or.error()));
@@ -187,7 +188,7 @@ auto LowerProceduralContinuousEndStmt(
               .level = pd.isRelease ? support::TakeoverLevel::kForce
                                     : support::TakeoverLevel::kAssign,
               .target = frame.Exprs().Add(*std::move(target_or))},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 // LRM 13.4.1 `return [expr];`. A non-void function carries the returned
@@ -195,7 +196,7 @@ auto LowerProceduralContinuousEndStmt(
 // absent.
 auto LowerReturnStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::ReturnStatement& rs, diag::SourceSpan span)
+    const slang::ast::ReturnStatement& rs, source::Span span)
     -> diag::Result<hir::Stmt> {
   std::optional<hir::ExprId> value;
   if (rs.expr != nullptr) {
@@ -206,7 +207,7 @@ auto LowerReturnStmt(
   return hir::Stmt{
       .label = std::nullopt,
       .data = hir::ReturnStmt{.value = value},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 }  // namespace
@@ -215,10 +216,10 @@ auto LowerStatement(
     ProcessLowerer& proc, WalkFrame frame, const slang::ast::Statement& stmt)
     -> diag::Result<hir::Stmt> {
   const auto span = frontend::SpanOf(stmt.sourceRange);
-  const diag::FailureContext at(span);
+  const diag::FailureContext at(frame.InternSpan(span));
   switch (stmt.kind) {
     case slang::ast::StatementKind::Empty:
-      return LowerEmptyStmt(span);
+      return LowerEmptyStmt(frame.InternSpan(span));
 
     case slang::ast::StatementKind::EventTrigger:
       return LowerEventTriggerStmt(
@@ -230,11 +231,15 @@ auto LowerStatement(
 
     case slang::ast::StatementKind::WaitFork:
       return hir::Stmt{
-          .label = std::nullopt, .data = hir::WaitForkStmt{}, .span = span};
+          .label = std::nullopt,
+          .data = hir::WaitForkStmt{},
+          .span = frame.InternSpan(span)};
 
     case slang::ast::StatementKind::DisableFork:
       return hir::Stmt{
-          .label = std::nullopt, .data = hir::DisableForkStmt{}, .span = span};
+          .label = std::nullopt,
+          .data = hir::DisableForkStmt{},
+          .span = frame.InternSpan(span)};
 
     case slang::ast::StatementKind::Disable:
       return LowerDisableStmt(
@@ -285,10 +290,10 @@ auto LowerStatement(
           stmt.as<slang::ast::ForeachLoopStatement>(), frame);
 
     case slang::ast::StatementKind::Break:
-      return LowerBreakStmt(span);
+      return LowerBreakStmt(frame.InternSpan(span));
 
     case slang::ast::StatementKind::Continue:
-      return LowerContinueStmt(span);
+      return LowerContinueStmt(frame.InternSpan(span));
 
     case slang::ast::StatementKind::Case:
       return LowerCaseStmt(
@@ -312,7 +317,7 @@ auto LowerStatement(
 
     case slang::ast::StatementKind::ImmediateAssertion:
       if (support::ElidesAssertions(proc.Owner().AssertionPolicy())) {
-        return LowerEmptyStmt(span);
+        return LowerEmptyStmt(frame.InternSpan(span));
       }
       return LowerImmediateAssertionStmt(
           proc, frame, stmt.as<slang::ast::ImmediateAssertionStatement>(),
@@ -324,7 +329,7 @@ auto LowerStatement(
       // An assertion nothing evaluates still has control reach it, and what
       // it does there is nothing -- which is what an empty statement is.
       if (!EvaluatedInSimulation(assertion, proc.Owner().AssertionPolicy())) {
-        return LowerEmptyStmt(span);
+        return LowerEmptyStmt(frame.InternSpan(span));
       }
       return LowerConcurrentAssertionStmt(proc, frame, assertion, span);
     }
@@ -341,7 +346,7 @@ auto LowerStatement(
     case slang::ast::StatementKind::WaitOrder:
       // LRM 15.5.4.
       return diag::Fail(
-          span, diag::DiagCode::kUnsupportedStatementForm,
+          frame.InternSpan(span), diag::DiagCode::kUnsupportedStatementForm,
           "'wait_order' is not yet supported");
 
     // LRM 17 checkers observe the design and never drive it, so a design with
@@ -350,18 +355,18 @@ auto LowerStatement(
     // checks nothing.
     case slang::ast::StatementKind::ProceduralChecker:
       if (support::ElidesAssertions(proc.Owner().AssertionPolicy())) {
-        return LowerEmptyStmt(span);
+        return LowerEmptyStmt(frame.InternSpan(span));
       }
       return std::unexpected(
           diag::Make(
-              span, diag::DiagCode::kUnsupportedStatementForm,
+              frame.InternSpan(span), diag::DiagCode::kUnsupportedStatementForm,
               "a checker instantiation is not yet supported")
               .WithNote("pass '--assertions skip' to leave it out"));
 
     case slang::ast::StatementKind::RandSequence:
       // LRM 18.17.
       return diag::Fail(
-          span, diag::DiagCode::kUnsupportedStatementForm,
+          frame.InternSpan(span), diag::DiagCode::kUnsupportedStatementForm,
           "'randsequence' is not yet supported");
 
     // Where the front end built no statement to carry out it leaves this around
@@ -370,34 +375,28 @@ auto LowerStatement(
     //
     // The placeholder also wraps every statement holding such a one, outward
     // to the procedure's body, so what it wraps is lowered as written and a
-    // refusal from inside it is passed on, placed here where it names no
-    // place, since the placeholders themselves cover no text. A wrapped
+    // refusal from inside it is passed on, given this span where it names
+    // none, since the placeholders themselves cover no text. A wrapped
     // statement that lowers met no refusal on the way -- the text with nothing
     // to carry out is the statement itself, or sits where nothing was lowered
     // -- and is refused where it was written.
     case slang::ast::StatementKind::Invalid: {
-      const auto nothing_to_carry_out = [](diag::DiagSpan where) {
+      const auto nothing_to_carry_out = [](source::SpanId where) {
         return diag::Fail(
             where, diag::DiagCode::kErrorInvalidFrontendSemantics,
             "this statement has no behaviour to simulate");
       };
       const auto* wrapped = stmt.as<slang::ast::InvalidStatement>().child;
       if (wrapped == nullptr) {
-        return nothing_to_carry_out(diag::UnknownSpan{});
+        return nothing_to_carry_out(source::SpanId{});
       }
       auto lowered = LowerStatement(proc, frame, *wrapped);
-      const auto written = frontend::SpanOf(wrapped->sourceRange);
-      const diag::DiagSpan place = written == diag::SourceSpan{}
-                                       ? diag::DiagSpan{diag::UnknownSpan{}}
-                                       : diag::DiagSpan{written};
+      const source::SpanId written =
+          frame.InternSpan(frontend::SpanOf(wrapped->sourceRange));
       if (lowered) {
-        return nothing_to_carry_out(place);
+        return nothing_to_carry_out(written);
       }
-      if (std::holds_alternative<diag::UnknownSpan>(
-              lowered.error().primary.span)) {
-        lowered.error().primary.span = place;
-      }
-      return lowered;
+      return diag::WithFallbackSpan(std::move(lowered), written);
     }
   }
   throw InternalError("LowerStatement: unknown slang StatementKind");

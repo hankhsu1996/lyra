@@ -9,12 +9,12 @@
 #include <llvm/Passes/OptimizationLevel.h>
 
 #include "lyra/diag/sink.hpp"
-#include "lyra/diag/source_manager.hpp"
 #include "lyra/dpi/abi_header.hpp"
 #include "lyra/driver/action_cache.hpp"
 #include "lyra/driver/project_layout.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir_transform/pass.hpp"
+#include "lyra/source/source_manager.hpp"
 #include "lyra/support/sanitizer.hpp"
 
 namespace lyra::program {
@@ -22,15 +22,13 @@ namespace lyra::program {
 // How this build turns a unit into an object: how hard to compile it, whether
 // for a link that optimizes it with the runtime, what the program checks of
 // itself while it runs, which build of the code generator does, and what is
-// asked of the rewrites of a body built for the module, which read where the
-// source its calls were written in lies.
+// asked of the rewrites of a body built for the module.
 struct ObjectBuild {
   driver::OptimizationLevel optimization;
   driver::LinkTimeOptimization link_time;
   support::Sanitizer sanitizer;
   std::filesystem::path code_generator;
   mir_transform::PassOptions passes;
-  const diag::SourceManager* sources;
 };
 
 // The pipeline level LLVM runs for `optimization`, which is the one clang runs
@@ -56,12 +54,13 @@ struct BuiltUnit {
 // compiler ships, which is the library the program links: a module naming an
 // entry that library does not publish is refused by name, so the absence is
 // reported as an operation nobody wrote rather than as a link that cannot
-// resolve a symbol. Whatever stops it is reported into `sink`, and nothing
-// comes back.
+// resolve a symbol. `positions` says where the unit's pieces of source are,
+// which the rewrites of its bodies read where its calls were written. Whatever
+// stops it is reported into `sink`, and nothing comes back.
 auto BuildUnit(
-    const mir::CompilationUnit& unit, const ObjectBuild& build,
-    driver::ActionCache& actions, diag::DiagnosticSink& sink)
-    -> std::optional<BuiltUnit>;
+    const mir::CompilationUnit& unit, const source::PresumedLocs& positions,
+    const ObjectBuild& build, driver::ActionCache& actions,
+    diag::DiagnosticSink& sink) -> std::optional<BuiltUnit>;
 
 // What the program is linked from: one compiled module per unit -- an object,
 // or under --lto the bitcode its link optimizes -- plus the design root's and
@@ -75,15 +74,17 @@ struct ProgramObjects {
 
 // Collects a design's program from its units in the order they are collected,
 // which is the order the objects are linked in and named by. Finishing adds
-// the design root's object and the entry's, which hands the runtime the
-// program's `notices`; what stops that is reported into `sink`.
+// the design root's object, its pieces of source lying where `positions`
+// says, and the entry's, which hands the runtime the program's `notices`; what
+// stops that is reported into `sink`.
 class ProgramSink {
  public:
   void Collect(BuiltUnit unit);
 
   auto Finish(
-      const mir::CompilationUnit& root, std::string_view notices,
-      const ObjectBuild& build, driver::ActionCache& actions,
+      const mir::CompilationUnit& root, const source::PresumedLocs& positions,
+      std::string_view notices, const ObjectBuild& build,
+      driver::ActionCache& actions,
       diag::DiagnosticSink& sink) && -> std::optional<ProgramObjects>;
 
  private:

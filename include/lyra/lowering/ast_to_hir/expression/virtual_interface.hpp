@@ -38,7 +38,7 @@ struct HeldDescent {
 auto DescendThroughHandle(
     UnitLowerer& unit_lowerer, const WalkFrame& frame, hir::ExprId handle,
     const slang::ast::VirtualInterfaceType& handle_type,
-    const slang::ast::Scope& scope, diag::SourceSpan span)
+    const slang::ast::Scope& scope, source::Span span)
     -> diag::Result<HeldDescent>;
 
 // A member of the interface instance `handle` holds, `handle` being the already
@@ -51,6 +51,6 @@ auto LowerVirtualInterfaceMember(
     UnitLowerer& unit_lowerer, WalkFrame frame, hir::ExprId handle,
     const slang::ast::VirtualInterfaceType& handle_type,
     const slang::ast::Symbol& member, const slang::ast::Type& member_type,
-    diag::SourceSpan span) -> diag::Result<hir::Expr>;
+    source::Span span) -> diag::Result<hir::Expr>;
 
 }  // namespace lyra::lowering::ast_to_hir

@@ -1,11 +1,11 @@
 #pragma once
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -16,7 +16,7 @@ namespace lyra::lowering::hir_to_mir {
 // 20-3 defaults the runtime resolves.
 auto LowerTimeFormatSystemSubroutineCall(
     ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
-    diag::SourceSpan span) -> diag::Result<mir::Expr>;
+    source::SpanId span) -> diag::Result<mir::Expr>;
 
 // Lower `$printtimescale` (LRM 20.4.2) into the write of its line to standard
 // output, the sink `$display` writes to. The elaboration settles every part of

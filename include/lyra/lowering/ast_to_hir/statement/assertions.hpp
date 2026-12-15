@@ -8,10 +8,10 @@
 #include <unordered_set>
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/stmt.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span.hpp"
 #include "lyra/support/assertion_control.hpp"
 #include "lyra/support/assertion_policy.hpp"
 
@@ -76,12 +76,12 @@ struct StaticConcurrentAssertion {
 // assertion control tasks select (LRM 20.11), in the scope it stands in.
 [[nodiscard]] auto DeclareControlledAssertion(
     const WalkFrame& frame, support::AssertionType type,
-    std::optional<support::AssertionDirectiveType> directive,
-    diag::SourceSpan span) -> hir::ControlledAssertionId;
+    std::optional<support::AssertionDirectiveType> directive, source::Span span)
+    -> hir::ControlledAssertionId;
 
 auto LowerImmediateAssertionStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::ImmediateAssertionStatement& as, diag::SourceSpan span)
+    const slang::ast::ImmediateAssertionStatement& as, source::Span span)
     -> diag::Result<hir::Stmt>;
 
 // The assertion itself, for both the form a procedure runs and the form a scope
@@ -89,14 +89,14 @@ auto LowerImmediateAssertionStmt(
 // selects live, which is the caller's own body either way.
 auto LowerConcurrentAssertion(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::ConcurrentAssertionStatement& as, diag::SourceSpan span)
+    const slang::ast::ConcurrentAssertionStatement& as, source::Span span)
     -> diag::Result<hir::ConcurrentAssertion>;
 
 // The statement a procedure reaches: a concurrent assertion, or an expect,
 // which only a procedure can reach because it is a wait (LRM 16.17).
 auto LowerConcurrentAssertionStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::ConcurrentAssertionStatement& as, diag::SourceSpan span)
+    const slang::ast::ConcurrentAssertionStatement& as, source::Span span)
     -> diag::Result<hir::Stmt>;
 
 }  // namespace lyra::lowering::ast_to_hir

@@ -62,6 +62,7 @@
 #include "lyra/mir/dump.hpp"
 #include "lyra/profiling/time_trace.hpp"
 #include "lyra/program/program_sink.hpp"
+#include "lyra/source/source_manager.hpp"
 #include "lyra/statistics/statistics.hpp"
 #include "lyra/status/status.hpp"
 #include "lyra/support/lowering_policy.hpp"
@@ -226,7 +227,7 @@ auto DesignOf(const CommandContext& ctx)
           .combinational_updates = ctx.args->combinational_updates,
           .parameters = ParameterPropagationAt(ctx.args->optimization),
           .process_hints = ctx.args->process_hints},
-      *ctx.sink, ctx.elaborated->diag_sources);
+      *ctx.sink, ctx.elaborated->sources);
 }
 
 // Writes the design's emitted C++ sources into `dir` and answers with what
@@ -243,17 +244,20 @@ auto WriteCppSources(
   const status::Phase phase("Generating C++");
   driver::CppProjectSink sources(
       dir, ctx.args->formatting,
-      [&](const mir::CompilationUnit& unit) -> backend::cpp::BodyBuilder {
-        return [&ctx, &unit](const mir::TypeOperationTarget& source) {
-          return compiler::BuiltTypeOperationBody(
-              unit, source, ctx.args->mir_passes, ctx.elaborated->diag_sources);
-        };
+      [&](const mir::CompilationUnit& unit,
+          const source::PresumedLocs& positions) -> backend::cpp::BodyBuilder {
+        return
+            [&ctx, &unit, &positions](const mir::TypeOperationTarget& source) {
+              return compiler::BuiltTypeOperationBody(
+                  unit, source, ctx.args->mir_passes, positions);
+            };
       },
       *ctx.sink);
   auto lowered = compiler::LowerToSemantic(
       *design, ctx.args->mir_passes, *ctx.sink, ctx.args->compile_width,
-      [&](mir::CompilationUnit unit, diag::DiagnosticSink& refusals) {
-        return sources.Write(unit, refusals);
+      [&](mir::CompilationUnit unit, const source::PresumedLocs& positions,
+          diag::DiagnosticSink& refusals) {
+        return sources.Write(unit, positions, refusals);
       },
       [&](driver::WrittenUnit unit) { sources.Collect(std::move(unit)); });
   if (!lowered) {
@@ -261,7 +265,15 @@ auto WriteCppSources(
   }
   {
     const profiling::StageScope stage("emit C++ root");
-    sources.Finish(lowered->root, notices);
+    auto root = compiler::WorkOnDesignRoot(
+        lowered->root_spans, ctx.elaborated->sources, *ctx.sink,
+        [&](const source::PresumedLocs& positions,
+            diag::DiagnosticSink& refusals) {
+          return sources.Write(lowered->root, positions, refusals);
+        });
+    if (root) {
+      sources.Finish(lowered->root, *std::move(root), notices);
+    }
   }
   // What the design root refused, or a file that could not be written, leaves
   // a project short of the design, which is no program to build.
@@ -278,8 +290,10 @@ auto RunDumpHir(const CommandContext& ctx) -> int {
   }
   compiler::LowerToHir(
       *design, *ctx.sink, ctx.args->compile_width,
-      [](const hir::Lowering& lowered, diag::DiagnosticSink&)
-          -> std::optional<std::string> { return hir::DumpHir(lowered); },
+      [](const hir::Lowering& lowered, const source::PresumedLocs&,
+         diag::DiagnosticSink&) -> std::optional<std::string> {
+        return hir::DumpHir(lowered);
+      },
       [](const std::string& text) { fmt::print("{}", text); });
   return ctx.sink->HasErrors() ? 1 : 0;
 }
@@ -291,8 +305,10 @@ auto RunDumpMir(const CommandContext& ctx) -> int {
   }
   auto lowered = compiler::LowerToSemantic(
       *design, ctx.args->mir_passes, *ctx.sink, ctx.args->compile_width,
-      [](mir::CompilationUnit unit, diag::DiagnosticSink&)
-          -> std::optional<std::string> { return mir::DumpMir(unit); },
+      [](mir::CompilationUnit unit, const source::PresumedLocs&,
+         diag::DiagnosticSink&) -> std::optional<std::string> {
+        return mir::DumpMir(unit);
+      },
       [](const std::string& text) { fmt::print("{}", text); });
   if (!lowered) {
     return 1;
@@ -310,8 +326,10 @@ auto RunDumpLir(const CommandContext& ctx) -> int {
       *design, ctx.args->mir_passes,
       backend::llvm_backend::TypeOperationCollectionOf, *ctx.sink,
       ctx.args->compile_width,
-      [](const lir::CompilationUnit& unit, diag::DiagnosticSink&)
-          -> std::optional<std::string> { return lir::DumpLir(unit); },
+      [](const lir::CompilationUnit& unit, const source::PresumedLocs&,
+         diag::DiagnosticSink&) -> std::optional<std::string> {
+        return lir::DumpLir(unit);
+      },
       [](const std::string& text) { fmt::print("{}", text); });
   if (!lowered) {
     return 1;
@@ -351,11 +369,19 @@ auto RunDumpLlvm(const CommandContext& ctx) -> int {
   auto lowered = compiler::LowerToExecutable(
       *design, ctx.args->mir_passes,
       backend::llvm_backend::TypeOperationCollectionOf, *ctx.sink,
-      ctx.args->compile_width, text, print);
+      ctx.args->compile_width,
+      [&text](
+          const lir::CompilationUnit& unit, const source::PresumedLocs&,
+          diag::DiagnosticSink& sink) { return text(unit, sink); },
+      print);
   if (!lowered) {
     return 1;
   }
-  auto root = text(lowered->root, *ctx.sink);
+  auto root = compiler::WorkOnDesignRoot(
+      lowered->root_spans, ctx.elaborated->sources, *ctx.sink,
+      [&](const source::PresumedLocs&, diag::DiagnosticSink& refusals) {
+        return text(lowered->root, refusals);
+      });
   if (!root) {
     return 1;
   }
@@ -775,15 +801,15 @@ auto LlvmProgramRecipe(
       .link_time = ctx.args->link_time,
       .sanitizer = ctx.args->sanitizer,
       .code_generator = ThisCompiler(ctx),
-      .passes = ctx.args->mir_passes,
-      .sources = &ctx.elaborated->diag_sources};
+      .passes = ctx.args->mir_passes};
   program::ProgramSink sink;
   const status::Phase phase("Compiling");
   auto lowered = compiler::LowerToSemantic(
       *design, ctx.args->mir_passes, *ctx.sink, host.compile_width,
       [&objects, &actions](
-          mir::CompilationUnit unit, diag::DiagnosticSink& refusals) {
-        return program::BuildUnit(unit, objects, actions, refusals);
+          mir::CompilationUnit unit, const source::PresumedLocs& positions,
+          diag::DiagnosticSink& refusals) {
+        return program::BuildUnit(unit, positions, objects, actions, refusals);
       },
       [&sink](program::BuiltUnit unit) { sink.Collect(std::move(unit)); });
   if (!lowered) {
@@ -791,8 +817,13 @@ auto LlvmProgramRecipe(
   }
   auto built = [&] {
     const profiling::StageScope stage("generate root object");
-    return std::move(sink).Finish(
-        lowered->root, *notices, objects, actions, *ctx.sink);
+    return compiler::WorkOnDesignRoot(
+        lowered->root_spans, ctx.elaborated->sources, *ctx.sink,
+        [&](const source::PresumedLocs& positions,
+            diag::DiagnosticSink& refusals) {
+          return std::move(sink).Finish(
+              lowered->root, positions, *notices, objects, actions, refusals);
+        });
   }();
   if (!built) {
     return std::nullopt;
@@ -1090,10 +1121,12 @@ auto ResolveRequest(const Invocation& invocation) -> std::optional<Request> {
   const Reporter& report = *invocation.report;
   slang::driver::Driver& driver = *invocation.driver;
 
+  // Where each place the declarations name lies, for whatever refuses one.
+  source::SpanTableBuilder numbering;
   auto declaration_or = ResolveDesignDeclaration(
-      *invocation.options, driver, invocation.program_path);
+      *invocation.options, driver, invocation.program_path, numbering);
   if (!declaration_or) {
-    report(std::move(declaration_or.error()));
+    report(numbering.Table(), std::move(declaration_or.error()));
     return std::nullopt;
   }
   // The declaration is flattened once into the two things the rest of the run
@@ -1109,8 +1142,9 @@ auto ResolveRequest(const Invocation& invocation) -> std::optional<Request> {
           [&](const ManifestAbsent& a) { absent = a; }, [&](NoSearchNeeded) {}},
       *declaration_or);
   if (declared != nullptr) {
-    if (auto applied = ApplyDeclarations(*declared, driver); !applied) {
-      report(std::move(applied.error()));
+    if (auto applied = ApplyDeclarations(*declared, driver, numbering);
+        !applied) {
+      report(numbering.Table(), std::move(applied.error()));
       return std::nullopt;
     }
   }
@@ -1185,8 +1219,10 @@ auto Elaborate(const Invocation& invocation, const Request& request)
 using DesignCommand = std::move_only_function<int(const CommandContext&)>;
 
 // Carries out `command` and answers with its exit code. A failure of the
-// compiler's own that no unit contained ends the command here, while the
-// sources it may name are still held, and joins what the command reported.
+// compiler's own that no unit contained ends the command here and joins what
+// the command reported. Work on a unit contains its own failure, which stands
+// at a piece of source only that unit's lowering places, so one reaching here
+// stands at none.
 auto Attempt(DesignCommand command, const CommandContext& ctx) -> int {
   try {
     return command(ctx);

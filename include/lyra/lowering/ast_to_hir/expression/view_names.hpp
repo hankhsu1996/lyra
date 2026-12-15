@@ -40,7 +40,7 @@ auto PublishedViewNameType(
 // port that selected the view, or down to an instance the design declares.
 auto LowerRoutedViewName(
     UnitLowerer& unit_lowerer, WalkFrame frame,
-    const slang::ast::HierarchicalValueExpression& hve, diag::SourceSpan span)
+    const slang::ast::HierarchicalValueExpression& hve, source::Span written)
     -> diag::Result<hir::Expr>;
 
 }  // namespace lyra::lowering::ast_to_hir

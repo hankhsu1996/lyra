@@ -117,7 +117,7 @@ auto CovergroupOf(const Reached& reached) -> const slang::ast::CovergroupType& {
 // The coverpoint or the cross a reach is for, absent where it is for the
 // covergroup itself.
 auto ItemOf(
-    UnitLowerer& unit_lowerer, const Reached& reached, diag::SourceSpan span)
+    UnitLowerer& unit_lowerer, const Reached& reached, source::Span span)
     -> diag::Result<std::optional<hir::CoverageItemRef>> {
   if (reached.at.item == nullptr) {
     return std::optional<hir::CoverageItemRef>{};
@@ -178,7 +178,7 @@ auto CountsWereGiven(const slang::ast::CallExpression& call) -> bool {
 // reaches the instance the type belongs to, where it belongs to one (LRM 6.22).
 auto TypeReceiver(
     UnitLowerer& unit_lowerer, const slang::ast::CovergroupType& covergroup,
-    const WalkFrame& frame, diag::SourceSpan span)
+    const WalkFrame& frame, source::Span span)
     -> diag::Result<hir::CovergroupReceiver> {
   if (!DeclaredInAnInstance(covergroup)) {
     return hir::CovergroupTypeReceiver{.declaring_instance = std::nullopt};
@@ -229,8 +229,8 @@ namespace {
 template <ExprLowerer Lowerer>
 auto CoverageOptionsAs(
     Lowerer& lowerer, const WalkFrame& frame,
-    const slang::ast::Expression& options, hir::TypeId type,
-    diag::SourceSpan span) -> diag::Result<hir::Expr> {
+    const slang::ast::Expression& options, hir::TypeId type, source::Span span)
+    -> diag::Result<hir::Expr> {
   const Named named = *NamedBy(options);
   const CoverageOptions which = OptionsOf(named);
   const Reached reached = ReachOf(*named.member, named.base);
@@ -240,7 +240,7 @@ auto CoverageOptionsAs(
   // A type's options are the type's, whatever names them (LRM 19.7).
   if (!which.type_option && reached.instance == nullptr) {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedClassFeature,
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedClassFeature,
         "an instance's 'option' named in the covergroup's own expressions is "
         "not yet supported");
   }
@@ -258,7 +258,7 @@ auto CoverageOptionsAs(
               .covergroup = *std::move(covergroup),
               .receiver = *std::move(receiver),
               .item = *item},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 }  // namespace
@@ -269,7 +269,7 @@ auto CoverageOptionsAs(
 template <ExprLowerer Lowerer>
 auto LowerCoverageOptions(
     Lowerer& lowerer, const WalkFrame& frame,
-    const slang::ast::Expression& options, diag::SourceSpan span)
+    const slang::ast::Expression& options, source::Span span)
     -> diag::Result<hir::Expr> {
   auto type_id = lowerer.Owner().InternExpressionType(options, span);
   if (!type_id) return std::unexpected(std::move(type_id.error()));
@@ -281,7 +281,7 @@ auto LowerCoverageOptions(
 template <ExprLowerer Lowerer>
 auto LowerCoverageOption(
     Lowerer& lowerer, const WalkFrame& frame,
-    const slang::ast::MemberAccessExpression& option, diag::SourceSpan span)
+    const slang::ast::MemberAccessExpression& option, source::Span span)
     -> diag::Result<hir::Expr> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   const CoverageOptions which = OptionsOf(*NamedBy(option.value()));
@@ -289,10 +289,10 @@ auto LowerCoverageOption(
       OptionMemberOf(unit_lowerer.Coverage(), which, option.member.name);
   if (!member.has_value()) {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedExpressionForm,
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
         "the '{}' option is not yet supported", option.member.name);
   }
-  const diag::SourceSpan options_span =
+  const source::Span options_span =
       frontend::SpanOf(option.value().sourceRange);
   auto library_type = unit_lowerer.InternType(
       LibraryOptionsStructure(unit_lowerer.Coverage(), which), options_span);
@@ -308,7 +308,7 @@ auto LowerCoverageOption(
           hir::MemberAccessExpr{
               .base_value = frame.Exprs().Add(*std::move(options)),
               .field_index = *member},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 auto ReachedThroughEmbedding(
@@ -328,20 +328,20 @@ auto ReachedThroughEmbedding(
   return false;
 }
 
-auto EmbeddingObject(const WalkFrame& frame, diag::SourceSpan span)
-    -> hir::ExprId {
+auto EmbeddingObject(const WalkFrame& frame, source::Span span) -> hir::ExprId {
   const hir::ProceduralVarId object = frame.embedding->object;
   const hir::TypeId type =
       frame.current_procedural_body->procedural_vars.Get(object).type;
   return frame.Exprs().Add(
-      hir::MakeRefExpr(hir::ProceduralVarRef{.var = object}, type, span));
+      hir::MakeRefExpr(
+          hir::ProceduralVarRef{.var = object}, type, frame.InternSpan(span)));
 }
 
 template <ExprLowerer Lowerer>
 auto LowerNewCovergroup(
     Lowerer& lowerer, const WalkFrame& frame,
     const slang::ast::NewCovergroupExpression& expr,
-    std::vector<hir::ExprId> arguments, diag::SourceSpan span)
+    std::vector<hir::ExprId> arguments, source::Span span)
     -> diag::Result<hir::Expr> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   const auto& covergroup =
@@ -366,7 +366,8 @@ auto LowerNewCovergroup(
       return std::unexpected(std::move(embedding_type.error()));
     }
     created.embedding = frame.Exprs().Add(
-        hir::MakeRefExpr(hir::ThisHandle{}, *embedding_type, span));
+        hir::MakeRefExpr(
+            hir::ThisHandle{}, *embedding_type, frame.InternSpan(span)));
   }
   if (DeclaredInAnInstance(covergroup)) {
     auto instance =
@@ -374,14 +375,17 @@ auto LowerNewCovergroup(
     if (!instance) return std::unexpected(std::move(instance.error()));
     created.declaring_instance = *std::move(instance);
   }
-  return hir::Expr{.type = *type, .data = std::move(created), .span = span};
+  return hir::Expr{
+      .type = *type,
+      .data = std::move(created),
+      .span = frame.InternSpan(span)};
 }
 
 template <ExprLowerer Lowerer>
 auto LowerCovergroupMethodCall(
     Lowerer& lowerer, const WalkFrame& frame,
     const slang::ast::CallExpression& call,
-    std::vector<std::optional<hir::ExprId>> arguments, diag::SourceSpan span)
+    std::vector<std::optional<hir::ExprId>> arguments, source::Span span)
     -> diag::Result<hir::Expr> {
   const auto& method =
       *std::get<const slang::ast::SubroutineSymbol*>(call.subroutine);
@@ -424,38 +428,38 @@ auto LowerCovergroupMethodCall(
               .item = *item,
               .method = kind,
               .arguments = std::move(arguments)},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 template auto LowerCoverageOptions(
     ProcessLowerer&, const WalkFrame&, const slang::ast::Expression&,
-    diag::SourceSpan) -> diag::Result<hir::Expr>;
+    source::Span) -> diag::Result<hir::Expr>;
 template auto LowerCoverageOptions(
     StructuralScopeLowerer&, const WalkFrame&, const slang::ast::Expression&,
-    diag::SourceSpan) -> diag::Result<hir::Expr>;
+    source::Span) -> diag::Result<hir::Expr>;
 template auto LowerCoverageOption(
     ProcessLowerer&, const WalkFrame&,
-    const slang::ast::MemberAccessExpression&, diag::SourceSpan)
+    const slang::ast::MemberAccessExpression&, source::Span)
     -> diag::Result<hir::Expr>;
 template auto LowerCoverageOption(
     StructuralScopeLowerer&, const WalkFrame&,
-    const slang::ast::MemberAccessExpression&, diag::SourceSpan)
+    const slang::ast::MemberAccessExpression&, source::Span)
     -> diag::Result<hir::Expr>;
 template auto LowerNewCovergroup(
     ProcessLowerer&, const WalkFrame&,
     const slang::ast::NewCovergroupExpression&, std::vector<hir::ExprId>,
-    diag::SourceSpan) -> diag::Result<hir::Expr>;
+    source::Span) -> diag::Result<hir::Expr>;
 template auto LowerNewCovergroup(
     StructuralScopeLowerer&, const WalkFrame&,
     const slang::ast::NewCovergroupExpression&, std::vector<hir::ExprId>,
-    diag::SourceSpan) -> diag::Result<hir::Expr>;
+    source::Span) -> diag::Result<hir::Expr>;
 template auto LowerCovergroupMethodCall(
     ProcessLowerer&, const WalkFrame&, const slang::ast::CallExpression&,
-    std::vector<std::optional<hir::ExprId>>, diag::SourceSpan)
+    std::vector<std::optional<hir::ExprId>>, source::Span)
     -> diag::Result<hir::Expr>;
 template auto LowerCovergroupMethodCall(
     StructuralScopeLowerer&, const WalkFrame&,
     const slang::ast::CallExpression&, std::vector<std::optional<hir::ExprId>>,
-    diag::SourceSpan) -> diag::Result<hir::Expr>;
+    source::Span) -> diag::Result<hir::Expr>;
 
 }  // namespace lyra::lowering::ast_to_hir

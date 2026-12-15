@@ -6,7 +6,6 @@
 #include <slang/ast/types/Type.h>
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/published_callable.hpp"
@@ -14,6 +13,7 @@
 #include "lyra/hir/scope_class_id.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/value_ref.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/scope_kind.hpp"
 
 namespace lyra::lowering::ast_to_hir {
@@ -33,7 +33,7 @@ namespace lyra::lowering::ast_to_hir {
 // instance or the choice of tops leaves the input unconnected, so the caller
 // adds that as a note.
 [[nodiscard]] auto PullOfAValueWithoutBits(
-    diag::SourceSpan span, const slang::ast::PortSymbol& port,
+    source::SpanId span, const slang::ast::PortSymbol& port,
     const slang::ast::Type& missed) -> diag::Diagnostic;
 
 // Where an input port's connection lands, for the member `port` reaches: a
@@ -59,6 +59,6 @@ namespace lyra::lowering::ast_to_hir {
 [[nodiscard]] auto PortDefault(
     const hir::ScopeClassSignature& published, hir::ScopeClassId scope_class,
     hir::PublishedCallableId evaluate, hir::RoutedObjectRef child,
-    diag::SourceSpan span) -> hir::Expr;
+    source::SpanId span) -> hir::Expr;
 
 }  // namespace lyra::lowering::ast_to_hir

@@ -129,7 +129,7 @@ auto LowerFileFlushCall(
 // sizing rule yet.
 auto RequireStringDestination(
     const mir::CompilationUnit& unit, mir::TypeId destination,
-    std::string_view name, diag::SourceSpan span) -> diag::Result<void> {
+    std::string_view name, source::SpanId span) -> diag::Result<void> {
   if (unit.types.Get(destination).IsDeclaredBy(support::LibraryDecl::kString))
     return {};
   return diag::Fail(
@@ -187,7 +187,7 @@ auto BuildTextRead(
 // $fgets(str, fd) -- LRM 21.3.4.2.
 auto LowerFileGetsCall(
     ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
-    std::string_view name, diag::SourceSpan span) -> diag::Result<mir::Expr> {
+    std::string_view name, source::SpanId span) -> diag::Result<mir::Expr> {
   const std::vector<hir::ExprId> operands = RequiredOperands(call, 2);
   BlockBuilder steps(frame);
 
@@ -417,7 +417,7 @@ auto LowerFileReadCall(
 // $ferror(fd, str) -- LRM 21.3.7.
 auto LowerFileErrorCall(
     ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
-    std::string_view name, diag::SourceSpan span) -> diag::Result<mir::Expr> {
+    std::string_view name, source::SpanId span) -> diag::Result<mir::Expr> {
   const std::vector<hir::ExprId> operands = RequiredOperands(call, 2);
   BlockBuilder steps(frame);
 
@@ -444,7 +444,7 @@ auto LowerFileErrorCall(
 auto LowerFileIOSystemSubroutineCall(
     ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
     std::string_view name, const support::FileIOSystemSubroutineInfo& info,
-    diag::SourceSpan span) -> diag::Result<mir::Expr> {
+    source::SpanId span) -> diag::Result<mir::Expr> {
   const auto& builtins = process.Owner().Unit().builtins;
   switch (info.builtin_fn) {
     case support::BuiltinFn::kFileOpen:

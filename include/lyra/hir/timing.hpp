@@ -8,12 +8,12 @@
 #include <vector>
 
 #include "lyra/base/component_index.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/clocking_block_id.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/published_callable.hpp"
 #include "lyra/hir/scope_class_id.hpp"
 #include "lyra/hir/value_ref.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/event_edge.hpp"
 
 namespace lyra::hir {
@@ -91,7 +91,7 @@ struct WrittenPart {
 // which is where the refusal is made.
 struct UnreportableAccesses {
   std::string why;
-  diag::SourceSpan span;
+  source::SpanId span;
 
   auto operator==(const UnreportableAccesses&) const -> bool = default;
 };

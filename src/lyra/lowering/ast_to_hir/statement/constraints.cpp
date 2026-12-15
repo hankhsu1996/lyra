@@ -49,7 +49,8 @@ auto ProcessLowerer::LowerConstraint(
     return out;
   };
   const auto make = [&](hir::ConstraintData data) {
-    return hir::Constraint{.data = std::move(data), .span = span};
+    return hir::Constraint{
+        .data = std::move(data), .span = frame.InternSpan(span)};
   };
   // A constraint nested in this one is lowered and stored in the body's
   // arena, where this one names it.
@@ -179,7 +180,7 @@ auto ProcessLowerer::LowerConstraint(
           if (orderable(*item->type)) continue;
           return std::unexpected(
               diag::Make(
-                  frontend::SpanOf(item->sourceRange),
+                  frame.InternSpan(frontend::SpanOf(item->sourceRange)),
                   diag::DiagCode::kErrorInvalidFrontendSemantics,
                   base::DiagMessage(
                       "a 'solve before' constraint cannot order a value that "

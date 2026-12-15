@@ -8,12 +8,12 @@
 #include <cstdint>
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/range_bounds.hpp"
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span.hpp"
 
 namespace slang::ast {
 class ElementSelectExpression;
@@ -32,7 +32,7 @@ class ProcessLowerer;
 // no queue select encloses it. A queue is a dynamic type, so `$` only ever
 // appears in procedural code.
 auto LowerUnboundedLiteralProc(
-    ProcessLowerer& proc, WalkFrame frame, diag::SourceSpan span)
+    ProcessLowerer& proc, WalkFrame frame, source::Span span)
     -> diag::Result<hir::Expr>;
 
 // An access/projection's meaning is independent of the enclosing scope, so one
@@ -41,17 +41,17 @@ auto LowerUnboundedLiteralProc(
 template <ExprLowerer Lowerer>
 auto LowerElementSelectExpr(
     Lowerer& lowerer, WalkFrame frame,
-    const slang::ast::ElementSelectExpression& sel, diag::SourceSpan span)
+    const slang::ast::ElementSelectExpression& sel, source::Span span)
     -> diag::Result<hir::Expr>;
 template <ExprLowerer Lowerer>
 auto LowerRangeSelectExpr(
     Lowerer& lowerer, WalkFrame frame,
-    const slang::ast::RangeSelectExpression& sel, diag::SourceSpan span)
+    const slang::ast::RangeSelectExpression& sel, source::Span span)
     -> diag::Result<hir::Expr>;
 template <ExprLowerer Lowerer>
 auto LowerMemberAccessExpr(
     Lowerer& lowerer, WalkFrame frame,
-    const slang::ast::MemberAccessExpression& sel, diag::SourceSpan span)
+    const slang::ast::MemberAccessExpression& sel, source::Span span)
     -> diag::Result<hir::Expr>;
 
 // `bound`, a bound of a range the front end settled as it elaborated the object
@@ -61,7 +61,7 @@ auto LowerMemberAccessExpr(
 // range is (LRM 7.4.1).
 auto ElaborationConstant(
     const WalkFrame& frame, const hir::BuiltinHirTypes& builtins,
-    std::int64_t bound, diag::SourceSpan span) -> hir::Expr;
+    std::int64_t bound, source::Span span) -> hir::Expr;
 
 // `index`, naming an element of `base` (LRM 11.5.1, 11.4.14.4), in the
 // numbering HIR gives `base`. Where that is the front end's, it is lowered as
@@ -75,7 +75,7 @@ auto ElaborationConstant(
 template <ExprLowerer Lowerer>
 auto LowerIndex(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::Expression& base,
-    const slang::ast::Expression& index, diag::SourceSpan span)
+    const slang::ast::Expression& index, source::Span span)
     -> diag::Result<hir::Expr>;
 
 // The bounds `range` names a run of elements of `base` by: each bound naming
@@ -84,7 +84,7 @@ auto LowerIndex(
 template <ExprLowerer Lowerer>
 auto LowerRangeBounds(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::Expression& base,
-    const slang::ast::RangeSelectExpression& range, diag::SourceSpan span)
+    const slang::ast::RangeSelectExpression& range, source::Span span)
     -> diag::Result<hir::RangeBounds>;
 
 }  // namespace lyra::lowering::ast_to_hir

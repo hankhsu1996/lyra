@@ -124,8 +124,8 @@ auto BuildTheLoop(
   auto index_ref = unit_lowerer.MakeRoutedValueRef(
       loop_variable, lowerer.Frame(), ScopeRoute::Enclosing({}));
   if (!index_ref) return std::unexpected(std::move(index_ref.error()));
-  const hir::ExprId index_read =
-      frame.Exprs().Add(hir::MakeRefExpr(*index_ref, variable_type, span));
+  const hir::ExprId index_read = frame.Exprs().Add(
+      hir::MakeRefExpr(*index_ref, variable_type, frame.InternSpan(span)));
 
   return hir::BlocksRepeat{
       .declared = GenerateBlockNameOf(array),

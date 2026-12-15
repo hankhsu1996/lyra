@@ -12,10 +12,10 @@
 #include <vector>
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span.hpp"
 
 namespace slang::ast {
 class ClockingBlockSymbol;
@@ -85,7 +85,7 @@ using ClockEntry =
 // stands where no clock is in force is refused, as a construct no rule gives a
 // clock is.
 auto ResolvedClockEntries(
-    const WalkFrame& frame, const ClockingEvent& clock, diag::SourceSpan span)
+    const WalkFrame& frame, const ClockingEvent& clock, source::Span span)
     -> diag::Result<std::vector<ClockEntry>>;
 
 // Whether two clocking events are one clock where `frame` stands: the same
@@ -94,7 +94,7 @@ auto ResolvedClockEntries(
 // they are one block of one instance.
 auto IsSameClock(
     const WalkFrame& frame, const ClockingEvent& first,
-    const ClockingEvent& second, diag::SourceSpan span) -> diag::Result<bool>;
+    const ClockingEvent& second, source::Span span) -> diag::Result<bool>;
 
 // The condition of the `default disable iff` in force at `scope`: the
 // innermost one among it and the scopes it is declared in, which reaches into

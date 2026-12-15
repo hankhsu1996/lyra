@@ -248,8 +248,8 @@ template <ExprLowerer Lowerer>
 auto AddConstructionActuals(
     Lowerer& lowerer, const WalkFrame& frame,
     const slang::ast::SubroutineSymbol* constructor,
-    std::span<const slang::ast::Expression* const> actuals,
-    diag::SourceSpan span) -> diag::Result<std::vector<hir::ExprId>>;
+    std::span<const slang::ast::Expression* const> actuals, source::Span span)
+    -> diag::Result<std::vector<hir::ExprId>>;
 
 // Lowers a class constructor (LRM 8.7) into its callable and the arguments of
 // its base construction as one operation. The arguments are here rather than

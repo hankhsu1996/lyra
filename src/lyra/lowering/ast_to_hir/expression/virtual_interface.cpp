@@ -22,6 +22,7 @@
 #include "lyra/lowering/ast_to_hir/expression/view_names.hpp"
 #include "lyra/lowering/ast_to_hir/generate_construct.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/def_path.hpp"
 
 namespace lyra::lowering::ast_to_hir {
@@ -47,7 +48,7 @@ using ReachedThroughHandle = std::variant<HeldInstance, HeldMember>;
 // The interface `held` reaches, as a value a virtual interface of its type can
 // hold.
 auto HeldInstanceExpr(
-    UnitLowerer& unit_lowerer, HeldInstance held, diag::SourceSpan span)
+    UnitLowerer& unit_lowerer, HeldInstance held, source::SpanId span)
     -> hir::Expr {
   return hir::Expr{
       .type = unit_lowerer.Unit().types.Intern(
@@ -60,7 +61,7 @@ auto HeldInstanceExpr(
 auto ReachThroughHandle(
     UnitLowerer& unit_lowerer, const WalkFrame& frame, hir::ExprId handle,
     const slang::ast::VirtualInterfaceType& handle_type,
-    const slang::ast::Symbol& member, diag::SourceSpan span)
+    const slang::ast::Symbol& member, source::Span span)
     -> diag::Result<ReachedThroughHandle> {
   // A port identifier a modport names without an expression stands for the
   // interface item of the same name, which is what is published; one it
@@ -110,7 +111,7 @@ auto ReachThroughHandle(
   if (!published.has_value()) {
     // LRM 25.9.
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedExpressionForm,
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
         "reaching anything but a variable, a net or a constant of an "
         "interface through a virtual interface is not yet supported");
   }
@@ -128,7 +129,7 @@ auto ReachThroughHandle(
 auto DescendThroughHandle(
     UnitLowerer& unit_lowerer, const WalkFrame& frame, hir::ExprId handle,
     const slang::ast::VirtualInterfaceType& handle_type,
-    const slang::ast::Scope& scope, diag::SourceSpan span)
+    const slang::ast::Scope& scope, source::Span span)
     -> diag::Result<HeldDescent> {
   // Every scope between the instance the handle holds and `scope` -- an
   // interface it instantiates, a generate block, a named block or subroutine --
@@ -143,14 +144,15 @@ auto DescendThroughHandle(
       [&](const slang::ast::GenerateBlockSymbol& block) -> hir::ExprId {
     return frame.Exprs().Add(
         hir::MakeIntLiteral(
-            LoopIndexOf(block), unit_lowerer.Unit().builtins.int_type, span));
+            LoopIndexOf(block), unit_lowerer.Unit().builtins.int_type,
+            frame.InternSpan(span)));
   };
   std::optional<PublishedDescent> descended = unit_lowerer.DescendPublished(
       held, handle_type.iface.body, scope, select_of);
   if (!descended.has_value()) {
     // LRM 25.9.
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedExpressionForm,
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
         "reaching this name through a virtual interface is not yet "
         "supported");
   }
@@ -173,7 +175,7 @@ auto LowerVirtualInterfaceMember(
     UnitLowerer& unit_lowerer, WalkFrame frame, hir::ExprId handle,
     const slang::ast::VirtualInterfaceType& handle_type,
     const slang::ast::Symbol& member, const slang::ast::Type& member_type,
-    diag::SourceSpan span) -> diag::Result<hir::Expr> {
+    source::Span span) -> diag::Result<hir::Expr> {
   // The type of a virtual interface includes the parameters of its interface
   // (LRM 25.9), which fix every constant of the instance it can hold, so a
   // constant is read off that type -- one this body states, whether or not any
@@ -190,13 +192,14 @@ auto LowerVirtualInterfaceMember(
         HeldInstance{
             .access = {.handle = handle, .scope_class = held, .steps = {}},
             .scope_class = held},
-        span));
+        frame.InternSpan(span)));
     const hir::TypeId type = constant->type;
     return hir::MakeStaticMemberAccessExpr(
-        instance, frame.Exprs().Add(*std::move(constant)), type, span);
+        instance, frame.Exprs().Add(*std::move(constant)), type,
+        frame.InternSpan(span));
   };
   if (const auto* value = member.as_if<slang::ast::ValueSymbol>()) {
-    auto resolved = ResolveReferent(*value, span);
+    auto resolved = ResolveReferent(*value, frame.InternSpan(span));
     if (!resolved) return std::unexpected(std::move(resolved.error()));
     switch (resolved->kind) {
       case Referent::kParameterConstant: {
@@ -204,11 +207,11 @@ auto LowerVirtualInterfaceMember(
         auto type_id = unit_lowerer.InternType(member_type, span);
         if (!type_id) return std::unexpected(std::move(type_id.error()));
         return name_through_held_instance(MakeConstantValueExpr(
-            param.getValue(), param.getType(), *type_id, span));
+            frame, param.getValue(), param.getType(), *type_id, span));
       }
       case Referent::kEnumConstant:
         return name_through_held_instance(MakeEnumConstantExpr(
-            unit_lowerer, *resolved->symbol, member_type, span));
+            unit_lowerer, frame, *resolved->symbol, member_type, span));
       case Referent::kSpecparam:
       case Referent::kVariableStorage:
       case Referent::kNetStorage:
@@ -230,13 +233,14 @@ auto LowerVirtualInterfaceMember(
   return std::visit(
       Overloaded{
           [&](HeldInstance& held) {
-            return HeldInstanceExpr(unit_lowerer, std::move(held), span);
+            return HeldInstanceExpr(
+                unit_lowerer, std::move(held), frame.InternSpan(span));
           },
           [&](HeldMember& held) {
             return hir::Expr{
                 .type = held.type,
                 .data = std::move(held.access),
-                .span = span};
+                .span = frame.InternSpan(span)};
           }},
       *reached);
 }

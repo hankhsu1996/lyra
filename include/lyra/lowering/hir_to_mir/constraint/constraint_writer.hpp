@@ -16,7 +16,6 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/binary_op.hpp"
 #include "lyra/hir/constraint_id.hpp"
 #include "lyra/hir/expr.hpp"
@@ -42,11 +41,12 @@
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
-inline auto Unsupported(diag::SourceSpan span, std::string_view what)
+inline auto Unsupported(source::SpanId span, std::string_view what)
     -> std::unexpected<diag::Diagnostic> {
   return diag::Fail(
       span, diag::DiagCode::kUnsupportedExpressionForm,
@@ -835,7 +835,7 @@ using ElementStatement =
 // `type`, holds where `w` is; `span` is where the source names the array.
 auto AtEachElement(
     const ConstraintWriter& w, const Place& array, hir::TypeId type,
-    diag::SourceSpan span, const ElementStatement& each) -> diag::Result<void>;
+    source::SpanId span, const ElementStatement& each) -> diag::Result<void>;
 
 // What is written of one element, handed the bit saying whether the answer
 // holds it.
@@ -859,7 +859,7 @@ using PastElementsStatement =
 // the level above.
 auto AtEachSingularElement(
     const ConstraintWriter& w, const Place& array, hir::TypeId type,
-    diag::SourceSpan span, mir::LocalId present,
+    source::SpanId array_at, mir::LocalId present,
     const PresentElementStatement& each, const PastElementsStatement& past)
     -> diag::Result<void>;
 

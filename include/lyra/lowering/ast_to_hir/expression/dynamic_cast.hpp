@@ -4,10 +4,10 @@
 // written only where the assignment turns out to be valid.
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span.hpp"
 
 namespace slang::ast {
 class CallExpression;
@@ -27,6 +27,6 @@ namespace lyra::lowering::ast_to_hir {
 template <ExprLowerer Lowerer>
 auto LowerDynamicCastExpr(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::CallExpression& call,
-    diag::SourceSpan span) -> diag::Result<hir::Expr>;
+    source::Span span) -> diag::Result<hir::Expr>;
 
 }  // namespace lyra::lowering::ast_to_hir

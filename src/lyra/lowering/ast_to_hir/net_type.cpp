@@ -14,16 +14,15 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/structural_data_object.hpp"
 #include "lyra/lowering/ast_to_hir/strength.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/data_object.hpp"
 #include "lyra/support/strength_level.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
-auto TranslateNetType(
-    const slang::ast::NetType& net_type, diag::SourceSpan span)
+auto TranslateNetType(const slang::ast::NetType& net_type, source::SpanId span)
     -> diag::Result<support::NetType> {
   switch (net_type.netKind) {
     case slang::ast::NetType::Wire:
@@ -126,7 +125,7 @@ auto Resolves(const slang::ast::Type& type) -> bool {
 
 }  // namespace
 
-auto NetDeclOf(const slang::ast::NetSymbol& net, diag::SourceSpan span)
+auto NetDeclOf(const slang::ast::NetSymbol& net, source::SpanId span)
     -> diag::Result<hir::StructuralNetDecl> {
   auto net_type = TranslateNetType(net.netType, span);
   if (!net_type) return std::unexpected(std::move(net_type.error()));

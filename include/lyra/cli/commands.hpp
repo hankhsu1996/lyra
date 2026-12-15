@@ -1,10 +1,12 @@
 #pragma once
 
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <fmt/format.h>
@@ -12,39 +14,52 @@
 
 #include "lyra/cli/command_line.hpp"
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/diagnostic_renderer.hpp"
 #include "lyra/diag/render.hpp"
 #include "lyra/diag/sink.hpp"
-#include "lyra/diag/source_manager.hpp"
 #include "lyra/driver/claimed_file.hpp"
 #include "lyra/driver/dpi_boundary.hpp"
 #include "lyra/frontend/load.hpp"
+#include "lyra/source/span_table.hpp"
 #include "lyra/status/status.hpp"
 
 namespace lyra::cli {
 
-// Turns a diagnostic into terminal output. Constructed once, after the
-// terminal has been inspected, and handed to every command so none of them
-// re-decides how rendering works.
+// Turns a diagnostic into terminal output through the run's one renderer,
+// and is handed to every command so none of them re-decides how a message is
+// shown.
 class Reporter {
  public:
-  // `sources` shows every message and has to outlive this.
-  Reporter(diag::RenderOptions opts, const diag::SourceManager& sources)
-      : opts_(opts), sources_(&sources) {
+  // `renderer` shows every message and has to outlive this.
+  explicit Reporter(const diag::DiagnosticRenderer& renderer)
+      : renderer_(&renderer) {
   }
 
-  void operator()(const diag::Diagnostic& diag) const {
+  // A message standing at no piece of source.
+  void operator()(diag::Diagnostic raised) const {
+    (*this)(nullptr, std::move(raised));
+  }
+
+  // A message standing in the numbering `spans` holds.
+  void operator()(
+      std::shared_ptr<const source::SpanTable> spans,
+      diag::Diagnostic raised) const {
     status::Clear();
-    fmt::print(stderr, "{}", diag::RenderDiagnostic(diag, *sources_, opts_));
+    fmt::print(
+        stderr, "{}",
+        diag::RenderDiagnostic(
+            diag::DiagnosticSink::Entry{
+                .spans = std::move(spans), .diagnostic = std::move(raised)},
+            *renderer_));
   }
 
   void operator()(const diag::DiagnosticSink& sink) const {
     status::Clear();
-    fmt::print(stderr, "{}", diag::RenderDiagnostics(sink, *sources_, opts_));
+    fmt::print(stderr, "{}", diag::RenderDiagnostics(sink, *renderer_));
   }
 
  private:
-  diag::RenderOptions opts_;
-  const diag::SourceManager* sources_;
+  const diag::DiagnosticRenderer* renderer_;
 };
 
 // A command line whose command is known and whose options that command acts

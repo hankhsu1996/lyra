@@ -40,6 +40,7 @@
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -47,7 +48,7 @@ namespace {
 
 auto MakeIntegerLiteralExpr(
     const slang::ast::IntegerLiteral& lit, hir::TypeId type,
-    diag::SourceSpan span) -> hir::Expr {
+    source::SpanId span) -> hir::Expr {
   return hir::Expr{
       .type = type,
       .data =
@@ -62,7 +63,7 @@ auto MakeIntegerLiteralExpr(
 
 auto MakeUnbasedUnsizedLiteralExpr(
     const slang::ast::UnbasedUnsizedIntegerLiteral& lit, hir::TypeId type,
-    diag::SourceSpan span) -> hir::Expr {
+    source::SpanId span) -> hir::Expr {
   return hir::Expr{
       .type = type,
       .data =
@@ -76,7 +77,7 @@ auto MakeUnbasedUnsizedLiteralExpr(
 }
 
 auto MakeStringLiteralExpr(
-    std::string text, hir::TypeId type, diag::SourceSpan span) -> hir::Expr {
+    std::string text, hir::TypeId type, source::SpanId span) -> hir::Expr {
   return hir::Expr{
       .type = type,
       .data =
@@ -86,7 +87,7 @@ auto MakeStringLiteralExpr(
   };
 }
 
-auto MakeRealLiteralExpr(double value, hir::TypeId type, diag::SourceSpan span)
+auto MakeRealLiteralExpr(double value, hir::TypeId type, source::SpanId span)
     -> hir::Expr {
   return hir::Expr{
       .type = type,
@@ -97,7 +98,7 @@ auto MakeRealLiteralExpr(double value, hir::TypeId type, diag::SourceSpan span)
   };
 }
 
-auto MakeNullLiteralExpr(hir::TypeId type, diag::SourceSpan span) -> hir::Expr {
+auto MakeNullLiteralExpr(hir::TypeId type, source::SpanId span) -> hir::Expr {
   return hir::Expr{
       .type = type,
       .data = hir::PrimaryExpr{.data = hir::NullLiteral{}},
@@ -116,7 +117,7 @@ auto MakeNullLiteralExpr(hir::TypeId type, diag::SourceSpan span) -> hir::Expr {
 template <ExprLowerer Lowerer>
 auto LowerValueRangeForm(
     Lowerer& lowerer, WalkFrame frame,
-    const slang::ast::ValueRangeExpression& range, diag::SourceSpan span)
+    const slang::ast::ValueRangeExpression& range, source::Span span)
     -> diag::Result<hir::ValueRangeForm> {
   const WalkFrame operand_frame = frame.OutsideQueueSelect();
   const auto operand =
@@ -190,7 +191,7 @@ auto LowerExprImpl(
     -> diag::Result<hir::Expr> {
   auto& unit_lowerer = lowerer.Owner();
   const auto span = frontend::SpanOf(expr.sourceRange);
-  const diag::FailureContext at(span);
+  const diag::FailureContext at(frame.InternSpan(span));
   constexpr bool kProcedural = std::same_as<Lowerer, ProcessLowerer>;
 
   switch (expr.kind) {
@@ -198,21 +199,24 @@ auto LowerExprImpl(
       auto type_id = unit_lowerer.InternExpressionType(expr, span);
       if (!type_id) return std::unexpected(std::move(type_id.error()));
       return MakeIntegerLiteralExpr(
-          expr.as<slang::ast::IntegerLiteral>(), *type_id, span);
+          expr.as<slang::ast::IntegerLiteral>(), *type_id,
+          frame.InternSpan(span));
     }
 
     case slang::ast::ExpressionKind::UnbasedUnsizedIntegerLiteral: {
       auto type_id = unit_lowerer.InternExpressionType(expr, span);
       if (!type_id) return std::unexpected(std::move(type_id.error()));
       return MakeUnbasedUnsizedLiteralExpr(
-          expr.as<slang::ast::UnbasedUnsizedIntegerLiteral>(), *type_id, span);
+          expr.as<slang::ast::UnbasedUnsizedIntegerLiteral>(), *type_id,
+          frame.InternSpan(span));
     }
 
     case slang::ast::ExpressionKind::StringLiteral: {
       const auto& sl = expr.as<slang::ast::StringLiteral>();
       auto type_id = unit_lowerer.InternExpressionType(expr, span);
       if (!type_id) return std::unexpected(std::move(type_id.error()));
-      return MakeStringLiteralExpr(std::string{sl.getValue()}, *type_id, span);
+      return MakeStringLiteralExpr(
+          std::string{sl.getValue()}, *type_id, frame.InternSpan(span));
     }
 
     // LRM 5.8: a time literal is a `realtime` value scaled to the time unit of
@@ -224,20 +228,22 @@ auto LowerExprImpl(
       const auto& tl = expr.as<slang::ast::TimeLiteral>();
       auto type_id = unit_lowerer.InternExpressionType(expr, span);
       if (!type_id) return std::unexpected(std::move(type_id.error()));
-      return MakeRealLiteralExpr(tl.getValue(), *type_id, span);
+      return MakeRealLiteralExpr(
+          tl.getValue(), *type_id, frame.InternSpan(span));
     }
 
     case slang::ast::ExpressionKind::RealLiteral: {
       const auto& rl = expr.as<slang::ast::RealLiteral>();
       auto type_id = unit_lowerer.InternExpressionType(expr, span);
       if (!type_id) return std::unexpected(std::move(type_id.error()));
-      return MakeRealLiteralExpr(rl.getValue(), *type_id, span);
+      return MakeRealLiteralExpr(
+          rl.getValue(), *type_id, frame.InternSpan(span));
     }
 
     case slang::ast::ExpressionKind::NullLiteral: {
       auto type_id = unit_lowerer.InternExpressionType(expr, span);
       if (!type_id) return std::unexpected(std::move(type_id.error()));
-      return MakeNullLiteralExpr(*type_id, span);
+      return MakeNullLiteralExpr(*type_id, frame.InternSpan(span));
     }
 
     case slang::ast::ExpressionKind::NamedValue:
@@ -302,7 +308,7 @@ auto LowerExprImpl(
       return hir::Expr{
           .type = *type_id,
           .data = hir::ValueRangeExpr{.form = *std::move(form)},
-          .span = span};
+          .span = frame.InternSpan(span)};
     }
 
     case slang::ast::ExpressionKind::Inside:
@@ -330,7 +336,8 @@ auto LowerExprImpl(
         // is missing is this walk's reach rather than the source's right to
         // write it.
         return diag::Fail(
-            span, diag::DiagCode::kUnsupportedStructuralExpressionForm,
+            frame.InternSpan(span),
+            diag::DiagCode::kUnsupportedStructuralExpressionForm,
             "a queue index of '$' is not yet supported outside procedural "
             "code");
       }
@@ -391,7 +398,7 @@ auto LowerExprImpl(
                       base::ComponentIndex{
                           static_cast<std::uint32_t>(field.fieldIndex)},
                   .payload = payload_id},
-          .span = span};
+          .span = frame.InternSpan(span)};
     }
 
     case slang::ast::ExpressionKind::Streaming:
@@ -402,12 +409,12 @@ auto LowerExprImpl(
     case slang::ast::ExpressionKind::TypeReference:
       // LRM 6.23.
       return diag::Fail(
-          span, diag::DiagCode::kUnsupportedExpressionForm,
+          frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
           "the 'type' operator is not yet supported");
 
     case slang::ast::ExpressionKind::DataType:
       return diag::Fail(
-          span, diag::DiagCode::kUnsupportedExpressionForm,
+          frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
           "a data type in an expression position is not yet supported");
 
     case slang::ast::ExpressionKind::ArbitrarySymbol:
@@ -417,7 +424,7 @@ auto LowerExprImpl(
 
     case slang::ast::ExpressionKind::EmptyArgument:
       return diag::Fail(
-          span, diag::DiagCode::kUnsupportedExpressionForm,
+          frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
           "an omitted subroutine argument is not yet supported");
 
     // LRM 11.11: a min:typ:max expression is the one of its three the tool was
@@ -438,14 +445,14 @@ auto LowerExprImpl(
           .data =
               hir::CopyClassExpr{
                   .source = frame.Exprs().Add(*std::move(source))},
-          .span = span,
+          .span = frame.InternSpan(span),
       };
     }
 
     case slang::ast::ExpressionKind::Dist:
       // LRM 18.5.3.
       return diag::Fail(
-          span, diag::DiagCode::kUnsupportedExpressionForm,
+          frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
           "a distribution constraint is not yet supported");
 
     case slang::ast::ExpressionKind::NewCovergroup: {
@@ -462,18 +469,18 @@ auto LowerExprImpl(
 
     case slang::ast::ExpressionKind::AssertionInstance:
       return diag::Fail(
-          span, diag::DiagCode::kUnsupportedExpressionForm,
+          frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
           "a sequence or property instance is not yet supported here");
 
     case slang::ast::ExpressionKind::ClockingEvent:
       return diag::Fail(
-          span, diag::DiagCode::kUnsupportedExpressionForm,
+          frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
           "a clocking event in an expression is not yet supported");
 
     // Where the front end built no expression to carry out it leaves this in
     // its place -- past a diagnostic it was asked to relax, and in places it
     // reports nothing at all, such as a branch it judges never to run. The
-    // placeholder covers no text, so the refusal names no place; the statement
+    // placeholder covers no text, so the refusal names no span; the statement
     // holding it does.
     case slang::ast::ExpressionKind::Invalid:
       return diag::Fail(

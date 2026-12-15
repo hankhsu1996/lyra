@@ -50,7 +50,7 @@ namespace lyra::lowering::ast_to_hir {
 
 namespace {
 
-auto Fail(diag::SourceSpan span, std::string_view what) {
+auto Fail(source::SpanId span, std::string_view what) {
   return diag::Fail(
       span, diag::DiagCode::kUnsupportedClassFeature, "{} is not yet supported",
       what);
@@ -152,7 +152,7 @@ class DeclBuilder {
  public:
   DeclBuilder(
       UnitLowerer& owner, const slang::ast::CovergroupType& covergroup,
-      const WalkFrame& declaring_frame, diag::SourceSpan span)
+      const WalkFrame& declaring_frame, source::Span span)
       : owner_(&owner),
         covergroup_(&covergroup),
         span_(span),
@@ -162,10 +162,12 @@ class DeclBuilder {
             hir::ProceduralScopeKind::kCovergroup,
             std::string{CovergroupNameOf(covergroup)}) {
     decl_.declared_in = FixedNameOf(*covergroup.getParentScope());
+    const source::EnteredOwner entered = owner.EnterOwner(covergroup);
+    decl_.span = entered.declared_at;
     frame_ =
         declaring_frame
             .WithProceduralScopeOwner(&covergroup, &decl_.procedural_scopes)
-            .WithProceduralBody(&decl_.body)
+            .WithProceduralBody(&decl_.body, entered.owner)
             .WithOpenScope(&root_);
   }
   DeclBuilder(const DeclBuilder&) = delete;
@@ -255,7 +257,6 @@ class DeclBuilder {
       decl_.crosses.Add(*std::move(lowered));
     }
     decl_.body.root_scope = frame_.SealScope(std::move(root_));
-    decl_.span = span_;
     return std::move(decl_);
   }
 
@@ -304,7 +305,7 @@ class DeclBuilder {
       if (target == nullptr || ReplicatorOf(*target) != home ||
           &ReplicatingScope(*target) != replicating) {
         return Fail(
-            span_,
+            frame_.InternSpan(span_),
             "a covergroup sampled where a block of another scope or class "
             "begins or ends");
       }
@@ -552,13 +553,14 @@ class DeclBuilder {
       case slang::ast::BinsSelectExprKind::Condition: {
         const auto& condition = expr.as<slang::ast::ConditionBinsSelectExpr>();
         const slang::ast::Symbol* target = &condition.target;
-        const diag::SourceSpan at = frontend::SpanOf(expr.sourceRange);
+        const source::Span span = frontend::SpanOf(expr.sourceRange);
         // The front end warns of a cross named here where it is told to
         // tolerate it, and hands the cross over (LRM 19.6.1 names a
         // coverpoint or one of its bins).
         if (target->kind == slang::ast::SymbolKind::CoverCross) {
           return diag::Fail(
-              at, diag::DiagCode::kErrorInvalidFrontendSemantics,
+              frame_.InternSpan(span),
+              diag::DiagCode::kErrorInvalidFrontendSemantics,
               "'binsof' names the cross '{}', and selects only a coverpoint's "
               "bins",
               target->name);
@@ -575,7 +577,8 @@ class DeclBuilder {
         if (!std::ranges::contains(cross.targets, &selected)) {
           return std::unexpected(
               diag::Make(
-                  at, diag::DiagCode::kErrorBinsofOutsideItsCross,
+                  frame_.InternSpan(span),
+                  diag::DiagCode::kErrorBinsofOutsideItsCross,
                   base::DiagMessage(
                       "'binsof' selects the bins of '{}', which the cross "
                       "'{}' does not cross",
@@ -584,7 +587,7 @@ class DeclBuilder {
                       "a cross bin selects tuples of the cross, so 'binsof' "
                       "names one of the coverpoints it crosses"));
         }
-        auto point = owner_->CoverpointRefOf(selected, at);
+        auto point = owner_->CoverpointRefOf(selected, span);
         if (!point) return std::unexpected(std::move(point.error()));
         auto intersect = Elements(condition.intersects);
         if (!intersect) return std::unexpected(std::move(intersect.error()));
@@ -632,7 +635,8 @@ class DeclBuilder {
         // there is no component of a tuple to read.
         if (fields->fields.size() != cross.targets.size()) {
           return Fail(
-              span_, "a cross bin given by a set expression of value tuples");
+              frame_.InternSpan(span_),
+              "a cross bin given by a set expression of value tuples");
         }
         auto tuples = AddLowered(set.expr);
         if (!tuples) return std::unexpected(std::move(tuples.error()));
@@ -645,7 +649,7 @@ class DeclBuilder {
         for (const slang::ast::CoverpointSymbol* point : cross.targets) {
           if (point->getType().isFloating()) {
             return Fail(
-                span_,
+                frame_.InternSpan(span_),
                 "a cross's 'with' filter over a coverpoint of real values");
           }
         }
@@ -729,7 +733,7 @@ class DeclBuilder {
 
   UnitLowerer* owner_;
   const slang::ast::CovergroupType* covergroup_;
-  diag::SourceSpan span_;
+  source::Span span_;
   hir::CovergroupDecl decl_;
   ProcessLowerer lowerer_;
   OpenProceduralScope root_;
@@ -740,14 +744,14 @@ class DeclBuilder {
 
 auto LowerCovergroupDecl(
     UnitLowerer& unit_lowerer, const slang::ast::CovergroupType& covergroup,
-    const WalkFrame& declaring_frame, diag::SourceSpan span)
+    const WalkFrame& declaring_frame, source::Span span)
     -> diag::Result<hir::CovergroupDecl> {
   DeclBuilder builder(unit_lowerer, covergroup, declaring_frame, span);
   return builder.Build();
 }
 
 auto UnitLowerer::ResolveCovergroup(
-    const slang::ast::CovergroupType& covergroup, diag::SourceSpan span)
+    const slang::ast::CovergroupType& covergroup, source::Span span)
     -> diag::Result<hir::CovergroupId> {
   if (const auto it = covergroup_cache_.find(&covergroup);
       it != covergroup_cache_.end()) {
@@ -768,7 +772,7 @@ auto UnitLowerer::ResolveCovergroup(
 }
 
 auto UnitLowerer::InternOwnCovergroup(
-    const slang::ast::CovergroupType& covergroup, diag::SourceSpan span)
+    const slang::ast::CovergroupType& covergroup, source::Span span)
     -> diag::Result<hir::CovergroupId> {
   if (const auto it = covergroup_cache_.find(&covergroup);
       it != covergroup_cache_.end()) {
@@ -856,7 +860,7 @@ auto UnitLowerer::ReadSignaturesOfNamedCovergroups() -> diag::Result<void> {
        !named.empty(); named = named.After(unit_.covergroups.Ids())) {
     for (const hir::CovergroupId id : named) {
       if (unit_.covergroups.IsOwn(id)) continue;
-      if (auto library = NameCoverageLibrary(diag::SourceSpan{}); !library) {
+      if (auto library = NameCoverageLibrary(source::Span{}); !library) {
         return std::unexpected(std::move(library.error()));
       }
       CovergroupDeclarationOf(id);
@@ -866,7 +870,7 @@ auto UnitLowerer::ReadSignaturesOfNamedCovergroups() -> diag::Result<void> {
 }
 
 auto UnitLowerer::PublishedCovergroupOf(
-    const slang::ast::CovergroupType& covergroup, diag::SourceSpan span)
+    const slang::ast::CovergroupType& covergroup, source::Span span)
     -> diag::Result<hir::PublishedCovergroup> {
   auto id = InternOwnCovergroup(covergroup, span);
   if (!id) return std::unexpected(std::move(id.error()));
@@ -946,7 +950,7 @@ auto UnitLowerer::PopulateCovergroupsReplicatedBy(
   pending_covergroups_.erase(pending);
   hir::ReplicatedCovergroups replicated;
   for (const PendingCovergroup& covergroup : batch) {
-    const WalkFrame frame = WalkFrame{}.WithDeclaringScope(
+    const WalkFrame frame = OutermostFrame().WithDeclaringScope(
         DeclaringScopeChain(*covergroup.replicating_scope),
         covergroup.replicating_scope);
     auto decl = LowerCovergroupDecl(
@@ -967,7 +971,7 @@ auto UnitLowerer::PopulateCovergroupsReplicatedBy(
 }
 
 auto UnitLowerer::FactoryTargetOf(
-    const slang::ast::CovergroupType& covergroup, diag::SourceSpan span)
+    const slang::ast::CovergroupType& covergroup, source::Span span)
     -> diag::Result<std::optional<hir::ClassMethodTarget>> {
   const slang::ast::ClassType* embedding = EmbeddingOf(covergroup);
   if (embedding == nullptr) return std::nullopt;
@@ -978,7 +982,7 @@ auto UnitLowerer::FactoryTargetOf(
 }
 
 auto UnitLowerer::PublishedFactoryOf(
-    const slang::ast::CovergroupType& covergroup, diag::SourceSpan span)
+    const slang::ast::CovergroupType& covergroup, source::Span span)
     -> diag::Result<hir::DeclaredMethod> {
   const slang::ast::CovergroupType& first = *LineageOf(covergroup).front();
   hir::CalleeInterface interface{
@@ -1023,8 +1027,7 @@ auto UnitLowerer::PublishedFactoryOf(
       .makes = *own};
 }
 
-auto UnitLowerer::NameCoverageLibrary(diag::SourceSpan span)
-    -> diag::Result<void> {
+auto UnitLowerer::NameCoverageLibrary(source::Span span) -> diag::Result<void> {
   if (names_coverage_library_) return {};
   const CoverageLibrary& library = Coverage();
   // A covergroup is lowered into calls of these classes' methods and objects
@@ -1050,7 +1053,7 @@ void UnitLowerer::NameCoverpointClass(
 void UnitLowerer::ResolveCoverageLibrary() {
   if (!names_coverage_library_) return;
   const CoverageLibrary& library = Coverage();
-  const diag::SourceSpan span{};
+  const source::Span span{};
   // The library is Lyra's own text, so a member it lacks or a class it cannot
   // name is a defect of Lyra's.
   const auto member = [](const slang::ast::ClassType& cls,
@@ -1268,7 +1271,7 @@ auto UnitLowerer::ItemsOf(const slang::ast::CovergroupBodySymbol& body)
 }
 
 auto UnitLowerer::CoverpointRefOf(
-    const slang::ast::CoverpointSymbol& point, diag::SourceSpan span)
+    const slang::ast::CoverpointSymbol& point, source::Span span)
     -> diag::Result<hir::CoverpointRef> {
   const slang::ast::CovergroupType& declaring = CovergroupDeclaring(point);
   auto covergroup = ResolveCovergroup(declaring, span);
@@ -1279,7 +1282,7 @@ auto UnitLowerer::CoverpointRefOf(
 }
 
 auto UnitLowerer::CrossRefOf(
-    const slang::ast::CoverCrossSymbol& cross, diag::SourceSpan span)
+    const slang::ast::CoverCrossSymbol& cross, source::Span span)
     -> diag::Result<hir::CrossRef> {
   const slang::ast::CovergroupType& declaring = CovergroupDeclaring(cross);
   auto covergroup = ResolveCovergroup(declaring, span);

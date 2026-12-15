@@ -4,7 +4,8 @@ The two lowerings from source do not yet take the handler shape of invariants 4 
 per-kind handlers take no source span, since its walk position carries the source being lowered,
 most of its expression handlers take the result type as a trailing argument, and some -- those for
 randomization, covergroups and a dynamic cast among them -- take the walk position by reference.
-AST-to-HIR's walk position carries no source, which its handlers take as the span instead, and it
+AST-to-HIR's walk position carries the numbering and the owner a piece is numbered under but not the
+piece being lowered, which its handlers take as the front end's span and number instead, and it
 holds the chain of structural scopes, the sequence and property instances being expanded, and the
 active iteration clauses as lists, so copying it allocates. Everything else here binds every
 construction pass as written.
@@ -114,7 +115,7 @@ Position").
    when the method cannot emit a diagnostic). Dispatcher methods do not receive per-pass state as
    separate parameters; per-pass state lives on the class. Per-kind handlers, in contrast, are free
    functions in subsystem files with signature
-   `(PassClass& pass, WalkFrame frame, const NodeKind& node, diag::SourceSpan span) ->  diag::Result<OutputType>`
+   `(PassClass& pass, WalkFrame frame, const NodeKind& node, source::Span span) -> diag::Result<OutputType>`
    -- the pass class instance is passed explicitly because the handler lives outside the class, but
    it is the same single access channel (no separately-narrowed facts / registry / builder
    references in the signature).
@@ -204,7 +205,7 @@ Position").
     handler free functions in subsystem files; the template lives in the boundary's expression
     dispatch file (`expression/lower.cpp` at AST-to-HIR, `expression/dispatch.cpp` at HIR-to-MIR).
     Per-kind handlers have signature
-    `(PassClass&, WalkFrame, const NodeKind&, diag::SourceSpan) -> diag::Result<T>`. Adding a kind
+    `(PassClass&, WalkFrame, const NodeKind&, source::Span) -> diag::Result<T>`. Adding a kind
     touches the visit (in the dispatch file), the subsystem header (declaration), and the subsystem
     `.cpp` (definition) -- the class header is not touched.
 
@@ -647,7 +648,7 @@ fixed:
   concat / replication / assignment-pattern variants; `references.hpp` for name resolution;
   `assignment.hpp` for assignment / increment-decrement; `inside.hpp` for the inside operator;
   analogous families on the statement side). Per-kind handler signatures are
-  `(PassClass&, WalkFrame, const NodeKind&, diag::SourceSpan) -> diag::Result<T>`.
+  `(PassClass&, WalkFrame, const NodeKind&, source::Span) -> diag::Result<T>`.
 - One implementation `.cpp` per subsystem header defines the family's handlers and any
   anonymous-namespace helpers private to the family. Subsystem `.cpp` files include the pass class
   header (to accept the pass class instance as the first parameter and to recurse via

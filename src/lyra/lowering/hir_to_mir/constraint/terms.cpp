@@ -13,7 +13,6 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/binary_op.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/operands.hpp"
@@ -44,6 +43,7 @@
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -334,7 +334,7 @@ auto SelectTerm(
 // evaluation gives it.
 auto EvaluatedBounds(
     const ConstraintWriter& w, const hir::ValueRangeExpr& range,
-    diag::SourceSpan span) -> diag::Result<ValueRangeBounds<SymbolicValue>> {
+    source::SpanId span) -> diag::Result<ValueRangeBounds<SymbolicValue>> {
   auto bounds = ValueRangeBoundsOf(w.Lowerer(), w.Frame(), range);
   if (!bounds) return std::unexpected(std::move(bounds.error()));
   const auto term = [&](const std::optional<mir::ExprId>& bound)
@@ -543,7 +543,7 @@ using ElementFold = std::function<diag::Result<mir::ExprId>(
 // one walked (LRM 18.5.7.1).
 auto FoldEachElement(
     const ConstraintWriter& w, const Place& array, hir::TypeId type,
-    diag::SourceSpan span, mir::ExprId start, const ElementFold& fold)
+    source::SpanId span, mir::ExprId start, const ElementFold& fold)
     -> diag::Result<mir::ExprId> {
   const mir::LocalId acc = w.Bind(w.Unit().builtins.machine_int64, start);
   auto walked = AtEachElement(

@@ -54,7 +54,7 @@ auto ProcessLowerer::LowerForeachStmt(
               .array = array_id,
               .loop_vars = std::move(loop_vars),
               .body = body_id},
-      .span = span};
+      .span = frame.InternSpan(span)};
 }
 
 }  // namespace lyra::lowering::ast_to_hir

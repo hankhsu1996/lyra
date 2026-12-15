@@ -61,7 +61,7 @@ auto PlanesAt(const hir::IntegralConstant& constant, std::uint32_t index)
 template <ExprLowerer Lowerer>
 auto AdmittedByControlArguments(
     const Lowerer& lowerer, std::span<const hir::ExprId> controls,
-    diag::SourceSpan span) -> diag::Result<AdmittedBitValues> {
+    source::SpanId span) -> diag::Result<AdmittedBitValues> {
   const auto& hir_exprs = lowerer.HirExprs();
   AdmittedBitValues admitted = 0;
   for (const hir::ExprId control : controls) {
@@ -158,7 +158,7 @@ auto LowerUnknownTest(Lowerer& lowerer, WalkFrame frame, hir::ExprId value)
 template <ExprLowerer Lowerer>
 auto LowerBitVectorSystemSubroutineCall(
     Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
-    const support::BitVectorSystemSubroutineInfo& info, diag::SourceSpan span)
+    const support::BitVectorSystemSubroutineInfo& info, source::SpanId span)
     -> diag::Result<mir::Expr> {
   // Every one of these asks about its value, handed as it stands;
   // $countbits (LRM 20.9) follows it with control bits and the rest take
@@ -213,11 +213,11 @@ auto LowerBitVectorSystemSubroutineCall(
 
 template auto LowerBitVectorSystemSubroutineCall(
     ProcessLowerer&, WalkFrame, const hir::CallExpr&,
-    const support::BitVectorSystemSubroutineInfo&, diag::SourceSpan)
+    const support::BitVectorSystemSubroutineInfo&, source::SpanId)
     -> diag::Result<mir::Expr>;
 template auto LowerBitVectorSystemSubroutineCall(
     const StructuralScopeLowerer&, WalkFrame, const hir::CallExpr&,
-    const support::BitVectorSystemSubroutineInfo&, diag::SourceSpan)
+    const support::BitVectorSystemSubroutineInfo&, source::SpanId)
     -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

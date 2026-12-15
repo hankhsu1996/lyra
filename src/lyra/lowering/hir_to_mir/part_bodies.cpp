@@ -218,7 +218,7 @@ auto PartBodyBuilder::Body(
     std::optional<mir::TypeId> part_type, support::LibraryDecl sink,
     bool reports, const Fill& fill) -> mir::CallableCode {
   mir::CompilationUnit& unit = Unit();
-  mir::CallableCode code = mir::CallableCode::Defined(diag::SourceSpan{});
+  mir::CallableCode code = mir::CallableCode::Defined(source::SpanId{});
   CallableBindings bindings(unit, code);
   std::optional<Handed> part;
   if (part_type.has_value()) {

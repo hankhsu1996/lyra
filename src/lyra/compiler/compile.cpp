@@ -12,6 +12,7 @@
 #include "lyra/diag/sink.hpp"
 #include "lyra/frontend/load.hpp"
 #include "lyra/lowering/ast_to_hir/declared_design.hpp"
+#include "lyra/source/source_manager.hpp"
 
 namespace lyra::compiler {
 
@@ -39,7 +40,7 @@ auto RunFrontEnd(slang::driver::Driver& driver) -> FrontEndResult {
 auto DeclareUnits(
     std::unique_ptr<slang::ast::Compilation> elaborated,
     support::LoweringPolicy policy, diag::DiagnosticSink& sink,
-    const diag::SourceManager& sources) -> std::optional<ElaboratedDesign> {
+    const source::SourceManager& sources) -> std::optional<ElaboratedDesign> {
   // Taking the AST is what hands it to the units, so a run has exactly one of
   // these to make and nothing to fall back on if it is asked for twice.
   if (elaborated == nullptr) {

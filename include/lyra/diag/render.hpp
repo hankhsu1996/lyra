@@ -2,24 +2,20 @@
 
 #include <string>
 
-#include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/diagnostic_renderer.hpp"
 #include "lyra/diag/sink.hpp"
-#include "lyra/diag/source_manager.hpp"
 
 namespace lyra::diag {
 
-struct RenderOptions {
-  bool use_color = true;
-};
-
-// Every message is shown by `source_manager`, about a place in the source or
-// about none, so one run's messages all take one form.
+// Every message is shown by `renderer`, about a piece of the source or about
+// none, so one run's messages all take one form. This is where a piece of the
+// source a message stands at is first read in the front end's terms.
 auto RenderDiagnostic(
-    const Diagnostic& diag, const SourceManager& source_manager,
-    const RenderOptions& opts = {}) -> std::string;
+    const DiagnosticSink::Entry& entry, const DiagnosticRenderer& renderer)
+    -> std::string;
 
 auto RenderDiagnostics(
-    const DiagnosticSink& sink, const SourceManager& source_manager,
-    const RenderOptions& opts = {}) -> std::string;
+    const DiagnosticSink& sink, const DiagnosticRenderer& renderer)
+    -> std::string;
 
 }  // namespace lyra::diag

@@ -1574,7 +1574,7 @@ auto AddForeignImport(
   mir::CallableCode code = MakeForeignSignature(
       unit_lowerer, import.params, import.ret_abi, import.is_task);
   code.body.emplace();
-  mir::Builder body(code.Body(), diag::SourceSpan{});
+  mir::Builder body(code.Body(), source::SpanId{});
   AppendRuntimeEffectStmt(
       unit_lowerer, body, support::BuiltinFn::kBeforeForeignCodeRuns, {});
   std::vector<mir::ExprId> arguments;
@@ -1839,7 +1839,7 @@ auto SynthesizeForeignExportEntry(
   code.span = unit.callables.Get(target.callable).code.span;
   code.body.emplace();
   CallableBindings bindings(unit, code);
-  mir::Builder entry(code.Body(), diag::SourceSpan{});
+  mir::Builder entry(code.Body(), source::SpanId{});
 
   // The boundary's own statements, which the entry's region closes around once
   // they are built.
@@ -2146,7 +2146,7 @@ void PublishForeignScopeName(
   const mir::MachineFunctionType prototype =
       unit.types.Get(exported.signature).Get<mir::MachineFunctionType>();
 
-  mir::CallableCode code = mir::CallableCode::Defined(diag::SourceSpan{});
+  mir::CallableCode code = mir::CallableCode::Defined(source::SpanId{});
   code.body.emplace();
   CallableBindings bindings(unit, code);
 
@@ -2155,7 +2155,7 @@ void PublishForeignScopeName(
   // declares no such export -- so it runs inside the same region the entry
   // stands in, and answers the same fallback where that landed.
   mir::Block body;
-  mir::Builder entry_at(code.Body(), diag::SourceSpan{});
+  mir::Builder entry_at(code.Body(), source::SpanId{});
   mir::Builder body_builder = entry_at.Into(body);
 
   std::vector<mir::TypeId> entry_params{unit.builtins.scope_ptr};

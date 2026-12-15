@@ -4,10 +4,10 @@
 #include <variant>
 #include <vector>
 
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/constraint_id.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/procedural_var.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::hir {
 
@@ -114,7 +114,7 @@ using ConstraintData = std::variant<
 
 struct Constraint {
   ConstraintData data;
-  diag::SourceSpan span;
+  source::SpanId span;
 
   auto operator==(const Constraint&) const -> bool = default;
 };

@@ -9,7 +9,6 @@
 
 #include "lyra/base/arena.hpp"
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/binary_op.hpp"
 #include "lyra/hir/conversion.hpp"
 #include "lyra/hir/expr.hpp"
@@ -25,6 +24,7 @@
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -90,7 +90,7 @@ class SymbolicDomain {
       -> diag::Result<Operand>;
   [[nodiscard]] auto Convert(
       hir::ConversionKind kind, Operand operand, mir::TypeId type,
-      diag::SourceSpan span) const -> diag::Result<Value>;
+      source::SpanId span) const -> diag::Result<Value>;
   [[nodiscard]] auto ValueConversion(Operand operand, mir::TypeId type) const
       -> diag::Result<Value>;
 

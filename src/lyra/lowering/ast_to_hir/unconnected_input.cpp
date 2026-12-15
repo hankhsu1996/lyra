@@ -13,7 +13,6 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/published_callable.hpp"
@@ -23,6 +22,7 @@
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/subroutine_ref.hpp"
 #include "lyra/hir/value_ref.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/port_direction.hpp"
 #include "lyra/support/scope_kind.hpp"
 
@@ -80,7 +80,7 @@ auto PartThePullMisses(
 }
 
 auto PullOfAValueWithoutBits(
-    diag::SourceSpan span, const slang::ast::PortSymbol& port,
+    source::SpanId span, const slang::ast::PortSymbol& port,
     const slang::ast::Type& missed) -> diag::Diagnostic {
   const slang::ast::Type& type = port.getType();
   if (&missed == &type) {
@@ -130,7 +130,7 @@ auto UnconnectedInputConnection(
 auto PortDefault(
     const hir::ScopeClassSignature& published, hir::ScopeClassId scope_class,
     hir::PublishedCallableId evaluate, hir::RoutedObjectRef child,
-    diag::SourceSpan span) -> hir::Expr {
+    source::SpanId span) -> hir::Expr {
   return hir::Expr{
       .type = published.callables.Get(evaluate).prototype.result_type,
       .data =

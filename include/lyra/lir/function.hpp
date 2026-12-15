@@ -15,13 +15,13 @@
 #include "lyra/base/component_index.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/pool_id.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/lir/constant_id.hpp"
 #include "lyra/lir/function_id.hpp"
 #include "lyra/lir/integral_constant.hpp"
 #include "lyra/lir/operator.hpp"
 #include "lyra/lir/referent.hpp"
 #include "lyra/lir/type_id.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/linkage.hpp"
 
@@ -837,12 +837,11 @@ using InstrData = std::variant<
     EndStorageInstr, SetObjectClassInstr, SetDiscriminantInstr,
     EndAndReplaceInstr>;
 
-// `span` is the piece of source the instruction was lowered from, or no place
-// where it was lowered from none, as rustc's MIR statements carry a span; only
-// the front end opens it.
 struct Instr {
   InstrData data;
-  diag::SourceSpan span{};
+  // The piece of source the instruction was lowered from, or none where it was
+  // lowered from none, as rustc's MIR statements carry a span.
+  source::SpanId span{};
 };
 
 // Returns from the callable, whose answer, where it has one, is already in its
@@ -962,10 +961,10 @@ using TerminatorData = std::variant<
     AbandonTerm, DepartTerm, UnwindResumeTerm, UnreachableTerm, InvokeTerm,
     ReceiveDepartureTerm>;
 
-// `span` is as an instruction's.
 struct Terminator {
   TerminatorData data;
-  diag::SourceSpan span{};
+  // The piece of source it was lowered from, as an instruction's.
+  source::SpanId span{};
 };
 
 // The blocks control can go on to from `terminator`, the way out by unwinding
@@ -1013,10 +1012,10 @@ struct Function {
   std::optional<ValueId> return_place;
   std::vector<BasicBlock> blocks;
   support::Linkage linkage = support::Linkage::kExternal;
-  // The piece of source the body was declared at, or no place where it was
+  // The piece of source the body was declared at, or no span where it was
   // declared nowhere, as rustc's MIR body carries one: what a failure in the
-  // body that no narrower piece places stands at. Only the front end opens it.
-  diag::SourceSpan span{};
+  // body that no narrower piece locates stands at.
+  source::SpanId span{};
 };
 
 // The type of an operand: the type of the value a use names, or the `type` a

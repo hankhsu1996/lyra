@@ -23,7 +23,8 @@
 #include "lyra/diag/render.hpp"
 #include "lyra/diag/sink.hpp"
 #include "lyra/driver/signals.hpp"
-#include "lyra/frontend/slang_source_manager.hpp"
+#include "lyra/frontend/slang_diagnostic_renderer.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/status/status.hpp"
 
 namespace {
@@ -70,9 +71,9 @@ auto RunLyra(int argc, char** argv) -> int {
           static_cast<int>(argv_split.lyra.size()), argv_split.lyra.data());
 
   const bool use_color = lyra::cli::UseColor(cli_options);
-  const lyra::frontend::SlangSourceManager sources(driver.sourceManager);
-  const lyra::cli::Reporter report{
-      lyra::diag::RenderOptions{.use_color = use_color}, sources};
+  const lyra::frontend::SlangDiagnosticRenderer renderer(
+      driver.sourceManager, use_color);
+  const lyra::cli::Reporter report{renderer};
 
   if (!command) {
     report(command.error());
@@ -123,18 +124,16 @@ auto RunLyra(int argc, char** argv) -> int {
 
 // Shows a failure that ended the command. Nothing a command read is left by
 // then, so the failure is shown against no source at all: plain, and about no
-// place, since a place it still names is one of a source that is gone.
+// piece of source, since a piece it still names is one of a numbering that is
+// gone.
 auto ShowFailure(const std::exception& failure) -> int {
   const slang::SourceManager nothing_read;
-  const lyra::frontend::SlangSourceManager sources(nothing_read);
+  const lyra::frontend::SlangDiagnosticRenderer renderer(nothing_read, false);
   lyra::diag::Diagnostic report = lyra::diag::InternalFailure(failure);
-  report.primary.span = lyra::diag::UnknownSpan{};
+  report.span = lyra::source::SpanId{};
   lyra::diag::DiagnosticSink sink;
   sink.Report(std::move(report));
-  fmt::print(
-      stderr, "{}",
-      lyra::diag::RenderDiagnostics(
-          sink, sources, lyra::diag::RenderOptions{.use_color = false}));
+  fmt::print(stderr, "{}", lyra::diag::RenderDiagnostics(sink, renderer));
   return lyra::cli::kCompilerFailureExit;
 }
 

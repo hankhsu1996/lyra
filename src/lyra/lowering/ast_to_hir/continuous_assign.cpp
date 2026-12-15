@@ -17,6 +17,7 @@
 #include "lyra/lowering/ast_to_hir/strength.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/strength_level.hpp"
 
 namespace lyra::lowering::ast_to_hir {
@@ -73,7 +74,7 @@ auto StructuralScopeLowerer::LowerDelay3(
 }
 
 auto StructuralScopeLowerer::BuildContinuousAssign(
-    diag::SourceSpan span, hir::Expr lhs, hir::Expr rhs,
+    source::SpanId span, hir::Expr lhs, hir::Expr rhs,
     const slang::ast::Expression& driving, const slang::ast::Symbol& containing,
     support::DriveStrength strength, const slang::ast::TimingControl* delay,
     WalkFrame frame) -> diag::Result<hir::ContinuousAssign> {
@@ -112,7 +113,8 @@ auto StructuralScopeLowerer::LowerContinuousAssign(
     // assignment (a legitimate construct Lyra does not lower yet), not a
     // compiler-invariant violation.
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedContinuousAssignForm,
+        frame.InternSpan(span),
+        diag::DiagCode::kUnsupportedContinuousAssignForm,
         "this form of continuous assignment is not yet supported");
   }
   const auto& assign = assignment_expr.as<slang::ast::AssignmentExpression>();
@@ -126,7 +128,7 @@ auto StructuralScopeLowerer::LowerContinuousAssign(
   // does not carry it out.
   if (assign.right().kind == slang::ast::ExpressionKind::NewArray) {
     return diag::Fail(
-        frontend::SpanOf(assign.right().sourceRange),
+        frame.InternSpan(frontend::SpanOf(assign.right().sourceRange)),
         diag::DiagCode::kUnsupportedContinuousAssignForm,
         "sizing a dynamic array with 'new[]' in a continuous assignment is "
         "not yet supported");
@@ -136,8 +138,9 @@ auto StructuralScopeLowerer::LowerContinuousAssign(
   if (!rhs_or) return std::unexpected(std::move(rhs_or.error()));
 
   return BuildContinuousAssign(
-      span, *std::move(lhs_or), *std::move(rhs_or), assignment_expr, sym,
-      TranslateDriveStrength(sym.getDriveStrength()), sym.getDelay(), frame);
+      frame.InternSpan(span), *std::move(lhs_or), *std::move(rhs_or),
+      assignment_expr, sym, TranslateDriveStrength(sym.getDriveStrength()),
+      sym.getDelay(), frame);
 }
 
 }  // namespace lyra::lowering::ast_to_hir

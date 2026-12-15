@@ -16,8 +16,6 @@
 #include <slang/ast/types/Type.h>
 
 #include "lyra/base/internal_error.hpp"
-#include "lyra/hir/binary_op.hpp"
-#include "lyra/hir/conversion.hpp"
 #include "lyra/lowering/ast_to_hir/expression/references.hpp"
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
@@ -38,7 +36,7 @@ namespace {
 template <ExprLowerer Lowerer>
 auto LowerAssignTiming(
     Lowerer& lowerer, WalkFrame frame,
-    const slang::ast::AssignmentExpression& as, diag::SourceSpan span)
+    const slang::ast::AssignmentExpression& as, source::Span span)
     -> diag::Result<hir::EffectTiming> {
   if (as.timingControl == nullptr) {
     return as.isNonBlocking() ? hir::EffectTiming{hir::NonBlockingEffect{}}
@@ -105,7 +103,7 @@ template <ExprLowerer Lowerer>
 auto LowerStoreWeaklyHeld(
     Lowerer& lowerer, WalkFrame frame,
     const slang::ast::AssignmentExpression& as,
-    const slang::ast::ClassPropertySymbol& prop, diag::SourceSpan span)
+    const slang::ast::ClassPropertySymbol& prop, source::Span span)
     -> diag::Result<hir::Expr> {
   if (as.op.has_value() || as.isNonBlocking() || as.timingControl != nullptr) {
     throw InternalError(
@@ -113,7 +111,7 @@ auto LowerStoreWeaklyHeld(
         "only by a plain blocking assignment");
   }
   auto& unit_lowerer = lowerer.Owner();
-  auto stored = LowerWeaklyHeldStorage(unit_lowerer, prop, span);
+  auto stored = LowerWeaklyHeldStorage(unit_lowerer, frame, prop, span);
   if (!stored) return std::unexpected(std::move(stored.error()));
   const hir::TypeId held = stored->type;
   const hir::ExprId lhs_id = frame.Exprs().Add(*std::move(stored));
@@ -130,7 +128,7 @@ auto LowerStoreWeaklyHeld(
                           .method = support::BuiltinFn::kWeakDowngrade,
                           .receiver = strong},
                   .arguments = {}},
-          .span = span});
+          .span = frame.InternSpan(span)});
   return hir::Expr{
       .type = held,
       .data =
@@ -139,7 +137,7 @@ auto LowerStoreWeaklyHeld(
               .lhs = lhs_id,
               .compound = std::nullopt,
               .rhs = weak},
-      .span = span,
+      .span = frame.InternSpan(span),
   };
 }
 
@@ -148,7 +146,7 @@ auto LowerStoreWeaklyHeld(
 template <ExprLowerer Lowerer>
 auto LowerAssignmentExpr(
     Lowerer& lowerer, WalkFrame frame,
-    const slang::ast::AssignmentExpression& as, diag::SourceSpan span)
+    const slang::ast::AssignmentExpression& as, source::Span span)
     -> diag::Result<hir::Expr> {
   auto& unit_lowerer = lowerer.Owner();
 
@@ -179,7 +177,7 @@ auto LowerAssignmentExpr(
                 .lhs = lhs_id,
                 .compound = std::nullopt,
                 .rhs = rhs_id},
-        .span = span,
+        .span = frame.InternSpan(span),
     };
   }
 
@@ -205,14 +203,14 @@ auto LowerAssignmentExpr(
                   hir::CompoundAssignOperator{
                       .op = LowerBinaryOp(*as.op), .applied_at = *applied_at},
               .rhs = rhs_id},
-      .span = span,
+      .span = frame.InternSpan(span),
   };
 }
 
 template <ExprLowerer Lowerer>
 auto LowerIncDecExpr(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::UnaryExpression& un,
-    diag::SourceSpan span) -> diag::Result<hir::Expr> {
+    source::Span span) -> diag::Result<hir::Expr> {
   auto& unit_lowerer = lowerer.Owner();
 
   auto target_or = lowerer.LowerExpr(un.operand(), frame);
@@ -226,21 +224,21 @@ auto LowerIncDecExpr(
       .type = *type_id,
       .data =
           hir::IncDecExpr{.op = LowerSlangIncDecOp(un.op), .target = target_id},
-      .span = span,
+      .span = frame.InternSpan(span),
   };
 }
 
 template auto LowerAssignmentExpr(
     ProcessLowerer&, WalkFrame, const slang::ast::AssignmentExpression&,
-    diag::SourceSpan) -> diag::Result<hir::Expr>;
+    source::Span) -> diag::Result<hir::Expr>;
 template auto LowerAssignmentExpr(
     StructuralScopeLowerer&, WalkFrame, const slang::ast::AssignmentExpression&,
-    diag::SourceSpan) -> diag::Result<hir::Expr>;
+    source::Span) -> diag::Result<hir::Expr>;
 template auto LowerIncDecExpr(
     ProcessLowerer&, WalkFrame, const slang::ast::UnaryExpression&,
-    diag::SourceSpan) -> diag::Result<hir::Expr>;
+    source::Span) -> diag::Result<hir::Expr>;
 template auto LowerIncDecExpr(
     StructuralScopeLowerer&, WalkFrame, const slang::ast::UnaryExpression&,
-    diag::SourceSpan) -> diag::Result<hir::Expr>;
+    source::Span) -> diag::Result<hir::Expr>;
 
 }  // namespace lyra::lowering::ast_to_hir

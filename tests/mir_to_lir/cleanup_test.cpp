@@ -9,7 +9,6 @@
 #include <variant>
 
 #include "lyra/base/internal_error.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/function.hpp"
 #include "lyra/lir/verify.hpp"
@@ -24,6 +23,7 @@
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "tests/mir_to_lir/lowered.hpp"
@@ -51,14 +51,14 @@ auto UnitWithExtents(
     int extents, const FillBody& fill_body, const FillCleanup& fill_cleanup)
     -> mir::CompilationUnit {
   mir::CompilationUnit unit = NamespaceUnit();
-  mir::CallableCode code = mir::CallableCode::Defined(diag::SourceSpan{});
+  mir::CallableCode code = mir::CallableCode::Defined(source::SpanId{});
   code.result_type = unit.builtins.void_type;
   for (int i = 0; i < extents; ++i) {
     mir::Block body;
-    fill_body(unit, mir::Builder(body, diag::SourceSpan{}));
+    fill_body(unit, mir::Builder(body, source::SpanId{}));
     mir::Block cleanup;
-    fill_cleanup(unit, mir::Builder(cleanup, diag::SourceSpan{}));
-    mir::Builder code_body(code.Body(), diag::SourceSpan{});
+    fill_cleanup(unit, mir::Builder(cleanup, source::SpanId{}));
+    mir::Builder code_body(code.Body(), source::SpanId{});
     code_body.AppendFinally(std::move(body), std::move(cleanup));
   }
   AddNamedBody(unit, "g", std::move(code));
@@ -69,10 +69,10 @@ auto UnitWithExtents(
 // scope.
 auto UnitCallingTwice(support::BuiltinFn callee) -> mir::CompilationUnit {
   mir::CompilationUnit unit = NamespaceUnit();
-  mir::CallableCode code = mir::CallableCode::Defined(diag::SourceSpan{});
+  mir::CallableCode code = mir::CallableCode::Defined(source::SpanId{});
   code.result_type = unit.builtins.void_type;
   for (int i = 0; i < 2; ++i) {
-    AppendCall(unit, mir::Builder(code.Body(), diag::SourceSpan{}), callee);
+    AppendCall(unit, mir::Builder(code.Body(), source::SpanId{}), callee);
   }
   AddNamedBody(unit, "f", std::move(code));
   return unit;
@@ -107,19 +107,19 @@ auto UnitHoldingAnIntAcrossACall() -> mir::CompilationUnit {
   mir::CompilationUnit unit = NamespaceUnit();
   const mir::TypeId int_type = unit.builtins.int_type;
 
-  mir::CallableCode departing = mir::CallableCode::Defined(diag::SourceSpan{});
+  mir::CallableCode departing = mir::CallableCode::Defined(source::SpanId{});
   departing.result_type = int_type;
-  mir::Builder departing_body(departing.Body(), diag::SourceSpan{});
+  mir::Builder departing_body(departing.Body(), source::SpanId{});
   AppendCall(unit, departing_body, support::BuiltinFn::kDisable);
   departing_body.AppendStmt(
       mir::ReturnStmt{.value = mir::BuildIntLiteral(unit, departing_body, 0)});
   const mir::CallableId h = unit.AddNamespaceCallable(std::move(departing));
   unit.named_callables.push_back(mir::NamedCallable{.name = "h", .body = h});
 
-  mir::CallableCode code = mir::CallableCode::Defined(diag::SourceSpan{});
+  mir::CallableCode code = mir::CallableCode::Defined(source::SpanId{});
   code.result_type = unit.builtins.void_type;
   const mir::LocalId held = code.locals.Add(mir::LocalDecl{.type = int_type});
-  mir::Builder body(code.Body(), diag::SourceSpan{});
+  mir::Builder body(code.Body(), source::SpanId{});
   const auto call_h = [&]() {
     return body.Add(
         mir::Expr{
@@ -142,19 +142,19 @@ auto UnitWithRegions(int regions) -> mir::CompilationUnit {
   mir::CompilationUnit unit = NamespaceUnit();
   const mir::TypeId effect =
       mir::LibraryTypeOf(unit.types, support::LibraryDecl::kControlEffect);
-  mir::CallableCode code = mir::CallableCode::Defined(diag::SourceSpan{});
+  mir::CallableCode code = mir::CallableCode::Defined(source::SpanId{});
   code.result_type = unit.builtins.void_type;
   for (int i = 0; i < regions; ++i) {
     const mir::LocalId caught = code.locals.Add(mir::LocalDecl{.type = effect});
     mir::Block body;
     AppendCall(
-        unit, mir::Builder(body, diag::SourceSpan{}),
+        unit, mir::Builder(body, source::SpanId{}),
         support::BuiltinFn::kDisable);
     mir::Block handler;
-    mir::Builder handler_body(handler, diag::SourceSpan{});
+    mir::Builder handler_body(handler, source::SpanId{});
     handler_body.AppendStmt(
         mir::RaiseStmt{.effect = handler_body.ReadLocal(caught, effect)});
-    mir::Builder code_body(code.Body(), diag::SourceSpan{});
+    mir::Builder code_body(code.Body(), source::SpanId{});
     code_body.AppendStmt(
         mir::TryStmt{
             .body = code_body.AddScope(std::move(body)),

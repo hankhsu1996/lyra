@@ -104,10 +104,10 @@ auto CodeGenModule::Run(diag::DiagnosticSink& sink)
   for (const lir::FunctionId id : unit_->functions.Ids()) {
     const lir::Function& fn = unit_->functions.Get(id);
     const auto in_function = diag::FailureContext::InFunction(fn.name, fn.span);
-    const profiling::TimeTraceScope span(
+    const profiling::TimeTraceScope traced(
         "emit function", [&] { return fn.name; });
     if (auto generated =
-            diag::PlacedAt(CodeGenFunction(*this, id).Run(), fn.span);
+            diag::WithFallbackSpan(CodeGenFunction(*this, id).Run(), fn.span);
         !generated) {
       sink.Report(std::move(generated.error()));
     }

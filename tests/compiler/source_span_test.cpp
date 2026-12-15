@@ -3,8 +3,6 @@
 // the layers rebuilt. The reports a later layer makes stand on it, and nothing
 // in a design shows it otherwise, so it is read off the lowered form here.
 
-#include "lyra/diag/source_span.hpp"
-
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -12,6 +10,7 @@
 #include <format>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -27,11 +26,11 @@
 #include "lyra/compiler/compile.hpp"
 #include "lyra/compiler/lower_design.hpp"
 #include "lyra/diag/sink.hpp"
-#include "lyra/diag/source_manager.hpp"
-#include "lyra/frontend/slang_source_manager.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/function.hpp"
 #include "lyra/mir_transform/pass.hpp"
+#include "lyra/source/source_manager.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace {
 
@@ -91,8 +90,23 @@ module Top;
 endmodule
 )";
 
-// `text` lowered to LIR, every unit of it, with what reads its pieces of
-// source.
+// What `function` was lowered from: the lines its instructions and
+// terminators start on, and each one of them that names no line.
+struct LoweredFrom {
+  std::set<std::uint32_t> lines;
+  std::vector<std::string> at_no_line;
+};
+
+// A function of the lowered design, with the line its body stands on, or none
+// where it names no line in the text, and what it was lowered from.
+struct LoweredFunction {
+  std::string name;
+  std::optional<std::uint32_t> line;
+  LoweredFrom from;
+};
+
+// `text` lowered to LIR, every function of every unit of it, each read where
+// its unit's pieces of source are, which only that unit's lowering can say.
 class LoweredDesign {
  public:
   explicit LoweredDesign(std::string_view text, std::string_view file_name)
@@ -117,11 +131,10 @@ class LoweredDesign {
       ADD_FAILURE() << front.diagnostics;
       return;
     }
-    sources_.emplace(driver_->sourceManager);
     lyra::diag::DiagnosticSink sink;
     auto design = lyra::compiler::DeclareUnits(
         std::move(front.elaborated->compilation),
-        lyra::support::LoweringPolicy{}, sink, front.elaborated->diag_sources);
+        lyra::support::LoweringPolicy{}, sink, front.elaborated->sources);
     if (!design.has_value()) {
       ADD_FAILURE() << "the design was refused";
       return;
@@ -129,27 +142,40 @@ class LoweredDesign {
     const auto executable = lyra::compiler::LowerToExecutable(
         *design, lyra::mir_transform::PassOptions{},
         lyra::backend::llvm_backend::TypeOperationCollectionOf, sink, 1,
-        [](lyra::lir::CompilationUnit unit, lyra::diag::DiagnosticSink&)
-            -> std::optional<lyra::lir::CompilationUnit> { return unit; },
-        [&](lyra::lir::CompilationUnit unit) {
-          units_.push_back(std::move(unit));
+        [&](const lyra::lir::CompilationUnit& unit,
+            const lyra::source::PresumedLocs& positions,
+            lyra::diag::DiagnosticSink&)
+            -> std::optional<std::vector<LoweredFunction>> {
+          std::vector<LoweredFunction> functions;
+          for (const lyra::lir::Function& function : unit.functions) {
+            functions.push_back(
+                LoweredFunction{
+                    .name = function.name,
+                    .line = LineOf(positions, function.span),
+                    .from = LoweredFromOf(function, positions)});
+          }
+          return functions;
+        },
+        [&](std::vector<LoweredFunction> functions) {
+          std::ranges::move(functions, std::back_inserter(functions_));
         });
     if (!executable.has_value()) {
       ADD_FAILURE() << "the design was not lowered";
     }
   }
 
-  [[nodiscard]] auto Units() const
-      -> const std::vector<lyra::lir::CompilationUnit>& {
-    return units_;
+  [[nodiscard]] auto Functions() const -> const std::vector<LoweredFunction>& {
+    return functions_;
   }
 
-  // The line of `text` that `span` starts on, or none where it names no place
-  // in `text` -- no place at all, or one in the text the tool supplies itself.
-  [[nodiscard]] auto LineOf(lyra::diag::SourceSpan span) const
-      -> std::optional<std::uint32_t> {
-    const std::optional<lyra::diag::SourcePosition> position =
-        sources_->PositionOf(span);
+ private:
+  // The line of `text` that `span` starts on, or none where it names no line
+  // in `text` -- no span at all, or one in the text the tool supplies itself.
+  [[nodiscard]] auto LineOf(
+      const lyra::source::PresumedLocs& positions,
+      lyra::source::SpanId span) const -> std::optional<std::uint32_t> {
+    const std::optional<lyra::source::PresumedLoc> position =
+        positions.PresumedLocOf(span);
     if (!position.has_value() ||
         std::filesystem::path(position->file).filename() != file_name_) {
       return std::nullopt;
@@ -157,70 +183,58 @@ class LoweredDesign {
     return position->line;
   }
 
- private:
+  [[nodiscard]] auto LoweredFromOf(
+      const lyra::lir::Function& function,
+      const lyra::source::PresumedLocs& positions) const -> LoweredFrom {
+    LoweredFrom from;
+    const auto record = [&](lyra::source::SpanId span, std::string what) {
+      if (const std::optional<std::uint32_t> line = LineOf(positions, span)) {
+        from.lines.insert(*line);
+      } else {
+        from.at_no_line.push_back(std::move(what));
+      }
+    };
+    for (std::size_t b = 0; b < function.blocks.size(); ++b) {
+      const lyra::lir::BasicBlock& block = function.blocks[b];
+      for (std::size_t i = 0; i < block.instrs.size(); ++i) {
+        record(
+            block.instrs[i].span, std::format(
+                                      "block {} instruction {} (kind {})", b, i,
+                                      block.instrs[i].data.index()));
+      }
+      record(
+          block.terminator.span, std::format(
+                                     "block {} terminator (kind {})", b,
+                                     block.terminator.data.index()));
+    }
+    return from;
+  }
+
   std::string file_name_;
   std::unique_ptr<slang::driver::Driver> driver_ =
       std::make_unique<slang::driver::Driver>();
-  std::optional<lyra::frontend::SlangSourceManager> sources_;
-  std::vector<lyra::lir::CompilationUnit> units_;
+  std::vector<LoweredFunction> functions_;
 };
-
-// What `function` was lowered from: the lines its instructions and
-// terminators start on, and each one of them that names no place.
-struct LoweredFrom {
-  std::set<std::uint32_t> lines;
-  std::vector<std::string> unplaced;
-};
-
-auto LoweredFromOf(
-    const lyra::lir::Function& function, const LoweredDesign& design)
-    -> LoweredFrom {
-  LoweredFrom from;
-  const auto place = [&](lyra::diag::SourceSpan span, std::string what) {
-    if (const std::optional<std::uint32_t> line = design.LineOf(span)) {
-      from.lines.insert(*line);
-    } else {
-      from.unplaced.push_back(std::move(what));
-    }
-  };
-  for (std::size_t b = 0; b < function.blocks.size(); ++b) {
-    const lyra::lir::BasicBlock& block = function.blocks[b];
-    for (std::size_t i = 0; i < block.instrs.size(); ++i) {
-      place(
-          block.instrs[i].span, std::format(
-                                    "block {} instruction {} (kind {})", b, i,
-                                    block.instrs[i].data.index()));
-    }
-    place(
-        block.terminator.span,
-        std::format(
-            "block {} terminator (kind {})", b, block.terminator.data.index()));
-  }
-  return from;
-}
 
 TEST(
     CompilerSourceSpanTest, AProcedureIsLoweredFromTheLinesItsStatementsAreOn) {
   const LoweredDesign design(kTwoStatements, "source_span_test.sv");
-  ASSERT_FALSE(design.Units().empty());
+  ASSERT_FALSE(design.Functions().empty());
 
   // The procedure is the one function some of whose code was lowered from the
   // first statement's line.
   std::optional<LoweredFrom> procedure;
-  for (const lyra::lir::CompilationUnit& unit : design.Units()) {
-    for (const lyra::lir::Function& function : unit.functions) {
-      LoweredFrom from = LoweredFromOf(function, design);
-      if (from.lines.contains(5)) {
-        procedure = std::move(from);
-      }
+  for (const LoweredFunction& function : design.Functions()) {
+    if (function.from.lines.contains(5)) {
+      procedure = function.from;
     }
   }
   ASSERT_TRUE(procedure.has_value()) << "nothing was lowered from line 5";
-  std::string unplaced;
-  for (const std::string& what : procedure->unplaced) {
-    unplaced += "\n  " + what;
+  std::string at_no_line;
+  for (const std::string& what : procedure->at_no_line) {
+    at_no_line += "\n  " + what;
   }
-  EXPECT_TRUE(procedure->unplaced.empty()) << "named no place:" << unplaced;
+  EXPECT_TRUE(procedure->at_no_line.empty()) << "named no line:" << at_no_line;
   EXPECT_TRUE(procedure->lines.contains(6));
   EXPECT_TRUE(std::ranges::all_of(procedure->lines, [](std::uint32_t line) {
     return line >= 4 && line <= 7;
@@ -236,16 +250,14 @@ struct StandingOn {
 
 auto StandingOf(const LoweredDesign& design) -> StandingOn {
   StandingOn standing;
-  for (const lyra::lir::CompilationUnit& unit : design.Units()) {
-    for (const lyra::lir::Function& function : unit.functions) {
-      const std::optional<std::uint32_t> line = design.LineOf(function.span);
-      if (line.has_value()) {
-        ++standing.counts[*line];
-      }
-      standing.names += std::format(
-          "\n  {} at {}", function.name,
-          line.has_value() ? std::format("line {}", *line) : "no place");
+  for (const LoweredFunction& function : design.Functions()) {
+    if (function.line.has_value()) {
+      ++standing.counts[*function.line];
     }
+    standing.names += std::format(
+        "\n  {} at {}", function.name,
+        function.line.has_value() ? std::format("line {}", *function.line)
+                                  : "no line");
   }
   return standing;
 }
@@ -254,13 +266,13 @@ auto StandingOf(const LoweredDesign& design) -> StandingOn {
 // declared -- the design element's own bodies at the design element, the
 // class's at the class, a constructor, a subroutine, the C entry an export
 // adds to it, and a procedure and what it states it writes at theirs -- so a
-// failure in it that no narrower piece places is reported there. Each line is
+// failure in it that no narrower piece locates is reported there. Each line is
 // held to how many functions stand on it, so one standing nowhere, or at the
 // wrong declaration, moves a count.
 TEST(
     CompilerSourceSpanTest, AFunctionStandsWhereWhatItWasLoweredForIsDeclared) {
   const LoweredDesign design(kDeclarations, "declared_at_test.sv");
-  ASSERT_FALSE(design.Units().empty());
+  ASSERT_FALSE(design.Functions().empty());
   const StandingOn standing = StandingOf(design);
   EXPECT_EQ(
       standing.counts,
@@ -276,7 +288,7 @@ TEST(
     CompilerSourceSpanTest,
     WhatAModuleHandsAnInterfaceStandsWhereItsDefinitionIs) {
   const LoweredDesign design(kExternDefinition, "extern_definition_test.sv");
-  ASSERT_FALSE(design.Units().empty());
+  ASSERT_FALSE(design.Functions().empty());
   const StandingOn standing = StandingOf(design);
   EXPECT_EQ(standing.counts.contains(7) ? standing.counts.at(7) : 0, 5)
       << standing.names;

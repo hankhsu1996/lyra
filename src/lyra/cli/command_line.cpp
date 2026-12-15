@@ -10,6 +10,7 @@
 #include <format>
 #include <initializer_list>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -44,6 +45,7 @@
 #include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/mir_transform/pass.hpp"
 #include "lyra/mir_transform/transform.hpp"
+#include "lyra/source/span_table.hpp"
 #include "lyra/status/status.hpp"
 #include "lyra/support/assertion_policy.hpp"
 
@@ -1053,7 +1055,8 @@ auto UpdateLockFile(const Declarations& declared, bool locked)
 
 auto ResolveDesignDeclaration(
     const CliOptions& opts, slang::driver::Driver& driver,
-    std::string_view binary_path) -> diag::Result<DesignDeclaration> {
+    std::string_view binary_path, source::SpanTableBuilder& numbering)
+    -> diag::Result<DesignDeclaration> {
   const PortStoreChoice ports{
       .given = opts.ports ? std::optional<std::filesystem::path>{*opts.ports}
                           : std::nullopt,
@@ -1061,7 +1064,8 @@ auto ResolveDesignDeclaration(
   const bool locked = opts.locked.value_or(false);
   const auto load = [&](const std::filesystem::path& path)
       -> diag::Result<DesignDeclaration> {
-    auto loaded = LoadDeclarations(path, driver.sourceManager, driver, ports);
+    auto loaded =
+        LoadDeclarations(path, driver.sourceManager, driver, ports, numbering);
     if (!loaded) {
       return std::unexpected(std::move(loaded.error()));
     }
@@ -1115,13 +1119,14 @@ auto PathsOf(std::span<const DeclaredPath> declared)
 
 // An include directory naming no directory stops nothing: the front end warns
 // of one on its command line and reads on. This warns where the declaration
-// writes it, under the front end's name for that warning.
+// writes it, under the front end's name for that warning, which the front end
+// shows itself.
 void WarnOfIncludeDirectory(
-    const DeclaredPath& dir, std::error_code ec,
+    const DeclaredPath& dir, std::error_code ec, const source::SpanTable& spans,
     slang::driver::Driver& driver) {
   slang::Diagnostic warning(
       slang::diag::CommandLineWarning,
-      frontend::ShownLocation(dir.declared_at));
+      frontend::ShownLocation(spans.SpanOf(dir.declared_at)));
   warning << base::DiagMessage(
                  "cannot read include directory '{}' ({})", dir.path,
                  ec.message())
@@ -1145,12 +1150,13 @@ auto GlobError(const std::string& path, slang::GlobMode wanted)
 // end asks of the same path on its command line, and answered where the
 // declaration writes it: an include directory naming none is warned of, and a
 // search directory or a source file naming nothing stops the build.
-auto CheckWhatEachPathNames(const SourceSet& set, slang::driver::Driver& driver)
-    -> diag::Result<void> {
+auto CheckWhatEachPathNames(
+    const SourceSet& set, const source::SpanTable& spans,
+    slang::driver::Driver& driver) -> diag::Result<void> {
   for (const DeclaredPath& dir : set.incdir) {
     if (const std::error_code ec =
             GlobError(dir.path, slang::GlobMode::Directories)) {
-      WarnOfIncludeDirectory(dir, ec, driver);
+      WarnOfIncludeDirectory(dir, ec, spans, driver);
     }
   }
   for (const DeclaredPath& dir : set.searchdir) {
@@ -1179,11 +1185,12 @@ auto CheckWhatEachPathNames(const SourceSet& set, slang::driver::Driver& driver)
 // unit alone and after any added before it: the first directory holding a file
 // wins.
 void AddIncludeDirectories(
-    std::span<const DeclaredPath> dirs, slang::driver::Driver& driver) {
+    std::span<const DeclaredPath> dirs, const source::SpanTable& spans,
+    slang::driver::Driver& driver) {
   for (const DeclaredPath& dir : dirs) {
     if (const std::error_code ec =
             driver.sourceManager.addUserDirectories(dir.path)) {
-      WarnOfIncludeDirectory(dir, ec, driver);
+      WarnOfIncludeDirectory(dir, ec, spans, driver);
     }
   }
 }
@@ -1228,7 +1235,8 @@ struct LibraryInBuild {
 // build besides, after what each was given for itself.
 auto AddLibrary(
     const LibraryInBuild& library, const InvocationMaterial& invocation,
-    slang::driver::Driver& driver) -> diag::Result<void> {
+    slang::driver::Driver& driver, source::SpanTableBuilder& numbering)
+    -> diag::Result<void> {
   const Manifest& manifest = *library.declaration;
   slang::driver::SeparateUnitOptions how{
       .includePaths = invocation.incdir,
@@ -1245,7 +1253,8 @@ auto AddLibrary(
   listed.reserve(library.sets.size());
   std::vector<const SourceSet*> sets;
   for (const SourceSet* set : library.sets) {
-    auto read = ReadCommandFiles(set->command_files, driver.sourceManager);
+    auto read =
+        ReadCommandFiles(set->command_files, driver.sourceManager, numbering);
     if (!read) {
       return std::unexpected(std::move(read.error()));
     }
@@ -1257,8 +1266,9 @@ auto AddLibrary(
                       std::span<const std::string> more) {
     to.insert(to.end(), more.begin(), more.end());
   };
+  const std::shared_ptr<const source::SpanTable> spans = numbering.Table();
   for (const SourceSet* set : sets) {
-    if (auto checked = CheckWhatEachPathNames(*set, driver); !checked) {
+    if (auto checked = CheckWhatEachPathNames(*set, *spans, driver); !checked) {
       return checked;
     }
     add(files, PathsOf(set->files));
@@ -1278,15 +1288,15 @@ auto AddLibrary(
     driver.sourceLoader.addSeparateUnit(
         all_files.subspan(at, files_per_unit), how);
   }
-  AddIncludeDirectories(manifest.library.export_incdir, driver);
+  AddIncludeDirectories(manifest.library.export_incdir, *spans, driver);
   return {};
 }
 
 }  // namespace
 
 auto ApplyDeclarations(
-    const Declarations& declared, slang::driver::Driver& driver)
-    -> diag::Result<void> {
+    const Declarations& declared, slang::driver::Driver& driver,
+    source::SpanTableBuilder& numbering) -> diag::Result<void> {
   const Manifest& root = declared.root;
   InvocationMaterial invocation{
       .defines = driver.options.defines,
@@ -1309,7 +1319,7 @@ auto ApplyDeclarations(
            .front_end_library = "",
            .single_unit = driver.options.singleUnit.value_or(
                root.single_unit.value_or(false))},
-          invocation, driver);
+          invocation, driver, numbering);
       !ok) {
     return std::unexpected(std::move(ok.error()));
   }
@@ -1321,7 +1331,7 @@ auto ApplyDeclarations(
              .sets = {&reached.library.sources},
              .front_end_library = name,
              .single_unit = reached.single_unit.value_or(false)},
-            invocation, driver);
+            invocation, driver, numbering);
         !ok) {
       return std::unexpected(std::move(ok.error()));
     }

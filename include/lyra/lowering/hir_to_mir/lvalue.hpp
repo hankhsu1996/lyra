@@ -14,7 +14,6 @@
 
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
@@ -23,6 +22,7 @@
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -99,7 +99,7 @@ struct Lvalue {
   std::variant<AccessPath, LvalueJoin, LvalueSlice, StreamTarget> form;
   mir::TypeId type;
   hir::TypeId source_type;
-  diag::SourceSpan span;
+  source::SpanId span;
 };
 
 // An lvalue a stream target fills with as many bits as its type fixes (LRM
@@ -110,7 +110,7 @@ struct StreamVariable {
 
 struct StreamTargetOperand {
   std::variant<StreamVariable, WindowedPlace, StreamTarget> form;
-  diag::SourceSpan span;
+  source::SpanId span;
 };
 
 // One place and the value a write gives it.

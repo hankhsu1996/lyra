@@ -3,10 +3,10 @@
 #include <optional>
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span.hpp"
 
 namespace slang::ast {
 class CallExpression;
@@ -23,7 +23,7 @@ namespace lyra::lowering::ast_to_hir {
 // line it writes. Returns nullopt when the call is none of them.
 auto LowerTimescaleCall(
     UnitLowerer& unit_lowerer, WalkFrame frame,
-    const slang::ast::CallExpression& call, diag::SourceSpan span)
+    const slang::ast::CallExpression& call, source::Span span)
     -> diag::Result<std::optional<hir::Expr>>;
 
 }  // namespace lyra::lowering::ast_to_hir

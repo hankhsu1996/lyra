@@ -310,9 +310,9 @@ auto FunctionLowerer::Run() -> diag::Result<lir::Function> {
   fn_.span = code_->span;
   const auto in_function =
       diag::FailureContext::InFunction(fn_.name, code_->span);
-  const profiling::TimeTraceScope span(
+  const profiling::TimeTraceScope traced(
       "lower function", [&] { return fn_.name; });
-  return diag::PlacedAt(Lower(), code_->span);
+  return diag::WithFallbackSpan(Lower(), code_->span);
 }
 
 auto FunctionLowerer::Lower() -> diag::Result<lir::Function> {
@@ -1240,7 +1240,7 @@ auto FunctionLowerer::LowerStatementsInto(const mir::Block& block)
 
 auto FunctionLowerer::LowerStmtInto(
     const mir::Block& block, const mir::Stmt& stmt) -> diag::Result<void> {
-  const diag::ApplySourceSpan from(span_, stmt.span);
+  const diag::ApplySpanId from(span_, stmt.span);
   diag::Result<void> lowered = std::visit(
       Overloaded{
           [](const mir::EmptyStmt&) -> diag::Result<void> { return {}; },
@@ -1295,7 +1295,7 @@ auto FunctionLowerer::LowerStmtInto(
             return LowerReturnInto(block, s);
           }},
       stmt.data);
-  return diag::PlacedAt(std::move(lowered), span_);
+  return diag::WithFallbackSpan(std::move(lowered), span_);
 }
 
 auto FunctionLowerer::LowerIfInto(
@@ -2189,7 +2189,7 @@ auto FunctionLowerer::ReferencePlace(
 auto FunctionLowerer::LowerPlace(const mir::Block& block, mir::ExprId id)
     -> diag::Result<lir::Place> {
   const mir::Expr& expr = block.exprs.Get(id);
-  const diag::ApplySourceSpan from(span_, expr.span);
+  const diag::ApplySpanId from(span_, expr.span);
   const auto names_no_place =
       [](std::string_view form) -> diag::Result<lir::Place> {
     return Unsupported("{} names no place", form);
@@ -2319,7 +2319,7 @@ auto FunctionLowerer::LowerPlace(const mir::Block& block, mir::ExprId id)
             return names_no_place("the member a tagged union holds");
           }},
       expr.data);
-  return diag::PlacedAt(std::move(lowered), span_);
+  return diag::WithFallbackSpan(std::move(lowered), span_);
 }
 
 auto FunctionLowerer::LowerRead(const mir::Block& block, mir::ExprId place)
@@ -3304,7 +3304,7 @@ auto FunctionLowerer::LowerConditionalInto(
 auto FunctionLowerer::LowerExpr(const mir::Block& block, mir::ExprId id)
     -> diag::Result<lir::Operand> {
   const mir::Expr& expr = block.exprs.Get(id);
-  const diag::ApplySourceSpan from(span_, expr.span);
+  const diag::ApplySpanId from(span_, expr.span);
   const mir::TypeId type = expr.type;
   using Lowered = diag::Result<lir::Operand>;
   // A form computed by one step of its own computes it into a transient.
@@ -3463,7 +3463,7 @@ auto FunctionLowerer::LowerExpr(const mir::Block& block, mir::ExprId id)
           [&](const mir::BinaryExpr&) -> Lowered { return computed(); },
       },
       expr.data);
-  return diag::PlacedAt(std::move(lowered), span_);
+  return diag::WithFallbackSpan(std::move(lowered), span_);
 }
 
 auto FunctionLowerer::LowerReadAsAnother(
@@ -3486,7 +3486,7 @@ auto FunctionLowerer::LowerReadAsAnother(
 auto FunctionLowerer::LowerRvalue(const mir::Block& block, mir::ExprId id)
     -> diag::Result<TypedRvalue> {
   const mir::Expr& expr = block.exprs.Get(id);
-  const diag::ApplySourceSpan from(span_, expr.span);
+  const diag::ApplySpanId from(span_, expr.span);
   const mir::TypeId type = expr.type;
   using Lowered = diag::Result<TypedRvalue>;
   const auto of_type = [&](lir::Rvalue value) -> Lowered {
@@ -3696,14 +3696,14 @@ auto FunctionLowerer::LowerRvalue(const mir::Block& block, mir::ExprId id)
           [&](const mir::WaitExpr&) { return used(); },
       },
       expr.data);
-  return diag::PlacedAt(std::move(lowered), span_);
+  return diag::WithFallbackSpan(std::move(lowered), span_);
 }
 
 auto FunctionLowerer::LowerExprInto(
     const mir::Block& block, mir::ExprId id,
     const lir::Destination& destination) -> diag::Result<void> {
   const mir::Expr& expr = block.exprs.Get(id);
-  const diag::ApplySourceSpan from(span_, expr.span);
+  const diag::ApplySpanId from(span_, expr.span);
   using Lowered = diag::Result<void>;
   // Every other form computes its value by one step put where it goes, as
   // rustc's `expr_into_dest` assigns what `as_rvalue` answers. A step that
@@ -3767,7 +3767,7 @@ auto FunctionLowerer::LowerExprInto(
           [&](const mir::WaitExpr&) { return assigned(); },
       },
       expr.data);
-  return diag::PlacedAt(std::move(lowered), span_);
+  return diag::WithFallbackSpan(std::move(lowered), span_);
 }
 
 // A body makes its answer in its return place, built in place as rustc's

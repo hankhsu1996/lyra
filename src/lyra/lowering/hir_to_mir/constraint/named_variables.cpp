@@ -11,7 +11,6 @@
 #include "lyra/base/component_index.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/source_span.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/place.hpp"
 #include "lyra/hir/type.hpp"
@@ -24,6 +23,7 @@
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/random_qualifier.hpp"
 
@@ -46,10 +46,10 @@ auto WantSize(const ConstraintWriter& w, const VariablePlace& array)
 // itself where it is integral, each element an unpacked array holds once its
 // size is chosen (LRM 18.4), and each member a structure's type declares
 // random (LRM 18.4). A string, a handle, a chandle, an event and a union are
-// never chosen. `span` is where the source names it.
+// never chosen. `named_at` is where the source names it.
 auto WantEveryPart(
     const ConstraintWriter& w, const Place& place, hir::TypeId type,
-    diag::SourceSpan span) -> diag::Result<void> {
+    source::SpanId named_at) -> diag::Result<void> {
   UnitLowerer& unit_lowerer = w.Lowerer().Owner();
   const hir::Type& held = unit_lowerer.Hir().types.Get(type);
   if (w.Unit().types.Get(unit_lowerer.TranslateType(type)).IsIntegral()) {
@@ -68,9 +68,9 @@ auto WantEveryPart(
     return WhereSizeIsOpen(
         w, place, type, WantSize, [&](const ConstraintWriter& at) {
           return AtEachElement(
-              at, place, type, span, [&](const WalkedElement& e) {
+              at, place, type, named_at, [&](const WalkedElement& e) {
                 return WantEveryPart(
-                    *e.writer, e.element, e.element_type, span);
+                    *e.writer, e.element, e.element_type, named_at);
               });
         });
   }
@@ -89,7 +89,7 @@ auto WantEveryPart(
             w,
             FieldPlace(
                 w, place, type, base::ComponentIndex{.value = i}, member.type),
-            member.type, span);
+            member.type, named_at);
         !r) {
       return r;
     }

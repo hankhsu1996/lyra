@@ -67,7 +67,7 @@ auto ComparandsOf(
 template <ExprLowerer Lowerer>
 auto LowerConversionExpr(
     Lowerer& lowerer, WalkFrame frame,
-    const slang::ast::ConversionExpression& conv, diag::SourceSpan span)
+    const slang::ast::ConversionExpression& conv, source::Span span)
     -> diag::Result<hir::Expr> {
   auto operand_or = lowerer.LowerExpr(conv.operand(), frame);
   if (!operand_or) return std::unexpected(std::move(operand_or.error()));
@@ -81,14 +81,14 @@ auto LowerConversionExpr(
               .kind = LowerConversionKind(conv),
               .operand = operand_id,
           },
-      .span = span,
+      .span = frame.InternSpan(span),
   };
 }
 
 template <ExprLowerer Lowerer>
 auto LowerUnaryExpr(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::UnaryExpression& un,
-    diag::SourceSpan span) -> diag::Result<hir::Expr> {
+    source::Span span) -> diag::Result<hir::Expr> {
   const hir::UnaryOp op = LowerUnaryOp(un.op);
   auto operand_or = lowerer.LowerExpr(un.operand(), frame);
   if (!operand_or) return std::unexpected(std::move(operand_or.error()));
@@ -98,14 +98,14 @@ auto LowerUnaryExpr(
   return hir::Expr{
       .type = *type_id,
       .data = hir::UnaryExpr{.op = op, .operand = operand_id},
-      .span = span,
+      .span = frame.InternSpan(span),
   };
 }
 
 template <ExprLowerer Lowerer>
 auto LowerBinaryExpr(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::BinaryExpression& bin,
-    diag::SourceSpan span) -> diag::Result<hir::Expr> {
+    source::Span span) -> diag::Result<hir::Expr> {
   auto lhs_or = lowerer.LowerExpr(bin.left(), frame);
   if (!lhs_or) return std::unexpected(std::move(lhs_or.error()));
   const hir::ExprId lhs_id = frame.Exprs().Add(*std::move(lhs_or));
@@ -126,14 +126,14 @@ auto LowerBinaryExpr(
               .lhs = operands.lhs,
               .rhs = operands.rhs,
           },
-      .span = span,
+      .span = frame.InternSpan(span),
   };
 }
 
 template <ExprLowerer Lowerer>
 auto LowerConditionalExpr(
     Lowerer& lowerer, WalkFrame frame,
-    const slang::ast::ConditionalExpression& cond, diag::SourceSpan span)
+    const slang::ast::ConditionalExpression& cond, source::Span span)
     -> diag::Result<hir::Expr> {
   auto clauses_or =
       LowerConditionClauses(lowerer, frame, cond.conditions, span);
@@ -157,7 +157,7 @@ auto LowerConditionalExpr(
               .then_value = then_id,
               .else_value = else_id,
           },
-      .span = span,
+      .span = frame.InternSpan(span),
   };
 }
 
@@ -166,28 +166,28 @@ auto LowerConditionalExpr(
 // the dispatchers in lower.cpp link against the symbols emitted here.
 template auto LowerConversionExpr(
     ProcessLowerer&, WalkFrame, const slang::ast::ConversionExpression&,
-    diag::SourceSpan) -> diag::Result<hir::Expr>;
+    source::Span) -> diag::Result<hir::Expr>;
 template auto LowerConversionExpr(
     StructuralScopeLowerer&, WalkFrame, const slang::ast::ConversionExpression&,
-    diag::SourceSpan) -> diag::Result<hir::Expr>;
+    source::Span) -> diag::Result<hir::Expr>;
 template auto LowerUnaryExpr(
     ProcessLowerer&, WalkFrame, const slang::ast::UnaryExpression&,
-    diag::SourceSpan) -> diag::Result<hir::Expr>;
+    source::Span) -> diag::Result<hir::Expr>;
 template auto LowerUnaryExpr(
     StructuralScopeLowerer&, WalkFrame, const slang::ast::UnaryExpression&,
-    diag::SourceSpan) -> diag::Result<hir::Expr>;
+    source::Span) -> diag::Result<hir::Expr>;
 template auto LowerBinaryExpr(
     ProcessLowerer&, WalkFrame, const slang::ast::BinaryExpression&,
-    diag::SourceSpan) -> diag::Result<hir::Expr>;
+    source::Span) -> diag::Result<hir::Expr>;
 template auto LowerBinaryExpr(
     StructuralScopeLowerer&, WalkFrame, const slang::ast::BinaryExpression&,
-    diag::SourceSpan) -> diag::Result<hir::Expr>;
+    source::Span) -> diag::Result<hir::Expr>;
 template auto LowerConditionalExpr(
     ProcessLowerer&, WalkFrame, const slang::ast::ConditionalExpression&,
-    diag::SourceSpan) -> diag::Result<hir::Expr>;
+    source::Span) -> diag::Result<hir::Expr>;
 template auto LowerConditionalExpr(
     StructuralScopeLowerer&, WalkFrame,
-    const slang::ast::ConditionalExpression&, diag::SourceSpan)
+    const slang::ast::ConditionalExpression&, source::Span)
     -> diag::Result<hir::Expr>;
 
 }  // namespace lyra::lowering::ast_to_hir
