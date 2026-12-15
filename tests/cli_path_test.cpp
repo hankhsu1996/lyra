@@ -2917,6 +2917,106 @@ TEST(LyraRun, AnExternTaskWithNoDefinitionNamesTheCall) {
       << backend;
 }
 
+// A DPI-C import whose foreign code the build was not given leaves its C name
+// undefined at the link, however many calls name it, and a program optimized
+// whole is linked to the same names. The build reports each such name once,
+// with how foreign code is given, and, where one is an import of the package
+// `uvm_pkg`, with the UVM Lyra ships, which carries that code.
+TEST(LyraRun, AForeignNameNothingDefinesIsNamedOnce) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  WriteFile(
+      *tmp_or / "own.sv",
+      "module Test;\n"
+      "  import \"DPI-C\" function int c_sub(int a, int b);\n"
+      "  import \"DPI-C\" function int c_add(int a, int b);\n"
+      "  initial begin\n"
+      "    $display(\"%0d\", c_add(1, 2) + c_add(3, 4));\n"
+      "    $display(\"%0d\", c_sub(5, 1) + c_sub(7, 2));\n"
+      "  end\n"
+      "endmodule\n");
+  WriteFile(
+      *tmp_or / "uvm.sv",
+      "package uvm_pkg;\n"
+      "  import \"DPI-C\" function int uvm_hdl_check_path(string path);\n"
+      "endpackage\n"
+      "module Test;\n"
+      "  import \"DPI-C\" function int c_add(int a, int b);\n"
+      "  initial\n"
+      "    $display(\"%0d\", uvm_pkg::uvm_hdl_check_path(\"x\") + c_add(1, "
+      "2));\n"
+      "endmodule\n");
+  WriteFile(
+      *tmp_or / "uvm.c",
+      "int uvm_hdl_check_path(const char* path) { return path != 0; }\n");
+  WriteFile(
+      *tmp_or / "helped.c",
+      "int c_helper(int a);\n"
+      "int c_add(int a, int b) { return c_helper(a) + b; }\n"
+      "int c_sub(int a, int b) { return a - b; }\n");
+  WriteFile(*tmp_or / "again.c", "int c_sub(int a, int b) { return b - a; }\n");
+
+  const std::string given =
+      "note: where a name is the C name of a DPI-C import, give its C code "
+      "with '--dpi-link', or under 'dpi' in 'lyra.toml'\n";
+  const std::string shipped =
+      "note: take the UVM Lyra ships, which carries this C code, by naming "
+      "'uvm' and its release under '[dependencies]' in 'lyra.toml'\n";
+  const std::string counted = "1 error generated.\n";
+  const std::string own_names =
+      "error: nothing the program is linked with defines 'c_add' or 'c_sub'\n";
+  // The foreign code's own helper is a name nothing defines as much as an
+  // import is.
+  const std::array<std::pair<std::string, std::string>, 4> kPositions = {
+      {{"own.sv", own_names + given + counted},
+       {"uvm.sv",
+        "error: nothing the program is linked with defines 'c_add' or "
+        "'uvm_hdl_check_path'\n" +
+            given + shipped + counted},
+       {"--dpi-link uvm.c uvm.sv",
+        "error: nothing the program is linked with defines 'c_add'\n" + given +
+            counted},
+       {"--dpi-link helped.c own.sv",
+        "error: nothing the program is linked with defines 'c_helper'\n" +
+            given + counted}}};
+  for (const auto& [args, said] : kPositions) {
+    const auto run = RunLyraFrom(
+        lyra, *tmp_or,
+        std::format("run --backend {} --top Test {}", backend, args));
+    EXPECT_THAT(run, ExitedWithCode(Ne(0)))
+        << backend << " " << args << ": " << run.stdout_text;
+    EXPECT_EQ(run.stderr_text, said) << backend << " " << args;
+  }
+
+  // A program optimized whole is linked to the same names. What else the
+  // host's optimizer says at that link is its own, so only the names are
+  // held.
+  const auto whole = RunLyraFrom(
+      lyra, *tmp_or,
+      std::format("run --backend {} --top Test -O2 --lto own.sv", backend));
+  EXPECT_THAT(whole, ExitedWithCode(Ne(0))) << backend << whole.stdout_text;
+  EXPECT_TRUE(whole.stderr_text.starts_with(own_names + given))
+      << backend << ": " << whole.stderr_text;
+
+  // What else the linker said of the same link is shown beside the names.
+  const auto twice = RunLyraFrom(
+      lyra, *tmp_or,
+      std::format(
+          "run --backend {} --top Test --dpi-link helped.c --dpi-link again.c "
+          "own.sv",
+          backend));
+  EXPECT_THAT(twice, ExitedWithCode(Ne(0))) << backend << twice.stdout_text;
+  EXPECT_TRUE(twice.stderr_text.starts_with(
+      "error: nothing the program is linked with defines 'c_helper'\n"))
+      << backend << ": " << twice.stderr_text;
+  EXPECT_NE(twice.stderr_text.find("c_sub"), std::string::npos)
+      << backend << ": " << twice.stderr_text;
+}
+
 // A built program is dumped as the run's own options ask, with no build
 // between: a file, the part of the design under a path, stretches of time,
 // and nothing at all. The design's own `$dumpvars` in time step 0 takes the

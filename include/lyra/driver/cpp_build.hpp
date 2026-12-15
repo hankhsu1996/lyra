@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <expected>
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -9,6 +10,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "lyra/backend/cpp/artifact.hpp"
@@ -268,15 +270,27 @@ auto CompileRuntimeSources(
     std::optional<std::string_view> link_time, ActionCache& actions)
     -> diag::Result<std::vector<ActionResult>>;
 
+// A link that found names nothing it links defines: each name once, sorted, so
+// the report is the same whichever linker wrote it and however many places
+// refer to each, and the lines of the linker's report that are about anything
+// else, empty where there are none.
+struct UndefinedNames {
+  std::vector<std::string> names;
+  std::string rest;
+};
+
+// Why a link made no program: names nothing defines, or any other failure,
+// with what the linker said.
+using LinkFailure = std::variant<UndefinedNames, diag::Diagnostic>;
+
 // Links `inputs` -- objects, archives and shared libraries, whatever produced
 // them, and the words that say how the link takes each -- in their order into
-// the executable at `program`, telling the link `flags`; a non-zero linker exit
-// surfaces its stderr as a diagnostic. The host C++ compiler drives the link,
-// because the runtime library is C++ and that driver is what names the
-// libraries it needs.
+// the executable at `program`, telling the link `flags`. The host C++ compiler
+// drives the link, because the runtime library is C++ and that driver is what
+// names the libraries it needs.
 auto LinkProgram(
     std::span<const std::string> inputs, std::span<const std::string> flags,
     const std::filesystem::path& program, const std::filesystem::path& cxx)
-    -> diag::Result<void>;
+    -> std::expected<void, LinkFailure>;
 
 }  // namespace lyra::driver

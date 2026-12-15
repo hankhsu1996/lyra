@@ -49,6 +49,19 @@
 
 namespace lyra::cli {
 
+auto QuotedList(
+    std::span<const std::string> words, std::string_view conjunction)
+    -> std::string {
+  std::string out;
+  for (std::size_t i = 0; i < words.size(); ++i) {
+    if (i > 0) {
+      out += i + 1 == words.size() ? std::format(" {} ", conjunction) : ", ";
+    }
+    out += std::format("'{}'", words[i]);
+  }
+  return out;
+}
+
 namespace {
 
 // Each option Lyra adds to the command line, as one thing a command either
@@ -558,21 +571,6 @@ auto CommandList() -> std::string {
     commands += std::format("{}{}", commands.empty() ? "" : ", ", name);
   }
   return commands;
-}
-
-// Words as prose naming each in quotes, the last joined by `conjunction`:
-// 'a', 'b' or 'c'.
-auto QuotedList(
-    std::span<const std::string> words, std::string_view conjunction)
-    -> std::string {
-  std::string out;
-  for (std::size_t i = 0; i < words.size(); ++i) {
-    if (i > 0) {
-      out += i + 1 == words.size() ? std::format(" {} ", conjunction) : ", ";
-    }
-    out += std::format("'{}'", words[i]);
-  }
-  return out;
 }
 
 // One word of a list an option of optional work takes: the work it names, and

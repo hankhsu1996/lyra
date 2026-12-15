@@ -317,7 +317,8 @@ void CompileUnits(
         {"-I", (project / "runtime" / "include").string(), "-I",
          project.string(), "-c", entry.path().string(), "-o", object.string()});
     compiles.push_back(
-        lyra::driver::ProcessRequest{.exe = compiler, .args = std::move(args)});
+        lyra::driver::ProcessRequest{
+            .exe = compiler, .args = std::move(args), .environment = {}});
     objects.push_back(std::move(object));
   }
   ASSERT_FALSE(objects.empty()) << "the design emitted no translation unit";
