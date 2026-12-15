@@ -4,16 +4,22 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/overloaded.hpp"
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
+#include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/part_path.hpp"
+#include "lyra/runtime/run_work.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/takeover.hpp"
 #include "lyra/support/strength_level.hpp"
@@ -131,6 +137,15 @@ auto NetPositions::Part(std::uint32_t from, std::uint32_t count) const
   value::Extract(part.MutableView(), View(), from);
   return part;
 }
+
+RetainedCharge::RetainedCharge() = default;
+RetainedCharge::RetainedCharge(const RetainedCharge&) = default;
+RetainedCharge::RetainedCharge(RetainedCharge&&) noexcept = default;
+auto RetainedCharge::operator=(const RetainedCharge&)
+    -> RetainedCharge& = default;
+auto RetainedCharge::operator=(RetainedCharge&&) noexcept
+    -> RetainedCharge& = default;
+RetainedCharge::~RetainedCharge() = default;
 
 NetName::NetName() = default;
 NetName::~NetName() = default;
@@ -273,6 +288,11 @@ void RequireUnsettled(bool settled) {
 }
 
 void NetName::SettleReaches() {
+  if (reaches_.empty()) {
+    throw InternalError(
+        "NetName: a net settles what decides it once the design has resolved, "
+        "which is after what it reaches is laid out");
+  }
   for (const NetReach& reach : reaches_) {
     reach.physical->Settle(*this);
   }
@@ -286,15 +306,6 @@ auto NetName::ShownBy() -> NetName& {
 }
 
 auto NetName::Attach(NetContribution contribution) -> std::uint32_t {
-  const auto [begin, end] = ReachesWithin(
-      {.lsb = contribution.first, .width = contribution.positions.Count()});
-  for (std::size_t r = begin; r < end; ++r) {
-    if (reaches_[r].physical->names_settled_) {
-      throw InternalError(
-          "NetName: every driver attaches while the design resolves, which is "
-          "before the positions it drives settle");
-    }
-  }
   const auto index = static_cast<std::uint32_t>(contributions_.size());
   const support::DriveStrength strength = contribution.strength;
   const std::uint32_t first = contribution.first;
@@ -307,7 +318,7 @@ auto NetName::Attach(NetContribution contribution) -> std::uint32_t {
   std::uint32_t position = first;
   std::uint32_t remaining = count;
   while (remaining > 0) {
-    NetReach& reach = reaches_[ReachAt(position, remaining)];
+    NetReach& reach = ReachAt(position, remaining);
     reach.covering.push_back(index);
     position += reach.count;
     remaining -= reach.count;
@@ -343,7 +354,7 @@ auto NetName::ContributionCount() const -> std::size_t {
 }
 
 auto NetName::Count() const -> std::uint32_t {
-  return reaches_.back().net_offset + reaches_.back().count;
+  return count_;
 }
 
 auto NetName::DecidesAlone(std::uint32_t index) const -> bool {
@@ -362,8 +373,7 @@ auto NetName::DecidesAlone(std::uint32_t index) const -> bool {
     const bool every_name_shows_this =
         physical.placements_.size() == 1 || physical.shown_by_ == this;
     if (physical.driving_ != 1 || !every_name_shows_this ||
-        physical.own_kind_ != OwnContribution::kFixed ||
-        LevelBits(physical.own_.strength) != 0U) {
+        physical.RetainsCharge() || LevelBit(physical.own_strength_) != 0U) {
       return false;
     }
   }
@@ -552,16 +562,38 @@ void NetName::ForgetEndedTakeovers(support::TakeoverLevel level) {
 }
 
 auto PhysicalNet::Count() const -> std::uint32_t {
-  return own_.positions.Count();
+  return count_;
 }
 
 PhysicalNet::PhysicalNet(
-    NetContribution own, value::FourStateBit own_fill,
-    value::NetResolution fold, OwnContribution own_kind)
-    : own_(std::move(own)),
+    support::StrengthLevel own_strength, value::FourStateBit own_fill,
+    value::NetResolution fold, NetCharge charge, std::uint32_t count)
+    : count_(count),
+      own_strength_(own_strength),
       own_fill_(own_fill),
       fold_(fold),
-      own_kind_(own_kind) {
+      charge_(std::move(charge)) {
+}
+
+auto PhysicalNet::OwnPositions() const -> NetPositions {
+  return std::visit(
+      Overloaded{
+          [&](const NoCharge&) { return NetPositions(count_, own_fill_); },
+          [&](const RetainedCharge& retained) {
+            if (retained.last_driven.has_value()) {
+              return *retained.last_driven;
+            }
+            return NetPositions(count_, own_fill_);
+          }},
+      charge_);
+}
+
+auto PhysicalNet::RetainsCharge() const -> bool {
+  return std::visit(
+      Overloaded{
+          [](const NoCharge&) { return false; },
+          [](const RetainedCharge&) { return true; }},
+      charge_);
 }
 
 PhysicalNet::~PhysicalNet() = default;
@@ -592,24 +624,8 @@ void PhysicalNet::Settle(const NetName& asking) {
   }
 }
 
-void PhysicalNet::Admit(const NetPlacement& placement) {
-  if (names_settled_) {
-    throw InternalError(
-        "PhysicalNet: every connection is stated while the design resolves, "
-        "which is before any net reaching these positions settles what "
-        "decides it");
-  }
-  for (const NetPlacement& existing : placements_) {
-    if (existing.net == placement.net &&
-        existing.net_offset == placement.net_offset) {
-      return;
-    }
-  }
-  placements_.push_back(placement);
-}
-
 auto PhysicalNet::Resolve() const -> NetPositions {
-  OccupiedLevels occupied = LevelBits(own_.strength);
+  OccupiedLevels occupied = LevelBit(own_strength_);
   bool ambiguous = false;
   for (const NetPlacement& placement : placements_) {
     occupied |= placement.net->occupied_;
@@ -635,8 +651,8 @@ auto PhysicalNet::ResolveLevels(OccupiedLevels occupied) const -> NetPositions {
       continue;
     }
     NetPositions group =
-        own_.strength == support::DriveBothAt(at)
-            ? own_.positions
+        own_strength_ == at
+            ? OwnPositions()
             : NetPositions(Count(), value::FourStateBit::kHighImpedance);
     for (const NetPlacement& placement : placements_) {
       placement.net->FoldContributions(at, fold_, placement.net_offset, group);
@@ -656,8 +672,17 @@ auto PhysicalNet::ResolveStrengthRangeEnd(
     if ((occupied & LevelBit(at)) == 0U) {
       continue;
     }
-    NetPositions group(Count(), value::FourStateBit::kHighImpedance);
-    FoldStrengthRangeEnd(own_, 0, at, end, fold, group);
+    NetPositions group =
+        own_strength_ == at
+            ? OwnPositions()
+            : NetPositions(Count(), value::FourStateBit::kHighImpedance);
+    if (own_strength_ == at) {
+      // The group starts as the net type's own contribution, since folding it
+      // into an all-`z` group leaves it as it is; it is taken at this end as
+      // any contribution is, giving both values at its one strength.
+      value::TakeStrengthRangeEnd(
+          group.MutableView(), group.View(), true, true, end);
+    }
     for (const NetPlacement& placement : placements_) {
       placement.net->FoldContributionEnds(
           at, end, fold, placement.net_offset, group);
@@ -668,16 +693,21 @@ auto PhysicalNet::ResolveStrengthRangeEnd(
 }
 
 void PhysicalNet::Reresolve(RuntimeEffects& runtime) {
-  NetPositions next = Resolve();
-  // A net type that stores a value holds what its drivers last decided, so its
-  // own contribution takes the resolution it just took part in: the positions
-  // something drove are what it now carries, and the positions nothing drove
-  // are the ones it decided itself, which leaves them as they were (LRM 6.6.4).
-  // A takeover displaces what the positions show and not what they hold, so
-  // this happens before one is consulted (LRM 10.6.2).
-  if (own_kind_ == OwnContribution::kRetained) {
-    own_.positions = next;
+  if constexpr (kKeepsStatistics) {
+    TheKeptWork().counts.net_names_folded += placements_.size();
   }
+  NetPositions next = Resolve();
+  // A net type that retains a charge holds what its drivers last decided, so
+  // its own contribution takes the resolution it just took part in: the
+  // positions something drove are what it now carries, and the positions
+  // nothing drove are the ones it decided itself, which leaves them as they
+  // were (LRM 6.6.4). A takeover displaces what the positions show and not what
+  // they hold, so this happens before one is consulted (LRM 10.6.2).
+  std::visit(
+      Overloaded{
+          [](NoCharge&) {},
+          [&](RetainedCharge& retained) { retained.last_driven = next; }},
+      charge_);
   if (takeovers_ != nullptr) {
     takeovers_->Overlay(next);
   }
@@ -737,19 +767,17 @@ auto PhysicalNet::Split(std::uint32_t cut) -> std::shared_ptr<PhysicalNet> {
         "can have taken these positions over and before any net reaching "
         "them settles what decides it");
   }
+  // Nothing has resolved here, so no charge is retained yet and each half's own
+  // contribution is what the declaration states.
   auto high = std::make_shared<PhysicalNet>(
-      NetContribution{
-          .first = 0,
-          .strength = own_.strength,
-          .positions = own_.positions.Part(cut, Count() - cut),
-          .enable = std::nullopt},
-      own_fill_, fold_, own_kind_);
+      own_strength_, own_fill_, fold_, charge_, Count() - cut);
+  high->placements_.reserve(placements_.size());
   for (const NetPlacement& placement : placements_) {
     high->placements_.push_back(
         NetPlacement{
             .net = placement.net, .net_offset = placement.net_offset + cut});
   }
-  own_.positions = own_.positions.Part(0, cut);
+  count_ = cut;
   whole_and_alike_ = false;
   high->whole_and_alike_ = false;
   return high;
@@ -757,23 +785,31 @@ auto PhysicalNet::Split(std::uint32_t cut) -> std::shared_ptr<PhysicalNet> {
 
 auto NetName::Declare(
     support::StrengthLevel strength, value::FourStateBit own_fill,
-    value::NetResolution fold, OwnContribution own_kind, std::uint32_t count)
+    value::NetResolution fold, NetCharge charge, std::uint32_t count)
     -> NetPositions {
+  count_ = count;
   auto physical = std::make_shared<PhysicalNet>(
-      NetContribution{
-          .first = 0,
-          .strength = support::DriveBothAt(strength),
-          .positions = NetPositions(count, own_fill),
-          .enable = std::nullopt},
-      own_fill, fold, own_kind);
-  physical->Admit(NetPlacement{.net = this, .net_offset = 0});
-  reaches_.push_back(
-      NetReach{
-          .physical = physical,
-          .net_offset = 0,
-          .count = count,
-          .covering = {}});
-  return physical->Resolve();
+      strength, own_fill, fold, std::move(charge), count);
+  // With no name over them yet, the positions resolve to what the net type
+  // alone contributes.
+  NetPositions shown = physical->Resolve();
+  physical->placements_.push_back(NetPlacement{.net = this, .net_offset = 0});
+  reach_set_.emplace(
+      0, NetReach{
+             .physical = std::move(physical),
+             .net_offset = 0,
+             .count = count,
+             .covering = {}});
+  current_runtime().RegisterNet(*this);
+  return shown;
+}
+
+void NetName::LayOutReaches() {
+  reaches_.reserve(reach_set_.size());
+  for (NetReach& reach : reach_set_ | std::views::values) {
+    reaches_.push_back(std::move(reach));
+  }
+  reach_set_.clear();
 }
 
 void NetName::Join(
@@ -791,13 +827,12 @@ void NetName::Join(
     // again after the second has answered is what settles the piece: a cut for
     // one side reaches every name in the physical net it cut, the other side
     // among them.
-    std::uint32_t piece = reaches_[ReachAt(position_here, remaining)].count;
-    piece = other.reaches_[other.ReachAt(position_there, piece)].count;
-    const std::shared_ptr<PhysicalNet> mine =
-        reaches_[ReachAt(position_here, piece)].physical;
-    const std::shared_ptr<PhysicalNet> theirs =
-        other.reaches_[other.ReachAt(position_there, piece)].physical;
-    MergePhysical(mine, theirs, whole_and_alike);
+    std::uint32_t piece = ReachAt(position_here, remaining).count;
+    piece = other.ReachAt(position_there, piece).count;
+    std::shared_ptr<PhysicalNet> mine = ReachAt(position_here, piece).physical;
+    std::shared_ptr<PhysicalNet> theirs =
+        other.ReachAt(position_there, piece).physical;
+    MergePhysical(std::move(mine), std::move(theirs), whole_and_alike);
     position_here += piece;
     position_there += piece;
     remaining -= piece;
@@ -805,9 +840,20 @@ void NetName::Join(
 }
 
 auto NetName::ReachAt(std::uint32_t position, std::uint32_t within)
-    -> std::size_t {
-  const std::size_t index = ReachHolding(position);
-  const NetReach& reach = reaches_[index];
+    -> NetReach& {
+  if (reach_set_.empty()) {
+    throw InternalError(
+        "NetName: every connection and every driver is stated while the "
+        "design resolves, which is before what a net reaches is laid out");
+  }
+  auto holding = reach_set_.upper_bound(position);
+  if (holding == reach_set_.begin()) {
+    throw InternalError(
+        "NetName: a net's own reaches cover every position it has, so a "
+        "position of it lies in one");
+  }
+  --holding;
+  NetReach& reach = holding->second;
   if (position > reach.net_offset) {
     CutPhysical(reach.physical, position - reach.net_offset);
     return ReachAt(position, within);
@@ -815,55 +861,59 @@ auto NetName::ReachAt(std::uint32_t position, std::uint32_t within)
   if (reach.count > within) {
     CutPhysical(reach.physical, within);
   }
-  return index;
+  return reach;
 }
 
 void NetName::CutPhysical(
-    std::shared_ptr<PhysicalNet> physical, std::uint32_t cut) {
+    const std::shared_ptr<PhysicalNet>& physical, std::uint32_t cut) {
   const std::shared_ptr<PhysicalNet> above = physical->Split(cut);
   for (const NetPlacement& placement : above->placements_) {
-    std::vector<NetReach>& reaches = placement.net->reaches_;
-    const std::size_t i =
-        placement.net->ReachHolding(placement.net_offset - cut);
-    NetReach tail{
-        .physical = above,
-        .net_offset = reaches[i].net_offset + cut,
-        .count = reaches[i].count - cut,
-        .covering = reaches[i].covering};
-    reaches[i].count = cut;
-    reaches.insert(
-        reaches.begin() + static_cast<std::ptrdiff_t>(i) + 1, std::move(tail));
+    std::map<std::uint32_t, NetReach>& reaches = placement.net->reach_set_;
+    NetReach& below = reaches.at(placement.net_offset - cut);
+    reaches.emplace(
+        placement.net_offset, NetReach{
+                                  .physical = above,
+                                  .net_offset = placement.net_offset,
+                                  .count = below.count - cut,
+                                  .covering = below.covering});
+    below.count = cut;
   }
 }
 
 void NetName::MergePhysical(
-    std::shared_ptr<PhysicalNet> keep, std::shared_ptr<PhysicalNet> folded,
+    std::shared_ptr<PhysicalNet> one, std::shared_ptr<PhysicalNet> other,
     bool whole_and_alike) {
-  if (keep == folded) {
+  // A connection stated again, or one of a name's positions to themselves,
+  // finds them one physical net already.
+  if (one == other) {
     return;
   }
-  if (keep->fold_ != folded->fold_ || keep->own_kind_ != folded->own_kind_ ||
-      keep->own_.strength != folded->own_.strength ||
-      keep->own_fill_ != folded->own_fill_) {
+  if (one->fold_ != other->fold_ ||
+      one->RetainsCharge() != other->RetainsCharge() ||
+      one->own_strength_ != other->own_strength_ ||
+      one->own_fill_ != other->own_fill_) {
     // LRM 23.3.3.7, 10.11.
     throw SimulationError(
         "a connection makes one physical net of positions whose nets state "
         "dissimilar net types; a resolution over net types that resolve "
         "differently is not yet supported");
   }
+  // The physical net fewer names reach moves into the other, so a name moves
+  // each time the physical net it reaches at least doubles, and a net joined to
+  // the ports of N instances moves each name at most log N times.
+  const bool one_is_smaller =
+      one->placements_.size() < other->placements_.size();
+  const std::shared_ptr<PhysicalNet> keep = one_is_smaller ? other : one;
+  const std::shared_ptr<PhysicalNet> folded = one_is_smaller ? one : other;
   keep->whole_and_alike_ =
       keep->whole_and_alike_ && folded->whole_and_alike_ && whole_and_alike;
   // Both cover the same number of positions and the coupling puts their first
-  // ones together, so each name keeps the offset it had among its own.
+  // ones together, so each name keeps the offset it had among its own, where
+  // its reach of the folded positions begins.
   for (const NetPlacement& placement : folded->placements_) {
-    keep->Admit(placement);
-    for (NetReach& reach : placement.net->reaches_) {
-      if (reach.physical == folded) {
-        reach.physical = keep;
-      }
-    }
+    keep->placements_.push_back(placement);
+    placement.net->reach_set_.at(placement.net_offset).physical = keep;
   }
-  keep->Reresolve(current_runtime());
 }
 
 }  // namespace lyra::runtime

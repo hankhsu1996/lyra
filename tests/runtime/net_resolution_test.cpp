@@ -289,6 +289,7 @@ class Harness {
           break;
       }
     }
+    run_.EndResolution();
   }
 
   // Each driver in turn gives a random value, and after each the net shows
@@ -516,6 +517,7 @@ TEST(NetStrength, AValueGivenAtHighImpedanceIsAZEvenFromTheOneDriver) {
       static_cast<std::int64_t>(StrengthLevel::kHighImpedance),
       static_cast<std::int64_t>(StrengthLevel::kStrong), 0, 0, 4,
       lyra::test::kWrittenAt);
+  run.EndResolution();
   driver.Set(ValueOf(
       std::array<FourStateBit, 4>{
           FourStateBit::kZero, FourStateBit::kOne, FourStateBit::kUnknown,

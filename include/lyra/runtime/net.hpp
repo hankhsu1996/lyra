@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -58,11 +59,6 @@ template <BitAddressed T>
 // The scalar a net type contributes at each position (LRM 6.7.1), which
 // arrives at a net's install as the machine integer every runtime scalar is.
 [[nodiscard]] auto NetFillOf(std::int64_t fill) -> value::FourStateBit;
-
-// What the contribution a net type makes to its own resolution does once the
-// net has been driven: hold what the declaration gave it, or take what the
-// drivers last decided, which is how a net stores a value (LRM 6.6.4).
-enum class OwnContribution : std::uint8_t { kFixed, kRetained };
 
 // What decides the value a net shows. It is settled by the time a driver first
 // gives a value (LRM 4.9.1): every driver has attached and every connection
@@ -206,6 +202,30 @@ void WritePositions(
     T& into, std::uint32_t offset, const NetPositions& positions) {
   value::Insert(into.MutableView(), positions.View(), offset);
 }
+
+// A net type that retains nothing: its contribution to its own resolution
+// holds what the declaration gave it at every position however the net is
+// driven (LRM 6.6.1, 6.6.3, 6.6.5, 6.6.6).
+struct NoCharge {};
+
+// A net type that retains its last driven value once every driver lets go
+// (LRM 6.6.4): its contribution takes what the drivers last decided, position
+// by position. Until a resolution has decided any, every position holds what
+// the declaration gave it.
+struct RetainedCharge {
+  // Defined in the library, as the positions it holds are.
+  RetainedCharge();
+  RetainedCharge(const RetainedCharge&);
+  RetainedCharge(RetainedCharge&&) noexcept;
+  auto operator=(const RetainedCharge&) -> RetainedCharge&;
+  auto operator=(RetainedCharge&&) noexcept -> RetainedCharge&;
+  ~RetainedCharge();
+
+  std::optional<NetPositions> last_driven;
+};
+
+// Whether a net type retains the values its drivers decided.
+using NetCharge = std::variant<NoCharge, RetainedCharge>;
 
 class NetName;
 class PhysicalNet;
@@ -616,13 +636,19 @@ class NetName {
   // Gives this name the physical net its declaration makes of its `count`
   // positions, which is the first it reaches: the scalar the net type
   // contributes at each of them and the one strength it is held at, how
-  // contributions of equal strength fold, and whether resolution keeps that
-  // contribution current. Answers what the positions resolve to before any
-  // driver attaches.
+  // contributions of equal strength fold, and whether that contribution retains
+  // what the drivers last decided. Answers what the positions resolve to before
+  // any driver attaches. The run is told of the name, since what it reaches is
+  // stated while the design resolves and laid out once it has.
   auto Declare(
       support::StrengthLevel strength, value::FourStateBit own_fill,
-      value::NetResolution fold, OwnContribution own_kind, std::uint32_t count)
+      value::NetResolution fold, NetCharge charge, std::uint32_t count)
       -> NetPositions;
+
+  // Fixes what this name reaches as the design resolved it: every connection
+  // and every driver of it has been stated, so the reaches are kept in order
+  // for what the run reads of them.
+  void LayOutReaches();
 
   // Adds `contribution`, whose positions hold high impedance until its driver
   // first gives, and answers which it is. The reaches are cut where its
@@ -737,9 +763,15 @@ class NetName {
     std::vector<TakeoverPart> parts;
   };
 
+  std::uint32_t count_ = 0;
   // One reach, the name's own, until a connection or a driver of some of these
   // positions cuts them where its positions end, since what resolves together
-  // is what agrees on what reaches it.
+  // is what agrees on what reaches it. While the design resolves, the reaches
+  // are kept by the position each begins at, so a cut anywhere in a name of
+  // many reaches costs what finding that one costs; once it has resolved they
+  // are laid out in order, which is how every read of them while the design
+  // runs takes them.
+  std::map<std::uint32_t, NetReach> reach_set_;
   std::vector<NetReach> reaches_;
   std::vector<NetContribution> contributions_;
   // Whether any of this net's own contributions sits at a given level, which a
@@ -806,24 +838,27 @@ class NetName {
   [[nodiscard]] auto ReachesWithin(value::BitPositions within) const
       -> std::pair<std::size_t, std::size_t>;
 
-  // Which of this net's reaches begins at `position`, cutting what it reaches
+  // The reach of this net that begins at `position`, cutting what it reaches
   // so that one does and so that it covers no more than `within` positions. A
   // connection or a driver names some of a net's own positions; what the net
   // reaches there was fixed by whatever came before, so the two are made to
   // agree here.
-  auto ReachAt(std::uint32_t position, std::uint32_t within) -> std::size_t;
+  auto ReachAt(std::uint32_t position, std::uint32_t within) -> NetReach&;
 
   // Cuts a physical net in two, `cut` positions from its start, and gives every
   // name reaching it the two reaches that replace the one, each driven by what
   // drove the one.
   static void CutPhysical(
-      std::shared_ptr<PhysicalNet> physical, std::uint32_t cut);
+      const std::shared_ptr<PhysicalNet>& physical, std::uint32_t cut);
 
   // Makes one physical net of two that cover the same positions, leaving every
-  // name of the second reaching the first, `whole_and_alike` saying whether
-  // the connection doing so joins two whole nets of one type.
+  // name of either reaching it, `whole_and_alike` saying whether the
+  // connection doing so joins two whole nets of one type. Nothing resolves:
+  // until a driver first gives, every driver's contribution is high impedance,
+  // so the two resolve to what the one net type they state contributes, which
+  // is what every name of either already shows.
   static void MergePhysical(
-      std::shared_ptr<PhysicalNet> keep, std::shared_ptr<PhysicalNet> folded,
+      std::shared_ptr<PhysicalNet> one, std::shared_ptr<PhysicalNet> other,
       bool whole_and_alike);
 };
 
@@ -851,8 +886,8 @@ class NetName {
 class PhysicalNet {
  public:
   PhysicalNet(
-      NetContribution own, value::FourStateBit own_fill,
-      value::NetResolution fold, OwnContribution own_kind);
+      support::StrengthLevel own_strength, value::FourStateBit own_fill,
+      value::NetResolution fold, NetCharge charge, std::uint32_t count);
 
   PhysicalNet(const PhysicalNet&) = delete;
   auto operator=(const PhysicalNet&) -> PhysicalNet& = delete;
@@ -914,10 +949,15 @@ class PhysicalNet {
   // `asking` then settles too, before any value it shows moves.
   void Settle(const NetName& asking);
 
-  // Adds a name over these positions, at the offset among its own that the
-  // first of them stands at. A name already here at that offset is already
-  // saying this, which is what an alias repeated in two statements states.
-  void Admit(const NetPlacement& placement);
+  // What the net type contributes at each of these positions: what it was
+  // declared with, or what the drivers last decided, where it retains that.
+  // Taken to the positions only at the net type's own strength, where a
+  // resolution folds it.
+  [[nodiscard]] auto OwnPositions() const -> NetPositions;
+
+  // Whether the net type's contribution retains what the drivers last decided
+  // (LRM 6.6.4).
+  [[nodiscard]] auto RetainsCharge() const -> bool;
 
   // Visits each list of waits a change of `positions` of these positions
   // reaches, under every name over them, each at its own positions.
@@ -944,16 +984,22 @@ class PhysicalNet {
       OccupiedLevels occupied, value::StrengthRangeEnd end) const
       -> NetPositions;
 
-  NetContribution own_;
-  // The scalar the net type contributes at every position (LRM 6.6.5, 6.6.6),
-  // which is what a net type states; the contribution above is that scalar
-  // taken to these positions. Two nets state the same net type when they agree
-  // on this, on the strength it is held at, on the fold, and on whether
-  // resolution keeps it current -- and on nothing about how many positions
-  // either has, which is what lets a connection reach fewer than a whole net.
+  std::uint32_t count_;
+  // The net type's own contribution: the one strength it is held at and the
+  // scalar it contributes at every position, as its declaration states them
+  // (LRM 6.6.5, 6.6.6), and whether it retains a charge, with what the drivers
+  // last decided once a resolution has (LRM 6.6.4). Two nets state the same
+  // net type when they agree on the strength, the scalar, whether a charge is
+  // retained and the fold -- and on nothing about how many positions either
+  // has, which is what lets a connection reach fewer than a whole net, and lets
+  // a cut or a merge copy the statement without computing any positions.
+  support::StrengthLevel own_strength_;
   value::FourStateBit own_fill_;
   value::NetResolution fold_;
-  OwnContribution own_kind_;
+  NetCharge charge_;
+  // The names over these positions, in no order, each at the offset among its
+  // own where these positions begin. A name sits here once for each run of its
+  // own positions that is these positions, so no name and offset appear twice.
   std::vector<NetPlacement> placements_;
   // Whether every name reaching these positions is exactly these positions and
   // holds its value laid out as every other does, so that what one shows can
@@ -1177,29 +1223,21 @@ class PositionalNet : public ConnectableNet {
   // resolution: the scalar it contributes at each position and the strength
   // it holds it at (LRM 6.7.1), which truth table resolves contributions of
   // equal strength -- tri-state, wired-and or wired-or (LRM 6.6.1 Table 6-2,
-  // 6.6.3 Tables 6-3 and 6-4) -- and whether that contribution keeps what the
-  // drivers last decided, which is how a net stores a value (LRM 6.6.4). The
-  // net is then a readable observable before any driver attaches, showing what
-  // that contribution resolves to. Installing twice is a lowering defect.
+  // 6.6.3 Tables 6-3 and 6-4) -- and whether that contribution retains what
+  // the drivers last decided, which is how a net stores a value (LRM 6.6.4).
+  // The net is then a readable observable before any driver attaches, showing
+  // what that contribution resolves to. Installing twice is a lowering defect.
   void InitializeTriState(std::int64_t fill, std::int64_t strength) {
-    Install(
-        fill, strength, value::NetResolution::kTriState,
-        OwnContribution::kFixed);
+    Install(fill, strength, value::NetResolution::kTriState, NoCharge{});
   }
   void InitializeWiredAnd(std::int64_t fill, std::int64_t strength) {
-    Install(
-        fill, strength, value::NetResolution::kWiredAnd,
-        OwnContribution::kFixed);
+    Install(fill, strength, value::NetResolution::kWiredAnd, NoCharge{});
   }
   void InitializeWiredOr(std::int64_t fill, std::int64_t strength) {
-    Install(
-        fill, strength, value::NetResolution::kWiredOr,
-        OwnContribution::kFixed);
+    Install(fill, strength, value::NetResolution::kWiredOr, NoCharge{});
   }
   void InitializeRetaining(std::int64_t fill, std::int64_t strength) {
-    Install(
-        fill, strength, value::NetResolution::kTriState,
-        OwnContribution::kRetained);
+    Install(fill, strength, value::NetResolution::kTriState, RetainedCharge{});
   }
 
   // Attaches a new driver giving a value of type `U` that lands on the net's
@@ -1363,7 +1401,7 @@ class PositionalNet : public ConnectableNet {
   // type numbers, which the net then shows.
   void Install(
       std::int64_t fill, std::int64_t strength, value::NetResolution resolution,
-      OwnContribution own_kind) {
+      NetCharge charge) {
     if (installed_) {
       throw InternalError(
           "ResolvedNet: the net's declaration is installed twice");
@@ -1374,7 +1412,7 @@ class PositionalNet : public ConnectableNet {
         0,
         name_.Declare(
             static_cast<support::StrengthLevel>(strength), NetFillOf(fill),
-            resolution, own_kind, Itself().PositionCount()),
+            resolution, std::move(charge), Itself().PositionCount()),
         [](const Change&) {});
   }
 

@@ -131,12 +131,14 @@ Resolve also attaches every driver, local or cross-unit -- they differ only in w
 traversed first -- and joins the nets each port connection merging nets and each `alias` places in
 one resolution (`net_resolution.md`). Joining is commutative and associative and nothing observes a
 net before Initialize, so a connection joins its nets the moment its route resolves, in whatever
-order the walk reaches it. A module defining an interface's `extern` subroutine binds its callback
-on the interface in its own resolve, so every definition is in place before any initializer or
-process could call one ([`callable.md`](callable.md) invariant 13). Each statement an assertion
-control task selects is registered with the run here too, at the scopes it stands under
-([`assertions.md`](assertions.md)), since a task an initializer calls selects by where statements
-stand in the hierarchy, which elaboration fixed.
+order the walk reaches it, and computes no value: until a driver first gives, every driver's
+contribution is high impedance, so the joined nets resolve to what their one net type contributes,
+which each already shows (`net_resolution.md` invariant 11). A module defining an interface's
+`extern` subroutine binds its callback on the interface in its own resolve, so every definition is
+in place before any initializer or process could call one ([`callable.md`](callable.md) invariant
+13). Each statement an assertion control task selects is registered with the run here too, at the
+scopes it stands under ([`assertions.md`](assertions.md)), since a task an initializer calls selects
+by where statements stand in the hierarchy, which elaboration fixed.
 
 Each scope also loads the run-time class of every type of instances its bodies name
 ([`object_model.md`](object_model.md) invariant 14) -- a class it declares among them, and each
@@ -145,13 +147,17 @@ initialized regardless (LRM 10.5) -- reaching each instance through a route it h
 every scope has, the run links each one loaded: it resolves the run-time classes of what the class
 extends, of the interface classes its declaration names and of the classes its bodies name, which
 may load more, and makes its static properties at their defaults. Which run-time classes exist then
-depends on no order the walk took, since a type is one whichever scope loaded it first.
+depends on no order the walk took, since a type is one whichever scope loaded it first. The same
+moment fixes the ranges each net's positions are cut into: a connection or a driver may cut one only
+while the walk runs, so the run reads them as they stood when it ended.
 
 Nothing runs between Resolve and Initialize, because nothing is left to check there: whether a route
 reaches a constructed object is the front end's, so is how many drivers a net may have
 (`net_resolution.md` invariant 6), chains end at their final cell as they are bound, and joins are
 final when the walk ends. A phase there is owed by the first construct that cannot be applied as its
-route resolves.
+route resolves. The first join that would owe one is a join whose nets state different net types:
+the type it takes (LRM Table 23-1) can change what a resolution with no driver gives, so the joined
+nets would have to be resolved once the walk ends.
 
 ### Initialize
 
