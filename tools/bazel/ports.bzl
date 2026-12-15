@@ -1,14 +1,18 @@
 """Prepare the ports of supported third-party libraries that Lyra ships.
 
 A port is an upstream release as Lyra prepares it: the release, fetched and
-patched as its recipe says, and the library manifest Lyra adds. Its identity is
+changed as its recipe says, and the library manifest Lyra adds. Its identity is
 the directory holding its recipe, `ports/<name>/<version>/<port_version>`, so a
 port version's recipe sits apart from every other's and editing one cannot
-reach another. The recipe is the directory's own files: `source.json` says
+reach another. The recipe is the directory's own files. `source.json` says
 where the release is fetched from, its integrity, the directory it unpacks
-into and the patches applied, in the fields a version's `source.json` has in
-the Bazel Central Registry, and adds the files the port ships; `lyra.toml` is
-the manifest; and `BUILD.bazel` states the port's published digest. The `ports`
+into, the files the port adds and the patches to the release's own files, in
+the fields a version's `source.json` has in the Bazel Central Registry, and
+adds `files`, the globs naming what the port ships. Its `overlay` maps the path
+of each file the port adds to that file's integrity, and the file sits at the
+same path under the recipe's `overlay/`; the added files are laid on the
+release before the patches run, as the registry lays an overlay. `lyra.toml` is
+the manifest, and `BUILD.bazel` states the port's published digest. The `ports`
 extension finds every recipe by that layout and the store takes every port it
 found, so adding a port version is adding its directory. A published port
 version is never changed: content with another digest than the one stated
@@ -31,11 +35,17 @@ def _ports_impl(module_ctx):
                 fetched = "port_" + place.replace("/", "_")
                 if fetched in hub.values():
                     fail("two ports fetch into %s; tell their places apart" % fetched)
+                overlay = source["overlay"]
                 http_archive(
                     name = fetched,
                     urls = [source["url"]],
                     integrity = source["integrity"],
                     strip_prefix = source["strip_prefix"],
+                    remote_file_urls = {
+                        added: ["file://%s" % port_version.get_child("overlay").get_child(added)]
+                        for added in overlay
+                    },
+                    remote_file_integrity = overlay,
                     patch_strip = source["patch_strip"],
                     patches = [Label("//ports/%s:%s" % (place, patch)) for patch in source["patches"]],
                     build_file_content = """
@@ -121,7 +131,7 @@ _port = rule(
             mandatory = True,
         ),
         "tree": attr.label(
-            doc = "The fetched and patched release's files the port ships.",
+            doc = "The prepared release's files the port ships.",
             mandatory = True,
         ),
     },

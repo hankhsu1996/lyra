@@ -1253,7 +1253,7 @@ TEST(LyraSupportedLibrary, UvmIsTakenFromThePortLyraShips) {
     EXPECT_NE(
         lock.find(std::format("version = \"{}\"", version)), std::string::npos)
         << lock;
-    EXPECT_NE(lock.find("port_version = 2"), std::string::npos) << lock;
+    EXPECT_NE(lock.find("port_version = 3"), std::string::npos) << lock;
   }
 }
 

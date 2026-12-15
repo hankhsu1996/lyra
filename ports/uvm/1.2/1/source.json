@@ -2,6 +2,9 @@
   "url": "https://www.accellera.org/images/downloads/standards/uvm/uvm-1.2.tar.gz",
   "integrity": "sha256-UCouYFzlUr/ZdngDx+maBTcVsA96nExRHD+/3fswFXw=",
   "strip_prefix": "uvm-1.2",
+  "overlay": {
+    "src/dpi/uvm_hdl_vpi.c": "sha256-n3/bebPHL/pdPxGDVNjG+YmKBJjOYC2pviG7Cq/5FIY="
+  },
   "patch_strip": 1,
   "patches": ["patches/hdl_access_through_vpi.patch"],
   "files": ["src/**", "LICENSE.txt", "NOTICE.txt"]

@@ -37,6 +37,7 @@
 #include "conformance/framework/process.hpp"
 #include "conformance/framework/process_matchers.hpp"
 #include "lyra/driver/runtime_export.hpp"
+#include "lyra/ports/port.hpp"
 #include "tests/framework/cli_fixture.hpp"
 #include "tests/framework/conformance_run.hpp"
 
@@ -898,6 +899,240 @@ TEST(LyraRun, AForeignForceTakesAPartAsTheBuildReadsTheStandard) {
   EXPECT_EQ(forbidden, 5U) << backend << ": " << strict.stdout_text;
   EXPECT_EQ(strict.stdout_text.find("not yet supported"), std::string::npos)
       << backend << ": " << strict.stdout_text;
+}
+
+// The HDL access UVM ships with -- the latest port of each release -- does what
+// `uvm_hdl.svh` says of each routine for every form of path: a whole variable
+// of every width up to the largest UVM takes, 4-state and 2-state, a bit, a
+// part select, plain or indexed, of a vector numbered either way or through
+// negative indices, a member, an element and a part of either, with or without
+// `$root.`. A read writes every bit it hands back, zero above the path's width
+// (LRM 35.5.1.2). A path naming what the design does not have -- bits past the
+// end of a vector, a part select whose bounds run against the vector's
+// numbering (LRM 11.5.1) -- one that holds no value of bits, or one wider than
+// UVM takes, is reported once under the path as given; it changes nothing in
+// the design, and a read of it hands back x. Where the VPI says why it found
+// nothing -- a net, which it does not yet reach -- the report says so in place
+// of a guess that the name is wrong. A scope is a path that exists. A force or
+// release of part of a variable is what the build's reading of the standard
+// allows (LRM 38.34, 10.6.2): refused and reported under it, taken under the
+// tolerant one. Nothing else is printed.
+TEST(LyraRun, TheShippedUvmReachesTheDesignAsItDocuments) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  const auto store = lyra::driver::ResolveShippedPortStore(lyra.string());
+  ASSERT_TRUE(store.has_value()) << store.error().message;
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  WriteFile(
+      *tmp_or / "hdl.sv",
+      "package uvm_pkg;\n"
+      "  `include \"uvm_hdl.svh\"\n"
+      "endpackage\n"
+      "module Test;\n"
+      "  import uvm_pkg::*;\n"
+      "  typedef struct packed { logic [6:0] hi; logic [47:0] lo; } pair_t;\n"
+      "  logic w1 = 1'b1;\n"
+      "  logic [31:0] w32 = 32'hdeadbeef;\n"
+      "  logic [32:0] w33 = 33'h1_0000_0002;\n"
+      "  logic [63:0] w64 = 64'h0123_4567_89ab_cdef;\n"
+      "  logic [99:0] w100 = 100'ha_0000_0000_0000_0000_0000_0003;\n"
+      "  logic [1023:0] w1024 = {1'b1, 1022'b0, 1'b1};\n"
+      "  logic [1024:0] w1025 = '0;\n"
+      "  logic [7:0] fz = 8'b10xz_01xz;\n"
+      "  bit [7:0] two = 8'h5a;\n"
+      "  logic [0:15] up = 16'h1234;\n"
+      "  logic [3:-4] neg = 8'h5c;\n"
+      "  pair_t s = '{hi: 7'h55, lo: 48'h1234_5678_9abc};\n"
+      "  logic [7:0] mem [0:3] = '{8'h10, 8'h21, 8'h32, 8'h43};\n"
+      "  logic [15:0] v = 16'h1234;\n"
+      "  wire [7:0] n = 8'h3c;\n"
+      "  int failures = 0;\n"
+      "  function automatic void did(string what, int got, int want);\n"
+      "    if (got !== want) begin\n"
+      "      $display(\"FAIL %s answered %0d\", what, got);\n"
+      "      failures++;\n"
+      "    end\n"
+      "  endfunction\n"
+      "  function automatic void holds(string what, uvm_hdl_data_t got,\n"
+      "                                uvm_hdl_data_t want);\n"
+      "    if (got !== want) begin\n"
+      "      $display(\"FAIL %s holds %h\", what, got);\n"
+      "      failures++;\n"
+      "    end\n"
+      "  endfunction\n"
+      "  function automatic void reads(string path, int ok, uvm_hdl_data_t "
+      "want);\n"
+      "    uvm_hdl_data_t got = 'x;\n"
+      "    did({\"read \", path}, uvm_hdl_read(path, got), ok);\n"
+      "    holds({\"read \", path}, got, want);\n"
+      "  endfunction\n"
+      "  initial begin\n"
+      "    uvm_hdl_data_t got;\n"
+      "    int tolerant = $test$plusargs(\"tolerant\");\n"
+      "    #1;\n"
+      "    did(\"check Test.w32\", uvm_hdl_check_path(\"Test.w32\"), 1);\n"
+      "    did(\"check Test.w32[15:8]\", "
+      "uvm_hdl_check_path(\"Test.w32[15:8]\"), "
+      "1);\n"
+      "    did(\"check Test.w32[3]\", uvm_hdl_check_path(\"Test.w32[3]\"), "
+      "1);\n"
+      "    did(\"check Test.s.lo\", uvm_hdl_check_path(\"Test.s.lo\"), 1);\n"
+      "    did(\"check $root.Test.w32\", "
+      "uvm_hdl_check_path(\"$root.Test.w32\"), "
+      "1);\n"
+      "    did(\"check Test.s[63:0]\", uvm_hdl_check_path(\"Test.s[63:0]\"), "
+      "0);\n"
+      "    did(\"check Test.nope\", uvm_hdl_check_path(\"Test.nope\"), 0);\n"
+      "    did(\"check Test\", uvm_hdl_check_path(\"Test\"), 1);\n"
+      "    reads(\"Test.w1\", 1, 1'b1);\n"
+      "    reads(\"Test.w32\", 1, 32'hdeadbeef);\n"
+      "    reads(\"Test.w33\", 1, 33'h1_0000_0002);\n"
+      "    reads(\"Test.w64\", 1, 64'h0123_4567_89ab_cdef);\n"
+      "    reads(\"Test.w100\", 1, 100'ha_0000_0000_0000_0000_0000_0003);\n"
+      "    reads(\"Test.w1024\", 1, {1'b1, 1022'b0, 1'b1});\n"
+      "    reads(\"Test.fz\", 1, 8'b10xz_01xz);\n"
+      "    reads(\"Test.two\", 1, 8'h5a);\n"
+      "    reads(\"Test.w32[4]\", 1, 1'b0);\n"
+      "    reads(\"Test.w32[15:8]\", 1, 8'hbe);\n"
+      "    reads(\"Test.w32[8+:8]\", 1, 8'hbe);\n"
+      "    reads(\"Test.w32[15-:8]\", 1, 8'hbe);\n"
+      "    reads(\"Test.up[4:11]\", 1, 8'h23);\n"
+      "    reads(\"Test.up[4+:8]\", 1, 8'h23);\n"
+      "    reads(\"Test.up[11-:8]\", 1, 8'h23);\n"
+      "    reads(\"Test.neg[-1:-4]\", 1, 4'hc);\n"
+      "    reads(\"Test.neg[-4+:4]\", 1, 4'hc);\n"
+      "    reads(\"Test.s.lo\", 1, 48'h1234_5678_9abc);\n"
+      "    reads(\"Test.s.lo[7:0]\", 1, 8'hbc);\n"
+      "    reads(\"Test.mem[2]\", 1, 8'h32);\n"
+      "    reads(\"Test.mem[2][3:0]\", 1, 4'h2);\n"
+      "    reads(\"$root.Test.w32\", 1, 32'hdeadbeef);\n"
+      "    reads(\"Test.w1025\", 0, 'x);\n"
+      "    reads(\"Test.s[63:0]\", 0, 'x);\n"
+      "    reads(\"Test.nope\", 0, 'x);\n"
+      "    reads(\"Test.w32[8:15]\", 0, 'x);\n"
+      "    reads(\"Test\", 0, 'x);\n"
+      "    reads(\"Test.n\", 0, 'x);\n"
+      "    reads(\"Test.n[3:0]\", 0, 'x);\n"
+      "    reads(\"Test.w64\", 1, 64'h0123_4567_89ab_cdef);\n"
+      "    did(\"deposit Test.v[3:0]\", uvm_hdl_deposit(\"Test.v[3:0]\", "
+      "4'hf), "
+      "1);\n"
+      "    #1 holds(\"v\", v, 16'h123f);\n"
+      "    did(\"deposit Test.v\", uvm_hdl_deposit(\"Test.v\", 16'h5555), 1);\n"
+      "    #1 holds(\"v\", v, 16'h5555);\n"
+      "    did(\"deposit Test.nope\", uvm_hdl_deposit(\"Test.nope\", 1), 0);\n"
+      "    did(\"deposit Test.s[63:0]\", uvm_hdl_deposit(\"Test.s[63:0]\", "
+      "'1), "
+      "0);\n"
+      "    #1 holds(\"s\", s, {7'h55, 48'h1234_5678_9abc});\n"
+      "    did(\"deposit Test.w1025\", uvm_hdl_deposit(\"Test.w1025\", 1), "
+      "0);\n"
+      "    did(\"force Test.v\", uvm_hdl_force(\"Test.v\", 16'hbeef), 1);\n"
+      "    v = 16'h0;\n"
+      "    #1 holds(\"forced v\", v, 16'hbeef);\n"
+      "    got = 'x;\n"
+      "    did(\"release_and_read Test.v\", "
+      "uvm_hdl_release_and_read(\"Test.v\", "
+      "got), 1);\n"
+      "    holds(\"released v\", got, 16'hbeef);\n"
+      "    did(\"release Test.v\", uvm_hdl_release(\"Test.v\"), 1);\n"
+      "    v = 16'h1234;\n"
+      "    did(\"force Test.v[3:0]\", uvm_hdl_force(\"Test.v[3:0]\", 4'h0), "
+      "tolerant);\n"
+      "    v = 16'hffff;\n"
+      "    #1 holds(\"v under a part's force\", v, tolerant ? 16'hfff0 : "
+      "16'hffff);\n"
+      "    got = 'x;\n"
+      "    did(\"release_and_read Test.v[3:0]\",\n"
+      "        uvm_hdl_release_and_read(\"Test.v[3:0]\", got), tolerant);\n"
+      "    holds(\"released part\", got, tolerant ? 4'h0 : 'x);\n"
+      "    v = 16'hffff;\n"
+      "    #1 holds(\"v after the release\", v, 16'hffff);\n"
+      "    $display(\"%0d checks failed\", failures);\n"
+      "  end\n"
+      "endmodule\n");
+  // UVM's own C reports through its class library; this one prints each
+  // report whole.
+  WriteFile(
+      *tmp_or / "report.c",
+      "#include <vpi_user.h>\n"
+      "void m_uvm_report_dpi(int severity, char* id, char* message,\n"
+      "                      int verbosity, char* file, int linenum) {\n"
+      "  vpi_printf((PLI_BYTE8*)\"%s %s %s\\n\",\n"
+      "             severity == 2 ? \"UVM_ERROR\" : \"UVM_OTHER\", id, "
+      "message);\n"
+      "}\n");
+
+  const std::string kWidth =
+      "uvm_reg : hdl path 'Test.w1025' is 1025 bits, but the maximum size is "
+      "1024.  You can increase the maximum via a compile-time flag: "
+      "+define+UVM_HDL_MAX_WIDTH=<value>\n";
+  const std::string kMisnamed =
+      " Either the name is incorrect, or you may not have PLI/ACC visibility "
+      "to that name\n";
+  for (const std::string_view release : {"1.2", "2020.3.1"}) {
+    const std::vector<std::int64_t> port_versions =
+        lyra::ports::PortVersionsIn(*store, "uvm", release);
+    ASSERT_FALSE(port_versions.empty()) << release;
+    const std::filesystem::path dpi = *store / "uvm" / release /
+                                      std::to_string(port_versions.back()) /
+                                      "src" / "dpi";
+    WriteFile(
+        *tmp_or / "lyra.toml",
+        std::format(
+            "[library]\nname = \"hdl\"\nfiles = [\"hdl.sv\"]\n"
+            "incdir = [\"{0}\"]\n"
+            "dpi = [\"{0}/uvm_hdl.c\", \"report.c\"]\n"
+            "dpi_defines = [\"UVM_HDL_VPI\"]\n"
+            "\n[design]\ntop = [\"Test\"]\n",
+            dpi.string()));
+    for (const bool tolerant : {false, true}) {
+      const auto run = RunLyraFrom(
+          lyra, *tmp_or,
+          std::format(
+              "run --backend {}{}", backend,
+              tolerant ? " --compat all -- +tolerant" : ""));
+      EXPECT_THAT(run, ExitedWithCode(0))
+          << "UVM " << release << " " << backend << ": " << run.stderr_text;
+      const std::string refused =
+          tolerant
+              ? ""
+              : "UVM_ERROR UVM/DPI/HDL_SET set: unable to force hdl path "
+                "(Test.v[3:0])\n a force takes no part of a variable\n"
+                "UVM_ERROR UVM/DPI/HDL_SET set: unable to release hdl path "
+                "(Test.v[3:0])\n a release takes no part of a variable\n";
+      EXPECT_EQ(
+          run.stdout_text,
+          "UVM_ERROR UVM/DPI/HDL_GET " + kWidth +
+              "UVM_ERROR UVM/DPI/HDL_GET get: unable to locate hdl path "
+              "(Test.s[63:0])\n" +
+              kMisnamed +
+              "UVM_ERROR UVM/DPI/HDL_GET get: unable to locate hdl path "
+              "(Test.nope)\n" +
+              kMisnamed +
+              "UVM_ERROR UVM/DPI/HDL_GET get: unable to locate hdl path "
+              "(Test.w32[8:15])\n" +
+              kMisnamed +
+              "UVM_ERROR UVM/DPI/HDL_GET get: unable to read hdl path "
+              "(Test)\n It holds no value of bits\n"
+              "UVM_ERROR UVM/DPI/HDL_GET get: unable to locate hdl path "
+              "(Test.n)\n a net is not yet supported\n"
+              "UVM_ERROR UVM/DPI/HDL_GET get: unable to locate hdl path "
+              "(Test.n[3:0])\n a net is not yet supported\n"
+              "UVM_ERROR UVM/DPI/HDL_SET set: unable to locate hdl path "
+              "(Test.nope)\n" +
+              kMisnamed +
+              "UVM_ERROR UVM/DPI/HDL_SET set: unable to locate hdl path "
+              "(Test.s[63:0])\n" +
+              kMisnamed + "UVM_ERROR UVM/DPI/HDL_SET " + kWidth + refused +
+              "0 checks failed\n")
+          << "UVM " << release << " " << backend
+          << (tolerant ? " under --compat all" : "");
+    }
+  }
 }
 
 // What a routine reaching a variable meets is never raised into foreign code.

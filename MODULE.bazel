@@ -192,7 +192,7 @@ filegroup(
 )
 
 # The ports of the third-party libraries Lyra ships, each release fetched and
-# patched as its own recipe says (`ports/<name>/<version>/<port_version>/`), so
+# changed as its own recipe says (`ports/<name>/<version>/<port_version>/`), so
 # a port version is added by adding its directory and nothing here changes.
 ports = use_extension("//tools/bazel:ports.bzl", "ports")
 use_repo(ports, "lyra_ports")

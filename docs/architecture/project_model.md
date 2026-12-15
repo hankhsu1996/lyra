@@ -144,10 +144,11 @@ never the user's, and once a project has built against one preparation it keeps 
 port is an upstream release as Lyra prepares it, identified by the library's name, the release, and
 a port version counting Lyra's preparations of that release from 1, as vcpkg's `port-version` and
 the Bazel Central Registry's `.bcr.<n>` do. Its content is an ordinary library declaration beside
-the release's files with Lyra's patches applied, so a port is read as a library of the project's own
-is, and differs only in what the build tells of its text. Its dependencies each name a version,
-never a path: a release is used as it was published, so whatever it reaches is published too, as
-crates.io refuses a package with a dependency that names only a path.
+the release's files, with the files Lyra adds and Lyra's patches applied, so a port is read as a
+library of the project's own is, and differs only in what the build tells of its text. Its
+dependencies each name a version, never a path: a release is used as it was published, so whatever
+it reaches is published too, as crates.io refuses a package with a dependency that names only a
+path.
 
 **A build tells its user of no warning in a published release's text, and stops on an error in it.**
 A warning is for whoever can change the text, and a project takes a release as it was published. So
