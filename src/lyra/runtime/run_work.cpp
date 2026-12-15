@@ -91,6 +91,8 @@ auto CountsOf(const RunWork& work) -> std::vector<Count> {
   counts.push_back(
       {.kind = "reactions ranked", .count = work.reactions_ranked});
   counts.push_back({.kind = "ranking visits", .count = work.ranking_visits});
+  counts.push_back(
+      {.kind = "net names folded", .count = work.net_names_folded});
   return counts;
 }
 

@@ -3473,6 +3473,23 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   };
   WriteFile(dir / "readers1.sv", readers(1));
   WriteFile(dir / "readers3.sv", readers(3));
+  // One net joined to the port of each of N instances, and nothing driving it.
+  // Before any driver gives, every name already shows what the joined net
+  // resolves to, so joining resolves nothing, however many names it joins.
+  const auto joined = [](int ports) {
+    return std::format(
+        "module Pad (inout wire [31:0] w);\n"
+        "endmodule\n"
+        "module Test;\n"
+        "  wire [31:0] bus;\n"
+        "  for (genvar i = 0; i < {}; i++) begin : g\n"
+        "    Pad p (.w(bus));\n"
+        "  end\n"
+        "endmodule\n",
+        ports);
+  };
+  WriteFile(dir / "joined8.sv", joined(8));
+  WriteFile(dir / "joined16.sv", joined(16));
   // Moving the Inactive region's events into Active begins an execution of
   // Active, which runs the work they place there too (LRM 4.5): `p` and `q`
   // are moved together and run in the order they were placed, so `p` waits
@@ -3642,7 +3659,7 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   EXPECT_EQ(ended_work.value("Active executions set aside", -1), 1)
       << ended_work.dump(2);
 
-  const auto active_work = [&](std::string_view source, const char* count) {
+  const auto count_of = [&](std::string_view source, const char* count) {
     const std::filesystem::path stats_file =
         dir / std::filesystem::path(source).replace_extension(".json");
     const auto ran = run(source, stats_file.string());
@@ -3650,8 +3667,10 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
     return ReadJson(stats_file)["work"].value(count, -1);
   };
   EXPECT_EQ(
-      active_work("readers1.sv", "Active executions run again"),
-      active_work("readers3.sv", "Active executions run again"));
+      count_of("readers1.sv", "Active executions run again"),
+      count_of("readers3.sv", "Active executions run again"));
+  EXPECT_EQ(count_of("joined8.sv", "net names folded"), 0);
+  EXPECT_EQ(count_of("joined16.sv", "net names folded"), 0);
 
   const std::filesystem::path moved_file = dir / "moved.json";
   const auto moved = run("moved.sv", moved_file.string());

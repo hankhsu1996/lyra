@@ -30,6 +30,14 @@ module WandPad(inout wand w);
   assign w = 1'b0;
 endmodule
 
+// A net that stores charge keeps the value last driven once every driver lets
+// go (LRM 6.6.4). Merged with the parent's net of the same charge strength,
+// the one simulated net stores it, so both names keep what the child last
+// drove.
+module ChargePad(inout trireg w, input logic en, input logic d);
+  assign w = en ? d : 1'bz;
+endmodule
+
 // A port connected to nothing joins no other net and resolves its own drivers
 // alone (LRM 23.3.3.3).
 module Lonely(inout wire w);
@@ -164,6 +172,11 @@ module Top;
   WandPad wand_pad(.w(wired));
   assign wired = 1'b1;
 
+  trireg stored;
+  logic charge_en;
+  logic charge_d;
+  ChargePad charge_pad(.w(stored), .en(charge_en), .d(charge_d));
+
   Lonely lonely();
 
   logic deep_en;
@@ -251,8 +264,12 @@ module Top;
   int changes_after;
   logic forced_from_other_name;
   logic released_from_other_name;
+  logic stored_kept;
+  logic stored_kept_in_child;
 
   initial begin
+    charge_en = 1'b0;
+    charge_d = 1'b1;
     child_en = 1'b0;
     top_en = 1'b0;
     strong_en = 1'b0;
@@ -290,6 +307,12 @@ module Top;
     release twice;
     #1;
     released_from_other_name = both.from_q;
+    charge_en = 1'b1;
+    #1;
+    charge_en = 1'b0;
+    #1;
+    stored_kept = stored;
+    stored_kept_in_child = charge_pad.w;
   end
 
   final begin
@@ -331,6 +354,11 @@ module Top;
       $fatal(1, "wired was %b, expected 0 from the wired-and fold", wired);
     if (wand_pad.w !== 1'b0)
       $fatal(1, "wand_pad.w was %b, expected 0", wand_pad.w);
+    // The joined net stores what the child drove after the child lets go, and
+    // both names show the charge.
+    if (stored_kept !== 1'b1 || stored_kept_in_child !== 1'b1)
+      $fatal(1, "the joined trireg kept %b %b, expected 1 1", stored_kept,
+             stored_kept_in_child);
     // A chain of bidirectional ports is one resolution across all three nets,
     // so the name at either end shows what that resolution produced.
     if (deep_from_leaf !== 1'b1)

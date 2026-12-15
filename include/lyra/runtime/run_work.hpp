@@ -32,7 +32,7 @@ struct RegionWork {
   std::uint64_t timers_fired = 0;
 };
 
-// How many times the run did each kind of scheduling work, counted where the
+// How many times the run did each kind of its own work, counted where the
 // work is done, as a compiler counts its own. Only the build of the runtime
 // shipped for counting counts anything: a count is work on every event, which a
 // run nobody asked to count would otherwise pay for.
@@ -49,6 +49,9 @@ struct RunWork {
   // waits all its rankings visited together.
   std::uint64_t reactions_ranked = 0;
   std::uint64_t ranking_visits = 0;
+  // How many names' contributions the resolutions of physical nets folded,
+  // summed over every resolution, which is what resolving costs.
+  std::uint64_t net_names_folded = 0;
 };
 
 // What a counting run keeps: its counts, and the region whose execution is

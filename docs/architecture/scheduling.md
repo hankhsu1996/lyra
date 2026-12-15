@@ -993,17 +993,19 @@ so neither ending reaches them.
 
 ## What a run counts of its own work
 
-A program built with `--runtime-statistics` counts each kind of scheduling work as it does it: time
-slots; for each region, its passes, the executions it ran -- activations resumed and reactions
-evaluated -- those run again in the same execution of a region (LRM 4.5's `execute_region`: one
-begins with a pass of a region other than the one last executed, or with a move of another region's
-events into it, and the region's own passes after that continue it), those it set aside to run by
-rank, the deferred effects it ran and the timers it fired; the executions run at an occurrence; the
-changes told, the memberships they reached, and the executions woken; how many reactions the last
-ranking ranked, and how many waits and lists of waits every ranking visited. Run with
-`+lyra+stats=<file>`, it writes them as it ends, as a JSON object whose `work` maps each kind to its
-count, the shape of the compiler's own `--stats-file`, and `tools/trace/report.py` reads and
-compares either. A file it cannot write fails the run as the tool's failure.
+A program built with `--runtime-statistics` counts each kind of its own work as it does it, from the
+program's start: time slots; for each region, its passes, the executions it ran -- activations
+resumed and reactions evaluated -- those run again in the same execution of a region (LRM 4.5's
+`execute_region`: one begins with a pass of a region other than the one last executed, or with a
+move of another region's events into it, and the region's own passes after that continue it), those
+it set aside to run by rank, the deferred effects it ran and the timers it fired; the executions run
+at an occurrence; the changes told, the memberships they reached, and the executions woken; how many
+reactions the last ranking ranked, and how many waits and lists of waits every ranking visited; and
+how many names' contributions the resolutions of physical nets folded, so connecting the design's
+nets before time zero is counted too (LRM 23.3.3.7). Run with `+lyra+stats=<file>`, it writes them
+as it ends, as a JSON object whose `work` maps each kind to its count, the shape of the compiler's
+own `--stats-file`, and `tools/trace/report.py` reads and compares either. A file it cannot write
+fails the run as the tool's failure.
 
 Only a program built to count carries any counting, because a count is work on every event
 ([building_a_program.md](building_a_program.md)). The counts are kept by region, never by the

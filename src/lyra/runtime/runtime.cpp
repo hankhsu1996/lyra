@@ -33,6 +33,7 @@
 #include "lyra/runtime/file_table.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/keeps_statistics.hpp"
+#include "lyra/runtime/net.hpp"
 #include "lyra/runtime/program_threads.hpp"
 #include "lyra/runtime/run_work.hpp"
 #include "lyra/runtime/runtime_process.hpp"
@@ -215,11 +216,23 @@ void Runtime::BindDesign(std::unique_ptr<Design> design) {
   // the top-level units as its owned children, and each child built its
   // own subtree. Resolving is one top-down walk from the root that recurses
   // through the owned-children relation, so the design-wide barrier holds --
-  // every scope resolves before any initializes. Each scope loads the types of
-  // instances its bodies name as it resolves, and once every scope has, each is
-  // linked: what it extends and names is a type of instances the whole tree
-  // reaches.
+  // every scope resolves before any initializes.
   WalkResolve(design_->Root());
+  EndResolution();
+}
+
+void Runtime::EndResolution() {
+  if (resolution_ended_) {
+    throw InternalError("Runtime::EndResolution called more than once");
+  }
+  resolution_ended_ = true;
+  for (NetName* name : declared_nets_) {
+    name->LayOutReaches();
+  }
+  declared_nets_ = {};
+  // Each scope loads the types of instances its bodies name as it resolves, and
+  // once every scope has, each is linked: what it extends and names is a type
+  // of instances the whole tree reaches.
   run_time_classes_.Link();
 }
 
@@ -249,9 +262,6 @@ void Runtime::WalkActivate(Scope& scope) {
 
 auto Runtime::Run() -> int {
   EnsureReadyToRun();
-  if constexpr (kKeepsStatistics) {
-    TheKeptWork() = KeptWork{};
-  }
   ResolveGlobalTimePrecision();
   for (const std::string& word : optimizations_.Unrecognized()) {
     // An option of the run's own command line, which no statement wrote.

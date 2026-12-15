@@ -145,6 +145,12 @@ class Runtime final : public RuntimeEffects {
   // Initializing state and creating processes are simulation activity at time
   // zero, so they belong to the run rather than to binding.
   void BindDesign(std::unique_ptr<Design> design);
+  // Ends the design's resolution: every connection and every driver it states
+  // has been stated, so what each declared net reaches is laid out for the run
+  // to read, and every type of instances the design loaded is linked against
+  // the others. Binding a design ends it once every scope has resolved; code
+  // that builds nets with no design to bind ends it itself.
+  void EndResolution();
   // The `$root` of the bound design. What a foreign call resolves a scope name
   // against is the design, so the boundary that stands the run up reads it from
   // here rather than from whoever happened to allocate the tree.
@@ -553,6 +559,9 @@ class Runtime final : public RuntimeEffects {
   // Every concurrent assertion the design activated, so an attempt no tick
   // settled can be answered before the finals run.
   std::vector<EvaluationAttempts*> concurrent_assertions_;
+  // Every net declared while the design was built, until the design has
+  // resolved and what each reaches is laid out.
+  std::vector<NetName*> declared_nets_;
   // The callbacks foreign code registered, which are enrolled on the design's
   // places and linked into the slots' queues, so released before both.
   std::unique_ptr<VpiCallbacks> callbacks_;
@@ -642,6 +651,7 @@ class Runtime final : public RuntimeEffects {
   // made.
   std::uint64_t end_requests_ = 0;
   bool bound_ = false;
+  bool resolution_ended_ = false;
   bool ran_ = false;
   bool simulation_started_ = false;
 };
