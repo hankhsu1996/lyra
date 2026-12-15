@@ -1137,7 +1137,7 @@ void ConstraintProblem::ResizeArrays(
   });
   for (const auto& [array, count] : counts) {
     if (count > runtime_->Randomize().NodeBudget()) {
-      throw SimulationError(
+      throw SimulationError::LimitOfTheTool(
           "the constraints allow a random array {} elements long, past what "
           "the run can count",
           count);
@@ -1833,7 +1833,7 @@ auto ConstraintProblem::HeldBits(std::int64_t term) const -> std::vector<bool> {
   for (const CircuitLiteral bit : bits) {
     if (!bit.IsConstant()) {
       const base::SourceLocationScope bound(written_at_);
-      throw SimulationError(
+      throw SimulationError::LimitOfTheTool(
           "a distribution whose weight or range a random variable decides is "
           "not yet supported");
     }

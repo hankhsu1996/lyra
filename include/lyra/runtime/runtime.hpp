@@ -181,6 +181,14 @@ class Runtime final : public RuntimeEffects {
   void ReportDesignError(
       base::SourceLocation at, const base::DiagMessage& message);
 
+  // A limit of the tool met while the design runs: what the standard would
+  // carry on, this simulator cannot. It is reported as a design's error is,
+  // since the reader's next step is in the design or a request for support,
+  // and it ends the run without the design's own ending, since the simulation
+  // reached no end the language defines (LRM 9.2.3).
+  void ReportToolLimit(
+      base::SourceLocation at, const base::DiagMessage& message);
+
   // A defect of the tool met while the design runs. It is placed as a design's
   // error is, so whoever meets one can reduce it to a case, asks to be
   // reported, and ends the run without the design's own ending.
@@ -492,8 +500,11 @@ class Runtime final : public RuntimeEffects {
   // 8.30.3), with no execution running: each runs where its context places a
   // wake, as at any other occurrence, and what that runs may expire more.
   void TellExpired();
-  // The fatal report of a slot that met the bound on its passes, and what its
-  // last passes ran, a procedure once for each time it ran.
+  // Calls back the foreign code placed for an error (LRM 38.36.3, cbError)
+  // with the one the run is ending by.
+  void CallBackError(base::SourceLocation at, const base::DiagMessage& message);
+  // The report of a slot that met the bound on its passes, a limit of the tool,
+  // and what its last passes ran, a procedure once for each time it ran.
   [[gnu::cold]] [[gnu::noinline]] void ReportUnsettledSlot(
       const SlotPasses& passes);
   // The final procedures are not processes of their own but a series of

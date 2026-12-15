@@ -336,7 +336,7 @@ auto TailRefSampledGet(void* reference, base::SourceLocation at) -> const
           [&](std::monostate) -> const void* { return lent.storage; },
           [&](VariableCell*) -> const void* {
             if (!lent.whole) {
-              throw SimulationError(
+              throw SimulationError::LimitOfTheTool(
                   "a sampled value of part of a variable lent by reference "
                   "is not yet supported");
             }
@@ -344,7 +344,7 @@ auto TailRefSampledGet(void* reference, base::SourceLocation at) -> const
                 .SampledBytes(at);
           },
           [&](GcObject*) -> const void* {
-            throw SimulationError(
+            throw SimulationError::LimitOfTheTool(
                 "a sampled value of a class property lent by reference is not "
                 "yet supported");
           },

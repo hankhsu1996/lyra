@@ -29,7 +29,7 @@ inline constexpr std::array kStopSignals{SIGINT, SIGTERM};
 // report of it does, where the procedure running then is written, its scope and
 // the time. It then ends as the signal would have ended it, and no final
 // procedure runs, since the simulation did not reach its end (LRM 9.2.3). A
-// procedure that never stops to wait is legal text (LRM 9.2.2, 12.7.6) and
+// procedure that never stops to wait is legal text (LRM 9.2.2.1, 12.7.6) and
 // cannot be told from one that is only taking long, so the run never decides
 // for itself that it is stuck. Whoever is waiting on it decides, and this is
 // what they are told when they do; a second stop ends the process at once,

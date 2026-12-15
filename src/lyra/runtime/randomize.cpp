@@ -429,7 +429,7 @@ void RandomWalkLeaf(
             }
             if (integral == nullptr) {
               const base::SourceLocationScope bound(p.WrittenAt());
-              throw SimulationError(
+              throw SimulationError::LimitOfTheTool(
                   "randomizing a random variable of this type is not yet "
                   "supported");
             }
@@ -442,7 +442,7 @@ void RandomWalkLeaf(
           [&](const ListingWalk& listing) {
             if (integral == nullptr) {
               const base::SourceLocationScope bound(p.WrittenAt());
-              throw SimulationError(
+              throw SimulationError::LimitOfTheTool(
                   "randomizing a listed variable of this type is not yet "
                   "supported");
             }

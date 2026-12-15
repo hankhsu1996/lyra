@@ -472,8 +472,9 @@ class RuntimeEffects {
 // Reports a run-time error that left a body or a time-zero phase, and asks the
 // run to end. A design's error is the fatal report LRM 20.10 asks a tool to
 // make for it and ends the simulation as `$fatal` does, so every `final`
-// procedure still runs (LRM 9.2.3); a failure of the tool itself is not a
-// language event and ends the run without them.
+// procedure still runs (LRM 9.2.3); a limit of the tool, or a failure of the
+// tool itself, reaches no end the language defines and ends the run without
+// them.
 void ReportRaisedError(
     RuntimeEffects& effects, const std::exception_ptr& raised);
 

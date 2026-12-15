@@ -1548,19 +1548,19 @@ class VariableRef {
             [&](std::monostate) -> const T& { return Storage(); },
             [&](VariableCell*) -> const T& {
               if (!Whole()) {
-                throw SimulationError(
+                throw SimulationError::LimitOfTheTool(
                     "a sampled value of part of a variable lent by reference "
                     "is not yet supported");
               }
               return Cell().SampledGet(at);
             },
             [&](GcObject*) -> const T& {
-              throw SimulationError(
+              throw SimulationError::LimitOfTheTool(
                   "a sampled value of a class property lent by reference is "
                   "not yet supported");
             },
             [&](HeldByNet) -> const T& {
-              throw SimulationError(
+              throw SimulationError::LimitOfTheTool(
                   "a sampled value of a net lent by reference is not yet "
                   "supported");
             }},

@@ -371,7 +371,7 @@ auto EvaluationInProgress(RuntimeEffects& effects) -> AccessReport* {
 
 void RefuseReport(std::string_view why, base::SourceLocation at) {
   const base::SourceLocationScope bound(at);
-  throw SimulationError(
+  throw SimulationError::LimitOfTheTool(
       "waiting on an expression that calls this function is not yet "
       "supported, because {}",
       why);

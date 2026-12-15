@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cstddef>
 #include <utility>
 
 #include "lyra/base/simulation_error.hpp"
@@ -90,13 +89,14 @@ class ObjectRef {
   // a handle member asks these only where the program measures it.
   [[noreturn]] static auto BitstreamWidth(base::SourceLocation at) -> Int {
     const base::SourceLocationScope bound(at);
-    throw SimulationError("'$bits' of a class object is not yet supported");
+    throw SimulationError::LimitOfTheTool(
+        "'$bits' of a class object is not yet supported");
   }
   // LRM 20.9 counts over the bit stream.
   [[noreturn]] static auto CountBits(
       const LogicVector<4>&, base::SourceLocation at) -> Int {
     const base::SourceLocationScope bound(at);
-    throw SimulationError(
+    throw SimulationError::LimitOfTheTool(
         "reading a class object as a stream of bits is not yet supported");
   }
 

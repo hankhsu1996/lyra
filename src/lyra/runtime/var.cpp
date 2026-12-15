@@ -219,7 +219,7 @@ void ErasedReference::WritePart(OwnedCall write) const {
 
 void ErasedReference::AdmitStep() const {
   if (OverridesWrites()) {
-    throw SimulationError(
+    throw SimulationError::LimitOfTheTool(
         "lending part of a variable a procedural continuous assignment holds "
         "is not yet supported");
   }

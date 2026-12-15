@@ -21,7 +21,7 @@ void LacksOperation() {
 }
 
 void StreamNotYetSupported() {
-  throw SimulationError(
+  throw SimulationError::LimitOfTheTool(
       "reading this value as a stream of bits, or building one from it, is "
       "not yet supported with '--backend llvm'");
 }

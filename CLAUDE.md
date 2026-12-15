@@ -224,7 +224,9 @@ simulated program computes: a negative `new[N]` size, a tagged-union access inco
 tag, or a malformed run-time format string is the design's failure and gets `SimulationError`, while
 a width, plane, or arena invariant the compiler itself established gets `InternalError` and tells
 the reader to report a bug. An operation a legal program requests that Lyra does not yet carry out
-is also `SimulationError` -- the reader's next step is to ask for support, not to file a bug.
+is also `SimulationError` -- the reader's next step is to ask for support, not to file a bug -- and
+is raised as `SimulationError::LimitOfTheTool`, as is any bound of the tool's own, because the run
+it stops reaches no end the language defines and runs no `final` procedure.
 
 Avoid `assert()` and `<cassert>`; `catch(...)` is allowed only in the command's own top frame, where
 an escaped throw becomes an exit status instead of an abort (`src/lyra/cli/`). A control effect --

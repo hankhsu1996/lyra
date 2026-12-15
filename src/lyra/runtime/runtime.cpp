@@ -350,7 +350,8 @@ void Runtime::RunSimulation() {
 
     // LRM 9.2.3: a final procedure occurs at the end of simulation time. A tool
     // that cannot carry the run on has no such end to offer, and running the
-    // design's procedures over a state already known to be wrong is not one.
+    // design's procedures over a state known to be wrong, or one the standard
+    // would have carried further, is not one.
     const bool ends_the_simulation = std::visit(
         Overloaded{
             [](const Running&) -> bool {
@@ -370,15 +371,19 @@ void Runtime::RunSimulation() {
       }
       ExecuteFinalProcedures();
       // What the design asked to have done once it is over -- writing the
-      // coverage database (LRM 19.9) -- reads the same state the finals do.
+      // coverage database (LRM 19.9) -- reads the same state the finals do,
+      // and none of it is done once the tool has stopped the run, from inside
+      // a final procedure or inside one of these.
       for (OwedAtRunEnd& owed : at_run_end_) {
+        if (std::holds_alternative<ToolStopped>(state_)) break;
         const RunningAnEffect running(procedure_in_force_, owed.procedure);
         RunAsLanding(*this, owed.call);
       }
       // LRM 38.36.3: the simulation has ended, by running out of work or by
       // being asked to, and everything the design asked for at its end has
       // run.
-      if (callbacks_ != nullptr) {
+      if (callbacks_ != nullptr &&
+          !std::holds_alternative<ToolStopped>(state_)) {
         callbacks_->ActionOccurred(
             SimulatorAction::kSimulationEnded, Occurrence{});
       }
@@ -413,6 +418,18 @@ void Runtime::ReportDesignError(
     base::SourceLocation at, const base::DiagMessage& message) {
   diagnostic_.ReportAt(at, Severity::kFatal, message);
   RequestSimulationEnd();
+  CallBackError(at, message);
+}
+
+void Runtime::ReportToolLimit(
+    base::SourceLocation at, const base::DiagMessage& message) {
+  diagnostic_.ReportAt(at, Severity::kFatal, message);
+  RequestToolStop();
+  CallBackError(at, message);
+}
+
+void Runtime::CallBackError(
+    base::SourceLocation at, const base::DiagMessage& message) {
   // LRM 38.36.3 cbError: foreign code is called back with the error, which
   // `vpi_chk_error` then reports, once the run is ending by it.
   if (callbacks_ != nullptr) {
@@ -458,9 +475,12 @@ auto Runtime::ReportContext() const noexcept -> DiagnosticDispatcher::Context {
 }
 
 void Runtime::ReportUnsettledSlot(const SlotPasses& passes) {
+  // The standard carries such a slot on for ever, calling it a deadlock and a
+  // hang rather than an error (LRM 9.2.2.1, 12.7.6), so stopping it is the
+  // tool's limit and no end of the simulation.
   slot_given_up_ = true;
-  ReportDesignFailure(
-      base::kNoSourceLocation,
+  ReportToolLimit(
+      static_cast<base::SourceLocation>(base::kNoSourceLocation),
       base::DiagMessage(
           "the design keeps scheduling work and time never advances"));
 
@@ -1173,8 +1193,9 @@ auto Runtime::CallingFinalProcedures() -> Coroutine<void> {
       RunAsLanding(*this, registered.call);
     }
     // LRM 9.2.3: a `$finish` reached inside a final procedure ends the
-    // simulation immediately, so the ones still registered do not run. The
-    // request is what says so, however the procedure itself came to an end.
+    // simulation immediately, so the ones still registered do not run, and a
+    // limit of the tool met there stops the run. The request is what says so,
+    // however the procedure itself came to an end.
     if (end_requests_ != requests_before) {
       break;
     }
