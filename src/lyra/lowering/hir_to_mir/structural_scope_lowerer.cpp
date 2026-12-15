@@ -1201,8 +1201,9 @@ auto AddProcessCallables(
 }
 
 // The unit's record of a static process it starts: what kind of process it
-// is, where the source writes it and the hints it states, which every
-// instance starting it shares.
+// is, where the source writes it and the hints it states. It is a value, which
+// every instance starting the process shares and so does every process alike
+// in all three, so nothing tells one process from another by it.
 auto InternProcessDefinition(
     UnitLowerer& unit_lowerer, support::StartKind kind,
     source::SpanId written_at, std::optional<mir::CallableId> hints)

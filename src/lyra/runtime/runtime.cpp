@@ -471,9 +471,9 @@ void Runtime::ReportUnsettledSlot(const SlotPasses& passes) {
     std::size_t runs;
   };
   std::vector<Counted> counted;
-  std::map<ProcedureContext, std::size_t> index_of;
+  std::map<ProcedureId, std::size_t> index_of;
   for (const ProcedureContext& procedure : passes.ran) {
-    const auto [at, first] = index_of.try_emplace(procedure, counted.size());
+    const auto [at, first] = index_of.try_emplace(procedure.id, counted.size());
     if (first) {
       counted.push_back(Counted{.procedure = procedure, .runs = 0});
     }
@@ -1201,11 +1201,12 @@ auto RegionsOf(support::ScopeExecution execution) -> RegionSet {
 // thread. It belongs to no program; an initial procedure of one is made a
 // member where it registers.
 auto ContextIn(
-    Scope* owning_scope, Scope* unit_instance, Scope* runs_as,
-    base::SourceLocation written_at, ThreadCreator creator)
+    ProcedureId procedure, Scope* owning_scope, Scope* unit_instance,
+    Scope* runs_as, base::SourceLocation written_at, ThreadCreator creator)
     -> ExecutionContext {
   return ExecutionContext{
-      .procedure = {.scope = owning_scope, .written_at = written_at},
+      .procedure =
+          {.id = procedure, .scope = owning_scope, .written_at = written_at},
       .seeds = &unit_instance->InitializationSeeds(),
       .regions = RegionsOf(runs_as->Definition().Execution()),
       .creator = creator};
@@ -1238,7 +1239,7 @@ auto StaticContextOf(
     Scope* unit_instance, Scope* runs_as) -> ExecutionContext {
   const support::StartKind kind = definition.Kind();
   const ExecutionContext context = ContextIn(
-      owning_scope, unit_instance, runs_as,
+      rt.NextProcedureId(), owning_scope, unit_instance, runs_as,
       base::SourceLocation(definition.written_at), CreatorOf(kind));
   switch (kind) {
     case support::StartKind::kObserver:
@@ -1319,19 +1320,23 @@ void RegisterFinalProcedure(
     Scope* owning_scope, Scope* unit_instance,
     OwnedClosure<support::EffectSignature> call,
     base::SourceLocation written_at) {
-  AsRuntime(current_runtime())
-      .RegisterFinal(
-          RegisteredFinal{
-              .context = ContextIn(
-                  owning_scope, unit_instance, unit_instance, written_at,
-                  ThreadCreator::kAnotherConstruct),
-              .call = std::move(call)});
+  Runtime& rt = AsRuntime(current_runtime());
+  rt.RegisterFinal(
+      RegisteredFinal{
+          .context = ContextIn(
+              rt.NextProcedureId(), owning_scope, unit_instance, unit_instance,
+              written_at, ThreadCreator::kAnotherConstruct),
+          .call = std::move(call)});
 }
 
 void RunAssertionAction(
     Scope* owning_scope, Scope* unit_instance, Coroutine<void> coroutine,
     base::SourceLocation written_at) {
+  Runtime& rt = AsRuntime(current_runtime());
+  const ProcedureId deciding_procedure = rt.RunningProcedure().id;
   const ExecutionContext context = ContextIn(
+      deciding_procedure == kNoProcedure.id ? rt.NextProcedureId()
+                                            : deciding_procedure,
       owning_scope, unit_instance, unit_instance, written_at,
       ThreadCreator::kAnotherConstruct);
   // No thread creates the action, so its generator is one the tick that
@@ -1339,9 +1344,8 @@ void RunAssertionAction(
   // it but the finished trace, and nothing hands one over, so it is the next
   // of its instance's initialization RNG, the actions there running in the
   // order their assertions registered (LRM 18.14.1).
-  RuntimeEffects& effects = current_runtime();
-  RunningState* const deciding = effects.TryRunning();
-  AsRuntime(effects).RunAction(
+  RunningState* const deciding = rt.TryRunning();
+  rt.RunAction(
       context, std::move(coroutine),
       deciding != nullptr ? deciding->HandOff()
                           : context.SplitInitializationRng());
@@ -1350,7 +1354,7 @@ void RunAssertionAction(
 void EnterScopeStaticInit(RuntimeEffects& runtime, Scope* unit_instance) {
   AsRuntime(runtime).EnterStaticInit(
       ExecutionContext{
-          .procedure = {.scope = unit_instance},
+          .procedure = {.id = kNoProcedure.id, .scope = unit_instance},
           .seeds = &unit_instance->InitializationSeeds(),
           .creator = ThreadCreator::kAnotherConstruct});
 }

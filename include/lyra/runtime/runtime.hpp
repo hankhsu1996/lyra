@@ -316,6 +316,11 @@ class Runtime final : public RuntimeEffects {
     return callbacks_.get();
   }
 
+  // A procedure made now, told apart from every other the run has made.
+  [[nodiscard]] auto NextProcedureId() -> ProcedureId {
+    return ProcedureId{.value = ++procedures_made_};
+  }
+
   // The procedure what is running belongs to: the running process's or that
   // of the code running on no thread, or that of whatever made the effect or
   // bound the timer a region is running, no process running then. None where
@@ -625,6 +630,8 @@ class Runtime final : public RuntimeEffects {
   // The procedure in force while nothing runs: that of whoever made the effect
   // or bound the timer a region is running. Atomic for the same reader.
   std::atomic<const ProcedureContext*> procedure_in_force_ = &kNoProcedure;
+  // How many procedures the run has made.
+  std::uint64_t procedures_made_ = 0;
   // The stream of every `$random` called with no seed (LRM 20.14.1). The
   // standard states no start for it; zero is what the algorithm itself
   // replaces with its own constant (LRM Annex N).
@@ -715,7 +722,10 @@ void Exit(RuntimeEffects& runtime, base::SourceLocation at);
 // statement in the Reactive region, or at the end of the run for an attempt
 // still pending (LRM 16.14.1, 16.12.2), with what a registered process is
 // started from. No process starts the action, so `wait fork` and
-// `disable fork` do not reach it (LRM 9.6.1, 9.6.3).
+// `disable fork` do not reach it (LRM 9.6.1, 9.6.3). It is the work of the
+// procedure whose evaluation decided it, and counts as that procedure; one the
+// end of the run decides, where no procedure is in force, is a procedure of
+// its own.
 void RunAssertionAction(
     Scope* owning_scope, Scope* unit_instance, Coroutine<void> coroutine,
     base::SourceLocation written_at);
