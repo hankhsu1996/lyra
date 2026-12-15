@@ -147,7 +147,7 @@ auto CountsOf(const CompilationUnit& unit) -> std::vector<statistics::Count> {
   // phase says where it stands, and its builtin types and the library's
   // structures are the same in every unit, so none of these is counted. The
   // table of callables is counted through what declares each.
-  const auto& [name, body_name, source_name, types, constants, builtins, library_records, classes, content, callables, named_callables, static_variables, named_static_variables, foreign_scope_entries, records, closures, layouts, phase] =
+  const auto& [name, body_name, source_name, types, constants, builtins, library_records, classes, content, callables, named_callables, static_variables, named_static_variables, static_data, foreign_scope_entries, records, closures, layouts, phase] =
       unit;
 
   HeldByClasses in_classes;
@@ -215,6 +215,7 @@ auto CountsOf(const CompilationUnit& unit) -> std::vector<statistics::Count> {
       {.kind = "declared static variables", .held = declared_static_variables},
       {.kind = "static properties", .held = in_classes.static_properties},
       {.kind = "constants", .held = constants.size()},
+      {.kind = "static data", .held = static_data.size()},
       {.kind = "types", .held = types.size()},
       {.kind = "foreign scope entries", .held = foreign_scope_entries.size()},
       {.kind = "referenced declarations",

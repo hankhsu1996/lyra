@@ -225,6 +225,9 @@ class Names {
             // A definition's address is a symbol its class's identity names,
             // as a handle's type is; it names nothing the class declares.
             [](const DefinitionRef&) {}, [](const ConstantRef&) {},
+            // A static datum is defined beside the body's own code, so it
+            // names no other unit.
+            [](const StaticDataRef&) {},
             [&](const StaticPropertyRef& property) {
               NameClass(property.owner);
             },

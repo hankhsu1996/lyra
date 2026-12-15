@@ -28,7 +28,6 @@
 #include "lyra/mir_transform/reaction.hpp"
 #include "lyra/mir_transform/state_caller_locations.hpp"
 #include "lyra/profiling/time_trace.hpp"
-#include "lyra/source/source_manager.hpp"
 
 namespace lyra::mir_transform {
 
@@ -93,9 +92,8 @@ auto Runs(const Pass& optional, const PassOptions& options) -> bool {
   return true;
 }
 
-auto Timed(
-    const Pass& pass, mir::CompilationUnit unit,
-    const source::PresumedLocs& positions) -> mir::CompilationUnit {
+auto Timed(const Pass& pass, mir::CompilationUnit unit)
+    -> mir::CompilationUnit {
   const profiling::TimeTraceScope traced(pass.name, [&] { return unit.name; });
   const auto in_pass = diag::FailureContext::InPass(pass.name);
   if (pass.run_on_unit != nullptr) {
@@ -107,9 +105,7 @@ auto Timed(
         [&](const mir::CompilationUnit& rewritten, const mir::CodeSource& at,
             const mir::CallableCode& code) {
           return pass.run_on_body(
-              PassContext{
-                  .unit = &rewritten, .positions = &positions, .at = &at},
-              code);
+              PassContext{.unit = &rewritten, .at = &at}, code);
         });
   }
   return unit;
@@ -196,9 +192,8 @@ void WalkPipeline(
 
 auto TransformBody(
     const mir::CompilationUnit& unit, const mir::CodeSource& at,
-    mir::CallableCode code, const PassOptions& options,
-    const source::PresumedLocs& positions) -> mir::CallableCode {
-  const PassContext context{.unit = &unit, .positions = &positions, .at = &at};
+    mir::CallableCode code, const PassOptions& options) -> mir::CallableCode {
+  const PassContext context{.unit = &unit, .at = &at};
   const diag::FailureContext declared_at(code.span);
   WalkPipeline(
       options,
@@ -231,15 +226,14 @@ auto OptionalPasses() -> std::vector<std::string> {
   return names;
 }
 
-auto Transform(
-    mir::CompilationUnit unit, const PassOptions& options,
-    const source::PresumedLocs& positions) -> mir::CompilationUnit {
+auto Transform(mir::CompilationUnit unit, const PassOptions& options)
+    -> mir::CompilationUnit {
   const profiling::TimeTraceScope traced(
       "transform MIR", [&] { return unit.name; });
   WalkPipeline(
       options,
       [&](const Pass& pass) {
-        unit = Timed(pass, std::move(unit), positions);
+        unit = Timed(pass, std::move(unit));
         return true;
       },
       [&](mir::Phase phase) { unit.phase = phase; },

@@ -1,5 +1,7 @@
+#include <format>
 #include <gtest/gtest.h>
 #include <string>
+#include <string_view>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/simulation_error.hpp"
@@ -20,6 +22,15 @@ constexpr SourceLocation::Impl kInnerImpl{
     .file = "inner.sv", .line = 3, .column = 4};
 constexpr SourceLocation kOuter{&kOuterImpl};
 constexpr SourceLocation kInner{&kInnerImpl};
+constexpr std::string_view kAtOuter = "outer.sv:1:2";
+constexpr std::string_view kAtInner = "inner.sv:3:4";
+
+// What `at` says, `file:line:col`, and nothing for no place: a place is read,
+// never compared.
+auto Says(SourceLocation at) -> std::string {
+  if (!at.IsValid()) return {};
+  return std::format("{}:{}:{}", at.File(), at.Line(), at.Column());
+}
 
 auto RaisedPlace() -> SourceLocation {
   SourceLocation at;
@@ -44,7 +55,7 @@ TEST(SourceLocationScopeTest, AScopeBindsForItsExtent) {
   EXPECT_FALSE(CurrentSourceLocation().IsValid());
   {
     const SourceLocationScope bound(kOuter);
-    EXPECT_EQ(CurrentSourceLocation(), kOuter);
+    EXPECT_EQ(Says(CurrentSourceLocation()), kAtOuter);
   }
   EXPECT_FALSE(CurrentSourceLocation().IsValid());
 }
@@ -53,23 +64,23 @@ TEST(SourceLocationScopeTest, ANestedScopeRestoresTheOuterPlace) {
   const SourceLocationScope outer(kOuter);
   {
     const SourceLocationScope inner(kInner);
-    EXPECT_EQ(CurrentSourceLocation(), kInner);
+    EXPECT_EQ(Says(CurrentSourceLocation()), kAtInner);
   }
-  EXPECT_EQ(CurrentSourceLocation(), kOuter);
+  EXPECT_EQ(Says(CurrentSourceLocation()), kAtOuter);
 }
 
 TEST(SourceLocationScopeTest, AScopeHandedNoPlaceLeavesTheOuterOneBound) {
   const SourceLocationScope outer(kOuter);
   {
     const SourceLocationScope handed_none{SourceLocation{}};
-    EXPECT_EQ(CurrentSourceLocation(), kOuter);
+    EXPECT_EQ(Says(CurrentSourceLocation()), kAtOuter);
     {
       const SourceLocationScope inner(kInner);
-      EXPECT_EQ(CurrentSourceLocation(), kInner);
+      EXPECT_EQ(Says(CurrentSourceLocation()), kAtInner);
     }
-    EXPECT_EQ(CurrentSourceLocation(), kOuter);
+    EXPECT_EQ(Says(CurrentSourceLocation()), kAtOuter);
   }
-  EXPECT_EQ(CurrentSourceLocation(), kOuter);
+  EXPECT_EQ(Says(CurrentSourceLocation()), kAtOuter);
 }
 
 TEST(SourceLocationScopeTest, AScopeRestoresWhenItIsUnwoundOutOf) {
@@ -77,22 +88,22 @@ TEST(SourceLocationScopeTest, AScopeRestoresWhenItIsUnwoundOutOf) {
     const SourceLocationScope bound(kOuter);
     throw SimulationError("a failure of the design");
   } catch (const SimulationError& error) {
-    EXPECT_EQ(error.At(), kOuter);
+    EXPECT_EQ(Says(error.At()), kAtOuter);
   }
   EXPECT_FALSE(CurrentSourceLocation().IsValid());
 }
 
 TEST(SimulationErrorTest, ARaiseKeepsThePlaceBoundWhereItWasRaised) {
   const SourceLocationScope outer(kOuter);
-  EXPECT_EQ(RaisedPlace(), kOuter);
+  EXPECT_EQ(Says(RaisedPlace()), kAtOuter);
   const SourceLocationScope inner(kInner);
-  EXPECT_EQ(RaisedPlace(), kInner);
+  EXPECT_EQ(Says(RaisedPlace()), kAtInner);
 }
 
 TEST(SimulationErrorTest, ARaiseHandedNoPlaceIsAtTheOneBound) {
   const SourceLocationScope outer(kOuter);
   const SourceLocationScope handed_none{SourceLocation{}};
-  EXPECT_EQ(RaisedPlace(), kOuter);
+  EXPECT_EQ(Says(RaisedPlace()), kAtOuter);
 }
 
 TEST(SimulationErrorTest, ARaiseUnderNoBindingIsAFailureOfTheTool) {

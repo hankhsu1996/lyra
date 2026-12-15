@@ -1210,16 +1210,13 @@ auto InternProcessDefinition(
     -> mir::ConstantId {
   using Record = abi::ProcessDefinition;
   const mir::CompilationUnit& unit = unit_lowerer.Unit();
-  const mir::ConstantId location =
-      unit_lowerer.SourceLocationConstantAt(written_at);
   mir::LibraryRecordBuilder<Record> record(unit);
   record.Set(
       &Record::kind, mir::ConstantValue{mir::MachineIntValue{
                          .value = static_cast<std::int64_t>(kind)}});
   record.Set(
-      &Record::written_at, mir::ConstantValue{mir::PointerValue{
-                               .to = mir::ConstantRef{.constant = location},
-                               .type = unit.constants.Get(location).type}});
+      &Record::written_at,
+      mir::ConstantValue{mir::SourceLocationAddress(unit, written_at)});
   record.Set(
       &Record::state_hints,
       hints.has_value() ? mir::ConstantValue{mir::PointerValue{
@@ -1325,7 +1322,7 @@ void AppendFinalRegistration(
                   mir::Direct{.target = support::BuiltinFn::kRegisterFinal},
                   {OwningScope(activate_frame),
                    CreatingInstance(unit_lowerer, activate_frame), kept,
-                   unit_lowerer.BuildSourceLocationAt(block, written_at)},
+                   mir::BuildSourceLocation(unit, written_at, block)},
                   unit.builtins.void_type))});
 }
 
@@ -2931,7 +2928,7 @@ auto BuildAssertionActionStart(
       mir::MakeCallExpr(
           mir::Direct{.target = support::BuiltinFn::kRunAssertionAction},
           {OwningScope(frame), CreatingInstance(unit_lowerer, frame), started,
-           unit_lowerer.BuildSourceLocationAt(block, written_at)},
+           mir::BuildSourceLocation(unit_lowerer.Unit(), written_at, block)},
           unit_lowerer.Unit().builtins.void_type));
 }
 

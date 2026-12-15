@@ -11,7 +11,7 @@
 // @each-adds: mir.fields 3, lir.members 3,
 // @each-adds: mir.callables 3, lir.functions 7, lir.type steps 2,
 // @each-adds: mir.closures 2, lir.closures 2, mir.captures 4, lir.captures 4,
-// @each-adds: mir.constants 6, lir.constants 6,
+// @each-adds: mir.constants 5, lir.constants 5, mir.static data 1,
 // @each-adds: mir.types 6, lir.types 7
 // @each-adds: mir.statements 35
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,

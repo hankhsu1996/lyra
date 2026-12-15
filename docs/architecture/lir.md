@@ -201,11 +201,13 @@ below LIR, at LIR-to-LLVM.
   MIR body it was lowered from, as rustc's MIR body carries a span, and what fails or is refused in
   it outside any instruction that names a piece is reported there; where that body names none, such
   a failure names the function alone.
-- Where a call that can fail the design was written: the address of the unit's constant for that
-  location, which is data like any other constant of the unit, read as a value of the library's
-  location type, the one word the value is, as the call's last operand, ahead of what the target
-  adds after every operand. A statement's location may also be an ordinary operand, which describes
-  an assertion's control or names a procedure.
+- Where a call that can fail the design was written: the address of the static datum recording where
+  it starts, read as a value of the library's location type, the one word the value is, as the
+  call's last operand, ahead of what the target adds after every operand. A static datum is storage
+  linked under a symbol the body and the datum's number compose, as a shared variable is; the code
+  only declares it, and a unit of its own beside the code defines each datum as read-only data, so
+  text that only moves changes no function. A statement's location may also be an ordinary operand,
+  which describes an assertion's control or names a procedure.
 
 ## Does Not Own
 

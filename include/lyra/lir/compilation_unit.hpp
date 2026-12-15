@@ -306,14 +306,16 @@ struct CompilationUnit {
   std::map<TypeId, std::vector<const support::LibraryTrait*>>
       implemented_traits;
   std::vector<StaticStorage> static_storage;
-  // The definition of each class the unit defines, which the runtime library
-  // reads of it, under the class's definition symbol and linked as the class
-  // is. The tables its objects dispatch through are not among them: the class
+  // Read-only data the unit defines under a symbol: the definition of each
+  // class the unit defines, which the runtime library reads of it, under the
+  // class's definition symbol and linked as the class is; and, in the unit a
+  // build writes beside a body's code, each static datum that code names. The
+  // tables a class's objects dispatch through are not among them: the class
   // states what they hold and a target lays them out.
   std::vector<GlobalConstant> definitions;
   // Each value the unit settled before the program runs, which an operand, a
   // definition or another constant names: integral values, enumeration member
-  // tables, locations, the tables a definition points at.
+  // tables, the tables a definition points at.
   base::Translation<ConstantId, ConstantDecl> constants;
   std::optional<ClassId> root;
 };

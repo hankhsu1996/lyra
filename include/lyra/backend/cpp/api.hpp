@@ -5,9 +5,12 @@
 
 #include "lyra/backend/cpp/artifact.hpp"
 #include "lyra/backend/cpp/type_operation_bodies.hpp"
+#include "lyra/base/translation.hpp"
 #include "lyra/diag/sink.hpp"
 #include "lyra/mir/code_source.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/constant_value.hpp"
+#include "lyra/mir/static_data_id.hpp"
 
 namespace lyra::backend::cpp {
 
@@ -17,7 +20,8 @@ namespace lyra::backend::cpp {
 // which the project keeps one of and compiles once. A unit compiles against
 // other units' headers only, never their `.cpp`. The headers are several files
 // -- one per class other units may name -- so that two units can include each
-// other's headers without a cycle.
+// other's headers without a cycle. The `.cpp` only declares each static datum
+// the code names, which the body's data file defines.
 struct CppUnitArtifacts {
   std::vector<CppArtifact> declarations;
   CppArtifact code;
@@ -40,6 +44,15 @@ auto EmitCppUnit(
 // code calls (LRM 35.7) is defined by the unit declaring it, which the program
 // already links.
 auto EmitCppHostMain(const mir::CompilationUnit& root, std::string_view notices)
+    -> CppArtifact;
+
+// `Body.data.cpp`: each static datum `unit`'s code names, at the value
+// `values` holds for it, defined in the body's namespace under the name the
+// code declares it by. The code is written first, since the bodies built while
+// writing it may count more.
+auto EmitCppStaticData(
+    const mir::CompilationUnit& unit,
+    const base::Translation<mir::StaticDataId, mir::ConstantValue>& values)
     -> CppArtifact;
 
 }  // namespace lyra::backend::cpp

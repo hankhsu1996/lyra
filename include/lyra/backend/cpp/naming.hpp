@@ -24,6 +24,7 @@
 #include "lyra/mir/field.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/record_decl.hpp"
+#include "lyra/mir/static_data_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/library_callback.hpp"
@@ -254,10 +255,18 @@ struct DefinitionName {
   std::string of_class;
 };
 
+// The name of a static datum, by where it stands among the body's:
+// `sv_data_3`. Each body counts its own, so the name is the body's, in the
+// body's namespace, and the body's data file defines it there.
+struct StaticDataName {
+  mir::StaticDataId data;
+};
+
 // Any of the above, for a declaration whose kind decides which.
 using CppName = std::variant<
     SourceName, MintedName, MintedWord, VerbatimName, MintedPathName,
-    MintedStaticName, MintedAppliedName, EntryName, DefinitionName>;
+    MintedStaticName, MintedAppliedName, EntryName, DefinitionName,
+    StaticDataName>;
 
 void WriteOne(TargetText& out, SourceName name);
 void WriteOne(TargetText& out, const MintedName& name);
@@ -268,6 +277,7 @@ void WriteOne(TargetText& out, MintedStaticName name);
 void WriteOne(TargetText& out, const MintedAppliedName& name);
 void WriteOne(TargetText& out, const EntryName& name);
 void WriteOne(TargetText& out, const DefinitionName& name);
+void WriteOne(TargetText& out, StaticDataName name);
 void WriteOne(TargetText& out, const CppName& name);
 
 [[nodiscard]] inline auto ToCppName(std::string_view name) -> SourceName {
@@ -382,6 +392,14 @@ inline void WriteOne(TargetText& out, NamespaceMemberScope scope) {
 [[nodiscard]] inline auto BodyCodeFileOf(std::string_view body_name)
     -> std::string {
   return TextOf(ToCppName(body_name), ".cpp");
+}
+
+// `Body.data.cpp`: each static datum the body's code names, which that code
+// only declares, so what the data say changes this file and leaves the code's
+// alone.
+[[nodiscard]] inline auto BodyDataFileOf(std::string_view body_name)
+    -> std::string {
+  return TextOf(ToCppName(body_name), ".data.cpp");
 }
 
 // `Top.Pair.types.hpp`: one struct or union a unit declares, alone in its

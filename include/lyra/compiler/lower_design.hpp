@@ -174,7 +174,7 @@ auto LowerToSemantic(
         auto unit = LowerUnitToSemantic(
             lowered.body,
             design.combinational_updates.Of(lowered.body.definition.library),
-            design.process_hints, passes, positions, diagnostics);
+            design.process_hints, passes, diagnostics);
         if (!unit) {
           return std::nullopt;
         }
@@ -219,8 +219,8 @@ auto LowerToExecutable(
       design, passes, sink, width,
       [&](mir::CompilationUnit unit, const source::PresumedLocs& positions,
           diag::DiagnosticSink& diagnostics) -> Produced {
-        auto executable = LowerUnitToExecutable(
-            unit, passes, collection, positions, diagnostics);
+        auto executable =
+            LowerUnitToExecutable(unit, passes, collection, diagnostics);
         if (!executable) {
           return std::nullopt;
         }
@@ -235,10 +235,9 @@ auto LowerToExecutable(
     const profiling::StageScope stage("lower root to LIR");
     return WorkOnDesignRoot(
         semantic->root_spans, *design.sources, sink,
-        [&](const source::PresumedLocs& positions,
-            diag::DiagnosticSink& refusals) {
+        [&](const source::PresumedLocs&, diag::DiagnosticSink& refusals) {
           return LowerUnitToExecutable(
-              semantic->root, passes, collection, positions, refusals);
+              semantic->root, passes, collection, refusals);
         });
   }();
   if (!root) {

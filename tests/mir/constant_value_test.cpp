@@ -2,14 +2,14 @@
 
 #include <cstdint>
 #include <gtest/gtest.h>
-#include <variant>
+#include <utility>
 
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/constant_id.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/type_builders.hpp"
-#include "lyra/source/source_manager.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::mir {
 namespace {
@@ -68,28 +68,24 @@ TEST(MirConstantValueTest, AnUnknownPlaneIsPartOfTheValue) {
   EXPECT_NE(known, unknown);
 }
 
-// A location is what it says, so two operations written at one place are one
-// constant, and any difference in what is said is another; the constant is the
-// library's record of the file, the line and the column.
-TEST(MirConstantValueTest, ALocationIsWhatItSays) {
+// A constant holding a location holds the address of the static datum
+// recording the piece of source it was written at, and nothing of where that
+// piece lies: two holding one piece are one constant naming one datum, and two
+// holding different pieces are two.
+TEST(MirConstantValueTest, ALocationIsItsPiece) {
   const CompilationUnit unit;
-  const source::PresumedLoc at{.file = "a.sv", .line = 1, .column = 2};
-  const ConstantId first = InternSourceLocation(unit, at);
-  EXPECT_EQ(first, InternSourceLocation(unit, at));
-  EXPECT_NE(
-      first,
-      InternSourceLocation(unit, {.file = "b.sv", .line = 1, .column = 2}));
-  EXPECT_NE(
-      first,
-      InternSourceLocation(unit, {.file = "a.sv", .line = 3, .column = 2}));
-  EXPECT_NE(
-      first,
-      InternSourceLocation(unit, {.file = "a.sv", .line = 1, .column = 4}));
-  const ConstantDecl& stated = unit.constants.Get(first);
-  EXPECT_EQ(stated.type, unit.builtins.source_location_record);
-  const auto* record = std::get_if<RecordValue>(&stated.value.value);
-  ASSERT_NE(record, nullptr);
-  EXPECT_EQ(record->parts.at(0), ConstantValue{CStringValue{.text = "a.sv"}});
+  const auto holding = [&](std::uint32_t local) {
+    return unit.constants.Intern(
+        ConstantDecl{
+            .type = unit.builtins.source_location,
+            .value = ConstantValue{SourceLocationAddress(
+                unit, source::SpanId{
+                          .owner = source::OwnerId{0},
+                          .local_id = source::LocalSpanId{local}})}});
+  };
+  EXPECT_EQ(holding(1), holding(1));
+  EXPECT_NE(holding(1), holding(2));
+  EXPECT_EQ(unit.static_data.size(), 2U);
 }
 
 // A table is what it holds: two tables holding the same entries, each pointing
@@ -97,12 +93,11 @@ TEST(MirConstantValueTest, ALocationIsWhatItSays) {
 // another, so whoever states a table states it once however many ask for it.
 TEST(MirConstantValueTest, ATableIsWhatItHolds) {
   const CompilationUnit unit;
-  const ConstantId location = InternSourceLocation(
-      unit, source::PresumedLoc{.file = "a.sv", .line = 1, .column = 2});
-  const TypeId record = unit.builtins.source_location_record;
+  const TypeId held = unit.builtins.int_type;
+  const ConstantId seven = Intern(unit, held, Bits(7));
   const TypeId entry = unit.types.Intern(
       Type{PointerType{
-          .pointee = record,
+          .pointee = held,
           .ownership = PointerOwnership::kBorrowed,
           .mutability = support::Mutability::kReadOnly}});
   const auto table_of = [&](std::uint32_t entries) {
@@ -110,7 +105,7 @@ TEST(MirConstantValueTest, ATableIsWhatItHolds) {
     for (std::uint32_t i = 0; i < entries; ++i) {
       array.elements.push_back(
           ConstantValue{PointerValue{
-              .to = ConstantRef{.constant = location}, .type = record}});
+              .to = ConstantRef{.constant = seven}, .type = held}});
     }
     return unit.constants.Intern(
         ConstantDecl{

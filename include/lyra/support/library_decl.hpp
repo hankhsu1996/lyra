@@ -1765,7 +1765,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
       }();
       return &kRunTimeClass;
     }
-    // One word, the address of the constant a unit states for the location,
+    // One word, the address of the record of where a piece of source lies,
     // which a copy holds whole and a member holds as that word.
     case LibraryDecl::kSourceLocation: {
       static constexpr LibraryDeclData kSourceLocation = [] {
@@ -1777,8 +1777,8 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
       }();
       return &kSourceLocation;
     }
-    // What such a value names: the file, the line and the column, which a unit
-    // states as a constant of its own.
+    // What such a value names: the file, the line and the column, which a
+    // record beside the code of the body naming it states.
     case LibraryDecl::kSourceLocationRecord: {
       static constexpr LibraryDeclData kSourceLocationRecord = kNamedByAddress(
           "source location record", "lyra::base::SourceLocation::Impl",

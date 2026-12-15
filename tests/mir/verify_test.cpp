@@ -3632,7 +3632,8 @@ TEST(MirVerifyTest, AnEntryAnotherUnitDefinesHoldsNothingOfItsOwn) {
 // A definition every body of a unit states alike -- a record's method here --
 // stands in for the others where the program is linked, so it names nothing a
 // body has for itself alone: a call of a function only its position reaches is
-// refused, and the same call of one reached by its name stands.
+// refused, and so is a static datum, which each body counts among its own; the
+// same call of a function reached by its name stands.
 TEST(MirVerifyTest, ADefinitionEveryBodyStatesNamesNothingOneBodyHas) {
   const auto unit_whose_method_calls = [](bool a_named_function) {
     return UnitWithCode([&](CompilationUnit& u, CallableCode&) {
@@ -3666,6 +3667,27 @@ TEST(MirVerifyTest, ADefinitionEveryBodyStatesNamesNothingOneBodyHas) {
   EXPECT_NO_THROW(Verify(unit_whose_method_calls(true)));
   ExpectRefused(
       unit_whose_method_calls(false), "names a function only one body has");
+  ExpectRefused(
+      UnitWithCode([](CompilationUnit& u, CallableCode&) {
+        CallableCode method = CallableCode::Defined(source::SpanId{});
+        method.result_type = u.builtins.void_type;
+        Builder body(method.Body(), source::SpanId{});
+        body.AppendStmt(
+            ExprStmt{
+                .expr = BuildSourceLocation(
+                    u,
+                    source::SpanId{
+                        .owner = source::OwnerId{0},
+                        .local_id = source::LocalSpanId{1}},
+                    body)});
+        u.records.Add(
+            RecordDecl{
+                .defining_unit = std::nullopt,
+                .path = {},
+                .shape = StructRecord{}});
+        DeclareEquality(u, RecordId{0}, std::move(method));
+      }),
+      "names a static datum only one body has");
 }
 
 // What a class every body states holds for the library is stated alike with
@@ -4092,13 +4114,15 @@ TEST(MirVerifyTest, CodeNamedAsAValueIsAMethodOrANamespaceBody) {
 // A call of something that reports a failure of the design at its caller -- a
 // runtime entry whose declaration says it is handed where it was called -- is
 // handed that location as its last argument once the unit is legalized: the
-// unit's constant for where the call starts, or, in a body that reports at its
-// own caller, the location that body was handed, which then states none of its
-// own.
+// static datum recording where the call starts, or, in a body that reports at
+// its own caller, the location that body was handed, which then states none
+// of its own.
 TEST(MirVerifyTest, ACallReportingAtItsCallerIsHandedWhereThatIs) {
-  const auto place_of_its_own = [](const CompilationUnit& u, Builder body) {
+  const auto location_of_its_own = [](const CompilationUnit& u, Builder body) {
     return BuildSourceLocation(
-        u, source::PresumedLoc{.file = "test.sv", .line = 1, .column = 2},
+        u,
+        source::SpanId{
+            .owner = source::OwnerId{0}, .local_id = source::LocalSpanId{1}},
         body);
   };
   const auto finish = [](const CompilationUnit& u, Builder body,
@@ -4129,14 +4153,14 @@ TEST(MirVerifyTest, ACallReportingAtItsCallerIsHandedWhereThatIs) {
               body.Add(MakeLocalRefExpr(handed, u.builtins.source_location)),
               u.builtins.source_location)));
       if (states_its_own) {
-        body.AppendStmt(ExprStmt{.expr = place_of_its_own(u, body)});
+        body.AppendStmt(ExprStmt{.expr = location_of_its_own(u, body)});
       }
     });
   };
 
   EXPECT_NO_THROW(
       Verify(UnitWithBody([&](const CompilationUnit& u, Builder body) {
-        finish(u, body, place_of_its_own(u, body));
+        finish(u, body, location_of_its_own(u, body));
       })));
   const auto handed_nothing =
       UnitWithBody([&](const CompilationUnit& u, Builder body) {

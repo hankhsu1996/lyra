@@ -36,16 +36,24 @@ struct ObjectBuild {
 auto LlvmLevelOf(driver::OptimizationLevel optimization)
     -> llvm::OptimizationLevel;
 
-// One unit's part of the program: its object file, and the text of what the
+// A body's code compiled, and beside it the object defining the static data
+// that code names, which the code only declares and which code naming none
+// does without, as an object whose code has no line has no line table.
+struct CompiledBody {
+  driver::ActionResult code;
+  std::optional<driver::ActionResult> data;
+};
+
+// One unit's part of the program: its body compiled, and the text of what the
 // unit states of the foreign name space where it states anything.
 struct BuiltUnit {
-  driver::ActionResult object;
+  CompiledBody compiled;
   std::optional<std::string> dpi_fragment;
 };
 
-// Takes one unit to its object, while the unit and every form it passed
-// through are released. It reads the unit, which does not change, so several
-// units may be built at once.
+// Takes one unit to the object of its code and that of its static data, while
+// the unit and every form it passed through are released. It reads the unit,
+// which does not change, so several units may be built at once.
 //
 // Compiling is an action of `actions` whose inputs are the module, the code
 // generator and what the module is compiled to, and a kept result of that
@@ -55,18 +63,19 @@ struct BuiltUnit {
 // entry that library does not publish is refused by name, so the absence is
 // reported as an operation nobody wrote rather than as a link that cannot
 // resolve a symbol. `positions` says where the unit's pieces of source are,
-// which the rewrites of its bodies read where its calls were written. Whatever
-// stops it is reported into `sink`, and nothing comes back.
+// which only the module of its static data reads, so the code's object follows
+// what the text means and never where it lies. Whatever stops it is reported
+// into `sink`, and nothing comes back.
 auto BuildUnit(
     const mir::CompilationUnit& unit, const source::PresumedLocs& positions,
     const ObjectBuild& build, driver::ActionCache& actions,
     diag::DiagnosticSink& sink) -> std::optional<BuiltUnit>;
 
-// What the program is linked from: one compiled module per unit -- an object,
-// or under --lto the bitcode its link optimizes -- plus the design root's and
-// the entry the program starts at, and what the units stated of the
-// program's foreign name space (LRM 35), which the foreign sources are compiled
-// against.
+// What the program is linked from: each unit's compiled code and the static
+// data that code names -- each an object, or under --lto the bitcode its link
+// optimizes -- plus the design root's and the entry the program starts at, and
+// what the units stated of the program's foreign name space (LRM 35), which
+// the foreign sources are compiled against.
 struct ProgramObjects {
   std::vector<driver::ActionResult> objects;
   std::vector<dpi::AbiFragment> dpi_fragments;
@@ -74,9 +83,9 @@ struct ProgramObjects {
 
 // Collects a design's program from its units in the order they are collected,
 // which is the order the objects are linked in and named by. Finishing adds
-// the design root's object, its pieces of source lying where `positions`
-// says, and the entry's, which hands the runtime the program's `notices`; what
-// stops that is reported into `sink`.
+// the design root's objects, built as a unit's are, its pieces of source lying
+// where `positions` says, and the entry's, which hands the runtime the
+// program's `notices`; what stops that is reported into `sink`.
 class ProgramSink {
  public:
   void Collect(BuiltUnit unit);

@@ -21,6 +21,7 @@
 #include "lyra/mir/integral_constant.hpp"
 #include "lyra/mir/integral_constant_folding.hpp"
 #include "lyra/mir/library_record_builder.hpp"
+#include "lyra/mir/static_data_id.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/unary_op.hpp"
@@ -88,29 +89,47 @@ auto MakeIntegralLiteral(
               unit.types.Get(type).Integral(), value)}});
 }
 
-auto PresumedLocOf(const source::PresumedLocs& positions, source::SpanId span)
-    -> source::PresumedLoc {
-  std::optional<source::PresumedLoc> position = positions.PresumedLocOf(span);
-  if (!position.has_value()) {
+auto SourceLocationAddress(const CompilationUnit& unit, source::SpanId piece)
+    -> PointerValue {
+  if (!piece.IsValid()) {
     throw InternalError(
         "mir: an operation a program reports at names no piece of the source "
         "-- please report this as a bug");
   }
-  return *std::move(position);
+  const TypeId record = unit.builtins.source_location_record;
+  return PointerValue{
+      .to =
+          StaticDataRef{
+              .data = unit.static_data.Intern(
+                  StaticDataDecl{.type = record, .piece = piece})},
+      .type = record};
 }
 
-auto InternSourceLocation(
-    const CompilationUnit& unit, const source::PresumedLoc& position)
-    -> ConstantId {
+auto StaticDataValues(
+    const CompilationUnit& unit, const source::PresumedLocs& positions)
+    -> base::Translation<StaticDataId, ConstantValue> {
   using Record = base::SourceLocation::Impl;
-  LibraryRecordBuilder<Record> record(unit);
-  record.Set(&Record::file, ConstantValue{CStringValue{.text = position.file}});
-  record.Set(
-      &Record::line, ConstantValue{MachineIntValue{.value = position.line}});
-  record.Set(
-      &Record::column,
-      ConstantValue{MachineIntValue{.value = position.column}});
-  return std::move(record).Intern();
+  base::Translation<StaticDataId, ConstantValue> values(
+      unit.static_data.size());
+  for (const StaticDataId id : unit.static_data.Ids()) {
+    std::optional<source::PresumedLoc> at =
+        positions.PresumedLocOf(unit.static_data.Get(id).piece);
+    if (!at.has_value()) {
+      throw InternalError(
+          "mir: a piece of source a program reports at lies nowhere the front "
+          "end read -- please report this as a bug");
+    }
+    LibraryRecordBuilder<Record> record(unit);
+    record.Set(
+        &Record::file,
+        ConstantValue{CStringValue{.text = std::move(at->file)}});
+    record.Set(
+        &Record::line, ConstantValue{MachineIntValue{.value = at->line}});
+    record.Set(
+        &Record::column, ConstantValue{MachineIntValue{.value = at->column}});
+    values.Append(std::move(record).Build());
+  }
+  return values;
 }
 
 namespace {

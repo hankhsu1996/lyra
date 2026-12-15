@@ -8,7 +8,7 @@
 // @each-adds: mir.classes 1, mir.constructors 1, mir.callables, mir.fields,
 // @each-adds: mir.types, mir.referenced declarations 2, mir.declared classes 2,
 // @each-adds: lir.classes 1, lir.functions, lir.members, lir.types,
-// @each-adds: lir.declared classes 2, mir.constants 1
+// @each-adds: lir.declared classes 2, mir.constants 1, mir.static data
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
 // @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked
 module Child #(parameter int W = 1) (input logic [W-1:0] d, output logic q);

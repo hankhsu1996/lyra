@@ -63,11 +63,12 @@
 //
 // An entry whose declaration does not excuse it is handed where the operation
 // calling it was written, as `location`, its last operand: one
-// `lyra::base::SourceLocation`, the word that value is, naming a constant the
-// program states. What the entry is told of a type and the storage of its
-// answer follow it, as they follow every operand. An entry over a function of
-// the library that takes a place hands it on; one over code compiled for every
-// type binds it for the extent of the call, so each path opens one scope.
+// `lyra::base::SourceLocation`, the word that value is, naming the record of
+// that place the program states. What the entry is told of a type and the
+// storage of its answer follow it, as they follow every operand. An entry over
+// a function of the library that takes a place hands it on; one over code
+// compiled for every type binds it for the extent of the call, so each path
+// opens one scope.
 //
 // A run of values crosses as two values, where they lie and how many there
 // are, never as a structure holding both: every value here crosses as a

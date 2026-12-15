@@ -32,6 +32,7 @@ void HashTarget(std::size_t& seed, const ReferenceTarget& target) {
           [&](const ConstantRef& r) {
             base::HashField(seed, r.constant.value);
           },
+          [&](const StaticDataRef& r) { base::HashField(seed, r.data.value); },
           [&](const StaticPropertyRef& r) {
             base::HashField(seed, r.owner.value);
             base::HashField(seed, r.prop.value);
@@ -128,6 +129,7 @@ auto PointsAtData(const ReferenceTarget& to) -> bool {
                 "this as a bug");
           },
           [](const ConstantRef&) { return true; },
+          [](const StaticDataRef&) { return true; },
           [](const DefinitionRef&) { return true; },
           [](const StaticPropertyRef&) { return true; },
           [](const StaticVariableRef&) { return true; },

@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "lyra/base/translation.hpp"
 #include "lyra/mir/binary_op.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -16,6 +17,7 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/integral_constant.hpp"
+#include "lyra/mir/static_data_id.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/unary_op.hpp"
@@ -130,48 +132,62 @@ template <std::ranges::sized_range Ranges>
     const CompilationUnit& unit, TypeId type, const IntegralConstant& value)
     -> Expr;
 
-// Where `span` is, as a running program says it. An id naming no piece is a
-// producer that lost one, since an operation the design wrote has one.
-[[nodiscard]] auto PresumedLocOf(
-    const source::PresumedLocs& positions, source::SpanId span)
-    -> source::PresumedLoc;
+// The address of the library's record of where `piece` was written (LRM
+// 20.10), a static datum of the body, as a value the program holds before it
+// runs. A piece that is none is a producer that lost one, since an operation
+// the design wrote has one.
+[[nodiscard]] auto SourceLocationAddress(
+    const CompilationUnit& unit, source::SpanId piece) -> PointerValue;
 
-// The unit's constant holding what `position` says, a record of the library's
-// stating the file, the line and the column.
-[[nodiscard]] auto InternSourceLocation(
-    const CompilationUnit& unit, const source::PresumedLoc& position)
-    -> ConstantId;
+// The value a build defines each static datum of `unit` with, one for each
+// datum: the library's record of where the piece the datum names lies, by
+// `positions`. The code only declares each, so this is the one place a datum's
+// value is stated, and what it says changes no code.
+[[nodiscard]] auto StaticDataValues(
+    const CompilationUnit& unit, const source::PresumedLocs& positions)
+    -> base::Translation<StaticDataId, ConstantValue>;
 
-// The address of `constant`, a constant of the unit, through which it is only
-// read, each step added to `into`, a builder or a rebuild.
+// The address `address` names, data the program holds before it runs, through
+// which it is only read, each step added to `into`, a builder or a rebuild.
 template <typename Into>
-[[nodiscard]] auto BuildConstantAddress(
-    const CompilationUnit& unit, ConstantId constant, Into& into) -> ExprId {
-  const TypeId type = unit.constants.Get(constant).type;
+[[nodiscard]] auto BuildDataAddress(
+    const CompilationUnit& unit, PointerValue address, Into& into) -> ExprId {
   const ExprId named = into.Add(
       Expr{
-          .data = ReferenceExpr{.target = ConstantRef{.constant = constant}},
-          .type = type});
+          .data = ReferenceExpr{.target = std::move(address.to)},
+          .type = address.type});
   return into.Add(MakeAddressOfExpr(
       named, unit.types.Intern(
                  Type{PointerType{
-                     .pointee = type,
+                     .pointee = address.type,
                      .ownership = PointerOwnership::kBorrowed,
                      .mutability = support::Mutability::kReadOnly}})));
 }
 
-// The unit's constant for `position`, as the value of the library's location
-// type that names it, each step added to `into`, a builder or a rebuild.
+// The address of `constant`, a constant of the unit, each step added to
+// `into`.
+template <typename Into>
+[[nodiscard]] auto BuildConstantAddress(
+    const CompilationUnit& unit, ConstantId constant, Into& into) -> ExprId {
+  return BuildDataAddress(
+      unit,
+      PointerValue{
+          .to = ConstantRef{.constant = constant},
+          .type = unit.constants.Get(constant).type},
+      into);
+}
+
+// Where `piece` was written, as the value of the library's location type, each
+// step added to `into`.
 template <typename Into>
 [[nodiscard]] auto BuildSourceLocation(
-    const CompilationUnit& unit, const source::PresumedLoc& position,
-    Into& into) -> ExprId {
+    const CompilationUnit& unit, source::SpanId piece, Into& into) -> ExprId {
   return into.Add(
       Expr{
           .data =
               CastExpr{
-                  .operand = BuildConstantAddress(
-                      unit, InternSourceLocation(unit, position), into)},
+                  .operand = BuildDataAddress(
+                      unit, SourceLocationAddress(unit, piece), into)},
           .type = unit.builtins.source_location});
 }
 

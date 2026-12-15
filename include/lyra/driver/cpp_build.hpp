@@ -83,16 +83,16 @@ struct EmittedCppSources {
   std::vector<dpi::AbiFragment> dpi_fragments;
 };
 
-// What writing one body of a unit left in the project: the files, the one a
-// build compiles, and the text of what the unit states of the program's
-// foreign name space where it states anything; its declarations, which every
-// body of the unit states alike; and code every unit naming a container type
-// writes alike, which a build compiles once. The last two are written where
-// the bodies are collected, once.
+// What writing one body of a unit left in the project: the files a build
+// compiles -- the body's code and the static data it names, where it names
+// any -- and the text of what the unit states of the program's foreign name
+// space where it states anything; its declarations, which every body of the
+// unit states alike; and code every unit naming a container type writes
+// alike, which a build compiles once. The last two are written where the
+// bodies are collected, once.
 struct WrittenUnit {
   std::string body_name;
-  std::vector<std::string> files;
-  TranslationUnit translation_unit;
+  std::vector<TranslationUnit> translation_units;
   std::optional<std::string> dpi_fragment;
   std::vector<backend::cpp::CppArtifact> declarations;
   std::vector<backend::cpp::CppArtifact> shared_code;
@@ -110,10 +110,9 @@ struct WrittenUnit {
 class CppProjectSink {
  public:
   // How the body of an operation of one unit's type is built, as the pipeline
-  // builds it, which this target asks of each unit it writes, with where that
-  // unit's pieces of source are.
-  using BodyBuilderFor = std::function<backend::cpp::BodyBuilder(
-      const mir::CompilationUnit&, const source::PresumedLocs&)>;
+  // builds it, which this target asks of each unit it writes.
+  using BodyBuilderFor =
+      std::function<backend::cpp::BodyBuilder(const mir::CompilationUnit&)>;
 
   // `sink` is the run's. A file a collected unit or the root cannot write is
   // reported into it; once it holds an error the program entry is not written,
@@ -127,13 +126,14 @@ class CppProjectSink {
         sink_(&sink) {
   }
 
-  // Writes the translation unit realizing one body of a unit, whose pieces of
-  // source lie where `positions` says, and hands back the unit's declarations,
-  // among them the class of each run-time-sized container type it names; or
-  // nothing, every construct the unit holds that this target has no form for
-  // having been reported into `refusals`. Every file a body writes is named for
-  // it, and nothing here reads what the sink collects, so several bodies may
-  // be written at once. The design root is written the same way.
+  // Writes the translation unit realizing one body of a unit, and the one
+  // defining the static data that code names, its pieces of source lying where
+  // `positions` says, and hands back the unit's declarations, among them the
+  // class of each run-time-sized container type it names; or nothing, every
+  // construct the unit holds that this target has no form for having been
+  // reported into `refusals`. Every file a body writes is named for it,
+  // and nothing here reads what the sink collects, so several bodies may be
+  // written at once. The design root is written the same way.
   [[nodiscard]] auto Write(
       const mir::CompilationUnit& unit, const source::PresumedLocs& positions,
       diag::DiagnosticSink& refusals) const -> std::optional<WrittenUnit>;

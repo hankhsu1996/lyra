@@ -244,13 +244,11 @@ auto WriteCppSources(
   const status::Phase phase("Generating C++");
   driver::CppProjectSink sources(
       dir, ctx.args->formatting,
-      [&](const mir::CompilationUnit& unit,
-          const source::PresumedLocs& positions) -> backend::cpp::BodyBuilder {
-        return
-            [&ctx, &unit, &positions](const mir::TypeOperationTarget& source) {
-              return compiler::BuiltTypeOperationBody(
-                  unit, source, ctx.args->mir_passes, positions);
-            };
+      [&](const mir::CompilationUnit& unit) -> backend::cpp::BodyBuilder {
+        return [&ctx, &unit](const mir::TypeOperationTarget& source) {
+          return compiler::BuiltTypeOperationBody(
+              unit, source, ctx.args->mir_passes);
+        };
       },
       *ctx.sink);
   auto lowered = compiler::LowerToSemantic(

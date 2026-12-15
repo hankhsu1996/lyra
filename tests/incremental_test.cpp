@@ -5,9 +5,7 @@
 // meaning; the design is built as it was, then as it is, and the units the
 // second build made are held to that statement.
 //
-// A case states one kind of edit, so what its record names is that kind. An
-// edit that is not about where text sits keeps every line where it was, since
-// a unit that follows its position would otherwise answer for every case.
+// A case states one kind of edit, so what its record names is that kind.
 
 #include <cstdint>
 #include <expected>
@@ -142,8 +140,10 @@ auto EmittedCompileInputs(
   return inputs;
 }
 
-// The units the build of a design after its edit made again, the build before
-// the edit having left what it made.
+// The units whose code the build of a design after its edit made again, the
+// build before the edit having left what it made. The static data a unit's
+// code names is an artifact of its own beside the code, which text that moves
+// makes again by design, so it is not asked about.
 //
 // The C++ backend keeps each emitted file's object under what its compile
 // reads, so there a unit is made again where what its translation units are
@@ -205,7 +205,8 @@ auto UnitsMadeAgain(
       }
       for (const nlohmann::json& unit : report.at("bodies")) {
         for (const nlohmann::json& artifact : unit.at("artifacts")) {
-          if (artifact.at("made").get<bool>()) {
+          if (artifact.at("kind").get<std::string>() == "object" &&
+              artifact.at("made").get<bool>()) {
             made_again.insert(unit.at("name").get<std::string>());
           }
         }

@@ -1,15 +1,11 @@
 #include <exception>
 #include <gtest/gtest.h>
-#include <memory>
 #include <string>
 #include <tuple>
 #include <utility>
 
-#include <slang/text/SourceManager.h>
-
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
-#include "lyra/frontend/slang_source_manager.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/callable.hpp"
 #include "lyra/mir/callable_code.hpp"
@@ -22,7 +18,6 @@
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir_transform/pass.hpp"
 #include "lyra/mir_transform/transform.hpp"
-#include "lyra/source/source_manager.hpp"
 #include "lyra/source/span.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/source/span_table.hpp"
@@ -33,7 +28,6 @@ namespace {
 // The pieces of source these units are lowered from: a body declared at
 // `declared`, and a statement written inside it at `written`.
 struct Spans {
-  std::shared_ptr<const source::SpanTable> spans;
   source::SpanId declared;
   source::SpanId written;
 };
@@ -44,8 +38,7 @@ auto SpansOfABody() -> Spans {
       numbering.Enter(source::Span{.start = 10, .end = 90});
   const source::SpanId written =
       numbering.Intern(body, source::Span{.start = 40, .end = 60});
-  return Spans{
-      .spans = numbering.Table(), .declared = declared, .written = written};
+  return Spans{.declared = declared, .written = written};
 }
 
 // A unit as lowered whose one body, declared at `declared`, runs one statement
@@ -96,14 +89,9 @@ auto UnitCallingFromNoSpan(const Spans& numbered) -> mir::CompilationUnit {
   return unit;
 }
 
-auto ReportOf(mir::CompilationUnit unit, const Spans& numbered)
-    -> diag::Diagnostic {
-  // No rewrite of these bodies reads which file a piece of them is in.
-  const slang::SourceManager read;
-  const frontend::SlangSourceManager manager(read);
-  const source::PresumedLocs positions(*numbered.spans, manager);
+auto ReportOf(mir::CompilationUnit unit) -> diag::Diagnostic {
   try {
-    std::ignore = Transform(std::move(unit), PassOptions{}, positions);
+    std::ignore = Transform(std::move(unit), PassOptions{});
   } catch (const std::exception& failure) {
     return diag::InternalFailure(failure);
   }
@@ -115,8 +103,7 @@ auto ReportOf(mir::CompilationUnit unit, const Spans& numbered)
 // its own, is reported where the body was declared, naming the rewrite.
 TEST(MirTransformFailureSpan, AFailureInARewriteStandsWhereItsBodyWasDeclared) {
   const Spans numbered = SpansOfABody();
-  const diag::Diagnostic report =
-      ReportOf(UnitOfABrokenStatement(numbered), numbered);
+  const diag::Diagnostic report = ReportOf(UnitOfABrokenStatement(numbered));
   EXPECT_EQ(report.span, numbered.declared);
   EXPECT_NE(report.message.find("(in pass '"), std::string::npos)
       << report.message;
@@ -128,8 +115,7 @@ TEST(
     MirTransformFailureSpan,
     AFailureInARewrittenStatementStandsAtTheStatement) {
   const Spans numbered = SpansOfABody();
-  const diag::Diagnostic report =
-      ReportOf(UnitCallingFromNoSpan(numbered), numbered);
+  const diag::Diagnostic report = ReportOf(UnitCallingFromNoSpan(numbered));
   EXPECT_EQ(report.span, numbered.written);
   EXPECT_NE(report.message.find("(in pass '"), std::string::npos)
       << report.message;

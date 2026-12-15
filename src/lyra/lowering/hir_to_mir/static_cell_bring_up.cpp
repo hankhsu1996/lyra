@@ -13,6 +13,7 @@
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_builders.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -67,7 +68,7 @@ void DescribeAssertionControl(
            decl.directive.has_value()
                ? static_cast<std::uint64_t>(*decl.directive)
                : 0),
-       process.Owner().BuildSourceLocationAt(block, decl.span)});
+       mir::BuildSourceLocation(unit, decl.span, block)});
 }
 
 // Makes a statement's control one the assertion control tasks select (LRM

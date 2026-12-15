@@ -11,17 +11,15 @@
 #include "lyra/mir/code_source.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/phase.hpp"
-#include "lyra/source/source_manager.hpp"
 
 namespace lyra::mir_transform {
 
-// What a rewrite of one body reads besides the body: the unit holding it,
-// which code of the unit the body is, and where each piece of source the body
-// names lies, as rustc hands every MIR pass the `TyCtxt` holding the session's
-// source map and a body that names its `MirSource`.
+// What a rewrite of one body reads besides the body: the unit holding it and
+// which code of the unit the body is, as rustc hands every MIR pass a body that
+// names its `MirSource`. Where a piece of source lies is not among it: what a
+// rewrite states depends only on what the source means.
 struct PassContext {
   const mir::CompilationUnit* unit;
-  const source::PresumedLocs* positions;
   const mir::CodeSource* at;
 };
 

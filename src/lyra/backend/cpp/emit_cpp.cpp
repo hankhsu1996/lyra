@@ -22,9 +22,14 @@
 #include "lyra/backend/cpp/target_text.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/base/translation.hpp"
+#include "lyra/diag/sink.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/constant_id.hpp"
+#include "lyra/mir/constant_value.hpp"
 #include "lyra/mir/referenced_declarations.hpp"
+#include "lyra/mir/static_data_id.hpp"
+#include "lyra/mir/type_id.hpp"
 #include "lyra/mir/verify.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/linkage.hpp"
@@ -101,6 +106,22 @@ auto RenderNamedConstants(
             .type = CppType(unit, constant.type),
             .name = CppConstantName(id)},
         [&](TargetText& out) { out += value; });
+  }
+  return text;
+}
+
+// Each static datum the unit's code names, declared for the body's namespace,
+// since the body's data file defines it there: `extern const T sv_data_0;`.
+auto RenderStaticDataDeclarations(const mir::CompilationUnit& unit)
+    -> TargetText {
+  TargetText text;
+  for (const mir::StaticDataId id : unit.static_data.Ids()) {
+    WriteDeclaration(
+        text, VariableDeclaration{
+                  .form = VariableForm::kExternDeclaration,
+                  .constness = Constness::kConst,
+                  .type = CppType(unit, unit.static_data.Get(id).type),
+                  .name = StaticDataName{.data = id}});
   }
   return text;
 }
@@ -191,29 +212,12 @@ void AppendToHeader(
   AppendSection(file->text, text);
 }
 
-// Lays out `text` as the header `relpath`, in the unit's namespace: the
-// runtime, then what the text said it needs included and declared ahead of it,
-// then the text.
-auto HeaderOf(
-    const mir::CompilationUnit& unit, std::string relpath,
-    SourceName unit_namespace, const TargetText& text) -> CppArtifact {
-  ProjectFile file;
-  file.text += "#pragma once\n";
-  WriteInclude(file.text, support::kRuntimePreludeHeader);
-  WriteRequiredIncludes(file, text, relpath);
-  file.text += "\n";
-  WriteForwardDeclarations(file, text, unit);
-  OpenNamespace(file.text, unit_namespace);
-  file.text += text.View();
-  CloseNamespace(file.text, unit_namespace);
-  return std::move(file).Into(std::move(relpath));
-}
-
-// Lays out `text` as the file `relpath`, after what `file` starts with,
-// outside every namespace, where a container type's operations are written,
-// since no unit owns it: the runtime, then what the text said it needs
-// included and declared ahead of it, then the text.
-auto GlobalFileOf(
+// Lays out `text`, already placed in its namespaces, as the file `relpath`,
+// after what `file` starts with: the whole runtime through its one umbrella
+// header, which is also what the precompiled header covers, then each file the
+// text said it needs included and each class it said it needs declared, then
+// the text.
+auto LayOut(
     const mir::CompilationUnit& unit, ProjectFile file, std::string relpath,
     const TargetText& text) -> CppArtifact {
   WriteInclude(file.text, support::kRuntimePreludeHeader);
@@ -222,6 +226,38 @@ auto GlobalFileOf(
   WriteForwardDeclarations(file, text, unit);
   file.text += text.View();
   return std::move(file).Into(std::move(relpath));
+}
+
+// `text` inside the namespace `name`, as a text of its own.
+auto InNamespace(const SourceName& name, const TargetText& text) -> TargetText {
+  TargetText placed;
+  OpenNamespace(placed, name);
+  placed += text;
+  CloseNamespace(placed, name);
+  return placed;
+}
+
+// Lays out `text` as the header `relpath`, in the unit's namespace.
+auto HeaderOf(
+    const mir::CompilationUnit& unit, std::string relpath,
+    const SourceName& unit_namespace, const TargetText& text) -> CppArtifact {
+  ProjectFile file;
+  file.text += "#pragma once\n";
+  return LayOut(
+      unit, std::move(file), std::move(relpath),
+      InNamespace(unit_namespace, text));
+}
+
+// `text` placed where what only this body states is, within the unit's
+// namespace: inside the body's own where it has one.
+auto InBodyNamespace(const mir::CompilationUnit& unit, const TargetText& text)
+    -> TargetText {
+  const std::optional<SourceName> body =
+      BodyNamespaceOf(unit.name, unit.body_name);
+  if (!body.has_value()) return text;
+  TargetText placed;
+  AppendSectionInNamespace(placed, *body, text);
+  return placed;
 }
 
 // A unit becomes one C++ namespace, named after it, and each body of it is
@@ -237,6 +273,9 @@ auto GlobalFileOf(
 //                           block declared inside the class of the scope
 //                           holding it, each defined there
 //   Body.cpp                every other class, and every other definition
+//   Body.data.cpp           each static datum the body's code names, which
+//                           that code only declares; none for a body naming
+//                           none
 //   impl.<hash>.hpp         one per run-time-sized container type the unit
 //                           names, outside every namespace: the struct
 //                           holding its implementation of the library's
@@ -245,7 +284,7 @@ auto GlobalFileOf(
 //                           free functions they call, which the project
 //                           compiles once
 //
-// Every body states the unit's declarations alike, so every file but the two
+// Every body states the unit's declarations alike, so every file but those
 // named after the body is the same text from each, and a container type's
 // two files are the same text from every unit naming the type.
 //
@@ -271,7 +310,7 @@ auto RenderUnitFiles(
     const mir::CompilationUnit& unit, const TypeOperationBodies& bodies,
     diag::DiagnosticSink& refusals) -> CppUnitArtifacts {
   // Every body is written before the constants are, since the ones the code
-  // file defines are the ones those bodies turn out to name.
+  // file states are the ones those bodies turn out to name.
   UnitRenderReport report{.refusals = &refusals, .constants_named = {}};
   UnitRecords records = RenderUnitRecords(unit, report);
   const UnitCallables callables = RenderUnitCallables(unit, report);
@@ -294,29 +333,21 @@ auto RenderUnitFiles(
         "-- please report this as a bug");
   }
   const NamedConstants constants = RenderNamedConstants(unit, report);
+  const TargetText data = RenderStaticDataDeclarations(unit);
   const SourceName unit_namespace = UnitNamespaceOf(unit.name);
-  // `text` placed where what only this body states is: in the unit's
-  // namespace, inside the body's own where it has one.
-  const auto in_body = [&](const TargetText& text) {
-    const std::optional<SourceName> body =
-        BodyNamespaceOf(unit.name, unit.body_name);
-    if (!body.has_value()) return text;
-    TargetText placed;
-    AppendSectionInNamespace(placed, *body, text);
-    return placed;
-  };
 
   std::vector<CppArtifact> declarations;
   std::vector<CppArtifact> shared_code;
+  // A container type's files are outside every namespace, since no unit owns
+  // the type.
   for (const TypeOperationFileText& header : containers.headers) {
     ProjectFile file;
     file.text += "#pragma once\n";
     declarations.push_back(
-        GlobalFileOf(unit, std::move(file), header.relpath, header.text));
+        LayOut(unit, std::move(file), header.relpath, header.text));
   }
   for (const TypeOperationFileText& code : containers.code_files) {
-    shared_code.push_back(
-        GlobalFileOf(unit, ProjectFile{}, code.relpath, code.text));
+    shared_code.push_back(LayOut(unit, ProjectFile{}, code.relpath, code.text));
   }
   for (const UnitRecord& declared : records.declared) {
     declarations.push_back(HeaderOf(
@@ -335,7 +366,8 @@ auto RenderUnitFiles(
   AppendSection(opened, callables.of_unit.signature);
   AppendSection(opened, variables.signature);
   declarations.push_back(HeaderOf(unit, opening_file, unit_namespace, opened));
-  TargetText opened_by_body = in_body(callables.of_body.signature);
+  TargetText opened_by_body =
+      InBodyNamespace(unit, callables.of_body.signature);
   opened_by_body.Require(opening_file);
   declarations.push_back(
       HeaderOf(unit, body_file, unit_namespace, opened_by_body));
@@ -388,61 +420,34 @@ auto RenderUnitFiles(
   AppendSectionInUnnamedNamespace(realized, constants.definitions);
   realized += "\n";
 
-  // The whole runtime through its one umbrella header, which is also what the
-  // precompiled header covers; then every header of this unit, and of every
-  // other unit only the headers this unit uses, each once.
-  std::string code_file = BodyCodeFileOf(unit.body_name);
-  std::set<std::string> included{code_file};
-  ProjectFile code;
-  WriteInclude(code.text, support::kRuntimePreludeHeader);
-  const auto include_once = [&](const std::string& file) {
-    if (included.insert(file).second) code.Include(file);
-  };
-  include_once(body_file);
+  // The code file includes every header of this unit, and of every other unit
+  // only the headers this unit uses.
+  TargetText code;
+  code.Require(body_file);
   for (const HeaderFile& class_file : class_files) {
-    include_once(class_file.relpath);
+    code.Require(class_file.relpath);
   }
   for (const mir::ReferencedDeclaration& referenced :
        mir::ReferencedDeclarationsOf(unit)) {
-    include_once(FileReferenced(referenced));
+    code.Require(FileReferenced(referenced));
   }
-  for (const std::string& required : realized.RequiredFiles()) {
-    include_once(required);
-  }
-  for (const std::string& required : callables.of_body.code.RequiredFiles()) {
-    include_once(required);
-  }
-  for (const TargetText* container :
-       {&containers.declarations, &containers.definitions}) {
-    for (const std::string& required : container->RequiredFiles()) {
-      include_once(required);
-    }
-  }
-  code.text += "\n";
-  TargetText named;
-  named += containers.declarations;
-  named += realized;
-  named += callables.of_body.code;
-  named += containers.definitions;
-  WriteForwardDeclarations(code, named, unit);
+  AppendSectionInNamespace(code, unit_namespace, InBodyNamespace(unit, data));
   // The functions MIR builds for the unit's types are declared ahead of every
   // body that may call them, and defined after them, outside every namespace,
   // where the struct holding a type's implementation is. One taken at a
   // closure names the closure's type, declared ahead of it.
   TargetText closure_forwards;
   AppendSectionInUnnamedNamespace(closure_forwards, closures.forwards);
-  AppendSectionInNamespace(code.text, unit_namespace, closure_forwards);
-  code.text += containers.declarations.View();
-  OpenNamespace(code.text, unit_namespace);
-  code.text += realized.View();
-  CloseNamespace(code.text, unit_namespace);
+  AppendSectionInNamespace(code, unit_namespace, closure_forwards);
+  code += containers.declarations;
+  code += InNamespace(unit_namespace, realized);
   AppendSectionInNamespace(
-      code.text, unit_namespace, in_body(callables.of_body.code));
-  code.text += containers.definitions.View();
+      code, unit_namespace, InBodyNamespace(unit, callables.of_body.code));
+  code += containers.definitions;
 
   return {
       .declarations = std::move(declarations),
-      .code = std::move(code).Into(std::move(code_file)),
+      .code = LayOut(unit, ProjectFile{}, BodyCodeFileOf(unit.body_name), code),
       .shared_code = std::move(shared_code)};
 }
 
@@ -487,6 +492,43 @@ auto RenderHostMain(const mir::CompilationUnit& root, std::string_view notices)
   return std::move(out).Into("main.cpp");
 }
 
+// `namespace Top { extern const T sv_data_0 = {...}; }`, each datum defined
+// `extern` so the code naming it links to it, its value written as any
+// constant's is. A value is the build's own: it names no constant of the unit,
+// which only the code file defines, and nothing a design could have this target
+// refuse, so either is the compiler's fault.
+auto RenderStaticData(
+    const mir::CompilationUnit& unit,
+    const base::Translation<mir::StaticDataId, mir::ConstantValue>& values)
+    -> CppArtifact {
+  diag::DiagnosticSink refusals;
+  UnitRenderReport report{.refusals = &refusals, .constants_named = {}};
+  TargetText defined;
+  for (const mir::StaticDataId id : unit.static_data.Ids()) {
+    const mir::TypeId type = unit.static_data.Get(id).type;
+    WriteDeclaration(
+        defined,
+        VariableDeclaration{
+            .form = VariableForm::kExternDefinition,
+            .constness = Constness::kConst,
+            .type = CppType(unit, type),
+            .name = StaticDataName{.data = id}},
+        [&](TargetText& out) {
+          WriteConstantValue(
+              unit, support::Linkage::kExternal, report, type, values.Get(id),
+              out);
+        });
+  }
+  if (!report.constants_named.empty() || refusals.HasErrors()) {
+    throw InternalError(
+        "backend::cpp: a static datum's value names a constant of the unit or "
+        "was refused -- please report this as a bug");
+  }
+  return LayOut(
+      unit, ProjectFile{}, BodyDataFileOf(unit.body_name),
+      InNamespace(UnitNamespaceOf(unit.name), InBodyNamespace(unit, defined)));
+}
+
 }  // namespace
 
 auto EmitCppUnit(
@@ -500,6 +542,14 @@ auto EmitCppHostMain(const mir::CompilationUnit& root, std::string_view notices)
     -> CppArtifact {
   mir::RequireLegalized(root, "backend::cpp");
   return RenderHostMain(root, notices);
+}
+
+auto EmitCppStaticData(
+    const mir::CompilationUnit& unit,
+    const base::Translation<mir::StaticDataId, mir::ConstantValue>& values)
+    -> CppArtifact {
+  mir::RequireLegalized(unit, "backend::cpp");
+  return RenderStaticData(unit, values);
 }
 
 }  // namespace lyra::backend::cpp

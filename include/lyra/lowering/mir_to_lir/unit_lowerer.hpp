@@ -33,6 +33,7 @@
 #include "lyra/mir/constant_id.hpp"
 #include "lyra/mir/constant_value.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/static_data_id.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/support/value_operation.hpp"
@@ -71,6 +72,15 @@ class UnitLowerer {
   [[nodiscard]] static auto LowerUnit(
       const mir::CompilationUnit& mir, diag::DiagnosticSink& sink)
       -> std::optional<UnitLowerer>;
+
+  // The unit defining each static datum the code of `mir` names, at the value
+  // `values` holds for it: read-only data under the symbol that code declares
+  // it by, in a unit of its own, so what the values say changes no unit
+  // holding code.
+  [[nodiscard]] static auto LowerStaticDataDefinitions(
+      const mir::CompilationUnit& mir,
+      const base::Translation<mir::StaticDataId, mir::ConstantValue>& values)
+      -> lir::CompilationUnit;
 
   // Marks `operation` as used by the unit, which the language may give its type
   // no such thing as. What is found used below MIR is asked of a value of one
@@ -259,6 +269,10 @@ class UnitLowerer {
 
   // Fills the unit being produced with what `mir_` declares.
   void Populate();
+
+  // States the members of each structure of the library `mir_` names, which
+  // whatever lays out a value of one reads.
+  void DeclareLibraryRecords();
 
   // The type of what a class extends: a class some unit declares, or the
   // library class either root is.

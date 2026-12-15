@@ -629,11 +629,18 @@ what the construct means.
   before they are compared -- one word per 64 bits of the width, those above it clear -- so two
   spellings of one value are one entry, and two tables holding the same entries are one constant
   however many makers asked for it. Nothing in one runs, so no consumer evaluates one, and none is a
-  place: nothing writes through a constant. An enumeration's member table, where an operation was
-  written, and every table a class's definition points at are such values, and a class's definition
-  is one too, held by the class, since every unit names it by the class. The table its objects
-  dispatch through is not: the class states which body answers each behavior, and the table is laid
-  out below MIR, once for every target ([object_model.md](object_model.md) invariant 8).
+  place: nothing writes through a constant. An enumeration's member table and every table a class's
+  definition points at are such values, and a class's definition is one too, held by the class,
+  since every unit names it by the class. The table its objects dispatch through is not: the class
+  states which body answers each behavior, and the table is laid out below MIR, once for every
+  target ([object_model.md](object_model.md) invariant 8).
+- Each static datum a body's code names: data of a type, settled before the program runs and never
+  written, which the code only declares and the build defines beside it, as C++ code names an object
+  declared `extern` that another translation unit defines. The unit holds each once, by its type and
+  the piece of source it records, and a use names the entry; its value is the library's record of
+  where that piece lies (LRM 20.10), which the build reads beside the text and MIR never holds, so
+  text that only moves changes no unit. A datum is numbered by where it stands among one body's own,
+  so a definition every body of a unit states alike names none.
 
 ### Source spans, caller locations and the dump
 
@@ -655,19 +662,18 @@ what the construct means.
   so does one built from what a unit publishes, whose signature names no place so that a referrer
   does not depend on where the text sits.
 - Where a call that can fail the design was written, handed to the callee as its last argument: a
-  value of the library's location type, one word, either the address of the unit's constant for
-  where the call starts, read as that type -- the unit holds one constant per distinct file, line
-  and column, each a record of the library's stated with what it says, as clang's AST context keeps
-  one per location -- or, inside a body that reports at its caller, the one that body was handed,
-  which a closure built there captures. Which callees take one is the callee's own fact -- a runtime
-  entry takes one unless its declaration says it takes none, and a body of the tool's own text, or
-  one generated for a type's operation that can report, states the parameter it is handed it in --
-  and a rewrite of the stage states the argument for every such call, so no site composing a call
-  knows which callees take it, and the verifier holds every call to it. How the library carries a
-  location past its door is the library's ([runtime_distribution.md](runtime_distribution.md)), and
-  MIR says nothing of it. The semantic kept is what LRM 20.10 asks of a report and rustc's
-  `track_caller` gives a callee: where a failure is reported is the design's statement, never the
-  library's or the tool's own line.
+  value of the library's location type, one word, either the address of the static datum recording
+  where the call starts, read as that type -- so a body's code says the same however the text around
+  it moves, as a class file keeps its line table apart from its bytecode -- or, inside a body that
+  reports at its caller, the one that body was handed, which a closure built there captures. Which
+  callees take one is the callee's own fact -- a runtime entry takes one unless its declaration says
+  it takes none, and a body of the tool's own text, or one generated for a type's operation that can
+  report, states the parameter it is handed it in -- and a rewrite of the stage states the argument
+  for every such call, so no site composing a call knows which callees take it, and the verifier
+  holds every call to it. How the library carries a location past its door is the library's
+  ([runtime_distribution.md](runtime_distribution.md)), and MIR says nothing of it. The semantic
+  kept is what LRM 20.10 asks of a report and rustc's `track_caller` gives a callee: where a failure
+  is reported is the design's statement, never the library's or the tool's own line.
 - A textual dumper that serializes MIR for inspection. The dumper is not a backend; its output is
   not executable, and nothing asserts on its wording. It prints no source span, which only the front
   end can read.

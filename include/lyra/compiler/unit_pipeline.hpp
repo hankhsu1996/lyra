@@ -21,17 +21,16 @@ namespace lyra::compiler {
 // lowered in any order and in parallel. Whether the unit's instances exist as
 // objects selects the lowering: a unit that roots one composes a top class,
 // one that names only declarations composes a namespace of callables. The
-// model is rewritten as `passes` asks before anything reads it. `positions`
-// says where the unit's pieces of source are, for what the program says of
-// itself. Nothing comes back where the unit holds what is not yet supported,
-// and every such construct the lowering reached is reported into `sink`, at
-// the unit's own pieces of source.
+// model is rewritten as `passes` asks before anything reads it. What it states
+// follows what the unit's text means and never where that text lies, so it
+// reads no position of the source. Nothing comes back where the unit holds what
+// is not yet supported, and every such construct the lowering reached is
+// reported into `sink`, at the unit's own pieces of source.
 auto LowerUnitToSemantic(
     const hir::CompilationUnit& unit,
     support::CombinationalUpdates combinational_updates,
     support::ProcessHints process_hints,
-    const mir_transform::PassOptions& passes,
-    const source::PresumedLocs& positions, diag::DiagnosticSink& sink)
+    const mir_transform::PassOptions& passes, diag::DiagnosticSink& sink)
     -> std::optional<mir::CompilationUnit>;
 
 // Tells a run that records itself what `unit` holds as a semantic model. A
@@ -44,8 +43,8 @@ void RecordSemanticForm(const mir::CompilationUnit& unit);
 // the type has one.
 auto BuiltTypeOperationBody(
     const mir::CompilationUnit& unit, const mir::TypeOperationTarget& source,
-    const mir_transform::PassOptions& passes,
-    const source::PresumedLocs& positions) -> std::optional<mir::CallableCode>;
+    const mir_transform::PassOptions& passes)
+    -> std::optional<mir::CallableCode>;
 
 // What a target finds a unit uses of the operations of types no declaration
 // states them for, read off LIR as the unit grows: each call answers what the
@@ -65,8 +64,17 @@ using TypeOperationCollection =
 // comes back where the lowering reported into `sink`.
 auto LowerUnitToExecutable(
     const mir::CompilationUnit& unit, const mir_transform::PassOptions& passes,
-    const TypeOperationCollection& collection,
-    const source::PresumedLocs& positions, diag::DiagnosticSink& sink)
+    const TypeOperationCollection& collection, diag::DiagnosticSink& sink)
     -> std::optional<lir::CompilationUnit>;
+
+// The form defining each static datum the code of `unit` names, which a target
+// compiles beside that code, its pieces of source lying where `positions`
+// says. The code only declares each datum, so the code's form reads no
+// position, and text that only moves changes this form alone. It reads the
+// data the unit counts once its code is lowered, which the bodies built while
+// lowering it may add to.
+auto LowerStaticData(
+    const mir::CompilationUnit& unit, const source::PresumedLocs& positions)
+    -> lir::CompilationUnit;
 
 }  // namespace lyra::compiler
