@@ -4,11 +4,12 @@ A command that builds a design is a compiler and a build tool at once: it lowers
 unit itself and drives the host compiler where the C++ backend needs one, so what a build tool owes
 the person waiting on it is this command's to owe. This doc owns that part -- the files a command
 claims and what it cleans up however it ends, what it shows while it runs, how it offers the host
-compiler a prepared header, how it optimizes a program together with the runtime under `--lto`, how
-it builds a program that checks its own memory, and how it builds one that counts its scheduling
-work. Which artifacts a design compiles into is [compiling_a_design.md](compiling_a_design.md)'s,
-how a result is kept and found again is [incremental_build.md](incremental_build.md)'s, what a
-project declares is [project_model.md](project_model.md)'s, and the runtime a program links is
+compiler a prepared header, how it optimizes a program together with the runtime under `--lto`, what
+it says when the link finds names nothing defines, how it builds a program that checks its own
+memory, and how it builds one that counts its scheduling work. Which artifacts a design compiles
+into is [compiling_a_design.md](compiling_a_design.md)'s, how a result is kept and found again is
+[incremental_build.md](incremental_build.md)'s, what a project declares is
+[project_model.md](project_model.md)'s, and the runtime a program links is
 [runtime_distribution.md](runtime_distribution.md)'s.
 
 ## A build answers for what it starts
@@ -170,6 +171,34 @@ then GCC's link-time optimization with its incremental cache, and with none. GCC
 spelling, so one list serves either compiler without asking which it is. Where no form is accepted
 the program is built the plain way; where one is, a failure after it is the build's own and is
 reported as one.
+
+## A link that finds names nothing defines
+
+A DPI-C import whose foreign code the build was not given leaves its C name undefined, and GNU ld
+and gold say so again for each place that refers to it. Most of those places are functions Lyra
+generated, which mean nothing to whoever wrote the design, and a design calling many imports from
+many places gets thousands of lines that never say an import's C code is missing.
+
+**Where the link fails, the report lists once each name that nothing the program is linked with
+defines, and says how foreign code is given; everything else the linker said is shown as it wrote
+it.** Whether the link failed is the linker's exit status. Its text is read only to find the names,
+in the forms GNU ld, gold, lld and mold write them, with the linker run under the C locale so they
+are in those forms, as rustc runs its linker. A name's report is dropped with the lines saying where
+it is referred to; any other line -- a second definition, lld's hint at what was meant, lld stopping
+at its limit of errors, the report being cut off at its bound -- stays, since a list of names alone
+would read as all that went wrong. What a tool writes is kept to its whole lines within the bound,
+so no name is read from a line cut off. A name the link found defined in a library it was not given
+is not a name nothing defines, and a report with no name in a form Lyra reads is shown whole. The
+report does not say which declaration a name came from: lld and mold name each symbol once and point
+at no declaration either, and the C name is the one the `import` writes, which a search of the
+design finds. Foreign code may leave a name of its own undefined too, so the note on giving C code
+is said of an import's name and not of every name.
+
+**A name that is a DPI-C import of the package `uvm_pkg` adds a note pointing at the UVM Lyra
+ships**, which carries the C code defining every DPI-C import of that package
+([project_model.md](project_model.md)). Such a design reads UVM from its own sources without that
+code, and the shipped port is a remedy only Lyra knows of; a design taking the shipped UVM has every
+such name defined, and never sees the note.
 
 ## A program built to check its memory
 

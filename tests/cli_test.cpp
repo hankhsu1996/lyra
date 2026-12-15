@@ -3991,6 +3991,125 @@ TEST(LyraBuild, AToolThatFailsLoudlyIsReportedWithinABound) {
   EXPECT_NE(said.find("the rest is not shown"), std::string::npos);
 }
 
+// A link that finds names nothing defines reports each once, in whichever form
+// the linker wrote them, and keeps every other line the linker said. The host
+// compiler here is a stand-in printing what gold, mold and lld print, taken
+// from those linkers, which the backend that compiles no C++ reaches at the
+// link.
+TEST(LyraBuild, ALinkReportsEachUndefinedNameOnceWhicheverLinkerSaysIt) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const auto src = *tmp_or / "test.sv";
+  WriteTrivialSource(src);
+  const auto linker = *tmp_or / "linker";
+  const std::vector<std::string> args = {
+      "build",
+      "--backend",
+      "llvm",
+      "--cxx",
+      linker.string(),
+      "--top",
+      "Test",
+      "-o",
+      (*tmp_or / "program").string(),
+      "--cache-dir",
+      (*tmp_or / "cache").string(),
+      src.string()};
+  const auto link_saying = [&](const std::string& script) {
+    WriteFile(linker, "#!/bin/sh\n" + script + "exit 1\n");
+    std::filesystem::permissions(
+        linker, std::filesystem::perms::owner_all,
+        std::filesystem::perm_options::add);
+    return RunChildProcess(lyra, args);
+  };
+  const auto report_saying = [&](const std::string& said) {
+    WriteFile(*tmp_or / "said", said);
+    return link_saying(
+        std::format("cat '{}' >&2\n", (*tmp_or / "said").string()));
+  };
+  const std::string given =
+      "note: where a name is the C name of a DPI-C import, give its C code "
+      "with '--dpi-link', or under 'dpi' in 'lyra.toml'\n";
+  const std::string counted = "1 error generated.\n";
+
+  struct Position {
+    std::string_view linker;
+    std::string_view said;
+    std::string expected;
+  };
+  const std::array<Position, 3> kPositions = {
+      {{.linker = "gold",
+        .said = "/tmp/a.o:main.c:function main:(.text+0x18): error: undefined "
+                "reference to 'c_add'\n"
+                "/tmp/a.o:main.c:function main:(.text+0x29): error: undefined "
+                "reference to 'c_add'\n"
+                "collect2: error: ld returned 1 exit status\n",
+        .expected =
+            "error: nothing the program is linked with defines 'c_add'\n" +
+            given + counted},
+       // mold runs two reference lines together where a name has two.
+       {.linker = "mold",
+        .said = "mold: error: undefined symbol: c_add\n"
+                ">>> referenced by main.c\n"
+                ">>>               /tmp/a.o:(main)>>> referenced by main.c\n"
+                ">>>               /tmp/a.o:(main)\n"
+                "collect2: error: ld returned 1 exit status\n",
+        .expected =
+            "error: nothing the program is linked with defines 'c_add'\n" +
+            given + counted},
+       // lld names a symbol's visibility, and its hints are kept.
+       {.linker = "lld",
+        .said = "ld.lld: error: undefined symbol: c_add\n"
+                ">>> referenced by main.c:2\n"
+                ">>>               main.o:(main)\n"
+                ">>> referenced 4 more times\n"
+                ">>> did you mean to declare c_add(int, int) as extern \"C\"?\n"
+                ">>> defined in: add.o\n"
+                "ld.lld: error: undefined internal symbol: helper\n"
+                ">>> referenced by add.c\n"
+                ">>>               add.o:(c_sub)\n"
+                "clang: error: linker command failed with exit code 1 (use -v "
+                "to see invocation)\n",
+        .expected =
+            "error: nothing the program is linked with defines 'c_add' or "
+            "'helper'\n" +
+            given +
+            "note: >>> did you mean to declare c_add(int, int) as extern "
+            "\"C\"?\n>>> defined in: add.o\n" +
+            counted}}};
+  for (const auto& position : kPositions) {
+    const auto built = report_saying(std::string(position.said));
+    EXPECT_THAT(built, ExitedWithCode(1)) << position.linker;
+    EXPECT_EQ(built.stderr_text, position.expected) << position.linker;
+  }
+
+  // A name the link found defined in a library not on its command line is
+  // not a name nothing defines, so the linker's report is shown whole.
+  const auto unlisted = report_saying(
+      "/usr/bin/ld: main.o: undefined reference to symbol 'b_fn'\n"
+      "/usr/bin/ld: libb.so: error adding symbols: DSO missing from command "
+      "line\n"
+      "collect2: error: ld returned 1 exit status\n");
+  EXPECT_THAT(unlisted, ExitedWithCode(1));
+  EXPECT_TRUE(
+      unlisted.stderr_text.starts_with("error: linking the program failed\n"))
+      << unlisted.stderr_text;
+  EXPECT_NE(unlisted.stderr_text.find("DSO missing"), std::string::npos)
+      << unlisted.stderr_text;
+
+  // A report past the bound is kept to its whole lines, so a name it was cut
+  // inside is not read.
+  const auto flooded = link_saying(
+      "yes 'mold: error: undefined symbol: c_add' | head -c 8388608 >&2\n");
+  EXPECT_THAT(flooded, ExitedWithCode(1));
+  EXPECT_EQ(
+      flooded.stderr_text,
+      "error: nothing the program is linked with defines 'c_add'\n" + given +
+          "note: ... the rest is not shown ...\n" + counted);
+}
+
 // An option means something to a command or it is refused by name, and the
 // refusal says which commands do take it. What is refused is a function of the
 // command alone: an option the command acts on stands even where this time it

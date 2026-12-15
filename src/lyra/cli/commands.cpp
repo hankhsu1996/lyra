@@ -24,6 +24,7 @@
 #include <slang/ast/Compilation.h>
 #include <slang/ast/symbols/CompilationUnitSymbols.h>
 #include <slang/ast/symbols/InstanceSymbols.h>
+#include <slang/ast/symbols/SubroutineSymbols.h>
 #include <slang/driver/Driver.h>
 #include <slang/text/Json.h>
 #include <slang/text/SourceManager.h>
@@ -482,7 +483,9 @@ auto ForeignFiles(std::span<const driver::DpiLinked> foreign)
 // units were built at once changes none of the objects, so it is in no action.
 struct ProgramRecipe {
   driver::Action action;
-  driver::ActionStep build;
+  std::move_only_function<std::expected<void, driver::LinkFailure>(
+      const std::filesystem::path&)>
+      build;
 };
 
 auto LinkRecipe(
@@ -719,8 +722,9 @@ auto LinkTimeOptimizedLlvmRecipe(
                 foreign_arguments = std::move(foreign_arguments), runtime_lib,
                 linked_runtime = std::move(linked_runtime), cxx = host.cxx,
                 level = program::LlvmLevelOf(host.optimization),
-                width = host.compile_width, cache = std::move(cache)](
-                   const std::filesystem::path& program) -> diag::Result<void> {
+                width = host.compile_width,
+                cache = std::move(cache)](const std::filesystem::path& program)
+          -> std::expected<void, driver::LinkFailure> {
         std::filesystem::path dir = program;
         dir += ".objects";
         auto optimized = [&] {
@@ -732,7 +736,8 @@ auto LinkTimeOptimizedLlvmRecipe(
               level, dir, width, cache);
         }();
         if (!optimized) {
-          return std::unexpected(std::move(optimized.error()));
+          return std::unexpected<driver::LinkFailure>(
+              std::move(optimized.error()));
         }
         std::vector<std::string> linked;
         for (const std::filesystem::path& object : *optimized) {
@@ -823,6 +828,65 @@ auto RecipeFor(
   std::unreachable();
 }
 
+// The C names of the DPI-C imports the package `uvm_pkg` declares, where the
+// design has that package. The UVM Lyra ships carries C code defining each.
+auto UvmForeignNames(const slang::ast::Compilation& compilation)
+    -> std::vector<std::string> {
+  std::vector<std::string> names;
+  const slang::ast::PackageSymbol* uvm = compilation.getPackage("uvm_pkg");
+  if (uvm == nullptr) {
+    return names;
+  }
+  for (const auto& subroutine :
+       uvm->membersOfType<slang::ast::SubroutineSymbol>()) {
+    if (subroutine.flags.has(slang::ast::MethodFlags::DPIImport)) {
+      names.emplace_back(subroutine.getDPICIdentifier());
+    }
+  }
+  return names;
+}
+
+// A link that made no program, as the user reads it. A name nothing defines is
+// most often the C name of a DPI-C import whose foreign code the build was not
+// given, though foreign code may name one of its own; and a design reading the
+// UVM package from its own sources is told of the UVM Lyra ships where the name
+// is one of that package's.
+auto LinkReport(
+    driver::LinkFailure failure, std::span<const std::string> uvm_names)
+    -> diag::Diagnostic {
+  return std::visit(
+      Overloaded{
+          [&](driver::UndefinedNames& undefined) -> diag::Diagnostic {
+            diag::Diagnostic report =
+                diag::Make(
+                    diag::DiagCode::kHostBuildFailed,
+                    "nothing the program is linked with defines {}",
+                    QuotedList(undefined.names, "or"))
+                    .WithNote(
+                        "where a name is the C name of a DPI-C import, give "
+                        "its C code with '--dpi-link', or under 'dpi' in "
+                        "'lyra.toml'");
+            const bool uvm_left_undefined =
+                std::ranges::any_of(undefined.names, [&](const auto& name) {
+                  return std::ranges::find(uvm_names, name) != uvm_names.end();
+                });
+            if (uvm_left_undefined) {
+              report = std::move(report).WithNote(
+                  "take the UVM Lyra ships, which carries this C code, by "
+                  "naming 'uvm' and its release under '[dependencies]' in "
+                  "'lyra.toml'");
+            }
+            if (undefined.rest.empty()) {
+              return report;
+            }
+            return std::move(report).WithNote("{}", undefined.rest);
+          },
+          [](diag::Diagnostic& other) -> diag::Diagnostic {
+            return std::move(other);
+          }},
+      failure);
+}
+
 // Places the design's program at `destination`: a copy of the output of the
 // action making it, kept in `store` or performed now and kept there.
 auto PlaceProgram(
@@ -835,12 +899,23 @@ auto PlaceProgram(
   if (!host) {
     return false;
   }
+  // Read before the recipe lowers the design, which takes the front end's
+  // account of it.
+  const std::vector<std::string> uvm_names =
+      UvmForeignNames(*ctx.elaborated->compilation);
   driver::ActionCache actions(store, scratch, !ctx.args->rebuild);
   auto recipe = RecipeFor(ctx, backend, *host, runtime, scratch, actions);
   if (!recipe) {
     return false;
   }
-  auto built = actions.Execute(recipe->action, std::move(recipe->build));
+  auto built = actions.Execute(
+      recipe->action,
+      [&uvm_names, link = std::move(recipe->build)](
+          const std::filesystem::path& program) mutable -> diag::Result<void> {
+        return link(program).transform_error([&](driver::LinkFailure failure) {
+          return LinkReport(std::move(failure), uvm_names);
+        });
+      });
   if (!built) {
     ctx.sink->Report(std::move(built.error()));
     return false;
@@ -957,7 +1032,10 @@ auto RunProgram(const CommandContext& ctx, const std::filesystem::path& store)
   }
   status::Finished();
   auto exit_code = driver::RunProcessStreaming(
-      program, ctx.args->simulation_args, ProgramEnvironment(ctx, *runtime));
+      driver::ProcessRequest{
+          .exe = program,
+          .args = ctx.args->simulation_args,
+          .environment = ProgramEnvironment(ctx, *runtime)});
   if (!exit_code) {
     ctx.sink->Report(
         diag::Make(diag::DiagCode::kHostIoError, std::move(exit_code.error())));

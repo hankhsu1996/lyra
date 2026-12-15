@@ -385,7 +385,10 @@ auto CompileDpiLink(
                            "-ffile-prefix-map={}=", (root_dir / "").string()),
                        "-c", source.path.string(), "-o", object.string()});
                   requests.push_back(
-                      ProcessRequest{.exe = cxx, .args = std::move(args)});
+                      ProcessRequest{
+                          .exe = cxx,
+                          .args = std::move(args),
+                          .environment = {}});
                   names.push_back(source.path.filename().string());
                   sources.push_back(&source);
                   return DpiCompiledCode{.path = object};

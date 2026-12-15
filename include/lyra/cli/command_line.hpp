@@ -6,6 +6,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -28,6 +29,12 @@
 #include "lyra/support/sanitizer.hpp"
 
 namespace lyra::cli {
+
+// Words as prose naming each in quotes, the last joined by `conjunction`:
+// 'a', 'b' or 'c'.
+auto QuotedList(
+    std::span<const std::string> words, std::string_view conjunction)
+    -> std::string;
 
 enum class CommandKind : std::uint8_t {
   kCheck,

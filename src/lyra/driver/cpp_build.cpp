@@ -4,11 +4,14 @@
 #include <array>
 #include <cstddef>
 #include <cstdlib>
+#include <expected>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <span>
 #include <sstream>
@@ -973,6 +976,107 @@ auto CarryDpiInputs(
   return carried;
 }
 
+// The name a line of a linker's report says nothing it links defines, where it
+// says one. GNU ld and gold write "undefined reference to" and the name in
+// quotes, repeated for the places that refer to it, and lld and mold
+// "undefined symbol: name" once for each name, lld naming an internal, hidden
+// or protected one as such. GNU ld's "undefined reference to symbol 'name'"
+// is not one of these: it says the name is defined in a library the link was
+// not given.
+auto UndefinedNameOn(std::string_view line) -> std::optional<std::string_view> {
+  constexpr std::string_view kReference = "undefined reference to ";
+  if (const std::size_t at = line.find(kReference);
+      at != std::string_view::npos) {
+    const std::string_view quoted = line.substr(at + kReference.size());
+    if (!quoted.starts_with('`') && !quoted.starts_with('\'')) {
+      return std::nullopt;
+    }
+    const std::size_t close = quoted.find('\'', 1);
+    if (close == std::string_view::npos || close == 1) {
+      return std::nullopt;
+    }
+    return quoted.substr(1, close - 1);
+  }
+  for (const std::string_view said :
+       {"undefined symbol: ", "undefined internal symbol: ",
+        "undefined hidden symbol: ", "undefined protected symbol: "}) {
+    if (const std::size_t at = line.find(said); at != std::string_view::npos) {
+      const std::string_view name = line.substr(at + said.size());
+      if (name.empty()) {
+        return std::nullopt;
+      }
+      return name;
+    }
+  }
+  return std::nullopt;
+}
+
+// Whether a ">>>" line after a name's line in lld's or mold's report says
+// where the name is referred to, rather than giving a hint about it.
+auto IsAPlaceReferringToIt(std::string_view line) -> bool {
+  return line.starts_with(">>> referenced ") || line.starts_with(">>>  ");
+}
+
+// Whether `line` is what the compiler driver says of the linker's exit status,
+// which the build reports as its own.
+auto IsDriverExitSummary(std::string_view line) -> bool {
+  return line.find("ld returned") != std::string_view::npos ||
+         line.find("error: linker command failed") != std::string_view::npos;
+}
+
+// The names a linker's report says nothing it links defines, and the rest of
+// what it said. A name's report is its own line and the lines saying where it
+// is referred to: GNU ld's "in function" line before it, and lld's and mold's
+// ">>>" lines after it. Every other line is kept as the linker wrote it -- a
+// second definition, lld's hint at what was meant, lld stopping at its limit
+// of errors, the report being cut off -- since a list of names alone would
+// read as all that went wrong.
+auto ReadUndefinedNames(std::string_view report) -> UndefinedNames {
+  std::set<std::string, std::less<>> names;
+  std::string rest;
+  const auto keep = [&](std::string_view line) {
+    if (!rest.empty()) {
+      rest += '\n';
+    }
+    rest.append(line);
+  };
+  // A line naming the function the next line is about, held until that line
+  // says whether it is a name's report.
+  std::optional<std::string_view> in_function;
+  bool after_name = false;
+  for (const auto written : std::views::split(report, '\n')) {
+    const std::string_view line(written.begin(), written.end());
+    if (const auto name = UndefinedNameOn(line)) {
+      names.emplace(*name);
+      in_function.reset();
+      after_name = true;
+      continue;
+    }
+    if (after_name && line.starts_with(">>>")) {
+      if (!IsAPlaceReferringToIt(line)) {
+        keep(line);
+      }
+      continue;
+    }
+    after_name = false;
+    if (in_function) {
+      keep(*in_function);
+      in_function.reset();
+    }
+    if (line.find(": in function ") != std::string_view::npos &&
+        line.ends_with("':")) {
+      in_function = line;
+    } else if (!line.empty() && !IsDriverExitSummary(line)) {
+      keep(line);
+    }
+  }
+  if (in_function) {
+    keep(*in_function);
+  }
+  return UndefinedNames{
+      .names = {names.begin(), names.end()}, .rest = std::move(rest)};
+}
+
 }  // namespace
 
 auto FindUsualCompiler() -> std::optional<std::filesystem::path> {
@@ -1166,24 +1270,34 @@ auto CompileRuntimeSources(
 auto LinkProgram(
     std::span<const std::string> inputs, std::span<const std::string> flags,
     const std::filesystem::path& program, const std::filesystem::path& cxx)
-    -> diag::Result<void> {
+    -> std::expected<void, LinkFailure> {
   std::vector<std::string> args(flags.begin(), flags.end());
   args.insert(args.end(), inputs.begin(), inputs.end());
   args.emplace_back("-o");
   args.push_back(program.string());
   const status::Phase phase("Linking");
-  auto result_or = RunProcessCaptured(cxx, args);
+  // The report is read for the names the link found nothing defining, so it
+  // is asked for in the language a linker writes when no other is chosen, as
+  // rustc asks for it.
+  auto result_or = RunProcessCaptured(
+      ProcessRequest{
+          .exe = cxx,
+          .args = std::move(args),
+          .environment = {{.name = "LC_ALL", .value = "C"}}});
   if (!result_or) {
-    return diag::Fail(
-        diag::DiagCode::kHostIoError, std::move(result_or.error()));
+    return std::unexpected<LinkFailure>(
+        diag::Make(diag::DiagCode::kHostIoError, std::move(result_or.error())));
   }
-  if (result_or->exit_code != 0) {
-    return std::unexpected(
-        diag::Make(
-            diag::DiagCode::kHostBuildFailed, "linking the program failed")
-            .WithNote("{}", result_or->stderr_text));
+  if (result_or->exit_code == 0) {
+    return {};
   }
-  return {};
+  UndefinedNames undefined = ReadUndefinedNames(result_or->stderr_text);
+  if (!undefined.names.empty()) {
+    return std::unexpected<LinkFailure>(std::move(undefined));
+  }
+  return std::unexpected<LinkFailure>(
+      diag::Make(diag::DiagCode::kHostBuildFailed, "linking the program failed")
+          .WithNote("{}", result_or->stderr_text));
 }
 
 auto CppProjectSink::Write(

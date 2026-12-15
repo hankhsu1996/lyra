@@ -41,7 +41,7 @@ namespace {
 // How much of each stream is kept. A tool that fails can print without end, and
 // what tells a person why it failed is at the start.
 constexpr std::size_t kKeptPerStream = std::size_t{4} * 1024 * 1024;
-constexpr std::string_view kRestNotShown = "\n... the rest is not shown ...\n";
+constexpr std::string_view kRestNotShown = "... the rest is not shown ...\n";
 
 auto IsExecutableFile(const std::filesystem::path& path) -> bool {
   std::error_code ec;
@@ -97,12 +97,10 @@ auto EnvironmentWith(std::span<const EnvironmentVariable> variables)
 
 // A child as the run's statistics name it: the command line it was started
 // with, which says what it was asked to do.
-auto CommandLine(const std::vector<std::string>& argv) -> std::string {
-  std::string line;
-  for (const std::string& word : argv) {
-    if (!line.empty()) {
-      line += ' ';
-    }
+auto CommandLine(const ProcessRequest& request) -> std::string {
+  std::string line = request.exe.string();
+  for (const std::string& word : request.args) {
+    line += ' ';
     line += word;
   }
   return line;
@@ -116,6 +114,10 @@ struct Running {
   pid_t pid = 0;
   int out_fd = -1;
   int err_fd = -1;
+  // Whether each stream went past the bound, after which what it writes is
+  // read and dropped.
+  bool out_cut = false;
+  bool err_cut = false;
   std::size_t index = 0;
   std::string command;
   std::chrono::steady_clock::time_point started;
@@ -128,16 +130,19 @@ struct StreamOwner {
   bool is_stdout = false;
 };
 
-// Starts `exe` with `argv` and `envp`, its streams arranged by `actions` where
-// any are given. This process holds off the signals that ask it to end so that
-// one thread can answer them, and a child started as it is would hold them off
-// too, so the child is started receiving every signal. Answers the child, or
-// what the system said in refusing to start one.
+// Starts the process `request` describes, its streams arranged by `actions`
+// where any are given. This process holds off the signals that ask it to end so
+// that one thread can answer them, and a child started as it is would hold them
+// off too, so the child is started receiving every signal. Answers the child,
+// or what the system said in refusing to start one.
 auto Spawn(
-    const std::string& exe, std::vector<std::string>& argv, char* const* envp,
-    const posix_spawn_file_actions_t* actions)
+    const ProcessRequest& request, const posix_spawn_file_actions_t* actions)
     -> std::expected<pid_t, base::DiagMessage> {
+  const std::string exe = request.exe.string();
+  std::vector<std::string> argv = BuildArgv(exe, request.args);
   auto argv_ptrs = ToCharPointers(argv);
+  std::vector<std::string> environment = EnvironmentWith(request.environment);
+  auto envp = ToCharPointers(environment);
   sigset_t none_held;
   ::sigemptyset(&none_held);
   posix_spawnattr_t attributes{};
@@ -148,7 +153,7 @@ auto Spawn(
   const std::optional<pid_t> child = StartChild([&]() -> std::optional<pid_t> {
     pid_t pid = 0;
     refused = ::posix_spawn(
-        &pid, exe.c_str(), actions, &attributes, argv_ptrs.data(), envp);
+        &pid, exe.c_str(), actions, &attributes, argv_ptrs.data(), envp.data());
     return refused == 0 ? std::optional<pid_t>{pid} : std::nullopt;
   });
   ::posix_spawnattr_destroy(&attributes);
@@ -160,9 +165,8 @@ auto Spawn(
   return *child;
 }
 
-auto SpawnCaptured(
-    const std::filesystem::path& exe, std::span<const std::string> args,
-    std::size_t index) -> std::expected<Running, base::DiagMessage> {
+auto SpawnCaptured(const ProcessRequest& request, std::size_t index)
+    -> std::expected<Running, base::DiagMessage> {
   // Every end is closed on exec, so a compile started at the same moment from
   // another thread inherits none of them: a write end it held would keep this
   // reader waiting for its end of file until that other compile exited. The
@@ -185,11 +189,8 @@ auto SpawnCaptured(
   posix_spawn_file_actions_adddup2(&actions, out_pipe[1], STDOUT_FILENO);
   posix_spawn_file_actions_adddup2(&actions, err_pipe[1], STDERR_FILENO);
 
-  const std::string exe_str = exe.string();
-  auto argv = BuildArgv(exe_str, args);
-
   const auto started = std::chrono::steady_clock::now();
-  const auto pid = Spawn(exe_str, argv, environ, &actions);
+  const auto pid = Spawn(request, &actions);
   posix_spawn_file_actions_destroy(&actions);
   close(out_pipe[1]);
   close(err_pipe[1]);
@@ -204,7 +205,7 @@ auto SpawnCaptured(
       .out_fd = out_pipe[0],
       .err_fd = err_pipe[0],
       .index = index,
-      .command = CommandLine(argv),
+      .command = CommandLine(request),
       .started = started};
 }
 
@@ -277,8 +278,7 @@ auto RunProcesses(
     // one at a time rather than a stall.
     while (!spawn_failure.has_value() && next < requests.size() &&
            (running.empty() || running.size() < max_concurrent)) {
-      auto spawned =
-          SpawnCaptured(requests[next].exe, requests[next].args, next);
+      auto spawned = SpawnCaptured(requests[next], next);
       if (!spawned) {
         spawn_failure = std::move(spawned.error());
         break;
@@ -323,20 +323,27 @@ auto RunProcesses(
       }
       Running& child = running[owners[entry].child];
       ProcessResult& result = results[child.index];
-      int& fd = owners[entry].is_stdout ? child.out_fd : child.err_fd;
-      std::string& text =
-          owners[entry].is_stdout ? result.stdout_text : result.stderr_text;
+      const bool is_stdout = owners[entry].is_stdout;
+      int& fd = is_stdout ? child.out_fd : child.err_fd;
+      bool& cut = is_stdout ? child.out_cut : child.err_cut;
+      std::string& text = is_stdout ? result.stdout_text : result.stderr_text;
       const ssize_t n = read(fd, buffer.data(), buffer.size());
       if (n > 0) {
-        // The note takes the text past the bound, so it is written once and
-        // whatever is read after it is dropped.
-        if (text.size() < kKeptPerStream) {
-          text.append(
-              buffer.data(),
-              std::min(
-                  static_cast<std::size_t>(n), kKeptPerStream - text.size()));
-          if (text.size() == kKeptPerStream) {
+        // A stream past the bound keeps the whole lines within it, so no line
+        // is shown cut off -- a reader of the text can take every line as the
+        // tool wrote it -- and a single line longer than the bound is cut at
+        // the bound.
+        if (!cut) {
+          text.append(buffer.data(), static_cast<std::size_t>(n));
+          if (text.size() > kKeptPerStream) {
+            const std::size_t line_end = text.rfind('\n', kKeptPerStream - 1);
+            text.resize(
+                line_end == std::string::npos ? kKeptPerStream : line_end + 1);
+            if (!text.ends_with('\n')) {
+              text += '\n';
+            }
             text += kRestNotShown;
+            cut = true;
           }
         }
         continue;
@@ -416,9 +423,14 @@ auto FindOnPath(std::string_view name)
 auto RunProcessCaptured(
     const std::filesystem::path& exe, std::span<const std::string> args)
     -> std::expected<ProcessResult, base::DiagMessage> {
-  const std::array<ProcessRequest, 1> one = {
-      ProcessRequest{.exe = exe, .args = {args.begin(), args.end()}}};
-  auto results = RunProcessesCaptured(one, 1);
+  return RunProcessCaptured(
+      ProcessRequest{
+          .exe = exe, .args = {args.begin(), args.end()}, .environment = {}});
+}
+
+auto RunProcessCaptured(const ProcessRequest& request)
+    -> std::expected<ProcessResult, base::DiagMessage> {
+  auto results = RunProcessesCaptured(std::span(&request, 1), 1);
   if (!results) {
     return std::unexpected(std::move(results.error()));
   }
@@ -444,15 +456,9 @@ auto RunProcessesCaptured(
       [&](std::size_t i) { pieces[i].reset(); });
 }
 
-auto RunProcessStreaming(
-    const std::filesystem::path& exe, std::span<const std::string> args,
-    std::span<const EnvironmentVariable> variables)
+auto RunProcessStreaming(const ProcessRequest& request)
     -> std::expected<int, base::DiagMessage> {
-  const std::string exe_str = exe.string();
-  auto argv = BuildArgv(exe_str, args);
-  auto environment = EnvironmentWith(variables);
-  auto envp = ToCharPointers(environment);
-  const auto pid = Spawn(exe_str, argv, envp.data(), nullptr);
+  const auto pid = Spawn(request, nullptr);
   if (!pid) {
     return std::unexpected(pid.error());
   }
