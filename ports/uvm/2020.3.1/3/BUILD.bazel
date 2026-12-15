@@ -1,0 +1,11 @@
+load("//tools/bazel:ports.bzl", "port")
+
+# uvm-core 2020.3.1, port version 3, fetched and changed as `source.json` says:
+# port version 2 with its HDL access answering as `uvm_hdl.svh` documents for
+# every path, a part select reached as its bits and every failure reported once.
+# Published: its content is the digest below, and content that differs from it
+# is a new port version beside this one, never this one changed.
+port(
+    name = "port",
+    digest = "sha256:a5854756223916646b79b1832f15817e9d719e5c45ab3490e48b7016264df441",
+)

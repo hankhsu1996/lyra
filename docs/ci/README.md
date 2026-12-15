@@ -417,7 +417,7 @@ no examples, so its cases are tests of this repository under `tests/uvm`, judged
 case takes UVM as a user does, from the port Lyra ships with its C -- a uvm-1.2 case by
 `uvm = { version = "1.2" }`, a uvm-core one by `uvm = { version = "2020.3.1" }`. The UVM 1.2
 examples and both libraries are fetched at a pinned release, as the benchmark suite is, and of the
-libraries only the patches their ports state are kept here.
+libraries only the files their ports add and the patches they state are kept here.
 
 Where each case stops is recorded in `tests/paths/llvm.external_designs.yaml`, and a case is held to
 exactly what is listed for it, so the file is the account of what stands between Lyra and each

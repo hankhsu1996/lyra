@@ -1,6 +1,6 @@
 load("//tools/bazel:ports.bzl", "port")
 
-# UVM 1.2, port version 1, fetched and patched as `source.json` says.
+# UVM 1.2, port version 1, fetched and changed as `source.json` says.
 # Published: its content is the digest below, and content that differs from it
 # is a new port version beside this one, never this one changed.
 port(

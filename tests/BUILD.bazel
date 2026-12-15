@@ -868,6 +868,7 @@ CLI_PATH_DATA = [
 CLI_PATH_DEPS = [
     ":framework",
     "//:driver",
+    "//:ports",
     "@googletest//:gtest_main",
     "@libfst",
     "@nlohmann_json//:json",
