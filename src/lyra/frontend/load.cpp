@@ -2,11 +2,13 @@
 
 #include <array>
 #include <cstdint>
+#include <format>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <variant>
 
 #include <slang/analysis/AnalysisManager.h>
@@ -20,6 +22,7 @@
 #include <slang/syntax/SyntaxTree.h>
 #include <slang/syntax/SyntaxVisitor.h>
 
+#include "lyra/base/internal_error.hpp"
 #include "lyra/frontend/coverage_library_text.hpp"
 #include "lyra/frontend/library_texts.hpp"
 #include "lyra/frontend/slang_source_manager.hpp"
@@ -70,10 +73,20 @@ auto AnyAsksForCoverage(
   return visitor.asks;
 }
 
-// A text of Lyra's own, read as the buffer `name`.
+// A text of Lyra's own, read as a buffer the front end holds under the path
+// `name`. It is published text, as a C++ compiler's own headers are system
+// headers to it.
 auto ParseLibraryText(
     slang::driver::Driver& driver, std::string_view text, std::string_view name)
     -> std::shared_ptr<slang::syntax::SyntaxTree> {
+  if (const std::error_code ec =
+          TreatAsPublished(driver, std::format(".../{}", name))) {
+    throw InternalError(
+        std::format(
+            "the front end refused the pattern naming Lyra's text '{}' ({}), "
+            "which Lyra spelled itself",
+            name, ec.message()));
+  }
   return slang::syntax::SyntaxTree::fromText(
       text, driver.sourceManager, "", name, driver.createParseOptionBag());
 }
@@ -104,6 +117,14 @@ void ApplyBaseline(slang::driver::Driver& driver) {
 auto ProcessOptions(slang::driver::Driver& driver) -> bool {
   ApplyBaseline(driver);
   return driver.processOptions(false);
+}
+
+auto TreatAsPublished(slang::driver::Driver& driver, std::string_view pattern)
+    -> std::error_code {
+  if (const std::error_code ec = driver.diagEngine.addIgnorePaths(pattern)) {
+    return ec;
+  }
+  return driver.diagEngine.addIgnoreMacroPaths(pattern);
 }
 
 auto Elaborate(slang::driver::Driver& driver) -> std::optional<ParseResult> {

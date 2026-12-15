@@ -4,6 +4,8 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <system_error>
 
 #include <slang/ast/Compilation.h>
 #include <slang/driver/Driver.h>
@@ -32,6 +34,17 @@ struct ParseResult {
 // driver was given anything to read is the caller's question. Returns false
 // when an option cannot be taken; the front end has said why.
 auto ProcessOptions(slang::driver::Driver& driver) -> bool;
+
+// Tells the driver that the files `pattern` matches, in the front end's own
+// glob syntax, are published text its user did not write and cannot change.
+// Nothing the front end classes as a warning is shown from them, nor from the
+// body of a macro they define wherever the user expands it, whatever severity
+// the reading of the standard or the warning options give it, as a C++
+// compiler hides a system header's warnings. A newer front end that warns of a
+// published text then breaks no build of it. Returns what stopped the driver
+// taking the pattern.
+auto TreatAsPublished(slang::driver::Driver& driver, std::string_view pattern)
+    -> std::error_code;
 
 // Applies the driver's options, reads everything it was pointed at, and
 // elaborates. Returns nullopt when a source could not be read or a syntax
