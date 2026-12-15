@@ -659,9 +659,12 @@ region run until empty leaves one it ran already in the pass for the next, still
 whoever asks what it holds, so processes that keep waking each other, or themselves, move such a
 slot from pass to pass as a chain through the moved regions does; and the bound on a slot's passes
 is what stops a design whose time never advances, its last passes noting which procedures they ran.
-A corner of the run is noticed by that one count, which the corner sets where it arises, rather than
-by a test of every execution, as SystemC's kernel stops at once by emptying its runnable queue
-rather than by asking each process it pops.
+A procedure is told apart there by the identity the run gave it as it made it, which a thread it
+forks and an action its assertion decides carry, so two procedures one macro use wrote at one
+position are counted as two, as a task runtime numbers each task it spawns. A corner of the run is
+noticed by that one count, which the corner sets where it arises, rather than by a test of every
+execution, as SystemC's kernel stops at once by emptying its runnable queue rather than by asking
+each process it pops.
 
 ```mermaid
 flowchart TB

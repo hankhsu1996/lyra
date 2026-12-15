@@ -56,10 +56,25 @@ enum class ThreadCreator : std::uint8_t {
   return false;
 }
 
-// The procedure the code running belongs to, as a report names it. It outlives
-// the execution running it, since what the procedure deferred reports for it
-// after it has ended.
+// One procedure the run made, told apart from every other it made, as a task
+// runtime numbers each task it spawns. Two procedures may run the same code,
+// be written at the same place and be alike in every other respect, and are
+// still two (LRM 9.2), so nothing the design states could stand for this; the
+// run numbers each as it makes it. The default is the run's own work, which
+// belongs to no procedure.
+struct ProcedureId {
+  std::uint64_t value = 0;
+
+  auto operator<=>(const ProcedureId&) const -> std::strong_ordering = default;
+};
+
+// The procedure the code running belongs to: which one it is, and how a report
+// names it. It outlives the execution running it, since what the procedure
+// deferred reports for it after it has ended, and whatever the procedure
+// starts -- a thread it forks, an action its assertion decides -- carries it,
+// being that procedure's work.
 struct ProcedureContext {
+  ProcedureId id;
   // The scope a report raised while it runs names -- a run-time warning or
   // error, the note on a slot that never settles, and a stop's or a crash's
   // ending. Borrowed, and held for the run. Null for a namespace's
@@ -71,9 +86,6 @@ struct ProcedureContext {
   // from outside, and a crash -- may neither allocate nor call anything that
   // does.
   base::SourceLocation written_at{};
-
-  auto operator<=>(const ProcedureContext&) const
-      -> std::strong_ordering = default;
 };
 
 // What belongs to no procedure: the run's own work, where no scope is reported.

@@ -3455,6 +3455,74 @@ TEST(LyraRun, ARunWhoseTimeNeverAdvancesNamesTheProcessesKeepingItThere) {
           "bound.sv:12:20: note: this process in 'Test.m1' ran"),
       std::string::npos)
       << looped.stderr_text;
+
+  // Each `always_comb` is a process of its own (LRM 9.2.2.2), whatever
+  // position it reports, so two written by one macro use are counted apart
+  // though both are named at the macro's use.
+  const auto expanded = *tmp_or / "expanded.sv";
+  std::ofstream(expanded)
+      << "`define TWO_LOOPING always_comb a = ~b; always_comb b = a;\n"
+      << "module Test;\n"
+      << "  logic a = 0;\n"
+      << "  logic b = 0;\n"
+      << "  `TWO_LOOPING\n"
+      << "endmodule\n";
+  const std::vector<std::string> expanded_args = {
+      "run", "--backend", "llvm", "--top", "Test", expanded.string()};
+  const auto twice = RunChildProcess(lyra, expanded_args);
+  ASSERT_THAT(twice, ExitedWithCode(Ne(0)))
+      << twice.stdout_text << twice.stderr_text;
+  const std::string each =
+      "expanded.sv:5:3: note: this process in 'Test' ran 10 times";
+  const auto first = twice.stderr_text.find(each);
+  ASSERT_NE(first, std::string::npos) << twice.stderr_text;
+  EXPECT_NE(twice.stderr_text.find(each, first + 1), std::string::npos)
+      << twice.stderr_text;
+
+  // What a procedure starts is that procedure's work: a thread it forks
+  // (LRM 9.3.2) and the action block of an assertion its evaluation decides
+  // (LRM 16.14) count as it, so neither loop below names more processes than
+  // it has. The action waits, since a run it resumes from a wait is one the
+  // slot counts.
+  const auto forking = *tmp_or / "forking.sv";
+  std::ofstream(forking) << "module Test;\n"
+                         << "  bit a;\n"
+                         << "  initial forever fork a = ~a; join\n"
+                         << "endmodule\n";
+  const std::vector<std::string> forking_args = {
+      "run", "--backend", "llvm", "--top", "Test", forking.string()};
+  const auto forked = RunChildProcess(lyra, forking_args);
+  ASSERT_THAT(forked, ExitedWithCode(Ne(0)))
+      << forked.stdout_text << forked.stderr_text;
+  ASSERT_NE(
+      forked.stderr_text.find(
+          "forking.sv:3:3: note: this process in 'Test' ran"),
+      std::string::npos)
+      << forked.stderr_text;
+  EXPECT_EQ(
+      forked.stderr_text.find("note: this process"),
+      forked.stderr_text.rfind("note: this process"))
+      << forked.stderr_text;
+
+  const auto acting = *tmp_or / "acting.sv";
+  std::ofstream(acting) << "module Test;\n"
+                        << "  bit c;\n"
+                        << "  initial #1 c = 1;\n"
+                        << "  assert property (@(c) 1) begin #0 c = ~c; end\n"
+                        << "endmodule\n";
+  const std::vector<std::string> acting_args = {
+      "run", "--backend", "llvm", "--top", "Test", acting.string()};
+  const auto acted = RunChildProcess(lyra, acting_args);
+  ASSERT_THAT(acted, ExitedWithCode(Ne(0)))
+      << acted.stdout_text << acted.stderr_text;
+  ASSERT_NE(
+      acted.stderr_text.find("acting.sv:4:3: note: this process in 'Test' ran"),
+      std::string::npos)
+      << acted.stderr_text;
+  EXPECT_EQ(
+      acted.stderr_text.find("note: this process"),
+      acted.stderr_text.rfind("note: this process"))
+      << acted.stderr_text;
 }
 
 // LRM 8.4 leaves the result of reaching a member through a null object handle

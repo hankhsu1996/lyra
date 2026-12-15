@@ -139,13 +139,22 @@ builds, so nothing that outlives one lowering may shift when an unrelated entity
     reads through a printed type name (LRM 20.6.1) and a type comparison (LRM 6.23) even where two
     declarations are laid out alike. Where one variant arm serves two concepts, the arm is split
     into one per concept rather than told apart by inspecting its payload.
+13. Identity and equality are independent, and the layer that needs two things told apart is the one
+    that mints what tells them. Two declarations, or two procedures a run makes, can agree in every
+    field and still be two, while two values that agree are one; being immutable does not make a
+    thing mergeable, as C++ gives two objects two addresses whatever they hold and LLVM merges two
+    constants only where `unnamed_addr` says their address is not observed. So a pool that merges
+    entries by content holds only what has no identity of its own, and a consumer never reads an
+    identity off a merged entry's address or off where its source lies -- a position is a value two
+    distinct things share whenever one text writes both.
 
 ## Boundary to Adjacent Layers
 
 - Each IR layer defines its own id kinds and ownership edges. This doc constrains the shape of those
   definitions but does not enumerate them.
-- The runtime uses its own object-level identity (object pointers, handles). Compile-time ids and
-  runtime ids do not alias.
+- The runtime uses its own object-level identity (object pointers, handles), and numbers each
+  procedure it makes, which what that procedure starts carries. Compile-time ids and runtime ids do
+  not alias.
 - [`incremental_build.md`](incremental_build.md) builds its stable keys on invariant 7.
 
 ## Forbidden Shapes
@@ -193,6 +202,9 @@ Each shape below fails an invariant above, and through it [`north_star.md`](nort
 - A key that merges what the layer below compiles differently, or splits what it compiles alike. It
   fails invariant 12: the first runs one instance's code for another, the second compiles one thing
   twice.
+- Two things told apart by the address of an entry a pool merged by content, or by where their
+  source lies. It fails invariant 13: two things written alike, or at one position by one macro use,
+  become one.
 
 ## Notes / Examples
 
