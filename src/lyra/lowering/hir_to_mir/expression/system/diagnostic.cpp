@@ -39,8 +39,8 @@ auto BuildReportCall(
       static_cast<std::int64_t>(process.Resolution().unit_power);
   const mir::ExprId items_array =
       block.Add(BuildPrintItemsArray(unit, block, *items_or, time_unit_power));
-  const mir::ExprId text_id =
-      block.Add(BuildFormatCallExpr(unit, block, items_array));
+  const mir::ExprId text_id = block.Add(
+      BuildFormatCallExpr(unit, block, items_array, FormattedAs::kText));
   const mir::ExprId diagnostic_id =
       block.Add(BuildDiagnosticCallExpr(unit, block));
   return BuildReportCallExpr(unit, frame, entries, diagnostic_id, text_id);

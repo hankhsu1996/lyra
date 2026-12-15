@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -106,12 +107,19 @@ struct HeldWait {
     const UnitLowerer& unit_lowerer, mir::Builder block, mir::ExprId execution)
     -> mir::Stmt;
 
-// Materializes compile-time text as a `value::String` operand and interns it:
-// a string literal is a raw C string in the target, so a construction of the
-// SV `string` type wraps it to satisfy a runtime entry's string parameter.
-// Every synthesized operand that crosses as text -- the text of a report the
-// tool writes itself, among others -- is built here.
+// Materializes compile-time text the tool composed, which holds no zero byte,
+// as a `value::String` operand and interns it: a string literal is a raw C
+// string in the target, so a construction of the SV `string` type wraps it to
+// satisfy a runtime entry's string parameter.
 [[nodiscard]] auto BuildStringValueExpr(
+    const mir::CompilationUnit& unit, mir::Builder block, std::string text)
+    -> mir::ExprId;
+
+// The same text as text rather than a string value, built from the characters
+// of a literal and how many there are, so a zero one stays one (LRM 5.9.1):
+// what a write, a report and a scan read. The text of a report the tool writes
+// itself is built here.
+[[nodiscard]] auto BuildTextExpr(
     const mir::CompilationUnit& unit, mir::Builder block, std::string text)
     -> mir::ExprId;
 
@@ -157,10 +165,10 @@ struct DelayRead {
 [[nodiscard]] auto BuildFilesCallExpr(
     const UnitLowerer& unit_lowerer, mir::Builder block) -> mir::Expr;
 
-// Builds the write of `text`, an SV `string` already interned into `block`, to
-// standard output as one line, the sink and the line ending `$display` writes
-// (LRM 21.2.1). Returns the void call detached; the descriptor and the file-IO
-// broker it is written through are interned into `block` as children.
+// Builds the write of `text`, a string or text already interned into `block`,
+// to standard output as one line, the sink and the line ending `$display`
+// writes (LRM 21.2.1). Returns the void call detached; the descriptor and the
+// file-IO broker it is written through are interned into `block` as children.
 [[nodiscard]] auto BuildStdoutLineCallExpr(
     const UnitLowerer& unit_lowerer, mir::Builder block, mir::ExprId text)
     -> mir::Expr;
@@ -238,16 +246,22 @@ void AppendToolReportStmt(
 [[nodiscard]] auto BuildTimeFormatExpr(
     const mir::CompilationUnit& unit, mir::Builder block) -> mir::ExprId;
 
-// Builds the format-text expression `value::Format(items,
-// runtime.TimeFormat())`: a value-layer free call over the print-item array
-// that yields an SV `string`, taking the engine's `$timeformat` state as an
+// What a format yields of the text it writes: the text, every character of it,
+// of which a destination takes what it keeps by a conversion (LRM 21.3.3,
+// 5.9); or the string that text makes, every NUL dropped (LRM 6.16), made where
+// the text is written.
+enum class FormattedAs : std::uint8_t { kText, kString };
+
+// Builds the format expression `value::Format(items, runtime.TimeFormat())`,
+// or its `FormatAsString` where `as` asks for the string: a value-layer free
+// call over the print-item array, taking the engine's `$timeformat` state as an
 // explicit operand. The `TimeFormat` reader call and the engine handle it reads
-// are interned into `block` as children; the outer Format call is returned
-// detached for the caller to intern. LRM 20.4.3 / 21.2.1: the `$display`,
-// `$info`, and `$sformat` families and the deferred-check cascade all format
-// through this one path.
+// are interned into `block` as children; the outer call is returned detached
+// for the caller to intern. LRM 20.4.3 / 21.2.1: the `$display`, `$info`, and
+// `$sformat` families and the deferred-check cascade all format through this
+// one path.
 [[nodiscard]] auto BuildFormatCallExpr(
     const mir::CompilationUnit& unit, mir::Builder block,
-    mir::ExprId items_array) -> mir::Expr;
+    mir::ExprId items_array, FormattedAs as) -> mir::Expr;
 
 }  // namespace lyra::lowering::hir_to_mir

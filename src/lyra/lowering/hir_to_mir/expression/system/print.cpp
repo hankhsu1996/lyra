@@ -59,8 +59,8 @@ auto EmitFormatThenWrite(
     ProcessLowerer& process, mir::Builder block, mir::ExprId items_array,
     mir::ExprId fd, bool append_newline) -> mir::ExprId {
   auto& unit = process.Owner().Unit();
-  const mir::ExprId text =
-      block.Add(BuildFormatCallExpr(unit, block, items_array));
+  const mir::ExprId text = block.Add(
+      BuildFormatCallExpr(unit, block, items_array, FormattedAs::kText));
   const mir::ExprId files =
       block.Add(BuildFilesCallExpr(process.Owner(), block));
   return block.Add(

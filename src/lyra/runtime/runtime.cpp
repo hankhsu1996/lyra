@@ -536,7 +536,7 @@ void Runtime::WriteStatistics() {
 
 void Runtime::ReportCoverage() {
   for (const std::string& line : assertion_controls_.CoverReport()) {
-    files_.Writeln(support::kStdoutFd, value::String{line});
+    files_.Writeln(support::kStdoutFd, value::ByteString{line});
   }
 }
 

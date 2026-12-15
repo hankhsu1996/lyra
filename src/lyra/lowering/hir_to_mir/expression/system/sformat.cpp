@@ -26,7 +26,8 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/stmt.hpp"
-#include "lyra/support/builtin_fn.hpp"
+#include "lyra/mir/type.hpp"
+#include "lyra/mir/type_id.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/system_subroutine.hpp"
 
@@ -34,30 +35,27 @@ namespace lyra::lowering::hir_to_mir {
 
 namespace {
 
-// The string text a format wrote is: the text taken as a string literal
-// assigned to a string variable, every NUL dropped (LRM 6.16, 21.3.3).
-auto StringFromLiteralText(const mir::CompilationUnit& unit, mir::ExprId text)
-    -> mir::Expr {
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee =
-                  mir::Direct{
-                      .target = support::BuiltinFn::kStringFromLiteralText},
-              .arguments = {text}},
-      .type = unit.builtins.string};
+// What a format yields for a destination of type `destination`: for a string,
+// the string its text makes, as a string literal assigned to one is (LRM
+// 6.16); for any other type, the text, of which the destination keeps what a
+// conversion keeps (LRM 5.9).
+auto FormattedAsFor(const mir::CompilationUnit& unit, mir::TypeId destination)
+    -> FormattedAs {
+  return unit.types.Get(destination).IsDeclaredBy(support::LibraryDecl::kString)
+             ? FormattedAs::kString
+             : FormattedAs::kText;
 }
 
 template <ExprLowerer Lowerer>
 auto BuildSFormatCallExpr(
     Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
-    const support::SFormatSystemSubroutineInfo& info, std::size_t arg_offset)
-    -> diag::Result<mir::Expr> {
+    const support::SFormatSystemSubroutineInfo& info, std::size_t arg_offset,
+    FormattedAs as) -> diag::Result<mir::Expr> {
   // LRM 21.3.3: `$sformat` / `$sformatf` read one argument as the format
   // string and no other, while `$swrite` reads its list as the display tasks
   // do.
   if (info.expects_format_string) {
-    return BuildFormatStringTextExpr(lowerer, frame, call, arg_offset);
+    return BuildFormatStringTextExpr(lowerer, frame, call, arg_offset, as);
   }
 
   auto items_or =
@@ -71,7 +69,7 @@ auto BuildSFormatCallExpr(
   const mir::ExprId items_array =
       block.Add(BuildPrintItemsArray(unit, block, *items_or, time_unit_power));
 
-  return BuildFormatCallExpr(unit, block, items_array);
+  return BuildFormatCallExpr(unit, block, items_array, as);
 }
 
 }  // namespace
@@ -87,11 +85,10 @@ auto LowerSFormatSystemSubroutineCall(
         "expression-position lowering; slang's task binding should reject "
         "them outside statement position");
   }
-  auto text_or = BuildSFormatCallExpr(lowerer, frame, call, info, 0);
-  if (!text_or) return std::unexpected(std::move(text_or.error()));
-  // LRM 21.3.3: `$sformatf` returns the text as a string.
-  return StringFromLiteralText(
-      lowerer.Owner().Unit(), frame.Builder().Add(*std::move(text_or)));
+  // LRM 21.3.3: `$sformatf` returns the text as a string, which holds no
+  // zero character (LRM 6.16).
+  return BuildSFormatCallExpr(
+      lowerer, frame, call, info, 0, FormattedAs::kString);
 }
 
 auto LowerSFormatSystemSubroutineCallStmt(
@@ -102,7 +99,8 @@ auto LowerSFormatSystemSubroutineCallStmt(
   mir::Builder block = frame.Builder();
 
   if (!info.has_output_arg) {
-    auto call_expr_or = BuildSFormatCallExpr(process, frame, call, info, 0);
+    auto call_expr_or =
+        BuildSFormatCallExpr(process, frame, call, info, 0, FormattedAs::kText);
     if (!call_expr_or) return std::unexpected(std::move(call_expr_or.error()));
     const mir::ExprId expr_id = block.Add(*std::move(call_expr_or));
     return mir::Stmt{
@@ -123,20 +121,16 @@ auto LowerSFormatSystemSubroutineCallStmt(
   const mir::TypeId out_type =
       process.Owner().TranslateType(hir_proc.exprs.Get(operands[0]).type);
 
-  auto call_expr_or =
-      BuildSFormatCallExpr(process, steps.Frame(), call, info, 1);
+  auto call_expr_or = BuildSFormatCallExpr(
+      process, steps.Frame(), call, info, 1,
+      FormattedAsFor(process.Owner().Unit(), out_type));
   if (!call_expr_or) return std::unexpected(std::move(call_expr_or.error()));
   const mir::ExprId call_id = body.Add(*std::move(call_expr_or));
 
   // LRM 21.3.3: the formatted text reaches output_var under the LRM 5.9
-  // string-literal assignment rules, so a string destination takes it with
-  // every NUL dropped (LRM 6.16), and an integral or unpacked-byte-array one
-  // conforms it to its own representation.
-  const mir::CompilationUnit& unit = process.Owner().Unit();
+  // string-literal assignment rules.
   const mir::ExprId value_id =
-      unit.types.Get(out_type).IsDeclaredBy(support::LibraryDecl::kString)
-          ? body.Add(StringFromLiteralText(unit, call_id))
-          : ConvertToType(unit, body, call_id, out_type);
+      ConvertToType(process.Owner().Unit(), body, call_id, out_type);
 
   auto stored = AppendStores(process.Owner(), steps.Frame(), *out_or, value_id);
   if (!stored) return std::unexpected(std::move(stored.error()));

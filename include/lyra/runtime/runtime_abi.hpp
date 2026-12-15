@@ -173,9 +173,17 @@ auto lyra_rt_is_cancelled(const void* cancellation, void* out) -> void*;
 
 auto lyra_rt_string_from_text(void* cstr, void* out) -> void*;
 auto lyra_rt_string_default(void* out) -> void*;
-// A print item writing the text of a string as it is.
-auto lyra_rt_text_print_item_make(const void* text, void* out) -> void*;
+// The `length` characters a literal writes from `text`, a zero one included
+// (LRM 5.9.1): as text, and as a print item writing them as they are.
+auto lyra_rt_byte_string_from_text(
+    const void* text, std::int64_t length, void* out) -> void*;
+auto lyra_rt_text_print_item_make(
+    const void* text, std::int64_t length, void* out) -> void*;
 auto lyra_rt_format(
+    void* items, std::uint64_t items_count, const void* time_format,
+    const void* location, void* out) -> void*;
+// The same, completing with the string the text makes (LRM 21.3.3, 6.16).
+auto lyra_rt_format_as_string(
     void* items, std::uint64_t items_count, const void* time_format,
     const void* location, void* out) -> void*;
 void lyra_rt_writeln(void* files, std::int64_t descriptor, void* text);
@@ -1703,9 +1711,8 @@ void lyra_rt_assert(bool holds, const char* message, const void* location);
 auto lyra_rt_string_from_bits(
     const void* bits, std::int64_t bits_width, bool bits_are_four_state,
     void* out) -> void*;
-// LRM 6.16: text taken as a string literal assigned to a string variable, its
-// NUL bytes removed.
-auto lyra_rt_string_from_literal_text(const void* text, void* out) -> void*;
+// A string's characters as text (LRM 21.3.4.3, 5.9).
+auto lyra_rt_string_as_text(const void* value, void* out) -> void*;
 // The C string a `string` crosses the DPI-C boundary as (LRM 35.5.6). It points
 // into the SV value, which outlives the call, so the foreign side may read it
 // for the call's duration.
@@ -1746,18 +1753,21 @@ void lyra_rt_string_bintoa(
     bool number_is_signed, bool number_is_four_state);
 void lyra_rt_string_realtoa(void* value, const void* number);
 
-// LRM 21.3.4.3 `$sscanf`, resolved through the domain of the text it reads.
-// The completion leads with the count of input items and the count of outputs
-// written, then carries one value per output, each of the type `answer_type`
-// states for it. The hierarchical name a `%m` answers and the time scale a
-// `%t` is read against are facts of the call site, so they arrive as operands.
-auto lyra_rt_string_scan_string(
+// LRM 21.3.4.3 `$sscanf` of the text `input`. The completion leads with the
+// count of input items and the count of outputs written, then carries one value
+// per output, each of the type `answer_type` states for it. The hierarchical
+// name a `%m` answers and the time scale a `%t` is read against are facts of
+// the call site, so they arrive as operands.
+auto lyra_rt_scan_string(
     const void* input, const void* format, const void* scope_path,
     const void* time_format, std::int64_t timeunit_power, const void* location,
     const void* answer_type, void* out) -> void*;
 // The text `$sscanf` reads an unpacked array of bytes as: the characters of the
 // array's stream `run`, a zero byte included.
-auto lyra_rt_string_of_characters(const void* run, void* out) -> void*;
+auto lyra_rt_byte_string_of_characters(const void* run, void* out) -> void*;
+// Text as the stream of an unpacked array of bytes holding its characters,
+// every one kept (LRM 5.9, 7.6).
+auto lyra_rt_byte_string_to_bit_vec(const void* text, void* out) -> void*;
 
 auto lyra_rt_string_add(const void* lhs, const void* rhs, void* out) -> void*;
 auto lyra_rt_string_concat(void* parts, std::uint64_t parts_count, void* out)
@@ -2497,6 +2507,12 @@ auto lyra_rt_format_runtime(
     const void* scope_path, const void* library_binding,
     const void* time_format, std::int64_t timeunit_power, const void* location,
     void* out) -> void*;
+// The same, completing with the string the text makes (LRM 21.3.3, 6.16).
+auto lyra_rt_format_runtime_as_string(
+    const void* format, void* args, std::uint64_t args_count,
+    const void* scope_path, const void* library_binding,
+    const void* time_format, std::int64_t timeunit_power, const void* location,
+    void* out) -> void*;
 auto lyra_rt_integral_format_arg_make(
     const void* value, std::int64_t value_width, bool value_is_signed,
     bool value_is_four_state, void* out) -> void*;
@@ -2870,6 +2886,7 @@ auto lyra_rt_discarded_write(const void* element_type) noexcept -> void*;
 // there.
 void lyra_rt_string_destroy(void* object);
 void lyra_rt_bitvec_destroy(void* object);
+void lyra_rt_byte_string_destroy(void* object);
 void lyra_rt_managedref_destroy(void* object);
 void lyra_rt_hierarchy_segment_destroy(void* object);
 void lyra_rt_trigger_destroy(void* object);
@@ -2898,6 +2915,7 @@ void lyra_rt_object_write_destroy(void* object);
 void lyra_rt_leased_reference_destroy(void* object);
 auto lyra_rt_string_copy(const void* value, void* out) -> void*;
 auto lyra_rt_bitvec_copy(const void* value, void* out) -> void*;
+auto lyra_rt_byte_string_copy(const void* value, void* out) -> void*;
 auto lyra_rt_managedref_copy(const void* value, void* out) -> void*;
 auto lyra_rt_shared_pointer_copy(const void* value, void* out) -> void*;
 auto lyra_rt_leased_reference_copy(const void* value, void* out) -> void*;
@@ -2915,6 +2933,7 @@ auto lyra_rt_any_reference_copy(const void* value, void* out) -> void*;
 auto lyra_rt_weak_reference_copy(const void* value, void* out) -> void*;
 auto lyra_rt_string_relocate(void* value, void* out) -> void*;
 auto lyra_rt_bitvec_relocate(void* value, void* out) -> void*;
+auto lyra_rt_byte_string_relocate(void* value, void* out) -> void*;
 auto lyra_rt_managedref_relocate(void* value, void* out) -> void*;
 auto lyra_rt_shared_pointer_relocate(void* value, void* out) -> void*;
 auto lyra_rt_print_item_relocate(void* value, void* out) -> void*;

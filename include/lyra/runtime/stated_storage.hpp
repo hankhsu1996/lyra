@@ -41,6 +41,7 @@
 #include "lyra/value/any.hpp"
 #include "lyra/value/any_value.hpp"
 #include "lyra/value/bit_vec.hpp"
+#include "lyra/value/byte_string.hpp"
 #include "lyra/value/container_class.hpp"
 #include "lyra/value/container_core.hpp"
 #include "lyra/value/dpi_open_array.hpp"
@@ -143,6 +144,7 @@ constexpr void ForEachDeclaredObjectClass(const Visit& visit) {
   visit(LibraryDecl::kPrintItem, BuiltIn<value::PrintItem>{});
   visit(LibraryDecl::kFormatSpec, BuiltIn<value::FormatSpec>{});
   visit(LibraryDecl::kFormatArg, BuiltIn<value::FormatArg>{});
+  visit(LibraryDecl::kByteString, BuiltIn<value::ByteString>{});
   visit(
       LibraryDecl::kDpiOpenArray,
       BuiltIn<value::DpiOpenArray, value::DpiOpenArrayOf<svBitVecVal>>{});

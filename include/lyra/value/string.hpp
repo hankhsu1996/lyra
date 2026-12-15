@@ -5,7 +5,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
-#include <iterator>
 #include <optional>
 #include <span>
 #include <string>
@@ -15,6 +14,7 @@
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/value/bit_vec.hpp"
+#include "lyra/value/byte_string.hpp"
 #include "lyra/value/concepts.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/integral_words.hpp"
@@ -36,23 +36,13 @@ namespace lyra::value {
 // methods so emitted code dispatches `receiver.Method(args)` exactly the way
 // it would on any other class. Each answers with the type the clause gives it,
 // and takes an index or a character of whatever integral type names one.
+//
+// A string holds no zero character (LRM 6.16), so nothing makes one from bytes
+// but the rule that drops every zero byte, and a C string, which holds none.
 class String {
  public:
   String() = default;
   explicit String(const char* s) : impl_(CStringText(s)) {
-  }
-  explicit String(std::string s) : impl_(std::move(s)) {
-  }
-  explicit String(std::string_view s) : impl_(s) {
-  }
-
-  // LRM 21.3.4.3: $sscanf reads an unpacked array of byte as the characters
-  // its elements hold, in order, which `run` holds as the array's stream. A
-  // zero byte among them is a character like any other -- the scan itself
-  // decides what a NUL means there -- so this text is the scan's, and is never
-  // a string value the program holds (LRM 6.16).
-  [[nodiscard]] static auto OfCharacters(const BitVec& run) -> String {
-    return String{BytesOf(run.View())};
   }
 
   // LRM 6.16: an integral value cast to a string is taken as a string literal
@@ -60,19 +50,30 @@ class String {
   // (the packed `8'h00` of LRM 11.10.3) strips to the empty string.
   [[nodiscard]] static auto FromIntegral(const ConstIntegralView& bits)
       -> String {
-    return WithoutNul(BytesOf(bits));
+    return FromLiteralText(ByteString(BytesOf(bits)));
   }
   template <IntegralValue Bits>
   [[nodiscard]] static auto FromIntegral(const Bits& bits) -> String {
     return FromIntegral(bits.AsWords().View());
   }
 
-  // LRM 6.16: `text` taken as a string literal assigned to a string variable,
-  // which holds no NUL, so every NUL in it is dropped. Text a format wrote, or
-  // a scan read from a file, may hold one -- binary data, a character of zero
-  // -- which a file holds and a string value does not.
-  [[nodiscard]] static auto FromLiteralText(const String& text) -> String {
-    return WithoutNul(text.impl_);
+  // LRM 6.16, 5.9: `text` taken as a string literal assigned to a string
+  // variable, which holds no NUL, so every NUL in it is dropped.
+  [[nodiscard]] static auto FromLiteralText(std::string_view text) -> String {
+    return FromLiteralText(ByteString(std::string(text)));
+  }
+  // The same of text the string takes over, every NUL dropped in the buffer the
+  // text already holds.
+  [[nodiscard]] static auto FromLiteralText(ByteString text) -> String {
+    std::string bytes = std::move(text).IntoBytes();
+    std::erase(bytes, '\0');
+    return Holding(std::move(bytes));
+  }
+
+  // The characters as text, which a scan reads, a line of the string is written
+  // as, and an integral variable takes (LRM 21.3.4.3, 5.9).
+  [[nodiscard]] auto AsText() const -> ByteString {
+    return ByteString{impl_};
   }
 
   // LRM 11.4.5 `==` / `!=`: string equality is exact content equality (strings
@@ -135,11 +136,11 @@ class String {
     for (std::size_t i = 0; i < count; ++i) {
       out.append(part(i).impl_);
     }
-    return String{std::move(out)};
+    return Holding(std::move(out));
   }
 
   [[nodiscard]] auto operator+(const String& o) const -> String {
-    return String{impl_ + o.impl_};
+    return Holding(impl_ + o.impl_);
   }
 
   // LRM 11.4.12.2: when at least one inner operand is string-typed or the
@@ -154,7 +155,7 @@ class String {
     for (std::int64_t i = 0; i < count; ++i) {
       out.append(impl_);
     }
-    return String{std::move(out)};
+    return Holding(std::move(out));
   }
 
   // LRM 20.6.2 `$bits`: a string occupies 8 bits per character (LRM 6.16, a
@@ -265,7 +266,7 @@ class String {
     std::ranges::transform(out, out.begin(), [](unsigned char ch) {
       return static_cast<char>(std::toupper(ch));
     });
-    return String{std::move(out)};
+    return Holding(std::move(out));
   }
 
   // LRM 6.16.5. Receiver unchanged.
@@ -274,7 +275,7 @@ class String {
     std::ranges::transform(out, out.begin(), [](unsigned char ch) {
       return static_cast<char>(std::tolower(ch));
     });
-    return String{std::move(out)};
+    return Holding(std::move(out));
   }
 
   // LRM 6.16.6: compare() yields an SV int. ANSI C strcmp semantics:
@@ -306,7 +307,7 @@ class String {
     if (!from || !to || *to < *from) {
       return String{};
     }
-    return String{impl_.substr(*from, *to - *from + 1)};
+    return Holding(impl_.substr(*from, *to - *from + 1));
   }
 
   // LRM 6.16.9: the ato* family yields an SV integer (4-state). Parse leading
@@ -385,12 +386,12 @@ class String {
   void SetBinary(std::int64_t i);
 
  private:
-  // The string value `text` makes once every NUL is dropped (LRM 6.16).
-  [[nodiscard]] static auto WithoutNul(std::string_view text) -> String {
-    std::string out;
-    std::ranges::copy_if(
-        text, std::back_inserter(out), [](char c) { return c != '\0'; });
-    return String{std::move(out)};
+  // The string holding `text`, which a string's own operations made out of
+  // strings or a dropping rule made, so it holds no zero character.
+  [[nodiscard]] static auto Holding(std::string text) -> String {
+    String held;
+    held.impl_ = std::move(text);
+    return held;
   }
 
   // Hand-rolled to avoid std::from_chars's pointer-pair API; accumulates one
@@ -419,14 +420,6 @@ class String {
 
   std::string impl_;
 };
-
-// LRM 5.9: a string value assigned to an integral variable is right-justified
-// -- a destination wider than the text pads its leftmost bits with zeros, and a
-// narrower one truncates the leftmost characters.
-template <IntegralValue R>
-[[nodiscard]] auto FromString(const String& text) -> R {
-  return FromBytes<R>(text.View());
-}
 
 static_assert(LyraValue<String>);
 static_assert(CaseEqualComparable<String>);

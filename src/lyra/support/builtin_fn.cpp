@@ -1440,6 +1440,14 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "format_runtime",
           .declaration = ValueFunction("FormatRuntime")};
+    case BuiltinFn::kFormatAsString:
+      return {
+          .name = "format_as_string",
+          .declaration = ValueFunction("FormatAsString")};
+    case BuiltinFn::kFormatRuntimeAsString:
+      return {
+          .name = "format_runtime_as_string",
+          .declaration = ValueFunction("FormatRuntimeAsString")};
     case BuiltinFn::kRenderedFormatArgMake:
       return {
           .name = "rendered_format_arg_make",
@@ -1538,10 +1546,15 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = ValueFunction("ScanString"),
           .type_parameters = TypeParameters::kPack,
           .answer_told = AnswerTold::kAnswerType};
-    case BuiltinFn::kStringOfCharacters:
+    case BuiltinFn::kByteStringOfCharacters:
       return {
-          .name = "string_of_characters",
+          .name = "byte_string_of_characters",
           .declaration = StaticFactory{"OfCharacters"},
+          .takes_the_location = false};
+    case BuiltinFn::kStringAsText:
+      return {
+          .name = "string_as_text",
+          .declaration = Method{"AsText"},
           .takes_the_location = false};
     case BuiltinFn::kFileOpen:
       return {
@@ -3421,13 +3434,13 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = StaticFactory{"FromIntegral"},
           .takes_the_location = false,
           .operands = {kBits}};
-    case BuiltinFn::kStringFromLiteralText:
+    case BuiltinFn::kIntegralFromText:
+      return IntegralEntry(IntegralOp::kFromText, ValueFunction("FromText"));
+    case BuiltinFn::kByteStringToBitVec:
       return {
-          .name = "string_from_literal_text",
-          .declaration = StaticFactory{"FromLiteralText"},
+          .name = "byte_string_to_bit_vec",
+          .declaration = Method{"ToBitVec"},
           .takes_the_location = false};
-    case BuiltinFn::kIntegralFromString:
-      return IntegralEntry(IntegralOp::kFromText, ValueFunction("FromString"));
     case BuiltinFn::kDynamicArrayFromArray:
       return {
           .name = "dynamic_array_from_array",
@@ -3729,6 +3742,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
     case BuiltinFn::kStringFromText:
       return {
           .name = "from_text",
+          .declaration = Constructor{},
+          .takes_the_location = false};
+    case BuiltinFn::kByteStringFromText:
+      return {
+          .name = "byte_string_from_text",
           .declaration = Constructor{},
           .takes_the_location = false};
     // A wildcard index is built over a value whose type nothing else states

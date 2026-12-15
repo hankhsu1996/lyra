@@ -61,7 +61,7 @@ auto Scope::HierarchicalPathOf(const lyra::value::String& below) const
     }
     path.append(below.View());
   }
-  return lyra::value::String(std::move(path));
+  return lyra::value::String::FromLiteralText(path);
 }
 
 // Each segment is the scope's own LRM 27.6 display form, indices included.

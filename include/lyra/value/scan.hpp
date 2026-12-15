@@ -12,6 +12,8 @@
 #include <variant>
 
 #include "lyra/base/source_location.hpp"
+#include "lyra/value/bit_vec.hpp"
+#include "lyra/value/byte_string.hpp"
 #include "lyra/value/format.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/integral_words.hpp"
@@ -23,13 +25,15 @@ namespace lyra::value {
 
 // Where a converted field is stored (LRM 21.3.4.3, 21.6): an integral value
 // written in place at the width its view states, a real of either precision,
-// or a string.
-using ScanTarget = std::variant<IntegralView, Real*, ShortReal*, String*>;
+// a string, or the run of bits an unpacked array of bytes takes text as, its
+// characters in order (LRM 5.9, 6.24.3).
+using ScanTarget =
+    std::variant<IntegralView, Real*, ShortReal*, String*, BitVec*>;
 
 // The single character `%c` reads, "whose 8-bit ASCII value is returned" (LRM
-// 21.3.4.3): an integral or a real variable takes it as that 8-bit number, and
-// a string as the character itself, which is what casting that number to a
-// string gives (LRM 6.16).
+// 21.3.4.3): an integral or a real variable takes it as that 8-bit number, a
+// string as the character itself, which is what casting that number to a
+// string gives (LRM 6.16), and an array of bytes as one element holding it.
 struct Character {
   unsigned char code;
 };
@@ -37,8 +41,8 @@ struct Character {
 // What one conversion reads from its field (LRM 21.3.4.3 Table 21-7, 21.6): a
 // number, as many bits wide as its digits need and signed where its digits are
 // decimal, so it reaches a variable of another width as a number of that sign
-// does; a real number; text; or a character.
-using ScanField = std::variant<WrittenWords, Real, String, Character>;
+// does; a real number; text, whatever bytes the field held; or a character.
+using ScanField = std::variant<WrittenWords, Real, ByteString, Character>;
 
 // LRM 21.3.4.3(a): a null character counts as white space -- and so separates
 // input fields -- under `$sscanf` alone. Every other scan source delimits on
@@ -191,7 +195,9 @@ class ScanSlot<T> {
 
 // The same, into a value of a type the library defines, where it lies.
 template <typename T>
-  requires(IntegralValue<T> || kIsReal<T> || std::same_as<T, String>)
+  requires(
+      IntegralValue<T> || kIsReal<T> || std::same_as<T, String> ||
+      std::same_as<T, BitVec>)
 void StoreField(const ScanField& field, T& out) {
   detail::ScanSlot<T> slot(out);
   StoreField(field, slot.Target());
@@ -222,10 +228,11 @@ auto Scan(
   return answer;
 }
 
-// LRM 21.3.4.3 `$sscanf`, a scan of a string.
+// LRM 21.3.4.3 `$sscanf`, a scan of the characters of a string or of an
+// unpacked array of bytes.
 template <typename... Targets>
 auto ScanString(
-    const String& input, const String& format, const String& scope_path,
+    const ByteString& input, const String& format, const String& scope_path,
     const TimeFormat& time_format, std::int64_t timeunit_power,
     base::SourceLocation at) -> Tuple<Integer, Integer, Targets...> {
   StringScanInput source(input.View());

@@ -14,10 +14,10 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/support/integral_operation.hpp"
+#include "lyra/value/byte_string.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/integral_operation.hpp"
 #include "lyra/value/integral_words.hpp"
-#include "lyra/value/string.hpp"
 #include "svdpi.h"
 
 namespace lyra::runtime {
@@ -134,7 +134,7 @@ class EntryOperands {
     scalar = operand.scalar;
   }
   static void Receive(const HandedOperand& operand, std::string_view& text) {
-    text = static_cast<const value::String*>(operand.address)->View();
+    text = static_cast<const value::ByteString*>(operand.address)->View();
   }
   static void Receive(
       const HandedOperand& operand, const svBitVecVal*& vector) {

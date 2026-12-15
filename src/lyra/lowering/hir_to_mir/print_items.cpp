@@ -761,18 +761,14 @@ auto BuildPrintItemExpr(
     const RuntimePrintItem& item, std::int64_t time_unit_power) -> mir::Expr {
   return std::visit(
       Overloaded{
+          // The characters of the literal and how many it writes, so a zero
+          // one is written as any other (LRM 21.2.1, 5.9.1).
           [&](const RuntimePrintLiteral& lit) -> mir::Expr {
-            const mir::ExprId text_lit = block.Add(
-                mir::Expr{
-                    .data = mir::StringLiteral{.value = lit.text},
-                    .type = unit.builtins.string});
+            const mir::ExprId length =
+                mir::BuildMachineCount(unit, block, lit.text.size());
             const mir::ExprId text = block.Add(
-                mir::Expr{
-                    .data =
-                        mir::CallExpr{
-                            .callee = mir::Construct{},
-                            .arguments = {text_lit}},
-                    .type = unit.builtins.string});
+                mir::MakeStringLiteral(
+                    unit.builtins.machine_c_string, lit.text));
             return mir::Expr{
                 .data =
                     mir::CallExpr{
@@ -780,7 +776,7 @@ auto BuildPrintItemExpr(
                             mir::Direct{
                                 .target =
                                     support::BuiltinFn::kTextPrintItemMake},
-                        .arguments = {mir::Borrow(unit, block, text)}},
+                        .arguments = {text, length}},
                 .type = unit.builtins.print_item};
           },
           [&](const RuntimePrintValue& v) -> mir::Expr {
@@ -858,15 +854,16 @@ auto BuildDisplayListPrintItems(
 
 namespace {
 
-// The call yielding the formatted text where the parse of the format string
-// and the binding of its directives happen at simulation time (LRM 21.3.3).
+// The call formatting at simulation time, where the format string is parsed
+// and its directives bound (LRM 21.3.3), yielding the text or, where `as`
+// asks, the string it makes.
 // The format string lowers to an SV `string`, and each argument after it
 // becomes a bare type-erased operand, since no directive is known yet to bind
 // it to a conversion.
 template <ExprLowerer Lowerer>
 auto BuildRuntimeFormatCallExpr(
     Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
-    std::size_t arg_offset) -> diag::Result<mir::Expr> {
+    std::size_t arg_offset, FormattedAs as) -> diag::Result<mir::Expr> {
   auto& unit = lowerer.Owner().Unit();
   std::vector<hir::ExprId> args;
   args.reserve(call.arguments.size());
@@ -921,16 +918,26 @@ auto BuildRuntimeFormatCallExpr(
   const mir::ExprId time_unit_power = mir::BuildMachineIntLiteral(
       unit, body, static_cast<std::int64_t>(lowerer.Resolution().unit_power));
 
+  const auto [entry, type] = [&] {
+    switch (as) {
+      case FormattedAs::kText:
+        return std::pair{
+            support::BuiltinFn::kFormatRuntime, unit.builtins.byte_string};
+      case FormattedAs::kString:
+        return std::pair{
+            support::BuiltinFn::kFormatRuntimeAsString, unit.builtins.string};
+    }
+    std::unreachable();
+  }();
   const mir::ExprId formatted = body.Add(
       mir::Expr{
           .data =
               mir::CallExpr{
-                  .callee =
-                      mir::Direct{.target = support::BuiltinFn::kFormatRuntime},
+                  .callee = mir::Direct{.target = entry},
                   .arguments =
                       {format_id, operands_array, path_id, binding_id,
                        time_format_id, time_unit_power}},
-          .type = unit.builtins.string});
+          .type = type});
   return steps.Build(formatted);
 }
 
@@ -956,7 +963,7 @@ auto BuildPrintItemsArray(
 template <ExprLowerer Lowerer>
 auto BuildFormatStringTextExpr(
     Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
-    std::size_t arg_offset) -> diag::Result<mir::Expr> {
+    std::size_t arg_offset, FormattedAs as) -> diag::Result<mir::Expr> {
   const std::span<const std::optional<hir::ExprId>> arguments{call.arguments};
   if (arg_offset >= arguments.size() || !arguments[arg_offset].has_value()) {
     throw InternalError(
@@ -987,10 +994,10 @@ auto BuildFormatStringTextExpr(
       const mir::ExprId items_array = block.Add(BuildPrintItemsArray(
           unit, block, *items,
           static_cast<std::int64_t>(lowerer.Resolution().unit_power)));
-      return BuildFormatCallExpr(unit, block, items_array);
+      return BuildFormatCallExpr(unit, block, items_array, as);
     }
   }
-  return BuildRuntimeFormatCallExpr(lowerer, frame, call, arg_offset);
+  return BuildRuntimeFormatCallExpr(lowerer, frame, call, arg_offset, as);
 }
 
 template auto BuildDisplayListPrintItems(
@@ -1001,10 +1008,10 @@ template auto BuildDisplayListPrintItems(
     support::PrintRadix, std::size_t)
     -> diag::Result<std::vector<RuntimePrintItem>>;
 template auto BuildFormatStringTextExpr(
-    ProcessLowerer&, WalkFrame, const hir::CallExpr&, std::size_t)
+    ProcessLowerer&, WalkFrame, const hir::CallExpr&, std::size_t, FormattedAs)
     -> diag::Result<mir::Expr>;
 template auto BuildFormatStringTextExpr(
-    const StructuralScopeLowerer&, WalkFrame, const hir::CallExpr&, std::size_t)
-    -> diag::Result<mir::Expr>;
+    const StructuralScopeLowerer&, WalkFrame, const hir::CallExpr&, std::size_t,
+    FormattedAs) -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

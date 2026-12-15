@@ -93,11 +93,14 @@ auto ToIntegral(
     return mir::MakeIntegralConversion(
         unit, block.Body(), operand, destination);
   }
-  // LRM 5.9: right-justified into the destination type.
-  if (source.IsDeclaredBy(support::LibraryDecl::kString)) {
+  // LRM 5.9: text right-justified into the destination type, every byte kept;
+  // a string is read as its characters.
+  if (source.IsDeclaredBy(support::LibraryDecl::kByteString) ||
+      source.IsDeclaredBy(support::LibraryDecl::kString)) {
     return mir::MakeBuiltinCall(
-        unit, block.Body(), support::BuiltinFn::kIntegralFromString,
-        std::nullopt, {operand}, destination);
+        unit, block.Body(), support::BuiltinFn::kIntegralFromText, std::nullopt,
+        {ConvertToType(unit, block, operand, unit.builtins.byte_string)},
+        destination);
   }
   RefuseConversion("an integral type");
 }
@@ -136,6 +139,26 @@ auto ToString(
   RefuseConversion("a string");
 }
 
+// The characters a string or an unpacked array of bytes holds, read as text, a
+// zero one included, which is what a scan of either reads (LRM 21.3.4.3) and
+// what a line written of a string writes.
+auto ToText(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId operand,
+    mir::TypeId destination) -> mir::Expr {
+  if (unit.types.Get(block.Get(operand).type)
+          .IsDeclaredBy(support::LibraryDecl::kString)) {
+    return mir::MakeBuiltinCall(
+        unit, block.Body(), support::BuiltinFn::kStringAsText, operand, {},
+        destination);
+  }
+  if (IsArrayOfBytes(unit, block.Get(operand).type)) {
+    return mir::MakeBuiltinCall(
+        unit, block.Body(), support::BuiltinFn::kByteStringOfCharacters,
+        std::nullopt, {CharactersOf(unit, block, operand)}, destination);
+  }
+  RefuseConversion("text");
+}
+
 // LRM 7.8.1: a wildcard index is any integral value, kept at the type it was
 // written in and identified by its magnitude, so the index is built over the
 // value as it is.
@@ -152,13 +175,23 @@ auto ToWildcardIndex(
 }
 
 // The bits text `operand` spells, as a run of bits, the first character most
-// significant: a string's characters, or an integral value's bytes, which a
-// string literal is (LRM 5.9), a value whose width is no whole number of bytes
-// read as though zero-filled on its left to one (LRM 6.16).
+// significant: the characters of text or of a string, or an integral value's
+// bytes, which a string literal is (LRM 5.9), a value whose width is no whole
+// number of bytes read as though zero-filled on its left to one (LRM 6.16). A
+// run of bits is already the stream of the characters a conversion read.
 auto RunOfText(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId operand)
     -> mir::ExprId {
   const mir::Type& source = unit.types.Get(block.Get(operand).type);
+  if (source.IsDeclaredBy(support::LibraryDecl::kBitVec)) {
+    return operand;
+  }
+  if (source.IsDeclaredBy(support::LibraryDecl::kByteString)) {
+    return block.Add(
+        mir::MakeBuiltinCall(
+            unit, block.Body(), support::BuiltinFn::kByteStringToBitVec,
+            operand, {}, unit.builtins.bit_vec));
+  }
   if (source.IsDeclaredBy(support::LibraryDecl::kString)) {
     return CharactersOf(unit, block, operand);
   }
@@ -390,7 +423,7 @@ auto IsArrayOfBytes(const mir::CompilationUnit& unit, mir::TypeId type)
 
 auto TypeReadInto(const mir::CompilationUnit& unit, mir::TypeId variable)
     -> mir::TypeId {
-  if (IsArrayOfBytes(unit, variable)) return unit.builtins.string;
+  if (IsArrayOfBytes(unit, variable)) return unit.builtins.bit_vec;
   const mir::Type& type = unit.types.Get(variable);
   if (!type.IsDeclaredBy(support::LibraryDecl::kString) && !type.IsIntegral() &&
       !type.Is<mir::RealType>()) {
@@ -458,10 +491,11 @@ auto BuildValueConversion(
             return ToClassHandle(unit, block, operand_id, dst_type);
           },
           // Of the types the library declares, a value is converted into a
-          // container sized while the program runs, a string (LRM 6.16), and
-          // an index of a wildcard-indexed array, which an integral value
-          // names as an index kept with its type (LRM 7.8.1); nothing is
-          // converted into any other.
+          // container sized while the program runs, a string (LRM 6.16),
+          // text, which a string or an array of bytes is read as, and an
+          // index of a wildcard-indexed array, which an integral value names
+          // as an index kept with its type (LRM 7.8.1); nothing is converted
+          // into any other.
           [&](const mir::LibraryType& t) {
             const mir::Type& to = unit.types.Get(dst_type);
             // LRM 13.5.2: a `ref` formal binds an actual of an equivalent
@@ -483,6 +517,9 @@ auto BuildValueConversion(
             }
             if (to.IsDeclaredBy(support::LibraryDecl::kString)) {
               return ToString(unit, block, operand_id, dst_type);
+            }
+            if (to.IsDeclaredBy(support::LibraryDecl::kByteString)) {
+              return ToText(unit, block, operand_id, dst_type);
             }
             if (to.IsDeclaredBy(support::LibraryDecl::kWildcardIndex)) {
               return ToWildcardIndex(unit, block, operand_id, dst_type);

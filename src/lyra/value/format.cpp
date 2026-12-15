@@ -187,7 +187,7 @@ auto ApplyFieldWidth(std::string body, const FormatSpec& spec) -> std::string {
 }
 
 auto StringConversionText(const BitVec& run) -> String {
-  return String{FormatStringBody(run.View())};
+  return String::FromLiteralText(ByteString(FormatStringBody(run.View())));
 }
 
 auto FormatArg::Characters(const String& text, const String& pattern)
@@ -264,7 +264,7 @@ auto WritesUnformattedData(FormatKind kind) -> bool {
 
 auto Format(
     std::span<const PrintItem> items, const TimeFormat& time_format,
-    base::SourceLocation at) -> String {
+    base::SourceLocation at) -> ByteString {
   const base::SourceLocationScope bound(at);
   FormatContext ctx(time_format);
   for (const PrintItem& item : items) {
@@ -277,14 +277,14 @@ auto Format(
         },
         item.Form());
   }
-  return String(std::move(ctx.out));
+  return ByteString(std::move(ctx.out));
 }
 
 auto FormatRuntime(
     const String& format, std::span<const FormatArg> args,
     const String& scope_path, const String& library_binding,
     const TimeFormat& time_format, std::int64_t timeunit_power,
-    base::SourceLocation at) -> String {
+    base::SourceLocation at) -> ByteString {
   const base::SourceLocationScope bound(at);
   const auto power = static_cast<std::int32_t>(timeunit_power);
   const FormatParseResult parsed = ParseFormatString(format.View());
@@ -337,7 +337,23 @@ auto FormatRuntime(
         break;
     }
   }
-  return String(std::move(ctx.out));
+  return ByteString(std::move(ctx.out));
+}
+
+auto FormatAsString(
+    std::span<const PrintItem> items, const TimeFormat& time_format,
+    base::SourceLocation at) -> String {
+  return String::FromLiteralText(Format(items, time_format, at));
+}
+
+auto FormatRuntimeAsString(
+    const String& format, std::span<const FormatArg> args,
+    const String& scope_path, const String& library_binding,
+    const TimeFormat& time_format, std::int64_t timeunit_power,
+    base::SourceLocation at) -> String {
+  return String::FromLiteralText(FormatRuntime(
+      format, args, scope_path, library_binding, time_format, timeunit_power,
+      at));
 }
 
 auto FormatIntegralOperand(
@@ -453,13 +469,10 @@ FormatSpec::FormatSpec(
       timeunit_power(static_cast<std::int32_t>(timeunit_power)) {
 }
 
-PrintLiteralItem::PrintLiteralItem(const String& text)
-    : data(text.View().data()),
-      size(static_cast<std::uint32_t>(text.View().size())) {
-}
-
-auto PrintItem::Text(const String& text) -> PrintItem {
-  return PrintItem(PrintLiteralItem(text));
+auto PrintItem::Text(const char* text, std::uint64_t length) -> PrintItem {
+  return PrintItem(
+      PrintLiteralItem{
+          .data = text, .size = static_cast<std::uint32_t>(length)});
 }
 
 }  // namespace lyra::value

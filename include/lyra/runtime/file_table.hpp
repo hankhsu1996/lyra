@@ -20,6 +20,7 @@
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/file.hpp"
 #include "lyra/runtime/mem_file.hpp"
+#include "lyra/value/byte_string.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/scan.hpp"
 #include "lyra/value/string.hpp"
@@ -175,10 +176,11 @@ class FileTable {
   [[nodiscard]] auto CancellationFor(std::int64_t descriptor)
       -> ChannelCancellation;
 
-  // LRM 21.2.1 / 21.3.2 write to every file `descriptor` names; one not opened
-  // for writing meets EBADF instead. `Writeln` appends a trailing newline.
-  void Write(std::int64_t descriptor, const lyra::value::String& text);
-  void Writeln(std::int64_t descriptor, const lyra::value::String& text);
+  // LRM 21.2.1 / 21.3.2 write every character of `text` to every file
+  // `descriptor` names; one not opened for writing meets EBADF instead.
+  // `Writeln` appends a trailing newline.
+  void Write(std::int64_t descriptor, const value::ByteString& text);
+  void Writeln(std::int64_t descriptor, const value::ByteString& text);
 
   // Writes `text` to the error stream, after what the design wrote to
   // standard output has reached it, so that where the two streams are one

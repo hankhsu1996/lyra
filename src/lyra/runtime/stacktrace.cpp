@@ -10,8 +10,8 @@ namespace lyra::runtime {
 
 auto Stacktrace(const value::String& scope, base::SourceLocation at)
     -> value::String {
-  return value::String{
-      std::format("{} at {}", scope.View(), SourceLocationText(at))};
+  return value::String::FromLiteralText(
+      std::format("{} at {}", scope.View(), SourceLocationText(at)));
 }
 
 }  // namespace lyra::runtime

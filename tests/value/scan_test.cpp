@@ -1,9 +1,11 @@
 #include "lyra/value/scan.hpp"
 
 #include <gtest/gtest.h>
+#include <string>
 #include <string_view>
 
 #include "lyra/base/simulation_error.hpp"
+#include "lyra/value/byte_string.hpp"
 #include "lyra/value/format.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/real.hpp"
@@ -18,8 +20,8 @@ auto ScanOf(std::string_view input, std::string_view format) {
   const TimeFormat time_format{
       .units_power = -9, .precision = 0, .suffix = "", .min_width = 20};
   return ScanString<Targets...>(
-      String(input), String(format), String("Top"), time_format, -9,
-      test::kWrittenAt);
+      ByteString(std::string(input)), String::FromLiteralText(format),
+      String("Top"), time_format, -9, test::kWrittenAt);
 }
 
 // A scan stores what a conversion read as the language converts that kind of

@@ -39,7 +39,8 @@ static void ExpectRelated(
   vpiHandle from = Named(of);
   vpiHandle it = from == NULL ? NULL : vpi_iterate(relation, from);
   int at = 0;
-  for (vpiHandle next; it != NULL && (next = vpi_scan(it)) != NULL; ++at) {
+  for (vpiHandle next = NULL; it != NULL && (next = vpi_scan(it)) != NULL;
+       ++at) {
     if (at < named) ExpectName(next, names[at], of);
   }
   if (at != count) Differ("how many objects a relation reaches", of);
@@ -71,7 +72,7 @@ static int ContainsNamed(
     vpiHandle scope, PLI_INT32 relation, const char* name) {
   vpiHandle it = vpi_iterate(relation, scope);
   int found = 0;
-  for (vpiHandle next; it != NULL && (next = vpi_scan(it)) != NULL;) {
+  for (vpiHandle next = NULL; it != NULL && (next = vpi_scan(it)) != NULL;) {
     if (strcmp(vpi_get_str(vpiName, next), name) == 0) found = 1;
   }
   return found;
@@ -181,7 +182,7 @@ int look(void) {
   vpiHandle quoted = Named("Top.quoted");
   vpiHandle entries = quoted == NULL ? NULL : vpi_iterate(vpiVarSelect, quoted);
   int entries_seen = 0;
-  for (vpiHandle entry_seen;
+  for (vpiHandle entry_seen = NULL;
        entries != NULL && (entry_seen = vpi_scan(entries)) != NULL;
        ++entries_seen) {
     const char* entry_name = vpi_get_str(vpiFullName, entry_seen);
@@ -199,6 +200,8 @@ int look(void) {
   vpiHandle escaped = Named("Top.quoted[\"\\say \\\"hi\\\"\\\\\"]");
   if (ValueOf(escaped) != 6)
     Differ("an escaped letter is the letter", "Top.quoted");
+  if (ValueOf(Named("Top.quoted[\"]\\x00\"]")) != 2)
+    Differ("a key's zero character is no character of a string", "Top.quoted");
   const char* const texts[] = {"Top.sa[\"one\"]"};
   ExpectRelated("Top.sa", vpiVarSelect, 1, 1, texts);
 

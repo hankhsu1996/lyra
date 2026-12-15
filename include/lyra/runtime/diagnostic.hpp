@@ -89,29 +89,29 @@ class DiagnosticDispatcher {
   void SetContextSource(ContextSource context);
 
   void EmitInfo(
-      const lyra::value::String& text, const lyra::value::String& scope,
+      const lyra::value::ByteString& text, const lyra::value::String& scope,
       base::SourceLocation at);
   void EmitWarning(
-      const lyra::value::String& text, const lyra::value::String& scope,
+      const lyra::value::ByteString& text, const lyra::value::String& scope,
       base::SourceLocation at);
   void EmitError(
-      const lyra::value::String& text, const lyra::value::String& scope,
+      const lyra::value::ByteString& text, const lyra::value::String& scope,
       base::SourceLocation at);
   void EmitFatal(
-      const lyra::value::String& text, const lyra::value::String& scope,
+      const lyra::value::ByteString& text, const lyra::value::String& scope,
       base::SourceLocation at);
 
   // The same reports made by a body that reports at its caller: its scopes
   // mean nothing to the design's author, so each names the procedure that was
   // running, as a failure the tool raises does.
   void EmitInfoAtCaller(
-      const lyra::value::String& text, base::SourceLocation at);
+      const lyra::value::ByteString& text, base::SourceLocation at);
   void EmitWarningAtCaller(
-      const lyra::value::String& text, base::SourceLocation at);
+      const lyra::value::ByteString& text, base::SourceLocation at);
   void EmitErrorAtCaller(
-      const lyra::value::String& text, base::SourceLocation at);
+      const lyra::value::ByteString& text, base::SourceLocation at);
   void EmitFatalAtCaller(
-      const lyra::value::String& text, base::SourceLocation at);
+      const lyra::value::ByteString& text, base::SourceLocation at);
 
   // A report the tool writes for the design: placed where the operation being
   // carried out was written, which is what is bound, and naming the scope of

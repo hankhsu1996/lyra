@@ -91,7 +91,7 @@ void ObjectSrandom(ClassObject* object, const value::ConstIntegralView& seed) {
 }
 
 auto ObjectGetRandstate(ClassObject* object) -> value::String {
-  return value::String{object->Generator().StateText()};
+  return value::String::FromLiteralText(object->Generator().StateText());
 }
 
 void ObjectSetRandstate(

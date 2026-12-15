@@ -1485,11 +1485,11 @@ auto EmplaceCompletion(
 }
 
 // A value of a type a scan or `$value$plusargs` converts a field to -- an
-// integral value, a real of either precision, a string, which are what the
-// library defines and so what a variable of any type is read at (LRM 21.3.4.3,
-// 21.6) -- held here while a field is stored into it, then laid out where the
-// completion's type puts it. Until a field is stored it is its type's zero or
-// empty string.
+// integral value, a real of either precision, a string, or the run of bits an
+// unpacked array of bytes takes text as, which are what the library defines
+// and so what a variable of any type is read at (LRM 21.3.4.3, 21.6) -- held
+// here while a field is stored into it, then laid out where the completion's
+// type puts it. Until a field is stored it is its type's zero, or empty.
 class ConvertedValue {
  public:
   explicit ConvertedValue(const value::ValueType& type) : held_(Zero(type)) {
@@ -1504,6 +1504,7 @@ class ConvertedValue {
             [](value::Real& held) -> value::ScanTarget { return &held; },
             [](value::ShortReal& held) -> value::ScanTarget { return &held; },
             [](value::String& held) -> value::ScanTarget { return &held; },
+            [](value::BitVec& held) -> value::ScanTarget { return &held; },
         },
         held_);
   }
@@ -1519,13 +1520,17 @@ class ConvertedValue {
             [&](value::String& held) {
               Held(std::move(held)).RelocateInto(at);
             },
+            [&](value::BitVec& held) {
+              Held(std::move(held)).RelocateInto(at);
+            },
         },
         held_);
   }
 
  private:
   using Storage = std::variant<
-      value::WrittenWords, value::Real, value::ShortReal, value::String>;
+      value::WrittenWords, value::Real, value::ShortReal, value::String,
+      value::BitVec>;
 
   static auto Zero(const value::ValueType& type) -> Storage {
     if (const value::IntegralValueType* integral = type.AsIntegral()) {
@@ -1533,6 +1538,9 @@ class ConvertedValue {
     }
     if (value::SameType(type, value::LibraryTypeOf<value::String>())) {
       return value::String();
+    }
+    if (value::SameType(type, value::LibraryTypeOf<value::BitVec>())) {
+      return value::BitVec();
     }
     if (value::SameType(type, value::LibraryTypeOf<value::Real>())) {
       return value::Real{0.0};
@@ -1886,6 +1894,32 @@ void BuildWait(void* out, Make&& make) {
   }
 }
 
+// The print items a format's caller hands over, one handle each.
+auto PrintItemsAt(void* items, std::uint64_t items_count)
+    -> std::vector<value::PrintItem> {
+  const std::span<value::PrintItem*> handles =
+      SpanAt<value::PrintItem*>(items, items_count);
+  std::vector<value::PrintItem> collected;
+  collected.reserve(items_count);
+  for (value::PrintItem* handle : handles) {
+    collected.push_back(*handle);
+  }
+  return collected;
+}
+
+// The operands of a format whose string is parsed at run time, one handle
+// each, every one borrowing its value.
+auto FormatArgsAt(void* args, std::uint64_t args_count)
+    -> std::vector<value::FormatArg> {
+  const std::span<const void* const> handles =
+      SpanAt<const void* const>(args, args_count);
+  std::vector<value::FormatArg> arguments(handles.size());
+  std::ranges::transform(handles, arguments.begin(), [](const void* handle) {
+    return *static_cast<const value::FormatArg*>(handle);
+  });
+  return arguments;
+}
+
 }  // namespace
 
 }  // namespace lyra::runtime
@@ -1979,6 +2013,7 @@ using lyra::runtime::FindExportEntry;
 using lyra::runtime::ForeignTaskCallAwaiter;
 using lyra::runtime::ForkWaitAll;
 using lyra::runtime::ForkWaitFirst;
+using lyra::runtime::FormatArgsAt;
 using lyra::runtime::GcObject;
 using lyra::runtime::HandleTo;
 using lyra::runtime::HierarchySegment;
@@ -2023,6 +2058,7 @@ using lyra::runtime::OwnedLaidOutCopy;
 using lyra::runtime::ParkAt;
 using lyra::runtime::PerIntervalAwaiter;
 using lyra::runtime::PositionNamedAt;
+using lyra::runtime::PrintItemsAt;
 using lyra::runtime::ProcessAwait;
 using lyra::runtime::ProcessKill;
 using lyra::runtime::ProcessResume;
@@ -2106,6 +2142,7 @@ using lyra::runtime::WaitUntil;
 using lyra::runtime::WatchedPlace;
 using lyra::runtime::WeakObjectRef;
 using lyra::value::BitVec;
+using lyra::value::ByteString;
 using lyra::value::DpiOpenArray;
 using lyra::value::Enumeration;
 using lyra::value::Format;
@@ -2268,33 +2305,48 @@ auto lyra_rt_string_default(void* out) -> void* {
   return Emplace(out, String());
 }
 
-auto lyra_rt_text_print_item_make(const void* text, void* out) -> void* {
-  return Emplace(out, PrintItem::Text(Read<String>(text)));
+auto lyra_rt_byte_string_from_text(
+    const void* text, std::int64_t length, void* out) -> void* {
+  return Emplace(
+      out,
+      ByteString(
+          static_cast<const char*>(text), static_cast<std::uint64_t>(length)));
+}
+
+auto lyra_rt_text_print_item_make(
+    const void* text, std::int64_t length, void* out) -> void* {
+  return Emplace(
+      out,
+      PrintItem::Text(
+          static_cast<const char*>(text), static_cast<std::uint64_t>(length)));
 }
 
 auto lyra_rt_format(
     void* items, std::uint64_t items_count, const void* time_format,
     const void* location, void* out) -> void* {
-  const std::span<PrintItem*> handles = SpanAt<PrintItem*>(items, items_count);
-  std::vector<PrintItem> collected;
-  collected.reserve(items_count);
-  for (PrintItem* handle : handles) {
-    collected.push_back(*handle);
-  }
   return Emplace(
       out, Format(
-               collected, *static_cast<const TimeFormat*>(time_format),
+               PrintItemsAt(items, items_count),
+               *static_cast<const TimeFormat*>(time_format),
+               SourceLocationAt(location)));
+}
+
+auto lyra_rt_format_as_string(
+    void* items, std::uint64_t items_count, const void* time_format,
+    const void* location, void* out) -> void* {
+  return Emplace(
+      out, lyra::value::FormatAsString(
+               PrintItemsAt(items, items_count),
+               *static_cast<const TimeFormat*>(time_format),
                SourceLocationAt(location)));
 }
 
 void lyra_rt_writeln(void* files, std::int64_t descriptor, void* text) {
-  static_cast<FileTable*>(files)->Writeln(
-      descriptor, *static_cast<String*>(text));
+  static_cast<FileTable*>(files)->Writeln(descriptor, Read<ByteString>(text));
 }
 
 void lyra_rt_write(void* files, std::int64_t descriptor, void* text) {
-  static_cast<FileTable*>(files)->Write(
-      descriptor, *static_cast<String*>(text));
+  static_cast<FileTable*>(files)->Write(descriptor, Read<ByteString>(text));
 }
 
 auto lyra_rt_diagnostic(void* runtime) -> void* {
@@ -2306,7 +2358,8 @@ void lyra_rt_emit_info(
     const void* location) {
   static_cast<DiagnosticDispatcher*>(dispatcher)
       ->EmitInfo(
-          Read<String>(text), Read<String>(scope), SourceLocationAt(location));
+          Read<ByteString>(text), Read<String>(scope),
+          SourceLocationAt(location));
 }
 
 void lyra_rt_emit_warning(
@@ -2314,7 +2367,8 @@ void lyra_rt_emit_warning(
     const void* location) {
   static_cast<DiagnosticDispatcher*>(dispatcher)
       ->EmitWarning(
-          Read<String>(text), Read<String>(scope), SourceLocationAt(location));
+          Read<ByteString>(text), Read<String>(scope),
+          SourceLocationAt(location));
 }
 
 void lyra_rt_emit_error(
@@ -2322,7 +2376,8 @@ void lyra_rt_emit_error(
     const void* location) {
   static_cast<DiagnosticDispatcher*>(dispatcher)
       ->EmitError(
-          Read<String>(text), Read<String>(scope), SourceLocationAt(location));
+          Read<ByteString>(text), Read<String>(scope),
+          SourceLocationAt(location));
 }
 
 void lyra_rt_emit_fatal(
@@ -2330,31 +2385,32 @@ void lyra_rt_emit_fatal(
     const void* location) {
   static_cast<DiagnosticDispatcher*>(dispatcher)
       ->EmitFatal(
-          Read<String>(text), Read<String>(scope), SourceLocationAt(location));
+          Read<ByteString>(text), Read<String>(scope),
+          SourceLocationAt(location));
 }
 
 void lyra_rt_emit_info_at_caller(
     void* dispatcher, const void* text, const void* location) {
   static_cast<DiagnosticDispatcher*>(dispatcher)
-      ->EmitInfoAtCaller(Read<String>(text), SourceLocationAt(location));
+      ->EmitInfoAtCaller(Read<ByteString>(text), SourceLocationAt(location));
 }
 
 void lyra_rt_emit_warning_at_caller(
     void* dispatcher, const void* text, const void* location) {
   static_cast<DiagnosticDispatcher*>(dispatcher)
-      ->EmitWarningAtCaller(Read<String>(text), SourceLocationAt(location));
+      ->EmitWarningAtCaller(Read<ByteString>(text), SourceLocationAt(location));
 }
 
 void lyra_rt_emit_error_at_caller(
     void* dispatcher, const void* text, const void* location) {
   static_cast<DiagnosticDispatcher*>(dispatcher)
-      ->EmitErrorAtCaller(Read<String>(text), SourceLocationAt(location));
+      ->EmitErrorAtCaller(Read<ByteString>(text), SourceLocationAt(location));
 }
 
 void lyra_rt_emit_fatal_at_caller(
     void* dispatcher, const void* text, const void* location) {
   static_cast<DiagnosticDispatcher*>(dispatcher)
-      ->EmitFatalAtCaller(Read<String>(text), SourceLocationAt(location));
+      ->EmitFatalAtCaller(Read<ByteString>(text), SourceLocationAt(location));
 }
 
 void lyra_rt_promise_construct(void* storage, void* frame) {
@@ -5151,8 +5207,8 @@ auto lyra_rt_string_from_bits(
   return Emplace(out, String::FromIntegral(words.View()));
 }
 
-auto lyra_rt_string_from_literal_text(const void* text, void* out) -> void* {
-  return Emplace(out, String::FromLiteralText(Read<String>(text)));
+auto lyra_rt_string_as_text(const void* value, void* out) -> void* {
+  return Emplace(out, Read<String>(value).AsText());
 }
 
 auto lyra_rt_string_cstr(const void* value) -> const char* {
@@ -5276,11 +5332,11 @@ void lyra_rt_string_realtoa(void* value, const void* number) {
   static_cast<String*>(value)->Realtoa(Read<Real>(number));
 }
 
-auto lyra_rt_string_scan_string(
+auto lyra_rt_scan_string(
     const void* input, const void* format, const void* scope_path,
     const void* time_format, std::int64_t timeunit_power, const void* location,
     const void* answer_type, void* out) -> void* {
-  lyra::value::StringScanInput source(Read<String>(input).View());
+  lyra::value::StringScanInput source(Read<ByteString>(input).View());
   return lyra::runtime::EmplaceScan(
       out, lyra::runtime::TupleTypeAt(answer_type), source,
       Read<String>(format), Read<String>(scope_path),
@@ -5288,8 +5344,12 @@ auto lyra_rt_string_scan_string(
       SourceLocationAt(location));
 }
 
-auto lyra_rt_string_of_characters(const void* run, void* out) -> void* {
-  return Emplace(out, String::OfCharacters(Read<BitVec>(run)));
+auto lyra_rt_byte_string_of_characters(const void* run, void* out) -> void* {
+  return Emplace(out, ByteString::OfCharacters(Read<BitVec>(run)));
+}
+
+auto lyra_rt_byte_string_to_bit_vec(const void* text, void* out) -> void* {
+  return Emplace(out, Read<ByteString>(text).ToBitVec());
 }
 
 auto lyra_rt_string_add(const void* lhs, const void* rhs, void* out) -> void* {
@@ -6805,17 +6865,25 @@ auto lyra_rt_format_runtime(
     const void* scope_path, const void* library_binding,
     const void* time_format, std::int64_t timeunit_power, const void* location,
     void* out) -> void* {
-  const std::span<const void* const> handles =
-      SpanAt<const void* const>(args, args_count);
-  std::vector<FormatArg> arguments(handles.size());
-  std::ranges::transform(handles, arguments.begin(), [](const void* handle) {
-    return *static_cast<const FormatArg*>(handle);
-  });
   return Emplace(
       out, lyra::value::FormatRuntime(
-               Read<String>(format), arguments, Read<String>(scope_path),
-               Read<String>(library_binding), Read<TimeFormat>(time_format),
-               timeunit_power, SourceLocationAt(location)));
+               Read<String>(format), FormatArgsAt(args, args_count),
+               Read<String>(scope_path), Read<String>(library_binding),
+               Read<TimeFormat>(time_format), timeunit_power,
+               SourceLocationAt(location)));
+}
+
+auto lyra_rt_format_runtime_as_string(
+    const void* format, void* args, std::uint64_t args_count,
+    const void* scope_path, const void* library_binding,
+    const void* time_format, std::int64_t timeunit_power, const void* location,
+    void* out) -> void* {
+  return Emplace(
+      out, lyra::value::FormatRuntimeAsString(
+               Read<String>(format), FormatArgsAt(args, args_count),
+               Read<String>(scope_path), Read<String>(library_binding),
+               Read<TimeFormat>(time_format), timeunit_power,
+               SourceLocationAt(location)));
 }
 
 auto lyra_rt_integral_format_arg_make(
@@ -7622,6 +7690,9 @@ void lyra_rt_string_destroy(void* object) {
 void lyra_rt_bitvec_destroy(void* object) {
   std::destroy_at(static_cast<BitVec*>(object));
 }
+void lyra_rt_byte_string_destroy(void* object) {
+  std::destroy_at(static_cast<ByteString*>(object));
+}
 void lyra_rt_managedref_destroy(void* object) {
   std::destroy_at(static_cast<ObjectRef*>(object));
 }
@@ -7709,6 +7780,9 @@ auto lyra_rt_string_copy(const void* value, void* out) -> void* {
 auto lyra_rt_bitvec_copy(const void* value, void* out) -> void* {
   return Emplace(out, Read<BitVec>(value));
 }
+auto lyra_rt_byte_string_copy(const void* value, void* out) -> void* {
+  return Emplace(out, Read<ByteString>(value));
+}
 auto lyra_rt_managedref_copy(const void* value, void* out) -> void* {
   return Emplace(out, Read<ObjectRef>(value));
 }
@@ -7762,6 +7836,9 @@ auto lyra_rt_string_relocate(void* value, void* out) -> void* {
 }
 auto lyra_rt_bitvec_relocate(void* value, void* out) -> void* {
   return Relocate<BitVec>(value, out);
+}
+auto lyra_rt_byte_string_relocate(void* value, void* out) -> void* {
+  return Relocate<ByteString>(value, out);
 }
 auto lyra_rt_managedref_relocate(void* value, void* out) -> void* {
   return Relocate<ObjectRef>(value, out);

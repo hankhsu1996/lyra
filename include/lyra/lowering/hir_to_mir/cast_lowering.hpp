@@ -87,9 +87,10 @@ namespace lyra::lowering::hir_to_mir {
 [[nodiscard]] auto IsArrayOfBytes(
     const mir::CompilationUnit& unit, mir::TypeId type) -> bool;
 
-// The type text read into a variable of `variable` is converted at: a string
-// for an unpacked array of bytes, whose store then converts it as an
-// assignment does (LRM 5.9), and the variable's own type otherwise. The
+// The type text read into a variable of `variable` is converted at: for an
+// unpacked array of bytes the run of bits its characters are, every byte kept,
+// whose store then converts it as an assignment does (LRM 5.9), and the
+// variable's own type otherwise. The
 // variable is one some conversion stores into -- an integral, a real, a string
 // or an unpacked array of bytes -- which the front end requires of every output
 // of a scan and of `$value$plusargs` (LRM 21.3.4.3, 21.6).
