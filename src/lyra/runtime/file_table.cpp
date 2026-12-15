@@ -28,6 +28,7 @@
 #include "lyra/runtime/file.hpp"
 #include "lyra/runtime/signal_watcher.hpp"
 #include "lyra/support/file_descriptor.hpp"
+#include "lyra/value/byte_string.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/integral_words.hpp"
 #include "lyra/value/string.hpp"
@@ -329,11 +330,12 @@ void FileTable::WriteTo(
   });
 }
 
-void FileTable::Write(std::int64_t descriptor, const value::String& text) {
+void FileTable::Write(std::int64_t descriptor, const value::ByteString& text) {
   WriteTo(descriptor, text.View(), false);
 }
 
-void FileTable::Writeln(std::int64_t descriptor, const value::String& text) {
+void FileTable::Writeln(
+    std::int64_t descriptor, const value::ByteString& text) {
   WriteTo(descriptor, text.View(), true);
 }
 
@@ -532,8 +534,12 @@ auto FileTable::Gets(std::int64_t fd) -> TextRead {
     if (c == '\n') break;
   }
   if (line.empty()) return read_nothing();
+  // Every byte read is a character read, a zero one included, and the string
+  // the line is delivered into drops a zero one, as it drops one assigned to
+  // it (LRM 6.16).
   return TextRead{
-      MakeInt(static_cast<std::int32_t>(line.size())), value::String{line}};
+      MakeInt(static_cast<std::int32_t>(line.size())),
+      value::String::FromLiteralText(value::ByteString(std::move(line)))};
 }
 
 namespace {
@@ -687,7 +693,9 @@ auto FileTable::Error(std::int64_t fd) -> TextRead {
       return closed.asked_by == AsInt32(fd);
     });
   }
-  return TextRead{MakeInt(met.code.value()), value::String{met.code.message()}};
+  return TextRead{
+      MakeInt(met.code.value()),
+      value::String::FromLiteralText(met.code.message())};
 }
 
 auto FileTable::Finish() -> std::vector<LostOutput> {

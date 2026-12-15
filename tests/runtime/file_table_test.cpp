@@ -20,6 +20,7 @@ namespace {
 
 using lyra::runtime::File;
 using lyra::runtime::FileTable;
+using lyra::value::ByteString;
 using lyra::value::String;
 
 // What `$ferror` answers for `fd`: the code and its description.
@@ -38,14 +39,15 @@ auto ErrorOf(FileTable& files, std::int64_t fd) -> Answer {
 auto Opened(FileTable& files, std::string_view name, std::string_view mode)
     -> std::int64_t {
   return files
-      .OpenWithMode(String{std::string(name)}, String{std::string(mode)})
+      .OpenWithMode(
+          String::FromLiteralText(name), String::FromLiteralText(mode))
       .ToInt64();
 }
 
 // More than a file holds before it hands what it was written to its
 // descriptor.
-auto MoreThanABuffer() -> String {
-  return String{std::string(std::size_t{1} << 17, 'a')};
+auto MoreThanABuffer() -> ByteString {
+  return ByteString{std::string(std::size_t{1} << 17, 'a')};
 }
 
 // A device that refuses every write with ENOSPC stands for any descriptor the
@@ -55,7 +57,7 @@ TEST(FileTableTest, AWriteTheSystemRefusesIsReportedByTheOperationThatMetIt) {
   const std::int64_t fd = Opened(files, "/dev/full", "w");
   ASSERT_NE(fd, 0);
 
-  files.Writeln(fd, String{"held, not yet handed over"});
+  files.Writeln(fd, ByteString{"held, not yet handed over"});
   EXPECT_EQ(ErrorOf(files, fd).code, 0);
 
   files.Flush(fd);
@@ -68,11 +70,11 @@ TEST(FileTableTest, AWriteTheSystemRefusesIsReportedByTheOperationThatMetIt) {
   files.Write(fd, MoreThanABuffer());
   EXPECT_EQ(ErrorOf(files, fd).code, ENOSPC);
 
-  files.Write(fd, String{"x"});
+  files.Write(fd, ByteString{"x"});
   files.FlushAll();
   EXPECT_EQ(ErrorOf(files, fd).code, ENOSPC);
 
-  files.Write(fd, String{"x"});
+  files.Write(fd, ByteString{"x"});
   files.Close(fd);
   EXPECT_EQ(ErrorOf(files, fd).code, ENOSPC);
 
@@ -92,12 +94,12 @@ TEST(FileTableTest, TheMostRecentOperationOnADescriptorIsAnswered) {
   const std::string path = ::testing::TempDir() + "/file_table_recent.txt";
   const std::int64_t writer = Opened(files, path, "w");
   ASSERT_NE(writer, 0);
-  files.Write(writer, String{"abc"});
+  files.Write(writer, ByteString{"abc"});
   files.Close(writer);
 
   const std::int64_t reader = Opened(files, path, "r");
   ASSERT_NE(reader, 0);
-  files.Write(reader, String{"not writable"});
+  files.Write(reader, ByteString{"not writable"});
   EXPECT_EQ(ErrorOf(files, reader).code, EBADF);
 
   const std::int64_t other = Opened(files, path, "r");
@@ -168,7 +170,7 @@ TEST(FileTableTest, TheEndAnswersOutputLostThatTheDesignWasNotToldOf) {
 
   // Refused only as the end hands it over.
   const std::int64_t held = Opened(files, "/dev/full", "w");
-  files.Write(held, String{"held"});
+  files.Write(held, ByteString{"held"});
 
   // Refused during the run, twice, and never asked about.
   const std::int64_t ignored = Opened(files, "/dev//full", "w");
@@ -197,11 +199,11 @@ TEST(FileTableTest, TheEndAnswersOutputLostThatTheDesignWasNotToldOf) {
   // Refused as it is closed; and the same, asked after the close, where the
   // second takes the first one's descriptor.
   const std::int64_t closed = Opened(files, "//dev/full", "w");
-  files.Write(closed, String{"held"});
+  files.Write(closed, ByteString{"held"});
   files.Close(closed);
   const std::int64_t closed_and_asked = Opened(files, "/dev/../dev/full", "w");
   EXPECT_EQ(closed_and_asked, closed);
-  files.Write(closed_and_asked, String{"held"});
+  files.Write(closed_and_asked, ByteString{"held"});
   files.Close(closed_and_asked);
   EXPECT_EQ(ErrorOf(files, closed_and_asked).code, ENOSPC);
 
@@ -227,9 +229,9 @@ TEST(FileTableTest, AWriteAfterAReadOnAPipeMeetsNothing) {
   FileTable files;
   const std::int64_t fd = Opened(files, path, "r+");
   ASSERT_NE(fd, 0);
-  files.Write(fd, String{"ab"});
+  files.Write(fd, ByteString{"ab"});
   EXPECT_EQ(files.Getc(fd).ToInt64(), 'a');
-  files.Write(fd, String{"c"});
+  files.Write(fd, ByteString{"c"});
   EXPECT_EQ(ErrorOf(files, fd).code, 0);
   files.Close(fd);
   ::unlink(path.c_str());

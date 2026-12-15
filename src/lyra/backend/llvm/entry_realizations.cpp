@@ -751,7 +751,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kWithSlice:
     case support::BuiltinFn::kFromBool:
     case support::BuiltinFn::kToPosition:
-    case support::BuiltinFn::kIntegralFromString:
+    case support::BuiltinFn::kIntegralFromText:
     case support::BuiltinFn::kFromSvLogic:
     case support::BuiltinFn::kReadCanonicalBitVec:
     case support::BuiltinFn::kReadCanonicalLogicVec:
@@ -902,7 +902,6 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kOcttoa:
     case support::BuiltinFn::kBintoa:
     case support::BuiltinFn::kRealtoa:
-    case support::BuiltinFn::kScanString:
       return NamedByValue{.realized = kForStrings};
 
     // A real is handed over at the width it is held at.
@@ -1186,12 +1185,15 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kIsCancelled:
     case support::BuiltinFn::kFormat:
     case support::BuiltinFn::kFormatRuntime:
+    case support::BuiltinFn::kFormatAsString:
+    case support::BuiltinFn::kFormatRuntimeAsString:
     case support::BuiltinFn::kRenderedFormatArgMake:
     case support::BuiltinFn::kPatternedFormatArgMake:
     case support::BuiltinFn::kCharactersFormatArgMake:
     case support::BuiltinFn::kRecordFormatArgMake:
     case support::BuiltinFn::kStringConversionText:
     case support::BuiltinFn::kTextPrintItemMake:
+    case support::BuiltinFn::kScanString:
     case support::BuiltinFn::kWrite:
     case support::BuiltinFn::kWriteln:
     case support::BuiltinFn::kDiagnostic:
@@ -1600,13 +1602,15 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kMemoryWordsPutKeyed:
     case support::BuiltinFn::kMemoryWordsCommit:
     // An operation whose own name says the one kind of value it is over or
-    // builds: a string repeated or built out of bits or a literal's text (LRM
-    // 11.4.12.1, 6.16), and the characters `$sscanf` reads out of a run of bits
-    // (LRM 21.3.4.3).
+    // builds: a string repeated or built out of bits or text (LRM 11.4.12.1,
+    // 6.16), the text a string, a run of bits or a literal's characters are
+    // read as (LRM 21.3.4.3, 5.9.1), and the run of bits text is.
     case support::BuiltinFn::kReplicateString:
     case support::BuiltinFn::kStringFromBits:
-    case support::BuiltinFn::kStringFromLiteralText:
-    case support::BuiltinFn::kStringOfCharacters:
+    case support::BuiltinFn::kStringAsText:
+    case support::BuiltinFn::kByteStringOfCharacters:
+    case support::BuiltinFn::kByteStringFromText:
+    case support::BuiltinFn::kByteStringToBitVec:
       return NamedAlone{};
 
     // A value of any type made of a value crossing with its type, a reference

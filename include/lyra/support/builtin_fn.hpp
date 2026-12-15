@@ -764,20 +764,26 @@ enum class BuiltinFn : std::uint16_t {
   kIsCancelled,
   // Print decomposes into a pure-value format step and a sink-write step.
   // `Format` is a `lyra::value` free function that walks the items and yields
-  // an SV `string`; it takes the runtime's `$timeformat` state (for `%t`) as an
-  // explicit operand the caller supplies from `TimeFormat`, so the format step
-  // holds no runtime state of its own. `Write` / `Writeln` are `FileTable`
-  // methods that emit that string to the descriptor's sink (LRM 21.2.1 /
-  // 21.3.1); the `ln` variant appends a trailing newline.
+  // the text they write, every character kept; it takes the runtime's
+  // `$timeformat` state (for `%t`) as an explicit operand the caller supplies
+  // from `TimeFormat`, so the format step holds no runtime state of its own.
+  // `Write` / `Writeln` are `FileTable` methods that emit that text to the
+  // descriptor's sink (LRM 21.2.1 / 21.3.1); the `ln` variant appends a
+  // trailing newline.
   kFormat,
   // LRM 21.3.3 format string known only at simulation time. Like `Format` a
-  // `lyra::value` free function yielding an SV `string`, but it parses the
-  // format string and binds each operand as it goes, so it takes the format
-  // text and a bare operand array in place of the pre-bound print items. The
-  // hierarchical name a `%m` renders, the library and cell a `%l` renders and
-  // the scope's time unit for a `%t` are call-site facts absent from the format
-  // text, so they ride as operands too.
+  // `lyra::value` free function yielding text, but it parses the format string
+  // and binds each operand as it goes, so it takes the format text and a bare
+  // operand array in place of the pre-bound print items. The hierarchical name
+  // a `%m` renders, the library and cell a `%l` renders and the scope's time
+  // unit for a `%t` are call-site facts absent from the format text, so they
+  // ride as operands too.
   kFormatRuntime,
+  // Each of the two above, yielding the string its text makes, every NUL
+  // dropped (LRM 21.3.3, 6.16), the string taking over the text where it is
+  // written.
+  kFormatAsString,
+  kFormatRuntimeAsString,
   // An operand of such a format string whose type decides its whole rendering
   // (LRM 21.2.1.6): it carries the text and nothing else, because no other
   // conversion reads it and so there is no value reading to carry. A factory
@@ -805,10 +811,11 @@ enum class BuiltinFn : std::uint16_t {
   // holds, as it gives a packed value holding them, which is how an unpacked
   // array of bytes of any kind prints, its stream being its characters.
   kStringConversionText,
-  // A print item writing the text it is handed as it is (LRM 21.2.1). A
-  // factory rather than a constructor, an item being built over a value and
-  // its specification the other way, so which of the two an item is never
-  // depends on how many operands it was handed.
+  // A print item writing the characters a literal writes as they are, a zero
+  // one included, handed as the literal and how many it writes (LRM 21.2.1,
+  // 5.9.1). A factory rather than a constructor, an item being built over a
+  // value and its specification the other way, so which of the two an item is
+  // never depends on how many operands it was handed.
   kTextPrintItemMake,
   kWrite,
   kWriteln,
@@ -841,12 +848,13 @@ enum class BuiltinFn : std::uint16_t {
   kTimeFormat,
   kSetTimeFormat,
   kResetTimeFormat,
-  // LRM 21.3.4.3 `$sscanf`, a value-layer parse of a string; and the text it
-  // reads an unpacked array of bytes of any kind as, the characters of the
-  // array's stream, a zero byte included, which the scan decides the
-  // meaning of.
+  // LRM 21.3.4.3 `$sscanf`, a value-layer parse of text; the text it reads an
+  // unpacked array of bytes of any kind as, the characters of the array's
+  // stream, a zero byte included, which the scan decides the meaning of; and
+  // the text it reads a string as, its characters.
   kScanString,
-  kStringOfCharacters,
+  kByteStringOfCharacters,
+  kStringAsText,
   // LRM 21.3 file-IO subsystem methods on the `files` broker. Each is a
   // FileTable instance method whose receiver is `runtime.Files()`; the
   // descriptor / FD operands are SV-typed packed values, so the lowered
@@ -1780,14 +1788,13 @@ enum class BuiltinFn : std::uint16_t {
   kToPosition,
   // A string out of an integral value's bytes (LRM 6.16).
   kStringFromBits,
-  // A string out of text taken as a string literal assigned to a string
-  // variable, which drops every NUL (LRM 6.16): what text a format wrote is
-  // once a string variable holds it (LRM 21.3.3).
-  kStringFromLiteralText,
-  // The opposite direction, under the LRM 5.9 string-literal assignment rules:
-  // an integral destination takes the text right-justified, and is as wide as
-  // the type the call answers with.
-  kIntegralFromString,
+  // Text reaching a destination under the rules for assigning a string literal
+  // to a variable (LRM 5.9, 21.3.3): an integral destination takes the text
+  // right-justified, every byte kept, and is as wide as the type the call
+  // answers with; and an unpacked array of bytes takes the run of bits its
+  // characters are, every one kept.
+  kIntegralFromText,
+  kByteStringToBitVec,
   // LRM 7.6: an unpacked array taking another array's elements, one entry per
   // destination kind, the source of any of the three kinds -- a queue among
   // them, which is how a queue takes another of a different bound. Each takes
@@ -1851,9 +1858,12 @@ enum class BuiltinFn : std::uint16_t {
   kVariableReferenceDefault,
   // The constructors of the types the library declares, each reached by a
   // construction of the type it builds and by no call. A string is built from
-  // the host text it holds, and a wildcard index from the integral value it
-  // is, which keeps the type it was written in (LRM 7.8.1).
+  // the host text it holds, text from the characters a literal writes and how
+  // many there are, a zero one included (LRM 5.9.1), and a wildcard index from
+  // the integral value it is, which keeps the type it was written in (LRM
+  // 7.8.1).
   kStringFromText,
+  kByteStringFromText,
   kWildcardIndexMake,
   // What a print, a wait and a call across the DPI-C boundary are built from:
   // the identity a child of the hierarchy carries (LRM 23.3.3.5), a leaf of a

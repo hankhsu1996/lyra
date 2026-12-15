@@ -6,6 +6,7 @@
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/value/bit_vec.hpp"
+#include "lyra/value/byte_string.hpp"
 #include "lyra/value/format.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/string.hpp"
@@ -27,7 +28,7 @@ auto RunOf(std::string_view text) -> BitVec {
 }
 
 auto CharactersIn(const BitVec& run) -> std::string {
-  return std::string{String::OfCharacters(run).View()};
+  return std::string{ByteString::OfCharacters(run).View()};
 }
 
 auto TimeFormatOfNone() -> const TimeFormat& {
@@ -80,8 +81,8 @@ TEST(Characters, TheStringConversionPrintsAZeroByteAfterTheFirstAsASpace) {
 // An unpacked array of bytes reads under %s and %p alone (LRM 21.2.1.6,
 // 21.2.1.7), so a format the program computes asking another is refused.
 TEST(Characters, AnOperandOfCharactersReadsOnlyAsTextOrItsPattern) {
-  const String text{std::string{"ok"}};
-  const String pattern{std::string{"'{111, 107}"}};
+  const String text{"ok"};
+  const String pattern{"'{111, 107}"};
   EXPECT_EQ(
       Formatted(
           SpecOf(FormatKind::kString, 4), FormatArg::Characters(text, pattern)),

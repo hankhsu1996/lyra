@@ -64,9 +64,10 @@ struct UnpackedArrayType {
   auto operator==(const UnpackedArrayType&) const -> bool = default;
 };
 
-// A borrowed, NUL-terminated machine string (C `const char*`): raw character
+// A borrowed pointer to machine characters (C `const char*`): raw character
 // storage the value does not own, distinct from the owning string the library
-// declares.
+// declares. The text ends at a NUL, or, where a literal holds one, at a count
+// passed beside it.
 struct MachineCStringType {
   auto operator==(const MachineCStringType&) const -> bool = default;
 };

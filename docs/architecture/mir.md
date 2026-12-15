@@ -1319,14 +1319,28 @@ jagged array needs no case of its own, an associative dimension walks by key, an
 carries the label a `break` in the body names (LRM 12.7.3, 12.8).
 
 Text and an unpacked array of bytes of any kind stand for each other through the array's bit stream,
-which is its characters in order (LRM 6.24.3): text assigned to one -- a string's characters, or an
-integral value's bytes, zero-filled on its left to whole bytes (LRM 6.16) -- is that run read back
-into the array, which a fixed-size array first fits to the bits it holds, its first characters kept
-and zero bits after them (LRM 5.9), and which a dynamic array or a queue takes whole (LRM 7.6); and
-the array read as text is its stream handed to the library's entry for the reading asked -- a
-string, which holds no zero character (LRM 6.16), every character for a scan (LRM 21.3.4.3), or the
-text the string conversion prints (LRM 21.2.1.7). So no conversion between text and an array of
-bytes walks the array outside the bodies its type already has.
+which is its characters in order (LRM 6.24.3): text assigned to one -- the characters of text or of
+a string, or an integral value's bytes, zero-filled on its left to whole bytes (LRM 6.16) -- is that
+run read back into the array, which a fixed-size array first fits to the bits it holds, its first
+characters kept and zero bits after them (LRM 5.9), and which a dynamic array or a queue takes whole
+(LRM 7.6); and the array read as text is its stream handed to the library's entry for the reading
+asked -- a string, which holds no zero character (LRM 6.16), every character for a scan (LRM
+21.3.4.3), or the text the string conversion prints (LRM 21.2.1.7). So no conversion between text
+and an array of bytes walks the array outside the bodies its type already has.
+
+What a format writes and a scan reads is text of any byte, a library type of its own, as Rust's
+`ByteString` is beside its `String`: a literal piece of a format is written as every character the
+literal holds, a zero one included, and handed over as its characters and how many there are, as
+clang constructs a `std::string_view` from a literal and its length. A string is never that text.
+Text reaches a variable by the rules for assigning a string literal to one (LRM 5.9, 21.3.3), each
+one conversion from text: a string drops every zero character (LRM 6.16), an integral variable takes
+the text right-justified and an array of bytes takes its stream, both keeping every byte. A string
+read as text is its characters, so a scan of a string and a scan of an array are one entry. A format
+whose text only a string takes -- what `$sformatf` returns, a string `$sformat` writes, a piece of
+an assignment pattern's text -- yields that string itself, made where the text is written, as Rust's
+`format!` yields a `String` beside `write!` writing bytes. A scan reads a field into an array of
+bytes as the run of bits its characters are, a value the library defines that a completion can hold,
+which the array then takes as it takes any text.
 
 ### Writes, literals and selects
 

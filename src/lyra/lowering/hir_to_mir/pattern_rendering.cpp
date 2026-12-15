@@ -212,7 +212,8 @@ auto Renderer::FormatLeaf(const WalkFrame& frame, mir::ExprId value)
                  value::FormatModifiers{.width = kNoField}))};
   const mir::ExprId array =
       block.Add(BuildPrintItemsArray(Unit(), block, items, 0));
-  return block.Add(BuildFormatCallExpr(Unit(), block, array));
+  return block.Add(
+      BuildFormatCallExpr(Unit(), block, array, FormattedAs::kString));
 }
 
 auto Renderer::Named(

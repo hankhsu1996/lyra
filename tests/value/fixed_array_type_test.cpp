@@ -373,7 +373,8 @@ TEST(FixedArrayType, HoldsElementsThatOwnStorage) {
   const std::string text(200, 'a');
   const Storage array(type.Type());
   type.BuildEach(array.Bytes(), [&](std::size_t, void* element) {
-    std::construct_at(static_cast<String*>(element), text);
+    std::construct_at(
+        static_cast<String*>(element), String::FromLiteralText(text));
   });
   const Storage copy(type.Type());
   type.Type().Copy(array.Bytes(), copy.Bytes());

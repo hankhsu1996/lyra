@@ -3,8 +3,9 @@
 // items it matched and assigned -- EOF when the input ends before any of them.
 // When a conversion stops on a conflicting input character, that character is
 // left unread in the stream, so the next read entry sees it. A %s conversion
-// reads into a queue of bytes as into a string, one element per character (LRM
-// 21.3.4.3, 7.6).
+// reads into a queue of bytes one element per character (LRM 21.3.4.3, 7.6). A
+// zero byte in a file is a character like any other there, which a string
+// destination drops (LRM 6.16) and a queue of bytes keeps (LRM 5.9).
 module Top;
   int fd;
 
@@ -25,6 +26,13 @@ module Top;
   int before_literal;
   int unreached_by_literal;
   int leftover;
+
+  int across_a_zero;
+  string word_holding_a_zero;
+  string zero_letter;
+  int bytes_across_a_zero;
+  byte bytes_holding_a_zero[$];
+  byte zero_byte[$];
 
   initial begin
     fd = $fopen("scan.txt", "w");
@@ -57,6 +65,17 @@ module Top;
     up_to_literal = $fscanf(fd, "%d:%d", before_literal,
                             unreached_by_literal);
     leftover = $fgetc(fd);
+    $fclose(fd);
+
+    fd = $fopen("zero.bin", "wb");
+    $fwrite(fd, "A%cB %c", 8'h00, 8'h00);
+    $fclose(fd);
+    fd = $fopen("zero.bin", "rb");
+    across_a_zero = $fscanf(fd, "%s %c", word_holding_a_zero, zero_letter);
+    $fclose(fd);
+    fd = $fopen("zero.bin", "rb");
+    bytes_across_a_zero =
+        $fscanf(fd, "%s %c", bytes_holding_a_zero, zero_byte);
     $fclose(fd);
   end
 
@@ -93,6 +112,26 @@ module Top;
              before_literal);
     if (leftover !== 120)
       $fatal(1, "the byte left unread was %0d, expected 120", leftover);
+
+    if (across_a_zero !== 2)
+      $fatal(1, "two conversions across zero bytes returned %0d, expected 2",
+             across_a_zero);
+    if (word_holding_a_zero != "AB" || word_holding_a_zero.len() !== 2)
+      $fatal(1, "a word holding a zero byte read as %0d characters, expected 2",
+             word_holding_a_zero.len());
+    if (zero_letter.len() !== 0)
+      $fatal(1, "a zero byte read by %%c into a string left %0d characters",
+             zero_letter.len());
+    if (bytes_across_a_zero !== 2)
+      $fatal(1, "two conversions into bytes returned %0d, expected 2",
+             bytes_across_a_zero);
+    if (bytes_holding_a_zero.size() !== 3 || bytes_holding_a_zero[0] !== "A" ||
+        bytes_holding_a_zero[1] !== 0 || bytes_holding_a_zero[2] !== "B")
+      $fatal(1, "a word read into bytes held %p, expected A, a zero byte and B",
+             bytes_holding_a_zero);
+    if (zero_byte.size() !== 1 || zero_byte[0] !== 0)
+      $fatal(1, "a zero byte read by %%c into bytes held %p, expected one zero",
+             zero_byte);
     $display("All checks passed");
   end
 endmodule

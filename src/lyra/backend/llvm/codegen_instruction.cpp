@@ -2508,8 +2508,9 @@ auto CodeGenFunction::LowerIntConst(const lir::IntConst& constant)
       machine->signedness == lir::Signedness::kSigned);
 }
 
-// A string literal materializes as its native constant bytes; the owning
-// runtime String is built from them by a constructor, not at the use site.
+// A string literal materializes as its native constant bytes, every one of
+// them, a zero one included; whatever owns them is built from them by a
+// constructor or a call, not at the use site.
 auto CodeGenFunction::LowerStrConst(const lir::StrConst& constant)
     -> llvm::Value* {
   return builder_.CreateGlobalString(constant.value);

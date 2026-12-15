@@ -101,10 +101,11 @@ struct UnpackedArrayType {
   auto operator==(const UnpackedArrayType&) const -> bool = default;
 };
 
-// A borrowed, NUL-terminated machine string (the generic-language `*const
+// A borrowed pointer to machine characters (the generic-language `*const
 // c_char`, C `const char*`), distinct from the owning string the library
 // declares, which is a simulation value. It names raw character storage the
-// value does not own, so it copies nothing and carries no length.
+// value does not own, so it copies nothing and carries no length: the text
+// ends at a NUL, or, where a literal holds one, at a count passed beside it.
 struct MachineCStringType {
   auto operator==(const MachineCStringType&) const -> bool = default;
 };

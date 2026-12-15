@@ -1,6 +1,6 @@
-# CaDiCaL (MIT), Armin Biere's satisfiability solver, built for embedding as
-# its own `./configure -q` builds it: no generated build description, no
-# tracing, assertions or messages.
+# CaDiCaL (MIT), Armin Biere's satisfiability solver: its C++ library alone,
+# compiled with the defines its own `./configure --quiet --no-tracing` gives it
+# on the oldest platform Lyra supports.
 
 load("@rules_cc//cc:defs.bzl", "cc_library")
 
@@ -27,12 +27,19 @@ cc_library(
         ],
     ),
     hdrs = ["src/cadical.hpp"],
+    # Lyra never traces the calls it makes to the solver, so the code doing it
+    # is left out. NTRACING removes members from the solver's class, so every
+    # translation unit including its header must see it, or the class has two
+    # definitions.
+    defines = ["NTRACING"],
     includes = ["src"],
+    # NBUILD takes the version from the source, since no make step writes the
+    # build description; NDEBUG and QUIET leave out assertions, messages and
+    # profiling, as configure does without `--check` and with `--quiet`. None
+    # changes what the header declares.
     local_defines = [
         "NBUILD",
-        "NCLOSEFROM",
         "NDEBUG",
-        "NTRACING",
         "QUIET",
     ],
     visibility = ["//visibility:public"],

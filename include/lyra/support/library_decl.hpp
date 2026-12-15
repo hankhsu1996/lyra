@@ -70,6 +70,11 @@ enum class LibraryDecl : std::uint8_t {
   kFormatArg,
   // LRM 20.4.3 how `%t` prints, as `$timeformat` last set it.
   kTimeFormat,
+  // Text of any byte, a zero one included, as Rust's `ByteString` is: what a
+  // format writes (LRM 21.2.1) and what a scan reads (LRM 21.3.4.3). No
+  // variable holds it; it reaches one by the rules for assigning a string
+  // literal to a variable (LRM 5.9), and a file whole.
+  kByteString,
   // LRM 23.3.3.5 / 27.6 the identity a child of the hierarchy carries from
   // its construction: the declaration it fills and its index in each
   // dimension.
@@ -1299,6 +1304,15 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
               .entry = BuiltinFn::kFormatArgMake,
               .integral_entry = BuiltinFn::kIntegralFormatArgMake});
       return &kFormatArg;
+    }
+    // Text owns its bytes, and is built for the one call that reads it.
+    case LibraryDecl::kByteString: {
+      static constexpr LibraryDeclData kByteString = kBuiltBy(
+          kPayload(
+              "byte string", "byte_string", kWordsNeedingEnd(32),
+              "lyra::value::ByteString", LifetimeCategory::kNotAPointer),
+          LibraryConstructor{.entry = BuiltinFn::kByteStringFromText});
+      return &kByteString;
     }
     // The time format is the run's own state, which a print reads where the
     // run keeps it.

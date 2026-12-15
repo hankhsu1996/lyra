@@ -10,7 +10,6 @@
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/hir/stmt.hpp"
-#include "lyra/lowering/hir_to_mir/assertion_control.hpp"
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
 #include "lyra/lowering/hir_to_mir/condition.hpp"
 #include "lyra/lowering/hir_to_mir/print_items.hpp"
@@ -75,8 +74,8 @@ void AppendReportEmit(
   // time-unit power is unread.
   const mir::ExprId items_array =
       block.Add(BuildPrintItemsArray(unit, block, items, 0));
-  const mir::ExprId text_id =
-      block.Add(BuildFormatCallExpr(unit, block, items_array));
+  const mir::ExprId text_id = block.Add(
+      BuildFormatCallExpr(unit, block, items_array, FormattedAs::kText));
   const mir::ExprId diagnostic_id =
       block.Add(BuildDiagnosticCallExpr(unit, block));
   block.AppendStmt(

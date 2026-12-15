@@ -212,6 +212,9 @@ struct BuiltinMirTypes {
   // characters.
   TypeId machine_c_string;
   TypeId string;
+  // Text of any byte, a zero one included: what a format writes and a scan
+  // reads, before a destination takes what it keeps of it (LRM 5.9).
+  TypeId byte_string;
   // The run of bits a stream is where some part's width is the running
   // program's (LRM 6.24.3, 11.4.14).
   TypeId bit_vec;
@@ -392,6 +395,8 @@ struct CompilationUnit {
                     .signedness = Signedness::kUnsigned}}),
             .machine_c_string = types.Intern(Type{MachineCStringType{}}),
             .string = LibraryTypeOf(types, support::LibraryDecl::kString),
+            .byte_string =
+                LibraryTypeOf(types, support::LibraryDecl::kByteString),
             .bit_vec = LibraryTypeOf(types, support::LibraryDecl::kBitVec),
             .void_type = types.Intern(Type{VoidType{}}),
             .real = types.Intern(Type{RealType{.width = support::FloatWidth::k64}}),

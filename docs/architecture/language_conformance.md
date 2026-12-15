@@ -2525,14 +2525,16 @@ initial begin
   $sformat(s, "%c%c%c", 8'h41, 8'h00, 8'h42); // "AB"
   s = $sformatf("%u", 32'h0041_0042);         // two characters, the zero bytes dropped
   $sformat(v, "%c%c", 8'h41, 8'h00);          // 32'h0000_4100
+  $sformat(v, "x\0y");                        // 32'h0078_0079
 end
 ```
 
 21.3.3: "The variable output_var is assigned using the string literal assignment to variable rules",
-and `$sformatf` passes "the string result" back as its value. `%c` of zero and `%u` and `%z` of a
-value holding a zero byte write a NUL. 6.16: "A string variable shall not contain the special
-character "\0"", and a string literal assigned to one has every "\0" "ignored (i.e., removed from
-the string)". What the formatted text is before it reaches a variable the clauses do not say.
+and `$sformatf` passes "the string result" back as its value. `%c` of zero, `%u` and `%z` of a value
+holding a zero byte, and a `\0` written in a literal format write a NUL. 6.16: "A string variable
+shall not contain the special character "\0"", and a string literal assigned to one has every "\0"
+"ignored (i.e., removed from the string)". What the formatted text is before it reaches a variable
+the clauses do not say.
 
 Lyra keeps every byte a format writes until the text reaches its destination: a file receives the
 NUL, and so does an integral or byte-array output of `$sformat`, as the string literal rules give
@@ -2540,22 +2542,57 @@ it. A string, either the output of `$sformat` or what `$sformatf` returns, is th
 text with every NUL removed, as 6.16 asks of every string value. Binary data meant to survive the
 trip goes to a file or to an integral variable.
 
-#### A zero byte a scan reads into a string
+#### A zero byte a read of a file puts into a string
 
 ```systemverilog
-string word, letter;
+string word, letter, line;
+int n;
 initial void'($fscanf(fd, "%s %c", word, letter)); // a file holding "A", a zero byte, "B " and a
                                                     // zero byte: word = "AB", letter = ""
+initial n = $fgets(line, fd);                       // a line "a", a zero byte, "b": n = 4,
+                                                    // line = "ab\n"
 ```
 
 21.3.4.3(a) counts a null character as white space under `$sscanf` alone, so under `$fscanf` it is
-part of a field, and `%c` returns any character's "8-bit ASCII value". 6.16: "A string variable
-shall not contain the special character "\0"". What a string output then holds the clause does not
-say.
+part of a field, and `%c` returns any character's "8-bit ASCII value". 21.3.4.2 has `$fgets` read
+characters until "a newline character is read and transferred to str", and return "the number of
+characters read". 6.16: "A string variable shall not contain the special character "\0"". What a
+string output then holds the clauses do not say.
 
 Lyra drops the NUL and keeps the rest, as a string literal assigned to a string variable drops every
 "\0" and a cast of an integral value to a string drops every zero byte (6.16). An integral output
-keeps the byte.
+and an unpacked array of bytes keep the byte. What `$fgets` returns counts the characters it read
+from the file, the NUL among them, so it can exceed the length of the string it wrote.
+
+#### The zero bytes of a variable read as a format, or as the text `$sscanf` reads
+
+```systemverilog
+bit [31:0] f = "%d";
+bit [31:0] s = "ab";
+bit [23:0] g = "x\0y";
+string t;
+byte c;
+int n;
+initial begin
+  void'($sscanf("7", f, n));  // n = 7
+  void'($sscanf(s, "%c", c)); // c = "a"
+  $sformat(t, g);             // "xy"
+end
+```
+
+21.3.3 and 21.3.4.3 let a format, and the text `$sscanf` reads, be "an expression of integral,
+unpacked array of byte, or string data type", and say nothing of how such a value becomes
+characters. 21.3.4.3(a) counts a null character as white space "for `$sscanf`", in the item on white
+space in the control string. 5.9 pads an integral variable holding a shorter literal with zeros on
+its left, so its value cannot tell a zero it was given from a zero that fills it. 21.3.4.3 skips
+white space before every field "except the character c".
+
+Lyra reads an integral value as a format, or as the text `$sscanf` reads, as the string a cast of it
+gives, every zero byte dropped (6.16). Kept, the zeros that fill `f` would be characters of the
+format that `$fscanf` would have to match, and the zeros that fill `s` would be the character `%c`
+reads. A literal format keeps its `\0`, since a literal writes each of its characters (5.9.1). An
+unpacked array of bytes is read as `$sscanf`'s text whole, its NULs white space as 21.3.4.3(a) says,
+and as a format the string a cast of it gives, as an integral value is.
 
 #### Which edge an output skew written as an edge names
 

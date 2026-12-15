@@ -71,8 +71,10 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_file_flush_all", &lyra_rt_file_flush_all);
   add("lyra_rt_string_from_text", &lyra_rt_string_from_text);
   add("lyra_rt_string_default", &lyra_rt_string_default);
+  add("lyra_rt_byte_string_from_text", &lyra_rt_byte_string_from_text);
   add("lyra_rt_text_print_item_make", &lyra_rt_text_print_item_make);
   add("lyra_rt_format", &lyra_rt_format);
+  add("lyra_rt_format_as_string", &lyra_rt_format_as_string);
   add("lyra_rt_writeln", &lyra_rt_writeln);
   add("lyra_rt_write", &lyra_rt_write);
   add("lyra_rt_diagnostic", &lyra_rt_diagnostic);
@@ -774,7 +776,7 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_string_value_cell_load", &lyra_rt_string_value_cell_load);
   add("lyra_rt_assert", &lyra_rt_assert);
   add("lyra_rt_string_from_bits", &lyra_rt_string_from_bits);
-  add("lyra_rt_string_from_literal_text", &lyra_rt_string_from_literal_text);
+  add("lyra_rt_string_as_text", &lyra_rt_string_as_text);
   add("lyra_rt_string_count_bits", &lyra_rt_string_count_bits);
   add("lyra_rt_string_cstr", &lyra_rt_string_cstr);
   add("lyra_rt_string_len", &lyra_rt_string_len);
@@ -795,8 +797,9 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_string_octtoa", &lyra_rt_string_octtoa);
   add("lyra_rt_string_bintoa", &lyra_rt_string_bintoa);
   add("lyra_rt_string_realtoa", &lyra_rt_string_realtoa);
-  add("lyra_rt_string_scan_string", &lyra_rt_string_scan_string);
-  add("lyra_rt_string_of_characters", &lyra_rt_string_of_characters);
+  add("lyra_rt_scan_string", &lyra_rt_scan_string);
+  add("lyra_rt_byte_string_of_characters", &lyra_rt_byte_string_of_characters);
+  add("lyra_rt_byte_string_to_bit_vec", &lyra_rt_byte_string_to_bit_vec);
   add("lyra_rt_string_add", &lyra_rt_string_add);
   add("lyra_rt_replicate_string", &lyra_rt_replicate_string);
   add("lyra_rt_string_concat", &lyra_rt_string_concat);
@@ -815,6 +818,7 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_managedref_print_item_make",
       &lyra_rt_managedref_print_item_make);
   add("lyra_rt_format_runtime", &lyra_rt_format_runtime);
+  add("lyra_rt_format_runtime_as_string", &lyra_rt_format_runtime_as_string);
   add("lyra_rt_integral_format_arg_make", &lyra_rt_integral_format_arg_make);
   add("lyra_rt_string_format_arg_make", &lyra_rt_string_format_arg_make);
   add("lyra_rt_patterned_format_arg_make", &lyra_rt_patterned_format_arg_make);
@@ -835,6 +839,7 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_dpi_open_array_handle", &lyra_rt_dpi_open_array_handle);
   add("lyra_rt_string_destroy", &lyra_rt_string_destroy);
   add("lyra_rt_bitvec_destroy", &lyra_rt_bitvec_destroy);
+  add("lyra_rt_byte_string_destroy", &lyra_rt_byte_string_destroy);
   add("lyra_rt_managedref_destroy", &lyra_rt_managedref_destroy);
   add("lyra_rt_hierarchy_segment_destroy", &lyra_rt_hierarchy_segment_destroy);
   add("lyra_rt_trigger_destroy", &lyra_rt_trigger_destroy);
@@ -877,6 +882,7 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_discarded_write", &lyra_rt_discarded_write);
   add("lyra_rt_string_copy", &lyra_rt_string_copy);
   add("lyra_rt_bitvec_copy", &lyra_rt_bitvec_copy);
+  add("lyra_rt_byte_string_copy", &lyra_rt_byte_string_copy);
   add("lyra_rt_managedref_copy", &lyra_rt_managedref_copy);
   add("lyra_rt_shared_pointer_copy", &lyra_rt_shared_pointer_copy);
   add("lyra_rt_leased_reference_copy", &lyra_rt_leased_reference_copy);
@@ -894,6 +900,7 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_weak_reference_copy", &lyra_rt_weak_reference_copy);
   add("lyra_rt_string_relocate", &lyra_rt_string_relocate);
   add("lyra_rt_bitvec_relocate", &lyra_rt_bitvec_relocate);
+  add("lyra_rt_byte_string_relocate", &lyra_rt_byte_string_relocate);
   add("lyra_rt_managedref_relocate", &lyra_rt_managedref_relocate);
   add("lyra_rt_shared_pointer_relocate", &lyra_rt_shared_pointer_relocate);
   add("lyra_rt_print_item_relocate", &lyra_rt_print_item_relocate);

@@ -966,7 +966,7 @@ auto KeyInto(const VariableObject& object, const std::string& key)
       FactsOf(*typespec->index).shape != Shape::kText) {
     return std::nullopt;
   }
-  return WithStep(object, NamedKey(value::String(key)));
+  return WithStep(object, NamedKey(value::String::FromLiteralText(key)));
 }
 
 // The entry of the associative array indexed by an integral type that

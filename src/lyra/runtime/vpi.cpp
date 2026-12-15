@@ -44,7 +44,7 @@
 #include "lyra/runtime/vpi_time.hpp"
 #include "lyra/runtime/vpi_value.hpp"
 #include "lyra/runtime/vpi_variable.hpp"
-#include "lyra/value/string.hpp"
+#include "lyra/value/byte_string.hpp"
 #include "vpi_user.h"
 
 namespace {
@@ -381,7 +381,7 @@ auto LyraVpiPrintTo(
     return EOF;
   }
   if (run != nullptr) {
-    run->Files().Write(files, lyra::value::String(written));
+    run->Files().Write(files, lyra::value::ByteString(std::string(written)));
   }
   return static_cast<PLI_INT32>(length);
 }

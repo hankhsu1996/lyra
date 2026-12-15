@@ -9,6 +9,7 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/expr_id.hpp"
@@ -66,17 +67,18 @@ auto BuildDisplayListPrintItems(
     support::PrintRadix default_radix, std::size_t arg_offset)
     -> diag::Result<std::vector<RuntimePrintItem>>;
 
-// The text, an SV `string`, of a call that reads the argument at `arg_offset`,
-// and no other, as a format string (LRM 21.3.3), each argument after it
-// formatted by the directive that takes it. A literal format string taking
-// every one of them is bound to them now. Any other is parsed and bound at
-// simulation time: one whose text is known only then, and a literal that
-// leaves arguments over, for which the clause asks a warning and that
-// execution continue -- what that parse does with a surplus.
+// The text of a call that reads the argument at `arg_offset`, and no other, as
+// a format string (LRM 21.3.3), each argument after it formatted by the
+// directive that takes it, or the string that text makes where `as` asks for
+// it. A literal format string taking every one of them is bound to them now.
+// Any other is parsed and bound at simulation time: one whose text is known
+// only then, and a literal that leaves arguments over, for which the clause
+// asks a warning and that execution continue -- what that parse does with a
+// surplus.
 template <ExprLowerer Lowerer>
 auto BuildFormatStringTextExpr(
     Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
-    std::size_t arg_offset) -> diag::Result<mir::Expr>;
+    std::size_t arg_offset, FormattedAs as) -> diag::Result<mir::Expr>;
 
 // The print items as MIR, an element list of print items each constructed
 // over a value and its specification or made from text. The elements are

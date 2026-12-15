@@ -71,50 +71,50 @@ void DiagnosticDispatcher::SetContextSource(ContextSource context) {
 }
 
 void DiagnosticDispatcher::EmitInfo(
-    const lyra::value::String& text, const lyra::value::String& scope,
+    const lyra::value::ByteString& text, const lyra::value::String& scope,
     base::SourceLocation at) {
   EmitInScope(Severity::kInfo, text.View(), scope.View(), at);
 }
 
 void DiagnosticDispatcher::EmitWarning(
-    const lyra::value::String& text, const lyra::value::String& scope,
+    const lyra::value::ByteString& text, const lyra::value::String& scope,
     base::SourceLocation at) {
   EmitInScope(Severity::kWarning, text.View(), scope.View(), at);
 }
 
 void DiagnosticDispatcher::EmitError(
-    const lyra::value::String& text, const lyra::value::String& scope,
+    const lyra::value::ByteString& text, const lyra::value::String& scope,
     base::SourceLocation at) {
   EmitInScope(Severity::kError, text.View(), scope.View(), at);
 }
 
 void DiagnosticDispatcher::EmitFatal(
-    const lyra::value::String& text, const lyra::value::String& scope,
+    const lyra::value::ByteString& text, const lyra::value::String& scope,
     base::SourceLocation at) {
   EmitInScope(Severity::kFatal, text.View(), scope.View(), at);
 }
 
 void DiagnosticDispatcher::EmitInfoAtCaller(
-    const lyra::value::String& text, base::SourceLocation at) {
+    const lyra::value::ByteString& text, base::SourceLocation at) {
   EmitUnderProcedure(
       Severity::kInfo, SeverityText(Severity::kInfo), at, text.View(), {});
 }
 
 void DiagnosticDispatcher::EmitWarningAtCaller(
-    const lyra::value::String& text, base::SourceLocation at) {
+    const lyra::value::ByteString& text, base::SourceLocation at) {
   EmitUnderProcedure(
       Severity::kWarning, SeverityText(Severity::kWarning), at, text.View(),
       {});
 }
 
 void DiagnosticDispatcher::EmitErrorAtCaller(
-    const lyra::value::String& text, base::SourceLocation at) {
+    const lyra::value::ByteString& text, base::SourceLocation at) {
   EmitUnderProcedure(
       Severity::kError, SeverityText(Severity::kError), at, text.View(), {});
 }
 
 void DiagnosticDispatcher::EmitFatalAtCaller(
-    const lyra::value::String& text, base::SourceLocation at) {
+    const lyra::value::ByteString& text, base::SourceLocation at) {
   EmitUnderProcedure(
       Severity::kFatal, SeverityText(Severity::kFatal), at, text.View(), {});
 }

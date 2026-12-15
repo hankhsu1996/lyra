@@ -91,7 +91,7 @@ auto ReadRemainder(std::string_view remainder, char letter)
   switch (conversion) {
     case 's':
       return read([&] {
-        return value::ScanField{value::String(std::string(remainder))};
+        return value::ScanField{value::ByteString(std::string(remainder))};
       });
     case 'd':
       return number(value::NumberBase::kDecimal);

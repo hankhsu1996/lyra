@@ -191,6 +191,20 @@ auto BuildStringValueExpr(
           .type = string_type});
 }
 
+auto BuildTextExpr(
+    const mir::CompilationUnit& unit, mir::Builder block, std::string text)
+    -> mir::ExprId {
+  const mir::ExprId length = mir::BuildMachineCount(unit, block, text.size());
+  const mir::ExprId literal = block.Add(
+      mir::MakeStringLiteral(unit.builtins.machine_c_string, std::move(text)));
+  return block.Add(
+      mir::Expr{
+          .data =
+              mir::CallExpr{
+                  .callee = mir::Construct{}, .arguments = {literal, length}},
+          .type = unit.builtins.byte_string});
+}
+
 auto BuildFilesCallExpr(const UnitLowerer& unit_lowerer, mir::Builder block)
     -> mir::Expr {
   const auto& builtins = unit_lowerer.Unit().builtins;
@@ -222,7 +236,9 @@ auto BuildStdoutLineCallExpr(
                   mir::Direct{
                       .target = support::BuiltinFn::kWriteln,
                       .receiver = files_id},
-              .arguments = {fd_id, text}},
+              .arguments =
+                  {fd_id, ConvertToType(
+                              unit, block, text, unit.builtins.byte_string)}},
       .type = unit.builtins.void_type};
 }
 
@@ -348,7 +364,7 @@ void AppendToolReportStmt(
   const mir::ExprId diagnostic_id =
       block.Add(BuildDiagnosticCallExpr(unit, block));
   const mir::ExprId text_id =
-      BuildStringValueExpr(unit, block, std::move(text).TakeText());
+      BuildTextExpr(unit, block, std::move(text).TakeText());
   block.AppendStmt(
       mir::ExprStmt{
           .expr = block.Add(BuildReportCallExpr(
@@ -372,13 +388,24 @@ auto BuildTimeFormatExpr(const mir::CompilationUnit& unit, mir::Builder block)
 
 auto BuildFormatCallExpr(
     const mir::CompilationUnit& unit, mir::Builder block,
-    mir::ExprId items_array) -> mir::Expr {
+    mir::ExprId items_array, FormattedAs as) -> mir::Expr {
+  const auto [entry, type] = [&] {
+    switch (as) {
+      case FormattedAs::kText:
+        return std::pair{
+            support::BuiltinFn::kFormat, unit.builtins.byte_string};
+      case FormattedAs::kString:
+        return std::pair{
+            support::BuiltinFn::kFormatAsString, unit.builtins.string};
+    }
+    std::unreachable();
+  }();
   return mir::Expr{
       .data =
           mir::CallExpr{
-              .callee = mir::Direct{.target = support::BuiltinFn::kFormat},
+              .callee = mir::Direct{.target = entry},
               .arguments = {items_array, BuildTimeFormatExpr(unit, block)}},
-      .type = unit.builtins.string};
+      .type = type};
 }
 
 auto ReadDelayAmount(

@@ -9,6 +9,7 @@
 #include <variant>
 
 #include "lyra/base/source_location.hpp"
+#include "lyra/value/byte_string.hpp"
 #include "lyra/value/integral.hpp"
 
 namespace lyra::value {
@@ -346,11 +347,11 @@ struct Formatter<RealValue<float>> {
       FormatContext& ctx);
 };
 
+// Characters a print writes as they are, borrowed from a literal that outlives
+// every print, a zero one included.
 struct PrintLiteralItem {
   const char* data = nullptr;
   std::uint32_t size = 0;
-
-  explicit PrintLiteralItem(const String& text);
 };
 
 struct PrintValueItem {
@@ -395,9 +396,10 @@ class PrintItem {
       : form_(PrintValueItem(value, spec)) {
   }
 
-  // Borrows the text bytes of `text`, which must outlive the walk, as a
-  // `FormatArg`'s value must.
-  [[nodiscard]] static auto Text(const String& text) -> PrintItem;
+  // The `length` characters a literal writes from `text`, a zero one included
+  // (LRM 21.2.1, 5.9.1), borrowed for as long as the literal lasts.
+  [[nodiscard]] static auto Text(const char* text, std::uint64_t length)
+      -> PrintItem;
 
   [[nodiscard]] auto Form() const
       -> const std::variant<PrintLiteralItem, PrintValueItem>& {
@@ -411,14 +413,16 @@ class PrintItem {
   std::variant<PrintLiteralItem, PrintValueItem> form_;
 };
 
-// Walks the print items into one SV string per their FormatSpec, appending
-// literal items verbatim and formatting each value item through the per-arg
-// Format overload. `time_format` supplies the `$timeformat` display state `%t`
-// reads (LRM 20.4.3 / 21.2.1); the caller threads it from the engine, so this
-// step holds no engine state.
+// Walks the print items into the text they write per their FormatSpec,
+// appending literal items verbatim and formatting each value item through the
+// per-arg Format overload. The text keeps every character a literal writes, a
+// zero one included, and where it goes decides what of it is kept (LRM 21.3.3).
+// `time_format` supplies the `$timeformat` display state `%t` reads (LRM 20.4.3
+// / 21.2.1); the caller threads it from the engine, so this step holds no
+// engine state.
 [[nodiscard]] auto Format(
     std::span<const PrintItem> items, const TimeFormat& time_format,
-    base::SourceLocation at) -> String;
+    base::SourceLocation at) -> ByteString;
 
 // Formats against a format string whose value is known only at simulation time
 // (LRM 21.3.3 permits a non-constant format_string). The directives are parsed
@@ -433,6 +437,20 @@ class PrintItem {
 // excess, so a count mismatch does not stop the simulation (LRM 21.3.3). A
 // malformed directive throws.
 [[nodiscard]] auto FormatRuntime(
+    const String& format, std::span<const FormatArg> args,
+    const String& scope_path, const String& library_binding,
+    const TimeFormat& time_format, std::int64_t timeunit_power,
+    base::SourceLocation at) -> ByteString;
+
+// The string each of the two makes of the text it writes, as a string literal
+// assigned to a string variable is, every NUL dropped (LRM 21.3.3, 6.16): what
+// `$sformatf` returns, what reaches a string `$sformat` writes, and a piece of
+// an assignment pattern's text. The string takes the text over where it is
+// written, as Rust's `format!` writes its `String`.
+[[nodiscard]] auto FormatAsString(
+    std::span<const PrintItem> items, const TimeFormat& time_format,
+    base::SourceLocation at) -> String;
+[[nodiscard]] auto FormatRuntimeAsString(
     const String& format, std::span<const FormatArg> args,
     const String& scope_path, const String& library_binding,
     const TimeFormat& time_format, std::int64_t timeunit_power,

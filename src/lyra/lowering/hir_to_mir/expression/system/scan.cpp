@@ -4,7 +4,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -69,30 +68,20 @@ auto ScanCompletionComponents(
 }
 
 // LRM 21.3.4.3 permits string, integral, or an unpacked array of byte of any
-// kind as the `$sscanf` source; the latter two are lifted to string here so the
-// parser only has to handle one shape. An array reads as every character it
-// holds, a zero byte among them, whose meaning the scan decides.
-auto LiftStringSource(
+// kind as the `$sscanf` source, each read as the text it holds, so the parser
+// only has to handle one shape. An array reads as every character it holds, a
+// zero byte among them, whose meaning the scan decides; an integral value as
+// the string it converts to (LRM 6.16).
+auto TextOfSource(
     const UnitLowerer& unit_lowerer, WalkFrame frame, mir::TypeId source_type,
     mir::ExprId source_id) -> mir::ExprId {
   const mir::CompilationUnit& unit = unit_lowerer.Unit();
-  const mir::Type& source = unit.types.Get(source_type);
-  if (source.IsDeclaredBy(support::LibraryDecl::kString)) return source_id;
   mir::Builder block = frame.Builder();
-  if (IsArrayOfBytes(unit, source_type)) {
-    return block.Add(
-        mir::MakeBuiltinCall(
-            unit, block.Body(), support::BuiltinFn::kStringOfCharacters,
-            std::nullopt, {CharactersOf(unit, block, source_id)},
-            unit.builtins.string));
-  }
-  if (!source.IsIntegral()) {
-    throw InternalError(
-        "LiftStringSource: a $sscanf source reached lowering that is not "
-        "string, integral, or an unpacked array of byte");
-  }
-  return block.Add(
-      BuildValueConversion(unit, block, source_id, unit.builtins.string));
+  const mir::ExprId text =
+      unit.types.Get(source_type).IsIntegral()
+          ? ConvertToType(unit, block, source_id, unit.builtins.string)
+          : source_id;
+  return ConvertToType(unit, block, text, unit.builtins.byte_string);
 }
 
 // LRM 21.3.4.3 permits string or integral as the format argument, and the
@@ -250,7 +239,7 @@ auto LowerScanSystemSubroutineCall(
     parse_fn = mir::Direct{
         .target = support::BuiltinFn::kScanString,
         .type_arguments = target_types};
-    source_id = LiftStringSource(
+    source_id = TextOfSource(
         unit_lowerer, scan_frame, raw_source_type,
         scan_body_builder.ReadLocal(source_var, raw_source_type));
   }

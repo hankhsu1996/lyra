@@ -178,7 +178,7 @@ void SkipSourceWhitespace(ScanInput& src) {
     src.Consume();
   }
   if (buf.empty()) return std::nullopt;
-  return String(std::move(buf));
+  return ByteString(std::move(buf));
 }
 
 // LRM 21.3.4.3 Table 21-7 `%c`: a single character, white space included,
@@ -436,9 +436,31 @@ auto StrengthValueOf(StrengthForm form, int ch) -> std::optional<FourStateBit> {
           },
           // A string holds no NUL, which input read under `$fscanf` may (LRM
           // 6.16).
-          [](const String& text) { return String::FromLiteralText(text); },
+          [](const ByteString& text) { return String::FromLiteralText(text); },
           [](Character character) {
             return String::FromIntegral(CodeOf(character).View());
+          },
+      },
+      field);
+}
+
+// The run of bits an unpacked array of bytes takes what a conversion read as,
+// every byte of the text kept, a zero one included (LRM 5.9).
+[[nodiscard]] auto FieldAsRun(const ScanField& field) -> BitVec {
+  return std::visit(
+      Overloaded{
+          [](const WrittenWords&) -> BitVec {
+            throw SimulationError(
+                "the number read does not convert to an array of bytes");
+          },
+          [](const Real&) -> BitVec {
+            throw SimulationError(
+                "the real number read does not convert to an array of bytes");
+          },
+          [](const ByteString& text) { return text.ToBitVec(); },
+          [](Character character) {
+            return ByteString(std::string(1, static_cast<char>(character.code)))
+                .ToBitVec();
           },
       },
       field);
@@ -452,7 +474,7 @@ template <typename R>
             return R::ConvertFromIntegral(number.View());
           },
           [](const Real& real) { return Convert<R>(real); },
-          [](const String&) -> R {
+          [](const ByteString&) -> R {
             throw SimulationError(
                 "the text read does not convert to a real number");
           },
@@ -468,7 +490,7 @@ void StoreIntoIntegral(const ScanField& field, const IntegralView& out) {
       Overloaded{
           [&](const WrittenWords& number) { Convert(out, number.View()); },
           [&](const Real& real) { real.RoundInto(out); },
-          [&](const String& text) {
+          [&](const ByteString& text) {
             FromBytes(out, std::span<const char>(text.View()));
           },
           [&](Character character) { Convert(out, CodeOf(character).View()); },
@@ -632,7 +654,7 @@ void StoreIntoIntegral(const ScanField& field, const IntegralView& out) {
         case 's':
           return ReadString(src, max_width);
         case 'm':
-          return String(std::string(site.scope_path));
+          return ByteString(std::string(site.scope_path));
         case 'u':
           return ReadUnformatted(
               src, UnformattedWidthOf(targets[target_ix], spec),
@@ -717,6 +739,7 @@ void StoreField(const ScanField& field, const ScanTarget& target) {
           [&](Real* out) { *out = FieldAsReal<Real>(field); },
           [&](ShortReal* out) { *out = FieldAsReal<ShortReal>(field); },
           [&](String* out) { *out = FieldAsText(field); },
+          [&](BitVec* out) { *out = FieldAsRun(field); },
       },
       target);
 }

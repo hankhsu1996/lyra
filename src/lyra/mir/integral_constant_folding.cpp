@@ -151,14 +151,10 @@ auto AppliedOperand(
                  ? std::nullopt
                  : std::optional<value::IntegralOperand>(literal->value);
     }
-    case IntegralOperandKind::kText: {
-      const auto* literal = std::get_if<StringLiteral>(&operand.data);
-      return literal == nullptr ? std::nullopt
-                                : std::optional<value::IntegralOperand>(
-                                      std::string_view(literal->value));
-    }
-    // What a foreign call leaves behind exists only once the call has run, and
-    // what a net resolved only once it has.
+    // What a foreign call leaves behind exists only once the call has run, what
+    // a net resolved only once it has, and text only once the call making it
+    // has run; a string literal's value is folded by the front end.
+    case IntegralOperandKind::kText:
     case IntegralOperandKind::kSvLogic:
     case IntegralOperandKind::kCanonicalBits:
     case IntegralOperandKind::kCanonicalLogic:
