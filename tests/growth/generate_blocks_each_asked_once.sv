@@ -8,7 +8,7 @@
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
 // @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked
 // @each-adds: bytes, mir.callables 9, mir.classes 2, mir.constants 16,
-// @each-adds: mir.constructors 2, mir.fields 8, mir.statements 60,
+// @each-adds: mir.constructors 2, mir.fields 8, mir.statements 59,
 // @each-adds: mir.types 5, lir.classes 2, lir.constants 16,
 // @each-adds: lir.definitions 2, lir.functions 19, lir.members 8, lir.types 5
 module Top #(parameter int N = 4);
