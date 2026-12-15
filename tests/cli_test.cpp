@@ -828,6 +828,16 @@ TEST(LyraManifest, RefusesAForeignSourceCompiledTwoWays) {
       << other.stderr_text;
 }
 
+auto CountOccurrences(std::string_view text, std::string_view needle)
+    -> std::size_t {
+  std::size_t count = 0;
+  for (std::size_t at = text.find(needle); at != std::string_view::npos;
+       at = text.find(needle, at + needle.size())) {
+    ++count;
+  }
+  return count;
+}
+
 // A port of the supported library `name` in a store a run is given, its cell
 // `<name>er` printing `greeting` and its license file saying whose release it
 // is, prepared as Lyra prepares the ports it ships.
@@ -1212,7 +1222,7 @@ TEST(LyraSupportedLibrary, RefusesAPortItCannotTrust) {
 // UVM 1.2 and uvm-core, the library of IEEE 1800.2, are each taken from the
 // port Lyra ships: a design names one by version and is read against it, its C
 // included, with no store given, under the time scale the design states and
-// the port does not.
+// the port does not, and with nothing told of the port's text.
 TEST(LyraSupportedLibrary, UvmIsTakenFromThePortLyraShips) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
@@ -1237,6 +1247,7 @@ TEST(LyraSupportedLibrary, UvmIsTakenFromThePortLyraShips) {
     const auto checked = RunLyraFrom(lyra, *tmp_or, "check");
     ASSERT_THAT(checked, ExitedWithCode(0))
         << "UVM " << version << ": " << checked.stderr_text;
+    EXPECT_EQ(checked.stderr_text, "") << "UVM " << version;
     const std::string lock = ReadWholeFile(*tmp_or / "lyra.lock");
     EXPECT_NE(lock.find("name = \"uvm\""), std::string::npos) << lock;
     EXPECT_NE(
@@ -1244,6 +1255,203 @@ TEST(LyraSupportedLibrary, UvmIsTakenFromThePortLyraShips) {
         << lock;
     EXPECT_NE(lock.find("port_version = 2"), std::string::npos) << lock;
   }
+}
+
+// A build tells its user what their own text gives cause for, and of a
+// published release's text -- a port, its declaration included, and whatever a
+// port reaches -- and of the text the tool supplies itself, only what the front
+// end classes as an error. No warning there is shown, whatever the command line
+// turns on or makes an error, and neither is one the front end's reading of the
+// standard makes an error. A macro such a text defines is that text wherever
+// the user expands it, and what the user hands the macro is the user's. The
+// same tree taken by its path is the project's own, and is told of in full.
+TEST(LyraSupportedLibrary, APublishedTextWarnsOfNothing) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const auto store = *tmp_or / "store";
+  const auto first = lyra::ports::ParsePortVersion("1");
+  ASSERT_TRUE(first.has_value());
+  const auto prepare = [&](std::string_view name, std::string_view version) {
+    const auto failed = lyra::test::PreparePort(
+        store, {.name = std::string(name),
+                .version = std::string(version),
+                .port_version = *first});
+    ASSERT_FALSE(failed.has_value()) << *failed;
+  };
+
+  // A release whose cell `noisyer` holds `body`, which includes a header of its
+  // own and offers its dependents a header of macros. Its declaration names an
+  // include directory that is not there, which reading it warns of.
+  const auto write_noisy = [&](std::string_view version,
+                               std::string_view body) {
+    const auto tree = store / "noisy" / version / "1";
+    WriteFile(
+        tree / "lyra.toml",
+        "[library]\nname = \"noisy\"\nfiles = [\"n.sv\"]\n"
+        "incdir = [\"private\", \"absent\"]\nexport_incdir = [\"inc\"]\n");
+    WriteFile(
+        tree / "n.sv",
+        std::format(
+            "`include \"inner.svh\"\nmodule noisyer;\n{}endmodule\n", body));
+    WriteFile(
+        tree / "private" / "inner.svh",
+        "module inner;\n  initial while (0);\nendmodule\n");
+    WriteFile(
+        tree / "inc" / "noisy_macros.svh",
+        "`define NOISY_WAIT(n) for (int k = 0; k < n; k++);\n"
+        "`define NOISY_RUN(statement) statement\n");
+    prepare("noisy", version);
+  };
+  // The last line is a form the front end warns of and its reading of the
+  // standard makes an error.
+  write_noisy(
+      "1.0",
+      "  string s = \"\\.(\";\n  initial for (int i = 0; i < 1; i++);\n"
+      "  int odd = 'h_F;\n");
+  write_noisy("2.0", "  initial undeclared = 1;\n");
+  WriteFile(
+      store / "outer" / "1.0" / "1" / "lyra.toml",
+      "[library]\nname = \"outer\"\nfiles = [\"o.sv\"]\n"
+      "\n[dependencies]\nnoisy = { version = \"1.0\" }\n");
+  WriteFile(
+      store / "outer" / "1.0" / "1" / "o.sv",
+      "module outerer;\n  noisyer n ();\n  initial while (0);\nendmodule\n");
+  prepare("outer", "1.0");
+
+  const std::string given = std::format("check --ports '{}'", store.string());
+  const auto project = [&](std::string_view name, std::string_view dependency,
+                           std::string_view top) {
+    const auto root = *tmp_or / name;
+    WriteFile(
+        root / "lyra.toml",
+        std::format(
+            "[library]\nname = \"app\"\nfiles = [\"top.sv\"]\n"
+            "\n[design]\ntop = [\"Top\"]\n"
+            "\n[dependencies]\n{}\n",
+            dependency));
+    WriteFile(root / "top.sv", top);
+    return root;
+  };
+  const std::string_view uses_noisy =
+      "`include \"noisy_macros.svh\"\n"
+      "module Top;\n"
+      "  noisyer n ();\n"
+      "  initial `NOISY_WAIT(2)\n"
+      "  initial `NOISY_RUN(for (int j = 0; j < 1; j++);)\n"
+      "  initial while (0);\n"
+      "endmodule\n";
+  const auto warned_of = [](std::string_view at, std::string_view loop) {
+    return std::format(
+        "{}: warning: {} loop has empty body (put the semicolon on a separate "
+        "line to silence this warning) [-Wempty-body]",
+        at, loop);
+  };
+
+  // Taken as a release: only the user's own loop and the loop the user hands
+  // the macro are warned of, and making warnings errors makes only those two
+  // errors.
+  const auto mine =
+      project("mine", "noisy = { version = \"1.0\" }", uses_noisy);
+  const auto checked = RunLyraFrom(lyra, mine, given);
+  EXPECT_THAT(checked, ExitedWithCode(0)) << checked.stderr_text;
+  EXPECT_NE(
+      checked.stderr_text.find(warned_of("top.sv:5:49", "for")),
+      std::string::npos)
+      << checked.stderr_text;
+  EXPECT_NE(
+      checked.stderr_text.find(warned_of("top.sv:6:20", "while")),
+      std::string::npos)
+      << checked.stderr_text;
+  EXPECT_EQ(CountOccurrences(checked.stderr_text, "warning:"), 2U)
+      << checked.stderr_text;
+  const auto as_errors = RunLyraFrom(lyra, mine, given + " -Werror");
+  EXPECT_THAT(as_errors, ExitedWithCode(Ne(0))) << as_errors.stdout_text;
+  EXPECT_EQ(CountOccurrences(as_errors.stderr_text, "error:"), 2U)
+      << as_errors.stderr_text;
+  EXPECT_EQ(CountOccurrences(as_errors.stderr_text, "top.sv:"), 2U)
+      << as_errors.stderr_text;
+
+  // The same tree taken by its path is the project's own text.
+  const auto by_path = project(
+      "by-path",
+      std::format(
+          "noisy = {{ path = '{}' }}",
+          (store / "noisy" / "1.0" / "1").string()),
+      uses_noisy);
+  const auto own = RunLyraFrom(lyra, by_path, "check");
+  EXPECT_THAT(own, ExitedWithCode(Ne(0))) << own.stdout_text;
+  EXPECT_EQ(CountOccurrences(own.stderr_text, "warning:"), 7U)
+      << own.stderr_text;
+  EXPECT_EQ(CountOccurrences(own.stderr_text, "error:"), 1U) << own.stderr_text;
+  EXPECT_NE(
+      own.stderr_text.find(
+          "n.sv:5:15: error: numeric literals must not start with a leading "
+          "underscore"),
+      std::string::npos)
+      << own.stderr_text;
+  EXPECT_NE(
+      own.stderr_text.find("warning: cannot read include directory"),
+      std::string::npos)
+      << own.stderr_text;
+  EXPECT_NE(
+      own.stderr_text.find(
+          "n.sv:3:15: warning: unknown character escape sequence '\\.'"),
+      std::string::npos)
+      << own.stderr_text;
+  EXPECT_NE(
+      own.stderr_text.find(warned_of("inner.svh:2:20", "while")),
+      std::string::npos)
+      << own.stderr_text;
+
+  // A release reached through another, a covergroup and a `semaphore`, whose
+  // classes are the tool's own text, are told of nothing under every warning
+  // made an error.
+  const auto quiet = project(
+      "quiet", "outer = { version = \"1.0\" }",
+      "`include \"noisy_macros.svh\"\n"
+      "module Top;\n"
+      "  outerer o ();\n"
+      "  initial `NOISY_WAIT(2)\n"
+      "  covergroup cg with function sample (bit [1:0] x);\n"
+      "    value: coverpoint x;\n"
+      "  endgroup\n"
+      "  cg c = new;\n"
+      "  semaphore keys = new(1);\n"
+      "  initial begin\n"
+      "    keys.get(1);\n"
+      "    c.sample(2'd1);\n"
+      "    $display(\"%0d\", $rtoi(c.get_coverage()));\n"
+      "  end\n"
+      "endmodule\n");
+  const auto silent = RunLyraFrom(lyra, quiet, given + " -Weverything -Werror");
+  EXPECT_THAT(silent, ExitedWithCode(0)) << silent.stderr_text;
+  EXPECT_EQ(silent.stderr_text, "");
+
+  // An error in a release's text is told, where it is.
+  const auto broken = project(
+      "broken", "noisy = { version = \"2.0\" }",
+      "module Top;\n  noisyer n ();\nendmodule\n");
+  const auto refused = RunLyraFrom(lyra, broken, given);
+  EXPECT_THAT(refused, ExitedWithCode(Ne(0))) << refused.stdout_text;
+  EXPECT_NE(
+      refused.stderr_text.find(
+          "n.sv:3:11: error: use of undeclared identifier 'undeclared'"),
+      std::string::npos)
+      << refused.stderr_text;
+
+  // Nothing hidden counts against the number of errors a build shows before
+  // it says it stopped showing them.
+  const auto one_error = project(
+      "one-error", "noisy = { version = \"1.0\" }",
+      "module Top;\n  int odd = 'h_F;\n  noisyer n ();\nendmodule\n");
+  const auto limited = RunLyraFrom(lyra, one_error, given + " --error-limit=1");
+  EXPECT_THAT(limited, ExitedWithCode(Ne(0))) << limited.stdout_text;
+  EXPECT_EQ(CountOccurrences(limited.stderr_text, "error:"), 1U)
+      << limited.stderr_text;
+  EXPECT_NE(limited.stderr_text.find("top.sv:2:15: error:"), std::string::npos)
+      << limited.stderr_text;
 }
 
 // What an artifact Lyra writes holds of others' work is what it carries the
@@ -1605,16 +1813,6 @@ auto WriteForcingAPart(const std::filesystem::path& file) -> void {
       "  logic [3:0] u = 4'h0;\n"
       "  initial force u[3] = 1'b1;\n"
       "endmodule\n");
-}
-
-auto CountOccurrences(std::string_view text, std::string_view needle)
-    -> std::size_t {
-  std::size_t count = 0;
-  for (std::size_t at = text.find(needle); at != std::string_view::npos;
-       at = text.find(needle, at + needle.size())) {
-    ++count;
-  }
-  return count;
 }
 
 // The root declares how its build reads the text, so a build from its

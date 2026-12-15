@@ -72,13 +72,17 @@ it could be settled.
 
 ### Consequences
 
-1. **The default options are the front end's, with one kind of exception.** Where the standard
+1. **The default options are the front end's, with two kinds of exception.** Where the standard
    leaves a choice to the tool, the front end is not wrong whichever way it went, so nothing can be
    corrected upstream, and the policy makes the choice itself (see _Given a meaning, but a tool may
-   refuse it_ below). No other default is overridden, in either direction. A limit the standard lets
-   a tool set is such a choice, and Lyra leaves it where the front end sets it: a packed type may be
-   limited to no fewer than 65,536 bits (6.9.1, 7.4.1), the front end's limit is 2^24 - 1 bits, and
-   Lyra sets none of its own below it, since no cost in Lyra follows a declared width.
+   refuse it_ below). A limit the standard lets a tool set is such a choice, and Lyra leaves it
+   where the front end sets it: a packed type may be limited to no fewer than 65,536 bits (6.9.1,
+   7.4.1), the front end's limit is 2^24 - 1 bits, and Lyra sets none of its own below it, since no
+   cost in Lyra follows a declared width. In the text of a release a project takes as published, and
+   in the text Lyra supplies itself, nothing the front end classes as a warning is shown or stops
+   the build, even where its reading of the standard makes it an error, since nobody building the
+   project can change that text ([project_model.md](project_model.md)). No other default is
+   overridden, in either direction.
 2. **One class of forbidden text the front end refuses is run when a caller asks for it, as a
    compatibility extension.** Its boundary is stated in advance and drawn by the standard rather
    than by any tool's answer: the text is in common use, the meaning Lyra gives it is stated here
@@ -684,7 +688,9 @@ text would name what an ordering may not.
 ### Forbidden, accepted by the front end
 
 Run as the front end analyzed it, with whatever warning it gives, which is what tells the author.
-Every command that reads the design prints that warning, `run` included, before any program starts.
+Every command that reads the design prints that warning, `run` included, before any program starts,
+wherever the text is the project's own rather than a release it takes as published
+([project_model.md](project_model.md)).
 
 #### A message as the first argument of `$fatal`
 

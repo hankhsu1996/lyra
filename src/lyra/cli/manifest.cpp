@@ -1487,6 +1487,17 @@ class ReachedLibraries {
     return std::move(reached_);
   }
 
+  // Each port's tree, the directory its declaration sits in.
+  [[nodiscard]] auto PublishedTrees() const -> std::vector<fs::path> {
+    std::vector<fs::path> trees;
+    for (const FoundDeclaration& found : std::views::values(declared_by_)) {
+      if (found.port) {
+        trees.push_back(found.file.parent_path());
+      }
+    }
+    return trees;
+  }
+
   // What the lock states once this build is resolved: each port taken, in the
   // order of its library's name.
   [[nodiscard]] auto Lock() const -> LockFile {
@@ -2063,6 +2074,7 @@ auto LoadDeclarations(
   const bool unchanged = *lock == resolved;
   return Declarations{
       .dependencies = reached.Take(),
+      .published_trees = reached.PublishedTrees(),
       .root = *std::move(root),
       .lock_path = std::move(lock_path),
       .lock_update = unchanged ? std::nullopt

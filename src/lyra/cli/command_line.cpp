@@ -42,6 +42,7 @@
 #include "lyra/driver/dpi_boundary.hpp"
 #include "lyra/driver/pch.hpp"
 #include "lyra/driver/project_layout.hpp"
+#include "lyra/frontend/load.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/mir_transform/pass.hpp"
 #include "lyra/mir_transform/transform.hpp"
@@ -1297,6 +1298,17 @@ auto AddLibrary(
 auto ApplyDeclarations(
     const Declarations& declared, slang::driver::Driver& driver,
     source::SpanTableBuilder& numbering) -> diag::Result<void> {
+  // Ahead of every library, since adding one already warns at what its
+  // declaration names, and a port's declaration is the port's text.
+  for (const std::filesystem::path& tree : declared.published_trees) {
+    if (const std::error_code ec =
+            frontend::TreatAsPublished(driver, (tree / "...").string())) {
+      return diag::Fail(
+          diag::DiagCode::kHostIoError, "cannot read '{}' ({})", tree.string(),
+          ec.message());
+    }
+  }
+
   const Manifest& root = declared.root;
   InvocationMaterial invocation{
       .defines = driver.options.defines,
